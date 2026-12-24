@@ -26,6 +26,7 @@ __all__ = [
     "PI",
     "P_REF_PA",
     "RAD2DEG",
+    "RHO_CP_WATER",
     "SEC_PER_DAY",
     "SEC_PER_HOUR",
     "STEFAN_BOLTZMANN",
@@ -89,6 +90,10 @@ LV_BOLTON: Final[float] = 2501000.0
 #: Wet-bulb latent heat of vaporisation intercept [kJ kg-1]; differs from
 #: ``LV_BOLTON`` after unit conversion (Fortran: ``lv_wetbulb``).
 LV_WETBULB: Final[float] = 2500.25
+
+#: Volumetric heat capacity of liquid water [J m-3 K-1] (CLM5.0 Technical Note,
+#: Table 2.7; Fortran: ``RHO_CP_WATER``).
+RHO_CP_WATER: Final[float] = 4.188e6
 
 #: SI hecto prefix: Pa per hPa [Pa hPa-1] (Fortran: ``HPA_TO_PA``).
 HPA_TO_PA: Final[float] = 100.0

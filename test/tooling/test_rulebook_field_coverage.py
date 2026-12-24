@@ -57,7 +57,7 @@ CO2_POINT_SOURCE = (
     "sites.*.properties.anthropogenic_emissions.co2.emission_co2_point_source"
 )
 #: A field on the page's list of those with neither a limit nor a rule.
-VEG_TYPE = "sites.*.properties.lumps.veg_type"
+UNGUARDED = "sites.*.properties.land_cover.water.soil_depth"
 
 
 def _page(catalogue: Mapping[str, RuleMetadata]) -> str:
@@ -125,23 +125,23 @@ def test_the_gap_list_follows_the_declarations() -> None:
         return {f.path for f in coverage.field_coverage(catalogue) if f.unguarded}
 
     before = unguarded()
-    assert VEG_TYPE in before
+    assert UNGUARDED in before
     # A limit, a rule, or no scheme that reads the field each take it off.
     assert "sites.*.initial_states.dectr.decidcap_id" not in before
     assert "sites.*.properties.land_cover.paved.sfr" not in before
     assert "sites.*.properties.land_cover.paved.soil_density" not in before
 
-    catalogue["uses_it"] = RuleMetadata(rule_id="uses_it", reads=(VEG_TYPE,))
+    catalogue["uses_it"] = RuleMetadata(rule_id="uses_it", reads=(UNGUARDED,))
     assert unguarded() == before
-    holder = VEG_TYPE.rpartition(".")[0]
+    holder = UNGUARDED.rpartition(".")[0]
     catalogue["asks_for_block"] = RuleMetadata(
         rule_id="asks_for_block", judges_alone=(holder,)
     )
     assert unguarded() == before
     catalogue["judges_it"] = RuleMetadata(
-        rule_id="judges_it", judges_together=(VEG_TYPE,)
+        rule_id="judges_it", judges_together=(UNGUARDED,)
     )
-    assert unguarded() == before - {VEG_TYPE}
+    assert unguarded() == before - {UNGUARDED}
 
 
 def test_the_gap_list_on_the_page_is_complete() -> None:
@@ -326,7 +326,7 @@ def test_a_changed_declaration_changes_the_page(kind: str) -> None:
     catalogue = dict(RulesRegistry.catalogue())
     page = _page(catalogue)
     rule_id = "site_gridiv_unique"
-    catalogue[rule_id] = replace(catalogue[rule_id], **{kind: (VEG_TYPE,)})
+    catalogue[rule_id] = replace(catalogue[rule_id], **{kind: (UNGUARDED,)})
     assert _page(catalogue) != page
 
 

@@ -89,8 +89,7 @@ DERIVED_BY_DEFAULT: dict[str, dict[str, str]] = {
     "VerticalLayers": {
         "veg_ext": (
             "the leaf area index of the trees during the run, in each layer given "
-            "as ``-999``. The default is ``-999`` for three layers; a site with "
-            "another number of layers has to give the list"
+            "as ``-999``. A site that leaves the list out gets ``-999`` in every layer"
         ),
     },
     "StebbsProperties": {

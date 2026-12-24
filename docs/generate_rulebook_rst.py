@@ -129,7 +129,7 @@ _BADGE_LEGEND: tuple[tuple[str, str, str], ...] = (
     (
         "suggest",
         ":bdg-primary-line:`suggest`",
-        "Can propose a fix that changes physics or removes values. Applied only with ``suews validate --science-fixes apply``; check ``applied_fix`` in your report.",
+        "Can propose a fix that changes physics or removes values. Applied only when you ask for it: ``suews validate --accept`` applies the suggestions that you name, and ``--science-fixes apply`` applies them all. Check ``applied_fix`` in your report.",
     ),
     (
         "choose",
@@ -398,7 +398,7 @@ def _fix_badge(meta: RuleMetadata) -> str | None:
     if key == "suggest":
         return (
             ":bdg-primary-line:`suggest;"
-            " Can propose a fix. Applied only with --science-fixes apply.`"
+            " Can propose a fix. Applied only with --accept or --science-fixes apply.`"
         )
     if key == "auto-fix":
         return (
@@ -663,7 +663,7 @@ _READINESS_VERDICT_MEANINGS: tuple[tuple[str, str], ...] = (
     ),
     (
         "partial",
-        "Not every validation stage ran to completion (for example after ``--stop-on-error``). Re-run without ``--stop-on-error`` to see all findings.",
+        "Only part of the configuration checks ran, and those found no blocking error. ``suews validate`` is not expected to end this way. If it does, do not treat the configuration as passed.",
     ),
 )
 

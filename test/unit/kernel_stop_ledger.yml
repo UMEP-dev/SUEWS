@@ -47,7 +47,7 @@ kernel:
     not_reachable: Code 14 stops the same configurations earlier in the step.
   62:  # soil store below zero or above capacity
     stops: 3
-    refused_by: [data_model, land_cover]
+    refused_by: [data_model, land_cover, spartacus_geometry]
     not_reachable: >-
       The initial soil store cannot be negative, and the water balance moves
       any excess over the capacity to runoff before the total is checked. With
@@ -107,14 +107,15 @@ kernel:
       round to just above 1.
   110:  # non-finite input to the stability solve
     stops: 1
-    refused_by: [macdonald_roughness_length]
+    refused_by: [data_model, macdonald_roughness_length, spartacus_geometry]
     not_reachable: >-
       Inputs are finite, so this needs a numerical failure in the run.
     known_gap: >-
-      Such failures have been seen with EHC storage heat, and with a very
-      small roughness length and heat roughness 3. The MacDonald method can also
-      give a length of zero between the porosities the rule judges, on a site
-      that buildings and trees cover almost completely.
+      Such failures have been seen with EHC storage heat, and with a roughness
+      length computed from buildings of nearly zero height (1e-300 m) that cover
+      the whole site and heat roughness 3. The MacDonald method can also give a
+      length of zero between the porosities the rule judges, on a site that
+      buildings and trees cover almost completely.
   111:  # SPARTACUS geometry, stream or region counts, or a failure in its solver
     stops: 19
     refused_by: [spartacus_geometry, vertical_layer_dimensions, spartacus_inputs_present]
@@ -124,12 +125,13 @@ kernel:
       itself.
   112:  # stability parameter outside the domain of a correction function
     stops: 45
+    refused_by: [data_model]
     not_reachable: >-
       The stability solve returns a finite value, and the functions that hold on
       one side of neutral only are called on that side.
     known_gap: >-
-      A frontal area index far above any real one (1e6) with roughness_sublayer
-      1 makes z/L non-finite.
+      A modelled frontal area on a site of 1e-6 m2 or less (surfacearea) is as
+      large as the values the limit refuses, and makes z/L non-finite.
   113:  # unknown momentum roughness method
     stops: 2
     refused_by: [data_model]
@@ -147,7 +149,11 @@ kernel:
       state with the same number of vertical layers.
   116:  # EHC layers, initial temperatures, indoor resistance or stability control
     stops: 11
-    refused_by: [data_model, thermal_layers_positive, ehc_facet_inputs_present]
+    refused_by:
+      - data_model
+      - thermal_layers_positive
+      - ehc_facet_inputs_present
+      - spartacus_geometry
     not_reachable: >-
       The array-size stops need a mismatch inside the kernel, and a temperature
       that turns non-finite later needs a numerical failure in the run.
@@ -155,7 +161,8 @@ kernel:
     stops: 7
     refused_by: [data_model, vegetation_lai_min_positive, macdonald_roughness_length]
     known_gap: >-
-      Growth or senescence exponents so large that the result overflows.
+      A growth exponent of -10 with a smallest and starting leaf area of nearly
+      zero (1e-40).
   118:  # timestep changed inside a day
     stops: 1
     not_reachable: >-

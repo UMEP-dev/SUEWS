@@ -19,6 +19,9 @@ Scheduled checks covering ``sites[*].properties.building_archetype`` and ``sites
    * - :ref:`Building radiation properties <validation-rule-archetype-properties>`
      - Validate the radiation properties of the building archetype.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
+   * - :ref:`Complete ten-minute profiles <validation-rule-stebbs-ten-minute-profiles-complete>`
+     - Require a finite number for all 144 steps of both days of each profile that is read.
+     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Daylight control settings <validation-rule-daylight-control>`
      - Validate the STEBBS daylight-control switch.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
@@ -37,31 +40,28 @@ Scheduled checks covering ``sites[*].properties.building_archetype`` and ``sites
    * - :ref:`Occupancy and metabolism <validation-rule-occupants-metabolism>`
      - Check that occupancy and the metabolism profile agree.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
+   * - :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`
+     - Require every STEBBS and building archetype input that the selected options read.
+     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`SPARTACUS geometry <validation-rule-spartacus-geometry>`
-     - Check the radiation domain, combined occupancy and vegetation canopy.
+     - Check the layer boundaries, the content of each layer and the canopy.
+     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
+   * - :ref:`STEBBS blocks present <validation-rule-stebbs-blocks-present>`
+     - Require a ``stebbs`` and a ``building_archetype`` block at every site.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Ten-minute profile time keys <validation-rule-ten-minute-profile-keys>`
      - Require unambiguous 10-minute step keys even in inactive profiles.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
-   * - :ref:`Complete ten-minute profiles <validation-rule-stebbs-ten-minute-profiles-complete>`
-     - Require 144 finite values on both days of each consumed profile.
-     - :bdg-warning:`Experimental; Errors block public mode and warn in dev mode.`
-   * - :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`
-     - Require consumed STEBBS inputs whose presence no other rule checks.
-     - :bdg-warning:`Experimental; Errors block public mode and warn in dev mode.`
-   * - :ref:`STEBBS blocks present <validation-rule-stebbs-blocks-present>`
-     - Require both active STEBBS blocks, or the indoor temperature implicit EHC reads.
-     - :bdg-warning:`Experimental; Errors block public mode and warn in dev mode.`
    * - :ref:`Uniform wall and roof layers <validation-rule-same-surface-property-uniform>`
-     - Require uniform wall or roof layer values equal to the archetype.
-     - :bdg-warning:`Experimental; Errors block public mode and warn in dev mode.`
+     - Require the same albedo or emissivity in all wall or roof layers and the archetype.
+     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Building and tree heights agree <validation-rule-building-tree-heights-agree>`
      - Warn when the heights given for the same buildings, or trees, do not match.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
-   * - :ref:`Clear unused setpoint inputs <validation-rule-setpoint-cleanup>` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --science-fixes apply.`
+   * - :ref:`Clear unused setpoint inputs <validation-rule-setpoint-cleanup>` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --accept or --science-fixes apply.`
      - When STEBBS is active, removes the setpoint inputs the selected ``model.physics.stebbs.setpoint`` option does not use: with ``scheduled`` it proposes nulling the scalar ``setpoint_temperature_heating_air`` and ``setpoint_temperature_cooling_air``; with ``constant`` or ``dependent`` it proposes nulling the corresponding ``profile_setpoint_temperature_*`` profiles.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
-   * - :ref:`External heat capacity fix <validation-rule-rcmethod-capacity-fix>` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --science-fixes apply.`
+   * - :ref:`External heat capacity fix <validation-rule-rcmethod-capacity-fix>` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --accept or --science-fixes apply.`
      - When STEBBS is active and ``model.physics.stebbs.capacitance`` is ``default``, proposes setting the archetype's external heat-capacity fractions of roof and wall, ``fraction_heat_capacity_roof_external`` and ``fraction_heat_capacity_wall_external``, to 0.5.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
    * - :ref:`Facet albedos not checked <validation-rule-same-albedo>`
@@ -70,7 +70,7 @@ Scheduled checks covering ``sites[*].properties.building_archetype`` and ``sites
    * - :ref:`Facet emissivities not checked <validation-rule-same-emissivity>`
      - Advise when facet emissivities are not checked against the archetype.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
-   * - :ref:`Unused window or external-wall inputs <validation-rule-wwr-wall-window-cleanup>` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --science-fixes apply.`
+   * - :ref:`Unused window or external-wall inputs <validation-rule-wwr-wall-window-cleanup>` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --accept or --science-fixes apply.`
      - When STEBBS is active, reads each site's ``building_archetype.ratio_window_to_wall``.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
 
@@ -89,13 +89,39 @@ Validate the radiation properties of the building archetype.
 
 Applies when STEBBS is active. For the wall and the
 roof of each site's ``building_archetype``, the external reflectivity,
-absorptivity and transmissivity must sum to 1.
+absorptivity and transmissivity must sum to 1. A value that is left out
+takes the model's default. A wall or roof with a null value is left to
+``stebbs_required_parameters``.
 
 .. container:: rulebook-refs
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`building.facet_radiation_sum`, :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>` (6 settings)
+
+.. _validation-rule-stebbs-ten-minute-profiles-complete:
+
+Complete ten-minute profiles
+----------------------------
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``stebbs_ten_minute_profiles_complete``
+
+*Applies when:* STEBBS active.
+
+Require a finite number for all 144 steps of both days of each profile that is read.
+
+A supplied non-null profile that is not a mapping (such as ``[]``) is
+reported here once. An explicit ``null`` profile is left to
+``stebbs_required_parameters``, and any non-mapping scheduled setpoint
+profile to ``setpoint``, so each malformed container gives one finding.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`field.unknown`, :term:`profile.bad_keys`, :term:`profile.incomplete`, :term:`scheme.unknown_name`, :term:`value.invalid`, :term:`value.not_allowed`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`model.physics.stebbs.setpoint <stebbsphysics.setpoint>`, :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>` (6 settings), :input:option:`sites[*].properties.stebbs.profile_appliance.working_day <tenminuteprofile.working_day>`, :input:option:`sites[*].properties.stebbs.profile_appliance.holiday <tenminuteprofile.holiday>`, :input:option:`sites[*].properties.stebbs.profile_flow_hot_water.working_day <tenminuteprofile.working_day>`, :input:option:`sites[*].properties.stebbs.profile_flow_hot_water.holiday <tenminuteprofile.holiday>`
 
 .. _validation-rule-daylight-control:
 
@@ -164,13 +190,14 @@ Hot water flow profile
 
 Validate the STEBBS hot-water flow profile.
 
-Applies when STEBBS is active. Every entry of
-``profile_flow_hot_water`` in the ``working_day`` and ``holiday`` profiles
-must be 0 or 1.
+Applies when STEBBS is active. Every step of ``profile_flow_hot_water`` in
+the ``working_day`` and ``holiday`` profiles must be a number from 0 to 1:
+the share of ``rate_flow_hot_water`` that flows during that step. Null and
+missing steps are left to ``stebbs_ten_minute_profiles_complete``.
 
 .. container:: rulebook-refs
 
-   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`value.not_allowed`
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`sites[*].properties.stebbs.profile_flow_hot_water.working_day <tenminuteprofile.working_day>`, :input:option:`sites[*].properties.stebbs.profile_flow_hot_water.holiday <tenminuteprofile.holiday>`
 
@@ -241,15 +268,43 @@ Occupancy and metabolism
 Check that occupancy and the metabolism profile agree.
 
 Applies when STEBBS is active. When a site's
-``building_archetype.occupants`` is 0, every entry of
+``building_archetype.occupants`` is 0, every step of
 ``profile_metabolism`` in the ``working_day`` and ``holiday`` profiles
-must be 0 or null; nonzero entries are errors.
+must be 0. A profile that is left out takes the model's default, which is
+not 0. Null and missing steps are left to
+``stebbs_ten_minute_profiles_complete``.
 
 .. container:: rulebook-refs
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`stebbs.metabolism_without_occupants`
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`sites[*].properties.building_archetype.occupants <archetypeproperties.occupants>`, :input:option:`sites[*].properties.building_archetype.profile_metabolism.working_day <tenminuteprofile.working_day>`, :input:option:`sites[*].properties.building_archetype.profile_metabolism.holiday <tenminuteprofile.holiday>`
+
+.. _validation-rule-stebbs-required-parameters:
+
+Required STEBBS inputs
+----------------------
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``stebbs_required_parameters``
+
+*Applies when:* STEBBS active.
+
+Require every STEBBS and building archetype input that the selected options read.
+
+A missing setpoint, shading input, outer layer, provided heat capacity
+fraction or lighting threshold is reported by the rule of that option.
+
+Missing inputs such as ``depth_ground`` are reported even if the setpoint
+or capacitance option is invalid. Only checks that need the invalid
+option are skipped.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.stebbs.capacitance <stebbsphysics.capacitance>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`sites[*].properties.stebbs <siteproperties.stebbs>` (54 settings), :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>` (64 settings)
 
 .. _validation-rule-spartacus-geometry:
 
@@ -262,13 +317,51 @@ SPARTACUS geometry
 
 *Applies when:* SPARTACUS active.
 
-Check the radiation domain, combined occupancy and vegetation canopy.
+Check the layer boundaries, the content of each layer and the canopy.
+
+In ``vertical_layers``, ``height`` must start at 0, and each boundary must
+lie above the one before it. No entry of ``veg_frac`` may be below 0
+(#3081). In every SPARTACUS layer that contains buildings (``building_frac``
+above 0), ``building_scale`` must be above zero. In every layer that
+contains vegetation (``veg_frac`` above 0), ``veg_scale`` must be above
+zero (#3148). Buildings and trees must fit below the top of the layers, the
+building and vegetation fractions of a layer must not exceed 1 together,
+and vegetation must reach the lowest layer and end at the layer that holds
+the tallest tree.
+
+- EHC storage heat without SPARTACUS does not read these arrays.
+- A null, a text that is no number or an array of the wrong length is left
+  to ``vertical_layer_dimensions``.
+- An omitted array is judged at its schema default.
 
 .. container:: rulebook-refs
 
-   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`spartacus.fraction_sum`, :term:`spartacus.ground_veg_missing`, :term:`spartacus.height_exceeds_domain`, :term:`spartacus.veg_above_canopy`
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`spartacus.fraction_sum`, :term:`spartacus.ground_veg_missing`, :term:`spartacus.height_exceeds_domain`, :term:`spartacus.veg_above_canopy`, :term:`value.out_of_range`, :term:`value.wrong_order`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`sites[*].properties.building_archetype.archetype_height <archetypeproperties.archetype_height>`, :input:option:`sites[*].properties.land_cover.bldgs.bldgh <bldgsproperties.bldgh>`, :input:option:`sites[*].properties.land_cover.dectr.height_deciduous_tree <dectrproperties.height_deciduous_tree>`, :input:option:`sites[*].properties.land_cover.evetr.height_evergreen_tree <evetrproperties.height_evergreen_tree>`, :input:option:`sites[*].properties.vertical_layers <siteproperties.vertical_layers>` (5 settings)
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`sites[*].properties.building_archetype.archetype_height <archetypeproperties.archetype_height>`, :input:option:`sites[*].properties.land_cover.bldgs.bldgh <bldgsproperties.bldgh>`, :input:option:`sites[*].properties.land_cover.dectr.height_deciduous_tree <dectrproperties.height_deciduous_tree>`, :input:option:`sites[*].properties.land_cover.evetr.height_evergreen_tree <evetrproperties.height_evergreen_tree>`, :input:option:`sites[*].properties.vertical_layers <siteproperties.vertical_layers>` (6 settings)
+
+.. _validation-rule-stebbs-blocks-present:
+
+STEBBS blocks present
+---------------------
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``stebbs_blocks_present``
+
+*Applies when:* STEBBS active, or implicit EHC reads the initial indoor temperature.
+
+Require a ``stebbs`` and a ``building_archetype`` block at every site.
+
+When STEBBS is off but the EHC storage heat scheme uses the indoor air
+temperature as its boundary, every site needs a ``stebbs`` block whose
+initial indoor air temperature is a finite number.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`model.physics.ehc_surface_coupling <modelphysics.ehc_surface_coupling>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>`, :input:option:`sites[*].properties.stebbs.temperature_air_indoor_initial <stebbsproperties.temperature_air_indoor_initial>`
 
 .. _validation-rule-ten-minute-profile-keys:
 
@@ -287,72 +380,6 @@ Require unambiguous 10-minute step keys even in inactive profiles.
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`model.physics.stebbs.setpoint <stebbsphysics.setpoint>`, :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>` (6 settings), :input:option:`sites[*].properties.stebbs.profile_appliance.working_day <tenminuteprofile.working_day>`, :input:option:`sites[*].properties.stebbs.profile_appliance.holiday <tenminuteprofile.holiday>`, :input:option:`sites[*].properties.stebbs.profile_flow_hot_water.working_day <tenminuteprofile.working_day>`, :input:option:`sites[*].properties.stebbs.profile_flow_hot_water.holiday <tenminuteprofile.holiday>`
 
-.. _validation-rule-stebbs-ten-minute-profiles-complete:
-
-Complete ten-minute profiles
-----------------------------
-
-.. container:: rulebook-meta
-
-   :bdg-warning:`Experimental; Errors block public mode and warn in dev mode.`  Rule ID: ``stebbs_ten_minute_profiles_complete``
-
-*Applies when:* STEBBS active.
-
-Require 144 finite values on both days of each consumed profile.
-
-A supplied non-null profile that is not a mapping (such as ``[]``) is
-reported here once. An explicit ``null`` profile is left to
-``stebbs_required_parameters``, and any non-mapping scheduled setpoint
-profile to ``setpoint``, so each malformed container gives one finding.
-
-.. container:: rulebook-refs
-
-   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`field.unknown`, :term:`profile.bad_keys`, :term:`profile.incomplete`, :term:`scheme.unknown_name`, :term:`value.invalid`, :term:`value.not_allowed`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
-
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`model.physics.stebbs.setpoint <stebbsphysics.setpoint>`, :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>` (6 settings), :input:option:`sites[*].properties.stebbs.profile_appliance.working_day <tenminuteprofile.working_day>`, :input:option:`sites[*].properties.stebbs.profile_appliance.holiday <tenminuteprofile.holiday>`, :input:option:`sites[*].properties.stebbs.profile_flow_hot_water.working_day <tenminuteprofile.working_day>`, :input:option:`sites[*].properties.stebbs.profile_flow_hot_water.holiday <tenminuteprofile.holiday>`
-
-.. _validation-rule-stebbs-required-parameters:
-
-Required STEBBS inputs
-----------------------
-
-.. container:: rulebook-meta
-
-   :bdg-warning:`Experimental; Errors block public mode and warn in dev mode.`  Rule ID: ``stebbs_required_parameters``
-
-*Applies when:* STEBBS active.
-
-Require consumed STEBBS inputs whose presence no other rule checks.
-
-Missing inputs such as ``depth_ground`` are reported even if the setpoint
-or capacitance option is invalid. Only checks that need the invalid
-option are skipped.
-
-.. container:: rulebook-refs
-
-   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
-
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.stebbs.capacitance <stebbsphysics.capacitance>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`sites[*].properties.stebbs <siteproperties.stebbs>` (54 settings), :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>` (64 settings)
-
-.. _validation-rule-stebbs-blocks-present:
-
-STEBBS blocks present
----------------------
-
-.. container:: rulebook-meta
-
-   :bdg-warning:`Experimental; Errors block public mode and warn in dev mode.`  Rule ID: ``stebbs_blocks_present``
-
-*Applies when:* STEBBS active, or implicit EHC reads the initial indoor temperature.
-
-Require both active STEBBS blocks, or the indoor temperature implicit EHC reads.
-
-.. container:: rulebook-refs
-
-   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
-
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`model.physics.ehc_surface_coupling <modelphysics.ehc_surface_coupling>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>`, :input:option:`sites[*].properties.stebbs.temperature_air_indoor_initial <stebbsproperties.temperature_air_indoor_initial>`
-
 .. _validation-rule-same-surface-property-uniform:
 
 Uniform wall and roof layers
@@ -360,11 +387,15 @@ Uniform wall and roof layers
 
 .. container:: rulebook-meta
 
-   :bdg-warning:`Experimental; Errors block public mode and warn in dev mode.`  Rule ID: ``same_surface_property_uniform``
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``same_surface_property_uniform``
 
 *Applies when:* STEBBS active and a same-surface switch enabled.
 
-Require uniform wall or roof layer values equal to the archetype.
+Require the same albedo or emissivity in all wall or roof layers and the archetype.
+
+For each ``same_albedo_*`` or ``same_emissivity_*`` switch that is on, all
+layers have one value, which equals the external reflectivity or emissivity
+of the wall or roof in the building archetype.
 
 .. container:: rulebook-refs
 
@@ -402,11 +433,10 @@ not stopped.
   non-positive ``archetype_height``, ``bldgh`` or tree height leaves that
   comparison out.
 - The tree comparison is left out when no layer holds vegetation:
-  ``spartacus.lowest_layer_mismatch`` reports a ``veg_frac`` written as
-  zeros, but not one left to its schema default of zeros. It is also left
-  out when the tree is above the whole domain (``spartacus_geometry``
-  reports that). Trees below the vegetated layers are reported by
-  ``spartacus_geometry``.
+  ``spartacus.lowest_layer_mismatch`` reports a ``veg_frac`` of zeros,
+  written or left to its schema default. It is also left out when the
+  tree is above the whole domain (``spartacus_geometry`` reports that).
+  Trees below the vegetated layers are reported by ``spartacus_geometry``.
 - Where a field holds a value it never allows (a wrong type, a null or a
   number, such as a null in ``building_frac`` or a ``bldgh`` of -999), the
   whole rule waits for that site until the value is corrected. An error
@@ -428,7 +458,7 @@ Clear unused setpoint inputs
 
 .. container:: rulebook-meta
 
-   :bdg-info:`Advisory; Guidance only. Errors do not block either mode.` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --science-fixes apply.`  Rule ID: ``setpoint_cleanup``
+   :bdg-info:`Advisory; Guidance only. Errors do not block either mode.` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --accept or --science-fixes apply.`  Rule ID: ``setpoint_cleanup``
 
 *Applies when:* STEBBS active with unused setpoint scalars or profiles.
 
@@ -453,7 +483,7 @@ External heat capacity fix
 
 .. container:: rulebook-meta
 
-   :bdg-info:`Advisory; Guidance only. Errors do not block either mode.` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --science-fixes apply.`  Rule ID: ``rcmethod_capacity_fix``
+   :bdg-info:`Advisory; Guidance only. Errors do not block either mode.` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --accept or --science-fixes apply.`  Rule ID: ``rcmethod_capacity_fix``
 
 *Applies when:* STEBBS active and capacitance is default.
 
@@ -525,7 +555,7 @@ Unused window or external-wall inputs
 
 .. container:: rulebook-meta
 
-   :bdg-info:`Advisory; Guidance only. Errors do not block either mode.` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --science-fixes apply.`  Rule ID: ``wwr_wall_window_cleanup``
+   :bdg-info:`Advisory; Guidance only. Errors do not block either mode.` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --accept or --science-fixes apply.`  Rule ID: ``wwr_wall_window_cleanup``
 
 *Applies when:* STEBBS active with WWR == 0 or WWR == 1.
 

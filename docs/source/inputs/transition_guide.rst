@@ -969,19 +969,20 @@ On a dev15 installation, a file already at ``2026.6.dev15`` needs no
 migration, and ``suews schema migrate`` writes no copy; validate ``site.yml``
 directly. The validation command checks current water-routing,
 radiation-memory, continuation-state and drainage requirements (along with
-any later-schema checks on newer installations). Explicitly selecting an older
-``--schema-version`` on the validation command checks the saved JSON Schema
-structure. A missing active runoff fraction, for example, can pass that
-historical structure check and fail model validation after migration.
+any later-schema checks on newer installations). It always checks against the
+installed schema: a file labelled with an older version is converted in memory
+first, and then gets the same checks. If it cannot be converted, the report says
+why. A missing active runoff fraction, for example, is reported for the older
+file as it is for a current one; ``suews schema migrate`` stops at the same fault
+and writes no copy.
 
 Migration preserves supplied coefficients, including legacy ``storedrainprm``
 input and reference metadata. For a declared equation 1, 2 or 3, a missing or
 null required coefficient stops migration with its path: supply the input and
 retry. When the entire block is absent, migration preserves that omission, and
-the ``suews validate --dry-run`` command above reports the missing block; only a
-check against an older ``--schema-version`` can pass. Before running that site,
-supply ``storage_drain_params`` on each active non-water surface. Supplied
-malformed values remain subject to load-time validation.
+the ``suews validate --dry-run`` command above reports the missing block. Before
+running that site, supply ``storage_drain_params`` on each active non-water
+surface. Supplied malformed values remain subject to load-time validation.
 
 .. _schema_dev12_water_routing:
 

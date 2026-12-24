@@ -72,7 +72,7 @@ def judge_model(config: "SUEWSConfig", rule_ids: Collection[str]) -> list[RuleFi
             rule_id=result.rule_id,
             code=result.code,
             message=result.message,
-            path=result.parameter,
+            path=result.path or result.parameter,
             site_index=result.site_index,
         )
         for result in results

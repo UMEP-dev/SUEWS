@@ -572,9 +572,9 @@ def _enable_stebbs_same_emissivity_checked(data: dict[str, Any]) -> None:
     _physics(data)["stebbs"]["same_emissivity_roof"] = {"value": "enabled"}
 
 
-def _non_binary_hot_water_profile(data: dict[str, Any]) -> None:
+def _hot_water_share_above_one(data: dict[str, Any]) -> None:
     profile = _props(data)["stebbs"]["profile_flow_hot_water"]["working_day"]
-    profile[next(iter(profile))] = 0.5
+    profile[next(iter(profile))] = 1.5
 
 
 def _internal_shading_out_of_range(data: dict[str, Any]) -> None:
@@ -1367,7 +1367,9 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         off=(_disable_stebbs,),
     ),
     "stebbs_blocks_present": RuleCaseSpec(
-        reports=_run_in_memory(_set(("stebbs",), None, _props), stebbs=True, kwargs={"mode": "public"}),
+        reports=_run_in_memory(
+            _set(("building_archetype",), None, _props), stebbs=True, kwargs={"mode": "public"}
+        ),
         severity="ERROR",
         code="field.needed_by_scheme",
         verdict="cannot_run",
@@ -1419,9 +1421,9 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         off=(_unchecked_albedo, _disable_stebbs),
     ),
     "stebbs_props": RuleCaseSpec(
-        reports=_run_in_memory(_non_binary_hot_water_profile, stebbs=True),
+        reports=_run_in_memory(_hot_water_share_above_one, stebbs=True),
         severity="ERROR",
-        code="value.not_allowed",
+        code="value.out_of_range",
         verdict="cannot_run",
         yaml_path="sites[0].properties.stebbs.profile_flow_hot_water.working_day.1",
         applies_quiet=_QUIET_STEBBS,

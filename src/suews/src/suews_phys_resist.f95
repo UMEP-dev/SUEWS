@@ -64,7 +64,7 @@ CONTAINS
       ! To Do:
       !       - Check whether the 10 s m-1 lower limit is suitable over a range of z0.
       ! There is no upper limit: (z-d)/L is bounded in cal_Stab, and the outer loop
-      ! relaxes (z-d)/L between passes (relax_zl), so RA needs no cap to converge.
+      ! relaxes (z-d)/L between passes (relax_pass), so RA needs no cap to converge.
       ! OUTPUT: RA - Aerodynamic resistance [s m^-1]
       ! INPUT:  AerodynamicResistanceMethod = Method to calculate RA
       !         StabilityMethod = defines the method to calculate atmospheric stability

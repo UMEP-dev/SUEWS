@@ -120,7 +120,16 @@ class LayerSite:
         """Apply a geometry default only when the key is absent."""
         if not isinstance(self.props.get("vertical_layers", {}), Mapping):
             return None
+        if field == "veg_ext" and field not in self.vertical:
+            # The model gives an omitted ``veg_ext`` one entry per layer. An
+            # unusable count is reported by its own check.
+            count = self.count
+            return _ARRAYS[field][:1] * (count if valid_count(count) else 3)
         return _value(self.vertical.get(field, _ARRAYS[field]))
+
+    def first(self, field: str) -> float | None:
+        """Return the lowest layer's entry of a vertical array as a number."""
+        return next((self.number(v) for v in _items(self.array(field))), None)
 
     def layer_count_input(self, field: str) -> Any:
         """Only documents may wrap a layer count in a value mapping."""
@@ -522,6 +531,7 @@ def building_height(site: LayerSite, *, stebbs: bool) -> list[Finding]:
         or n < 1
         or n >= len(heights)
         or (top := site.number(heights[n])) is None
+        or layer_boundaries(site)  # The top is then no height to compare with.
     ):
         return []
     inputs = {"land_cover.bldgs.bldgh": _block(site.cover.get("bldgs")).get("bldgh")}
@@ -541,13 +551,57 @@ def building_height(site: LayerSite, *, stebbs: bool) -> list[Finding]:
     ]
 
 
+def layer_boundaries(site: LayerSite) -> list[Finding]:
+    """Boundaries start at the ground and rise, so every layer has a thickness."""
+    path = "vertical_layers.height"
+    heights = [site.number(v) for v in _items(site.array("height"))]
+    if not heights or site.count is None or len(heights) != site.count + 1:
+        return []  # ``dimensions`` reports the length.
+    faults = []
+    if heights[0] is not None and heights[0] != 0:
+        faults.append((
+            f"{path}[0] ({heights[0]}) must be 0, the ground",
+            "value.out_of_range",
+        ))
+    for i, (below, above) in enumerate(pairwise(heights), 1):
+        if below is not None and above is not None and above <= below:
+            faults.append((
+                f"{path}[{i}] ({above}) must be above {path}[{i - 1}] ({below})",
+                "value.wrong_order",
+            ))
+    return [
+        Finding(f"properties.{path}", f"{site.name}: {fault}", code)
+        for fault, code in faults
+    ]
+
+
+def _negative_vegetation(site: LayerSite) -> dict[int, float]:
+    """Return the ``veg_frac`` entries below 0, by layer.
+
+    Empty for an array of the wrong length, whose entries belong to no layer.
+    """
+    veg = _items(site.array("veg_frac"))
+    if len(veg) != site.count:
+        return {}
+    numbers = ((i, site.number(v)) for i, v in enumerate(veg))
+    return {i: v for i, v in numbers if v is not None and v < 0}
+
+
 def fractions(site: LayerSite) -> list[Finding]:
-    """Check joint occupancy and the trunk fraction below upper vegetation."""
+    """Check each layer's occupancy and the trunk fraction below upper vegetation."""
     veg = site.array("veg_frac")
     if not isinstance(veg, (list, tuple)):
         return []
-    findings = []
     path = "properties.vertical_layers.veg_frac"
+    negative = _negative_vegetation(site)
+    findings = [
+        Finding(
+            path,
+            f"{site.name}: vertical_layers.veg_frac[{i}] ({number}) must not be below 0",
+            "value.out_of_range",
+        )
+        for i, number in negative.items()
+    ]
     buildings = site.array("building_frac")
     if isinstance(buildings, (list, tuple)):
         for i, (b, v) in enumerate(zip_longest(buildings, veg, fillvalue=0.0)):
@@ -563,6 +617,7 @@ def fractions(site: LayerSite) -> list[Finding]:
     if (
         any((site.number(v) or 0.0) > _TOL for v in veg[1:])
         and (site.number(veg[0]) or 0.0) <= _TOL
+        and 0 not in negative
     ):
         findings.append(
             Finding(
@@ -572,6 +627,44 @@ def fractions(site: LayerSite) -> list[Finding]:
             )
         )
     return findings
+
+
+def _unusable_scales(site: LayerSite, kind: str) -> dict[int, tuple[float, float]]:
+    """Return fraction and scale, by layer, where a filled layer has no scale above 0.
+
+    An entry that is missing or no number is left to the checks of length and
+    type, and one above ``nlayer`` belongs to no layer.
+    """
+    fractions = [site.number(v) for v in _items(site.array(f"{kind}_frac"))]
+    scales = [site.number(v) for v in _items(site.array(f"{kind}_scale"))]
+    return {
+        i: (fraction, scale)
+        for i, (fraction, scale) in enumerate(zip(fractions, scales))
+        if (site.count is None or i < site.count)
+        and fraction is not None
+        and scale is not None
+        and fraction > 0
+        and scale <= 0
+    }
+
+
+def layer_scales(site: LayerSite) -> list[Finding]:
+    """A layer that holds buildings, or vegetation, has a scale above 0 for them.
+
+    SPARTACUS divides the fraction by the scale to get the length of the walls
+    or the crown edges.
+    """
+    return [
+        Finding(
+            f"properties.vertical_layers.{kind}_scale",
+            f"{site.name}: vertical_layers.{kind}_scale[{i}] ({scale}) must be above "
+            f"0, because layer {i + 1} holds {content} "
+            f"(vertical_layers.{kind}_frac[{i}] is {fraction})",
+            "value.out_of_range",
+        )
+        for kind, content in (("building", "buildings"), ("veg", "vegetation"))
+        for i, (fraction, scale) in _unusable_scales(site, kind).items()
+    ]
 
 
 _TREE_HEIGHTS = (
@@ -588,7 +681,7 @@ def canopy(site: LayerSite) -> list[Finding]:
         if (h := site.number(_block(site.cover.get(key)).get(field))) is not None
     ]
     heights = [site.number(v) for v in _items(site.array("height"))]
-    if not trees or len(heights) < 2 or None in heights:
+    if not trees or len(heights) < 2 or None in heights or layer_boundaries(site):
         return []
     tallest = max(trees)
     start = next((i for i, h in enumerate(heights[1:], 1) if tallest <= h), None)
@@ -601,9 +694,16 @@ def canopy(site: LayerSite) -> list[Finding]:
             )
         ]
     findings = []
+    # ``fractions`` and ``layer_scales`` report these.
+    reported = {
+        "veg_frac": _negative_vegetation(site),
+        "veg_scale": _unusable_scales(site, "veg"),
+    }
     for field in ("veg_scale", "veg_frac"):
         values = _items(site.array(field))
         for i in range(start, min(len(heights) - 1, len(values))):
+            if i in reported[field]:
+                continue
             if (v := site.number(values[i])) is not None and abs(v) > _TOL:
                 findings.append(
                     Finding(
@@ -633,7 +733,7 @@ def _layer_numbers(site: LayerSite, field: str) -> list[float] | None:
     return values
 
 
-def _defaults_note(site: LayerSite, fields: tuple[str, ...]) -> str:
+def defaults_note(site: LayerSite, fields: tuple[str, ...]) -> str:
     """Name the vertical arrays the configuration leaves to the schema default."""
     omitted = [
         f"vertical_layers.{f}" for f in fields if site.omitted("vertical_layers", f)
@@ -697,7 +797,7 @@ def _building_profile(site: LayerSite, bldgh: float) -> list[Finding]:
     difference = abs(bldgh - implied)
     if difference <= _TOL:
         return []
-    note = _defaults_note(site, ("height", "building_frac"))
+    note = defaults_note(site, ("height", "building_frac"))
     return [
         Finding(
             "properties.land_cover.bldgs.bldgh",
@@ -756,7 +856,7 @@ def _tree_tops(site: LayerSite) -> list[Finding]:
         excess = tree - top
         if tree > domain or excess <= _TOL:
             continue
-        note = _defaults_note(site, ("height",))
+        note = defaults_note(site, ("height",))
         findings.append(
             Finding(
                 f"properties.land_cover.{surface}.{field}",
@@ -1117,7 +1217,8 @@ def thermal_issues(
                 THERMAL_LAYER_FIELDS
                 if require_all
                 else THERMAL_LAYER_DIAGNOSTIC_FIELDS,
-                required=require_all and ehc_on,
+                # The building arrays of DyOHM have a rule of their own.
+                required=require_all and (ehc_on or surf_name != "bldgs"),
                 all_finite=ehc_on,
                 dyohm=(
                     not site.strict

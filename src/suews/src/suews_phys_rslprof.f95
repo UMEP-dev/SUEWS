@@ -5,7 +5,7 @@ MODULE module_phys_rslprof
    USE module_util_meteo, ONLY: RH2qa, qa2RH
    USE module_ctrl_const_allocate, ONLY: &
       nsurf, BldgSurf, ConifSurf, DecidSurf, ncolumnsDataOutRSL
-   USE module_ctrl_const_physconst, ONLY: eps_fp
+   USE module_ctrl_const_physconst, ONLY: eps_fp, C2K, SBConst
    USE module_ctrl_const_options, ONLY: RSL_METHOD_MOST, RSL_METHOD_HF08, RSL_METHOD_VARIABLE
    USE module_ctrl_error_state, ONLY: set_supy_error, supy_error_flag
    USE module_ctrl_type, ONLY: error_state
@@ -15,7 +15,7 @@ MODULE module_phys_rslprof
 
    INTEGER, PARAMETER :: nz = 30 ! number of levels 10 levels in canopy plus 20 (3 x Zh) above the canopy
    REAL(KIND(1D0)), PARAMETER :: ZH_MIN = 2.0D0 ! minimum effective canopy height used in RSL module [m]
-   REAL(KIND(1D0)), PARAMETER :: T2_DEPARTURE_LIMIT = 20.0D0 ! 2 m air temperature further than this from the forcing is implausible [degC]
+   REAL(KIND(1D0)), PARAMETER :: T2_DEPARTURE_MAX = 20.0D0 ! T2 further than this from the forcing is implausible in any weather [degC]
 
 CONTAINS
 
@@ -273,6 +273,10 @@ CONTAINS
             avU1 => forcing%U, &
             avRH => forcing%RH, &
             Press_hPa => forcing%pres, &
+            ldown => heatState%l_down, &
+            vpd_hPa => atmState%vpd_hPa, &
+            s_hPa => atmState%s_hPa, &
+            psyc_hPa => atmState%psyc_hPa, &
             RA_h => atmState%RA_h, &
             avdens => atmState%av_density, &
             avcp => atmState%av_cp, &
@@ -528,12 +532,13 @@ CONTAINS
             END IF
             ! get relative humidity:
             RH2 = qa2RH(q2_gkg, press_hPa, T2_C)
-            ! No ordinary weather puts T2 this far from the forcing: a step that gets
-            ! there has gone wrong upstream, whatever scheme caused it (gh#3125)
-            IF (ABS(T2_C - Temp_C) > T2_DEPARTURE_LIMIT) THEN
+            ! T2 further from the forcing than the weather can explain points to a
+            ! fault upstream, whatever scheme caused it (gh#3125, gh#3164)
+            IF (is_T2_implausible( &
+                T2_C, Temp_C, avU1, ldown, vpd_hPa, s_hPa, psyc_hPa, avdens, avcp)) THEN
                CALL modState%errorstate%report( &
-                  message='T2 is more than 20 degC away from the forcing air temperature; '// &
-                  'results of this timestep are implausible', &
+                  message='T2 is further from the forcing air temperature than the wind, radiation and '// &
+                  'humidity of this timestep normally explain; check its results', &
                   location='RSLProfile', is_fatal=.FALSE.)
             END IF
             ! get wind speed and air temp at half building height
@@ -544,6 +549,53 @@ CONTAINS
       END ASSOCIATE
 
    END SUBROUTINE RSLProfile
+
+   ELEMENTAL FUNCTION is_T2_implausible( &
+      T2_C, Temp_C, avU1, ldown, vpd_hPa, s_hPa, psyc_hPa, avdens, avcp) RESULT(implausible)
+      ! Whether T2 is further from the forcing air temperature than the weather
+      ! of this timestep can explain (gh#3164).
+      ! The limit for a cold T2 uses forcing quantities only: modelled fluxes are
+      ! wrong in the same steps as T2, so a limit built on them would rise with
+      ! the fault. Its constants are a choice, not a published result: they keep
+      ! valid configurations free of warnings and still catch most faulty steps.
+      ! The limit for a warm T2 is fixed, because the weather does not bound it:
+      ! converged runs of deep, dense canopies keep their heat, also at night, and
+      ! reach more than 10 degC above the forcing.
+      IMPLICIT NONE
+
+      REAL(KIND(1D0)), INTENT(in) :: T2_C ! modelled 2 m air temperature [degC]
+      REAL(KIND(1D0)), INTENT(in) :: Temp_C ! forcing air temperature [degC]
+      REAL(KIND(1D0)), INTENT(in) :: avU1 ! forcing wind speed [m s-1]
+      REAL(KIND(1D0)), INTENT(in) :: ldown ! incoming longwave radiation, a missing-value code (-999) where net radiation is observed [W m-2]
+      REAL(KIND(1D0)), INTENT(in) :: vpd_hPa ! vapour pressure deficit [hPa]
+      REAL(KIND(1D0)), INTENT(in) :: s_hPa ! slope of the saturation vapour pressure curve [hPa K-1]
+      REAL(KIND(1D0)), INTENT(in) :: psyc_hPa ! psychrometric constant [hPa K-1]
+      REAL(KIND(1D0)), INTENT(in) :: avdens ! air density [kg m-3]
+      REAL(KIND(1D0)), INTENT(in) :: avcp ! specific heat of air [J kg-1 K-1]
+      LOGICAL :: implausible
+
+      REAL(KIND(1D0)), PARAMETER :: MARGIN_COLD = 4.0D0 ! allowed in any weather [degC]
+      REAL(KIND(1D0)), PARAMETER :: UPTAKE_GROUND = 100.0D0 ! heat that cold ground and buildings may draw [W m-2]
+      REAL(KIND(1D0)), PARAMETER :: COEF_HEAT = 0.005D0 ! bulk transfer coefficient of heat [-]
+      REAL(KIND(1D0)), PARAMETER :: U_CALM = 2.0D0 ! stands for free convection in still air [m s-1]
+
+      REAL(KIND(1D0)) :: heat_loss ! heat lost per degree by turbulence and longwave radiation [W m-2 K-1]
+      REAL(KIND(1D0)) :: cooling_ground, cooling_longwave, cooling_evap ! [degC]
+      REAL(KIND(1D0)) :: limit_cold ! plausible departure below the forcing [degC]
+
+      heat_loss = avdens*avcp*COEF_HEAT*MAX(avU1, U_CALM) + 4.0D0*SBConst*(Temp_C + C2K)**3
+      cooling_ground = UPTAKE_GROUND/heat_loss ! as in warm air that arrives over cold ground
+      IF (IEEE_IS_NAN(ldown) .OR. ldown <= 0.0D0) THEN
+         cooling_longwave = T2_DEPARTURE_MAX ! sky unknown: only the fixed limit holds
+      ELSE
+         cooling_longwave = MAX(SBConst*(Temp_C + C2K)**4 - ldown, 0.0D0)/heat_loss
+      END IF
+      cooling_evap = MAX(vpd_hPa, 0.0D0)/(s_hPa + psyc_hPa) ! wet-bulb depression, linearised
+
+      limit_cold = MIN(MARGIN_COLD + cooling_ground + cooling_longwave + cooling_evap, T2_DEPARTURE_MAX)
+      implausible = T2_C - Temp_C > T2_DEPARTURE_MAX .OR. Temp_C - T2_C > limit_cold
+
+   END FUNCTION is_T2_implausible
 
    FUNCTION interp_z(z_x, z, v, errorState) RESULT(v_x)
 

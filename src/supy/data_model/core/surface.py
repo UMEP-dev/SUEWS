@@ -91,6 +91,10 @@ from .type import SurfaceType
 
 from .hydro import WaterDistribution, StorageDrainParams
 
+#: Largest frontal area index [-] of buildings or trees, far above any real site.
+#: At 1e6 the roughness sublayer schemes stop the run with code 112 (gh#3115).
+FRONTAL_AREA_INDEX_MAX = 10.0
+
 
 # -- BuildingLayer facet split (gh#2085) -------------------------------------
 #
@@ -1651,6 +1655,7 @@ class BldgsProperties(
     _surface_type: Literal[SurfaceType.BLDGS] = SurfaceType.BLDGS
     faibldg: Optional[FlexibleRefValue(float)] = Field(
         ge=0,
+        le=FRONTAL_AREA_INDEX_MAX,
         default=None,
         description="Frontal area index of buildings",
         json_schema_extra={
@@ -1880,6 +1885,8 @@ class WallLayer(BuildingLayer):
 
 # Number of roof and wall facets in the default ``VerticalLayers`` lists.
 DEFAULT_FACET_LAYER_COUNT = 3
+#: ``veg_ext`` value that takes the extinction coefficient from the leaf area index.
+VEG_EXT_FROM_LAI = -999.0
 
 
 class VerticalLayers(DataModelBase):
@@ -2049,6 +2056,26 @@ class VerticalLayers(DataModelBase):
         )
         return inst
 
+    def veg_ext_by_layer(self) -> Any:
+        """Return ``veg_ext`` as the model reads it: one entry per layer when omitted.
+
+        The declared default cannot follow ``nlayer``, and a filled-in list on
+        the site would pass for one the user gave (gh#3190). So the entries are
+        made where the list is read: the layer checks, ``df_state`` and the
+        YAML handed on. A list that was given or edited is returned as it is.
+        """
+        nlayer = self.nlayer.value if isinstance(self.nlayer, RefValue) else self.nlayer
+        if (
+            "veg_ext" in self.model_fields_set
+            or not isinstance(self.veg_ext, list)
+            or any(value != VEG_EXT_FROM_LAI for value in self.veg_ext)
+            or not isinstance(nlayer, int)
+            or isinstance(nlayer, bool)
+            or not 1 <= nlayer <= 15
+        ):
+            return self.veg_ext
+        return [VEG_EXT_FROM_LAI] * nlayer
+
     @field_serializer("nlayer", "ndepth", mode="wrap")
     def _serialise_vl_int(
         self, value: Any, handler: Any, info: SerializationInfo
@@ -2082,8 +2109,10 @@ class VerticalLayers(DataModelBase):
     ) -> Any:
         if value is None:
             return None
-        inner = value.value if isinstance(value, RefValue) else value
         field_name = getattr(info, "field_name", "")
+        if field_name == "veg_ext":
+            value = self.veg_ext_by_layer()
+        inner = value.value if isinstance(value, RefValue) else value
         inactive = (
             not self._is_vertical_layers_active()
             if field_name in type(self)._VL_GEOMETRY_LIST_FIELDS
@@ -2304,7 +2333,7 @@ class VerticalLayers(DataModelBase):
         json_schema_extra={"unit": "1", "display_name": "Vegetation Scale"},
     )
     veg_ext: FlexibleRefValue(List[float]) = Field(
-        default=[-999.0, -999.0, -999.0],
+        default=[VEG_EXT_FROM_LAI] * 3,
         description=(
             "Optional vegetation extinction coefficient override in each "
             "SPARTACUS vertical layer; -999 derives from LAI"
@@ -2463,7 +2492,9 @@ class VerticalLayers(DataModelBase):
             "building_frac",
             "building_scale",
         ):
-            field_val = getattr(self, var)
+            field_val = (
+                self.veg_ext_by_layer() if var == "veg_ext" else getattr(self, var)
+            )
             var_values = _pad_unread(
                 field_val.value if isinstance(field_val, RefValue) else field_val,
                 nlayer_val,
@@ -2561,7 +2592,7 @@ class VerticalLayers(DataModelBase):
             [
                 df.loc[grid_id, ("veg_ext", get_layer_index(i, nlayer))]
                 if ("veg_ext", get_layer_index(i, nlayer)) in df.columns
-                else -999.0
+                else VEG_EXT_FROM_LAI
                 for i in range(nlayer)
             ],
             sp_inactive,

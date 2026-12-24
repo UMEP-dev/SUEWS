@@ -17,10 +17,22 @@ MODULE module_phys_atmmoiststab
    REAL(KIND(1D0)), PARAMETER :: neut_limit = 1.E-4 !Limit for neutral stability
    REAL(KIND(1D0)), PARAMETER :: k = 0.4 !Von Karman's contant
    REAL(KIND(1D0)), PARAMETER :: grav = 9.80665 !g - gravity - physics today august 1987
-   ! Under-relaxation of (z-d)/L between outer surface-temperature passes
-   REAL(KIND(1D0)), PARAMETER :: ZL_RELAX = 0.3D0 ! factor for the first passes [-]
-   INTEGER, PARAMETER :: ZL_RELAX_PASSES = 10 ! passes at the full factor [-]
-   REAL(KIND(1D0)), PARAMETER :: ZL_RELAX_DECAY = 0.7D0 ! per-pass decay after that [-]
+   ! Under-relaxation of (z-d)/L and w_f between outer surface-temperature passes
+   REAL(KIND(1D0)), PARAMETER :: PASS_RELAX = 0.3D0 ! factor at the start of a timestep [-]
+   REAL(KIND(1D0)), PARAMETER :: PASS_RELAX_SHRINK = 0.7D0 ! applied each time the change turns round [-]
+
+   REAL(KIND(1D0)), PARAMETER :: ZL_WRONG_SIDE = 0.01D0 ! change in (z-d)/L that counts when its sign flips [-]
+
+   ! Damping of one quantity within a timestep; the caller owns it and starts every
+   ! timestep from the defaults
+   TYPE :: dts_pass_damping
+      REAL(KIND(1D0)) :: factor = PASS_RELAX ! part of the change that is taken [-]
+      REAL(KIND(1D0)) :: change = 0.0D0 ! new minus previous value in the last pass
+   END TYPE dts_pass_damping
+   TYPE :: dts_stability_damping
+      TYPE(dts_pass_damping) :: zl ! (z-d)/L [-]
+      TYPE(dts_pass_damping) :: w_f ! free-convection velocity [m s-1]
+   END TYPE dts_stability_damping
 
    ! (z-d)/L solve in cal_Stab (#1962)
    REAL(KIND(1D0)), PARAMETER :: ZL_STABLE_MAX = 0.5D0 ! stable clip [-]
@@ -32,8 +44,8 @@ MODULE module_phys_atmmoiststab
    REAL(KIND(1D0)), PARAMETER :: ZL_NEUTRAL = 1.0D-12 ! |(z-d)/L| treated as neutral [-]
 
 CONTAINS
-   PURE FUNCTION relax_zl(zl_prev, zl_new, i_pass) RESULT(zl_relaxed)
-      ! Under-relaxed (z-d)/L for the next outer surface-temperature pass.
+   PURE SUBROUTINE relax_pass(value_prev, value_new, damping, value_relaxed)
+      ! Under-relaxed (z-d)/L or w_f for the next outer surface-temperature pass.
       ! Fed straight back, the flux -> (z-d)/L -> RA -> QE -> residual QH map can
       ! two-cycle near QH = 0 (one pass unstable, the next on the stable clip),
       ! most often on near-neutral nights. Moving only part of the way towards
@@ -41,19 +53,35 @@ CONTAINS
       ! a fixed point here.
       ! Near the stable fold the solve itself jumps (from a small (z-d)/L to the
       ! clip as the downward flux grows), and there may be no consistent value
-      ! to converge to: a fixed factor then keeps stepping across the jump. After
-      ! ZL_RELAX_PASSES passes the factor therefore decays geometrically, so the
-      ! iterate settles at the jump instead of cycling to the pass limit.
-      REAL(KIND(1D0)), INTENT(IN) :: zl_prev ! (z-d)/L used in the previous pass [-]
-      REAL(KIND(1D0)), INTENT(IN) :: zl_new ! (z-d)/L from this pass's solve [-]
-      INTEGER, INTENT(IN) :: i_pass ! outer pass number within the timestep [-]
-      REAL(KIND(1D0)) :: zl_relaxed
-      REAL(KIND(1D0)) :: alpha
+      ! to converge to: a fixed factor then keeps stepping across the jump. The
+      ! factor therefore shrinks each time the new value lies on the other side of
+      ! the previous one than it did a pass before, so the iterate settles at the
+      ! jump. While it keeps moving one way the factor stays as it is: a small
+      ! factor would make the step small enough to pass the convergence test far
+      ! from the solution, even with (z-d)/L of the wrong sign for the heat flux.
+      REAL(KIND(1D0)), INTENT(IN) :: value_prev ! value used in the previous pass
+      REAL(KIND(1D0)), INTENT(IN) :: value_new ! value from this pass's heat flux
+      TYPE(dts_pass_damping), INTENT(INOUT) :: damping ! of this quantity in this timestep
+      REAL(KIND(1D0)), INTENT(OUT) :: value_relaxed
+      REAL(KIND(1D0)) :: change
 
-      alpha = ZL_RELAX
-      IF (i_pass > ZL_RELAX_PASSES) alpha = ZL_RELAX*ZL_RELAX_DECAY**(i_pass - ZL_RELAX_PASSES)
-      zl_relaxed = zl_prev + alpha*(zl_new - zl_prev)
-   END FUNCTION relax_zl
+      change = value_new - value_prev
+      IF (change*damping%change < 0.0D0) damping%factor = damping%factor*PASS_RELAX_SHRINK
+      damping%change = change
+      value_relaxed = value_prev + damping%factor*change
+   END SUBROUTINE relax_pass
+
+   PURE FUNCTION wrong_side_of_neutral(zl, damping) RESULT(is_wrong)
+      ! Whether the heat flux of the last pass asks for a (z-d)/L of the other sign
+      ! than the relaxed one, by more than an iterate that closes in on neutral does.
+      REAL(KIND(1D0)), INTENT(IN) :: zl ! relaxed (z-d)/L after this pass [-]
+      TYPE(dts_pass_damping), INTENT(IN) :: damping ! of (z-d)/L after this pass
+      LOGICAL :: is_wrong
+      REAL(KIND(1D0)) :: zl_solved
+
+      zl_solved = zl + (1.0D0 - damping%factor)*damping%change
+      is_wrong = zl*zl_solved < 0.0D0 .AND. ABS(damping%change) > ZL_WRONG_SIDE
+   END FUNCTION wrong_side_of_neutral
 
    PURE FUNCTION free_convection_velocity(qh_kin, Temp_C, zzd) RESULT(w_f)
       ! Free-convection velocity scale w_f = (g/T H zzd)**(1/3) [m s-1].
@@ -67,24 +95,25 @@ CONTAINS
       w_f = (MAX(0.0D0, grav/(Temp_C + C2K)*qh_kin*zzd))**(1.0D0/3.0D0)
    END FUNCTION free_convection_velocity
 
-   PURE FUNCTION relax_free_convection(w_f_prev, w_f_new, i_pass, apply_relaxation) RESULT(w_f)
+   PURE SUBROUTINE relax_free_convection(w_f_prev, w_f_new, i_pass, apply_relaxation, damping, w_f)
       ! w_f for this outer pass. w_f responds to the pass heat flux as QH**(1/3),
       ! whose slope is unbounded as QH -> 0+, so fed straight back it can
       ! two-cycle across QH = 0 on weak-flux steps. It is therefore under-relaxed
-      ! with the (z-d)/L schedule (relax_zl is a plain affine relaxation); the
-      ! first pass of a timestep and an unrelaxed call take the new value as it is.
+      ! like (z-d)/L, with a factor of its own; the first pass of a timestep and an
+      ! unrelaxed call take the new value as it is.
       REAL(KIND(1D0)), INTENT(IN) :: w_f_prev ! w_f accepted on the previous pass [m s-1]
       REAL(KIND(1D0)), INTENT(IN) :: w_f_new ! w_f from this pass's heat flux [m s-1]
       INTEGER, INTENT(IN) :: i_pass ! outer pass number within the timestep [-]
       LOGICAL, INTENT(IN) :: apply_relaxation ! .FALSE. for the undamped post-loop call
-      REAL(KIND(1D0)) :: w_f
+      TYPE(dts_pass_damping), INTENT(INOUT) :: damping ! of w_f in this timestep
+      REAL(KIND(1D0)), INTENT(OUT) :: w_f
 
       IF (apply_relaxation .AND. i_pass > 1) THEN
-         w_f = relax_zl(w_f_prev, w_f_new, i_pass)
+         CALL relax_pass(w_f_prev, w_f_new, damping, w_f)
       ELSE
          w_f = w_f_new
       END IF
-   END FUNCTION relax_free_convection
+   END SUBROUTINE relax_free_convection
 
 
    SUBROUTINE SUEWS_update_atmState(clock, forcing, modState)

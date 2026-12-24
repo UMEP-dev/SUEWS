@@ -812,6 +812,19 @@ def test_yaml_upgrade_chain_old_schema_to_legacy(
         df, "2016a", tmp_path, legacy_tables("2016a"), forward_converted("2016a")
     )
 
+    # The tables carry no thermal layers, so the converter writes its own. The
+    # release still gave open water the values of soil (gh#3149).
+    water = [
+        column
+        for column in df.columns
+        if column[0] in {"k_surf", "cp_surf"} and column[1].startswith("(6,")
+    ]
+    assert len(water) == 10
+    for column in water:
+        written = 0.57 if column[0] == "k_surf" else 4.188e6
+        assert (df2[column] == written).all()
+    df[water] = df2[water]
+
     unexpected = _df_state_diff_vars(df, df2) - _MLM_ALLOWED["2016a"]
     assert not unexpected, (
         "old-schema YAML -> current -> 2016a -> modern chain lost unexpected "

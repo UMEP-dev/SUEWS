@@ -8,7 +8,7 @@ memory with zero disk writes, executing the same Phase A (structural), Phase B
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from functools import partial
@@ -131,7 +131,12 @@ from .pipeline.report_schema import (
     public_yaml_path,
     rewrite_written_paths,
 )
-from .problem_codes import FIELD_MISSING, INTERNAL_ERROR, RULE_FAILED
+from .problem_codes import (
+    ABSENT_FIELD_CODES,
+    FIELD_MISSING,
+    INTERNAL_ERROR,
+    RULE_FAILED,
+)
 
 if TYPE_CHECKING:
     from ...util.converter.yaml_upgrade import NoReleaseFitsError
@@ -916,13 +921,14 @@ def _source_path(source: str | Path) -> Path:
     """Return the absolute path the loader opens for *source*.
 
     ``resolve()`` folds ``..`` and follows links. Where it cannot (a link
-    loop raises ``RuntimeError`` on Python 3.12 and ``OSError`` later), the
-    absolute path as given is used, so reading it reports why.
+    loop raises ``RuntimeError`` on Python 3.12 and ``OSError`` later, a NUL
+    character in the path ``ValueError``), the absolute path as given is used,
+    so reading it reports why.
     """
     path = Path(source)
     try:
         return path.resolve()
-    except (OSError, RuntimeError):
+    except (OSError, RuntimeError, ValueError):
         return path.absolute()
 
 
@@ -1111,7 +1117,7 @@ def _load_source_in_memory(
                 f"File is not valid UTF-8 text: {path} ({exc})",
                 "INVALID_YAML",
             )
-        except OSError as exc:
+        except (OSError, ValueError) as exc:  # ValueError: a NUL character in the path
             return None, path, _unreadable_file(
                 first_phase, path, str(exc), "FILE_READ_ERROR"
             )
@@ -2480,6 +2486,7 @@ def _run_phase_c_in_memory(
     check_missing_critical_physics: bool = False,
     source_label: str | None = None,
     written_switch_paths: Mapping[str, str] | None = None,
+    missing_paths: Collection[str] = (),
 ) -> PhaseReport:
     """Run single-pass Phase C Pydantic validation in memory."""
     result = phase_c.validate_phase_c(
@@ -2491,6 +2498,7 @@ def _run_phase_c_in_memory(
         source_label=source_label,
         _entry_prepared=True,
         _written_switch_paths=written_switch_paths,
+        _missing_paths=missing_paths,
     )
     return PhaseReport(
         phase="C",
@@ -3035,6 +3043,9 @@ class ValidationEngine:
             invalid_fields_out=phase_a_invalid_fields,
         )
         phases.append(phase_a_report)
+        if not isinstance(checked_data, Mapping):
+            # The later checks have nothing to read and would each report it again.
+            continue_on_error = False
         if want_document:
             document = render(
                 _render_structure_document,
@@ -3108,6 +3119,11 @@ class ValidationEngine:
                 check_missing_critical_physics=False,
                 source_label=source_label,
                 written_switch_paths=written_switch_paths,
+                missing_paths={
+                    issue.yaml_path
+                    for issue in phase_a_report.issues
+                    if issue.code in ABSENT_FIELD_CODES and issue.yaml_path
+                },
             )
             phases.append(phase_c_report)
             if _pre_merge_findings is not None:

@@ -2079,67 +2079,32 @@ def missing_setpoint_message(key: str) -> str:
 
 
 MISSING_ILLUMINANCE = "stebbs.threshold_lighting_illuminance must be provided when daylight_control is 1."
-_RCMETHOD_RULE_ID = "rcmethod"
 
 
-def _covered_missing_entry(
+def _reported_by_another_rule(
     key: str, capacitance: int | None, shading: int | None
-) -> tuple[str, str, str] | None:
-    """Return ``(rule_id, path, message)`` for inputs owned by other catalogue rules."""
-    if "setpoint_temperature_" in key and key.endswith("_air"):
-        return ("setpoint", f"building_archetype.{key}", missing_setpoint_message(key))
-    if key in STEBBS_SHADING_REQUIRED_MODES and shading in {1, 2}:
-        return (
-            "internal_shading",
-            f"stebbs.{key}",
-            f"{stebbs_shading_requirements(shading)[key]}.",
-        )
-    if key in _OUTER_FIELDS:
-        return (
-            _RCMETHOD_RULE_ID,
-            f"building_archetype.{key}",
-            f"{key} must be provided and non-null when rcmethod == 2.",
-        )
-    if capacitance == 1 and key.startswith("fraction_heat_capacity_"):
-        return (
-            _RCMETHOD_RULE_ID,
-            f"building_archetype.{key}",
-            f"{key} must be explicitly provided when rcmethod == 1.",
-        )
-    if key == "threshold_lighting_illuminance":
-        return (
-            "daylight_control",
-            "stebbs.threshold_lighting_illuminance",
-            MISSING_ILLUMINANCE,
-        )
-    return None
+) -> bool:
+    """Whether the setpoint, shading, capacitance or daylight rule names a missing *key*."""
+    return (
+        ("setpoint_temperature_" in key and key.endswith("_air"))
+        or (key in STEBBS_SHADING_REQUIRED_MODES and shading in {1, 2})
+        or key in _OUTER_FIELDS
+        or (capacitance == 1 and key.startswith("fraction_heat_capacity_"))
+        or key == "threshold_lighting_illuminance"
+    )
 
 
-def _unused_air_setpoints(setpoint: int | None) -> set[str]:
-    """Exclude both forms when the catalogue delegates to the setpoint rule."""
-    unused = set()
-    for mode in ("heating", "cooling"):
-        if setpoint is None or setpoint == 2:
-            unused.add(f"setpoint_temperature_{mode}_air")
-        if setpoint != 2:
-            unused.add(f"profile_setpoint_temperature_{mode}_air")
-    return unused
-
-
-def check_stebbs_required_findings(
+def check_stebbs_required(
     stebbs: Mapping[str, Any] | None,
     archetype: Mapping[str, Any] | None,
     *,
-    setpoint: int | None = 0,
     capacitance: int | None = None,
-    include_covered: bool = True,
-) -> list[tuple[str, str, str, str]]:
-    """Return ``(rule_id, path, message, code)`` for missing required STEBBS inputs.
+) -> tuple[str, str, str] | None:
+    """Return ``(path, message, code)`` naming the missing required inputs, or None.
 
-    *code* names the problem by the read condition of the missing field
-    (:func:`~..read_conditions.absent_field_code`); for the one finding that
-    lists several fields it is ``field.needed_by_scheme`` when any of them is
-    read only under a selected option.
+    An input whose absence another catalogue rule reports is left to that rule.
+    *code* is ``field.needed_by_scheme`` when any of the fields is read only
+    under a selected option (:func:`~..read_conditions.absent_fields_code`).
     """
     wwr = archetype.get("ratio_window_to_wall") if archetype is not None else None
     shading = stebbs.get("internal_shading") if stebbs is not None else None
@@ -2166,50 +2131,36 @@ def check_stebbs_required_findings(
             f"density_{facet}",
             f"specific_heat_capacity_{facet}",
         })
-    if stebbs is not None and stebbs.get("daylight_control") == 0:
-        excluded.add("threshold_lighting_illuminance")
     if shading in {0, 1, 2}:
         excluded.update(
             STEBBS_SHADING_REQUIRED_MODES.keys()
             - stebbs_shading_requirements(shading).keys()
         )
-    excluded.update(_unused_air_setpoints(setpoint))
 
-    required = list(ARCHETYPE_REQUIRED_PARAMS)
-    if capacitance is None and not include_covered:
+    if capacitance is None:
         excluded.add("fraction_heat_capacity_wall_external")
-    elif capacitance == 1:
-        required.append("fraction_heat_capacity_roof_external")
     elif capacitance == 2:
-        # Both outer layers and wall bulk inputs are consumed even at WWR = 1.
-        required.extend(_OUTER_FIELDS)
+        # The wall bulk inputs are consumed even at WWR = 1.
         excluded.difference_update(STEBBS_PARAMETERISED_WALL_BULK_REQUIRED)
 
-    missing: list[str] = []
-    missing_paths: list[str] = []
-    entries: list[tuple[str, str, str, str]] = []
-    for name, block, fields in (
-        ("stebbs", stebbs, STEBBS_REQUIRED_PARAMS),
-        ("building_archetype", archetype, required),
-    ):
-        if block is None:
-            continue
-        for key in fields:
-            if key in excluded or block.get(key) is not None:
-                continue
-            covered = _covered_missing_entry(key, capacitance, shading)
-            if covered is None:
-                missing.append(key)
-                missing_paths.append(f"{name}.{key}")
-            elif include_covered:
-                entries.append((*covered, absent_field_code(covered[1])))
-    if missing:
-        sections = {p.partition(".")[0] for p in missing_paths}
-        summary_path = next(iter(sections)) if len(sections) == 1 else "properties"
-        entries.append((
-            "stebbs_required_parameters",
-            summary_path,
-            f"Missing required STEBBS parameters: {', '.join(missing)} (required when STEBBS is enabled)",
-            absent_fields_code(missing_paths),
-        ))
-    return entries
+    missing = [
+        f"{name}.{key}"
+        for name, block, fields in (
+            ("stebbs", stebbs, STEBBS_REQUIRED_PARAMS),
+            ("building_archetype", archetype, ARCHETYPE_REQUIRED_PARAMS),
+        )
+        if block is not None
+        for key in fields
+        if key not in excluded
+        and block.get(key) is None
+        and not _reported_by_another_rule(key, capacitance, shading)
+    ]
+    if not missing:
+        return None
+    sections = {path.partition(".")[0] for path in missing}
+    names = ", ".join(path.partition(".")[2] for path in missing)
+    return (
+        sections.pop() if len(sections) == 1 else "properties",
+        f"Missing required STEBBS parameters: {names} (required when STEBBS is enabled)",
+        absent_fields_code(missing),
+    )

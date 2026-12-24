@@ -8,7 +8,8 @@ Validation Tool Reference
 The ``suews validate`` command checks SUEWS YAML configuration files. It
 reports every problem it finds, says whether the configuration can run, and
 writes a checked copy of the configuration beside the report. Scientific
-initialisation changes are only made when you ask for them.
+initialisation changes are only made when you ask for them, all together or one
+by one.
 
 What the Validator Does
 -----------------------
@@ -54,11 +55,12 @@ The other three mean that the configuration has not passed:
 
 - ``cannot_run``: at least one blocking error remains, including when
   ``--stop-on-error`` ended the run at that error.
-- ``incomplete``: a rule could not finish, or the output files could not be
-  written.
-- ``partial``: only part of the checks ran. A dry run gives this verdict when
-  ``--schema-version`` names an older schema, because it then checks only the
-  structure of the file against that schema. The exit code is still ``0``, so
+- ``incomplete``: a rule could not finish, the output files could not be written,
+  or a name given with ``--accept`` matched no suggestion in a file that could be
+  read.
+- ``partial``: only part of the configuration checks ran, and those found no
+  blocking error. ``suews validate`` is not expected to end this way. If it
+  does, the configuration has not passed, although the exit code is ``0``, so
   scripts should read the verdict (see `CI/CD Integration`_).
 
 Which findings block is set by each rule's blocking class and the validation
@@ -79,6 +81,9 @@ Basic Usage
 
     # Run scientific checks without suggestions or scientific updates
     suews validate --science-fixes off config.yml
+
+    # Apply one suggestion, by the name that the report gives it
+    suews validate --accept "sites[0].initial_states.grass.alb_id" config.yml
 
     # Read-only in-memory validation of one file; no files are written
     suews validate --dry-run config.yml
@@ -119,7 +124,10 @@ Python Equivalents
 :func:`~supy.validate_config` runs the same validator in memory, writes no
 files by default and leaves the forcing data out (``forcing="off"``), so its
 verdict is at most ``config_runnable``; pass ``forcing="on"`` with a YAML file
-path to evaluate ``run_ready``. For a loaded simulation,
+path to evaluate ``run_ready``. ``accept=["sites[0].initial_states.grass.alb_id"]``
+applies the suggestions named in the list (see `Accepting chosen suggestions`_).
+The changes are only in the report, unless you add ``write_outputs=True`` with a
+YAML file path to write them to ``updated_config.yml``. For a loaded simulation,
 :meth:`~supy.SUEWSSimulation.check_readiness` adds the forcing, run-period,
 restart and backend checks; note that it defaults to ``mode="dev"``, whereas
 ``suews validate`` (see :ref:`api_command_line`) and
@@ -183,7 +191,8 @@ default, and :ref:`validation_rulebook` for every scientific rule and its fix
 policy):
 
 - ``suggest``: report scientific initialisation transformations as suggested
-  updates without writing them to YAML.
+  updates without writing them to YAML, except those that you name with
+  ``--accept``.
 - ``apply``: apply the same transformations to the output YAML and record each
   change under **APPLIED UPDATES**.
 - ``off``: run scientific validation checks only, without collecting or
@@ -193,6 +202,70 @@ Climatology-derived values are initialisation suggestions, not scientific truth.
 They may be inappropriate for observed initial states, spin-up workflows,
 historical timezone settings, or specialist case studies.
 
+Accepting chosen suggestions
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+To apply some of the suggestions and leave the others, name them with
+``--accept``:
+
+1. Run ``suews validate config.yml`` and read **SUGGESTED UPDATES** in
+   ``report_config.txt``. The name of a suggestion follows ``Accept as:``, for
+   example ``sites[0].initial_states.grass.alb_id``. It is the position of the
+   suggestion in the file, with sites counted from 0. An error or warning that
+   the validator can correct has such a name too, under **ACTION NEEDED** or
+   **REVIEW ADVISED**. In the JSON output the same name is under ``accept_as``. A
+   dry run gives the names only with ``--format json``.
+2. Run the command again with the names you choose. Put each name in double
+   quotes, because it contains brackets:
+
+   .. code-block:: bash
+
+       suews validate --accept "sites[0].initial_states.grass.alb_id" --accept "sites[0].initial_states.{paved, bldgs}" config.yml
+
+``updated_config.yml`` then holds the accepted changes. The report lists them
+under **APPLIED UPDATES** and the remaining ones under **SUGGESTED UPDATES**.
+Your own file is not changed, and each run starts from it again, so give all the
+names that you choose from one report in one command.
+
+A name takes the one suggestion that has it. Two forms take several:
+
+- ``PLACE.{a, b}`` takes ``PLACE.a`` and ``PLACE.b``. The report groups names in
+  this way: copy all that follows ``Accept as:``, or delete the entries that you do
+  not want.
+- ``PLACE.*`` takes every suggestion below ``PLACE``, for example
+  ``"sites[0].initial_states.*"``.
+
+A name must match a suggestion that the same command lists without
+``--accept``. If one name does not, no suggestion is applied and no file is
+written, the exit code is ``1``, and the message gives the right name where the
+validator can tell.
+
+An error in the file can get in the way. The exit code is then ``1``, and there
+are three cases:
+
+- The report does not list the suggestions, for example because the land-cover
+  fractions do not add up to 1. Their names are then refused.
+- The report lists the suggestions, but none of the accepted ones is applied, for
+  example because the forcing file is not found or two sites have the same
+  ``gridiv``. The report says so in a warning.
+- The accepted changes are made and the error remains, for example a missing
+  building height.
+
+**APPLIED UPDATES** shows what was written. Correct the errors in your file and
+run the command again.
+
+If every error has a name itself, you can also accept those names first, in one
+command, and then choose from the new report by running the command on
+``updated_config.yml``. The second run writes ``updated_updated_config.yml`` and
+``report_updated_config.txt``. One mistake can be listed twice, once without a
+name, as for a missing ``enddls``: its one name is enough.
+
+``--accept`` works with ``--dry-run``, where every file must have the suggestions
+that you name. Add ``--format json`` to see the accepted changes, or the warning
+that they were not made, because the text output of a dry run may list neither.
+``--accept`` cannot be combined with
+``--science-fixes apply`` or ``off``.
+
 Output Files
 ------------
 
@@ -200,10 +273,10 @@ When you run ``suews validate config.yml`` (without ``--dry-run``), it writes
 beside the input file:
 
 - ``updated_config.yml`` - the configuration that was checked, with any changes
-  made by ``--science-fixes apply``. A required option that is missing from the
-  ``physics`` block is added with the value ``null`` for you to fill in. The
-  file is also written when blocking errors remain, so it does not show that the
-  configuration is valid
+  made by ``--science-fixes apply`` or ``--accept``. A required option that is
+  missing from the ``physics`` block is added with the value ``null`` for you to
+  fill in. The file is also written when blocking errors remain, so it does not
+  show that the configuration is valid
 - ``report_config.txt`` - the consolidated validation report
 - ``report_config.json`` - the same findings in machine-readable form, with the
   keys ``overall_status``, ``verdict``, ``findings`` and ``rule_evaluations``.
@@ -222,6 +295,9 @@ Some failures leave files out:
 - When the file is read but refused as a whole, for example because its
   ``schema_version`` is unknown or it cannot be converted, only the two reports are
   written, and an earlier ``updated_config.yml`` is removed.
+- When a name given with ``--accept`` matches no suggestion, nothing is written
+  and files from an earlier run stay as they were. This also holds when the file is
+  refused as a whole.
 - When an output file cannot be written, earlier output files are kept and the
   verdict is ``incomplete``.
 
@@ -236,7 +312,7 @@ Reports use stable action sections:
 - **SUGGESTED UPDATES**: scientific initialisation changes proposed when
   ``--science-fixes suggest`` is used.
 - **APPLIED UPDATES**: scientific transformations applied because
-  ``--science-fixes apply`` was selected.
+  ``--science-fixes apply`` was selected or ``--accept`` named them.
 - **INFO**: non-blocking notes.
 
 The header records the validation mode and the readiness verdict
@@ -270,18 +346,20 @@ the other sections are left out:
     - Source of 1 update(s): Seasonal vegetation albedo initialisation ...
     -- Set seasonal albedo for winter on grass based on (alb_min, alb_max):
        sites[0].initial_states.grass at site [1]: alb_id 0.18 -> 0.21
+       Accept as: sites[0].initial_states.grass.alb_id
 
 Suggested and applied updates are grouped by the source of the new values and
 then by reason. Blocks that change in the same way share a line, with their names
-in braces, as in ``initial_states.{paved, bldgs}``. Paths count sites from 0, while
-``at site [1]`` gives the ``gridiv`` of the site. Numbers are shortened for
+in braces, as in ``initial_states.{paved, bldgs}``. ``Accept as:`` gives the names
+for ``--accept`` (see `Accepting chosen suggestions`_). Paths count sites from 0,
+while ``at site [1]`` gives the ``gridiv`` of the site. Numbers are shortened for
 reading; the JSON output holds them in full.
 
 An error or warning may carry a suggested fix. ``Suggested fix (--science-fixes
-apply can make it)`` marks a change that the validator can make for you, and
-``Suggested fix (guidance)`` marks advice to follow by hand. If another blocking
-error remains in the file, an ``apply`` run may leave some changes unmade: check
-**APPLIED UPDATES** for what was written.
+apply can make it)`` marks a change that the validator can make for you, with that
+option or with ``--accept``, and ``Suggested fix (guidance)`` marks advice to
+follow by hand. If another blocking error remains in the file, an ``apply`` run may
+leave some changes unmade: check **APPLIED UPDATES** for what was written.
 
 Exit Codes
 ----------
@@ -289,10 +367,12 @@ Exit Codes
 - ``0`` - no blocking error was found. The verdict can be ``run_ready``,
   ``config_runnable`` or ``partial``, and there may be warnings or suggestions
 - ``1`` - a blocking error was found, a rule could not finish, an output file
-  could not be written, or the input file could not be read (for example it does
-  not exist, is not valid YAML, or does not end in ``.yml`` or ``.yaml``)
-- ``2`` - the command was not used correctly: no file, an unknown option, or
-  more than one file without ``--dry-run``
+  could not be written, a name given with ``--accept`` matched no suggestion, or
+  the input file could not be read (for example it does not exist, is not valid
+  YAML, or does not end in ``.yml`` or ``.yaml``)
+- ``2`` - the command was not used correctly: no file, an unknown option, more
+  than one file without ``--dry-run``, or ``--accept`` together with
+  ``--science-fixes apply`` or ``off``
 
 JSON Output
 -----------
@@ -312,12 +392,11 @@ ran, so use the verdict to decide whether a configuration has passed.
   ``report_config.json``), ``findings`` (the same list as in the report),
   ``verdict``, ``report_file`` and ``updated_yaml``. The last two are ``null``
   when the file was not written.
-- With ``--dry-run``: ``files``, ``is_valid``, ``verdict`` (the worst one among
-  the files) and ``schema_version`` (the value of ``--schema-version``, or
-  ``null``). Each entry in ``files`` has ``file``, ``valid``, ``error_count``,
-  ``verdict``, ``findings`` and ``rule_evaluations``. ``is_valid`` and ``valid``
-  only say that no blocking error was found, so they are also ``true`` for
-  ``partial``.
+- With ``--dry-run``: ``files``, ``is_valid`` and ``verdict`` (the worst one
+  among the files). Each entry in ``files`` has ``file``, ``valid``,
+  ``error_count``, ``verdict``, ``findings`` and ``rule_evaluations``.
+  ``is_valid`` and ``valid`` only say that no blocking error was found, so they
+  are also ``true`` for ``partial``.
 
 ``errors`` lists the blocking findings and ``warnings`` the findings of severity
 ``WARNING`` that do not block. Suggestions, notes and applied fixes are in
@@ -353,8 +432,10 @@ Every finding has these keys:
 
 These keys appear only when they have something to say:
 
-- ``action_kind``: ``tool_apply`` when ``--science-fixes apply`` can make the
-  change, ``guidance`` when it is advice to follow by hand.
+- ``action_kind``: ``tool_apply`` when ``--science-fixes apply`` or ``--accept``
+  can make the change, ``guidance`` when it is advice to follow by hand.
+- ``accept_as``: the name of a change that a tool can make, to give to
+  ``--accept``. It is left out once the change has been applied.
 - ``source``: where the proposed values come from.
 - ``changes``: the proposed or applied changes, one entry per path, with
   ``yaml_path``, ``action`` and ``suggested_value``, and with ``current_value``

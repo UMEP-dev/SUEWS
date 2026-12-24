@@ -295,6 +295,8 @@ def test_an_old_switch_that_is_on_compares_layers_and_archetype(switch: str) -> 
     archetype = f"building_archetype.{name}_{part}_external"
     layers = [f"vertical_layers.{part}s[{layer}].{field}" for layer in range(3)]
     same = STEBBS | dict.fromkeys([archetype, *layers], 0.5)
+    if quantity == "albedo":  # The three shares of a surface add up to 1.
+        same[f"building_archetype.absorptivity_{part}_external"] = 0.5
     same[f"model.physics.stebbs.{switch}"] = {"wall": "enabled", "roof": True}[part]
     goes = rf"{switch} is deprecated .* at the next formal release"
     with pytest.warns(FutureWarning, match=goes):

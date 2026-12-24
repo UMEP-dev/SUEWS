@@ -40,15 +40,22 @@ Configuration completeness
 
 Compares the configuration with the ``SUEWSConfig`` schema, skipping parameters
 of inactive schemes. Missing physics options are blocking errors; other missing
-fields without a default, and keys that are not in the schema, are warnings.
-When an unknown key is a unique, high-confidence typo of a strictly absent
-sibling key (excluding explicit nulls, known legacy renames, moved paths, and
-unknown keys strictly closer to an already-present valid sibling), it is
-consolidated with that missing finding into a single ``field.unknown`` finding
-with a rename suggestion, promoting severity to a blocking error when the
-absorbed missing finding is an error. Outdated parameter names are not renamed:
-they are keys not in the schema, and the model check refuses them as the loader
-does. Observed soil moisture set the legacy way is a blocking error until the
+fields without a default, and keys that are not in the schema, are warnings. A
+value that the model needs is an error when the file leaves it out, also when
+another field in the same file is refused for an unknown name, an outdated name
+or a wrong value. It stays a warning where the refused field may decide whether
+the value is needed: a physics option, a surface fraction, a whole block, or an
+unknown name that holds a block. When ``storage_heat`` is left out, only
+``storage_heat`` is reported as missing: whether ``ohm_inc_qf`` has to be
+written is asked once the storage heat scheme is chosen. When an unknown key is
+a unique, high-confidence typo of a strictly absent sibling key (excluding
+explicit nulls, known legacy renames, moved paths, and unknown keys strictly
+closer to an already-present valid sibling), it is consolidated with that
+missing finding into a single ``field.unknown`` finding with a rename
+suggestion, promoting severity to a blocking error when the absorbed missing
+finding is an error. Outdated parameter names are not renamed: they are keys
+not in the schema, and the model check refuses them as the loader does.
+Observed soil moisture set the legacy way is a blocking error until the
 configuration is converted.
 
 .. container:: rulebook-refs
@@ -362,7 +369,7 @@ Warn when provisional output groups are requested without opt-in.
    * - :ref:`Experimental schemes in use <validation-rule-experimental-features>`
      - Checks whether ``model.physics`` enables an experimental scheme (STEBBS, or snow with ``snow_use: enabled``).
      - :bdg-warning:`Experimental; Errors block public mode and warn in dev mode.`
-   * - :ref:`Unused STEBBS and CO2 inputs <validation-rule-disabled-scheme-nullification>` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --science-fixes apply.`
+   * - :ref:`Unused STEBBS and CO2 inputs <validation-rule-disabled-scheme-nullification>` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --accept or --science-fixes apply.`
      - When STEBBS is switched off, proposes nulling each site's ``stebbs`` and ``building_archetype`` blocks, keeping the fields other active schemes still read.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
 
@@ -443,7 +450,9 @@ active, the STEBBS switches under ``model.physics.stebbs`` (``ohm_inc_qf`` is
 skipped unless storage heat is ``ohm`` or ``dyohm_building``, which read it).
 An option set explicitly to null is a blocking error. Options missing
 altogether are reported here only when ``schema_completeness`` did not run, as
-it reports them otherwise.
+it reports them otherwise. When ``storage_heat`` is left out, only
+``storage_heat`` is reported as missing: whether ``ohm_inc_qf`` has to be
+written is asked once the storage heat scheme is chosen.
 
 .. container:: rulebook-refs
 
@@ -496,6 +505,9 @@ and reports each one that is missing or null.
 - A missing or empty ``model.physics`` section is reported as a warning
   and the remaining checks are skipped.
 - Each required option that is missing or null is an error.
+- When ``storage_heat`` is left out, only ``storage_heat`` is reported as
+  missing. Whether ``ohm_inc_qf`` has to be written is asked once the
+  storage heat scheme is chosen.
 - A pass result is returned when every required option is set.
 
 .. container:: rulebook-refs
@@ -564,7 +576,7 @@ Unused STEBBS and CO2 inputs
 
 .. container:: rulebook-meta
 
-   :bdg-info:`Advisory; Guidance only. Errors do not block either mode.` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --science-fixes apply.`  Rule ID: ``disabled_scheme_nullification``
+   :bdg-info:`Advisory; Guidance only. Errors do not block either mode.` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --accept or --science-fixes apply.`  Rule ID: ``disabled_scheme_nullification``
 
 *Applies when:* disabled STEBBS or CO2 options with populated unused blocks.
 

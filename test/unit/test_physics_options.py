@@ -665,11 +665,21 @@ def test_storage_heat_owns_ohm_inc_qf_nested_axis():
     assert int(_unwrap(phys.ohm_inc_qf)) == 1
 
 
-def test_storage_heat_scheme_scoped_include_qf_accepts_yes_no():
-    phys = ModelPhysics(storage_heat={"ohm": {"include_qf": "no"}})
-
-    assert int(_unwrap(phys.storage_heat)) == 1
-    assert int(_unwrap(phys.ohm_inc_qf)) == 0
+@pytest.mark.parametrize(
+    ("words", "included"),
+    [
+        ((True, 1, "1", "include", "included", "true", "yes", "y", " ON "), 1),
+        ((False, 0, "0", "exclude", "excluded", "false", "no", "n", " OFF "), 0),
+    ],
+    ids=["include", "exclude"],
+)
+def test_storage_heat_scheme_scoped_include_qf_accepts_every_word(words, included):
+    read = {}
+    for word in words:
+        phys = ModelPhysics(storage_heat={"ohm": {"include_qf": word}})
+        assert int(_unwrap(phys.storage_heat)) == 1
+        read[repr(word)] = int(_unwrap(phys.ohm_inc_qf))
+    assert read == {repr(word): included for word in words}
 
 
 def test_storage_heat_old_nested_ohm_inc_qf_refused_by_loader():

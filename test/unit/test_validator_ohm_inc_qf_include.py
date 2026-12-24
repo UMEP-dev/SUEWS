@@ -58,6 +58,7 @@ def test_qf_in_ohm_is_a_warning_and_can_run(edits: dict[str, Any]) -> None:
     assert not [i for i in report.issues if i.severity == "ERROR"]
     [issue] = [i for i in report.issues if i.code == "scheme.coefficients_mismatch"]
     assert "coefficients must have been fitted to Q*+QF" in issue.message
+    assert issue.message.endswith("unless yours were fitted to Q*+QF.")
     if edits[STORAGE] == "dyohm_building":
         assert "except buildings" in issue.message
         assert "ohm_inc_qf: exclude" in issue.message

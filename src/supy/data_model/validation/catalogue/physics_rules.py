@@ -387,7 +387,8 @@ def validate_storageheatmethod_dependencies(
                     "driven by Q*+QF. Its coefficients must have been fitted to "
                     "Q*+QF. Those in common use were mostly fitted to Q* alone; "
                     "with them the storage heat flux is too high where QF is "
-                    "large, so use storage_heat: {ohm: {include_qf: false}}."
+                    "large, so use storage_heat: {ohm: {include_qf: false}} "
+                    "unless yours were fitted to Q*+QF."
                 ),
                 suggested_value=(
                     "Use storage_heat: {ohm: {include_qf: false}} unless the "
@@ -410,7 +411,7 @@ def validate_storageheatmethod_dependencies(
                     "coefficients must have been fitted to Q*+QF. Those in "
                     "common use were mostly fitted to Q* alone; with them the "
                     "storage heat flux is too high where QF is large, so use "
-                    "ohm_inc_qf: exclude."
+                    "ohm_inc_qf: exclude unless yours were fitted to Q*+QF."
                 ),
                 suggested_value=(
                     "Use ohm_inc_qf: exclude unless the coefficients were "

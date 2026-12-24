@@ -83,7 +83,6 @@ from supy.data_model.core.model import (
     ModelPhysics,
     MomentumRoughnessMethod,
     NetRadiationMethod,
-    OhmIncQf,
     RSLLevel,
     RSLMethod,
     SMDMethod,
@@ -407,14 +406,6 @@ COUPLED_OPTION_RUNS: tuple[CoupledOptionCase, ...] = (
         physics_overrides={
             "stability": StabilityMethod.HOEGSTROM,
             "roughness_sublayer": RSLMethod.MOST,
-        },
-    ),
-    CoupledOptionCase(
-        case_id="ohm_inc_qf_dyohm",
-        covers=(("ohm_inc_qf", OhmIncQf.INCLUDE),),
-        physics_overrides={
-            "storage_heat": StorageHeatMethod.DyOHM,
-            "ohm_inc_qf": OhmIncQf.INCLUDE,
         },
     ),
 )

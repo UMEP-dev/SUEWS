@@ -298,7 +298,7 @@ def _drop_hour_24(profile_day: dict) -> None:
             0,
             lambda p: p["anthropogenic_emissions"].pop("enddls", None),
             ("properties.anthropogenic_emissions.enddls",),
-            ("startdls and enddls",),
+            ("Only startdls is set while enddls is missing",),
             id="anthro-missing-enddls",
         ),
         pytest.param(

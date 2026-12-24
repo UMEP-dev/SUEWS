@@ -1,6 +1,7 @@
 ! One-layer radiation probe: run the production routine at fixed temperatures.
 PROGRAM ground_budget
-   USE module_phys_spartacus, ONLY: SPARTACUS, allocate_surface_shortwave, vegetation_shortwave
+   USE module_phys_spartacus, ONLY: SPARTACUS, allocate_surface_shortwave, allocate_surface_longwave, &
+                                    vegetation_absorption
    USE module_ctrl_const_allocate, ONLY: ncolumnsDataOutSPARTACUS, nspec
    USE module_ctrl_type, ONLY: error_state
    USE module_ctrl_error_state, ONLY: reset_supy_error, get_supy_error, supy_error_flag
@@ -14,7 +15,7 @@ PROGRAM ground_budget
    INTEGER :: direct_albedo, allocation_only, error_code
    REAL(KIND(1D0)) :: ground_budget_input
    REAL(KIND(1D0)), ALLOCATABLE :: veg_abs(:, :)
-   REAL(KIND(1D0)) :: tree_sw
+   REAL(KIND(1D0)) :: tree_sw, tree_lw, air_ext_lw
    INTEGER :: canopy_layers, first_layer, stored_layers, stored_spectra, j
    CHARACTER(LEN=512) :: error_message
 
@@ -22,11 +23,19 @@ PROGRAM ground_budget
    READ (*, *) albedo
    READ (*, *) incoming, direct_fraction, direct_albedo, multiplier, roof_multiplier
    READ (*, *) allocation_only, ground_budget_input
+   READ (*, *) temperature
+   READ (*, *) emissivity
+   READ (*, *) air_ext_lw, tree_lw
    CALL reset_supy_error()
    CALL errors%reset()
-   temperature = 20.0D0
-   emissivity = 0.95D0
-   IF (allocation_only > 0) THEN
+   IF (allocation_only == 3) THEN
+      diagnostic = 0.0D0
+      qn = 0.0D0
+      qn_roof = 0.0D0
+      qn_wall = 0.0D0
+      CALL allocate_surface_longwave(fractions, emissivity, temperature + 273.15D0, &
+         ground_budget_input, tree_lw, qn_surf)
+   ELSE IF (allocation_only > 0) THEN
       diagnostic = 0.0D0
       qn = 0.0D0
       qn_roof = 0.0D0
@@ -43,8 +52,8 @@ PROGRAM ground_budget
                END DO
             END IF
          END IF
-         tree_sw = vegetation_shortwave(veg_abs, incoming > 0.0D0, SUM(fractions(3:4)) > 0.0D0, &
-            first_layer, canopy_layers, errors)
+         tree_sw = vegetation_absorption(veg_abs, incoming > 0.0D0, SUM(fractions(3:4)) > 0.0D0, &
+            first_layer, canopy_layers, 'SW', errors)
          diagnostic(379) = tree_sw
       END IF
       CALL allocate_surface_shortwave(fractions, albedo, direct_albedo == 1, multiplier, &
@@ -60,7 +69,7 @@ PROGRAM ground_budget
          n_vegetation_region_urban=1, n_vegetation_region_forest=1, &
          n_stream_sw_urban=4, n_stream_sw_forest=1, n_stream_lw_urban=4, n_stream_lw_forest=4, &
          air_ext_sw=0.0D0, air_ssa_sw=0.0D0, veg_ssa_sw=0.46D0, &
-         air_ext_lw=0.0D0, air_ssa_lw=0.0D0, veg_ssa_lw=0.06D0, &
+         air_ext_lw=air_ext_lw, air_ssa_lw=0.0D0, veg_ssa_lw=0.06D0, &
          veg_fsd_const=0.75D0, veg_contact_fraction_const=0.0D0, &
          ground_albedo_dir_mult_fact=multiplier, use_sw_direct_albedo=direct_albedo == 1, &
          height=[0.0D0, 10.0D0], bldgH=10.0D0, &
@@ -75,10 +84,10 @@ PROGRAM ground_budget
          dataOutLineSPARTACUS=diagnostic, errorState=errors)
    END IF
    CALL get_supy_error(error_code, error_message)
-   ! Registry slots: KNet_Grnd=14, LNet_Grnd=15, KDnDir_Grnd=12, ground total=258.
-   WRITE (*, '(21(ES24.16,1X))') qn_surf, qn, diagnostic(14:15), diagnostic(12), &
+   ! Registry slots: KNet_Grnd=14, LNet_Grnd=15, KDnDir_Grnd=12, ground total=258, KVegAbs_1=379, LVegAbs_1=394.
+   WRITE (*, '(22(ES24.16,1X))') qn_surf, qn, diagnostic(14:15), diagnostic(12), &
       diagnostic(258), qn_roof, qn_wall, diagnostic(379), &
-      diagnostic(9:10), diagnostic(63), diagnostic(123), diagnostic(138), diagnostic(243)
+      diagnostic(9:10), diagnostic(63), diagnostic(123), diagnostic(138), diagnostic(243), diagnostic(394)
    WRITE (*, '(3(I0,1X))') MERGE(1, 0, supy_error_flag()), error_code, errors%count
    WRITE (*, '(A)') TRIM(error_message)
    IF (errors%count > 0) THEN

@@ -40,29 +40,33 @@ def run_surface_case(direct_albedo=False, storage_heat=5, ehc_surface_coupling=N
 def test_simulated_surface_ground_budget(direct_albedo):
     output, state, _ = run_surface_case(direct_albedo)
     fractions = state["sfr_surf"].iloc[0].to_numpy()
-    qn_ground = output["SUEWS"][[f"QN_{SURFACES[i]}" for i in GROUND]].to_numpy()
-    vegetation_sw = output["SPARTACUS"][[f"KVegAbs_{i}" for i in range(1, 4)]].sum(
-        axis=1
+    surface_qn = output["SUEWS"][[f"QN_{surface}" for surface in SURFACES]].to_numpy()
+    solver = output["SPARTACUS"]
+    layers = range(1, 4)
+    canopy = solver[[f"{band}VegAbs_{i}" for band in "KL" for i in layers]].sum(axis=1)
+    # Facet diagnostics are per unit roof or wall area; weight them back to the grid.
+    building = sum(
+        solver[f"{band}Net_{facet}_{i}"] * solver[f"sfr_{facet}_{i}"]
+        for band in "KL" for facet in ("Roof", "Wall") for i in layers
     )
-    sw_ground = qn_ground @ fractions[GROUND] - output["SPARTACUS", "LNet_Grnd"]
+    # The solver's longwave integration closes to a few mW m-2; the surfaces
+    # share what is left, so that they sum to the grid value to round-off.
+    ground_sw, ground_lw = solver["KNet_Grnd"], solver["LNet_Grnd"]
+    leftover = solver["Qn"] - ground_sw - ground_lw - canopy - building
+    np.testing.assert_allclose(leftover, 0.0, rtol=0, atol=0.02)
+    # test_spartacus_ground_budget.py checks how open ground and trees share the
+    # budgets of ground and canopy.
+    for tiles, budget in (([1], building), (GROUND, ground_sw + ground_lw + canopy)):
+        area = fractions[tiles].sum()
+        np.testing.assert_allclose(
+            surface_qn[:, tiles] @ fractions[tiles],
+            budget + leftover * area,
+            rtol=0,
+            atol=1e-8,
+            err_msg="Each group of surfaces must hold its own part of the solver budget",
+        )
     np.testing.assert_allclose(
-        sw_ground,
-        output["SPARTACUS", "KNet_Grnd"] + vegetation_sw,
-        rtol=0,
-        atol=1e-8,
-        err_msg="Surface absorption must conserve the solver's ground plus canopy shortwave budget",
-    )
-    building_budget = (
-        output["SPARTACUS", "Qn"]
-        - output["SPARTACUS", "KNet_Grnd"]
-        - output["SPARTACUS", "LNet_Grnd"]
-        - vegetation_sw
-    ) / fractions[1]
-    np.testing.assert_allclose(
-        output["SUEWS", "QN_Bldgs"],
-        building_budget,
-        rtol=0,
-        atol=1e-8,
+        surface_qn @ fractions, output["SUEWS", "QN"], rtol=0, atol=1e-8
     )
 
 
@@ -100,9 +104,8 @@ def test_spartacus_ehc_surface_energy_budget(ehc_surface_coupling, ground_includ
     # Under default implicit EHC, QF is not distributed onto ground facets
     # (QF - QIndoor enters canyon air and grid-scale QH; suews_ctrl_driver.f95).
     # Under explicit EHC (ehc_surface_coupling=0), QF is still added per ground facet.
-    # Under SPARTACUS + EHC, QN_Bldgs holds the SPARTACUS residual (including
-    # canopy LW and air absorption; suews_phys_spartacus.f95), whereas QH_Bldgs
-    # aggregates pure roof/wall facet balances without QF (suews_ctrl_driver.f95).
+    # QH_Bldgs aggregates roof/wall facet balances without QF
+    # (suews_ctrl_driver.f95), so the building tile is left out here.
     qf_ground = fluxes["QF"] if ground_includes_qf else 0.0
     for i in GROUND:
         if fractions[i] == 0:
@@ -133,6 +136,62 @@ def test_spartacus_with_buildings_refuses_non_facet_storage_heat(storage_heat):
     respell_options(cfg_dict)
     with pytest.raises(ValueError, match="SPARTACUS with buildings"):
         SUEWSConfig.from_dict(cfg_dict)
+
+
+@pytest.mark.parametrize(
+    ("paved", "buildings"), [(0.6, 0.4), (0.0, 1.0)], ids=["paved", "all_buildings"]
+)
+def test_absent_land_cover_passes_the_daily_dyohm_update(paved, buildings):
+    """A land cover that the site lacks keeps a longwave flux.
+
+    DyOHM divides by the daily mean QN of every surface, so a flux of exactly
+    zero stops the run with code 110 at the first midnight.
+    """
+    state, forcing = load_sample_frames()
+    state = state.iloc[[0]].copy()
+    state.loc[:, ("netradiationmethod", "0")] = 1003
+    state.loc[:, ("storageheatmethod", "0")] = 7  # stebbs, with DyOHM for the other surfaces
+    state.loc[:, ("stebbsmethod", "0")] = 1
+    state.loc[:, ("ohmincqf", "0")] = 0
+    for index, fraction in enumerate([paved, buildings, 0.0, 0.0, 0.0, 0.0, 0.0]):
+        state.loc[:, ("sfr_surf", f"({index},)")] = fraction
+    state.loc[:, ("building_frac", "(0,)")] = buildings
+    for layer in range(3):
+        state.loc[:, ("veg_frac", f"({layer},)")] = 0.0
+        state.loc[:, ("veg_scale", f"({layer},)")] = 0.0
+    output, _ = run_simulation(forcing.loc["2012-06-01 00:05":"2012-06-02 01:00"], state)
+    fluxes = output["SUEWS"]
+    assert (fluxes[["QN_EveTr", "QN_DecTr"]].abs().max() > 1.0).all()
+    assert np.isfinite(fluxes[["QN", "QS", "QH", "QE"]].to_numpy()).all()
+
+
+@pytest.mark.parametrize("ehc_surface_coupling", [1, 0], ids=["implicit", "explicit"])
+def test_little_open_ground_below_trees_converges(ehc_surface_coupling):
+    """A forest site with several small ground covers runs to the end.
+
+    Open ground takes the radiation of the ground beneath crowns too. If its
+    own emission were scaled up with it, the surface would answer to its
+    temperature more strongly than the EHC coupling assumes, and the implicit
+    run would stop with code 116.
+    """
+    state, forcing = load_sample_frames()
+    state = state.iloc[[0]].copy()
+    state.loc[:, ("netradiationmethod", "0")] = 1003
+    state.loc[:, ("storageheatmethod", "0")] = 5
+    state.loc[:, ("ehc_surface_coupling", "0")] = ehc_surface_coupling
+    buildings, trees = 0.08, 0.85
+    for index, fraction in enumerate([0.02, buildings, 0.45, 0.40, 0.03, 0.02, 0.0]):
+        state.loc[:, ("sfr_surf", f"({index},)")] = fraction
+    taper = buildings / state[("building_frac", "(0,)")].iloc[0]
+    for layer in range(3):
+        state.loc[:, ("building_frac", f"({layer},)")] *= taper
+        state.loc[:, ("veg_frac", f"({layer},)")] = trees if layer == 0 else 0.0
+        state.loc[:, ("veg_scale", f"({layer},)")] = 10.0 if layer == 0 else 0.0
+    output, _ = run_simulation(forcing.loc["2012-07-01 00:05":"2012-07-04 00:00"], state)
+    fluxes = output["SUEWS"]
+    assert np.isfinite(fluxes[["QN", "QS", "QH", "QE"]].to_numpy()).all()
+    if ehc_surface_coupling == 1:
+        assert output["debug"]["iter"].max() < 60
 
 
 def test_direct_albedo_flag_reaches_the_kernel():

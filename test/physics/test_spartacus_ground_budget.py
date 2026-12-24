@@ -217,7 +217,10 @@ def test_transparent_crowns_light_all_ground_alike(ground_radiation, direct_frac
 def test_open_ground_keeps_its_light_as_it_shrinks(ground_radiation, direct_fraction):
     """Neither the open ground nor the trees jump where the last open ground goes (GH#3215).
 
-    Without buildings: beside walls the solver itself jumps where its clear region vanishes.
+    Two jumps are not SUEWS's sharing rule, and the test avoids them. Beside walls the
+    solver itself jumps where its clear region vanishes, so there are no buildings.
+    Without open ground the solver's ground takes the mean albedo of all surfaces, so
+    all albedos are equal.
     """
     open_sw, tree_sw = [], []
     for paved in (0.1, 0.01, 0.001, 0.0):
@@ -253,11 +256,39 @@ def test_ground_light_with_two_vegetation_regions(ground_radiation, buildings):
 
 
 def test_layer_building_fraction_that_differs_from_the_land_cover(ground_radiation):
-    values = ground_radiation(MIXED, building_layer=0.15)
+    """The light per area follows the solver's division of the lowest layer."""
+    albedo = np.full(7, 0.1)
+    # In the solver both sites are the same: 15 % buildings, 20 % crowns, 65 % clear.
+    solver = np.array([0.65, 0.15, 0.0, 0.2, 0.0, 0.0, 0.0])
+    values = ground_radiation(solver, albedo=albedo)
+    clear, below = open_shortwave(values, solver)[0], ground_below_crowns(values, solver)[1]
+    cover = np.array([0.55, 0.25, 0.0, 0.2, 0.0, 0.0, 0.0])
+    values = ground_radiation(cover, albedo=albedo, building_layer=0.15)
+    # The land cover has 0.75 of ground, the solver 0.85: the total must fit in.
+    fit = 0.85 / 0.75
+    np.testing.assert_allclose(open_shortwave(values, cover)[0], fit * clear, rtol=0, atol=FLUX_ATOL)
+    # Clear ground that the open cover leaves over goes to the trees.
+    spare = (0.65 / 0.85 - 0.55 / 0.75) / (0.2 / 0.75)
     np.testing.assert_allclose(
-        open_shortwave(values) @ MIXED[GROUND] + ground_below_crowns(values) @ MIXED[TREES],
-        values[8], rtol=0, atol=FLUX_ATOL,
+        ground_below_crowns(values, cover)[1], fit * (spare * clear + (1 - spare) * below),
+        rtol=0, atol=FLUX_ATOL,
     )
+
+
+def test_crowns_and_buildings_that_overfill_the_layer(ground_radiation):
+    """Without clear ground there is one light, that below crowns."""
+    values = ground_radiation(MIXED, albedo=np.full(7, 0.1), crowns=0.9)
+    ground = values[8] / MIXED[LAND].sum()
+    np.testing.assert_allclose(open_shortwave(values), ground, rtol=0, atol=FLUX_ATOL)
+    np.testing.assert_allclose(ground_below_crowns(values), ground, rtol=0, atol=FLUX_ATOL)
+
+
+@pytest.mark.parametrize("buildings", [0.0, 0.25])
+def test_direct_albedo_does_not_touch_diffuse_light(ground_radiation, buildings):
+    fractions = np.array([0.4 - buildings, buildings, 0.0, 0.3, 0.3, 0.0, 0.0])
+    plain = ground_radiation(fractions, direct_fraction=0.0)
+    values = ground_radiation(fractions, direct_fraction=0.0, direct_albedo=True, multiplier=1.4)
+    np.testing.assert_allclose(values[:8], plain[:8], rtol=0, atol=FLUX_ATOL)
 
 
 @pytest.mark.parametrize(

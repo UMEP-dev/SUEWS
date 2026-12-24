@@ -659,7 +659,7 @@ def test_counter_example_cx19a_a_failed_cleanup_is_not_pipeline_exception(
 
 # --- a document refused at entry still gets its reports (master behaviour) ---
 
-_SAMPLE_SCHEMA_LINE = "schema_version: '2026.6.dev33'\n"
+_SAMPLE_SCHEMA_LINE = "schema_version: '2026.6.dev34'\n"
 _REFUSED_AT_ENTRY = {
     "recursive alias": (
         lambda sample: "model: &m\n  self: *m\n",

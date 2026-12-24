@@ -25,6 +25,7 @@ from supy.data_model.core.resolution import (
     ParameterRelation,
     RelationOutcome,
     RelationRegistry,
+    get_default_registry,
 )
 from supy.data_model.core.type import FlexibleRefValue
 from supy.data_model.validation.catalogue import RuleMetadata, RulesRegistry
@@ -170,7 +171,7 @@ def _worked_out_rows(page: str) -> dict[str, str]:
 
 
 def test_the_page_says_how_each_registered_value_is_worked_out() -> None:
-    """Every entry of the two registers reaches the table, and nothing else does."""
+    """Every register entry and relation reaches the table, and nothing else does."""
     page = _page(RulesRegistry.catalogue())
     rows = _worked_out_rows(page)
     states = "sites.*.initial_states"
@@ -200,6 +201,13 @@ def test_the_page_says_how_each_registered_value_is_worked_out() -> None:
             "SUEWSConfig": ("schema_version",),
         }.items()
         for path in paths
+    }
+    # The production relations are the third source (#2933).
+    expected |= {
+        path: f"{relation.description}."
+        for relation in get_default_registry()
+        for pattern in relation.writes
+        for path in field_paths(pattern)
     }
     assert rows == expected
     marked = {

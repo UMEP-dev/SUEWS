@@ -94,6 +94,7 @@ DEFAULT_RULE_ORDER = (
     "stebbs_blocks_present",
     "stebbs_ten_minute_profiles_complete",
     "stebbs_required_parameters",
+    "building_facet_water_agree",
     "same_surface_property_uniform",
     "setpoint",
     "rcmethod",

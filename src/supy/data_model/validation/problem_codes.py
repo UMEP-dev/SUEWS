@@ -55,6 +55,10 @@ PROBLEM_CODES: Mapping[str, str] = MappingProxyType({
         "Building facet reflectivity, absorptivity, and transmissivity do not "
         "sum to 1.0."
     ),
+    "building.facet_water_mismatch": (
+        "A water property of the buildings is not used, because every roof and "
+        "wall layer has its own value and their area-weighted mean differs."
+    ),
     "building.height_archetype_mismatch": (
         "Building height differs from the STEBBS building archetype height."
     ),

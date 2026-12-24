@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from dataclasses import replace
 from importlib.resources import as_file
 import json
 from pathlib import Path
@@ -168,15 +169,28 @@ def _noop_relation(
 
 
 # ---------------------------------------------------------------------------
-# Production defaults (empty registry, bitwise-unchanged outputs)
+# Production defaults (no relation applies to the sample, outputs unchanged)
 # ---------------------------------------------------------------------------
 
 
-def test_default_registry_is_empty() -> None:
-    """Production relation order starts empty in gh#2930."""
-    assert DEFAULT_RELATION_ORDER == ()
-    assert len(get_default_registry()) == 0
-    assert resolution_registry_signature() == ()
+def test_default_registry_holds_the_production_relations() -> None:
+    """The registry holds each relation of the production order, by its ID."""
+    assert DEFAULT_RELATION_ORDER == ("building_facet_water",)
+    assert resolution_registry_signature() == DEFAULT_RELATION_ORDER
+    assert len(get_default_registry()) == len(DEFAULT_RELATION_ORDER)
+
+
+def test_a_relation_that_does_not_apply_is_not_run_and_needs_no_copy() -> None:
+    """Skip a relation by its ``applies``; without any other the config is passed on."""
+    cfg = _load_sample_config()
+    rel = replace(_make_bldgs_alb_relation(), applies=lambda config: config is not cfg)
+
+    resolved, report = resolve_for_export(cfg, relations=[rel])
+
+    assert resolved is cfg
+    assert report.status == "resolved"
+    assert report.applied_relations == ()
+    assert report.derived == ()
 
 
 def test_resolve_parameters_returns_independent_copy_without_mutation() -> None:
@@ -267,7 +281,7 @@ def _independent_df_state_baseline(cfg: SUEWSConfig) -> pd.DataFrame:
     return df
 
 
-def test_export_routes_unchanged_with_empty_registry() -> None:
+def test_export_routes_unchanged_when_no_relation_applies() -> None:
     """Engine dict, engine YAML bytes, and multi-site JSON bytes are unchanged."""
     cfg = _load_two_site_sample_config()
     expected_dump = cfg.model_dump(exclude_none=True, mode="json")
@@ -301,7 +315,7 @@ def test_export_routes_unchanged_with_empty_registry() -> None:
         assert payload_str == json.dumps(expected_site_payload)
 
 
-def test_df_state_and_simulation_digest_unchanged_with_empty_registry() -> None:
+def test_df_state_and_simulation_digest_unchanged_when_no_relation_applies() -> None:
     """DataFrame export matches independent baseline; digest and update stay intact."""
     cfg = _load_two_site_sample_config()
 
@@ -708,8 +722,8 @@ def test_grid_config_jsons_uses_resolved_sites_and_preserves_grid_mapping() -> N
     rel = _make_bldgs_alb_relation(derived_alb=0.31)
 
     with patch(
-        "supy.data_model.core.resolution._DEFAULT_REGISTRY",
-        RelationRegistry([rel]),
+        "supy.data_model.core.resolution.get_default_registry",
+        return_value=RelationRegistry([rel]),
     ):
         grid_ids, grid_jsons = _grid_config_jsons(cfg)
 
@@ -733,8 +747,8 @@ def test_to_df_state_exports_resolved_values_without_mutating_self() -> None:
     rel = _make_bldgs_alb_relation(derived_alb=0.33)
 
     with patch(
-        "supy.data_model.core.resolution._DEFAULT_REGISTRY",
-        RelationRegistry([rel]),
+        "supy.data_model.core.resolution.get_default_registry",
+        return_value=RelationRegistry([rel]),
     ):
         df_state = cfg.to_df_state()
 
@@ -808,8 +822,8 @@ def test_to_yaml_preserves_authored_values_not_derived_values(tmp_path: Path) ->
     out_path = tmp_path / "authored.yml"
 
     with patch(
-        "supy.data_model.core.resolution._DEFAULT_REGISTRY",
-        RelationRegistry([rel]),
+        "supy.data_model.core.resolution.get_default_registry",
+        return_value=RelationRegistry([rel]),
     ):
         cfg.to_yaml(out_path)
 
@@ -1335,8 +1349,8 @@ def test_catalogue_cache_key_distinguishes_admission_defaults_and_registry() -> 
         assert call_count == 5
         # Registry signature change -> cache miss.
         with patch(
-            "supy.data_model.core.resolution._DEFAULT_REGISTRY",
-            RelationRegistry([_noop_relation("cache_sig_probe")]),
+            "supy.data_model.core.resolution.get_default_registry",
+            return_value=RelationRegistry([_noop_relation("cache_sig_probe")]),
         ):
             validate_simulation_config_catalogue(cfg_explicit, mode="dev")
             assert call_count == 6

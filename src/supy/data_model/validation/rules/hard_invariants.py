@@ -900,7 +900,6 @@ def check_dls_doy_pair(
     enddls: Any,
     *,
     model_year: int | None = None,
-    site_name: str | None = None,
     site_index: int | None = None,
     site_gridid: Any = None,
     coerce_doy: Callable[[Any, str], int] | None = None,
@@ -908,8 +907,7 @@ def check_dls_doy_pair(
     """Validate DLS day-of-year scalar types and bounds, and report half-pairing.
 
     Returns ``(violations, half_configured, startdls_int, enddls_int)``.
-    ``SUEWSConfig.validate_dls_parameters`` treats ``half_configured`` as a
-    hard error, and Phase B's geographic rule also emits a blocking ``ERROR``
+    The rule ``geographic`` refuses a half-configured pair
     under ``off``/``suggest`` or when DST cannot be computed for the site,
     emitting ``INFO`` only under ``--science-fixes apply`` when seasonal
     adjustment can fill the missing bound.
@@ -949,17 +947,15 @@ def check_dls_doy_pair(
 
         parsed[dls_name] = dls_int
         if not (1 <= dls_int <= max_doy):
-            if site_name is not None and model_year is not None:
-                msg = (
-                    f"{site_name}: {dls_name} DOY {int(dls_int)} invalid for "
-                    f"{'leap' if is_leap else 'non-leap'} year {model_year}. "
-                    f"Must be in range [1, {max_doy}]"
-                )
-            else:
-                msg = (
-                    f"{dls_name}={dls_int} is invalid. Must be an "
-                    f"integer day of year between 1 and {max_doy}."
-                )
+            year_detail = (
+                f" for {'leap' if is_leap else 'non-leap'} year {model_year}"
+                if model_year is not None
+                else ""
+            )
+            msg = (
+                f"{dls_name}={dls_int} is invalid. Must be an integer "
+                f"day of year between 1 and {max_doy}{year_detail}."
+            )
             violations.append(
                 InvariantViolation(
                     code="value.out_of_range",

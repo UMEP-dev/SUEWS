@@ -37,6 +37,7 @@ from supy.data_model.validation.catalogue.physics_rules import (
     validate_spartacus_dependencies,
     validate_storageheatmethod_dependencies,
 )
+from supy.data_model.validation.model_judge import judge_model
 from supy.data_model.validation.pipeline.yaml_annotator import YAMLAnnotator
 from supy.data_model.validation.rules.advisory import (
     check_irrigation_season_advisory,
@@ -259,7 +260,7 @@ def test_irrigation_window_pairing_enforced_when_active_and_skipped_when_inactiv
             )
         ],
     )
-    obs_cfg.validate_doy_parameters()
+    assert judge_model(obs_cfg, ("irrigation",)) == []
 
     # Inactive via all daywat == 0.0 succeeds cleanly.
     zero_daywat_cfg = SUEWSConfig(
@@ -273,7 +274,7 @@ def test_irrigation_window_pairing_enforced_when_active_and_skipped_when_inactiv
             )
         ],
     )
-    zero_daywat_cfg.validate_doy_parameters()
+    assert judge_model(zero_daywat_cfg, ("irrigation",)) == []
 
     # Direct kernel/Phase B rule enforces pairing when active and skips when inactive.
     start_scalar = (
@@ -335,7 +336,7 @@ def test_irrigation_window_pairing_enforced_when_active_and_skipped_when_inactiv
         assert RulesRegistry()["irrigation"](inactive_ctx) == []
 
 
-def test_validate_doy_parameters_catches_post_load_unpaired_irrigation() -> None:
+def test_the_irrigation_rule_catches_post_load_unpaired_irrigation() -> None:
     """Post-construction mutation leaving only one irrigation DOY fails iff modelled irrigation is active."""
     site_scalars = {
         "lat": 51.5,
@@ -352,14 +353,12 @@ def test_validate_doy_parameters_catches_post_load_unpaired_irrigation() -> None
     cfg_active = SUEWSConfig(sites=[Site(properties=SiteProperties(**site_scalars))])
     cfg_active.sites[0].properties.irrigation.daywat.monday = 1.0
     cfg_active.sites[0].properties.irrigation.ie_start = 120
-    with pytest.raises(
-        ValueError, match="Both ie_start and ie_end must be specified together"
-    ):
-        cfg_active.validate_doy_parameters()
+    (finding,) = judge_model(cfg_active, ("irrigation",))
+    assert "Both ie_start and ie_end must be specified together" in finding.message
 
     cfg_inactive = SUEWSConfig(sites=[Site(properties=SiteProperties(**site_scalars))])
     cfg_inactive.sites[0].properties.irrigation.ie_start = 120
-    cfg_inactive.validate_doy_parameters()
+    assert judge_model(cfg_inactive, ("irrigation",)) == []
 
 
 @pytest.mark.e2e
@@ -509,7 +508,7 @@ def test_shared_spartacus_and_shading_invariants_match_phase_b_and_models() -> N
     assert any("must be identical" in v.message for v in surface_v)
 
     # DLS pair kernel catches leap-year overflow and flags half-configured pair
-    dls_v, half, _, _ = check_dls_doy_pair(366, None, model_year=2023, site_name="KCL")
+    dls_v, half, _, _ = check_dls_doy_pair(366, None, model_year=2023)
     assert half is True
     assert any("365" in v.message for v in dls_v)
 

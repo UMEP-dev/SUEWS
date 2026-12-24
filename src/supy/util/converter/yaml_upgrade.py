@@ -2682,7 +2682,7 @@ def _clear_nonfinite_sdd_for_dev9_candidate(candidate: dict) -> None:
 def _max_dls_doy_for_config(cfg: dict) -> int:
     """Return 365 for non-leap-year start_time and 366 for leap or unknown years.
 
-    Mirrors ``SUEWSConfig.validate_dls_parameters``.
+    Mirrors the validator rule ``geographic``.
     """
     model = cfg.get("model")
     control = model.get("control") if isinstance(model, dict) else None

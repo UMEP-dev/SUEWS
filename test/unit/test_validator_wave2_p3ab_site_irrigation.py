@@ -17,6 +17,7 @@ import yaml
 from supy import validate_config
 from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.validation.catalogue import RulesRegistry, ValidationContext
+from supy.data_model.validation.model_judge import judge_model
 from supy.data_model.validation.rules.site_kernels import (
     FIELD_MISSING,
     FIELD_NO_VALUE,
@@ -374,9 +375,9 @@ def test_dls_rule_leaves_invalid_pair_to_geographic():
 def _model_irrigation_errors(data: dict[str, Any]) -> list[str]:
     config = SUEWSConfig.model_validate(copy.deepcopy(data))
     return [
-        issue["error_text"]
-        for issue in config._iter_active_irrigation_issues()
-        if "irrigation" in issue["path"]
+        finding.message
+        for finding in judge_model(config, ("irrigation_engine_inputs_present",))
+        if "irrigation" in finding.path
     ]
 
 
@@ -617,7 +618,7 @@ def test_missing_coordinates_do_not_fall_back_to_london(field):
     props = _props(data)
     props["anthropogenic_emissions"].update(startdls=50, enddls=300)
     del props[field]
-    with pytest.raises(ValidationError, match=f"Required field '{field}' is missing"):
+    with pytest.raises(ValidationError, match="itude is missing or null"):
         SUEWSConfig.model_validate(copy.deepcopy(data))
     assert not _messages("dls_schedule_mismatch", data)
     props[field] = None

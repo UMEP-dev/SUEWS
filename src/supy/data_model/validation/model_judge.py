@@ -17,11 +17,24 @@ from pydantic import BaseModel
 from ..core.field_errors import RuleFinding
 from ..core.hydro import StorageDrainParams
 from ..core.type import RefValue
-from .catalogue import RulesRegistry, ValidationContext
+from .catalogue import RulesRegistry, ValidationContext, ValidationResult
 from .pipeline.document import deep_freeze
 
 if TYPE_CHECKING:
     from ..core.config import SUEWSConfig
+
+
+#: What the model asks about dates, output settings and the observed soil layer.
+SCHEDULE_RULES = (
+    "soil_observation_consistency",
+    "geographic",
+    "irrigation_weekday_flags",
+    "irrigation",
+    "output_frequency_timestep",
+    "output_daylight_timezone",
+)
+#: What it asks about nulls, and about irrigation inputs without a default.
+SCHEME_NULL_RULES = ("active_scheme_nulls", "irrigation_engine_inputs_present")
 
 
 def _wanted_fields(rule_ids: Collection[str]) -> dict[str, Any]:
@@ -38,8 +51,9 @@ def _wanted_fields(rule_ids: Collection[str]) -> dict[str, Any]:
 def _live(value: Any, wanted: Mapping[str, Any]) -> Any:
     """Return the *wanted* part of *value* as a document, values unconverted.
 
-    A field that was deleted from the model reads as null, and an object the
-    rules cannot hold (``pandas.NA``) as its text, which is not a number.
+    A field that was deleted from the model reads as null. An object the rules
+    cannot hold (``pandas.NA``) reads as its text, which is not a number, and in
+    place of a block as a block whose fields are all null.
     """
     if isinstance(value, RefValue):
         value = value.value
@@ -57,7 +71,13 @@ def _live(value: Any, wanted: Mapping[str, Any]) -> Any:
     try:
         return deep_freeze(value)
     except TypeError:
-        return repr(value)
+        return dict.fromkeys(wanted) if wanted else repr(value)
+
+
+def _ask(config: "SUEWSConfig", rule_ids: Collection[str]) -> list[ValidationResult]:
+    context = ValidationContext(_live(config, _wanted_fields(rule_ids)), model=config)
+    results, _ = RulesRegistry(rule_ids=rule_ids).run_validation_with_records(context)
+    return results
 
 
 def judge_model(config: "SUEWSConfig", rule_ids: Collection[str]) -> list[RuleFinding]:
@@ -65,12 +85,10 @@ def judge_model(config: "SUEWSConfig", rule_ids: Collection[str]) -> list[RuleFi
 
     The live values are judged, defaults included, because those are what the
     engine receives. A rule that crashes is a refusal too: the configuration
-    has not been shown to be acceptable.
+    has not been shown to be acceptable. The end of the irrigation season is
+    not held against the length of the year here: which year a run covers
+    depends on its forcing, so ``run()`` and the report check that.
     """
-    document = _live(config, _wanted_fields(rule_ids))
-    results, _ = RulesRegistry(rule_ids=rule_ids).run_validation_with_records(
-        ValidationContext(document, model=config)
-    )
     return [
         RuleFinding(
             rule_id=result.rule_id,
@@ -80,6 +98,15 @@ def judge_model(config: "SUEWSConfig", rule_ids: Collection[str]) -> list[RuleFi
             site_index=result.site_index,
             fix=result.suggested_value,
         )
-        for result in results
+        for result in _ask(config, rule_ids)
         if result.status == "ERROR"
+    ]
+
+
+def remarks_on_model(config: "SUEWSConfig", rule_ids: Collection[str]) -> list[str]:
+    """Return what the catalogue rules *rule_ids* remark on *config* without refusing."""
+    return [
+        result.message
+        for result in _ask(config, rule_ids)
+        if result.status in {"WARNING", "INFO"}
     ]

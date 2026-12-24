@@ -1,0 +1,176 @@
+"""Schedules, days of the year, outputs and observed soil: one judge everywhere.
+
+The report, the loader and the engine handoff ask the same catalogue rules, so
+each fault below is refused by all three, with the words and place of the rule.
+"""
+
+import warnings
+
+from edited_sample import sample_with
+import pytest
+
+from supy import validate_config
+from supy.data_model.core.config import SUEWSConfig
+from supy.data_model.validation.model_judge import judge_model
+
+pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
+
+SITE = "sites[0].properties"
+IRRIGATION = f"{SITE}.irrigation"
+EMISSIONS = f"{SITE}.anthropogenic_emissions"
+WATERING = {
+    "model.physics.water_use": "modelled",
+    f"{IRRIGATION}.daywat.monday": 1,
+}
+CLOCK = "model.control.output.timestamp_reference"
+
+# edits, rule, and a part of its message
+REFUSED = {
+    "output frequency": (
+        {"model.control.output.freq": 400},
+        "output_frequency_timestep",
+        "must be a multiple of timestep",
+    ),
+    "daylight clock without its days": (
+        {CLOCK: "daylight", f"{EMISSIONS}.startdls": None, f"{EMISSIONS}.enddls": None},
+        "output_daylight_timezone",
+        "timestamp_reference='daylight' requires",
+    ),
+    "half of the daylight saving": (
+        {f"{EMISSIONS}.enddls": None},
+        "geographic",
+        "Only startdls is set while enddls is missing or null",
+    ),
+    "day 366 of daylight saving": (
+        {
+            "model.control.start_time": "2013-01-01",
+            "model.control.end_time": "2013-12-31",
+            f"{EMISSIONS}.enddls": 366,
+        },
+        "geographic",
+        "between 1 and 365 for non-leap year 2013",
+    ),
+    "half of the irrigation season": (
+        {**WATERING, f"{IRRIGATION}.ie_end": None},
+        "irrigation",
+        "Both ie_start and ie_end must be specified together",
+    ),
+    "weekday flag": (
+        {**WATERING, f"{IRRIGATION}.daywat.tuesday": 2},
+        "irrigation_weekday_flags",
+        "got tuesday=2",
+    ),
+    "null weekday flag": (
+        {**WATERING, f"{IRRIGATION}.daywat.tuesday": None},
+        "active_scheme_nulls",
+        "irrigation.daywat.tuesday is null",
+    ),
+    "irrigation profile": (
+        {**WATERING, f"{IRRIGATION}.wuprofa_24hr.holiday": {"1": 1.0}},
+        "hourly_profile_complete",
+        "irrigation.wuprofa_24hr",
+    ),
+    "ten-minute steps": (
+        {f"{SITE}.stebbs.profile_appliance.holiday": {"145": 1.0}},
+        "ten_minute_profile_keys",
+        "Invalid 10-minute profile key '145'",
+    ),
+    "observed soil without its layer": (
+        {"model.physics.soil_moisture": "observed", f"{SITE}.soil_observation": None},
+        "soil_observation_consistency",
+        "requires soil_observation layer bounds",
+    ),
+}
+
+
+def _change(config, edits):
+    """Give the built *config* the values of *edits*, past the checks of assignment."""
+    other = SUEWSConfig.model_construct(**dict(config))
+    built = sample_with(edits)
+    for path in edits:
+        *way, name = path.replace("[", ".").replace("]", "").split(".")
+        owner, raw = other, built
+        for step in way:
+            raw = raw[int(step)] if step.isdigit() else raw[step]
+            if step.isdigit():
+                owner = owner[int(step)]
+            else:
+                owner = owner[step] if isinstance(owner, dict) else getattr(owner, step)
+        setattr(owner, name, raw[name])
+    return other
+
+
+@pytest.mark.parametrize("name", REFUSED)
+def test_the_report_and_the_loader_refuse_with_the_words_of_one_rule(name):
+    edits, rule, words = REFUSED[name]
+    data = sample_with(edits)
+
+    refused = [i for i in validate_config(data, mode="dev").errors if words in i.message]
+    assert [i.rule_id for i in refused] == [rule]
+
+    with pytest.raises(ValueError) as error:
+        SUEWSConfig.from_dict(data)
+    assert words in str(error.value)
+
+
+@pytest.mark.parametrize(
+    "path, value, words",
+    [
+        ("model.control.output.freq", 400, "must be a multiple of timestep"),
+        (f"{EMISSIONS}.enddls", None, "Only startdls is set while enddls is missing"),
+        (f"{IRRIGATION}.ie_end", None, "must be specified together"),
+        (f"{IRRIGATION}.daywat.tuesday", 2.0, "got tuesday=2"),
+        (f"{IRRIGATION}.daywat.tuesday", None, "irrigation.daywat.tuesday is null"),
+        (f"{IRRIGATION}.faut", 2.0, "irrigation.faut"),
+        (f"{IRRIGATION}.wuprofa_24hr.holiday", {"1": 1.0}, "irrigation.wuprofa_24hr"),
+    ],
+)
+def test_the_engine_handoff_refuses_what_was_changed_after_loading(path, value, words):
+    config = SUEWSConfig.from_dict(sample_with(WATERING))
+    config.validate_for_engine()
+
+    _change(config, {**WATERING, path: value})
+    with pytest.raises(ValueError, match=words):
+        config.validate_for_engine()
+
+
+def test_a_fault_of_the_second_site_names_that_site():
+    data = sample_with({**WATERING, "sites[0].name": "north"})
+    second = sample_with({**WATERING, f"{IRRIGATION}.ie_end": None, "sites[0].name": "south"})
+    data["sites"].append({**second["sites"][0], "gridiv": 2})
+    with pytest.raises(ValueError, match="south: Both ie_start") as error:
+        SUEWSConfig.from_dict(data)
+    assert "north" not in str(error.value).split("[type=")[0]
+
+
+def test_two_faults_are_reported_at_once_on_loading():
+    edits = {**WATERING, f"{IRRIGATION}.ie_end": None, "model.control.output.freq": 400}
+    with pytest.raises(ValueError, match="must be a multiple of timestep") as error:
+        SUEWSConfig.from_dict(sample_with(edits))
+    assert "Both ie_start and ie_end must be specified together" in str(error.value)
+
+
+def test_the_last_day_of_irrigation_waits_for_the_year_of_the_run():
+    """The forcing can decide the year, so loading and the handoff leave day 366 alone."""
+    year = {"model.control.start_time": "2013-01-01", "model.control.end_time": "2013-12-31"}
+    data = sample_with({**WATERING, **year, f"{IRRIGATION}.ie_end": 366})
+    SUEWSConfig.from_dict(data).validate_for_engine()
+
+    errors = validate_config(data, mode="dev").errors
+    assert [i.rule_id for i in errors] == ["irrigation"]
+
+
+def test_a_zero_offset_is_a_warning_on_loading():
+    with pytest.warns(UserWarning, match="uses a zero UTC offset"):
+        SUEWSConfig.from_dict(sample_with({CLOCK: "local_standard_time"}))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        SUEWSConfig.from_dict(sample_with({CLOCK: "utc"}))
+
+
+def test_a_field_that_was_deleted_or_is_not_a_block_reads_as_null():
+    pd = pytest.importorskip("pandas")
+    config = SUEWSConfig.from_dict(sample_with(WATERING))
+    config.sites[0].properties.irrigation.daywat = pd.NA
+    messages = [f.message for f in judge_model(config, ("active_scheme_nulls",))]
+    assert any("irrigation.daywat.monday is null" in message for message in messages)

@@ -657,7 +657,7 @@ class TestConfigFromDict:
     def test_update_config_refvalue_tstep_with_output_freq(self, sim_from_yaml):
         """RefValue-style tstep updates must work with output.freq set.
 
-        gh#1530 review follow-up: validate_model_output_config computed
+        gh#1530 review follow-up: the output frequency check computed
         ``freq % tstep`` without unwrapping a RefValue-wrapped tstep,
         so a documented RefValue patch raised TypeError-as-schema-drift
         whenever an output frequency was configured.

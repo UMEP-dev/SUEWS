@@ -745,13 +745,13 @@ class IrrigationParams(
         switches. Whether a flag other than 0 or 1 is refused depends on the
         water-use method, which belongs to the configuration, so inside a
         configuration that rule is checked once the configuration is built
-        (``SUEWSConfig._iter_daywat_flag_issues``), from the method it holds.
+        (rule ``irrigation_weekday_flags``), from the method it holds.
         Here only a non-finite flag is refused, since no method reads it as a
         placeholder. Built on its own, outside a configuration, the component
         has no water-use method to consult and is checked as if the flags
         were read. ``None`` is accepted here; under modelled water use an
         explicit null flag is refused by the configuration's null check
-        (``SUEWSConfig._iter_active_day_profile_null_issues``), while an
+        (rule ``active_scheme_nulls``), while an
         omitted day takes its default.
         """
         from ..validation.rules.hard_invariants import (

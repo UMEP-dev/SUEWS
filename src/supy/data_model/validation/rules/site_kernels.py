@@ -539,7 +539,7 @@ def site_scheme_scalar_code(name: str, value: Any) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Daylight saving comparison (``SUEWSConfig.validate_dls_parameters`` step 3)
+# Daylight saving comparison
 # ---------------------------------------------------------------------------
 
 

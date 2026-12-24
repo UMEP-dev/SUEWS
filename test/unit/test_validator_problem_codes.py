@@ -248,6 +248,7 @@ def test_a_known_scheme_with_a_bad_body_is_not_an_unknown_scheme(
                 f"{_PHYSICS}.net_radiation": SPARTACUS,
                 f"{_SITE}.vertical_layers.building_frac": [0.9, 0.9, 0.0],
                 f"{_SITE}.vertical_layers.veg_frac": [0.0, 0.2, 0.0],
+                f"{_SITE}.vertical_layers.veg_scale": [0.0, 10.0, 0.0],
                 f"{_SITE}.land_cover.bldgs.bldgh": 500.0,
             },
             {

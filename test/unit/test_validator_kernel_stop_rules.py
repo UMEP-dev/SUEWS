@@ -2613,7 +2613,7 @@ def test_vertical_layer_value_examples(
     [
         _heights(0.0, 13.1, 24.0, -999.0),
         _heights(-999.0, -998.0, -997.0, -996.0),
-        _vegetation(-0.02, 0.1, 0.0),
+        {**_vegetation(-0.02, 0.1, 0.0), f"{_VL}.veg_scale.value": [10.0, 10.0, 0.0]},
     ],
 )
 def test_a_faulty_layer_value_is_the_only_error(edits: dict[str, Any]) -> None:
@@ -2676,3 +2676,335 @@ def test_a_loaded_configuration_gets_the_same_layer_findings() -> None:
     layers.height = [0.0, 24.0, 13.1, 35.0]
     report = supy.validate_config(config, forcing="off")
     assert [i.yaml_path for i in report.errors] == [_HEIGHT]
+
+
+def _scales(**lists: list[Any]) -> dict[str, Any]:
+    """Set ``building_scale``, ``veg_scale`` or the fractions, with SPARTACUS on."""
+    return {**_SPARTACUS, **{f"{_VL}.{k}.value": v for k, v in lists.items()}}
+
+
+@pytest.mark.parametrize(
+    ("edits", "remove", "expected"),
+    [
+        # Issue examples (#3148).
+        pytest.param(_SPARTACUS, (), [], id="packaged"),
+        pytest.param(
+            _scales(veg_frac=[0.0, 0.0, 0.0], veg_scale=[0.0, 0.0, 0.0]),
+            (),
+            [],
+            id="no-vegetation",
+        ),
+        pytest.param(
+            _scales(veg_scale=[0.0, 0.0, 0.0]), (), [("veg", 1)], id="vegetation-zero"
+        ),
+        pytest.param(
+            _scales(building_scale=[0.0, 45.0, 45.0]),
+            (),
+            [("building", 1)],
+            id="building-zero",
+        ),
+        pytest.param(
+            {f"{_VL}.building_scale.value": [0.0, 45.0, 45.0]},
+            (),
+            [],
+            id="spartacus-off",
+        ),
+        # Independent counter-examples (#3148): scales that are refused.
+        pytest.param(
+            _scales(building_scale=[45.0, 45.0, 0.0]), (), [("building", 3)], id="top"
+        ),
+        pytest.param(
+            _scales(building_scale=[45.0, -45.0, 45.0]),
+            (),
+            [("building", 2)],
+            id="middle-negative",
+        ),
+        pytest.param(
+            _scales(building_scale=[0.0, -1.0, 0]),
+            (),
+            [("building", 1), ("building", 2), ("building", 3)],
+            id="three-layers",
+        ),
+        pytest.param(
+            _scales(building_scale=[0.0, 45.0, -0.5]),
+            (),
+            [("building", 1), ("building", 3)],
+            id="first-and-third",
+        ),
+        pytest.param(
+            _scales(building_scale=[0, 45, 45], veg_scale=[-0.0, 0.0, 0.0]),
+            (),
+            [("building", 1), ("veg", 1)],
+            id="both-in-one-layer",
+        ),
+        pytest.param(
+            _scales(building_scale=[45.0, 45.0, 0.0], veg_scale=[-10.0, 0.0, 0.0]),
+            (),
+            [("building", 3), ("veg", 1)],
+            id="different-layers",
+        ),
+        pytest.param(
+            _scales(veg_frac=[0.0, 0.02, 0.0], veg_scale=[0.0, 0.0, 0.0]),
+            (),
+            [("veg", 2)],
+            id="vegetation-in-layer-2-only",
+        ),
+        pytest.param(
+            _scales(veg_frac=[0.02, 0.02, 0.0], veg_scale=[10.0, 0.0, 0.0]),
+            (),
+            [("veg", 2)],
+            id="scale-in-another-layer",
+        ),
+        pytest.param(
+            _scales(veg_frac=[0.02, 1e-9, 0.0]), (), [("veg", 2)], id="tiny-fraction"
+        ),
+        pytest.param(
+            _scales(building_scale=[45.0, -1e-9, 45.0]),
+            (),
+            [("building", 2)],
+            id="tiny-negative-scale",
+        ),
+        pytest.param(
+            {
+                **_scales(veg_scale=[0.0, 0.0, 0.0]),
+                f"{_LAND}dectr.sfr.value": 0.0,
+                f"{_LAND}grass.sfr.value": 0.05,
+            },
+            (),
+            [("veg", 1)],
+            id="layer-fraction-decides-not-land-cover",
+        ),
+        pytest.param(
+            {
+                "model.physics.net_radiation": {"spartacus": {"ldown": "air"}},
+                f"{_VL}.building_scale.value": [0.0, 45.0, 45.0],
+                f"{_VL}.veg_scale.value": [0.0, 0.0, 0.0],
+            },
+            (),
+            [("building", 1), ("veg", 1)],
+            id="ohm-storage-heat",
+        ),
+        pytest.param(
+            {
+                **_scales(building_scale=[45.0, 0.0, 45.0]),
+                "model.physics.net_radiation": {"spartacus": {"ldown": "cloud"}},
+            },
+            (),
+            [("building", 2)],
+            id="ldown-cloud",
+        ),
+        pytest.param(
+            {
+                **_scales(building_scale=[45.0, 0.0, 45.0]),
+                "model.physics.net_radiation": {"value": 1003},
+            },
+            (),
+            [("building", 2)],
+            id="numeric-code",
+        ),
+        pytest.param(
+            {
+                **_SPARTACUS,
+                f"{_VL}.building_frac": [0.38, 0.269, 0.0409],
+                f"{_VL}.building_scale": [45.0, 0.0, 45.0],
+                f"{_VL}.veg_frac": [0.02, 0.0, 0.0],
+                f"{_VL}.veg_scale": [0.0, 0.0, 0.0],
+            },
+            (),
+            [("building", 2), ("veg", 1)],
+            id="plain-lists",
+        ),
+        pytest.param(
+            _scales(building_scale=[0.0, 45.0]), (), [("building", 1)], id="short-list"
+        ),
+        pytest.param(
+            {
+                **_layered([0.0, 35.0], [0.38]),
+                f"{_VL}.building_scale.value": [0.0],
+                f"{_VL}.veg_scale.value": [0.0],
+            },
+            (),
+            [("building", 1), ("veg", 1)],
+            id="one-layer",
+        ),
+        pytest.param(
+            {
+                **_layered([0.0, 13.1, 20.0, 27.0, 35.0], _FIVE[:4]),
+                f"{_VL}.building_scale.value": [45.0, 45.0, 45.0, 0.0],
+            },
+            (),
+            [("building", 4)],
+            id="four-layers",
+        ),
+        # Independent counter-examples (#3148): nothing to report.
+        pytest.param(
+            _scales(veg_frac=[0.0, 0.02, 0.0], veg_scale=[0.0, 10.0, 0.0]),
+            (),
+            [],
+            id="sound-in-layer-2-only",
+        ),
+        pytest.param(
+            _scales(building_scale=[1e-6] * 3, veg_scale=[1e-6, 0.0, 0.0]),
+            (),
+            [],
+            id="tiny-scales",
+        ),
+        pytest.param(
+            _scales(building_scale=[45, 45, 1], veg_scale=[10, 0, 0]),
+            (),
+            [],
+            id="integers",
+        ),
+        pytest.param(
+            _scales(veg_scale=[10.0, -5.0, -999.0]),
+            (),
+            [],
+            id="negative-without-vegetation",
+        ),
+        pytest.param(
+            _scales(building_frac=[0.38, 0.269, 0.0], building_scale=[45.0, 45.0, 0.0]),
+            (),
+            [],
+            id="empty-top-layer",
+        ),
+        pytest.param(
+            _scales(building_frac=[0.0] * 3, building_scale=[0.0] * 3),
+            (),
+            [],
+            id="no-buildings",
+        ),
+        pytest.param(
+            _SPARTACUS, (f"{_VL}.building_scale",), [], id="building-scale-left-out"
+        ),
+        pytest.param(
+            {**_SPARTACUS, f"{_VL}.veg_scale.value": None}, (), [], id="null-list"
+        ),
+        pytest.param(
+            {
+                **_EHC_ONLY,
+                f"{_VL}.building_scale.value": [0.0, -1.0, 0.0],
+                f"{_VL}.veg_scale.value": [-10.0, 0.0, 0.0],
+            },
+            (),
+            [],
+            id="not-read-by-ehc",
+        ),
+        pytest.param(
+            {
+                "model.physics.net_radiation": "observed",
+                f"{_VL}.building_scale.value": [0.0, 45.0, 45.0],
+            },
+            (),
+            [],
+            id="observed-net-radiation",
+        ),
+        # Entries above ``nlayer`` belong to no layer.
+        pytest.param(
+            _scales(building_scale=[45.0, 45.0, 45.0, 0.0], building_frac=[0.1] * 4),
+            (),
+            [],
+            id="surplus-entry",
+        ),
+    ],
+)
+def test_layer_scale_examples(
+    edits: dict[str, Any], remove: tuple[str, ...], expected: list[tuple[str, int]]
+) -> None:
+    """A layer that holds buildings, or vegetation, needs a scale above 0 (#3148)."""
+    report = supy.validate_config(
+        _edited(edits, remove), mode="public", forcing="off", science_fixes="suggest"
+    )
+    found = [
+        i
+        for i in report.issues
+        if i.rule_id == "spartacus_geometry" and "must be above 0, because" in i.message
+    ]
+    assert len(found) == len(expected), found
+    for kind, layer in expected:
+        (issue,) = [
+            i
+            for i in found
+            if f"{kind}_scale[{layer - 1}] (" in i.message
+            and f"because layer {layer} holds" in i.message
+            and f"{kind}_frac[{layer - 1}] is " in i.message
+        ]
+        assert issue.yaml_path == f"{_VL}.{kind}_scale"
+        assert issue.severity == "ERROR"
+        assert issue.code == "value.out_of_range"
+        assert report.verdict == "cannot_run"
+
+
+@pytest.mark.parametrize(
+    "edits",
+    [
+        {**_scales(building_scale=[0.0, 45.0, 45.0]), f"{_VL}.veg_scale": None},
+        _scales(building_scale=[None, 45.0, 0.0]),
+    ],
+)
+def test_layer_scales_wait_for_a_missing_value(edits: dict[str, Any]) -> None:
+    """A null is reported first; the rule is recorded as not yet judged (#3148)."""
+    report = supy.validate_config(_edited(edits), forcing="off")
+    assert report.verdict == "cannot_run"
+    assert not any("must be above 0, because" in i.message for i in report.issues)
+    (record,) = [
+        r for r in report.rule_evaluations if r["rule_id"] == "spartacus_geometry"
+    ]
+    assert record["status"] == "blocked"
+    assert record["blocked_by"]
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ([45.0, 45.0, 45.0], [0.0, 45.0, 45.0]),
+        ([0.0, 45.0, 45.0], [45.0, 45.0, 0.0]),
+    ],
+)
+def test_layer_scales_are_judged_site_by_site(
+    first: list[float], second: list[float]
+) -> None:
+    """Each site is judged on its own fractions and scales (#3148)."""
+    path = f"{_VL}.building_scale"
+    report = supy.validate_config(
+        _edited({
+            **_SITE_2,
+            **_SPARTACUS,
+            f"{path}.value": first,
+            f"{path.replace('[0]', '[1]')}.value": second,
+        }),
+        forcing="off",
+    )
+    assert [i.yaml_path for i in report.errors] == [
+        site_path
+        for site_path, values in (
+            (path, first),
+            (path.replace("[0]", "[1]"), second),
+        )
+        if 0.0 in values
+    ]
+
+
+def test_a_scale_above_the_trees_gets_no_opposite_advice() -> None:
+    """One entry is not told to be zero and to be above zero (#3148)."""
+    edits = _scales(veg_frac=[0.02, 0.02, 0.0], veg_scale=[10.0, -5.0, 0.0])
+    messages = [i.message for i in supy.validate_config(_edited(edits), forcing="off").errors]
+    assert ["veg_scale[1]" in m for m in messages].count(True) == 1
+    assert any("veg_frac[1] should be zero" in m for m in messages)
+
+
+@pytest.mark.parametrize("kind", ["building", "veg"])
+def test_a_layer_scale_of_zero_is_refused_on_loading_and_after_an_edit(
+    kind: str,
+) -> None:
+    """Loading refuses what the check refuses, and so does the engine check (#3148)."""
+    fact = f"vertical_layers.{kind}_scale[0] (0.0) must be above 0"
+    with pytest.raises(ValueError, match=re.escape(fact)):
+        supy.SUEWSSimulation(_edited(_scales(**{f"{kind}_scale": [0.0, 0.0, 0.0]})))
+
+    config = supy.SUEWSSimulation(_edited(_SPARTACUS)).config
+    setattr(config.sites[0].properties.vertical_layers, f"{kind}_scale", [0.0] * 3)
+    assert fact in " ".join(
+        i.message for i in supy.validate_config(config, forcing="off").errors
+    )
+    with pytest.raises(ValueError, match=re.escape(fact)):
+        config.validate_for_engine()

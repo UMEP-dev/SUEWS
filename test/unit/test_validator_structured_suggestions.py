@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 import datetime
 import functools
 from importlib.resources import files
@@ -31,8 +32,11 @@ pytestmark = [
 _ABSENT = object()
 
 
-def _config(*edits, stebbs=False):
-    """Return the packaged sample with each ``(path, value)`` of *edits* written."""
+def _config(*edits, stebbs=False, sites=1):
+    """Return the packaged sample with each ``(path, value)`` of *edits* written.
+
+    With more than one of *sites*, each is a copy of the first.
+    """
     text = (files("supy") / "sample_data" / "sample_config.yml").read_text(
         encoding="utf-8"
     )
@@ -47,6 +51,8 @@ def _config(*edits, stebbs=False):
             node.pop(key, None)
         else:
             node[key] = value
+    first = config["sites"][0]
+    config["sites"] += [deepcopy(first) | {"gridiv": n + 1} for n in range(1, sites)]
     return config
 
 
@@ -139,6 +145,7 @@ def cru_read_once(monkeypatch):
                     {"value": 0.3},
                 ),
                 stebbs=True,
+                sites=2,
             ),
             "dev",
         ),
@@ -155,7 +162,10 @@ def test_changes_alone_reproduce_apply_mode(config, mode):
     assert len(suggestions) == len(adjustments) > 0
     for finding in suggestions:
         assert finding["source"]
+        site = finding["site_index"]
+        assert finding["site_gridid"] == config["sites"][site]["gridiv"]
         for change in finding["changes"]:
+            assert parse_path_tokens(change["yaml_path"])[:2] == ["sites", site]
             _carry_out(config, change)
     assert config == applied
 

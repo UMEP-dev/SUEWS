@@ -48,7 +48,6 @@ from supy.data_model.validation.pipeline.structure_checks import (
 from supy.data_model.validation.pipeline.science_checks import (
     ScienceSuggestion,
     adjust_model_option_setpointmethod,
-    apply_science_suggestions,
     run_fix_recheck_loop,
     run_scientific_adjustment_pipeline,
 )
@@ -588,20 +587,24 @@ def test_patch_conflict_detection_same_path_and_ancestor_descendant() -> None:
     )
     assert detect_patch_conflicts([p_null_skip, p_child]) == []
 
-    # apply_science_suggestions refuses conflicting suggestions without mutating input.
-    data = _load_sample_dict()
-    s1 = ScienceSuggestion(parameter="lat", patches=(p1,), code="value.invalid")
-    s2 = ScienceSuggestion(parameter="lat", patches=(p2,), code="value.invalid")
-    errs: list[ValidationResult] = []
-    out, applied = apply_science_suggestions(
-        data, [s1, s2], "2023-07-01", 2023, errors=errs
-    )
-    assert applied == []
-    assert any(e.category == "PATCH_CONFLICT" for e in errs)
-    assert out["sites"][0]["properties"]["lat"] == data["sites"][0]["properties"]["lat"]
+    # The fix loop refuses them and hands back what it was given, whatever it has
+    # changed before.
+    source = {"sites": [{"properties": {"lat": 50.0, "lng": 0.0}}]}
+    p_lng = ConfigPatch("sites[0].properties.lng", "set", 1.0)
 
-    with pytest.raises(PatchConflictError):
-        apply_science_suggestions(data, [s1, s2], "2023-07-01", 2023, errors=None)
+    def _planner(doc: dict) -> PatchPlan:
+        return PatchPlan(
+            patches=[p_lng] if doc == source else [p1, p2],
+            adjustments=[PlannedAdjustment("lng", code="value.invalid")],
+        )
+
+    errors: list[ValidationResult] = []
+    out, applied = run_fix_recheck_loop(source, _planner, errors=errors)
+    assert applied == []
+    assert [e.category for e in errors] == ["PATCH_CONFLICT"]
+    assert out == {"sites": [{"properties": {"lat": 50.0, "lng": 0.0}}]}
+    with pytest.raises(PatchConflictError, match="Conflicting configuration patches"):
+        run_fix_recheck_loop(source, _planner)
 
 
 def test_fix_recheck_loop_oscillation_cap_and_wwr_contradiction() -> None:
@@ -889,70 +892,6 @@ def test_advisory_rules_respect_scheme_active_flags() -> None:
 # ---------------------------------------------------------------------------
 # 8. Switched-off schemes, readiness, evaluation records and rule dependencies
 # ---------------------------------------------------------------------------
-
-
-def test_apply_science_suggestions_enforces_wwr_contradiction_on_attached_and_fallback() -> (
-    None
-):
-    """Selected suggestion application enforces WWR=1 vs same_*_wall=1 on both paths."""
-    wwr_cfg = _load_sample_dict()
-    wwr_cfg["model"]["physics"]["stebbs"]["enabled"] = {"value": True}
-    wwr_cfg["model"]["physics"]["stebbs"]["same_albedo_wall"] = {"value": "enabled"}
-    wwr_cfg["sites"][0]["properties"]["building_archetype"]["ratio_window_to_wall"] = {
-        "value": 1.0
-    }
-    orig_refl = deepcopy(
-        wwr_cfg["sites"][0]["properties"]["building_archetype"][
-            "reflectivity_wall_external"
-        ]
-    )
-
-    # 1. Attached-patch suggestion path
-    attached = ScienceSuggestion(
-        parameter="building_archetype.reflectivity_wall_external",
-        site_index=0,
-        rule_id="wwr_wall_window_cleanup",
-        patches=(
-            ConfigPatch(
-                "sites[0].properties.building_archetype.reflectivity_wall_external",
-                "set",
-                None,
-            ),
-        ),
-        code="field.unused_value",
-    )
-    errs_attached: list[ValidationResult] = []
-    out_att, app_att = apply_science_suggestions(
-        wwr_cfg, [attached], "2023-07-01", 2023, errors=errs_attached
-    )
-    assert app_att == []
-    assert any(e.category == "OSCILLATION" for e in errs_attached)
-    assert (
-        out_att["sites"][0]["properties"]["building_archetype"][
-            "reflectivity_wall_external"
-        ]
-        == orig_refl
-    )
-
-    # 2. Hand-constructed fallback path (no attached patches)
-    fallback = ScienceSuggestion(
-        parameter="building_archetype.reflectivity_wall_external",
-        site_index=0,
-        patches=(),
-        code="field.unused_value",
-    )
-    errs_fb: list[ValidationResult] = []
-    out_fb, app_fb = apply_science_suggestions(
-        wwr_cfg, [fallback], "2023-07-01", 2023, errors=errs_fb
-    )
-    assert app_fb == []
-    assert any(e.category == "OSCILLATION" for e in errs_fb)
-    assert (
-        out_fb["sites"][0]["properties"]["building_archetype"][
-            "reflectivity_wall_external"
-        ]
-        == orig_refl
-    )
 
 
 def test_canonical_ohm_thresholds_and_live_surface_temperature_null_skipped_when_inactive() -> (
@@ -2271,17 +2210,6 @@ def test_multiple_choice_fixes_require_consent_across_all_representations() -> N
     assert direct_sugg.verdict == "choose"
     assert direct_sugg.requires_consent is True
 
-    updated, applied = apply_science_suggestions(
-        {"sites": [{"properties": {"lat": 50.0}}]},
-        [sugg],
-        start_date=None,
-        model_year=None,
-    )
-    assert updated["sites"][0]["properties"]["lat"] == pytest.approx(51.5)
-    assert len(applied) == 1
-    assert applied[0].fix_kind == "multiple"
-    assert applied[0].requires_consent is True
-
 
 def test_fix_recheck_loop_handles_mixed_mapping_key_types_and_fingerprint_errors(
     monkeypatch: pytest.MonkeyPatch,
@@ -2639,71 +2567,6 @@ def test_overflowing_numeric_physics_selector_returns_structured_report(
     assert rep_err.has_incomplete is True
     assert rep_err.verdict == "incomplete"
     assert any("activity boom" in i.message for i in rep_err.errors)
-
-
-def test_apply_science_suggestions_scopes_wwr_contradiction_guard_to_selected_site_and_wall_fields() -> (
-    None
-):
-    """Selecting site 0 window cleanup succeeds even when site 1 has WWR=1 + same_albedo_wall=1."""
-    from supy.data_model.validation.pipeline.science_checks import (  # ruff: ignore[import-outside-top-level]
-        collect_science_suggestions,
-    )
-
-    two_site = _load_sample_dict()
-    two_site["model"]["physics"]["stebbs"]["enabled"] = {"value": True}
-    two_site["model"]["physics"]["stebbs"]["same_albedo_wall"] = {"value": "enabled"}
-    site0 = deepcopy(two_site["sites"][0])
-    site1 = deepcopy(two_site["sites"][0])
-    site0["gridiv"] = 1
-    site1["gridiv"] = 2
-    site0["properties"]["building_archetype"]["ratio_window_to_wall"] = {"value": 0.0}
-    site1["properties"]["building_archetype"]["ratio_window_to_wall"] = {"value": 1.0}
-    two_site["sites"] = [site0, site1]
-
-    all_suggs = collect_science_suggestions(two_site, start_date=None, model_year=None)
-    site0_window = [
-        s
-        for s in all_suggs
-        if s.rule_id == "wwr_wall_window_cleanup" and s.site_index == 0
-    ]
-    site1_wall_refl = [
-        s
-        for s in all_suggs
-        if s.site_index == 1
-        and s.parameter == "building_archetype.reflectivity_wall_external"
-    ]
-    assert site0_window
-    assert site1_wall_refl == []
-    stale = deepcopy(two_site)
-    stale["model"]["physics"]["stebbs"]["same_albedo_wall"] = "disabled"
-    site1_wall_refl = [s for s in collect_science_suggestions(stale, None, None)
-                       if s.site_index == 1 and s.parameter == "building_archetype.reflectivity_wall_external"]
-    assert len(site1_wall_refl) == 1
-
-    errs_ok: list[ValidationResult] = []
-    updated_ok, applied_ok = apply_science_suggestions(
-        two_site, [site0_window[0]], start_date=None, model_year=None, errors=errs_ok
-    )
-    assert errs_ok == []
-    assert len(applied_ok) == 1
-    assert applied_ok[0].site_index == 0
-    assert (
-        updated_ok["sites"][1]["properties"]["building_archetype"][
-            "reflectivity_wall_external"
-        ]
-        == site1["properties"]["building_archetype"]["reflectivity_wall_external"]
-    )
-
-    errs_blocked: list[ValidationResult] = []
-    _updated_blk, applied_blk = apply_science_suggestions(
-        two_site,
-        [site1_wall_refl[0]],
-        start_date=None,
-        model_year=None,
-        errors=errs_blocked,
-    )
-    assert applied_blk == []
-    assert any(e.category == "OSCILLATION" for e in errs_blocked)
 
 
 def test_failed_post_fix_validation_rolls_back_and_clears_applied_fixes(

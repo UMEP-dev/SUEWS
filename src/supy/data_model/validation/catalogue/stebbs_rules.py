@@ -34,7 +34,7 @@ def check_archetype_radiation_properties(archetype_data, facet):
     Validate that the sum of reflectivity, absorptivity, and transmissivity for a given facet equals 1.
 
     This function checks the radiation properties (reflectivity, absorptivity, and transmissivity) of a specified facet
-    in the provided archetype data. If any property is missing, validation is skipped. If properties are provided as
+    in the provided archetype data. A property that is left out takes the model's default; if one is null, validation is skipped. If properties are provided as
     dictionaries (e.g., with a "value" key), their values are extracted. The function returns a ValidationResult indicating
     whether the sum of the three properties equals 1.
 
@@ -49,7 +49,7 @@ def check_archetype_radiation_properties(archetype_data, facet):
     -------
     ValidationResult or None
         Returns a ValidationResult with status "PASS" if the sum is 1, "ERROR" otherwise.
-        Returns None if any property is missing.
+        Returns None if any property is null.
     """
     # Canonical archetype names; older ``{facet}_reflectivity`` spellings
     # are converted by ``to_current_schema`` before validation (gh#2671).
@@ -107,7 +107,7 @@ def check_archetype_radiation_properties(archetype_data, facet):
             category="Archetype",
             parameter=parameter,
             path=path,
-            message=f"Facet reflectivity, absorptivity and transmissivity must sum to 1. Current total = {radiation_properties_total}",
+            message=f"Facet {facet} reflectivity, absorptivity and transmissivity must sum to 1. Current total = {radiation_properties_total}",
             code="building.facet_radiation_sum",
         )
     return ValidationResult(
@@ -153,7 +153,9 @@ def check_archetype_properties(context):
 
     Applies when STEBBS is active. For the wall and the
     roof of each site's ``building_archetype``, the external reflectivity,
-    absorptivity and transmissivity must sum to 1.
+    absorptivity and transmissivity must sum to 1. A value that is left out
+    takes the model's default. A wall or roof with a null value is left to
+    ``stebbs_required_parameters``.
 
     Parameters
     ----------
@@ -208,9 +210,11 @@ def check_occupants_metabolism(context):
     """Check that occupancy and the metabolism profile agree.
 
     Applies when STEBBS is active. When a site's
-    ``building_archetype.occupants`` is 0, every entry of
+    ``building_archetype.occupants`` is 0, every step of
     ``profile_metabolism`` in the ``working_day`` and ``holiday`` profiles
-    must be 0 or null; nonzero entries are errors.
+    must be 0. A profile that is left out takes the model's default, which is
+    not 0. Null and missing steps are left to
+    ``stebbs_ten_minute_profiles_complete``.
 
     Parameters
     ----------
@@ -234,7 +238,9 @@ def check_occupants_metabolism(context):
             if building_archetype is None:
                 continue
             occupants = _parameter(site, "building_archetype", _OCCUPANTS)
-            metabolism_profile = building_archetype.get("profile_metabolism", {})
+            metabolism_profile = ten_minute_profile(
+                site, "building_archetype", "profile_metabolism"
+            )
             if occupants == 0.0 and model_mapping(metabolism_profile) is not None:
                 problematic_entries = []
                 for daytype in ("working_day", "holiday"):
@@ -249,6 +255,9 @@ def check_occupants_metabolism(context):
                                     f"{daytype}.{hour_str}={metab_val}"
                                 )
                 if problematic_entries:
+                    listed = ", ".join(problematic_entries[:3])
+                    if more := len(problematic_entries[3:]):
+                        listed += f" and {more} more"
                     results.append(
                         ValidationResult(
                             status="ERROR",
@@ -258,7 +267,7 @@ def check_occupants_metabolism(context):
                             site_index=site.index,
                             site_gridid=site.gridid,
                             message=(
-                                f"occupants is 0.0 but profile_metabolism has nonzero entries: {', '.join(problematic_entries)} (should all be 0)."
+                                f"occupants is 0.0 but profile_metabolism has nonzero entries: {listed} (should all be 0)."
                             ),
                             suggested_value="Set all profile_metabolism entries to 0 if occupants is 0.0",
                         )
@@ -444,14 +453,15 @@ def check_internal_shading(context):
     read_when_paths=("sites.*.properties.stebbs.profile_flow_hot_water",),
     when_description="STEBBS active",
     level="config_runnable",
-    codes=("value.not_allowed",),
+    codes=("value.not_finite", "value.out_of_range", "value.wrong_type"),
 )
 def check_stebbs_properties(context):
     """Validate the STEBBS hot-water flow profile.
 
-    Applies when STEBBS is active. Every entry of
-    ``profile_flow_hot_water`` in the ``working_day`` and ``holiday`` profiles
-    must be 0 or 1.
+    Applies when STEBBS is active. Every step of ``profile_flow_hot_water`` in
+    the ``working_day`` and ``holiday`` profiles must be a number from 0 to 1:
+    the share of ``rate_flow_hot_water`` that flows during that step. Null and
+    missing steps are left to ``stebbs_ten_minute_profiles_complete``.
 
     Parameters
     ----------
@@ -471,40 +481,49 @@ def check_stebbs_properties(context):
 
     if view.physics.stebbs_method in (1, 2):
         for site in view.sites:
-            stebbs = _section(site, "stebbs")
-            if stebbs is None:
-                continue
-            site_gridid = site.gridid
-            # Only supplied slots are binary flags. The model fills the omitted
-            # profile with uniform weights (1/144).
-            raw = read_renamed_key(stebbs, "profile_flow_hot_water")
-            if not raw:
-                continue
-            hwfp_entry = ten_minute_profile(site, "stebbs", "profile_flow_hot_water")
-            if model_mapping(hwfp_entry) is None:
+            profile = ten_minute_profile(site, "stebbs", "profile_flow_hot_water")
+            if model_mapping(profile) is None:
                 continue
             for daytype in ("working_day", "holiday"):
-                day_profile = hwfp_entry.get(daytype, {})
-                if model_mapping(day_profile) is not None:
-                    for hour_str in day_profile:
-                        v = read_field(
-                            day_profile, hour_str, Kind.FLOAT, renames=False
-                        ).for_kernel()
-                        if v not in (0, 1):
-                            results.append(
-                                ValidationResult(
-                                    status="ERROR",
-                                    category="MODEL_OPTIONS",
-                                    code="value.not_allowed",
-                                    parameter=f"stebbs.profile_flow_hot_water.{daytype}.{hour_str}",
-                                    site_index=site.index,
-                                    site_gridid=site_gridid,
-                                    message=(
-                                        f"profile_flow_hot_water for '{daytype}' hour '{hour_str}' must be 0 or 1, got '{v}'."
-                                    ),
-                                    suggested_value="Set profile_flow_hot_water to 0 or 1",
-                                )
-                            )
+                steps = model_mapping(profile.get(daytype)) or {}
+                refused = {}
+                for step in steps:
+                    value = read_field(
+                        steps, step, Kind.FLOAT, renames=False
+                    ).for_kernel()
+                    if value is None:
+                        continue
+                    number = checks.finite_float(value)
+                    if number is None or not 0 <= number <= 1:
+                        refused[step] = value
+                if not refused:
+                    continue
+                first = next(iter(refused))
+                path = f"stebbs.profile_flow_hot_water.{daytype}.{first}"
+                listed = ", ".join(
+                    f"{daytype}.{step}={value}"
+                    for step, value in list(refused.items())[:3]
+                )
+                if (more := len(refused) - 3) > 0:
+                    listed += f" and {more} more"
+                results.append(
+                    ValidationResult(
+                        status="ERROR",
+                        category="MODEL_OPTIONS",
+                        code=scalar_value_code(refused[first], path),
+                        parameter=path,
+                        site_index=site.index,
+                        site_gridid=site.gridid,
+                        message=(
+                            "profile_flow_hot_water must be from 0 to 1 at every "
+                            f"step, got {listed}."
+                        ),
+                        suggested_value=(
+                            "Give the share of rate_flow_hot_water that flows "
+                            "during each step, from 0 to 1"
+                        ),
+                    )
+                )
 
     return results
 
@@ -876,6 +895,9 @@ STEBBS_MODEL_RULES = (
     "rcmethod",
     "daylight_control",
     "same_surface_property_uniform",
+    "archetype_properties",
+    "occupants_metabolism",
+    "stebbs_props",
 )
 
 _OMITTED = object()

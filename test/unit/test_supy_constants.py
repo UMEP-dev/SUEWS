@@ -33,6 +33,7 @@ FORTRAN_TO_PYTHON: dict[str, str] = {
     "lv_bolton": "LV_BOLTON",
     "lv_wetbulb": "LV_WETBULB",
     "cp_air": "CP_AIR",
+    "RHO_CP_WATER": "RHO_CP_WATER",
     "HPA_TO_PA": "HPA_TO_PA",
     "p_ref_pa_d0": "P_REF_PA",
     "eps_fp": "EPS_FP",

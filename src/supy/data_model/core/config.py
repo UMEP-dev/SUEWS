@@ -183,7 +183,7 @@ from ..validation.required_fields import (
     SPARTACUS_OBSERVED_STORAGE_METHOD,
     WATER_USE_MODELLED,
 )
-from .field_errors import RuleFinding, StructuredRuleError
+from .field_errors import RuleFinding, StructuredRuleError, pydantic_message
 from .physics_written import refuse_numeric_option_codes, respell_options
 from ..validation.applicability import inspect_switches
 from ..validation.read_conditions import absent_field_code
@@ -396,6 +396,8 @@ def _layer_site(site: Site, index: int) -> layer_checks.LayerSite:
             *VerticalLayers._VL_VEG_LIST_FIELDS,
         ),
     )
+    if isinstance(vl, VerticalLayers):
+        vertical["veg_ext"] = _unwrap_value(vl.veg_ext_by_layer())
     if vertical is not None:
         for kind in layer_checks.FACETS:
             facets = getattr(vl, kind, None)
@@ -4094,6 +4096,20 @@ class SUEWSConfig(DataModelBase):
             for f in layer_checks.canopy(_layer_site(site, site_index))
         ]
 
+    def _spartacus_layer_scale_findings(
+        self, site: Site, site_index: int
+    ) -> list[RuleFinding]:
+        return [
+            RuleFinding(
+                rule_id="spartacus_geometry",
+                code=f.code,
+                message=f.message,
+                path=f"sites[{site_index}].{f.path}",
+                site_index=site_index,
+            )
+            for f in layer_checks.layer_scales(_layer_site(site, site_index))
+        ]
+
     def _spartacus_storage_heat_findings(
         self, site: Site, site_index: int
     ) -> list[RuleFinding]:
@@ -4241,6 +4257,13 @@ class SUEWSConfig(DataModelBase):
                     if site_name not in self._validation_summary["sites_with_issues"]:
                         self._validation_summary["sites_with_issues"].append(site_name)
                     all_findings.extend(spartacus_veg_findings)
+
+                scale_findings = self._spartacus_layer_scale_findings(site, idx)
+                if scale_findings:
+                    self._validation_summary["issue_types"].add("SPARTACUS layer scales")
+                    if site_name not in self._validation_summary["sites_with_issues"]:
+                        self._validation_summary["sites_with_issues"].append(site_name)
+                    all_findings.extend(scale_findings)
 
                 spartacus_storage_findings = self._spartacus_storage_heat_findings(site, idx)
                 if spartacus_storage_findings:
@@ -7712,7 +7735,7 @@ class SUEWSConfig(DataModelBase):
             else:
                 loc_str = cls._format_validation_loc(err["loc"], site_gridid_map)
             error_lines.append(loc_str)
-            message = err["msg"]
+            message = pydantic_message(err)
             if err.get("type") == "extra_forbidden" and err.get("loc"):
                 moved = _moved_input_location(err["loc"])
                 suggestion = _legacy_yaml_key_suggestion(err["loc"][-1])

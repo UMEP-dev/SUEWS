@@ -1246,6 +1246,7 @@ def test_suews_convert_json_reports_ignored_stray_table(tmp_path, from_args):
     assert result.exit_code == 0, result.output
     envelope = json.loads(result.stdout)
     assert envelope["status"] == "warning"
+    assert envelope["data"]["from_version"] == "2024a"
     payload = yaml.safe_load(out_yml.read_text(encoding="utf-8"))
     assert payload["sites"][0]["properties"]["lat"]["value"] == pytest.approx(lat_run)
     stray = str(src_dir / "SUEWS_SiteSelect.txt")

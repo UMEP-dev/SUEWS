@@ -168,6 +168,8 @@ class SUEWSSimulation:
         self._config_path = None
         self._df_state_init = None
         self._df_forcing = None
+        # Settings with which the declared forcing failed to load, and why.
+        self._forcing_load_failure: Optional[tuple[tuple, str]] = None
         self._df_output = None
         self._df_state_final = None
         self._checkpoint = None
@@ -257,6 +259,7 @@ class SUEWSSimulation:
             candidate = SUEWSConfig.from_yaml(str(config_path))
             candidate_state = candidate._to_run_df_state()
             self._config = candidate
+            self._forcing_load_failure = None
             self._config_path = config_path
             self._config_identity = file_identity(config_path)
             self._df_state_init = candidate_state
@@ -338,6 +341,7 @@ class SUEWSSimulation:
             config.validate_for_engine(require_drainage=False)
             candidate_state = config._to_run_df_state()
             self._config = config
+            self._forcing_load_failure = None
             self._config_identity = None
             self._df_state_init = candidate_state
             if auto_load_forcing and units is not None:
@@ -822,6 +826,7 @@ class SUEWSSimulation:
         if self._config is None:
             return
 
+        self._forcing_load_failure = None
         try:
             if hasattr(self._config, "model") and hasattr(
                 self._config.model, "control"
@@ -851,9 +856,15 @@ class SUEWSSimulation:
                             if self._config_path
                             else forcing_value
                         )
-                        # Skip default placeholder "forcing.txt" only when no such file exists on disk
+                        # Skip the default "forcing.txt" only when the user did
+                        # not write it and no such file exists on disk
+                        control = self._config.model.control
                         is_missing_default = (
-                            forcing_value == "forcing.txt"
+                            not (
+                                "forcing" in control.model_fields_set
+                                and "file" in control.forcing.model_fields_set
+                            )
+                            and forcing_value == "forcing.txt"
                             and isinstance(resolved_forcing, str)
                             and not Path(resolved_forcing).exists()
                         )
@@ -863,7 +874,29 @@ class SUEWSSimulation:
         except Exception as e:
             if units is not None:
                 raise
-            warnings.warn(f"Could not load forcing from config: {e}", stacklevel=2)
+            message = f"Could not load forcing from config: {e}"
+            self._forcing_load_failure = (self._forcing_load_settings(), message)
+            warnings.warn(message, stacklevel=2)
+
+    def _forcing_load_error(self) -> Optional[str]:
+        """Say why the forcing named in the current configuration failed to load.
+
+        Returns None when it loaded, was not tried, or a setting that loading
+        depends on has changed since the failure.
+        """
+        if self._forcing_load_failure is None or self._config is None:
+            return None
+        settings, message = self._forcing_load_failure
+        return message if settings == self._forcing_load_settings() else None
+
+    def _forcing_load_settings(self) -> tuple:
+        """Return the settings that decide how the declared forcing is loaded."""
+        control = self._config.model.control
+        return (
+            self._config_path,
+            repr(control.forcing),
+            getattr(control.tstep, "value", control.tstep),
+        )
 
     def _forcing_declared_runtime(self) -> bool:
         """Return True when the config sets ``forcing.file`` explicitly to null."""
@@ -1230,6 +1263,8 @@ class SUEWSSimulation:
                     " The configuration sets model.control.forcing.file to "
                     "null, which means forcing must be supplied at runtime."
                 )
+            elif (load_error := self._forcing_load_error()) is not None:
+                message += f" {load_error}"
             raise RuntimeError(message)
         if self._config is None:
             # Backward-compatible path: allow runs initialised from df_state

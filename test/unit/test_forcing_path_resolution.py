@@ -167,10 +167,37 @@ def test_absolute_path():
             assert sim._df_forcing is not None
 
 
-def test_missing_forcing_warns():
-    """Missing forcing should warn but not crash."""
-    config = get_base_config("nonexistent.txt")
+# "forcing.txt" is also the default, which is skipped when it is not written.
+@pytest.mark.parametrize("name", ["nonexistent.txt", "forcing.txt"])
+def test_missing_forcing_warns(name):
+    """A missing file warns on loading, and the simulation keeps the reason."""
+    config = get_base_config(name)
     with temp_config_setup(config, "missing") as (config_path, _):
         with pytest.warns(UserWarning, match="Could not load forcing"):
             sim = SUEWSSimulation(str(config_path))
         assert sim._df_forcing is None
+        assert "Forcing path not found" in sim._forcing_load_error()
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"model": {"control": {"forcing": {"file": "other.txt"}}}},
+        {"model": {"control": {"tstep": 600}}},
+        None,
+    ],
+    ids=["other-file", "other-tstep", "whole-configuration"],
+)
+def test_forcing_load_reason_lasts_as_long_as_its_settings(patch):
+    """An unrelated change keeps the reason; one that loading depends on drops it."""
+    with temp_config_setup(get_base_config("nonexistent.txt"), "missing") as (path, _):
+        with pytest.warns(UserWarning, match="Could not load forcing"):
+            sim = SUEWSSimulation(str(path))
+        sim.update_config({"name": "renamed"})
+        assert "Forcing path not found" in sim._forcing_load_error()
+
+        if patch is None:
+            sim.update_config(path, auto_load_forcing=False)
+        else:
+            sim.update_config(patch)
+        assert sim._forcing_load_error() is None

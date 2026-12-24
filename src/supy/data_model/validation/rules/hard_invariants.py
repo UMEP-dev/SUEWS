@@ -2131,29 +2131,23 @@ def check_stebbs_required(
             f"density_{facet}",
             f"specific_heat_capacity_{facet}",
         })
-    if stebbs is not None and stebbs.get("daylight_control") == 0:
-        excluded.add("threshold_lighting_illuminance")
     if shading in {0, 1, 2}:
         excluded.update(
             STEBBS_SHADING_REQUIRED_MODES.keys()
             - stebbs_shading_requirements(shading).keys()
         )
 
-    required = list(ARCHETYPE_REQUIRED_PARAMS)
     if capacitance is None:
         excluded.add("fraction_heat_capacity_wall_external")
-    elif capacitance == 1:
-        required.append("fraction_heat_capacity_roof_external")
     elif capacitance == 2:
-        # Both outer layers and wall bulk inputs are consumed even at WWR = 1.
-        required.extend(_OUTER_FIELDS)
+        # The wall bulk inputs are consumed even at WWR = 1.
         excluded.difference_update(STEBBS_PARAMETERISED_WALL_BULK_REQUIRED)
 
     missing = [
         f"{name}.{key}"
         for name, block, fields in (
             ("stebbs", stebbs, STEBBS_REQUIRED_PARAMS),
-            ("building_archetype", archetype, required),
+            ("building_archetype", archetype, ARCHETYPE_REQUIRED_PARAMS),
         )
         if block is not None
         for key in fields

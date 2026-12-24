@@ -356,6 +356,44 @@ CONTAINS
       dudt = SUM(heat_cap*(T - T_in))/dt
    END SUBROUTINE heatcond1d_seb_implicit
 
+   SUBROUTINE ehc_water_mixed( &
+      T, heat_cap, g_face, g_below, cap_mixed, dt, t_bottom, &
+      a_top, b_top, &
+      ts, q_top, q_bottom, dudt)
+      ! Open water as one mixed layer over a conducting column (gh#3150).
+      !
+      ! Waves, wind and night-time cooling stir shallow water, so its surface
+      ! has the temperature of the whole layer. T(1) is that layer; its heat
+      ! capacity comes from the depth of the water (cap_mixed) and not from
+      ! heat_cap(1). The layers from T(2) down conduct as they do elsewhere.
+      ! With a surface balance a_top - b_top*ts - G = 0, backward Euler for the
+      ! mixed layer reads
+      !    cap_mixed/dt*(ts - T(1)) = a_top - b_top*ts - g_below*(ts - T(2)),
+      ! which is the surface node of heatcond1d_seb_implicit with
+      ! cap_mixed/dt added to b_top and cap_mixed/dt*T(1) added to a_top.
+      ! Without water (cap_mixed = 0) it is that surface node.
+      REAL(KIND(1D0)), DIMENSION(:), INTENT(INOUT) :: T ! mixed layer, then the layers below [degC]
+      REAL(KIND(1D0)), DIMENSION(:), INTENT(IN) :: heat_cap, g_face ! as in heatcond1d_seb_implicit
+      REAL(KIND(1D0)), INTENT(IN) :: g_below ! conductance from the mixed layer to the centre of layer 2 [W m-2 K-1]
+      REAL(KIND(1D0)), INTENT(IN) :: cap_mixed ! heat capacity of the mixed layer [J m-2 K-1]
+      REAL(KIND(1D0)), INTENT(IN) :: dt, t_bottom ! [s], [degC]
+      REAL(KIND(1D0)), INTENT(IN) :: a_top, b_top ! linearised surface energy balance
+      REAL(KIND(1D0)), INTENT(OUT) :: ts ! temperature of the mixed layer, end of step [degC]
+      REAL(KIND(1D0)), INTENT(OUT) :: q_top, q_bottom, dudt ! as in heatcond1d_seb_implicit [W m-2]
+
+      REAL(KIND(1D0)), DIMENSION(1) :: ts_node, q_node
+      REAL(KIND(1D0)) :: q_below, dudt_below
+
+      CALL heatcond1d_seb_implicit( &
+         T(2:), heat_cap(2:), g_face(2:), dt, t_bottom, &
+         [g_below], [a_top + cap_mixed/dt*T(1)], [b_top + cap_mixed/dt], &
+         ts_node, q_node, q_below, q_bottom, dudt_below)
+      ts = ts_node(1)
+      dudt = cap_mixed/dt*(ts - T(1)) + dudt_below
+      q_top = cap_mixed/dt*(ts - T(1)) + q_below
+      T(1) = ts
+   END SUBROUTINE ehc_water_mixed
+
    RECURSIVE SUBROUTINE heatcond1d_CN(T, Qs, dx, dt, k, rhocp, bc, q_bottom)
       REAL(KIND(1D0)), INTENT(inout) :: T(:)
       REAL(KIND(1D0)), INTENT(in) :: dx(:), dt, k(:), rhocp(:), bc(2)
@@ -514,6 +552,8 @@ MODULE module_phys_ehc
       ! radiation. Zero selects the former bare half-cell boundary [m2 K W-1].
       REAL(KIND(1D0)) :: r_indoor_roof = 0.10D0
       REAL(KIND(1D0)) :: r_indoor_wall = 0.13D0
+      ! depth of the mixed layer of open water on the facet route [m]
+      REAL(KIND(1D0)) :: depth_water_mixed = 0.0D0
       ! solved surface temperatures [degC]
       REAL(KIND(1D0)), DIMENSION(nsurf) :: tsfc_surf = 0.0D0
       REAL(KIND(1D0)), DIMENSION(:), ALLOCATABLE :: tsfc_roof, tsfc_wall ! (nlayer)
@@ -571,9 +611,10 @@ CONTAINS
       USE module_ctrl_const_allocate, ONLY: &
          nsurf, ndepth, &
          PavSurf, BldgSurf, ConifSurf, DecidSurf, GrassSurf, BSoilSurf, WaterSurf
+      USE module_ctrl_const_physconst, ONLY: RHO_CP_WATER
       USE module_ctrl_type, ONLY: error_state
       USE module_phys_ehc_heatflux, ONLY: heatcond1d_vstep, heatcond1d_gstep, heatcond1d_CN, &
-                                          heatcond1d_seb_implicit
+                                          heatcond1d_seb_implicit, ehc_water_mixed
 
       IMPLICIT NONE
       INTEGER, INTENT(in) :: tstep
@@ -647,8 +688,8 @@ CONTAINS
       ! Implicit surface coupling: when present, Tsfc is solved here together
       ! with the layer temperatures and returned in implicit_seb%tsfc_*, the
       ! lower boundaries come from implicit_seb, and QS is the conductive flux
-      ! into the material at the surface (q_top). Water on the facet route
-      ! keeps heatcond1d_CN and the driver's Tsfc update.
+      ! into the material at the surface (q_top). Water on the facet route is
+      ! a mixed layer over its other layers (ehc_water_mixed).
       TYPE(dts_ehc_implicit), INTENT(inout), OPTIONAL :: implicit_seb
 
       ! internal use
@@ -1051,18 +1092,9 @@ CONTAINS
                weight_facet = sfr_surf(i_facet)
             END IF
 
-            ! implicit surface coupling: one solver for every conducting facet
-            ! except water, which keeps heatcond1d_CN below (its Tsfc is
-            ! updated by the driver); the building tile is the roof/wall
-            ! aggregate
-            IF (use_implicit .AND. i_group == 3 .AND. i_facet == WaterSurf) THEN
-               IF (column_absent(dz_cal(i_facet, :), cp_cal(i_facet, :))) THEN
-                  IF (implicit_seb%b_surf(i_facet) > 0.0D0) &
-                     tsfc_cal(i_facet) = implicit_seb%a_surf(i_facet)/implicit_seb%b_surf(i_facet)
-                  CYCLE
-               END IF
-            END IF
-            IF (use_implicit .AND. .NOT. (i_group == 3 .AND. i_facet == WaterSurf)) THEN
+            ! implicit surface coupling: one solver for every conducting
+            ! facet; the building tile is the roof/wall aggregate
+            IF (use_implicit) THEN
                IF (.NOT. (i_group == 3 .AND. i_facet == BldgSurf)) THEN
                   IF (.NOT. column_absent(dz_cal(i_facet, :), cp_cal(i_facet, :))) THEN
                      cap_imp = cp_cal(i_facet, :)*dz_cal(i_facet, :)
@@ -1090,10 +1122,18 @@ CONTAINS
                         a_top_imp(1) = implicit_seb%a_surf(i_facet)
                         b_top_imp(1) = implicit_seb%b_surf(i_facet)
                      END IF
-                     CALL heatcond1d_seb_implicit( &
-                        temp_cal(i_facet, :), cap_imp, g_imp, tstep*1.0D0, tin_cal(i_facet), &
-                        g_imp(1:1), a_top_imp(1:1), b_top_imp(1:1), &
-                        ts_imp(1:1), q_each_imp(1:1), QS_cal(i_facet), q_bottom_imp, dudt_imp)
+                     IF (i_group == 3 .AND. i_facet == WaterSurf) THEN
+                        CALL ehc_water_mixed( &
+                           temp_cal(i_facet, :), cap_imp, g_imp, 2.0D0*k_cal(i_facet, 2)/dz_cal(i_facet, 2), &
+                           RHO_CP_WATER*implicit_seb%depth_water_mixed, tstep*1.0D0, tin_cal(i_facet), &
+                           a_top_imp(1), b_top_imp(1), &
+                           ts_imp(1), QS_cal(i_facet), q_bottom_imp, dudt_imp)
+                     ELSE
+                        CALL heatcond1d_seb_implicit( &
+                           temp_cal(i_facet, :), cap_imp, g_imp, tstep*1.0D0, tin_cal(i_facet), &
+                           g_imp(1:1), a_top_imp(1:1), b_top_imp(1:1), &
+                           ts_imp(1:1), q_each_imp(1:1), QS_cal(i_facet), q_bottom_imp, dudt_imp)
+                     END IF
                      IF (supy_error_flag()) THEN
                         CALL ehc_fail_outputs()
                         RETURN
@@ -1231,7 +1271,7 @@ CONTAINS
                   k_cal(i_facet, 1:ndepth), &
                   cp_cal(i_facet, 1:ndepth), &
                   bc, q_bottom_facet)
-               ! water QS is the heat-content tendency here in both couplings
+               ! QS of water is the heat-content tendency here (explicit coupling only)
                dudt_grid = dudt_grid + weight_facet*QS_cal(i_facet)
                q_bottom_grid = q_bottom_grid + weight_facet*q_bottom_facet
 
@@ -1281,12 +1321,15 @@ CONTAINS
          IF (use_implicit) QS_surf(BldgSurf) = QS_surf(BldgSurf) + q_indoor_grid/sfr_surf(BldgSurf)
       END IF
 
-      DO i_depth = 1, ndepth
-         temp_out_surf(BldgSurf, i_depth) = &
-            (DOT_PRODUCT(temp_out_roof(:, i_depth), sfr_roof) &
-             + DOT_PRODUCT(temp_out_wall(:, i_depth), sfr_wall)) &
-            /(SUM(sfr_roof) + SUM(sfr_wall))
-      END DO
+      ! without roofs and walls the building temperature stays as it came in
+      IF (SUM(sfr_roof) + SUM(sfr_wall) > 0.0D0) THEN
+         DO i_depth = 1, ndepth
+            temp_out_surf(BldgSurf, i_depth) = &
+               (DOT_PRODUCT(temp_out_roof(:, i_depth), sfr_roof) &
+                + DOT_PRODUCT(temp_out_wall(:, i_depth), sfr_wall)) &
+               /(SUM(sfr_roof) + SUM(sfr_wall))
+         END DO
+      END IF
 
       ! all standard suews surfaces
       qs = DOT_PRODUCT(QS_surf, sfr_surf)

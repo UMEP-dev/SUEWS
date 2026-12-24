@@ -120,6 +120,11 @@ class LayerSite:
         """Apply a geometry default only when the key is absent."""
         if not isinstance(self.props.get("vertical_layers", {}), Mapping):
             return None
+        if field == "veg_ext" and field not in self.vertical:
+            # The model gives an omitted ``veg_ext`` one entry per layer. An
+            # unusable count is reported by its own check.
+            count = self.count
+            return _ARRAYS[field][:1] * (count if valid_count(count) else 3)
         return _value(self.vertical.get(field, _ARRAYS[field]))
 
     def first(self, field: str) -> float | None:
@@ -624,6 +629,44 @@ def fractions(site: LayerSite) -> list[Finding]:
     return findings
 
 
+def _unusable_scales(site: LayerSite, kind: str) -> dict[int, tuple[float, float]]:
+    """Return fraction and scale, by layer, where a filled layer has no scale above 0.
+
+    An entry that is missing or no number is left to the checks of length and
+    type, and one above ``nlayer`` belongs to no layer.
+    """
+    fractions = [site.number(v) for v in _items(site.array(f"{kind}_frac"))]
+    scales = [site.number(v) for v in _items(site.array(f"{kind}_scale"))]
+    return {
+        i: (fraction, scale)
+        for i, (fraction, scale) in enumerate(zip(fractions, scales))
+        if (site.count is None or i < site.count)
+        and fraction is not None
+        and scale is not None
+        and fraction > 0
+        and scale <= 0
+    }
+
+
+def layer_scales(site: LayerSite) -> list[Finding]:
+    """A layer that holds buildings, or vegetation, has a scale above 0 for them.
+
+    SPARTACUS divides the fraction by the scale to get the length of the walls
+    or the crown edges.
+    """
+    return [
+        Finding(
+            f"properties.vertical_layers.{kind}_scale",
+            f"{site.name}: vertical_layers.{kind}_scale[{i}] ({scale}) must be above "
+            f"0, because layer {i + 1} holds {content} "
+            f"(vertical_layers.{kind}_frac[{i}] is {fraction})",
+            "value.out_of_range",
+        )
+        for kind, content in (("building", "buildings"), ("veg", "vegetation"))
+        for i, (fraction, scale) in _unusable_scales(site, kind).items()
+    ]
+
+
 _TREE_HEIGHTS = (
     ("dectr", "height_deciduous_tree"),
     ("evetr", "height_evergreen_tree"),
@@ -651,12 +694,16 @@ def canopy(site: LayerSite) -> list[Finding]:
             )
         ]
     findings = []
-    negative = _negative_vegetation(site)
+    # ``fractions`` and ``layer_scales`` report these.
+    reported = {
+        "veg_frac": _negative_vegetation(site),
+        "veg_scale": _unusable_scales(site, "veg"),
+    }
     for field in ("veg_scale", "veg_frac"):
         values = _items(site.array(field))
         for i in range(start, min(len(heights) - 1, len(values))):
-            if field == "veg_frac" and i in negative:
-                continue  # ``fractions`` reports it.
+            if i in reported[field]:
+                continue
             if (v := site.number(values[i])) is not None and abs(v) > _TOL:
                 findings.append(
                     Finding(

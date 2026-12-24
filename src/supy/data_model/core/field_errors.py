@@ -2,8 +2,30 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any
+
+_LIMIT_ERRORS = frozenset({
+    "greater_than",
+    "greater_than_equal",
+    "less_than",
+    "less_than_equal",
+})
+
+
+def pydantic_message(error: Mapping[str, Any]) -> str:
+    """Return the text of one pydantic *error*, with the value beside a limit.
+
+    Pydantic names only the limit that a number breaks.
+    """
+    message = error["msg"]
+    if error.get("type") in _LIMIT_ERRORS:
+        given = error["input"]
+        if isinstance(given, Mapping):
+            given = given.get("value", given)
+        message += f", got {getattr(given, 'value', given)}"
+    return message
 
 
 @dataclass(frozen=True, slots=True)

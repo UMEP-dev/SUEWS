@@ -52,7 +52,7 @@ Scheduled checks for each site entry. Unless stated otherwise, all paths on this
    * - :ref:`Daylight saving dates <validation-rule-dls-schedule-mismatch>`
      - Note when configured DST days differ from the site's computed schedule.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
-   * - :ref:`Site time zone from location <validation-rule-dls-timezone-fix>` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --science-fixes apply.`
+   * - :ref:`Site time zone from location <validation-rule-dls-timezone-fix>` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --accept or --science-fixes apply.`
      - From the site's ``lat`` and ``lng`` and the model year, computes the UTC offset and daylight-saving schedule.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
    * - :ref:`Surface conductance parameters <validation-rule-conductance-parameters-present>`
@@ -376,7 +376,7 @@ Site time zone from location
 
 .. container:: rulebook-meta
 
-   :bdg-info:`Advisory; Guidance only. Errors do not block either mode.` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --science-fixes apply.`  Rule ID: ``dls_timezone_fix``
+   :bdg-info:`Advisory; Guidance only. Errors do not block either mode.` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --accept or --science-fixes apply.`  Rule ID: ``dls_timezone_fix``
 
 *Applies when:* start date set; timezone differs from the computed offset or DST pair half-specified (never overwrites a full DST pair).
 
@@ -616,16 +616,16 @@ short are padded with nulls for the user to fill in.
    * - :ref:`Vegetation albedo limits <validation-rule-vegetation-albedo-range>`
      - Check the albedo range of evergreen trees, deciduous trees and grass.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
-   * - :ref:`Initial soil water store <validation-rule-soilstore-initialisation>` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --science-fixes apply.`
+   * - :ref:`Initial soil water store <validation-rule-soilstore-initialisation>` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --accept or --science-fixes apply.`
      - For each active non-water surface with a soil-store capacity of at least 10 mm, inspects the initial ``soilstore``.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
-   * - :ref:`Initial temperatures from climate <validation-rule-initial-state-temperatures>` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --science-fixes apply.`
+   * - :ref:`Initial temperatures from climate <validation-rule-initial-state-temperatures>` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --accept or --science-fixes apply.`
      - Using the CRU monthly mean air temperature for the site's ``lat`` and ``lng`` in the month of the start date, proposes initial surface ``temperature`` (all layers), ``tsfc`` and ``tin``, including those of the initial-state ``roofs`` and ``walls``.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
    * - :ref:`Initial vegetation albedo set <validation-rule-veg-albedo>`
      - Report vegetated surfaces whose initial albedo is unset.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
-   * - :ref:`Seasonal initial LAI and albedo <validation-rule-seasonal-lai-albedo>` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --science-fixes apply.`
+   * - :ref:`Seasonal initial LAI and albedo <validation-rule-seasonal-lai-albedo>` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --accept or --science-fixes apply.`
      - Works out the season at the start date from the site latitude.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
 
@@ -688,7 +688,7 @@ Initial soil water store
 
 .. container:: rulebook-meta
 
-   :bdg-info:`Advisory; Guidance only. Errors do not block either mode.` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --science-fixes apply.`  Rule ID: ``soilstore_initialisation``
+   :bdg-info:`Advisory; Guidance only. Errors do not block either mode.` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --accept or --science-fixes apply.`  Rule ID: ``soilstore_initialisation``
 
 *Applies when:* active non-water surfaces with a null or over-capacity soilstore.
 
@@ -718,7 +718,7 @@ Initial temperatures from climate
 
 .. container:: rulebook-meta
 
-   :bdg-info:`Advisory; Guidance only. Errors do not block either mode.` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --science-fixes apply.`  Rule ID: ``initial_state_temperatures``
+   :bdg-info:`Advisory; Guidance only. Errors do not block either mode.` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --accept or --science-fixes apply.`  Rule ID: ``initial_state_temperatures``
 
 *Applies when:* start_date and site coordinates available.
 
@@ -775,7 +775,7 @@ Seasonal initial LAI and albedo
 
 .. container:: rulebook-meta
 
-   :bdg-info:`Advisory; Guidance only. Errors do not block either mode.` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --science-fixes apply.`  Rule ID: ``seasonal_lai_albedo``
+   :bdg-info:`Advisory; Guidance only. Errors do not block either mode.` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --accept or --science-fixes apply.`  Rule ID: ``seasonal_lai_albedo``
 
 *Applies when:* start_date and site latitude available.
 

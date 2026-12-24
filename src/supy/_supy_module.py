@@ -258,6 +258,9 @@ def load_forcing_grid(
 
     simulation = SUEWSSimulation(path_config, units=units)
     if simulation.forcing is None:
+        load_error = simulation._forcing_load_error()
+        if load_error is not None:
+            raise RuntimeError(f"{path_config}: {load_error}")
         raise RuntimeError(
             f"No forcing data found in YAML configuration: {path_config}"
         )

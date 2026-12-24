@@ -61,6 +61,8 @@ def _all_glass_config(**switches: str) -> dict:
         ),
         ({"same_albedo_wall": "enabled"}, {"reflectivity_wall_external"}),
         ({"same_emissivity_wall": "enabled"}, {"emissivity_wall_external"}),
+        # An unknown value may be a mistyped option: what it would need is kept.
+        ({"same_albedo_wall": "unknown"}, {"reflectivity_wall_external"}),
     ],
 )
 def test_which_wall_parameters_an_all_glass_building_keeps(switches, kept):
@@ -72,6 +74,11 @@ def test_which_wall_parameters_an_all_glass_building_keeps(switches, kept):
     assert {(step.rule_id, step.code) for step in plan.adjustments} == {
         ("wwr_wall_window_cleanup", "field.unused_value")
     }
+
+
+def test_nothing_is_cleared_while_the_capacitance_is_unknown():
+    config = _all_glass_config(capacitance="unknown")
+    assert not plan_stebbsmethod_wwr_patches(config).patches
 
 
 def test_an_all_glass_building_runs_without_what_the_cleanup_clears():

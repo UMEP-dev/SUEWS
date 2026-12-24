@@ -224,6 +224,10 @@ def _run_with_yaml(config_path):
             )
             sys.exit(1)
         if sim.forcing is None:
+            load_error = sim._forcing_load_error()
+            if load_error is not None:
+                click.echo(f"Error: {load_error}", err=True)
+                sys.exit(1)
             click.echo("Error: No forcing data found in configuration.", err=True)
             click.echo(
                 "Please ensure 'forcing.file' is specified in the YAML config "

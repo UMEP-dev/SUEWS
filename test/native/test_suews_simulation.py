@@ -600,6 +600,16 @@ class TestConfigFromDict:
         assert sim._df_forcing is not None
         assert len(sim._df_forcing) > 0
 
+    def test_run_says_why_the_declared_forcing_did_not_load(self, sample_config_dict):
+        """The run error carries the load reason, not only that forcing is absent."""
+        cfg = dict(sample_config_dict)
+        cfg["model"]["control"]["forcing"]["file"] = "nonexistent.txt"
+        with pytest.warns(UserWarning, match="Could not load forcing"):
+            sim = SUEWSSimulation(cfg)
+
+        with pytest.raises(RuntimeError, match="Forcing path not found"):
+            sim.run()
+
     def test_update_config_refvalue_ref_only_patch(self, tmp_path):
         """A ref-only patch must keep the field's current value.
 

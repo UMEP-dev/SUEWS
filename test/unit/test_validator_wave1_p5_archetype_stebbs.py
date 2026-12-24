@@ -100,6 +100,7 @@ def test_active_checks_block_in_every_mode(document, mode):
         record = _one(block_records, rule) if rule == BLOCKS else _one(records, rule)
         assert result.status == "ERROR"
         assert record.blocks
+    assert "field 'stebbs' is missing" in _one(block_results, BLOCKS).message
 
 
 @pytest.mark.parametrize(
@@ -1149,3 +1150,311 @@ def test_export_of_a_model_from_a_state_table_is_judged(document, tmp_path):
     with pytest.raises(ValueError, match="depth_ground"):
         config.to_yaml(target)
     assert not target.exists()
+
+
+_SHARES = "archetype_properties"
+_PEOPLE = "occupants_metabolism"
+_METABOLISM = f"{_ARCH}.profile_metabolism"
+_EMPTY = {f"{_ARCH}.occupants.value": 0}
+
+
+def _shares(facet, *values, block=_ARCH):
+    names = ("reflectivity", "absorptivity", "transmissivity")
+    return {
+        f"{block}.{name}_{facet}_external.value": value
+        for name, value in zip(names, values, strict=True)
+    }
+
+
+def _heat(working_day=None, holiday=None):
+    """No heat at any step, but for the given ones; REMOVE leaves a step out."""
+    days = {"working_day": working_day, "holiday": holiday}
+    return {
+        day: {
+            step: value
+            for step, value in (
+                dict.fromkeys(map(str, range(1, 145)), 0.0) | (steps or {})
+            ).items()
+            if value is not REMOVE
+        }
+        for day, steps in days.items()
+    }
+
+
+_SECOND = "sites.1.properties.building_archetype"
+_HEAT_OF_A_BUILDING = {
+    # The examples of #3187.
+    "shares_add_up": (_shares("wall", 0.5, 0.3, 0.2), _SHARES, None),
+    "empty_without_heat": ({**_EMPTY, _METABOLISM: _heat()}, _PEOPLE, None),
+    "wall_above_one": (
+        {f"{_ARCH}.reflectivity_wall_external.value": 0.9},
+        _SHARES,
+        ["Facet wall", "1.555"],
+    ),
+    "empty_with_heat": (
+        _EMPTY,
+        _PEOPLE,
+        ["occupants is 0", " and 285 more (should"],
+    ),
+    # Its edge cases: what is left out takes the default of the model, and an
+    # empty value belongs to the check for required inputs.
+    "share_left_out": (
+        {f"{_ARCH}.reflectivity_wall_external": REMOVE},
+        _SHARES,
+        ["Facet wall", "0.855"],
+    ),
+    "profile_left_out": ({**_EMPTY, _METABOLISM: REMOVE}, _PEOPLE, ["working_day.1="]),
+    "profile_empty": ({**_EMPTY, _METABOLISM: {}}, _PEOPLE, ["working_day.1="]),
+    "occupants_null": ({f"{_ARCH}.occupants.value": None}, _PEOPLE, None),
+    "profile_null": ({**_EMPTY, _METABOLISM: None}, _PEOPLE, None),
+    # Written by a reviewer from the text of the issue alone.
+    "wall_inside_tolerance": (_shares("wall", 0.3450009, 0.655, 0.0), _SHARES, None),
+    "roof_outside_tolerance": (
+        _shares("roof", 0.3449988, 0.655, 0.0),
+        _SHARES,
+        ["Facet roof", "0.9999988"],
+    ),
+    "roof_above_one": (_shares("roof", 0.345, 0.655, 0.1), _SHARES, ["Facet roof"]),
+    "whole_numbers": (
+        {**_shares("wall", 1, 0, 0), **_shares("roof", 0, 1, 0)},
+        _SHARES,
+        None,
+    ),
+    "negative_share_cancels": (_shares("wall", 1.2, -0.2, 0.0), _SHARES, None),
+    "default_completes_the_sum": (
+        {
+            f"{_ARCH}.reflectivity_wall_external": REMOVE,
+            f"{_ARCH}.absorptivity_wall_external.value": 0.8,
+        },
+        _SHARES,
+        None,
+    ),
+    "roof_share_left_out": (
+        {f"{_ARCH}.reflectivity_roof_external": REMOVE},
+        _SHARES,
+        ["Facet roof"],
+    ),
+    "null_share_beside_too_much": (_shares("wall", None, 1.2, 0.0), _SHARES, None),
+    "second_site_roof": (
+        _shares("roof", 0.1, 0.655, 0.0, block=_SECOND),
+        _SHARES,
+        ["Facet roof", "0.755"],
+    ),
+    "one_tiny_step": (
+        {**_EMPTY, _METABOLISM: _heat(holiday={"144": 1e-9})},
+        _PEOPLE,
+        ["holiday.144=1e-09 (should"],
+    ),
+    "steps_cancel": (
+        {**_EMPTY, _METABOLISM: _heat({"1": 5.0, "2": -5.0})},
+        _PEOPLE,
+        ["working_day.1=5.0, working_day.2=-5.0 (should"],
+    ),
+    "part_of_a_person": ({f"{_ARCH}.occupants.value": 0.4}, _PEOPLE, None),
+    "second_site_empty_without_heat": (
+        {f"{_SECOND}.occupants.value": 0, f"{_SECOND}.profile_metabolism": _heat()},
+        _PEOPLE,
+        None,
+    ),
+    "step_left_out": (
+        {**_EMPTY, _METABOLISM: _heat({"144": REMOVE})},
+        _PEOPLE,
+        None,
+    ),
+    "day_left_out": (
+        {**_EMPTY, _METABOLISM: {"working_day": _heat()["working_day"]}},
+        _PEOPLE,
+        None,
+    ),
+    "null_step_beside_heat": (
+        {**_EMPTY, _METABOLISM: _heat({"1": None, "2": 1.0})},
+        _PEOPLE,
+        ["working_day.2=1.0 (should"],
+    ),
+}
+
+
+@pytest.mark.parametrize("name", _HEAT_OF_A_BUILDING)
+def test_loading_and_the_report_agree_on_the_heat_of_a_building(document, name):
+    """The rule table runs a rule in the report only; these also load the file."""
+    changes, rule, facts = _HEAT_OF_A_BUILDING[name]
+    data = _example(document, changes)
+    report = supy.validate_config(data, mode="dev", forcing="off")
+    found = "\n".join(i.message for i in report.issues if i.rule_id == rule)
+    try:
+        SUEWSConfig.from_dict(data)
+        refused = ""
+    except ValueError as error:
+        refused = str(error)
+    assert bool(refused) is not report.is_valid
+    for text in (found, refused):
+        if facts is None:
+            assert "must sum to 1" not in text
+            assert "occupants is" not in text
+        else:
+            assert all(fact in text for fact in facts), text
+
+
+def test_default_metabolism_is_judged_when_the_model_does_not_build(document):
+    """Then only the report can say it."""
+    changes = {**_EMPTY, _METABOLISM: REMOVE, "sites.0.properties.lat.value": "north"}
+    report = supy.validate_config(
+        _example(document, changes), mode="dev", forcing="off"
+    )
+    assert _PEOPLE in {i.rule_id for i in report.errors}
+
+
+_FLOW = "stebbs_props"
+_SITE = "sites.0.properties.stebbs.profile_flow_hot_water"
+_SITE_2 = "sites.1.properties.stebbs.profile_flow_hot_water"
+
+
+def _all(value, **steps):
+    """One value at every step of a day."""
+    return dict.fromkeys(map(str, range(1, 145)), value) | {
+        name.removeprefix("s"): step for name, step in steps.items()
+    }
+
+
+# What each error must say; none for a profile that the rule accepts.
+_HOT_WATER_SHARES = {
+    # The examples of #3208.
+    "half": ({_SITE: {"working_day": _all(0.5), "holiday": _all(0.5)}}, []),
+    "both_ends": ({_SITE: {"working_day": _all(1), "holiday": _all(0)}}, []),
+    "left_out": ({_SITE: REMOVE}, []),
+    "one_step_above": ({f"{_SITE}.working_day.1": 1.5}, ["got working_day.1=1.5."]),
+    "per_cent": (
+        {f"{_SITE}.holiday": _all(50)},
+        ["got holiday.1=50.0, holiday.2=50.0, holiday.3=50.0 and 141 more."],
+    ),
+    "one_step_below": ({f"{_SITE}.holiday.144": -0.1}, ["got holiday.144=-0.1."]),
+    # Its edge cases.
+    "empty": ({_SITE: {}}, []),
+    "null_profile": ({_SITE: None}, []),
+    "true_and_false": (
+        {f"{_SITE}.working_day.1": True, f"{_SITE}.working_day.2": False},
+        [],
+    ),
+    "not_a_step": ({f"{_SITE}.holiday.145": 1.5}, ["got holiday.145=1.5."]),
+    # Written by a reviewer from the text of the issue alone.
+    "inside_the_ends": (
+        {
+            "sites.0.properties.stebbs.rate_flow_hot_water.value": 0.2,
+            _SITE: {
+                "working_day": _all(0, s1=1, s2=0.000001, s3=0.999999),
+                "holiday": _all(0.37),
+            },
+        },
+        [],
+    ),
+    "outside_the_ends": (
+        {f"{_SITE}.working_day.72": 1.0000001, f"{_SITE}.holiday.72": -0.0000001},
+        ["got working_day.72=1.0000001.", "got holiday.72=-1e-07."],
+    ),
+    "numbers_as_text": (
+        {f"{_SITE}.working_day": _all("0.25", s1="1", s2="0", s3="1e-3")},
+        [],
+    ),
+    "text_above_and_infinity": (
+        {f"{_SITE}.working_day.7": "1.5", f"{_SITE}.holiday.7": float("inf")},
+        ["got working_day.7=1.5.", "got holiday.7=inf."],
+    ),
+    "three_steps": (
+        {
+            f"{_SITE}.holiday.1": 2,
+            f"{_SITE}.holiday.73": -1,
+            f"{_SITE}.holiday.144": 1.01,
+        },
+        ["got holiday.1=2.0, holiday.73=-1.0, holiday.144=1.01."],
+    ),
+    "four_steps": (
+        {
+            f"{_SITE}.working_day.2": 50,
+            f"{_SITE}.working_day.9": -1,
+            f"{_SITE}.working_day.10": 2,
+            f"{_SITE}.working_day.100": 3,
+        },
+        ["got working_day.2=50.0, working_day.9=-1.0, working_day.10=2.0 and 1 more."],
+    ),
+    "not_numbers": (
+        {
+            f"{_SITE}.working_day": _all(2),
+            f"{_SITE}.holiday": _all(1, s1=-999, s2=float("nan"), s3="half", s4=""),
+        },
+        [
+            "working_day.3=2.0 and 141 more.",
+            "got holiday.1=-999.0, holiday.2=nan, holiday.3=half and 1 more.",
+        ],
+    ),
+    "two_sites": (
+        {
+            f"{_SITE}.holiday.10": 1.5,
+            f"{_SITE_2}.working_day.10": 7,
+            f"{_SITE_2}.holiday.10": 1.5,
+        },
+        ["got holiday.10=1.5.", "got working_day.10=7.0.", "got holiday.10=1.5."],
+    ),
+    "second_site": (
+        {_SITE: REMOVE, f"{_SITE_2}.working_day.144": 1.2},
+        ["got working_day.144=1.2."],
+    ),
+    "good_part_of_a_profile": (
+        {_SITE: {"working_day": {"1": 0.5, "144": 1}}},
+        [],
+    ),
+    "null_beside_too_much": (
+        {
+            f"{_SITE}.working_day.1": None,
+            f"{_SITE}.working_day.2": 1.5,
+            f"{_SITE}.holiday": None,
+        },
+        ["got working_day.2=1.5."],
+    ),
+    "empty_day": ({_SITE: {"working_day": {}, "holiday": _all(0.5)}}, []),
+}
+
+
+@pytest.mark.parametrize("name", _HOT_WATER_SHARES)
+def test_loading_and_the_report_agree_on_the_hot_water_shares(document, name):
+    changes, facts = _HOT_WATER_SHARES[name]
+    data = _example(document, changes)
+    report = supy.validate_config(data, mode="dev", forcing="off")
+    found = [i for i in report.errors if i.rule_id == _FLOW]
+    assert len(found) == len(facts)
+    for issue, fact in zip(found, facts, strict=True):
+        assert "must be from 0 to 1" in issue.message
+        assert fact in issue.message
+    try:
+        SUEWSConfig.from_dict(data)
+        refused = ""
+    except ValueError as error:
+        refused = str(error)
+    assert bool(refused) is not report.is_valid
+    if not facts:
+        assert "must be from 0 to 1" not in refused
+    # A value of the wrong kind or an unknown step already stops the model.
+    elif name not in {"not_numbers", "not_a_step"}:
+        assert all(fact in refused for fact in facts), refused
+
+
+def test_default_hot_water_profile_survives_a_save(document, tmp_path):
+    """The default is written out, and the saved file is accepted again."""
+    config = SUEWSConfig.from_dict(_example(document, {_SITE: REMOVE}))
+    config.to_yaml(tmp_path / "saved.yml")
+    saved = yaml.safe_load((tmp_path / "saved.yml").read_text(encoding="utf-8"))
+    step = saved["sites"][0]["properties"]["stebbs"]["profile_flow_hot_water"][
+        "holiday"
+    ]["144"]
+    assert step == pytest.approx(1 / 144)
+    assert supy.validate_config(saved, mode="dev", forcing="off").is_valid
+
+
+def test_hot_water_share_changed_in_memory_is_refused(document, tmp_path):
+    config = SUEWSConfig.from_dict(
+        _example(document, {"model.physics.stebbs.enabled": True})
+    )
+    config.sites[0].properties.stebbs.profile_flow_hot_water.holiday["1"] = 1.5
+    with pytest.raises(ValueError, match=r"holiday\.1=1\.5"):
+        config.to_yaml(tmp_path / "saved.yml")
+    with pytest.raises(ValueError, match=r"holiday\.1=1\.5"):
+        config.validate_for_engine()

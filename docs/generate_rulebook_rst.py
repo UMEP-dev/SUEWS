@@ -129,7 +129,7 @@ _BADGE_LEGEND: tuple[tuple[str, str, str], ...] = (
     (
         "suggest",
         ":bdg-primary-line:`suggest`",
-        "Can propose a fix that changes physics or removes values. Applied only with ``suews validate --science-fixes apply``; check ``applied_fix`` in your report.",
+        "Can propose a fix that changes physics or removes values. Applied only when you ask for it: ``suews validate --accept`` applies the suggestions that you name, and ``--science-fixes apply`` applies them all. Check ``applied_fix`` in your report.",
     ),
     (
         "choose",
@@ -398,7 +398,7 @@ def _fix_badge(meta: RuleMetadata) -> str | None:
     if key == "suggest":
         return (
             ":bdg-primary-line:`suggest;"
-            " Can propose a fix. Applied only with --science-fixes apply.`"
+            " Can propose a fix. Applied only with --accept or --science-fixes apply.`"
         )
     if key == "auto-fix":
         return (

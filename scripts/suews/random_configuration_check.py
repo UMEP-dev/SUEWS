@@ -693,6 +693,10 @@ def _check_near_surface(
     # A storage heat flux beyond anything the sun can supply (#3194) is a fault of
     # its own. What follows from it counts no more, except for a missing value.
     storage = debug["QS_Bldgs"] if drawn.fractions[1] > 0 else 0.0 * fluxes["QS"]
+    if drawn.options["radiation"] == "spartacus":
+        # Walls take part here, and those of a tall building can store more per
+        # unit of its plan area than the sun gives. The grid as a whole cannot.
+        storage = storage * drawn.fractions[1]
     record("building QS within range", storage[steps.judged], STORAGE_FLUX, "W m-2")
     runaway = (storage.abs() > STORAGE_FLUX) & steps.judged
     follows = runaway.cummax()

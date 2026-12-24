@@ -378,6 +378,23 @@ class RustPanic(BaseException):
     """What a panic of the bridge raises: not an ``Exception``."""
 
 
+@pytest.mark.parametrize(
+    ("radiation", "per_grid", "fails"),
+    [("narp", 1000, True), ("spartacus", 1000, False), ("spartacus", 2000, True)],
+)
+def test_building_storage_heat_counts_walls_with_spartacus(
+    clean_run, radiation, per_grid, fails
+):
+    drawn, output, kernel_warnings = clean_run
+    share = 0.2
+    options = {"radiation": radiation, "fractions": [0.8, share, 0, 0, 0, 0, 0]}
+    drawn = dataclasses.replace(drawn, options={**drawn.options, **options})
+    broken = output.copy()
+    broken.loc[broken.index[-20], ("debug", "QS_Bldgs")] = per_grid / share
+    failures = sweep.check_output(drawn, broken, kernel_warnings)
+    assert ("building QS within range" in failures) == fails
+
+
 def test_humidity_may_be_missing_only_in_impossible_cold(clean_run):
     drawn, output, kernel_warnings = clean_run
     missing = _plant(output, "SUEWS", "RH2", float("nan"))

@@ -421,7 +421,8 @@ that need supporting inputs.
   profile (``roughness_sublayer`` ``HF08`` or ``variable``); use ``CN98`` or
   ``BH71``, or ``MOST``.
 - The storage-heat method must be compatible with the option that adds
-  anthropogenic heat to the OHM calculation.
+  anthropogenic heat to the OHM calculation (``ohm_inc_qf``). Where that
+  option is left out or null, it is reported as missing, not as a clash.
 - The soil-moisture method must be consistent with the soil
   observation inputs it needs.
 - SPARTACUS radiation cannot be combined with observed storage heat

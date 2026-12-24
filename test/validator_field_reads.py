@@ -350,6 +350,12 @@ SCHEMES: dict[str, dict[str, int]] = {
         "emissions": 45,
         "snow_use": 1,
     },
+    "ehc_spartacus_no_snow": {
+        "storage_heat": 5,
+        "net_radiation": 1001,
+        "emissions": 45,
+        "snow_use": 0,
+    },
     "dyohm": {
         "storage_heat": 6,
         "roughness_length_momentum": 4,

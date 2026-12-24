@@ -6,7 +6,7 @@
 Problem codes
 =============
 
-Every finding in a validation report carries one of the 96
+Every finding in a validation report carries one of the 97
 lowercase ``domain.problem`` codes below (for example ``field.missing``).
 Prefixes are grouped by topic below for easier browsing. The shared code
 :term:`validator.rule_failed` can be emitted if any rule fails to run,
@@ -648,6 +648,13 @@ Building and radiation codes
       *Reported by:* :ref:`Building radiation properties <validation-rule-archetype-properties>`
 
       *Related settings:* :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`
+
+   building.facet_water_mismatch
+      A water property of the buildings is not used, because every roof and wall layer has its own value and their area-weighted mean differs.
+
+      *Reported by:* :ref:`Building and layer water values agree <validation-rule-building-facet-water-agree>`
+
+      *Related settings:* :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.snow_use <modelphysics.snow_use>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`
 
    building.height_archetype_mismatch
       Building height differs from the STEBBS building archetype height.

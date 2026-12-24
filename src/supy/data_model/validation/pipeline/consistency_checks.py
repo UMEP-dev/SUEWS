@@ -394,8 +394,13 @@ def _collect_model_defaults(
     *,
     had_signature: bool,
     gridid_map: Mapping[int, Any],
+    resolved: Mapping[str, Any],
 ) -> list[Issue]:
     """Emit structured ``INFO`` issues for Pydantic-applied defaults via ``model_fields_set``.
+
+    ``resolved`` gives, by path, the values that parameter resolution takes
+    from elsewhere in the configuration; for those the schema default is not
+    what a run uses, so the finding states the resolved value.
 
     Walks only user-authored containers (never expanding omitted optional
     sub-models) and skips internal/private fields so compact configs are not
@@ -450,9 +455,14 @@ def _collect_model_defaults(
                     continue
                 if isinstance(val, (list, dict)):
                     continue
-                display_val = _unwrap_model_scalar(val)
+                display_val = _unwrap_model_scalar(resolved.get(current_path, val))
                 if display_val is None:
                     continue
+                meaning = (
+                    "The run uses the value resolved from related settings"
+                    if current_path in resolved
+                    else "The validation system will interpret that as default value"
+                )
                 issues.append(
                     Issue(
                         phase="C",
@@ -460,9 +470,8 @@ def _collect_model_defaults(
                         code="field.omitted",
                         message=(
                             f"{field_name} found missing in user YAML at level "
-                            f"{current_path}. The validation system will interpret "
-                            f"that as default value: {display_val} - check doc for "
-                            "info on this parameter: https://docs.suews.io/stable"
+                            f"{current_path}. {meaning}: {display_val} - check doc "
+                            "for info on this parameter: https://docs.suews.io/stable"
                         ),
                         yaml_path=current_path,
                         site_index=site_index,
@@ -1116,10 +1125,14 @@ def validate_phase_c(
 
         # Normalise a shallow copy for default comparison so legacy field
         # spellings authored by the user are not flagged as omitted defaults.
+        from ...core.resolution import (  # ruff: ignore[import-outside-top-level]
+            resolve_config_parameters,
+        )
         from ..normalise import (  # ruff: ignore[import-outside-top-level]
             normalise_config,
         )
 
+        _, resolution = resolve_config_parameters(config, copy_on_noop=False)
         normalised_for_defaults = normalise_config(loaded).data
         issues.extend(
             _collect_model_defaults(
@@ -1127,6 +1140,9 @@ def validate_phase_c(
                 normalised_for_defaults,
                 had_signature=had_signature,
                 gridid_map=gridid_map,
+                resolved={
+                    item.target_path: item.resolved_value for item in resolution.derived
+                },
             )
         )
 

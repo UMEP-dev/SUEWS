@@ -819,18 +819,18 @@ def test_ehc_spartacus_absent_building_facets_leave_grid_fluxes_invariant(
     for roof in cfg_pert.sites[0].properties.vertical_layers.roofs:
         roof.alb.value = 0.80
         roof.emis.value = 0.70
-        roof.state_limit.value = 25.0
+        roof.state_limit = 25.0
         roof.soil_store_capacity = 200.0
-        roof.wet_threshold.value = 2.0
+        roof.wet_threshold = 2.0
         roof.thermal_layers.k.value = [20.0] * 5
         roof.thermal_layers.rho_cp.value = [5.0e6] * 5
         roof.thermal_layers.dz.value = [0.02] * 5
     for wall in cfg_pert.sites[0].properties.vertical_layers.walls:
         wall.alb.value = 0.80
         wall.emis.value = 0.70
-        wall.state_limit.value = 25.0
+        wall.state_limit = 25.0
         wall.soil_store_capacity = 200.0
-        wall.wet_threshold.value = 2.0
+        wall.wet_threshold = 2.0
         wall.thermal_layers.k.value = [20.0] * 5
         wall.thermal_layers.rho_cp.value = [5.0e6] * 5
         wall.thermal_layers.dz.value = [0.02] * 5
@@ -959,7 +959,19 @@ def test_ehc_spartacus_active_building_facets_respond_to_perturbation(
     assert strict_max_abs(d_qh, label="ehc_spartacus_bldg.dQH") > 5.0
 
 
-def _check_building_facet_water_under_rain(sensitivity_env, facet_soil_capacity):
+def _set_facet_soil(cfg, capacity, soilstore):
+    """Give every roof and wall layer a soil store [mm]; the sample's layers have none."""
+    site = cfg.sites[0]
+    vl = site.properties.vertical_layers
+    for facet in (*vl.roofs, *vl.walls):
+        facet.soil_store_capacity = capacity
+    for state in (*site.initial_states.roofs, *site.initial_states.walls):
+        state.soilstore = soilstore
+
+
+def _check_building_facet_water_under_rain(
+    sensitivity_env, facet_soil_capacity, facet_soilstore
+):
     """Run the rain day with EHC + SPARTACUS facets and check the facet stores (gh#2196).
 
     The morning pulse (1.5 mm per 5-min step) exceeds the 10 mm h-1 roof
@@ -976,9 +988,7 @@ def _check_building_facet_water_under_rain(sensitivity_env, facet_soil_capacity)
     n_layer = len(vl.roofs)
     assert n_layer > 1, "Multi-layer facets are needed to exercise layer routing"
     vl.building_frac.value[0] = bldg_sfr
-    if facet_soil_capacity is not None:
-        for facet in (*vl.roofs, *vl.walls):
-            facet.soil_store_capacity = facet_soil_capacity
+    _set_facet_soil(cfg, facet_soil_capacity, facet_soilstore)
 
     # ACT: energy and water closure are asserted inside the helper.
     df_out = _run_and_verify_conservation(cfg, sensitivity_env["df_rain_day"])
@@ -991,18 +1001,19 @@ def _check_building_facet_water_under_rain(sensitivity_env, facet_soil_capacity)
         "Roof runoff never reached the walls"
     )
     assert strict_max_abs(np.diff(ss_roof, axis=0), label="ehc_facets_rain.dSS_Roof") > 0.0
-    if facet_soil_capacity is not None:
-        ss_facets = np.concatenate(
-            [ss_roof, ehc[[f"SS_Wall_{i}" for i in range(1, n_layer + 1)]].to_numpy()],
-            axis=1,
-        )
-        assert float(np.max(ss_facets)) <= facet_soil_capacity + 1e-12
+    ss_facets = np.concatenate(
+        [ss_roof, ehc[[f"SS_Wall_{i}" for i in range(1, n_layer + 1)]].to_numpy()],
+        axis=1,
+    )
+    assert float(np.max(ss_facets)) <= facet_soil_capacity + 1e-12
 
 
 @pytest.mark.core
 def test_ehc_spartacus_building_facets_close_water_balance_under_rain(sensitivity_env):
     """Multi-layer roof and wall stores must conserve water in the grid ledger (gh#2196)."""
-    _check_building_facet_water_under_rain(sensitivity_env, facet_soil_capacity=None)
+    _check_building_facet_water_under_rain(
+        sensitivity_env, facet_soil_capacity=120.0, facet_soilstore=20.0
+    )
 
 
 @pytest.mark.core
@@ -1010,7 +1021,9 @@ def test_ehc_spartacus_saturated_facet_soil_closes_water_balance_under_rain(
     sensitivity_env,
 ):
     """A 1 mm facet soil capacity drives saturation excess into runoff without losing water."""
-    _check_building_facet_water_under_rain(sensitivity_env, facet_soil_capacity=1.0)
+    _check_building_facet_water_under_rain(
+        sensitivity_env, facet_soil_capacity=1.0, facet_soilstore=1.0
+    )
 
 
 _SURFACE_KEYS = ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water")
@@ -1078,7 +1091,7 @@ def test_ehc_spartacus_first_step_closes_water_balance_from_facet_stores(
     """Step 1 measures building storage change from the facet stores it starts from (gh#2196).
 
     The configured single-store building state (120 mm soil store in the short
-    sample) differs from the facet stores (20 mm each); under EHC + SPARTACUS
+    sample) differs from the facet stores (none in the sample); under EHC + SPARTACUS
     facets the building ledger is reconciled to the facet aggregate before the
     first step, so the initial-to-first-output transition closes as well as the
     later steps checked by ``_run_and_verify_conservation``.
@@ -1130,8 +1143,7 @@ def test_ehc_spartacus_water_limited_facet_evaporation_is_continuous(sensitivity
     cfg = _ehc_spartacus_facet_cfg(sensitivity_env["base_cfg"])
     vl = cfg.sites[0].properties.vertical_layers
     n_layer = len(vl.roofs)
-    for facet in (*vl.roofs, *vl.walls):
-        facet.soil_store_capacity = 0.05
+    _set_facet_soil(cfg, capacity=0.05, soilstore=0.05)
     df_dry = sensitivity_env["df_dry_day"]
 
     # ACT: energy and water closure are asserted inside the helper.

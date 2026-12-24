@@ -2,8 +2,9 @@
 
 import re
 
+from ...core.type import resolve_snow_use_code
 from ..problem_codes import LAYER_INPUT, LAYER_LENGTH
-from ..rules import spartacus_ehc_kernels as checks
+from ..rules import facet_water_kernels as water, spartacus_ehc_kernels as checks
 from ..rules.typed_view import TypedConfigView, model_bool
 from .field_paths import field_paths, property_paths
 from .rules_core import STATIC_RULE_CATALOGUE, RulesRegistry, ValidationResult
@@ -293,6 +294,80 @@ def validate_heights_agree(context):
             layers=layers,
             stebbs=stebbs,
             spartacus=sp,
+        )
+    ]
+
+
+def _layers_carry_building_water(view: TypedConfigView) -> bool:
+    try:
+        snow = resolve_snow_use_code(view.physics.read("snow_use", 0))
+    except (TypeError, ValueError):
+        snow = None
+    return water.layers_carry_building_water(
+        view.physics.code("storage_heat", 1), view.physics.code("net_radiation", 3), snow
+    )
+
+
+@RulesRegistry.add_rule(
+    "building_facet_water_agree",
+    category="PHYSICS",
+    blocking_class="advisory",
+    reads=(
+        *field_paths(
+            "sites.*.{name,gridiv}",
+            "model.physics.{net_radiation,snow_use,storage_heat}",
+        ),
+        *property_paths(
+            "land_cover.bldgs.sfr",
+            "vertical_layers.{building_frac,building_scale,height,nlayer}",
+        ),
+    ),
+    judges_together=property_paths(
+        "land_cover.bldgs.{state_limit,wet_threshold}",
+        "vertical_layers.{roofs,walls}.*.{state_limit,wet_threshold}",
+    ),
+    switch_paths=(_NET, _STORAGE, "model.physics.snow_use"),
+    when=_layers_carry_building_water,
+    when_description=(
+        "EHC storage heat with SPARTACUS radiation and snow off, at sites where "
+        "bldgs.sfr > 0"
+    ),
+    codes=("building.facet_water_mismatch",),
+)
+def validate_facet_water(context):
+    """Warn when no roof or wall uses the water values given for the buildings.
+
+    When roofs and walls carry the building's water balance, a roof or wall
+    layer without its own ``state_limit`` or ``wet_threshold`` uses the value
+    given for ``land_cover.bldgs`` (#2933). Values given for the layers are
+    kept, ``land_cover.bldgs`` then takes their area-weighted mean, and a
+    ``land_cover.bldgs`` value that no layer uses is reported if it differs
+    from that mean by more than one part in a million. The run is not stopped.
+
+    Notes
+    -----
+    - Each property is settled alone, and each site alone. There is one
+      finding for the property, not one for each layer.
+    - Where only some layers have a value, the others use the building value
+      and nothing is reported.
+    - Where ``land_cover.bldgs`` has no value, layers without one use its
+      schema default. Nothing is reported.
+    - A value written in the configuration counts as given, even when it equals
+      the schema default. Zero is a valid value.
+    - Where a layer value is negative no mean is taken, and nothing is reported
+      about that property.
+    - The areas are those the model uses: for roofs, the part of
+      ``building_frac`` not covered by the layer above; for walls,
+      ``4 * building_frac / building_scale`` times the depth of the layer.
+    - ``soil_store_capacity`` is not shared. For ``land_cover.bldgs`` it is the
+      soil beneath the building; for a roof or wall it is water held in the
+      layer itself.
+    """
+    return [
+        _warning(site, finding)
+        for site in context.view.sites
+        for finding in water.unused_building_water(
+            _inputs(site, user_set_paths=context.user_set_paths)
         )
     ]
 

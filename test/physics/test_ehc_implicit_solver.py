@@ -109,17 +109,27 @@ def test_diurnal_wave_converges_in_space(probe, mode):
     assert np.all(orders > 1.6), (errs, orders)
 
 
-def test_water_keeps_crank_nicolson_column_in_implicit_coupling(probe):
-    """Water is not given the implicit column: EHC runs heatcond1d_CN for it
-    in both couplings and leaves its surface temperature to the driver."""
-    out = probe("water")
-    assert out["water_qs_implicit"] == out["water_qs_explicit"]
-    assert out["water_qs_implicit"] == out["water_qs_cn"]
-    assert out["water_temp_maxdiff_explicit_implicit"] == 0.0
-    assert out["water_temp_maxdiff_cn"] == 0.0
-    assert out["water_tsfc_implicit"] == out["water_tsfc_in"]
-    # the other covered surface is solved implicitly: its Ts moves
-    assert out["paved_tsfc_implicit"] != out["water_tsfc_in"]
+def test_mixed_water_warms_like_the_analytical_solution(probe):
+    """Above an insulator, 1 m of water nears its equilibrium exponentially.
+
+    The equilibrium is 10 K away and the time constant 1.6 days; the error is
+    that of backward Euler and halves with the step.
+    """
+    errors = [probe("water", 1.0, 1e-9, dt, 5)["max_error_ts"] for dt in (600, 300)]
+    assert errors[1] < 0.01
+    assert errors[0] / errors[1] == pytest.approx(2.0, abs=0.05)
+
+
+@pytest.mark.parametrize("depth", [0.0, 0.1, 1.0])
+def test_mixed_water_closes_its_heat_budget(probe, depth):
+    """What enters the water is found in it, below it, or left it downwards."""
+    out = probe("water", depth, 1.5, 300, 5)
+    assert out["max_gap_surface_balance"] < 1e-8
+    assert out["max_gap_heat_budget"] < 1e-8
+    assert out["max_gap_heat_content"] < 1e-8
+    assert out["max_gap_layer_surface"] < 1e-12
+    # the layers below take part
+    assert 10.5 < out["final_t2"] < out["final_ts"]
 
 
 @pytest.mark.parametrize("rsi", [0.0, 0.10, 0.13, 0.25])

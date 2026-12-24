@@ -11,11 +11,13 @@
 !              surface temperature (b -> large), mode 1 forces air temperature
 !              through the conductance h; errors against the semi-infinite
 !              analytical solution over the last period
-!   water      (no parameters) one EHC facet-route step with only water
-!              covered, explicit and implicit coupling, and heatcond1d_CN
-!              called directly on the same column
+!   water      depth k dt ndays
+!              open water of the given depth on the EHC facet route, warmed by a
+!              constant surface balance over layers of conductivity k; compared
+!              with the analytical solution of a mixed layer that loses nothing
+!              to the layers below
 PROGRAM ehc_implicit_probe
-   USE module_phys_ehc_heatflux, ONLY: heatcond1d_seb_implicit, heatcond1d_CN
+   USE module_phys_ehc_heatflux, ONLY: heatcond1d_seb_implicit
    IMPLICIT NONE
    CHARACTER(LEN=16) :: scenario
 
@@ -319,83 +321,83 @@ CONTAINS
    END SUBROUTINE run_indoor
 
    SUBROUTINE run_water()
-      ! Water keeps heatcond1d_CN in the implicit coupling: EHC must return
-      ! the same QS and layer temperatures for water as the explicit route
-      ! and as heatcond1d_CN itself, and leave the water Tsfc for the driver.
+      ! The balance a - b*T is constant, so a mixed layer of heat capacity C
+      ! that is insulated below follows a/b + (T0 - a/b)*exp(-b*t/C).
+      USE module_ctrl_const_physconst, ONLY: RHO_CP_WATER
       USE module_phys_ehc, ONLY: EHC, dts_ehc_implicit
       USE module_ctrl_type, ONLY: error_state
-      USE module_ctrl_const_allocate, ONLY: nsurf, ndepth, WaterSurf, PavSurf
+      USE module_ctrl_const_allocate, ONLY: nsurf, ndepth, WaterSurf
       INTEGER, PARAMETER :: nlayer = 1
-      REAL(KIND(1D0)), DIMENSION(nlayer) :: tsfc_r, tin_r, sfr_r, tsfc_w, tin_w, sfr_w, qs_r, qs_w
+      REAL(KIND(1D0)), PARAMETER :: a = 600.0D0, b = 30.0D0, t_start = 10.0D0
+      REAL(KIND(1D0)), DIMENSION(nlayer) :: zero_r, qs_r, qs_w
       REAL(KIND(1D0)), DIMENSION(nlayer, ndepth) :: temp_r, k_r, cp_r, dz_r, tout_r, tout_w
-      REAL(KIND(1D0)), DIMENSION(nsurf) :: tsfc_s, tin_s, sfr_s, qs_s_exp, qs_s_imp
-      REAL(KIND(1D0)), DIMENSION(nsurf, ndepth) :: temp_s, k_s, cp_s, dz_s, tout_s_exp, tout_s_imp
-      REAL(KIND(1D0)), DIMENSION(ndepth) :: t_cn
-      REAL(KIND(1D0)) :: qs, dudt, qbot, qin, qs_cn, qbot_cn
+      REAL(KIND(1D0)), DIMENSION(nsurf) :: tsfc_s, tin_s, sfr_s, qs_s
+      REAL(KIND(1D0)), DIMENSION(nsurf, ndepth) :: temp_s, k_s, cp_s, dz_s, tout_s
+      REAL(KIND(1D0)) :: depth, k, dt, ndays, time_s, exact, stored_below
+      REAL(KIND(1D0)) :: qs, dudt, qbot, qin, err_t, gap_seb, gap_budget, gap_dudt, gap_layer
       TYPE(error_state) :: err
       TYPE(dts_ehc_implicit) :: seb
-      INTEGER :: i
+      INTEGER :: istep
 
-      DO i = 1, ndepth
-         temp_s(:, i) = 15.0D0 - 1.0D0*i
-         temp_r(:, i) = 15.0D0 - 1.0D0*i
-      END DO
-      dz_s = 0.1D0
-      k_s = 0.6D0
-      cp_s = 4.18D6
-      dz_r = 0.05D0
+      READ (*, *) depth, k, dt, ndays
+      zero_r = 0.0D0
+      temp_r = t_start
       k_r = 1.0D0
       cp_r = 1.5D6
-      tsfc_s = 18.0D0
-      tin_s = 9.0D0
+      dz_r = 0.05D0
+      temp_s = t_start
+      k_s = k
+      cp_s = 2.0D6
+      dz_s = 0.1D0
+      tsfc_s = t_start
+      tin_s = t_start
       sfr_s = 0.0D0
-      sfr_s(WaterSurf) = 0.6D0
-      sfr_s(PavSurf) = 0.4D0
-      tsfc_r = 18.0D0
-      tin_r = 20.0D0
-      sfr_r = 0.0D0
-      tsfc_w = 18.0D0
-      tin_w = 20.0D0
-      sfr_w = 0.0D0
-
-      CALL EHC(300, nlayer, .FALSE., &
-               tsfc_r, tin_r, temp_r, k_r, cp_r, dz_r, sfr_r, &
-               tsfc_w, tin_w, temp_r, k_r, cp_r, dz_r, sfr_w, &
-               tsfc_s, tin_s, temp_s, k_s, cp_s, dz_s, sfr_s, &
-               tout_r, qs_r, tout_w, qs_w, tout_s_exp, qs_s_exp, qs, &
-               dudt, qbot, qin, err)
-
+      sfr_s(WaterSurf) = 1.0D0
       ALLOCATE (seb%a_roof(nlayer), seb%b_roof(nlayer), seb%a_wall(nlayer), seb%b_wall(nlayer), &
                 seb%tsfc_roof(nlayer), seb%tsfc_wall(nlayer))
-      seb%a_surf = 400.0D0 + 20.0D0*10.0D0
-      seb%b_surf = 20.0D0
+      seb%a_surf = a
+      seb%b_surf = b
       seb%a_roof = 0.0D0
-      seb%b_roof = 20.0D0
+      seb%b_roof = b
       seb%a_wall = 0.0D0
-      seb%b_wall = 20.0D0
-      seb%t_deep_surf = tin_s
-      seb%t_indoor = 20.0D0
-      CALL EHC(300, nlayer, .FALSE., &
-               tsfc_r, tin_r, temp_r, k_r, cp_r, dz_r, sfr_r, &
-               tsfc_w, tin_w, temp_r, k_r, cp_r, dz_r, sfr_w, &
-               tsfc_s, tin_s, temp_s, k_s, cp_s, dz_s, sfr_s, &
-               tout_r, qs_r, tout_w, qs_w, tout_s_imp, qs_s_imp, qs, &
-               dudt, qbot, qin, err, seb)
+      seb%b_wall = b
+      seb%t_deep_surf = t_start
+      seb%t_indoor = t_start
+      seb%depth_water_mixed = depth
 
-      t_cn = temp_s(WaterSurf, :)
-      CALL heatcond1d_CN(t_cn, qs_cn, dz_s(WaterSurf, :), 300.0D0, k_s(WaterSurf, :), cp_s(WaterSurf, :), &
-                         [tsfc_s(WaterSurf), tin_s(WaterSurf)], qbot_cn)
-
-      PRINT '(A,ES24.16)', 'water_qs_explicit ', qs_s_exp(WaterSurf)
-      PRINT '(A,ES24.16)', 'water_qs_implicit ', qs_s_imp(WaterSurf)
-      PRINT '(A,ES24.16)', 'water_qs_cn ', qs_cn
-      PRINT '(A,ES24.16)', 'water_temp_maxdiff_explicit_implicit ', &
-         MAXVAL(ABS(tout_s_exp(WaterSurf, :) - tout_s_imp(WaterSurf, :)))
-      PRINT '(A,ES24.16)', 'water_temp_maxdiff_cn ', MAXVAL(ABS(tout_s_imp(WaterSurf, :) - t_cn))
-      PRINT '(A,ES24.16)', 'water_tsfc_in ', tsfc_s(WaterSurf)
-      PRINT '(A,ES24.16)', 'water_tsfc_implicit ', seb%tsfc_surf(WaterSurf)
-      PRINT '(A,ES24.16)', 'paved_tsfc_implicit ', seb%tsfc_surf(PavSurf)
-      PRINT '(A,ES24.16)', 'paved_qs_implicit ', qs_s_imp(PavSurf)
+      err_t = 0.0D0
+      gap_seb = 0.0D0
+      gap_budget = 0.0D0
+      gap_dudt = 0.0D0
+      gap_layer = 0.0D0
+      DO istep = 1, NINT(ndays*86400.0D0/dt)
+         CALL EHC(NINT(dt), nlayer, .FALSE., &
+                  zero_r, zero_r, temp_r, k_r, cp_r, dz_r, zero_r, &
+                  zero_r, zero_r, temp_r, k_r, cp_r, dz_r, zero_r, &
+                  tsfc_s, tin_s, temp_s, k_s, cp_s, dz_s, sfr_s, &
+                  tout_r, qs_r, tout_w, qs_w, tout_s, qs_s, qs, &
+                  dudt, qbot, qin, err, seb)
+         tsfc_s = seb%tsfc_surf
+         stored_below = SUM(cp_s(WaterSurf, 2:)*dz_s(WaterSurf, 2:) &
+                            *(tout_s(WaterSurf, 2:) - temp_s(WaterSurf, 2:)))/dt
+         gap_seb = MAX(gap_seb, ABS(a - b*tsfc_s(WaterSurf) - qs_s(WaterSurf)))
+         gap_budget = MAX(gap_budget, ABS(qs - dudt - qbot))
+         gap_dudt = MAX(gap_dudt, ABS(dudt - stored_below &
+                                      - RHO_CP_WATER*depth*(tout_s(WaterSurf, 1) - temp_s(WaterSurf, 1))/dt))
+         gap_layer = MAX(gap_layer, ABS(tout_s(WaterSurf, 1) - tsfc_s(WaterSurf)))
+         temp_s = tout_s
+         time_s = istep*dt
+         exact = a/b
+         IF (depth > 0.0D0) exact = exact + (t_start - a/b)*EXP(-b*time_s/(RHO_CP_WATER*depth))
+         err_t = MAX(err_t, ABS(tsfc_s(WaterSurf) - exact))
+      END DO
+      PRINT '(A,ES24.16)', 'max_error_ts ', err_t
+      PRINT '(A,ES24.16)', 'final_ts ', tsfc_s(WaterSurf)
+      PRINT '(A,ES24.16)', 'final_t2 ', temp_s(WaterSurf, 2)
+      PRINT '(A,ES24.16)', 'max_gap_surface_balance ', gap_seb
+      PRINT '(A,ES24.16)', 'max_gap_heat_budget ', gap_budget
+      PRINT '(A,ES24.16)', 'max_gap_heat_content ', gap_dudt
+      PRINT '(A,ES24.16)', 'max_gap_layer_surface ', gap_layer
    END SUBROUTINE run_water
 
 END PROGRAM ehc_implicit_probe

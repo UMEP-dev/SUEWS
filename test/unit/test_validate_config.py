@@ -1512,6 +1512,7 @@ def test_validate_abc_failed_phase_envelope(tmp_path, failed_phase, mode, stop_o
     assert "phases" not in report
     assert json.loads(Path(data["report_file"]).with_suffix(".json").read_text(encoding="utf-8")) == report
     text = Path(data["report_file"]).read_text(encoding="utf-8")
+    assert f"# Mode: {mode.title()}" in text
     assert ("net_radiation" if failed_phase == "A" else "sfr") in text
     # Only a run that skipped later checks says so; a collect-all run with an
     # early failure still ran every check (gh#2872).

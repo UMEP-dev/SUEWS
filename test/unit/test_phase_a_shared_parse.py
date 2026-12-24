@@ -410,7 +410,7 @@ def test_cli_phase_a_reports_mixed_legacy_and_canonical_soil_contracts(
 # ---------------------------------------------------------------------------
 
 
-def test_pr2a_r5_duplicate_keys_refused(
+def test_duplicate_keys_refused(
     sample_yaml_text: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """User configuration must not silently discard a written time step."""

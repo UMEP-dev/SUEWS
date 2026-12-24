@@ -757,7 +757,7 @@ def test_pre_dev9_routes_apply_soil_delta_once(monkeypatch, destination):
         {"config_version": "v1.0"},
     ],
 )
-def test_r5_dual_version_file_takes_0_0_to_0_1_route(legacy):
+def test_dual_version_file_takes_0_0_to_0_1_route(legacy):
     """Files with the pre-0.1 dual-version fields migrate 0.0 -> 0.1."""
     migrator = SchemaMigrator()
     released = yaml.safe_load(
@@ -772,10 +772,10 @@ def test_r5_dual_version_file_takes_0_0_to_0_1_route(legacy):
     assert "schema_version" not in config and legacy.items() <= config.items()
 
 
-# --- R6 review regressions -------------------------------------------------
+# --- files of older releases -----------------------------------------------
 
 RELEASE_CONFIGS = Path(__file__).resolve().parents[1] / "fixtures" / "release_configs"
-STEBBS_REF = {"desc": "readable master toggle", "ID": "R6"}
+STEBBS_REF = {"desc": "readable master toggle", "ID": "note-7"}
 
 
 def _june_with_master(value):
@@ -793,7 +793,7 @@ def _june_with_master(value):
     [("none", False), (" Default ", True), ("PROVIDED", True)],
 )
 @pytest.mark.parametrize("wrapped", [False, True], ids=["bare", "wrapped"])
-def test_r6_readable_stebbs_master_names_convert(tmp_path, name, enabled, wrapped):
+def test_readable_stebbs_master_names_convert(tmp_path, name, enabled, wrapped):
     """June 2026.6.5 read ``none``/``default``/``provided`` as codes 0/1/2."""
     value = {"value": name, "ref": dict(STEBBS_REF)} if wrapped else name
     expected = {"value": enabled, "ref": STEBBS_REF} if wrapped else {"value": enabled}
@@ -815,7 +815,7 @@ def test_r6_readable_stebbs_master_names_convert(tmp_path, name, enabled, wrappe
     assert (flag["value"] if isinstance(flag, dict) else flag) is enabled
 
 
-def test_r6_unknown_stebbs_master_name_is_still_refused(tmp_path):
+def test_unknown_stebbs_master_name_is_still_refused(tmp_path):
     """Only the three readable names the release resolved are converted."""
     source = tmp_path / "source.yml"
     source.write_text(yaml.safe_dump(_june_with_master("sometimes")), encoding="utf-8")
@@ -823,7 +823,7 @@ def test_r6_unknown_stebbs_master_name_is_still_refused(tmp_path):
         upgrade_yaml(source, tmp_path / "target.yml", from_ver="2026.6.5")
 
 
-def test_r6_ambiguity_names_the_convert_command(tmp_path):
+def test_ambiguity_names_the_convert_command(tmp_path):
     """Both commands advertise and accept a release tag to resolve ambiguity."""
     document = yaml.safe_load(
         (RELEASE_CONFIGS / "2025.10.15.yml").read_text(encoding="utf-8")

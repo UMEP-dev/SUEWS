@@ -91,14 +91,17 @@ def test_requested_root_cannot_escape_session_root(
     assert root.root == session_root.resolve()
 
 
-def test_r6_preflight_without_spellings_of(
+def test_config_check_works_when_supy_has_no_spellings_of(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.delattr(field_names, "spellings_of", raising=False)
     project = tmp_path / "project"
     project.mkdir()
     root = ProjectRoot(project)
     config = project / "config.yml"
+    # Loads the converter of this supy, which itself needs the function.
+    config.write_text("model: {}\n", encoding="utf-8")
+    root.check_config(config)
+    monkeypatch.delattr(field_names, "spellings_of")
     (project / "forcing.txt").touch()
     (tmp_path / "outside.txt").touch()
     for key in ("forcing_file", "forcing:\n      file"):

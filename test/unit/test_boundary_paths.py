@@ -369,7 +369,7 @@ def test_check_config_reads_shared_anchors_and_confines_through_them(project):
         root.check_config(config)
 
 
-def test_pr2a_r5_duplicate_forcing_path_fails_closed(project, built):
+def test_duplicate_forcing_path_fails_closed(project, built):
     config = project / "config.yml"
     config.write_text(
         "model:\n  control:\n    forcing:\n      file: inside\n      file: ../outside\n",

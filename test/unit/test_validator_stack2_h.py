@@ -887,7 +887,7 @@ def test_advisory_rules_respect_scheme_active_flags() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 9. Astra Round 1 regression guards (B1-B7, M8-M13)
+# 8. Switched-off schemes, readiness, evaluation records and rule dependencies
 # ---------------------------------------------------------------------------
 
 

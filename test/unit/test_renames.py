@@ -747,7 +747,7 @@ _RAW_READER_ALIAS_GROUPS = json.loads(
 
 @pytest.mark.parametrize("canonical,aliases", _RAW_READER_ALIAS_GROUPS.items())
 @pytest.mark.parametrize("reverse_input", [False, True])
-def test_r2_generic_reader_competing_aliases(canonical, aliases, reverse_input):
+def test_generic_reader_competing_aliases(canonical, aliases, reverse_input):
     """Freeze every competing pair in the pre-retirement raw reader mapping."""
     priority = [aliases[-1], *aliases[:-1]]
     for first, second in combinations(priority, 2):
@@ -759,7 +759,7 @@ def test_r2_generic_reader_competing_aliases(canonical, aliases, reverse_input):
 
 
 @pytest.mark.parametrize("reverse_input", [False, True])
-def test_r2_radiation_fallback_prefers_bridge(monkeypatch, reverse_input):
+def test_radiation_fallback_prefers_bridge(monkeypatch, reverse_input):
     def unreadable(*args):
         raise ValueError("Exercise the raw fallback")
 
@@ -771,7 +771,7 @@ def test_r2_radiation_fallback_prefers_bridge(monkeypatch, reverse_input):
 
 
 @pytest.mark.parametrize("reverse_input", [False, True])
-def test_r2_ehc_migration_prefers_bridge(monkeypatch, reverse_input):
+def test_ehc_migration_prefers_bridge(monkeypatch, reverse_input):
     messages = []
     monkeypatch.setattr(yaml_upgrade, "_log", messages.append)
     entries = [("storageheatmethod", 5), ("storage_heat_method", 1)]

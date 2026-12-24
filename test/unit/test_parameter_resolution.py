@@ -328,7 +328,7 @@ def test_df_state_and_simulation_digest_unchanged_with_empty_registry() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Leaf-level provenance (Astra finding 1.3)
+# Leaf-level provenance
 # ---------------------------------------------------------------------------
 
 
@@ -651,7 +651,7 @@ def test_executes_relations_in_fixed_order_with_derived_so_far() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Four-step export & exit-gate contract (Astra findings 1.2, 1.8, 1.9)
+# Four-step export & exit-gate contract
 # ---------------------------------------------------------------------------
 
 
@@ -820,7 +820,7 @@ def test_to_yaml_preserves_authored_values_not_derived_values(tmp_path: Path) ->
 
 
 # ---------------------------------------------------------------------------
-# SUEWSSimulation.update_config provenance preservation (Astra finding 1.4)
+# SUEWSSimulation.update_config provenance preservation
 # ---------------------------------------------------------------------------
 
 
@@ -903,7 +903,7 @@ def test_update_config_does_not_promote_factory_defaults_or_metadata_edits() -> 
 
 
 # ---------------------------------------------------------------------------
-# Validator integration across all routes (Astra findings 1.1, 1.5, 1.6, 1.7)
+# Validator integration across all routes
 # ---------------------------------------------------------------------------
 
 

@@ -1146,7 +1146,7 @@ def test_default_run_does_not_stream(short_sample_sim, tmp_path, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# Review round 1: year of single-row files, stubs, sidecars, headers, clocks
+# Year of single-row files, stubs, sidecars, headers, clocks
 # ---------------------------------------------------------------------------
 
 

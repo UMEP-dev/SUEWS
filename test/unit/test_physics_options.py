@@ -1415,7 +1415,7 @@ class TestUnsupportedMomentumRoughnessRejected:
     ],
 )
 @pytest.mark.parametrize("reverse_order", [False, True])
-def test_r1_conflicting_physics_alias_precedence(canonical, legacy, intermediate, reverse_order):
+def test_conflicting_physics_alias_precedence(canonical, legacy, intermediate, reverse_order):
     """Bridge spellings win over intermediate spellings, as before retirement."""
     entries = [(legacy, 1), (intermediate, 2)]
     raw = dict(reversed(entries) if reverse_order else entries)
@@ -1426,14 +1426,14 @@ def test_r1_conflicting_physics_alias_precedence(canonical, legacy, intermediate
     assert pf.read_renamed_key(raw, canonical, renames=renames, reverse_renames=reverse) == 3
 
 
-def test_r1_conflicting_radiation_alias_keeps_spartacus_enabled():
+def test_conflicting_radiation_alias_keeps_spartacus_enabled():
     raw = {"netradiationmethod": 1001, "net_radiation_method": 3}
     assert read_physics_key(raw, "net_radiation") == 1001
     assert PhysicsView(raw).is_spartacus_enabled
 
 
 @pytest.mark.parametrize("spelling", ["roughlen_mom_method", "roughness_length_mom"])
-def test_r1_roughness_reader_compatibility(spelling):
+def test_roughness_reader_accepts_older_names(spelling):
     assert resolve_roughness_mom_code({spelling: 1}) == 1
     assert resolve_roughness_mom_code({spelling: {"value": 1}}) == 1
 

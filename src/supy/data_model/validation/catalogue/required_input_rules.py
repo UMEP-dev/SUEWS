@@ -87,6 +87,21 @@ def _judged(context, states: Mapping[str, str]) -> list[str]:
     ]
 
 
+def _block_states(
+    parent: Mapping[str, Any], name: str, fields: Collection[str]
+) -> dict[str, str]:
+    """Return :func:`_states` of the block *name*, all null where it is null.
+
+    A block of a wrong type has none: the check of its type reports it.
+    """
+    section = read_section(parent, name)
+    if section.state == "malformed":
+        return {}
+    if section.state == "null":
+        return dict.fromkeys(fields, "null")
+    return _states(section.mapping or {}, fields)
+
+
 def _missing(context, block: Mapping[str, Any], fields: Iterable[str]) -> list[str]:
     """Return the *fields* of *block* that are missing."""
     return _judged(context, _states(block, fields))
@@ -121,10 +136,9 @@ def _finding(site, path: str, when: str, fix: str, *, fields=()) -> ValidationRe
 
 
 def _block_findings(
-    context, site, path: str, block: Mapping[str, Any] | None, table, present: str
+    context, site, path: str, states: Mapping[str, str], table, present: str
 ) -> list[ValidationResult]:
     """Report each missing field of *table*, or the block once if all are missing."""
-    states = {} if block is None else _states(block, table)
     missing = _judged(context, states)
     if missing and 1 < len(states) == len(table):
         return [
@@ -141,9 +155,15 @@ def _block_findings(
     ]
 
 
-def _present_surfaces(site, names: Collection[str]):
-    """Yield ``(name, fields, fraction)`` of the surfaces with an area."""
+def _present_surfaces(context, site, names: Collection[str]):
+    """Yield ``(name, fields, fraction)`` of the surfaces with an area.
+
+    A surface with a wrong value that decides what it needs is left out; the
+    others are still judged.
+    """
     for name in names:
+        if (site.index, name) in context.blocked_instances:
+            continue
         surface = site.model_surface(name)
         sfr = None if surface is None else surface_fraction(surface)
         if sfr is not None and sfr > 0:
@@ -159,9 +179,8 @@ def _when_surface(view) -> bool:
     )
 
 
-def _surface_tables(view, name: str) -> dict[str, tuple[str, str]]:
+def _surface_table(name: str, *, given_fai: bool) -> dict[str, tuple[str, str]]:
     """Return the fields directly under a present surface that must be given."""
-    given_fai = view.physics.code("frontal_area_index", 0) == 0
     own, fai = {
         "bldgs": (BUILDING_REQUIRED, BUILDING_REQUIRED_PROVIDED_FAI),
         "evetr": (EVERGREEN_REQUIRED, EVERGREEN_REQUIRED_PROVIDED_FAI),
@@ -210,15 +229,22 @@ def validate_surface_inputs_present(context) -> list[ValidationResult]:
     ``lai`` values, the block is reported once.
     """
     view = context.view
-    lai_table = {
-        **LAI_REQUIRED,
-        **(LAI_CALCULATED_ONLY_REQUIRED if modelled_lai(view) else {}),
-    }
     results = []
     for site in view.sites:
-        for name, surface, sfr in _present_surfaces(site, NON_WATER_SURFACES):
+        # A wrong option holds back only the values that it decides about.
+        held = {name for index, name in context.blocked_instances if index == site.index}
+        given_fai = (
+            "frontal_area" not in held
+            and view.physics.code("frontal_area_index", 0) == 0
+        )
+        calculated = "leaf_area" not in held and modelled_lai(view)
+        lai_table = {
+            **LAI_REQUIRED,
+            **(LAI_CALCULATED_ONLY_REQUIRED if calculated else {}),
+        }
+        for name, surface, sfr in _present_surfaces(context, site, NON_WATER_SURFACES):
             path, present = f"land_cover.{name}", f"{name}.sfr is {sfr:g}"
-            table = _surface_tables(view, name)
+            table = _surface_table(name, given_fai=given_fai)
             results.extend(
                 _finding(site, f"{path}.{f}", present, table[f][1])
                 for f in _missing(context, surface, table)
@@ -229,7 +255,7 @@ def validate_surface_inputs_present(context) -> list[ValidationResult]:
                         context,
                         site,
                         f"{path}.lai",
-                        _section(surface, "lai"),
+                        _block_states(surface, "lai", lai_table),
                         lai_table,
                         present,
                     )
@@ -269,7 +295,7 @@ def validate_conductance_parameters_present(context) -> list[ValidationResult]:
                     context,
                     site,
                     "conductance",
-                    conductance.mapping or {},
+                    _states(conductance.mapping or {}, CONDUCTANCE_REQUIRED),
                     CONDUCTANCE_REQUIRED,
                     "the surface conductance scheme reads it",
                 )
@@ -338,18 +364,28 @@ def validate_ohm_coefficients_present(context) -> list[ValidationResult]:
             states = {
                 f"{season}.{term}": state
                 for season in OHM_COEF_SEASONS
-                if (terms := _section(block, season)) is not None
-                for term, state in _states(terms, OHM_COEF_TERMS).items()
+                for term, state in _block_states(block, season, OHM_COEF_TERMS).items()
             }
             missing = _judged(context, states)
             if missing and len(states) == len(OHM_COEF_SEASONS) * len(OHM_COEF_TERMS):
                 results.append(whole)
                 continue
+            # A season set to null is one gap, like any other block.
+            null_seasons = [
+                season
+                for season in OHM_COEF_SEASONS
+                if read_section(block, season).state == "null"
+            ]
+            results.extend(
+                _finding(site, f"{path}.{season}", user, fix, fields=OHM_COEF_TERMS)
+                for season in null_seasons
+            )
             results.extend(
                 _finding(
                     site, f"{path}.{field}", user, f"Supply a finite value for {field}"
                 )
                 for field in missing
+                if field.split(".")[0] not in null_seasons
             )
     return results
 
@@ -364,11 +400,13 @@ def _reader(option: str, method: int | None) -> str:
 
 def _capacity_reader(view, name: str, params: Mapping[str, Any]) -> str | None:
     """Return why the run reads ``store_cap`` of a present surface, None if it does not."""
+    equation = model_number(classify_entry(params.get("drain_eq")).value)
+    if name != "water" and not equation:
+        # drainage_blocks_present or drainage_coefficients reports the block.
+        return None
     if view.physics.code("evapmethod", 2) == RUTTER_EVAPORATION:
         return "the Rutter evaporation scheme (evapmethod 1) reads it"
-    equation = model_number(classify_entry(params.get("drain_eq")).value)
-    if name == "water" or not equation:
-        # drainage_blocks_present or drainage_coefficients reports the block.
+    if name == "water":
         return None
     if equation == 1:
         return "drainage equation 1 (drain_eq) reads it"
@@ -423,7 +461,7 @@ def validate_storage_capacity_present(context) -> list[ValidationResult]:
     view = context.view
     results = []
     for site in view.sites:
-        for name, surface, _ in _present_surfaces(site, LAND_COVER_SURFACES):
+        for name, surface, _ in _present_surfaces(context, site, LAND_COVER_SURFACES):
             params = _section(surface, "storage_drain_params")
             states = _states(params or {}, ("store_cap", "store_max"))
             if not params or len(states) < 2 or not _judged(context, states):
@@ -494,8 +532,8 @@ def validate_co2_parameters_present(context) -> list[ValidationResult]:
     Every active option reads the two bounds of metabolic heat. The detailed
     options also read the vehicle energy factor and the basis of the traffic
     rate. The options that model CO2 read the fuel and vehicle factors, the
-    fossil fuel fractions, the bounds of metabolic CO2 and the CO2 point
-    source. None has a default. A file that leaves them out can be loaded, but
+    fossil fuel fractions and the bounds of metabolic CO2, and those among them
+    that model the biogenic flux also the CO2 point source. None has a default. A file that leaves them out can be loaded, but
     not run, except that the point source must be given on loading too.
     """
     fields = _co2_fields(resolve_emissions_code(context.view.physics.raw))

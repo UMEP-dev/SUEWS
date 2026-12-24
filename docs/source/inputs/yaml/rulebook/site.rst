@@ -206,8 +206,8 @@ Require the heat and CO2 parameters that the emissions option reads.
 Every active option reads the two bounds of metabolic heat. The detailed
 options also read the vehicle energy factor and the basis of the traffic
 rate. The options that model CO2 read the fuel and vehicle factors, the
-fossil fuel fractions, the bounds of metabolic CO2 and the CO2 point
-source. None has a default. A file that leaves them out can be loaded, but
+fossil fuel fractions and the bounds of metabolic CO2, and those among them
+that model the biogenic flux also the CO2 point source. None has a default. A file that leaves them out can be loaded, but
 not run, except that the point source must be given on loading too.
 
 .. container:: rulebook-refs

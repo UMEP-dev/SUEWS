@@ -362,7 +362,8 @@ types must sum to 1.0 within tolerance, and a surface with a nonzero
 fraction must not set to null a parameter that has a default. A parameter
 without a default has a rule of its own, which knows what the chosen
 schemes read: ``surface_inputs_present``, ``ohm_coefficients_present``,
-``storage_capacity_present`` and ``biogenic_co2_inputs_present``.
+``storage_capacity_present``, ``drainage_coefficients`` and
+``biogenic_co2_inputs_present``.
 
 - Fractions are read as the model builds them: an omitted surface, an
   empty ``{}`` surface or a surface without ``sfr`` contributes the

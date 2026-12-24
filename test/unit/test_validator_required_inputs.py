@@ -537,17 +537,6 @@ def test_a_rule_waits_for_an_option_that_it_reads():
     assert record["status"] == "blocked"
 
 
-def test_a_bad_fraction_holds_back_the_rule_for_its_own_site_only():
-    data = sample_with({})
-    second = copy.deepcopy(data["sites"][0]) | {"gridiv": 2, "name": "second"}
-    second["properties"]["land_cover"]["bldgs"]["bldgh"] = None
-    data["sites"][0]["properties"]["land_cover"]["dectr"]["sfr"]["value"] = 1.7
-    data["sites"].append(second)
-    data["sites"][0]["properties"]["land_cover"]["bldgs"]["bldgh"] = None
-    named = [path for rule, path in _errors(data) if rule == "surface_inputs_present"]
-    assert named == [HEIGHT.replace("sites[0]", "sites[1]")]
-
-
 @pytest.mark.parametrize("name", ["storemax", "store_maxx"])
 def test_a_capacity_under_a_wrong_name_is_not_called_missing(name):
     edits = _capacity("grass", 1, ..., ...)
@@ -588,3 +577,133 @@ def test_a_null_frontal_area_is_one_error_whoever_else_asks_for_it(scheme, besid
     assert [error for error in errors if error[1] == path] == [
         ("surface_inputs_present", path)
     ]
+
+
+LAND = f"{SITE}.land_cover"
+BESIDE_A_BLOCK = {
+    "null lai": (
+        {f"{LAND}.grass.lai": None},
+        {"grass.lai"},
+    ),
+    "null lai of another surface": (
+        {f"{LAND}.grass.lai": None, f"{LAND}.bldgs.bldgh": None},
+        {"grass.lai", "bldgs.bldgh"},
+    ),
+    "null lai of an absent surface": (
+        {
+            f"{LAND}.evetr.lai": None,
+            f"{LAND}.bldgs.bldgh": None,
+            f"{LAND}.paved.soil_depth": None,
+        },
+        {"bldgs.bldgh", "paved.soil_depth"},
+    ),
+    "lai of a wrong type": (
+        {f"{LAND}.grass.lai": [1], f"{LAND}.bldgs.bldgh": None},
+        {"bldgs.bldgh"},
+    ),
+    "null surface": (
+        {f"{LAND}.grass": None, f"{LAND}.bldgs.bldgh": None},
+        {"bldgs.bldgh"},
+    ),
+    "null seasons": (
+        {
+            f"{LAND}.paved.ohm_coef.summer_dry": None,
+            f"{LAND}.water.ohm_coef.winter_wet": None,
+            f"{LAND}.grass.ohm_coef.winter_wet.a1": None,
+        },
+        {
+            "paved.ohm_coef.summer_dry",
+            "water.ohm_coef.winter_wet",
+            "grass.ohm_coef.winter_wet.a1",
+        },
+    ),
+    "null drainage block": (
+        {
+            f"{LAND}.grass.storage_drain_params": None,
+            f"{LAND}.paved.storage_drain_params.drain_eq.value": 1,
+            f"{LAND}.paved.storage_drain_params.store_cap": None,
+            f"{LAND}.paved.storage_drain_params.store_max": None,
+        },
+        {"paved.storage_drain_params.store_cap"},
+    ),
+}
+
+
+@pytest.mark.parametrize("name", BESIDE_A_BLOCK)
+def test_a_null_or_wrong_block_hides_no_other_missing_value(name):
+    """Each null is one error, also beside a block that cannot be read."""
+    edits, expected = BESIDE_A_BLOCK[name]
+    named = [
+        path.removeprefix(f"{LAND}.")
+        for rule, path in _errors(sample_with(edits))
+        if rule in REQUIRED_INPUT_RULES
+    ]
+    assert sorted(named) == sorted(expected)
+
+
+def test_a_wrong_fraction_holds_back_its_own_surface_only():
+    """The rule cannot say what grass needs, but it can for buildings."""
+    data = sample_with({
+        f"{LAND}.grass.sfr": "x",
+        f"{LAND}.grass.soil_depth": None,
+        f"{LAND}.bldgs.bldgh": None,
+    })
+    named = [path for rule, path in _errors(data) if rule == "surface_inputs_present"]
+    assert named == [HEIGHT]
+
+
+def test_a_drainage_block_left_out_is_one_error_under_the_rutter_scheme():
+    """drainage_blocks_present names the block, so its capacity is not named."""
+    data = sample_with({
+        "model.physics.evapmethod": 1,
+        f"{LAND}.grass.storage_drain_params": ...,
+    })
+    assert [rule for rule, _ in _errors(data)] == ["drainage_blocks_present"]
+
+
+NULLS = {
+    "conductance.g_max": (),
+    "land_cover.paved.soil_depth": ("land_cover.paved.sfr",),
+    "land_cover.bldgs.bldgh": ("land_cover.bldgs.sfr",),
+    "land_cover.dectr.fai_deciduous_tree": (
+        "frontal_area_index",
+        "land_cover.dectr.sfr",
+    ),
+    "land_cover.grass.lai.lai_max": ("land_cover.grass.sfr",),
+    "land_cover.dectr.lai.gdd_full": ("leaf_area_index", "land_cover.dectr.sfr"),
+    "land_cover.water.ohm_coef.summer_dry.a1": ("storage_heat",),
+    "land_cover.bsoil.ohm_coef.winter_wet.a2": ("storage_heat",),
+    "anthropogenic_emissions.co2.emission_heat_metabolism_min": ("emissions",),
+}
+OTHER_FAULTS = (
+    "frontal_area_index",
+    "leaf_area_index",
+    "storage_heat",
+    "emissions",
+    "net_radiation",
+    "snow",
+    "land_cover.paved.sfr",
+    "land_cover.bldgs.sfr",
+    "land_cover.grass.sfr",
+    "land_cover.dectr.sfr",
+    "land_cover.evetr",
+    "land_cover.evetr.lai",
+    "land_cover.paved.ohm_coef.winter_dry",
+    "land_cover.bldgs.storage_drain_params",
+    "conductance.kmax",
+    "irrigation",
+    "lat",
+)
+
+
+@pytest.mark.parametrize("fault", OTHER_FAULTS)
+def test_only_what_decides_whether_a_value_is_needed_can_hold_it_back(fault):
+    """All nulls are errors beside any other fault, but for the values it decides."""
+    option = "." not in fault and fault not in {"irrigation", "lat"}
+    data = sample_with({
+        **{f"{SITE}.{path}": None for path in NULLS},
+        f"model.physics.{fault}" if option else f"{SITE}.{fault}": "none_such",
+    })
+    named = {(path or "").removeprefix(f"{SITE}.") for _, path in _errors(data)}
+    held = {path for path, deciders in NULLS.items() if fault in deciders}
+    assert set(NULLS) - named == held

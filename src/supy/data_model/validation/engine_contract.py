@@ -265,6 +265,11 @@ _PREREQUISITES = {
             )
         ),
     ),
+    # These name what a null block lacks and skip a block of a wrong type, so
+    # only what decides whether a value is read holds them back.
+    "conductance_parameters_present": (),
+    "ohm_coefficients_present": ("model.physics.storage_heat",),
+    "co2_parameters_present": ("model.physics.emissions",),
     "snow_initial_states_range": ("model.physics.snow_use",),
     "stebbs_blocks_present": (_STEBBS, "model.physics.storage_heat"),
     "ten_minute_profile_keys": (),
@@ -449,6 +454,40 @@ def _hourly_profile_instances(site, view, *, water_observed: bool):
         yield (site.index, owner), deps
 
 
+def _surface_input_instances(site):
+    """Hold back each value by what decides whether it is needed, and no other."""
+    yield (site.index, "frontal_area"), ("model.physics.frontal_area_index",)
+    yield (site.index, "leaf_area"), ("model.physics.laimethod",)
+    land = f"sites.{site.index}.properties.land_cover"
+    for surface in NON_WATER_SURFACE_NAMES:
+        yield (site.index, surface), (f"{land}.{surface}.sfr",)
+
+
+def _storage_capacity_instances(site):
+    """Buildings alone may need their capacity for the roof and wall schemes."""
+    land = f"sites.{site.index}.properties.land_cover"
+    for surface in LAND_COVER_SURFACES:
+        options = ("model.physics.evapmethod",)
+        if surface == "bldgs":
+            options += ("model.physics.net_radiation", "model.physics.storage_heat")
+        drain = f"{land}.{surface}.storage_drain_params"
+        yield (
+            (site.index, surface),
+            (
+                *options,
+                f"{land}.{surface}.sfr",
+                f"{drain}.drain_eq",
+                f"{drain}.store_max",
+            ),
+        )
+
+
+_REQUIRED_INPUT_INSTANCES = {
+    "surface_inputs_present": _surface_input_instances,
+    "storage_capacity_present": _storage_capacity_instances,
+}
+
+
 def _site_special_instances(rule_id, site, view, *, water_observed: bool):
     """Yield per-site instances for rules with fine-grained branch splits."""
     if rule_id == "hourly_profile_complete":
@@ -486,6 +525,9 @@ def _site_special_instances(rule_id, site, view, *, water_observed: bool):
                 ("model.physics.storage_heat", f"{prefix}.{path}"),
             )
         return
+    if rule_id in _REQUIRED_INPUT_INSTANCES:
+        yield from _REQUIRED_INPUT_INSTANCES[rule_id](site)
+        return
     if rule_id == "vegetation_albedo_range":
         root = f"sites[{site.index}]"
         land = f"{root}.properties.land_cover"
@@ -509,6 +551,7 @@ _SPECIAL_SITE_RULES = frozenset({
     "irrigation_engine_inputs_present",
     "dyohm_storage_inputs",
     "vegetation_albedo_range",
+    *_REQUIRED_INPUT_INSTANCES,
 })
 
 

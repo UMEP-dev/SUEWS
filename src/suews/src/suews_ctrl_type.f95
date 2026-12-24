@@ -669,8 +669,11 @@ CONTAINS
             ! get individual building perimeter of each layer
             ! this is from eq. 8 in SS documentation:
             ! https://github.com/ecmwf/spartacus-surface/blob/master/doc/spartacus_surface_documentation.pdf
+            ! a layer without buildings has no walls, whatever its building_scale
             perimeter_ind = 0.
-            perimeter_ind(1:nlayer) = 4.*building_frac(1:nlayer)/building_scale(1:nlayer)
+            WHERE (building_frac(1:nlayer) > 0.)
+               perimeter_ind(1:nlayer) = 4.*building_frac(1:nlayer)/building_scale(1:nlayer)
+            END WHERE
 
             ! sfr_wall stands for individual wall area
             ! get individual wall area at each layer

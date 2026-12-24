@@ -3,7 +3,8 @@ name: Scheduled run tracker
 # Reports every finished scheduled run of the workflows below to one tracking
 # issue per workflow (label 2-infra:ci), assigned to a maintainer: a run that
 # ends failed, cancelled or timed out opens the issue or comments on it, and
-# the next green scheduled run closes it. It runs after the whole run has
+# the next green scheduled run closes it (except for the random configurations,
+# which are new every night: a person closes that one). It runs after the whole run has
 # finished, so a job cancelled late (a recording job at its timeout included)
 # is judged with everything else. Runs triggered by pull requests, the merge
 # queue, pushes or manual dispatch are ignored by the script.
@@ -18,6 +19,7 @@ on:
       - Benchmark regression
       - Dependency and startup audit
       - Fortran sNaN nightly pilot
+      - Random configurations nightly
       - Optional extras and standalone tests
       - Enforce Interaction Limits
       - Workflow security

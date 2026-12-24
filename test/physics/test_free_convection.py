@@ -56,7 +56,7 @@ ROUGH_LEN_HEAT_METHOD = 2  # Kawai et al. (2007), the sample's setting
 
 PROBE = """program probe
 use module_phys_resist, only: AerodynamicResistance
-use module_phys_atmmoiststab, only: free_convection_velocity, relax_free_convection, pass_damping, &
+use module_phys_atmmoiststab, only: free_convection_velocity, relax_free_convection, dts_pass_damping, &
                                     stab_psi_mom, stab_psi_heat
 use module_ctrl_type, only: SUEWS_STATE
 use module_ctrl_const_datain, only: SuppressWarnings
@@ -64,7 +64,7 @@ implicit none
 integer :: mode, n, i, meth, rlh
 real(kind(1d0)) :: a, b, c, d, e, f, g, ra, z0v, psim, psih
 type(SUEWS_STATE) :: state
-type(pass_damping) :: damping
+type(dts_pass_damping) :: damping
 SuppressWarnings = 0
 read(*, *) mode, n
 do i = 1, n
@@ -76,7 +76,7 @@ do i = 1, n
     ! previous w_f, new w_f, pass number, relaxation flag (1 or 0)
     read(*, *) a, b, c, d
     ! pass 1 starts a new timestep
-    if (nint(c) == 1) damping = pass_damping()
+    if (nint(c) == 1) damping = dts_pass_damping()
     call relax_free_convection(a, b, nint(c), d > 0.5d0, damping, e)
     write(*, '(ES26.17E3)') e
   else

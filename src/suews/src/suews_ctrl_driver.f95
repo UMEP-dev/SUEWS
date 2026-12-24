@@ -36,8 +36,8 @@ MODULE module_ctrl_driver
                             output_line
    USE module_util_meteo, ONLY: RH2qa, qa2RH
    USE module_phys_atmmoiststab, ONLY: cal_AtmMoist, cal_Stab, stab_psi_heat, stab_psi_mom, &
-                                     SUEWS_update_atmState, relax_pass, stability_damping, stability_scales, &
-                                     free_convection_velocity, relax_free_convection
+                                     SUEWS_update_atmState, relax_pass, dts_stability_damping, stability_scales, &
+                                     free_convection_velocity, relax_free_convection, wrong_side_of_neutral
    USE module_phys_narp, ONLY: NARP_update_SunPosition
    USE module_phys_spartacus, ONLY: SPARTACUS, split_shortwave_perez, split_shortwave_forcing, split_shortwave_reindl
    USE module_phys_resist, ONLY: AerodynamicResistance, BoundaryLayerResistance, SurfaceResistance, &
@@ -210,11 +210,11 @@ CONTAINS
       ! carried between passes for its under-relaxation [m s-1]
       REAL(KIND(1D0)) :: w_f_pass_prev
       ! relaxation of (z-d)/L and w_f between the outer passes of this timestep
-      TYPE(stability_damping) :: damping
+      TYPE(dts_stability_damping) :: damping
       ! (z-d)/L [-], free-convection velocity [m s-1] and their relaxation before the
       ! current outer pass, restored before the EHC residual-QH resistance call
       REAL(KIND(1D0)) :: zl_pass_start, w_f_pass_start
-      TYPE(stability_damping) :: damping_start
+      TYPE(dts_stability_damping) :: damping_start
       TYPE(dts_ehc_diagnostics) :: ehcDiag
       TYPE(dts_ehc_stability_iteration) :: ehc_stability
       INTEGER, PARAMETER :: ehc_stability_first_pass = 16
@@ -443,7 +443,7 @@ CONTAINS
             ! through iterations, the surface temperature is examined to be converged
             i_iter = 1
             w_f_pass_prev = 0.0D0
-            damping = stability_damping()
+            damping = dts_stability_damping()
             ! max_iter = 30
             DO WHILE (i_iter < 3 .OR. ((.NOT. flag_converge) .AND. (i_iter < max_iter)))
                relax_ehc_stability = use_ehc_stability .AND. i_iter >= ehc_stability_first_pass &
@@ -732,6 +732,9 @@ CONTAINS
                flag_converge = flag_converge .AND. &
                   ABS(modState%atmState%z_l - zl_pass_start) < 0.005D0 .AND. &
                   ABS(w_f_pass_prev - w_f_pass_start) < 0.005D0
+               ! A damped (z-d)/L can also stand still at the jump between unstable and
+               ! stable air, where it has the wrong sign for its own heat flux.
+               IF (wrong_side_of_neutral(modState%atmState%z_l, damping%zl)) flag_converge = .FALSE.
                IF (config%flag_test .AND. PRESENT(debugState)) THEN
                   debugState%state_12_tsurf = modState
                END IF
@@ -4243,7 +4246,7 @@ CONTAINS
       REAL(KIND(1D0)), INTENT(INOUT) :: w_f_pass_prev
       ! relaxation of (z-d)/L and w_f in this timestep, held by the caller; updated
       ! here on relaxed calls
-      TYPE(stability_damping), INTENT(INOUT) :: damping
+      TYPE(dts_stability_damping), INTENT(INOUT) :: damping
 
       LOGICAL, INTENT(IN), OPTIONAL :: skip_relaxation
       REAL(KIND(1D0)), INTENT(IN), OPTIONAL :: qh_stability

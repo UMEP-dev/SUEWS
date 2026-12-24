@@ -21,16 +21,18 @@ MODULE module_phys_atmmoiststab
    REAL(KIND(1D0)), PARAMETER :: PASS_RELAX = 0.3D0 ! factor at the start of a timestep [-]
    REAL(KIND(1D0)), PARAMETER :: PASS_RELAX_SHRINK = 0.7D0 ! applied each time the change turns round [-]
 
+   REAL(KIND(1D0)), PARAMETER :: ZL_WRONG_SIDE = 0.01D0 ! change in (z-d)/L that counts when its sign flips [-]
+
    ! Damping of one quantity within a timestep; the caller owns it and starts every
    ! timestep from the defaults
-   TYPE :: pass_damping
+   TYPE :: dts_pass_damping
       REAL(KIND(1D0)) :: factor = PASS_RELAX ! part of the change that is taken [-]
       REAL(KIND(1D0)) :: change = 0.0D0 ! new minus previous value in the last pass
-   END TYPE pass_damping
-   TYPE :: stability_damping
-      TYPE(pass_damping) :: zl ! (z-d)/L [-]
-      TYPE(pass_damping) :: w_f ! free-convection velocity [m s-1]
-   END TYPE stability_damping
+   END TYPE dts_pass_damping
+   TYPE :: dts_stability_damping
+      TYPE(dts_pass_damping) :: zl ! (z-d)/L [-]
+      TYPE(dts_pass_damping) :: w_f ! free-convection velocity [m s-1]
+   END TYPE dts_stability_damping
 
    ! (z-d)/L solve in cal_Stab (#1962)
    REAL(KIND(1D0)), PARAMETER :: ZL_STABLE_MAX = 0.5D0 ! stable clip [-]
@@ -59,7 +61,7 @@ CONTAINS
       ! from the solution, even with (z-d)/L of the wrong sign for the heat flux.
       REAL(KIND(1D0)), INTENT(IN) :: value_prev ! value used in the previous pass
       REAL(KIND(1D0)), INTENT(IN) :: value_new ! value from this pass's heat flux
-      TYPE(pass_damping), INTENT(INOUT) :: damping ! of this quantity in this timestep
+      TYPE(dts_pass_damping), INTENT(INOUT) :: damping ! of this quantity in this timestep
       REAL(KIND(1D0)), INTENT(OUT) :: value_relaxed
       REAL(KIND(1D0)) :: change
 
@@ -68,6 +70,18 @@ CONTAINS
       damping%change = change
       value_relaxed = value_prev + damping%factor*change
    END SUBROUTINE relax_pass
+
+   PURE FUNCTION wrong_side_of_neutral(zl, damping) RESULT(is_wrong)
+      ! Whether the heat flux of the last pass asks for a (z-d)/L of the other sign
+      ! than the relaxed one, by more than an iterate that closes in on neutral does.
+      REAL(KIND(1D0)), INTENT(IN) :: zl ! relaxed (z-d)/L after this pass [-]
+      TYPE(dts_pass_damping), INTENT(IN) :: damping ! of (z-d)/L after this pass
+      LOGICAL :: is_wrong
+      REAL(KIND(1D0)) :: zl_solved
+
+      zl_solved = zl + (1.0D0 - damping%factor)*damping%change
+      is_wrong = zl*zl_solved < 0.0D0 .AND. ABS(damping%change) > ZL_WRONG_SIDE
+   END FUNCTION wrong_side_of_neutral
 
    PURE FUNCTION free_convection_velocity(qh_kin, Temp_C, zzd) RESULT(w_f)
       ! Free-convection velocity scale w_f = (g/T H zzd)**(1/3) [m s-1].
@@ -91,7 +105,7 @@ CONTAINS
       REAL(KIND(1D0)), INTENT(IN) :: w_f_new ! w_f from this pass's heat flux [m s-1]
       INTEGER, INTENT(IN) :: i_pass ! outer pass number within the timestep [-]
       LOGICAL, INTENT(IN) :: apply_relaxation ! .FALSE. for the undamped post-loop call
-      TYPE(pass_damping), INTENT(INOUT) :: damping ! of w_f in this timestep
+      TYPE(dts_pass_damping), INTENT(INOUT) :: damping ! of w_f in this timestep
       REAL(KIND(1D0)), INTENT(OUT) :: w_f
 
       IF (apply_relaxation .AND. i_pass > 1) THEN

@@ -26,12 +26,12 @@ PROBE_SITE = dict(zzd=25.8, z0m=1.9, zdm=14.2, u=2.43, tair=23.39, rhocp=1201.69
 PROBE_QH = (-14.718630457399422, -14.718630459294966, -14.718630459900247, -14.718630460531088)
 
 PROBE = """program probe
-use module_phys_atmmoiststab, only: cal_Stab, stab_psi_mom, stability_scales, relax_pass, pass_damping, k, grav
+use module_phys_atmmoiststab, only: cal_Stab, stab_psi_mom, stability_scales, relax_pass, dts_pass_damping, k, grav
 use module_phys_resist, only: AerodynamicResistance
 use module_ctrl_error_state, only: get_supy_error, reset_supy_error
 implicit none
 integer :: mode, n, i, meth, code
-type(pass_damping) :: damping
+type(dts_pass_damping) :: damping
 character(len=512) :: message
 real(kind(1d0)) :: zzd, z0m, zdm, u, t, rhocp, x, qh, l, ts, us, zl, h, lm, expected, ra, z0v
 read(*, *) mode, n, meth, zzd, z0m, zdm, u, t, rhocp
@@ -50,7 +50,7 @@ do i = 1, n
     call reset_supy_error()
   else if (mode == 4) then
     ! Relax from x towards 0.5, then check the momentum and heat identities.
-    damping = pass_damping()
+    damping = dts_pass_damping()
     call relax_pass(x, 0.5d0, damping, zl)
     h = qh/rhocp
     call stability_scales(meth, zzd, z0m, u, h, zl, l, us, ts)

@@ -7,6 +7,7 @@ nights (one pass unstable, the next on the stable clip), so (z-d)/L is
 under-relaxed between passes by `relax_pass`. Its factor shrinks only when the
 change turns round: a factor that shrank with the pass number could stop the
 loop with (z-d)/L still on the wrong side of neutral for the heat flux.
+`wrong_side_of_neutral` keeps a step from converging in that state.
 """
 
 import gzip
@@ -38,13 +39,13 @@ SIGN_FLIP_WINDOW = ("2012-04-13 20:25", "2012-04-13 21:05")
 
 PROBE = """program probe
 use module_phys_resist, only: AerodynamicResistance
-use module_phys_atmmoiststab, only: relax_pass, pass_damping
+use module_phys_atmmoiststab, only: relax_pass, wrong_side_of_neutral, dts_pass_damping
 use module_ctrl_type, only: SUEWS_STATE
 use module_ctrl_const_datain, only: SuppressWarnings
 implicit none
 integer :: mode, n, i
 real(kind(1d0)) :: zzd, z0m, u, ra, z0v, a, b, c, zl, ustar
-type(pass_damping) :: damping
+type(dts_pass_damping) :: damping
 type(SUEWS_STATE) :: state
 SuppressWarnings = 0
 read(*, *) mode, n
@@ -52,9 +53,14 @@ do i = 1, n
   if (mode == 1) then
     ! previous and new value; c > 0 starts a new timestep
     read(*, *) a, b, c
-    if (c > 0.0d0) damping = pass_damping()
+    if (c > 0.0d0) damping = dts_pass_damping()
     call relax_pass(a, b, damping, zl)
     write(*, '(ES25.17)') zl
+  else if (mode == 5) then
+    read(*, *) a, b, c
+    if (c > 0.0d0) damping = dts_pass_damping()
+    call relax_pass(a, b, damping, zl)
+    write(*, '(I0)') merge(1, 0, wrong_side_of_neutral(zl, damping))
   else if (mode == 4) then
     read(*, *) zzd, z0m, u, zl, ustar
     ! stability method 2 (with the minimum velocity scale), K75 functions, no w_f
@@ -277,6 +283,22 @@ def test_sample_year_converges_with_roughness_sublayer_off(method):
 
 
 @pytest.mark.medium
+def test_wrong_side_of_neutral_is_told_from_a_closing_iterate(probe):
+    # ARRANGE: previous (z-d)/L, the value the heat flux asks for, new timestep
+    rows = [
+        [-0.05, 0.5, 1],  # relaxed 0.115: stable, as the flux asks
+        [-0.4, 0.5, 1],  # relaxed -0.13 while the flux asks for stable air
+        [0.4, -0.5, 1],  # and the other way round
+        [0.4, 0.1, 1],  # the same side, still far away
+        [-0.004, 0.004, 1],  # an iterate that closes in on neutral
+        [0.4, -0.5, 1],  # relaxed 0.13 with the full factor ...
+        [-0.5, 0.4, 0],  # ... and with the factor after one reversal
+    ]
+
+    # ACT, ASSERT
+    assert probe(5, rows).tolist() == [0, 1, 1, 0, 0, 1, 1]
+
+
 def test_calm_night_resistance_matches_the_surface_temperatures():
     """On calm nights QH crosses zero while (z-d)/L is still being relaxed. When
     the factor shrank with the pass number, a step could pass the convergence
@@ -309,6 +331,7 @@ def test_calm_night_resistance_matches_the_surface_temperatures():
         for tile in ("Paved", "EveTr", "Grass", "BSoil", "Water")
     })
 
-    # ASSERT: every step converges, within the loop's temperature tolerance
+    # ASSERT: every step converges; the loop stops at temperature changes below
+    # 0.05 K, and the resistance of the last pass adds a little to that
     assert (debug["iter"] < MAX_OUTER_PASSES).all()
-    assert mismatch.abs().max().max() < 0.5
+    assert mismatch.abs().max().max() < 0.2

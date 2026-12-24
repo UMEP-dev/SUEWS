@@ -553,6 +553,16 @@ class TestSchemaVersionUtility:
         finally:
             yaml_path.unlink()
 
+    @staticmethod
+    def test_a_file_that_cannot_be_updated_is_named(tmp_path, capsys):
+        """The reason is printed, and the file stays as it was."""
+        path, text = tmp_path / "deep.yml", f"x: {'[' * 130}{']' * 130}"
+        path.write_text(text, encoding="utf-8")
+        assert update_yaml_schema_version(path, schema_version="1.0") is False
+        reason = f"Error updating {path}: Configuration nesting depth exceeds"
+        assert reason in capsys.readouterr().out
+        assert path.read_text(encoding="utf-8") == text
+
     def test_migrate_from_dual_version(self):
         """Test migration from old dual-version system."""
         # Create a file with old dual-version system

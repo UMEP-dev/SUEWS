@@ -289,9 +289,10 @@ def test_phase_b_adjust_model_dependent_nullification_reports_changes():
         "model": {"physics": {"emissions": 0}},
         "sites": [_build_site_with_co2(co2_block)],
     }
-    yaml_after, adjustments = adjust_model_dependent_nullification(deepcopy(data))
-    # check that an adjustment for CO2 was recorded
-    assert any("anthropogenic_emissions.co2" in adj.parameter for adj in adjustments)
+    yaml_after, (adjustment,) = adjust_model_dependent_nullification(deepcopy(data))
+    assert adjustment.parameter == "anthropogenic_emissions.co2"
+    # The report names every value that is cleared.
+    assert adjustment.old_value.endswith("2 related parameters - co2pointsource, nested.x")
     # confirm the co2 values were nullified in-place
     co2 = yaml_after["sites"][0]["properties"]["anthropogenic_emissions"]["co2"]
     assert co2["co2pointsource"]["value"] is None

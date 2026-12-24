@@ -132,6 +132,8 @@ class _LiveDocument:
                 self.unreadable[place] = _REMOVED
             elif not sub and _takes_only_numbers(type(value), name):
                 item = getattr(item, "value", item)
+                if isinstance(item, Mapping):
+                    item = item.get("value", item)
                 if isinstance(item, bool) or not isinstance(item, (Real, NoneType)):
                     self.unreadable[place] = f"must be a number, got {item!r}"
         return block

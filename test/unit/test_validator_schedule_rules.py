@@ -217,6 +217,12 @@ def test_the_engine_handoff_refuses_a_value_it_cannot_read(
     assert words in str(error.value)
 
 
+def test_a_number_in_a_mapping_is_a_number():
+    config = SUEWSConfig.from_dict(sample_with(WATERING))
+    config.sites[0].properties.land_cover.grass.irrigation_fraction = {"value": 0.5}
+    config.validate_for_engine()
+
+
 def test_an_object_that_is_not_a_block_reads_as_null():
     pd = pytest.importorskip("pandas")
     config = SUEWSConfig.from_dict(sample_with(WATERING))

@@ -899,22 +899,6 @@ def test_two_faults_that_a_rule_reports_at_one_path_stay_two():
     }
 
 
-@pytest.mark.parametrize(
-    ("block", "written"),
-    [
-        (f"{SITE}.conductance", ...),
-        (f"{COVER}.water.ohm_coef", ...),
-        (f"{COVER}.grass.lai", ...),
-        (f"{COVER}.grass.lai", {"ref": {"desc": "x"}}),
-    ],
-)
-def test_a_missing_block_is_not_followed_by_a_warning_for_each_value(block, written):
-    report = validate_config(sample_with({block: written}), forcing="off")
-    below = [i for i in report.issues if str(i.yaml_path).startswith(block)]
-    assert [i.yaml_path for i in below if "lai_power" not in i.yaml_path] == [block]
-    assert all(i.severity == "ERROR" for i in below)
-
-
 def test_a_value_with_only_a_ref_is_not_counted_as_missing():
     """The check of its type refuses it; the others of the block are named one by one."""
     block = f"{SITE}.conductance"

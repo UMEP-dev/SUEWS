@@ -25,7 +25,7 @@ from __future__ import annotations
 import difflib
 import json
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -1242,44 +1242,6 @@ def _group_outranks(
     return _should_replace_target(current_issues, cand_issues[0])
 
 
-def _absorb_warnings_below_missing_blocks(
-    phases: Sequence[PhaseReport],
-    rule_ids: Sequence[str],
-    mark_dropped: Callable[..., None],
-) -> None:
-    """Let one error for a missing block stand for the warnings about its values.
-
-    The rules *rule_ids* name a block once if all that they ask for is missing;
-    ``schema_completeness`` warns about each value.
-    """
-    blocks = [
-        issue
-        for phase_rep in phases
-        for issue in phase_rep.issues
-        if issue.rule_id in rule_ids
-        and issue.severity == SEVERITY_ERROR
-        and issue.code in ABSENT_FIELD_CODES
-        and issue.yaml_path
-    ]
-    if not blocks:
-        return
-    for phase_idx, phase_rep in enumerate(phases):
-        for issue in phase_rep.issues:
-            if (
-                issue.rule_id != "schema_completeness"
-                or issue.severity == SEVERITY_ERROR
-                or issue.code not in ABSENT_FIELD_CODES
-            ):
-                continue
-            for block in blocks:
-                if (issue.yaml_path or "").startswith(f"{block.yaml_path}."):
-                    block.also_reported_by = tuple(
-                        sorted({*block.also_reported_by, "schema_completeness"})
-                    )
-                    mark_dropped(phase_idx, issue, absorbed_error=False)
-                    break
-
-
 def merge_phase_findings(
     phases: Sequence[PhaseReport],
 ) -> None:
@@ -1384,8 +1346,6 @@ def merge_phase_findings(
                 if _promote_duplicate_targets(winner_issues, issue):
                     promoted_rules.setdefault(winner_key[0], set()).add(winner_key[1])
                 _mark_dropped(loser_key[0], issue, absorbed_error=True)
-
-    _absorb_warnings_below_missing_blocks(phases, REQUIRED_INPUT_RULES, _mark_dropped)
 
     for phase_idx, dropped_ids in dropped_ids_by_phase.items():
         phase_rep = phases[phase_idx]

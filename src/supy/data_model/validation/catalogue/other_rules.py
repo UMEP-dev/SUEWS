@@ -136,8 +136,8 @@ _BIOGENIC_SURFACE_TYPES: frozenset[str] = frozenset({"dectr", "evetr", "grass"})
 #: ``surface_inputs_present``, ``ohm_coefficients_present``,
 #: ``storage_capacity_present``, ``biogenic_co2_inputs_present`` and
 #: ``active_scheme_nulls``. Such a null is no finding of ``land_cover``, nor is one
-#: of ``store_min``, which loading and the structure check name. A null block
-#: ``lai_power`` is one: ``biogenic_co2_inputs_present`` asks for its values.
+#: of ``store_min``, which loading and the structure check name. A block
+#: ``lai_power`` that is null itself stays with ``land_cover``.
 _ABSENCE_JUDGED_ELSEWHERE: frozenset[str] = frozenset({
     *_OHM_SURFACE_FIELDS,
     *(f"ohm_coef.{season}" for season in OHM_COEF_SEASONS),

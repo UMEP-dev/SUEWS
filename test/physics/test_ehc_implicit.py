@@ -613,7 +613,7 @@ def other_storage_outputs(short_sample_sim, storage_heat, include_qf):
 
 @pytest.mark.parametrize(
     "storage_heat,include_qf",
-    [(0, False), (1, False), (1, True), (6, False), (6, True), (7, False), (8, False)],
+    [(0, False), (1, False), (1, True), (6, False), (6, True), (7, False), (8, False), (8, True)],
     scope="module",
 )
 def test_coupling_default_is_inert_for_other_storage_methods(

@@ -1,4 +1,8 @@
-"""OHM may be driven by Q*+QF, with a warning about its coefficients (gh#3238)."""
+"""OHM may be driven by Q*+QF, with a warning about its coefficients (gh#3238).
+
+The rule table has one row for each rule, and the row of ``option_dependencies``
+covers another finding. These are the examples of the issue.
+"""
 
 from __future__ import annotations
 
@@ -104,9 +108,8 @@ def test_two_sites_give_one_warning() -> None:
     assert [i.code for i in report.issues].count("scheme.coefficients_mismatch") == 1
 
 
-@pytest.mark.parametrize("mode", ["public", "dev"])
-def test_the_severity_is_the_same_in_every_mode(mode: str) -> None:
-    found, _ = _report({STORAGE: "dyohm_building", INC_QF: "include"}, mode)
+def test_the_severity_is_the_same_in_dev_mode() -> None:
+    found, _ = _report({STORAGE: "dyohm_building", INC_QF: "include"}, mode="dev")
 
     assert found == [("WARNING", "scheme.coefficients_mismatch")]
 

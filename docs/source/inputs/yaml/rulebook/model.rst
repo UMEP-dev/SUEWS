@@ -424,7 +424,8 @@ that need supporting inputs.
   ``ohm_inc_qf`` is ``include``, the OHM coefficients must have been
   fitted to Q*+QF. This is a warning, because the validator cannot tell
   how they were fitted. Under ``dyohm_building``, QF is used for every
-  surface except buildings.
+  surface except buildings, once the DyOHM coefficients of the buildings
+  have been calculated for the first time (after the first day).
 - Where ``ohm_inc_qf`` is left out or null, it is reported as missing, not
   as a clash.
 - The soil-moisture method must be consistent with the soil

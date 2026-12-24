@@ -4268,7 +4268,8 @@ class SUEWSConfig(DataModelBase):
         - a state export (``declared_only``) judges only the sites that declare
           the block the value belongs to.
 
-        Neither asks for the conductance of a site without vegetation.
+        Neither asks for the conductance of a site without vegetation. Once
+        loading refuses one of them, it names all that a run would refuse.
         """
 
         def has_vegetation(props: Any) -> bool:
@@ -4304,11 +4305,11 @@ class SUEWSConfig(DataModelBase):
                 return False
             return declared
 
-        return [
-            _issue_from_finding(finding)
-            for finding in findings
-            if counts(finding)
-        ]
+        counted = [finding for finding in findings if counts(finding)]
+        if counted and not at_handoff:
+            # What is refused anyway names all that a run needs (gh#3177).
+            counted = [*findings]
+        return [_issue_from_finding(finding) for finding in counted]
 
     def _missing_run_inputs(self) -> list[RuleFinding]:
         """Return the values without a default that a run reads and does not have."""

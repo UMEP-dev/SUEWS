@@ -112,7 +112,6 @@ from .catalogue import (
     blocking_for_profile,
     compute_rule_verdict,
 )
-from .catalogue.required_input_rules import REQUIRED_INPUT_RULES
 from .catalogue.rules_core import MAIN_PASS_LEVELS
 from .catalogue.rules_core import (
     invalid_field_result,
@@ -2488,11 +2487,8 @@ def _run_phase_c_in_memory(
     source_label: str | None = None,
     written_switch_paths: Mapping[str, str] | None = None,
     missing_paths: Collection[str] = (),
-) -> tuple[PhaseReport, frozenset[str]]:
-    """Run single-pass Phase C Pydantic validation in memory.
-
-    Also returns those of *missing_paths* that a refused field leaves open.
-    """
+) -> PhaseReport:
+    """Run single-pass Phase C Pydantic validation in memory."""
     result = phase_c.validate_phase_c(
         str(source_path) if source_path is not None else None,
         raw_data=deepcopy(working_data)
@@ -2504,7 +2500,7 @@ def _run_phase_c_in_memory(
         _written_switch_paths=written_switch_paths,
         _missing_paths=missing_paths,
     )
-    report = PhaseReport(
+    return PhaseReport(
         phase="C",
         issues=result.issues,
         yaml_in=str(source_path) if source_path is not None else None,
@@ -2514,42 +2510,6 @@ def _run_phase_c_in_memory(
             else {}
         ),
     )
-    return report, result.undecided_paths
-
-
-def _withdraw_undecided(phases: Sequence[PhaseReport], undecided: Collection[str]) -> None:
-    """Take back what the required-input rules say about *undecided* paths.
-
-    These rules read the document, so they name a missing value also where a
-    refused field may decide whether it is needed (gh#3158). The structure
-    check still lists it as a warning.
-    """
-    if not undecided:
-        return
-    for phase in phases:
-        withdrawn = [
-            issue
-            for issue in phase.issues
-            if issue.rule_id in REQUIRED_INPUT_RULES
-            and any(
-                f"{path}.".startswith(f"{issue.yaml_path}.") for path in undecided
-            )
-        ]
-        for issue in withdrawn:
-            phase.issues.remove(issue)
-        for record in phase.rule_evaluations:
-            count = sum(issue.rule_id == record["rule_id"] for issue in withdrawn)
-            if not count:
-                continue
-            record["issue_count"] -= count
-            if record["issue_count"] <= 0:
-                record.update(
-                    RuleEvaluationRecord(
-                        rule_id=record["rule_id"],
-                        status="blocked",
-                        reason="upstream_failed",
-                    ).to_dict()
-                )
 
 
 def build_experimental_feature_issues(
@@ -3153,7 +3113,7 @@ class ValidationEngine:
             has_errors = has_errors or phase_b_report.has_errors
 
         if not has_errors or continue_on_error:
-            phase_c_report, undecided = _run_phase_c_in_memory(
+            phase_c_report = _run_phase_c_in_memory(
                 working_data,
                 source_path=source_path,
                 check_missing_critical_physics=False,
@@ -3165,7 +3125,6 @@ class ValidationEngine:
                     if issue.code in ABSENT_FIELD_CODES and issue.yaml_path
                 },
             )
-            _withdraw_undecided(phases, undecided)
             phases.append(phase_c_report)
             if _pre_merge_findings is not None:
                 _record_producer_batch(

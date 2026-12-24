@@ -363,9 +363,19 @@ VALID = {
 }
 
 
-def _errors(data):
-    report = validate_config(copy.deepcopy(data), forcing="off")
-    return [(issue.rule_id, issue.yaml_path) for issue in report.errors]
+def _errors(data, **options):
+    """Return each error's rule and path; of two rules that agree, the one judged here."""
+    report = validate_config(copy.deepcopy(data), forcing="off", **options)
+    return [
+        (
+            next(
+                (rule for rule in issue.also_reported_by if rule in REQUIRED_INPUT_RULES),
+                issue.rule_id,
+            ),
+            issue.yaml_path,
+        )
+        for issue in report.errors
+    ]
 
 
 @pytest.mark.parametrize("edits", QUIET.values(), ids=QUIET)
@@ -478,3 +488,91 @@ def test_a_model_built_in_python_is_judged_at_the_handoff():
         config.validate_for_engine()
     # A state export asks only for the blocks that the input declares.
     config.validate_for_engine(require_land_cover=False)
+
+
+HEIGHT = f"{COVER}.bldgs.bldgh"
+
+
+@pytest.mark.parametrize("go_on", [True, False], ids=["all steps", "stop on error"])
+@pytest.mark.parametrize(
+    "beside",
+    [
+        {"model.physics.storage_heat": "none_such"},
+        {"model.physics.roughness_sublayer": "none_such"},
+        {"model.control.zzz": [1, 2]},
+    ],
+    ids=["an option", "the option of the frontal area", "an unknown block"],
+)
+def test_beside_a_field_that_may_decide_a_null_is_an_error_and_a_gap_is_not(
+    beside, go_on
+):
+    def named(edits):
+        return {
+            path
+            for rule, path in _errors(
+                sample_with({**edits, **beside}), continue_on_error=go_on
+            )
+            if rule in REQUIRED_INPUT_RULES
+        }
+
+    grass = f"{COVER}.grass.lai"
+    some = {f"{grass}.lai_max": ..., f"{grass}.gdd_full": None}
+    assert named({HEIGHT: ...}) == set()
+    assert named({HEIGHT: None}) == {HEIGHT}
+    assert named(some) == {f"{grass}.gdd_full"}
+    # A block without any value is one finding, also where only some are null.
+    assert named({f"{grass}.{field}": None for field in LAI} | some) == {grass}
+
+
+def test_a_rule_waits_for_an_option_that_it_reads():
+    null = {f"{COVER}.water.ohm_coef.summer_dry.a1": None}
+    data = sample_with({**null, "model.physics.storage_heat": "none_such"})
+    report = validate_config(data, forcing="off")
+    assert [issue.yaml_path for issue in report.errors] == ["model.physics.storage_heat"]
+    record = next(
+        record
+        for record in report.rule_evaluations
+        if record["rule_id"] == "ohm_coefficients_present"
+    )
+    assert record["status"] == "blocked"
+
+
+def test_a_bad_fraction_holds_back_the_rule_for_its_own_site_only():
+    data = sample_with({})
+    second = copy.deepcopy(data["sites"][0]) | {"gridiv": 2, "name": "second"}
+    second["properties"]["land_cover"]["bldgs"]["bldgh"] = None
+    data["sites"][0]["properties"]["land_cover"]["dectr"]["sfr"]["value"] = 1.7
+    data["sites"].append(second)
+    data["sites"][0]["properties"]["land_cover"]["bldgs"]["bldgh"] = None
+    named = [path for rule, path in _errors(data) if rule == "surface_inputs_present"]
+    assert named == [HEIGHT.replace("sites[0]", "sites[1]")]
+
+
+@pytest.mark.parametrize("name", ["storemax", "store_maxx"])
+def test_a_capacity_under_a_wrong_name_is_not_called_missing(name):
+    edits = _capacity("grass", 1, ..., ...)
+    edits[f"{GRASS_DRAIN}.{name}"] = 10.0
+    assert [path for _, path in _errors(sample_with(edits))] == [f"{GRASS_DRAIN}.{name}"]
+
+
+def test_a_block_left_out_is_named_beside_an_unrelated_refused_field():
+    block = f"{COVER}.water.ohm_coef"
+    errors = _errors(sample_with({block: ..., "model.control.zzz": 1}))
+    assert ("ohm_coefficients_present", block) in errors
+
+
+@pytest.mark.parametrize("surface", ["grass", "water"])
+def test_the_rutter_scheme_reads_the_capacity_of_every_surface(surface):
+    edits = _capacity(surface, 3, None, None)
+    path = f"{COVER}.{surface}.storage_drain_params.store_cap"
+    assert _errors(sample_with(edits)) == []
+    assert _errors(sample_with({**edits, "model.physics.evapmethod": 1})) == [
+        ("storage_capacity_present", path)
+    ]
+
+
+def test_a_refused_file_names_what_the_run_needs_too():
+    data = sample_with({HEIGHT: ..., METABOLISM: ...})
+    with pytest.raises(ValueError, match="bldgh needs") as refusal:
+        SUEWSConfig.from_dict(data)
+    assert "emission_heat_metabolism_min needs" in str(refusal.value)

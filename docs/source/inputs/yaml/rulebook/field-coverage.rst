@@ -815,10 +815,10 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - always
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
      - -
-   * - ``water.storage_drain_params.store_cap``
+   * - ``<surface>.storage_drain_params.store_cap``
      - number: ``>= 0`` (worked out)
      - always
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Water storage capacity <validation-rule-storage-capacity-present>`
      - -
    * - ``water.storage_drain_params.drain_eq``
      - whole number
@@ -919,11 +919,6 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - number
      - snow_use is enabled, and own sfr > 0
      - :ref:`Snow model inputs <validation-rule-snow-engine-inputs-present>`
-     - -
-   * - ``{paved,bldgs,evetr,dectr,grass,bsoil}.storage_drain_params.store_cap``
-     - number: ``>= 0`` (worked out)
-     - always
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Water storage capacity <validation-rule-storage-capacity-present>`
      - -
    * - ``{paved,bldgs,evetr,dectr,grass,bsoil}.storage_drain_params.drain_eq``
      - whole number

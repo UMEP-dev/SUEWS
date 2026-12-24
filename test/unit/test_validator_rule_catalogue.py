@@ -1243,7 +1243,6 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         verdict="cannot_run",
         yaml_path="sites[0].properties.conductance.g_max",
         applies_quiet=_QUIET_DEFAULT,
-        off=(_shift_sfr_to("water", _NON_WATER_SURFACES),),
     ),
     "surface_inputs_present": RuleCaseSpec(
         reports=_run_in_memory(_set(("land_cover", "bldgs", "bldgh"), None, _props)),
@@ -1272,7 +1271,12 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         reports=_run_in_memory(
             _set(
                 ("land_cover", "paved", "storage_drain_params"),
-                {"drain_eq": 1, "drain_coef_1": 10, "drain_coef_2": 3},
+                {
+                    "drain_eq": 1,
+                    "drain_coef_1": 10,
+                    "drain_coef_2": 3,
+                    "store_cap": None,
+                },
                 _props,
             )
         ).then(_UNKNOWN_CONDUCTANCE_SCHEME),

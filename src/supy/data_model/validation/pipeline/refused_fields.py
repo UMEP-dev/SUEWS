@@ -6,10 +6,6 @@ the errors for missing values, and only the structure check's warnings are
 left. :func:`missing_values_behind` sets the refused fields aside in a copy and
 asks again.
 
-A catalogue rule reads the document itself and names a missing value beside any
-refused field. Where the question cannot be settled, :func:`missing_values_behind`
-says so, and the report leaves such a finding out.
-
 It does so only where the refused field cannot matter to the question: a field
 that decides which values are needed (a physics option, a surface fraction), or
 a whole block, leaves the warnings as they are.
@@ -25,6 +21,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from ...core._yaml_io import detached_copy
+from ..catalogue.required_input_rules import REQUIRED_INPUT_RULES
 from ..problem_codes import ABSENT_FIELD_CODES
 from ..read_conditions import compile_activation_graph, pattern_of
 from ..required_fields import (
@@ -193,9 +190,15 @@ class _ReadableCopy:
             return False
         del container[key]
         self._reduced.add(path[: -len(str(key)) - 1])
+        self._note_lost_capacity(container, path[: -len(str(key)) - 1])
         if pattern_of(path) == "sites.*.gridiv":
             container[key] = _FREE_GRIDIV + len(self._reduced)
         return True
+
+    def _note_lost_capacity(self, container: Mapping[Any, Any], parent: str) -> None:
+        """Leave ``store_cap`` open where its stand-in ``store_max`` may be the loss."""
+        if parent.endswith(".storage_drain_params") and "store_max" not in container:
+            self._unspoken.add(f"{parent}.store_cap")
 
     def _drop_value(self, container: dict[Any, Any], key: Any, path: str) -> bool:
         return pattern_of(path) not in _blocks() and self._drop(container, key, path)
@@ -223,6 +226,7 @@ class _ReadableCopy:
         value = container.pop(key)
         current = _legacy_yaml_key_suggestion(key)
         if current is None:
+            self._note_lost_capacity(container, parent)
             pattern = pattern_of(parent)
             lacking = (
                 field.rpartition(".")[2]
@@ -316,43 +320,45 @@ def missing_values_behind(
     *,
     yaml_path: str | None,
     entry_prepared: bool,
-) -> tuple[list[Issue], frozenset[str]]:
+) -> list[Issue]:
     """Return the missing-value errors that a refused field kept back.
 
     Only the *missing_paths* that the structure check named in the document as
     written are kept, because setting a field aside can itself make another
-    value look missing. The second item holds those of them that nothing can
-    be said about: a refused field may decide whether they are needed, or
-    holds them.
+    value look missing. The required-input rules name a block of which every
+    value is missing instead of its values.
     """
+
+    def was_missing(issue: Issue) -> bool:
+        if issue.rule_id not in REQUIRED_INPUT_RULES:
+            return issue.yaml_path in missing_paths
+        return any(f"{path}.".startswith(f"{issue.yaml_path}.") for path in missing_paths)
+
     refused = [err for err in refusal.errors() if not _rule_findings(err)]
     if not missing_paths or not refused:
-        return [], frozenset()
-    undecided = [], frozenset(missing_paths)
+        return []
     readable = _ReadableCopy(document)
     try:
         for _ in range(_MAX_ATTEMPTS):
             if not readable.set_aside(refused):
-                return undecided
+                return []
             found, refused = _ask(
                 readable.document, yaml_path=yaml_path, entry_prepared=entry_prepared
             )
             if not refused:
                 break
         else:
-            return undecided
+            return []
     except (ValueError, TypeError, AttributeError, KeyError):
         # The document is refused already; the copy only adds to that report.
         logger_supy.debug(
             "The copy without refused fields did not build", exc_info=True
         )
-        return undecided
-    unspoken = {path for path in missing_paths if not readable.speaks_for(path)}
-    kept = [
+        return []
+    return [
         issue
         for issue in found
         if issue.code in ABSENT_FIELD_CODES
-        and issue.yaml_path in missing_paths
-        and issue.yaml_path not in unspoken
+        and was_missing(issue)
+        and readable.speaks_for(issue.yaml_path)
     ]
-    return kept, frozenset(unspoken)

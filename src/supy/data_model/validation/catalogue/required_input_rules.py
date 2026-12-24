@@ -3,6 +3,10 @@
 ``validation.required_fields`` says which fields these are and when the model
 reads them. The report, the loader and the engine handoff all ask the rules
 here (:func:`supy.data_model.validation.model_judge.judge_model`).
+
+Asked about a document, the rules name only the values set to null. Which of
+the values left out are needed is known once every field of the document reads
+(gh#3158), so those are named when the report asks about the model.
 """
 
 from collections.abc import Collection, Iterable, Mapping
@@ -57,19 +61,35 @@ REQUIRED_INPUT_RULES = (
 )
 
 _ABSENT = object()
+#: ``model.physics.evapmethod``, an internal field that keeps its default of 2.
+RUTTER_EVAPORATION = 1
 _VEGETATED = ("dectr", "evetr", "grass")
 _CODES = ("field.missing", "field.needed_by_scheme")
 
 
-def _missing(block: Mapping[str, Any], fields: Iterable[str]) -> list[str]:
-    """Return the *fields* that *block* leaves out, sets to null or only references."""
-    found = []
+def _states(block: Mapping[str, Any], fields: Iterable[str]) -> dict[str, str]:
+    """Return how each of the *fields* without a value is written in *block*."""
+    states = {}
     for field in fields:
         entry = read_renamed_key(block, field, default=_ABSENT)
         state = classify_entry(entry, present=entry is not _ABSENT).state
         if state in {"missing", "null", "placeholder"}:
-            found.append(field)
-    return found
+            states[field] = state
+    return states
+
+
+def _judged(context, states: Mapping[str, str]) -> list[str]:
+    """Return the fields of *states* to report: of a document, those set to null."""
+    return [
+        field
+        for field, state in states.items()
+        if context.model is not None or state == "null"
+    ]
+
+
+def _missing(context, block: Mapping[str, Any], fields: Iterable[str]) -> list[str]:
+    """Return the *fields* of *block* that are missing."""
+    return _judged(context, _states(block, fields))
 
 
 def _section(parent: Mapping[str, Any], name: str) -> Mapping[str, Any] | None:
@@ -101,18 +121,19 @@ def _finding(site, path: str, when: str, fix: str, *, fields=()) -> ValidationRe
 
 
 def _block_findings(
-    site, path: str, block: Mapping[str, Any] | None, table, present: str
+    context, site, path: str, block: Mapping[str, Any] | None, table, present: str
 ) -> list[ValidationResult]:
     """Report each missing field of *table*, or the block once if all are missing."""
-    missing = [] if block is None else _missing(block, table)
-    if len(missing) > 1 and len(missing) == len(table):
+    states = {} if block is None else _states(block, table)
+    missing = _judged(context, states)
+    if missing and 1 < len(states) == len(table):
         return [
             _finding(
                 site,
                 path,
                 present,
                 f"Add these fields to {path}",
-                fields=missing,
+                fields=states,
             )
         ]
     return [
@@ -120,17 +141,8 @@ def _block_findings(
     ]
 
 
-def _judged_surfaces(context, site, names: Collection[str]):
-    """Yield ``(name, fields, fraction)`` of the surfaces with an area.
-
-    A file that leaves out ``land_cover`` altogether still loads, on default
-    fractions; the engine handoff judges it.
-    """
-    if (
-        context.model is None
-        and read_section(site.raw, "properties", "land_cover").state == "missing"
-    ):
-        return
+def _present_surfaces(site, names: Collection[str]):
+    """Yield ``(name, fields, fraction)`` of the surfaces with an area."""
     for name in names:
         surface = site.model_surface(name)
         sfr = None if surface is None else surface_fraction(surface)
@@ -147,9 +159,15 @@ def _when_surface(view) -> bool:
     )
 
 
-def _surface_tables(view, name: str) -> dict[str, tuple[str, str]]:
-    """Return the fields directly under a present surface that must be given."""
-    given_fai = view.physics.code("frontal_area_index", 0) == 0
+def _surface_tables(context, name: str) -> dict[str, tuple[str, str]]:
+    """Return the fields directly under a present surface that must be given.
+
+    A null ``faibldg`` waits for the model, as a value left out does, because
+    ``rsl_building_frontal_area`` names it in a document.
+    """
+    given_fai = context.view.physics.code("frontal_area_index", 0) == 0 and not (
+        name == "bldgs" and context.model is None
+    )
     own, fai = {
         "bldgs": (BUILDING_REQUIRED, BUILDING_REQUIRED_PROVIDED_FAI),
         "evetr": (EVERGREEN_REQUIRED, EVERGREEN_REQUIRED_PROVIDED_FAI),
@@ -165,7 +183,8 @@ def _surface_tables(view, name: str) -> dict[str, tuple[str, str]]:
     fix="none",
     reads=(
         *field_paths(
-            "sites.*.{name,gridiv}", "model.physics.{frontal_area_index,laimethod}"
+            "sites.*.{name,gridiv}",
+            "model.physics.{frontal_area_index,laimethod}",
         ),
         *property_paths("land_cover.<land>.sfr"),
     ),
@@ -203,16 +222,17 @@ def validate_surface_inputs_present(context) -> list[ValidationResult]:
     }
     results = []
     for site in view.sites:
-        for name, surface, sfr in _judged_surfaces(context, site, NON_WATER_SURFACES):
+        for name, surface, sfr in _present_surfaces(site, NON_WATER_SURFACES):
             path, present = f"land_cover.{name}", f"{name}.sfr is {sfr:g}"
-            table = _surface_tables(view, name)
+            table = _surface_tables(context, name)
             results.extend(
                 _finding(site, f"{path}.{f}", present, table[f][1])
-                for f in _missing(surface, table)
+                for f in _missing(context, surface, table)
             )
             if name in _VEGETATED:
                 results.extend(
                     _block_findings(
+                        context,
                         site,
                         f"{path}.lai",
                         _section(surface, "lai"),
@@ -252,6 +272,7 @@ def validate_conductance_parameters_present(context) -> list[ValidationResult]:
         if conductance.state not in {"null", "malformed"}:
             results.extend(
                 _block_findings(
+                    context,
                     site,
                     "conductance",
                     conductance.mapping or {},
@@ -305,20 +326,30 @@ def validate_ohm_coefficients_present(context) -> list[ValidationResult]:
             surface = site.model_surface(name)
             if surface is None or not ohm_coef_read(method, name):
                 continue
-            block = _section(surface, "ohm_coef")
-            if block is None:
-                continue
             path = f"land_cover.{name}.ohm_coef"
-            missing = [
-                f"{season}.{term}"
+            fix = f"Supply a finite value for each coefficient of {path}"
+            whole = _finding(
+                site,
+                path,
+                user,
+                fix,
+                fields=[f"{season}.a1 to a3" for season in OHM_COEF_SEASONS],
+            )
+            section = read_section(surface, "ohm_coef")
+            if section.state in {"null", "malformed"}:
+                # The model refuses what is not a block.
+                results.extend([whole] if section.state == "null" else [])
+                continue
+            block = section.mapping or {}
+            states = {
+                f"{season}.{term}": state
                 for season in OHM_COEF_SEASONS
                 if (terms := _section(block, season)) is not None
-                for term in _missing(terms, OHM_COEF_TERMS)
-            ]
-            fix = f"Supply a finite value for each coefficient of {path}"
-            if len(missing) == len(OHM_COEF_SEASONS) * len(OHM_COEF_TERMS):
-                fields = [f"{season}.a1 to a3" for season in OHM_COEF_SEASONS]
-                results.append(_finding(site, path, user, fix, fields=fields))
+                for term, state in _states(terms, OHM_COEF_TERMS).items()
+            }
+            missing = _judged(context, states)
+            if missing and len(states) == len(OHM_COEF_SEASONS) * len(OHM_COEF_TERMS):
+                results.append(whole)
                 continue
             results.extend(
                 _finding(
@@ -339,8 +370,10 @@ def _reader(option: str, method: int | None) -> str:
 
 def _capacity_reader(view, name: str, params: Mapping[str, Any]) -> str | None:
     """Return why the run reads ``store_cap`` of a present surface, None if it does not."""
+    if view.physics.code("evapmethod", 2) == RUTTER_EVAPORATION:
+        return "the Rutter evaporation scheme (evapmethod 1) reads it"
     equation = model_number(classify_entry(params.get("drain_eq")).value)
-    if not equation:
+    if name == "water" or not equation:
         # drainage_blocks_present or drainage_coefficients reports the block.
         return None
     if equation == 1:
@@ -354,6 +387,12 @@ def _capacity_reader(view, name: str, params: Mapping[str, Any]) -> str | None:
     return None
 
 
+def _when_capacity(view) -> bool:
+    return _when_surface(view) or (
+        view.physics.code("evapmethod", 2) == RUTTER_EVAPORATION
+    )
+
+
 @RulesRegistry.add_rule(
     "storage_capacity_present",
     category="LAND_COVER",
@@ -362,34 +401,38 @@ def _capacity_reader(view, name: str, params: Mapping[str, Any]) -> str | None:
     reads=(
         *field_paths(
             "sites.*.{name,gridiv}",
-            "model.physics.{net_radiation,storage_heat}",
+            "model.physics.{evapmethod,net_radiation,storage_heat}",
         ),
         *property_paths(
-            "land_cover.<land>.sfr",
-            "land_cover.<land>.storage_drain_params.{drain_eq,store_max}",
+            "land_cover.<surface>.sfr",
+            "land_cover.<surface>.storage_drain_params.{drain_eq,store_max}",
         ),
     ),
-    judges_alone=property_paths("land_cover.<land>.storage_drain_params.store_cap"),
+    judges_alone=property_paths("land_cover.<surface>.storage_drain_params.store_cap"),
     switch_paths=("model.physics.net_radiation", "model.physics.storage_heat"),
-    when=_when_surface,
-    when_description="A surface other than water has an area (sfr > 0).",
+    when=_when_capacity,
+    when_description=(
+        "A surface other than water has an area (sfr > 0), or evapmethod is 1."
+    ),
     level="run_ready",
     codes=_CODES,
 )
 def validate_storage_capacity_present(context) -> list[ValidationResult]:
     """Require the water storage capacity of a surface where the run reads it.
 
-    ``store_cap`` is read with drainage equation 1 (``drain_eq: 1``), and for
-    buildings when EHC runs with SPARTACUS. Without it the model takes
+    ``store_cap`` is read with drainage equation 1 (``drain_eq: 1``, not of
+    water), for buildings when EHC runs with SPARTACUS, and of every surface
+    under the Rutter evaporation scheme. Without it the model takes
     ``store_max``, so one of the two must be given. Otherwise neither is
     needed. A file without them can be loaded, but not run.
     """
     view = context.view
     results = []
     for site in view.sites:
-        for name, surface, _ in _judged_surfaces(context, site, NON_WATER_SURFACES):
+        for name, surface, _ in _present_surfaces(site, LAND_COVER_SURFACES):
             params = _section(surface, "storage_drain_params")
-            if not params or len(_missing(params, ("store_cap", "store_max"))) < 2:
+            states = _states(params or {}, ("store_cap", "store_max"))
+            if not params or len(states) < 2 or not _judged(context, states):
                 continue
             reader = _capacity_reader(view, name, params)
             if reader is not None:
@@ -470,6 +513,6 @@ def validate_co2_parameters_present(context) -> list[ValidationResult]:
             continue
         results.extend(
             _finding(site, f"anthropogenic_emissions.co2.{name}", *fields[name])
-            for name in _missing(co2, fields)
+            for name in _missing(context, co2, fields)
         )
     return results

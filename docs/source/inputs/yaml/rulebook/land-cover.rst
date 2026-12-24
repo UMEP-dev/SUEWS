@@ -171,15 +171,13 @@ Require the building frontal area index under the variable RSL method.
 
 The variable roughness-sublayer method (``roughness_sublayer: variable``)
 reads the building frontal area index of every site with buildings, so each
-site whose ``land_cover.bldgs.sfr`` is above 0 must set ``faibldg``. Where
-``frontal_area_index`` takes it from the file, ``surface_inputs_present``
-reports a missing one.
+site whose ``land_cover.bldgs.sfr`` is above 0 must set ``faibldg``.
 
 .. container:: rulebook-refs
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.frontal_area_index <modelphysics.frontal_area_index>`, :input:option:`model.physics.roughness_sublayer <modelphysics.roughness_sublayer>`, :input:option:`sites[*].properties.land_cover.bldgs.sfr <bldgsproperties.sfr>`, :input:option:`sites[*].properties.land_cover.bldgs.faibldg <bldgsproperties.faibldg>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.roughness_sublayer <modelphysics.roughness_sublayer>`, :input:option:`sites[*].properties.land_cover.bldgs.sfr <bldgsproperties.sfr>`, :input:option:`sites[*].properties.land_cover.bldgs.faibldg <bldgsproperties.faibldg>`
 
 .. _validation-rule-deciduous-porosity-range:
 
@@ -764,12 +762,13 @@ Water storage capacity
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.` :bdg-secondary-line:`run-ready; Also checks forcing data, run period, or backend availability.`  Rule ID: ``storage_capacity_present``
 
-*Applies when:* A surface other than water has an area (sfr > 0).
+*Applies when:* A surface other than water has an area (sfr > 0), or evapmethod is 1.
 
 Require the water storage capacity of a surface where the run reads it.
 
-``store_cap`` is read with drainage equation 1 (``drain_eq: 1``), and for
-buildings when EHC runs with SPARTACUS. Without it the model takes
+``store_cap`` is read with drainage equation 1 (``drain_eq: 1``, not of
+water), for buildings when EHC runs with SPARTACUS, and of every surface
+under the Rutter evaporation scheme. Without it the model takes
 ``store_max``, so one of the two must be given. Otherwise neither is
 needed. A file without them can be loaded, but not run.
 
@@ -777,7 +776,7 @@ needed. A file without them can be loaded, but not run.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (24 settings)
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.evapmethod <modelphysics.evapmethod>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (28 settings)
 
 .. _validation-rule-land-cover-parameters-present:
 

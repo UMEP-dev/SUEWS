@@ -496,13 +496,7 @@ BAD = [
     # The equation decides who asks for the coefficients: nobody does without one.
     (f"{_DRAIN}.drain_eq", None, {f"{_DRAIN}.drain_coef_1": None}, None),
     (f"{_DRAIN}.drain_coef_1", None, {f"{_DRAIN}.drain_eq": 4}, "land_cover"),
-    (f"{_COVER}.bldgs.faibldg", None, {}, "surface_inputs_present"),
-    (
-        f"{_COVER}.bldgs.faibldg",
-        None,
-        {"model.physics.frontal_area_index": "modelled"},
-        "rsl_building_frontal_area",
-    ),
+    (f"{_COVER}.bldgs.faibldg", None, {}, "rsl_building_frontal_area"),
     (
         f"{_COVER}.paved.snowpack_limit",
         None,

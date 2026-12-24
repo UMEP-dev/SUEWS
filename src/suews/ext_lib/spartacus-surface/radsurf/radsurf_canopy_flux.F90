@@ -33,6 +33,10 @@ module radsurf_canopy_flux
     real(kind=jprb), allocatable :: ground_dn(:,:)     ! (nspec,ncol)
     real(kind=jprb), allocatable :: ground_dn_dir(:,:) ! (nspec,ncol)
     real(kind=jprb), allocatable :: ground_net(:,:)    ! (nspec,ncol)
+    ! Part of ground_dn and ground_dn_dir in the vegetation-free
+    ! region of the lowest layer; allocated with ground_dn_dir
+    real(kind=jprb), allocatable :: ground_dn_clear(:,:)     ! (nspec,ncol)
+    real(kind=jprb), allocatable :: ground_dn_dir_clear(:,:) ! (nspec,ncol)
     real(kind=jprb), allocatable :: top_dn(:,:)        ! (nspec,ncol)
     real(kind=jprb), allocatable :: top_dn_dir(:,:)    ! (nspec,ncol)
     real(kind=jprb), allocatable :: top_net(:,:)       ! (nspec,ncol)
@@ -114,6 +118,8 @@ contains
     allocate(this%top_net(nspec,ncol))
     if (use_direct_local) then
       allocate(this%ground_dn_dir(nspec,ncol))
+      allocate(this%ground_dn_clear(nspec,ncol))
+      allocate(this%ground_dn_dir_clear(nspec,ncol))
       allocate(this%top_dn_dir(nspec,ncol))
     end if
     if (config%do_urban) then
@@ -150,6 +156,8 @@ contains
     if (allocated(this%ground_dn))        deallocate(this%ground_dn)
     if (allocated(this%ground_dn_dir))    deallocate(this%ground_dn_dir)
     if (allocated(this%ground_net))       deallocate(this%ground_net)
+    if (allocated(this%ground_dn_clear))  deallocate(this%ground_dn_clear)
+    if (allocated(this%ground_dn_dir_clear)) deallocate(this%ground_dn_dir_clear)
     if (allocated(this%ground_vertical_diff))deallocate(this%ground_vertical_diff)
     if (allocated(this%top_dn))           deallocate(this%top_dn)
     if (allocated(this%top_dn_dir))       deallocate(this%top_dn_dir)
@@ -213,6 +221,8 @@ contains
     this%top_net          = factor * this%top_net
     if (allocated(this%ground_dn_dir)) then
       this%ground_dn_dir = factor * this%ground_dn_dir
+      this%ground_dn_clear = factor * this%ground_dn_clear
+      this%ground_dn_dir_clear = factor * this%ground_dn_dir_clear
       this%top_dn_dir = factor * this%top_dn_dir
     end if
     if (allocated(this%roof_in)) then
@@ -254,6 +264,8 @@ contains
     this%top_net(:,icol)          = 0.0_jprb
     if (allocated(this%ground_dn_dir)) then
       this%ground_dn_dir(:,icol) = 0.0_jprb
+      this%ground_dn_clear(:,icol) = 0.0_jprb
+      this%ground_dn_dir_clear(:,icol) = 0.0_jprb
       this%top_dn_dir(:,icol)    = 0.0_jprb
     end if
     if (present(ilay1) .and. present(ilay2)) then
@@ -298,6 +310,8 @@ contains
     this%top_net          = 0.0_jprb
     if (allocated(this%ground_dn_dir)) then
       this%ground_dn_dir = 0.0_jprb
+      this%ground_dn_clear = 0.0_jprb
+      this%ground_dn_dir_clear = 0.0_jprb
       this%top_dn_dir    = 0.0_jprb
     end if
     if (allocated(this%roof_in)) then
@@ -351,6 +365,8 @@ contains
     this%top_net    = flux1%top_net + flux2%top_net
     if (use_direct) then
       this%ground_dn_dir = flux1%ground_dn_dir + flux2%ground_dn_dir
+      this%ground_dn_clear = flux1%ground_dn_clear + flux2%ground_dn_clear
+      this%ground_dn_dir_clear = flux1%ground_dn_dir_clear + flux2%ground_dn_dir_clear
       this%top_dn_dir    = flux1%top_dn_dir + flux2%top_dn_dir
     end if
     if (allocated(this%roof_in)) then

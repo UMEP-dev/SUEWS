@@ -639,6 +639,10 @@ contains
       sw_norm_dir%ground_dn_dir(:,icol) = cos_sza * sum(flux_dn_dir_above,2)
       sw_norm_dir%ground_dn(:,icol) = sw_norm_dir%ground_dn_dir(:,icol) &
            &  + sum(flux_dn_diff_above,2)
+      ! Region 1 is free of vegetation
+      sw_norm_dir%ground_dn_dir_clear(:,icol) = cos_sza * flux_dn_dir_above(:,1)
+      sw_norm_dir%ground_dn_clear(:,icol) = sw_norm_dir%ground_dn_dir_clear(:,icol) &
+           &  + sum(flux_dn_diff_above(:,1:ns),2)
       sw_norm_dir%ground_net(:,icol) = sw_norm_dir%ground_dn(:,icol) &
            &  - sum(flux_up_above,2)
       do jreg = 1,nreg
@@ -710,6 +714,8 @@ contains
       end do
       sw_norm_diff%ground_dn_dir(:,icol) = 0.0_jprb
       sw_norm_diff%ground_dn(:,icol) = sum(flux_dn_diff_above,2)
+      sw_norm_diff%ground_dn_dir_clear(:,icol) = 0.0_jprb
+      sw_norm_diff%ground_dn_clear(:,icol) = sum(flux_dn_diff_above(:,1:ns),2)
       sw_norm_diff%ground_net(:,icol) = sw_norm_diff%ground_dn(:,icol) &
            &  - sum(flux_up_above,2)
       do jreg = 1,nreg

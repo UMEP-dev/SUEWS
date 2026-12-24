@@ -169,10 +169,10 @@ def test_absent_land_cover_passes_the_daily_dyohm_update(paved, buildings):
 def test_little_open_ground_below_trees_converges(ehc_surface_coupling):
     """A forest site with several small ground covers runs to the end.
 
-    Open ground takes the radiation of the ground beneath crowns too. If its
-    own emission were scaled up with it, the surface would answer to its
-    temperature more strongly than the EHC coupling assumes, and the implicit
-    run would stop with code 116.
+    Open ground holds only its own radiation. If it took that of the ground
+    beneath crowns too, its net radiation could exceed the sunlight it receives
+    (GH#3215). If its own emission were scaled up as well, the implicit run
+    would stop with code 116.
     """
     state, forcing = load_sample_frames()
     state = state.iloc[[0]].copy()
@@ -190,6 +190,8 @@ def test_little_open_ground_below_trees_converges(ehc_surface_coupling):
     output, _ = run_simulation(forcing.loc["2012-07-01 00:05":"2012-07-04 00:00"], state)
     fluxes = output["SUEWS"]
     assert np.isfinite(fluxes[["QN", "QS", "QH", "QE"]].to_numpy()).all()
+    open_ground = fluxes[["QN_Paved", "QN_Grass", "QN_BSoil"]].max().max()
+    assert 0 < open_ground < fluxes["Kdown"].max()
     if ehc_surface_coupling == 1:
         assert output["debug"]["iter"].max() < 60
 

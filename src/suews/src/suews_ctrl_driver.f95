@@ -38,7 +38,7 @@ MODULE module_ctrl_driver
    USE module_phys_atmmoiststab, ONLY: cal_AtmMoist, cal_Stab, stab_psi_heat, stab_psi_mom, &
                                      SUEWS_update_atmState, relax_pass, dts_stability_damping, stability_scales, &
                                      free_convection_velocity, relax_free_convection, wrong_side_of_neutral
-   USE module_phys_narp, ONLY: NARP_update_SunPosition
+   USE module_phys_narp, ONLY: NARP_update_SunPosition, is_narp_surface_variant
    USE module_phys_spartacus, ONLY: SPARTACUS, split_shortwave_perez, split_shortwave_forcing, split_shortwave_reindl
    USE module_phys_resist, ONLY: AerodynamicResistance, BoundaryLayerResistance, SurfaceResistance, &
                             SUEWS_cal_RoughnessParameters
@@ -1107,7 +1107,8 @@ CONTAINS
       REAL(KIND(1D0)), DIMENSION(nsurf) :: qf_surf_ehc
       LOGICAL :: use_implicit
       ! default relaxation factor, of all but implicit EHC; explicit EHC lowers
-      ! it for each surface, roof and wall
+      ! it for each surface, roof and wall, the NARP surface variant for each
+      ! surface
       REAL(KIND(1D0)), PARAMETER :: ratio_iter_default = 0.3D0
       REAL(KIND(1D0)), DIMENSION(nsurf) :: ratio_surf
       REAL(KIND(1D0)), DIMENSION(siteInfo%nlayer) :: ratio_roof, ratio_wall
@@ -1251,6 +1252,17 @@ CONTAINS
                   ratio_iter_default, clock%timer%tstep*1.0D0, siteInfo, use_building_facets_for_ehc, &
                   tsfc0_out_surf, tsfc0_out_roof, tsfc0_out_wall, avdens, avcp, RA_h, &
                   ratio_surf, ratio_roof, ratio_wall)
+            ELSE IF (StorageHeatMethod /= SHM_EHC .AND. is_narp_surface_variant(NetRadiationMethod)) THEN
+               ! The NARP surface variant emits longwave at tsfc_surf, so each
+               ! surface answers to its own temperature (GH#3066). Absent
+               ! surfaces are included: a NaN there spoils the grid sums even
+               ! at a fraction of zero. No storage response is counted: OHM
+               ! derives QS from net radiation, which weakens the response, and
+               ! with any scheme the factor is at most the default.
+               DO i_surf = 1, nsurf
+                  ratio_surf(i_surf) = cal_ratio_iter( &
+                                       ratio_iter_default, tsfc0_out_surf(i_surf), 0.0D0, avdens, avcp, RA_h)
+               END DO
             END IF
             tsfc_surf = (tsfc0_out_surf*(1 - ratio_surf) + tsfc_surf*ratio_surf)
             IF (use_building_facets_for_ehc) THEN

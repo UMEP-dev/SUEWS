@@ -38,10 +38,6 @@ kernel:
       Observed net radiation is checked with the forcing. Modelled net
       radiation is never the missing-data code, and is NaN only after a
       numerical failure in the run.
-    known_gap: >-
-      Modelled net radiation has become NaN on smooth sites (mostly water,
-      paved or bare soil) with net radiation 13, momentum roughness 2 and heat
-      roughness 3.
   32:  # negative z - zd in the stability solve
     stops: 1
     not_reachable: Code 14 stops the same configurations earlier in the step.

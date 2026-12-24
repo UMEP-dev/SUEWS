@@ -2,6 +2,53 @@
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(i32)]
+pub enum NetRadiationMethod {
+    Observed = 0,
+    LdownObserved = 1,
+    LdownCloud = 2,
+    LdownAir = 3,
+    LdownSurface = 11,
+    LdownCloudSurface = 12,
+    LdownAirSurface = 13,
+    LdownZenith = 100,
+    LdownCloudZenith = 200,
+    LdownAirZenith = 300,
+    LdownSsObserved = 1001,
+    LdownSsCloud = 1002,
+    LdownSsAir = 1003,
+}
+
+impl NetRadiationMethod {
+    pub const fn as_i32(self) -> i32 {
+        self as i32
+    }
+}
+
+impl TryFrom<i32> for NetRadiationMethod {
+    type Error = i32;
+
+    fn try_from(code: i32) -> Result<Self, Self::Error> {
+        match code {
+            0 => Ok(Self::Observed),
+            1 => Ok(Self::LdownObserved),
+            2 => Ok(Self::LdownCloud),
+            3 => Ok(Self::LdownAir),
+            11 => Ok(Self::LdownSurface),
+            12 => Ok(Self::LdownCloudSurface),
+            13 => Ok(Self::LdownAirSurface),
+            100 => Ok(Self::LdownZenith),
+            200 => Ok(Self::LdownCloudZenith),
+            300 => Ok(Self::LdownAirZenith),
+            1001 => Ok(Self::LdownSsObserved),
+            1002 => Ok(Self::LdownSsCloud),
+            1003 => Ok(Self::LdownSsAir),
+            _ => Err(code),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i32)]
 pub enum StorageHeatMethod {
     Observed = 0,
     Ohm = 1,

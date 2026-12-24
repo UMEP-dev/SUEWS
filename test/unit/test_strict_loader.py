@@ -427,7 +427,7 @@ def test_dev24_file_with_old_spellings_loads_as_current_sample():
 
         # > 300 before the 21 AnOHM land-cover fields were retired (gh#2907).
         assert len(renamed) > 280
-        assert any("vertical_layers.roofs[0].state_limit<-" in r for r in renamed)
+        assert any("vertical_layers.roofs[0].soil_store_capacity<-" in r for r in renamed)
         assert _dump(SUEWSConfig.from_dict(old)) == expected, pick
 
 

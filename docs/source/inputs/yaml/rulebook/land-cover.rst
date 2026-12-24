@@ -8,7 +8,7 @@ Land cover checks
 
 Scheduled checks covering ``sites[*].properties.land_cover`` and related surface-level inputs.
 
-.. list-table:: Land cover checks (27 rules)
+.. list-table:: Land cover checks (28 rules)
    :header-rows: 1
    :widths: 28 58 14
    :class: rulebook-table
@@ -88,6 +88,9 @@ Scheduled checks covering ``sites[*].properties.land_cover`` and related surface
    * - :ref:`Water storage capacity <validation-rule-storage-capacity-present>` :bdg-secondary-line:`run-ready; Also checks forcing data, run period, or backend availability.`
      - Require the water storage capacity of a surface where the run reads it.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
+   * - :ref:`Building and layer water values agree <validation-rule-building-facet-water-agree>`
+     - Warn when no roof or wall uses the water values given for the buildings.
+     - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
    * - :ref:`Consistent LAI parameters <validation-rule-land-cover-parameters-present>`
      - Warn about inconsistent LAI parameters on vegetated surfaces.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
@@ -778,6 +781,49 @@ needed. A file without them can be loaded, but not run.
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.evapmethod <modelphysics.evapmethod>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (28 settings)
+
+.. _validation-rule-building-facet-water-agree:
+
+Building and layer water values agree
+-------------------------------------
+
+.. container:: rulebook-meta
+
+   :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`  Rule ID: ``building_facet_water_agree``
+
+*Applies when:* EHC storage heat with SPARTACUS radiation and snow off, at sites where bldgs.sfr > 0.
+
+Warn when no roof or wall uses the water values given for the buildings.
+
+When roofs and walls carry the building's water balance, a roof or wall
+layer without its own ``state_limit`` or ``wet_threshold`` uses the value
+given for ``land_cover.bldgs`` (#2933). Values given for the layers are
+kept, ``land_cover.bldgs`` then takes their area-weighted mean, and a
+``land_cover.bldgs`` value that no layer uses is reported if it differs
+from that mean by more than one part in a million. The run is not stopped.
+
+- Each property is settled alone, and each site alone. There is one
+  finding for the property, not one for each layer.
+- Where only some layers have a value, the others use the building value
+  and nothing is reported.
+- Where ``land_cover.bldgs`` has no value, layers without one use its
+  schema default. Nothing is reported.
+- A value written in the configuration counts as given, even when it equals
+  the schema default. Zero is a valid value.
+- Where a layer value is negative no mean is taken, and nothing is reported
+  about that property.
+- The areas are those the model uses: for roofs, the part of
+  ``building_frac`` not covered by the layer above; for walls,
+  ``4 * building_frac / building_scale`` times the depth of the layer.
+- ``soil_store_capacity`` is not shared. For ``land_cover.bldgs`` it is the
+  soil beneath the building; for a roof or wall it is water held in the
+  layer itself.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`building.facet_water_mismatch`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.snow_use <modelphysics.snow_use>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].properties.land_cover.bldgs.sfr <bldgsproperties.sfr>`, :input:option:`sites[*].properties.land_cover.bldgs.state_limit <bldgsproperties.state_limit>`, :input:option:`sites[*].properties.land_cover.bldgs.wet_threshold <bldgsproperties.wet_threshold>`, :input:option:`sites[*].properties.vertical_layers <siteproperties.vertical_layers>` (8 settings)
 
 .. _validation-rule-land-cover-parameters-present:
 

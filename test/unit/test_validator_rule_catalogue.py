@@ -401,6 +401,19 @@ def _heights_unread(data: dict[str, Any]) -> None:
     _props(data)["land_cover"]["dectr"]["height_deciduous_tree"] = {"value": 20.0}
 
 
+def _layers_set_wet_threshold(data: dict[str, Any]) -> None:
+    """Example N1 of #2933: every roof and wall sets a value, read by no scheme."""
+    layers = _props(data)["vertical_layers"]
+    for facet in (*layers["roofs"], *layers["walls"]):
+        facet["wet_threshold"] = {"value": 5.0}
+
+
+def _spartacus_ehc_layers_set_wet_threshold(data: dict[str, Any]) -> None:
+    """Example F1 of #2933: no roof or wall uses the building value of 0.6 mm."""
+    _spartacus_ehc(data)
+    _layers_set_wet_threshold(data)
+
+
 def _short_temperature(data: dict[str, Any]) -> None:
     _enable_ehc(data)
     _states(data)["paved"]["temperature"] = [15.0]
@@ -966,6 +979,22 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
             _spartacus_ehc, kwargs=_EXAMPLE_SETTINGS, cacheable=True
         ),
         not_applicable=_run_in_memory(_heights_unread, kwargs=_EXAMPLE_SETTINGS),
+    ),
+    # Built from the examples of #2933 (F1, P1, N1), run in the same way.
+    "building_facet_water_agree": RuleCaseSpec(
+        reports=_run_in_memory(
+            _spartacus_ehc_layers_set_wet_threshold, kwargs=_EXAMPLE_SETTINGS
+        ),
+        severity="WARNING",
+        code="building.facet_water_mismatch",
+        yaml_path="sites[0].properties.land_cover.bldgs.wet_threshold",
+        verdict="config_runnable",
+        applies_quiet=_run_in_memory(
+            _spartacus_ehc, kwargs=_EXAMPLE_SETTINGS, cacheable=True
+        ),
+        not_applicable=_run_in_memory(
+            _layers_set_wet_threshold, kwargs=_EXAMPLE_SETTINGS
+        ),
     ),
     "ehc_facet_inputs_present": RuleCaseSpec(
         reports=_run_in_memory(_short_temperature),

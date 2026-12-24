@@ -272,7 +272,7 @@ def test_a_policy_stop_without_a_document_writes_nothing(tmp_path):
     [
         pytest.param("model: &m\n  self: *m\n", id="recursive-alias"),
         pytest.param(
-            _SAMPLE.replace("schema_version: '2026.6.dev33'", "schema_version: '9999.1'", 1),
+            _SAMPLE.replace("schema_version: '2026.6.dev34'", "schema_version: '9999.1'", 1),
             id="unsupported-schema-version",
         ),
     ],

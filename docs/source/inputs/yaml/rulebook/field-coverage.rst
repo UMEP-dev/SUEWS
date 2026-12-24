@@ -36,7 +36,7 @@ field: whether it is known, given where it must be, and of the right type.
 Fields whose value can be worked out
 ------------------------------------
 
-SUEWS can find the value of these 19 fields itself: from other
+SUEWS can find the value of these 25 fields itself: from other
 fields, from the forcing data, or from what it falls back on when a run
 starts or its output is saved. The table says when it does so. A field that
 is not in this table may still have an ordinary default, which the
@@ -57,8 +57,16 @@ is not in this table may still have an ordinary default, which the
      - From initial LAI (``lai_id``), LAI limits (``lai_min``, ``lai_max``), and surface albedo limits (``alb_min``, ``alb_max``) when omitted (increasing with LAI from ``alb_min`` to ``alb_max``).
    * - ``sites[*].properties.vertical_layers.veg_ext``
      - From the leaf area index of the trees during the run, in each layer given as ``-999``. A site that leaves the list out gets ``-999`` in every layer.
+   * - ``sites[*].properties.vertical_layers.{walls,roofs}[*].state_limit``
+     - With EHC storage heat, SPARTACUS radiation and snow off, a roof or wall layer without a value takes the building value, and the building takes the area-weighted mean of its layers.
+   * - ``sites[*].properties.vertical_layers.{walls,roofs}[*].wet_threshold``
+     - With EHC storage heat, SPARTACUS radiation and snow off, a roof or wall layer without a value takes the building value, and the building takes the area-weighted mean of its layers.
    * - ``sites[*].properties.land_cover.<surface>.storage_drain_params.store_cap``
      - From ``store_max`` when omitted.
+   * - ``sites[*].properties.land_cover.bldgs.state_limit``
+     - With EHC storage heat, SPARTACUS radiation and snow off, a roof or wall layer without a value takes the building value, and the building takes the area-weighted mean of its layers.
+   * - ``sites[*].properties.land_cover.bldgs.wet_threshold``
+     - With EHC storage heat, SPARTACUS radiation and snow off, a roof or wall layer without a value takes the building value, and the building takes the area-weighted mean of its layers.
    * - ``sites[*].properties.stebbs.temperature_air_indoor_initial``
      - From a fixed 20 degC in the implicit EHC scheme when the value is ``0`` (the default), unless STEBBS gives the indoor temperature.
    * - ``model.control.start_time``
@@ -633,20 +641,20 @@ Rules on ``walls``: :ref:`Uniform wall and roof layers <validation-rule-same-sur
      - :ref:`Uniform wall and roof layers <validation-rule-same-surface-property-uniform>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
      - :ref:`Uniform wall and roof layers <validation-rule-same-surface-property-uniform>`
    * - ``{walls,roofs}[*].state_limit``
-     - number
+     - number (worked out)
      - net_radiation is spartacus
      - :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
-     - -
+     - :ref:`Building and layer water values agree <validation-rule-building-facet-water-agree>`
    * - ``{walls,roofs}[*].soil_store_capacity``
      - number
      - net_radiation is spartacus
      - :ref:`EHC facet and layer inputs <validation-rule-ehc-facet-inputs-present>`
      - -
    * - ``{walls,roofs}[*].wet_threshold``
-     - number
+     - number (worked out)
      - net_radiation is spartacus
      - :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
-     - -
+     - :ref:`Building and layer water values agree <validation-rule-building-facet-water-agree>`
    * - ``walls[*].wall_specular_frac``
      - number
      - net_radiation is spartacus
@@ -750,12 +758,12 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - always
      - -
      - -
-   * - ``<surface>.state_limit``
+   * - ``{paved,evetr,dectr,grass,bsoil,water}.state_limit``
      - number
      - always
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
      - -
-   * - ``<surface>.wet_threshold``
+   * - ``{paved,evetr,dectr,grass,bsoil,water}.wet_threshold``
      - number
      - always
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
@@ -1275,6 +1283,16 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - storage_heat is not observed, ehc or stebbs
      - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
      - -
+   * - ``bldgs.state_limit``
+     - number (worked out)
+     - always
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
+     - :ref:`Building and layer water values agree <validation-rule-building-facet-water-agree>`
+   * - ``bldgs.wet_threshold``
+     - number (worked out)
+     - always
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
+     - :ref:`Building and layer water values agree <validation-rule-building-facet-water-agree>`
    * - ``bldgs.faibldg``
      - number: ``>= 0`` and ``<= 10``
      - always

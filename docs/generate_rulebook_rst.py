@@ -988,6 +988,7 @@ _RULE_TITLES: dict[str, str] = {
     # --- building.rst (19)
     "spartacus_geometry": "SPARTACUS geometry",
     "building_tree_heights_agree": "Building and tree heights agree",
+    "building_facet_water_agree": "Building and layer water values agree",
     "archetype_properties": "Building radiation properties",
     "occupants_metabolism": "Occupancy and metabolism",
     "daylight_control": "Daylight control settings",

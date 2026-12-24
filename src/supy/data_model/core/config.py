@@ -160,6 +160,7 @@ from ..validation.applicability import inspect_switches
 from ..validation.read_conditions import absent_field_code
 from ..validation.rules import hard_invariants as stebbs_checks
 from ..validation.rules import spartacus_ehc_kernels as layer_checks
+from ..validation.rules.facet_water_kernels import FACET_WATER_FIELDS
 from ..validation.rules.advisory import check_observed_ldown_sample_forcing
 from ..validation.rules.emissions import (
     DAYS,
@@ -410,7 +411,13 @@ def _layer_site(site: Site, index: int) -> layer_checks.LayerSite:
             surfaces[key] = {
                 **project(
                     surface,
-                    ("sfr", "bldgh", "height_deciduous_tree", "height_evergreen_tree"),
+                    (
+                        "sfr",
+                        "bldgh",
+                        "height_deciduous_tree",
+                        "height_evergreen_tree",
+                        *FACET_WATER_FIELDS,
+                    ),
                 ),
                 "thermal_layers": material(surface),
             }
@@ -7514,6 +7521,11 @@ class SUEWSConfig(DataModelBase):
         # leaves out computed fields: they are derived, so a stale copy in the
         # YAML would fail the next load once its source changed (gh#2001).
         config_dict = self.model_dump(exclude_none=True, mode="json", round_trip=True)
+        from .resolution import (  # ruff: ignore[import-outside-top-level]
+            omit_unset_relation_targets,
+        )
+
+        omit_unset_relation_targets(config_dict, self)
 
         # An explicit null forcing file means "forcing supplied at runtime"
         # (gh#1722). exclude_none would drop it, and reloading would then

@@ -1,5 +1,5 @@
 name: sample_config
-schema_version: 2026.6.dev33
+schema_version: 2026.6.dev34
 description: Sample configuration built from benchmark 1a (Ward et al. 2016) model
   configuration
 strict_initial_state_bounds: true
@@ -5147,21 +5147,15 @@ sites:
             ref:
               desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
                 not in SUEWS-database'
-        state_limit:
-          value: 5.0
-          ref:
-            desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
-              not in SUEWS-database'
+        state_limit: 10.0
         soil_store_capacity:
-          value: 120.0
+          value: 0.0
           ref:
-            desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
-              not in SUEWS-database'
-        wet_threshold:
-          value: 5.0
-          ref:
-            desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
-              not in SUEWS-database'
+            desc: 'Ward et al. (2018), p. 651: no water evaporates directly from the
+              soil store beneath impervious surfaces, so an ordinary roof or wall
+              holds none'
+            DOI: 10.1002/joc.5200
+        wet_threshold: 0.5
         roof_albedo_dir_mult_fact:
           value: 1.0
           ref:
@@ -5208,21 +5202,15 @@ sites:
             ref:
               desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
                 not in SUEWS-database'
-        state_limit:
-          value: 5.0
-          ref:
-            desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
-              not in SUEWS-database'
+        state_limit: 10.0
         soil_store_capacity:
-          value: 120.0
+          value: 0.0
           ref:
-            desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
-              not in SUEWS-database'
-        wet_threshold:
-          value: 5.0
-          ref:
-            desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
-              not in SUEWS-database'
+            desc: 'Ward et al. (2018), p. 651: no water evaporates directly from the
+              soil store beneath impervious surfaces, so an ordinary roof or wall
+              holds none'
+            DOI: 10.1002/joc.5200
+        wet_threshold: 0.5
         roof_albedo_dir_mult_fact:
           value: 1.0
           ref:
@@ -5269,21 +5257,15 @@ sites:
             ref:
               desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
                 not in SUEWS-database'
-        state_limit:
-          value: 5.0
-          ref:
-            desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
-              not in SUEWS-database'
+        state_limit: 10.0
         soil_store_capacity:
-          value: 120.0
+          value: 0.0
           ref:
-            desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
-              not in SUEWS-database'
-        wet_threshold:
-          value: 5.0
-          ref:
-            desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
-              not in SUEWS-database'
+            desc: 'Ward et al. (2018), p. 651: no water evaporates directly from the
+              soil store beneath impervious surfaces, so an ordinary roof or wall
+              holds none'
+            DOI: 10.1002/joc.5200
+        wet_threshold: 0.5
         roof_albedo_dir_mult_fact:
           value: 1.0
           ref:
@@ -5331,21 +5313,15 @@ sites:
             ref:
               desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
                 not in SUEWS-database'
-        state_limit:
-          value: 5.0
-          ref:
-            desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
-              not in SUEWS-database'
+        state_limit: 10.0
         soil_store_capacity:
-          value: 120.0
+          value: 0.0
           ref:
-            desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
-              not in SUEWS-database'
-        wet_threshold:
-          value: 5.0
-          ref:
-            desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
-              not in SUEWS-database'
+            desc: 'Ward et al. (2018), p. 651: no water evaporates directly from the
+              soil store beneath impervious surfaces, so an ordinary roof or wall
+              holds none'
+            DOI: 10.1002/joc.5200
+        wet_threshold: 0.5
         wall_specular_frac:
           value: 0.0
           ref:
@@ -5392,21 +5368,15 @@ sites:
             ref:
               desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
                 not in SUEWS-database'
-        state_limit:
-          value: 5.0
-          ref:
-            desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
-              not in SUEWS-database'
+        state_limit: 10.0
         soil_store_capacity:
-          value: 120.0
+          value: 0.0
           ref:
-            desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
-              not in SUEWS-database'
-        wet_threshold:
-          value: 5.0
-          ref:
-            desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
-              not in SUEWS-database'
+            desc: 'Ward et al. (2018), p. 651: no water evaporates directly from the
+              soil store beneath impervious surfaces, so an ordinary roof or wall
+              holds none'
+            DOI: 10.1002/joc.5200
+        wet_threshold: 0.5
         wall_specular_frac:
           value: 0.0
           ref:
@@ -5453,21 +5423,15 @@ sites:
             ref:
               desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
                 not in SUEWS-database'
-        state_limit:
-          value: 5.0
-          ref:
-            desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
-              not in SUEWS-database'
+        state_limit: 10.0
         soil_store_capacity:
-          value: 120.0
+          value: 0.0
           ref:
-            desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
-              not in SUEWS-database'
-        wet_threshold:
-          value: 5.0
-          ref:
-            desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
-              not in SUEWS-database'
+            desc: 'Ward et al. (2018), p. 651: no water evaporates directly from the
+              soil store beneath impervious surfaces, so an ordinary roof or wall
+              holds none'
+            DOI: 10.1002/joc.5200
+        wet_threshold: 0.5
         wall_specular_frac:
           value: 0.0
           ref:
@@ -5720,7 +5684,7 @@ sites:
     - state:
         value: 0.0
       soilstore:
-        value: 20.0
+        value: 0.0
       temperature:
         value:
         - 5.0
@@ -5735,7 +5699,7 @@ sites:
     - state:
         value: 0.0
       soilstore:
-        value: 20.0
+        value: 0.0
       temperature:
         value:
         - 5.0
@@ -5750,7 +5714,7 @@ sites:
     - state:
         value: 0.0
       soilstore:
-        value: 20.0
+        value: 0.0
       temperature:
         value:
         - 6.0
@@ -5766,7 +5730,7 @@ sites:
     - state:
         value: 0.0
       soilstore:
-        value: 20.0
+        value: 0.0
       temperature:
         value:
         - 5.0
@@ -5781,7 +5745,7 @@ sites:
     - state:
         value: 0.0
       soilstore:
-        value: 20.0
+        value: 0.0
       temperature:
         value:
         - 5.0
@@ -5796,7 +5760,7 @@ sites:
     - state:
         value: 0.0
       soilstore:
-        value: 20.0
+        value: 0.0
       temperature:
         value:
         - 5.0
@@ -5832,7 +5796,7 @@ sites:
 _auto_generate_annotated: false
 _yaml_raw:
   name: sample_config
-  schema_version: 2026.6.dev33
+  schema_version: 2026.6.dev34
   description: Sample configuration built from benchmark 1a (Ward et al. 2016) model
     configuration
   model:
@@ -11010,21 +10974,13 @@ _yaml_raw:
               ref:
                 desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
                   not in SUEWS-database'
-          state_limit:
-            value: 5.0
-            ref:
-              desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
-                not in SUEWS-database'
           soil_store_capacity:
-            value: 120.0
+            value: 0.0
             ref:
-              desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
-                not in SUEWS-database'
-          wet_threshold:
-            value: 5.0
-            ref:
-              desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
-                not in SUEWS-database'
+              DOI: 10.1002/joc.5200
+              desc: 'Ward et al. (2018), p. 651: no water evaporates directly from
+                the soil store beneath impervious surfaces, so an ordinary roof or
+                wall holds none'
           roof_albedo_dir_mult_fact:
             value: 1.0
             ref:
@@ -11071,21 +11027,13 @@ _yaml_raw:
               ref:
                 desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
                   not in SUEWS-database'
-          state_limit:
-            value: 5.0
-            ref:
-              desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
-                not in SUEWS-database'
           soil_store_capacity:
-            value: 120.0
+            value: 0.0
             ref:
-              desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
-                not in SUEWS-database'
-          wet_threshold:
-            value: 5.0
-            ref:
-              desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
-                not in SUEWS-database'
+              DOI: 10.1002/joc.5200
+              desc: 'Ward et al. (2018), p. 651: no water evaporates directly from
+                the soil store beneath impervious surfaces, so an ordinary roof or
+                wall holds none'
           roof_albedo_dir_mult_fact:
             value: 1.0
             ref:
@@ -11132,21 +11080,13 @@ _yaml_raw:
               ref:
                 desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
                   not in SUEWS-database'
-          state_limit:
-            value: 5.0
-            ref:
-              desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
-                not in SUEWS-database'
           soil_store_capacity:
-            value: 120.0
+            value: 0.0
             ref:
-              desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
-                not in SUEWS-database'
-          wet_threshold:
-            value: 5.0
-            ref:
-              desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
-                not in SUEWS-database'
+              DOI: 10.1002/joc.5200
+              desc: 'Ward et al. (2018), p. 651: no water evaporates directly from
+                the soil store beneath impervious surfaces, so an ordinary roof or
+                wall holds none'
           roof_albedo_dir_mult_fact:
             value: 1.0
             ref:
@@ -11194,21 +11134,13 @@ _yaml_raw:
               ref:
                 desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
                   not in SUEWS-database'
-          state_limit:
-            value: 5.0
-            ref:
-              desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
-                not in SUEWS-database'
           soil_store_capacity:
-            value: 120.0
+            value: 0.0
             ref:
-              desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
-                not in SUEWS-database'
-          wet_threshold:
-            value: 5.0
-            ref:
-              desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
-                not in SUEWS-database'
+              DOI: 10.1002/joc.5200
+              desc: 'Ward et al. (2018), p. 651: no water evaporates directly from
+                the soil store beneath impervious surfaces, so an ordinary roof or
+                wall holds none'
           wall_specular_frac:
             value: 0.0
             ref:
@@ -11255,21 +11187,13 @@ _yaml_raw:
               ref:
                 desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
                   not in SUEWS-database'
-          state_limit:
-            value: 5.0
-            ref:
-              desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
-                not in SUEWS-database'
           soil_store_capacity:
-            value: 120.0
+            value: 0.0
             ref:
-              desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
-                not in SUEWS-database'
-          wet_threshold:
-            value: 5.0
-            ref:
-              desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
-                not in SUEWS-database'
+              DOI: 10.1002/joc.5200
+              desc: 'Ward et al. (2018), p. 651: no water evaporates directly from
+                the soil store beneath impervious surfaces, so an ordinary roof or
+                wall holds none'
           wall_specular_frac:
             value: 0.0
             ref:
@@ -11316,21 +11240,13 @@ _yaml_raw:
               ref:
                 desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
                   not in SUEWS-database'
-          state_limit:
-            value: 5.0
-            ref:
-              desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
-                not in SUEWS-database'
           soil_store_capacity:
-            value: 120.0
+            value: 0.0
             ref:
-              desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
-                not in SUEWS-database'
-          wet_threshold:
-            value: 5.0
-            ref:
-              desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
-                not in SUEWS-database'
+              DOI: 10.1002/joc.5200
+              desc: 'Ward et al. (2018), p. 651: no water evaporates directly from
+                the soil store beneath impervious surfaces, so an ordinary roof or
+                wall holds none'
           wall_specular_frac:
             value: 0.0
             ref:
@@ -11569,7 +11485,7 @@ _yaml_raw:
       - state:
           value: 0.0
         soilstore:
-          value: 20.0
+          value: 0.0
         temperature:
           value:
           - 5.0
@@ -11584,7 +11500,7 @@ _yaml_raw:
       - state:
           value: 0.0
         soilstore:
-          value: 20.0
+          value: 0.0
         temperature:
           value:
           - 5.0
@@ -11599,7 +11515,7 @@ _yaml_raw:
       - state:
           value: 0.0
         soilstore:
-          value: 20.0
+          value: 0.0
         temperature:
           value:
           - 6.0
@@ -11615,7 +11531,7 @@ _yaml_raw:
       - state:
           value: 0.0
         soilstore:
-          value: 20.0
+          value: 0.0
         temperature:
           value:
           - 5.0
@@ -11630,7 +11546,7 @@ _yaml_raw:
       - state:
           value: 0.0
         soilstore:
-          value: 20.0
+          value: 0.0
         temperature:
           value:
           - 5.0
@@ -11645,7 +11561,7 @@ _yaml_raw:
       - state:
           value: 0.0
         soilstore:
-          value: 20.0
+          value: 0.0
         temperature:
           value:
           - 5.0

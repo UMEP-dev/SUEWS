@@ -206,7 +206,7 @@ def test_config_validation_hash_distinguishes_types_nulls_and_base_dir(
     cfg_cyclic = SUEWSConfig.from_dict(copy.deepcopy(base))
     cyclic_dict: dict[str, Any] = {}
     cyclic_dict["self"] = cyclic_dict
-    cfg_cyclic.sites[0].__dict__["extra_cycle"] = cyclic_dict
+    cfg_cyclic.sites[0].properties.land_cover.paved.alb = cyclic_dict
     assert config_validation_hash(cfg_cyclic) is None
 
 

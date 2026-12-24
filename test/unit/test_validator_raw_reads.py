@@ -27,6 +27,7 @@ from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.core.physics_families import PHYSICS_FAMILIES
 from supy.data_model.core.type import Reference, RefValue
 from supy.data_model.validation.catalogue import RulesRegistry, ValidationContext
+from supy.data_model.validation.core.yaml_helpers import read_stebbs_master
 from supy.data_model.validation.rules import typed_view
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
@@ -198,6 +199,16 @@ def _chosen(field, physics):
     return chosen
 
 
+def _forms(value):
+    """Return the ways to write *value*; the reference in the last one is wrong."""
+    return (
+        value,
+        {"value": value},
+        {"value": value, "ref": {"desc": "survey"}},
+        {"value": value, "ref": {"typo": "survey"}},
+    )
+
+
 @pytest.mark.parametrize("field", SCHEMES)
 def test_a_scheme_is_read_as_the_data_model_reads_it(field):
     """It is written as its name or its code, and either may have a reference."""
@@ -217,12 +228,7 @@ def test_a_scheme_is_read_as_the_data_model_reads_it(field):
     ]
     names = [choice.name for choice in choices]
     for value in (*choices, *codes, *names, float(codes[0]), True, False, *wrong):
-        for entry in (
-            value,
-            {"value": value},
-            {"value": value, "ref": {"desc": "survey"}},
-            {"value": value, "ref": {"typo": "survey"}},
-        ):
+        for entry in _forms(value):
             physics = {field: entry}
             if field in model.StebbsPhysics.model_fields:
                 physics = {"stebbs": {"enabled": True, field: entry}}
@@ -232,6 +238,21 @@ def test_a_scheme_is_read_as_the_data_model_reads_it(field):
                 assert view.code(field) == code, entry
             elif code is not None:
                 assert view.stebbs_value(field) == code, entry
+            else:
+                # The data model reports it, and no rule takes it for an option.
+                assert view.stebbs_value(field) not in codes, entry
+
+
+def test_the_switch_of_the_building_model_is_read_as_the_data_model_reads_it():
+    """It may be a number or a word, and a block without it is switched off."""
+    words = ("true", "yes", "on", "off", "1", "bogus", "")
+    numbers = (0, 1, 2, -1, 0.0, 1.0, 0.5, math.nan)
+    blocks = [{}]
+    for value in (True, False, None, {}, [], *words, *numbers):
+        blocks += [{"enabled": entry} for entry in _forms(value)]
+    for block in blocks:
+        physics = {"stebbs": block}
+        assert read_stebbs_master(physics).code == _chosen("enabled", physics), block
 
 
 #: Schemes written as a block, with the options that belong to the scheme inside it.
@@ -270,6 +291,7 @@ NESTED = [
 
 
 def test_a_scheme_written_as_a_block_is_read_as_the_data_model_reads_it():
+    assert SCHEMES.keys() >= PHYSICS_FAMILIES.keys()
     taken = 0
     for physics in NESTED:
         view = typed_view.PhysicsView(physics)
@@ -403,6 +425,19 @@ LEFT_OUT = [
         _STEBBS | {f"{_SITE}.stebbs.daylight_control": 1},
         None,
     ),
+    (
+        "soil_observation_consistency",
+        (site.SoilObservationConfig, f"{_SITE}.soil_observation", "soil_not_rocks"),
+        {
+            "model.physics.soil_moisture": "observed",
+            f"{_SITE}.soil_observation": {
+                "layer_depth": 0.3,
+                "bulk_density": 1200,
+                "soil_not_rocks": 0.8,
+            },
+        },
+        2.0,
+    ),
 ]
 
 
@@ -449,7 +484,7 @@ BAD = [
     (f"{_DRAIN}.drain_coef_1", None, {}, "drainage_coefficients"),
     (f"{_DRAIN}.drain_eq", "x", {}, None),
     # The equation decides who asks for the coefficients: nobody does without one.
-    (f"{_DRAIN}.drain_coef_1", None, {f"{_DRAIN}.drain_eq": None}, None),
+    (f"{_DRAIN}.drain_eq", None, {f"{_DRAIN}.drain_coef_1": None}, None),
     (f"{_DRAIN}.drain_coef_1", None, {f"{_DRAIN}.drain_eq": 4}, "land_cover"),
     (f"{_COVER}.bldgs.faibldg", None, {}, "rsl_building_frontal_area"),
     (
@@ -468,7 +503,7 @@ BAD = [
         "soil_observation_consistency",
     ),
     ("model.control.forcing", None, _LDOWN, None),
-    ("model.control.forcing.file", None, _LDOWN, None),
+    ("model.control.forcing.file", 5, _LDOWN, None),
     ("model.physics.stebbs", None, {}, None),
     (f"{_COVER}.grass.lai.lai_max", _with_text_for_a_reference(5.0), {}, None),
     (f"{_COVER}.grass.alb_min", _with_text_for_a_reference(0.2), {}, None),
@@ -482,10 +517,14 @@ BAD = [
 @pytest.mark.parametrize("path, value, switches, rule", BAD)
 def test_a_bad_value_is_reported_by_one_rule_at_most(path, value, switches, rule):
     """Several rules read these values, and none of them fails over what it finds."""
-    context = ValidationContext(yaml_data=sample_with(switches | {path: value}))
+    given = switches | {path: value}
+    context = ValidationContext(yaml_data=sample_with(given))
     findings = RulesRegistry(context=context).run_validation()
     errors = [row for row in findings if row.status == "ERROR"]
     assert [row.rule_id for row in errors] == [rule] * (rule is not None)
+    if rule is None:
+        report = validate_config(sample_with(given))
+        assert path in {issue.yaml_path for issue in report.errors}
     for row in errors:
         assert row.code != "validator.rule_failed"
         # It points to the value or to the block around it, and its words name the value.
@@ -493,7 +532,46 @@ def test_a_bad_value_is_reported_by_one_rule_at_most(path, value, switches, rule
         assert path.rsplit(".", 1)[-1] in f"{row.parameter} {row.message}"
 
 
-#: Blocks in which several rules look for values, and what stands there instead.
+#: One row for each guard that keeps a suggestion from writing over a value that cannot
+#: be read: a path, a readable value that the suggestion replaces, and the switches that
+#: call for it. The suggestions for initial temperatures have no such guard.
+REPAIRED = [
+    ("sites[0].initial_states.grass.alb_id", 0.18, {}),
+    ("sites[0].initial_states.dectr.lai_id", 4.0, {}),
+    (f"{_SITE}.timezone", 5, {}),
+    (
+        f"{_ARCHETYPE}.fraction_heat_capacity_wall_external",
+        0.3,
+        _STEBBS | {f"{_SWITCHES}.capacitance": "default"},
+    ),
+    (
+        f"{_ARCHETYPE}.emissivity_wall_external",
+        0.9,
+        _STEBBS | {f"{_ARCHETYPE}.ratio_window_to_wall": 1.0},
+    ),
+    (
+        f"{_ARCHETYPE}.setpoint_temperature_heating_air",
+        20.0,
+        _STEBBS | {f"{_SWITCHES}.setpoint": 2},
+    ),
+]
+
+
+@pytest.mark.parametrize("path, value, switches", REPAIRED)
+def test_these_suggestions_leave_a_value_that_cannot_be_read(path, value, switches):
+    def suggested(given):
+        report = validate_config(sample_with(switches | {path: given}))
+        return {
+            change["yaml_path"] for issue in report.issues for change in issue.changes
+        }
+
+    assert path in suggested(value)
+    assert path not in suggested("x")
+
+
+#: Blocks in which several rules look for values, and what stands there instead. The
+#: blocks of one surface are left out: ``land_cover`` reports them, and so does the
+#: data model.
 BLOCKS = {
     "model": "bad",
     "model.control": "bad",

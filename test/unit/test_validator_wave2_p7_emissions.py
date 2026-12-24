@@ -335,7 +335,7 @@ def test_emission_boolean_contract(path):
 
 @pytest.mark.parametrize("emissions", [0, 12])
 @pytest.mark.parametrize("selector", [999, "unknown"])
-def test_r4_invalid_lai_selector(emissions, selector):
+def test_invalid_lai_option_blocks_only_what_needs_it(emissions, selector):
     from supy.data_model.validation.applicability import decide_rule_applicability
 
     ctx = _context(

@@ -619,7 +619,7 @@ def test_lambda_boolean_contract():
 
 
 @pytest.mark.parametrize("mixed", [False, True])
-def test_r3_numeric_coordinates(mixed):
+def test_coordinates_written_as_text(mixed):
     data = _sample()
     _active_irrigation(data)
     if mixed:
@@ -632,7 +632,7 @@ def test_r3_numeric_coordinates(mixed):
 
 
 @pytest.mark.parametrize("lat", [None, "abc"])
-def test_r3_bad_latitude_keeps_date_error(lat):
+def test_bad_latitude_keeps_the_irrigation_date_error(lat):
     data = _sample()
     _active_irrigation(data)
     _props(data)["lat"] = lat
@@ -648,7 +648,7 @@ def test_r3_bad_latitude_keeps_date_error(lat):
     "value",
     ["abc", {"value": 0.5}],
 )
-def test_r4_weekday_type_error(value):
+def test_a_wrong_weekday_flag_is_reported_once(value):
     data = _sample()
     _active_irrigation(data)
     flags = dict.fromkeys(WEEKDAYS, 0)
@@ -668,7 +668,7 @@ def test_r4_weekday_type_error(value):
 
 
 @pytest.mark.parametrize("field", ["lat", "lng"])
-def test_r3_dls_coordinate_default(field):
+def test_missing_coordinates_do_not_fall_back_to_london(field):
     """Omitting lat or lng no longer falls back to London coordinates (gh#2856)."""
     data = _sample()
     props = _props(data)
@@ -682,7 +682,7 @@ def test_r3_dls_coordinate_default(field):
 
 
 @pytest.mark.parametrize("method", [6, 8])
-def test_r3_dyohm_owners(method):
+def test_each_dyohm_input_is_reported_by_one_rule(method):
     data = _sample()
     _physics(data).update(storage_heat=method, ohm_inc_qf="exclude")
     props = _props(data)

@@ -307,7 +307,7 @@ def test_material_boolean_contract(active):
 
 
 @pytest.mark.parametrize("handoff", ["validate_for_serialisation", "to_df_state"])
-def test_r3_live_integral_float(active, handoff):
+def test_layer_count_set_to_a_float_is_refused_on_export(active, handoff):
     data = deepcopy(active)
     data["sites"][0]["properties"]["vertical_layers"]["nlayer"] = 3.0
     assert not _run(DIM, data)
@@ -329,7 +329,7 @@ def test_r3_live_integral_float(active, handoff):
         ("ndepth", {"value": 5}),
     ],
 )
-def test_r4_live_layer_counts(active, handoff, field, value):
+def test_unusable_layer_count_is_refused_on_export(active, handoff, field, value):
     cfg = SUEWSConfig.model_validate(deepcopy(active))
     cfg.sites[0].properties.vertical_layers.__dict__[field] = value
     with pytest.raises(ValueError, match=field):
@@ -337,14 +337,14 @@ def test_r4_live_layer_counts(active, handoff, field, value):
 
 
 @pytest.mark.parametrize("handoff", ["validate_for_serialisation", "to_df_state"])
-def test_r4_live_layer_reference(active, handoff):
+def test_layer_count_given_as_a_model_value_is_exported(active, handoff):
     cfg = SUEWSConfig.model_validate(deepcopy(active))
     cfg.sites[0].properties.vertical_layers.__dict__["nlayer"] = RefValue[int](value=3)
     getattr(cfg, handoff)()
 
 
 @pytest.mark.parametrize("last,expected", [(0.2, 1), (0.6, 2)])
-def test_r4_malformed_fraction(active, last, expected):
+def test_missing_building_fraction_is_reported_with_its_index(active, last, expected):
     data = deepcopy(active)
     layers = data["sites"][0]["properties"]["vertical_layers"]
     layers["building_frac"] = [0.4, None, last]
@@ -356,7 +356,7 @@ def test_r4_malformed_fraction(active, last, expected):
 
 
 @pytest.mark.parametrize("kind", ["veg_frac", "roofs", "walls"])
-def test_r5_spartacus_phase_b_dimensions_and_dedup(active, kind):
+def test_wrong_layer_dimension_is_reported_once(active, kind):
     data = deepcopy(active)
     if kind == "veg_frac":
         data["sites"][0]["properties"]["vertical_layers"]["veg_frac"] = [0.1] * 4

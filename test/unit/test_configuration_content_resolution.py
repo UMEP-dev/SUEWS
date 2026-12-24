@@ -839,8 +839,13 @@ def test_a_file_is_written_with_the_schema_the_user_names(tmp_path):
     options = "--target-version", "2026.4", "-o", new
     with pytest.warns(UserWarning, match="older than"):
         migrate_config_file(str(source), str(new / "1.yml"), to_version="2026.4")
-    code, printed = _suews("schema", "migrate", *options, source)
-    assert (code, "older than the current" in printed) == (0, True)
+    code, printed = _suews("schema", "migrate", "--format", "json", *options, source)
+    answer = json.loads(printed)
+    assert (code, answer["data"]["target_version"]) == (0, "2026.4")
+    [done] = answer["data"]["results"]
+    assert done["migration"] == "2025.10 -> 2026.4"
+    [warning] = answer["warnings"]
+    assert "older than the current" in warning
     written = [yaml.safe_load(content) for content in _on_disk(new).values()]
     assert written == [{"schema_version": "2026.4", "name": "x"}] * 2
 

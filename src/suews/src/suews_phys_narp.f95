@@ -609,6 +609,7 @@ CONTAINS
       ! location) as a function of the observer local time and position.
       !
       ! Input lat and lng should be in degrees, alt in meters.
+      ! idectime is the day of the year, counted from 1, plus the fraction of the day.
       !
       ! It is an implementation of the algorithm presented by Reda et Andreas in:
       ! Reda, I., Andreas, A. (2003) Solar position algorithm for solar
@@ -700,7 +701,9 @@ CONTAINS
       REAL(KIND(1D0)) :: idectime
 
       year = REAL(clock%timer%iy, KIND(1D0))
-      idectime = clock%dectime - clock%timer%tstep/2/INT(sec_per_day)
+      ! The timestamp marks the end of the step, so its middle is half a step earlier.
+      ! clock%dectime counts days from 0, NARP_cal_SunPosition from 1.
+      idectime = clock%dectime + 1.0D0 - clock%timer%tstep/2.0D0/sec_per_day
 
       CALL NARP_cal_SunPosition( &
          year, idectime, clock%tz_solar, &

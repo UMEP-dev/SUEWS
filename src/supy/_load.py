@@ -349,10 +349,10 @@ def lookup_KeySeq_lib(indexKey, subKey, indexCode, path_input):
     return res
 
 
-# calculate decimal time
+# calculate the day of the year, counted from 1, plus the fraction of the day
 def dectime(timestamp):
     t = timestamp
-    time_dec = (t.day_of_year - 1) + (t.hour + (t.minute + t.second / 60.0) / 60.0) / 24
+    time_dec = t.day_of_year + (t.hour + (t.minute + t.second / 60.0) / 60.0) / 24
     return time_dec
 
 

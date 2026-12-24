@@ -42,7 +42,7 @@ Near the stable fold the solved value can jump from a small :math:`(z-d)/L` to t
 The outer iteration stops when the surface temperature changes by no more than 0.05 K between passes and, over the same pass, :math:`(z-d)/L` has changed by less than 0.005 and the free-convection velocity (below) by less than 0.005 m |s^-1|.
 EHC with its default implicit coupling uses a tighter temperature limit of 0.01 K (still 0.05 K for water when SPARTACUS-Surface radiation is used) and also requires the heat balance of each solved surface to close to within 1 W |m^-2| (except water when SPARTACUS-Surface radiation is used); explicit coupling requires 5 W |m^-2|.
 The temperature test alone can pass while the relaxed stability is still moving, which leaves :math:`r_a` alternating from one timestep to the next.
-The iteration also goes on while the solved :math:`\zeta^{*}_n` and the relaxed :math:`\zeta_n` have opposite signs and are clearly apart, because the resistance would then belong to the wrong side of neutral for the heat flux.
+The iteration also goes on while the solved :math:`\zeta^{*}_n` and the relaxed :math:`\zeta_n` have opposite signs and :math:`\zeta^{*}_n` differs from :math:`\zeta_{n-1}` by more than 0.01, because the resistance would then belong to the wrong side of neutral for the heat flux.
 A timestep that reaches the limit on the number of passes without meeting all tests carries the warning that its surface temperature iteration did not converge.
 The factor can still become small enough to end the iteration on these tests without reaching a fixed point, for example where the solved value jumps to the stable clip.
 Passing these tests does not establish a vanishing unrelaxed stability residual or bound differences from the unrelaxed model.
@@ -156,8 +156,9 @@ EHC does not use ``ohm_inc_qf``; give ``exclude`` if ``suews validate`` asks for
 
 Whichever option is selected, shortwave that arrives in a timestep whose sun is
 at or below the horizon enters the canopy as diffuse light only. This happens
-around sunrise and sunset, when the sun is up for part of the timestep or the
-twilight is measurable.
+mainly around sunrise and sunset, in twilight or because the forcing is an
+average over a period in which the sun is up for only part of the time. Small
+positive readings at night are treated in the same way.
 
 The ``perez`` option keeps the default calculation.
 It uses the no-time-series-correction DIRINT coefficients, without the

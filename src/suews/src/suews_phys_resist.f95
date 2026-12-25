@@ -274,9 +274,8 @@ CONTAINS
          ! g_kdown, & !G(Q*)
          ! g_dq, & !G(dq)
          TC, & !Temperature parameter 1
-         TC2, & !Temperature parameter 2
-         ! g_ta, & !G(T)
-         sdp !S1/G6+S2
+         TC2 !Temperature parameter 2
+         ! g_ta !G(T)
       ! g_smd !G(Soil moisture deficit)
 
       INTEGER :: iv
@@ -336,7 +335,7 @@ CONTAINS
          ! soil moisture deficit
          ! =======================================================================================
          ! TS 20241210: added comments to explain the numerical implications of the parameters
-         ! G_sm: soil moisture sensitivity parameter (>0) - larger values mean stronger sensitivity
+         ! G_sm: soil moisture sensitivity parameter (>= 0; 0 means no response, the term is then 1 - EXP(-S1)) - larger values mean stronger sensitivity
          !       - Increase G_sm for steeper response to soil moisture changes
          !       - Decrease G_sm for more gradual response
          ! S1: parameter controlling the baseline conductance by moving the response curve up/down
@@ -354,22 +353,23 @@ CONTAINS
          ! Calculate the threshold for moisture stress
          ! =======================================================================================
          ! TS 20241211: restore the threshold-based approach for easier interpretation
-         sdp = S1/G_sm + S2
+         ! The threshold is sdp = S1/G_sm + S2. Jarvi et al. (2011), p. 223 (under Eq. 15), print the
+         ! term S1/G_sm inside a bracket that is multiplied by G_sm. It is multiplied out here,
+         !   G_sm*(xsmd - sdp) = G_sm*(xsmd - S2) - S1,
+         ! so that G_sm = 0 (no response to soil moisture) has a value (GH#3291).
          ! with sdp, the following equation can be interpreted as:
          ! when xsmd > sdp, water stress effect kicks in
          ! when xsmd < sdp, water stress effect is not active
          ! meanwhile,
          ! - G_sm holds the meaning of the sensitivity of the response to soil moisture - larger values --> stronger sensitivity
-         ! - use MIN(xsmd - sdp, 0.0) to ensure g_smd is non-negative
+         ! - use MIN(..., 0.0) on the exponent to ensure g_smd is non-negative
          ! =======================================================================================
          IF (SMDMethod > SMD_MODELLED) THEN !Modified from ==1 to > 0 by HCW 31/07/2014
             ! Measured soil moisture deficit is used
-            ! g_smd = 1 - EXP(G_sm*(xsmd - sdp))
-            g_smd = 1 - EXP(G_sm*(MIN(xsmd - sdp, 0.0)))
+            g_smd = 1 - EXP(MIN(G_sm*(xsmd - S2) - S1, 0.0D0))
          ELSE
             ! Modelled soil moisture deficit is used
-            ! g_smd = 1 - EXP(G_sm*(vsmd - sdp))
-            g_smd = 1 - EXP(G_sm*(MIN(vsmd - sdp, 0.0)))
+            g_smd = 1 - EXP(MIN(G_sm*(vsmd - S2) - S1, 0.0D0))
             IF (sfr_surf(ConifSurf) + sfr_surf(DecidSurf) + sfr_surf(GrassSurf) == 0 .OR. sfr_surf(WaterSurf) == 1) THEN
                g_smd = 0 !If no veg so no vsmd, or all water so no smd, set gs=0 (HCW 21 Jul 2016)
             END IF
@@ -445,12 +445,10 @@ CONTAINS
             g_ta = (Tair - TL)*(TH - Tair)**Tc/Tc2
          END IF
          ! ---- g(smd) ----
-         sdp = S1/G_sm + S2
          IF (SMDMethod > SMD_MODELLED) THEN !Modified from ==1 to > 0 by HCW 31/07/2014
-            g_smd = (1 - EXP(G_sm*(xsmd - sdp)))/(1 - EXP(G_sm*(-sdp))) !Use measured smd
+            g_smd = cal_g_smd_W16(xsmd, G_sm, S1, S2) !Use measured smd
          ELSE
-            !gs=1-EXP(g6*(vsmd-sdp))   !Use modelled smd
-            g_smd = (1 - EXP(G_sm*(vsmd - sdp)))/(1 - EXP(G_sm*(-sdp)))
+            g_smd = cal_g_smd_W16(vsmd, G_sm, S1, S2) !Use modelled smd
             IF (sfr_surf(ConifSurf) + sfr_surf(DecidSurf) + sfr_surf(GrassSurf) == 0 .OR. sfr_surf(WaterSurf) == 1) THEN
                g_smd = 0 !If no veg so no vsmd, or all water so no smd, set gs=0 HCW 21 Jul 2016
             END IF
@@ -499,6 +497,35 @@ CONTAINS
 
       RETURN
    END SUBROUTINE SurfaceResistance
+
+   PURE FUNCTION cal_g_smd_W16(smd, G_sm, S1, S2) RESULT(g_smd)
+      ! Soil moisture function of the surface conductance, scaled to 1 at smd = 0:
+      !   (1 - EXP(G_sm*(smd - sdp)))/(1 - EXP(-G_sm*sdp)), with sdp = S1/G_sm + S2.
+      ! G_sm is multiplied into the brackets, so that G_sm = 0 (no response to
+      ! soil moisture) gives 1 (GH#3291). For S1 = 0 that 1 is a convention: the
+      ! limit of the ratio for a small G_sm is then 1 - smd/S2. Ward et al. (2016),
+      ! Eq. A5, has the same form with a fixed wilting point deficit in place of sdp.
+
+      IMPLICIT NONE
+
+      REAL(KIND(1D0)), INTENT(in) :: smd !Soil moisture deficit [mm]
+      REAL(KIND(1D0)), INTENT(in) :: G_sm !Sensitivity to soil moisture deficit [mm-1]
+      REAL(KIND(1D0)), INTENT(in) :: S1 !Related to the deficit at which conductance is zero [-]
+      REAL(KIND(1D0)), INTENT(in) :: S2 !Related to the deficit at which conductance is zero [mm]
+      REAL(KIND(1D0)) :: g_smd
+      REAL(KIND(1D0)) :: scale_wet !Value of the unscaled function at smd = 0 [-]
+
+      scale_wet = 1 - EXP(-(S1 + G_sm*S2))
+
+      IF (scale_wet /= 0.0D0) THEN
+         g_smd = (1 - EXP(G_sm*(smd - S2) - S1))/scale_wet
+      ELSEIF (G_sm == 0.0D0) THEN
+         g_smd = 1.0D0 ! no response to soil moisture
+      ELSE
+         g_smd = -1.0D0 ! no usable response: the caller uses 0.0001, as for any negative value
+      END IF
+
+   END FUNCTION cal_g_smd_W16
 
    SUBROUTINE BoundaryLayerResistance( &
       zzd, & ! input:    !Active measurement height (meas. height-displac. height)

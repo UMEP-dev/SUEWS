@@ -141,7 +141,7 @@ class TestDatabasePrepareAPI(TestCase):
         self.assertFalse(is_valid)
         messages = "\n".join(getattr(err, "message", str(err)) for err in errors)
         self.assertIn("faibldg", messages)
-        self.assertIn("conductance.g_max", messages)
+        self.assertRegex(messages, r"conductance needs numbers for .*\bg_max\b")
 
     def test_validate_single_file_explicit_older_schema_stays_schema_only(self):
         """Explicit older targets should not run current-schema semantic checks."""

@@ -61,6 +61,14 @@ SCHEME_INPUT_RULES = (
     "site_scheme_scalars_present",
     "anthropogenic_emission_inputs_present",
 )
+#: What it asks about the ranges and orders of the values of the surfaces.
+RANGE_RULES = (
+    "soil_depth_capacity",
+    "vegetation_lai_max_positive",
+    "drainage_coefficients",
+    "vegetation_albedo_range",
+    "deciduous_porosity_range",
+)
 
 _INTERVALS = ("model.control.tstep", "model.control.output.freq")
 _REMOVED = "was removed from the configuration"

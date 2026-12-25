@@ -660,8 +660,7 @@ def test_left_out_lai_min_takes_its_default() -> None:
     )
     assert len(messages) == 1 and "lai_min" in messages[0]
     cfg = SUEWSConfig.from_dict(copy.deepcopy(data))
-    site = cfg.sites[0]
-    assert cfg._check_lai_ranges(site.properties.land_cover, site.name)
+    assert "LAI range validation" in cfg._validation_summary["issue_types"]
     assert messages[0] in cfg._validation_summary["detailed_messages"]
 
 

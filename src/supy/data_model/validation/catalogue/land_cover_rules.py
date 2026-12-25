@@ -1,9 +1,10 @@
 """Catalogue rules for land-cover ranges, routing, soil stores and soil observation.
 
 Each rule reads the current-schema document through ``context.view`` and
-decides with a pure kernel from ``validation.rules.land_cover_kernels``; the
-matching ``SUEWSConfig`` validator calls the same kernel, so both report the
-same text (the engine-contract pass drops a finding a rule already reported).
+decides with a pure kernel from ``validation.rules.land_cover_kernels``.
+``SUEWSConfig`` asks these rules about the loaded model, or calls the same
+kernel, so both report the same text (the engine-contract pass drops a finding
+a rule already reported).
 """
 
 from collections.abc import Iterable, Mapping

@@ -98,12 +98,12 @@ def test_the_model_names_every_surface_but_water(document):
 def test_the_model_looks_again_when_it_is_built_by_hand_or_changed(admitted):
     cfg = SUEWSConfig.from_dict(admitted)
     assert _depths(cfg) == [0.0, 350.0, 0.0, 350.0, 350.0, 350.0, 0.0]
-    cfg.validate_soil_depths()
+    cfg.validate_for_engine()
     surfaces = cfg.sites[0].properties.land_cover
     surfaces.paved.soil_store_capacity = 150.0
-    surfaces.evetr.sfr = 0.1
+    surfaces.evetr.sfr, surfaces.grass.sfr = 1 / 7, 1 / 7
     with pytest.raises(ValueError, match="soil_depth") as error:
-        cfg.validate_soil_depths()
+        cfg.validate_for_engine()
     assert _named(str(error.value)) == ["paved", "evetr"]
     with pytest.raises(ValueError, match="soil_depth") as error:
         SUEWSConfig(model=cfg.model, sites=cfg.sites)

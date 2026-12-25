@@ -629,7 +629,7 @@ WATER_DISTRIBUTION_REQUIRED: dict[str, tuple[str, ...]] = {
 
 
 # Active non-water drainage equations and coefficients enforced by
-# SUEWSConfig._iter_drainage_coefficient_issues.
+# the rule ``drainage_coefficients``.
 DRAINAGE_REQUIRED_EQUATIONS: tuple[int, ...] = (1, 2, 3)
 DRAINAGE_COEFFICIENTS_REQUIRED: tuple[str, ...] = ("drain_coef_1", "drain_coef_2")
 

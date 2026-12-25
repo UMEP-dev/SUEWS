@@ -1618,7 +1618,7 @@ Rules on ``heat.popprof_24hr``: :ref:`Complete hourly profiles <validation-rule-
      - emissions is not observed or stebbs
      - :ref:`Anthropogenic emission inputs <validation-rule-anthropogenic-emission-inputs-present>`, :ref:`Complete hourly profiles <validation-rule-hourly-profile-complete>`
      - -
-   * - ``heat.{popdensdaytime,ah_slope_heating,ah_slope_cooling,ah_min,qf_c,qf_b,qf_a,qf0_beu}.{working_day,holiday}``
+   * - ``heat.{popdensdaytime,ah_slope_heating,ah_slope_cooling,ah_min,qf_c,qf_b,qf_a}.{working_day,holiday}``
      - number
      - emissions is not observed or stebbs
      - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`
@@ -1631,6 +1631,11 @@ Rules on ``heat.popprof_24hr``: :ref:`Complete hourly profiles <validation-rule-
    * - ``heat.{baset_heating,baset_cooling}.{working_day,holiday}``
      - number
      - always
+     - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`
+     - -
+   * - ``heat.qf0_beu.{working_day,holiday}``
+     - number
+     - emissions is not observed or stebbs; or emissions is observed, and storage_heat is ehc
      - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`
      - -
 

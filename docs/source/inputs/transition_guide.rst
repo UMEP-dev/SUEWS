@@ -338,7 +338,7 @@ From ``2026.6.dev34``, a roof or wall in ``vertical_layers`` that leaves out
 ``land_cover.bldgs``. Earlier versions used 10 mm and 0.5 mm, whatever the
 building said. This matters only for runs with EHC storage heat, SPARTACUS
 radiation and snow off, where SUEWS keeps the water of a building on its roofs
-and walls. All other runs give the same results.
+and walls. Other runs are not affected by the changes in this section.
 
 The same release also changes how these roofs and walls lose water, so results of
 such runs change even if you write every old value. To repeat an earlier run
@@ -348,29 +348,31 @@ exactly, use the earlier SUEWS version. What is different:
   ``land_cover.bldgs.storage_drain_params``. Earlier versions removed a fixed
   share of its water in every time step, so building evaporation grew with the
   length of the step.
-- Water running off a roof leaves the building and no longer wets the walls.
-- ``state_limit`` of a roof or wall no longer limits any water.
+- Water running off a roof leaves the building and no longer wets the walls. The
+  walls now receive no water at all and only lose what they start with.
+- ``state_limit`` of a roof or wall no longer affects the results.
   ``wet_threshold`` works as before.
 
-With the values of the sample, this lowers the evaporation from buildings over
-the year by 19 % at a 5-minute step and by 80 % at a one-hour step. Check that
-``drain_eq`` under ``storage_drain_params`` is 1, 2 or 3: with any other number
-the roofs do not drain.
+With the values of the current sample, these changes lower the evaporation from
+buildings over the year by 19 % at a 5-minute step and by 80 % at a one-hour step.
+
+Check that ``storage_drain_params`` gives ``drain_eq`` as 1, 2 or 3. If it is left
+out or has any other number, the roofs do not drain and evaporation becomes far
+too high. ``suews validate`` does not warn about it.
 
 The migration changes the version label and none of these values, so check your
 file:
 
-- **Values left out on roofs or walls**: the building values now apply there. To
-  keep the earlier values, write the old value wherever a roof or wall leaves it
-  out:
+- **Values left out on roofs or walls**: the building values now apply there. Of
+  the two, only ``wet_threshold`` affects the results. To keep its earlier value,
+  write it wherever a roof or wall leaves it out:
 
   .. code-block:: yaml
 
-     state_limit: {value: 10.0}
      wet_threshold: {value: 0.5}
 
   ``suews validate`` may then warn that a building value is not used, as below;
-  if you want the earlier values, you can ignore that.
+  if you want the earlier value, you can ignore that.
 
 - **Every roof and wall has its own values**: SUEWS keeps them. ``suews validate``
   warns if a value under ``land_cover.bldgs`` differs from the area-weighted mean
@@ -383,10 +385,11 @@ file:
   until you change them. For ordinary roofs and walls we advise doing so:
   delete the first two, and set ``soil_store_capacity`` and the
   ``soilstore`` of each roof and wall under ``initial_states`` to 0, as the
-  sample now does. Make both changes together: over the year of the sample,
-  deleting only the first two raises evaporation by about 7 %, while both changes
-  lower it by about 3 %. Keep a soil store where a roof or wall does hold water,
-  such as a green roof.
+  sample now does. Make both changes together: over the year of the sample at a
+  5-minute step, deleting only the first two raises total evaporation by about
+  7 %, while both changes lower it by about 3 %, compared with the unchanged file
+  in this version. Keep a soil store where a roof does hold water, such as a green
+  roof.
 
 .. code-block:: bash
 

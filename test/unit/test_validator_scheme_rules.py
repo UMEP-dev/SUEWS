@@ -147,7 +147,17 @@ def test_schemes_that_do_not_fit_can_be_corrected_after_loading(edits):
 @pytest.mark.parametrize(
     ("schemes", "names"),
     [
-        ({}, ("building_frac", "building_scale", "veg_frac", "veg_scale", "veg_ext")),
+        (
+            {},
+            (
+                "height",
+                "building_frac",
+                "building_scale",
+                "veg_frac",
+                "veg_scale",
+                "veg_ext",
+            ),
+        ),
         (EHC, ("veg_frac", "veg_scale", "veg_ext")),
     ],
     ids=["no scheme reads the layers", "EHC reads no vegetation"],
@@ -155,7 +165,10 @@ def test_schemes_that_do_not_fit_can_be_corrected_after_loading(edits):
 def test_an_empty_entry_in_a_list_that_no_scheme_reads_is_accepted(
     schemes, names, value
 ):
-    lists = {f"{LAYERS}.{name}": [0.1, value, 0.1] for name in names}
+    lists = {
+        f"{LAYERS}.{name}": [0.1, value, 0.1] + [0.1] * (name == "height")
+        for name in names
+    }
     data = sample_with({**schemes, **lists})
     assert not validate_config(data, mode="public").errors
     config = SUEWSConfig.from_dict(data)

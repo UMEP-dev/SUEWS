@@ -1084,7 +1084,7 @@ def test_documented_dls_condition_matches_validator(
 
     # ... and so does giving the other end, whatever the clock ...
     assert f"``{given}`` is given" in condition
-    with pytest.raises(ValueError, match="must both be set or both be None"):
+    with pytest.raises(ValueError, match=f"Only {given} is set while {missing} is missing or null"):
         _load_config(path_yaml, "follow", **{given: window[given]})
 
     # ... but otherwise the window may be omitted.

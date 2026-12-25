@@ -163,7 +163,8 @@ def test_a_model_finding_names_its_field_and_site(document):
     key = "setpoint_temperature_heating_air"
     vars(cfg.sites[1].properties.building_archetype)[key] = None
     (finding,) = cfg._stebbs_findings()
-    assert (finding.site_index, finding.path) == (1, f"building_archetype.{key}")
+    place = f"sites[1].properties.building_archetype.{key}"
+    assert (finding.site_index, finding.path) == (1, place)
 
 
 def test_active_profile_adapter(document):

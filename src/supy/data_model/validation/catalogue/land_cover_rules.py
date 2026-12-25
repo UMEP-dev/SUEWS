@@ -958,7 +958,8 @@ def validate_soil_observation_consistency(context) -> list[ValidationResult]:
             ValidationResult(
                 status="ERROR",
                 category="SOIL_OBSERVATION",
-                parameter="soil_observation",
+                # One message can name the field capacity of several surfaces.
+                parameter="land_cover" if "land_cover." in message else "soil_observation",
                 site_index=None if site is None else site.index,
                 site_gridid=None if site is None else site.model_gridiv,
                 message=message,

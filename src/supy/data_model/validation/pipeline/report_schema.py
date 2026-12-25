@@ -1343,7 +1343,15 @@ def merge_phase_findings(
             if loser_key == winner_key:
                 continue
             for issue in loser_issues:
-                if _promote_duplicate_targets(winner_issues, issue):
+                # A finding that is already as severe takes the duplicate alone;
+                # milder ones beside it say something else and stay as they are.
+                rank = _SEVERITY_RANK.get(issue.severity, 0)
+                matching = [
+                    winner
+                    for winner in winner_issues
+                    if _SEVERITY_RANK.get(winner.severity, 0) >= rank
+                ]
+                if _promote_duplicate_targets(matching or winner_issues, issue):
                     promoted_rules.setdefault(winner_key[0], set()).add(winner_key[1])
                 _mark_dropped(loser_key[0], issue, absorbed_error=True)
 

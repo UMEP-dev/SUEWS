@@ -134,7 +134,7 @@ def test_frequency_applies_reports(freq, match):
     with pytest.raises(ValidationError) as model:
         SUEWSConfig(sites=[{}], model={"control": control})
     message = str(kernel.value)
-    assert str(model.value.errors()[0]["ctx"]["error"]) == message
+    assert message in str(model.value.errors()[0]["ctx"]["error"]).splitlines()
     assert _findings("output_frequency_timestep", control) == [("ERROR", message)]
 
 
@@ -161,13 +161,9 @@ def test_daylight_applies_reports_warning_and_combined_error():
     )
     assert error and "West:" in error and "; East:" in error
     assert len(notices) == 1
-    with (
-        pytest.warns(UserWarning, match="zero UTC offset") as caught,
-        pytest.raises(ValidationError) as model,
-    ):
+    with pytest.raises(ValidationError) as model:
         SUEWSConfig(sites=sites, model={"control": control})
-    assert notices[0] in [str(w.message) for w in caught]
-    assert str(model.value.errors()[0]["ctx"]["error"]) == error
+    assert error in str(model.value.errors()[0]["ctx"]["error"]).splitlines()
     assert _findings("output_daylight_timezone", control, sites=sites) == [
         ("WARNING", notices[0]),
         ("ERROR", error),

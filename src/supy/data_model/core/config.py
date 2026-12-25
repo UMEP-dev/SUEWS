@@ -33,7 +33,6 @@ from pydantic import (
 import numpy as np
 import pandas as pd
 import yaml
-import calendar
 import csv
 import os
 from pathlib import Path
@@ -48,7 +47,6 @@ from .model import (
     DEPRECATED_STEBBS_SWITCHES,
     Model,
     ModelPhysics,
-    OutputTimestampReference,
     REQUIRED_PHYSICS_OPTIONS,
     REQUIRED_STEBBS_SWITCHES,
     SetpointMethod,
@@ -59,6 +57,8 @@ from .profile import (
     DayNightHourlyProfile,
     HourlyProfile,
     TenMinuteProfile,
+    normalise_hourly_profile_mapping,
+    normalise_ten_minute_profile_mapping,
 )
 from .human_activity import (
     AnthropogenicEmissions,
@@ -137,28 +137,20 @@ from .state import SOILSTORE_DRY_START_MM, validate_sdd_id
 
 from ..validation.core.yaml_helpers import unwrap_value as _unwrap_value
 from ..validation.required_fields import (
-    BIOGENIC_CO2_ENH_FIELDS,
-    BIOGENIC_CO2_ENH_SURFACE,
-    BIOGENIC_CO2_SURFACES,
     BUILDING_PRESENT_SFR_TOL,
-    DAY_PROFILE_DAYS,
     DYOHM_BUILDING_LAYERS_REQUIRED,
     DYOHM_BUILDING_METHODS,
     EHC_STORAGE_HEAT_METHOD,
-    IRRIGATION_MODELLED_REQUIRED_FIELDS,
-    IRRIGATION_WATER_USE_REQUIRED_FIELDS,
     LAND_COVER_SURFACES,
     NON_WATER_SURFACES,
     RSL_VARIABLE_BLDGS_REQUIRED,
     SPARTACUS_BUILDING_STORAGE_METHODS,
     SPARTACUS_OBSERVED_STORAGE_METHOD,
-    WATER_USE_MODELLED,
 )
 from .field_errors import RuleFinding, StructuredRuleError, pydantic_message
 from .physics_written import refuse_numeric_option_codes, respell_options
 from ..validation.applicability import inspect_switches
 from ..validation.read_conditions import absent_field_code
-from ..validation.rules import hard_invariants as stebbs_checks
 from ..validation.rules import spartacus_ehc_kernels as layer_checks
 from ..validation.rules.facet_water_kernels import FACET_WATER_FIELDS
 from ..validation.rules.advisory import check_observed_ldown_sample_forcing
@@ -166,7 +158,6 @@ from ..validation.rules.emissions import (
     DAYS,
     FRACTIONS,
     PROFILES,
-    check_hourly_profile,
     emission_error_code,
     emission_errors,
     profile_finiteness,
@@ -174,13 +165,10 @@ from ..validation.rules.emissions import (
 from ..validation.rules.hard_invariants import (
     CRITICAL_PHYSICS_NULL,
     RSL_VARIABLE_METHOD,
-    OutputSiteClock,
     check_dyohm_lambda_c_positive,
     check_dyohm_storage_inputs,
     check_dyohm_storage_net_radiation,
     check_land_cover_fraction_sum,
-    check_output_daylight_timezone,
-    check_output_frequency_timestep,
     check_physics_scheme_fields,
     check_rsl_building_frontal_area,
     critical_physics_null_message,
@@ -189,14 +177,11 @@ from ..validation.rules.hard_invariants import (
 )
 from ..validation.rules.land_cover_kernels import (
     VEGETATED_SURFACES,
-    SoilObservationSite,
-    SoilObservationSurface,
     check_active_veg_lai_max,
     check_deciduous_porosity_range,
     check_drainage_coefficients,
     check_initial_soilstore_against_capacity,
     check_lai_ranges,
-    check_soil_observation,
     check_vegetation_albedo_range,
     check_zero_soil_depth,
     initial_vegetation_albedo,
@@ -204,14 +189,9 @@ from ..validation.rules.land_cover_kernels import (
 from ..validation.rules.site_kernels import (
     FIELD_MISSING,
     FIELD_NO_VALUE,
-    check_dls_schedule_mismatch,
-    check_irrigation_engine_inputs,
-    check_irrigation_faut,
     check_roughness_length_order,
     check_site_required_fields,
     check_site_scheme_scalars,
-    find_invalid_daywat_flags,
-    scalar_value_code,
     site_missing_properties_message,
     site_required_field_names,
     site_scheme_scalar_activity,
@@ -220,16 +200,6 @@ from ..validation.rules.site_kernels import (
 
 from datetime import datetime
 import pytz
-
-
-def _site_null_rule_id(issue: Mapping[str, Any]) -> str:
-    """Map an internal site-null issue dict to its owning catalogue rule_id."""
-    # Only the irrigation issues come without one.
-    return issue.get("rule_id") or (
-        "active_scheme_nulls"
-        if "daywat" in issue["path"]
-        else "irrigation_engine_inputs_present"
-    )
 
 
 def _issue_from_finding(finding: RuleFinding) -> dict[str, str]:
@@ -262,6 +232,23 @@ def _is_given(owner: Any, names: Sequence[str]) -> bool:
             _is_given(owner, [name]) for name in owner.model_fields_set - {"ref"}
         )
     return True
+
+
+def _write_step_keys(profile: Any, day: str, steps: Any, normalise: Any) -> None:
+    """Store the *day* of *profile* under the step names that *normalise* gives."""
+    if not isinstance(steps, Mapping):
+        return
+    try:
+        normalised = normalise(dict(steps))
+    except ValueError:
+        # Keys that the rule does not judge in a profile that nothing reads.
+        return
+    if list(normalised.items()) == list(steps.items()):
+        return
+    if isinstance(profile, dict):
+        profile[day] = normalised
+    else:
+        setattr(profile, day, normalised)
 
 
 def _finding_from_issue_dict(rule_id: str, issue: Mapping[str, Any]) -> RuleFinding:
@@ -1566,54 +1553,6 @@ class SUEWSConfig(DataModelBase):
                 recorded.append(_finding_from_issue_dict(drain_rule_id, issue))
         return issues
 
-    @staticmethod
-    def _soil_observation_inputs(site: "Site") -> SoilObservationSite:
-        """Unwrap one site's observed-soil inputs for the shared kernel."""
-        obs = site.properties.soil_observation
-        if obs is None:
-            return SoilObservationSite(present=False)
-        surfaces = []
-        for name in NON_WATER_SURFACES:
-            surface = getattr(site.properties.land_cover, name)
-            surfaces.append(
-                SoilObservationSurface(
-                    name=name,
-                    sfr=float(_unwrap_value(surface.sfr)),
-                    soil_depth=_unwrap_value(surface.soil_depth),
-                    soil_store_capacity=_unwrap_value(surface.soil_store_capacity),
-                    soil_field_capacity=_unwrap_value(surface.soil_field_capacity),
-                )
-            )
-        return SoilObservationSite(
-            present=True,
-            layer_depth=_unwrap_value(obs.layer_depth),
-            layer_top=_unwrap_value(obs.layer_top),
-            soil_not_rocks=_unwrap_value(obs.soil_not_rocks),
-            bulk_density=_unwrap_value(obs.bulk_density),
-            surfaces=tuple(surfaces),
-        )
-
-    @model_validator(mode="after")
-    def _validate_soil_observation(self) -> "SUEWSConfig":
-        """Observed content must represent every contributing whole soil store.
-
-        This scientific guard is unconditional when ``soil_moisture == 1``,
-        including when optional input checks are disabled. Zero-area surfaces
-        do not contribute. When ``soil_moisture != 1``, observed-soil
-        parameters are inactive and not enforced.
-        """
-        sm_code = resolve_soil_moisture_code(
-            getattr(getattr(self.model, "physics", None), "soil_moisture", None)
-        )
-        if sm_code != 1:
-            return self
-        findings = check_soil_observation(
-            [self._soil_observation_inputs(site) for site in self.sites]
-        )
-        if findings:
-            raise ValueError(findings[0][1])
-        return self
-
     @model_validator(mode="after")
     def validate_parameter_completeness(self) -> "SUEWSConfig":
         """
@@ -1690,10 +1629,15 @@ class SUEWSConfig(DataModelBase):
         # so one new contract cannot hide other actionable errors or prevent
         # auto-generated annotated YAML on the failure path.
         drainage_issue_dicts = self._iter_drainage_coefficient_issues()
-        # Irrigation weekday flags are checked against this configuration's
-        # water-use method on every construction, not only on user-shaped
-        # input: the rule is about values, not about which keys were given.
-        daywat_issue_dicts = self._iter_daywat_flag_issues()
+        # These are about values, not about which keys were given, so they are
+        # judged on every construction, not only on user-shaped input.
+        # `validate_site_required_fields` names missing coordinates, together
+        # with the other fields that a site must have.
+        schedule_findings = [
+            finding
+            for finding in self._schedule_findings()
+            if finding.rule_id != "geographic" or finding.code != "field.missing"
+        ]
 
         ### 5) If we have either conditional issues or critical nulls, raise validation error
         all_critical_issues: list[str] = []
@@ -1709,7 +1653,7 @@ class SUEWSConfig(DataModelBase):
                 continue
             all_critical_issues.append(issue["error_text"])
             critical_findings.append(
-                _finding_from_issue_dict(_site_null_rule_id(issue), issue)
+                _finding_from_issue_dict(issue["rule_id"], issue)
             )
         for issue in zero_soil_depth_dicts:
             if issue["error_text"]:
@@ -1731,23 +1675,9 @@ class SUEWSConfig(DataModelBase):
                 else "drainage_coefficients"
             )
             critical_findings.append(_finding_from_issue_dict(drain_rule_id, issue))
-        for issue in daywat_issue_dicts:
-            all_critical_issues.append(issue["error_text"])
-            idx_str = str(issue.get("path") or "").removeprefix("sites[").partition("]")[0]
-            site_idx = int(idx_str) if idx_str.isdecimal() else None
-            critical_findings.append(
-                RuleFinding(
-                    rule_id="irrigation_weekday_flags",
-                    code=issue["code"],
-                    message=str(issue.get("error_text") or ""),
-                    path=(
-                        f"sites[{site_idx}].properties.irrigation.daywat"
-                        if site_idx is not None
-                        else "irrigation.daywat"
-                    ),
-                    site_index=site_idx,
-                )
-            )
+        for finding in schedule_findings:
+            all_critical_issues.append(self._message_with_site(finding))
+            critical_findings.append(finding)
 
         if all_critical_issues:
             # Preserve the annotated-YAML UX on the failure path: if the caller
@@ -1777,6 +1707,8 @@ class SUEWSConfig(DataModelBase):
                 critical_findings,
                 message=f"Critical validation failed:\n{error_message}",
             )
+
+        self._note_schedule_advice()
 
         ### 4) If there were any warnings, show the summary (only for non-conditional issues)
         if (
@@ -1824,65 +1756,6 @@ class SUEWSConfig(DataModelBase):
                 f"Schema version: Config uses {self.schema_version}, current is {CURRENT_SCHEMA_VERSION}"
             )
 
-        return self
-
-    @model_validator(mode="after")
-    def validate_model_output_config(self) -> "SUEWSConfig":
-        """Validate output configuration, especially frequency vs timestep.
-
-        Ensures the output frequency specified on
-        :class:`~supy.data_model.core.model.OutputControl` is positive
-        and an integer multiple of the model timestep.
-
-        Returns
-        -------
-        SUEWSConfig
-            The validated SUEWSConfig instance.
-
-        Raises
-        ------
-        ValueError
-            If output frequency is not positive or not a multiple of
-            timestep.
-        """
-        control = self.model.control
-        try:
-            check_output_frequency_timestep(
-                control.output.freq, _unwrap_value(control.tstep)
-            )
-        except ValueError as exc:
-            raise StructuredRuleError([
-                RuleFinding(
-                    rule_id="output_frequency_timestep",
-                    message=str(exc),
-                    code="output.frequency_timestep",
-                    path="model.control.output.freq",
-                )
-            ]) from exc
-        return self
-
-    @model_validator(mode="after")
-    def validate_model_output_timestamp_reference(self) -> "SUEWSConfig":
-        """Validate output timestamp reference against site timezone fields."""
-        timestamp_reference = self.model.control.output.timestamp_reference
-        if timestamp_reference == OutputTimestampReference.FOLLOW:
-            return self
-
-        clocks = [
-            OutputSiteClock(
-                site.name,
-                _unwrap_value(site.properties.timezone),
-                _unwrap_value(site.properties.anthropogenic_emissions.startdls),
-                _unwrap_value(site.properties.anthropogenic_emissions.enddls),
-            )
-            for site in self.sites
-            if site.properties
-        ]
-        notices, error = check_output_daylight_timezone(timestamp_reference.value, clocks)
-        for notice in notices:
-            warnings.warn(notice, UserWarning, stacklevel=2)
-        if error:
-            raise ValueError(error)
         return self
 
     @model_validator(mode="after")
@@ -2642,8 +2515,6 @@ class SUEWSConfig(DataModelBase):
         bypasses cannot carry invalid values into YAML export, ``df_state``, or
         the native engine (#2363).
         """
-        from ..validation.rules.hard_invariants import is_modelled_irrigation_active
-
         physics = getattr(getattr(self, "model", None), "physics", None)
         sh_code = resolve_storage_heat_code(physics)
         ehc_coupling = resolve_ehc_coupling_code(physics)
@@ -2651,8 +2522,6 @@ class SUEWSConfig(DataModelBase):
         em_code = resolve_emissions_code(physics)
         mom_code = resolve_roughness_mom_code(physics)
         rsl_code = resolve_rsl_code(physics)
-
-        water_use = getattr(physics, "water_use", None) if physics is not None else None
 
         ehc_active = sh_code is None or sh_code == 5
         ehc_implicit_active = ehc_active and (
@@ -2879,29 +2748,7 @@ class SUEWSConfig(DataModelBase):
                         )
                     )
 
-            # 6. IrrigationParams (faut + hourly profiles)
-            irr = getattr(props, "irrigation", None)
-            if isinstance(irr, IrrigationParams):
-                irr_active = is_modelled_irrigation_active(water_use, irr)
-                # faut shares its kernel with `irrigation_engine_inputs_present`.
-                faut_finding = check_irrigation_faut(
-                    _unwrap_value(irr.faut), active=irr_active, site_name=site_name
-                )
-                if faut_finding is not None:
-                    findings.append(
-                        RuleFinding(
-                            rule_id="irrigation_engine_inputs_present",
-                            code=scalar_value_code(
-                                _unwrap_value(irr.faut),
-                                f"sites[{i}].properties.irrigation.faut",
-                            ),
-                            message=faut_finding,
-                            path=f"sites[{i}].properties.irrigation.faut",
-                            site_index=i,
-                        )
-                    )
-
-            # 7. Anthropogenic heat and CO2 scalars.
+            # 6. Anthropogenic heat and CO2 scalars.
             anthro = getattr(props, "anthropogenic_emissions", None)
             if isinstance(anthro, AnthropogenicEmissions):
                 heat = getattr(anthro, "heat", None)
@@ -2929,15 +2776,13 @@ class SUEWSConfig(DataModelBase):
 
             # Profiles from parts 6-8 must be finite even when inactive.
             for name, _, days in self._hourly_profiles(props):
-                prof_rule = (
-                    "anthropogenic_emission_inputs_present"
-                    if name.startswith("anthropogenic_emissions.")
-                    else "hourly_profile_complete"
-                )
+                # `hourly_profile_complete` judges those of snow and irrigation.
+                if not name.startswith("anthropogenic_emissions."):
+                    continue
                 for msg in profile_finiteness(days, f"{site_name}: {name}"):
                     findings.append(
                         RuleFinding(
-                            rule_id=prof_rule,
+                            rule_id="anthropogenic_emission_inputs_present",
                             code="value.not_finite",
                             message=msg,
                             path=f"sites[{i}].properties.{name}",
@@ -4117,10 +3962,58 @@ class SUEWSConfig(DataModelBase):
     def _validate_conditional_parameters(self) -> List[str]:
         """Run conditional, method-specific validations for all sites."""
         findings = self._collect_conditional_findings()
+        schedule_findings = self._schedule_findings(at_handoff=True)
+        if not schedule_findings:
+            self._note_schedule_advice(only_labels=True)
         recorded = self.__dict__.get("_engine_contract_findings")
         if isinstance(recorded, list):
-            recorded.extend(findings)
-        return [f.message for f in findings]
+            recorded.extend((*findings, *schedule_findings))
+        return [
+            *(finding.message for finding in findings),
+            *(self._message_with_site(finding) for finding in schedule_findings),
+        ]
+
+    def _schedule_findings(self, *, at_handoff: bool = False) -> list[RuleFinding]:
+        """Return what the catalogue refuses in schedules, dates and outputs.
+
+        These are the days of irrigation and of daylight saving, the
+        coordinates, the output settings and the observed soil layer.
+        """
+        # Lazy: the catalogue imports the data model.
+        from ..validation.model_judge import SCHEDULE_RULES, judge_model
+
+        return judge_model(self, SCHEDULE_RULES, at_handoff=at_handoff)
+
+    def _note_schedule_advice(self, *, only_labels: bool = False) -> None:
+        """Pass on what the catalogue remarks on output labels and daylight saving."""
+        # Lazy: the catalogue imports the data model.
+        from ..validation.model_judge import remarks_on_model
+
+        rules = ("output_daylight_timezone", "geographic", "dls_schedule_mismatch")
+        for finding in remarks_on_model(self, rules[:1] if only_labels else rules):
+            remark = self._message_with_site(finding)
+            if finding.rule_id == "output_daylight_timezone":
+                warnings.warn(remark, UserWarning, stacklevel=2)
+            else:
+                self._validation_summary["detailed_messages"].append(remark)
+                self._validation_summary["info_messages"].append(remark)
+
+    def _message_with_site(self, finding: RuleFinding) -> str:
+        """Return the message of *finding*, with its site and field if it lacks them."""
+        message = finding.message
+        if finding.site_index is None:
+            return message
+        name = getattr(self.sites[finding.site_index], "name", "")
+        if f"for site {name}:" in message:
+            return message
+        path = (finding.path or "").partition(".properties.")[2]
+        where = f" ({path})" if path and path not in message else ""
+        for start in (f"{name}: ", f"sites[{finding.site_index}] ({name}): "):
+            if message.startswith(start):
+                return f"{start[:-2]}{where}: {message.removeprefix(start)}"
+        if finding.path and message.startswith(finding.path):
+            return f"{name}: {message}"
+        return f"{name}{where}: {message}"
 
     def _iter_critical_null_physics_findings(self) -> list[RuleFinding]:
         """Return structured findings for critical null physics switches."""
@@ -4241,19 +4134,13 @@ class SUEWSConfig(DataModelBase):
                 at_handoff=include_programmatic,
                 declared_only=not require_land_cover,
             ),
-            *_with_rule_id(
-                "active_scheme_nulls", self._iter_active_defaulted_null_issues()
-            ),
+            *self._iter_scheme_null_issues(at_handoff=include_programmatic),
             *self._iter_snow_input_issues(),
-            *self._iter_active_irrigation_issues(),
             *_with_rule_id(
                 "ehc_facet_inputs_present", self._iter_active_thermal_issues()
             ),
             *_with_rule_id(
                 "ehc_facet_inputs_present", self._iter_active_facet_soil_issues()
-            ),
-            *_with_rule_id(
-                "active_scheme_nulls", self._iter_active_day_profile_null_issues()
             ),
         ]
 
@@ -4341,20 +4228,23 @@ class SUEWSConfig(DataModelBase):
             if name not in summary["sites_with_issues"]:
                 summary["sites_with_issues"].append(name)
 
-    def validate_non_null_ref_values(self, _path: str = "") -> None:
-        """Check non-optional values and consumed conditional inputs at handoff."""
+    def validate_non_null_ref_values(
+        self, _path: str = "", *, at_handoff: bool = False
+    ) -> None:
+        """Check non-optional values and consumed conditional inputs.
+
+        With *at_handoff*, also refuse a value or block of the wrong kind. The
+        report leaves those to the check of the fields: it accepts a block that
+        is still the mapping of the file, which the engine cannot use.
+        """
         self._rebind_irrigation_owner_refs()
         super().validate_non_null_ref_values(_path)
         null_findings: list[RuleFinding] = [
             *(
-                _finding_from_issue_dict("active_scheme_nulls", issue)
-                for issue in self._iter_active_defaulted_null_issues()
-            ),
-            *(
-                _finding_from_issue_dict(_site_null_rule_id(issue), issue)
+                _finding_from_issue_dict(issue["rule_id"], issue)
                 for issue in (
+                    *self._iter_scheme_null_issues(at_handoff=at_handoff),
                     *self._iter_snow_input_issues(),
-                    *self._iter_active_irrigation_issues(),
                 )
             ),
             *(
@@ -4364,28 +4254,6 @@ class SUEWSConfig(DataModelBase):
             *(
                 _finding_from_issue_dict("ehc_facet_inputs_present", issue)
                 for issue in self._iter_active_facet_soil_issues()
-            ),
-            *(
-                _finding_from_issue_dict("active_scheme_nulls", issue)
-                for issue in self._iter_active_day_profile_null_issues()
-            ),
-            *(
-                RuleFinding(
-                    rule_id="irrigation_weekday_flags",
-                    code=issue["code"],
-                    message=str(issue.get("error_text") or ""),
-                    path=(
-                        f"sites[{idx_str}].properties.irrigation.daywat"
-                        if (idx_str := str(issue.get("path") or "").removeprefix("sites[").partition("]")[0]).isdecimal()
-                        else "irrigation.daywat"
-                    ),
-                    site_index=(
-                        int(idx_str)
-                        if (idx_str := str(issue.get("path") or "").removeprefix("sites[").partition("]")[0]).isdecimal()
-                        else None
-                    ),
-                )
-                for issue in self._iter_daywat_flag_issues()
             ),
         ]
         if null_findings:
@@ -4535,7 +4403,7 @@ class SUEWSConfig(DataModelBase):
         and ``SUEWSConfig.to_df_state``. Runs ``validate_non_null_ref_values``,
         ``validate_soil_depths``, ``validate_active_veg_lai_max``,
         ``validate_water_distributions``, ``validate_hourly_profile_hours``,
-        ``validate_doy_parameters``, and ``_validate_engine_contracts``
+        ``validate_ten_minute_profile_keys`` and ``_validate_engine_contracts``
         (structural, scalar-bound, conditional/physics, active-site including
         non-water soil parameters, active drainage coefficients, and cross-field
         rules) so programmatic construction, ``model_construct()``, or
@@ -4586,7 +4454,7 @@ class SUEWSConfig(DataModelBase):
                 "SUEWSConfig.from_yaml())."
             )
 
-        self.validate_non_null_ref_values()
+        self.validate_non_null_ref_values(at_handoff=True)
         self.validate_land_cover_fractions()
         self.validate_soil_depths()
         self.validate_active_veg_lai_max()
@@ -4594,7 +4462,6 @@ class SUEWSConfig(DataModelBase):
         self.validate_hourly_profile_hours()
         self.validate_ten_minute_profile_keys()
         self._validate_senescence_states()
-        self.validate_doy_parameters()
         if require_land_cover:
             # Engine export and execution only: serialisation round-trips
             # (``validate_for_serialisation`` / ``to_df_state``) keep the
@@ -4813,20 +4680,12 @@ class SUEWSConfig(DataModelBase):
             error_message = "\n".join(all_critical_issues)
             raise ValueError(f"Critical validation failed:\n{error_message}")
 
-        self._validate_soil_observation()
-        self.validate_model_output_config()
-        if (
-            self.model.control.output.timestamp_reference
-            == OutputTimestampReference.DAYLIGHT
-        ):
-            self.validate_model_output_timestamp_reference()
         self.validate_site_required_fields()
         self.validate_snow_parameters()
         self.validate_albedo_ranges()
         self.validate_deciduous_porosity_ranges()
         self.validate_building_layers()
         self.validate_surface_states()
-        self.validate_dls_parameters()
 
     @staticmethod
     def _active_surface_sfr(land_cover: Any, surf_name: str) -> float | None:
@@ -4854,84 +4713,19 @@ class SUEWSConfig(DataModelBase):
             for finding in judge_model(self, SNOW_INPUT_RULES)
         ]
 
-    def _iter_active_irrigation_issues(self) -> list[dict[str, str]]:
-        """Return issues for irrigation parameters an active scheme reads.
-
-        Each check mirrors the engine bridge (``yaml_config.rs``), which
-        refuses the same value at run time; omitted or null, the value was
-        dropped from the engine YAML, so the configuration passed validation
-        and failed only when run (gh#1982, gh#2309):
-
-        - ``h_maintain`` (no default) under modelled irrigation
-          (``water_use`` modelled with at least one ``daywat == 1``);
-        - ``internalwateruse_h`` (no default) under modelled irrigation or
-          observed water use;
-        - an explicit null on ``irrigation_fraction`` on every land cover
-          whenever ``water_use`` is modelled.
-
-        Like the null checks, this runs on every configuration at load and at
-        the engine handoff.
-        """
+    def _iter_scheme_null_issues(self, *, at_handoff: bool) -> list[dict[str, str]]:
+        """Return the nulls and irrigation inputs that an active scheme refuses."""
         if not getattr(self, "sites", None):
             return []
-        from ..validation.rules.hard_invariants import (
-            is_modelled_irrigation_active,
-            resolve_water_use_code,
-        )
+        # Lazy: the catalogue imports the data model.
+        from ..validation.model_judge import SCHEME_NULL_RULES, judge_model
 
-        physics = getattr(getattr(self, "model", None), "physics", None)
-        water_use = getattr(physics, "water_use", None)
-        water_use_code = resolve_water_use_code(water_use)
-        issues: list[dict[str, str]] = []
-
-        def _missing(owner: Any, field_name: str) -> bool:
-            return _unwrap_value(getattr(owner, field_name, None)) is None
-
-        for i, site in enumerate(self.sites):
-            site_name = getattr(site, "name", f"site[{i}]")
-            props = getattr(site, "properties", None)
-            if props is None:
-                continue
-            land_cover = getattr(props, "land_cover", None)
-            irrigation = getattr(props, "irrigation", None)
-            irrigation_active = (
-                irrigation is not None
-                and is_modelled_irrigation_active(water_use, irrigation)
+        return [
+            _issue_from_finding(finding)
+            for finding in judge_model(
+                self, SCHEME_NULL_RULES, at_handoff=at_handoff
             )
-            # Kernel shared with the catalogue rule
-            # `irrigation_engine_inputs_present`.
-            null_fraction_surfaces = []
-            if water_use_code == WATER_USE_MODELLED:
-                for surf_name in LAND_COVER_SURFACES:
-                    surface = getattr(land_cover, surf_name, None)
-                    if surface is not None and _missing(surface, "irrigation_fraction"):
-                        null_fraction_surfaces.append(surf_name)
-            irrigation_values = (
-                None
-                if irrigation is None
-                else {
-                    name: _unwrap_value(getattr(irrigation, name, None))
-                    for name in (
-                        *IRRIGATION_MODELLED_REQUIRED_FIELDS,
-                        *IRRIGATION_WATER_USE_REQUIRED_FIELDS,
-                    )
-                }
-            )
-            for issue in check_irrigation_engine_inputs(
-                irrigation_active=irrigation_active,
-                water_use_code=water_use_code,
-                irrigation_values=irrigation_values,
-                null_irrigation_fraction_surfaces=null_fraction_surfaces,
-            ):
-                issues.append({
-                    "error_text": issue.error_text(i, site_name),
-                    "code": absent_field_code(f"sites[{i}].properties.{issue.field}"),
-                    "path": f"sites[{i}]/properties/{issue.path}",
-                    "param": issue.field.rsplit(".", 1)[-1],
-                    "message": issue.message,
-                    "fix": f"Supply a finite value for {issue.field}",
-                })
-        return issues
+        ]
 
     def _iter_active_thermal_issues(self) -> list[dict[str, str]]:
         """Return issues for thermal layers and initial temperatures a scheme reads.
@@ -5015,194 +4809,6 @@ class SUEWSConfig(DataModelBase):
             for issue in layer_checks.soil_issues(_layer_site(site, i))
         ]
 
-    def _iter_daywat_flag_issues(self) -> list[dict[str, str]]:
-        """Return issues for ``irrigation.daywat`` flags other than 0 or 1 that are read.
-
-        The kernel reads each weekday flag as an on/off switch under modelled
-        water use (gh#517), so there every set flag must be 0 or 1. Under
-        observed water use the flags are not read and any finite value is kept
-        as a placeholder; a non-finite one is refused by the field itself. The
-        method is taken from this configuration's ``model.physics.water_use``,
-        whatever context each site was first built in, so a site built under
-        observed water use and placed in a modelled configuration is checked
-        too. An unresolved method counts as reading the flags. It runs on
-        every construction (``validate_parameter_completeness``) and again at
-        the engine handoff (``validate_non_null_ref_values``), so a flag
-        changed after loading is refused before it reaches ``df_state``.
-        """
-        if not getattr(self, "sites", None):
-            return []
-        from ..validation.rules.hard_invariants import (
-            _IRRIGATION_WEEKDAYS,
-            daywat_flag_message,
-            resolve_water_use_code,
-        )
-        from ..validation.rules.site_kernels import daywat_flags_read
-
-        physics = getattr(getattr(self, "model", None), "physics", None)
-        water_use_code = resolve_water_use_code(getattr(physics, "water_use", None))
-        if not daywat_flags_read(water_use_code):
-            return []
-
-        issues: list[dict[str, str]] = []
-        for i, site in enumerate(self.sites):
-            site_name = getattr(site, "name", f"site[{i}]")
-            irrigation = getattr(getattr(site, "properties", None), "irrigation", None)
-            daywat = getattr(irrigation, "daywat", None)
-            if daywat is None:
-                continue
-            # Kernel shared with the catalogue rule `irrigation`.
-            bad = find_invalid_daywat_flags(
-                (day, getattr(daywat, day, None)) for day in _IRRIGATION_WEEKDAYS
-            )
-            if not bad:
-                continue
-            message = daywat_flag_message(bad)
-            issues.append({
-                "error_text": f"sites[{i}] ({site_name}): {message}",
-                "code": "value.not_allowed",
-                "path": f"sites[{i}]/properties/irrigation/daywat",
-                "param": "daywat",
-                "message": message,
-                "fix": (
-                    "Set each weekday flag to 0 or 1, and give the fraction of "
-                    "properties irrigating in irrigation.daywatper"
-                ),
-            })
-        return issues
-
-    def _iter_active_day_profile_null_issues(self) -> list[dict[str, str]]:
-        """Return issues for null day values in profiles an active scheme reads.
-
-        The check is shared with the ``active_scheme_nulls`` catalogue rule
-        (``rules/engine_contract_kernels.day_profile_null_issues``, gh#2309,
-        gh#2670). Like the other null checks this runs at load and at the
-        engine handoff.
-        """
-        if not getattr(self, "sites", None):
-            return []
-        from ..validation.rules.engine_contract_kernels import (  # ruff: ignore[import-outside-top-level]
-            DAY_PROFILE_FIELDS,
-            SiteDayProfileNulls,
-            day_profile_null_issues,
-        )
-        from ..validation.rules.hard_invariants import (
-            _IRRIGATION_WEEKDAYS,
-            resolve_water_use_code,
-        )
-
-        physics = getattr(getattr(self, "model", None), "physics", None)
-        water_modelled = (
-            resolve_water_use_code(getattr(physics, "water_use", None))
-            == WATER_USE_MODELLED
-        )
-
-        def _days(obj: Any, days: tuple[str, ...]) -> dict[str, Any] | None:
-            if obj is None:
-                return None
-            return {day: getattr(obj, day, None) for day in days}
-
-        sites = []
-        for i, site in enumerate(self.sites):
-            props = getattr(site, "properties", None)
-            emissions = getattr(props, "anthropogenic_emissions", None)
-            profile_null_days: dict[tuple[str, str], tuple[str, ...]] = {}
-            for section, name in DAY_PROFILE_FIELDS:
-                profile = getattr(getattr(emissions, section, None), name, None)
-                if profile is None:
-                    continue
-                profile_null_days[section, name] = tuple(
-                    day for day in DAY_PROFILE_DAYS if getattr(profile, day, None) is None
-                )
-            irrigation = getattr(props, "irrigation", None)
-            sites.append(
-                SiteDayProfileNulls(
-                    index=i,
-                    name=getattr(site, "name", f"site[{i}]"),
-                    profile_null_days=profile_null_days,
-                    daywat=_days(getattr(irrigation, "daywat", None), _IRRIGATION_WEEKDAYS),
-                    daywatper=_days(
-                        getattr(irrigation, "daywatper", None), _IRRIGATION_WEEKDAYS
-                    ),
-                )
-            )
-        return day_profile_null_issues(
-            sites,
-            method=resolve_emissions_code(physics),
-            water_modelled=water_modelled,
-        )
-
-    def _iter_active_defaulted_null_issues(self) -> list[dict[str, str]]:
-        """Return issues for explicit nulls on defaulted parameters an active scheme reads.
-
-        The check is shared with the ``active_scheme_nulls`` catalogue rule
-        (``rules/engine_contract_kernels.defaulted_null_issues``, gh#2087,
-        gh#2309, gh#2670). Unlike the omission checks this runs on every
-        configuration, since a default can only be replaced by null
-        deliberately.
-        """
-        if not getattr(self, "sites", None):
-            return []
-        from ..validation.rules.engine_contract_kernels import (  # ruff: ignore[import-outside-top-level]
-            DEFAULTED_NULL_FIELDS,
-            SiteDefaultedNulls,
-            SurfaceNulls,
-            defaulted_null_issues,
-            is_valid_bioco2_number,
-        )
-
-        physics = getattr(getattr(self, "model", None), "physics", None)
-        method = getattr(physics, "emissions", None)
-        method = getattr(method, "value", method)
-        method = getattr(method, "value", method)
-
-        def _is_null(raw: Any) -> bool:
-            return raw is None or (isinstance(raw, RefValue) and raw.value is None)
-
-        def _bioco2_all_valid(surface: Any, surf_name: str) -> bool:
-            if surf_name not in BIOGENIC_CO2_SURFACES:
-                return True
-            keys = ("alpha_bio_co2", "beta_bio_co2", "theta_bio_co2")
-            if surf_name == BIOGENIC_CO2_ENH_SURFACE:
-                keys += BIOGENIC_CO2_ENH_FIELDS
-            return all(
-                is_valid_bioco2_number(_unwrap_value(getattr(surface, k, None)))
-                for k in keys
-            )
-
-        sites = []
-        for i, site in enumerate(self.sites):
-            land_cover = getattr(getattr(site, "properties", None), "land_cover", None)
-            if land_cover is None:
-                continue
-            surfaces: dict[str, SurfaceNulls] = {}
-            for surf_name in LAND_COVER_SURFACES:
-                surface = getattr(land_cover, surf_name, None)
-                if surface is None:
-                    continue
-                surfaces[surf_name] = SurfaceNulls(
-                    sfr=self._active_surface_sfr(land_cover, surf_name),
-                    soil_store_capacity=_unwrap_value(
-                        getattr(surface, "soil_store_capacity", None)
-                    ),
-                    null_fields=frozenset(
-                        name
-                        for name in DEFAULTED_NULL_FIELDS
-                        if _is_null(getattr(surface, name, None))
-                    ),
-                    bioco2_all_valid=_bioco2_all_valid(surface, surf_name),
-                )
-            sites.append(
-                SiteDefaultedNulls(
-                    index=i,
-                    name=getattr(site, "name", f"site[{i}]"),
-                    surfaces=surfaces,
-                )
-            )
-        return defaulted_null_issues(
-            sites, method=method, sh_code=resolve_storage_heat_code(physics)
-        )
-
     def _check_critical_null_site_params(
         self,
         *,
@@ -5221,7 +4827,7 @@ class SUEWSConfig(DataModelBase):
         recorded = self.__dict__.get("_engine_contract_findings")
         if isinstance(recorded, list):
             for issue in issue_dicts:
-                recorded.append(_finding_from_issue_dict(_site_null_rule_id(issue), issue))
+                recorded.append(_finding_from_issue_dict(issue["rule_id"], issue))
         return [issue["error_text"] for issue in issue_dicts]
 
     @staticmethod
@@ -5496,83 +5102,6 @@ class SUEWSConfig(DataModelBase):
                 separator="\n",
             )
 
-    def _collect_active_irrigation_doy_errors(self) -> list[str]:
-        """Validate ``ie_start``/``ie_end`` scalars and pairing on active modelled-irrigation sites."""
-        from ..validation.rules.hard_invariants import (
-            check_irrigation_doy_pair,
-            is_modelled_irrigation_active,
-            resolve_water_use_code,
-        )
-        from .human_activity import coerce_integer_doy_scalar
-
-        water_use = (
-            self.model.physics.water_use
-            if getattr(self, "model", None) is not None
-            and getattr(self.model, "physics", None) is not None
-            else None
-        )
-        water_use_code = resolve_water_use_code(water_use)
-        water_use_modelled = not (water_use_code is not None and water_use_code != 0)
-        errors: list[str] = []
-        for site_index, site in enumerate(self.sites):
-            site_name = getattr(site, "name", f"Site {site_index + 1}")
-            props = getattr(site, "properties", None)
-            if props is None or props.irrigation is None:
-                continue
-            active = is_modelled_irrigation_active(water_use, props.irrigation)
-            if hasattr(props.irrigation, "_sync_doy_validation_state"):
-                props.irrigation._sync_doy_validation_state(
-                    active=active,
-                    water_use_modelled=water_use_modelled,
-                    config=self,
-                )
-            elif hasattr(props.irrigation, "_doy_validation_active"):
-                object.__setattr__(props.irrigation, "_doy_validation_active", active)
-            if not active:
-                continue
-
-            site_had_scalar_err = False
-            for path, raw in (
-                ("irrigation.ie_start", props.irrigation.ie_start),
-                ("irrigation.ie_end", props.irrigation.ie_end),
-            ):
-                inner = raw.value if isinstance(raw, RefValue) else raw
-                if inner is None:
-                    continue
-                try:
-                    val = coerce_integer_doy_scalar(inner, f"{site_name}: {path}")
-                except ValueError as exc:
-                    errors.append(str(exc))
-                    site_had_scalar_err = True
-                    continue
-                if not (1 <= val <= 366):
-                    errors.append(
-                        f"{site_name}: {path} must be an integer day of year "
-                        f"between 1 and 366 (greater than or equal to 1 and "
-                        f"less than or equal to 366), got {val}."
-                    )
-                    site_had_scalar_err = True
-
-            if not site_had_scalar_err:
-                ie_start_raw = (
-                    props.irrigation.ie_start.value
-                    if isinstance(props.irrigation.ie_start, RefValue)
-                    else props.irrigation.ie_start
-                )
-                ie_end_raw = (
-                    props.irrigation.ie_end.value
-                    if isinstance(props.irrigation.ie_end, RefValue)
-                    else props.irrigation.ie_end
-                )
-                pair_violations, _, _ = check_irrigation_doy_pair(
-                    ie_start_raw,
-                    ie_end_raw,
-                    site_name=site_name,
-                    coerce_doy=coerce_integer_doy_scalar,
-                )
-                errors.extend(v.message for v in pair_violations)
-        return errors
-
     def _rebind_irrigation_owner_refs(self) -> None:
         """Rebind scheme-gated child models' live owner references to *self*."""
         from ..validation.rules.hard_invariants import (
@@ -5766,59 +5295,6 @@ class SUEWSConfig(DataModelBase):
         if deep:
             copied._rebind_irrigation_owner_refs()
         return copied
-
-    @model_validator(mode="after")
-    def validate_irrigation_parameters(self) -> "SUEWSConfig":
-        """Enforce irrigation DOY scalar and pairing invariants when modelled irrigation is active."""
-        errors = self._collect_active_irrigation_doy_errors()
-        if errors:
-            raise ValueError("\n".join(errors))
-        return self
-
-    def validate_doy_parameters(self) -> None:
-        """Validate integer day-of-year (1..366) invariants across all sites.
-
-        Defence in depth at public engine/export boundaries in case a live
-        model was mutated post-construction (for example ``ie_start.value = 0``,
-        ``ie_start = 20.5``, or clearing only one end of the irrigation pair).
-        Irrigation checks are gated on active modelled irrigation
-        (``water_use == 0`` and any ``daywat == 1.0``); DLS checks stay separate.
-        """
-        from .human_activity import coerce_integer_doy_scalar
-
-        errors = self._collect_active_irrigation_doy_errors()
-        for site_index, site in enumerate(self.sites):
-            site_name = getattr(site, "name", f"Site {site_index + 1}")
-            props = getattr(site, "properties", None)
-            if props is None or props.anthropogenic_emissions is None:
-                continue
-            dls_fields = (
-                (
-                    "anthropogenic_emissions.startdls",
-                    props.anthropogenic_emissions.startdls,
-                ),
-                (
-                    "anthropogenic_emissions.enddls",
-                    props.anthropogenic_emissions.enddls,
-                ),
-            )
-            for path, raw in dls_fields:
-                inner = raw.value if isinstance(raw, RefValue) else raw
-                if inner is None:
-                    continue
-                try:
-                    val = coerce_integer_doy_scalar(inner, f"{site_name}: {path}")
-                except ValueError as exc:
-                    errors.append(str(exc))
-                    continue
-                if not (1 <= val <= 366):
-                    errors.append(
-                        f"{site_name}: {path} must be an integer day of year "
-                        f"between 1 and 366 (greater than or equal to 1 and "
-                        f"less than or equal to 366), got {val}."
-                    )
-        if errors:
-            raise ValueError("\n".join(errors))
 
     def generate_annotated_yaml(
         self, yaml_path: str, output_path: Optional[str] = None
@@ -6317,78 +5793,23 @@ class SUEWSConfig(DataModelBase):
 
     @model_validator(mode="after")
     def validate_hourly_profile_hours(self) -> "SUEWSConfig":
+        """Refuse unusable 24-hour profiles and write their hours as "1" to "24".
+
+        The rule ``hourly_profile_complete`` judges them. A profile changed
+        after loading may carry its hours as numbers, or out of order.
         """
-        Validate hourly profiles have complete and valid hour coverage.
-
-        Ensures all HourlyProfile instances across all sites have:
-            - All hour keys between 1 and 24 (inclusive)
-            - Exactly hours 1-24 with no missing or extra hours
-
-        This applies to profiles such as snow, irrigation, anthropogenic heat,
-        population, traffic, and human activity profiles.
-
-        Notes
-        -----
-        - Migrated from HourlyProfile.validate_hours for centralized validation.
-        - Raises ValueError if any profile is missing required hours or contains invalid hour keys.
-
-        Returns
-        -------
-        SUEWSConfig
-            The validated SUEWSConfig instance.
-
-        Raises
-        ------
-        ValueError
-            If any hourly profile is missing required hours, contains invalid hour keys,
-            or has hours outside the 1-24 range.
-        """
-        from ..validation.rules.hard_invariants import is_modelled_irrigation_active
-
-        physics = getattr(getattr(self, "model", None), "physics", None)
-        snow_code = resolve_snow_use_code(getattr(physics, "snow_use", None))
-        snow_active = snow_code is None or snow_code != 0
-        em_code = resolve_emissions_code(physics)
-        emissions_active = is_anthropogenic_emissions_active(em_code)
-        water_use = getattr(physics, "water_use", None) if physics is not None else None
-
-        for site_index, site in enumerate(self.sites):
-            site_name = getattr(site, "name", f"Site {site_index + 1}")
-            findings: list[RuleFinding] = []
-            props = site.properties
-            for name, profile, days in self._hourly_profiles(props):
-                if name.startswith("snow."):
-                    # snow_block_present owns absent snow profiles (matches emissions_rules).
-                    if profile is None:
-                        continue
-                    active = snow_active and site_non_water_active(props.land_cover)
-                elif name.startswith("irrigation."):
-                    active = is_modelled_irrigation_active(water_use, props.irrigation)
-                else:
-                    active = emissions_active
-                profile_errors, canonical = check_hourly_profile(
-                    site_name, name, days, active=active, em_code=em_code
-                )
-                findings.extend(
-                    RuleFinding(
-                        rule_id="hourly_profile_complete",
-                        code=code,
-                        message=msg,
-                        path=f"sites[{site_index}].properties.{name}",
-                        site_index=site_index,
+        self._raise_refusals("hourly_profile_complete")
+        for site in self.sites:
+            for _, profile, days in self._hourly_profiles(site.properties):
+                for day, hours in (days or {}).items():
+                    _write_step_keys(
+                        profile, day, hours, normalise_hourly_profile_mapping
                     )
-                    for code, msg in profile_errors
-                )
-                for day, values in canonical.items():
-                    if list(values) != list(days[day]):
-                        setattr(profile, day, values)
-            if findings:
-                raise StructuredRuleError(findings, separator="\n")
         return self
 
     @staticmethod
     def _hourly_profiles(props):
-        """Pair live profiles with their primitive day mappings for both checks."""
+        """Pair live profiles with their primitive day mappings."""
         for path, names in PROFILES.items():
             owner = props
             for part in path.split("."):
@@ -6404,250 +5825,34 @@ class SUEWSConfig(DataModelBase):
 
     @model_validator(mode="after")
     def validate_ten_minute_profile_keys(self) -> "SUEWSConfig":
-        """Validate and normalise 10-minute STEBBS profile keys across all sites.
+        """Refuse unusable steps of 10-minute profiles and write them as "1" to "144".
 
-        Enforces canonical ``"1"``..``"144"`` key normalisation and rejects
-        malformed, out-of-range, or colliding keys on live ``TenMinuteProfile``
-        instances (including post-construction in-place mutations) before
-        serialisation, YAML export, or engine handoff.
-
-        Returns
-        -------
-        SUEWSConfig
-            The validated SUEWSConfig instance.
-
-        Raises
-        ------
-        ValueError
-            If any 10-minute profile contains a non-mapping day profile, a
-            malformed or out-of-range key, or colliding canonical keys.
+        The rule ``ten_minute_profile_keys`` judges them, also where STEBBS is
+        off. A profile changed after loading may carry its steps as numbers.
         """
-        for site_index, site in enumerate(self.sites):
-            site_name = getattr(site, "name", f"Site {site_index + 1}")
-            findings: list[RuleFinding] = []
-
+        self._raise_refusals("ten_minute_profile_keys")
+        for site in self.sites:
             for section, field in TEN_MINUTE_PROFILE_PATHS:
-                block = getattr(site.properties, section, None)
-                profile = getattr(block, field, None)
-                profile_name = f"{section}.{field}"
-                if profile is None:
-                    continue
-
-                for day_type in ("working_day", "holiday"):
-                    day_profile = (
-                        profile.get(day_type)
+                profile = getattr(getattr(site.properties, section, None), field, None)
+                for day in DAYS:
+                    steps = (
+                        profile.get(day)
                         if isinstance(profile, dict)
-                        else getattr(profile, day_type, None)
+                        else getattr(profile, day, None)
                     )
-                    if day_profile is None:
-                        continue
-
-                    normalised, error = stebbs_checks.check_ten_minute_keys(
-                        day_profile, f"{site_name}: {profile_name}.{day_type}"
+                    _write_step_keys(
+                        profile, day, steps, normalise_ten_minute_profile_mapping
                     )
-                    if error:
-                        findings.append(
-                            RuleFinding(
-                                rule_id="ten_minute_profile_keys",
-                                code="profile.bad_keys",
-                                message=error,
-                                path=f"{profile_name}.{day_type}",
-                                site_index=site_index,
-                            )
-                        )
-                        continue
-
-                    if (
-                        normalised != day_profile
-                        or list(normalised.keys()) != list(day_profile.keys())
-                    ):
-                        if isinstance(profile, dict):
-                            profile[day_type] = normalised
-                        else:
-                            setattr(profile, day_type, normalised)
-
-            if findings:
-                raise StructuredRuleError(findings, separator="\n")
-
         return self
 
-    @model_validator(mode="after")
-    def validate_dls_parameters(self) -> "SUEWSConfig":
-        """
-        Validate daylight saving time (DLS) parameters across all sites.
+    def _raise_refusals(self, *rule_ids: str) -> None:
+        """Raise what the catalogue rules *rule_ids* refuse in this configuration."""
+        # Lazy: the catalogue imports the data model.
+        from ..validation.model_judge import judge_model
 
-        This validator performs the following checks for each site:
-
-        1. Consistency: Ensures that both `startdls` and `enddls` are either set or both None.
-           Raises an error if only one is set.
-
-        2. Leap year validation: Checks that the day-of-year (DOY) values for `startdls` and `enddls`
-           do not exceed 365 for non-leap years or 366 for leap years. Raises an error if invalid.
-
-        3. Informational comparison: If latitude, longitude, and simulation year are available,
-           compares user-provided DLS values with those calculated for the site's location and year.
-           Adds informational messages if they differ.
-
-        These checks help ensure correct DLS configuration, especially when running Phase C
-        standalone or loading YAML directly via `SUEWSConfig.from_yaml()`.
-
-        Returns
-        -------
-        SUEWSConfig
-            The validated SUEWSConfig instance.
-
-        Raises
-        ------
-        ValueError
-            If DLS parameters are inconsistent or out of valid range for the simulation year.
-
-        Notes
-        -----
-        - Leap year is determined from `model.control.start_time`.
-        - Informational messages are added to the validation summary if user values differ from calculated values.
-        """
-        # Initialize validation summary if not already present
-        if not hasattr(self, "_validation_summary"):
-            self._validation_summary = {
-                "total_warnings": 0,
-                "sites_with_issues": [],
-                "issue_types": set(),
-                "yaml_path": getattr(self, "_yaml_path", None),
-                "detailed_messages": [],
-                "info_messages": [],
-            }
-
-        # Get simulation year from model.control.start_time
-        try:
-            year = int(str(self.model.control.start_time)[:4])
-        except (AttributeError, ValueError, IndexError):
-            year = None  # Cannot determine year, skip leap year check
-
-        is_leap = calendar.isleap(year) if year else None
-        max_doy = 366 if (is_leap or year is None) else 365
-
-        errors = []
-
-        for site_index, site in enumerate(self.sites):
-            # Get site name (Site class has name field with default "test site")
-            site_name = getattr(site, "name", f"Site {site_index + 1}")
-
-            if not (site.properties and site.properties.anthropogenic_emissions):
-                continue
-
-            anthro = site.properties.anthropogenic_emissions
-
-            # Extract values (handle RefValue wrapper)
-            startdls_val = (
-                anthro.startdls.value
-                if hasattr(anthro.startdls, "value")
-                else anthro.startdls
-            )
-            enddls_val = (
-                anthro.enddls.value
-                if hasattr(anthro.enddls, "value")
-                else anthro.enddls
-            )
-
-            # 1. Consistency check + 2. Leap year refinement via shared kernel
-            from ..validation.rules.hard_invariants import check_dls_doy_pair
-            from .human_activity import coerce_integer_doy_scalar
-
-            dls_violations, half_configured, _, _ = check_dls_doy_pair(
-                startdls_val,
-                enddls_val,
-                model_year=year,
-                site_name=site_name,
-                coerce_doy=coerce_integer_doy_scalar,
-            )
-            if half_configured:
-                errors.append(
-                    f"{site_name}: startdls and enddls must both be set or both be None. "
-                    "Cannot have only one parameter set."
-                )
-                continue  # Skip other checks if inconsistent
-
-            # If both None, skip remaining checks
-            if startdls_val is None and enddls_val is None:
-                continue
-
-            errors.extend(v.message for v in dls_violations)
-
-            # 3. Compare user values with calculated DLS values (informational only)
-            # Get latitude and longitude for DLS calculation
-            try:
-                lat_val = (
-                    site.properties.lat.value
-                    if hasattr(site.properties.lat, "value")
-                    else site.properties.lat
-                )
-                lng_val = (
-                    site.properties.lng.value
-                    if hasattr(site.properties.lng, "value")
-                    else site.properties.lng
-                )
-
-                if lat_val is not None and lng_val is not None and year:
-                    # Import DLSCheck dynamically to avoid circular imports
-                    from ..validation.core.yaml_helpers import (
-                        DLSCheck,
-                        resolve_dst_schedule,
-                    )
-
-                    # Calculate what DLS values should be
-                    dls = DLSCheck(lat=lat_val, lng=lng_val, year=year)
-                    schedule = resolve_dst_schedule(dls)
-                    calculated_start = schedule.start
-                    calculated_end = schedule.end
-
-                    if schedule.has_multiple_periods:
-                        info_msg = (
-                            f"{site_name}: Cannot compare DLS values automatically "
-                            f"because {schedule.describe_multiple_periods(year)}, which "
-                            "cannot be represented by a single startdls/enddls pair."
-                        )
-                        self._validation_summary["detailed_messages"].append(info_msg)
-                        self._validation_summary["info_messages"].append(info_msg)
-                    elif schedule.has_non_hourly_dst:
-                        info_msg = (
-                            f"{site_name}: Cannot compare DLS values automatically "
-                            f"because {schedule.describe_non_hourly_dst(year)}, whereas "
-                            "SUEWS startdls/enddls assumes a 1-hour DST shift."
-                        )
-                        self._validation_summary["detailed_messages"].append(info_msg)
-                        self._validation_summary["info_messages"].append(info_msg)
-                    else:
-                        # Kernel shared with the catalogue rule
-                        # `dls_schedule_mismatch` (one message per field).
-                        for _, info_msg in check_dls_schedule_mismatch(
-                            startdls_val,
-                            enddls_val,
-                            calculated_start=calculated_start,
-                            calculated_end=calculated_end,
-                            lat=lat_val,
-                            lng=lng_val,
-                            site_name=site_name,
-                        ):
-                            self._validation_summary["detailed_messages"].append(
-                                info_msg
-                            )
-                            self._validation_summary["info_messages"].append(info_msg)
-                elif lat_val is not None and lng_val is not None:
-                    info_msg = (
-                        f"{site_name}: Cannot compare DLS values because simulation year "
-                        f"is not specified. Consider setting model.control.start_time."
-                    )
-                    self._validation_summary["info_messages"].append(info_msg)
-
-            except (AttributeError, TypeError, ImportError):
-                # Cannot calculate DLS, skip comparison
-                pass
-
-        # Raise errors if any
-        if errors:
-            raise ValueError("\n".join(errors))
-
-        return self
+        findings = judge_model(self, rule_ids)
+        if findings:
+            raise StructuredRuleError(findings, separator="\n")
 
     @classmethod
     def _validate_raw_mapping(cls, config_data: dict) -> "SUEWSConfig":
@@ -7224,7 +6429,12 @@ class SUEWSConfig(DataModelBase):
                 probe = cls.model_construct(
                     model=Model.model_construct(physics=soil_physics), sites=soil_sites,
                 )
-                probe._validate_soil_observation()
+                # Lazy: the catalogue imports the data model.
+                from ..validation.model_judge import judge_model
+
+                findings = judge_model(probe, ("soil_observation_consistency",))
+                if findings:
+                    raise StructuredRuleError(findings)
             logger_supy.info("Optional validation disabled; mandatory soil observation checks retained.")
             return cls.model_construct(**config_data)
 

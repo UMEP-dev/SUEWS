@@ -1,7 +1,7 @@
 {
   "description": "AST inventory at 674dd36cb211933ee850de9c86b4fc93b3a83c7b. D1 includes switch-gated presence/finiteness; partial delegation stays pending. Engine keys cover direct boundary calls and every inline raise site (including aggregate raises), not approximate transitive leaf counts. See check_model_validator_delegation.py for ratchet maintenance.",
   "source_revision": "674dd36cb211933ee850de9c86b4fc93b3a83c7b",
-  "pending_ceiling": 30,
+  "pending_ceiling": 23,
   "entries": {
     "config.py:SUEWSConfig._bind_scheme_owner_refs": {
       "status": "out_of_scope:setter",
@@ -22,10 +22,6 @@
     "config.py:SUEWSConfig._reject_unknown_top_level_keys": {
       "status": "out_of_scope:single_field",
       "reason": "Rejects unknown root keys."
-    },
-    "config.py:SUEWSConfig._validate_soil_observation": {
-      "status": "delegates:soil_observation_consistency",
-      "reason": "Shares check_soil_observation with the catalogue."
     },
     "config.py:SUEWSConfig.set_default_vegetation_albedo": {
       "status": "out_of_scope:setter",
@@ -48,28 +44,9 @@
       "status": "delegates:deciduous_porosity_range",
       "reason": "Shares check_deciduous_porosity_range with the catalogue."
     },
-    "config.py:SUEWSConfig.validate_dls_parameters": {
-      "status": "pending",
-      "reason": "Partly delegates to geographic via check_dls_doy_pair; computed timezone schedule comparisons remain.",
-      "pr_slice": "P3a"
-    },
     "config.py:SUEWSConfig.validate_hourly_profile_hours": {
-      "status": "pending",
-      "reason": "Active-scheme hourly/day-night profile completeness, null slots and key normalisation.",
-      "pr_slice": "P7"
-    },
-    "config.py:SUEWSConfig.validate_irrigation_parameters": {
-      "status": "pending",
-      "reason": "Partly delegates to irrigation via check_irrigation_doy_pair; active-scheme integer DOY/range checks run before that kernel.",
-      "pr_slice": "P3b"
-    },
-    "config.py:SUEWSConfig.validate_model_output_config": {
-      "status": "delegates:output_frequency_timestep",
-      "reason": "Shares check_output_frequency_timestep with the catalogue."
-    },
-    "config.py:SUEWSConfig.validate_model_output_timestamp_reference": {
-      "status": "delegates:output_daylight_timezone",
-      "reason": "Shares check_output_daylight_timezone with the catalogue."
+      "status": "delegates:hourly_profile_complete",
+      "reason": "Asks the catalogue rule (model_judge), then writes the hours in canonical form."
     },
     "config.py:SUEWSConfig.validate_model_radiation_method": {
       "status": "delegates:net_radiation_observed_ldown_sample_forcing",
@@ -153,10 +130,6 @@
       "reason": "Residual SDD scalar validation needs reads-based hold-back.",
       "pr_slice": "P8"
     },
-    "engine:self._validate_soil_observation": {
-      "status": "delegates:soil_observation_consistency",
-      "reason": "Shares check_soil_observation with the catalogue."
-    },
     "engine:self._validate_storage": {
       "status": "delegates:dyohm_storage_inputs",
       "reason": "Shares check_dyohm_storage_inputs and check_dyohm_storage_net_radiation (option_dependencies) with the catalogue."
@@ -203,32 +176,13 @@
       "status": "delegates:deciduous_porosity_range",
       "reason": "Shares check_deciduous_porosity_range with the catalogue."
     },
-    "engine:self.validate_dls_parameters": {
-      "status": "pending",
-      "reason": "Partly delegates to geographic via check_dls_doy_pair; computed timezone schedule comparisons remain.",
-      "pr_slice": "P3a"
-    },
-    "engine:self.validate_doy_parameters": {
-      "status": "pending",
-      "reason": "Residual integer DOY checks and partial irrigation kernel delegation.",
-      "pr_slice": "P8"
-    },
     "engine:self.validate_hourly_profile_hours": {
-      "status": "pending",
-      "reason": "Active-scheme hourly/day-night profile completeness, null slots and key normalisation.",
-      "pr_slice": "P7"
+      "status": "delegates:hourly_profile_complete",
+      "reason": "Asks the catalogue rule (model_judge), then writes the hours in canonical form."
     },
     "engine:self.validate_land_cover_fractions": {
       "status": "delegates:land_cover",
       "reason": "Shares check_land_cover_fraction_sum with the land_cover catalogue rule."
-    },
-    "engine:self.validate_model_output_config": {
-      "status": "delegates:output_frequency_timestep",
-      "reason": "Shares check_output_frequency_timestep with the catalogue."
-    },
-    "engine:self.validate_model_output_timestamp_reference": {
-      "status": "delegates:output_daylight_timezone",
-      "reason": "Shares check_output_daylight_timezone with the catalogue."
     },
     "engine:self.validate_non_null_ref_values": {
       "status": "pending",
@@ -264,9 +218,8 @@
       "pr_slice": "P4"
     },
     "engine:self.validate_ten_minute_profile_keys": {
-      "status": "pending",
-      "reason": "Profile-key validation is single-field in the model; its engine call still needs reads-based hold-back under D2.",
-      "pr_slice": "P8"
+      "status": "delegates:ten_minute_profile_keys",
+      "reason": "Asks the catalogue rule (model_judge), then writes the steps in canonical form."
     },
     "engine:self.validate_water_distributions": {
       "status": "delegates:water_distribution_routing",

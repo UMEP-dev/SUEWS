@@ -4296,14 +4296,14 @@ def test_dls_consistency_validation_in_suews_config():
     config_data["sites"][0]["properties"]["anthropogenic_emissions"]["enddls"] = None
     with pytest.raises(ValidationError) as exc_info:
         SUEWSConfig(**config_data)
-    assert "must both be set or both be None" in str(exc_info.value)
+    assert "Only startdls is set while enddls is missing" in str(exc_info.value)
 
     # Test 4: Only enddls set - ERROR
     config_data["sites"][0]["properties"]["anthropogenic_emissions"]["startdls"] = None
     config_data["sites"][0]["properties"]["anthropogenic_emissions"]["enddls"] = 303
     with pytest.raises(ValidationError) as exc_info:
         SUEWSConfig(**config_data)
-    assert "must both be set or both be None" in str(exc_info.value)
+    assert "Only enddls is set while startdls is missing" in str(exc_info.value)
 
 
 def test_dls_leap_year_validation_in_suews_config():

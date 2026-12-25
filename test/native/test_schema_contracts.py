@@ -640,7 +640,7 @@ def _make_dls_spec(
     else:
         suffix = f"[paired_with_{given}]"
         method = f"{given} is given"
-        pattern = r"must both be set or both be None"
+        pattern = rf"Only {given} is set while {missing} is missing or null"
 
     return RequiredRuleSpec(
         case_id=f"AnthropogenicEmissions.{missing}{suffix}",

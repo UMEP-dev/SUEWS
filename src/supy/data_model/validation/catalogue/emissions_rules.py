@@ -63,7 +63,8 @@ def _result(site, path, message, code, *, fix=None):
     )
 
 
-def _profile(raw, path):
+def _profile(raw, path, *, as_typed=False):
+    """Return the days of a profile, text turned into numbers unless *as_typed*."""
     if raw is None:
         return None
     if not isinstance(raw, Mapping):
@@ -79,7 +80,7 @@ def _profile(raw, path):
     days = {}
     for day in DAYS:
         slots = raw.get(day)
-        if isinstance(slots, Mapping):
+        if isinstance(slots, Mapping) and not as_typed:
             slots = {
                 key: model_number(val) if isinstance(val, str) else val
                 for key, val in slots.items()
@@ -93,7 +94,7 @@ def _fraction(site, name):
     return surface_fraction(surface) if surface is not None else None
 
 
-def _profiles(view, site, *, emissions_only=False, blocked=()):
+def _profiles(view, site, *, emissions_only=False, blocked=(), as_typed=False):
     method = resolve_emissions_code(view.physics.raw)
     for owner, fields in PROFILES.items():
         if (site.index, owner) in blocked:
@@ -130,7 +131,7 @@ def _profiles(view, site, *, emissions_only=False, blocked=()):
                 continue
             if not active and not raw:
                 continue
-            yield path, _profile(raw, path), active
+            yield path, _profile(raw, path, as_typed=as_typed), active
 
 
 def _hourly_errors(view, site, path, days, active):
@@ -151,10 +152,11 @@ def _hourly_errors(view, site, path, days, active):
 
 
 def _when_hourly(view):
+    # Text counts as malformed here, because a built model does not convert it.
     return any(
         active or _hourly_errors(view, site, path, days, active)
         for site in view.sites
-        for path, days, active in _profiles(view, site)
+        for path, days, active in _profiles(view, site, as_typed=True)
     )
 
 
@@ -209,7 +211,10 @@ def validate_hourly_profile_complete(context):
         _result(site, path, error, code)
         for site in context.view.sites
         for path, days, active in _profiles(
-            context.view, site, blocked=context.blocked_instances
+            context.view,
+            site,
+            blocked=context.blocked_instances,
+            as_typed=context.model is not None,
         )
         for code, error in _hourly_errors(context.view, site, path, days, active)
     ]

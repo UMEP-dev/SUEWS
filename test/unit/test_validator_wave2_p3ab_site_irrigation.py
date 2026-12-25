@@ -17,6 +17,7 @@ import yaml
 from supy import validate_config
 from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.validation.catalogue import RulesRegistry, ValidationContext
+from supy.data_model.validation.model_judge import judge_model
 from supy.data_model.validation.rules.site_kernels import (
     FIELD_MISSING,
     FIELD_NO_VALUE,
@@ -374,9 +375,9 @@ def test_dls_rule_leaves_invalid_pair_to_geographic():
 def _model_irrigation_errors(data: dict[str, Any]) -> list[str]:
     config = SUEWSConfig.model_validate(copy.deepcopy(data))
     return [
-        issue["error_text"]
-        for issue in config._iter_active_irrigation_issues()
-        if "irrigation" in issue["path"]
+        finding.message
+        for finding in judge_model(config, ("irrigation_engine_inputs_present",))
+        if "irrigation" in finding.path
     ]
 
 

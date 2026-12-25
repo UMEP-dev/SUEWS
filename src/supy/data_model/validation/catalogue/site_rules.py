@@ -1043,7 +1043,7 @@ def validate_site_scheme_scalars_present(
 
 
 def _start_year(view: TypedConfigView) -> int | None:
-    """Read the model year exactly as ``validate_dls_parameters`` does."""
+    """Read the model year as an integer, or none."""
     if view.start_time is None:
         return None
     try:

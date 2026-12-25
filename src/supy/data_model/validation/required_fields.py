@@ -34,8 +34,8 @@ This module contains:
   listed there.
 - The snow and modelled-irrigation tables (``SNOW_*``, ``IRRIGATION_*``),
   mirroring the engine bridge's own requirements (gh#2309), consumed by the
-  catalogue rule ``snow_engine_inputs_present`` and by
-  ``SUEWSConfig._iter_active_irrigation_issues``.
+  catalogue rules ``snow_engine_inputs_present`` and
+  ``irrigation_engine_inputs_present``.
 - The thermal-layer and initial-temperature constants (``THERMAL_LAYER_*``,
   ``EHC_STORAGE_HEAT_METHOD``), mirroring the engine bridge (gh#2309),
   consumed by ``SUEWSConfig._iter_active_thermal_issues``.
@@ -44,9 +44,9 @@ This module contains:
   ``SUEWSConfig._iter_active_facet_soil_issues``.
 - The ``DAY_PROFILE_*`` tables, the anthropogenic ``DayProfile`` fields
   with the methods under which the engine bridge reads each (gh#2309),
-  consumed by ``SUEWSConfig._iter_active_day_profile_null_issues``, and
-  ``HOURLY_PROFILE_NULL_SLOT_DIGITS``, consumed by
-  ``SUEWSConfig.validate_hourly_profile_hours``.
+  consumed by the catalogue rule ``active_scheme_nulls``, and
+  ``HOURLY_PROFILE_NULL_SLOT_DIGITS``, consumed by the rule
+  ``hourly_profile_complete``.
 - ``WATER_DISTRIBUTION_REQUIRED``, the destinations each surface must route
   water to, consumed by ``WaterDistribution.validate_distribution``. A failure
   there raises a validation error when a configuration loads, matching the
@@ -54,13 +54,10 @@ This module contains:
 - ``DOC_REQUIRED_WHEN``, which maps a model class name to a reader-facing
   description of when each field is required. This is consumed by the
   documentation generator. Most entries are derived from the constants above;
-  the ``AnthropogenicEmissions`` entry mirrors the DLS checks in
-  ``SUEWSConfig.validate_model_output_timestamp_reference`` and
-  ``SUEWSConfig.validate_dls_parameters``, and the ``IrrigationParams``
-  entry mirrors the scheme-gated irrigation-window check enforced by both
-  ``SUEWSConfig.validate_irrigation_parameters`` / ``validate_doy_parameters``
-  and the rule catalogue (``validation.catalogue.other_rules``) via
-  ``validation.rules.hard_invariants``.
+  the ``AnthropogenicEmissions`` entry mirrors the catalogue rules
+  ``output_daylight_timezone`` and ``geographic``, and the
+  ``IrrigationParams`` entry mirrors the scheme-gated irrigation window of the
+  rule ``irrigation`` (``validation.catalogue.other_rules``).
 - ``STEBBS_SHADING_REQUIRED_MODES`` and ``stebbs_shading_requirements``,
   which share shading requirements across parameter models, full
   configurations and raw YAML diagnostics.
@@ -593,7 +590,7 @@ SOIL_REQUIRED: RequirementTable = {
         "Add saturated hydraulic conductivity of the soil layer in mm s-1",
     ),
 }
-# Enforced unconditionally by SUEWSConfig._validate_soil_observation when
+# Enforced unconditionally by the rule soil_observation_consistency when
 # observed soil moisture is selected.
 SOIL_OBSERVED_REQUIRED: tuple[str, ...] = ("soil_field_capacity",)
 
@@ -773,9 +770,9 @@ def _biogenic_co2_conditions(present: str, respiration_present: str) -> dict[str
     }
 
 
-# Mirrors two SUEWSConfig validators: validate_model_output_timestamp_reference
-# rejects a daylight output clock unless both ends of the DLS window are
-# supplied, and validate_dls_parameters rejects a window with only one end.
+# Mirrors two catalogue rules: output_daylight_timezone rejects a daylight
+# output clock unless both ends of the DLS window are supplied, and geographic
+# rejects a window with only one end.
 _DAYLIGHT_OUTPUT = (
     "saved output uses the daylight-saving clock "
     "(``model.control.output.timestamp_reference: daylight``)"

@@ -901,7 +901,7 @@ def check_soil_observation(
     list of tuple of (int or None, str)
         ``(site index, finding)`` in model order: the first finding of each
         site, then (only when every site passes) the cross-site finding with
-        site index None. ``SUEWSConfig`` raises the first of these.
+        site index None.
     """
     findings: list[tuple[int | None, str]] = []
     signatures: list[tuple[float, float, float, float]] = []

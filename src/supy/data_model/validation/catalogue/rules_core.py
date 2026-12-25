@@ -2495,7 +2495,8 @@ class RulesRegistry:
         merged: dict[str, RuleMetadata] = dict(STATIC_RULE_CATALOGUE)
         merged.update(cls.rule_metadata)
         for rule_id in cls.rules:
-            merged.setdefault(rule_id, RuleMetadata(rule_id=rule_id))
+            if rule_id not in merged:
+                merged[rule_id] = RuleMetadata(rule_id=rule_id)
         return MappingProxyType(merged)
 
     def ordered_rule_items(self):

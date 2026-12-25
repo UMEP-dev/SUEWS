@@ -1101,7 +1101,7 @@ def test_schema_dev17_migration_normalises_and_enforces_nonleap(
     assert migrated["sites"][0]["properties"]["irrigation"]["ie_start"] == 120
 
     # Non-leap-year (2023) dev16->dev17, dev17->dev17, and upgrade_yaml reject startdls=366
-    # (matching SUEWSConfig.validate_dls_parameters) while still accepting ie_end=366.
+    # (matching the validator rule geographic) while still accepting ie_end=366.
     nonleap_dev16 = _configure_site_dls(
         sample_config_dict,
         year=2023,

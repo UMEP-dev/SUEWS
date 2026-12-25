@@ -72,15 +72,15 @@ def validate_parameter_completeness(self) -> "SUEWSConfig":
 
 ```python
 @model_validator(mode="after")
-def validate_model_output_config(self) -> "SUEWSConfig":
-    """Validate output configuration, especially frequency vs timestep."""
+def validate_parameter_completeness(self) -> "SUEWSConfig":
+    """Asks the catalogue rules output_frequency_timestep and output_daylight_timezone."""
 ```
 
-**Function**: Output file format and frequency validation  
+**Function**: Output frequency and output clock  
 **Validates**:
 - Output frequency must be positive
 - Frequency must be multiple of simulation timestep
-- Valid output group combinations
+- A daylight-saving output clock needs both `startdls` and `enddls`
 
 ### 3. Radiation Method Compatibility
 
@@ -415,7 +415,7 @@ def convert_keys_to_str(cls, v: Dict) -> Dict[str, float]:
 
 **Field Constraints** (`human_activity.py`): DOY range [1, 366], allows None
 
-**Cross-Model Validator** (`config.py:validate_dls_parameters`): Multi-level validation with error and informational reporting
+**Catalogue rules** (`geographic` and `dls_schedule_mismatch`, asked by `config.py:validate_parameter_completeness`): Multi-level validation with error and informational reporting
 
 **Validation Layers**:
 

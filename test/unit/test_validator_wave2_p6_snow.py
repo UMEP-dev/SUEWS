@@ -258,7 +258,9 @@ def test_what_is_emptied_in_memory_is_reported_by_one_rule(path):
         site.properties.snow.snow_profile_24hr = None
     with pytest.raises(ValueError) as exc:
         cfg.validate_for_engine()
-    assert [(f.rule_id, f.path) for f in exc.value.findings] == [(BLOCK, path)]
+    assert [(f.rule_id, f.path) for f in exc.value.findings] == [
+        (BLOCK, f"sites[0].properties.{path}")
+    ]
 
 
 def test_a_missing_input_is_reported_at_its_own_site():

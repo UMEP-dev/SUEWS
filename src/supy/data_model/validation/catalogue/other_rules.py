@@ -1146,7 +1146,7 @@ def validate_geographic_parameters(context) -> List[ValidationResult]:
                     parameter="lat",
                     site_index=site_idx,
                     site_gridid=site_gridid,
-                    message="Latitude is missing or null",
+                    message="Required field 'lat' is missing or null",
                     suggested_value="Set latitude value between -90 and 90 degrees",
                 )
             )
@@ -1188,7 +1188,7 @@ def validate_geographic_parameters(context) -> List[ValidationResult]:
                     parameter="lng",
                     site_index=site_idx,
                     site_gridid=site_gridid,
-                    message="Longitude is missing or null",
+                    message="Required field 'lng' is missing or null",
                     suggested_value="Set longitude value between -180 and 180 degrees",
                 )
             )
@@ -1230,7 +1230,7 @@ def validate_geographic_parameters(context) -> List[ValidationResult]:
                     parameter="timezone",
                     site_index=site_idx,
                     site_gridid=site_gridid,
-                    message="Timezone is missing or null",
+                    message="Required field 'timezone' is missing or null",
                     suggested_value=(
                         "Set the fixed standard-time UTC offset in hours "
                         "(for example, 0 for UTC or 1 for CET)"

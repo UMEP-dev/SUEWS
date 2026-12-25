@@ -812,6 +812,10 @@ def validate_rsl_building_frontal_area(context) -> list[ValidationResult]:
     view = getattr(context, "view", None) or TypedConfigView.from_mapping(
         context.yaml_data
     )
+    if context.model is not None and "roughness_sublayer" not in getattr(
+        context.model.model.physics, "model_fields_set", ()
+    ):
+        return []  # the default of the model, which its user did not choose
     rsl_code = _explicit_physics_code(view, "roughness_sublayer")
     results: list[ValidationResult] = []
     for site in view.sites:

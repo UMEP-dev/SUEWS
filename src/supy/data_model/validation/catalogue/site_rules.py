@@ -366,9 +366,6 @@ def validate_site_required_scheme_fields(
         land_cover = _land_cover_fractions(props)
         required = site_required_field_names(
             roughness_in_active=roughness_in_active,
-            # Dedicated catalogue rules own these blocks and their severity.
-            spartacus_active=False,
-            vertical_layers_active=False,
             non_water_active=site_non_water_active(land_cover),
             runoff_to_water_active=site_runoff_to_water_active(land_cover),
         )
@@ -1021,7 +1018,11 @@ def validate_site_scheme_scalars_present(
         for name in active:
             if name == "lambda_c" and activity.sh_code in DYOHM_BUILDING_METHODS:
                 continue
-            value = _field_value(props, "site", name, integer=name == "n_buildings")
+            value = (
+                unwrap_entry(props.get(name))
+                if site.live
+                else _field_value(props, "site", name, integer=name == "n_buildings")
+            )
             if value is _UNCOERCIBLE or (
                 value is None and name in _REQUIRED_FIELD_SCALARS
             ):

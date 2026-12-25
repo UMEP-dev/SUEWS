@@ -160,7 +160,7 @@ ACCEPT_UNREAD_ENTRY = [
 
 # (case id, anchor, path, label) -- an explicit null is refused, omission keeps
 # the default. Land-cover tsfc is non-Optional at the model schema level;
-# tin and facet tsfc remain Optional and are gated by _iter_active_thermal_issues.
+# tin and facet tsfc remain Optional and are gated by ehc_facet_inputs_present.
 REJECT_NULL_INIT = [
     ("ohm-paved-tsfc", BASELINE, f"{INIT}.paved.tsfc", "initial_states.paved.tsfc"),
     ("dyohm-water-tsfc", DYOHM, f"{INIT}.water.tsfc", "initial_states.water.tsfc"),

@@ -11,7 +11,6 @@ no layer uses.
 
 from __future__ import annotations
 
-from dataclasses import replace
 from functools import reduce
 import re
 from typing import TYPE_CHECKING, Any
@@ -68,13 +67,15 @@ def _write(site: Site, path: str, value: float) -> Any:
 
 
 def _apply(ctx: ResolutionContext) -> RelationOutcome:
-    from .config import _layer_site  # ruff: ignore[import-outside-top-level]
+    # Lazy: the catalogue imports the data model.
+    from ..validation.catalogue.spartacus_ehc_rules import layer_site
+    from ..validation.model_judge import model_context
 
     derived: list[DerivedValue] = []
-    for index, site in enumerate(ctx.config.sites):
-        inputs = replace(
-            _layer_site(site, index), user_set_paths=ctx.provenance.user_set_paths
-        )
+    view = model_context(ctx.config, ("building_facet_water_agree",)).view
+    for site_view in view.sites:
+        index, site = site_view.index, ctx.config.sites[site_view.index]
+        inputs = layer_site(site_view, user_set_paths=ctx.provenance.user_set_paths)
         prefix = f"sites[{index}]."
         for field in FACET_WATER_FIELDS:
             settled = settle(inputs, field)

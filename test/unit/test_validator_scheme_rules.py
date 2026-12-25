@@ -1,0 +1,128 @@
+"""Building layers and combinations of schemes: one judge everywhere.
+
+The report, the loader and the engine handoff ask the same catalogue rules, so
+each fault below is refused by all three, with the words and place of the rule.
+"""
+
+from edited_sample import sample_with
+import pytest
+
+from supy import validate_config
+from supy.data_model.core.config import SUEWSConfig
+
+pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
+
+SITE = "sites[0].properties"
+LAYERS = f"{SITE}.vertical_layers"
+PHYSICS = "model.physics"
+SPARTACUS = {f"{PHYSICS}.net_radiation": {"spartacus": {"ldown": "air"}}}
+EHC = {f"{PHYSICS}.storage_heat": "ehc"}
+
+DYOHM = {
+    f"{PHYSICS}.storage_heat": "dyohm_building",
+    f"{PHYSICS}.ohm_inc_qf": "exclude",
+    f"{SITE}.lambda_c": 1.2,
+}
+
+# schemes, faults, rule, and a part of its message
+REFUSED = {
+    "observed storage heat under SPARTACUS": (
+        {**SPARTACUS, **EHC},
+        {f"{PHYSICS}.storage_heat": "observed"},
+        "option_dependencies",
+        "StorageHeatMethod=0",
+    ),
+    "STEBBS heat without STEBBS storage heat": (
+        {f"{PHYSICS}.stebbs.enabled": True, **SPARTACUS, **EHC},
+        {f"{PHYSICS}.emissions": "stebbs"},
+        "option_dependencies",
+        "storage_heat",
+    ),
+    "no frontal area for the chosen roughness sublayer": (
+        {f"{PHYSICS}.roughness_sublayer": "variable"},
+        {f"{SITE}.land_cover.bldgs.faibldg": None},
+        "rsl_building_frontal_area",
+        "faibldg",
+    ),
+    "no material layers for DyOHM": (
+        DYOHM,
+        {f"{SITE}.land_cover.bldgs.thermal_layers.k": None},
+        "dyohm_storage_inputs",
+        "thermal_layers.k",
+    ),
+    "buildings above the layers": (
+        {**SPARTACUS, **EHC},
+        {f"{LAYERS}.height": [0.0, 10.0, 15.0, 20.0]},
+        "spartacus_geometry",
+        "bldgh",
+    ),
+    "too few layer fractions": (
+        {**SPARTACUS, **EHC},
+        {f"{LAYERS}.veg_ext": [0.5, 0.5]},
+        "vertical_layer_dimensions",
+        "veg_ext",
+    ),
+    "NaN in layers that no scheme reads": (
+        {},
+        {f"{LAYERS}.building_frac": [0.3, 0.3, float("nan")]},
+        "vertical_layer_dimensions",
+        "must be finite",
+    ),
+    "SPARTACUS streams": (
+        {**SPARTACUS, **EHC},
+        {f"{SITE}.spartacus.n_stream_lw_urban": 0},
+        "spartacus_inputs_present",
+        "n_stream_lw_urban",
+    ),
+    "material layers of a roof": (
+        {**SPARTACUS, **EHC},
+        {f"{LAYERS}.roofs[0].thermal_layers.k": None},
+        "ehc_facet_inputs_present",
+        "roofs[0].thermal_layers.k",
+    ),
+}
+
+
+def _set(config, path, value):
+    """Give the built *config* the value of *path*, past the checks of assignment."""
+    *way, name = path.replace("[", ".").replace("]", "").split(".")
+    owner = config
+    for step in way:
+        owner = owner[int(step)] if step.isdigit() else getattr(owner, step)
+    vars(owner)[name] = value
+
+
+@pytest.mark.parametrize("name", REFUSED)
+def test_report_loader_and_handoff_refuse_with_the_words_of_one_rule(name):
+    schemes, faults, rule, words = REFUSED[name]
+    errors = validate_config(sample_with({**schemes, **faults}), mode="dev").errors
+    assert [e.rule_id for e in errors] == [rule]
+    assert words in errors[0].message
+
+    with pytest.raises(ValueError) as refused:
+        SUEWSConfig.from_dict(sample_with({**schemes, **faults}))
+    assert words in str(refused.value)
+
+    config = SUEWSConfig.from_dict(sample_with(schemes))
+    config.validate_for_engine()
+    for path, value in faults.items():
+        _set(config, path, value)
+    with pytest.raises(ValueError) as refused:
+        config.validate_for_engine()
+    assert words in str(refused.value)
+
+
+def test_a_stability_scheme_that_does_not_fit_loads_but_does_not_run():
+    """The file can be opened and corrected in Python, as before."""
+    data = sample_with({
+        f"{PHYSICS}.roughness_sublayer": "variable",
+        f"{PHYSICS}.stability": "hoegstrom",
+    })
+    assert [e.rule_id for e in validate_config(data, mode="dev").errors] == [
+        "option_dependencies"
+    ]
+    config = SUEWSConfig.from_dict(data)
+    with pytest.raises(ValueError, match="needs stability CN98 or BH71"):
+        config.validate_for_engine()
+    config.model.physics.stability = "CN98"
+    config.validate_for_engine()

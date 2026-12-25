@@ -13,7 +13,7 @@ _NET = "model.physics.net_radiation"
 _STORAGE = "model.physics.storage_heat"
 
 
-def _inputs(site, *, states=False, user_set_paths=None):
+def layer_site(site, *, states=False, user_set_paths=None):
     """Adapt one site; ``states`` adds its ``initial_states`` block."""
     initial = None
     if states and site.raw.get("initial_states", {}) is not None:
@@ -23,7 +23,7 @@ def _inputs(site, *, states=False, user_set_paths=None):
         site.model_name,
         site.properties,
         initial,
-        strict=False,
+        strict=site.live,
         user_set_paths=user_set_paths,
     )
 
@@ -38,6 +38,7 @@ def _result(site, finding, category, *, layer_check=None):
         site_gridid=site.model_gridiv,
         message=finding.message,
         code=finding.code,
+        suggested_value=finding.fix,
         verdict="needs_input",
         _layer_check=layer_check,
     )
@@ -49,13 +50,25 @@ def _spartacus(view: TypedConfigView) -> bool:
 
 def _direct_albedo_on(view):
     return _spartacus(view) and any(
-        checks.direct_albedo_on(_inputs(site)) for site in view.sites
+        checks.direct_albedo_on(layer_site(site)) for site in view.sites
+    )
+
+
+def _reads_layers(view: TypedConfigView) -> bool:
+    return _spartacus(view) or view.physics.code("storage_heat", 1) == 5
+
+
+def check_layers(view: TypedConfigView) -> bool:
+    """Whether a scheme reads the layers, or a value in them is not finite."""
+    return _reads_layers(view) or any(
+        checks.layer_inputs(layer_site(site), active=False, spartacus=False)
+        for site in view.sites
     )
 
 
 def _check_parameters(view):
     return _spartacus(view) or any(
-        checks.spartacus_inputs(_inputs(site), active=False) for site in view.sites
+        checks.spartacus_inputs(layer_site(site), active=False) for site in view.sites
     )
 
 
@@ -70,7 +83,7 @@ def validate_dimensions(context):
     ehc = view.physics.code("storage_heat", 1) == 5
     results = []
     for site in view.sites:
-        inputs = _inputs(site, states=True)
+        inputs = layer_site(site, states=True)
         findings = checks.layer_inputs(inputs, active=sp or ehc, spartacus=sp)
         if (sp or ehc) and checks.valid_count(inputs.count):
             findings.extend(checks.dimensions(inputs, spartacus=sp))
@@ -123,7 +136,7 @@ def validate_spartacus_inputs(context):
     return [
         _result(site, finding, "PHYSICS")
         for site in view.sites
-        for finding in checks.spartacus_inputs(_inputs(site), active=_spartacus(view))
+        for finding in checks.spartacus_inputs(layer_site(site), active=_spartacus(view))
     ]
 
 
@@ -184,7 +197,7 @@ def validate_geometry(context):
             default=view.physics.stebbs_method_int in {1, 2},
         )
         for site in view.sites:
-            inputs = _inputs(site)
+            inputs = layer_site(site)
             findings = checks.layer_boundaries(inputs)
             findings.extend(checks.building_height(inputs, stebbs=enabled))
             findings.extend(checks.fractions(inputs))
@@ -196,10 +209,6 @@ def validate_geometry(context):
 
 def _stebbs(view: TypedConfigView) -> bool:
     return view.physics.stebbs_method in {1, 2}
-
-
-def _reads_layers(view: TypedConfigView) -> bool:
-    return _spartacus(view) or view.physics.code("storage_heat", 1) == 5
 
 
 def _warning(site, finding):
@@ -290,7 +299,7 @@ def validate_heights_agree(context):
         _warning(site, finding)
         for site in view.sites
         for finding in checks.height_agreement(
-            _inputs(site, user_set_paths=context.user_set_paths),
+            layer_site(site, user_set_paths=context.user_set_paths),
             layers=layers,
             stebbs=stebbs,
             spartacus=sp,
@@ -367,7 +376,7 @@ def validate_facet_water(context):
         _warning(site, finding)
         for site in context.view.sites
         for finding in water.unused_building_water(
-            _inputs(site, user_set_paths=context.user_set_paths)
+            layer_site(site, user_set_paths=context.user_set_paths)
         )
     ]
 
@@ -422,12 +431,12 @@ def validate_direct_albedo(context):
     return [
         _result(site, finding, "PHYSICS")
         for site in view.sites
-        for finding in checks.direct_albedo(_inputs(site, states=True))
+        for finding in checks.direct_albedo(layer_site(site, states=True))
     ]
 
 
 def _thermal_findings(view, site):
-    inputs = _inputs(site, states=True)
+    inputs = layer_site(site, states=True)
     sh = view.physics.code("storage_heat", 1)
     sp = _spartacus(view)
     yield from checks.temperatures(inputs, ehc=sh == 5, spartacus=sp)
@@ -439,7 +448,10 @@ def _thermal_findings(view, site):
         owner = issue["path"].split("/", 1)[1].replace("/", ".")
         owner = re.sub(r"\.(\d+)", r"[\1]", owner)
         yield checks.Finding(
-            f"{owner}.{issue['param']}", issue["error_text"], issue["code"]
+            f"{owner}.{issue['param']}",
+            issue["error_text"],
+            issue["code"],
+            fix=issue["fix"],
         )
 
 
@@ -560,7 +572,7 @@ def validate_thermal_layers_positive(context):
         _result(site, finding, "PHYSICS")
         for site in view.sites
         for finding in checks.layer_signs(
-            _inputs(site),
+            layer_site(site),
             code,
             spartacus_on=_spartacus(view),
             explicit_coupling=view.physics.code("ehc_surface_coupling", 1) == 0,

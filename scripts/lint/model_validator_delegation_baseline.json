@@ -1,7 +1,7 @@
 {
   "description": "AST inventory at 674dd36cb211933ee850de9c86b4fc93b3a83c7b. D1 includes switch-gated presence/finiteness; partial delegation stays pending. Engine keys cover direct boundary calls and every inline raise site (including aggregate raises), not approximate transitive leaf counts. See check_model_validator_delegation.py for ratchet maintenance.",
   "source_revision": "674dd36cb211933ee850de9c86b4fc93b3a83c7b",
-  "pending_ceiling": 23,
+  "pending_ceiling": 15,
   "entries": {
     "config.py:SUEWSConfig._bind_scheme_owner_refs": {
       "status": "out_of_scope:setter",
@@ -35,11 +35,6 @@
       "status": "delegates:vegetation_albedo_range",
       "reason": "Shares check_vegetation_albedo_range with the catalogue."
     },
-    "config.py:SUEWSConfig.validate_building_layers": {
-      "status": "pending",
-      "reason": "Layer dimensions, fractions, vegetation and SPARTACUS requirements.",
-      "pr_slice": "P3c"
-    },
     "config.py:SUEWSConfig.validate_deciduous_porosity_ranges": {
       "status": "delegates:deciduous_porosity_range",
       "reason": "Shares check_deciduous_porosity_range with the catalogue."
@@ -62,14 +57,12 @@
       "reason": "Checks the schema version and records compatibility warnings."
     },
     "config.py:SUEWSConfig.validate_scheme_gated_parameters": {
-      "status": "pending",
-      "reason": "Switch-gated physics, EHC, SPARTACUS, layer, site and profile requirements count under D1.",
-      "pr_slice": "P2-P7"
+      "status": "delegates:physics_scheme_fields_present",
+      "reason": "Asks the catalogue rules in SCHEME_INPUT_RULES (model_judge), then writes the accepted values as their field stores them."
     },
     "config.py:SUEWSConfig.validate_site_required_fields": {
-      "status": "pending",
-      "reason": "Scheme-gated site fields and roughness-length ordering.",
-      "pr_slice": "P3a"
+      "status": "delegates:site_required_scheme_fields",
+      "reason": "Asks the catalogue rules in SITE_RULES (model_judge)."
     },
     "config.py:SUEWSConfig.validate_snow_parameters": {
       "status": "delegates:snow_parameter_order",
@@ -98,9 +91,8 @@
       "reason": "Shares find_critical_physics_nulls with the catalogue."
     },
     "engine:self._check_critical_null_site_params": {
-      "status": "pending",
-      "reason": "Null irrigation, thermal, facet and day-profile inputs; the catalogue rules that _missing_run_inputs asks (model_judge) judge the values without a default.",
-      "pr_slice": "P3-P7"
+      "status": "delegates:active_scheme_nulls",
+      "reason": "Asks the catalogue rules about nulls, missing inputs, snow, irrigation, material layers and soil stores (model_judge)."
     },
     "engine:self._check_execution_scalar_bounds": {
       "status": "pending",
@@ -113,12 +105,11 @@
     },
     "engine:self._validate_building_dyohm_lambda_c": {
       "status": "delegates:dyohm_storage_inputs",
-      "reason": "Shares check_dyohm_lambda_c_positive with the catalogue."
+      "reason": "Asks the catalogue rule (model_judge)."
     },
     "engine:self._validate_conditional_parameters": {
-      "status": "pending",
-      "reason": "Conditional check aggregator; option_dependencies shared kernels cover only part.",
-      "pr_slice": "P2-P5"
+      "status": "delegates:option_dependencies",
+      "reason": "Asks the catalogue rules in SCHEME_RULES and the STEBBS rules (model_judge)."
     },
     "engine:self._validate_engine_contracts": {
       "status": "pending",
@@ -129,10 +120,6 @@
       "status": "pending",
       "reason": "Residual SDD scalar validation needs reads-based hold-back.",
       "pr_slice": "P8"
-    },
-    "engine:self._validate_storage": {
-      "status": "delegates:dyohm_storage_inputs",
-      "reason": "Shares check_dyohm_storage_inputs and check_dyohm_storage_net_radiation (option_dependencies) with the catalogue."
     },
     "engine:inline:_validate_engine_contracts:raise ValueError('; '.join(bound_errors))": {
       "status": "pending",
@@ -167,11 +154,6 @@
       "status": "delegates:vegetation_albedo_range",
       "reason": "Shares check_vegetation_albedo_range with the catalogue."
     },
-    "engine:self.validate_building_layers": {
-      "status": "pending",
-      "reason": "Layer dimensions, fractions, vegetation and SPARTACUS requirements.",
-      "pr_slice": "P3c"
-    },
     "engine:self.validate_deciduous_porosity_ranges": {
       "status": "delegates:deciduous_porosity_range",
       "reason": "Shares check_deciduous_porosity_range with the catalogue."
@@ -190,14 +172,12 @@
       "pr_slice": "P3-P8"
     },
     "engine:self.validate_scheme_gated_parameters": {
-      "status": "pending",
-      "reason": "Switch-gated physics, EHC, SPARTACUS, layer, site and profile requirements count under D1.",
-      "pr_slice": "P2-P7"
+      "status": "delegates:physics_scheme_fields_present",
+      "reason": "Asks the catalogue rules in SCHEME_INPUT_RULES (model_judge), then writes the accepted values as their field stores them."
     },
     "engine:self.validate_site_required_fields": {
-      "status": "pending",
-      "reason": "Scheme-gated site fields and roughness-length ordering.",
-      "pr_slice": "P3a"
+      "status": "delegates:site_required_scheme_fields",
+      "reason": "Asks the catalogue rules in SITE_RULES (model_judge)."
     },
     "engine:self.validate_snow_parameters": {
       "status": "delegates:snow_parameter_order",

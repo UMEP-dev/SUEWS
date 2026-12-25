@@ -655,6 +655,8 @@ class SiteView:
     index: int
     raw: Mapping[str, Any]
     name: str
+    # The values are those of a built model, which nothing converts any more.
+    live: bool = False
 
     def __post_init__(self) -> None:
         """Deep-freeze the backing site mapping."""

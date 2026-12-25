@@ -152,13 +152,14 @@ class Finding:
     """Site-relative field path, the message shared with the model and the problem code.
 
     ``length_mismatch`` marks an array whose length does not match ``nlayer``;
-    deduplication reads it, not ``code``.
+    deduplication reads it, not ``code``. ``fix`` says what to do about it.
     """
 
     path: str
     message: str
     code: str
     length_mismatch: bool = False
+    fix: str | None = None
 
 
 def _list_errors(

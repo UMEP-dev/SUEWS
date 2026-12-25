@@ -229,6 +229,23 @@ def test_strict_loader_rejects_retired_key_without_older_label(
         SUEWSConfig.from_dict(cfg)
 
 
+@pytest.mark.parametrize(
+    ("flat", "named"),
+    [
+        ({"stebbsmethod": 0, "rcmethod": "TBD"}, "stebbsmethod"),
+        ({"stebbs": "none", "rcmethod": {"value": "TBD"}}, "rcmethod"),
+        ({"stebbs": {"value": 0}, "outer_cap_fraction": -999}, "outer_cap_fraction"),
+    ],
+)
+def test_strict_loader_names_a_flat_stebbs_switch(flat: dict, named: str) -> None:
+    cfg = _load_sample_raw()
+    del cfg["model"]["physics"]["stebbs"]
+    cfg["model"]["physics"].update(flat)
+
+    with pytest.raises(ValueError, match=named):
+        SUEWSConfig.from_dict(cfg)
+
+
 def test_validate_dry_run_converts_older_file_with_retired_key(
     tmp_path: Path,
 ) -> None:

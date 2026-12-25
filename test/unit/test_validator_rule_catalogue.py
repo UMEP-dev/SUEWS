@@ -3133,6 +3133,7 @@ def _assert_rule_reporting_contract(
     catalogue = RulesRegistry.catalogue()
     for issue in report.issues:
         assert issue.severity != "PASS", (rule_id, issue.rule_id, issue.code)
+        assert issue.message, (rule_id, issue.rule_id, issue.code)
         assert issue.rule_id in catalogue, (rule_id, issue.rule_id, issue.code)
         assert catalogue.keys() >= {*issue.also_reported_by}, (rule_id, issue)
         assert issue.category == catalogue[issue.rule_id].category, (

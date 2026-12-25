@@ -124,7 +124,7 @@ def test_spartacus_ehc_surface_energy_budget(ehc_surface_coupling, ground_includ
 @pytest.mark.parametrize("storage_heat", [1, 6, 8])
 def test_spartacus_with_buildings_refuses_non_facet_storage_heat(storage_heat):
     """Both from_state() and from_dict() reject non-facet storage heat with SPARTACUS+buildings (gh#1834)."""
-    with pytest.raises(ValueError, match="SPARTACUS with buildings"):
+    with pytest.raises(ValueError, match="with SPARTACUS when buildings are present"):
         run_surface_case(storage_heat=storage_heat)
 
     state, _ = load_sample_frames()
@@ -134,7 +134,7 @@ def test_spartacus_with_buildings_refuses_non_facet_storage_heat(storage_heat):
     cfg_dict["model"]["physics"]["net_radiation"] = {"spartacus": {"ldown": "air"}}
     cfg_dict["model"]["physics"]["storage_heat"] = {"value": storage_heat}
     respell_options(cfg_dict)
-    with pytest.raises(ValueError, match="SPARTACUS with buildings"):
+    with pytest.raises(ValueError, match="with SPARTACUS when buildings are present"):
         SUEWSConfig.from_dict(cfg_dict)
 
 

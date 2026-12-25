@@ -41,7 +41,8 @@ from supy.data_model.validation.rules.hard_invariants import (
     CRITICAL_PHYSICS_MISSING,
     CRITICAL_PHYSICS_NULL,
     check_dyohm_lambda_c_positive,
-    check_dyohm_storage_inputs,
+    check_dyohm_layers,
+    check_dyohm_ratio,
     check_dyohm_storage_net_radiation,
     check_physics_scheme_fields,
     check_rsl_building_frontal_area,
@@ -150,8 +151,8 @@ def test_rsl_kernel_quiet_when_not_required_or_set(rsl_code, sfr, faibldg) -> No
 
 
 def test_dyohm_kernel_reports_missing_bldgs() -> None:
-    violations = check_dyohm_storage_inputs(
-        6, bldgs_present=False, thermal_layers=None, lambda_c=1.1, site_name="S"
+    violations = check_dyohm_layers(
+        6, bldgs_present=False, thermal_layers=None, site_name="S", site_index=None
     )
     assert [v.message for v in violations] == [
         "S: storage_heat_method 6 (building DyOHM) selected -> missing "
@@ -162,8 +163,8 @@ def test_dyohm_kernel_reports_missing_bldgs() -> None:
 @pytest.mark.parametrize("bad", [None, [], [0.1, None], [0.1, math.nan], [math.inf]])
 def test_dyohm_kernel_reports_non_finite_layer(bad) -> None:
     layers = dict(_FINITE_LAYERS, dz=bad)
-    violations = check_dyohm_storage_inputs(
-        8, bldgs_present=True, thermal_layers=layers, lambda_c=1.1, site_name="S"
+    violations = check_dyohm_layers(
+        8, bldgs_present=True, thermal_layers=layers, site_name="S", site_index=None
     )
     assert len(violations) == 1
     assert (
@@ -173,13 +174,7 @@ def test_dyohm_kernel_reports_non_finite_layer(bad) -> None:
 
 @pytest.mark.parametrize("lambda_c", [None, "", math.nan, True])
 def test_dyohm_kernel_reports_unset_lambda_c(lambda_c) -> None:
-    violations = check_dyohm_storage_inputs(
-        6,
-        bldgs_present=True,
-        thermal_layers=_FINITE_LAYERS,
-        lambda_c=lambda_c,
-        site_name="S",
-    )
+    violations = check_dyohm_ratio(6, lambda_c, "S", None)
     assert [v.message for v in violations] == [
         "S: storage_heat_method 6 (DyOHM building) selected -> "
         "properties.lambda_c must be set and non-null"
@@ -188,11 +183,9 @@ def test_dyohm_kernel_reports_unset_lambda_c(lambda_c) -> None:
 
 @pytest.mark.parametrize("code", [None, 1, 5, 7])
 def test_dyohm_kernel_ignores_other_methods(code) -> None:
-    assert (
-        check_dyohm_storage_inputs(
-            code, bldgs_present=False, thermal_layers=None, lambda_c=None, site_name="S"
-        )
-        == []
+    assert not check_dyohm_ratio(code, None, "S", None)
+    assert not check_dyohm_layers(
+        code, bldgs_present=False, thermal_layers=None, site_name="S", site_index=None
     )
 
 

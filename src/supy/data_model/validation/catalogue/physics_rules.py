@@ -49,7 +49,6 @@ from ..rules.hard_invariants import (
     check_dyohm_lambda_c_positive,
     check_dyohm_layers,
     check_dyohm_ratio,
-    check_dyohm_storage_inputs,
     check_dyohm_storage_net_radiation,
     check_physics_scheme_fields,
     check_roughness_element_morphology,

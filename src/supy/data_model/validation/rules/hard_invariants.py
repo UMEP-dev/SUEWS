@@ -1446,9 +1446,7 @@ def check_dyohm_storage_net_radiation(
 ) -> list[InvariantViolation]:
     """Require SPARTACUS-Surface radiation for STEBBS storage heat (method 7).
 
-    Kept apart from :func:`check_dyohm_storage_inputs` because the
-    ``option_dependencies`` rule already reports this pairing under its own
-    wording; only the ``SUEWSConfig`` adapter composes the two.
+    The ``option_dependencies`` rule asks this and reports it in its own words.
     """
     if storage_heat_code != DYOHM_STEBBS_STORAGE_METHOD:
         return []
@@ -1467,51 +1465,6 @@ def check_dyohm_storage_net_radiation(
             ),
         )
     ]
-
-
-def check_dyohm_storage_inputs(
-    storage_heat_code: int | None,
-    *,
-    bldgs_present: bool | None,
-    thermal_layers: Mapping[str, Any] | None,
-    lambda_c: Any,
-    site_name: str,
-    site_index: int | None = None,
-) -> list[InvariantViolation]:
-    """Require the building inputs of building DyOHM (storage heat 6 or 8).
-
-    Methods 6 and 8 calculate building DyOHM coefficients from the building
-    thermal layers and the building surface-to-plan-area ratio, so they need
-    a ``land_cover.bldgs`` block whose ``thermal_layers`` ``dz``, ``k`` and
-    ``rho_cp`` are non-empty lists of finite numbers, and a finite
-    ``properties.lambda_c``. Method 7 hands building storage heat to STEBBS
-    and reads none of these.
-
-    Parameters
-    ----------
-    storage_heat_code : int or None
-        Resolved ``model.physics.storage_heat`` code.
-    bldgs_present : bool or None
-        Whether the site has a ``land_cover.bldgs`` block. None holds back
-        building diagnostics when the block or its layers were rejected.
-    thermal_layers : Mapping or None
-        Unwrapped ``land_cover.bldgs.thermal_layers`` arrays keyed by name.
-    lambda_c : Any
-        Unwrapped ``properties.lambda_c``.
-    site_name : str
-        Site label for messages.
-    site_index : int, optional
-        Site index, used to give each finding its full YAML path.
-
-    Returns
-    -------
-    list of InvariantViolation
-        One violation per missing or invalid input.
-    """
-    return check_dyohm_layers(
-        storage_heat_code, bldgs_present=bldgs_present, thermal_layers=thermal_layers,
-        site_name=site_name, site_index=site_index,
-    ) + check_dyohm_ratio(storage_heat_code, lambda_c, site_name, site_index)
 
 
 def check_dyohm_ratio(storage_heat_code, lambda_c, site_name, site_index):
@@ -1597,7 +1550,7 @@ def check_dyohm_lambda_c_positive(
     The schema bounds ``lambda_c >= 0`` only, but building DyOHM divides by
     the building surface-to-plan-area ratio and the engine refuses
     ``lambda_c <= 0``. A missing or non-finite value is left to
-    :func:`check_dyohm_storage_inputs`.
+    :func:`check_dyohm_ratio`.
     """
     if storage_heat_code not in DYOHM_BUILDING_METHODS:
         return []

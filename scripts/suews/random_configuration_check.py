@@ -883,7 +883,8 @@ class SeedResult:
     doubtful: str = ""
 
 
-def _describe_error(error: Exception) -> str:
+def describe_error(error: BaseException) -> str:
+    """Return an error as one line of limited length."""
     return " ".join(f"{type(error).__name__}: {error}".split())[:400]
 
 
@@ -893,21 +894,21 @@ def check_seed(seed: int) -> SeedResult:
     logging.disable(logging.CRITICAL)
     options: dict = {}
     try:
-        drawn = draw_configuration(seed, _SAMPLE or None)
+        drawn = draw_configuration(seed, worker_sample())
         options = drawn.options
         try:
             output, kernel_warnings = run_configuration(drawn)
         except KeyboardInterrupt:
             raise
         except BaseException as error:  # any stop is a finding, a Rust panic too
-            return SeedResult(seed, options, {"run stopped": _describe_error(error)})
+            return SeedResult(seed, options, {"run stopped": describe_error(error)})
         failures = check_output(drawn, output, kernel_warnings)
         if "run stopped" in failures:
             return SeedResult(seed, options, failures)
         doubtful = describe_doubtful(drawn, output, kernel_warnings)
         return SeedResult(seed, options, failures, doubtful)
     except Exception as error:  # an error of this script, not of the run
-        return SeedResult(seed, options, {"check stopped": _describe_error(error)})
+        return SeedResult(seed, options, {"check stopped": describe_error(error)})
 
 
 _SAMPLE: tuple = ()
@@ -920,8 +921,21 @@ def _initialise_worker() -> None:
     _SAMPLE = _sample_inputs()
 
 
-def check_seeds(seeds: Iterable[int], jobs: int) -> Iterator[SeedResult]:
-    """Check the seeds in parallel; a run that kills its process counts as stopped."""
+def worker_sample() -> tuple | None:
+    """Return the sample inputs that this worker has read, if it has."""
+    return _SAMPLE or None
+
+
+def check_seeds(
+    seeds: Iterable[int],
+    jobs: int,
+    check: Callable[[int], SeedResult] | None = None,
+) -> Iterator[SeedResult]:
+    """Check the seeds in parallel; a run that kills its process counts as stopped.
+
+    ``check`` is what each process does with a seed (default: ``check_seed``).
+    """
+    check = check or check_seed
     # Each worker imports SuPy itself, so that no kernel state is inherited.
     context = multiprocessing.get_context("spawn")
 
@@ -932,9 +946,7 @@ def check_seeds(seeds: Iterable[int], jobs: int) -> Iterator[SeedResult]:
 
     unfinished = []
     with pool(jobs) as workers:
-        for seed, result in [
-            (seed, workers.submit(check_seed, seed)) for seed in seeds
-        ]:
+        for seed, result in [(seed, workers.submit(check, seed)) for seed in seeds]:
             try:
                 yield result.result()
             except BrokenProcessPool:
@@ -944,7 +956,7 @@ def check_seeds(seeds: Iterable[int], jobs: int) -> Iterator[SeedResult]:
     for seed in unfinished:
         with pool(1) as worker:
             try:
-                yield worker.submit(check_seed, seed).result()
+                yield worker.submit(check, seed).result()
             except BrokenProcessPool:
                 repeated = True
                 options = draw_configuration(seed).options
@@ -963,26 +975,31 @@ def known_issues(options: dict, check: str, detail: str = "") -> list[int]:
     ]
 
 
-def main(arguments: list[str] | None = None) -> int:
-    """Check a range of seeds; return 1 when any shows a fault that is not known."""
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+def parse_arguments(
+    description: str, arguments: list[str] | None, count: int
+) -> argparse.Namespace:
+    """Read the seeds and the number of processes; ``count`` is the default number."""
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument(
         "--seed",
         type=int,
         help="first seed (default: today's UTC date as YYYYMMDD, followed by three zeros)",
     )
     parser.add_argument(
-        "--count", type=int, default=60, help="number of consecutive seeds"
+        "--count", type=int, default=count, help="number of consecutive seeds"
     )
     parser.add_argument("--jobs", type=int, default=4, help="processes")
     options = parser.parse_args(arguments)
-    first = (
-        options.seed
-        if options.seed is not None
-        else int(f"{datetime.now(UTC):%Y%m%d}000")
-    )
-    seeds = range(first, first + options.count)
-    print(f"Seeds {first} to {seeds[-1]}")
+    if options.seed is None:
+        options.seed = int(f"{datetime.now(UTC):%Y%m%d}000")
+    return options
+
+
+def main(arguments: list[str] | None = None) -> int:
+    """Check a range of seeds; return 1 when any shows a fault that is not known."""
+    options = parse_arguments(__doc__.splitlines()[0], arguments, count=60)
+    seeds = range(options.seed, options.seed + options.count)
+    print(f"Seeds {seeds[0]} to {seeds[-1]}")
 
     new = known = 0
     for result in check_seeds(seeds, options.jobs):

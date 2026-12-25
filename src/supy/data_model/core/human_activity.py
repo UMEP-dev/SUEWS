@@ -27,6 +27,7 @@ from .read_when import (
     EMISSIONS_CO2,
     EMISSIONS_DETAILED,
     IRRIGATION_WEEKDAYS,
+    STORAGE_HEAT,
     WATER_USE,
     always,
     emissions_heat,
@@ -1272,6 +1273,13 @@ class AnthropogenicHeat(
                 "(not a calibrated site value); calibrate by site."
             ),
             "range_description": "Physical fraction in 0.0-1.0; calibrate by site.",
+            # With observed QF it only splits the QF of buildings off for the
+            # EHC output group, so it need not be given there.
+            "read_when": read_when(
+                not_in(EMISSIONS, "observed", "stebbs"),
+                [is_in(EMISSIONS, "observed"), is_in(STORAGE_HEAT, "ehc")],
+            ),
+            "required_when": read_when(not_in(EMISSIONS, "observed", "stebbs")),
         },
     )
     qf_a: DayProfile = Field(

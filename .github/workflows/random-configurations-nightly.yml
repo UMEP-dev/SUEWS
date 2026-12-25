@@ -6,6 +6,10 @@ name: Random configurations nightly
 # so every night draws new sites and a re-run repeats its own; the log prints how
 # to repeat a failing one.
 #
+# A second step, scripts/suews/read_conditions_check.py, takes the first 40
+# of these configurations and compares what the fields say about when a run needs them
+# with what the engine does (gh#3284). It runs also when the first step fails.
+#
 # A green night therefore does not show that an earlier fault is gone, and it
 # does not close the tracking issue: a person does, once the fault is reported
 # (and listed in KNOWN_FAULTS) or repaired.
@@ -64,6 +68,7 @@ jobs:
           sudo apt-get install -y gfortran
 
       - name: Build SuPy
+        id: build
         run: |
           set -eu
           uv venv .venv
@@ -84,13 +89,29 @@ jobs:
           SEED="${SEED:-$((GITHUB_RUN_NUMBER * 1000))}"
           python scripts/suews/random_configuration_check.py --seed "$SEED" --count "$COUNT" 2>&1 | tee random-configurations.log
 
+      - name: Compare the read conditions with the engine
+        if: "!cancelled() && steps.build.outcome == 'success'"
+        env:
+          SEED: ${{ inputs.seed }}
+          COUNT: ${{ inputs.count || '40' }}
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC1091
+          source .venv/bin/activate
+          SEED="${SEED:-$((GITHUB_RUN_NUMBER * 1000))}"
+          python scripts/suews/read_conditions_check.py --seed "$SEED" --count "$COUNT" 2>&1 | tee read-conditions.log
+
       - name: Summarise
-        if: always() && hashFiles('random-configurations.log') != ''
+        if: always() && hashFiles('*.log') != ''
         run: |
           set -eu
           {
-            echo '### Random configurations'
-            echo '```'
-            grep -v '^\[known\]' random-configurations.log
-            echo '```'
+            for log in random-configurations read-conditions; do
+              if [ -f "$log.log" ]; then
+                echo "### $log"
+                echo '```'
+                grep -v '^\[known\]' "$log.log" || true
+                echo '```'
+              fi
+            done
           } >> "$GITHUB_STEP_SUMMARY"

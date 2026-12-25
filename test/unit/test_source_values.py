@@ -8,7 +8,9 @@ setting where the model reads that source, and compares:
 
 - the model builds: the reader gives the value the built model holds;
 - the model refuses the value at the source's own block (a field error at or
-  under that block, or a block check naming it): the reader gives ``REFUSED``.
+  under that block, or a block check naming it): the reader gives ``REFUSED``;
+- the block takes the value and a rule of the catalogue then refuses it by
+  name (``daylight_control: 2``): the reader gives the value as written.
 
 A refusal elsewhere (a check that combines the value with other fields, such
 as layer heights that no longer match ``nlayer``) says nothing about how the
@@ -47,11 +49,19 @@ pytestmark = [
 _SOURCES = sorted(compile_activation_graph().sources | {NLAYER})
 
 # Settings tried in turn until one has the model read the source: the sample;
-# water use modelled (irrigation days); SPARTACUS with EHC (layer counts).
+# water use modelled (irrigation days); SPARTACUS with EHC (layer counts);
+# STEBBS with a parameterised capacitance, windows and shading (its options).
 _CONTEXTS = (
     (),
     (("model.physics.water_use", 0),),
     (("model.physics.net_radiation", 1003), ("model.physics.storage_heat", 5)),
+    (
+        ("model.physics.stebbs.enabled", True),
+        ("model.physics.stebbs.capacitance", "parameterise"),
+        ("sites.*.properties.stebbs.internal_shading", 2),
+        ("sites.*.properties.stebbs.daylight_control", 1),
+        ("sites.*.properties.building_archetype.ratio_window_to_wall", 0.4),
+    ),
 )
 
 _CORPUS = (
@@ -98,6 +108,12 @@ def _same(a, b) -> bool:
     return type(a) is type(b) and a == b
 
 
+def _as_written(value, raw) -> bool:
+    if value is None or raw is None:
+        return value is raw
+    return _same(float(value), float(raw))
+
+
 def _setting(sample: dict, pattern: str) -> dict:
     """Return the first setting in which the model reads *pattern*."""
     if pattern == NLAYER:
@@ -140,7 +156,7 @@ def _one_layer(sample: dict) -> dict:
 
 
 def _model_verdict(mapping: dict, pattern: str):
-    """Return ("held", value), ("refused", None) or ("other", reason)."""
+    """Return ("held", value), ("refused", None), ("rule", None) or ("other", reason)."""
     try:
         config = SUEWSConfig(**mapping)
     except ValidationError as exc:
@@ -150,6 +166,8 @@ def _model_verdict(mapping: dict, pattern: str):
             loc = ".".join(str(part) for part in error["loc"])
             if loc.startswith(block) or (not loc and block_tail in error["msg"]):
                 return "refused", None
+            if not loc and f" {pattern.rsplit('.', 1)[1]} " in error["msg"]:
+                return "rule", None
         return "other", str(exc).splitlines()[1:3]
     return "held", _held(config, pattern)
 
@@ -157,7 +175,7 @@ def _model_verdict(mapping: dict, pattern: str):
 @pytest.mark.parametrize("pattern", _SOURCES)
 def test_reader_gives_the_state_the_model_gives(sample, pattern):
     base = _setting(sample, pattern)
-    counts = {"held": 0, "refused": 0, "other": 0}
+    counts = {"held": 0, "refused": 0, "rule": 0, "other": 0}
     disagree, other = [], []
     for raw in _CORPUS:
         for written in (raw, {"value": raw}):
@@ -171,6 +189,9 @@ def test_reader_gives_the_state_the_model_gives(sample, pattern):
             elif verdict == "refused":
                 if reader is not REFUSED:
                     disagree.append((written, "model refuses", reader))
+            elif verdict == "rule":
+                if reader is REFUSED or not _as_written(_plain(reader), raw):
+                    disagree.append((written, "a rule refuses", reader))
             elif reader is REFUSED or not _same(_plain(reader), model_value):
                 disagree.append((written, model_value, reader))
     assert not disagree, disagree

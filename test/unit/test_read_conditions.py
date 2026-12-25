@@ -195,24 +195,23 @@ def test_cycle_among_gates_is_refused_naming_a_field():
         _compile(Root)
 
 
-def test_class_default_is_replaced_by_a_field_declaration():
+@pytest.mark.parametrize(
+    "key, answer", [("read_when", "is_read"), ("required_when", "is_required")]
+)
+def test_class_default_is_replaced_by_a_field_declaration(key, answer):
     class Block(BaseModel):
-        model_config = ConfigDict(
-            json_schema_extra={"read_when": read_when(is_in("on", True))}
-        )
+        model_config = ConfigDict(json_schema_extra={key: read_when(is_in("on", True))})
         gated: float = 0.0
-        free: float = Field(
-            default=0.0, json_schema_extra={"read_when": {"any_of": [[]]}}
-        )
+        free: float = Field(default=0.0, json_schema_extra={key: {"any_of": [[]]}})
 
     class Root(BaseModel):
         on: bool = False
         block: Block = Block()
 
-    graph = _compile(Root)
-    assert graph.is_read(Root(on=False), "block.gated") is False
-    assert graph.is_read(Root(on=True), "block.gated") is True
-    assert graph.is_read(Root(on=False), "block.free") is True
+    ask = getattr(_compile(Root), answer)
+    assert ask(Root(on=False), "block.gated") is False
+    assert ask(Root(on=True), "block.gated") is True
+    assert ask(Root(on=False), "block.free") is True
 
 
 def test_unreadable_switch_gives_no_answer():

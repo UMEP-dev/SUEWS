@@ -15,16 +15,19 @@ from typing import Any, ClassVar, Optional, Literal, List, Union
 import pandas as pd
 import warnings
 from .read_when import (
+    FRONTAL_AREA_INDEX,
     NET_RADIATION,
+    ROUGHNESS_SUBLAYER,
     SNOW_USE,
     SOIL_MOISTURE,
     SPARTACUS_NET_RADIATION,
     STORAGE_HEAT,
+    WATER_USE,
     always,
     gt,
     is_in,
-    not_in,
     never,
+    not_in,
     read_when,
     surface_present,
 )
@@ -359,6 +362,8 @@ def _thermal_layers_block(material_scheme: str, no_layers: str) -> dict:
     return {
         "read_when": read_when(not_in(STORAGE_HEAT, no_layers)),
         "read_when_fields": _thermal_layer_fields(material_scheme, no_layers),
+        # The run asks for the layers of every surface, with an area or without.
+        "required_when": always(),
         # Diagnostic temperature reads do not require user material data.
         "required_when_fields": {
             name: read_when(is_in(STORAGE_HEAT, "ehc", "dyohm", material_scheme))
@@ -644,7 +649,11 @@ class ThermalLayers(DataModelBase):
 class SurfaceProperties(DataModelBase):
     """Base properties for all surface types"""
 
-    model_config = ConfigDict(title="Surface Properties")
+    # A surface without an area needs none of its values but the area itself.
+    model_config = ConfigDict(
+        title="Surface Properties",
+        json_schema_extra={"required_when": surface_present()},
+    )
 
     @model_validator(mode="wrap")
     @classmethod
@@ -692,7 +701,11 @@ class SurfaceProperties(DataModelBase):
         ge=0,
         le=1,
         description="Surface fraction of grid area covered by this surface type",
-        json_schema_extra={"unit": "1", "display_name": "Surface Fraction"},
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "Surface Fraction",
+            "required_when": always(),
+        },
         default=1.0 / 7,
     )
     emis: FlexibleRefValue(float) = Field(
@@ -831,6 +844,8 @@ class SurfaceProperties(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Irrigation Fraction",
+            # Modelled water use asks for it with an area or without.
+            "required_when": read_when(is_in(WATER_USE, "modelled"), gt(".sfr", 0.0)),
         },
     )
     _surface_type: Optional[SurfaceType] = PrivateAttr(default=None)
@@ -1480,7 +1495,11 @@ class BuildingLayer(
     soil_store_capacity: Optional[FlexibleRefValue(float)] = Field(
         default=None,
         description="Maximum water storage capacity of soil",
-        json_schema_extra={"unit": "kg m-2", "display_name": "Soil Store Capacity"},
+        json_schema_extra={
+            "unit": "kg m-2",
+            "display_name": "Soil Store Capacity",
+            "required_when": read_when(is_in(STORAGE_HEAT, "ehc")),
+        },
     )
     wet_threshold: FlexibleRefValue(float) = Field(
         default=0.5,
@@ -1691,6 +1710,10 @@ class BldgsProperties(
         json_schema_extra={
             "unit": "1",
             "display_name": "Building Frontal Area Index",
+            "required_when": read_when(
+                [gt(".sfr", 0.0), is_in(FRONTAL_AREA_INDEX, "observed")],
+                [gt(".sfr", 0.0), is_in(ROUGHNESS_SUBLAYER, "variable")],
+            ),
         },
     )
     bldgh: Optional[FlexibleRefValue(float)] = Field(

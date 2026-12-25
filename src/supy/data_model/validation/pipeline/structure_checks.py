@@ -485,7 +485,8 @@ def find_missing_parameters_from_schema(
 
     The compiled presence condition includes ``read_when`` and any narrower
     ``required_when`` declarations. A malformed activation source is unknown,
-    not True; its invalid value is reported by the type/physics checks.
+    not True; its invalid value is reported by the type/physics checks. A value
+    that is read, and whose need such a source leaves open, is reported too.
     Model validation supplies derived defaults when the document is accepted.
     For an incomplete document, the owning field's defaults remain available
     without replacing explicit nulls or accepting invalid user values.
@@ -525,8 +526,12 @@ def find_missing_parameters_from_schema(
             left_out = not isinstance(authored, dict) or name not in authored
             view = switch_view if is_physics and left_out else read_view
             authored_required = graph.is_authored_required(view, full_path) is True
-            if not authored_required and graph.is_required(view, full_path) is not True:
-                continue
+            if not authored_required:
+                needed = graph.is_required(view, full_path)
+                if needed is None:
+                    needed = graph.is_read(view, full_path)
+                if needed is not True:
+                    continue
             if isinstance(node, BaseModel):
                 child = getattr(node, name, PydanticUndefined)
             elif name in node:

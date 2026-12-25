@@ -671,7 +671,11 @@ def test_presence_omitted_building_reports_null_default_leaves(sample):
     "release_2025.10.15", "release_2025.11.20", "release_2026.1.28", "release_2026.4.3",
 ])
 def test_presence_historical_reports_and_scientific_fix_boundary(case, tmp_path):
-    """Every historical delta follows default-created submodels; criticals stay."""
+    """Every historical delta follows default-created submodels; criticals stay.
+
+    Evergreen trees and bare soil have no area in these files, and water does not
+    drain, so nothing is asked for them.
+    """
     path = write_case(case, tmp_path)
     pre_merge: list[tuple[str, dict]] = []
     report = ValidationEngine().validate(
@@ -681,10 +685,10 @@ def test_presence_historical_reports_and_scientific_fix_boundary(case, tmp_path)
     prefix = "sites[0].properties.land_cover."
     expected = {
         *(f"{prefix}{surface}.storage_drain_params.{name}"
-          for surface in ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water")
+          for surface in ("paved", "bldgs", "dectr", "grass")
           for name in ("drain_coef_1", "drain_coef_2", "store_cap", "store_max")),
         *(f"{prefix}{surface}.lai.lai_power.{name}"
-          for surface in ("evetr", "dectr", "grass")
+          for surface in ("dectr", "grass")
           for name in ("growth_gdd", "growth_lai", "senescence_lai", "senescence_sdd")),
     }
     observed = {p for p in missing if ".storage_drain_params." in p or ".lai_power." in p}
@@ -754,17 +758,23 @@ def test_presence_traffic_profile_uses_model_default(sample):
     assert path not in _missing(_report(mapping))
 
 
-@pytest.mark.parametrize("case, count, status, verdict", [
-    ("dls_half", 1, "WARNING", "notice"),
-    ("missing_bldgs", 21, "WARNING", "notice"),
-    # Each release file also carries the 21 AnOHM land-cover keys retired in
-    # gh#2907, now reported as not in the current schema (+21 each).
-    # None names storage_heat, so ohm_inc_qf is not asked for yet (gh#3159).
-    ("release_2025.10.15", 420, "FAILED", "needs_input"),
-    ("release_2025.11.20", 421, "FAILED", "needs_input"),
-    ("release_2026.1.28", 424, "FAILED", "needs_input"),
-    ("release_2026.4.3", 429, "FAILED", "needs_input"),
-])
+@pytest.mark.parametrize(
+    "case, count, status, verdict",
+    [
+        ("dls_half", 1, "WARNING", "notice"),
+        ("missing_bldgs", 21, "WARNING", "notice"),
+        # Each release file also carries the 21 AnOHM land-cover keys retired in
+        # gh#2907, now reported as not in the current schema (+21 each).
+        # None names storage_heat, so ohm_inc_qf is not asked for yet (gh#3159).
+        # Values that the run does not use are not asked for (-40 each, gh#3284): 18 of
+        # the evergreen trees and 7 of the bare soil, which have no area, 7 for soil and
+        # drainage of water, and 8 for CO2, which the emissions method leaves out.
+        ("release_2025.10.15", 380, "FAILED", "needs_input"),
+        ("release_2025.11.20", 381, "FAILED", "needs_input"),
+        ("release_2026.1.28", 384, "FAILED", "needs_input"),
+        ("release_2026.4.3", 389, "FAILED", "needs_input"),
+    ],
+)
 @pytest.mark.parametrize("mode, science_fixes", [
     ("public", "suggest"), ("dev", "suggest"), ("public", "apply"),
 ])

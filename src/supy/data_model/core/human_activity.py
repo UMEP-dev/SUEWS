@@ -24,8 +24,12 @@ from pydantic_core import PydanticUndefined
 from ..validation.core.utils import check_missing_params
 from .read_when import (
     EMISSIONS,
+    EMISSIONS_CO2,
+    EMISSIONS_DETAILED,
     IRRIGATION_WEEKDAYS,
     WATER_USE,
+    always,
+    emissions_heat,
     is_in,
     not_in,
     read_when,
@@ -571,6 +575,19 @@ def _modelled_irrigation_read_when() -> dict:
     )
 
 
+def _weekday_fields(*, on: bool = False) -> dict:
+    """What each day of a weekly irrigation profile needs: modelled water use.
+
+    With *on*, the day also has to have irrigation in ``daywat``.
+    """
+    modelled = is_in(WATER_USE, "modelled")
+    daywat = "sites.*.properties.irrigation.daywat"
+    return {
+        day: read_when([modelled, is_in(f"{daywat}.{day}", 1.0)] if on else modelled)
+        for day in IRRIGATION_WEEKDAYS
+    }
+
+
 class IrrigationParams(
     DataModelBase
 ):  # TODO: May need to add RefValue to the profiles here
@@ -643,7 +660,11 @@ class IrrigationParams(
     h_maintain: Optional[FlexibleRefValue(float)] = Field(
         default=None,
         description="Water depth to maintain through irrigation",
-        json_schema_extra={"unit": "kg m-2", "display_name": "Maintain Height"},
+        json_schema_extra={
+            "unit": "kg m-2",
+            "display_name": "Maintain Height",
+            "required_when": _modelled_irrigation_read_when(),
+        },
     )
     faut: FlexibleRefValue(float) = Field(
         default=0.0,
@@ -912,6 +933,14 @@ class IrrigationParams(
         json_schema_extra={
             "unit": "mm h-1",
             "display_name": "Internal Water Use Rate",
+            # Wherever some water use can follow: observed, or modelled on a day.
+            "required_when": read_when(
+                is_in(WATER_USE, "observed"),
+                *(
+                    [is_in(WATER_USE, "modelled"), is_in(f".daywat.{day}", 1.0)]
+                    for day in IRRIGATION_WEEKDAYS
+                ),
+            ),
         },
     )
     daywatper: WeeklyProfile = Field(
@@ -919,11 +948,16 @@ class IrrigationParams(
         json_schema_extra={
             "unit": "1",
             "display_name": "Weekly Water Use Fraction",
+            "required_when_fields": _weekday_fields(on=True),
         },
     )
     daywat: WeeklyProfile = Field(
         default_factory=WeeklyProfile,
-        json_schema_extra={"unit": None, "display_name": "Weekly Water Use"},
+        json_schema_extra={
+            "unit": None,
+            "display_name": "Weekly Water Use",
+            "required_when_fields": _weekday_fields(),
+        },
     )
     wuprofa_24hr: HourlyProfile = Field(
         default_factory=HourlyProfile,
@@ -1093,7 +1127,13 @@ class AnthropogenicHeat(
     or ``stebbs``), omitting an active parameter emits a ``UserWarning``.
     """
 
-    model_config = ConfigDict(title="Anthropogenic Heat")
+    # The two base temperatures aside: the degree days take those under any method.
+    model_config = ConfigDict(
+        title="Anthropogenic Heat",
+        json_schema_extra={
+            "read_when": read_when(not_in(EMISSIONS, "observed", "stebbs"))
+        },
+    )
 
     _emissions_validation_active: bool = PrivateAttr(default=True)
     _parent_config_ref: _WeakConfigRef | None = PrivateAttr(default=None)
@@ -1249,6 +1289,7 @@ class AnthropogenicHeat(
                 "(not a calibrated site value); calibrate by site."
             ),
             "range_description": "Sample range from benchmark/sample tables: 0.10-0.37 (working day); calibrate by site.",
+            "required_when": read_when(is_in(EMISSIONS, *emissions_heat(2, 5))),
         },
     )
     qf_b: DayProfile = Field(
@@ -1266,6 +1307,7 @@ class AnthropogenicHeat(
                 "(not a calibrated site value); calibrate by site."
             ),
             "range_description": "Sample range from benchmark/sample tables: 0.0-0.01; calibrate by site.",
+            "required_when": read_when(is_in(EMISSIONS, *emissions_heat(2, 5))),
         },
     )
     qf_c: DayProfile = Field(
@@ -1283,6 +1325,7 @@ class AnthropogenicHeat(
                 "(not a calibrated site value); calibrate by site."
             ),
             "range_description": "Sample range from benchmark/sample tables: 0.0037-0.0400 (benchmark1 is ~0.007); calibrate by site.",
+            "required_when": read_when(is_in(EMISSIONS, *emissions_heat(2, 5))),
         },
     )
     baset_cooling: DayProfile = Field(
@@ -1300,6 +1343,7 @@ class AnthropogenicHeat(
                 "Compatibility placeholder default: DayProfile(working_day=1.0, holiday=0.0). "
                 "Sample benchmark value: 18.2 degC (Ward et al. 2016, central London); calibrate by site."
             ),
+            "read_when": always(),
         },
     )
     baset_heating: DayProfile = Field(
@@ -1316,6 +1360,7 @@ class AnthropogenicHeat(
                 "Compatibility placeholder default: DayProfile(working_day=1.0, holiday=0.0). "
                 "Sample benchmark value: 18.2 degC (Ward et al. 2016, central London); calibrate by site."
             ),
+            "read_when": always(),
         },
     )
     ah_min: DayProfile = Field(
@@ -1337,6 +1382,7 @@ class AnthropogenicHeat(
                 "Compatibility placeholder default: DayProfile(working_day=1.0, holiday=0.0). "
                 "Sample benchmark value: 15.0 W m^-2 (Ward et al. 2016, central London); calibrate by site."
             ),
+            "required_when": read_when(is_in(EMISSIONS, *emissions_heat(1, 3, 4, 6))),
         },
     )
     ah_slope_cooling: DayProfile = Field(
@@ -1353,6 +1399,7 @@ class AnthropogenicHeat(
                 "Compatibility placeholder default: DayProfile(working_day=1.0, holiday=0.0). "
                 "Sample benchmark value: 2.7 W m^-2 K^-1 (Ward et al. 2016, central London); calibrate by site."
             ),
+            "required_when": read_when(is_in(EMISSIONS, *emissions_heat(3, 6))),
         },
     )
     ah_slope_heating: DayProfile = Field(
@@ -1371,6 +1418,7 @@ class AnthropogenicHeat(
                 "Compatibility placeholder default: DayProfile(working_day=1.0, holiday=0.0). "
                 "Sample benchmark value: 2.7 W m^-2 K^-1 (Ward et al. 2016, central London); calibrate by site."
             ),
+            "required_when": read_when(is_in(EMISSIONS, *emissions_heat(1, 3, 4, 6))),
         },
     )
     ahprof_24hr: HourlyProfile = Field(
@@ -1751,7 +1799,11 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
     emission_co2_point_source: Optional[FlexibleRefValue(float)] = Field(
         default=None,
         description="Whole-grid CO2 point-source emission expressed as carbon mass",
-        json_schema_extra={"unit": "kg d-1", "display_name": "CO2 Point Source"},
+        json_schema_extra={
+            "unit": "kg d-1",
+            "display_name": "CO2 Point Source",
+            "required_when": read_when(is_in(EMISSIONS, *EMISSIONS_CO2)),
+        },
     )
     emission_factor_co2_fuel: Optional[FlexibleRefValue(float)] = Field(
         default=None,
@@ -1760,6 +1812,7 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
             "unit": "umol J-1",
             "display_name": "Emission Factor (umol CO2/J)",
             "default_description": "Sample benchmark value: 1.159 umol J^-1 (Ward et al. 2016, central London); calibrate by site.",
+            "required_when": read_when(is_in(EMISSIONS, *EMISSIONS_CO2)),
         },
     )
     emission_factor_energy_vehicle: Optional[FlexibleRefValue(float)] = Field(
@@ -1769,6 +1822,9 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
             "unit": "J km-1",
             "display_name": "Energy Emission Factor Vehicles",
             "range_description": "Sample range from benchmark/sample tables: 3.97e6-4.11e6 J km^-1; calibrate by site.",
+            "required_when": read_when(
+                is_in(EMISSIONS, *EMISSIONS_CO2), is_in(EMISSIONS, *EMISSIONS_DETAILED)
+            ),
         },
     )
     emission_factor_co2_vehicle: Optional[DayProfile] = Field(
@@ -1778,6 +1834,7 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
             "unit": "kg km-1",
             "display_name": "Fuel Carbon Emission Factor Vehicles",
             "default_description": "Sample benchmark value: 0.285 kg CO2 km^-1 (Ward et al. 2016, central London); calibrate by site.",
+            "required_when": read_when(is_in(EMISSIONS, *EMISSIONS_CO2)),
         },
     )
     # Field is Optional[DayProfile] but has default_factory=DayProfile,
@@ -1791,6 +1848,7 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
             "unit": "1",
             "display_name": "Fossil Fuel Fraction Heating",
             "range_description": "Sample range from benchmark/sample tables: 0.05-0.7 (depends on local energy mix).",
+            "required_when": read_when(is_in(EMISSIONS, *EMISSIONS_CO2)),
         },
         ge=0.0,
         le=1.0,
@@ -1802,6 +1860,7 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
             "unit": "1",
             "display_name": "Fossil Fuel Fraction Non-Heating",
             "range_description": "Sample range from benchmark/sample tables: 0.0-0.7 (depends on local energy mix).",
+            "required_when": read_when(is_in(EMISSIONS, *EMISSIONS_CO2)),
         },
         ge=0.0,
         le=1.0,
@@ -1813,6 +1872,7 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
             "unit": "umol s-1",
             "display_name": "Maximum Metabolic CO2 Flux",
             "default_description": "Sample value from benchmark/sample tables: 280.0 umol cap^-1 s^-1; calibrate by site.",
+            "required_when": read_when(is_in(EMISSIONS, *EMISSIONS_CO2)),
         },
     )
     emission_heat_metabolism_max: Optional[FlexibleRefValue(float)] = Field(
@@ -1831,6 +1891,7 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
             "unit": "umol s-1",
             "display_name": "Minimum Metabolic CO2 Flux",
             "default_description": "Sample value from benchmark/sample tables: 120.0 umol cap^-1 s^-1; calibrate by site.",
+            "required_when": read_when(is_in(EMISSIONS, *EMISSIONS_CO2)),
         },
     )
     emission_heat_metabolism_min: Optional[FlexibleRefValue(float)] = Field(
@@ -1905,6 +1966,7 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
                 )
             ),
             "display_name": "Traffic Rate",
+            "required_when": read_when(is_in(EMISSIONS, *EMISSIONS_DETAILED)),
         },
     )
     # Field is Optional[DayProfile] but has default_factory=DayProfile,
@@ -1917,6 +1979,7 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
         json_schema_extra={
             "unit": None,
             "display_name": "Traffic Rate Type",
+            "required_when": read_when(is_in(EMISSIONS, *EMISSIONS_DETAILED)),
         },
     )
     profile_traffic_24hr: Optional[HourlyProfile] = Field(
@@ -2263,10 +2326,7 @@ class AnthropogenicEmissions(DataModelBase):
     heat: AnthropogenicHeat = Field(
         description="Anthropogenic heat emission parameters",
         default_factory=AnthropogenicHeat,
-        json_schema_extra={
-            "display_name": "Heat",
-            "read_when": read_when(not_in(EMISSIONS, "observed", "stebbs")),
-        },
+        json_schema_extra={"display_name": "Heat"},
     )
     co2: CO2Params = Field(
         description="CO2 emission parameters",

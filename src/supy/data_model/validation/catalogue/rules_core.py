@@ -1026,13 +1026,6 @@ def _when_stebbs_capacitance_default(view: TypedConfigView) -> bool:
     return code == 0
 
 
-def _check_layers(view):
-    # Lazy: the module of the rule imports this one.
-    from .spartacus_ehc_rules import check_layers
-
-    return check_layers(view)
-
-
 # Canonical catalogue metadata for built-in structural, forcing,
 # model-compatibility, and scientific fix rules.
 STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
@@ -1105,8 +1098,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
             "``veg_frac``, ``veg_scale``, ``veg_ext``, ``roofs``, ``walls`` and the "
             "initial-state ``roofs`` and ``walls`` are checked too. Every length "
             "mismatch is a blocking error; arrays that are too short are padded "
-            "with nulls for the user to fill in. NaN and infinity are refused in "
-            "``vertical_layers`` whether a scheme reads it or not."
+            "with nulls for the user to fill in."
         ),
         category="STRUCTURE",
         blocking_class="invariant",
@@ -1131,11 +1123,8 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
                 "veg_ext,veg_frac,veg_scale,walls}",
             ),
         ),
-        switch_paths=("model.physics.net_radiation", "model.physics.storage_heat"),
-        when=_check_layers,
-        when_description=(
-            "vertical_layers active (EHC or SPARTACUS), or a non-finite value in it"
-        ),
+        read_when_paths=("sites.*.properties.vertical_layers",),
+        when_description="vertical_layers active (EHC or SPARTACUS)",
         level="config_runnable",
         codes=(
             "field.missing",

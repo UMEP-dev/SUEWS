@@ -591,7 +591,7 @@ Vertical layer dimensions
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``vertical_layer_dimensions``
 
-*Applies when:* vertical_layers active (EHC or SPARTACUS), or a non-finite value in it.
+*Applies when:* vertical_layers active (EHC or SPARTACUS).
 
 Applies when vertical layers are in use (EHC storage heat or SPARTACUS
 radiation). Each site's ``vertical_layers.nlayer`` must be an integer from 1 to
@@ -599,8 +599,7 @@ radiation). Each site's ``vertical_layers.nlayer`` must be an integer from 1 to
 ``height`` ``nlayer`` + 1. With SPARTACUS, ``veg_frac``, ``veg_scale``,
 ``veg_ext``, ``roofs``, ``walls`` and the initial-state ``roofs`` and ``walls``
 are checked too. Every length mismatch is a blocking error; arrays that are too
-short are padded with nulls for the user to fill in. NaN and infinity are
-refused in ``vertical_layers`` whether a scheme reads it or not.
+short are padded with nulls for the user to fill in.
 
 .. container:: rulebook-refs
 

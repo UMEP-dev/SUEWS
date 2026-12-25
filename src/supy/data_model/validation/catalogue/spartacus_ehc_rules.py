@@ -58,14 +58,6 @@ def _reads_layers(view: TypedConfigView) -> bool:
     return _spartacus(view) or view.physics.code("storage_heat", 1) == 5
 
 
-def check_layers(view: TypedConfigView) -> bool:
-    """Whether a scheme reads the layers, or a value in them is not finite."""
-    return _reads_layers(view) or any(
-        checks.layer_inputs(layer_site(site), active=False, spartacus=False)
-        for site in view.sites
-    )
-
-
 def _check_parameters(view):
     return _spartacus(view) or any(
         checks.spartacus_inputs(layer_site(site), active=False) for site in view.sites
@@ -79,13 +71,14 @@ def _check_parameters(view):
 def validate_dimensions(context):
     """Check active vertical arrays and facet properties without repairing input."""
     view = context.view
+    if not _reads_layers(view):
+        return []
     sp = _spartacus(view)
-    ehc = view.physics.code("storage_heat", 1) == 5
     results = []
     for site in view.sites:
         inputs = layer_site(site, states=True)
-        findings = checks.layer_inputs(inputs, active=sp or ehc, spartacus=sp)
-        if (sp or ehc) and checks.valid_count(inputs.count):
+        findings = checks.layer_inputs(inputs, spartacus=sp)
+        if checks.valid_count(inputs.count):
             findings.extend(checks.dimensions(inputs, spartacus=sp))
         results.extend(
             _result(

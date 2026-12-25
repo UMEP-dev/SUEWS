@@ -153,7 +153,7 @@ def test_null_block_is_not_defaulted(field, rule):
 )
 def test_explicit_null_layer_input(field):
     site = checks.LayerSite(0, "site", {"vertical_layers": {field: None}}, {})
-    found = checks.layer_inputs(site, active=True, spartacus=True)
+    found = checks.layer_inputs(site, spartacus=True)
     assert [f.path for f in found] == [f"properties.vertical_layers.{field}"]
 
 

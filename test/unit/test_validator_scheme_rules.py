@@ -69,11 +69,11 @@ REFUSED = {
         "vertical_layer_dimensions",
         "veg_ext",
     ),
-    "NaN in layers that no scheme reads": (
-        {},
+    "NaN in the layer fractions": (
+        {**SPARTACUS, **EHC},
         {f"{LAYERS}.building_frac": [0.3, 0.3, float("nan")]},
         "vertical_layer_dimensions",
-        "must be finite",
+        "must be a finite number",
     ),
     "SPARTACUS streams": (
         {**SPARTACUS, **EHC},
@@ -138,6 +138,26 @@ def test_schemes_that_do_not_fit_can_be_corrected_after_loading(edits):
     assert [e.rule_id for e in validate_config(data, mode="dev").errors] == [
         "option_dependencies"
     ]
+    config = SUEWSConfig.from_dict(data)
+    config.validate_for_engine()
+    config.to_df_state()
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), None])
+@pytest.mark.parametrize(
+    ("schemes", "names"),
+    [
+        ({}, ("building_frac", "building_scale", "veg_frac", "veg_scale", "veg_ext")),
+        (EHC, ("veg_frac", "veg_scale", "veg_ext")),
+    ],
+    ids=["no scheme reads the layers", "EHC reads no vegetation"],
+)
+def test_an_empty_entry_in_a_list_that_no_scheme_reads_is_accepted(
+    schemes, names, value
+):
+    lists = {f"{LAYERS}.{name}": [0.1, value, 0.1] for name in names}
+    data = sample_with({**schemes, **lists})
+    assert not validate_config(data, mode="public").errors
     config = SUEWSConfig.from_dict(data)
     config.validate_for_engine()
     config.to_df_state()

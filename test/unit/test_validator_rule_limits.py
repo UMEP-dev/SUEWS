@@ -585,6 +585,13 @@ LIMITS: dict[tuple[str, str, str], dict[str, str]] = {
         "vertical_layers.building_frac[2]": "[-999, -999] or (0, inf)",
     },
     (
+        "building_layers_drain",
+        "building.layers_do_not_drain",
+        "ehc_spartacus_no_snow",
+    ): {
+        "land_cover.bldgs.storage_drain_params.drain_eq": "1..3",
+    },
+    (
         "building_tree_heights_agree",
         "building.height_archetype_mismatch",
         "agreeing_facets",

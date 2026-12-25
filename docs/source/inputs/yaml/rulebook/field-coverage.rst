@@ -928,7 +928,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - snow_use is enabled, and own sfr > 0
      - :ref:`Snow model inputs <validation-rule-snow-engine-inputs-present>`
      - -
-   * - ``{paved,bldgs,evetr,dectr,grass,bsoil}.storage_drain_params.drain_eq``
+   * - ``{paved,evetr,dectr,grass,bsoil}.storage_drain_params.drain_eq``
      - whole number
      - always
      - :ref:`Drainage coefficients <validation-rule-drainage-coefficients>`
@@ -1317,6 +1317,11 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - list (number)
      - storage_heat is not stebbs
      - :ref:`DyOHM building inputs <validation-rule-dyohm-storage-inputs>`, :ref:`EHC facet and layer inputs <validation-rule-ehc-facet-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Positive thermal layer values <validation-rule-thermal-layers-positive>`
+     - -
+   * - ``bldgs.storage_drain_params.drain_eq``
+     - whole number
+     - always
+     - :ref:`Roofs and walls drain <validation-rule-building-layers-drain>`, :ref:`Drainage coefficients <validation-rule-drainage-coefficients>`
      - -
    * - ``bldgs.waterdist.to_bldgs``
      - number: ``>= 0`` and ``<= 1``

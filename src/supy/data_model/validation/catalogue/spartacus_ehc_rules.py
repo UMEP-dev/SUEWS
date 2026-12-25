@@ -4,9 +4,11 @@ import re
 
 from ...core.type import resolve_snow_use_code
 from ..problem_codes import LAYER_INPUT, LAYER_LENGTH
+from ..required_fields import DRAINAGE_REQUIRED_EQUATIONS
 from ..rules import facet_water_kernels as water, spartacus_ehc_kernels as checks
-from ..rules.typed_view import TypedConfigView, model_bool
+from ..rules.typed_view import TypedConfigView, model_bool, surface_fraction
 from .field_paths import field_paths, property_paths
+from .land_cover_rules import drain_equation
 from .rules_core import STATIC_RULE_CATALOGUE, RulesRegistry, ValidationResult
 from .waiting import null_thermal_layers
 
@@ -407,6 +409,94 @@ def validate_facet_water(context):
             layer_site(site, user_set_paths=context.user_set_paths)
         )
     ]
+
+
+@RulesRegistry.add_rule(
+    "building_layers_drain",
+    title="Roofs and walls drain",
+    category="PHYSICS",
+    blocking_class="advisory",
+    reads=(
+        *field_paths(
+            "sites.*.{name,gridiv}",
+            "model.physics.{net_radiation,snow_use,storage_heat}",
+        ),
+        *property_paths(
+            "land_cover.bldgs.sfr",
+            "land_cover.bldgs.storage_drain_params.{drain_coef_1,drain_coef_2,"
+            "store_cap,store_max,store_min}",
+        ),
+    ),
+    judges_alone=property_paths("land_cover.bldgs.storage_drain_params.drain_eq"),
+    # The other values only tell whether the block is empty.
+    waits_for=(
+        _NET,
+        _STORAGE,
+        "model.physics.snow_use",
+        *property_paths(
+            "land_cover.bldgs.sfr", "land_cover.bldgs.storage_drain_params.drain_eq"
+        ),
+    ),
+    switch_paths=(_NET, _STORAGE, "model.physics.snow_use"),
+    when=_layers_carry_building_water,
+    when_description=(
+        "EHC storage heat with SPARTACUS radiation and snow off, at sites where "
+        "bldgs.sfr > 0"
+    ),
+    own_codes={
+        "building.layers_do_not_drain": (
+            "The roofs and walls have no drainage equation, so water on the roofs "
+            "does not drain."
+        ),
+    },
+)
+def validate_layers_drain(context):
+    """Warn when the roofs and walls have no drainage equation.
+
+    When roofs and walls carry the building's water balance, they drain by the
+    equation that ``land_cover.bldgs.storage_drain_params.drain_eq`` selects,
+    so ``drain_eq`` must be 1, 2 or 3. With any other number, or when it is
+    left out, water on the roofs does not drain and evaporation is far too
+    high (gh#3280). The run is not stopped.
+
+    Notes
+    -----
+    - A ``drain_eq`` that is left out counts as its schema default, 0.
+      ``-999`` counts as any other number.
+    - A missing or empty ``storage_drain_params``, and a ``drain_eq`` that is
+      null or not a whole number, are reported by other checks, not here.
+    - With ``drain_eq`` 1, 2 or 3 the two coefficients are left to
+      ``drainage_coefficients``.
+    """
+    name = "land_cover.bldgs.storage_drain_params.drain_eq"
+    findings = []
+    for site in context.view.sites:
+        building = site.land_cover.get("bldgs") or {}
+        block = building.get("storage_drain_params")
+        equation = drain_equation(block)
+        if (
+            equation is None
+            or equation.value in {None, *DRAINAGE_REQUIRED_EQUATIONS}
+            or not surface_fraction(building)
+        ):
+            continue
+        given = "drain_eq" in block
+        state = "is" if given else "is left out, which means"
+        findings.append(
+            _warning(
+                site,
+                checks.Finding(
+                    f"properties.{name}",
+                    f"Site '{site.model_name}': {name} {state} {equation.value}, and "
+                    "only 1, 2 and 3 select a drainage equation. Rain on the roofs in "
+                    "vertical_layers will not drain, so evaporation will be far too "
+                    "high. Set drain_eq to 1, 2 or 3, with drain_coef_1 and "
+                    "drain_coef_2.",
+                    "building.layers_do_not_drain",
+                ),
+            )
+        )
+    return findings
 
 
 @RulesRegistry.add_rule(

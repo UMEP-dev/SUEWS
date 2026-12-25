@@ -6,7 +6,7 @@
 Problem codes
 =============
 
-Every finding in a validation report carries one of the 97
+Every finding in a validation report carries one of the 98
 lowercase ``domain.problem`` codes below (for example ``field.missing``).
 Prefixes are grouped by topic below for easier browsing. The shared code
 :term:`validator.rule_failed` can be emitted if any rule fails to run,
@@ -669,6 +669,13 @@ Building and radiation codes
       *Reported by:* :ref:`Building and tree heights agree <validation-rule-building-tree-heights-agree>`
 
       *Related settings:* :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`
+
+   building.layers_do_not_drain
+      The roofs and walls have no drainage equation, so water on the roofs does not drain.
+
+      *Reported by:* :ref:`Roofs and walls drain <validation-rule-building-layers-drain>`
+
+      *Related settings:* :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.snow_use <modelphysics.snow_use>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`
 
    building.same_value_archetype_differs
       Building archetype facet property differs from the uniform vertical layer value while same-value mode is enabled.

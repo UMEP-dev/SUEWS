@@ -165,16 +165,17 @@ fails when any count differs from `scripts/lint/fortran_literals_baseline.json`.
 
 Do not divide by `X` when `X` can be 0 and is also a factor of the numerator or of a later product.
 Cancel `X` on paper and code the cancelled form. [decision: software maintainer, 2026-12-25; overturned if a cancelled form turns out less accurate than the division it replaces]
-Otherwise the code divides by 0 where the physics does not: a run gave `NaN` (gh#240), stopped (gh#3257), or finished with a wrong value and no message (gh#3291, gh#3292). [fact: for n in 240 3257 3291 3292; do gh api repos/UMEP-dev/SUEWS/issues/$n --jq .body; done]
-This applies to new and changed code; existing divisions that do no harm can stay until their lines are changed.
+Otherwise the code divides by 0 where the physics does not: a run gave `NaN` (gh#240), stopped (gh#3257, cause in gh#3290), or finished with a wrong value and no message (gh#3291, gh#3292). [fact: for n in 240 3257 3290 3291 3292; do gh api repos/UMEP-dev/SUEWS/issues/$n --jq .body; done]
+This applies to new and changed code; existing divisions that do no harm can stay until the calculation itself is changed. [decision: software maintainer, 2026-12-25]
 
 - **Look past the single statement.** `X` may enter the numerator several lines earlier, or the quotient may be stored first (`sdp = S1/G_sm + S2`, later `G_sm*(smd - sdp)`). [procedure: Principle 1]
 - **Keep a `MIN`, `MAX` or clip that stands between the two steps.** Moving `X` inside a `MIN` or `MAX` needs `X >= 0`. [procedure: Principle 1]
 - **A paper may print the division.** Cite its equation in a comment and state the cancelled form there. [procedure: Principle 1]
-- **A guard does not replace the cancellation.** `IF (X > 0) ... ELSE 0` is wrong wherever the cancelled form is not 0 at `X = 0` (gh#3292). [procedure: Principle 1]
+- **A guard does not replace the cancellation.** `IF (X > 0) ... ELSE 0` is wrong wherever the cancelled form is not 0 at `X = 0` (gh#3292, where the choice of repair is a scientific question). [procedure: Principle 1]
 - **A quotient that is itself needed stays**, for example an output per unit building area. Where the area is 0, assign a stated value. [procedure: Principle 1]
-- **Where a denominator that can be 0 does not cancel**, return the physical limit if it is finite, use a stated floor or cap if it is not (calm air, a heat flux of 0), and leave an absent surface out of a sum. A weight of 0 does not remove a `NaN`, because `0*NaN` is `NaN`. [procedure: Principle 1]
-- **Test with the variable at 0**, whether it was cancelled or not. [procedure: Principle 1]
+- **Where 0 is not a valid value**, raise a fatal error (`.claude/rules/fortran/error-reporting.md`) and do not invent a result. [procedure: Principle 1]
+- **Where 0 is valid and the denominator does not cancel**, return the physical limit if it is finite, use a stated floor or cap if it is not (calm air, a heat flux of 0), and leave an absent surface out of a sum. A weight of 0 does not remove a `NaN`, because `0*NaN` is `NaN`. [procedure: Principle 1]
+- **Test with the variable at 0**, whether it was cancelled or not; where 0 is not valid, test that the error is raised. [procedure: Principle 1]
 - **Output can move.** Classify the change by `.claude/rules/physics-change-evidence.md`. [procedure: Principle 2]
 
 ---

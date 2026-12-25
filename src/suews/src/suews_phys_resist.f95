@@ -353,8 +353,8 @@ CONTAINS
          ! Calculate the threshold for moisture stress
          ! =======================================================================================
          ! TS 20241211: restore the threshold-based approach for easier interpretation
-         ! Jarvi et al. (2011), p. 223 (under Eq. 15), prints the threshold sdp = S1/G_sm + S2 inside
-         ! a bracket that is multiplied by G_sm. It is multiplied out here,
+         ! The threshold is sdp = S1/G_sm + S2. Jarvi et al. (2011), p. 223 (under Eq. 15), print the
+         ! term S1/G_sm inside a bracket that is multiplied by G_sm. It is multiplied out here,
          !   G_sm*(xsmd - sdp) = G_sm*(xsmd - S2) - S1,
          ! so that G_sm = 0 (no response to soil moisture) has a value (GH#3291).
          ! with sdp, the following equation can be interpreted as:
@@ -503,8 +503,8 @@ CONTAINS
       !   (1 - EXP(G_sm*(smd - sdp)))/(1 - EXP(-G_sm*sdp)), with sdp = S1/G_sm + S2.
       ! G_sm is multiplied into the brackets, so that G_sm = 0 (no response to
       ! soil moisture) gives 1 (GH#3291). For S1 = 0 that 1 is a convention: the
-      ! limit of the ratio for a small G_sm is then 1 - smd/S2. Ward et al. (2016), Eq. A5, has the same
-      ! form with the wilting point deficit in place of sdp.
+      ! limit of the ratio for a small G_sm is then 1 - smd/S2. Ward et al. (2016),
+      ! Eq. A5, has the same form with a fixed wilting point deficit in place of sdp.
 
       IMPLICIT NONE
 
@@ -522,7 +522,7 @@ CONTAINS
       ELSEIF (G_sm == 0.0D0) THEN
          g_smd = 1.0D0 ! no response to soil moisture
       ELSE
-         g_smd = -1.0D0 ! conductance is zero at any deficit: the caller warns, as for any negative value
+         g_smd = -1.0D0 ! no usable response: the caller warns, as for any negative value
       END IF
 
    END FUNCTION cal_g_smd_W16

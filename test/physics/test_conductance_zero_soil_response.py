@@ -4,10 +4,11 @@
 deficit, so 0 means no response. The kernel divided ``S1`` by ``g_sm`` and
 multiplied the result back, which gave NaN at 0; ``MAX(gsc_min, NaN)`` then held
 the conductance at its minimum without a warning. The expected values below are
-the published functions with ``g_sm = 0`` put in by hand:
+the limits of the two functions for ``g_sm`` going to 0, with ``S1`` above 0:
 
 * J11, Jarvi et al. (2011), p. 223: ``1 - exp(-S1)``;
-* W16, Ward et al. (2016), Eq. A5, which is scaled to 1 at zero deficit: ``1``.
+* W16, Ward et al. (2016), Eq. A5, with the threshold ``S1/g_sm + S2`` that SUEWS
+  uses for the wilting point deficit: ``1``, because that threshold goes to infinity.
 """
 
 import numpy as np
@@ -51,8 +52,8 @@ def conductance_run(short_sample_sim):
 
 
 @pytest.mark.core
-def test_zero_response_gives_the_published_value(conductance_run):
-    """The soil moisture term equals the function evaluated by hand at g_sm = 0."""
+def test_zero_response_gives_the_limit_of_the_function(conductance_run):
+    """The soil moisture term equals the limit worked out by hand for g_sm = 0."""
     _, debug_j11 = conductance_run[J11, 0.0, S1, S2]
     _, debug_w16 = conductance_run[W16, 0.0, S1, S2]
 

@@ -150,7 +150,15 @@ REFUSED = {
     "STEBBS heat without STEBBS": (
         BOTH,
         {"model.physics.stebbs.enabled": False},
-        ("model.physics.stebbs.enabled", "requires STEBBS to be enabled. Set model.physics.stebbs.enabled"),
+        (
+            "model.physics.stebbs.enabled",
+            "requires STEBBS to be enabled. Set model.physics.stebbs.enabled",
+        ),
+    ),
+    "STEBBS emissions without STEBBS heat": (
+        SPARTACUS | STEBBS,
+        {"model.physics.emissions": "stebbs"},
+        (STORAGE_HEAT, "building storage heat. Set model.physics.storage_heat"),
     ),
     "SPARTACUS with OHM": (
         SPARTACUS,
@@ -165,7 +173,10 @@ REFUSED = {
     "SPARTACUS with dynamic OHM of buildings": (
         SPARTACUS,
         {STORAGE_HEAT: "dyohm_building"},
-        (STORAGE_HEAT, "roof and wall facets. Set model.physics.storage_heat to stebbs"),
+        (
+            STORAGE_HEAT,
+            "roof and wall facets. Set model.physics.storage_heat to stebbs",
+        ),
     ),
     "SPARTACUS with observed heat": (
         SPARTACUS | NO_BUILDINGS,

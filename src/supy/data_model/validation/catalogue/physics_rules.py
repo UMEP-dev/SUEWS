@@ -501,7 +501,7 @@ def validate_storageheatmethod_dependencies(
                         "StorageHeatMethod=7 uses STEBBS storage heat and "
                         "requires STEBBS to be enabled."
                     ),
-                    suggested_value="Set model.physics.stebbs.enabled=true with parameters default or provided.",
+                    suggested_value="Set model.physics.stebbs.enabled=true.",
                 )
             )
         else:

@@ -2314,15 +2314,14 @@ class SUEWSConfig(DataModelBase):
         # Lazy: the catalogue imports the data model.
         from ..validation.model_judge import SCHEME_INPUT_RULES, judge_model
 
+        facet_rule = "ehc_facet_inputs_present"
         findings = [
-            *judge_model(self, SCHEME_INPUT_RULES),
-            *(
-                finding
-                for finding in judge_model(self, ("ehc_facet_inputs_present",))
-                # Material and soil values without a default may be filled in
-                # later: `_iter_critical_null_site_param_issues` asks for them.
-                if (finding.path or "").endswith(_FACET_INPUTS_WITH_DEFAULT)
-            ),
+            finding
+            for finding in judge_model(self, (*SCHEME_INPUT_RULES, facet_rule))
+            # Material and soil values without a default may be filled in later:
+            # `_iter_critical_null_site_param_issues` asks for them.
+            if finding.rule_id != facet_rule
+            or (finding.path or "").endswith(_FACET_INPUTS_WITH_DEFAULT)
         ]
         refused = {finding.path for finding in findings}
 
@@ -3176,6 +3175,8 @@ class SUEWSConfig(DataModelBase):
             # export of a state: `_validate_building_dyohm_lambda_c`.
             if path.endswith(".lambda_c"):
                 return finding.code == "value.out_of_range"
+            if finding.code != "scheme.incompatible":
+                return False
             # `SUEWSSimulation` opens a file with a stability scheme that the
             # roughness sublayer cannot use, or with STEBBS off where only the
             # storage heat of absent buildings would need it, so that it can be
@@ -3194,7 +3195,9 @@ class SUEWSConfig(DataModelBase):
             *self._stebbs_findings(),
             *(
                 # What to choose instead is in the report beside the message.
-                replace(finding, message=f"{finding.message} {finding.fix}")
+                replace(
+                    finding, message=f"{finding.message.rstrip('.')}. {finding.fix}"
+                )
                 if finding.rule_id == "option_dependencies" and finding.fix
                 else finding
                 for finding in judge_model(self, SCHEME_RULES, at_handoff=at_handoff)

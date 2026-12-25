@@ -684,4 +684,4 @@ def test_the_view_is_built_once_and_not_for_every_rule(monkeypatch):
     # The engine contract builds the model, which asks the catalogue about missing
     # inputs, nulls, sites, layers, schemes, schedules and advice, and not once for
     # every rule.
-    assert len(built) == 11
+    assert len(built) == 10

@@ -150,3 +150,11 @@ def test_a_tuple_of_layers_is_refused_at_the_handoff(name):
     vars(layers)[name] = tuple(getattr(layers, name))
     with pytest.raises(ValueError, match=f"{name} must be a list, got a tuple"):
         config.validate_for_engine()
+
+
+def test_a_block_that_two_groups_of_rules_miss_is_named_once():
+    config = SUEWSConfig.from_dict(sample_with({}))
+    del vars(config.sites[0].properties.land_cover)["bldgs"]
+    with pytest.raises(ValueError, match="was removed") as refused:
+        config.validate_for_engine()
+    assert str(refused.value).count("land_cover.bldgs") == 1

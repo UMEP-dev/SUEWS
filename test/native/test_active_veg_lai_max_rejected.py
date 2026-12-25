@@ -191,6 +191,15 @@ def _assert_active_lai_max_error(message: str, surface: str) -> None:
     assert f"set {surface}.sfr to 0" in message, message
 
 
+def _assert_no_live_lai_max(message: str, value: Any) -> None:
+    """``True`` counts as 1, so what is wrong with it is its kind."""
+    value = getattr(value, "value", value)
+    if value and not isinstance(value, str):
+        assert "land_cover.grass.lai.lai_max must be a number, got" in message, message
+    else:
+        _assert_active_lai_max_error(message, "grass")
+
+
 def _assert_rejected_lai_max(message: str, surface: str, bad_value: Any) -> None:
     """Zero gets the active-surface message; anything outside 0-20 the bound (gh#570)."""
     raw = bad_value["value"] if isinstance(bad_value, dict) else bad_value
@@ -455,18 +464,18 @@ def test_boolean_and_malformed_live_lai_max_rejected_at_handoffs(
 
     with pytest.raises(ValueError) as exc_handoff:
         cfg.validate_for_engine()
-    _assert_active_lai_max_error(str(exc_handoff.value), "grass")
+    _assert_no_live_lai_max(str(exc_handoff.value), bad_live_value)
 
     sim_upd = SUEWSSimulation()
     with pytest.raises(ValueError) as exc_update:
         sim_upd.update_config(cfg, auto_load_forcing=False)
-    _assert_active_lai_max_error(str(exc_update.value), "grass")
+    _assert_no_live_lai_max(str(exc_update.value), bad_live_value)
 
     sim_run = _sim_from_sample(sample_config_loaded, short_forcing)
     sim_run.config.sites[0].properties.land_cover.grass.lai.lai_max = bad_live_value
     with pytest.raises(ValueError) as exc_run:
         sim_run.run()
-    _assert_active_lai_max_error(str(exc_run.value), "grass")
+    _assert_no_live_lai_max(str(exc_run.value), bad_live_value)
 
 
 def test_boolean_legacy_laimax_rejected_on_load_and_dict_lai(
@@ -488,7 +497,9 @@ def test_boolean_legacy_laimax_rejected_on_load_and_dict_lai(
     cfg.sites[0].properties.land_cover.grass.lai = {"laimax": False}
     with pytest.raises(ValueError) as exc_dict_lai:
         cfg.validate_for_engine()
-    _assert_active_lai_max_error(str(exc_dict_lai.value), "grass")
+    assert "land_cover.grass.lai must be a block of settings, got a dict" in str(
+        exc_dict_lai.value
+    )
 
 
 def test_cli_validate_and_phase_c_reject_active_zero_lai_max_and_accept_inactive(

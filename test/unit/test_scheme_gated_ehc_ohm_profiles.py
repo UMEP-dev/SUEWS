@@ -1628,7 +1628,7 @@ def test_surface_fraction_gated_site_fields(sample_dict: dict, tmp_path: Path) -
 def test_lai_range_warning_gated_on_sfr_and_active_under_observed_lai(
     sample_dict: dict,
 ) -> None:
-    """``_check_lai_ranges`` still checks present vegetation under ``laimethod == 0`` (consumed by ``update_Veg``) and skips zero-fraction vegetation."""
+    """Loading still notes the order of the LAI range of present vegetation under ``laimethod == 0`` (consumed by ``update_Veg``) and skips zero-fraction vegetation."""
     data = copy.deepcopy(sample_dict)
     data["model"]["physics"].pop("leaf_area_index", None)
     data["model"]["physics"]["laimethod"] = "observed"

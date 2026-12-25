@@ -682,6 +682,6 @@ def test_the_view_is_built_once_and_not_for_every_rule(monkeypatch):
     monkeypatch.setattr(typed_view.TypedConfigView, "from_mapping", recorded)
     assert RulesRegistry(context=context).run_validation()
     # The engine contract builds the model, which asks the catalogue about missing
-    # inputs, nulls, sites, layers, schemes, schedules and advice, and not once for
-    # every rule.
-    assert len(built) == 10
+    # inputs, nulls, sites, layers, schemes, ranges, a derived albedo, the order of leaf
+    # areas, schedules and advice, and not once for every rule.
+    assert len(built) == 13

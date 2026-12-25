@@ -117,137 +117,54 @@ def test_dyohm_refuses_building_layers_that_are_not_finite():
     assert "thermal_layers.dz" in message and "finite" in message
 
 
-def test_validate_lai_ranges_no_land_cover():
-    """Test LAI validation with no land cover."""
-    cfg = SUEWSConfig.model_construct()
-    has_issues = cfg._check_lai_ranges(None, "TestSite")
-    assert has_issues is False
+_LAND_COVER = "sites[0].properties.land_cover"
+#: For each vegetated surface with an area: a leaf area that starts above its maximum.
+_LAI_UPSIDE_DOWN = {
+    f"{_LAND_COVER}.{name}.{field}": value
+    for name in ("evetr", "dectr", "grass")
+    for field, value in {
+        "sfr.value": 0.1,
+        "lai.lai_min": {"value": 5.0},
+        "lai.lai_max": {"value": 3.0},
+    }.items()
+} | {f"{_LAND_COVER}.paved.sfr.value": 0.18}
 
 
-def test_validate_lai_ranges_no_vegetation():
-    """Test LAI validation with no vegetation surfaces."""
-    cfg = SUEWSConfig.model_construct()
-    # land_cover with no vegetation surfaces
-    lc = SimpleNamespace(
-        paved=SimpleNamespace(sfr=SimpleNamespace(value=0.5)),
-        bldgs=SimpleNamespace(sfr=SimpleNamespace(value=0.5)),
-    )
-    has_issues = cfg._check_lai_ranges(lc, "TestSite")
-    assert has_issues is False
+def _lai_notes(edits):
+    """Load the sample with *edits*; return the summary's notes on LAI ranges."""
+    summary = SUEWSConfig.from_dict(sample_with(edits))._validation_summary
+    notes = [note for note in summary["detailed_messages"] if "must be <=" in note]
+    assert ("LAI range validation" in summary["issue_types"]) == bool(notes)
+    assert summary["total_warnings"] >= len(notes)
+    return notes
 
 
-def test_validate_lai_ranges_invalid_laimin_laimax():
-    """Test LAI validation detects invalid laimin > laimax."""
-    cfg = SUEWSConfig.model_construct()
-    # Create vegetation surface with invalid LAI range
-    lai = SimpleNamespace(
-        lai_min=SimpleNamespace(value=5.0), lai_max=SimpleNamespace(value=3.0)
-    )
-    grass = SimpleNamespace(lai=lai)
-    lc = SimpleNamespace(grass=grass)
-
-    has_issues = cfg._check_lai_ranges(lc, "TestSite")
-    assert has_issues is True
-    assert cfg._validation_summary["total_warnings"] >= 1
-    assert "LAI range validation" in cfg._validation_summary["issue_types"]
-    assert any(
-        "lai_min (5.0) must be <= lai_max (3.0)" in msg
-        for msg in cfg._validation_summary["detailed_messages"]
-    )
+def test_loading_notes_a_leaf_area_that_starts_above_its_maximum():
+    notes = _lai_notes(_LAI_UPSIDE_DOWN)
+    for name, note in zip(("grass", "dectr", "evetr"), notes, strict=True):
+        assert name in note
+        assert "lai_min (5.0) must be <= lai_max (3.0)" in note
 
 
-def test_validate_lai_ranges_invalid_baset_gddfull():
-    """Test LAI validation detects invalid baset > gddfull."""
-    cfg = SUEWSConfig.model_construct()
-    # Create vegetation surface with invalid baset/gddfull range.
-    # Provide both legacy and new attribute aliases so _check_lai_ranges
-    # sees the gddfull guard while reading the gdd_full value (source
-    # code uses the old attribute name in the hasattr guard).
-    gdd = SimpleNamespace(value=10.0)
-    lai = SimpleNamespace(
-        lai_min=SimpleNamespace(value=1.0),
-        lai_max=SimpleNamespace(value=5.0),
-        base_temperature=SimpleNamespace(value=15.0),
-        gdd_full=gdd,
-        gddfull=gdd,
-    )
-    dectr = SimpleNamespace(lai=lai)
-    lc = SimpleNamespace(dectr=dectr)
-
-    has_issues = cfg._check_lai_ranges(lc, "TestSite")
-    assert has_issues is True
-    assert cfg._validation_summary["total_warnings"] >= 1
-    assert "LAI range validation" in cfg._validation_summary["issue_types"]
-    assert any(
-        "base_temperature (15.0) must be <= gddfull (10.0)" in msg
-        for msg in cfg._validation_summary["detailed_messages"]
-    )
+def test_loading_notes_a_base_temperature_above_the_growing_degree_days():
+    lai = f"{_LAND_COVER}.dectr.lai"
+    (note,) = _lai_notes({
+        f"{lai}.base_temperature": {"value": 15.0},
+        f"{lai}.gdd_full": {"value": 10.0},
+    })
+    assert "dectr" in note
+    assert "base_temperature (15.0) must be <= gddfull (10.0)" in note
 
 
-def test_validate_lai_ranges_multiple_vegetation_surfaces():
-    """Test LAI validation checks all vegetation surfaces."""
-    cfg = SUEWSConfig.model_construct()
-    # Create multiple vegetation surfaces with invalid LAI ranges
-    lai_invalid = SimpleNamespace(
-        lai_min=SimpleNamespace(value=5.0), lai_max=SimpleNamespace(value=3.0)
-    )
-
-    grass = SimpleNamespace(lai=lai_invalid)
-    dectr = SimpleNamespace(lai=lai_invalid)
-    evetr = SimpleNamespace(lai=lai_invalid)
-
-    lc = SimpleNamespace(grass=grass, dectr=dectr, evetr=evetr)
-
-    has_issues = cfg._check_lai_ranges(lc, "TestSite")
-    assert has_issues is True
-    assert cfg._validation_summary["total_warnings"] >= 3
-
-    # Check that all surfaces were validated
-    messages = cfg._validation_summary["detailed_messages"]
-    assert any("grass" in msg for msg in messages)
-    assert any("dectr" in msg for msg in messages)
-    assert any("evetr" in msg for msg in messages)
-
-
-def test_validate_lai_ranges_valid_ranges():
-    """Test LAI validation passes with valid ranges."""
-    cfg = SUEWSConfig.model_construct()
-    # Create vegetation surface with valid LAI ranges
-    lai = SimpleNamespace(
-        lai_min=SimpleNamespace(value=1.0),
-        lai_max=SimpleNamespace(value=5.0),
-        base_temperature=SimpleNamespace(value=5.0),
-        gdd_full=SimpleNamespace(value=200.0),
-    )
-    grass = SimpleNamespace(lai=lai)
-    lc = SimpleNamespace(grass=grass)
-
-    has_issues = cfg._check_lai_ranges(lc, "TestSite")
-    assert has_issues is False
-    assert cfg._validation_summary["total_warnings"] == 0
-
-
-def test_validate_lai_ranges_missing_lai_graceful():
-    """Test LAI validation handles missing LAI gracefully."""
-    cfg = SUEWSConfig.model_construct()
-    # Create vegetation surface without LAI
-    grass = SimpleNamespace()  # No lai attribute
-    lc = SimpleNamespace(grass=grass)
-
-    has_issues = cfg._check_lai_ranges(lc, "TestSite")
-    assert has_issues is False
-
-
-def test_validate_lai_ranges_none_values():
-    """Test LAI validation handles None values gracefully."""
-    cfg = SUEWSConfig.model_construct()
-    # Create vegetation surface with None LAI values
-    lai = SimpleNamespace(lai_min=None, lai_max=None, base_temperature=None, gdd_full=None)
-    grass = SimpleNamespace(lai=lai)
-    lc = SimpleNamespace(grass=grass)
-
-    has_issues = cfg._check_lai_ranges(lc, "TestSite")
-    assert has_issues is False
+def test_loading_notes_nothing_about_leaf_areas_in_order_or_not_given():
+    assert _lai_notes({}) == []
+    config = SUEWSConfig.from_dict(sample_with({}))
+    surfaces = config.sites[0].properties.land_cover
+    surfaces.grass.lai.__dict__.update(lai_min=None, lai_max=None)
+    surfaces.dectr.__dict__["lai"] = None
+    assert config._lai_order_remarks() == []
+    config.sites[0].properties.__dict__["land_cover"] = None
+    assert config._lai_order_remarks() == []
 
 
 _SITE_SCALARS = {

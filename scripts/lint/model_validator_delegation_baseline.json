@@ -25,19 +25,11 @@
     },
     "config.py:SUEWSConfig.set_default_vegetation_albedo": {
       "status": "out_of_scope:setter",
-      "reason": "Initialises missing vegetation albedo from LAI."
+      "reason": "Initialises missing vegetation albedo from LAI; vegetation_albedo_range then judges the result (model_judge)."
     },
     "config.py:SUEWSConfig.set_surface_types_validation": {
       "status": "delegates:water_distribution_routing",
       "reason": "Shares check_surface_water_distribution with the catalogue."
-    },
-    "config.py:SUEWSConfig.validate_albedo_ranges": {
-      "status": "delegates:vegetation_albedo_range",
-      "reason": "Shares check_vegetation_albedo_range with the catalogue."
-    },
-    "config.py:SUEWSConfig.validate_deciduous_porosity_ranges": {
-      "status": "delegates:deciduous_porosity_range",
-      "reason": "Shares check_deciduous_porosity_range with the catalogue."
     },
     "config.py:SUEWSConfig.validate_hourly_profile_hours": {
       "status": "delegates:hourly_profile_complete",
@@ -99,17 +91,13 @@
       "reason": "Residual scalar-bound engine checks need reads-based hold-back under D2.",
       "pr_slice": "P8"
     },
-    "engine:self._iter_drainage_coefficient_issues": {
-      "status": "delegates:drainage_coefficients",
-      "reason": "Shares check_drainage_coefficients with the catalogue."
-    },
     "engine:self._validate_building_dyohm_lambda_c": {
       "status": "delegates:dyohm_storage_inputs",
       "reason": "Asks the catalogue rule (model_judge)."
     },
     "engine:self._validate_conditional_parameters": {
       "status": "delegates:option_dependencies",
-      "reason": "Asks the catalogue rules in SCHEME_RULES and the STEBBS rules (model_judge)."
+      "reason": "Asks the STEBBS rules and the rules in SCHEME_RULES, SCHEDULE_RULES and RANGE_RULES (model_judge)."
     },
     "engine:self._validate_engine_contracts": {
       "status": "pending",
@@ -146,18 +134,6 @@
       "reason": "Final loader snapshot gate stays on the raising path; reconcile collect-all coverage in P8.",
       "pr_slice": "P8"
     },
-    "engine:self.validate_active_veg_lai_max": {
-      "status": "delegates:vegetation_lai_max_positive",
-      "reason": "Shares check_active_veg_lai_max with the catalogue."
-    },
-    "engine:self.validate_albedo_ranges": {
-      "status": "delegates:vegetation_albedo_range",
-      "reason": "Shares check_vegetation_albedo_range with the catalogue."
-    },
-    "engine:self.validate_deciduous_porosity_ranges": {
-      "status": "delegates:deciduous_porosity_range",
-      "reason": "Shares check_deciduous_porosity_range with the catalogue."
-    },
     "engine:self.validate_hourly_profile_hours": {
       "status": "delegates:hourly_profile_complete",
       "reason": "Asks the catalogue rule (model_judge), then writes the hours in canonical form."
@@ -182,10 +158,6 @@
     "engine:self.validate_snow_parameters": {
       "status": "delegates:snow_parameter_order",
       "reason": "Asks the catalogue snow rules (model_judge); no check of its own while snow is on."
-    },
-    "engine:self.validate_soil_depths": {
-      "status": "delegates:soil_depth_capacity",
-      "reason": "Shares check_zero_soil_depth with the catalogue."
     },
     "engine:self.validate_stebbs_parameters": {
       "status": "pending",

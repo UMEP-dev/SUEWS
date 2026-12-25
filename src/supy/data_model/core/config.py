@@ -159,14 +159,7 @@ from ..validation.rules.hard_invariants import (
     finite_float,
 )
 from ..validation.rules.land_cover_kernels import (
-    VEGETATED_SURFACES,
-    check_active_veg_lai_max,
-    check_deciduous_porosity_range,
-    check_drainage_coefficients,
     check_initial_soilstore_against_capacity,
-    check_lai_ranges,
-    check_vegetation_albedo_range,
-    check_zero_soil_depth,
     initial_vegetation_albedo,
 )
 
@@ -1395,42 +1388,41 @@ class SUEWSConfig(DataModelBase):
         json_schema_extra={"display_name": "Sites", "authored_when": {"any_of": [[]]}},
     )
 
-    def _iter_drainage_coefficient_issues(
-        self, *, for_execution: bool = False
-    ) -> list[dict[str, str]]:
-        """Check current inputs; sparse construction is not an execution contract."""
-        issues: list[dict[str, str]] = []
-        for i, site in enumerate(self.sites):
-            for name in NON_WATER_SURFACES:
-                surface = getattr(site.properties.land_cover, name)
-                params = surface.storage_drain_params
-                absent = params is None or params.is_placeholder()
-                issues.extend(
-                    check_drainage_coefficients(
-                        site_index=i,
-                        surface=name,
-                        sfr=_unwrap_value(surface.sfr),
-                        params_absent=absent,
-                        drain_eq=None if absent else _unwrap_value(params.drain_eq),
-                        drain_coef_1=(
-                            None if absent else _unwrap_value(params.drain_coef_1)
-                        ),
-                        drain_coef_2=(
-                            None if absent else _unwrap_value(params.drain_coef_2)
-                        ),
-                        for_execution=for_execution,
-                    )
-                )
-        recorded = self.__dict__.get("_engine_contract_findings")
-        if isinstance(recorded, list):
-            for issue in issues:
-                drain_rule_id = (
-                    "drainage_blocks_present"
-                    if issue.get("param") == "storage_drain_params"
-                    else "drainage_coefficients"
-                )
-                recorded.append(_finding_from_issue_dict(drain_rule_id, issue))
-        return issues
+    def _range_findings(
+        self, *, at_handoff: bool = False, for_run: bool = False
+    ) -> list[RuleFinding]:
+        """Return what the catalogue refuses in the values of the surfaces.
+
+        These are the soil depth, the leaf area, the drainage, and the ranges
+        of vegetation albedo and porosity. With *for_run* an active surface
+        without a drainage block is refused too: a run needs one, a file that
+        is being completed may still lack it.
+        """
+        # Lazy: the catalogue imports the data model.
+        from ..validation.model_judge import RANGE_RULES, judge_model
+
+        rules = (*RANGE_RULES, "drainage_blocks_present")
+        return judge_model(
+            self, rules if for_run else RANGE_RULES, at_handoff=at_handoff
+        )
+
+    def _judge_albedo(self) -> None:
+        """Refuse an initial albedo outside its range, or log it if it may be kept.
+
+        `_range_findings` has judged the values of the file. An initial albedo
+        derived from the leaf area can still be no number, if that is none.
+        """
+        # Lazy: the catalogue imports the data model.
+        from ..validation.model_judge import judge_model, remarks_on_model
+
+        rule = ("vegetation_albedo_range",)
+        if self.strict_initial_state_bounds:
+            findings = judge_model(self, rule)
+            if findings:
+                raise StructuredRuleError(findings, separator="\n")
+            return
+        for remark in remarks_on_model(self, rule):
+            logger_supy.warning(remark.message)
 
     @model_validator(mode="after")
     def validate_parameter_completeness(self) -> "SUEWSConfig":
@@ -1468,6 +1460,7 @@ class SUEWSConfig(DataModelBase):
         ### 2) Run the standard site-by-site checks
         for i, site in enumerate(self.sites):
             self._validate_site_parameters(site, site_index=i)
+        self._note_lai_order()
 
         ### 3) Run any conditional validations (e.g. STEBBS when stebbs_method==1)
         cond_findings = self._collect_conditional_findings()
@@ -1488,26 +1481,6 @@ class SUEWSConfig(DataModelBase):
         if not critical_site_issue_dicts:
             self._note_missing_run_inputs(missing_inputs)
 
-        # 4c) Check for explicit zero soil_depth on active positive-capacity surfaces
-        zero_soil_depth_dicts = self._iter_zero_soil_depth_issues()
-        zero_soil_depth_issues = [
-            issue["error_text"]
-            for issue in zero_soil_depth_dicts
-            if issue["error_text"]
-        ]
-
-        # 4d) Check for non-positive or non-finite lai_max on active vegetated surfaces
-        active_veg_lai_max_dicts = self._iter_active_veg_lai_max_issues()
-        active_veg_lai_max_issues = [
-            issue["error_text"]
-            for issue in active_veg_lai_max_dicts
-            if issue["error_text"]
-        ]
-
-        # Collect declared drainage defects here, after the existing checks,
-        # so one new contract cannot hide other actionable errors or prevent
-        # auto-generated annotated YAML on the failure path.
-        drainage_issue_dicts = self._iter_drainage_coefficient_issues()
         # These are about values, not about which keys were given, so they are
         # judged on every construction, not only on user-shaped input.
         # `validate_site_required_fields` names missing coordinates, together
@@ -1517,6 +1490,7 @@ class SUEWSConfig(DataModelBase):
             for finding in self._schedule_findings()
             if finding.rule_id != "geographic" or finding.code != "field.missing"
         ]
+        range_findings = self._range_findings()
 
         ### 5) If we have either conditional issues or critical nulls, raise validation error
         all_critical_issues: list[str] = []
@@ -1534,26 +1508,9 @@ class SUEWSConfig(DataModelBase):
             critical_findings.append(
                 _finding_from_issue_dict(issue["rule_id"], issue)
             )
-        for issue in zero_soil_depth_dicts:
-            if issue["error_text"]:
-                all_critical_issues.append(issue["error_text"])
-                critical_findings.append(
-                    _finding_from_issue_dict("soil_depth_capacity", issue)
-                )
-        for issue in active_veg_lai_max_dicts:
-            if issue["error_text"]:
-                all_critical_issues.append(issue["error_text"])
-                critical_findings.append(
-                    _finding_from_issue_dict("vegetation_lai_max_positive", issue)
-                )
-        for issue in drainage_issue_dicts:
-            all_critical_issues.append(issue["error_text"])
-            drain_rule_id = (
-                "drainage_blocks_present"
-                if issue.get("param") == "storage_drain_params"
-                else "drainage_coefficients"
-            )
-            critical_findings.append(_finding_from_issue_dict(drain_rule_id, issue))
+        for finding in range_findings:
+            all_critical_issues.append(finding.message)
+            critical_findings.append(finding)
         for finding in schedule_findings:
             all_critical_issues.append(self._message_with_site(finding))
             critical_findings.append(finding)
@@ -2444,6 +2401,9 @@ class SUEWSConfig(DataModelBase):
     def set_default_vegetation_albedo(self) -> "SUEWSConfig":
         """Auto-calculate initial vegetation albedo from LAI state when missing.
 
+        Afterwards the catalogue judges the initial albedo of every vegetated
+        surface, given or derived (`_judge_albedo`).
+
         A surface whose ``lai_max`` is not given is left as it is: there is no
         LAI range to scale by (gh#2575).
 
@@ -2541,8 +2501,7 @@ class SUEWSConfig(DataModelBase):
 
                 # Intentional in-place mutation of the Pydantic model instance.
                 # model_validator(mode='after') receives the fully-constructed
-                # object, so attribute assignment is safe here. This runs before
-                # validate_albedo_ranges (validators execute in definition order).
+                # object, so attribute assignment is safe here.
                 existing_alb = surface_state.alb_id
                 existing_ref = (
                     existing_alb.ref if isinstance(existing_alb, RefValue) else None
@@ -2558,123 +2517,7 @@ class SUEWSConfig(DataModelBase):
                 if hasattr(surface_state, "_derived_alb_id"):
                     surface_state._derived_alb_id = (float(alb_calc), was_set)
 
-        return self
-
-    @model_validator(mode="after")
-    def validate_albedo_ranges(self) -> "SUEWSConfig":
-        """
-        Validate albedo ranges for vegetated surfaces in all sites.
-
-        This validator enforces that the minimum and maximum albedo values for
-        all vegetated surfaces (evergreen trees, deciduous trees, grass) are
-        within the physical range [0, 1] and that alb_min <= alb_max. It also
-        checks that the initial albedo (alb_id) is within [alb_min, alb_max]
-        when available.
-
-        Notes
-        -----
-        - This validator depends on `set_default_vegetation_albedo` running first.
-          (Pydantic v2 executes model_validators in definition order.)
-        - Do not reorder these validators.
-
-        Raises
-        ------
-        ValueError
-            If any albedo parameter is out of bounds or inconsistent.
-        """
-        findings: list[RuleFinding] = []
-
-        for i, site in enumerate(self.sites):
-            if not site.properties or not site.properties.land_cover:
-                continue
-
-            site_name = getattr(site, "name", f"Site {i}")
-            land_cover = site.properties.land_cover
-
-            for surface_name, surface_description in VEGETATED_SURFACES:
-                surface_props = getattr(land_cover, surface_name, None)
-                if not surface_props:
-                    continue
-                alb_id_val = None
-                if site.initial_states and hasattr(site.initial_states, surface_name):
-                    surface_state = getattr(site.initial_states, surface_name)
-                    if surface_state and hasattr(surface_state, "alb_id"):
-                        alb_id_val = _unwrap_value(surface_state.alb_id)
-                violations, relaxed = check_vegetation_albedo_range(
-                    site_name=site_name,
-                    surface=surface_name,
-                    description=surface_description,
-                    alb_min=_unwrap_value(surface_props.alb_min),
-                    alb_max=_unwrap_value(surface_props.alb_max),
-                    alb_id=alb_id_val,
-                    strict_initial_state_bounds=self.strict_initial_state_bounds,
-                )
-                findings.extend(
-                    RuleFinding(
-                        rule_id="vegetation_albedo_range",
-                        code=v.code,
-                        message=v.message,
-                        path=v.parameter,
-                        site_index=i,
-                    )
-                    for v in violations
-                )
-                for msg in relaxed:
-                    logger_supy.warning(f"Relaxed initial-state bound (legacy): {msg}")
-
-        if findings:
-            raise StructuredRuleError(findings, separator="; ")
-
-        return self
-
-    @model_validator(mode="after")
-    def validate_deciduous_porosity_ranges(self) -> "SUEWSConfig":
-        """
-        Validate porosity ranges for deciduous trees in all sites.
-
-        Ensures that the minimum and maximum porosity parameters for deciduous trees
-        are within the physical range [0, 1] and that pormin_dec < pormax_dec.
-
-        Notes
-        -----
-        - pormin_dec: Minimum porosity for deciduous trees (should be >= 0 and <= 1)
-        - pormax_dec: Maximum porosity for deciduous trees (should be >= 0 and <= 1)
-        - pormin_dec must be strictly less than pormax_dec
-
-        Raises
-        ------
-        ValueError
-            If any porosity parameter is out of bounds or inconsistent.
-        """
-        findings: list[RuleFinding] = []
-
-        for i, site in enumerate(self.sites):
-            if (
-                not site.properties
-                or not site.properties.land_cover
-                or not site.properties.land_cover.dectr
-            ):
-                continue
-
-            dectr_props = site.properties.land_cover.dectr
-            findings.extend(
-                RuleFinding(
-                    rule_id="deciduous_porosity_range",
-                    code=v.code,
-                    message=v.message,
-                    path=v.parameter,
-                    site_index=i,
-                )
-                for v in check_deciduous_porosity_range(
-                    site_name=getattr(site, "name", f"Site {i}"),
-                    pormin=_unwrap_value(dectr_props.porosity_min_deciduous),
-                    pormax=_unwrap_value(dectr_props.porosity_max_deciduous),
-                )
-            )
-
-        if findings:
-            raise StructuredRuleError(findings, separator="; ")
-
+        self._judge_albedo()
         return self
 
     def _show_validation_summary(self) -> None:
@@ -2762,9 +2605,7 @@ class SUEWSConfig(DataModelBase):
 
         Notes
         -----
-        This method performs a series of checks on the provided site, including:
-        - Land cover and surface parameters
-        - LAI (Leaf Area Index) range parameters
+        This method checks the land cover and surface parameters.
 
         Any issues found are recorded in the validation summary for reporting.
         """
@@ -2779,11 +2620,6 @@ class SUEWSConfig(DataModelBase):
         # Validate land cover parameters
         if land_cover:
             if self._check_land_cover(land_cover, site_name, site_index):
-                site_has_issues = True
-
-        # Validate LAI range parameters
-        if land_cover:
-            if self._check_lai_ranges(land_cover, site_name):
                 site_has_issues = True
 
         # Track sites with issues
@@ -3003,83 +2839,23 @@ class SUEWSConfig(DataModelBase):
             return True
         return False
 
-    def _check_lai_ranges(self, land_cover, site_name: str) -> bool:
-        """
-        Check LAI (Leaf Area Index) range parameters for vegetation surfaces.
+    def _lai_order_remarks(self) -> list[RuleFinding]:
+        """Return the leaf areas and growing-degree limits in the wrong order."""
+        # Lazy: the catalogue imports the data model.
+        from ..validation.model_judge import remarks_on_model
 
-        This method validates the LAI parameters for all vegetated surface types
-        (grass, dectr, evetr) within the provided land cover. It checks that:
-        - lai_min <= lai_max
-        - base_temperature <= gddfull
+        return remarks_on_model(self, ("land_cover_parameters_present",))
 
-        Returns
-        -------
-        bool
-            True if any issues are found, False otherwise.
-
-        Notes
-        -----
-        - Issues found are recorded in the validation summary for reporting.
-        - Uses consistent unwrapping of RefValue wrappers.
-        """
-        has_issues = False
-
-        # Initialize validation summary if it doesn't exist (for testing)
-        if not hasattr(self, "_validation_summary"):
-            self._validation_summary = {
-                "total_warnings": 0,
-                "sites_with_issues": [],
-                "issue_types": set(),
-                "yaml_path": getattr(self, "_yaml_path", None),
-                "detailed_messages": [],
-                "info_messages": [],
-            }
-
-        # Return early if no land cover
-        if land_cover is None:
-            return False
-
-        # Check vegetation surface types that have LAI parameters.
-        # Keep lai_min <= lai_max active under observed LAI too because Fortran
-        # update_Veg reads LAIMin/LAIMax regardless of laimethod; base_temperature
-        # and gdd_full also remain required in Rust yaml_config.rs (#2002).
-        vegetation_surfaces = ["grass", "dectr", "evetr"]
-
-        for surface_type in vegetation_surfaces:
-            if hasattr(land_cover, surface_type):
-                surface = getattr(land_cover, surface_type)
-                if surface and hasattr(surface, "lai"):
-                    # Skip surfaces with explicit zero fraction; keep working for
-                    # lightweight test doubles that omit sfr.
-                    if hasattr(surface, "sfr") and surface.sfr is not None:
-                        sfr_val = _unwrap_value(surface.sfr)
-                        if is_finite_real_number(sfr_val) and float(sfr_val) <= 0.0:
-                            continue
-                    lai = surface.lai
-                    if not lai:
-                        continue
-
-                    def _lai_field(name: str, lai=lai) -> Any:
-                        value = getattr(lai, name, None)
-                        return None if value is None else getattr(value, "value", value)
-
-                    messages = check_lai_ranges(
-                        site_name=site_name,
-                        surface=surface_type,
-                        lai_min=_lai_field("lai_min"),
-                        lai_max=_lai_field("lai_max"),
-                        base_temperature=_lai_field("base_temperature"),
-                        gdd_full=_lai_field("gdd_full"),
-                    )
-                    for message in messages:
-                        self._validation_summary["total_warnings"] += 1
-                        self._validation_summary["issue_types"].add(
-                            "LAI range validation"
-                        )
-                        self._validation_summary["detailed_messages"].append(message)
-                        has_issues = True
-
-        return has_issues
+    def _note_lai_order(self) -> None:
+        """Add :meth:`_lai_order_remarks` to the summary shown after loading."""
+        summary = self._validation_summary
+        for finding in self._lai_order_remarks():
+            summary["total_warnings"] += 1
+            summary["issue_types"].add("LAI range validation")
+            summary["detailed_messages"].append(finding.message)
+            name = getattr(self.sites[finding.site_index], "name", "")
+            if name not in summary["sites_with_issues"]:
+                summary["sites_with_issues"].append(name)
 
     def _check_raw_yaml_for_cp_field(self, yaml_path: str | None, surface_path: str) -> bool:
         """Prefer the captured configuration even when the source file changes."""
@@ -3216,18 +2992,28 @@ class SUEWSConfig(DataModelBase):
                 summary["sites_with_issues"].append(name)
         return findings
 
-    def _validate_conditional_parameters(self) -> List[str]:
-        """Run conditional, method-specific validations for all sites."""
+    def _validate_conditional_parameters(
+        self, *, for_run: bool = True
+    ) -> List[str]:
+        """Return what the catalogue refuses at the engine handoff, as messages."""
         findings = self._collect_conditional_findings(at_handoff=True)
         schedule_findings = self._schedule_findings(at_handoff=True)
+        named = {(finding.path, finding.code) for finding in schedule_findings}
+        range_findings = [
+            finding
+            for finding in self._range_findings(at_handoff=True, for_run=for_run)
+            # Both groups look at the soil depth.
+            if (finding.path, finding.code) not in named
+        ]
         if not schedule_findings:
             self._note_schedule_advice(only_labels=True)
         recorded = self.__dict__.get("_engine_contract_findings")
         if isinstance(recorded, list):
-            recorded.extend((*findings, *schedule_findings))
+            recorded.extend((*findings, *schedule_findings, *range_findings))
         return [
             *(finding.message for finding in findings),
             *(self._message_with_site(finding) for finding in schedule_findings),
+            *(finding.message for finding in range_findings),
         ]
 
     def _schedule_findings(self, *, at_handoff: bool = False) -> list[RuleFinding]:
@@ -3641,7 +3427,6 @@ class SUEWSConfig(DataModelBase):
         Canonical pre-execution boundary invoked by ``SUEWSSimulation.update_config``,
         ``SUEWSSimulation.run``, ``config_to_engine_yaml``, ``_grid_config_jsons``,
         and ``SUEWSConfig.to_df_state``. Runs ``validate_non_null_ref_values``,
-        ``validate_soil_depths``, ``validate_active_veg_lai_max``,
         ``validate_water_distributions``, ``validate_hourly_profile_hours``,
         ``validate_ten_minute_profile_keys`` and ``_validate_engine_contracts``
         (structural, scalar-bound, conditional/physics, active-site including
@@ -3696,8 +3481,6 @@ class SUEWSConfig(DataModelBase):
 
         self.validate_non_null_ref_values(at_handoff=True)
         self.validate_land_cover_fractions()
-        self.validate_soil_depths()
-        self.validate_active_veg_lai_max()
         self.validate_water_distributions()
         self.validate_hourly_profile_hours()
         self.validate_ten_minute_profile_keys()
@@ -3865,21 +3648,15 @@ class SUEWSConfig(DataModelBase):
             }
 
         all_critical_issues: list[str] = []
-        all_critical_issues.extend(self._validate_conditional_parameters())
+        for_run = require_land_cover if require_drainage is None else require_drainage
+        all_critical_issues.extend(
+            self._validate_conditional_parameters(for_run=for_run)
+        )
         all_critical_issues.extend(self._check_critical_null_physics_params())
         all_critical_issues.extend(
             self._check_critical_null_site_params(
                 include_programmatic=True,
                 require_land_cover=require_land_cover,
-            )
-        )
-        for_drainage = (
-            require_land_cover if require_drainage is None else require_drainage
-        )
-        all_critical_issues.extend(
-            issue["error_text"]
-            for issue in self._iter_drainage_coefficient_issues(
-                for_execution=for_drainage
             )
         )
         if all_critical_issues:
@@ -3888,8 +3665,6 @@ class SUEWSConfig(DataModelBase):
 
         self.validate_site_required_fields()
         self.validate_snow_parameters()
-        self.validate_albedo_ranges()
-        self.validate_deciduous_porosity_ranges()
         self.validate_surface_states()
 
     @staticmethod
@@ -3987,23 +3762,6 @@ class SUEWSConfig(DataModelBase):
         return None
 
     @classmethod
-    def _extract_aliased_numeric(cls, obj: Any, *names: str) -> float | None:
-        """Return the first present non-None numeric value across *names*."""
-        for name in names:
-            if isinstance(obj, Mapping):
-                if name not in obj:
-                    continue
-                raw = obj[name]
-            else:
-                if not hasattr(obj, name):
-                    continue
-                raw = getattr(obj, name)
-            val = cls._extract_numeric_scalar(raw)
-            if val is not None:
-                return val
-        return None
-
-    @classmethod
     def _format_site_label(cls, site: Any, site_index: int) -> str:
         """Format a human-readable site label including name and gridiv when present."""
         raw_name = _unwrap_value(cls._field_or_key(site, "name"))
@@ -4022,92 +3780,6 @@ class SUEWSConfig(DataModelBase):
             if label_parts
             else f"sites[{site_index}]"
         )
-
-    def _iter_zero_soil_depth_issues(self) -> list[dict[str, str]]:
-        """Return issues for zero ``soil_depth`` on active positive-capacity surfaces.
-
-        Applies unconditionally (without gating on ``_yaml_raw``) across all six
-        non-water surfaces (``paved``, ``bldgs``, ``evetr``, ``dectr``,
-        ``grass``, ``bsoil``) whenever ``sfr > 0``, ``soil_store_capacity > 0``
-        and ``soil_depth == 0.0``. Zero capacity, inactive surfaces, ``water``,
-        positive depths, and negative/non-finite values are untouched here.
-
-        Returns
-        -------
-        list of dict of str to str
-            Structured issue records matching
-            :meth:`_iter_critical_null_site_param_issues`.
-        """
-        if not getattr(self, "sites", None):
-            return []
-
-        issues: list[dict[str, str]] = []
-        for i, site in enumerate(self.sites):
-            props = self._field_or_key(site, "properties")
-            land_cover = (
-                self._field_or_key(props, "land_cover") if props is not None else None
-            )
-            if land_cover is None:
-                continue
-
-            site_label = self._format_site_label(site, i)
-
-            for surface_name in NON_WATER_SURFACES:
-                surface = self._field_or_key(land_cover, surface_name)
-                if surface is None:
-                    continue
-                if isinstance(surface, Mapping):
-                    sfr_raw = surface.get("sfr", 1.0 / 7.0)
-                else:
-                    sfr_raw = getattr(surface, "sfr", None)
-                sfr_value = self._extract_numeric_scalar(sfr_raw)
-                if sfr_value is None or sfr_value <= 0:
-                    continue
-                cap_value = self._extract_aliased_numeric(
-                    surface, *spellings_of("SurfaceProperties", "soil_store_capacity")
-                )
-                if cap_value is None or cap_value <= 0:
-                    continue
-                depth_value = self._extract_aliased_numeric(
-                    surface, *spellings_of("SurfaceProperties", "soil_depth")
-                )
-                issue = check_zero_soil_depth(
-                    site_label=site_label,
-                    site_index=i,
-                    surface=surface_name,
-                    sfr=sfr_value,
-                    capacity=cap_value,
-                    depth=depth_value,
-                )
-                if issue is not None:
-                    issues.append(issue)
-        return issues
-
-    def validate_soil_depths(self) -> None:
-        """Validate ``soil_depth`` across all sites and non-water surfaces.
-
-        Re-checks every site so post-construction live mutations cannot carry
-        explicit zero ``soil_depth`` on an active (``sfr > 0``) non-water
-        surface with positive ``soil_store_capacity`` into ``to_df_state()``,
-        ``SUEWSSimulation.update_config()``, ``SUEWSSimulation.run()``, or the
-        Rust engine.
-
-        Raises
-        ------
-        ValueError
-            If any active non-water surface with positive
-            ``soil_store_capacity`` has ``soil_depth == 0``.
-        """
-        issue_dicts = [
-            issue
-            for issue in self._iter_zero_soil_depth_issues()
-            if issue["error_text"]
-        ]
-        if issue_dicts:
-            raise StructuredRuleError(
-                [_finding_from_issue_dict("soil_depth_capacity", issue) for issue in issue_dicts],
-                separator="\n",
-            )
 
     def _validate_senescence_states(self) -> None:
         """Check live vegetation SDD values before serialisation can lose them."""
@@ -4132,110 +3804,6 @@ class SUEWSConfig(DataModelBase):
                     f"sites[{i}] (gridiv={grid_id}).initial_states."
                     f"{surface_name}.sdd_id",
                 )
-
-    @classmethod
-    def _extract_aliased_unwrapped(cls, obj: Any, *names: str) -> Any:
-        """Return the first present non-None unwrapped value across *names*, or None."""
-        for name in names:
-            if isinstance(obj, Mapping):
-                if name not in obj:
-                    continue
-                raw = obj[name]
-            else:
-                if not hasattr(obj, name):
-                    continue
-                raw = getattr(obj, name)
-            val = _unwrap_value(raw)
-            if isinstance(val, Mapping) and "value" in val:
-                val = _unwrap_value(val["value"])
-            if val is not None:
-                return val
-        return None
-
-    def _iter_active_veg_lai_max_issues(self) -> list[dict[str, str]]:
-        """Return issues for invalid explicit ``lai_max`` on active vegetation.
-
-        Applies unconditionally (without gating on ``_yaml_raw``) across the
-        three vegetated surfaces (``evetr``, ``dectr``, ``grass``) whenever
-        ``sfr > 0`` and an explicit ``lai_max`` (or legacy ``laimax``) is
-        non-positive (``<= 0``), non-finite, an explicit boolean (``bool`` or
-        ``np.bool_``), or another malformed non-null value. Omitted/``None``
-        values (including ``{value: null}`` wrapped nulls) are left to
-        :meth:`_iter_critical_null_site_param_issues`; inactive vegetated
-        surfaces (``sfr == 0``) remain permitted to carry ``lai_max == 0``
-        (gh#2149).
-
-        Returns
-        -------
-        list of dict of str to str
-            Structured issue records matching
-            :meth:`_iter_critical_null_site_param_issues`.
-        """
-        if not getattr(self, "sites", None):
-            return []
-
-        issues: list[dict[str, str]] = []
-        for i, site in enumerate(self.sites):
-            props = self._field_or_key(site, "properties")
-            land_cover = (
-                self._field_or_key(props, "land_cover") if props is not None else None
-            )
-            if land_cover is None:
-                continue
-
-            site_label = self._format_site_label(site, i)
-
-            for surface_name in ("evetr", "dectr", "grass"):
-                surface = self._field_or_key(land_cover, surface_name)
-                if surface is None:
-                    continue
-                if isinstance(surface, Mapping):
-                    sfr_raw = surface.get("sfr", 1.0 / 7.0)
-                else:
-                    sfr_raw = getattr(surface, "sfr", None)
-                sfr_value = self._extract_numeric_scalar(sfr_raw)
-                lai = self._field_or_key(surface, "lai")
-                if lai is None:
-                    continue
-
-                issue = check_active_veg_lai_max(
-                    site_label=site_label,
-                    site_index=i,
-                    surface=surface_name,
-                    sfr=sfr_value,
-                    lai_max=self._extract_aliased_unwrapped(lai, *spellings_of("LAIParams", "lai_max")),
-                )
-                if issue is not None:
-                    issues.append(issue)
-        return issues
-
-    def validate_active_veg_lai_max(self) -> None:
-        """Validate ``lai_max > 0`` across all active vegetated surfaces.
-
-        Re-checks every site so post-construction live mutations cannot carry
-        non-positive or non-finite ``lai_max`` on an active (``sfr > 0``)
-        vegetated surface (``evetr``, ``dectr``, ``grass``) into
-        ``to_df_state()``, ``SUEWSSimulation.update_config()``,
-        ``SUEWSSimulation.run()``, or the Rust engine.
-
-        Raises
-        ------
-        ValueError
-            If any active vegetated surface has ``lai_max <= 0`` or non-finite.
-        """
-        issue_dicts = [
-            issue
-            for issue in self._iter_active_veg_lai_max_issues()
-            if issue["error_text"]
-        ]
-        if issue_dicts:
-            raise StructuredRuleError(
-                [
-                    _finding_from_issue_dict("vegetation_lai_max_positive", issue)
-                    for issue in issue_dicts
-                ],
-                separator="\n",
-            )
 
     def _rebind_irrigation_owner_refs(self) -> None:
         """Rebind scheme-gated child models' live owner references to *self*."""
@@ -4493,9 +4061,7 @@ class SUEWSConfig(DataModelBase):
         missing = self._iter_critical_null_site_param_issues()
         for issue in (
             *missing,
-            *self._iter_zero_soil_depth_issues(),
-            *self._iter_active_veg_lai_max_issues(),
-            *self._iter_drainage_coefficient_issues(for_execution=True),
+            *map(_issue_from_finding, self._range_findings(for_run=True)),
         ):
             if issue["path"] == site_prefix or issue["path"].startswith(
                 f"{site_prefix}/"
@@ -4509,9 +4075,18 @@ class SUEWSConfig(DataModelBase):
                 )
 
         refused = {issue["message"] for issue in missing}
-        for finding in self._missing_run_inputs():
+        remarks = [_issue_from_finding(f) for f in self._missing_run_inputs()]
+        for finding in self._lai_order_remarks():
             issue = _issue_from_finding(finding)
-            if finding.site_index == site_index and issue["message"] not in refused:
+            # The annotator writes only beside a name that the file lacks, so
+            # the remark goes into the block, under the names it compares.
+            issue["path"] += f"/{issue['param']}"
+            issue["param"] = "_".join(re.findall(r"(\w+) \(", finding.message))
+            remarks.append(issue)
+        for issue in remarks:
+            if issue["message"] not in refused and issue["path"].startswith(
+                f"{site_prefix}/"
+            ):
                 annotator.add_issue(
                     path=issue["path"],
                     param=issue["param"],
@@ -4624,66 +4199,6 @@ class SUEWSConfig(DataModelBase):
                                         "sites_with_issues"
                                     ].append(site_name)
                                 has_issues = True
-
-                        # LAI range check for present vegetation surfaces
-                        if (
-                            surface_type in ["grass", "dectr", "evetr"]
-                            and hasattr(surface, "lai")
-                            and surface.lai
-                        ):
-                            lai = surface.lai
-
-                            # Check lai_min vs lai_max
-                            if lai.lai_min is not None and lai.lai_max is not None:
-                                lai_min_val = (
-                                    lai.lai_min.value
-                                    if hasattr(lai.lai_min, "value")
-                                    else lai.lai_min
-                                )
-                                lai_max_val = (
-                                    lai.lai_max.value
-                                    if hasattr(lai.lai_max, "value")
-                                    else lai.lai_max
-                                )
-
-                                if (
-                                    is_finite_real_number(lai_min_val)
-                                    and is_finite_real_number(lai_max_val)
-                                    and lai_min_val > lai_max_val
-                                ):
-                                    annotator.add_issue(
-                                        path=f"{path}/lai",
-                                        param="lai_min_lai_max",
-                                        message=f"LAI range invalid: lai_min ({lai_min_val}) > lai_max ({lai_max_val})",
-                                        fix="Set lai_min <= lai_max (typical values: lai_min=0.1-1.0, lai_max=3.0-8.0)",
-                                        level="WARNING",
-                                    )
-
-                            # Check base_temperature vs gddfull
-                            if lai.base_temperature is not None and lai.gdd_full is not None:
-                                baset_val = (
-                                    lai.base_temperature.value
-                                    if hasattr(lai.base_temperature, "value")
-                                    else lai.base_temperature
-                                )
-                                gddfull_val = (
-                                    lai.gdd_full.value
-                                    if hasattr(lai.gdd_full, "value")
-                                    else lai.gdd_full
-                                )
-
-                                if (
-                                    is_finite_real_number(baset_val)
-                                    and is_finite_real_number(gddfull_val)
-                                    and baset_val > gddfull_val
-                                ):
-                                    annotator.add_issue(
-                                        path=f"{path}/lai",
-                                        param="base_temperature_gddfull",
-                                        message=f"GDD range invalid: base_temperature ({baset_val}) > gddfull ({gddfull_val})",
-                                        fix="Set base_temperature <= gddfull (typical values: base_temperature=5-10 C, gddfull=200-1000 C.day)",
-                                        level="WARNING",
-                                    )
 
         # Check land cover fractions sum to 1.0 via shared kernel.
         fractions = self._extract_land_cover_fractions(land_cover)

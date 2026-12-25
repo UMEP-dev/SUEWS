@@ -2,8 +2,8 @@
 
 Each check here is pure: it takes unwrapped primitives (numbers, strings,
 plain mappings) and returns finding text or :class:`InvariantViolation`
-records. ``SUEWSConfig`` validators and the rule catalogue
-(``validation.catalogue.land_cover_rules``) both call these kernels, so the
+records. The rule catalogue (``validation.catalogue.land_cover_rules``) and
+the checks that ``SUEWSConfig`` still makes itself call these kernels, so the
 loaded model and the document-level rules decide with one implementation and
 report the same text.
 
@@ -129,9 +129,13 @@ def initial_vegetation_albedo(
     if lai_range > 0:
         ratio = min(max((lai_id - lai_min) / lai_range, 0.0), 1.0)
     alb_range = alb_max - alb_min
-    if surface == "grass":
-        return alb_max - alb_range * ratio
-    return alb_min + alb_range * ratio
+    albedo = (
+        alb_max - alb_range * ratio
+        if surface == "grass"
+        else alb_min + alb_range * ratio
+    )
+    # Rounding can step outside: 1.0 - (1.0 - 0.46) is a little below 0.46.
+    return min(max(albedo, alb_min), alb_max)
 
 
 def check_vegetation_albedo_range(

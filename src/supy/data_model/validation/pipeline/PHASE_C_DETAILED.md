@@ -124,38 +124,15 @@ def validate_snow_parameters(self) -> "SUEWSConfig":
 - `snowalbmin < snowalbmax`
 - Applied to all sites with snow parameters defined
 
-### 6. Albedo Range Validation
+### 6. Value Ranges of the Surfaces
 
-```python
-@model_validator(mode="after")
-def validate_albedo_ranges(self) -> "SUEWSConfig":
-    """Validate albedo ranges for vegetated surfaces in all sites."""
-```
+`validate_parameter_completeness` passes the current values to the rules in `RANGE_RULES` (`validation/model_judge.py`) and refuses what these refuse: a soil depth of zero, a maximum leaf area index that is not positive, drainage coefficients that the chosen equation cannot use, and an albedo or a porosity that is outside its range or has its limits in the wrong order. `suews validate` runs the same rules, so the conditions are stated only there. An export and a run ask them again.
 
-**Function**: Vegetation albedo parameter consistency  
-**Validates**:
-- `alb_min <= alb_max` for vegetated surfaces (evetr, dectr, grass)
-- Applied per surface type across all sites
-- Ensures valid albedo parameter ranges for vegetation modelling
-
-### 7. Deciduous Porosity Validation
-
-```python
-@model_validator(mode="after")
-def validate_deciduous_porosity_ranges(self) -> "SUEWSConfig":
-    """Validate porosity ranges for deciduous trees in all sites."""
-```
-
-**Function**: Deciduous tree porosity parameter validation  
-**Validates**:
-- `pormin_dec < pormax_dec` (minimum < maximum porosity)
-- Applied to deciduous tree properties across all sites
-
-### 8. Site, Scheme and Layer Inputs
+### 7. Site, Scheme and Layer Inputs
 
 `validate_site_required_fields` and `validate_scheme_gated_parameters` pass the current values to the rules in `SITE_RULES` and `SCHEME_INPUT_RULES` (`validation/model_judge.py`) and refuse what these refuse: a required site field that is missing, a value that a chosen scheme cannot use, and roof, wall and layer arrays that do not match `nlayer`. `suews validate` runs the same rules, so the conditions are stated only there. `validate_scheme_gated_parameters` then stores each accepted value in the form its field uses.
 
-### 9. Surface States Validation
+### 8. Surface States Validation
 
 ```python
 @model_validator(mode="after")
@@ -169,7 +146,7 @@ def validate_surface_states(self) -> "SUEWSConfig":
 - `InitialStateDectr`: DECTR only
 - Surface-specific initial state classes have correct surface types
 
-### 10. Legacy HDD Format Conversion
+### 9. Legacy HDD Format Conversion
 
 The root-level `convert_legacy_hdd_formats` validator was removed with the strict loader (#2690); `HDD_ID` itself converts the twelve-value list form, so the behaviour below is unchanged.
 
@@ -177,7 +154,7 @@ The root-level `convert_legacy_hdd_formats` validator was removed with the stric
 **Validates**: Converts legacy list formats to dictionary format  
 **Mode**: `before` - preprocesses data before validation
 
-### 11. Surface Types Validation
+### 10. Surface Types Validation
 
 ```python
 @model_validator(mode="after")
@@ -189,7 +166,7 @@ def set_surface_types_validation(self) -> "SUEWSConfig":
 **Validates**: Ensures all surface properties have correct surface type identifiers  
 **Required**: For internal validation and processing logic
 
-### 12. Hourly Profile Validation
+### 11. Hourly Profile Validation
 
 ```python
 @model_validator(mode="after")
@@ -258,7 +235,7 @@ def _stebbs_findings(self) -> list[RuleFinding]:
 
 ### Orchestration Pattern
 
-`_collect_conditional_findings()` asks the STEBBS rules and the rules in `SCHEME_RULES` once for the whole configuration and returns all their findings together. `_validate_conditional_parameters()` returns the messages of those findings.
+`_collect_conditional_findings()` asks the STEBBS rules and the rules in `SCHEME_RULES` once for the whole configuration and returns all their findings together. `_validate_conditional_parameters()`, which a run and an export of the state ask, returns the messages of those findings and of the ones about schedules, days and value ranges.
 
 ## SUEWS-Specific Field Validators
 

@@ -95,7 +95,11 @@ def test_air_at_building_height_agrees_with_the_storage_of_the_same_step(
 
 @pytest.mark.parametrize("building_fraction", [0.8, 0.9])
 def test_dense_site_in_light_wind_does_not_swing(dense_calm_runs, building_fraction):
-    """Constant light wind over a dense, smooth site: smooth fluxes all morning."""
+    """Constant light wind over a dense, smooth site: smooth fluxes all morning.
+
+    This guards against the growing swing only. At 0.9 the surface temperature
+    iteration of the driver does not converge, so its values are not a reference.
+    """
     flux = dense_calm_runs[building_fraction][0].SUEWS
     assert len(flux) == 144
     np.testing.assert_allclose(

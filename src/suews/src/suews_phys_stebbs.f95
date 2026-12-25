@@ -502,6 +502,8 @@ CONTAINS
    !   T(z) = Tair_ref + R(z)*QH
    !   QH   = QH_prev - frac_bldg*(QS - QS_prev)
    !   QS   = QS_ref + K_bh*(T(bh) - Tair_ref) + K_hbh*(T(hbh) - Tair_ref)
+   ! Net radiation, anthropogenic heat, latent heat and the storage of all other
+   ! surfaces are held at their values of the previous timestep.
    ! These are linear in QH, so they are solved directly. Taking T(z) from the
    ! QH of the previous timestep instead overshoots once
    ! frac_bldg*(K_bh*R_bh + K_hbh*R_hbh) approaches 1 (dense buildings in light

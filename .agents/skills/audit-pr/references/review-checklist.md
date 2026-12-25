@@ -116,7 +116,7 @@ Detailed checklist for comprehensive PR review.
 - [ ] AAA pattern used (Arrange-Act-Assert)
 - [ ] Descriptive test names
 - [ ] Validator tests: none multiplies rules, spellings and entry points by one
-      another, a mistake made on purpose in the changed lines makes a test fail, and
+      another, a mistake made on purpose in the changed code makes a test fail, and
       a new validator test file says why a row is not enough ("One rule, one row",
       `.claude/rules/tests/patterns.md`)
 - [ ] Physics references documented in docstrings

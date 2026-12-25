@@ -161,6 +161,18 @@ fails when any count differs from `scripts/lint/fortran_literals_baseline.json`.
 - When validating floating-point inputs that must be finite or non-missing, check `IEEE_IS_NAN(...)` explicitly (import from intrinsic `ieee_arithmetic` as needed).
 - Add the `NaN` branch to the same fatal-error path as the ordinary invalid values unless the algorithm has a clearly documented recovery path.
 
+### Do not divide by a value that is multiplied back
+
+If `X` is in a denominator and the result is later multiplied by `X`, cancel `X` on paper and code the cancelled form. [decision: software maintainer, 2026-12-25]
+The division adds a 0/0 that the physics does not have. The run then gives `NaN` (gh#240), stops (gh#3257) or finishes with a wrong value and no message (gh#3291, gh#3292).
+
+- **Look past the single statement.** The product may use a stored quotient (`sdp = S1/G_sm + S2`, used only in `G_sm*(smd - sdp)`) or undo an earlier step (`L = z/zL`, later `z/L`). [procedure: Principle 1]
+- **A paper may print the division.** Cite its equation in a comment and state the cancelled form there. [procedure: Principle 1]
+- **A guard does not replace the cancellation.** `IF (X > 0) ... ELSE 0` is wrong wherever the cancelled form is not 0 at `X = 0` (gh#3292). [procedure: Principle 1]
+- **A quotient that is itself needed stays**, for example an output per unit building area. Skip the calculation where the area is 0. [procedure: Principle 1]
+- **Where a denominator that can be 0 does not cancel** (an absent surface, calm air, a flux of 0), return the physical limit, or leave the absent surface out, and say which in a comment. A weight of 0 does not remove a `NaN`, because `0*NaN` is `NaN`. [procedure: Principle 1]
+- **Test the change with the denominator at 0.** [procedure: Principle 1]
+
 ---
 
 ## Legacy Patterns (Track for Migration)

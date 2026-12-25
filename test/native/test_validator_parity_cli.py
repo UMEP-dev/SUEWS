@@ -1,25 +1,16 @@
-"""Parity guard for the validator restructuring: ``suews validate`` profiles.
+"""``suews validate`` finds what the snapshot says that ``validate_config`` finds.
 
-Runs ``suews validate --format json`` on the corpus cases listed in
-``validator_parity_corpus.CLI_CASES`` and compares the verdict, issues,
-envelope errors, exit code and written files with the committed snapshot. The command's
-run-readiness checks probe the compiled backend, so this lives on the native
-axis; the ``validate_config`` profiles are compared in
-``test/unit/test_validator_parity.py``. Regenerate the snapshot with
-``python test/validator_parity_corpus.py --write`` and list each difference in
-the pull request.
+``test/unit/test_validator_parity.py`` asks the library. The command also probes the
+compiled engine, so this file needs a build.
 """
 
-from __future__ import annotations
+import json
 
+from click.testing import CliRunner
 import pytest
-from validator_parity_corpus import (
-    CLI_CASES,
-    cli_profiles_for,
-    diff_snapshots,
-    load_snapshot,
-    snapshot_case,
-)
+from validator_parity_corpus import load_snapshot, record_of, write_case
+
+from supy.cmd.validate_config import cli
 
 pytestmark = [
     pytest.mark.native,
@@ -28,31 +19,24 @@ pytestmark = [
     pytest.mark.contract("C-VALID"),
 ]
 
-_SNAPSHOT = load_snapshot()
-
-
-# Each case runs the command once per profile; on the Linux reference runner
-# that is 10 to 30 CPU seconds per case. ``stebbs_on`` and ``release_2026.6.5``
-# take well under 10, so both stay unmarked.
-_FAST_CASES = {"stebbs_on", "release_2026.6.5"}
-
 
 @pytest.mark.parametrize(
-    "case",
+    ("case", "way", "options", "verdict"),
     [
-        name if name in _FAST_CASES else pytest.param(name, marks=pytest.mark.medium)
-        for name in CLI_CASES
+        # Only the engine can tell that nothing keeps the sample from running.
+        ("sample", "suggest", [], "run_ready"),
+        ("stebbs_on", "dev", ["--mode", "dev"], "run_ready"),
+        ("stebbs_on", "apply", ["--science-fixes", "apply"], "cannot_run"),
     ],
 )
-def test_cli_output_matches_snapshot(case: str) -> None:
-    """``suews validate`` outcome for *case* matches the committed snapshot."""
-    # ARRANGE
-    recorded = _SNAPSHOT.get(case, {})
-    expected = {case: {name: recorded.get(name) for name in cli_profiles_for(case)}}
+def test_the_command_finds_what_the_library_finds(
+    case, way, options, verdict, tmp_path
+):
+    path = write_case(case, tmp_path)
 
-    # ACT
-    actual = {case: snapshot_case(case, engine=False)}
+    run = CliRunner().invoke(cli, [str(path), "--format", "json", *options])
 
-    # ASSERT
-    differences = diff_snapshots(expected, actual)
-    assert not differences, "\n".join(differences)
+    found = record_of(json.loads(run.stdout)["data"]["validation_report"])
+    assert found["issues"] == load_snapshot()[case][way]["issues"]
+    assert found["verdict"] == verdict
+    assert run.exit_code == (0 if verdict == "run_ready" else 1)

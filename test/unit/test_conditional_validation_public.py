@@ -1,6 +1,6 @@
 """What loading a configuration refuses because of a scheme that is switched on.
 
-Loading asks the same rules as ``validate_config``, but in its own way and with a text of
+Loading asks some of the rules of ``validate_config``, in its own way and with a text of
 its own. The rule table (``test_validator_rule_catalogue.py``) tries every rule through
 ``validate_config``. Here the rules on schemes that work together are tried through
 ``SUEWSConfig.from_dict``, each beside a configuration that loads. The last part is about

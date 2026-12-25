@@ -167,7 +167,7 @@ def _no_exemption(_model):
     yield
 
 
-@pytest.mark.parametrize("case", ["sample", "sfr_sum_off", "legacy_spellings"])
+@pytest.mark.parametrize("case", ["sample", "all_sfr_zero", "legacy_spellings"])
 def test_report_is_the_same_with_and_without_sharing(case, tmp_path, monkeypatch):
     """Sharing the build changes how often the model is built, not the report."""
     path = write_case(case, tmp_path)

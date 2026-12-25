@@ -9,6 +9,7 @@ do to a run is tested in ``test/physics/test_drainage_coefficient_contract.py``.
 
 import copy
 import math
+from pathlib import Path
 import re
 
 from edited_sample import sample_with
@@ -20,7 +21,7 @@ from supy._run_rust import config_to_engine_yaml  # ruff: ignore[import-private-
 from supy.data_model.configuration import SchemaMigrator
 from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.core.hydro import StorageDrainParams
-from supy.util.converter.yaml_upgrade import YamlUpgradeError
+from supy.util.converter.yaml_upgrade import YamlUpgradeError, upgrade_yaml
 
 pytestmark = [
     pytest.mark.unit,
@@ -33,6 +34,7 @@ PAVED, EVERGREEN = f"{COVER}.paved", f"{COVER}.evetr"
 STATE = "sites[0].initial_states"
 DRAIN = "storage_drain_params"
 SURVEY = {"desc": "survey"}
+RELEASES = Path(__file__).parents[1] / "fixtures" / "release_configs"
 
 
 def _drainage(config, surface="paved"):
@@ -49,24 +51,33 @@ def _loaded_again(config, tmp_path):
     }
 
 
-def test_a_missing_coefficient_stays_missing_and_a_zero_stays_zero(tmp_path):
+@pytest.mark.parametrize(
+    ("gap", "zero", "zero_of_paved"),
+    [
+        ("drain_coef_1", "drain_coef_2", ("storedrainprm", "(3, 0)")),
+        ("drain_coef_2", "drain_coef_1", ("storedrainprm", "(2, 0)")),
+    ],
+)
+def test_a_missing_coefficient_stays_missing_and_a_zero_stays_zero(
+    gap, zero, zero_of_paved, tmp_path
+):
     """The evergreen trees of the sample have no area, so nothing asks for the gap yet."""
     edits = {
-        f"{PAVED}.{DRAIN}.drain_coef_2": 0.0,
-        f"{EVERGREEN}.{DRAIN}.drain_coef_1": ...,
-        f"{EVERGREEN}.{DRAIN}.drain_coef_2": {"value": 0.0},
+        f"{PAVED}.{DRAIN}.{zero}": 0.0,
+        f"{EVERGREEN}.{DRAIN}.{gap}": ...,
+        f"{EVERGREEN}.{DRAIN}.{zero}": {"value": 0.0},
     }
     config = SUEWSConfig.from_dict(sample_with(edits))
     for way, again in _loaded_again(config, tmp_path).items():
         params = _drainage(again, "evetr")
-        assert [params.drain_coef_1, params.drain_coef_2.value] == [None, 0.0], way
-        assert again.to_df_state()["storedrainprm", "(3, 0)"].tolist() == [0.0], way
+        assert [getattr(params, gap), getattr(params, zero).value] == [None, 0.0], way
+        assert again.to_df_state()[zero_of_paved].tolist() == [0.0], way
         again.validate_for_engine()
 
         cover = again.sites[0].properties.land_cover
         cover.paved.sfr.value = round(cover.paved.sfr.value - 0.1, 6)
         cover.evetr.sfr.value = 0.1
-        with pytest.raises(ValueError, match=f"evetr.{DRAIN}.drain_coef_1"):
+        with pytest.raises(ValueError, match=f"evetr.{DRAIN}.{gap}"):
             again.validate_for_engine()
 
 
@@ -212,6 +223,21 @@ def test_the_migration_names_every_missing_coefficient(block):
 
 
 @pytest.mark.parametrize(
+    "release", ["2025.10.15", "2025.11.20", "2026.1.28", "2026.4.3", "2026.6.5"]
+)
+def test_a_gap_in_a_released_file_is_named_too(release, tmp_path):
+    """Released files reach that version by ways of their own."""
+    data = yaml.safe_load((RELEASES / f"{release}.yml").read_text(encoding="utf-8"))
+    paved = data["sites"][0]["properties"]["land_cover"]["paved"]
+    del paved[DRAIN if DRAIN in paved else "storedrainprm"]["drain_coef_2"]
+    source, target = tmp_path / "source.yml", tmp_path / "target.yml"
+    source.write_text(yaml.safe_dump(data), encoding="utf-8")
+    with pytest.raises(YamlUpgradeError, match=rf"cover\.paved\.{DRAIN}\.drain_coef_2"):
+        upgrade_yaml(source, target, from_ver=release)
+    assert not target.exists()
+
+
+@pytest.mark.parametrize(
     "edits",
     [
         {f"{PAVED}.{DRAIN}.drain_coef_1": {"value": 0.0, "ref": SURVEY}},
@@ -239,7 +265,8 @@ def test_each_version_brings_its_own_change_only():
     """The versions before 2026.6.dev15 leave a missing coefficient alone."""
     old = dict(zip(STEPS.values(), (0.0, [0.0] * 7, 0.0), strict=True))
     gap = {f"{PAVED}.{DRAIN}.drain_coef_1": ...}
-    stages = [_of_version("2026.6.dev11", {**old, **gap})]
+    before = ("2026.6.dev9", "2026.6.dev10", "2026.6.dev11")
+    stages = [_of_version(version, {**old, **gap}) for version in before]
     for version, path in STEPS.items():
         del old[path]
         expected = _of_version(version, {**old, **gap})

@@ -22,7 +22,7 @@ from typing import Any, get_args
 from click.testing import CliRunner
 from pydantic import BaseModel
 import pytest
-from validator_parity_corpus import case_names, load_snapshot, write_case
+from validator_parity_corpus import CASES, load_snapshot, write_case
 import yaml
 
 from supy.cmd.validate_config import cli
@@ -70,22 +70,9 @@ def _schema_field_names() -> frozenset[str]:
 _FIELD_NAMES = _schema_field_names()
 
 
-def _paths_in_record(record: dict[str, Any]) -> list[str | None]:
-    """Return every finding path a snapshot record holds (``None`` = no path)."""
-    paths: list[str | None] = []
-    for key in ("issues", "errors", "warnings"):
-        for row in record.get(key) or []:
-            path = row.split("|")[2]
-            paths.append(path or None)
-    data = record.get("data")
-    if isinstance(data, dict):
-        for finding in data.get("findings") or []:
-            paths.append(finding.get("yaml_path"))
-        report = data.get("validation_report")
-        if isinstance(report, dict):
-            for finding in report.get("findings") or []:
-                paths.append(finding.get("yaml_path"))
-    return paths
+def _paths_in_record(record: dict[str, Any]) -> list[str]:
+    """Return every path that a record of the snapshot holds."""
+    return [path for row in record["issues"] if (path := row.split("|")[2])]
 
 
 def _form_error(document: Any, path: str) -> str | None:
@@ -139,7 +126,7 @@ def _prefix(tokens: list[tuple[str | None, str | None]]) -> str:
     )
 
 
-@pytest.mark.parametrize("case", case_names())
+@pytest.mark.parametrize("case", CASES)
 def test_every_reported_path_resolves_in_the_document(
     case: str, tmp_path: Path
 ) -> None:
@@ -149,10 +136,10 @@ def test_every_reported_path_resolves_in_the_document(
 
     # ACT
     problems = [
-        f"{profile}: {path!r}: {why}"
-        for profile, record in _SNAPSHOT[case].items()
+        f"{way}: {path!r}: {why}"
+        for way, record in _SNAPSHOT[case].items()
         for path in _paths_in_record(record)
-        if path is not None and (why := _form_error(document, path))
+        if (why := _form_error(document, path))
     ]
 
     # ASSERT

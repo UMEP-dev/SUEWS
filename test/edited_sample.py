@@ -42,3 +42,12 @@ def edit(config: dict[str, Any], edits: dict[str, Any]) -> dict[str, Any]:
 def sample_with(edits: dict[str, Any]) -> dict[str, Any]:
     """Return a copy of the sample, changed by :func:`edit`."""
     return edit(copy.deepcopy(_sample()), edits)
+
+
+def in_plain_numbers(node: Any) -> Any:
+    """Return a part of a configuration without wrappers and references."""
+    if isinstance(node, dict) and "value" in node:
+        return in_plain_numbers(node["value"])
+    if isinstance(node, dict):
+        return {key: in_plain_numbers(node[key]) for key in node if key != "ref"}
+    return [in_plain_numbers(item) for item in node] if isinstance(node, list) else node

@@ -561,7 +561,7 @@ def _sample_source(directory):
     return source
 
 
-def _full_command_json(source):
+def _full_command_json(source, *options):
     import json  # ruff: ignore[import-outside-top-level]
 
     from click.testing import CliRunner  # ruff: ignore[import-outside-top-level]
@@ -569,7 +569,8 @@ def _full_command_json(source):
     from supy.cmd.suews_cli import cli  # ruff: ignore[import-outside-top-level]
 
     result = CliRunner().invoke(
-        cli, ["validate", "--forcing", "off", "--format", "json", str(source)]
+        cli,
+        ["validate", "--forcing", "off", "--format", "json", *options, str(source)],
     )
     return result.exit_code, json.loads(result.stdout)
 
@@ -715,17 +716,34 @@ def test_a_document_refused_at_entry_rewrites_the_reports_and_removes_the_old_ya
     assert fact in report_txt.read_text(encoding="utf-8")
 
 
-def test_a_yaml_syntax_error_leaves_the_earlier_outputs_as_they_were(tmp_path):
-    """Nothing was parsed, so nothing is written, and an earlier run's files stay."""
+@pytest.mark.parametrize(
+    ("old", "new", "options", "rule_id"),
+    [
+        ("model:\n", "model: content: [unclosed\n", (), "yaml_parse_error"),
+        (
+            "    stebbs:\n      enabled: false\n",
+            "    stebbs:\n      enabled: true\n",
+            ("--stop-on-error",),
+            "experimental_features",
+        ),
+    ],
+    ids=["no YAML", "refused scheme"],
+)
+def test_a_run_that_stops_at_once_leaves_the_earlier_outputs_as_they_were(
+    tmp_path, old, new, options, rule_id
+):
+    """Nothing was checked, so nothing is written, and an earlier run's files stay."""
     source = _sample_source(tmp_path)
     assert _full_command_json(source)[0] == 0
     names = ("updated_sample.yml", "report_sample.txt", "report_sample.json")
     before = {name: (tmp_path / name).read_bytes() for name in names}
 
-    source.write_text("invalid: yaml: content: [unclosed\n", encoding="utf-8")
-    code, envelope = _full_command_json(source)
+    text = source.read_text(encoding="utf-8")
+    assert text.count(old) == 1
+    source.write_text(text.replace(old, new), encoding="utf-8")
+    code, envelope = _full_command_json(source, *options)
 
     assert code == 1
-    assert [e["rule_id"] for e in envelope["errors"]] == ["yaml_parse_error"]
+    assert [e["rule_id"] for e in envelope["errors"]] == [rule_id]
     assert envelope["data"]["report_file"] is None
     assert {name: (tmp_path / name).read_bytes() for name in names} == before

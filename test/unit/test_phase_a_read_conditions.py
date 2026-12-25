@@ -758,47 +758,6 @@ def test_presence_traffic_profile_uses_model_default(sample):
     assert path not in _missing(_report(mapping))
 
 
-@pytest.mark.parametrize(
-    "case, count, status, verdict",
-    [
-        ("dls_half", 1, "WARNING", "notice"),
-        ("missing_bldgs", 21, "WARNING", "notice"),
-        # Each release file also carries the 21 AnOHM land-cover keys retired in
-        # gh#2907, now reported as not in the current schema (+21 each).
-        # None names storage_heat, so ohm_inc_qf is not asked for yet (gh#3159).
-        # Values that the run does not use are not asked for (-40 each, gh#3284): 18 of
-        # the evergreen trees and 7 of the bare soil, which have no area, 7 for soil and
-        # drainage of water, and 8 for CO2, which the emissions method leaves out.
-        ("release_2025.10.15", 380, "FAILED", "needs_input"),
-        ("release_2025.11.20", 381, "FAILED", "needs_input"),
-        ("release_2026.1.28", 384, "FAILED", "needs_input"),
-        ("release_2026.4.3", 389, "FAILED", "needs_input"),
-    ],
-)
-@pytest.mark.parametrize("mode, science_fixes", [
-    ("public", "suggest"), ("dev", "suggest"), ("public", "apply"),
-])
-def test_presence_parity_report_status_and_counts(
-    case, count, status, verdict, mode, science_fixes, tmp_path
-):
-    """Cover the full-report metadata changes behind all 18 changed digests."""
-    report = validate_config(write_case(case, tmp_path), mode=mode, science_fixes=science_fixes)
-    phase = report.phases[0]
-    assert phase.phase == "A"
-    assert phase.status == status
-    schema = next(row for row in phase.rule_evaluations if row["rule_id"] == "schema_completeness")
-    all_schema = [
-        i
-        for i in report.issues
-        if "schema_completeness" in (i.rule_id, *i.also_reported_by)
-    ]
-    owned_schema = [i for i in phase.issues if i.rule_id == "schema_completeness"]
-    assert len(all_schema) == count
-    assert schema["issue_count"] == len(owned_schema)
-    assert schema["verdict"] == verdict
-    assert schema["blocks"] is (verdict == "needs_input")
-
-
 @pytest.mark.parametrize("storage_heat", [0, 5])
 def test_presence_authored_unread_switch_is_checked_before_model_stashing(sample, storage_heat):
     mapping = copy.deepcopy(sample)

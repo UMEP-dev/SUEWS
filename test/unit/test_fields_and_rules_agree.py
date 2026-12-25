@@ -26,7 +26,7 @@ from test_validator_rule_limits import (
 )
 from validator_field_reads import (
     SCHEMES,
-    _plain_context,  # ruff: ignore[import-private-name]
+    plain_context,
 )
 
 from supy.data_model.core.config import SUEWSConfig
@@ -175,7 +175,7 @@ def _asked_for(config: dict[str, Any], fields: list[str]) -> set[str]:
     for field in fields:
         block, key = place(config, field)
         block[key] = None
-    context = _plain_context(config)
+    context = plain_context(config)
     named: dict[str, set[str]] = {}
     for rule_id in _rules_for_absent_values():
         if RulesRegistry.get_metadata(rule_id).applies(context.view):

@@ -1439,7 +1439,7 @@ def test_the_options_of_physics_know_each_other(wrap):
     """Also without a configuration around them, and after every change."""
     physics = ModelPhysics()
     resistance = "resistance_ehc_indoor_roof"
-    option = f"{'.value' if wrap is RefValue else ''}"
+    option = ".value" if wrap is RefValue else ""
     physics.storage_heat, physics.ehc_surface_coupling = wrap(5), wrap(0)
     for coupling, refused in ((0, False), (1, True), (0, False)):
         _set(physics, f"ehc_surface_coupling{option}", coupling)

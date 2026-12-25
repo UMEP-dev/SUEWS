@@ -19,7 +19,7 @@ from pathlib import Path
 import tempfile
 import warnings
 
-from edited_sample import sample_with
+from edited_sample import in_plain_numbers, sample_with
 import numpy as np
 import pandas as pd
 from pydantic import ValidationError
@@ -613,17 +613,6 @@ class TestToYamlRoundTrip:
             )
 
 
-def _in_plain_numbers(node):
-    """A part of a configuration without its references."""
-    if isinstance(node, dict) and "value" in node:
-        return _in_plain_numbers(node["value"])
-    if isinstance(node, dict):
-        return {key: _in_plain_numbers(node[key]) for key in node if key != "ref"}
-    if isinstance(node, list):
-        return [_in_plain_numbers(item) for item in node]
-    return node
-
-
 PHYSICS = "model.physics"
 OTHER_SCHEMES = {
     f"{PHYSICS}.net_radiation": {"spartacus": {"ldown": "air"}},
@@ -640,7 +629,7 @@ OTHER_SCHEMES = {
 
 def _for_engine(config):
     """What the engine is given, without the notes on where it comes from."""
-    document = _in_plain_numbers(_load_yaml(config_to_engine_yaml(config)))
+    document = in_plain_numbers(_load_yaml(config_to_engine_yaml(config)))
     return {key: document[key] for key in document if not key.startswith("_yaml")}
 
 
@@ -652,7 +641,7 @@ def test_plain_numbers_make_the_same_configuration(schemes, tmp_path):
     """Most numbers of the sample have a reference; without them nothing changes."""
     document = sample_with(schemes)
     given = SUEWSConfig.from_dict(document)
-    plain = SUEWSConfig.from_dict(_in_plain_numbers(document))
+    plain = SUEWSConfig.from_dict(in_plain_numbers(document))
     plain.to_yaml(tmp_path / "config.yml")
     ways = {
         "loaded": plain,

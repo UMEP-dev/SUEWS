@@ -239,8 +239,11 @@ def test_the_commands_give_the_verdict(case, changes, options, verdict):
     asked = [str(path), *options]
 
     dry = CliRunner().invoke(cli, ["--dry-run", "--format", "json", *asked])
-    data = json.loads(dry.stdout)["data"]
+    answer = json.loads(dry.stdout)
+    data = answer["data"]
     assert dry.exit_code == code
+    # The sample itself gives a few warnings.
+    assert answer["status"] == ("error" if code else "warning")
     assert (data["verdict"], data["files"][0]["verdict"]) == (verdict, verdict)
     assert data["is_valid"] is (code == 0)
     assert sorted(path.parent.iterdir()) == files

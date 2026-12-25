@@ -236,8 +236,9 @@ def test_a_misspelt_key_is_one_finding_of_a_validation() -> None:
     assert finding.suggested_value == "Rename 'latt' to 'lat'"
     # An unknown key otherwise comes with the advice to look at the schema version.
     assert "schema" not in finding.message.lower()
-    (record,) = (r for r in report.rule_evaluations if r["rule_id"] == "geographic")
-    assert (record["issue_count"], record["blocks"]) == (0, True)
+    blocking = {r["rule_id"]: r for r in report.rule_evaluations if r["blocks"]}
+    assert list(blocking) == ["geographic", "pydantic_model"]
+    assert blocking["geographic"]["issue_count"] == 0
 
 
 def test_a_misspelt_schema_version_is_listed_with_its_name() -> None:

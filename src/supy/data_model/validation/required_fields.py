@@ -837,7 +837,7 @@ def _fai_condition(present: str, rsl_applies: bool = False) -> str:
 # Reader-facing conditions, keyed by the model class that declares the field.
 # Consumed by the documentation generator; see docs/generate_datamodel_rst.py.
 DOC_REQUIRED_WHEN: dict[str, dict[str, str]] = {
-    "Conductance": dict.fromkeys(CONDUCTANCE_REQUIRED, "the model is run"),
+    "Conductance": dict.fromkeys(CONDUCTANCE_REQUIRED, _VEGETATION_PRESENT),
     "LAIParams": {
         **dict.fromkeys(LAI_REQUIRED, _VEGETATION_PRESENT),
         **dict.fromkeys(

@@ -273,7 +273,6 @@ _PREREQUISITES = {
     ),
     # These name what a null block lacks and skip a block of a wrong type, so
     # only what decides whether a value is read holds them back.
-    "conductance_parameters_present": (),
     "co2_parameters_present": ("model.physics.emissions",),
     "snow_initial_states_range": ("model.physics.snow_use",),
     "stebbs_blocks_present": (_STEBBS, "model.physics.storage_heat"),
@@ -495,7 +494,17 @@ def _ohm_coefficient_instances(site, _view):
         )
 
 
+def _conductance_instances(site, _view):
+    """One vegetated surface with an area is enough to need the parameters."""
+    for surface in _VEGETATED:
+        yield (
+            (site.index, surface),
+            (f"sites.{site.index}.properties.land_cover.{surface}.sfr",),
+        )
+
+
 _REQUIRED_INPUT_INSTANCES = {
+    "conductance_parameters_present": _conductance_instances,
     "surface_inputs_present": _surface_input_instances,
     "storage_capacity_present": _storage_capacity_instances,
     "ohm_coefficients_present": _ohm_coefficient_instances,

@@ -233,3 +233,44 @@ def test_a_land_cover_without_area_changes_no_result(two_type_run):
     pd.testing.assert_frame_equal(
         result.drop(columns=own), reference.drop(columns=own), check_exact=True
     )
+
+
+@pytest.mark.core
+def test_a_site_without_vegetation_needs_no_conductance_values(
+    sample_config_loaded, sample_data_loaded
+):
+    """Only the debug output of the response functions depends on them (gh#3276).
+
+    The carbon uptake of plants follows the same functions here, and a second
+    run starts from the state that the first one leaves behind.
+    """
+    given = sample_config_loaded.model_dump(mode="json")
+    respell_options(given)
+    given["model"]["physics"]["emissions"] = {
+        "heat": "J11",
+        "co2": {"anthropogenic": "detailed", "biogenic": "conductance"},
+    }
+    given["model"]["control"].update(start_time="2012-06-15", end_time="2012-06-15")
+    properties = given["sites"][0]["properties"]
+    for surface in ("evetr", "dectr", "grass"):
+        properties["land_cover"][surface]["sfr"] = {"value": 0.0}
+    properties["land_cover"]["paved"]["sfr"] = {"value": 0.48}
+    without = deepcopy(given)
+    del without["sites"][0]["properties"]["conductance"]
+    forcing = sample_data_loaded[1].loc["2012-06-15 00:05:00":"2012-06-16 00:00:00"]
+
+    def two_runs(config):
+        first = SUEWSSimulation()
+        first.update_config(config, auto_load_forcing=False)
+        first.update_forcing(forcing.copy())
+        output = first.run(n_jobs=1)
+        second = SUEWSSimulation.from_state(output.state_final)
+        second.update_forcing(forcing.copy())
+        return [
+            result.df.drop(columns="debug", level=0)
+            for result in (output, second.run(n_jobs=1))
+        ]
+
+    for result, expected in zip(two_runs(without), two_runs(given), strict=True):
+        assert expected["SUEWS"][["QE", "Fc", "FcPhoto"]].notna().all(axis=None)
+        pd.testing.assert_frame_equal(result, expected, check_exact=True)

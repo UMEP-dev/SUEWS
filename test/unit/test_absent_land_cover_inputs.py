@@ -1,7 +1,8 @@
-"""Inputs that a land cover without area need not give (gh#3274).
+"""Inputs that absent land covers need not give (gh#3274, gh#3276).
 
-The cases are the examples of the issue and, from "all values of an absent soil"
-on, counter-examples written by a reviewer who only had the text of the issue.
+The cases are the examples of the two issues and, from "all values of an absent
+soil" and "evergreen trees alone" on, counter-examples written by a reviewer who
+only had the text of the issues.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from typing import Any
 from edited_sample import sample_with
 import pytest
 
+from supy.data_model import SUEWSConfig
 from supy.data_model.validation import validate_config
 
 pytestmark = [
@@ -88,3 +90,69 @@ def test_a_wrong_fraction_is_reported_first():
     """Whether the order matters is known once the fraction is right."""
     changes = {"grass.sfr": -0.1, "paved.sfr": 0.56, **SWAPPED}
     assert _refused_for(changes) == [_full("grass.sfr")]
+
+
+NO_PLANTS = {"dectr.sfr": 0.0, "grass.sfr": 0.0, "paved.sfr": 0.48}
+CONDUCTANCE = "sites[0].properties.conductance"
+NO_BLOCK = {CONDUCTANCE: ...}
+
+CONDUCTANCE_EXAMPLES: dict[str, tuple[dict[str, Any], list[str]]] = {
+    "no block": ({**NO_PLANTS, **NO_BLOCK}, []),
+    "one value left out": ({**NO_PLANTS, f"{CONDUCTANCE}.g_sm": ...}, []),
+    "one null value": ({**NO_PLANTS, f"{CONDUCTANCE}.g_sm": None}, []),
+    "plants without the block": (NO_BLOCK, [CONDUCTANCE]),
+    "a little grass": (
+        {
+            **NO_PLANTS,
+            "grass.sfr": 0.01,
+            "paved.sfr": 0.47,
+            f"{CONDUCTANCE}.g_sm": ...,
+        },
+        [f"{CONDUCTANCE}.g_sm"],
+    ),
+    "evergreen trees alone": (
+        {**NO_PLANTS, "evetr.sfr": 0.02, "paved.sfr": 0.46, **NO_BLOCK},
+        [CONDUCTANCE],
+    ),
+    "a fraction that is left out": (
+        {**NO_PLANTS, "evetr.sfr": ..., "paved.sfr": 0.337143, **NO_BLOCK},
+        [CONDUCTANCE],
+    ),
+    "a wrong fraction and no other plants": (
+        {**NO_PLANTS, "dectr.sfr": -0.1, "paved.sfr": 0.58, **NO_BLOCK},
+        ["dectr.sfr"],
+    ),
+    # Values that are left out are asked for once the fraction is right.
+    "a wrong fraction beside grass, no block": (
+        {"dectr.sfr": -0.1, "paved.sfr": 0.55, **NO_BLOCK},
+        ["dectr.sfr"],
+    ),
+    "a wrong fraction beside grass, a null value": (
+        {"dectr.sfr": -0.1, "paved.sfr": 0.55, f"{CONDUCTANCE}.g_sm": None},
+        [f"{CONDUCTANCE}.g_sm", "dectr.sfr"],
+    ),
+    "a null value with plants": (
+        {f"{CONDUCTANCE}.th": None},
+        [f"{CONDUCTANCE}.th"],
+    ),
+}
+
+
+@pytest.mark.parametrize("example", CONDUCTANCE_EXAMPLES)
+def test_only_a_site_with_plants_is_asked_for_conductance(example):
+    changes, refused = CONDUCTANCE_EXAMPLES[example]
+    assert _refused_for(changes) == [_full(path) for path in refused]
+
+
+def test_missing_conductance_stays_missing_in_the_state_table():
+    """As zeros the values would pass once the site is given plants."""
+    changes = {**NO_PLANTS, **NO_BLOCK}
+    config = sample_with({_full(path): value for path, value in changes.items()})
+    state = SUEWSConfig.from_dict(config).to_df_state()
+    assert state[["g_max", "g_sm", "kmax", "th"]].isna().all(axis=None)
+    SUEWSConfig.from_df_state(state).validate_for_engine()
+
+    state["sfr_surf", "(4,)"] = 0.1
+    state["sfr_surf", "(0,)"] -= 0.1
+    with pytest.raises(ValueError, match="conductance needs numbers for g_max"):
+        SUEWSConfig.from_df_state(state).validate_for_engine()

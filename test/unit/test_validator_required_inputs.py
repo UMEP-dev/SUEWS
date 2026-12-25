@@ -434,18 +434,19 @@ def test_examples_written_from_the_issue(name):
 
 
 @pytest.mark.parametrize("written", [..., {}, {"g_max": None}])
-def test_a_site_without_vegetation_needs_conductance_for_a_run_only(written):
+def test_a_site_without_vegetation_needs_no_conductance(written):
     config = sample_with({
         f"{COVER}.paved.sfr.value": 0.48,
         f"{COVER}.dectr.sfr.value": 0.0,
         f"{COVER}.grass.sfr.value": 0.0,
         f"{SITE}.conductance": written,
     })
-    assert _errors(config) == [
-        ("conductance_parameters_present", f"{SITE}.conductance")
-    ]
+    assert _errors(config) == []
     loaded = SUEWSConfig.from_dict(config)
-    loaded.validate_for_engine(require_land_cover=False)
+    loaded.validate_for_engine()
+    # Plants added later need it.
+    cover = loaded.sites[0].properties.land_cover
+    cover.paved.sfr, cover.grass.sfr = 0.45, 0.03
     with pytest.raises(ValueError, match="conductance needs numbers for"):
         loaded.validate_for_engine()
 

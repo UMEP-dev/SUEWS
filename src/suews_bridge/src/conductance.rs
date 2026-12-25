@@ -44,6 +44,31 @@ impl Default for ConductancePrm {
     }
 }
 
+impl ConductancePrm {
+    /// Values for a site without vegetation that gives none.
+    ///
+    /// `g_max` is zero, so plants add no conductance. The others only keep the
+    /// response functions of `SurfaceResistance` finite at any air temperature
+    /// and any incoming radiation, also the slightly negative readings of a
+    /// night (`G_k + kdown` divides). They reach no result, only debug output.
+    pub fn without_vegetation(gs_model: i32) -> Self {
+        Self {
+            g_max: 0.0,
+            g_k: 1.0e6,
+            g_q_base: 1.0,
+            g_q_shape: 1.0,
+            g_t: 0.0,
+            g_sm: 1.0,
+            kmax: 1.0,
+            gs_model,
+            s1: 0.0,
+            s2: 1.0,
+            th: 100.0,
+            tl: -100.0,
+        }
+    }
+}
+
 fn decode_int(value: f64) -> Result<i32, BridgeError> {
     if !value.is_finite() {
         return Err(BridgeError::BadState);

@@ -1600,7 +1600,7 @@ def test_site_scalars_gated_on_owning_schemes(
 
 
 def test_surface_fraction_gated_site_fields(sample_dict: dict, tmp_path: Path) -> None:
-    """Pure-water sites relax ``pipecapacity`` and ``runofftowater``, while ``conductance`` stays required."""
+    """Pure-water sites relax ``pipecapacity`` and ``runofftowater``; ``conductance`` may be left out, but not null."""
     data = copy.deepcopy(sample_dict)
     lc = data["sites"][0]["properties"]["land_cover"]
     for surf in ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil"):
@@ -1617,8 +1617,8 @@ def test_surface_fraction_gated_site_fields(sample_dict: dict, tmp_path: Path) -
     assert rebuilt.sites[0].properties.pipecapacity is None
     assert rebuilt.sites[0].properties.runofftowater is None
 
-    # conductance remains unconditionally required because Fortran update_debug_info /
-    # SurfaceResistance and Rust apply_conductance_overrides read it regardless of sfr.
+    # A site without vegetation needs no conductance values (gh#3276), but the
+    # field holds a block, so an explicit null is refused.
     data_no_cond = copy.deepcopy(data)
     data_no_cond["sites"][0]["properties"]["conductance"] = None
     with pytest.raises((ValidationError, ValueError)):

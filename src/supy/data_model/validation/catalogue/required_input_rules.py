@@ -271,30 +271,45 @@ def validate_surface_inputs_present(context) -> list[ValidationResult]:
     return results
 
 
+def _when_vegetated(view) -> bool:
+    return any(
+        (surface := site.model_surface(name)) is not None
+        and (surface_fraction(surface) or 0) > 0
+        for site in view.sites
+        for name in _VEGETATED
+    )
+
+
 @RulesRegistry.add_rule(
     "conductance_parameters_present",
     category="CONDUCTANCE",
     blocking_class="invariant",
     fix="none",
-    reads=field_paths("sites.*.{name,gridiv}"),
+    reads=(
+        *field_paths("sites.*.{name,gridiv}"),
+        *property_paths("land_cover.<vegetated>.sfr"),
+    ),
     judges_alone=property_paths(
         "conductance",
         "conductance.{g_k,g_max,g_q_base,g_q_shape,g_sm,g_t,kmax,s1,s2,th,tl}",
     ),
-    when_description="always",
+    when=_when_vegetated,
+    when_description="A vegetated surface has an area (sfr > 0).",
     codes=_CODES,
 )
 def validate_conductance_parameters_present(context) -> list[ValidationResult]:
-    """Require the surface conductance parameters.
+    """Require the surface conductance parameters of a site with vegetation.
 
-    Every run reads all eleven: ``g_max``, ``g_k``, ``g_q_base``,
-    ``g_q_shape``, ``g_t``, ``g_sm``, ``kmax``, ``s1``, ``s2``, ``tl`` and
-    ``th``. None has a default. If all are missing, the ``conductance`` block
-    is reported once. A file for a site without vegetation can be loaded
-    without them, but not run.
+    The surface conductance scheme uses all eleven: ``g_max``, ``g_k``,
+    ``g_q_base``, ``g_q_shape``, ``g_t``, ``g_sm``, ``kmax``, ``s1``, ``s2``,
+    ``tl`` and ``th``. None has a default. If all are missing, the
+    ``conductance`` block is reported once. A site whose evergreen trees,
+    deciduous trees and grass have no area does not need them.
     """
     results = []
     for site in context.view.sites:
+        if not any(_present_surfaces(context, site, _VEGETATED)):
+            continue
         # site_required_scheme_fields reports a block that is set to null.
         if read_section(site.properties, "conductance").state != "null":
             results.extend(

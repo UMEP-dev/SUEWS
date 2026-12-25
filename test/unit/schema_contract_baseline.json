@@ -57,7 +57,7 @@
     },
     "nullable_ohm_thresholds_gated": {
       "owner_issue": "#2363",
-      "reason": "Land-cover OHM summer/winter and wet/dry thresholds are Optional so unused storage-heat schemes (0, 5, and bldgs under 7) may null them; defaulted_null_issues rejects explicit null wherever the engine bridge reads them (methods 1, 3, 6, 7, 8 regardless of sfr; wet/dry on vegetated and bsoil surfaces with soil_store_capacity > 0)."
+      "reason": "Land-cover OHM summer/winter and wet/dry thresholds are Optional so unused storage-heat schemes (0, 5, and bldgs under 7) may null them; defaulted_null_issues rejects explicit null wherever the engine bridge reads them (methods 1, 3, 6, 7, 8, on surfaces with an area; wet/dry on vegetated and bsoil surfaces with soil_store_capacity > 0)."
     },
     "nullable_bioco2_enh_vegetated": {
       "owner_issue": "#2363",

@@ -1739,10 +1739,6 @@ class TestDfStateEngineYamlParityRatchet:
         })
         for inactive in ("dectr", "grass", "bsoil", "water"):
             lc[inactive]["sfr"] = {"value": 0.0}
-        # Fortran `update_gddlai` reads LAI parameters unconditionally across all three
-        # vegetated surfaces regardless of `sfr`, enforced by `apply_lai_overrides` (#2002).
-        for inactive_veg in ("dectr", "grass"):
-            lc[inactive_veg]["lai"] = copy.deepcopy(sample_lc[inactive_veg]["lai"])
         return base
 
     def test_sparse_asymmetric_config_reaches_native_receiver_end_to_end(
@@ -2065,14 +2061,12 @@ class TestDfStateEngineYamlParityRatchet:
         assert grass_lai.lai_max is None
 
     @staticmethod
-    @pytest.mark.parametrize("route", ["yaml", "df_state"])
-    def test_omitted_lai_max_on_inactive_surface_refused_by_both_run_routes(
-        sample_dict, short_sample_forcing, route
+    def test_omitted_lai_max_on_inactive_surface_runs_from_the_state_table(
+        sample_dict, short_sample_forcing
     ):
-        """An omitted inactive ``lai_max`` fails both public run routes alike (gh#2575).
+        """An omitted inactive ``lai_max`` changes no flux on the df_state route.
 
-        The df_state route used to run on the 10.0 stand-in that ``sim.run``
-        never saw; the sample with ``lai_max`` given runs on both routes.
+        The route must read it as missing (gh#2575), not as a stand-in value.
         """
         # ARRANGE: evergreen trees are inactive in the sample (sfr = 0)
         df_short = short_sample_forcing(SHORT_RUN_STEPS)
@@ -2081,19 +2075,16 @@ class TestDfStateEngineYamlParityRatchet:
         missing["sites"][0]["properties"]["land_cover"]["evetr"]["lai"].pop("lai_max")
 
         def _run(config_dict):
-            cfg = SUEWSConfig.from_dict(config_dict)
-            if route == "yaml":
-                sim = SUEWSSimulation().update_config(cfg, auto_load_forcing=False)
-            else:
-                sim = SUEWSSimulation.from_state(cfg.to_df_state())
+            state = SUEWSConfig.from_dict(config_dict).to_df_state()
+            sim = SUEWSSimulation.from_state(state)
             sim.update_forcing(df_short)
             return sim.run(end_date=df_short.index[-1])
 
-        # ACT / ASSERT: the valid counterpart runs, so the refusal below is
-        # attributable to the omitted field
-        assert not _run(valid).df.empty
-        with pytest.raises(RuntimeError, match=r"evetr\.lai\.lai_max` is missing"):
-            _run(missing)
+        # ACT / ASSERT
+        fluxes = ["QH", "QE", "QS", "RO", "SMD", "T2"]
+        given, absent = (_run(doc).df["SUEWS"][fluxes] for doc in (valid, missing))
+        assert np.isfinite(given.to_numpy()).all()
+        pd.testing.assert_frame_equal(absent, given, check_exact=True)
 
     @staticmethod
     def test_retired_optional_shadow_defaults_preserve_missingness_and_block_activation(

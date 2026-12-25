@@ -147,6 +147,7 @@ def check_vegetation_albedo_range(
     alb_max: float | None,
     alb_id: float | None,
     strict_initial_state_bounds: bool = True,
+    has_area: bool = True,
 ) -> tuple[list[InvariantViolation], list[str]]:
     """Check one vegetated surface's albedo range and initial albedo.
 
@@ -155,6 +156,9 @@ def check_vegetation_albedo_range(
     alb_max]`` when the range itself is ordered; with
     ``strict_initial_state_bounds`` False that finding is returned as a
     relaxed-bound message instead of a violation.
+
+    With ``has_area`` False the order does not matter and ``alb_id`` need only
+    lie in [0, 1]: the model weights the albedo of a surface by its area.
 
     Returns
     -------
@@ -190,7 +194,9 @@ def check_vegetation_albedo_range(
         )
     if not is_finite_number(alb_min) or not is_finite_number(alb_max):
         return violations, relaxed
-    if alb_min > alb_max:
+    if not has_area:
+        low, high, limits = 0, 1, "[0, 1]"
+    elif alb_min > alb_max:
         _add(
             "alb_min",
             "value.wrong_order",
@@ -198,13 +204,11 @@ def check_vegetation_albedo_range(
             f"alb_max ({alb_max})",
         )
         return violations, relaxed
-    if alb_id is not None and not (
-        is_finite_number(alb_id) and alb_min <= alb_id <= alb_max
-    ):
-        msg = (
-            f"{prefix}: alb_id ({alb_id}) must be in range [alb_min, alb_max] "
-            f"([{alb_min}, {alb_max}] provided)"
-        )
+    else:
+        low, high = alb_min, alb_max
+        limits = f"[alb_min, alb_max] ([{alb_min}, {alb_max}] provided)"
+    if alb_id is not None and not (is_finite_number(alb_id) and low <= alb_id <= high):
+        msg = f"{prefix}: alb_id ({alb_id}) must be in range {limits}"
         if strict_initial_state_bounds:
             violations.append(
                 InvariantViolation(
@@ -214,7 +218,7 @@ def check_vegetation_albedo_range(
                     message=msg,
                     suggested_value=(
                         f"Set initial_states.{surface}.alb_id within "
-                        f"[{alb_min}, {alb_max}]"
+                        f"[{low}, {high}]"
                     ),
                 )
             )

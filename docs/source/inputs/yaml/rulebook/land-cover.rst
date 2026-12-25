@@ -512,21 +512,21 @@ OHM coefficients
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.` :bdg-secondary-line:`run-ready; Also checks forcing data, run period, or backend availability.`  Rule ID: ``ohm_coefficients_present``
 
-*Applies when:* storage_heat is ohm, dyohm, dyohm_building or stebbs (which does not read those of buildings).
+*Applies when:* A surface has an area (sfr > 0) and storage_heat is ohm, dyohm, dyohm_building or stebbs (which does not read those of buildings).
 
 Require the OHM coefficients that the storage heat scheme reads.
 
-The scheme reads ``a1``, ``a2`` and ``a3`` of all four seasons on every
-land cover, also where its fraction is zero. If a land cover has none of
+The scheme uses ``a1``, ``a2`` and ``a3`` of all four seasons on every
+land cover with a fraction above zero. If such a land cover has none of
 the twelve, its ``ohm_coef`` block is reported once. A file that leaves
 them out can be loaded, but not run; one that sets them to null is refused
-on loading too.
+on loading too. A land cover without an area does not need them.
 
 .. container:: rulebook-refs
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (84 settings)
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (91 settings)
 
 .. _validation-rule-vegetation-lai-max-positive:
 

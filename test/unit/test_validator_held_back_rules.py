@@ -248,10 +248,7 @@ CASES: dict[
             _set(f"{EVERGREEN}.sfr", "bad"),
             _set(f"{EVERGREEN}.ohm_threshold_summer_winter", None),
         ),
-        [
-            ("active_scheme_nulls", f"{EVERGREEN}.ohm_threshold_summer_winter"),
-            ("active_scheme_nulls", f"{GRASS}.ohm_threshold_summer_winter"),
-        ],
+        [("active_scheme_nulls", f"{GRASS}.ohm_threshold_summer_winter")],
         {
             "active_scheme_nulls": [
                 f"{EVERGREEN}.sfr",
@@ -259,6 +256,7 @@ CASES: dict[
             ],
             "drainage_blocks_present": [f"{EVERGREEN}.sfr"],
             "soil_depth_capacity": [f"{EVERGREEN}.sfr"],
+            "vegetation_albedo_range": [f"{EVERGREEN}.sfr"],
         },
     ),
     "the soil store behind a coefficient": (
@@ -414,6 +412,7 @@ CASES: dict[
             "active_scheme_nulls",
             "drainage_blocks_present",
             "soil_depth_capacity",
+            "vegetation_albedo_range",
         ),
     ),
     # Limits of vegetation.
@@ -430,11 +429,11 @@ CASES: dict[
     "the switch for the first albedo": (
         (
             _set("strict_initial_state_bounds", "bad"),
-            _set("sites[0].initial_states.evetr.alb_id", 0.9),
-            _set(f"{EVERGREEN}.alb_min", 0.8),
-            _set(f"{EVERGREEN}.alb_max", 0.2),
+            _set("sites[0].initial_states.grass.alb_id", 0.9),
+            _set(f"{GRASS}.alb_min", 0.8),
+            _set(f"{GRASS}.alb_max", 0.2),
         ),
-        [("vegetation_albedo_range", f"{EVERGREEN}.alb_min")],
+        [("vegetation_albedo_range", f"{GRASS}.alb_min")],
         _held("strict_initial_state_bounds", "vegetation_albedo_range"),
     ),
     "an unknown scheme over a surface that is left out": (

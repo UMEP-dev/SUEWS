@@ -249,7 +249,7 @@ def _storage_heat_issues(
     i, site_name = site.index, site.name
     for surf_name in LAND_COVER_SURFACES:
         surface = site.surfaces.get(surf_name)
-        if surface is None:
+        if surface is None or surface.sfr is None:
             continue
         for field_name in storage_fields(sh_code, surf_name):
             if field_name == "ohm_threshold_wet_dry":
@@ -303,10 +303,10 @@ def defaulted_null_issues(
       first present vegetated fallback surface (``dectr`` or ``grass``) when
       an absent vegetated surface carries a missing or ``-999`` sentinel
       biogenic coefficient;
-    - ``ohm_threshold_summer_winter`` on every surface (except ``bldgs``
-      under method 7), and ``ohm_threshold_wet_dry`` on vegetated and
-      bare-soil surfaces with a positive soil store capacity, regardless of
-      ``sfr``, under the storage-heat methods that read the land-cover OHM
+    - ``ohm_threshold_summer_winter`` on every active surface (except
+      ``bldgs`` under method 7), and ``ohm_threshold_wet_dry`` on active
+      vegetated and bare-soil surfaces with a positive soil store capacity,
+      under the storage-heat methods that read the land-cover OHM
       coefficients (1, 6, 7, 8).
 
     *method* is the emissions method code and *sh_code* the storage-heat

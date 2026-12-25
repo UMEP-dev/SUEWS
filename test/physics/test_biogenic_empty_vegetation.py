@@ -9,6 +9,7 @@ import pytest
 
 from supy import SUEWSSimulation
 from supy.data_model.core.physics_written import respell_options
+from supy.data_model.core.site import LAIParams
 
 pytestmark = [pytest.mark.physics, pytest.mark.contract("C-RESPONSE")]
 
@@ -147,17 +148,26 @@ def test_absent_evergreen_local_coefficients_do_not_affect_grass(method, co2_run
 
 @pytest.fixture(scope="module")
 def two_type_run(sample_config_loaded, sample_data_loaded):
-    """Public path: 70 % paved, 30 % of one vegetation type, one summer day."""
+    """Public path: 70 % paved, 30 % of one vegetation type, by default one summer day."""
     base = sample_config_loaded.model_dump(mode="json")
     respell_options(base)
-    forcing = (
-        sample_data_loaded[1].loc["2012-06-15 00:05:00":"2012-06-16 00:00:00"].copy()
-    )
 
-    def run(present, absent, zero_absent_lai):
+    def run(
+        present,
+        absent,
+        zero_absent_lai=False,
+        changes=None,
+        days=("2012-06-15", "2012-06-15"),
+    ):
+        first, last = map(pd.Timestamp, days)
+        forcing = (
+            sample_data_loaded[1]
+            .loc[first + pd.Timedelta("5min") : last + pd.Timedelta("1D")]
+            .copy()
+        )
         config = deepcopy(base)
-        config["model"]["control"]["start_time"] = "2012-06-15"
-        config["model"]["control"]["end_time"] = "2012-06-15"
+        config["model"]["control"]["start_time"] = days[0]
+        config["model"]["control"]["end_time"] = days[1]
         land = config["sites"][0]["properties"]["land_cover"]
         for surface in ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water"):
             land[surface]["sfr"] = {"value": 0.0}
@@ -166,6 +176,8 @@ def two_type_run(sample_config_loaded, sample_data_loaded):
         if zero_absent_lai:
             for name in ("lai_min", "lai_max"):
                 land[absent]["lai"][name] = {"value": 0.0}
+        for (surface, field), value in (changes or {}).items():
+            land[surface][field] = value
         simulation = SUEWSSimulation()
         simulation.update_config(config, auto_load_forcing=False)
         simulation.update_forcing(forcing)
@@ -192,3 +204,32 @@ def test_absent_vegetation_lai_does_not_change_surface_conductance(
     dormant = two_type_run(present, absent, zero_absent_lai=True)
     assert reference["QE"].notna().all() and reference["QE"].gt(0).any()
     pd.testing.assert_frame_equal(dormant, reference, check_exact=True)
+
+
+@pytest.mark.core
+def test_a_land_cover_without_area_changes_no_result(two_type_run):
+    """Values that such a land cover leaves out, or gives out of order (gh#3274).
+
+    Only what is written for the absent land covers themselves may differ. The
+    days are in late spring, when the leaf area of the trees that are present
+    grows.
+    """
+    changes = {("bsoil", "ohm_coef"): None, ("water", "ohm_coef"): None}
+    for surface in ("dectr", "grass"):
+        changes |= {
+            (surface, "lai"): LAIParams().model_dump(mode="json"),
+            (surface, "ohm_coef"): None,
+            (surface, "ohm_threshold_summer_winter"): None,
+            (surface, "ohm_threshold_wet_dry"): None,
+            (surface, "alb_min"): {"value": 0.5},
+            (surface, "alb_max"): {"value": 0.2},
+        }
+    days = ("2012-05-20", "2012-05-31")
+    reference = two_type_run("evetr", "dectr", days=days)
+    assert reference["QE"].notna().all() and reference["QE"].gt(0).any()
+    assert reference["LAI"].nunique() > 1
+    result = two_type_run("evetr", "dectr", days=days, changes=changes)
+    own = [name for name in reference if name.endswith(("_DecTr", "_Grass"))]
+    pd.testing.assert_frame_equal(
+        result.drop(columns=own), reference.drop(columns=own), check_exact=True
+    )

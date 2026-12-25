@@ -3046,7 +3046,7 @@ def test_lai_max_missing_contract_active_vs_inactive(
     # to_df_state writes the omission as missing (veg_idx: 0=evetr, 2=grass)
     assert math.isnan(float(df_state.iloc[0]["laimax", "(0,)"]))
     assert math.isnan(float(df_state.iloc[0]["laimax", "(2,)"]))
-    # config_to_engine_yaml omits None lai_max (yaml_config.rs then refuses it)
+    # config_to_engine_yaml omits None lai_max, which the engine carries as missing
     lc_engine = engine_yaml["sites"][0]["properties"]["land_cover"]
     assert "lai_max" not in lc_engine["grass"]["lai"]
     assert "laimax" not in lc_engine["grass"]["lai"]

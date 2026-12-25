@@ -44,7 +44,7 @@ from .catalogue.rules_core import (
     field_label,
     normalise_field_path,
 )
-from .core.yaml_helpers import read_section
+from .core.yaml_helpers import get_ref_or_bare, read_section
 from .pipeline.document import is_ref_wrapper, read_raw_tokens
 from .pipeline.report_schema import (
     Issue,
@@ -117,7 +117,7 @@ _SURFACE_FIELDS = {
     "water_distribution_routing": ("sfr", "waterdist"),
     "drainage_coefficients": ("sfr", "storage_drain_params"),
     "drainage_blocks_present": ("sfr", *spellings_of(None, "storage_drain_params")),
-    "vegetation_albedo_range": ("alb_min", "alb_max"),
+    "vegetation_albedo_range": ("sfr", "alb_min", "alb_max"),
     "deciduous_porosity_range": ("porosity_min_deciduous", "porosity_max_deciduous"),
 }
 
@@ -213,8 +213,12 @@ def _scheme_instances(site, storage, *, water_observed: bool):
                     ("model.physics.emissions", *extra_reads, f"{prefix}.{name}"),
                 )
         fields = tuple(storage_fields(storage, surface))
+        entries = surface_properties(site, surface) or {}
         for field in fields:
             reads = ("model.physics.storage_heat", f"{prefix}.{field}")
+            if get_ref_or_bare(entries, field, default="") is None:
+                # Only a null needs to know whether the surface has an area.
+                reads += (f"{prefix}.sfr",)
             if field == "ohm_threshold_wet_dry":
                 reads += (f"{prefix}.soil_store_capacity",)
             yield (index, f"storage_heat.{surface}.{field}"), reads
@@ -270,7 +274,6 @@ _PREREQUISITES = {
     # These name what a null block lacks and skip a block of a wrong type, so
     # only what decides whether a value is read holds them back.
     "conductance_parameters_present": (),
-    "ohm_coefficients_present": ("model.physics.storage_heat",),
     "co2_parameters_present": ("model.physics.emissions",),
     "snow_initial_states_range": ("model.physics.snow_use",),
     "stebbs_blocks_present": (_STEBBS, "model.physics.storage_heat"),
@@ -482,9 +485,20 @@ def _storage_capacity_instances(site, view):
         yield (site.index, surface), tuple(reads)
 
 
+def _ohm_coefficient_instances(site, _view):
+    """Hold back each surface by its own fraction and the storage heat scheme."""
+    land = f"sites.{site.index}.properties.land_cover"
+    for surface in LAND_COVER_SURFACES:
+        yield (
+            (site.index, surface),
+            ("model.physics.storage_heat", f"{land}.{surface}.sfr"),
+        )
+
+
 _REQUIRED_INPUT_INSTANCES = {
     "surface_inputs_present": _surface_input_instances,
     "storage_capacity_present": _storage_capacity_instances,
+    "ohm_coefficients_present": _ohm_coefficient_instances,
 }
 
 
@@ -532,7 +546,9 @@ def _site_special_instances(rule_id, site, view, *, water_observed: bool):
         root = f"sites[{site.index}]"
         land = f"{root}.properties.land_cover"
         for surface in _VEGETATED:
-            endpoints = (f"{land}.{surface}.alb_min", f"{land}.{surface}.alb_max")
+            endpoints = tuple(
+                f"{land}.{surface}.{field}" for field in ("alb_min", "alb_max", "sfr")
+            )
             yield (site.index, f"{surface}.endpoints"), endpoints
             yield (
                 (site.index, f"{surface}.initial"),

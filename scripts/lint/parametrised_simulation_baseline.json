@@ -8,7 +8,6 @@
   "test/native/test_drainage_coefficients.py::test_master_safety_checks_survive_drainage_integration",
   "test/native/test_drainage_coefficients.py::test_mutable_public_run_rejects_omission",
   "test/native/test_drainage_coefficients.py::test_public_sparse_configuration_can_be_updated_but_not_run",
-  "test/native/test_entrypoint_parity.py::TestDfStateEngineYamlParityRatchet.test_omitted_lai_max_on_inactive_surface_refused_by_both_run_routes",
   "test/native/test_entrypoint_parity.py::TestFiveWayEntryPointNegativeParity.test_post_construction_in_place_mutations_rejected_before_run",
   "test/native/test_integer_doy_validation.py::test_simulation_run_rejects_live_mutated_invalid_doy",
   "test/native/test_output_destination.py::test_actual_output_destinations",

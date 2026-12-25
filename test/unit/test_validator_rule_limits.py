@@ -279,6 +279,14 @@ CHANGED: dict[str, tuple[str, dict[str, Any]]] = {
         {"model.control.tstep": 1, "model.control.output.freq": 3600},
     ),
     "no_albedo_at_the_start": ("observed", {"initial_states.<vegetated>.alb_id": ...}),
+    "no_vegetation": (
+        "observed",
+        {
+            "land_cover.<vegetated>.sfr": 0.0,
+            "land_cover.<vegetated>.alb_min": 0.5,
+            "land_cover.<vegetated>.alb_max": 0.2,
+        },
+    ),
     "bare_season": (
         "spartacus",
         {
@@ -1126,6 +1134,10 @@ LIMITS: dict[tuple[str, str, str], dict[str, str]] = {
     ("vegetation_albedo_range", "value.out_of_range", "no_albedo_at_the_start"): {
         "land_cover.<vegetated>.alb_{min,max}": "[0, 1]",
     },
+    ("vegetation_albedo_range", "value.out_of_range", "no_vegetation"): {
+        "initial_states.<vegetated>.alb_id": "[0, 1]",
+        "land_cover.<vegetated>.alb_{min,max}": "[0, 1]",
+    },
     ("vegetation_albedo_range", "value.out_of_range", "observed"): {
         "initial_states.dectr.alb_id": "[land_cover.dectr.alb_min, land_cover.dectr.alb_max]",
         "initial_states.evetr.alb_id": "[land_cover.evetr.alb_min, land_cover.evetr.alb_max]",
@@ -1307,15 +1319,13 @@ NEEDED = {
     ): "land_cover.paved.waterdist.to_grass",
 }
 
-#: Rules that judge a surface whatever its share is, and two fields that such a rule
+#: Rules that judge a surface whatever its share is, and a field that such a rule
 #: still wants only from a surface with a share.
 EVERY_SURFACE = {
-    "active_scheme_nulls",
     "deciduous_porosity_range",
     "dyohm_storage_inputs",
     "ehc_facet_inputs_present",
     "irrigation_engine_inputs_present",
-    "ohm_coefficients_present",
     "snow_initial_states_range",
     "spartacus_geometry",
     "thermal_layers_positive",
@@ -1323,8 +1333,12 @@ EVERY_SURFACE = {
     "water_distribution_routing",
 }
 WANTED_WITH_A_SHARE = {
-    "land_cover.grass.min_res_bioco2",
     "land_cover.paved.waterdist.to_grass",
+}
+#: Limits that a field sets for another one of its surface, if that has a share.
+ORDERED_WITH_A_SHARE = {
+    ("vegetation_albedo_range", "value.out_of_range", "observed"),
+    ("vegetation_albedo_range", "value.wrong_order", "observed"),
 }
 
 #: Rules that only apply if a surface other than water has a share, and those that
@@ -1350,6 +1364,7 @@ SHARE_DECIDES = {
     "leafy_trees",
     "low_sensor",
     "no_enhancement_on_grass",
+    "no_vegetation",
     "one_building",
     "strong_beam_on_grass",
     "strong_beam_without_ground",
@@ -1511,7 +1526,8 @@ def test_a_surface_is_judged_from_the_smallest_share_on():
     """What a rule refuses is no fault on a surface with a share of zero.
 
     The rules of ``EVERY_SURFACE`` report it there too, with the exception of a
-    field that they want only from a surface with a share.
+    field that they want, or an order that they ask for, only on a surface with a
+    share.
     """
     asked = [*_refused_on_surfaces()]
     assert {rule for rule, *_ in asked} >= EVERY_SURFACE
@@ -1521,7 +1537,8 @@ def test_a_surface_is_judged_from_the_smallest_share_on():
     wrong = []
     for rule, code, name, field, refused in asked:
         always = rule in EVERY_SURFACE and not (
-            refused is None and field in WANTED_WITH_A_SHARE
+            (refused is None and field in WANTED_WITH_A_SHARE)
+            or (rule, code, name) in ORDERED_WITH_A_SHARE
         )
         share = f"land_cover.{SURFACE_FIELD.match(field)[1]}.sfr"
         for size, expected in ((0.0, always), (1e-9, True)):

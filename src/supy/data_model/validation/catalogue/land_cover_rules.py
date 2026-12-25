@@ -122,7 +122,10 @@ def _issue_result(
     category="LAND_COVER",
     blocking_class="invariant",
     fix="none",
-    reads=field_paths("sites.*.{name,gridiv}", "strict_initial_state_bounds"),
+    reads=(
+        *field_paths("sites.*.{name,gridiv}", "strict_initial_state_bounds"),
+        *property_paths("land_cover.<vegetated>.sfr"),
+    ),
     judges_alone=property_paths("land_cover.<vegetated>.{alb_max,alb_min}"),
     judges_together=(
         *field_paths("sites.*.initial_states.<vegetated>.alb_id"),
@@ -146,7 +149,8 @@ def validate_vegetation_albedo_range(context) -> list[ValidationResult]:
     ``alb_min`` and ``alb_max`` must lie in [0, 1] with ``alb_min <=
     alb_max``, and a supplied initial albedo ``alb_id`` must lie between
     them. With ``strict_initial_state_bounds: false`` (legacy table sets),
-    an ``alb_id`` outside the range is a warning instead of an error.
+    an ``alb_id`` outside the range is a warning instead of an error. For a
+    surface without area (``sfr: 0``) each value need only lie in [0, 1].
 
     Parameters
     ----------
@@ -197,6 +201,7 @@ def validate_vegetation_albedo_range(context) -> list[ValidationResult]:
                 ).for_kernel(),
                 alb_id=alb_id,
                 strict_initial_state_bounds=bool(strict),
+                has_area=surface_fraction(props) != 0,
             )
             results.extend(_from_violation(v, site) for v in violations)
             results.extend(

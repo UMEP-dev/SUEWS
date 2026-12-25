@@ -160,45 +160,54 @@ def test_spec_fail_2_zero_fraction_bldgs_bare_and_ref_only() -> None:
 # --- Safety regressions proving why removal advice was unsafe -------------
 
 
-def test_removing_zero_fraction_evetr_albedo_or_ohm_breaks_sample() -> None:
-    """Active schemes still check zero-fraction evetr albedo bounds and OHM coefficients.
+def _evetr(data: dict, field: str, value: float | None) -> dict:
+    """Return a copy in which ``evetr.<field>`` is *value*, or left out if None."""
+    edited = copy.deepcopy(data)
+    evetr = edited["sites"][0]["properties"]["land_cover"]["evetr"]
+    evetr.pop(field)
+    if value is not None:
+        evetr[field] = {"value": value}
+    return edited
 
-    Confirms why a blanket removal list on zero-fraction surfaces was unsafe:
-    removing ``evetr.alb_min`` or ``evetr.ohm_coef.summer_dry.a1`` turns the
-    valid packaged sample into a blocking error.
+
+def test_zero_fraction_evetr_needs_no_ordered_albedo() -> None:
+    """The order of the albedo limits does not matter for a surface without area.
+
+    Without ``alb_min`` its default 0.2 exceeds the ``alb_max`` 0.1 of the
+    sample. The albedo of each surface is weighted by its fraction, so the file
+    can run. A limit that is no albedo at all is still refused.
     """
     base = _load_sample_dict()
-    base_report = supy.validate_config(
-        copy.deepcopy(base), mode="public", forcing="off", science_fixes="suggest"
-    )
-    assert base_report.verdict == "config_runnable"
 
-    # Removing evetr.alb_min lets default 0.2 exceed sample alb_max 0.1.
-    no_alb_min = copy.deepcopy(base)
-    no_alb_min["sites"][0]["properties"]["land_cover"]["evetr"].pop("alb_min")
-    alb_report = supy.validate_config(
-        no_alb_min, mode="public", forcing="off", science_fixes="suggest"
-    )
-    assert alb_report.verdict == "cannot_run"
-    assert any(
-        e.rule_id == "vegetation_albedo_range"
-        and "evetr" in (e.yaml_path or "")
-        for e in alb_report.errors
-    ), alb_report.errors
+    def report(data):
+        return supy.validate_config(
+            data, mode="public", forcing="off", science_fixes="suggest"
+        )
 
-    # Removing evetr.ohm_coef.summer_dry.a1 breaks OHM (default is None).
-    no_ohm_a1 = copy.deepcopy(base)
-    no_ohm_a1["sites"][0]["properties"]["land_cover"]["evetr"]["ohm_coef"][
-        "summer_dry"
-    ].pop("a1")
-    ohm_report = supy.validate_config(
-        no_ohm_a1, mode="public", forcing="off", science_fixes="suggest"
+    assert report(copy.deepcopy(base)).verdict == "config_runnable"
+    without = _evetr(base, "alb_min", None)
+    assert report(copy.deepcopy(without)).verdict == "config_runnable"
+    assert report(_evetr(base, "alb_max", 1.5)).verdict == "cannot_run"
+
+    # With an area, the order is refused; a fraction left out is the default 1/7.
+    for sfr in (0.1, None):
+        active = report(_evetr(without, "sfr", sfr))
+        assert active.verdict == "cannot_run"
+        assert any(
+            e.rule_id == "vegetation_albedo_range" and "evetr" in (e.yaml_path or "")
+            for e in active.errors
+        ), active.errors
+
+
+def test_zero_fraction_evetr_needs_no_ohm_coefficients() -> None:
+    """OHM weights the coefficients by the fraction, so evetr needs none."""
+    without = _load_sample_dict()
+    evetr = without["sites"][0]["properties"]["land_cover"]["evetr"]
+    evetr["ohm_coef"]["summer_dry"].pop("a1")
+    report = supy.validate_config(
+        without, mode="public", forcing="off", science_fixes="suggest"
     )
-    assert ohm_report.verdict == "cannot_run"
-    assert any(
-        e.yaml_path == "sites[0].properties.land_cover.evetr.ohm_coef.summer_dry.a1"
-        for e in ohm_report.errors
-    ), ohm_report.errors
+    assert report.verdict == "config_runnable"
 
 
 # --- Edge-case negative regressions ---------------------------------------

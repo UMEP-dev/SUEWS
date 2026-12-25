@@ -350,9 +350,10 @@ fn test_sparse_asymmetric_ohm_receiver_parity() {
     assert_close(site.snow.precip_limit, 1.75, "snow.preciplimit");
 
     // 3. Omitted inactive BioCO2, tree geometry, snow density, and inactive bsoil soil
-    //    receive observed 0.0 (NOT df_state shadow defaults); omitted required LAI fields
-    //    are rejected even when `sfr == 0` (`update_gddlai` reads all 3 veg surfaces), while
-    //    omitted `lai_power` lands on `0.0` only when `leaf_area_index == 0`.
+    //    receive observed 0.0 (NOT df_state shadow defaults). Omitted required LAI fields
+    //    are rejected once the surface has an area; without one the reader accepts them,
+    //    because the kernel leaves its leaf area alone (gh#3274). Omitted `lai_power`
+    //    lands on `0.0` when `leaf_area_index == 0`.
     for (label, bioco2) in [
         ("dectr", &site.lc_dectr.bioco2),
         ("grass", &site.lc_grass.bioco2),
@@ -375,8 +376,20 @@ fn test_sparse_asymmetric_ohm_receiver_parity() {
         let site_mut = first_site_mut(&mut missing_lai);
         let dectr_lai = mapping_at_mut(site_mut, &["properties", "land_cover", "dectr", "lai"]);
         remove_key(dectr_lai, key);
+        load_run_config_from_value(&mut missing_lai.clone()).unwrap_or_else(|err| {
+            panic!("omitted dectr.lai.{key} must load without an area: {err}")
+        });
+
+        let site_mut = first_site_mut(&mut missing_lai);
+        for surface in ["evetr", "dectr"] {
+            let props = mapping_at_mut(site_mut, &["properties", "land_cover", surface]);
+            set_wrapped_f64(props, "sfr", 0.10);
+        }
+        let dectr = mapping_at_mut(site_mut, &["properties", "land_cover", "dectr"]);
+        set_wrapped_f64(dectr, "fai_deciduous_tree", 0.05);
+        set_wrapped_f64(dectr, "height_deciduous_tree", 9.0);
         let err = load_run_config_from_value(&mut missing_lai).expect_err(&format!(
-            "omitted dectr.lai.{key} must be rejected when leaf_area_index != 0"
+            "omitted dectr.lai.{key} must be rejected on a surface with an area"
         ));
         assert!(
             err.contains("dectr.lai"),

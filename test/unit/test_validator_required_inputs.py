@@ -257,24 +257,34 @@ COUNTER_EXAMPLES = {
         },
     ),
     "conductance set to null": ({f"{SITE}.conductance": None}, {}),
-    "a land cover without area, a season and a block": (
+    "a coefficient, a season and a block": (
         {
-            f"{COVER}.evetr.ohm_coef.winter_wet.a3": NULL,
+            f"{COVER}.water.ohm_coef.winter_wet.a3": NULL,
             f"{COVER}.paved.ohm_coef.summer_dry": ...,
-            f"{COVER}.bsoil.ohm_coef.winter_wet": ...,
+            f"{COVER}.grass.ohm_coef.winter_wet": ...,
             **{
-                f"{COVER}.bsoil.ohm_coef.{season}.{term}": None
+                f"{COVER}.grass.ohm_coef.{season}.{term}": None
                 for season in ("summer_dry", "summer_wet", "winter_dry")
                 for term in ("a1", "a2", "a3")
             },
         },
         {
             "ohm_coefficients_present": [
-                f"{COVER}.evetr.ohm_coef.winter_wet.a3",
-                f"{COVER}.bsoil.ohm_coef",
+                f"{COVER}.water.ohm_coef.winter_wet.a3",
+                f"{COVER}.grass.ohm_coef",
                 *_fields(f"{COVER}.paved.ohm_coef.summer_dry", ("a1", "a2", "a3")),
             ]
         },
+    ),
+    "a land cover without area needs no coefficients": (
+        {
+            f"{COVER}.evetr.sfr": 0.0,
+            f"{COVER}.evetr.ohm_coef.winter_wet.a3": NULL,
+            f"{COVER}.evetr.ohm_threshold_summer_winter": NULL,
+            f"{COVER}.bsoil.sfr": 0.0,
+            f"{COVER}.bsoil.ohm_coef": ...,
+        },
+        {},
     ),
     "stebbs reads no coefficients of buildings": (
         {
@@ -360,6 +370,7 @@ COUNTER_EXAMPLES = {
 }
 #: Examples that nothing refuses.
 VALID = {
+    "a land cover without area needs no coefficients",
     "surfaces without an area, and water",
     "either capacity is enough",
     "EHC without SPARTACUS",
@@ -664,8 +675,14 @@ NULLS = {
     ),
     "land_cover.grass.lai.lai_max": ("land_cover.grass.sfr",),
     "land_cover.dectr.lai.gdd_full": ("leaf_area_index", "land_cover.dectr.sfr"),
-    "land_cover.water.ohm_coef.summer_dry.a1": ("storage_heat",),
-    "land_cover.bsoil.ohm_coef.winter_wet.a2": ("storage_heat",),
+    "land_cover.water.ohm_coef.summer_dry.a1": (
+        "storage_heat",
+        "land_cover.water.sfr",
+    ),
+    "land_cover.grass.ohm_coef.winter_wet.a2": (
+        "storage_heat",
+        "land_cover.grass.sfr",
+    ),
     "anthropogenic_emissions.co2.emission_heat_metabolism_min": ("emissions",),
 }
 OTHER_FAULTS = (
@@ -679,6 +696,7 @@ OTHER_FAULTS = (
     "land_cover.bldgs.sfr",
     "land_cover.grass.sfr",
     "land_cover.dectr.sfr",
+    "land_cover.water.sfr",
     "land_cover.evetr",
     "land_cover.evetr.lai",
     "land_cover.paved.ohm_coef.winter_dry",

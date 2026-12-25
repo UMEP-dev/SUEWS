@@ -214,14 +214,11 @@ CONTAINS
       ! Output parameter
       REAL(KIND(1D0)), INTENT(out) :: a3 ! OHM coefficient a3
 
-      ! Local variables
-      REAL(KIND(1D0)) :: slope
-
-      ! Compute the slope factor; note: the factor 5.2 is based on the default for a one-building, five-surface model.
-      slope = -1 + 5.2*lambda_c*dTair/QStar
-
-      ! Compute final a3 value
-      a3 = a1*slope*QStar
+      ! Eq. 16 of Liu et al. (2026, doi:10.1029/2026MS005834),
+      ! a3 = a1*QStar*(-1 + 5.2*lambda_c*dTair/QStar), with QStar multiplied out:
+      ! SPARTACUS gives a building tile of zero area QStar = 0 (gh#3257).
+      ! Note: the factor 5.2 is based on the default for a one-building, five-surface model.
+      a3 = a1*(5.2*lambda_c*dTair - QStar)
 
    END SUBROUTINE calculate_a3
 

@@ -144,8 +144,8 @@ def test_spartacus_with_buildings_refuses_non_facet_storage_heat(storage_heat):
 def test_absent_land_cover_passes_the_daily_dyohm_update(paved, buildings):
     """A land cover that the site lacks keeps a longwave flux.
 
-    DyOHM divides by the daily mean QN of every surface, so a flux of exactly
-    zero stops the run with code 110 at the first midnight.
+    DyOHM reads the daily mean QN of every surface at the first midnight, the
+    ones that the site lacks included.
     """
     state, forcing = load_sample_frames()
     state = state.iloc[[0]].copy()
@@ -163,6 +163,29 @@ def test_absent_land_cover_passes_the_daily_dyohm_update(paved, buildings):
     fluxes = output["SUEWS"]
     assert (fluxes[["QN_EveTr", "QN_DecTr"]].abs().max() > 1.0).all()
     assert np.isfinite(fluxes[["QN", "QS", "QH", "QE"]].to_numpy()).all()
+
+
+def test_dyohm_runs_on_a_site_without_buildings():
+    """The daily DyOHM update accepts the zero QN of an absent building tile (GH#3257).
+
+    SPARTACUS leaves that tile at exactly zero. The a3 of Liu et al. (2026,
+    Eq. 16) is finite there, but the published form divides by the daily mean QN.
+    The second midnight has a stored temperature, so a3 follows its change.
+    """
+    state, forcing = load_sample_frames()
+    state = state.iloc[[0]].copy()
+    state.loc[:, ("netradiationmethod", "0")] = 1003
+    state.loc[:, ("storageheatmethod", "0")] = 6
+    for index in range(7):
+        state.loc[:, ("sfr_surf", f"({index},)")] = float(index == 4)  # grass only
+    output, _ = run_simulation(forcing.loc["2012-04-10 00:05":"2012-04-12 01:00"], state)
+    fluxes = output["SUEWS"]
+    np.testing.assert_array_equal(fluxes["QN_Bldgs"], 0.0)
+    assert np.isfinite(fluxes[["QN", "QS", "QH", "QE"]].to_numpy()).all()
+    a3 = output["DailyState"]["a3_bldg"].dropna().to_numpy()
+    assert len(a3) == 2
+    np.testing.assert_array_equal(a3[0], 0.0)
+    assert abs(a3[1]) > 0.0
 
 
 @pytest.mark.parametrize("ehc_surface_coupling", [1, 0], ids=["implicit", "explicit"])

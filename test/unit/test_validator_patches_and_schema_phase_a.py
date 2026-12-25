@@ -130,11 +130,8 @@ def test_apply_mode_single_pass_preserves_bare_refvalue_and_ref_metadata(
         phase_b, "get_mean_annual_air_temperature", lambda lat, lng: None
     )
 
-    suggestions = phase_b.collect_science_suggestions(
+    updated, adjustments = phase_b.run_scientific_adjustment_pipeline(
         deepcopy(data), "2012-01-01", 2012
-    )
-    updated, adjustments = phase_b.apply_science_suggestions(
-        deepcopy(data), suggestions, "2012-01-01", 2012
     )
 
     assert len(adjustments) > 0
@@ -259,34 +256,8 @@ def test_schema_finders_are_clean_on_the_sample() -> None:
     assert phase_a.find_extra_parameters_from_schema(sample) == []
 
 
-def test_patches_and_phase_a_hardening_regressions(monkeypatch) -> None:
-    """Selective apply_science_suggestions, profile-only CO2, ref-only setpoints, integer root keys."""
-    # Empty suggestions applies nothing and leaves input untouched.
-    data = _load_sample_dict()
-    flatten_physics_in_config(data)
-    monkeypatch.setattr(
-        phase_b, "get_mean_monthly_air_temperature", lambda lat, lng, month: 14.2
-    )
-    updated_empty, adjs_empty = phase_b.apply_science_suggestions(
-        data, [], "2012-01-01", 2012
-    )
-    assert adjs_empty == []
-    assert updated_empty == data
-
-    # Selective application applies only the chosen suggestion.
-    suggestions = phase_b.collect_science_suggestions(data, "2012-01-01", 2012)
-    paved_only = [s for s in suggestions if s.parameter == "initial_states.paved"]
-    assert len(paved_only) == 1
-    updated_sel, adjs_sel = phase_b.apply_science_suggestions(
-        data, paved_only, "2012-01-01", 2012
-    )
-    assert len(adjs_sel) == 1
-    assert updated_sel["sites"][0]["initial_states"]["paved"]["tsfc"]["value"] == pytest.approx(14.2)
-    assert (
-        updated_sel["sites"][0]["initial_states"]["bldgs"]["tsfc"]["value"]
-        == data["sites"][0]["initial_states"]["bldgs"]["tsfc"]["value"]
-    )
-
+def test_patches_and_phase_a_hardening_regressions() -> None:
+    """Profile-only CO2, ref-only setpoints, integer root keys."""
     # Disabled CO2 block with ONLY populated hourly profiles is still nullified.
     co2_profile_only = {
         "model": {"physics": {"emissions": {"value": 2}, "stebbs": {"enabled": False}}},
@@ -643,40 +614,4 @@ def test_patch_plan_apply_to_dict_copies_once_and_preserves_input(
     out = plan.apply_to_dict(source)
     assert copy_calls == 1
     assert out["sites"][0]["properties"]["lat"] == {"value": 52.0}
-    assert source == snapshot
-
-    # Selective apply_science_suggestions also performs a single working copy.
-    from supy.data_model.validation.pipeline import science_checks as phase_b_mod
-
-    pb_copy_calls = 0
-    real_pb_prepare = phase_b_mod._prepare_working_dict
-
-    def _counting_pb_prepare(obj):
-        nonlocal pb_copy_calls
-        pb_copy_calls += 1
-        return real_pb_prepare(obj)
-
-    monkeypatch.setattr(phase_b_mod, "_prepare_working_dict", _counting_pb_prepare)
-    suggestion = phase_b_mod.ScienceSuggestion(
-        parameter="lat",
-        message="Update lat",
-        old_value=51.5,
-        suggested_value=52.0,
-        site_index=0,
-        site_gridid=1,
-        patches=(
-            ConfigPatch(
-                path="sites[0].properties.lat",
-                action="set",
-                new_value=52.0,
-            ),
-        ),
-        code="value.invalid",
-    )
-    updated, applied = phase_b_mod.apply_science_suggestions(
-        source, [suggestion], None, None
-    )
-    assert pb_copy_calls == 1
-    assert len(applied) == 1
-    assert updated["sites"][0]["properties"]["lat"] == {"value": 52.0}
     assert source == snapshot

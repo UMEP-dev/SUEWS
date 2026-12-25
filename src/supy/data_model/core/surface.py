@@ -1451,10 +1451,12 @@ class BuildingLayer(
     state_limit: FlexibleRefValue(float) = Field(
         default=10.0,
         description=(
-            "Surface water limit of the roof or wall. Where the layers carry the "
-            "building's water (EHC storage heat with SPARTACUS radiation, snow "
-            "off), a layer without a value takes that of land_cover.bldgs, and the "
-            "default applies only if the building has none either"
+            "Surface water limit of the roof or wall. It does not cap the water a "
+            "layer holds: where the layers carry the building's water (EHC storage "
+            "heat with SPARTACUS radiation, snow off), they drain by "
+            "land_cover.bldgs.storage_drain_params. In such runs a layer without a "
+            "value takes that of land_cover.bldgs, and the default applies only if "
+            "the building has none either"
         ),
         json_schema_extra={"unit": "kg m-2", "display_name": "State Limit"},
     )

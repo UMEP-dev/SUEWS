@@ -3843,9 +3843,10 @@ CONTAINS
                   CALL cal_water_storage_building( &
                      pin, nsh_real, nlayer, sfr_surf(BldgSurf), & ! input:
                      WU_surf(BldgSurf) + AddWater_surf(BldgSurf), & ! input:
-                     sfr_roof, StateLimit_roof, SoilStoreCap_roof, & ! input:
+                     StoreDrainPrm(:, BldgSurf), & ! input:
+                     sfr_roof, SoilStoreCap_roof, & ! input:
                      ev_roof, state_roof_in, soilstore_roof_in, & ! input:
-                     sfr_wall, StateLimit_wall, SoilStoreCap_wall, & ! input:
+                     sfr_wall, SoilStoreCap_wall, & ! input:
                      ev_wall, state_wall_in, soilstore_wall_in, & ! input:
                      state_roof, soilstore_roof, runoff_roof, & ! general output:
                      state_wall, soilstore_wall, runoff_wall, & ! general output:

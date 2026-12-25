@@ -2099,21 +2099,6 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         kind="diagnostic",
         codes=(),
     ),
-    "apply_science_suggestions": RuleMetadata(
-        rule_id="apply_science_suggestions",
-        description=(
-            "Reports an unexpected failure while applying caller-selected "
-            "scientific suggestions. Emits only the shared execution code "
-            "``validator.rule_failed``."
-        ),
-        category="VALIDATOR",
-        blocking_class="invariant",
-        fix="none",
-        when_description="applying selected science suggestions raises an exception",
-        level="config_runnable",
-        kind="diagnostic",
-        codes=(),
-    ),
     "accepted_suggestion": RuleMetadata(
         rule_id="accepted_suggestion",
         description=(

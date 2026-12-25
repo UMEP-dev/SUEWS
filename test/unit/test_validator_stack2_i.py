@@ -1,4 +1,4 @@
-"""Stack 2 i unit tests: suggestions, two-level readiness, and legacy phase deprecations."""
+"""Stack 2 i unit tests: rule reads, two-level readiness, and legacy phase deprecations."""
 
 from __future__ import annotations
 
@@ -21,15 +21,7 @@ from supy.data_model.validation import (
     resolve_rule_execution_order,
     validate_config,
 )
-from supy.data_model.validation.pipeline.document import ConfigPatch
-from supy.data_model.validation.pipeline.science_checks import (
-    ScienceSuggestion,
-    apply_science_suggestions,
-)
-from supy.data_model.validation.catalogue import (
-    RulesRegistry,
-    ValidationResult,
-)
+from supy.data_model.validation.catalogue import RulesRegistry
 from supy.suews_checkpoint import SUEWSCheckpoint
 
 pytestmark = [
@@ -76,69 +68,8 @@ def _noop_output_layout_check(*_args, **_kwargs) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Deliverable 1: malformed suggestions and the reads of two rules (#2452)
+# Deliverable 1: the reads of two rules (#2452)
 # ---------------------------------------------------------------------------
-
-
-def test_apply_science_suggestions_catches_malformed_patch_path_in_conflict_check() -> (
-    None
-):
-    """Malformed YAML paths in >=2-patch batches populate errors instead of raising."""
-    raw = _load_sample_dict()
-    snapshot = copy.deepcopy(raw)
-    suggestions = [
-        ScienceSuggestion(
-            parameter="sites[0].initial_states.paved.state",
-            site_index=0,
-            site_gridid=1,
-            old_value=0.0,
-            suggested_value=0.5,
-            message="Valid patch",
-            patches=(
-                ConfigPatch(
-                    path="sites[0].initial_states.paved.state",
-                    action="set_value",
-                    new_value=0.5,
-                    old_value=0.0,
-                ),
-            ),
-            code="value.invalid",
-        ),
-        ScienceSuggestion(
-            parameter="sites[abc].initial_states.bldgs.state",
-            site_index=0,
-            site_gridid=1,
-            old_value=0.0,
-            suggested_value=0.2,
-            message="Malformed index patch",
-            patches=(
-                ConfigPatch(
-                    path="sites[abc].initial_states.bldgs.state",
-                    action="set_value",
-                    new_value=0.2,
-                    old_value=0.0,
-                ),
-            ),
-            code="value.invalid",
-        ),
-    ]
-
-    errors: list[ValidationResult] = []
-    out_data, applied = apply_science_suggestions(
-        raw, suggestions, "2012-01-01", 2012, errors=errors
-    )
-    assert applied == []
-    assert out_data == snapshot
-    assert len(errors) == 1
-    assert errors[0].status == "ERROR"
-    assert errors[0].verdict == "incomplete"
-    assert "apply_science_suggestions" in (errors[0].rule_id or "") or (
-        "apply_science_suggestions" in errors[0].message
-    )
-
-    # Without an errors collector, malformed path still raises ValueError.
-    with pytest.raises(ValueError):
-        apply_science_suggestions(raw, suggestions, "2012-01-01", 2012, errors=None)
 
 
 def test_land_cover_and_initial_state_temperatures_reads_metadata_and_acyclic_graph() -> (

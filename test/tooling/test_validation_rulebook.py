@@ -260,10 +260,6 @@ def test_rulebook_documents_problem_codes_and_glossary() -> None:
     resolved = {path: docs._resolve_config_anchor(path) for path in all_paths}
     exact_count = sum(1 for val in resolved.values() if val and val[2])
     assert exact_count >= 80, f"expected >=80 exact config anchors, got {exact_count}"
-    for crash_id in (
-        "apply_patches",
-        "apply_science_suggestions",
-        "fix_loop_fingerprint",
-    ):
+    for crash_id in ("apply_patches", "fix_loop_fingerprint"):
         section = _rule_section(combined, crash_id)
         assert ":bdg-danger:`Required;" in section, crash_id

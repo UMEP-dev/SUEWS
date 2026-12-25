@@ -1,4 +1,4 @@
-"""An all-glass building keeps the wall parameters that something still reads.
+"""What the cleanup of wall and window parameters clears, and what it keeps.
 
 At ``ratio_window_to_wall == 1`` the cleanup proposes clearing the external wall.
 Under ``capacitance: parameterise`` the kernel reads the wall's thickness, density
@@ -8,6 +8,8 @@ row in ``test_validator_rule_catalogue.py`` covers a ratio of 0.
 """
 
 from __future__ import annotations
+
+from copy import deepcopy
 
 import pytest
 
@@ -38,6 +40,19 @@ WALL = {
     "building_archetype.reflectivity_wall_external",
     "stebbs.convection_coefficient_wall_external",
     "stebbs.convection_coefficient_wall_internal",
+}
+WINDOW = {
+    "building_archetype.thickness_window",
+    "building_archetype.conductivity_window",
+    "building_archetype.density_window",
+    "building_archetype.specific_heat_capacity_window",
+    "building_archetype.emissivity_window_external",
+    "building_archetype.emissivity_window_internal",
+    "building_archetype.transmissivity_window_external",
+    "building_archetype.absorptivity_window_external",
+    "building_archetype.reflectivity_window_external",
+    "stebbs.convection_coefficient_window_external",
+    "stebbs.convection_coefficient_window_internal",
 }
 
 
@@ -74,6 +89,21 @@ def test_which_wall_parameters_an_all_glass_building_keeps(switches, kept):
     assert {(step.rule_id, step.code) for step in plan.adjustments} == {
         ("wwr_wall_window_cleanup", "field.unused_value")
     }
+
+
+def test_each_site_is_judged_by_its_own_ratio():
+    config = _all_glass_config(capacitance="default")
+    first = config["sites"][0]
+    for gridiv, ratio in ((2, 0.4), (3, 0.0)):
+        site = deepcopy(first) | {"gridiv": gridiv}
+        archetype = site["properties"]["building_archetype"]
+        archetype["ratio_window_to_wall"] = {"value": ratio}
+        config["sites"].append(site)
+    cleared = {"sites[0]": set(), "sites[1]": set(), "sites[2]": set()}
+    for patch in plan_stebbsmethod_wwr_patches(config).patches:
+        site, _, path = patch.path.partition(".properties.")
+        cleared[site].add(path)
+    assert cleared == {"sites[0]": WALL, "sites[1]": set(), "sites[2]": WINDOW}
 
 
 def test_nothing_is_cleared_while_the_capacitance_is_unknown():

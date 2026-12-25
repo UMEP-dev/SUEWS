@@ -45,14 +45,11 @@ from .document import (
     ConfigPatch,
     _apply_verified_patches_in_place,
     _assert_no_aliased_containers,
-    _prepare_working_dict,
     thaw_copy,
 )
 from .patch_normaliser import (
     PatchConflict,
     PatchConflictError,
-    _resolve_patch_tokens,
-    _strict_equal,
     detect_patch_conflicts,
 )
 from .patches import (
@@ -61,9 +58,6 @@ from .patches import (
     SOILSTORE_SOURCE,
     PatchPlan,
     SiteIdentityIndex,
-    _replay_scope,
-    _staged_replay_states,
-    _unsafe_wall_targets,
     PlannedAdjustment,
     detect_wwr_same_surface_contradictions,
     get_season,
@@ -76,7 +70,6 @@ from .patches import (
     plan_soilstore_initialisation_patches,
     plan_stebbsmethod_wwr_patches,
     plan_surface_temperature_patches,
-    science_group_key,
 )
 from .structure_checks import forcing_date_bounds
 from ..catalogue import (
@@ -1265,9 +1258,7 @@ def _plan_all_scientific_patches(
     records: Optional[List[RuleEvaluationRecord]] = None,
     apply_changes: bool = False,
     written_paths: Mapping[str, str] | None = None,
-    selected_rules: set[str] | None = None,
     accepted: frozenset[str] | None = None,
-    identities: SiteIdentityIndex | None = None,
     already_reported_paths: frozenset[str] = frozenset(),
     continued: bool = False,
 ) -> Tuple[Optional[dict], List[ScientificAdjustment]]:
@@ -1370,8 +1361,6 @@ def _plan_all_scientific_patches(
             for name, rule_ids, *rest in steps
             if (kept := tuple(r for r in rule_ids if r not in _STARTING_VALUE_RULES))
         ]
-    if selected_rules is not None:
-        steps = [step for step in steps if selected_rules.intersection(step[1])]
 
     step_records: dict[str, RuleEvaluationRecord] = {}
     issue_counts: dict[str, int] = {}
@@ -1466,7 +1455,7 @@ def _plan_all_scientific_patches(
 
         def _build_plan_once(target_data: dict) -> PatchPlan:
             combined = PatchPlan()
-            index = identities or SiteIdentityIndex(target_data)
+            index = SiteIdentityIndex(target_data)
             decisions: dict[str, Any] = {}
             invalid_fields: dict[str, InvalidFieldValue] = {}
             if isinstance(target_data, Mapping):
@@ -1856,170 +1845,6 @@ def run_accepted_suggestions(
         updated, start_date, model_year, errors, records, **options
     )
     return updated, adjustments, left
-
-
-def _current_plans(data, rules, start_date, model_year, identities):
-    if not rules:
-        return {}
-    _, planned = _plan_all_scientific_patches(
-        data, start_date, model_year, selected_rules=rules, errors=[], identities=identities
-    )
-    return {science_group_key(adj): adj for adj in planned}
-
-
-def _requires_replay_check(item):
-    return (
-        not item.patches
-        or item.physics
-        or item.destructive
-        or item.rule_id in PHASE_B_PLANNER_RULE_IDS
-        or any(
-            p.replay is not None or p.action in {"delete", "nullify_tree"}
-            for p in item.patches
-        )
-    )
-
-
-def _current_suggestions(data, suggestions, start_date, model_year, errors):
-    """Discard stale selections as units and recheck the surviving batch."""
-    # Report malformed paths as a batch error before the conservative wall
-    # scan can misclassify them as a conflict and leave a partial selection.
-    for item in suggestions:
-        for patch in item.patches:
-            _resolve_patch_tokens(patch)
-    rules = {s.rule_id for s in suggestions if _requires_replay_check(s)}
-    identities = SiteIdentityIndex(data)
-    current = _current_plans(data, rules, start_date, model_year, identities)
-
-    def check(state, item, index, plans=None, identity=None):
-        protected = next(_unsafe_wall_targets(state, [item]), None)
-        if protected is not None:
-            idx, gid, leaf = protected
-            _record_or_raise_oscillation(
-                "building_archetype.ratio_window_to_wall",
-                f"Current STEBBS settings protect {leaf} from this cleanup.",
-                "wwr_wall_window_cleanup",
-                errors,
-                site_index=idx,
-                site_gridid=gid,
-            )
-            return None
-        if not _requires_replay_check(item):
-            return item
-        if plans is None:
-            plans = _current_plans(
-                _replay_scope(state, item.patches), {item.rule_id}, start_date, model_year, index
-            )
-        fresh = plans.get(science_group_key(item))
-        replay = item.patches[0].replay if item.patches else None
-        if (
-            replay is None
-            or fresh is None
-            or not _strict_equal(item.site_gridid, fresh.site_gridid)
-            or not replay.matches(
-                state, fresh, item.patches, planned_identity=identity, identities=index
-            )
-        ):
-            _record_or_raise_oscillation(
-                item.parameter,
-                "The current configuration no longer permits this science adjustment.",
-                item.rule_id,
-                errors,
-                site_index=item.site_index,
-                site_gridid=item.site_gridid,
-            )
-            return None
-        return _adjustment_to_suggestion(fresh)
-
-    selected = [fresh for s in suggestions if (fresh := check(data, s, identities, current))]
-    while selected:
-        groups = [item.patches for item in selected]
-        for i, state, identity, index in _staged_replay_states(
-            data, groups, identities=identities
-        ):
-            if check(state, selected[i], index, identity=identity) is None:
-                # Removing a write changes both prefix and suffix evidence.
-                del selected[i]
-                break
-        else:
-            break
-    return selected
-
-
-def apply_science_suggestions(
-    yaml_data: dict,
-    suggestions: Optional[List[ScienceSuggestion]],
-    start_date: Optional[str],
-    model_year: Optional[int],
-    errors: Optional[List[ValidationResult]] = None,
-) -> Tuple[dict, List[ScientificAdjustment]]:
-    """Apply the caller-selected scientific suggestions to a copy of *yaml_data*.
-
-    - Passing ``suggestions=[]`` applies nothing and returns an unmodified copy.
-    - Passing ``suggestions=None`` runs the full scientific adjustment pipeline.
-    - Passing suggestions produced by :func:`collect_science_suggestions` applies
-      only selected writes, rechecking each group against its current inputs.
-    - A parameter name alone cannot authorise a new plan. Selections with
-      no attached writes are reported as stale.
-    """
-    if suggestions is None:
-        return run_scientific_adjustment_pipeline(
-            yaml_data, start_date, model_year, errors=errors
-        )
-    if not suggestions:
-        return _prepare_working_dict(yaml_data), []
-
-    _assert_no_aliased_containers(yaml_data)
-    copied = _prepare_working_dict(yaml_data)
-    try:
-        suggestions = list(
-            _current_suggestions(copied, suggestions, start_date, model_year, errors)
-        )
-    except (TypeError, ValueError) as exc:
-        if errors is None:
-            raise
-        errors.append(
-            rule_crash_result("patch application", "apply_science_suggestions", exc)
-        )
-        return _prepare_working_dict(yaml_data), []
-    patches: List[ConfigPatch] = [
-        patch for item in suggestions for patch in item.patches
-    ]
-    applied_adjustments = [
-        ScientificAdjustment(
-            parameter=item.parameter,
-            code=item.code,
-            site_index=item.site_index,
-            site_gridid=item.site_gridid,
-            old_value=item.old_value,
-            new_value=item.suggested_value,
-            reason=item.message,
-            patches=item.patches,
-            physics=item.physics,
-            destructive=item.destructive,
-            rule_id=item.rule_id,
-            fix_kind=item.fix_kind,
-        )
-        for item in suggestions
-    ]
-    try:
-        conflicts = detect_patch_conflicts(patches, target=copied)
-        if conflicts:
-            _record_or_raise_patch_conflicts(conflicts, errors)
-            return _prepare_working_dict(yaml_data), []
-        # _current_suggestions already replanned with the current date and year.
-        _apply_verified_patches_in_place(copied, patches)
-        return copied, applied_adjustments
-    except Exception as exc:
-        if errors is None:
-            raise
-        logger_supy.debug(
-            "Phase B selected-suggestion patch application failed", exc_info=True
-        )
-        errors.append(
-            rule_crash_result("patch application", "apply_science_suggestions", exc)
-        )
-        return _prepare_working_dict(yaml_data), []
 
 
 def create_science_yaml_header(phase_a_performed: bool = True) -> str:

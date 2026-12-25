@@ -90,8 +90,8 @@ Keep checks and transformations separate:
 
 ```python
 suggestions = collect_science_suggestions(data, start_date, model_year)
-updated_data, applied = apply_science_suggestions(
-    data, suggestions, start_date, model_year
+updated_data, applied = run_scientific_adjustment_pipeline(
+    data, start_date, model_year
 )
 ```
 

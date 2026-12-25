@@ -975,8 +975,9 @@ def _check_building_facet_water_under_rain(
     """Run the rain day with EHC + SPARTACUS facets and check the facet stores (gh#2196).
 
     The morning pulse (1.5 mm per 5-min step) exceeds the 10 mm h-1 roof
-    threshold, so roof runoff drains on to the walls of each layer. Energy and
-    water closure are asserted by ``_run_and_verify_conservation``.
+    threshold, so the roofs both store water and shed it at once. Roof runoff
+    leaves the building and does not wet the walls (gh#3262). Energy and water
+    closure are asserted by ``_run_and_verify_conservation``.
     """
     # ARRANGE
     cfg = copy.deepcopy(sensitivity_env["base_cfg"])
@@ -993,12 +994,15 @@ def _check_building_facet_water_under_rain(
     # ACT: energy and water closure are asserted inside the helper.
     df_out = _run_and_verify_conservation(cfg, sensitivity_env["df_rain_day"])
 
-    # ASSERT: the facet stores were exercised, not merely left dry.
+    # ASSERT: the roof stores were exercised, not merely left dry, and no water
+    # reached the walls.
     ehc = df_out.loc[1, "EHC"]
+    st_roof = ehc[[f"St_Roof_{i}" for i in range(1, n_layer + 1)]].to_numpy()
     st_wall = ehc[[f"St_Wall_{i}" for i in range(1, n_layer + 1)]].to_numpy()
     ss_roof = ehc[[f"SS_Roof_{i}" for i in range(1, n_layer + 1)]].to_numpy()
-    assert strict_max_abs(st_wall, label="ehc_facets_rain.St_Wall") > 0.0, (
-        "Roof runoff never reached the walls"
+    assert float(np.min(np.max(st_roof, axis=0))) > 0.0, "A roof stayed dry under rain"
+    assert not strict_finite_array(st_wall, label="ehc_facets_rain.St_Wall").any(), (
+        "Roof runoff wetted the walls"
     )
     assert strict_max_abs(np.diff(ss_roof, axis=0), label="ehc_facets_rain.dSS_Roof") > 0.0
     ss_facets = np.concatenate(
@@ -1082,6 +1086,92 @@ def _assert_first_step_closes(cfg, df_out):
         f"First-step water balance not closed: residual {residual:.3e} mm"
     )
     return debug0
+
+
+@pytest.mark.core
+def test_ehc_spartacus_roofs_drain_by_the_building_drainage_equation(sensitivity_env):
+    """A roof drains at the rate ``land_cover.bldgs`` gives for its surface water (gh#3262).
+
+    The soil store of each layer is empty and large, so it collects exactly what
+    its surface drains: ``coef_1 * state ** coef_2`` per hour (``drain_eq`` 3).
+    """
+    # ARRANGE: a coefficient other than the sample's shows that the value is read.
+    cfg = _ehc_spartacus_facet_cfg(sensitivity_env["base_cfg"])
+    drain_prm = cfg.sites[0].properties.land_cover.bldgs.storage_drain_params
+    assert _val(drain_prm.drain_eq) == 3
+    drain_prm.drain_coef_1 = 4.0
+    coef_1, coef_2 = 4.0, _val(drain_prm.drain_coef_2)
+    n_layer = len(cfg.sites[0].properties.vertical_layers.roofs)
+    _set_facet_soil(cfg, capacity=200.0, soilstore=0.0)
+
+    # ACT: energy and water closure are asserted inside the helper.
+    df_out = _run_and_verify_conservation(cfg, sensitivity_env["df_rain_day"])
+
+    # ASSERT: from the first wet step to the last step of the rain, before
+    # evaporation can draw on the soil store.
+    ehc = df_out.loc[1, "EHC"]
+    raining = slice(60, 95)
+    steps_per_hour = 12
+    for i in range(1, n_layer + 1):
+        st = ehc[f"St_Roof_{i}"].to_numpy(dtype=float)
+        ss = ehc[f"SS_Roof_{i}"].to_numpy(dtype=float)
+        expected = np.minimum(coef_1 * st**coef_2 / steps_per_hour, st)
+        assert expected[raining].max() > 0.01, "The roof never held enough water to drain"
+        np.testing.assert_allclose(
+            np.diff(ss)[raining],
+            expected[raining],
+            rtol=1e-6,
+            atol=1e-9,
+            err_msg=f"Roof layer {i} does not follow the building drainage equation",
+        )
+
+
+def _roof_evaporation_heat(base_cfg, df_forcing, tstep):
+    """Mean latent heat flux [W m-2] of each roof layer for one timestep length."""
+    cfg = _ehc_spartacus_facet_cfg(base_cfg)
+    cfg.model.control.tstep = tstep
+    sim = SUEWSSimulation()
+    sim.update_config(cfg, auto_load_forcing=False)
+    sim.update_forcing(df_forcing)
+    output = sim.run(
+        start_date=df_forcing.index[0], end_date=df_forcing.index[-1], n_jobs=1
+    )
+    ehc = output.df.loc[1, "EHC"]
+    assert len(ehc) == len(df_forcing)
+    n_layer = len(cfg.sites[0].properties.vertical_layers.roofs)
+    return ehc[[f"QE_Roof_{i}" for i in range(1, n_layer + 1)]].to_numpy(dtype=float).mean(axis=0)
+
+
+@pytest.mark.core
+def test_ehc_spartacus_roof_evaporation_depends_little_on_timestep(sensitivity_env):
+    """Roof evaporation at hourly steps stays near that at 5-min steps (gh#3262).
+
+    A fixed fraction leaving per step, whatever its length, kept so much water on
+    the roofs at an hourly step that they evaporated about six times as much on
+    this day. Under the drainage equation the ratio is 1.4 to 1.5: the rain of the
+    last wet hour drains only from the next step on.
+    """
+    # ARRANGE: the same day in hourly steps, rain summed and the rest averaged.
+    df_5min = sensitivity_env["df_rain_day"]
+    hourly = df_5min.resample("3600s", closed="right", label="right")
+    df_hourly = hourly.mean()
+    df_hourly["rain"] = hourly["rain"].sum()
+    for col, value in (
+        ("iy", df_hourly.index.year),
+        ("id", df_hourly.index.day_of_year),
+        ("it", df_hourly.index.hour),
+        ("imin", df_hourly.index.minute),
+        ("isec", df_hourly.index.second),
+    ):
+        df_hourly[col] = value
+
+    # ACT
+    qe_5min = _roof_evaporation_heat(sensitivity_env["base_cfg"], df_5min, 300)
+    qe_hourly = _roof_evaporation_heat(sensitivity_env["base_cfg"], df_hourly, 3600)
+
+    # ASSERT
+    assert (qe_5min > 0.0).all()
+    assert (qe_hourly / qe_5min < 2.0).all()
 
 
 @pytest.mark.core

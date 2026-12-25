@@ -2354,49 +2354,7 @@ def _diag_apply_patches(fail: bool) -> DiagnosticRunner:
             2012,
             errors=errors,
             apply_changes=True,
-            selected_rules={"land_cover_fraction_fix"},
         )
-        return _observe_results(errors)
-
-    return _run
-
-
-def _diag_apply_science_suggestions(fail: bool) -> DiagnosticRunner:
-    def _run(_tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> DiagnosticObservation:
-        from supy.data_model.validation.pipeline import patches as patches_mod  # noqa: PLC0415
-        from supy.data_model.validation.pipeline import science_checks as sc_mod  # noqa: PLC0415
-
-        errors: list[Any] = []
-        patch = patches_mod.ConfigPatch(
-            path="a", action="set", new_value=1, source="land_cover_fraction_fix"
-        )
-        sugg = sc_mod.ScienceSuggestion(
-            parameter="a",
-            code="land_cover.fraction_drift",
-            patches=(patch,),
-            suggested_value=1,
-            rule_id="land_cover_fraction_fix",
-        )
-        if fail:
-            monkeypatch.setattr(
-                sc_mod,
-                "_current_suggestions",
-                lambda *_a, **_k: (_ for _ in ()).throw(ValueError("apply boom")),
-            )
-            sc_mod.apply_science_suggestions(
-                {"a": 0}, [sugg], "2012-01-01", 2012, errors=errors
-            )
-        else:
-            drifted = _load_sample_dict()
-            _bump_paved_sfr(5e-5)(drifted)
-            real_suggs = sc_mod.collect_science_suggestions(drifted, "2012-01-01", 2012)
-            lc_sugg = next(
-                s for s in real_suggs if s.rule_id == "land_cover_fraction_fix"
-            )
-            _updated, applied = sc_mod.apply_science_suggestions(
-                drifted, [lc_sugg], "2012-01-01", 2012, errors=errors
-            )
-            assert [adj.rule_id for adj in applied] == ["land_cover_fraction_fix"]
         return _observe_results(errors)
 
     return _run
@@ -2669,15 +2627,6 @@ DIAGNOSTIC_CASES: dict[str, DiagnosticCaseSpec] = {
     "apply_patches": DiagnosticCaseSpec(
         reports=_diag_apply_patches(fail=True),
         clean=_diag_apply_patches(fail=False),
-        severity="ERROR",
-        code=RULE_FAILED,
-        verdict=None,
-        finding_verdict="incomplete",
-        requires_schema_path=False,
-    ),
-    "apply_science_suggestions": DiagnosticCaseSpec(
-        reports=_diag_apply_science_suggestions(fail=True),
-        clean=_diag_apply_science_suggestions(fail=False),
         severity="ERROR",
         code=RULE_FAILED,
         verdict=None,
@@ -3374,11 +3323,7 @@ def test_every_diagnostic_rule_reports_and_stays_absent_on_clean_route(
     assert clean_hits == [], (rule_id, clean_hits)
 
 
-_CRASH_ONLY_DIAGNOSTICS = frozenset({
-    "apply_patches",
-    "apply_science_suggestions",
-    "fix_loop_fingerprint",
-})
+_CRASH_ONLY_DIAGNOSTICS = frozenset({"apply_patches", "fix_loop_fingerprint"})
 
 
 def test_catalogue_codes_metadata_and_ast_coverage() -> None:
@@ -3457,12 +3402,6 @@ def test_catalogue_codes_metadata_and_ast_coverage() -> None:
         (
             "src/supy/data_model/validation/pipeline/science_checks.py",
             "_to_scientific_adjustments",
-            "ScientificAdjustment",
-            "item.rule_id",
-        ),
-        (
-            "src/supy/data_model/validation/pipeline/science_checks.py",
-            "apply_science_suggestions",
             "ScientificAdjustment",
             "item.rule_id",
         ),
@@ -3605,11 +3544,13 @@ def test_catalogue_codes_metadata_and_ast_coverage() -> None:
     assert sugg_issue.rule_id == "land_cover_fraction_fix"
     assert sugg_issue.rule_id in catalogue
     assert sugg_issue.code in _codes_of(catalogue[sugg_issue.rule_id])
-    _updated, shipped_adjs = sc_mod.apply_science_suggestions(
-        drifted, [shipped_sugg], "2012-01-01", 2012, errors=[]
+    _updated, shipped_adjs = sc_mod.run_scientific_adjustment_pipeline(
+        drifted, "2012-01-01", 2012, errors=[]
     )
-    assert len(shipped_adjs) == 1
-    adj_issue = sc_mod._adjustment_to_issue(shipped_adjs[0])
+    (shipped_adj,) = (
+        adj for adj in shipped_adjs if adj.rule_id == "land_cover_fraction_fix"
+    )
+    adj_issue = sc_mod._adjustment_to_issue(shipped_adj)
     assert adj_issue.rule_id == "land_cover_fraction_fix"
     assert adj_issue.rule_id in catalogue
     assert adj_issue.code in _codes_of(catalogue[adj_issue.rule_id])

@@ -1859,8 +1859,7 @@ def apply_patches_in_place(
 ) -> dict[str, Any]:
     """Apply a sequence of :class:`ConfigPatch` mutations to *target* in place.
 
-    Shared by :meth:`PatchPlan.apply_to_dict` and selective suggestion
-    application so all entry points enforce identical validation semantics:
+    :meth:`PatchPlan.apply_to_dict` goes through here:
 
     - ``set`` raises :class:`ValueError` if the path cannot be written.
     - ``delete`` raises :class:`ValueError` if the parent container does not

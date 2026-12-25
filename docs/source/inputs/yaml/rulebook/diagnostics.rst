@@ -490,7 +490,7 @@ Automatic fixes
 
 All diagnostics in this section are :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`.
 
-.. list-table:: Automatic fixes (7 diagnostics)
+.. list-table:: Automatic fixes (6 diagnostics)
    :header-rows: 1
    :widths: 30 70
    :class: rulebook-table
@@ -503,8 +503,6 @@ All diagnostics in this section are :bdg-danger:`Required; Errors from this rule
      - Reports when the iterative scientific fix-recheck loop returns to a previously visited configuration state; fix application is aborted.
    * - :ref:`Conflicting automatic fixes <validation-rule-patch-conflict>`
      - Reports when two proposed scientific fixes target the same or overlapping YAML paths with conflicting values; fix application is aborted without mutating the configuration.
-   * - :ref:`Failure applying chosen suggestions <validation-rule-apply-science-suggestions>`
-     - Reports an unexpected failure while applying caller-selected scientific suggestions.
    * - :ref:`Failure applying fixes <validation-rule-apply-patches>`
      - Reports an unexpected failure while applying a planned batch of scientific fix patches.
    * - :ref:`Failure tracking fix progress <validation-rule-fix-loop-fingerprint>`
@@ -566,20 +564,6 @@ configuration.
 .. container:: rulebook-refs
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`validator.patch_conflict`
-
-.. _validation-rule-apply-science-suggestions:
-
-Failure applying chosen suggestions
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-.. container:: rulebook-meta
-
-   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``apply_science_suggestions``
-
-*Applies when:* applying selected science suggestions raises an exception.
-
-Reports an unexpected failure while applying caller-selected scientific
-suggestions. Emits only the shared execution code ``validator.rule_failed``.
 
 .. _validation-rule-apply-patches:
 

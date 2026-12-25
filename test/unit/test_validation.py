@@ -4779,37 +4779,6 @@ def test_phase_b_collect_science_suggestions_does_not_mutate(monkeypatch):
     assert all(s.source for s in suggestions)
 
 
-def test_phase_b_apply_science_suggestions_mutates_copy(monkeypatch):
-    from supy.data_model.validation.pipeline import science_checks as phase_b
-
-    monkeypatch.setattr(
-        phase_b, "get_mean_monthly_air_temperature", lambda *args: 15.5
-    )
-    monkeypatch.setattr(
-        phase_b, "get_monthly_air_temperature_diffmax", lambda *args: 9.0
-    )
-    monkeypatch.setattr(
-        phase_b, "get_mean_annual_air_temperature", lambda *args: 11.2
-    )
-
-    yaml_data = _phase_b_science_fixture()
-    suggestions = phase_b.collect_science_suggestions(
-        yaml_data, start_date="2020-07-01", model_year=2020
-    )
-    updated, adjustments = phase_b.apply_science_suggestions(
-        yaml_data, suggestions, start_date="2020-07-01", model_year=2020
-    )
-
-    paved_state = updated["sites"][0]["initial_states"]["paved"]
-    paved_sfr = updated["sites"][0]["properties"]["land_cover"]["paved"]["sfr"]
-
-    assert paved_state["tsfc"]["value"] == 15.5
-    assert paved_sfr["value"] == pytest.approx(1.0)
-    assert "snowalb" not in updated["sites"][0]["initial_states"]
-    assert len(adjustments) == len(suggestions)
-    assert yaml_data["sites"][0]["initial_states"]["paved"]["tsfc"]["value"] == 0.0
-
-
 def test_phase_b_structured_result_and_rule_order():
     from supy.data_model.validation.catalogue import (
         DEFAULT_RULE_ORDER,

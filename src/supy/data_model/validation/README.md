@@ -111,7 +111,8 @@ Keep validation checks and transformations separate:
 
 - validation checks return `ValidationResult`;
 - transformations should be exposed through `collect_science_suggestions`;
-- YAML mutation belongs behind `apply_science_suggestions`.
+- YAML mutation belongs behind `run_scientific_adjustment_pipeline`, or behind
+  `run_accepted_suggestions` when the user chooses the suggestions.
 
 ### Testing
 

@@ -15,7 +15,7 @@ the compiler and the schema declarations against model source.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 from functools import cache, lru_cache
@@ -561,14 +561,32 @@ class ActivationGraph:
         segments, pattern = _parse_path(path)
         return _evaluate(self.nodes[pattern].authored_condition, config, list(segments))
 
-    def is_required(self, config: Any, path: str) -> bool | None:
+    def is_required(
+        self, config: Any, path: str, *, leaving_out: Collection[str] = ()
+    ) -> bool | None:
         """Return whether a missing/null post-model-defaults value must be reported.
 
         Combines read activation with schema presence requirements. Unknown
         sources give None, never a claim that a value is required.
+        *leaving_out* names ways of :meth:`needed_by` that are not to count.
         """
         segments, pattern = _parse_path(path)
-        return _evaluate(self.nodes[pattern].presence_condition, config, list(segments))
+        condition = self.nodes[pattern].presence_condition
+        if leaving_out:
+            condition = tuple(
+                way for way in condition if _way_label(way) not in leaving_out
+            )
+        return _evaluate(condition, config, list(segments))
+
+    def needed_by(self, path: str) -> dict[str, tuple[str, ...]]:
+        """Return what decides each way in which the field at *path* is needed.
+
+        A field that is needed with one option or with another has two ways, and
+        a wrong value in the one does not leave the other open. A way is known by
+        its label, and holds the paths of the values that decide it.
+        """
+        condition = self.nodes[pattern_of(path)].presence_condition
+        return {_way_label(way): tuple(sorted(_sources_of((way,)))) for way in condition}
 
 
 def pattern_of(path: str) -> str:
@@ -725,6 +743,10 @@ def _walk(
 def _sources_of(condition: Condition) -> set[str]:
     """Return every path a condition reads."""
     return {path for conj in condition for atom in conj for path in atom.paths}
+
+
+def _way_label(way: tuple) -> str:
+    return " and ".join(sorted(_sources_of((way,)))) or "always"
 
 
 def _check_wildcards(nodes: dict[str, FieldNode]) -> None:

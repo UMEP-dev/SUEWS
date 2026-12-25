@@ -1,7 +1,6 @@
 """Shared checks for emissions inputs and the seven hourly profiles."""
 
 from collections.abc import Mapping
-from typing import Any
 
 import numpy as np
 
@@ -15,15 +14,9 @@ from ...core.profile import (
 from ...core.type import is_finite_real_number, is_non_finite_value
 from ..read_conditions import absent_field_code
 from ..required_fields import (
-    BIOGENIC_CO2_REQUIRED,
-    BIOGENIC_CO2_REQUIRED_FAMILIES,
-    BIOGENIC_RESPIRATION_FIELDS,
-    BIOGENIC_RESPIRATION_SFR_MIN,
-    BIOGENIC_RESPIRATION_VEG_SUM_MIN,
     CO2_POINT_SOURCE_METHOD_DIGITS,
     CO2_POINT_SOURCE_METHOD_FAMILIES,
     HOURLY_PROFILE_NULL_SLOT_DIGITS,
-    LAI_POWER_REQUIRED,
 )
 from .site_kernels import scalar_value_code
 
@@ -223,69 +216,3 @@ def biogenic_family(method):
     ):
         return method // 10
     return None
-
-
-def vegetated_issues(
-    site_index: int,
-    site_name: str,
-    surface_name: str,
-    surface: Mapping[str, Any],
-    *,
-    biogenic_family: int | None,
-    emissions_method: Any,
-    require_lai_power: bool,
-    veg_sfr_total: float,
-) -> list[dict[str, str]]:
-    """Check inputs read on a vegetated surface with positive area."""
-    sfr_value = surface["sfr"]
-    prefix = f"sites[{site_index}] ({site_name}): land_cover.{surface_name}"
-    path = f"sites[{site_index}]/properties/land_cover/{surface_name}"
-    issues: list[dict[str, str]] = []
-
-    checks: list[tuple[Any, str, str, tuple[str, str], str]] = []
-    respiration_read = (
-        is_finite_real_number(sfr_value)
-        and float(sfr_value) > BIOGENIC_RESPIRATION_SFR_MIN
-        and veg_sfr_total > BIOGENIC_RESPIRATION_VEG_SUM_MIN
-    )
-    if biogenic_family is not None:
-        for field_name, message_fix in BIOGENIC_CO2_REQUIRED.items():
-            if field_name in BIOGENIC_RESPIRATION_FIELDS and not respiration_read:
-                continue
-            if biogenic_family in BIOGENIC_CO2_REQUIRED_FAMILIES[field_name]:
-                checks.append((
-                    surface,
-                    field_name,
-                    "",
-                    message_fix,
-                    f"emissions method {emissions_method}",
-                ))
-    lai = surface.get("lai")
-    if require_lai_power and lai is not None:
-        lai_power = lai.get("lai_power") or {}
-        for field_name, message_fix in LAI_POWER_REQUIRED.items():
-            checks.append((
-                lai_power,
-                field_name,
-                ".lai.lai_power",
-                message_fix,
-                "modelled LAI",
-            ))
-
-    for owner, field_name, sub_path, (message, fix), user in checks:
-        if owner.get(field_name) is not None:
-            continue
-        issues.append({
-            "error_text": (
-                f"{prefix}{sub_path}.{field_name} is None but {user} uses it "
-                f"({surface_name}.sfr={sfr_value} > 0)"
-            ),
-            "code": absent_field_code(
-                f"{path}{sub_path.replace('.', '/')}/{field_name}"
-            ),
-            "path": path + sub_path.replace(".", "/"),
-            "param": field_name,
-            "message": message,
-            "fix": fix,
-        })
-    return issues

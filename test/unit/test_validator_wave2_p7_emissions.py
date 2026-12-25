@@ -211,7 +211,7 @@ def test_scalar_model_parity():
 @pytest.mark.parametrize("surface", [{}, {"sfr": "0.02"}, {"sfr": {"value": "0.02"}}])
 def test_biogenic_surface_defaults_and_thresholds(surface):
     ctx = _context(
-        {"land_cover": {"grass": surface, "evetr": None}},
+        {"land_cover": {"grass": surface, "evetr": {"sfr": 0}}},
         emissions={"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "rectangular"}},
         leaf_area_index="observed",
     )
@@ -231,7 +231,7 @@ def test_respiration_thresholds(sfr, total_other, read):
             "land_cover": {
                 "grass": {"sfr": sfr},
                 "evetr": {"sfr": total_other},
-                "dectr": {"sfr": None},
+                "dectr": {"sfr": 0},
             }
         },
         emissions={"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "rectangular"}},

@@ -63,12 +63,24 @@ OPTIONS: dict[str, tuple[str, dict[str, Any], str, tuple[int, ...]]] = {
     "emissions": (
         "observed",
         {"sites[0].properties.land_cover.evetr.sfr": 0.0},
-        "emissions",
+        "model.physics.emissions",
         (*range(1, 7), *(10 * ten + one for ten in range(1, 5) for one in range(1, 7))),
     ),
-    "storage_heat_with_snow": ("spartacus", {}, "storage_heat", (0, 1, 5, 6, 7, 8)),
-    "setpoint": ("dyohm_stebbs", {}, "stebbs.setpoint", (0, 1, 2)),
-    "capacitance": ("dyohm_stebbs", {}, "stebbs.capacitance", (0, 1, 2)),
+    "storage_heat_with_snow": (
+        "spartacus",
+        {},
+        "model.physics.storage_heat",
+        (0, 1, 5, 6, 7, 8),
+    ),
+    "setpoint": ("dyohm_stebbs", {}, "model.physics.stebbs.setpoint", (0, 1, 2)),
+    "capacitance": ("dyohm_stebbs", {}, "model.physics.stebbs.capacitance", (0, 1, 2)),
+    "internal_shading": (
+        "dyohm_stebbs",
+        {},
+        "sites[0].properties.stebbs.internal_shading",
+        (0, 1, 2),
+    ),
+    "evaporation": ("observed", {}, "model.physics.evapmethod", (1, 2)),
 }
 
 HINT = "null is a choice; the first pass asks whether it was meant"
@@ -84,7 +96,7 @@ DIFFERENT: dict[str, tuple[str, str]] = {
         "null stands for the albedo of the season",
         "observed",
     ),
-    "land_cover.<land>.storage_drain_params.{store_cap,store_max}": (
+    "land_cover.<surface>.storage_drain_params.{store_cap,store_max}": (
         ONE_OF_TWO,
         "observed",
     ),
@@ -112,9 +124,9 @@ def _all_configurations() -> dict[str, dict[str, Any]]:
     for option, (base, changes, field, codes) in OPTIONS.items():
         for code in codes:
             config = edit(deepcopy(known[base]), changes)
+            # An option without names is written as its number.
             value = canonical_physics_name(field.rpartition(".")[2], code)
-            assert value is not None, f"{field} has no value {code}"
-            edit(config, {f"model.physics.{field}": value})
+            edit(config, {field: code if value is None else value})
             configs[f"{option}_{code}"] = config
     return configs
 

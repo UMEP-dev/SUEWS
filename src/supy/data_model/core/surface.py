@@ -1849,6 +1849,14 @@ class WaterProperties(NonVegetatedSurfaceProperties):
         ),
         json_schema_extra={"unit": "kg m-2", "display_name": "State Limit"},
     )
+    storage_drain_params: StorageDrainParams = Field(
+        default_factory=StorageDrainParams,
+        description="Storage and drain parameters",
+        # Water has a capacity (see LandCover) and does not drain.
+        json_schema_extra={
+            "required_when_fields": {"drain_coef_1": never(), "drain_coef_2": never()}
+        },
+    )
     flowchange: FlexibleRefValue(float) = Field(
         default=0.0,
         description="Change in water flow for water bodies",

@@ -16,6 +16,7 @@ from ...core.type import (
     resolve_snow_use_code,
 )
 from ..pipeline.document import unwrap_entry
+from ..read_conditions import absent_field_code
 from ..required_fields import (
     BIOGENIC_CO2_REQUIRED,
     BIOGENIC_CO2_SURFACES,
@@ -26,14 +27,12 @@ from ..rules.emissions import (
     DAYS,
     FRACTIONS,
     PROFILES,
-    biogenic_family,
     check_hourly_profile,
     detailed_emissions,
     emission_error_code,
     emission_errors,
     profile_finiteness,
     traffic_basis_error,
-    vegetated_issues,
 )
 from ..rules.hard_invariants import is_modelled_irrigation_active
 from ..rules.land_cover_kernels import NON_WATER_SURFACE_NAMES
@@ -423,11 +422,12 @@ def modelled_lai(view) -> bool:
         return False
 
 
-def _when_vegetated(view):
-    return (
-        biogenic_family(resolve_emissions_code(view.physics.raw)) is not None
-        or modelled_lai(view)
-    ) and any(_vegetation(site) for site in view.sites)
+#: What is needed under a vegetated surface: the block, its fields and who
+#: reads them.
+_BIOGENIC_INPUTS = (
+    ("", BIOGENIC_CO2_REQUIRED, "emissions method {method}"),
+    (".lai.lai_power", LAI_POWER_REQUIRED, "modelled LAI"),
+)
 
 
 @RulesRegistry.add_rule(
@@ -439,7 +439,7 @@ def _when_vegetated(view):
         *field_paths("sites.*.{name,gridiv}", "model.physics.{emissions,laimethod}"),
         *property_paths("land_cover.<vegetated>.sfr"),
     ),
-    judges_alone=property_paths(
+    needs=property_paths(
         "land_cover.<vegetated>.lai.lai_power.{growth_gdd,growth_lai,senescence_lai,"
         "senescence_sdd}",
         "land_cover.<vegetated>.{alpha_bio_co2,beta_bio_co2,resp_a,resp_b,"
@@ -460,7 +460,9 @@ def _when_vegetated(view):
         ),
     ),
     switch_paths=(_SWITCH, "model.physics.laimethod"),
-    when=_when_vegetated,
+    # Some methods need values of a surface without an area too, which this rule
+    # does not judge.
+    when=lambda view: any(_vegetation(site) for site in view.sites),
     when_description="Vegetation is present and biogenic CO2 or modelled LAI reads its parameters.",
     codes=(
         "field.missing",
@@ -469,44 +471,31 @@ def _when_vegetated(view):
 )
 def validate_biogenic_co2_inputs(context):
     """Check photosynthesis, respiration and LAI powers above their area thresholds."""
-    view = context.view
-    method = resolve_emissions_code(view.physics.raw)
-    require_lai_power = modelled_lai(view)
+    method = resolve_emissions_code(context.view.physics.raw)
     results = []
-    for site in view.sites:
-        active = _vegetation(site)
-        for name, sfr in active.items():
+    for site in context.view.sites:
+        for name, sfr in _vegetation(site).items():
             surface = site.land_cover.get(name, {})
-            values = {
-                key: unwrap_entry(surface.get(key)) for key in BIOGENIC_CO2_REQUIRED
-            }
-            values["sfr"] = sfr
-            lai = _section(surface, "lai")
-            if lai is not None:
-                power = _section(lai, "lai_power") or {}
-                values["lai"] = {
-                    "lai_power": {
-                        key: unwrap_entry(power.get(key)) for key in LAI_POWER_REQUIRED
-                    }
-                }
-            for issue in vegetated_issues(
-                site.index,
-                site.model_name,
-                name,
-                values,
-                biogenic_family=biogenic_family(method),
-                emissions_method=method,
-                require_lai_power=require_lai_power,
-                veg_sfr_total=sum(active.values()),
-            ):
-                path = issue["path"].split("/properties/")[1].replace("/", ".")
-                results.append(
-                    _result(
-                        site,
-                        f"{path}.{issue['param']}",
-                        issue["error_text"],
-                        issue["code"],
-                        fix=issue["fix"],
+            for block, table, reader in _BIOGENIC_INPUTS:
+                path = f"land_cover.{name}{block}"
+                values = _section(surface, block[1:]) if block else surface
+                if values is None and _section(surface, "lai") is None:
+                    continue
+                for field, (_, fix) in table.items():
+                    place = f"sites[{site.index}].properties.{path}.{field}"
+                    if unwrap_entry(
+                        (values or {}).get(field)
+                    ) is not None or not context.needs(place):
+                        continue
+                    results.append(
+                        _result(
+                            site,
+                            f"{path}.{field}",
+                            f"sites[{site.index}] ({site.model_name}): {path}.{field} "
+                            f"is None but {reader.format(method=method)} uses it "
+                            f"({name}.sfr={sfr} > 0)",
+                            absent_field_code(place),
+                            fix=fix,
+                        )
                     )
-                )
     return results

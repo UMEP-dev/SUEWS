@@ -21,8 +21,7 @@ This module contains:
 - ``CO2_POINT_SOURCE_REQUIRED`` and the ``CO2_POINT_SOURCE_METHOD_*``
   constants, the CO2 point source demanded whenever the emissions method adds
   it to the CO2 flux.
-- ``CO2_*``, ``QF_STATISTICAL_HEAT_DIGITS``, ``HEAT_METABOLISM_SCALARS`` and
-  ``OHM_COEF_*``, the anthropogenic CO2 scalars and land-cover OHM
+- ``CO2_*``, ``HEAT_METABOLISM_SCALARS`` and ``OHM_COEF_*``, the anthropogenic CO2 scalars and land-cover OHM
   coefficients with the methods that read them (gh#2309), described in
   ``DOC_REQUIRED_WHEN``.
 - The scheme-gated tables for the biogenic CO2 parameters
@@ -295,7 +294,6 @@ CO2_POINT_SOURCE_REQUIRED: RequirementTable = {
 #   and 7 (STEBBS heat never enters ``AnthropogenicEmissions``).
 # Omitted or null, each was dropped from the engine YAML and refused only at
 # run time. Checked by the rule co2_parameters_present.
-CO2_ANTHROPOGENIC_MIN_METHOD: int = 11
 CO2_ONLY_SCALARS: tuple[str, ...] = (
     "emission_factor_co2_fuel",
     "fraction_fossil_fuel_heating",
@@ -305,7 +303,6 @@ CO2_ONLY_SCALARS: tuple[str, ...] = (
 )
 CO2_VEHICLE_ENERGY_SCALAR: str = "emission_factor_energy_vehicle"
 CO2_TRAFFIC_TYPE_SCALAR: str = "type_traffic_rate"
-QF_STATISTICAL_HEAT_DIGITS: tuple[int, ...] = (4, 5, 6)
 HEAT_METABOLISM_SCALARS: tuple[str, ...] = (
     "emission_heat_metabolism_max",
     "emission_heat_metabolism_min",

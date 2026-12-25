@@ -1,16 +1,10 @@
 """Checks behind the snow rules of the catalogue."""
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Mapping
 from typing import Any
 
 from ...core.type import is_finite_real_number
 from ..read_conditions import absent_field_code
-from ..required_fields import (
-    SNOW_ACTIVE_REQUIRED_FIELDS,
-    SNOW_OHM_COEFFICIENTS,
-    SNOW_OHM_SEASON,
-    SNOW_OHM_STORAGE_HEAT_METHODS,
-)
 from .site_kernels import scalar_value_code
 
 OUT_OF_RANGE = "value.out_of_range"
@@ -109,39 +103,3 @@ def check_snow_states(
                     f"{name}: initial_states.{surface}.{field} ({value!r}) must be finite and {bound} when snow_use is enabled",
                 ))
     return errors
-
-
-def missing_snow_inputs(
-    storage_heat: int | None,
-    snow: Mapping[str, Any] | None,
-    winter_wet: Mapping[str, Any] | None,
-    limits: Mapping[str, tuple[float | None, Any]],
-) -> Iterator[tuple[str, str]]:
-    """Yield each input an active snow scheme lacks, and why it reads it."""
-    if snow is not None:
-        for field in SNOW_ACTIVE_REQUIRED_FIELDS:
-            if snow.get(field) is None:
-                yield f"snow.{field}", "snow_use is enabled"
-        if (
-            winter_wet is not None
-            and (storage_heat is None or storage_heat in SNOW_OHM_STORAGE_HEAT_METHODS)
-        ):
-            for coef in SNOW_OHM_COEFFICIENTS:
-                if winter_wet.get(coef) is None:
-                    yield (
-                        f"snow.ohm_coef.{SNOW_OHM_SEASON}.{coef}",
-                        f"snow_use is 1 and storage heat method {storage_heat} calls OHM",
-                    )
-    for surface, (fraction, limit) in limits.items():
-        if is_finite_real_number(fraction) and fraction > 0 and limit is None:
-            yield (
-                f"land_cover.{surface}.snowpack_limit",
-                f"snow_use is enabled and {surface}.sfr > 0 (omit the field to use its default)",
-            )
-
-
-def missing_input_message(index: int, name: str, field: str, reason: str) -> str:
-    """Match the engine diagnostic for a missing active input."""
-    return (
-        f"sites[{index}] ({name}): {field} (None) must be a finite number when {reason}"
-    )

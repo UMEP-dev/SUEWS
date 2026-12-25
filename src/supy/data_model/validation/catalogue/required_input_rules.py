@@ -13,16 +13,13 @@ from collections.abc import Collection, Iterable, Mapping
 from typing import Any
 
 from ...core.physics_families import read_renamed_key
-from ...core.type import is_anthropogenic_emissions_active, resolve_emissions_code
+from ...core.type import resolve_emissions_code
 from ..core.yaml_helpers import read_section
 from ..read_conditions import absent_field_code
 from ..required_fields import (
     BUILDING_REQUIRED,
     BUILDING_REQUIRED_PROVIDED_FAI,
-    CO2_ANTHROPOGENIC_MIN_METHOD,
     CO2_ONLY_SCALARS,
-    CO2_POINT_SOURCE_METHOD_DIGITS,
-    CO2_POINT_SOURCE_METHOD_FAMILIES,
     CO2_POINT_SOURCE_REQUIRED,
     CO2_TRAFFIC_TYPE_SCALAR,
     CO2_VEHICLE_ENERGY_SCALAR,
@@ -39,17 +36,14 @@ from ..required_fields import (
     NON_WATER_SURFACES,
     OHM_COEF_SEASONS,
     OHM_COEF_TERMS,
-    QF_STATISTICAL_HEAT_DIGITS,
     SOIL_REQUIRED,
-    ohm_coef_read,
 )
 from ..rules.engine_contract_kernels import storage_method
 from ..rules.typed_view import classify_entry, surface_fraction, surface_properties
-from .emissions_rules import modelled_lai
 from .field_paths import field_paths, property_paths
 from .land_cover_rules import drain_equation
 from .rules_core import RulesRegistry, ValidationResult
-from .waiting import per_site
+from .waiting import per_site, what_decides
 
 #: What the model asks these rules about: missing inputs of present surfaces,
 #: of the storage heat scheme and of the emissions scheme.
@@ -102,6 +96,19 @@ def _block_states(
     if section.state == "null":
         return dict.fromkeys(fields, "null")
     return _states(section.mapping or {}, fields)
+
+
+def _needed(
+    context, site, path: str, table: Mapping[str, Any], *, apart_from=()
+) -> dict[str, Any]:
+    """Return the rows of *table* whose field below *path* the run needs."""
+    return {
+        field: row
+        for field, row in table.items()
+        if context.needs(
+            f"sites[{site.index}].properties.{path}.{field}", apart_from=apart_from
+        )
+    }
 
 
 def _missing(context, block: Mapping[str, Any], fields: Iterable[str]) -> list[str]:
@@ -188,22 +195,29 @@ def _when_surface(view) -> bool:
     )
 
 
-def _surface_table(name: str, *, given_fai: bool) -> dict[str, tuple[str, str]]:
-    """Return the fields directly under a present surface that must be given."""
-    own, fai = {
-        "bldgs": (BUILDING_REQUIRED, BUILDING_REQUIRED_PROVIDED_FAI),
-        "evetr": (EVERGREEN_REQUIRED, EVERGREEN_REQUIRED_PROVIDED_FAI),
-        "dectr": (DECIDUOUS_REQUIRED, DECIDUOUS_REQUIRED_PROVIDED_FAI),
-    }.get(name, ({}, {}))
-    return {**own, **(fai if given_fai else {}), **SOIL_REQUIRED}
-
-
-def _surface_parts(_site, _view):
-    """Hold back each value by what decides whether it is needed, and no other."""
-    yield "frontal_area", ("model.physics.frontal_area_index",)
-    yield "leaf_area", ("model.physics.laimethod",)
-    for surface in NON_WATER_SURFACES:
-        yield surface, property_paths(f"land_cover.{surface}.sfr")
+#: The fields directly under a surface that have no default.
+_SURFACE_TABLES = {
+    name: {**own, **SOIL_REQUIRED}
+    for name, own in {
+        **dict.fromkeys(NON_WATER_SURFACES, {}),
+        "bldgs": BUILDING_REQUIRED | BUILDING_REQUIRED_PROVIDED_FAI,
+        "evetr": EVERGREEN_REQUIRED | EVERGREEN_REQUIRED_PROVIDED_FAI,
+        "dectr": DECIDUOUS_REQUIRED | DECIDUOUS_REQUIRED_PROVIDED_FAI,
+    }.items()
+}
+_LAI_TABLE = LAI_REQUIRED | LAI_CALCULATED_ONLY_REQUIRED
+_SURFACE_INPUTS = property_paths(
+    "land_cover.<land>.{saturated_hydraulic_conductivity,soil_depth,"
+    "soil_store_capacity}",
+    "land_cover.bldgs.{bldgh,faibldg}",
+    "land_cover.dectr.{fai_deciduous_tree,height_deciduous_tree}",
+    "land_cover.evetr.{fai_evergreen_tree,height_evergreen_tree}",
+    "land_cover.<vegetated>.lai",
+    "land_cover.<vegetated>.lai.{base_temperature,base_temperature_senescence,"
+    "gdd_full,lai_max,sdd_full}",
+)
+#: ``rsl_building_frontal_area`` reports what this option needs.
+_ROUGHNESS_SUBLAYER = ("model.physics.roughness_sublayer",)
 
 
 @RulesRegistry.add_rule(
@@ -219,19 +233,9 @@ def _surface_parts(_site, _view):
         ),
         *property_paths("land_cover.<land>.sfr"),
     ),
-    judges_alone=property_paths(
-        "land_cover.<land>.{saturated_hydraulic_conductivity,soil_depth,"
-        "soil_store_capacity}",
-        "land_cover.bldgs.{bldgh,faibldg}",
-        "land_cover.dectr.{fai_deciduous_tree,height_deciduous_tree}",
-        "land_cover.evetr.{fai_evergreen_tree,height_evergreen_tree}",
-        "land_cover.<vegetated>.lai",
-        "land_cover.<vegetated>.lai.{base_temperature,base_temperature_senescence,"
-        "gdd_full,lai_max,sdd_full}",
-    ),
-    waits_for=per_site(_surface_parts),
+    needs=_SURFACE_INPUTS,
+    waits_for=what_decides(_SURFACE_INPUTS, apart_from=_ROUGHNESS_SUBLAYER),
     switch_paths=("model.physics.frontal_area_index", "model.physics.laimethod"),
-    when=_when_surface,
     when_description="A surface other than water has an area (sfr > 0).",
     codes=_CODES,
 )
@@ -247,54 +251,32 @@ def validate_surface_inputs_present(context) -> list[ValidationResult]:
     out or null, there is nothing to run with. If a surface has none of its
     ``lai`` values, the block is reported once.
     """
-    view = context.view
     results = []
-    for site in view.sites:
-        # A wrong option holds back only the values that it decides about.
-        held = {name for index, name in context.blocked_instances if index == site.index}
-        given_fai = (
-            "frontal_area" not in held
-            and view.physics.code("frontal_area_index", 0) == 0
-        )
-        calculated = "leaf_area" not in held and modelled_lai(view)
-        lai_table = {
-            **LAI_REQUIRED,
-            **(LAI_CALCULATED_ONLY_REQUIRED if calculated else {}),
-        }
-        for name, surface, sfr in _present_surfaces(context, site, NON_WATER_SURFACES):
-            path, present = f"land_cover.{name}", f"{name}.sfr is {sfr:g}"
-            table = _surface_table(name, given_fai=given_fai)
+    for site in context.view.sites:
+        for name in NON_WATER_SURFACES:
+            path, surface = f"land_cover.{name}", site.model_surface(name)
+            if surface is None:
+                continue
+            present = f"{name}.sfr is {surface_fraction(surface) or 0:g}"
+            table = _needed(
+                context,
+                site,
+                path,
+                _SURFACE_TABLES[name],
+                apart_from=_ROUGHNESS_SUBLAYER,
+            )
             results.extend(
                 _finding(site, f"{path}.{f}", present, table[f][1])
                 for f in _missing(context, surface, table)
             )
             if name in _VEGETATED:
+                lai = _needed(context, site, f"{path}.lai", _LAI_TABLE)
                 results.extend(
                     _block_findings(
-                        context,
-                        site,
-                        surface,
-                        f"{path}.lai",
-                        lai_table,
-                        present,
+                        context, site, surface, f"{path}.lai", lai, present
                     )
                 )
     return results
-
-
-def _when_vegetated(view) -> bool:
-    return any(
-        (surface := site.model_surface(name)) is not None
-        and (surface_fraction(surface) or 0) > 0
-        for site in view.sites
-        for name in _VEGETATED
-    )
-
-
-def _conductance_parts(_site, _view):
-    """One vegetated surface with an area is enough to need the parameters."""
-    for path in property_paths("land_cover.<vegetated>.sfr"):
-        yield path.split(".")[-2], (path,)
 
 
 @RulesRegistry.add_rule(
@@ -307,12 +289,10 @@ def _conductance_parts(_site, _view):
         *field_paths("sites.*.{name,gridiv}"),
         *property_paths("land_cover.<vegetated>.sfr"),
     ),
-    judges_alone=property_paths(
-        "conductance",
+    needs=property_paths(
         "conductance.{g_k,g_max,g_q_base,g_q_shape,g_sm,g_t,kmax,s1,s2,th,tl}",
     ),
-    waits_for=per_site(_conductance_parts),
-    when=_when_vegetated,
+    judges_alone=property_paths("conductance"),
     when_description="A vegetated surface has an area (sfr > 0).",
     codes=_CODES,
 )
@@ -327,44 +307,20 @@ def validate_conductance_parameters_present(context) -> list[ValidationResult]:
     """
     results = []
     for site in context.view.sites:
-        if not any(_present_surfaces(context, site, _VEGETATED)):
-            continue
+        table = _needed(context, site, "conductance", CONDUCTANCE_REQUIRED)
         # site_required_scheme_fields reports a block that is set to null.
-        if read_section(site.properties, "conductance").state != "null":
+        if table and read_section(site.properties, "conductance").state != "null":
             results.extend(
                 _block_findings(
                     context,
                     site,
                     site.properties,
                     "conductance",
-                    CONDUCTANCE_REQUIRED,
+                    table,
                     "the surface conductance scheme reads it",
                 )
             )
     return results
-
-
-def _when_ohm(view) -> bool:
-    method = storage_method(view.physics.raw)
-    names = [name for name in LAND_COVER_SURFACES if ohm_coef_read(method, name)]
-    return any(
-        (surface := site.model_surface(name)) is not None
-        and (surface_fraction(surface) or 0) > 0
-        for site in view.sites
-        for name in names
-    )
-
-
-def _ohm_parts(_site, _view):
-    """Hold back each surface by its own fraction and the storage heat scheme."""
-    for surface in LAND_COVER_SURFACES:
-        yield (
-            surface,
-            (
-                "model.physics.storage_heat",
-                *property_paths(f"land_cover.{surface}.sfr"),
-            ),
-        )
 
 
 @RulesRegistry.add_rule(
@@ -377,15 +333,13 @@ def _ohm_parts(_site, _view):
         *field_paths("sites.*.{name,gridiv}", "model.physics.storage_heat"),
         *property_paths("land_cover.<surface>.sfr"),
     ),
-    judges_alone=property_paths(
+    needs=property_paths(
         "land_cover.<surface>.ohm_coef",
         "land_cover.<surface>.ohm_coef.{summer_dry,summer_wet,winter_dry,winter_wet}",
         "land_cover.<surface>.ohm_coef.{summer_dry,summer_wet,winter_dry,winter_wet}"
         ".{a1,a2,a3}",
     ),
-    waits_for=per_site(_ohm_parts),
     switch_paths=("model.physics.storage_heat",),
-    when=_when_ohm,
     when_description=(
         "A surface has an area (sfr > 0) and storage_heat is ohm, dyohm, "
         "dyohm_building or stebbs (which does not read those of buildings)."
@@ -403,13 +357,15 @@ def validate_ohm_coefficients_present(context) -> list[ValidationResult]:
     on loading too. A land cover without an area does not need them.
     """
     method = storage_method(context.view.physics.raw)
-    user = _reader("storage heat method", method)
+    user = f"storage heat method {method} reads it"
     results = []
     for site in context.view.sites:
-        for name, surface, _ in _present_surfaces(context, site, LAND_COVER_SURFACES):
-            if not ohm_coef_read(method, name):
+        for name in LAND_COVER_SURFACES:
+            path, surface = f"land_cover.{name}.ohm_coef", site.model_surface(name)
+            if surface is None or not context.needs(
+                f"sites[{site.index}].properties.{path}"
+            ):
                 continue
-            path = f"land_cover.{name}.ohm_coef"
             fix = f"Supply a finite value for each coefficient of {path}"
             whole = _finding(
                 site,
@@ -451,14 +407,6 @@ def validate_ohm_coefficients_present(context) -> list[ValidationResult]:
                 if field.split(".")[0] not in null_seasons
             )
     return results
-
-
-def _reader(option: str, method: int | None) -> str:
-    return (
-        f"{option} {method} reads it"
-        if method is not None
-        else f"the {option} may read it"
-    )
 
 
 def capacity_reader(view, name: str, drain_eq: Any) -> str | None:
@@ -571,29 +519,20 @@ def validate_storage_capacity_present(context) -> list[ValidationResult]:
     return results
 
 
-def _co2_fields(method: int | None) -> dict[str, tuple[str, str]]:
-    """Return the CO2 block's fields that emissions *method* reads, as a table."""
-    if not is_anthropogenic_emissions_active(method):
-        return {}
-    co2 = method is None or method >= CO2_ANTHROPOGENIC_MIN_METHOD
-    detailed = method is None or method % 10 in QF_STATISTICAL_HEAT_DIGITS
-    names = (
-        *HEAT_METABOLISM_SCALARS,
-        *((CO2_VEHICLE_ENERGY_SCALAR,) if co2 or detailed else ()),
-        *((CO2_TRAFFIC_TYPE_SCALAR,) if detailed else ()),
-        *(CO2_ONLY_SCALARS if co2 else ()),
-    )
-    reader = _reader("emissions method", method)
-    fields = {name: (reader, f"Supply a finite value for {name}") for name in names}
-    if (
-        method is not None
-        and method // 10 in CO2_POINT_SOURCE_METHOD_FAMILIES
-        and method % 10 in CO2_POINT_SOURCE_METHOD_DIGITS
-    ):
-        fields |= {
-            name: (reader, fix) for name, (_, fix) in CO2_POINT_SOURCE_REQUIRED.items()
-        }
-    return fields
+#: The parameters of the emissions without a default, in the order they are
+#: reported, and what to do about each.
+_CO2_TABLE = {
+    **{
+        name: f"Supply a finite value for {name}"
+        for name in (
+            *HEAT_METABOLISM_SCALARS,
+            CO2_VEHICLE_ENERGY_SCALAR,
+            CO2_TRAFFIC_TYPE_SCALAR,
+            *CO2_ONLY_SCALARS,
+        )
+    },
+    **{name: fix for name, (_, fix) in CO2_POINT_SOURCE_REQUIRED.items()},
+}
 
 
 @RulesRegistry.add_rule(
@@ -603,7 +542,7 @@ def _co2_fields(method: int | None) -> dict[str, tuple[str, str]]:
     blocking_class="invariant",
     fix="none",
     reads=field_paths("sites.*.{name,gridiv}", "model.physics.emissions"),
-    judges_alone=property_paths(
+    needs=property_paths(
         "anthropogenic_emissions.co2.{emission_co2_metabolism_max,"
         "emission_co2_metabolism_min,emission_co2_point_source,"
         "emission_factor_co2_fuel,emission_factor_energy_vehicle,"
@@ -611,13 +550,7 @@ def _co2_fields(method: int | None) -> dict[str, tuple[str, str]]:
         "fraction_fossil_fuel_heating,fraction_fossil_fuel_non_heating,"
         "type_traffic_rate}",
     ),
-    # Names what a null block lacks and skips a block of a wrong type, so only
-    # what decides whether a value is read holds it back.
-    waits_for=("model.physics.emissions",),
     switch_paths=("model.physics.emissions",),
-    when=lambda view: is_anthropogenic_emissions_active(
-        resolve_emissions_code(view.physics.raw)
-    ),
     when_description="Anthropogenic emissions are active.",
     level="run_ready",
     codes=_CODES,
@@ -633,15 +566,22 @@ def validate_co2_parameters_present(context) -> list[ValidationResult]:
     A file that leaves them out can be loaded, but not run, except that the
     point source must be given on loading too.
     """
-    fields = _co2_fields(resolve_emissions_code(context.view.physics.raw))
+    method = resolve_emissions_code(context.view.physics.raw)
     results = []
     for site in context.view.sites:
         emissions = _section(site.properties, "anthropogenic_emissions")
         co2 = None if emissions is None else _section(emissions, "co2")
         if co2 is None:
             continue
+        path = "anthropogenic_emissions.co2"
+        fields = _needed(context, site, path, _CO2_TABLE)
         results.extend(
-            _finding(site, f"anthropogenic_emissions.co2.{name}", *fields[name])
+            _finding(
+                site,
+                f"{path}.{name}",
+                f"emissions method {method} reads it",
+                fields[name],
+            )
             for name in _missing(context, co2, fields)
         )
     return results

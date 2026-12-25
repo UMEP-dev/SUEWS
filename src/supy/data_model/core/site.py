@@ -89,6 +89,7 @@ from .timezone_enum import TimezoneOffset
 from .read_when import (
     EHC_SURFACE_COUPLING,
     EMISSIONS,
+    EVAPORATION,
     FRONTAL_AREA_INDEX,
     LAI_METHOD,
     NET_RADIATION,
@@ -2121,16 +2122,14 @@ class LandCover(DataModelBase):
                 "soil_field_capacity": never(),
                 "waterdist": never(),
             },
-            # Water does not drain, and there is no soil below it.
-            "required_when_fields": dict.fromkeys(
-                (
-                    "storage_drain_params",
-                    "soil_depth",
-                    "soil_store_capacity",
-                    "saturated_hydraulic_conductivity",
-                ),
-                never(),
-            ),
+            # Water does not drain, and there is no soil below it. The Rutter
+            # evaporation scheme reads the capacity of every surface.
+            "required_when_fields": {
+                "storage_drain_params": read_when(is_in(EVAPORATION, 1)),
+                "soil_depth": never(),
+                "soil_store_capacity": never(),
+                "saturated_hydraulic_conductivity": never(),
+            },
         },
     )
 

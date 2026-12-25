@@ -3175,9 +3175,10 @@ class SUEWSConfig(DataModelBase):
             # export of a state: `_validate_building_dyohm_lambda_c`.
             if path.endswith(".lambda_c"):
                 return finding.code == "value.out_of_range"
-            # A file with a stability scheme that the roughness sublayer cannot
-            # use still loads; the validation report and the run refuse it.
-            return path == "model.physics.stability" and not at_handoff
+            # `SUEWSSimulation` opens a file with a stability scheme that the
+            # roughness sublayer cannot use, so that it can be corrected. The
+            # validation report and `run` refuse it.
+            return path == "model.physics.stability"
 
         findings = [
             *self._stebbs_findings(),

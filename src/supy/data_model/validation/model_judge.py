@@ -102,7 +102,7 @@ def _kinds(owner: type[BaseModel], name: str) -> frozenset[Any]:
 
 def _block_fault(value: Any, kinds: frozenset[Any]) -> str | None:
     """Return what is wrong with *value* where a block of settings belongs."""
-    if (value is None and NoneType in kinds) or isinstance(value, (list, tuple)):
+    if (value is None and NoneType in kinds) or isinstance(value, list):
         return None  # `_LiveDocument` looks at a list
     if isinstance(value, BaseModel) and not isinstance(value, RefValue):
         return None

@@ -112,8 +112,8 @@ def test_report_loader_and_handoff_refuse_with_the_words_of_one_rule(name):
     assert words in str(refused.value)
 
 
-def test_a_stability_scheme_that_does_not_fit_loads_but_does_not_run():
-    """The file can be opened and corrected in Python, as before."""
+def test_a_stability_scheme_that_does_not_fit_can_be_corrected_after_loading():
+    """Opening the file for a simulation asks for the state; `run` asks the report."""
     data = sample_with({
         f"{PHYSICS}.roughness_sublayer": "variable",
         f"{PHYSICS}.stability": "hoegstrom",
@@ -122,7 +122,15 @@ def test_a_stability_scheme_that_does_not_fit_loads_but_does_not_run():
         "option_dependencies"
     ]
     config = SUEWSConfig.from_dict(data)
-    with pytest.raises(ValueError, match="needs stability CN98 or BH71"):
-        config.validate_for_engine()
-    config.model.physics.stability = "CN98"
     config.validate_for_engine()
+    config.to_df_state()
+
+
+@pytest.mark.parametrize("name", ["roofs", "walls"])
+def test_a_tuple_of_layers_is_refused_at_the_handoff(name):
+    """The state table takes a list only."""
+    config = SUEWSConfig.from_dict(sample_with({**SPARTACUS, **EHC}))
+    layers = config.sites[0].properties.vertical_layers
+    vars(layers)[name] = tuple(getattr(layers, name))
+    with pytest.raises(ValueError, match=f"{name} must be a list, got a tuple"):
+        config.validate_for_engine()

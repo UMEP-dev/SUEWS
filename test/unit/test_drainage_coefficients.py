@@ -1,0 +1,251 @@
+"""A drainage coefficient that is not given is a gap, and no way through the package fills it.
+
+The gap stays one in the loaded configuration, in the file and in the state table, and the
+migration to schema 2026.6.dev15, the first that asks for the coefficients, names it. When a
+gap is refused is the matter of the rules ``drainage_coefficients`` and
+``drainage_blocks_present`` in ``test_validator_rule_catalogue.py``. What a zero and a gap
+do to a run is tested in ``test/physics/test_drainage_coefficient_contract.py``.
+"""
+
+import copy
+import math
+import re
+
+from edited_sample import sample_with
+import pytest
+import yaml
+
+from supy import SUEWSSimulation
+from supy._run_rust import config_to_engine_yaml  # ruff: ignore[import-private-name]
+from supy.data_model.configuration import SchemaMigrator
+from supy.data_model.core.config import SUEWSConfig
+from supy.data_model.core.hydro import StorageDrainParams
+from supy.util.converter.yaml_upgrade import YamlUpgradeError
+
+pytestmark = [
+    pytest.mark.unit,
+    pytest.mark.cfg,
+    pytest.mark.contract("C-VALID", "C-STRICT", "C-MIGRATE", "C-ROUNDTRIP"),
+]
+
+COVER = "sites[0].properties.land_cover"
+PAVED, EVERGREEN = f"{COVER}.paved", f"{COVER}.evetr"
+STATE = "sites[0].initial_states"
+DRAIN = "storage_drain_params"
+SURVEY = {"desc": "survey"}
+
+
+def _drainage(config, surface="paved"):
+    return getattr(config.sites[0].properties.land_cover, surface).storage_drain_params
+
+
+def _loaded_again(config, tmp_path):
+    """The configuration, and what a file and the state table make of it."""
+    config.to_yaml(tmp_path / "config.yml")
+    return {
+        "loaded": config,
+        "from the file": SUEWSConfig.from_yaml(tmp_path / "config.yml"),
+        "from the state table": SUEWSConfig.from_df_state(config.to_df_state()),
+    }
+
+
+def test_a_missing_coefficient_stays_missing_and_a_zero_stays_zero(tmp_path):
+    """The evergreen trees of the sample have no area, so nothing asks for the gap yet."""
+    edits = {
+        f"{PAVED}.{DRAIN}.drain_coef_2": 0.0,
+        f"{EVERGREEN}.{DRAIN}.drain_coef_1": ...,
+        f"{EVERGREEN}.{DRAIN}.drain_coef_2": {"value": 0.0},
+    }
+    config = SUEWSConfig.from_dict(sample_with(edits))
+    for way, again in _loaded_again(config, tmp_path).items():
+        params = _drainage(again, "evetr")
+        assert [params.drain_coef_1, params.drain_coef_2.value] == [None, 0.0], way
+        assert again.to_df_state()["storedrainprm", "(3, 0)"].tolist() == [0.0], way
+        again.validate_for_engine()
+
+        cover = again.sites[0].properties.land_cover
+        cover.paved.sfr.value = round(cover.paved.sfr.value - 0.1, 6)
+        cover.evetr.sfr.value = 0.1
+        with pytest.raises(ValueError, match=f"evetr.{DRAIN}.drain_coef_1"):
+            again.validate_for_engine()
+
+
+def test_a_gap_in_the_state_table_is_named():
+    table = SUEWSConfig.from_dict(sample_with({})).to_df_state()
+    table.loc[1, [("storedrainprm", "(2, 0)"), ("storedrainprm", "(3, 0)")]] = math.nan
+    config = SUEWSConfig.from_df_state(table)
+    params = _drainage(config)
+    assert [params.drain_coef_1, params.drain_coef_2] == [None, None]
+    for way_out in (config.validate_for_engine, config.to_df_state):
+        with pytest.raises(ValueError, match=r"(?s)paved\S+coef_1.*paved\S+coef_2"):
+            way_out()
+
+
+def test_the_annotated_copy_says_what_to_supply(tmp_path):
+    source = tmp_path / "config.yml"
+    data = sample_with({f"{PAVED}.{DRAIN}.drain_coef_1": ...})
+    source.write_text(yaml.safe_dump(data), encoding="utf-8")
+    with pytest.raises(ValueError, match=rf"{re.escape(PAVED)}\.{DRAIN}\.drain_coef_1"):
+        SUEWSConfig.from_yaml(source, auto_generate_annotated=True)
+    copy_of_it = (tmp_path / "config_annotated.yml").read_text(encoding="utf-8")
+    assert re.search(r"MISSING: .*A finite drainage coefficient is req", copy_of_it)
+    assert "drain_coef_1: TODO  # Supply the identified input" in copy_of_it
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "words"),
+    [
+        ("drain_eq", 1.0000000001, "Drainage selector must be an exact 32-bit integer"),
+        ("drain_coef_1", math.inf, "A finite drainage coefficient is required"),
+    ],
+)
+def test_a_number_that_is_set_later_is_checked_before_a_run(name, value, words):
+    config = SUEWSConfig.from_dict(sample_with({}))
+    setattr(_drainage(config), name, value)
+    with pytest.raises(ValueError, match=rf"{DRAIN}\.{name}: {words}"):
+        config.validate_for_engine()
+
+
+# A block of drainage parameters without any number, and what is saved of it.
+TO_BE_MEASURED = {"value": None, "ref": SURVEY}
+WITHOUT_NUMBERS = [
+    (..., {}),
+    ({}, {}),
+    ({"store_cap": None}, {}),
+    ({"ref": SURVEY}, {"ref": SURVEY}),
+    ({"store_cap": TO_BE_MEASURED}, {"store_cap": TO_BE_MEASURED}),
+    ({"drain_coef_1": TO_BE_MEASURED}, {"drain_coef_1": TO_BE_MEASURED}),
+]
+
+
+@pytest.mark.parametrize(("given", "saved"), WITHOUT_NUMBERS)
+def test_a_block_without_numbers_gets_none(given, saved, tmp_path):
+    config = SUEWSConfig.from_dict(sample_with({f"{PAVED}.{DRAIN}": given}))
+    assert _drainage(config).to_df_state(1, 0).isna().all(axis=None)
+    for way, again in _loaded_again(config, tmp_path).items():
+        params = _drainage(again)
+        assert params.is_placeholder(), way
+        if way != "from the state table":  # It has no place for a reference.
+            assert params.model_dump(mode="json", exclude_none=True) == saved, way
+        with pytest.raises(ValueError, match=rf"{re.escape(PAVED)}\.{DRAIN}"):
+            again.validate_for_engine()
+
+
+@pytest.mark.parametrize("equation", [0, 4])
+def test_the_number_of_an_equation_is_a_number(equation):
+    params = StorageDrainParams()
+    params.drain_eq = equation
+    assert not params.is_placeholder()
+    assert params.model_dump(mode="json")["drain_eq"] == equation
+    assert params.to_df_state(1, 0).loc[1, ("storedrainprm", "(1, 0)")] == equation
+
+
+def test_a_configuration_without_surfaces_can_be_worked_on():
+    """It is no more than a place so far; only the way to the engine asks for the rest."""
+    place = {
+        "lat": 51.5,
+        "lng": 0.1,
+        "alt": 40.0,
+        "timezone": 0,
+        "surfacearea": 100.0,
+        "z": 49.0,
+        "z0m_in": 1.9,
+        "zdm_in": 14.2,
+        "pipecapacity": 100.0,
+        "runofftowater": 0.1,
+    }
+    simulation = SUEWSSimulation({"sites": [{"properties": place}]})
+    for tstep in (600, {"ref": SURVEY}):
+        simulation.update_config(
+            {"model": {"control": {"tstep": tstep}}}, auto_load_forcing=False
+        )
+    tstep = simulation.config.model.control.tstep
+    assert (tstep.value, tstep.ref.desc) == (600, "survey")
+
+    table = simulation.config.to_df_state()
+    assert table["storedrainprm"].isna().all(axis=None)
+    for config in (simulation.config, SUEWSConfig.from_df_state(table)):
+        with pytest.raises(ValueError, match=rf"{re.escape(PAVED)}\.{DRAIN}"):
+            config_to_engine_yaml(config)
+
+
+def _of_version(version, edits):
+    return {**sample_with(edits), "schema_version": version}
+
+
+def _migrated(data, version):
+    """*data* brought to *version*, which must not change what it is given."""
+    given = copy.deepcopy(data)
+    migrated = SchemaMigrator().migrate(data, to_version=version)
+    assert data == given
+    return migrated
+
+
+@pytest.mark.parametrize("block", [DRAIN, "storedrainprm"])
+def test_the_migration_names_every_missing_coefficient(block):
+    data = _of_version(
+        "2026.6.dev14",
+        {
+            f"{PAVED}.{DRAIN}.drain_coef_1": ...,
+            f"{COVER}.bldgs.{DRAIN}.drain_coef_2": None,
+        },
+    )
+    data["sites"].append(copy.deepcopy(data["sites"][0]))
+    surfaces = data["sites"][1]["properties"]["land_cover"]
+    surfaces["grass"][DRAIN]["drain_coef_1"] = {"value": None}
+    for site in data["sites"]:
+        paved = site["properties"]["land_cover"]["paved"]
+        paved[block] = paved.pop(DRAIN)
+
+    given = copy.deepcopy(data)
+    with pytest.raises(YamlUpgradeError) as error:
+        SchemaMigrator().migrate(data, to_version="2026.6.dev15")
+    assert data == given
+    named = re.findall(r"(sites\[\d\])\S+cover\.(\w+)\.(\w+\.\w+)", str(error.value))
+    assert named == [
+        ("sites[0]", "paved", f"{DRAIN}.drain_coef_1"),
+        ("sites[0]", "bldgs", f"{DRAIN}.drain_coef_2"),
+        ("sites[1]", "paved", f"{DRAIN}.drain_coef_1"),
+        ("sites[1]", "bldgs", f"{DRAIN}.drain_coef_2"),
+        ("sites[1]", "grass", f"{DRAIN}.drain_coef_1"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "edits",
+    [
+        {f"{PAVED}.{DRAIN}.drain_coef_1": {"value": 0.0, "ref": SURVEY}},
+        {f"{EVERGREEN}.{DRAIN}.drain_coef_1": ...},
+        {f"{COVER}.water.{DRAIN}.drain_coef_1": ...},
+        {f"{PAVED}.{DRAIN}": ...},
+        {f"{PAVED}.{DRAIN}": {"drain_eq": 4}},
+    ],
+    ids=["zero", "no area", "water", "no block", "other equation"],
+)
+def test_the_migration_lets_everything_else_pass(edits):
+    data = _of_version("2026.6.dev14", edits)
+    assert _migrated(data, "2026.6.dev15") == {**data, "schema_version": "2026.6.dev15"}
+
+
+# Schema version -> the placeholder that a file loses on its way to that version.
+STEPS = {
+    "2026.6.dev12": f"{PAVED}.waterdist.to_soilstore",
+    "2026.6.dev13": f"{STATE}.qn_surfs",
+    "2026.6.dev14": f"{STATE}.dt_since_start",
+}
+
+
+def test_each_version_brings_its_own_change_only():
+    """The versions before 2026.6.dev15 leave a missing coefficient alone."""
+    old = dict(zip(STEPS.values(), (0.0, [0.0] * 7, 0.0), strict=True))
+    gap = {f"{PAVED}.{DRAIN}.drain_coef_1": ...}
+    stages = [_of_version("2026.6.dev11", {**old, **gap})]
+    for version, path in STEPS.items():
+        del old[path]
+        expected = _of_version(version, {**old, **gap})
+        for stage in stages:
+            assert _migrated(stage, version) == expected
+        stages.append(expected)
+    for stage in stages:
+        with pytest.raises(YamlUpgradeError, match=r"2026\.6\.dev15.*drain_coef_1"):
+            _migrated(stage, "2026.6.dev15")

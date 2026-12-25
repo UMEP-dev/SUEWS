@@ -2077,28 +2077,28 @@ def test_cross_facet_optical_keys_strip_with_deprecation_warning() -> None:
 
     from supy.data_model.core.surface import RoofLayer, WallLayer
 
-    raw_roof = {"wall_specular_frac": {"value": 0.4}, "roof_albedo_dir_mult_fact": 1.2}
     with warnings.catch_warnings(record=True) as caught_roof:
-        warnings.simplefilter("always", DeprecationWarning)
-        roof_obj = RoofLayer.model_validate(raw_roof)
+        warnings.simplefilter("always")
+        roof_obj = RoofLayer(
+            wall_specular_frac={"value": 0.4}, roof_albedo_dir_mult_fact=1.2
+        )
     assert _unwrap_opt_val(roof_obj.roof_albedo_dir_mult_fact) == pytest.approx(1.2)
-    assert "wall_specular_frac" in raw_roof
-    assert any(
-        issubclass(w.category, DeprecationWarning) and "wall_specular_frac" in str(w.message)
-        for w in caught_roof
-    )
+    # One warning, which names the line that gave the key.
+    assert [(w.category, w.filename) for w in caught_roof] == [
+        (DeprecationWarning, __file__)
+    ]
+    assert "wall_specular_frac" in str(caught_roof[0].message)
 
     raw_wall = {"roof_albedo_dir_mult_fact": 0.9, "wall_specular_frac": {"value": 0.3}}
     with warnings.catch_warnings(record=True) as caught_wall:
-        warnings.simplefilter("always", DeprecationWarning)
+        warnings.simplefilter("always")
         wall_obj = WallLayer.model_validate(raw_wall)
     assert _unwrap_opt_val(wall_obj.wall_specular_frac) == pytest.approx(0.3)
     assert "roof_albedo_dir_mult_fact" in raw_wall
-    assert any(
-        issubclass(w.category, DeprecationWarning)
-        and "roof_albedo_dir_mult_fact" in str(w.message)
-        for w in caught_wall
-    )
+    assert [(w.category, w.filename) for w in caught_wall] == [
+        (DeprecationWarning, __file__)
+    ]
+    assert "roof_albedo_dir_mult_fact" in str(caught_wall[0].message)
 
 
 def test_dev21_to_dev22_migrates_and_phase_a_normalises_cross_facet_keys(

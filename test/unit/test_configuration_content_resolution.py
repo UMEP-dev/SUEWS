@@ -9,11 +9,13 @@ from copy import deepcopy
 from functools import cache
 import itertools
 import json
+import math
 from pathlib import Path
 import re
 
 from click.testing import CliRunner
 from edited_sample import edit
+import numpy as np
 import pytest
 import yaml
 
@@ -402,6 +404,43 @@ def test_the_refusal_of_a_source_says_why(case):
     with pytest.raises(YamlUpgradeError, match=re.escape(reason)):
         resolve_document_schema(document, source)
     assert document == before
+
+
+#: The two keys that a document had before there was a label, and those that are refused.
+OLDER_KEYS = {
+    "as they were": ({"version": "2025.8.1", "config_version": "v1.0"}, []),
+    "a program that wrote the label": ({"version": "2025.10.15"}, ["version"]),
+    "neither as it was": (
+        {"version": "\u00e9t\u00e9", "config_version": "1.0"},
+        ["version", "config_version"],
+    ),
+    "a list": ({"config_version": np.array(["v1.0", "v2.0"])}, ["config_version"]),
+    "beside a label": (
+        {"schema_version": "2026.5", "version": 10**5000, "config_version": math.nan},
+        ["version", "config_version"],
+    ),
+    "beside an empty label": (
+        {"schema_version": None, "config_version": "v1.0"},
+        ["config_version"],
+    ),
+}
+
+
+@pytest.mark.parametrize("case", OLDER_KEYS)
+def test_the_validator_names_each_of_the_older_keys(case):
+    document, refused = OLDER_KEYS[case]
+    issues = [
+        issue
+        for issue in validate_config(document).errors
+        if issue.rule_id == "schema_version"
+    ]
+    assert [(issue.code, issue.yaml_path) for issue in issues] == [
+        ("document.schema_unsupported", key) for key in refused
+    ]
+    for issue in issues:
+        assert f"remove '{issue.yaml_path}' or" in issue.message
+        assert "'schema_version'" in issue.message
+        assert issue.message.isascii()
 
 
 @pytest.mark.parametrize("release", ALL)

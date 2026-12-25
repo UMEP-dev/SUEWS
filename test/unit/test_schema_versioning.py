@@ -196,7 +196,10 @@ class TestSchemaVersioning:
         assert "conductance needs numbers for g_max" in message
 
     def test_schema_cli_explicit_older_schema_stays_schema_only(self):
-        """Explicit old-target validation keeps the historical schema-only contract."""
+        """Explicit old-target validation keeps the historical schema-only contract.
+
+        By default the file is checked against the schema of its own stamp, and loaded.
+        """
         sparse_config = write_temp_sparse_schema_file("2026.5.dev5")
         # The schemas of that time describe options by code only.
         document = yaml.safe_load(sparse_config.read_text(encoding="utf-8"))
@@ -210,11 +213,13 @@ class TestSchemaVersioning:
             is_valid, errors = validate_file_against_schema(
                 sparse_config, schema_version="2026.5.dev5"
             )
+            _, by_default = validate_file_against_schema(sparse_config)
         finally:
             sparse_config.unlink()
 
         assert is_valid is True
         assert errors == []
+        assert [error.partition(":")[0] for error in by_default] == ["Model validation"]
 
     def test_validate_schema_version_warnings(self):
         """Test schema validation warnings in non-strict mode."""
@@ -867,6 +872,31 @@ def test_historical_dev16_schema_restores_day_of_year_limits():
     for name in ("startdls", "enddls"):
         written = dev16_emissions["properties"][name]["anyOf"][0]
         assert (written["ge"], written["le"]) == (1, 366)
+
+
+@pytest.mark.parametrize("include_internal", [False, True])
+def test_an_older_schema_does_not_ask_for_what_came_later(include_internal):
+    """Each of three rules on water is written into the schema from its version on."""
+    asked = {}
+    for version in (f"2026.6.dev{number}" for number in range(11, 16)):
+        schema = generate_json_schema(version, include_internal=include_internal)
+        assert schema["version"] == schema["examples"][0]["schema_version"] == version
+        defs = schema["$defs"]
+        fraction = defs["WaterDistribution"]["properties"]["to_runoff"]
+        drainage = defs["StorageDrainParams"]["properties"]
+        asked[version] = (
+            "sfr > 0" in fraction["description"],
+            "not" in defs["InitialStates"],
+            "Required and finite" in drainage["drain_coef_1"]["description"],
+            "Required and finite" in drainage["drain_coef_2"]["description"],
+        )
+    assert asked == {
+        "2026.6.dev11": (False, False, False, False),
+        "2026.6.dev12": (True, False, False, False),
+        "2026.6.dev13": (True, True, False, False),
+        "2026.6.dev14": (True, True, False, False),
+        "2026.6.dev15": (True, True, True, True),
+    }
 
 
 def test_historical_dev28_schema_restores_site_scalar_defaults():

@@ -24,7 +24,7 @@ G_SM_LIMIT = 1e-9
 
 @pytest.fixture(scope="module")
 def conductance_run(short_sample_sim):
-    """One warm day over grass for each soil moisture setting, as (SUEWS, debug)."""
+    """One January day over grass for each soil moisture setting, as (SUEWS, debug)."""
     settings = {
         (method, g_sm, S1, S2) for method in (J11, W16) for g_sm in (0.0, G_SM_LIMIT)
     }
@@ -77,9 +77,13 @@ def test_zero_response_is_the_limit_of_a_small_one(conductance_run):
 
 
 def test_w16_without_a_threshold(conductance_run):
-    """With S1 = S2 = 0 the W16 denominator is 0 and the term has a stated value."""
+    """With S1 = S2 = 0 the W16 denominator is 0 and the term has a stated value.
+
+    A response without a threshold closes the stomata at any deficit, which the
+    kernel reports and replaces by 0.0001, as it does for every negative term.
+    """
     _, no_response = conductance_run[W16, 0.0, 0.0, 0.0]
     _, closed = conductance_run[W16, 0.05, 0.0, 0.0]
 
     np.testing.assert_array_equal(no_response["g_smd"], 1.0)
-    np.testing.assert_array_equal(closed["g_smd"], 0.0)
+    np.testing.assert_allclose(closed["g_smd"], 1e-4, rtol=1e-6)

@@ -335,7 +335,7 @@ CONTAINS
          ! soil moisture deficit
          ! =======================================================================================
          ! TS 20241210: added comments to explain the numerical implications of the parameters
-         ! G_sm: soil moisture sensitivity parameter (>0) - larger values mean stronger sensitivity
+         ! G_sm: soil moisture sensitivity parameter (>= 0; 0 means no response) - larger values mean stronger sensitivity
          !       - Increase G_sm for steeper response to soil moisture changes
          !       - Decrease G_sm for more gradual response
          ! S1: parameter controlling the baseline conductance by moving the response curve up/down
@@ -502,7 +502,8 @@ CONTAINS
       ! Soil moisture function of the surface conductance, scaled to 1 at smd = 0:
       !   (1 - EXP(G_sm*(smd - sdp)))/(1 - EXP(-G_sm*sdp)), with sdp = S1/G_sm + S2.
       ! G_sm is multiplied into the brackets, so that G_sm = 0 (no response to
-      ! soil moisture) gives 1 (GH#3291). Ward et al. (2016), Eq. A5, has the same
+      ! soil moisture) gives 1 (GH#3291). For S1 = 0 that 1 is a convention: the
+      ! limit of the ratio for a small G_sm is then 1 - smd/S2. Ward et al. (2016), Eq. A5, has the same
       ! form with the wilting point deficit in place of sdp.
 
       IMPLICIT NONE
@@ -512,16 +513,16 @@ CONTAINS
       REAL(KIND(1D0)), INTENT(in) :: S1 !Related to the deficit at which conductance is zero [-]
       REAL(KIND(1D0)), INTENT(in) :: S2 !Related to the deficit at which conductance is zero [mm]
       REAL(KIND(1D0)) :: g_smd
-      REAL(KIND(1D0)) :: exponent_dry_limit !G_sm*sdp [-]
+      REAL(KIND(1D0)) :: scale_wet !Value of the unscaled function at smd = 0 [-]
 
-      exponent_dry_limit = S1 + G_sm*S2
+      scale_wet = 1 - EXP(-(S1 + G_sm*S2))
 
-      IF (exponent_dry_limit /= 0.0D0) THEN
-         g_smd = (1 - EXP(G_sm*(smd - S2) - S1))/(1 - EXP(-exponent_dry_limit))
+      IF (scale_wet /= 0.0D0) THEN
+         g_smd = (1 - EXP(G_sm*(smd - S2) - S1))/scale_wet
       ELSEIF (G_sm == 0.0D0) THEN
          g_smd = 1.0D0 ! no response to soil moisture
       ELSE
-         g_smd = 0.0D0 ! conductance is zero at any deficit
+         g_smd = -1.0D0 ! conductance is zero at any deficit: the caller warns, as for any negative value
       END IF
 
    END FUNCTION cal_g_smd_W16

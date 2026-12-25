@@ -1,0 +1,230 @@
+"""The fields and the rules say alike when a value is needed.
+
+A field of the data model says when its value is needed (``read_when`` and
+``required_when``), and the first pass over a configuration warns by it. The
+rules of the catalogue refuse a missing value by conditions of their own. Here
+all values that the fields call needed are set to null at once, and a rule has to
+ask for each of them; then all the others, and no rule may ask for one. Where the
+two differ, ``DIFFERENT`` says why. The configurations are those of the other
+validator tests, and one for each value of the options that decide most
+(``OPTIONS``).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from copy import deepcopy
+from functools import cache
+import re
+from typing import Any
+
+from edited_sample import edit, place
+import pytest
+from test_validator_rule_limits import (
+    CHANGED,
+    _configurations,  # ruff: ignore[import-private-name]
+)
+from validator_field_reads import (
+    SCHEMES,
+    _plain_context,  # ruff: ignore[import-private-name]
+)
+
+from supy.data_model.core.config import SUEWSConfig
+from supy.data_model.core.physics_families import (
+    canonical_physics_name,
+    flatten_physics_in_config,
+)
+from supy.data_model.validation.catalogue.field_paths import field_paths
+from supy.data_model.validation.catalogue.rules_core import RulesRegistry
+from supy.data_model.validation.read_conditions import (
+    _schema_leaf,  # ruff: ignore[import-private-name]
+    compile_activation_graph,
+    pattern_of,
+)
+from supy.data_model.validation.source_values import source_view
+
+pytestmark = [pytest.mark.unit, pytest.mark.contract("C-VALID")]
+
+GRAPH = compile_activation_graph()
+DAYS = ("working_day", "holiday")
+
+#: The codes by which a rule says that a value is not there.
+ABSENT = {
+    "field.missing",
+    "field.needed_by_scheme",
+    "land_cover.water_routing",
+    "profile.incomplete",
+    "soil_observation.inconsistent",
+}
+
+#: Options tried with every value: a configuration to start from, other changes to
+#: it, the option and the codes of its values.
+OPTIONS: dict[str, tuple[str, dict[str, Any], str, tuple[int, ...]]] = {
+    "emissions": (
+        "observed",
+        {"sites[0].properties.land_cover.evetr.sfr": 0.0},
+        "emissions",
+        (*range(1, 7), *(10 * ten + one for ten in range(1, 5) for one in range(1, 7))),
+    ),
+    "storage_heat_with_snow": ("spartacus", {}, "storage_heat", (0, 1, 5, 6, 7, 8)),
+    "setpoint": ("dyohm_stebbs", {}, "stebbs.setpoint", (0, 1, 2)),
+    "capacitance": ("dyohm_stebbs", {}, "stebbs.capacitance", (0, 1, 2)),
+}
+
+HINT = "null is a choice; the first pass asks whether it was meant"
+ONE_OF_TWO = "one of the two is enough, and the first pass asks for both"
+BROADER = "the rule asks for more than the run reads"
+
+#: Fields that the first pass asks for and no rule does, or the other way round:
+#: the reason, and a configuration that shows it.
+DIFFERENT: dict[str, tuple[str, str]] = {
+    "anthropogenic_emissions.{startdls,enddls}": (HINT, "observed"),
+    "irrigation.{ie_start,ie_end}": (HINT, "low_trees"),
+    "initial_states.<vegetated>.alb_id": (
+        "null stands for the albedo of the season",
+        "observed",
+    ),
+    "land_cover.<land>.storage_drain_params.{store_cap,store_max}": (
+        ONE_OF_TWO,
+        "observed",
+    ),
+    "land_cover.<vegetated>.{alpha,beta,theta}_bio_co2": (
+        "some methods refuse to run without those of an absent surface, unseen by a rule",
+        "emissions_31",
+    ),
+    "land_cover.<land>.soil_field_capacity": (
+        "the rule stops at the first fault of a site",
+        "matching_soil_layer",
+    ),
+    "land_cover.water.snowpack_limit": (BROADER, "bright_water"),
+    "initial_states.{roofs,walls}[*].tin": (BROADER, "ehc_spartacus"),
+    "initial_states.{<land>,water}.tin": (BROADER, "nothing_but_buildings"),
+}
+
+
+@cache
+def _all_configurations() -> dict[str, dict[str, Any]]:
+    """Return the configurations of the other tests and those of ``OPTIONS``."""
+    known = _configurations()
+    configs = {name: known[name] for name in {*SCHEMES, *CHANGED}}
+    # Without a storage heat method nothing says which values are needed.
+    del configs["no_storage_heat"]
+    for option, (base, changes, field, codes) in OPTIONS.items():
+        for code in codes:
+            config = edit(deepcopy(known[base]), changes)
+            value = canonical_physics_name(field.rpartition(".")[2], code)
+            assert value is not None, f"{field} has no value {code}"
+            edit(config, {f"model.physics.{field}": value})
+            configs[f"{option}_{code}"] = config
+    return configs
+
+
+def _short(path: str) -> str:
+    """Return *path* as the tables write it: without the site and the layer."""
+    path = re.sub(r"^sites\[\d+\]\.(properties\.)?", "", path)
+    return re.sub(r"\[\d+\]", "[*]", path)
+
+
+def _values(block: Any, path: str = "") -> Iterator[tuple[str, Any]]:
+    """Yield every value under *block* with its path; a day of a profile is one."""
+    items = (
+        ((f"{path}.{key}".lstrip("."), key, value) for key, value in block.items())
+        if isinstance(block, dict)
+        else ((f"{path}[{i}]", i, value) for i, value in enumerate(block))
+    )
+    for where, key, value in items:
+        if isinstance(value, dict | list) and key not in DAYS:
+            yield from _values(value, where)
+        else:
+            yield where, value
+
+
+@cache
+def _may_be_null(pattern: str) -> bool:
+    try:
+        annotation = _schema_leaf(SUEWSConfig, pattern).annotation
+    except KeyError:
+        return False
+    return type(None) in getattr(annotation, "__args__", ())
+
+
+@cache
+def _rules_for_absent_values() -> tuple[str, ...]:
+    return tuple(
+        rule_id
+        for rule_id in RulesRegistry.rules
+        if ABSENT & set(RulesRegistry.get_metadata(rule_id).codes)
+    )
+
+
+def _asked_for(config: dict[str, Any], fields: list[str]) -> set[str]:
+    """Set *fields* to null and return those that a rule asks for."""
+    config = deepcopy(config)
+    for field in fields:
+        block, key = place(config, field)
+        block[key] = None
+    context = _plain_context(config)
+    named: dict[str, set[str]] = {}
+    for rule_id in _rules_for_absent_values():
+        if RulesRegistry.get_metadata(rule_id).applies(context.view):
+            for found in RulesRegistry.rules[rule_id](context):
+                if found.code in ABSENT:
+                    words = found.message.replace("a1 to a3", "a1 a2 a3")
+                    where = named.setdefault(str(found.path), set())
+                    where.update(re.findall(r"\w+", words))
+
+    def is_named(field: str) -> bool:
+        """Say whether a rule names *field*, or a block above it and the field in words."""
+        below = field.partition("].")[2] or field
+        inner = below.removeprefix("properties.")
+        name = field.rpartition(".")[2]
+        for way in (field, below, inner, inner.removeprefix("land_cover.")):
+            if way in named:
+                return True
+            while "." in way:
+                way = way.rpartition(".")[0]
+                if name in named.get(way, ()):
+                    return True
+        return False
+
+    return {field for field in fields if is_named(field)}
+
+
+@cache
+def _differences(name: str) -> tuple[frozenset[str], frozenset[str]]:
+    """Return what the fields need and no rule asks for, and the reverse."""
+    config = _all_configurations()[name]
+    flat = deepcopy(config)
+    view = source_view(flatten_physics_in_config(flat) or flat)
+    fields: dict[bool, list[str]] = {True: [], False: []}
+    for field, value in _values(config):
+        pattern = pattern_of(field)
+        if (
+            value is not None
+            and pattern.startswith("sites.")
+            and ".ref." not in pattern
+            and pattern not in GRAPH.sources
+            and _may_be_null(pattern)
+        ):
+            needed = GRAPH.is_required(view, field)
+            assert needed is not None, f"{field} does not say whether it is needed"
+            fields[needed].append(field)
+    not_asked = set(fields[True]) - _asked_for(config, fields[True])
+    return (
+        frozenset(map(_short, not_asked)),
+        frozenset(map(_short, _asked_for(config, fields[False]))),
+    )
+
+
+@pytest.mark.parametrize("name", sorted(_all_configurations()))
+def test_fields_and_rules_ask_for_the_same_values(name):
+    known = set(field_paths(*DIFFERENT))
+    not_asked, not_needed = _differences(name)
+    assert not not_asked - known, "needed by the field, and no rule asks for it"
+    assert not not_needed - known, "a rule asks for it, and the field does not need it"
+
+
+@pytest.mark.parametrize("pattern", DIFFERENT)
+def test_a_known_difference_is_still_there(pattern):
+    differences = frozenset().union(*_differences(DIFFERENT[pattern][1]))
+    assert differences & set(field_paths(pattern)), "the two agree: remove the entry"

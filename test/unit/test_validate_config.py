@@ -1715,9 +1715,8 @@ def test_validate_passes_when_critical_physics_present(tmp_path: Path) -> None:
 def test_validate_sidecar_includes_non_error_info_messages(tmp_path: Path) -> None:
     """gh#1467: the consolidated CLI JSON sidecar carries non-error issues.
 
-    Dropping the genuinely optional ``emission_factor_co2_fuel`` (inactive under
-    the sample config's non-biogenic emissions method) makes the run succeed
-    (exit 0) while Phase A records a non-error ``A.MISSING_PARAM`` warning.
+    Dropping the two days of daylight saving, which no rule asks for, makes the run
+    succeed (exit 0) while Phase A records a non-error ``A.MISSING_PARAM`` warning.
     That informational message must appear in the JSON sidecar, not only in the
     text report. Anchored on this deterministic signal (the sample config's
     Phase B issues are environment-dependent; gh#2087 stopped Phase A from
@@ -1727,9 +1726,8 @@ def test_validate_sidecar_includes_non_error_info_messages(tmp_path: Path) -> No
 
     with _sample_yaml_path() as sample:
         data = _load_yaml(sample.read_text(encoding="utf-8"))
-    data["sites"][0]["properties"]["anthropogenic_emissions"]["co2"].pop(
-        "emission_factor_co2_fuel"
-    )
+    emissions = data["sites"][0]["properties"]["anthropogenic_emissions"]
+    del emissions["startdls"], emissions["enddls"]
 
     config_path = tmp_path / "myconfig.yml"
     _write_yaml(config_path, data)
@@ -1750,10 +1748,10 @@ def test_validate_sidecar_includes_non_error_info_messages(tmp_path: Path) -> No
     all_issues = payload["findings"]
     assert any(
         "schema_completeness" in (i["rule_id"], *(i.get("also_reported_by") or ()))
-        and "emission_factor_co2_fuel" in (i.get("yaml_path") or "")
+        and "startdls" in (i.get("yaml_path") or "")
         and i["severity"] != "ERROR"
         for i in all_issues
-    ), f"emission_factor_co2_fuel informational issue missing from sidecar: {all_issues}"
+    ), f"startdls informational issue missing from sidecar: {all_issues}"
 
     assert "temp_report" not in sidecar.read_text(encoding="utf-8")
 
@@ -1783,9 +1781,8 @@ def test_validate_sidecar_keeps_info_alongside_errors(tmp_path: Path) -> None:
 
     with _sample_yaml_path() as sample:
         data = _load_yaml(sample.read_text(encoding="utf-8"))
-    data["sites"][0]["properties"]["anthropogenic_emissions"]["co2"].pop(
-        "emission_factor_co2_fuel"
-    )  # -> schema_completeness (info/warning)
+    emissions = data["sites"][0]["properties"]["anthropogenic_emissions"]
+    del emissions["startdls"], emissions["enddls"]  # -> schema_completeness (warning)
     data["sites"][0]["properties"]["bogus_extra_param"] = 42  # -> pydantic error
 
     config_path = tmp_path / "bad.yml"
@@ -1801,7 +1798,7 @@ def test_validate_sidecar_keeps_info_alongside_errors(tmp_path: Path) -> None:
     assert any(i["rule_id"] == "pydantic_model" for i in all_issues), all_issues
     assert any(
         "schema_completeness" in (i["rule_id"], *(i.get("also_reported_by") or ()))
-        and "emission_factor_co2_fuel" in (i.get("yaml_path") or "")
+        and "startdls" in (i.get("yaml_path") or "")
         for i in all_issues
     ), all_issues
 

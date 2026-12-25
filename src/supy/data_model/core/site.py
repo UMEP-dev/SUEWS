@@ -87,8 +87,10 @@ from .profile import (
 )
 from .timezone_enum import TimezoneOffset
 from .read_when import (
-    EMISSIONS,
     EHC_SURFACE_COUPLING,
+    EMISSIONS,
+    FRONTAL_AREA_INDEX,
+    LAI_METHOD,
     NET_RADIATION,
     NON_WATER_SURFACES,
     ROUGHNESS_LENGTH_MOMENTUM,
@@ -96,7 +98,9 @@ from .read_when import (
     SNOW_USE,
     SOIL_MOISTURE,
     SPARTACUS_NET_RADIATION,
+    STEBBS_CAPACITANCE,
     STEBBS_ENABLED,
+    STEBBS_SETPOINT,
     STORAGE_HEAT,
     emissions_family,
     f32,
@@ -155,7 +159,15 @@ class Conductance(DataModelBase):
     which is critical for calculating evapotranspiration rates.
     """
 
-    model_config = ConfigDict(title="Conductance")
+    # The vegetated surfaces use it, so a site without them needs none of it.
+    model_config = ConfigDict(
+        title="Conductance",
+        json_schema_extra={
+            "required_when": read_when(
+                *(gt(land_cover_sfr(name), 0.0) for name in ("evetr", "dectr", "grass"))
+            )
+        },
+    )
 
     g_max: Optional[FlexibleRefValue(float)] = Field(
         default=None,
@@ -418,7 +430,11 @@ class Conductance(DataModelBase):
 class LAIPowerCoefficients(DataModelBase):
     """Power law coefficients for LAI calculation."""
 
-    model_config = ConfigDict(title="LAI Power Coefficients")
+    # Only the leaf area that the model works out itself follows these curves.
+    model_config = ConfigDict(
+        title="LAI Power Coefficients",
+        json_schema_extra={"required_when": read_when(is_in(LAI_METHOD, "modelled"))},
+    )
 
     # The sample's exponents lie between -1 and 0.04. Far outside that range the
     # leaf area overflows and the run stops with code 117 (gh#3115).
@@ -572,6 +588,7 @@ class LAIParams(DataModelBase):
         json_schema_extra={
             "unit": "degC",
             "display_name": "Base Temperature for Growing Degree Days",
+            "required_when": read_when(is_in(LAI_METHOD, "modelled")),
         },
     )
     gdd_full: Optional[FlexibleRefValue(float)] = Field(
@@ -583,6 +600,7 @@ class LAIParams(DataModelBase):
         json_schema_extra={
             "unit": "K d",
             "display_name": "Growing Degree Days for Full LAI",
+            "required_when": read_when(is_in(LAI_METHOD, "modelled")),
         },
     )
     base_temperature_senescence: Optional[FlexibleRefValue(float)] = Field(
@@ -591,6 +609,7 @@ class LAIParams(DataModelBase):
         json_schema_extra={
             "unit": "degC",
             "display_name": "Base Temperature for Senescence Degree Days",
+            "required_when": read_when(is_in(LAI_METHOD, "modelled")),
         },
     )
     sdd_full: Optional[FlexibleRefValue(float)] = Field(
@@ -602,6 +621,7 @@ class LAIParams(DataModelBase):
         json_schema_extra={
             "unit": "K d",
             "display_name": "Senescence Degree Days for Leaf Off",
+            "required_when": read_when(is_in(LAI_METHOD, "modelled")),
         },
     )
     lai_min: FlexibleRefValue(float) = Field(
@@ -893,10 +913,14 @@ def _enhanced_bioco2_fallback(*absent_before: str, surface: str) -> dict:
 
 
 def _bioco2_extra(unit: str, display_name: str, *alternatives: str) -> dict:
+    condition = _bioco2_read_when(*alternatives)
+    # Needed wherever it is read: some methods ask for the values of all three
+    # vegetated surfaces, those without an area included.
     return {
         "unit": unit,
         "display_name": display_name,
-        "read_when": _bioco2_read_when(*alternatives),
+        "read_when": condition,
+        "required_when": condition,
     }
 
 
@@ -1126,6 +1150,10 @@ class EvetrProperties(VegetatedSurfaceProperties):  # TODO: Move waterdist VWD h
         json_schema_extra={
             "unit": "1",
             "display_name": "Evergreen Tree Frontal Area Index",
+            "required_when": read_when([
+                gt(".sfr", 0.0),
+                is_in(FRONTAL_AREA_INDEX, "observed"),
+            ]),
         },
     )
     height_evergreen_tree: Optional[FlexibleRefValue(float)] = Field(
@@ -1222,6 +1250,10 @@ class DectrProperties(VegetatedSurfaceProperties):
         json_schema_extra={
             "unit": "1",
             "display_name": "Deciduous Tree Frontal Area Index",
+            "required_when": read_when([
+                gt(".sfr", 0.0),
+                is_in(FRONTAL_AREA_INDEX, "observed"),
+            ]),
         },
     )
     height_deciduous_tree: Optional[FlexibleRefValue(float)] = Field(
@@ -1663,6 +1695,7 @@ class SnowParams(DataModelBase):
         json_schema_extra={
             "unit": "degC",
             "display_name": "OHM Summer/Winter Threshold (Snow)",
+            "required_when": never(),  # snow keeps to one season
         },
     )
     ohm_threshold_wet_dry: Optional[FlexibleRefValue(float)] = Field(
@@ -1671,12 +1704,22 @@ class SnowParams(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "OHM Wet/Dry Threshold (Snow)",
+            "required_when": never(),  # snow keeps to one season
         },
     )
     ohm_coef: Optional[OHM_Coefficient_season_wetness] = Field(
         default_factory=_default_snow_ohm_coef,
         description="OHM coefficients for the snow surface (df_state surface index 7)",
-        json_schema_extra={"display_name": "OHM Coefficients (Snow)"},
+        json_schema_extra={
+            "display_name": "OHM Coefficients (Snow)",
+            # Snow stores heat by the coefficients of one season, where QS calls OHM.
+            "required_when_fields": {
+                **dict.fromkeys(("summer_dry", "summer_wet", "winter_dry"), never()),
+                "winter_wet": read_when(
+                    is_in(STORAGE_HEAT, "ohm", "dyohm", "stebbs", "dyohm_building")
+                ),
+            },
+        },
     )
 
     ref: Optional[Reference] = None
@@ -2078,6 +2121,16 @@ class LandCover(DataModelBase):
                 "soil_field_capacity": never(),
                 "waterdist": never(),
             },
+            # Water does not drain, and there is no soil below it.
+            "required_when_fields": dict.fromkeys(
+                (
+                    "storage_drain_params",
+                    "soil_depth",
+                    "soil_store_capacity",
+                    "saturated_hydraulic_conductivity",
+                ),
+                never(),
+            ),
         },
     )
 
@@ -2146,6 +2199,30 @@ class LandCover(DataModelBase):
 
         # Return reconstructed instance
         return cls(**params)
+
+
+_WINDOW_TO_WALL = "sites.*.properties.building_archetype.ratio_window_to_wall"
+
+
+def _has_windows() -> dict:
+    """A window value is needed unless the walls have no window at all."""
+    return read_when(gt(_WINDOW_TO_WALL, 0.0))
+
+
+def _has_walls(*, or_parameterised: bool = False) -> dict:
+    """A wall value is needed unless the walls are all window.
+
+    With *or_parameterised*, the parameterised heat capacity needs it even then.
+    """
+    walls = lt(_WINDOW_TO_WALL, 1.0)
+    if or_parameterised:
+        return read_when(walls, is_in(STEBBS_CAPACITANCE, "parameterise"))
+    return read_when(walls)
+
+
+def _parameterised_capacitance() -> dict:
+    """An outer layer value is needed to work out the split of the heat capacity."""
+    return read_when(is_in(STEBBS_CAPACITANCE, "parameterise"))
 
 
 class ArchetypeProperties(DataModelBase):
@@ -2239,7 +2316,11 @@ class ArchetypeProperties(DataModelBase):
     thickness_wall: Optional[FlexibleRefValue(float)] = Field(
         default=0.2,
         description="Thickness of external wall [m]",
-        json_schema_extra={"unit": "m", "display_name": "Wall Thickness"},
+        json_schema_extra={
+            "unit": "m",
+            "display_name": "Wall Thickness",
+            "required_when": _has_walls(or_parameterised=True),
+        },
         gt=0.0,
     )
     conductivity_wall: Optional[FlexibleRefValue(float)] = Field(
@@ -2248,24 +2329,34 @@ class ArchetypeProperties(DataModelBase):
         json_schema_extra={
             "unit": "W m-1 K-1",
             "display_name": "Wall Effective Conductivity",
+            "required_when": _has_walls(),
         },
         gt=0.0,
     )
     density_wall: Optional[FlexibleRefValue(float)] = Field(
         default=1600.0,
         description="Effective density of the walls [kg m-3]",
-        json_schema_extra={"unit": "kg m-3", "display_name": "Wall Density"},
+        json_schema_extra={
+            "unit": "kg m-3",
+            "display_name": "Wall Density",
+            "required_when": _has_walls(or_parameterised=True),
+        },
         gt=0.0,
     )
     specific_heat_capacity_wall: Optional[FlexibleRefValue(float)] = Field(
         default=850.0,
         description="Effective specific heat capacity of walls [J kg-1 K-1]",
         gt=0.0,
+        json_schema_extra={"required_when": _has_walls(or_parameterised=True)},
     )
     thickness_wall_outer: Optional[FlexibleRefValue(float)] = Field(
         default=20.0,
         description="Thickness of layers external to insulation in external wall [m]",
-        json_schema_extra={"unit": "m", "display_name": "Wall External Thickness"},
+        json_schema_extra={
+            "unit": "m",
+            "display_name": "Wall External Thickness",
+            "required_when": _parameterised_capacitance(),
+        },
         gt=0.0,
     )
     conductivity_wall_outer: Optional[FlexibleRefValue(float)] = Field(
@@ -2274,13 +2365,18 @@ class ArchetypeProperties(DataModelBase):
         json_schema_extra={
             "unit": "W m-1 K-1",
             "display_name": "Wall External Effective Conductivity",
+            "required_when": _parameterised_capacitance(),
         },
         gt=0.0,
     )
     density_wall_outer: Optional[FlexibleRefValue(float)] = Field(
         default=1600.0,
         description="Effective density of layers external to insulation in the walls [kg m-3]",
-        json_schema_extra={"unit": "kg m-3", "display_name": "Wall External Density"},
+        json_schema_extra={
+            "unit": "kg m-3",
+            "display_name": "Wall External Density",
+            "required_when": _parameterised_capacitance(),
+        },
         gt=0.0,
     )
     specific_heat_capacity_wall_outer: Optional[FlexibleRefValue(float)] = Field(
@@ -2289,6 +2385,7 @@ class ArchetypeProperties(DataModelBase):
         json_schema_extra={
             "unit": "J kg-1 K-1",
             "display_name": "Wall External Specific Heat",
+            "required_when": _parameterised_capacitance(),
         },
         gt=0.0,
     )
@@ -2308,6 +2405,7 @@ class ArchetypeProperties(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Wall External Emissivity",
+            "required_when": _has_walls(),
         },
         ge=0.0,
         le=1.0,
@@ -2318,6 +2416,7 @@ class ArchetypeProperties(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Wall Internal Emissivity",
+            "required_when": _has_walls(),
         },
         ge=0.0,
         le=1.0,
@@ -2328,6 +2427,7 @@ class ArchetypeProperties(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Wall Transmissivity",
+            "required_when": _has_walls(),
         },
         ge=0.0,
         lt=1.0,
@@ -2338,6 +2438,7 @@ class ArchetypeProperties(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Wall Absorptivity",
+            "required_when": _has_walls(),
         },
         gt=0.0,
         le=1.0,
@@ -2348,6 +2449,7 @@ class ArchetypeProperties(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Wall Reflectivity",
+            "required_when": _has_walls(),
         },
         ge=0.0,
         lt=1.0,
@@ -2381,7 +2483,11 @@ class ArchetypeProperties(DataModelBase):
     thickness_roof_outer: Optional[FlexibleRefValue(float)] = Field(
         default=20.0,
         description="Thickness of layers external to insulation in roof [m]",
-        json_schema_extra={"unit": "m", "display_name": "Roof External Thickness"},
+        json_schema_extra={
+            "unit": "m",
+            "display_name": "Roof External Thickness",
+            "required_when": _parameterised_capacitance(),
+        },
         gt=0.0,
     )
     conductivity_roof_outer: Optional[FlexibleRefValue(float)] = Field(
@@ -2390,13 +2496,18 @@ class ArchetypeProperties(DataModelBase):
         json_schema_extra={
             "unit": "W m-1 K-1",
             "display_name": "Roof External Effective Conductivity",
+            "required_when": _parameterised_capacitance(),
         },
         gt=0.0,
     )
     density_roof_outer: Optional[FlexibleRefValue(float)] = Field(
         default=1600.0,
         description="Effective density of layers external to insulation in the roof [kg m-3]",
-        json_schema_extra={"unit": "kg m-3", "display_name": "Roof External Density"},
+        json_schema_extra={
+            "unit": "kg m-3",
+            "display_name": "Roof External Density",
+            "required_when": _parameterised_capacitance(),
+        },
         gt=0.0,
     )
     specific_heat_capacity_roof_outer: Optional[FlexibleRefValue(float)] = Field(
@@ -2405,6 +2516,7 @@ class ArchetypeProperties(DataModelBase):
         json_schema_extra={
             "unit": "J kg-1 K-1",
             "display_name": "Roof External Specific Heat",
+            "required_when": _parameterised_capacitance(),
         },
         gt=0.0,
     )
@@ -2414,6 +2526,7 @@ class ArchetypeProperties(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Roof Outer Capacity Fraction",
+            "required_when": read_when(is_in(STEBBS_CAPACITANCE, "provided")),
         },
         gt=0.0,
         lt=1.0,
@@ -2501,7 +2614,11 @@ class ArchetypeProperties(DataModelBase):
     thickness_window: Optional[FlexibleRefValue(float)] = Field(
         default=0.015,
         description="Window thickness [m]",
-        json_schema_extra={"unit": "m", "display_name": "Window Thickness"},
+        json_schema_extra={
+            "unit": "m",
+            "display_name": "Window Thickness",
+            "required_when": _has_windows(),
+        },
         gt=0.0,
     )
     conductivity_window: Optional[FlexibleRefValue(float)] = Field(
@@ -2510,13 +2627,18 @@ class ArchetypeProperties(DataModelBase):
         json_schema_extra={
             "unit": "W m-1 K-1",
             "display_name": "Window Effective Conductivity",
+            "required_when": _has_windows(),
         },
         gt=0.0,
     )
     density_window: Optional[FlexibleRefValue(float)] = Field(
         default=2500.0,
         description="Effective density of the windows [kg m-3]",
-        json_schema_extra={"unit": "kg m-3", "display_name": "Window Density"},
+        json_schema_extra={
+            "unit": "kg m-3",
+            "display_name": "Window Density",
+            "required_when": _has_windows(),
+        },
         gt=0.0,
     )
     specific_heat_capacity_window: Optional[FlexibleRefValue(float)] = Field(
@@ -2525,6 +2647,7 @@ class ArchetypeProperties(DataModelBase):
         json_schema_extra={
             "unit": "J kg-1 K-1",
             "display_name": "Window Specific Heat",
+            "required_when": _has_windows(),
         },
         gt=0.0,
     )
@@ -2534,6 +2657,7 @@ class ArchetypeProperties(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Window External Emissivity",
+            "required_when": _has_windows(),
         },
         ge=0.0,
         le=1.0,
@@ -2544,6 +2668,7 @@ class ArchetypeProperties(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Window Internal Emissivity",
+            "required_when": _has_windows(),
         },
         ge=0.0,
         le=1.0,
@@ -2554,6 +2679,7 @@ class ArchetypeProperties(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Window Transmissivity",
+            "required_when": _has_windows(),
         },
         ge=0.0,
         lt=1.0,
@@ -2564,6 +2690,7 @@ class ArchetypeProperties(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Window Absorptivity",
+            "required_when": _has_windows(),
         },
         gt=0.0,
         le=1.0,
@@ -2574,6 +2701,7 @@ class ArchetypeProperties(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Window Reflectivity",
+            "required_when": _has_windows(),
         },
         ge=0.0,
         lt=1.0,
@@ -2631,6 +2759,7 @@ class ArchetypeProperties(DataModelBase):
         json_schema_extra={
             "unit": "degC",
             "display_name": "Heating Setpoint Temperature",
+            "required_when": read_when(is_in(STEBBS_SETPOINT, "constant", "dependent")),
         },
         lt=30.0,
     )
@@ -2640,6 +2769,7 @@ class ArchetypeProperties(DataModelBase):
         json_schema_extra={
             "unit": "degC",
             "display_name": "Cooling Setpoint Temperature",
+            "required_when": read_when(is_in(STEBBS_SETPOINT, "constant", "dependent")),
         },
         gt=15.0,
     )
@@ -2649,6 +2779,7 @@ class ArchetypeProperties(DataModelBase):
         json_schema_extra={
             "unit": "degC",
             "display_name": "Heating setpoint temperature profile",
+            "required_when": read_when(is_in(STEBBS_SETPOINT, "scheduled")),
         },
     )
     profile_setpoint_temperature_cooling_air: Optional[CoolingSetpointProfile] = Field(
@@ -2657,6 +2788,7 @@ class ArchetypeProperties(DataModelBase):
         json_schema_extra={
             "unit": "degC",
             "display_name": "Cooling setpoint temperature profile",
+            "required_when": read_when(is_in(STEBBS_SETPOINT, "scheduled")),
         },
     )
     profile_metabolism: Optional[TenMinuteProfile] = Field(
@@ -3191,6 +3323,7 @@ class StebbsProperties(DataModelBase):
             "display_name": "Wall Internal Convection Coefficient",
             "default_description": "Default value calculated from the CIBSE GUIDE A, Table 3.47, Page 176",
             "range_description": "Value must be greater than zero.",
+            "required_when": _has_walls(),
         },
         gt=0.0,
     )
@@ -3229,6 +3362,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "W m-2 K-1",
             "display_name": "Window Internal Convection Coefficient",
+            "required_when": _has_windows(),
         },
         gt=0.0,
     )
@@ -3238,6 +3372,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "W m-2 K-1",
             "display_name": "Wall External Convection Coefficient",
+            "required_when": _has_walls(),
         },
         gt=0.0,
     )
@@ -3256,6 +3391,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "W m-2 K-1",
             "display_name": "Window External Convection Coefficient",
+            "required_when": _has_windows(),
         },
         gt=0.0,
     )
@@ -3322,6 +3458,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Internal Shading Reduction Factor",
+            "required_when": read_when(is_in(".internal_shading", 1, 2)),
         },
         ge=0.0,
         le=1.0,
@@ -3334,6 +3471,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "degC",
             "display_name": "Internal Shading Temperature Threshold",
+            "required_when": read_when(is_in(".internal_shading", 2)),
         },
         gt=-C2K,
     )
@@ -3346,6 +3484,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "W m-2",
             "display_name": "Internal Shading Radiation Threshold",
+            "required_when": read_when(is_in(".internal_shading", 2)),
         },
         ge=0.0,
     )
@@ -3355,6 +3494,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "lx",
             "display_name": "Lighting Illuminance Threshold",
+            "required_when": read_when(is_in(".daylight_control", 1)),
         },
         ge=0.0,
     )

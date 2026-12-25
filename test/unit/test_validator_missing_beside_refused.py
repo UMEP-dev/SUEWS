@@ -81,22 +81,10 @@ def test_a_value_under_its_outdated_name_is_not_a_missing_one(value: object) -> 
     assert [found[0] for found in _reported(edits, current)] == ["WARNING"]
 
 
-@pytest.mark.parametrize(
-    "edits",
-    [
-        pytest.param(
-            {
-                f"{COVER}.bldgs.sfr": 0.0,
-                f"{COVER}.paved.sfr": 0.81,
-                HEIGHT: ...,
-                **UNKNOWN_NAME,
-            },
-            id="no buildings",
-        ),
-    ],
-)
-def test_a_height_not_known_to_be_needed_stays_a_warning(edits: Edits) -> None:
-    assert [found[0] for found in _reported(edits, HEIGHT)] == ["WARNING"]
+def test_a_height_without_buildings_is_not_missing() -> None:
+    no_buildings = {f"{COVER}.bldgs.sfr": 0.0, f"{COVER}.paved.sfr": 0.81}
+
+    assert not _reported({**no_buildings, HEIGHT: ..., **UNKNOWN_NAME}, HEIGHT)
 
 
 TREE_HEIGHT = f"{COVER}.dectr.height_deciduous_tree"

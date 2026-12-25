@@ -39,8 +39,11 @@ from .read_when import (
     EHC_SURFACE_COUPLING,
     NET_RADIATION,
     SPARTACUS_NET_RADIATION,
+    SNOW_USE,
     STORAGE_HEAT,
+    gt,
     is_in,
+    land_cover_sfr,
     never,
     read_when,
 )
@@ -1333,11 +1336,28 @@ def _facet_state_fields() -> dict:
             is_in(STORAGE_HEAT, "ehc"),
             is_in(EHC_SURFACE_COUPLING, "explicit"),
         ]),
-        **{name: never() for name in _FACET_UNREAD_SNOW_STATES},
+        **{name: never() for name in _SNOW_STATES},
     }
 
 
-_FACET_UNREAD_SNOW_STATES = ("snowfrac", "snowpack", "icefrac", "snowwater", "snowdens")
+_SNOW_STATES = ("snowfrac", "snowpack", "icefrac", "snowwater", "snowdens")
+
+
+def _surface_state(display_name: str, surface: str) -> dict:
+    """Describe the starting state of one surface.
+
+    The soil store and the inner temperature are needed only if the surface has
+    an area. The other values are asked for on every surface.
+    """
+    present = gt(land_cover_sfr(surface), 0.0)
+    return {
+        "display_name": display_name,
+        "required_when_fields": {
+            "soilstore": read_when(present),
+            "tin": read_when([present, is_in(STORAGE_HEAT, "ehc")]),
+            **dict.fromkeys(_SNOW_STATES, read_when(is_in(SNOW_USE, "enabled"))),
+        },
+    }
 
 
 class InitialStates(DataModelBase):
@@ -1379,7 +1399,11 @@ class InitialStates(DataModelBase):
 
     snowalb: FlexibleRefValue(float) = Field(
         description="Snow albedo at the start of the model run",
-        json_schema_extra={"unit": "1", "display_name": "Snow Albedo"},
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "Snow Albedo",
+            "required_when": read_when(is_in(SNOW_USE, "enabled")),
+        },
         default=0.5,
         ge=0,
         le=1,
@@ -1388,37 +1412,37 @@ class InitialStates(DataModelBase):
     paved: InitialStatePaved = Field(
         default_factory=InitialStatePaved,
         description="Initial states for paved surfaces",
-        json_schema_extra={"display_name": "Paved"},
+        json_schema_extra=_surface_state("Paved", "paved"),
     )
     bldgs: InitialStateBldgs = Field(
         default_factory=InitialStateBldgs,
         description="Initial states for building surfaces",
-        json_schema_extra={"display_name": "Buildings"},
+        json_schema_extra=_surface_state("Buildings", "bldgs"),
     )
     evetr: InitialStateEvetr = Field(
         default_factory=InitialStateEvetr,
         description="Initial states for evergreen tree surfaces",
-        json_schema_extra={"display_name": "Evergreen Trees"},
+        json_schema_extra=_surface_state("Evergreen Trees", "evetr"),
     )
     dectr: InitialStateDectr = Field(
         default_factory=InitialStateDectr,
         description="Initial states for deciduous tree surfaces",
-        json_schema_extra={"display_name": "Deciduous Trees"},
+        json_schema_extra=_surface_state("Deciduous Trees", "dectr"),
     )
     grass: InitialStateGrass = Field(
         default_factory=InitialStateGrass,
         description="Initial states for grass surfaces",
-        json_schema_extra={"display_name": "Grass"},
+        json_schema_extra=_surface_state("Grass", "grass"),
     )
     bsoil: InitialStateBsoil = Field(
         default_factory=InitialStateBsoil,
         description="Initial states for bare soil surfaces",
-        json_schema_extra={"display_name": "Bare Soil"},
+        json_schema_extra=_surface_state("Bare Soil", "bsoil"),
     )
     water: InitialStateWater = Field(
         default_factory=InitialStateWater,
         description="Initial states for water surfaces",
-        json_schema_extra={"display_name": "Water"},
+        json_schema_extra=_surface_state("Water", "water"),
     )
     roofs: Optional[List[SurfaceInitialState]] = Field(
         default=[

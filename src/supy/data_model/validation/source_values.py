@@ -40,7 +40,7 @@ from typing import Any
 from pydantic import BaseModel, ValidationError
 from pydantic_core import PydanticUndefined
 
-from ..core.type import RefValue
+from ..core.type import _STEBBS_ACTIVE_CONTEXT, RefValue
 from .read_conditions import compile_activation_graph
 
 __all__ = ["NLAYER", "REFUSED", "read_source", "source_view"]
@@ -106,6 +106,9 @@ def _is_cacheable_scalar(val: Any) -> bool:
 
 def _read_source_uncached(pattern: str, raw: Any) -> Any:
     (parent, block), (owner, name) = _holders(pattern)
+    # The block holds this one value, so its class must not ask for the STEBBS
+    # inputs that go with it.
+    alone = _STEBBS_ACTIVE_CONTEXT.set(False)
     try:
         held = owner.__pydantic_validator__.validate_assignment(
             owner.model_construct(), name, raw
@@ -115,6 +118,8 @@ def _read_source_uncached(pattern: str, raw: Any) -> Any:
         )
     except ValidationError:
         return REFUSED
+    finally:
+        _STEBBS_ACTIVE_CONTEXT.reset(alone)
     value = getattr(held, name)
     return value.value if isinstance(value, RefValue) else value
 

@@ -46,7 +46,8 @@ Other presence is evaluated after model defaults (gh#2686): the structure pre-ch
 missing/null value only when it is read AND required by the schema. A field's
 ``required_when`` narrows its read condition; when omitted it defaults to
 ``read_when``. ``required_when_fields`` narrows children at a particular model
-position, using the same condition vocabulary as ``read_when_fields``.
+position, using the same condition vocabulary as ``read_when_fields``. Set on a
+class, ``required_when`` is the default for its fields, as ``read_when`` is.
 Parent requirements also apply to children. Neither declaration changes model
 reads, accepted YAML types, or defaults. Unknown activation is not True.
 
@@ -54,7 +55,8 @@ The reference is the model source, not the validator. The
 validator's in-memory engine and its Phase A pre-check keep predicates of
 their own; ``test/unit/test_read_conditions.py`` compares the declarations
 with the engine's and names each place where the source and the engine
-differ, with the source lines.
+differ, with the source lines. ``test/unit/test_fields_and_rules_agree.py``
+compares them with the rules that refuse a missing value.
 
 Stored form (plain data, no callables)::
 
@@ -120,15 +122,28 @@ STORAGE_HEAT = "model.physics.storage_heat"
 NET_RADIATION = "model.physics.net_radiation"
 EHC_SURFACE_COUPLING = "model.physics.ehc_surface_coupling"
 STEBBS_ENABLED = "model.physics.stebbs.enabled"
+STEBBS_CAPACITANCE = "model.physics.stebbs.capacitance"
+STEBBS_SETPOINT = "model.physics.stebbs.setpoint"
 SNOW_USE = "model.physics.snow_use"
+LAI_METHOD = "model.physics.laimethod"
 SOIL_MOISTURE = "model.physics.soil_moisture"
 EMISSIONS = "model.physics.emissions"
 WATER_USE = "model.physics.water_use"
 ROUGHNESS_LENGTH_MOMENTUM = "model.physics.roughness_length_momentum"
+FRONTAL_AREA_INDEX = "model.physics.frontal_area_index"
 ROUGHNESS_SUBLAYER = "model.physics.roughness_sublayer"
 
 # Net radiation methods that run SPARTACUS (codes above 1000).
 SPARTACUS_NET_RADIATION = ("ldown_ss_observed", "ldown_ss_cloud", "ldown_ss_air")
+
+
+def _emissions_names(wanted) -> tuple[str, ...]:
+    """Names of the emissions methods whose code satisfies *wanted*.
+
+    Taken from the switch's own name table, so a code added there is included.
+    """
+    names = ((code, canonical_physics_name("emissions", code)) for code in range(100))
+    return tuple(name for code, name in names if name is not None and wanted(code))
 
 
 def emissions_family(*families: int) -> tuple[str, ...]:
@@ -136,14 +151,22 @@ def emissions_family(*families: int) -> tuple[str, ...]:
 
     Family 1 is the rectangular-hyperbola biogenic CO2 methods (11-16), 2 and
     3 the local and general Bellucco methods, 4 the conductance methods.
-    Taken from the switch's own name table, so a code added there is included.
     """
-    names = []
-    for code in range(10, 100):
-        name = canonical_physics_name("emissions", code)
-        if name is not None and code // 10 in families:
-            names.append(name)
-    return tuple(names)
+    return _emissions_names(lambda code: code // 10 in families)
+
+
+def emissions_heat(*digits: int) -> tuple[str, ...]:
+    """Names of the emissions methods that take their heat from one of *digits*.
+
+    The units digit of the code names the heat method: 1 to 3 the temperature
+    based ones, 4 to 6 the same three with traffic and buildings in detail.
+    """
+    return _emissions_names(lambda code: code % 10 in digits)
+
+
+# Methods with traffic and buildings in detail, and methods that model CO2.
+EMISSIONS_DETAILED = emissions_heat(4, 5, 6)
+EMISSIONS_CO2 = emissions_family(1, 2, 3, 4)
 
 
 NON_WATER_SURFACES = ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil")

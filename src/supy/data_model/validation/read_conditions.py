@@ -22,7 +22,7 @@ from functools import cache, lru_cache
 import math
 import re
 import types
-from typing import Annotated, Any, Union, get_args, get_origin
+from typing import Annotated, Any, Literal, Union, get_args, get_origin
 
 from pydantic import BaseModel
 
@@ -144,7 +144,14 @@ def _leaf_kind(annotation: Any) -> tuple[str, type[Enum] | None]:
             return "enum", arm
     if any(arm is bool for arm in arms):
         return "bool", None
-    if any(arm in {int, float} for arm in arms):
+    if any(
+        arm in {int, float}
+        or (
+            get_origin(arm) is Literal
+            and all(type(value) in {int, float} for value in get_args(arm))
+        )
+        for arm in arms
+    ):
         return "number", None
     return "other", None
 
@@ -216,6 +223,7 @@ class ClassDeclarations:
     authored: dict[str, tuple]
     required: dict[str, tuple]
     required_children: dict[str, dict[str, tuple]]
+    required_default: tuple | None = None
 
 
 def _extra(info: Any) -> Mapping[str, Any]:
@@ -287,6 +295,11 @@ def compile_class(cls: type[BaseModel]) -> ClassDeclarations:
     default = None
     if isinstance(class_extra, Mapping) and READ_WHEN_KEY in class_extra:
         default = _parse(class_extra[READ_WHEN_KEY], _where(cls, None))
+    required_default = None
+    if isinstance(class_extra, Mapping) and REQUIRED_WHEN_KEY in class_extra:
+        required_default = _parse(
+            class_extra[REQUIRED_WHEN_KEY], f"{_where(cls, None)}.required_when"
+        )
     fields: dict[str, tuple] = {}
     overrides: dict[str, dict[str, tuple]] = {}
     authored: dict[str, tuple] = {}
@@ -324,7 +337,15 @@ def compile_class(cls: type[BaseModel]) -> ClassDeclarations:
                         f"{where}: redefines a field whose base class declares {key} "
                         f"for {dropped}; declare those entries on this field too"
                     )
-    return ClassDeclarations(default, fields, overrides, authored, required, required_children)
+    return ClassDeclarations(
+        default,
+        fields,
+        overrides,
+        authored,
+        required,
+        required_children,
+        required_default,
+    )
 
 
 # --- resolving paths and values against the schema -----------------------
@@ -672,9 +693,10 @@ def _walk(
             cond = _and(cond, extra)
         path = f"{owner_path}{'.' if owner_path else ''}{name}"
         presence = _and(cond, requirements[owner_path])
-        if name in decl.required:
+        required = decl.required.get(name, decl.required_default)
+        if required is not None:
             presence = _and(presence, _resolve(
-                root, decl.required[name], owner_path, f"{where}.required_when"
+                root, required, owner_path, f"{where}.required_when"
             ))
         presence = _and(presence, requirements.get((owner_path, name), ALWAYS))
         nodes[path] = FieldNode(

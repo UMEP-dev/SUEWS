@@ -21,9 +21,9 @@ This module contains:
 - ``CO2_POINT_SOURCE_REQUIRED`` and the ``CO2_POINT_SOURCE_METHOD_*``
   constants, the CO2 point source demanded whenever the emissions method adds
   it to the CO2 flux.
-- ``CO2_*``, ``HEAT_METABOLISM_SCALARS`` and ``OHM_COEF_*``, the anthropogenic CO2 scalars and land-cover OHM
-  coefficients with the methods that read them (gh#2309), described in
-  ``DOC_REQUIRED_WHEN``.
+- ``CO2_*``, ``HEAT_METABOLISM_SCALARS`` and ``OHM_COEF_*``, the anthropogenic
+  CO2 scalars and land-cover OHM coefficients with the methods that read them
+  (gh#2309), described in ``DOC_REQUIRED_WHEN``.
 - The scheme-gated tables for the biogenic CO2 parameters
   (``BIOGENIC_CO2_*``), the modelled-LAI power coefficients
   (``LAI_POWER_REQUIRED``) and the land-cover OHM thresholds (``OHM_*``),

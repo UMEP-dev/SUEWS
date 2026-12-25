@@ -321,3 +321,31 @@ def test_an_open_need_is_held_back_and_a_missing_one_does_not_apply(
     assert (record["status"], tuple(record.get("blocked_by") or ())) == (
         _NOT_NEEDED if expected is None else ("blocked", (f"model.physics.{expected}",))
     )
+
+
+def _records(config) -> dict:
+    report = validate_config(config).to_dict()
+    return {record["rule_id"]: record for record in report["rule_evaluations"]}
+
+
+def test_sites_without_a_list_leave_every_need_open() -> None:
+    config = sample_with({
+        "model.physics.snow": "enabled",
+        "model.physics.emissions": 45,
+    })
+    config["sites"] = config["sites"][0]
+    records = _records(config)
+    found = {
+        name: records[name]["status"]
+        for name, meta in RulesRegistry.rule_metadata.items()
+        if meta.needs
+    }
+    assert len(found) >= 6 and "not_applicable" not in found.values()
+    assert records["snow_engine_inputs_present"]["blocked_by"] == ["sites"]
+
+
+def test_a_need_of_a_later_site_only_is_reported() -> None:
+    config = sample_with(_NO_PLANTS)
+    second = sample_with({"sites[0].properties.conductance.g_max": None})["sites"][0]
+    config["sites"].append({**second, "gridiv": 2})
+    assert _records(config)["conductance_parameters_present"]["issue_count"] == 1

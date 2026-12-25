@@ -1055,8 +1055,12 @@ def _any_valid_switch_on(
 def _none_needed(patterns: Sequence[str], inspection: SwitchInspection) -> bool:
     """Return whether the run needs no value at any of *patterns*, at any site.
 
-    False where that is open: what the rule waits for then says why.
+    False where that is open: what the rule waits for then says why. Sites that
+    are not written as a list leave every need open.
     """
+    source = inspection.src_view
+    if isinstance(source, Mapping) and isinstance(source.get("sites"), Mapping):
+        return False
     graph = compile_activation_graph()
     return all(
         graph.is_required(inspection.src_view, _concrete_source_path(pattern, site_idx))

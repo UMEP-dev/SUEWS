@@ -345,9 +345,10 @@ such runs change even if you write every old value. To repeat an earlier run
 exactly, use the earlier SUEWS version. What is different:
 
 - A roof or wall drains at the rate set by
-  ``land_cover.bldgs.storage_drain_params``. Earlier versions removed a fixed
-  share of its water in every time step, so building evaporation grew with the
-  length of the step.
+  ``land_cover.bldgs.storage_drain_params``. The water first fills the soil store
+  of that roof or wall, if it has one, and the rest runs off. Earlier versions
+  removed a fixed share of its water in every time step, so building evaporation
+  grew with the length of the step.
 - Water running off a roof leaves the building and no longer wets the walls. The
   walls now receive no water at all and only lose what they start with.
 - ``state_limit`` of a roof or wall no longer affects the results.
@@ -356,9 +357,10 @@ exactly, use the earlier SUEWS version. What is different:
 With the values of the current sample, these changes lower the evaporation from
 buildings over the year by 19 % at a 5-minute step and by 80 % at a one-hour step.
 
-Check that ``storage_drain_params`` gives ``drain_eq`` as 1, 2 or 3. If it is left
-out or has any other number, the roofs do not drain and evaporation becomes far
-too high. ``suews validate`` does not warn about it.
+Check that ``land_cover.bldgs.storage_drain_params`` gives ``drain_eq`` as 1, 2 or
+3, with ``drain_coef_1`` and ``drain_coef_2``; the sample uses 3, 10 and 3. If
+``drain_eq`` is left out or has any other number, the roofs do not drain and
+evaporation becomes far too high. ``suews validate`` does not warn about it.
 
 The migration changes the version label and none of these values, so check your
 file:
@@ -378,7 +380,7 @@ file:
   warns if a value under ``land_cover.bldgs`` differs from the area-weighted mean
   of the roofs and walls, because the fluxes do not use it. Delete the values from
   the roofs and walls to use the building value, or change the building value to
-  the mean.
+  the mean. For ``state_limit`` this makes no difference to the results.
 - **The file was made from an earlier sample configuration**: its roofs and
   walls carry placeholders without a source, 5 mm for ``state_limit`` and for
   ``wet_threshold`` and 120 mm for ``soil_store_capacity``. SUEWS keeps them

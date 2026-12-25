@@ -356,6 +356,20 @@ CASES: dict[
             "model.physics.emissions", "active_scheme_nulls", "hourly_profile_complete"
         ),
     ),
+    "the water use": (
+        (
+            _set("model.physics.water_use", "bad"),
+            NULL_MONDAY,
+            _set(f"{HEAT}.baset_cooling.working_day", None),
+        ),
+        [("active_scheme_nulls", f"{HEAT}.baset_cooling.working_day")],
+        _held(
+            "model.physics.water_use",
+            "active_scheme_nulls",
+            "hourly_profile_complete",
+            "irrigation_engine_inputs_present",
+        ),
+    ),
     "one day of one profile": (
         (
             _set(f"{HEAT}.baset_cooling.working_day", "bad"),

@@ -21,7 +21,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from ...core.field_names import spellings_of
-from ...core.type import resolve_emissions_code
+from ...core.type import is_finite_real_number, resolve_emissions_code
 from ..core.yaml_helpers import get_ref_or_bare
 from ..pipeline.document import unwrap_entry
 from ..read_conditions import absent_field_code
@@ -44,7 +44,7 @@ from ..rules.typed_view import (
 from .field_paths import field_paths, property_paths
 from .land_cover_rules import drain_equation
 from .rules_core import RulesRegistry, ValidationResult
-from .waiting import per_surface, what_decides
+from .waiting import per_site, per_surface, what_decides
 
 _SWITCHES = (
     "model.physics.emissions",
@@ -229,6 +229,15 @@ _NULLS = {
     }.items()
     for path in paths
 }
+#: The pair of the plants that may stand in for evergreen trees in the CO2 model,
+#: and the values that decide whether they do.
+_STAND_INS = frozenset(
+    property_paths("land_cover.{dectr,grass}.{alpha_enh_bioco2,beta_enh_bioco2}")
+)
+_DECIDE_STAND_IN = property_paths(
+    "land_cover.<vegetated>.{alpha_bio_co2,beta_bio_co2,theta_bio_co2}",
+    "land_cover.evetr.{alpha_enh_bioco2,beta_enh_bioco2}",
+)
 
 
 def _is_null(site, path: str) -> bool:
@@ -256,8 +265,8 @@ def _has_all_coefficients(site) -> bool:
 
     def is_given(surface: str, name: str, default: float | None = None) -> bool:
         props = surface_properties(site, surface) or {}
-        value = get_ref_or_bare(props, name, default)
-        return value is not None and model_number(value) != _MISSING
+        number = model_number(get_ref_or_bare(props, name, default))
+        return is_finite_real_number(number) and number != _MISSING
 
     return all(
         is_given(surface, name)
@@ -267,6 +276,17 @@ def _has_all_coefficients(site) -> bool:
         is_given(BIOGENIC_CO2_ENH_SURFACE, name, default=0.0)
         for name in BIOGENIC_CO2_ENH_FIELDS
     )
+
+
+def _wait_for_stand_in(site, _view: TypedConfigView):
+    if any(_is_null(site, path) for path in _STAND_INS):
+        yield "stand_in", _DECIDE_STAND_IN
+
+
+def _wait_for(view: TypedConfigView):
+    """Wait for what decides whether the nulls of *view* are read."""
+    yield from what_decides(_NULLS, reported=_is_null)(view)
+    yield from per_site(_wait_for_stand_in)(view)
 
 
 def _null_words(path: str, physics: Mapping[str, Any]) -> tuple[str, str]:
@@ -325,7 +345,7 @@ def _null_words(path: str, physics: Mapping[str, Any]) -> tuple[str, str]:
         ),
     ),
     needs=_NULLS,
-    waits_for=what_decides(_NULLS, reported=_is_null),
+    waits_for=_wait_for,
     switch_paths=_SWITCHES,
     when_description="always",
     level="run_ready",
@@ -355,19 +375,13 @@ def validate_active_scheme_nulls(context) -> list[ValidationResult]:
     view = _view(context)
     results: list[ValidationResult] = []
     for site in view.sites:
+        in_doubt = (site.index, "stand_in") in context.blocked_instances
         for pattern, category in _NULLS.items():
             field = pattern.removeprefix(_PROPERTIES)
             path = f"sites[{site.index}].properties.{field}"
-            surface, _, name = field.removeprefix("land_cover.").partition(".")
-            if (
-                not _is_null(site, pattern)
-                or not context.needs(path)
-                or (
-                    name in BIOGENIC_CO2_ENH_FIELDS
-                    and surface != BIOGENIC_CO2_ENH_SURFACE
-                    and _has_all_coefficients(site)
-                )
-            ):
+            if not _is_null(site, pattern) or not context.needs(path):
+                continue
+            if pattern in _STAND_INS and (in_doubt or _has_all_coefficients(site)):
                 continue
             words, fix = _null_words(field, view.physics.raw)
             results.append(

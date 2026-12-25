@@ -797,3 +797,24 @@ def test_bioco2_enh_fallback_collect_all_sentinel_vs_malformed_prerequisite(anch
         and "alpha_enh_bioco2" in f.message
         for f in malformed_rep.errors
     ), malformed_rep.errors
+    held_back = [
+        blocker
+        for record in malformed_rep.rule_evaluations
+        if record["rule_id"] == "active_scheme_nulls"
+        for blocker in record.get("blocked_by", ())
+    ]
+    assert held_back == ["sites[0].properties.land_cover.evetr.alpha_bio_co2"]
+
+    # A number that is not finite is no value either, and neither is a missing one.
+    for missing in (float("nan"), float("inf"), None):
+        lc["evetr"]["alpha_bio_co2"] = {"value": missing}
+        report = validate_config(copy.deepcopy(base), forcing="off")
+        assert any(f.yaml_path.endswith("dectr.alpha_enh_bioco2") for f in report.errors)
+    lc["evetr"]["alpha_bio_co2"] = {"value": 0.03}
+
+    # Its own pair keeps the default where it is left out. The other error makes the
+    # rule judge the file as it is written, without the defaults of the model.
+    lc["evetr"].pop("alpha_enh_bioco2", None)
+    base["model"]["physics"]["net_radiation"] = "not_a_scheme"
+    report = validate_config(base, forcing="off")
+    assert not any(f.yaml_path.endswith("dectr.alpha_enh_bioco2") for f in report.errors)

@@ -186,12 +186,12 @@ def test_dyohm_runs_on_a_site_without_buildings():
     assert len(daily) == 2
     a1, a3 = daily["a1_bldg"].to_numpy(), daily["a3_bldg"].to_numpy()
     np.testing.assert_array_equal(a3[0], 0.0)
-    # With zero QN only the temperature term is left. The model reads the air
-    # temperature at half the building height, which T2 follows closely here.
-    t2 = fluxes["T2"].droplevel(0)
-    change = t2["2012-04-11 23:55"] - t2["2012-04-10 23:55"]
+    # With zero QN only the temperature term is left. Buildings read the air
+    # temperature at profile level 10, from the timestep before midnight.
+    t_half = output["RSL"]["T_10"].droplevel(0)
+    change = t_half["2012-04-11 23:55"] - t_half["2012-04-10 23:55"]
     lambda_c = float(state["lambda_c", "0"].iloc[0])
-    assert a3[1] == pytest.approx(a1[1] * 5.2 * lambda_c * change, rel=0.1)
+    assert a3[1] == pytest.approx(a1[1] * 5.2 * lambda_c * change, rel=1e-6)
 
 
 def test_first_dyohm_a3_is_minus_a1_times_the_daily_mean_net_radiation():

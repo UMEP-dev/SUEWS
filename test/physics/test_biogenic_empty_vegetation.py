@@ -154,7 +154,7 @@ def two_type_run(sample_config_loaded, sample_data_loaded):
         sample_data_loaded[1].loc["2012-06-15 00:05:00":"2012-06-16 00:00:00"].copy()
     )
 
-    def run(present, absent, zero_absent_lai):
+    def run(present, absent, zero_absent_lai=False, drop_absent_lai=False):
         config = deepcopy(base)
         config["model"]["control"]["start_time"] = "2012-06-15"
         config["model"]["control"]["end_time"] = "2012-06-15"
@@ -166,6 +166,8 @@ def two_type_run(sample_config_loaded, sample_data_loaded):
         if zero_absent_lai:
             for name in ("lai_min", "lai_max"):
                 land[absent]["lai"][name] = {"value": 0.0}
+        if drop_absent_lai:
+            del land[absent]["lai"]
         simulation = SUEWSSimulation()
         simulation.update_config(config, auto_load_forcing=False)
         simulation.update_forcing(forcing)
@@ -192,3 +194,16 @@ def test_absent_vegetation_lai_does_not_change_surface_conductance(
     dormant = two_type_run(present, absent, zero_absent_lai=True)
     assert reference["QE"].notna().all() and reference["QE"].gt(0).any()
     pd.testing.assert_frame_equal(dormant, reference, check_exact=True)
+
+
+@pytest.mark.core
+@pytest.mark.parametrize(
+    "present,absent", [("grass", "evetr"), ("evetr", "dectr"), ("dectr", "grass")]
+)
+def test_absent_vegetation_needs_no_leaf_area_values(present, absent, two_type_run):
+    """No output of the site depends on the ``lai`` block of an absent type."""
+    reference = two_type_run(present, absent)
+    assert reference["QE"].notna().all() and reference["QE"].gt(0).any()
+    pd.testing.assert_frame_equal(
+        two_type_run(present, absent, drop_absent_lai=True), reference, check_exact=True
+    )

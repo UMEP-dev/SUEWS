@@ -1,0 +1,1 @@
+- [bugfix] A site whose trees or grass have no area now runs without their leaf area values. The file already passed `suews validate`, and the run then stopped in the engine (#NNNN)

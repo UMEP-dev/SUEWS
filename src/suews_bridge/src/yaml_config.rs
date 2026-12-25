@@ -1757,12 +1757,29 @@ fn check_lai_physical_bounds(value: f64, path: &[&str], at: &str) -> Result<(), 
     ))
 }
 
+/// The kernel's missing marker, carried by `lai_min` and `lai_max` of a surface
+/// without area whose leaf area values are incomplete.
+const LAI_BOUND_ABSENT: f64 = -999.0;
+
+/// What `calculate_lai` reads besides the bounds.
+const LAI_PHENOLOGY_KEYS: [&[&str]; 9] = [
+    &["lai", "baset"],
+    &["lai", "basete"],
+    &["lai", "gdd_base"],
+    &["lai", "sdd_base"],
+    &["lai", "laitype"],
+    &["lai", "laipower", "growth_lai"],
+    &["lai", "laipower", "growth_gdd"],
+    &["lai", "laipower", "senescence_lai"],
+    &["lai", "laipower", "senescence_sdd"],
+];
+
 /// Read LAI parameters for one vegetated land cover (`evetr`, `dectr`, `grass`).
 ///
 /// Option-gated per BR-03 against `suews_phys_lai.f95::update_gddlai` and
 /// `suews_phys_dailystate.f95::update_Veg`:
 /// - `base_temperature`, `gdd_full`, `base_temperature_senescence` and
-///   `sdd_full` are required for all three vegetated surfaces when
+///   `sdd_full` are required on a surface that has an area when
 ///   `laimethod != 0`. When `laimethod == 0` (observed LAI) the kernel does not
 ///   read them: `update_gddlai` returns straight after `observed_lai`, and
 ///   `SUEWS_cal_DailyState` copies the phenology parameters only inside
@@ -1770,23 +1787,24 @@ fn check_lai_physical_bounds(value: f64, path: &[&str], at: &str) -> Result<(), 
 ///   Fortran defaults stay unread (#2363, BR-03). `gdd_full` and `sdd_full` are
 ///   carried in the parameter type but read by no kernel routine; they follow
 ///   the same gate so the bridge and the Python data model agree.
-/// - `update_Veg` reads `lai_min` and `lai_max` for all three vegetation slots
-///   whenever daily LAI changes (without an `sfr` guard), and `calculate_lai`
-///   reads both for all three slots when `laimethod != 0`, so `lai_min` and
-///   `lai_max` are required for all three vegetated surfaces. Active vegetated
-///   surfaces (`sfr > 0.0`) additionally require `lai_max > 0.0` (#2149, #2083)
-///   while explicit `lai_max == 0.0` on `sfr == 0.0` remains permitted.
+/// - `lai_min` and `lai_max` are required on a surface that has an area, under
+///   modelled and observed LAI alike, and `lai_max` must be above zero there
+///   (#2149, #2083). An explicit `lai_max == 0.0` on `sfr == 0.0` is permitted.
 /// - `lai_power` (all four entries) and integer `lai_type` are only read inside
-///   `calculate_lai` when `laimethod != 0`, across all three vegetated surfaces
-///   regardless of `sfr`; when `laimethod == 0`, omission, null, and
-///   non-numeric scalar placeholders are accepted (leaving defaults; #2363),
-///   while non-finite IEEE inputs (`NaN`/`Inf`) and malformed structural
+///   `calculate_lai` when `laimethod != 0`; when they are not read, omission,
+///   null, and non-numeric scalar placeholders are accepted (leaving defaults;
+///   #2363), while non-finite IEEE inputs (`NaN`/`Inf`) and malformed structural
 ///   parent mappings still fail cleanly.
 /// - `gdd_base` and `sdd_base` (the degree-day thresholds for the onset of
-///   leaf growth and leaf off) follow the same `laimethod != 0` gate as
-///   `lai_power` in resolved YAML (Python `config_to_engine_yaml` supplies the
-///   `0.0` default for older user YAMLs), and enforce `gdd_base >= 0.0` and
-///   `sdd_base <= 0.0` whenever provided (BR-02 / BR-03).
+///   leaf growth and leaf off) follow the same gate as `lai_power` in resolved
+///   YAML (Python `config_to_engine_yaml` supplies the `0.0` default for older
+///   user YAMLs), and enforce `gdd_base >= 0.0` and `sdd_base <= 0.0` whenever
+///   provided (BR-02 / BR-03).
+/// - A surface without area needs none of these values: its leaf area enters no
+///   flux. With every value given, the kernel evolves a diagnostic LAI for it.
+///   Where one is left out, `lai_min` and `lai_max` carry the kernel's missing
+///   marker, and `has_valid_absent_lai_params` in `suews_phys_lai.f95` leaves
+///   that LAI at its initial value.
 fn apply_lai_overrides(
     lai: &mut crate::lai::LaiPrm,
     lc_root: &Value,
@@ -1795,7 +1813,8 @@ fn apply_lai_overrides(
     lai_method: i32,
 ) -> Result<(), String> {
     let active = sfr.is_finite() && sfr > 0.0;
-    let phenology_required = lai_method != LaiMethod::Observed.as_i32();
+    let modelled = lai_method != LaiMethod::Observed.as_i32();
+    let phenology_required = active && modelled;
 
     validate_optional_mapping(lc_root, &["lai"], at)?;
     validate_optional_mapping(lc_root, &["lai", "laipower"], at)?;
@@ -1818,9 +1837,16 @@ fn apply_lai_overrides(
     {
         lai.sdd_full = v;
     }
-    let lai_min = require_numeric(lc_root, &["lai", "laimin"], at)?;
-    let lai_max = require_numeric(lc_root, &["lai", "laimax"], at)?;
-    if active && lai_max <= 0.0 {
+    let absent = |path: &&[&str]| {
+        !matches!(
+            get_path(lc_root, path).and_then(given_value),
+            Some(Value::Number(_))
+        )
+    };
+    let without_phenology = !active && modelled && LAI_PHENOLOGY_KEYS.iter().any(absent);
+    let lai_min = require_if_active_numeric(lc_root, &["lai", "laimin"], at, active)?;
+    let lai_max = require_if_active_numeric(lc_root, &["lai", "laimax"], at, active)?;
+    if let Some(lai_max) = lai_max.filter(|v| active && *v <= 0.0) {
         return Err(format!(
             "`{}` must be positive (> 0) when surface fraction is positive (sfr={sfr}), \
              got {lai_max}; supply a positive lai_max (in m2 m-2) or set sfr to 0 if this \
@@ -1828,10 +1854,17 @@ fn apply_lai_overrides(
             yaml_path_display(at, &["lai", "laimax"]),
         ));
     }
-    check_lai_physical_bounds(lai_min, &["lai", "laimin"], at)?;
-    check_lai_physical_bounds(lai_max, &["lai", "laimax"], at)?;
-    lai.lai_min = lai_min;
-    lai.lai_max = lai_max;
+    for (bound, given, key) in [
+        (&mut lai.lai_min, lai_min, "laimin"),
+        (&mut lai.lai_max, lai_max, "laimax"),
+    ] {
+        if let Some(v) = given {
+            check_lai_physical_bounds(v, &["lai", key], at)?;
+        }
+        *bound = given
+            .filter(|_| !without_phenology)
+            .unwrap_or(LAI_BOUND_ABSENT);
+    }
     if let Some(v) = require_if_active_numeric(
         lc_root,
         &["lai", "laipower", "growth_lai"],
@@ -9679,9 +9712,7 @@ mod tests {
 
     #[test]
     fn inactive_or_positive_lai_max_accepted_for_vegetated_surfaces() {
-        // Inactive vegetated surfaces (sfr == 0) may carry explicit lai_max == 0 (#2149),
-        // while omitting lai_max is rejected cleanly under BR-02 (#2002) because
-        // update_gddlai / update_Veg read all three vegetation slots without an sfr guard.
+        // Inactive vegetated surfaces (sfr == 0) may carry explicit lai_max == 0 (#2149).
         let mut root: Value =
             serde_yaml::from_str(sample_fixture_yaml()).expect("fixture should parse");
         let site = first_site_mut(&mut root).expect("fixture has site");
@@ -9699,19 +9730,6 @@ mod tests {
         assert_eq!(run_cfg.site.lc_evetr.lai.lai_max, 0.0);
         assert_eq!(run_cfg.site.lc_dectr.lai.lai_max, 0.0);
         assert_eq!(run_cfg.site.lc_grass.lai.lai_max, 0.0);
-
-        let grass = get_path_mut(
-            first_site_mut(&mut root).unwrap(),
-            &["properties", "land_cover", "grass"],
-        )
-        .unwrap();
-        remove_key(get_path_mut(grass, &["lai"]).unwrap(), "lai_max");
-        let err = load_run_config_from_value(&mut root)
-            .expect_err("omitted lai_max on inactive grass must be rejected");
-        assert!(
-            err.contains("`sites[gridiv=1].properties.land_cover.grass.lai.lai_max`"),
-            "{err}"
-        );
 
         // Active vegetated surfaces with small positive lai_max (> 0) remain accepted.
         let mut root_pos: Value =
@@ -12212,8 +12230,7 @@ mod tests {
         // Observed LAI (laimethod = 0) skips calculate_lai and the degree-day
         // accumulation, so lai_power, lai_type and the four degree-day fields
         // may be omitted/null (while explicit non-finite values still fail),
-        // whereas lai_min/lai_max remain required across all three vegetation
-        // slots (even when sfr == 0).
+        // whereas lai_min/lai_max remain required on a surface that has an area.
         {
             let mut root: Value =
                 serde_yaml::from_str(sample_fixture_yaml()).expect("fixture should parse");
@@ -12293,21 +12310,19 @@ mod tests {
 
             for required_key in ["lai_min", "lai_max"] {
                 let mut missing = root.clone();
-                let evetr = get_path_mut(
+                let grass = get_path_mut(
                     first_site_mut(&mut missing).unwrap(),
-                    &["properties", "land_cover", "evetr"],
+                    &["properties", "land_cover", "grass"],
                 )
                 .unwrap();
-                *get_path_mut(evetr, &["sfr"]).unwrap() =
-                    serde_yaml::from_str("{value: 0.0}").unwrap();
-                remove_key(get_path_mut(evetr, &["lai"]).unwrap(), required_key);
+                remove_key(get_path_mut(grass, &["lai"]).unwrap(), required_key);
                 let err = read_run_config(&mut missing)
-                    .expect_err("laimethod=0 must still require the LAI envelope even when sfr=0");
+                    .expect_err("laimethod=0 must still require the LAI envelope");
                 assert!(
                     err.contains(&format!(
-                        "`sites[gridiv=1].properties.land_cover.evetr.lai.{required_key}`"
+                        "`sites[gridiv=1].properties.land_cover.grass.lai.{required_key}`"
                     )),
-                    "laimethod=0 evetr.{required_key}: {err}"
+                    "laimethod=0 grass.{required_key}: {err}"
                 );
             }
 
@@ -12346,23 +12361,6 @@ mod tests {
             );
             assert!(
                 err.contains("`sites[gridiv=1].properties.land_cover.grass.lai.lai_type`"),
-                "{err}"
-            );
-        }
-
-        // Under laimethod = 1, even an sfr == 0 surface (evetr) runs through
-        // update_gddlai's calculate_lai loop, so lai_power and lai_type are required.
-        {
-            let mut root: Value =
-                serde_yaml::from_str(sample_fixture_yaml()).expect("fixture should parse");
-            let site = first_site_mut(&mut root).expect("fixture has site");
-            let evetr = get_path_mut(site, &["properties", "land_cover", "evetr"]).unwrap();
-            *get_path_mut(evetr, &["sfr"]).unwrap() = serde_yaml::from_str("{value: 0.0}").unwrap();
-            remove_key(get_path_mut(evetr, &["lai"]).unwrap(), "lai_type");
-            let err = read_run_config(&mut root)
-                .expect_err("laimethod=1 must require lai_type even when sfr=0");
-            assert!(
-                err.contains("`sites[gridiv=1].properties.land_cover.evetr.lai.lai_type`"),
                 "{err}"
             );
         }
@@ -12425,6 +12423,73 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_vegetated_surface_without_area_needs_no_leaf_area_values() {
+        let evetr_lai = |lai_method: &str, edit: &dyn Fn(&mut Value)| {
+            let mut root: Value =
+                serde_yaml::from_str(sample_fixture_yaml()).expect("fixture should parse");
+            let Some(Value::Mapping(physics)) = get_path_mut(&mut root, &["model", "physics"])
+            else {
+                panic!("fixture has physics");
+            };
+            physics.insert("laimethod".into(), lai_method.into());
+            let site = first_site_mut(&mut root).expect("fixture has site");
+            let evetr = get_path_mut(site, &["properties", "land_cover", "evetr"]).unwrap();
+            *get_path_mut(evetr, &["sfr"]).unwrap() = Value::from(0.0);
+            edit(evetr);
+            rebalance_sfr(site, "paved");
+            load_run_config_from_value(&mut root).map(|config| config.site.lc_evetr.lai)
+        };
+        let marked = |lai: &crate::lai::LaiPrm| (lai.lai_min, lai.lai_max) == (-999.0, -999.0);
+        let (modelled, observed) = ("modelled", "observed");
+
+        // Every value given: the kernel gets them all, as before.
+        assert!(!marked(&evetr_lai(modelled, &|_| {}).unwrap()));
+        for lai_method in [modelled, observed] {
+            let lai = evetr_lai(lai_method, &|evetr| remove_key(evetr, "lai")).unwrap();
+            assert!(marked(&lai), "no lai block, laimethod={lai_method}");
+        }
+
+        // Any value the phenology reads is missing: the kernel must not run it.
+        for path in [
+            &["lai", "base_temperature"][..],
+            &["lai", "base_temperature_senescence"],
+            &["lai", "gdd_base"],
+            &["lai", "sdd_base"],
+            &["lai", "lai_type"],
+            &["lai", "lai_power", "growth_lai"],
+            &["lai", "lai_power", "growth_gdd"],
+            &["lai", "lai_power", "senescence_lai"],
+            &["lai", "lai_power", "senescence_sdd"],
+        ] {
+            for given in ["null", "{value: null}", "TBD"] {
+                let lai = evetr_lai(modelled, &|evetr| {
+                    let value = serde_yaml::from_str(given).unwrap();
+                    *get_path_mut(evetr, path).unwrap() = value;
+                })
+                .unwrap_or_else(|err| panic!("{path:?}={given}: {err}"));
+                assert!(marked(&lai), "{path:?}={given}");
+            }
+        }
+        for (key, other) in [("lai_min", "lai_max"), ("lai_max", "lai_min")] {
+            let lai = evetr_lai(observed, &|evetr| {
+                remove_key(get_path_mut(evetr, &["lai"]).unwrap(), key);
+            })
+            .unwrap_or_else(|err| panic!("{key}: {err}"));
+            let (min, max) = (lai.lai_min, lai.lai_max);
+            let (gone, kept) = if key == "lai_min" { (min, max) } else { (max, min) };
+            assert_eq!(gone, -999.0, "{key}");
+            assert!(kept >= 0.0, "{other} is kept");
+        }
+
+        // A value that is given is still judged.
+        let err = evetr_lai(modelled, &|evetr| {
+            *get_path_mut(evetr, &["lai", "lai_max"]).unwrap() = Value::from(f64::NAN);
+        })
+        .unwrap_err();
+        assert!(err.contains("evetr.lai.lai_max` is non-finite"), "{err}");
     }
 
     #[test]

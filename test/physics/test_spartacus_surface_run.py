@@ -182,10 +182,35 @@ def test_dyohm_runs_on_a_site_without_buildings():
     fluxes = output["SUEWS"]
     np.testing.assert_array_equal(fluxes["QN_Bldgs"], 0.0)
     assert np.isfinite(fluxes[["QN", "QS", "QH", "QE"]].to_numpy()).all()
-    a3 = output["DailyState"]["a3_bldg"].dropna().to_numpy()
-    assert len(a3) == 2
+    daily = output["DailyState"][["a1_bldg", "a3_bldg"]].dropna().droplevel(0)
+    assert len(daily) == 2
+    a1, a3 = daily["a1_bldg"].to_numpy(), daily["a3_bldg"].to_numpy()
     np.testing.assert_array_equal(a3[0], 0.0)
-    assert abs(a3[1]) > 0.0
+    # With zero QN only the temperature term is left. The model reads the air
+    # temperature at half the building height, which T2 follows closely here.
+    t2 = fluxes["T2"].droplevel(0)
+    change = t2["2012-04-11 23:55"] - t2["2012-04-10 23:55"]
+    lambda_c = float(state["lambda_c", "0"].iloc[0])
+    assert a3[1] == pytest.approx(a1[1] * 5.2 * lambda_c * change, rel=0.1)
+
+
+def test_first_dyohm_a3_is_minus_a1_times_the_daily_mean_net_radiation():
+    """The net radiation term of a3 keeps its sign and size (GH#3257).
+
+    The first update has no stored midnight temperature, so it takes no change
+    in temperature, and a3 = -a1 * (mean QN of the day).
+    """
+    state, forcing = load_sample_frames()
+    state = state.iloc[[0]].copy()
+    state.loc[:, ("storageheatmethod", "0")] = 6
+    output, _ = run_simulation(forcing.loc["2012-04-10 00:05":"2012-04-11 01:00"], state)
+    daily = output["DailyState"][["a1_bldg", "a3_bldg"]].dropna()
+    assert len(daily) == 1
+    a1, a3 = daily.iloc[0]
+    qn = output["SUEWS"]["QN_Bldgs"].droplevel(0)
+    mean_qn = qn.loc["2012-04-10 00:05":"2012-04-11 00:00"].mean()
+    assert mean_qn > 10.0
+    assert a3 == pytest.approx(-a1 * mean_qn, rel=1e-6)
 
 
 @pytest.mark.parametrize("ehc_surface_coupling", [1, 0], ids=["implicit", "explicit"])

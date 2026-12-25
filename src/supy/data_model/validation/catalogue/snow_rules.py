@@ -235,6 +235,37 @@ def _snow_parts(site, _view):
     )
 
 
+def _empty_inputs(view, site):
+    """Yield each input that has no value, and why the snow scheme reads it."""
+    snow = model_block(site.properties, "snow")
+    if snow is not None:
+        for field in SNOW_ACTIVE_REQUIRED_FIELDS:
+            if unwrap_entry(snow.get(field)) is None:
+                yield f"snow.{field}", "snow_use is enabled"
+        # Only an omitted OHM block gets the complete snow-specific row.
+        if "ohm_coef" in snow:
+            ohm = model_block(snow, "ohm_coef")
+            row = model_block(ohm, SNOW_OHM_SEASON) if ohm is not None else None
+            method = view.physics.code("storage_heat", 1)
+            for term in SNOW_OHM_COEFFICIENTS:
+                if row is None or unwrap_entry(row.get(term)) is None:
+                    yield (
+                        f"snow.ohm_coef.{SNOW_OHM_SEASON}.{term}",
+                        f"snow_use is 1 and storage heat method {method} calls OHM",
+                    )
+    for name in NON_WATER_SURFACES:
+        surface = model_block(site.land_cover, name)
+        if (
+            surface is not None
+            and unwrap_entry(surface.get("snowpack_limit", 10.0)) is None
+        ):
+            yield (
+                f"land_cover.{name}.snowpack_limit",
+                f"snow_use is enabled and {name}.sfr > 0 (omit the field to use its "
+                "default)",
+            )
+
+
 @RulesRegistry.add_rule(
     "snow_engine_inputs_present",
     title="Snow model inputs",
@@ -243,14 +274,13 @@ def _snow_parts(site, _view):
         *field_paths("sites.*.{name,gridiv}", "model.physics.{snow_use,storage_heat}"),
         *property_paths("land_cover.<land>.sfr"),
     ),
-    judges_alone=property_paths(
+    needs=property_paths(
         "land_cover.<land>.snowpack_limit",
         "snow.ohm_coef.winter_wet.{a1,a2,a3}",
         "snow.{snow_density_max,snow_density_min,temperature_rain_snow_threshold}",
     ),
     waits_for=per_site(_snow_parts),
     switch_paths=(_SWITCH, _STORAGE),
-    when=_active,
     when_description="snow_use is enabled",
     codes=(
         "field.missing",
@@ -264,45 +294,20 @@ def validate_snow_inputs(context):
     density, the snowpack limit of each non-water surface with an area, and the
     winter wet OHM coefficients when the storage heat method calls OHM.
     """
-    view = context.view
-    results = []
-    for site in view.sites:
-        snow = model_block(site.properties, "snow")
-        values = (
-            None
-            if snow is None
-            else {
-                field: unwrap_entry(snow.get(field))
-                for field in SNOW_ACTIVE_REQUIRED_FIELDS
-            }
-        )
-        # Only an omitted OHM block gets the complete snow-specific row.
-        coefficients = None
-        if snow is not None and "ohm_coef" in snow:
-            ohm = model_block(snow, "ohm_coef")
-            row = model_block(ohm, SNOW_OHM_SEASON) if ohm is not None else None
-            coefficients = {
-                key: unwrap_entry(row.get(key)) if row is not None else None
-                for key in SNOW_OHM_COEFFICIENTS
-            }
-        limits = {}
-        for key in NON_WATER_SURFACES:
-            surface = model_block(site.land_cover, key)
-            if surface is not None:
-                limits[key] = (
-                    surface_fraction(surface),
-                    unwrap_entry(surface.get("snowpack_limit", 10.0)),
+    return [
+        finding
+        for site in context.view.sites
+        for field, reason in _empty_inputs(context.view, site)
+        if context.needs(f"sites[{site.index}].properties.{field}")
+        for finding in _findings(
+            site,
+            field,
+            [
+                (
+                    absent_field_code(field),
+                    f"sites[{site.index}] ({site.model_name}): {field} (None) must "
+                    f"be a finite number when {reason}",
                 )
-        for field, reason in checks.missing_snow_inputs(
-            view.physics.code("storage_heat", 1),
-            values,
-            coefficients,
-            limits,
-        ):
-            message = checks.missing_input_message(
-                site.index, site.model_name, field, reason
-            )
-            results.extend(
-                _findings(site, field, [(absent_field_code(field), message)])
-            )
-    return results
+            ],
+        )
+    ]

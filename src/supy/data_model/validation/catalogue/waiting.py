@@ -4,7 +4,8 @@ A check does not run on a value that the model check already refused, because
 its finding would rest on that value. Each rule says in its declaration
 (``waits_for``) which fields must be usable first:
 
-- left out: every field in ``reads``, once per site;
+- left out: every field in ``reads``, once per site; for a rule that ``needs``
+  values, what decides whether each is needed (:func:`what_decides`);
 - a tuple of paths in ``reads``, or of blocks that hold them: only these, once
   per site. The check reports a wrong value in any other field it reads by
   itself. ``()`` waits for nothing;
@@ -19,10 +20,11 @@ whose fields are not usable and reports them as skipped.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from ..read_conditions import compile_activation_graph
 from ..required_fields import WATER_USE_MODELLED, WATER_USE_OBSERVED
 from ..rules.hard_invariants import resolve_water_use_code
 from ..rules.land_cover_kernels import NON_WATER_SURFACE_NAMES
@@ -145,9 +147,41 @@ def per_surface(
     return SurfaceParts(fields, surfaces, skip_without_area, other_fields or {})
 
 
+def what_decides(
+    needs: Iterable[str], *, apart_from: Collection[str] = ()
+) -> Callable[[TypedConfigView], Iterator[Part]]:
+    """Wait for what decides whether the values of *needs* are needed.
+
+    Parameters
+    ----------
+    needs : Iterable of str
+        Fields that say in the data model when the run needs them. Each way in
+        which one can be needed is a part, so a wrong option holds back only the
+        values that it decides about.
+    apart_from : Collection of str
+        Options whose needs another rule reports.
+
+    Returns
+    -------
+    Callable
+        A value for ``waits_for``. A rule that ``needs`` values and leaves
+        ``waits_for`` out has it already.
+    """
+    needs = tuple(needs)
+
+    def ways(_site: SiteView, _view: TypedConfigView) -> Iterable[Part]:
+        graph = compile_activation_graph()
+        found = {way: by for path in needs for way, by in graph.needed_by(path).items()}
+        return ((way, by) for way, by in found.items() if not set(by) & set(apart_from))
+
+    return per_site(ways)
+
+
 def parts_of(rule: RuleMetadata, view: TypedConfigView) -> Iterator[Part]:
     """Give each part of *rule* for *view*, with the fields it waits for."""
-    waits_for = rule.reads if rule.waits_for is None else rule.waits_for
+    waits_for = rule.waits_for
+    if waits_for is None:
+        waits_for = what_decides(rule.needs) if rule.needs else rule.reads
     if callable(waits_for):
         yield from waits_for(view)
     elif any(path.startswith("sites.") for path in rule.reads):

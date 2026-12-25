@@ -52,7 +52,7 @@ from ..problem_codes import (
     is_known_problem_code,
 )
 from ..rules.typed_view import SiteView, TypedConfigView, stebbs_switch as _switch
-from ..read_conditions import absent_field_code
+from ..read_conditions import absent_field_code, compile_activation_graph
 from ..rules.site_kernels import switch_value_code
 from ..pipeline.document import ConfigPatch, deep_freeze, thaw_copy
 from ..saved_state import name_saved_values, with_saved_states
@@ -247,6 +247,12 @@ class RuleMetadata:
     problem code the rule can report. A code that the rule introduces is written
     in ``own_codes`` instead, with what it means, and is added to ``codes``.
 
+    ``needs`` names the fields whose absence the check reports. Each says in the
+    data model when the run needs it (``required_when``, ``core.read_when``), and
+    the check takes it from there: it applies where one of them is needed at
+    some site, waits for what decides that, and asks ``context.needs`` about each.
+    They are added to ``judges_alone``.
+
     ``description`` is the user-facing explanation rendered in the generated
     validation rulebook (``docs/generate_rulebook_rst.py``). Rules registered
     through ``RulesRegistry.add_rule`` may leave it empty, in which case
@@ -271,6 +277,7 @@ class RuleMetadata:
     description: str = ""
     kind: RuleKind = "check"
     codes: tuple[str, ...] = ()
+    needs: tuple[str, ...] = ()
     judges_alone: tuple[str, ...] = ()
     judges_together: tuple[str, ...] = ()
     judges_on_load: tuple[str, ...] = ()
@@ -336,7 +343,9 @@ class RuleMetadata:
             raise ValueError(
                 f"Rule {self.rule_id!r}: duplicate problem code(s) {duplicates!r}"
             )
-        object.__setattr__(self, "judges_alone", tuple(self.judges_alone))
+        object.__setattr__(self, "needs", tuple(self.needs))
+        judged = dict.fromkeys((*self.judges_alone, *self.needs))
+        object.__setattr__(self, "judges_alone", tuple(judged))
         object.__setattr__(self, "judges_together", tuple(self.judges_together))
         object.__setattr__(self, "judges_on_load", tuple(self.judges_on_load))
         named = tuple(
@@ -373,7 +382,7 @@ class RuleMetadata:
     @property
     def is_conditional(self) -> bool:
         """Return True when this rule is gated by schema read conditions or a guard."""
-        return bool(self.read_when_paths or self.when is not None)
+        return bool(self.read_when_paths or self.needs or self.when is not None)
 
     def blocks(self, profile: str | ValidationProfile = "public") -> bool:
         """Return whether an issue emitted by this rule blocks under *profile*."""
@@ -2466,6 +2475,10 @@ class ValidationContext:
     # where the state cannot be used; None where the run starts afresh.
     saved_states: Mapping[int, Mapping[str, Any]] | None = None
     _cached_view: TypedConfigView = field(init=False, repr=False, compare=False)
+    # What the conditions of the fields are asked about; built when first asked.
+    _switches: SwitchInspection | None = field(
+        init=False, repr=False, compare=False, default=None
+    )
 
     def __post_init__(self):
         object.__setattr__(
@@ -2512,6 +2525,40 @@ class ValidationContext:
     def view(self) -> TypedConfigView:
         """Return the pre-built deeply immutable :class:`TypedConfigView`."""
         return object.__getattribute__(self, "_cached_view")
+
+    @property
+    def switches(self) -> SwitchInspection:
+        """Return the options and fractions as the model reads them."""
+        if self._switches is None:
+            found = (
+                inspect_switches(self.view.raw, written_paths=self.written_switch_paths)
+                if self.model is None
+                else SwitchInspection.of_model(self.model)
+            )
+            object.__setattr__(self, "_switches", found)
+        return self._switches
+
+    def needs(self, path: str, *, apart_from: Collection[str] = ()) -> bool:
+        """Return whether the run needs a value at *path*, as its field says.
+
+        False where a wrong value leaves that open. For a rule that declares
+        ``needs``; *apart_from* names options whose needs another rule reports.
+        """
+        graph = compile_activation_graph()
+        held = {
+            way
+            for index, way in self.blocked_instances
+            if path.startswith(f"sites[{index}].")
+        }
+        left_out = {
+            way
+            for way, by in graph.needed_by(path).items()
+            if way in held or not set(by).isdisjoint(apart_from)
+        }
+        return (
+            graph.is_required(self.switches.src_view, path, leaving_out=left_out)
+            is True
+        )
 
 
 # Rule levels the science checks (the main pass) run. ``run_ready`` rules are
@@ -2614,6 +2661,7 @@ class RulesRegistry:
         physics: bool = False,
         destructive: bool = False,
         reads: Sequence[str] = (),
+        needs: Sequence[str] = (),
         judges_alone: Sequence[str] = (),
         judges_together: Sequence[str] = (),
         judges_on_load: Sequence[str] = (),
@@ -2639,6 +2687,7 @@ class RulesRegistry:
             physics=physics,
             destructive=destructive,
             reads=tuple(reads),
+            needs=tuple(needs),
             judges_alone=tuple(judges_alone),
             judges_together=tuple(judges_together),
             judges_on_load=tuple(judges_on_load),
@@ -2666,13 +2715,7 @@ class RulesRegistry:
     def _plan_instances(self, items, context, view, invalid_paths):
         from ..engine_contract import plan_instances  # ruff: ignore[import-outside-top-level]
 
-        model = getattr(context, "model", None)
-        if model is not None:
-            inspection = SwitchInspection.of_model(model)
-        else:
-            inspection = inspect_switches(
-                view.raw, written_paths=getattr(context, "written_switch_paths", None)
-            )
+        inspection = context.switches
         return inspection, plan_instances(
             items,
             view,
@@ -2680,7 +2723,7 @@ class RulesRegistry:
             self.get_metadata,
             self.levels,
             invalid_paths,
-            build_model=model is None,
+            build_model=context.model is None,
         )
 
     def run_validation_with_records(

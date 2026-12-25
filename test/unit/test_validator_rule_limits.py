@@ -547,8 +547,9 @@ LIMITS: dict[tuple[str, str, str], dict[str, str]] = {
         "field.needed_by_scheme",
         "grass_without_respiration",
     ): {
-        # 0.005 in single precision, as the engine holds it.
-        "land_cover.grass.sfr": "(-inf, 0.004999999888241291]",
+        # 0.005 in single precision, as the engine holds it. The model refuses a
+        # share above 1, which leaves open what the grass needs.
+        "land_cover.grass.sfr": "(-inf, 0.004999999888241291] or (1, inf)",
     },
     (
         "biogenic_co2_inputs_present",
@@ -556,7 +557,7 @@ LIMITS: dict[tuple[str, str, str], dict[str, str]] = {
         "nothing_green_but_grass",
     ): {
         # 0.01 in single precision.
-        "land_cover.grass.sfr": "(-inf, 0.009999999776482582]",
+        "land_cover.grass.sfr": "(-inf, 0.009999999776482582] or (1, inf)",
     },
     (
         "building_facet_water_agree",

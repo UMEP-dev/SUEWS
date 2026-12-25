@@ -18,6 +18,7 @@ from supy.data_model.validation.catalogue.waiting import (
     parts_of,
     per_site,
     per_surface,
+    what_decides,
 )
 from supy.data_model.validation.rules.land_cover_kernels import (
     NON_WATER_SURFACE_NAMES,
@@ -205,3 +206,146 @@ def test_what_a_rule_waits_for() -> None:
         (1, "low"): where(1, "z"),
         (1, "high"): ("model.control.tstep",),
     }
+
+
+_HEAT = "model.physics.storage_heat"
+_DEPTH = property_paths("land_cover.{paved,evetr}.soil_depth")
+_SLOPE = property_paths("land_cover.paved.ohm_coef.summer_dry.a1")
+
+
+def test_a_rule_that_needs_values_waits_for_what_decides_that() -> None:
+    """The fields say when they are needed; the rule does not repeat it."""
+
+    def fraction(index, name):
+        return f"sites.{index}.properties.land_cover.{name}.sfr"
+
+    depths = {
+        (i, f"sites.*.properties.land_cover.{name}.sfr"): (fraction(i, name),)
+        for i in (0, 1)
+        for name in ("paved", "evetr")
+    }
+    assert _parts(needs=_DEPTH) == depths
+    heat = {
+        (i, f"{_HEAT} and sites.*.properties.land_cover.paved.sfr"): (
+            _HEAT,
+            fraction(i, "paved"),
+        )
+        for i in (0, 1)
+    }
+    needs = (*_DEPTH, *_SLOPE)
+    assert _parts(needs=needs) == {**depths, **heat}
+    assert _parts(waits_for=what_decides(needs, apart_from=(_HEAT,))) == depths
+    assert RuleMetadata("probe", needs=needs, judges_alone=("z",)).judges_alone == (
+        "z",
+        *needs,
+    )
+
+
+@pytest.mark.usefixtures("shallow_soil")
+def test_a_rule_asks_only_for_what_is_needed() -> None:
+    @RulesRegistry.add_rule(
+        "depth_given",
+        reads=property_paths("land_cover.{paved,evetr}.sfr"),
+        needs=_DEPTH,
+        own_codes={"land_cover.no_depth": "The soil has no depth."},
+    )
+    def check(context):
+        """Name every depth that is needed."""
+        return [
+            ValidationResult(
+                status="WARNING",
+                category="LAND_COVER",
+                parameter=f"land_cover.{name}.soil_depth",
+                site_index=site.index,
+                message="No depth",
+                code="land_cover.no_depth",
+            )
+            for site in context.view.sites
+            for name in ("paved", "evetr")
+            if context.needs(
+                f"{COVER}.{name}.soil_depth".replace("[0]", f"[{site.index}]")
+            )
+        ]
+
+    def named(edits):
+        report = validate_config(sample_with({**FRACTIONS, **edits}))
+        return {
+            issue.yaml_path.removeprefix(f"{COVER}.").removesuffix(".soil_depth")
+            for issue in report.issues
+            if issue.code == "land_cover.no_depth"
+        }
+
+    paved, evergreen = f"{COVER}.paved.sfr", f"{COVER}.evetr.sfr"
+    try:
+        assert named({}) == {"paved"}
+        assert named({paved: 0.3, evergreen: 0.1}) == {"paved", "evetr"}
+        assert named({paved: 0.0, f"{COVER}.bsoil.sfr": 0.4}) == set()
+        # A refused fraction holds back its own surface only.
+        assert named({paved: 1.5, evergreen: 0.1}) == {"evetr"}
+        assert named({paved: "wide", evergreen: 0.1}) == {"evetr"}
+        # Beside a misspelt name the model holds the default fraction.
+        misspelt = {paved: ..., f"{COVER}.paved.sfrr": 0.4, evergreen: 0.1}
+        assert named(misspelt) == {"evetr"}
+    finally:
+        problem_codes._CODES.pop("land_cover.no_depth", None)
+        problem_codes._OWNERS.pop("land_cover.no_depth", None)
+
+
+_NOT_NEEDED = ("not_applicable", ())
+_NO_PLANTS = {
+    f"{COVER}.{name}.sfr": float(name == "paved")
+    for name in ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water")
+}
+
+
+@pytest.mark.parametrize(
+    ("rule", "edits", "expected"),
+    [
+        ("snow_engine_inputs_present", {"model.physics.snow": None}, "snow"),
+        ("ohm_coefficients_present", {_HEAT: None}, "storage_heat"),
+        ("co2_parameters_present", {"model.physics.emissions": None}, "emissions"),
+        ("co2_parameters_present", {"model.physics.emissions": 0}, None),
+        # Method 45 needs some values of absent plants too: not of this rule.
+        (
+            "biogenic_co2_inputs_present",
+            {**_NO_PLANTS, "model.physics.emissions": 45},
+            None,
+        ),
+    ],
+)
+def test_an_open_need_is_held_back_and_a_missing_one_does_not_apply(
+    rule, edits, expected
+) -> None:
+    report = validate_config(sample_with(edits)).to_dict()
+    record = next(r for r in report["rule_evaluations"] if r["rule_id"] == rule)
+    assert (record["status"], tuple(record.get("blocked_by") or ())) == (
+        _NOT_NEEDED if expected is None else ("blocked", (f"model.physics.{expected}",))
+    )
+
+
+def _records(config) -> dict:
+    report = validate_config(config).to_dict()
+    return {record["rule_id"]: record for record in report["rule_evaluations"]}
+
+
+def test_sites_without_a_list_leave_every_need_open() -> None:
+    config = sample_with({
+        "model.physics.snow": "enabled",
+        "model.physics.emissions": 45,
+    })
+    config["sites"] = config["sites"][0]
+    records = _records(config)
+    found = {
+        name: records[name]["status"]
+        for name, meta in RulesRegistry.rule_metadata.items()
+        if meta.needs
+    }
+    assert len(found) >= 6 and "not_applicable" not in found.values()
+    assert records["snow_engine_inputs_present"]["blocked_by"] == ["sites"]
+
+
+def test_a_need_of_a_later_site_only_is_reported() -> None:
+    config = sample_with(_NO_PLANTS)
+    second = sample_with({"sites[0].properties.conductance.g_max": None})["sites"][0]
+    config["sites"].append({**second, "gridiv": 2})
+    assert _records(config)["conductance_parameters_present"]["issue_count"] == 1

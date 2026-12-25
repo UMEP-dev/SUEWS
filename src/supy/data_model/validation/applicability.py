@@ -1052,6 +1052,24 @@ def _any_valid_switch_on(
     )
 
 
+def _none_needed(patterns: Sequence[str], inspection: SwitchInspection) -> bool:
+    """Return whether the run needs no value at any of *patterns*, at any site.
+
+    False where that is open: what the rule waits for then says why. Sites that
+    are not written as a list leave every need open.
+    """
+    source = inspection.src_view
+    if isinstance(source, Mapping) and isinstance(source.get("sites"), Mapping):
+        return False
+    graph = compile_activation_graph()
+    return all(
+        graph.is_required(inspection.src_view, _concrete_source_path(pattern, site_idx))
+        is False
+        for site_idx in range(inspection.site_count)
+        for pattern in patterns
+    )
+
+
 def decide_rule_applicability(
     meta: RuleMetadata,
     view: TypedConfigView | Mapping[str, Any],
@@ -1089,7 +1107,11 @@ def decide_rule_applicability(
     }:
         return RuleApplicability("unknown", blocked_by=blocked)
 
-    # 4. Declared rule-specific guard predicate.
+    # 4. The values that the rule asks for: none of them is needed at any site.
+    if meta.needs and _none_needed(meta.needs, inspection):
+        return RuleApplicability("does_not_apply")
+
+    # 5. Declared rule-specific guard predicate.
     if meta.when is not None:
         guard_view = _resolve_guard_view(view, raw_mapping)
         try:

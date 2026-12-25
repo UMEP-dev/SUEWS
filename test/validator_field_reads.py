@@ -285,6 +285,16 @@ def _recording(recorder: _Recorder) -> Iterator[None]:
         with recorder.running(None):
             return is_read(graph, config, path)
 
+    is_required = ActivationGraph.is_required
+
+    def is_required_recorded(graph, config, path, **left_out):
+        ways = graph.needed_by(path)
+        for way in set(ways) - set(left_out.get("leaving_out", ())):
+            for source in ways[way]:
+                recorder.add(_dotted(source))
+        with recorder.running(None):
+            return is_required(graph, config, path, **left_out)
+
     def attributed(rule_id: str, rule: Callable) -> Callable:
         def run(context):
             with recorder.running(rule_id):
@@ -306,6 +316,7 @@ def _recording(recorder: _Recorder) -> Iterator[None]:
         _everywhere(normalise.normalise_config, normalise_recorded),
         *(_everywhere(f, recorder.unattributed(f)) for f in OPTION_RESOLVERS),
         mock.patch.object(ActivationGraph, "is_read", is_read_recorded),
+        mock.patch.object(ActivationGraph, "is_required", is_required_recorded),
         # ``land_cover`` asks whether other checks apply before it runs them.
         mock.patch.object(
             other_rules,

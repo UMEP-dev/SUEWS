@@ -1,11 +1,18 @@
-"""Tests for forcing/output contract site publication, preservation, and validation."""
+"""Publish the forcing and output contracts as a site, and check such a site.
+
+``supy.data_model.contracts`` writes and checks the site;
+``scripts/suews/publish_contracts.py`` is its command line. A fault that the
+check must find has a row in ``WRONG_SITES``, a folder that must not be replaced
+one in ``NOT_OURS``, an earlier site that cannot be used one in
+``BROKEN_SOURCES``, and a release that cannot be carried forward one in
+``BROKEN_RELEASES``.
+"""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 import dataclasses
-import gzip
-import importlib.resources
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -14,22 +21,21 @@ import shutil
 import subprocess
 import sys
 from types import ModuleType
+from typing import Any
+from unittest import mock
 
 from click.testing import CliRunner
 from jsonschema import Draft202012Validator
 import pytest
 
-from supy._model_registry import list_model_versions
 from supy.cmd.suews_cli import cli
-import supy.data_model.contracts as contracts_mod
+from supy.data_model import contracts
 from supy.data_model.contracts import (
-    BUNDLE_FILENAMES,
     FORCING_PUBLISHED_MANIFEST_DIGESTS,
     ContractError,
     ContractPublicationError,
     canonical_json_bytes,
     export_contract,
-    forcing_contract_json_schema,
     load_contract_bundle_bytes,
     publish_contracts_site,
     sha256_digest,
@@ -37,8 +43,7 @@ from supy.data_model.contracts import (
     write_forcing_published_snapshot,
 )
 from supy.data_model.forcing.version import CURRENT_FORCING_VERSION, FORCING_VERSIONS
-from supy.data_model.output.version import CURRENT_OUTPUT_VERSION, OUTPUT_VERSIONS
-from supy.knowledge.pack import EXCLUDED_GENERATED_ROOTS, build_pack
+from supy.data_model.output.version import OUTPUT_VERSIONS
 
 pytestmark = [
     pytest.mark.tooling,
@@ -47,1271 +52,1260 @@ pytestmark = [
 ]
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-SCRIPT_PATH = PROJECT_ROOT / "scripts/suews/publish_contracts.py"
+DATA_MODEL = PROJECT_ROOT / "src/supy/data_model"
+SNAPSHOTS = "src/supy/data_model/contract_artefacts"
+BASE_URL = "https://suews.io"
+SCRIPT = "scripts/suews/publish_contracts.py"
 
-
-def _snapshot_tree(root: Path) -> dict[str, bytes]:
-    return {
-        p.relative_to(root).as_posix(): p.read_bytes()
-        for p in sorted(root.rglob("*"))
-        if p.is_file()
+# The frozen releases of each interface, sorted out without the code under test.
+FROZEN = {
+    interface: {
+        version: digest for version, digest in versions.items() if "-" not in version
     }
+    for interface, versions in (
+        ("forcing", FORCING_VERSIONS),
+        ("output", OUTPUT_VERSIONS),
+    )
+}
+LATEST = {interface: list(versions)[-1] for interface, versions in FROZEN.items()}
+
+# The files of a release, by the name that the indexes give them.
+FILES = {
+    "catalogue": "catalogue.json",
+    "schema": "catalogue.schema.json",
+    "manifest": "manifest.json",
+}
+
+# A forcing release that is no longer packaged. It lies between two that are, so that
+# a loop has to look at more than its first or last release to find a fault in it.
+EARLIER = "1.1.5"
+
+# The formal SuPy release of these tests: it ships the last version of each interface.
+SHIPPED = {
+    "supy_release": "2099.1.1",
+    "released": "2099-01-01",
+    "forcing": LATEST["forcing"],
+    "output": LATEST["output"],
+}
+
+
+def _tree(root: Path) -> dict[str, bytes]:
+    return {
+        path.relative_to(root).as_posix(): path.read_bytes()
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+    }
+
+
+def _write(folder: Path, files: dict[str, bytes]) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, content in files.items():
+        (folder / name).write_bytes(content)
+
+
+def _edit(path: Path, change: Callable[[Any], object]) -> None:
+    """Change what a JSON file holds."""
+    data = json.loads(path.read_bytes())
+    change(data)
+    path.write_bytes(canonical_json_bytes(data))
+
+
+def _bundle(
+    interface: str, version: str, catalogue: bytes, schema: bytes
+) -> dict[str, bytes]:
+    """Return the three files of a release, with a manifest that fits the others."""
+    files = {"catalogue.json": catalogue, "catalogue.schema.json": schema}
+    manifest = {
+        "files": {name: sha256_digest(content) for name, content in files.items()},
+        "interface": interface,
+        "version": version,
+    }
+    return files | {"manifest.json": canonical_json_bytes(manifest)}
+
+
+def _paths(folder: str) -> dict[str, str]:
+    return {artefact: f"{folder}/{name}" for artefact, name in FILES.items()}
+
+
+def _digests(folder: Path) -> dict[str, str]:
+    return {
+        name: f"sha256:{hashlib.sha256((folder / name).read_bytes()).hexdigest()}"
+        for name in FILES.values()
+    }
+
+
+def _expected_indexes(
+    site: Path, base_url: str = BASE_URL, shipped: dict[str, str] | None = SHIPPED
+) -> dict[str, Any]:
+    """Return what the three indexes must say about the releases in a site.
+
+    Everything in them is written down here; the code under test has no part in it.
+    """
+    address = f"{base_url}/contracts"
+    indexes, entries = {}, {}
+    for interface, packaged in FROZEN.items():
+        last = LATEST[interface]
+        versions = sorted(
+            {path.name for path in (site / interface).iterdir() if path.is_dir()}
+            - {"latest"},
+            key=lambda version: [int(number) for number in version.split(".")],
+        )
+        digests = {
+            version: _digests(site / interface / version) for version in versions
+        }
+        pinned = "catalogue.json" if interface == "forcing" else "manifest.json"
+        first = {last: shipped["supy_release"]} if shipped else {}
+        indexes[f"{interface}/index.json"] = {
+            "interface": interface,
+            "base_url": base_url,
+            "current_version": last,
+            "version_count": len(versions),
+            "latest": {
+                "version": last,
+                "digests": digests[last],
+                "paths": _paths("latest"),
+                "urls": _paths(f"{address}/{interface}/latest"),
+            },
+            "versions": [
+                {
+                    "version": version,
+                    "is_current": version == last,
+                    "preserved": version not in packaged,
+                    "first_release": first.get(version),
+                    "contract_digest": digests[version][pinned],
+                    "manifest_digest": digests[version]["manifest.json"],
+                    "digests": digests[version],
+                    "paths": _paths(version),
+                    "urls": _paths(f"{address}/{interface}/{version}"),
+                }
+                for version in versions
+            ],
+        }
+        entries[interface] = {
+            "interface": interface,
+            "current_version": last,
+            "version_count": len(versions),
+            "versions": versions,
+            "index_path": f"{interface}/index.json",
+            "index_url": f"{address}/{interface}/index.json",
+            "html_path": f"{interface}/index.html",
+            "html_url": f"{address}/{interface}/index.html",
+            "latest_paths": _paths(f"{interface}/latest"),
+            "latest_urls": _paths(f"{address}/{interface}/latest"),
+        }
+    root = {
+        "base_url": base_url,
+        "contracts_url": f"{address}/",
+        "releases": [shipped] if shipped else [],
+        "interfaces": entries,
+    }
+    return {"index.json": root, **indexes}
+
+
+def _indexes(site: Path) -> dict[str, Any]:
+    names = ("index.json", *(f"{interface}/index.json" for interface in FROZEN))
+    return {name: json.loads((site / name).read_bytes()) for name in names}
+
+
+def _write_indexes(site: Path, indexes: dict[str, Any]) -> None:
+    for name, index in indexes.items():
+        (site / name).write_bytes(canonical_json_bytes(index))
+
+
+def _add_release(
+    site: Path,
+    version: str,
+    *,
+    catalogue: bytes | None = None,
+    schema: bytes | None = None,
+) -> None:
+    """Give a site one more forcing release, listed in both indexes.
+
+    Without files of its own it holds those of release 1.0.0.
+    """
+    first = _tree(site / "forcing/1.0.0")
+    files = _bundle(
+        "forcing",
+        version,
+        first["catalogue.json"] if catalogue is None else catalogue,
+        first["catalogue.schema.json"] if schema is None else schema,
+    )
+    _write(site / "forcing" / version, files)
+    _write_indexes(site, _expected_indexes(site))
+
+
+@pytest.fixture(scope="module", autouse=True)
+def formal_release() -> Iterator[None]:
+    """Let the model registry hold one formal release, the one of ``SHIPPED``."""
+    release = dataclasses.replace(
+        contracts.list_model_versions()[0],
+        tag=SHIPPED["supy_release"],
+        released=SHIPPED["released"],
+        forcing_contract_version=SHIPPED["forcing"],
+        output_contract_version=SHIPPED["output"],
+    )
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(contracts, "list_model_versions", lambda: [release])
+        yield
 
 
 @pytest.fixture(scope="module")
-def _baseline_site(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
-    """Publish the default validated contracts site once per module (per worker).
-
-    Every arrange step that needs a plain ``publish_contracts_site(dest,
-    base_url="https://suews.io", validate=True)`` tree copies this one instead
-    of rebuilding it; schema validation of the bundles dominates each build.
-    Tests never touch this tree directly; teardown proves it stayed intact.
-    """
-    root = tmp_path_factory.mktemp("contract_baseline") / "contracts"
-    report = publish_contracts_site(root, base_url="https://suews.io", validate=True)
+def baseline(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
+    """Return the site of this checkout, published once: read it, never change it."""
+    root = tmp_path_factory.mktemp("baseline") / "contracts"
+    report = publish_contracts_site(root, base_url=BASE_URL)
     assert report["validated"] is True
-    before = _snapshot_tree(root)
+    before = _tree(root)
     yield root
-    assert _snapshot_tree(root) == before, "a test mutated the shared baseline site"
+    assert _tree(root) == before, "a test changed the shared site"
 
 
 @pytest.fixture
-def published_site(_baseline_site: Path) -> Callable[[Path], Path]:
-    """Return a factory that materialises a private copy of the baseline site."""
-
-    def _copy(dest: Path) -> Path:
-        shutil.copytree(_baseline_site, dest, symlinks=True)
-        return dest
-
-    return _copy
+def site(baseline: Path, tmp_path: Path) -> Path:
+    """Return a copy of the published site for one test."""
+    return Path(shutil.copytree(baseline, tmp_path / "contracts"))
 
 
-def _add_indexed_historical_release(
-    site_root: Path,
-    interface: str,
-    version: str,
-    cat_bytes: bytes,
-    schema_bytes: bytes,
-) -> bytes:
-    """Write a release bundle into ``site_root`` and record it in its prior indexes."""
-    ver_dir = site_root / interface / version
-    ver_dir.mkdir(parents=True, exist_ok=True)
-    manifest_bytes = canonical_json_bytes({
-        "files": {
-            "catalogue.json": sha256_digest(cat_bytes),
-            "catalogue.schema.json": sha256_digest(schema_bytes),
-        },
-        "interface": interface,
-        "version": version,
-    })
-    (ver_dir / "catalogue.json").write_bytes(cat_bytes)
-    (ver_dir / "catalogue.schema.json").write_bytes(schema_bytes)
-    (ver_dir / "manifest.json").write_bytes(manifest_bytes)
-
-    digests = {
-        "catalogue.json": sha256_digest(cat_bytes),
-        "catalogue.schema.json": sha256_digest(schema_bytes),
-        "manifest.json": sha256_digest(manifest_bytes),
-    }
-    contract_digest = (
-        digests["catalogue.json"]
-        if interface == "forcing"
-        else digests["manifest.json"]
-    )
-    iface_idx_path = site_root / interface / "index.json"
-    iface_idx = json.loads(iface_idx_path.read_text(encoding="ascii"))
-    base = iface_idx["base_url"]
-    entry = {
-        "version": version,
-        "is_current": False,
-        "preserved": False,
-        "contract_digest": contract_digest,
-        "manifest_digest": digests["manifest.json"],
-        "digests": digests,
-        "paths": {
-            "catalogue": f"{version}/catalogue.json",
-            "schema": f"{version}/catalogue.schema.json",
-            "manifest": f"{version}/manifest.json",
-        },
-        "urls": {
-            "catalogue": f"{base}/contracts/{interface}/{version}/catalogue.json",
-            "schema": f"{base}/contracts/{interface}/{version}/catalogue.schema.json",
-            "manifest": f"{base}/contracts/{interface}/{version}/manifest.json",
-        },
-    }
-    versions_list = [e for e in iface_idx["versions"] if e["version"] != version]
-    versions_list.append(entry)
-    versions_list.sort(key=lambda e: tuple(int(x) for x in e["version"].split(".")))
-    iface_idx["versions"] = versions_list
-    iface_idx["version_count"] = len(versions_list)
-    iface_idx_path.write_bytes(canonical_json_bytes(iface_idx))
-
-    root_idx_path = site_root / "index.json"
-    root_idx = json.loads(root_idx_path.read_text(encoding="ascii"))
-    root_idx["interfaces"][interface]["versions"] = [
-        e["version"] for e in versions_list
-    ]
-    root_idx["interfaces"][interface]["version_count"] = len(versions_list)
-    root_idx_path.write_bytes(canonical_json_bytes(root_idx))
-    return manifest_bytes
+# ---------------------------------------------------------------------------
+# The packaged releases
+# ---------------------------------------------------------------------------
 
 
-def test_frozen_forcing_snapshots_are_packaged_immutable_and_current(
+def test_forcing_releases_keep_the_schema_of_their_time(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Forcing snapshots are pinned, historically accurate, and immune to live drift."""
-    assert CURRENT_FORCING_VERSION is not None
+    """Each is pinned; only the current one has the schema that the code gives now."""
     assert set(FORCING_PUBLISHED_MANIFEST_DIGESTS) == set(FORCING_VERSIONS)
-    for ver in FORCING_VERSIONS:
-        for fname in ("catalogue.schema.json", "manifest.json"):
-            res = importlib.resources.files("supy.data_model").joinpath(
-                f"contract_artefacts/forcing/{ver}/{fname}"
-            )
-            assert res.is_file(), f"missing packaged forcing snapshot {ver}/{fname}"
-
-    # Historical schemas match historical capabilities (no backwards capability leakage).
-    _, bundle_100 = load_contract_bundle_bytes("forcing", "1.0.0")
-    schema_100 = json.loads(bundle_100["catalogue.schema.json"].decode("utf-8"))
-    assert "supported_timestamp_references" not in schema_100["properties"]
-    assert (
-        "declared_rate_unit" not in schema_100["$defs"]["ForcingVariable"]["properties"]
-    )
-
-    _, bundle_110 = load_contract_bundle_bytes("forcing", "1.1.0")
-    schema_110 = json.loads(bundle_110["catalogue.schema.json"].decode("utf-8"))
-    assert "supported_timestamp_references" in schema_110["properties"]
-    assert (
-        "declared_rate_unit" not in schema_110["$defs"]["ForcingVariable"]["properties"]
-    )
-
-    # Current version snapshot schema matches live forcing_contract_json_schema().
-    _, current_bundle = load_contract_bundle_bytes("forcing", CURRENT_FORCING_VERSION)
-    assert current_bundle["catalogue.schema.json"] == canonical_json_bytes(
-        forcing_contract_json_schema()
-    )
-
-    # Historical release bytes do not change even if forcing_contract_json_schema() changes.
-    monkeypatch.setattr(
-        contracts_mod,
-        "forcing_contract_json_schema",
-        lambda: {"type": "object", "required": ["future_breaking_field"]},
-    )
-    _, after = load_contract_bundle_bytes("forcing", "1.0.0")
-    assert after == bundle_100
-
-
-def test_forcing_manifest_pin_rejects_coordinated_schema_and_manifest_tamper(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    published_site: Callable[[Path], Path],
-) -> None:
-    """Changing forcing schema plus its manifest fails against the pinned manifest digest."""
-    base = tmp_path / "contracts"
-    published_site(base)
-
-    # Coordinated tamper in a published site: replace 1.0.0 schema with {} and recompute manifest.
-    v100_dir = base / "forcing" / "1.0.0"
-    cat_bytes = (v100_dir / "catalogue.json").read_bytes()
-    fake_schema = canonical_json_bytes({})
-    fake_manifest = canonical_json_bytes({
-        "files": {
-            "catalogue.json": sha256_digest(cat_bytes),
-            "catalogue.schema.json": sha256_digest(fake_schema),
-        },
-        "interface": "forcing",
-        "version": "1.0.0",
-    })
-    (v100_dir / "catalogue.schema.json").write_bytes(fake_schema)
-    (v100_dir / "manifest.json").write_bytes(fake_manifest)
-    with pytest.raises(ContractPublicationError, match="pinned digest"):
-        validate_published_contracts(base, base_url="https://suews.io")
-
-    # Coordinated tamper in packaged snapshots also fails in load_contract_bundle_bytes.
-    fake_snap_root = tmp_path / "fake_contract_artefacts"
-    fake_v100 = fake_snap_root / "forcing" / "1.0.0"
-    fake_v100.mkdir(parents=True)
-    (fake_v100 / "catalogue.schema.json").write_bytes(fake_schema)
-    (fake_v100 / "manifest.json").write_bytes(fake_manifest)
-    monkeypatch.setattr(
-        contracts_mod, "_contract_artefacts_root", lambda: fake_snap_root
-    )
-    with pytest.raises(ContractError, match="pinned digest"):
-        load_contract_bundle_bytes("forcing", "1.0.0")
-
-
-def test_write_forcing_published_snapshot_workflow_and_overwrite_protection(
-    tmp_path: Path,
-) -> None:
-    """New forcing release snapshot writer creates valid bundles and refuses byte overwrites."""
-    fake_repo = tmp_path / "repo"
-    art_dir = fake_repo / "src/supy/data_model/forcing/artefacts"
-    art_dir.mkdir(parents=True)
-    src_cat = (
-        PROJECT_ROOT / "src/supy/data_model/forcing/artefacts/2.1.0.json"
-    ).read_bytes()
-    (art_dir / "2.2.0.json").write_bytes(src_cat)
-
-    digest = write_forcing_published_snapshot("2.2.0", fake_repo)
-    assert digest.startswith("sha256:")
-    snap_dir = fake_repo / "src/supy/data_model/contract_artefacts/forcing/2.2.0"
-    assert {p.name for p in snap_dir.iterdir()} == {
-        "catalogue.schema.json",
-        "manifest.json",
+    schemas = {
+        version: load_contract_bundle_bytes("forcing", version)[1][
+            "catalogue.schema.json"
+        ]
+        for version in FORCING_VERSIONS
     }
-    # Idempotent when bytes match.
-    assert write_forcing_published_snapshot("2.2.0", fake_repo) == digest
-
-    # Refuses to overwrite differing bytes.
-    schema = snap_dir / "catalogue.schema.json"
-    written = schema.read_bytes()
-    schema.write_bytes(b"{}\n")
-    with pytest.raises(ContractPublicationError, match="refusing to overwrite"):
-        write_forcing_published_snapshot("2.2.0", fake_repo)
-
-    # Nor does it complete a snapshot that only lacks a file, as after a stopped run.
-    schema.write_bytes(written)
-    (snap_dir / "manifest.json").unlink()
-    with pytest.raises(ContractPublicationError, match="refusing to overwrite"):
-        write_forcing_published_snapshot("2.2.0", fake_repo)
-
-
-def test_publish_rejects_unrelated_destination(tmp_path: Path) -> None:
-    """Refuse a directory that holds something else, and leave it as it is."""
-    unrelated = tmp_path / "site"
-    unrelated.mkdir()
-    (unrelated / "CNAME").write_text("suews.io\n", encoding="ascii")
-    (unrelated / "index.html").write_text("<html>landing</html>\n", encoding="ascii")
-    before_unrelated = _snapshot_tree(unrelated)
-
-    with pytest.raises(ContractPublicationError, match="unrecognised entries"):
-        publish_contracts_site(unrelated)
-    assert _snapshot_tree(unrelated) == before_unrelated
-
-
-def test_validator_rejects_nan_json_blank_root_html_and_missing_hist_links(
-    tmp_path: Path,
-    published_site: Callable[[Path], Path],
-) -> None:
-    """Reject NaN JSON constants, blank root HTML, and missing schema/manifest links."""
-    base = tmp_path / "contracts"
-    published_site(base)
-
-    # 1. Blank root index.html fails discovery-link check.
-    root_html = base / "index.html"
-    orig_root_html = root_html.read_text(encoding="ascii")
-    root_html.write_text("", encoding="ascii")
-    with pytest.raises(
-        ContractPublicationError, match="missing required discovery link"
-    ):
-        validate_published_contracts(base, base_url="https://suews.io")
-    root_html.write_text(orig_root_html, encoding="ascii")
-
-    # 2. Removing a historical manifest link from forcing/index.html fails validation.
-    forcing_html = base / "forcing" / "index.html"
-    orig_forcing_html = forcing_html.read_text(encoding="ascii")
-    forcing_html.write_text(
-        orig_forcing_html.replace(
-            'href="1.0.0/manifest.json"', 'href="1.0.0/catalogue.json"'
-        ),
-        encoding="ascii",
-    )
-    with pytest.raises(ContractPublicationError, match=r"1\.0\.0/manifest\.json"):
-        validate_published_contracts(base, base_url="https://suews.io")
-    forcing_html.write_text(orig_forcing_html, encoding="ascii")
-
-    # 3. Non-standard JSON constant (NaN) in an indexed preserved catalogue fails strictly.
-    nan_cat = b'{"value":NaN}\n'
-    schema_bytes = canonical_json_bytes({
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {"value": {"type": "number"}},
-    })
-    _add_indexed_historical_release(base, "forcing", "0.6.0", nan_cat, schema_bytes)
-    with pytest.raises(ContractPublicationError, match="non-standard JSON constant"):
-        publish_contracts_site(tmp_path / "out_nan", preserve_from=base)
-
-
-def test_knowledge_pack_excludes_contract_artefacts(tmp_path: Path) -> None:
-    """Generated snapshots under ``contract_artefacts/`` are excluded from knowledge packs."""
-    assert "src/supy/data_model/contract_artefacts/" in EXCLUDED_GENERATED_ROOTS
-    fake_repo = tmp_path / "repo"
-    (fake_repo / "src/suews/src").mkdir(parents=True)
-    (fake_repo / "src/suews/src/mod.f95").write_text(
-        "MODULE m\nEND MODULE\n", encoding="utf-8"
-    )
-    (fake_repo / "src/suews_bridge/src").mkdir(parents=True)
-    (fake_repo / "src/suews_bridge/src/lib.rs").write_text(
-        "pub fn f() {}\n", encoding="utf-8"
-    )
-    (fake_repo / "src/supy/data_model/configuration").mkdir(parents=True)
-    (fake_repo / "src/supy/data_model/configuration/version.py").write_text(
-        'CURRENT_SCHEMA_VERSION = "2026.6"\n', encoding="utf-8"
-    )
-    (fake_repo / "src/supy/_version_scm.py").write_text(
-        '__version__ = version = "2026.6.0"\n', encoding="utf-8"
-    )
-    snap = (
-        fake_repo / "src/supy/data_model/contract_artefacts/forcing/1.0.0/manifest.json"
-    )
-    snap.parent.mkdir(parents=True)
-    snap.write_text('{"interface":"forcing"}\n', encoding="utf-8")
-
-    pack_dir = tmp_path / "pack"
-    manifest = build_pack(fake_repo, pack_dir, git_sha="abc123")
-    assert "src/supy/data_model/contract_artefacts/" in manifest["excluded_roots"]
-    with gzip.open(pack_dir / "chunks.jsonl.gz", "rt", encoding="utf-8") as fh:
-        paths = {json.loads(line)["repo_path"] for line in fh}
-    assert (
-        "src/supy/data_model/contract_artefacts/forcing/1.0.0/manifest.json"
-        not in paths
+    assert b"supported_timestamp_references" not in schemas["1.0.0"]
+    assert b"supported_timestamp_references" in schemas["1.1.0"]
+    assert b"declared_rate_unit" not in schemas["1.1.0"]
+    assert schemas[CURRENT_FORCING_VERSION] == canonical_json_bytes(
+        contracts.forcing_contract_json_schema()
     )
 
-
-def _expected_frozen_versions(versions: dict[str, str]) -> dict[str, str]:
-    """Independently filter out development labels without calling production helpers."""
-    return {ver: digest for ver, digest in versions.items() if "-dev." not in ver}
-
-
-def _expected_dev_versions(versions: dict[str, str]) -> list[str]:
-    return [ver for ver in versions if "-dev." in ver]
+    monkeypatch.setattr(contracts, "forcing_contract_json_schema", dict)
+    _, bundle = load_contract_bundle_bytes("forcing", "1.0.0")
+    assert bundle["catalogue.schema.json"] == schemas["1.0.0"]
 
 
-def test_publish_materialises_versioned_and_latest_artefacts(tmp_path: Path) -> None:
-    """Build every registered release and matching ``latest`` aliases with valid schemas."""
-    out_dir = tmp_path / "contracts"
-    report = publish_contracts_site(out_dir, base_url="https://suews.io", validate=True)
-    assert report["validated"] is True
-    assert CURRENT_FORCING_VERSION is not None
-    assert CURRENT_OUTPUT_VERSION is not None
-
-    expected_forcing = _expected_frozen_versions(FORCING_VERSIONS)
-    expected_output = _expected_frozen_versions(OUTPUT_VERSIONS)
-    assert contracts_mod.get_released_contract_versions("forcing") == expected_forcing
-    assert contracts_mod.get_released_contract_versions("output") == expected_output
-    latest_forcing = next(reversed(expected_forcing))
-    latest_output = next(reversed(expected_output))
-    assert contracts_mod.get_published_contract_version("forcing") == latest_forcing
-    assert contracts_mod.get_published_contract_version("output") == latest_output
-
-    for ver, expected_digest in expected_forcing.items():
-        ver_dir = out_dir / "forcing" / ver
-        assert {p.name for p in ver_dir.iterdir()} == set(BUNDLE_FILENAMES)
-        cat_bytes = (ver_dir / "catalogue.json").read_bytes()
-        assert sha256_digest(cat_bytes) == expected_digest
-        schema = json.loads(
-            (ver_dir / "catalogue.schema.json").read_text(encoding="utf-8")
-        )
-        catalogue = json.loads(cat_bytes.decode("utf-8"))
-        Draft202012Validator.check_schema(schema)
-        Draft202012Validator(schema).validate(catalogue)
-
-    for ver, expected_digest in expected_output.items():
-        ver_dir = out_dir / "output" / ver
-        assert {p.name for p in ver_dir.iterdir()} == set(BUNDLE_FILENAMES)
-        manifest_bytes = (ver_dir / "manifest.json").read_bytes()
-        assert sha256_digest(manifest_bytes) == expected_digest
-        schema = json.loads(
-            (ver_dir / "catalogue.schema.json").read_text(encoding="utf-8")
-        )
-        catalogue = json.loads((ver_dir / "catalogue.json").read_text(encoding="utf-8"))
-        Draft202012Validator.check_schema(schema)
-        Draft202012Validator(schema).validate(catalogue)
-
-    for dev_ver in _expected_dev_versions(FORCING_VERSIONS):
-        assert not (out_dir / "forcing" / dev_ver).exists()
-    for dev_ver in _expected_dev_versions(OUTPUT_VERSIONS):
-        assert not (out_dir / "output" / dev_ver).exists()
-
-    for iface, published in (
-        ("forcing", latest_forcing),
-        ("output", latest_output),
-    ):
-        for fname in BUNDLE_FILENAMES:
-            assert (out_dir / iface / "latest" / fname).read_bytes() == (
-                out_dir / iface / published / fname
-            ).read_bytes()
-
-    # Clean build and preservation build agree byte-for-byte.
-    preserved_dir = tmp_path / "contracts-preserved"
-    publish_contracts_site(
-        preserved_dir,
-        base_url="https://suews.io",
-        preserve_from=out_dir,
-        validate=True,
-    )
-    assert _snapshot_tree(preserved_dir) == _snapshot_tree(out_dir)
-
-
-def test_publish_preserves_historical_releases_and_writes_nothing_on_conflict(
-    tmp_path: Path,
-    published_site: Callable[[Path], Path],
-) -> None:
-    """Carry forward historical versions and leave existing destination untouched on conflict."""
-    previous = tmp_path / "previous"
-    published_site(previous)
-
-    # Synthesise a previously published older forcing release (0.9.0) in the prior site.
-    hist_ver = "0.9.0"
-    cat_bytes = (previous / "forcing" / "1.0.0" / "catalogue.json").read_bytes()
-    schema_bytes = (
-        previous / "forcing" / "1.0.0" / "catalogue.schema.json"
-    ).read_bytes()
-    _add_indexed_historical_release(
-        previous, "forcing", hist_ver, cat_bytes, schema_bytes
-    )
-
-    next_site = tmp_path / "next"
-    report = publish_contracts_site(
-        next_site,
-        base_url="https://suews.io",
-        preserve_from=previous,
-        validate=True,
-    )
-    assert report["interfaces"]["forcing"]["preserved_versions"] == [hist_ver]
-    assert hist_ver in report["interfaces"]["forcing"]["versions"]
-    assert (
-        next_site / "forcing" / hist_ver / "catalogue.json"
-    ).read_bytes() == cat_bytes
-    assert f"{hist_ver}/catalogue.json" in (
-        next_site / "forcing" / "index.html"
-    ).read_text(encoding="ascii")
-
-    # Late output conflict leaves an existing destination tree completely byte-identical.
-    existing_dest = tmp_path / "existing_dest"
-    publish_contracts_site(
-        existing_dest, base_url="https://suews.io/preview/pr-1", validate=True
-    )
-    before_dest = _snapshot_tree(existing_dest)
-
-    tampered_prev = tmp_path / "tampered_prev"
-    published_site(tampered_prev)
-    bad_cat = tampered_prev / "output" / "1.0.0" / "catalogue.json"
-    bad_cat.write_bytes(bad_cat.read_bytes() + b" ")
-    with pytest.raises(ContractPublicationError, match=r"output/1\.0\.0"):
-        publish_contracts_site(
-            existing_dest,
-            base_url="https://suews.io",
-            preserve_from=tampered_prev,
-            validate=True,
-        )
-    assert _snapshot_tree(existing_dest) == before_dest
-
-    # Wrong preservation root (parent directory instead of contracts/) fails closed.
-    parent_wrong = tmp_path / "wrong_parent"
-    (parent_wrong / "contracts").mkdir(parents=True)
-    with pytest.raises(ContractPublicationError, match="must be a contracts root"):
-        publish_contracts_site(
-            tmp_path / "out_wrong_parent",
-            preserve_from=parent_wrong,
-            validate=True,
-        )
-
-
-def test_publish_rejects_symlinks_without_modifying_outside_targets(
-    tmp_path: Path,
-) -> None:
-    """Symlinks in the destination tree are rejected before any file write or deletion."""
-    outside_file = tmp_path / "outside.txt"
-    outside_file.write_text("do-not-touch\n", encoding="ascii")
-    outside_dir = tmp_path / "outside_dir"
-    outside_dir.mkdir()
-    outside_marker = outside_dir / "keep.txt"
-    outside_marker.write_text("intact\n", encoding="ascii")
-
-    # Case 1: symlink file inside output_dir
-    dest_file_link = tmp_path / "dest_file_link"
-    (dest_file_link / "forcing").mkdir(parents=True)
-    (dest_file_link / "forcing" / "index.json").symlink_to(outside_file)
-    with pytest.raises(ContractPublicationError, match="symlink"):
-        publish_contracts_site(dest_file_link)
-    assert outside_file.read_text(encoding="ascii") == "do-not-touch\n"
-
-    # Case 2: symlink interface directory inside output_dir
-    dest_dir_link = tmp_path / "dest_dir_link"
-    dest_dir_link.mkdir()
-    (dest_dir_link / "forcing").symlink_to(outside_dir)
-    with pytest.raises(ContractPublicationError, match="symlink"):
-        publish_contracts_site(dest_dir_link)
-    assert outside_marker.read_text(encoding="ascii") == "intact\n"
-
-    # Case 3: output_dir itself is a symlink
-    root_link = tmp_path / "root_link"
-    root_link.symlink_to(outside_dir)
-    with pytest.raises(ContractPublicationError, match="symlink"):
-        publish_contracts_site(root_link)
-    assert outside_marker.read_text(encoding="ascii") == "intact\n"
-
-
-def test_validator_forbids_external_schema_refs_offline(
-    tmp_path: Path, published_site: Callable[[Path], Path]
-) -> None:
-    """Preserved schemas with external ``$ref`` fail offline without network fetches."""
-    base = tmp_path / "contracts"
-    published_site(base)
-
-    hist_dir = base / "forcing" / "0.7.0"
-    hist_dir.mkdir(parents=True)
-    cat_bytes = canonical_json_bytes({"ok": True})
-    schema_bytes = canonical_json_bytes({
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "$ref": "http://127.0.0.1:9/evil-external.json",
-    })
-    manifest_bytes = canonical_json_bytes({
-        "files": {
-            "catalogue.json": sha256_digest(cat_bytes),
-            "catalogue.schema.json": sha256_digest(schema_bytes),
-        },
-        "interface": "forcing",
-        "version": "0.7.0",
-    })
-    (hist_dir / "catalogue.json").write_bytes(cat_bytes)
-    (hist_dir / "catalogue.schema.json").write_bytes(schema_bytes)
-    (hist_dir / "manifest.json").write_bytes(manifest_bytes)
-
-    with pytest.raises(ContractPublicationError, match="fails schema validation"):
-        validate_published_contracts(base, base_url="https://suews.io")
-
-
-def test_validate_checks_discovery_metadata_and_latest_drift(
-    tmp_path: Path,
-    published_site: Callable[[Path], Path],
-) -> None:
-    """Validator catches metadata tampering, duplicate versions, and latest drift."""
-    base = tmp_path / "contracts"
-    published_site(base)
-
-    # 1. Drift in latest/
-    latest_cat = base / "forcing" / "latest" / "catalogue.json"
-    orig_latest = latest_cat.read_bytes()
-    latest_cat.write_bytes(orig_latest + b"\n")
-    with pytest.raises(
-        ContractPublicationError, match=r"forcing/latest/catalogue\.json"
-    ):
-        validate_published_contracts(base, base_url="https://suews.io")
-    latest_cat.write_bytes(orig_latest)
-
-    # 2. Tampered latest.urls.catalogue in interface index.json
-    iface_idx_path = base / "forcing" / "index.json"
-    orig_iface_idx = iface_idx_path.read_bytes()
-    mutated = json.loads(orig_iface_idx.decode("ascii"))
-    mutated["latest"]["urls"]["catalogue"] = (
-        "https://suews.io/contracts/forcing/1.0.0/catalogue.json"
-    )
-    iface_idx_path.write_bytes(canonical_json_bytes(mutated))
-    with pytest.raises(ContractPublicationError, match=r"latest\.urls"):
-        validate_published_contracts(base, base_url="https://suews.io")
-
-    # 3. Tampered version digest in interface index.json
-    mutated = json.loads(orig_iface_idx.decode("ascii"))
-    mutated["versions"][0]["digests"]["catalogue.json"] = "sha256:" + "0" * 64
-    iface_idx_path.write_bytes(canonical_json_bytes(mutated))
-    with pytest.raises(ContractPublicationError, match=r"digests"):
-        validate_published_contracts(base, base_url="https://suews.io")
-
-    # 4. Duplicate version entry in interface index.json
-    mutated = json.loads(orig_iface_idx.decode("ascii"))
-    mutated["versions"].append(dict(mutated["versions"][0]))
-    iface_idx_path.write_bytes(canonical_json_bytes(mutated))
-    with pytest.raises(ContractPublicationError, match="duplicate version entry"):
-        validate_published_contracts(base, base_url="https://suews.io")
-    iface_idx_path.write_bytes(orig_iface_idx)
-
-    # 5. Tampered root index.json current_version / version_count
-    root_idx_path = base / "index.json"
-    orig_root_idx = root_idx_path.read_bytes()
-    mutated_root = json.loads(orig_root_idx.decode("ascii"))
-    mutated_root["interfaces"]["output"]["current_version"] = "1.0.0"
-    mutated_root["interfaces"]["output"]["version_count"] = 999
-    root_idx_path.write_bytes(canonical_json_bytes(mutated_root))
-    with pytest.raises(ContractPublicationError, match="current_version"):
-        validate_published_contracts(base, base_url="https://suews.io")
-    root_idx_path.write_bytes(orig_root_idx)
-
-
-def test_validate_rejects_bad_semver_and_broken_html_links(
-    tmp_path: Path, published_site: Callable[[Path], Path]
-) -> None:
-    """Leading-zero SemVer, broken relative links, and path traversal fail closed."""
-    base = tmp_path / "contracts"
-    published_site(base)
-
-    # 1. Leading-zero SemVer directory (01.0.0) rejected by preservation and validation
-    bad_semver_dir = base / "forcing" / "01.0.0"
-    shutil.copytree(base / "forcing" / "1.0.0", bad_semver_dir)
-    with pytest.raises(ContractPublicationError, match="non-SemVer"):
-        validate_published_contracts(base, base_url="https://suews.io")
-    with pytest.raises(
-        ContractPublicationError, match="invalid release directory name"
-    ):
-        publish_contracts_site(tmp_path / "reject_semver", preserve_from=base)
-    shutil.rmtree(bad_semver_dir)
-
-    # 2. Broken and escaping relative links in HTML
-    index_html = base / "index.html"
-    orig_html = index_html.read_text(encoding="ascii")
-    index_html.write_text(
-        orig_html.replace("</body>", '<a href="missing/file.json">broken</a></body>'),
-        encoding="ascii",
-    )
-    with pytest.raises(ContractPublicationError, match="target file does not exist"):
-        validate_published_contracts(base, base_url="https://suews.io")
-
-    index_html.write_text(
-        orig_html.replace("</body>", '<a href="../outside.json">escape</a></body>'),
-        encoding="ascii",
-    )
-    with pytest.raises(ContractPublicationError, match="escapes contracts root"):
-        validate_published_contracts(base, base_url="https://suews.io")
-    index_html.write_text(orig_html, encoding="ascii")
-
-
-def test_corrupted_packaged_output_content_rejected_by_loader_and_cli(
+def test_a_changed_package_file_is_not_handed_out(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Corrupting output catalogue/schema while keeping manifest intact fails all exports."""
-    fake_output_pkg = tmp_path / "fake_output"
-    src_ver_dir = PROJECT_ROOT / "src/supy/data_model/output/artefacts/2.1.0"
-    dst_ver_dir = fake_output_pkg / "artefacts/2.1.0"
-    shutil.copytree(src_ver_dir, dst_ver_dir)
-    # Tamper with catalogue.json while leaving manifest.json untouched.
-    cat_file = dst_ver_dir / "catalogue.json"
-    cat_file.write_bytes(cat_file.read_bytes() + b" ")
+    """Not by the loader, not by either form of the export, not by the command."""
+    package = tmp_path / "output"
+    release = package / "artefacts/2.1.0"
+    shutil.copytree(DATA_MODEL / "output/artefacts/2.1.0", release)
+    with (release / "catalogue.json").open("ab") as file:
+        file.write(b" ")
+    monkeypatch.setattr(contracts, "_resource_root", lambda _interface: package)
 
-    monkeypatch.setattr(contracts_mod, "_resource_root", lambda iface: fake_output_pkg)
-
-    with pytest.raises(ContractError, match="manifest"):
+    with pytest.raises(ContractError, match="file digests do not match"):
         load_contract_bundle_bytes("output", "2.1.0")
-    with pytest.raises(ContractError, match="manifest"):
-        export_contract("output", tmp_path / "cat.json", version="2.1.0")
-    with pytest.raises(ContractError, match="manifest"):
-        export_contract(
-            "output", tmp_path / "bundle", version="2.1.0", artefact="bundle"
-        )
-
-    runner = CliRunner()
-    res = runner.invoke(
+    target = tmp_path / "export"
+    for artefact in ("catalogue", "bundle"):
+        with pytest.raises(ContractError, match="file digests do not match"):
+            export_contract("output", target, version="2.1.0", artefact=artefact)
+    assert not target.exists()
+    result = CliRunner().invoke(
         cli, ["contracts", "export", "output", "--version", "2.1.0", "--format", "json"]
     )
-    assert res.exit_code == 1
-    assert json.loads(res.output)["status"] == "error"
+    assert result.exit_code == 1
+    assert json.loads(result.output)["status"] == "error"
 
 
-def test_standalone_script_builds_validates_and_ignores_stale_installed_supy(
+def test_a_package_release_changed_with_its_manifest_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """``scripts/suews/publish_contracts.py`` always uses checkout-local contracts."""
-    out_dir = tmp_path / "script-contracts"
-    build = subprocess.run(
-        [
-            sys.executable,
-            str(SCRIPT_PATH),
-            "--output-dir",
-            str(out_dir),
-            "--base-url",
-            "https://suews.io",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
+    """The manifest digest is pinned, and the catalogue must fit its schema."""
+    catalogue = (DATA_MODEL / "forcing/artefacts/1.0.0.json").read_bytes()
+    _write(tmp_path / "forcing/1.0.0", _bundle("forcing", "1.0.0", catalogue, b"{}\n"))
+    monkeypatch.setattr(contracts, "_contract_artefacts_root", lambda: tmp_path)
+    with pytest.raises(ContractError, match="does not match pinned digest"):
+        load_contract_bundle_bytes("forcing", "1.0.0")
+
+    schema = DATA_MODEL / "output/artefacts/1.0.0/catalogue.schema.json"
+    files = _bundle("output", "1.0.0", b'{"not": "a catalogue"}\n', schema.read_bytes())
+    _write(tmp_path / "artefacts/1.0.0", files)
+    monkeypatch.setattr(contracts, "_resource_root", lambda _interface: tmp_path)
+    monkeypatch.setitem(
+        contracts.OUTPUT_VERSIONS, "1.0.0", sha256_digest(files["manifest.json"])
     )
-    assert build.returncode == 0, build.stdout + build.stderr
-    assert f"[OK] Published contracts to {out_dir.resolve()}\n" in build.stdout
-    assert "[OK] Validated " in build.stdout
-
-    check = subprocess.run(
-        [
-            sys.executable,
-            str(SCRIPT_PATH),
-            "--validate-only",
-            str(out_dir),
-            "--base-url",
-            "https://suews.io",
-            "--json",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert check.returncode == 0, check.stdout + check.stderr
-    expected_forcing = _expected_frozen_versions(FORCING_VERSIONS)
-    expected_output = _expected_frozen_versions(OUTPUT_VERSIONS)
-    check_payload = json.loads(check.stdout)
-    assert check_payload["interfaces"]["forcing"] == list(expected_forcing)
-    assert check_payload["interfaces"]["output"] == list(expected_output)
-
-    # Even if an older/stale installed supy.data_model.contracts is in sys.modules,
-    # the repository script still loads its own checkout's contracts module.
-    stale = ModuleType("supy.data_model.contracts")
-    monkeypatch.setitem(sys.modules, "supy.data_model.contracts", stale)
-
-    spec = importlib.util.spec_from_file_location("publish_contracts_test", SCRIPT_PATH)
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-
-    loaded = mod._load_contracts_module()
-    assert loaded is not stale
-    standalone_out = tmp_path / "standalone-contracts"
-    report = loaded.publish_contracts_site(
-        standalone_out, base_url="https://suews.io", validate=True
-    )
-    assert report["validated"] is True
-    assert report["interfaces"]["forcing"]["current_version"] == next(
-        reversed(expected_forcing)
-    )
-    assert report["interfaces"]["output"]["current_version"] == next(
-        reversed(expected_output)
-    )
+    with pytest.raises(ContractError, match="fails schema validation"):
+        load_contract_bundle_bytes("output", "1.0.0")
 
 
-def test_publishing_again_into_the_same_folder_replaces_the_site(
-    tmp_path: Path, published_site: Callable[[Path], Path]
+@pytest.fixture
+def snapshots(tmp_path: Path) -> Path:
+    """Return the snapshot folder of a checkout with catalogues for five versions."""
+    catalogues = tmp_path / "src/supy/data_model/forcing/artefacts"
+    catalogue = (DATA_MODEL / "forcing/artefacts/2.1.0.json").read_bytes()
+    versions = ("2.1.0", "2.2.0-dev.1", "2.2.0-dev.2", "2.2.0", "2.3.0-dev.1")
+    _write(catalogues, {f"{version}.json": catalogue for version in versions})
+    return tmp_path / SNAPSHOTS / "forcing"
+
+
+def test_a_snapshot_of_a_frozen_release_is_written_once(
+    tmp_path: Path, snapshots: Path
 ) -> None:
-    """A second run keeps the releases that it finds and writes everything else anew."""
-    site = published_site(tmp_path / "contracts")
-    release = site / "forcing" / "1.0.0"
-    _add_indexed_historical_release(
-        site,
-        "forcing",
-        "0.9.0",
-        (release / "catalogue.json").read_bytes(),
-        (release / "catalogue.schema.json").read_bytes(),
-    )
-    base_url, fresh = "https://suews.io/preview/pr-7", tmp_path / "fresh"
-    publish_contracts_site(fresh, base_url=base_url, preserve_from=site)
+    """Writing it again changes nothing, and a different or partial one is refused."""
+    digest = write_forcing_published_snapshot("2.2.0", tmp_path)
+    written = _tree(snapshots / "2.2.0")
+    assert set(written) == {"catalogue.schema.json", "manifest.json"}
+    assert digest == sha256_digest(written["manifest.json"])
+    assert write_forcing_published_snapshot("2.2.0", tmp_path) == digest
 
-    # The same folder, written with a ``..``.
-    report = publish_contracts_site(site / ".." / "contracts", base_url=base_url)
+    (snapshots / "2.2.0/catalogue.schema.json").write_bytes(b"{}\n")
+    with pytest.raises(ContractPublicationError, match="refusing to overwrite"):
+        write_forcing_published_snapshot("2.2.0", tmp_path)
+    _write(snapshots / "2.2.0", written)
+    (snapshots / "2.2.0/manifest.json").unlink()
+    with pytest.raises(ContractPublicationError, match="refusing to overwrite"):
+        write_forcing_published_snapshot("2.2.0", tmp_path)
+
+    with pytest.raises(ContractError, match="invalid SemVer"):
+        write_forcing_published_snapshot("2.2.0-rc.1", tmp_path)
+
+
+def test_a_development_snapshot_is_replaced(tmp_path: Path, snapshots: Path) -> None:
+    """By its own next state, by the next development version, and by its release."""
+    write_forcing_published_snapshot("2.1.0", tmp_path)
+    digest = write_forcing_published_snapshot("2.2.0-dev.1", tmp_path)
+    written = _tree(snapshots / "2.2.0-dev.1")
+    _write(
+        snapshots / "2.2.0-dev.1",
+        {"catalogue.schema.json": b"{}\n", "stray.json": b"{}\n"},
+    )
+    assert write_forcing_published_snapshot("2.2.0-dev.1", tmp_path) == digest
+    assert _tree(snapshots / "2.2.0-dev.1") == written
+
+    write_forcing_published_snapshot("2.2.0-dev.2", tmp_path)
+    assert {path.name for path in snapshots.iterdir()} == {"2.1.0", "2.2.0-dev.2"}
+
+    # A release leaves the development version of another release alone.
+    _write(snapshots / "2.3.0-dev.1", {"manifest.json": b"{}\n"})
+    write_forcing_published_snapshot("2.2.0", tmp_path)
+    assert {path.name for path in snapshots.iterdir()} == {
+        "2.1.0",
+        "2.2.0",
+        "2.3.0-dev.1",
+    }
+
+
+def test_a_checkout_keeps_the_line_ends_of_the_snapshots() -> None:
+    """Their digests are pinned, so git must not change a byte."""
+    rules = (PROJECT_ROOT / ".gitattributes").read_text(encoding="utf-8")
+    assert f"{SNAPSHOTS}/** text eol=lf" in rules.splitlines()
+
+    # A later rule may take this one back. Git does not answer in a container
+    # where the checkout belongs to another user.
+    name = f"{SNAPSHOTS}/forcing/1.0.0/manifest.json"
+    asked = subprocess.run(
+        ["git", "-C", str(PROJECT_ROOT), "check-attr", "text", "eol", "--", name],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if asked.returncode == 0:
+        assert asked.stdout.splitlines() == [f"{name}: text: set", f"{name}: eol: lf"]
+
+
+# ---------------------------------------------------------------------------
+# The published site
+# ---------------------------------------------------------------------------
+
+
+def test_the_site_holds_every_frozen_release(baseline: Path, tmp_path: Path) -> None:
+    """Each as it is packaged, the last one also as ``latest``; twice the same bytes."""
+    for interface, versions in FROZEN.items():
+        assert contracts.get_released_contract_versions(interface) == versions
+        assert contracts.get_published_contract_version(interface) == LATEST[interface]
+        folder = baseline / interface
+        assert {path.name for path in folder.iterdir()} == {
+            *versions,
+            "latest",
+            "index.html",
+            "index.json",
+        }
+        pinned = "catalogue.json" if interface == "forcing" else "manifest.json"
+        for version, digest in versions.items():
+            files = _tree(folder / version)
+            assert set(files) == set(FILES.values())
+            assert sha256_digest(files[pinned]) == digest
+            schema = json.loads(files["catalogue.schema.json"])
+            Draft202012Validator.check_schema(schema)
+            Draft202012Validator(schema).validate(json.loads(files["catalogue.json"]))
+        assert _tree(folder / "latest") == _tree(folder / LATEST[interface])
+    assert _indexes(baseline) == _expected_indexes(baseline)
+
+    again = tmp_path / "again"
+    publish_contracts_site(again, preserve_from=baseline)
+    assert _tree(again) == _tree(baseline)
+
+
+def test_releases_that_are_no_longer_packaged_are_carried_forward(
+    baseline: Path, site: Path, tmp_path: Path
+) -> None:
+    """From the folder that is published into, and from an earlier site."""
+    earlier = Path(shutil.copytree(baseline, tmp_path / "earlier"))
+    files = {}
+    for version, holder in (("0.8.0", site), ("0.9.0", earlier), ("0.10.0", earlier)):
+        _add_release(holder, version)
+        files[version] = _tree(holder / "forcing" / version)
+    base_url = f"{BASE_URL}/preview/pr-7"
+    report = publish_contracts_site(
+        site / ".." / "contracts", base_url=base_url, preserve_from=earlier
+    )
     assert report["output_dir"] == str(site.resolve())
-    assert "0.9.0" in report["interfaces"]["forcing"]["versions"]
-    assert _snapshot_tree(site) == _snapshot_tree(fresh)
+    forcing = report["interfaces"]["forcing"]
+    assert forcing["preserved_versions"] == list(files)
+    assert forcing["versions"] == [*files, *FROZEN["forcing"]]
+    assert {version: _tree(site / "forcing" / version) for version in files} == files
+    assert _indexes(site) == _expected_indexes(site, base_url)
+
+    published = _tree(site)
+    publish_contracts_site(site, base_url=base_url)
+    assert _tree(site) == published
 
 
 def test_publishing_fails_when_the_written_site_is_wrong(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The check at the end reads the written files, and its errors stop the run."""
+    check = mock.Mock(wraps=contracts.validate_published_contracts)
+    monkeypatch.setattr(contracts, "validate_published_contracts", check)
     monkeypatch.setattr(
-        contracts_mod, "_render_root_index_html", lambda _index: "<html></html>\n"
+        contracts, "_render_root_index_html", lambda _index: "<html></html>\n"
     )
-    site = tmp_path / "contracts"
+    target = tmp_path / "contracts"
     with pytest.raises(ContractPublicationError, match=r"index\.html: missing") as err:
-        publish_contracts_site(site, base_url="https://suews.io")
+        publish_contracts_site(target, base_url=BASE_URL)
     assert str(err.value).endswith(
-        f"The files are in {site.resolve()}: delete or restore that directory before "
+        f"The files are in {target.resolve()}: delete or restore that directory before "
         "publishing again"
     )
+    assert check.mock_calls == [mock.call(target.resolve(), base_url=BASE_URL)]
 
 
-def test_preservation_validates_prior_index_inventory_and_digests(
-    tmp_path: Path,
-    published_site: Callable[[Path], Path],
-) -> None:
-    """Preservation fails on missing indexed releases or coordinated unpackaged tampering."""
-    previous = tmp_path / "previous"
-    published_site(previous)
-    cat_bytes = (previous / "forcing" / "1.0.0" / "catalogue.json").read_bytes()
-    schema_bytes = (
-        previous / "forcing" / "1.0.0" / "catalogue.schema.json"
-    ).read_bytes()
-    _add_indexed_historical_release(
-        previous, "forcing", "2.2.0", cat_bytes, schema_bytes
-    )
-
-    # 1. Incomplete download: index records 2.2.0, but its directory is missing.
-    incomplete = tmp_path / "incomplete"
-    shutil.copytree(previous, incomplete)
-    shutil.rmtree(incomplete / "forcing" / "2.2.0")
-    with pytest.raises(ContractPublicationError, match="missing indexed release"):
-        publish_contracts_site(tmp_path / "out_incomplete", preserve_from=incomplete)
-
-    # 2. Coordinated tamper: unpackaged 2.2.0 catalogue + manifest are both rewritten,
-    #    so the bundle self-verifies but disagrees with prior forcing/index.json digests.
-    tampered = tmp_path / "tampered"
-    shutil.copytree(previous, tampered)
-    alt_cat = (
-        cat_bytes.replace(b"1.0.0", b"2.2.0")
-        if b"1.0.0" in cat_bytes
-        else (cat_bytes[:-1] + b" \n")
-    )
-    alt_manifest = canonical_json_bytes({
-        "files": {
-            "catalogue.json": sha256_digest(alt_cat),
-            "catalogue.schema.json": sha256_digest(schema_bytes),
-        },
-        "interface": "forcing",
-        "version": "2.2.0",
-    })
-    (tampered / "forcing" / "2.2.0" / "catalogue.json").write_bytes(alt_cat)
-    (tampered / "forcing" / "2.2.0" / "manifest.json").write_bytes(alt_manifest)
-    with pytest.raises(ContractPublicationError, match="disagree with prior"):
-        publish_contracts_site(tmp_path / "out_tampered", preserve_from=tampered)
-
-
-def test_ownership_check_protects_nested_unrecognised_content(
-    tmp_path: Path,
-    published_site: Callable[[Path], Path],
-) -> None:
-    """Refuse replacement when unrelated files hide under index.html or latest/."""
-    # Case 1: root index.html replaced by a directory containing an unrelated file.
-    dest_html_dir = tmp_path / "dest_html_dir"
-    published_site(dest_html_dir)
-    (dest_html_dir / "index.html").unlink()
-    (dest_html_dir / "index.html").mkdir()
-    keep_html = dest_html_dir / "index.html" / "keep.txt"
-    keep_html.write_text("preserve-me\n", encoding="ascii")
-    with pytest.raises(ContractPublicationError, match="expected regular file"):
-        publish_contracts_site(dest_html_dir, base_url="https://suews.io")
-    assert keep_html.read_text(encoding="ascii") == "preserve-me\n"
-
-    # Case 2: unrelated file placed inside forcing/latest/.
-    dest_latest = tmp_path / "dest_latest"
-    published_site(dest_latest)
-    keep_latest = dest_latest / "forcing" / "latest" / "notes.txt"
-    keep_latest.write_text("do-not-delete\n", encoding="ascii")
-    with pytest.raises(
-        ContractPublicationError, match=r"unrecognised entries inside forcing/latest"
-    ):
-        publish_contracts_site(dest_latest, base_url="https://suews.io")
-    assert keep_latest.read_text(encoding="ascii") == "do-not-delete\n"
-
-    # Case 3: unrelated file placed inside a version directory.
-    dest_ver = tmp_path / "dest_ver"
-    published_site(dest_ver)
-    keep_ver = dest_ver / "output" / "1.0.0" / "extra.txt"
-    keep_ver.write_text("stay-put\n", encoding="ascii")
-    with pytest.raises(
-        ContractPublicationError, match=r"unrecognised entries inside output/1\.0\.0"
-    ):
-        publish_contracts_site(dest_ver, base_url="https://suews.io")
-    assert keep_ver.read_text(encoding="ascii") == "stay-put\n"
-
-
-def test_forcing_contract_artefacts_gitattributes_enforce_lf() -> None:
-    """Immutable packaged forcing snapshots are protected with LF checkout rules."""
-    gitattributes = (PROJECT_ROOT / ".gitattributes").read_text(encoding="utf-8")
-    assert "src/supy/data_model/contract_artefacts/** text eol=lf" in gitattributes
-    proc = subprocess.run(
-        [
-            "git",
-            "-C",
-            str(PROJECT_ROOT),
-            "check-attr",
-            "text",
-            "eol",
-            "--",
-            "src/supy/data_model/contract_artefacts/forcing/1.0.0/manifest.json",
-        ],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
-    )
-    if proc.returncode == 0:
-        assert "text: set" in proc.stdout
-        assert "eol: lf" in proc.stdout
-
-
-def test_validation_caches_reuse_compiled_validators_on_repeated_runs(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    published_site: Callable[[Path], Path],
-) -> None:
-    """Repeated site validation reuses compiled validators and verified bundles."""
-    base = published_site(tmp_path / "contracts")
-    contracts_mod._clear_validation_caches()
-
-    counts = {"check_schema": 0, "validate": 0}
-    orig_check_schema = Draft202012Validator.check_schema
-    orig_validate = Draft202012Validator.validate
-
-    def counting_check_schema(schema, *args, **kwargs):
-        counts["check_schema"] += 1
-        return orig_check_schema(schema, *args, **kwargs)
-
-    def counting_validate(self, instance, *args, **kwargs):
-        counts["validate"] += 1
-        return orig_validate(self, instance, *args, **kwargs)
-
-    monkeypatch.setattr(
-        Draft202012Validator, "check_schema", staticmethod(counting_check_schema)
-    )
-    monkeypatch.setattr(Draft202012Validator, "validate", counting_validate)
-
-    # First validation compiles unique schemas once and validates each release once.
-    validate_published_contracts(base, base_url="https://suews.io")
-    first_checks = counts["check_schema"]
-    first_validates = counts["validate"]
-    expected_releases = len(_expected_frozen_versions(FORCING_VERSIONS)) + len(
-        _expected_frozen_versions(OUTPUT_VERSIONS)
-    )
-    assert first_validates == expected_releases
-    assert 0 < first_checks <= expected_releases
-    assert contracts_mod._compile_schema_validator.cache_info().misses == first_checks
-
-    # Second validation of the identical site hits the validated-bundle cache.
-    validate_published_contracts(base, base_url="https://suews.io")
-    assert counts["check_schema"] == first_checks
-    assert counts["validate"] == first_validates
-
-    # Reusing a cached schema against a new malformed historical catalogue still fails
-    # without recompiling the schema and never caches the failure.
-    schema_bytes = (base / "forcing" / "1.0.0" / "catalogue.schema.json").read_bytes()
-    bad_cat_bytes = canonical_json_bytes({"unexpected": "invalid-catalogue"})
-    _add_indexed_historical_release(
-        base, "forcing", "0.5.0", bad_cat_bytes, schema_bytes
-    )
-    before_hits = contracts_mod._compile_schema_validator.cache_info().hits
-    for _ in range(2):
-        with pytest.raises(ContractPublicationError, match="fails schema validation"):
-            validate_published_contracts(base, base_url="https://suews.io")
-    assert counts["check_schema"] == first_checks
-    assert contracts_mod._compile_schema_validator.cache_info().hits == before_hits + 2
-    assert counts["validate"] == first_validates + 2
-
-
-def test_validation_caches_never_weaken_malformed_contract_rejections(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    published_site: Callable[[Path], Path],
-) -> None:
-    """Invalid schemas, non-object schemas, and tampered packaged bundles fail every time."""
-    base = published_site(tmp_path / "contracts")
-    validate_published_contracts(base, base_url="https://suews.io")
-
-    # Invalid Draft 2020-12 schema fails on repeated calls and is never cached.
-    bad_schema_bytes = canonical_json_bytes({
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "not-a-json-schema-type",
-    })
-    _add_indexed_historical_release(
-        base, "forcing", "0.5.0", canonical_json_bytes({}), bad_schema_bytes
-    )
-    before_schema_size = contracts_mod._compile_schema_validator.cache_info().currsize
-    before_bundle_size = len(contracts_mod._VALIDATED_BUNDLE_CACHE)
-    for _ in range(2):
-        with pytest.raises(ContractPublicationError, match="fails schema validation"):
-            validate_published_contracts(base, base_url="https://suews.io")
-    assert (
-        contracts_mod._compile_schema_validator.cache_info().currsize
-        == before_schema_size
-    )
-    assert len(contracts_mod._VALIDATED_BUNDLE_CACHE) == before_bundle_size
-
-    # Non-object JSON Schema raises the exact schema-object error.
-    _add_indexed_historical_release(
-        base, "forcing", "0.5.0", canonical_json_bytes({}), b"[1, 2]\n"
-    )
-    with pytest.raises(ContractPublicationError, match="schema must be a JSON object"):
-        validate_published_contracts(base, base_url="https://suews.io")
-
-    # Corrupted packaged catalogue still raises ContractError via load_contract_bundle_bytes.
-    fake_output_pkg = tmp_path / "fake_output_schema_fail"
-    dst_ver_dir = fake_output_pkg / "artefacts/1.0.0"
-    shutil.copytree(
-        PROJECT_ROOT / "src/supy/data_model/output/artefacts/1.0.0", dst_ver_dir
-    )
-    bad_out_cat = canonical_json_bytes({"not": "an-output-catalogue"})
-    out_schema = (dst_ver_dir / "catalogue.schema.json").read_bytes()
-    rebuilt_manifest = canonical_json_bytes({
-        "files": {
-            "catalogue.json": sha256_digest(bad_out_cat),
-            "catalogue.schema.json": sha256_digest(out_schema),
-        },
-        "interface": "output",
-        "version": "1.0.0",
-    })
-    (dst_ver_dir / "catalogue.json").write_bytes(bad_out_cat)
-    (dst_ver_dir / "manifest.json").write_bytes(rebuilt_manifest)
-    monkeypatch.setattr(contracts_mod, "_resource_root", lambda _iface: fake_output_pkg)
-    monkeypatch.setitem(
-        contracts_mod.OUTPUT_VERSIONS, "1.0.0", sha256_digest(rebuilt_manifest)
-    )
-    with pytest.raises(ContractError, match="fails schema validation"):
-        load_contract_bundle_bytes("output", "1.0.0")
-
-
-# Development versions (gh#2908): packaged and usable between releases, never
-# published to the contract site.
-
-_DEV_DIGEST = f"sha256:{'d' * 64}"
-
-
-def test_write_forcing_published_snapshot_development_version_is_mutable(
-    tmp_path: Path,
-) -> None:
-    """Rewrite a development snapshot in place and drop it when its release is frozen.
-
-    A frozen snapshot survives every development write, and freezing a
-    release drops only the development snapshots that target it.
-    """
-    fake_repo = tmp_path / "repo"
-    art_dir = fake_repo / "src/supy/data_model/forcing/artefacts"
-    art_dir.mkdir(parents=True)
-    src_cat = (
-        PROJECT_ROOT / "src/supy/data_model/forcing/artefacts/2.1.0.json"
-    ).read_bytes()
-    for version in ("2.1.0", "2.2.0-dev.1", "2.2.0-dev.2", "2.2.0", "2.3.0-dev.1"):
-        (art_dir / f"{version}.json").write_bytes(src_cat)
-    snap_root = fake_repo / "src/supy/data_model/contract_artefacts/forcing"
-    write_forcing_published_snapshot("2.1.0", fake_repo)
-
-    digest = write_forcing_published_snapshot("2.2.0-dev.1", fake_repo)
-    dev_dir = snap_root / "2.2.0-dev.1"
-    original = {p.name: p.read_bytes() for p in dev_dir.iterdir()}
-    (dev_dir / "catalogue.schema.json").write_bytes(b"{}\n")
-    (dev_dir / "stray.json").write_bytes(b"{}\n")
-    assert write_forcing_published_snapshot("2.2.0-dev.1", fake_repo) == digest
-    assert {p.name: p.read_bytes() for p in dev_dir.iterdir()} == original
-
-    write_forcing_published_snapshot("2.2.0-dev.2", fake_repo)
-    assert sorted(p.name for p in snap_root.iterdir()) == ["2.1.0", "2.2.0-dev.2"]
-
-    # A development snapshot for another target is left in place while 2.2.0
-    # is frozen; only the one targeting 2.2.0 goes.
-    other_dev = snap_root / "2.3.0-dev.1"
-    other_dev.mkdir()
-    (other_dev / "manifest.json").write_bytes(b"{}\n")
-    write_forcing_published_snapshot("2.2.0", fake_repo)
-    assert sorted(p.name for p in snap_root.iterdir()) == [
-        "2.1.0",
-        "2.2.0",
-        "2.3.0-dev.1",
-    ]
-
-    with pytest.raises(ContractError, match="invalid SemVer"):
-        write_forcing_published_snapshot("2.2.0-rc.1", fake_repo)
-
-
-def test_development_version_is_reported_but_never_published(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Show a development version in info; publish only frozen releases."""
-    released_output = _expected_frozen_versions(OUTPUT_VERSIONS)
-    last_frozen_output = next(reversed(released_output))
-    released_forcing = _expected_frozen_versions(FORCING_VERSIONS)
-    last_frozen_forcing = next(reversed(released_forcing))
-    released_forcing_digests = _expected_frozen_versions(
-        FORCING_PUBLISHED_MANIFEST_DIGESTS
-    )
-
-    dev_version = "9.0.0-dev.1"
-    monkeypatch.setattr(
-        contracts_mod, "OUTPUT_VERSIONS", {**released_output, dev_version: _DEV_DIGEST}
-    )
-    monkeypatch.setattr(contracts_mod, "CURRENT_OUTPUT_VERSION", dev_version)
-    forcing_dev = "9.0.0-dev.4"
-    monkeypatch.setattr(
-        contracts_mod,
-        "FORCING_VERSIONS",
-        {**released_forcing, forcing_dev: _DEV_DIGEST},
-    )
-    monkeypatch.setattr(
-        contracts_mod,
-        "FORCING_PUBLISHED_MANIFEST_DIGESTS",
-        {**released_forcing_digests, forcing_dev: _DEV_DIGEST},
-    )
-    monkeypatch.setattr(contracts_mod, "CURRENT_FORCING_VERSION", forcing_dev)
-
-    assert contracts_mod.is_development_contract_version(dev_version)
-    assert not contracts_mod.is_development_contract_version(last_frozen_output)
-    assert contracts_mod.get_current_contract_version("output") == dev_version
-    assert contracts_mod.get_published_contract_version("output") == last_frozen_output
-    assert dev_version not in contracts_mod.get_released_contract_versions("output")
-
-    info = contracts_mod.get_contract_info("output")["interfaces"]["output"]
-    assert info["current_version"] == dev_version
-    assert info["published_version"] == last_frozen_output
-    dev_entry = info["versions"][-1]
-    assert dev_entry["version"] == dev_version
-    assert dev_entry["development"] is True
-    assert dev_entry["is_current"] is True
-    assert dev_entry["urls"] == {}
-    assert all(not entry["development"] for entry in info["versions"][:-1])
-
-    root = tmp_path / "contracts"
-    publish_contracts_site(root, base_url="https://suews.io", validate=True)
-    output_index = json.loads((root / "output/index.json").read_text(encoding="ascii"))
-    assert output_index["current_version"] == last_frozen_output
-    assert [entry["version"] for entry in output_index["versions"]] == list(
-        released_output
-    )
-    assert not (root / "output" / dev_version).exists()
-    assert not (root / "forcing" / forcing_dev).exists()
-    root_index = json.loads((root / "index.json").read_text(encoding="ascii"))
-    assert root_index["interfaces"]["forcing"]["current_version"] == last_frozen_forcing
-    assert root_index["interfaces"]["output"]["current_version"] == last_frozen_output
-    assert (root / "output/latest/manifest.json").read_bytes() == (
-        root / "output" / last_frozen_output / "manifest.json"
-    ).read_bytes()
-    validate_published_contracts(root, base_url="https://suews.io")
-
+def _info_of_output() -> str:
     result = CliRunner().invoke(cli, ["contracts", "info", "output"])
     assert result.exit_code == 0, result.output
-    assert f"latest published release: {last_frozen_output}" in result.output
-    assert f"{dev_version}  {_DEV_DIGEST}  (development, not published)" in (
-        result.output
-    )
+    return result.output
 
 
-def test_unreleased_versions_carry_no_first_release(
+def test_a_development_version_is_shown_but_not_published(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """With no release naming a contract version, every published version says so."""
-    monkeypatch.setattr(contracts_mod, "list_model_versions", lambda: [])
-    root = tmp_path / "contracts"
-    publish_contracts_site(root, base_url="https://suews.io", validate=True)
-    root_index = json.loads((root / "index.json").read_text(encoding="ascii"))
-    assert root_index["releases"] == []
-    for iface in ("forcing", "output"):
-        iface_index = json.loads(
-            (root / iface / "index.json").read_text(encoding="ascii")
+    """The site ends with the last frozen release of each interface."""
+    digest = f"sha256:{'d' * 64}"
+    current = {"forcing": "8.0.0-dev.4", "output": "9.0.0-dev.1"}
+    for interface, version in current.items():
+        name = interface.upper()
+        monkeypatch.setattr(
+            contracts, f"{name}_VERSIONS", {**FROZEN[interface], version: digest}
         )
-        assert {entry["first_release"] for entry in iface_index["versions"]} == {None}
-    root_html = (root / "index.html").read_text(encoding="ascii")
-    assert "No formal SuPy release has shipped the data contracts yet" in root_html
+        monkeypatch.setattr(contracts, f"CURRENT_{name}_VERSION", version)
 
-    result = CliRunner().invoke(cli, ["contracts", "info"])
-    assert result.exit_code == 0, result.output
-    assert "No formal SuPy release has shipped the contracts yet." in result.output
+    target = tmp_path / "contracts"
+    publish_contracts_site(target, base_url=BASE_URL)
+    for interface, versions in FROZEN.items():
+        assert contracts.get_current_contract_version(interface) == current[interface]
+        index = json.loads((target / interface / "index.json").read_bytes())
+        assert index["current_version"] == LATEST[interface]
+        assert [entry["version"] for entry in index["versions"]] == list(versions)
+        assert not (target / interface / current[interface]).exists()
+
+    info = contracts.get_contract_info("output")["interfaces"]["output"]
+    assert info["current_version"] == version == current["output"]
+    assert info["published_version"] == LATEST["output"]
+    *frozen, last = info["versions"]
+    assert not any(entry["development"] for entry in frozen)
+    assert last["version"] == version
+    assert last["development"] is last["is_current"] is True
+    assert last["urls"] == {}
+    shown = _info_of_output()
+    assert f"latest published release: {LATEST['output']}" in shown
+    assert f"{version}  {digest}  (development, not published)" in shown
 
 
-def test_release_map_is_published_and_validated(
+def _first_releases() -> dict[str, dict[str, str]]:
+    """Return which release first shipped which version, as the info has it."""
+    return {
+        interface: {
+            entry["version"]: entry["first_release"]
+            for entry in info["versions"]
+            if entry["first_release"] is not None
+        }
+        for interface, info in contracts.get_contract_info()["interfaces"].items()
+    }
+
+
+def test_the_release_that_first_ships_a_version_is_named(baseline: Path) -> None:
+    """On the pages and in the info, as in the indexes."""
+    tag = SHIPPED["supy_release"]
+    for page, text in (
+        ("index.html", f"SuPy <code>{tag}</code>"),
+        ("forcing/index.html", f"<code>{tag}</code>"),
+        ("output/index.html", f"<code>{tag}</code>"),
+    ):
+        assert (baseline / page).read_text(encoding="ascii").count(text) == 1
+    assert contracts.get_contract_info()["releases"] == [SHIPPED]
+    assert _first_releases() == {name: {last: tag} for name, last in LATEST.items()}
+    info = _info_of_output()
+    assert (
+        f"{tag} (2099-01-01): forcing {LATEST['forcing']}, output {LATEST['output']}"
+    ) in info
+    assert f"(first released in {tag})" in info
+
+
+def test_without_a_formal_release_none_is_named(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A registry release naming its contract versions reaches the index, HTML and info."""
-    forcing = contracts_mod.get_published_contract_version("forcing")
-    output = contracts_mod.get_published_contract_version("output")
-    release = dataclasses.replace(
-        list_model_versions()[0],
-        tag="2099.1.1",
-        released="2099-01-01",
-        forcing_contract_version=forcing,
-        output_contract_version=output,
-    )
-    monkeypatch.setattr(contracts_mod, "list_model_versions", lambda: [release])
-    expected = [
-        {
-            "supy_release": "2099.1.1",
-            "released": "2099-01-01",
-            "forcing": forcing,
-            "output": output,
-        }
+    monkeypatch.setattr(contracts, "list_model_versions", list)
+    site = tmp_path / "contracts"
+    publish_contracts_site(site, base_url=BASE_URL)
+    assert _indexes(site) == _expected_indexes(site, shipped=None)
+    assert "No formal SuPy release has shipped the data contracts yet" in (
+        site / "index.html"
+    ).read_text(encoding="ascii")
+    assert _first_releases() == {name: {} for name in FROZEN}
+    assert "No formal SuPy release has shipped the contracts yet." in _info_of_output()
+
+
+# ---------------------------------------------------------------------------
+# The check of a site
+# ---------------------------------------------------------------------------
+
+
+def _faults(site: Path) -> list[str]:
+    """Return what the check says about a site, one text for each fault."""
+    try:
+        validate_published_contracts(site, base_url=BASE_URL)
+    except ContractPublicationError as err:
+        heading, *faults = str(err).split("\n- ")
+        count = len(faults)
+        assert heading == f"Contract site validation failed with {count} error(s):"
+        return faults
+    return []
+
+
+def _unnamed(faults: list[str], expected: Iterable[str]) -> list[str]:
+    """Return the expected beginnings that no fault has."""
+    return [text for text in expected if not any(f.startswith(text) for f in faults)]
+
+
+def _fields(indexes: dict[str, Any]) -> Iterator[tuple[str, dict[str, Any], str]]:
+    """Yield each field of the indexes: its name, its holder and its key.
+
+    Not the few by which the check finds the others: those have rows in
+    ``WRONG_SITES``.
+    """
+    root = indexes["index.json"]
+    parts = [("index.json", root, {"base_url", "interfaces"})]
+    for interface, entry in root["interfaces"].items():
+        name = f"{interface}/index.json"
+        index = indexes[name]
+        parts += [
+            (f"index.json[{interface}]", entry, set()),
+            (name, index, {"latest", "versions"}),
+            (f"{name}.latest", index["latest"], set()),
+        ]
+        for release in index["versions"]:
+            parts.append((f"{name}[{release['version']}]", release, {"version"}))
+    for part, holder, left_out in parts:
+        for key in sorted(set(holder) - left_out):
+            yield f"{part}.{key}", holder, key
+
+
+def _about(field: str) -> str:
+    """Return a pattern for a fault of a field; some have a colon in place of a dot."""
+    return re.escape(field).replace(r"\.", r"(\.|: )") + "(: | )"
+
+
+LEFT_OUT = object()
+
+
+def _entry(number: int) -> Callable[[Any], Any]:
+    """Give a mapping one wrong entry; any other value stays as it is."""
+
+    def change(value: Any) -> Any:
+        if not isinstance(value, dict):
+            return value
+        return value | {list(value)[number]: "another"}
+
+    return change
+
+
+# How the fields of the indexes can be wrong -> what becomes of their values.
+WRONG_VALUES: dict[str, Callable[[Any], Any]] = {
+    "another value": lambda _: "another",
+    "null": lambda _: None,
+    "left out": lambda _: LEFT_OUT,
+    "another catalogue": _entry(0),
+    "another schema": _entry(1),
+    "another manifest": _entry(2),
+    "an entry too many": lambda value: (
+        value | {"more": "another"} if isinstance(value, dict) else value
+    ),
+}
+
+
+@pytest.mark.parametrize("change", WRONG_VALUES.values(), ids=list(WRONG_VALUES))
+def test_each_field_of_the_indexes_is_checked(
+    site: Path, change: Callable[[Any], Any]
+) -> None:
+    """All of them are wrong at once, and the check names each with its release."""
+    indexes = _expected_indexes(site)
+    wrong = []
+    for field, holder, key in _fields(indexes):
+        value = holder.pop(key)
+        new = change(value)
+        if new is not LEFT_OUT:
+            holder[key] = new
+        if new != value:
+            wrong.append(field)
+    _write_indexes(site, indexes)
+    faults = _faults(site)
+    assert wrong
+    assert not [
+        field
+        for field in wrong
+        if not any(re.match(_about(field), fault) for fault in faults)
     ]
 
-    root = tmp_path / "contracts"
-    publish_contracts_site(root, base_url="https://suews.io", validate=True)
-    root_index = json.loads((root / "index.json").read_text(encoding="ascii"))
-    assert root_index["releases"] == expected
-    output_index = json.loads((root / "output/index.json").read_text(encoding="ascii"))
-    first = {
-        entry["version"]: entry["first_release"] for entry in output_index["versions"]
-    }
-    assert {ver: rel for ver, rel in first.items() if rel is not None} == {
-        output: "2099.1.1"
-    }
-    assert "<code>2099.1.1</code>" in (root / "output/index.html").read_text(
-        encoding="ascii"
-    )
-    assert "SuPy <code>2099.1.1</code>" in (root / "index.html").read_text(
-        encoding="ascii"
+
+def test_each_link_between_the_pages_is_needed(site: Path) -> None:
+    """The start page and the page of each interface lead to every file."""
+    expected = {"index.html": {"index.json"}}
+    for interface, versions in FROZEN.items():
+        pages = {"index.html", "index.json"}
+        latest = {f"latest/{name}" for name in FILES.values()}
+        expected["index.html"] |= {f"{interface}/{name}" for name in pages | latest}
+        expected[f"{interface}/index.html"] = {
+            "../index.html",
+            "index.json",
+            *latest,
+            *(f"{version}/{name}" for version in versions for name in FILES.values()),
+        }
+    for page, links in expected.items():
+        text = (site / page).read_text(encoding="ascii")
+        assert set(re.findall(r'href="(?!https://)([^"]+)"', text)) == links
+        text = re.sub(r'href="[^"]+"', 'href="#"', text)
+        (site / page).write_text(text, encoding="ascii")
+    start = expected.pop("index.html")
+    assert sorted(_faults(site)) == sorted(
+        [f"index.html: missing required discovery link {link!r}" for link in start]
+        + [
+            f"{page}: missing link to {link}"
+            for page in expected
+            for link in expected[page]
+        ]
     )
 
-    info = contracts_mod.get_contract_info()
-    assert info["releases"] == expected
-    forcing_entries = info["interfaces"]["forcing"]["versions"]
-    assert {e["version"]: e["first_release"] for e in forcing_entries}[forcing] == (
-        "2099.1.1"
-    )
-    result = CliRunner().invoke(cli, ["contracts", "info", "output"])
-    assert result.exit_code == 0, result.output
-    assert f"2099.1.1 (2099-01-01): forcing {forcing}, output {output}" in (
-        result.output
-    )
-    assert "(first released in 2099.1.1)" in result.output
 
-    # A published index whose release map disagrees with the registry fails.
-    for path, mutate, message in (
-        (
-            root / "index.json",
-            lambda data: data.update(releases=[]),
-            "index.json: releases expected",
-        ),
-        (
-            root / "output/index.json",
-            lambda data: next(
-                entry for entry in data["versions"] if entry["version"] == output
-            ).update(first_release=None),
-            f"output/index.json[{output}]: first_release expected",
-        ),
-    ):
-        original = path.read_bytes()
-        data = json.loads(original)
-        mutate(data)
-        path.write_bytes(canonical_json_bytes(data))
-        with pytest.raises(ContractPublicationError, match=re.escape(message)):
-            validate_published_contracts(root, base_url="https://suews.io")
-        path.write_bytes(original)
-    validate_published_contracts(root, base_url="https://suews.io")
+@pytest.mark.parametrize("name", FILES.values())
+def test_each_file_of_a_release_is_needed(site: Path, name: str) -> None:
+    """One byte more is a fault, and so is a file that is missing."""
+    releases = [
+        f"{interface}/{version}"
+        for interface, versions in FROZEN.items()
+        for version in versions
+    ]
+    latest = [f"{interface}/latest" for interface in LATEST]
 
+    def lengthen(folders: list[str]) -> None:
+        for folder in folders:
+            with (site / folder / name).open("ab") as file:
+                file.write(b"\n")
 
-def test_standalone_script_reads_the_checkout_registry(tmp_path: Path) -> None:
-    """The standalone publisher's release map comes from the checkout, not installed SuPy."""
-    checkout = tmp_path / "checkout"
-    shutil.copytree(
-        PROJECT_ROOT / "src/supy/data_model",
-        checkout / "src/supy/data_model",
-        ignore=shutil.ignore_patterns("__pycache__"),
-    )
-    shutil.copytree(
-        PROJECT_ROOT / "src/supy/_model_registry",
-        checkout / "src/supy/_model_registry",
-        ignore=shutil.ignore_patterns("__pycache__"),
-    )
-    (checkout / "scripts/suews").mkdir(parents=True)
-    shutil.copy2(SCRIPT_PATH, checkout / "scripts/suews/publish_contracts.py")
-    forcing = contracts_mod.get_published_contract_version("forcing")
-    output = contracts_mod.get_published_contract_version("output")
-    registry = checkout / "src/supy/_model_registry/registry.yaml"
-    registry.write_text(
-        registry.read_text(encoding="utf-8").replace(
-            "versions:\n",
-            "versions:\n"
-            '  - tag: "2099.1.1"\n'
-            '    released: "2099-01-01"\n'
-            "    schema_version: null\n"
-            '    physics_era: "rust-bridge"\n'
-            '    install_method: "pip"\n'
-            '    reproducibility: "pip-installable"\n'
-            "    reference_source: null\n"
-            "    version_history_anchor: null\n"
-            f'    forcing_contract_version: "{forcing}"\n'
-            f'    output_contract_version: "{output}"\n',
-            1,
-        ),
-        encoding="utf-8",
-    )
-
-    out_dir = tmp_path / "site"
-    build = subprocess.run(
+    lengthen(latest)
+    assert not _unnamed(
+        _faults(site),
         [
-            sys.executable,
-            str(checkout / "scripts/suews/publish_contracts.py"),
-            "--output-dir",
-            str(out_dir),
-            "--base-url",
-            "https://suews.io",
-            "--json",
+            f"{interface}/latest/{name}: bytes differ from {interface}/{last}/{name}"
+            for interface, last in LATEST.items()
         ],
-        capture_output=True,
-        text=True,
-        check=False,
     )
-    assert build.returncode == 0, build.stdout + build.stderr
-    assert json.loads(build.stdout)["validated"] is True
-    root_index = json.loads((out_dir / "index.json").read_text(encoding="ascii"))
-    assert [rel["supy_release"] for rel in root_index["releases"]] == ["2099.1.1"]
-    # The installed SuPy's registry, read in this process, has no such release.
-    assert "2099.1.1" not in {
-        rel["supy_release"] for rel in contracts_mod.get_contract_releases()
+    lengthen(releases)
+    assert not _unnamed(
+        _faults(site), [f"{folder}/manifest.json: " for folder in releases]
+    )
+    for folder in (*releases, *latest):
+        (site / folder / name).unlink()
+    assert not _unnamed(
+        _faults(site),
+        [
+            f"{folder}: directory must contain exactly"
+            for folder in (*releases, *latest)
+        ],
+    )
+
+
+def test_each_page_and_index_is_needed(site: Path) -> None:
+    names = [
+        f"{folder}index.{kind}"
+        for folder in ("", "forcing/", "output/")
+        for kind in ("html", "json")
+    ]
+    for name in names:
+        (site / name).unlink()
+    names.remove("index.html")
+    expected = ["missing top-level index.html", *(f"{name}: missing" for name in names)]
+    assert not _unnamed(_faults(site), expected)
+
+
+def _add_link(site: Path, target: str) -> None:
+    page = site / "index.html"
+    text = page.read_text(encoding="ascii")
+    page.write_text(
+        text.replace("</body>", f'<a href="{target}">more</a></body>'), encoding="ascii"
+    )
+
+
+def _schema(**content: object) -> bytes:
+    draft = "https://json-schema.org/draft/2020-12/schema"
+    return canonical_json_bytes({"$schema": draft, **content})
+
+
+def _put(name: str, *path: Any, value: Any) -> Callable[[Path], None]:
+    """Put a value into an index of a site."""
+
+    def change(index: Any) -> None:
+        *parents, key = path
+        for parent in parents:
+            index = index[parent]
+        index[key] = value
+
+    return lambda site: _edit(site / name, change)
+
+
+# What is wrong -> how it gets into a site, and how the fault begins.
+WRONG_SITES: dict[str, tuple[Callable[[Path], object], str]] = {
+    "an address that is none": (
+        _put("index.json", "base_url", value="another"),
+        "index.json: invalid base_url: ",
+    ),
+    "another address": (
+        _put("index.json", "base_url", value="https://example.org"),
+        f"index.json: base_url 'https://example.org' does not match '{BASE_URL}'",
+    ),
+    "no interfaces": (
+        _put("index.json", "interfaces", value=None),
+        "index.json: 'interfaces' must be a JSON object",
+    ),
+    "no latest release": (
+        _put("output/index.json", "latest", value=None),
+        "output/index.json: missing or invalid 'latest' object",
+    ),
+    "no list of releases": (
+        _put("output/index.json", "versions", value=None),
+        "output/index.json: 'versions' must be a list",
+    ),
+    "a release with another number": (
+        _put("forcing/index.json", "versions", 1, "version", value="1.0.9"),
+        "forcing/index.json: versions list ['1.0.0', '1.0.9', ",
+    ),
+    "a release listed twice": (
+        lambda site: _edit(
+            site / "forcing/index.json",
+            lambda index: index["versions"].append(index["versions"][1]),
+        ),
+        "forcing/index.json: duplicate version entry '1.1.0'",
+    ),
+    "a folder that is no version": (
+        lambda site: shutil.copytree(site / "forcing/1.0.0", site / "forcing/01.0.0"),
+        "forcing/: unexpected non-SemVer subdirectories: ['01.0.0']",
+    ),
+    "a link to nothing": (
+        lambda site: _add_link(site, "missing/file.json"),
+        "index.html href='missing/file.json': target file does not exist: ",
+    ),
+    "a link out of the site": (
+        lambda site: _add_link(site, "../outside.json"),
+        "index.html href='../outside.json': path escapes contracts root: ",
+    ),
+    "a schema changed with its manifest": (
+        lambda site: _write(
+            site / "forcing/1.1.0",
+            _bundle(
+                "forcing",
+                "1.1.0",
+                (site / "forcing/1.1.0/catalogue.json").read_bytes(),
+                b"{}\n",
+            ),
+        ),
+        "forcing/1.1.0/manifest.json: digest ",
+    ),
+    "a catalogue that does not fit its schema": (
+        lambda site: _add_release(site, EARLIER, catalogue=b'{"unexpected": 1}\n'),
+        f"forcing/{EARLIER}: catalogue fails schema validation: ",
+    ),
+    "a schema that is none": (
+        lambda site: _add_release(site, EARLIER, schema=_schema(type="no such type")),
+        f"forcing/{EARLIER}: catalogue fails schema validation: ",
+    ),
+    "a schema that is a list": (
+        lambda site: _add_release(site, EARLIER, schema=b"[1, 2]\n"),
+        f"forcing/{EARLIER}/catalogue.schema.json: schema must be a JSON object",
+    ),
+    # Must be answered without a request to that address.
+    "a schema that refers to another address": (
+        lambda site: _add_release(
+            site, EARLIER, schema=_schema(**{"$ref": "http://127.0.0.1:9/other.json"})
+        ),
+        f"forcing/{EARLIER}: catalogue fails schema validation: ",
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("spoil", "message"), WRONG_SITES.values(), ids=list(WRONG_SITES)
+)
+def test_a_wrong_site_is_found(
+    site: Path, spoil: Callable[[Path], object], message: str
+) -> None:
+    """And found again: only a release that passed is not checked a second time."""
+    assert not _faults(site)
+    spoil(site)
+    with mock.patch("urllib.request.urlopen") as request:
+        for _ in range(2):
+            assert not _unnamed(_faults(site), [message])
+    assert not request.called
+
+
+def test_a_release_that_passed_is_not_checked_again(
+    site: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nor is a schema read again that another release already brought along."""
+    compile_schema = contracts._compile_schema_validator
+    checked: list[bytes] = []
+
+    def count(schema: bytes) -> Draft202012Validator:
+        checked.append(schema)
+        return compile_schema(schema)
+
+    contracts._clear_validation_caches()
+    assert not _faults(site)
+    monkeypatch.setattr(contracts, "_compile_schema_validator", count)
+    first = _tree(site / "forcing/1.0.0")
+    _add_release(site, EARLIER, catalogue=first["catalogue.json"] + b"\n")
+    schemas = compile_schema.cache_info().misses
+    for _ in range(2):
+        assert not any("schema validation" in fault for fault in _faults(site))
+        assert checked == [first["catalogue.schema.json"]]
+    assert compile_schema.cache_info().misses == schemas
+
+
+# ---------------------------------------------------------------------------
+# What publishing refuses
+# ---------------------------------------------------------------------------
+
+
+def _another_site(site: Path) -> None:
+    shutil.rmtree(site)
+    _write(site, {"CNAME": b"suews.io\n", "index.html": b"<html>landing</html>\n"})
+
+
+def _page_folder(site: Path) -> None:
+    (site / "index.html").unlink()
+    _write(site / "index.html", {"keep.txt": b"keep\n"})
+
+
+def _move_out(site: Path, name: str) -> None:
+    """Move a part of the site elsewhere and put a symlink in its place."""
+    elsewhere = site.parent / "elsewhere"
+    (site / name).rename(elsewhere)
+    (site / name).symlink_to(elsewhere)
+
+
+# What is in the folder -> how it gets there, and why the folder is not replaced.
+NOT_OURS: dict[str, tuple[Callable[[Path], object], str]] = {
+    "another site": (
+        _another_site,
+        r"containing unrecognised entries: \['CNAME'\]",
+    ),
+    "a folder in place of a page": (_page_folder, "expected regular file at"),
+    "a file more in latest": (
+        lambda site: _write(site / "forcing/latest", {"notes.txt": b"keep\n"}),
+        r"unrecognised entries inside forcing/latest: \['notes.txt'\]",
+    ),
+    "a file more in a release": (
+        lambda site: _write(site / "output/2.0.0", {"extra.txt": b"keep\n"}),
+        r"unrecognised entries inside output/2\.0\.0: \['extra.txt'\]",
+    ),
+    "a symlink to a file": (
+        lambda site: _move_out(site, "forcing/index.json"),
+        "refuses symlink inside tree",
+    ),
+    "a symlink to a folder": (
+        lambda site: _move_out(site, "forcing"),
+        "refuses symlink inside tree",
+    ),
+    "a symlink to the site": (
+        lambda site: _move_out(site, ""),
+        "refuses symlink target",
+    ),
+}
+
+
+@pytest.mark.parametrize(("spoil", "message"), NOT_OURS.values(), ids=list(NOT_OURS))
+def test_a_folder_with_anything_else_is_not_replaced(
+    site: Path, tmp_path: Path, spoil: Callable[[Path], object], message: str
+) -> None:
+    """Nothing changes, neither in the folder nor where a symlink leads."""
+    spoil(site)
+    before = _tree(tmp_path)
+    with pytest.raises(ContractPublicationError, match=message):
+        publish_contracts_site(site, base_url=f"{BASE_URL}/preview")
+    assert _tree(tmp_path) == before
+
+
+def _release_again(earlier: Path) -> None:
+    _add_release(earlier, EARLIER)
+    schema = _schema(type="object")
+    site = earlier.parent / "contracts"
+    _add_release(site, EARLIER, catalogue=b"{}\n", schema=schema)
+
+
+# Why an earlier site cannot be used -> how it gets that way, and the message.
+BROKEN_SOURCES: dict[str, tuple[Callable[[Path], object], str]] = {
+    "it is not there": (shutil.rmtree, "preserve_from directory does not exist"),
+    "it holds a symlink": (
+        lambda site: _move_out(site, "forcing/index.json"),
+        "preserve_from: refuses symlink inside tree",
+    ),
+    "it is no contracts site": (
+        lambda site: shutil.rmtree(site / "output"),
+        r"must be a contracts root .*missing \['output'\]",
+    ),
+    "a release is not listed": (
+        lambda site: shutil.copytree(site / "forcing/1.0.0", site / "forcing/1.1.5"),
+        r"unindexed release directory\(ies\): \['1\.1\.5'\]",
+    ),
+    "a folder is no version": (
+        lambda site: shutil.copytree(site / "forcing/1.0.0", site / "forcing/01.0.0"),
+        r"forcing/01\.0\.0: invalid release directory name",
+    ),
+    "a packaged release was changed": (
+        lambda site: _write(site / "output/2.0.0", {"catalogue.json": b"{}\n"}),
+        r"output/2\.0\.0/manifest\.json: metadata or file digests do not match",
+    ),
+    "the site that is there holds another release of that number": (
+        _release_again,
+        r"forcing/1\.1\.5: conflicting historical bytes across preserved sources",
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("spoil", "message"), BROKEN_SOURCES.values(), ids=list(BROKEN_SOURCES)
+)
+def test_nothing_is_written_when_an_earlier_site_cannot_be_used(
+    baseline: Path,
+    site: Path,
+    tmp_path: Path,
+    spoil: Callable[[Path], object],
+    message: str,
+) -> None:
+    """The site that is there stays as it is, whichever interface has the fault."""
+    earlier = Path(shutil.copytree(baseline, tmp_path / "earlier"))
+    spoil(earlier)
+    before = _tree(site)
+    with pytest.raises(ContractPublicationError, match=message):
+        publish_contracts_site(
+            site, base_url=f"{BASE_URL}/preview", preserve_from=earlier
+        )
+    assert _tree(site) == before
+
+
+def _rewrite(folder: Path, catalogue: bytes) -> None:
+    """Change the catalogue of a release together with its manifest."""
+    schema = (folder / "catalogue.schema.json").read_bytes()
+    _write(folder, _bundle("forcing", folder.name, catalogue, schema))
+
+
+# What is wrong with a release -> how it gets that way, and the message.
+BROKEN_RELEASES: dict[str, tuple[Callable[[Path], object], str]] = {
+    "it is missing": (
+        shutil.rmtree,
+        r"missing indexed release directory\(ies\): \['{}'\]",
+    ),
+    "it was changed with its manifest": (
+        lambda folder: _rewrite(folder, b"\n" + _tree(folder)["catalogue.json"]),
+        "forcing/{}: preserved bundle digests disagree with prior",
+    ),
+    "its catalogue holds NaN": (
+        lambda folder: _rewrite(folder, b'{"value": NaN}\n'),
+        r"forcing/{}/catalogue\.json: .*non-standard JSON constant 'NaN'",
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("holder", "version"),
+    [("earlier", "0.9.0"), ("contracts", "99.0.0")],
+    ids=["first", "last"],
+)
+@pytest.mark.parametrize(
+    ("spoil", "message"), BROKEN_RELEASES.values(), ids=list(BROKEN_RELEASES)
+)
+def test_nothing_is_written_when_a_release_cannot_be_kept(
+    baseline: Path,
+    site: Path,
+    tmp_path: Path,
+    spoil: Callable[[Path], object],
+    message: str,
+    holder: str,
+    version: str,
+) -> None:
+    """Neither the first one of an earlier site nor the last of the one that is there."""
+    earlier = Path(shutil.copytree(baseline, tmp_path / "earlier"))
+    _add_release(tmp_path / holder, version)
+    spoil(tmp_path / holder / "forcing" / version)
+    before = _tree(site)
+    with pytest.raises(
+        ContractPublicationError, match=message.format(re.escape(version))
+    ):
+        publish_contracts_site(
+            site, base_url=f"{BASE_URL}/preview", preserve_from=earlier
+        )
+    assert _tree(site) == before
+
+
+# ---------------------------------------------------------------------------
+# The script
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def unchanged_script() -> ModuleType:
+    """The script as a module."""
+    spec = importlib.util.spec_from_file_location("publish", PROJECT_ROOT / SCRIPT)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture
+def script(unchanged_script: ModuleType, monkeypatch: pytest.MonkeyPatch) -> ModuleType:
+    """The script, made to use the ``contracts`` that is imported here."""
+    monkeypatch.setattr(unchanged_script, "_load_contracts_module", lambda: contracts)
+    return unchanged_script
+
+
+def test_the_script_does_not_use_a_package_that_is_loaded(
+    unchanged_script: ModuleType,
+) -> None:
+    loaded = unchanged_script._load_contracts_module()
+    assert loaded is not contracts
+    assert loaded._contract_artefacts_root() == PROJECT_ROOT / SNAPSHOTS
+
+
+CHECKED = {
+    "contracts_dir": "/site",
+    "interfaces": {"forcing": ["1.0.0", "1.1.0"], "output": ["1.0.0"]},
+    "html_files_checked": 3,
+    "relative_links_checked": 40,
+}
+PUBLISHED = {
+    "output_dir": "/site",
+    "interfaces": {
+        "forcing": {
+            "current_version": "1.1.0",
+            "versions": ["0.9.0", "1.0.0", "1.1.0"],
+            "preserved_versions": ["0.9.0"],
+        },
+        "output": {
+            "current_version": "1.0.0",
+            "versions": ["1.0.0"],
+            "preserved_versions": [],
+        },
+    },
+    "validated": False,
+    "validation": None,
+}
+SNAPSHOT = {"interface": "forcing", "version": "1.0.0", "manifest_digest": "sha256:0"}
+
+# Arguments of the script -> the function it calls, how, what that returns, and
+# what is printed: as text, and with --json.
+CALLS: dict[str, tuple[str, str, object, object, list[str], object]] = {
+    "publish": (
+        "--output-dir site",
+        "publish_contracts_site",
+        mock.call(Path("site"), base_url=BASE_URL, preserve_from=None, validate=True),
+        PUBLISHED | {"validated": True, "validation": CHECKED},
+        [
+            "[OK] Published contracts to /site",
+            "  - forcing: current=1.1.0, versions=3, preserved=1",
+            "  - output: current=1.0.0, versions=1, preserved=0",
+            "[OK] Validated 3 HTML page(s) and 40 relative link(s)",
+        ],
+        PUBLISHED | {"validated": True, "validation": CHECKED},
+    ),
+    "publish with every option": (
+        "--output-dir site --base-url https://a.org --preserve-from old --no-validate",
+        "publish_contracts_site",
+        mock.call(
+            Path("site"),
+            base_url="https://a.org",
+            preserve_from=Path("old"),
+            validate=False,
+        ),
+        PUBLISHED,
+        [
+            "[OK] Published contracts to /site",
+            "  - forcing: current=1.1.0, versions=3, preserved=1",
+            "  - output: current=1.0.0, versions=1, preserved=0",
+        ],
+        PUBLISHED,
+    ),
+    "check": (
+        "--validate-only site",
+        "validate_published_contracts",
+        mock.call(Path("site"), base_url=BASE_URL),
+        CHECKED,
+        [
+            "[OK] Validated contracts directory: /site",
+            "  - forcing: 1.0.0, 1.1.0",
+            "  - output: 1.0.0",
+            "  - HTML pages: 3, relative links: 40",
+        ],
+        CHECKED,
+    ),
+    "check at another address": (
+        "--validate-only site --base-url https://a.org",
+        "validate_published_contracts",
+        mock.call(Path("site"), base_url="https://a.org"),
+        CHECKED | {"interfaces": {}},
+        [
+            "[OK] Validated contracts directory: /site",
+            "  - HTML pages: 3, relative links: 40",
+        ],
+        CHECKED | {"interfaces": {}},
+    ),
+    "write a snapshot": (
+        "--write-forcing-snapshot 1.0.0",
+        "write_forcing_published_snapshot",
+        mock.call("1.0.0", PROJECT_ROOT),
+        "sha256:0",
+        ["[OK] Wrote forcing snapshot 1.0.0: sha256:0"],
+        SNAPSHOT,
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("arguments", "name", "call", "result", "text", "data"), CALLS.values(), ids=CALLS
+)
+def test_the_script_passes_its_options_on_and_prints_the_result(
+    script: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    arguments: str,
+    name: str,
+    call: object,
+    result: object,
+    text: list[str],
+    data: object,
+) -> None:
+    function = mock.Mock(return_value=result)
+    monkeypatch.setattr(contracts, name, function)
+    assert script.main(arguments.split()) == 0
+    assert capsys.readouterr().out.splitlines() == text
+    assert script.main([*arguments.split(), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == data
+    for error in (OSError, ContractError, ContractPublicationError):
+        function.side_effect = error("the reason")
+        assert script.main(arguments.split()) == 1
+        assert capsys.readouterr().err == "[contracts] FAILED: the reason\n"
+    assert function.mock_calls == [call] * 5
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [[], ["--output-dir", "site", "--validate-only", "site"]],
+    ids=["nothing", "two things"],
+)
+def test_the_script_does_one_thing_at_a_time(
+    script: ModuleType, capsys: pytest.CaptureFixture[str], arguments: list[str]
+) -> None:
+    assert script.main(arguments) == 2
+    assert "specify exactly one of --output-dir" in capsys.readouterr().err
+
+
+# A release that ships the last frozen contracts, as an entry of the model registry.
+REGISTRY_ENTRY = f"""versions:
+  - tag: "2099.1.1"
+    released: "2099-01-01"
+    schema_version: null
+    physics_era: "rust-bridge"
+    install_method: "pip"
+    reproducibility: "pip-installable"
+    reference_source: null
+    version_history_anchor: null
+    forcing_contract_version: "{LATEST["forcing"]}"
+    output_contract_version: "{LATEST["output"]}"
+"""
+
+
+def _replace(path: Path, old: str, new: str) -> None:
+    text = path.read_text(encoding="utf-8")
+    assert text.count(old) == 1
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+def test_the_script_publishes_what_its_own_checkout_holds(tmp_path: Path) -> None:
+    """Code and model registry come from there, not from an installed SuPy."""
+    checkout, target = tmp_path / "checkout", tmp_path / "contracts"
+    for folder in ("src/supy/data_model", "src/supy/_model_registry"):
+        shutil.copytree(
+            PROJECT_ROOT / folder,
+            checkout / folder,
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
+    _write(checkout / "scripts/suews", {})
+    shutil.copy2(PROJECT_ROOT / SCRIPT, checkout / SCRIPT)
+    _replace(
+        checkout / "src/supy/data_model/contracts.py",
+        "<h1>SUEWS Data Contracts</h1>",
+        "<h1>The contracts of this checkout</h1>",
+    )
+    _replace(
+        checkout / "src/supy/_model_registry/registry.yaml",
+        "versions:\n",
+        REGISTRY_ENTRY,
+    )
+
+    def run(*arguments: object) -> str:
+        done = subprocess.run(
+            [sys.executable, str(checkout / SCRIPT), *map(str, arguments)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert done.returncode == 0, done.stdout + done.stderr
+        return done.stdout
+
+    printed = run("--output-dir", target, "--base-url", BASE_URL)
+    assert f"[OK] Published contracts to {target.resolve()}\n" in printed
+    assert "[OK] Validated " in printed
+    page = (target / "index.html").read_text(encoding="ascii")
+    assert "<h1>The contracts of this checkout</h1>" in page
+    releases = json.loads((target / "index.json").read_bytes())["releases"]
+    assert [release["supy_release"] for release in releases] == ["2099.1.1"]
+
+    report = json.loads(run("--output-dir", target, "--base-url", BASE_URL, "--json"))
+    assert report["validated"] is True
+    report = json.loads(
+        run("--validate-only", target, "--base-url", BASE_URL, "--json")
+    )
+    assert report["interfaces"] == {
+        interface: list(versions) for interface, versions in FROZEN.items()
     }

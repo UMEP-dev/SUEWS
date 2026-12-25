@@ -677,7 +677,8 @@ Check the albedo range of evergreen trees, deciduous trees and grass.
 ``alb_min`` and ``alb_max`` must lie in [0, 1] with ``alb_min <=
 alb_max``, and a supplied initial albedo ``alb_id`` must lie between
 them. With ``strict_initial_state_bounds: false`` (legacy table sets),
-an ``alb_id`` outside the range is a warning instead of an error.
+an ``alb_id`` outside the range is a warning instead of an error. For a
+surface without area (``sfr: 0``) each value need only lie in [0, 1].
 
 *Continued runs:* when a run continues from a saved state, the starting
 values judged are :ref:`those of the saved state
@@ -687,7 +688,7 @@ values judged are :ref:`those of the saved state
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`initial_state.albedo_relaxed_bound`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_order`, :term:`value.wrong_type`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`strict_initial_state_bounds <suewsconfig.strict_initial_state_bounds>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (6 settings), :input:option:`sites[*].initial_states.evetr.alb_id <initialstateevetr.alb_id>`, :input:option:`sites[*].initial_states.dectr.alb_id <initialstatedectr.alb_id>`, :input:option:`sites[*].initial_states.grass.alb_id <initialstategrass.alb_id>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`strict_initial_state_bounds <suewsconfig.strict_initial_state_bounds>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (9 settings), :input:option:`sites[*].initial_states.evetr.alb_id <initialstateevetr.alb_id>`, :input:option:`sites[*].initial_states.dectr.alb_id <initialstatedectr.alb_id>`, :input:option:`sites[*].initial_states.grass.alb_id <initialstategrass.alb_id>`
 
 .. _validation-rule-soilstore-initialisation:
 

@@ -117,7 +117,7 @@ _SURFACE_FIELDS = {
     "water_distribution_routing": ("sfr", "waterdist"),
     "drainage_coefficients": ("sfr", "storage_drain_params"),
     "drainage_blocks_present": ("sfr", *spellings_of(None, "storage_drain_params")),
-    "vegetation_albedo_range": ("alb_min", "alb_max"),
+    "vegetation_albedo_range": ("sfr", "alb_min", "alb_max"),
     "deciduous_porosity_range": ("porosity_min_deciduous", "porosity_max_deciduous"),
 }
 
@@ -546,7 +546,9 @@ def _site_special_instances(rule_id, site, view, *, water_observed: bool):
         root = f"sites[{site.index}]"
         land = f"{root}.properties.land_cover"
         for surface in _VEGETATED:
-            endpoints = (f"{land}.{surface}.alb_min", f"{land}.{surface}.alb_max")
+            endpoints = tuple(
+                f"{land}.{surface}.{field}" for field in ("alb_min", "alb_max", "sfr")
+            )
             yield (site.index, f"{surface}.endpoints"), endpoints
             yield (
                 (site.index, f"{surface}.initial"),

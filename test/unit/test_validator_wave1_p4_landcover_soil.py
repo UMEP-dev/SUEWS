@@ -243,6 +243,30 @@ def test_albedo_kernel_orders_and_relaxes_initial_bound() -> None:
     assert len(relaxed) == 1 and "alb_id (0.5)" in relaxed[0]
 
 
+@pytest.mark.parametrize(
+    ("values", "refused"),
+    [
+        ({}, []),
+        ({"alb_min": 1.2}, ["dectr.alb_min"]),
+        ({"alb_max": -0.1}, ["dectr.alb_max"]),
+        ({"alb_id": 1.5}, ["initial_states.dectr.alb_id"]),
+        ({"alb_id": float("nan")}, ["initial_states.dectr.alb_id"]),
+    ],
+)
+def test_albedo_kernel_without_area_only_asks_for_an_albedo(values, refused):
+    """Order and start value do not matter; each value must still be an albedo."""
+    given = {"alb_min": 0.3, "alb_max": 0.1, "alb_id": 0.5, **values}
+    violations, relaxed = check_vegetation_albedo_range(
+        site_name="s",
+        surface="dectr",
+        description="deciduous trees",
+        has_area=False,
+        **given,
+    )
+    assert [v.parameter for v in violations] == refused
+    assert relaxed == []
+
+
 def test_porosity_kernel_bounds_and_order() -> None:
     """Porosity outside [0, 1] and ``pormin >= pormax`` are both refused."""
     codes = [
@@ -536,7 +560,7 @@ def test_document_default_active_routing(block):
 @pytest.mark.parametrize("off,on", [(0, 1), ("false", "true")])
 def test_document_albedo_bounds(off, on):
     data = _sample()
-    data["sites"][0]["initial_states"]["evetr"]["alb_id"] = {"value": 0.9}
+    data["sites"][0]["initial_states"]["dectr"]["alb_id"] = {"value": 0.9}
     for flag, severity in [(off, "WARNING"), (on, "ERROR")]:
         data["strict_initial_state_bounds"] = flag
         hits = [

@@ -535,6 +535,9 @@ def test_validate_single_file_warnings_are_entries(tmp_path):
 def test_validate_single_file_still_warns_about_ignored_arguments(tmp_path):
     path = _make(tmp_path / "cfg", "cfg.yml", "a: [1, 2\n")
 
-    with pytest.warns(FutureWarning, match="run_schema"):
-        ok, _ = validate_single_file(path, _SMALL_SCHEMA, run_schema=True)
+    ignored = ("run_schema", "run_pydantic", "run_critical_physics")
+    with pytest.warns(FutureWarning, match=", ".join(ignored)):
+        ok, _ = validate_single_file(
+            path, _SMALL_SCHEMA, **dict.fromkeys(ignored, False)
+        )
     assert not ok

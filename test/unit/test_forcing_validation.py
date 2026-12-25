@@ -1,8 +1,10 @@
 """Tests for forcing-related Pydantic models and validators (gh#1372)."""
 
 import pytest
+import yaml
 
 from supy.data_model.core.model import ForcingControl, ModelControl
+from supy.data_model.validation.pipeline.structure_checks import validate_forcing_data
 
 pytestmark = [pytest.mark.unit, pytest.mark.contract("C-FORCING")]
 
@@ -516,3 +518,33 @@ def test_validate_forcing_columns_against_physics_handles_plain_int_physics():
     columns = {"iy", "id", "it", "imin", "Tair", "RH", "U", "pres", "kdown", "rain"}
     with pytest.raises(ValueError, match=r"\bldown\b"):
         validate_forcing_columns_against_physics(columns, physics)
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "says"),
+    [
+        # The file has January 2012, and names each hour by its end.
+        ("2012-01-01", "2012-01-31", None),
+        ("2012-01-01 01:00", "2012-01-31 23:00", None),
+        (None, None, None),
+        ("2012-01-01", "2012-02-05", "2012-02-06 00:00:00"),
+        ("2011-12-31", None, "2011-12-31 00:05:00"),
+        ("soon", None, "Could not check the forcing"),
+    ],
+)
+def test_the_validator_compares_the_period_with_the_forcing(
+    tmp_path, short_sample_yaml_path, start, end, says
+):
+    """As a run does, whether the configuration names one file or a list."""
+    forcing = str(short_sample_yaml_path.with_name("Kc_2012_data_60_jan.txt"))
+    path = tmp_path / "config.yml"
+    for named in (forcing, [forcing]):
+        control = {"start_time": start, "end_time": {"value": end}, "tstep": 300}
+        control["forcing"] = {"file": named}
+        document = {"model": {"control": control}}
+        path.write_text(yaml.safe_dump(document), encoding="utf-8")
+        errors, _ = validate_forcing_data(str(path))
+        assert len(errors) == (0 if says is None else 1), errors
+        for error in errors:
+            assert "model.control.start_time/end_time: " in error
+            assert says in error

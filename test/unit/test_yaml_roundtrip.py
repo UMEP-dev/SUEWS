@@ -19,12 +19,15 @@ from pathlib import Path
 import tempfile
 import warnings
 
+from edited_sample import sample_with
 import numpy as np
+import pandas as pd
 from pydantic import ValidationError
 import pytest
 import yaml
 
 from supy._env import trv_supy_module
+from supy._run_rust import config_to_engine_yaml  # ruff: ignore[import-private-name]
 from supy.data_model.configuration import CURRENT_SCHEMA_VERSION
 from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.core.model import LAIMethod
@@ -86,8 +89,6 @@ class TestSiteLongitudeInput:
     @pytest.mark.parametrize("wrapped", [False, True])
     @pytest.mark.parametrize("value", [0.0, 23.5])
     def test_source_to_resolved_yaml(self, sample_config_dict, tmp_path, entry, key, wrapped, value):
-        from supy._run_rust import config_to_engine_yaml
-
         properties = sample_config_dict["sites"][0]["properties"]
         properties.pop("lng")
         if key is not None:
@@ -610,6 +611,62 @@ class TestToYamlRoundTrip:
                 getattr(reloaded_land_cover, surface_type).alpha_enh_bioco2.value
                 is None
             )
+
+
+def _in_plain_numbers(node):
+    """A part of a configuration without its references."""
+    if isinstance(node, dict) and "value" in node:
+        return _in_plain_numbers(node["value"])
+    if isinstance(node, dict):
+        return {key: _in_plain_numbers(node[key]) for key in node if key != "ref"}
+    if isinstance(node, list):
+        return [_in_plain_numbers(item) for item in node]
+    return node
+
+
+PHYSICS = "model.physics"
+OTHER_SCHEMES = {
+    f"{PHYSICS}.net_radiation": {"spartacus": {"ldown": "air"}},
+    f"{PHYSICS}.storage_heat": "ehc",
+    f"{PHYSICS}.ehc_surface_coupling": "implicit",
+    f"{PHYSICS}.snow": "enabled",
+    f"{PHYSICS}.stebbs": {
+        "enabled": True,
+        "capacitance": "default",
+        "setpoint": "scheduled",
+    },
+}
+
+
+def _for_engine(config):
+    """What the engine is given, without the notes on where it comes from."""
+    document = _in_plain_numbers(_load_yaml(config_to_engine_yaml(config)))
+    return {key: document[key] for key in document if not key.startswith("_yaml")}
+
+
+@pytest.mark.cfg
+@pytest.mark.parametrize(
+    "schemes", [{}, OTHER_SCHEMES], ids=["those of the sample", "others"]
+)
+def test_plain_numbers_make_the_same_configuration(schemes, tmp_path):
+    """Most numbers of the sample have a reference; without them nothing changes."""
+    document = sample_with(schemes)
+    given = SUEWSConfig.from_dict(document)
+    plain = SUEWSConfig.from_dict(_in_plain_numbers(document))
+    plain.to_yaml(tmp_path / "config.yml")
+    ways = {
+        "loaded": plain,
+        "from the file": SUEWSConfig.from_yaml(tmp_path / "config.yml"),
+        "from the state table": SUEWSConfig.from_df_state(plain.to_df_state()),
+    }
+    table, for_engine = given.to_df_state(), _for_engine(given)
+    for way, config in ways.items():
+        config.validate_for_engine()
+        pd.testing.assert_frame_equal(
+            config.to_df_state(), table, check_dtype=False, obj=way
+        )
+        if way != "from the state table":  # It has no place for names and times.
+            assert _for_engine(config) == for_engine, way
 
 
 @pytest.mark.cfg

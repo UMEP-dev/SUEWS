@@ -12,7 +12,7 @@ Repository scripts, lints, CI workflow contracts, and documentation checks (runs
 ### Unit Tests (`unit/`)
 Pure-Python `supy` and `suews_mcp` tests (runs from source with `SUEWS_SOURCE_LANE_ONLY=1`):
 - Pydantic configuration, validation, rename registries, schema versioning, and YAML migration (`test_validation.py`, `test_yaml_processing.py`, `test_yaml_upgrade.py`, `test_schema_versioning.py`, `test_release_compat.py`)
-- Pure-Python utilities, CLI delegation, and MCP unit contracts (`test_util_*.py`, `test_suews_cli.py`, `test_validate_config.py`, `test_tool_*.py`)
+- Pure-Python utilities, CLI delegation, and MCP unit contracts (`test_util_*.py`, `test_suews_cli.py`, `test_validator_command_outputs.py`, `test_tool_*.py`)
 
 ### Native Contract Tests (`native/`)
 Tests that require the compiled extension or standalone `suews-engine` binary to assert contracts, guards, I/O wiring, and plugin surfaces rather than physics oracle values:

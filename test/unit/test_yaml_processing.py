@@ -136,6 +136,11 @@ class TestUptodateYaml(unittest.TestCase):
         expected = ["complex_param:", "  value: null", "  units: null"]
         self.assertEqual(lines, expected)
 
+        # Test a block within a block, without the field that must not be null
+        nested = {"alb_id": {"value": 0.1}, "state": {"value": 0.0}}
+        lines = create_clean_missing_param_annotation("evetr", nested)
+        self.assertEqual(lines, ["evetr:", "  alb_id:", "    value: null"])
+
     def test_uptodate_yaml_generation(self):
         """Test generation of clean uptodate YAML."""
         # Create test missing parameters

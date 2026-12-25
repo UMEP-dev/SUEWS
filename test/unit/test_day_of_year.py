@@ -281,9 +281,9 @@ def test_the_published_schema_asks_for_a_day():
 # ---------------------------------------------------------------------------
 
 
-def _assert_left_alone(data):
-    """The days in *data* are neither refused nor changed, nor is a change announced."""
-    report = validate_config(data, science_fixes="apply")
+def _assert_left_alone(source, **options):
+    """The days in *source* are neither refused nor changed, nor is a change announced."""
+    report = validate_config(source, science_fixes="apply", **options)
     assert not report.errors
     touched = [i.yaml_path or "" for i in (*report.applied_fixes, *report.suggestions)]
     assert not [path for path in touched if path.endswith(tuple(FIELDS))]
@@ -291,22 +291,31 @@ def _assert_left_alone(data):
 
 
 @pytest.mark.parametrize("name", NO_DAY)
-def test_no_day_stays_no_day(name):
+def test_no_day_stays_no_day(name, tmp_path):
     """A field without a day is neither refused nor filled in, and keeps its reference."""
     written, reference = NO_DAY[name]
     data = sample_with({path: written for _, path in FIELDS.values()})
-    _assert_left_alone(data)
+    given, updated = tmp_path / "config.yml", tmp_path / "updated_config.yml"
+    given.write_text(yaml.safe_dump(data), encoding="utf-8")
+    _assert_left_alone(given, write_outputs=True)
 
-    properties = SUEWSConfig.from_dict(data).sites[0].properties
-    for field in FIELDS:
-        block = getattr(properties, FIELDS[field][1].split(".")[2])
-        for _ in range(2):
-            value = getattr(block, field)
-            if reference is None:
-                assert value is None
-            else:
-                assert (value.value, value.ref.desc) == (None, reference["desc"])
-            setattr(block, field, copy.deepcopy(written))  # The same after loading.
+    # The file that the validator hands back has each field as it was written.
+    blocks = yaml.safe_load(updated.read_text(encoding="utf-8"))["sites"][0]
+    for field, (_, path) in FIELDS.items():
+        assert blocks["properties"][path.split(".")[2]][field] == written
+
+    for water_use in ("modelled", "observed"):  # Only the first reads irrigation days.
+        data["model"]["physics"]["water_use"] = water_use
+        properties = SUEWSConfig.from_dict(data).sites[0].properties
+        for field in FIELDS:
+            block = getattr(properties, FIELDS[field][1].split(".")[2])
+            for _ in range(2):
+                value = getattr(block, field)
+                if reference is None:
+                    assert value is None
+                else:
+                    assert (value.value, value.ref.desc) == (None, reference["desc"])
+                setattr(block, field, copy.deepcopy(written))  # The same after loading.
 
 
 def test_a_day_left_out_beside_one_without_a_day_is_no_half_pair():

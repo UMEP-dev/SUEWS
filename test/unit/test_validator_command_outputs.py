@@ -1,11 +1,14 @@
-"""What ``suews validate`` leaves on disk, and says, when a run does not go smoothly.
+"""What ``suews validate`` leaves on disk, and says.
 
 A run writes three files beside the configuration: the updated YAML and the report as
-text and as JSON. They are replaced together: a run that fails or is stopped with
-Ctrl-C before the last one is in place puts the earlier ones back, and says so if it
-could not. ``test_validator_publication.py`` tests the function that does this. Here the
-whole command runs: twice at the same time, stopped at each stage, and on a terminal
-that cannot show every character.
+text and as JSON. The updated YAML is the same configuration, with the suggestions made
+if the run is told to; where the run refuses the configuration it holds what was written.
+
+The three are replaced together: a run that fails or is stopped with Ctrl-C before the
+last one is in place puts the earlier ones back, and says so if it could not.
+``test_validator_publication.py`` tests the function that does this. Here the whole
+command runs: twice at the same time, stopped at each stage, and on a terminal that
+cannot show every character.
 
 None of this is about a rule, so the rule table has no row for it.
 """
@@ -14,10 +17,14 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+import copy
 from inspect import signature
+import io
 import json
+import logging
 import os
 from pathlib import Path
+import shlex
 import subprocess
 from types import SimpleNamespace
 from typing import Any
@@ -29,10 +36,12 @@ import pytest
 from rich.console import Console
 import yaml
 
+from supy._env import logger_supy  # ruff: ignore[import-private-name]
 from supy.cmd import validate_config
 from supy.cmd.suews_cli import cli
+from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.validation import engine
-from supy.data_model.validation.pipeline import orchestrator
+from supy.data_model.validation.pipeline import orchestrator, science_checks
 
 pytestmark = [
     pytest.mark.unit,
@@ -114,6 +123,170 @@ def _escaped(text: str | Path) -> str:
     return str(text).encode("ascii", "backslashreplace").decode("ascii")
 
 
+def _plain(node: Any) -> Any:
+    """Return a part of a configuration without wrappers and references."""
+    if isinstance(node, dict) and "value" in node:
+        return _plain(node["value"])
+    if isinstance(node, dict):
+        return {key: _plain(item) for key, item in node.items() if key != "ref"}
+    return [_plain(item) for item in node] if isinstance(node, list) else node
+
+
+def test_the_updated_file_is_the_same_configuration(source: Path) -> None:
+    """Of two sites in plain numbers, with a time step that is a text.
+
+    The three fields that are left out have a default, but may not be null.
+    """
+    left_out = (
+        "properties.land_cover.water.flowchange",
+        "initial_states.evetr.sdd_id",
+        "initial_states.snowalb",
+    )
+    edits = {"model.control.tstep": "300"}
+    edits.update({f"sites[0].{path}": ... for path in left_out})
+    document = _plain(sample_with(edits))
+    document["sites"].append({**copy.deepcopy(document["sites"][0]), "gridiv": 2})
+    source.write_text(yaml.safe_dump(document), encoding="utf-8")
+    written = source.read_bytes()
+
+    result = _validate(source, "--format", "json")
+    assert (result.exit_code, json.loads(result.stdout)["errors"]) == (0, [])
+    assert source.read_bytes() == written
+    given, updated = (
+        SUEWSConfig.from_yaml(path).model_dump(mode="json", exclude={"_yaml_path"})
+        for path in (source, source.with_name(UPDATED))
+    )
+    assert [site["gridiv"] for site in updated["sites"]] == [1, 2]
+    assert updated == given
+
+
+#: What the suggestions change in an exported configuration, and what is then there.
+SUGGESTED = {
+    "no STEBBS": (
+        {"model.physics.stebbs.enabled": False},
+        {"properties.building_archetype.age_19_64": 0.0},
+    ),
+    "another annual mean": (
+        {
+            "model.physics.stebbs.enabled": True,
+            "sites[0].properties.temperature_air_annual_mean": {"value": 5.0},
+        },
+        {"properties.temperature_air_annual_mean": 13.0},
+    ),
+    "a start in summer": (
+        {
+            "model.control.start_time": "2012-07-01",
+            "model.control.end_time": "2012-07-31",
+        },
+        {"initial_states.snowalb": None},
+    ),
+}
+
+
+@pytest.mark.parametrize("kind", SUGGESTED)
+def test_the_updated_file_with_the_suggestions_passes_too(
+    source: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    edits, changed = SUGGESTED[kind]
+    monkeypatch.setattr(
+        science_checks, "get_mean_annual_air_temperature", lambda lat, lng: 13.0
+    )
+    SUEWSConfig.from_dict(sample_with(edits)).to_yaml(source)
+    options = ("--mode", "dev", "--science-fixes", "apply")
+    assert _validate(source, *options).exit_code == 0
+
+    updated = source.with_name(UPDATED)
+    site = yaml.safe_load(updated.read_text(encoding="utf-8"))["sites"][0]
+    for path, value in changed.items():
+        block, _, name = path.rpartition(".")
+        for step in block.split("."):
+            site = site[step]
+        assert _plain(site.get(name)) == value
+    result = _validate(updated, *options, "--format", "json")
+    assert (result.exit_code, json.loads(result.stdout)["errors"]) == (0, [])
+
+
+class NoKeyTwice(yaml.SafeLoader):
+    """Refuses a mapping with a key twice, of which YAML would take the last one."""
+
+    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> Any:
+        keys = [key.value for key, _ in node.value]
+        assert len(keys) == len(set(keys)), keys
+        return super().construct_mapping(node, deep=deep)
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("    net_radiation:", "    netradiationmethod: 1\n    net_radiation:"),
+        ("    net_radiation:", "    netradiationmethod: 1\n    'net_radiation':"),
+        ("    net_radiation:", '    netradiationmethod: 1\n    "net\\u005fradiation":'),
+        ("  physics:", "  physics:\n    <<: &old\n      netradiationmethod: 1"),
+    ],
+    ids=["plain", "quoted", "escaped", "merged in"],
+)
+def test_a_refused_file_keeps_the_old_and_the_new_name_of_an_option(
+    source: Path, old: str, new: str
+) -> None:
+    """Which are in conflict. Renamed, the old one would be there twice, or lost."""
+    text = source.read_text(encoding="utf-8")
+    assert text.count(f"\n{old}\n") == 1
+    source.write_text(text.replace(f"\n{old}\n", f"\n{new}\n"), encoding="utf-8")
+    result = _validate(source, forcing="on")
+    assert result.exit_code == 1
+    text = source.with_name(UPDATED).read_text(encoding="utf-8")
+    physics = yaml.load(text, Loader=NoKeyTwice)["model"]["physics"]
+    assert physics["netradiationmethod"] == 1
+    assert (
+        physics["net_radiation"] == sample_with({})["model"]["physics"]["net_radiation"]
+    )
+
+
+def test_a_block_that_merges_itself_is_no_obstacle(source: Path) -> None:
+    text = source.read_text(encoding="utf-8")
+    assert text.count("\nmodel:\n") == 1
+    text = text.replace("\nmodel:\n", "\nmodel: &model\n  <<: *model\n")
+    source.write_text(text, encoding="utf-8")
+    result = _validate(source, "--format", "json", forcing="on")
+    errors = json.loads(result.stdout)["errors"]
+    assert [error["rule_id"] for error in errors] == ["forcing_data"]
+    assert not _put_back(source)
+
+
+@pytest.mark.parametrize("options", [["--dry-run"], []], ids=["dry run", "full run"])
+def test_only_the_answer_is_printed_as_json(
+    source: Path, monkeypatch: pytest.MonkeyPatch, options: list[str]
+) -> None:
+    """Whatever the library logs or prints meanwhile."""
+    run, logged = engine.validate, io.StringIO()
+
+    def run_aloud(*args: Any, **kwargs: Any) -> Any:
+        print("printed")
+        logger_supy.critical("logged")
+        return run(*args, **kwargs)
+
+    monkeypatch.setattr(logger_supy, "handlers", [logging.StreamHandler(logged)])
+    monkeypatch.setattr(engine, "validate", run_aloud)
+    result = _validate(source, "--format", "json", *options)
+    assert json.loads(result.stdout)["errors"] == []
+    assert not logged.getvalue()
+    assert _put_back(source) == ({UPDATED, TEXT, JSON} if options else set())
+
+
+def test_the_command_that_schema_info_recommends_runs(
+    source: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    said = CliRunner().invoke(cli, ["schema", "info"]).stdout
+    program, *arguments = shlex.split(
+        said.partition("Use with CI/CD:")[2].splitlines()[0]
+    )
+    source.rename(source.with_name("config.yml"))
+    monkeypatch.chdir(source.parent)
+    result = CliRunner().invoke(cli, arguments)
+    assert (program, result.exit_code) == ("suews", 0)
+    assert json.loads(result.stdout)["errors"] == []
+
+
 @pytest.mark.e2e
 @pytest.mark.medium  # Two commands that run at the same time.
 def test_two_commands_at_once_leave_the_files_of_one(
@@ -144,6 +317,10 @@ def test_two_commands_at_once_leave_the_files_of_one(
         for process in running:
             process.kill()
     assert [process.returncode for process in running] == [0, 0], answers
+    assert ["DEPRECATED: 'suews-validate'" in err for _, err in answers] == [
+        False,
+        True,
+    ]
 
     printed = [json.loads(out)["data"]["validation_report"] for out, _ in answers]
     written = [
@@ -310,13 +487,25 @@ def test_a_name_that_the_terminal_cannot_show_is_escaped(
     assert "1/2 files valid" in result.stdout
 
 
-def test_a_command_looks_for_the_forcing_file_if_asked_to(source: Path) -> None:
-    """The file that the sample names does not lie beside this copy of it."""
-    result = _validate(source, "--format", "json", forcing="on")
-    assert result.exit_code == 1
-    [error] = json.loads(result.stdout)["errors"]
-    assert error["rule_id"] == "forcing_data"
-    assert "Kc_2012_data_60.txt" in error["message"]
+@pytest.mark.parametrize(
+    ("options", "looks"),
+    [
+        ("", True),
+        ("--forcing off", False),
+        ("--dry-run", False),
+        ("--dry-run --forcing on", True),
+    ],
+)
+def test_a_command_looks_for_the_forcing_file(
+    source: Path, options: str, looks: bool
+) -> None:
+    """Which the sample names, but which does not lie beside this copy of it."""
+    arguments = ["validate", str(source), "--format", "json", *options.split()]
+    result = CliRunner().invoke(cli, arguments)
+    errors = json.loads(result.stdout)["errors"]
+    assert [error["rule_id"] for error in errors] == ["forcing_data"] * looks
+    assert all("Kc_2012_data_60.txt" in error["message"] for error in errors)
+    assert result.exit_code == (1 if looks else 0)
 
 
 @pytest.mark.parametrize(

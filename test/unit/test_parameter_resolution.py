@@ -1073,15 +1073,15 @@ def test_legacy_df_state_config_reports_already_resolved_in_validator() -> None:
     assert report.resolution_report.already_resolved is True
 
 
-def test_phase_b_applied_fixes_tracked_separately_from_user_set_paths() -> None:
-    """Phase B applied fixes populate applied_fix_paths without polluting user_set."""
+def test_applied_fixes_are_kept_apart_from_what_the_user_set() -> None:
+    """An applied fix is recorded as one, and nothing left out counts as set."""
     raw = _load_sample_dict()
-    # Null soilstore triggers Phase B soilstore_initialisation fix cleanly.
+    # A null soil store is filled by the fix of soilstore_initialisation.
     raw["sites"][0]["initial_states"]["paved"]["soilstore"] = {"value": None}
     raw["sites"][0]["properties"]["land_cover"]["paved"]["soil_store_capacity"] = {
         "value": 150.0
     }
-    # Omit bldgs.alb so we verify Phase B never marks omitted defaults as user-set.
+    # An albedo that is left out takes its default, which the user did not set.
     raw["sites"][0]["properties"]["land_cover"]["bldgs"].pop("alb", None)
 
     seen_applied: list[frozenset[str]] = []
@@ -1100,9 +1100,9 @@ def test_phase_b_applied_fixes_tracked_separately_from_user_set_paths() -> None:
         return RelationOutcome()
 
     rel = ParameterRelation(
-        relation_id="inspect_phase_b",
-        rule_id="inspect_phase_b",
-        description="Inspect Phase B applied fixes vs authored paths.",
+        relation_id="inspect_applied_fixes",
+        rule_id="inspect_applied_fixes",
+        description="Inspect applied fixes beside authored paths.",
         reads=(),
         writes=(),
         depends_on=(),
@@ -1117,7 +1117,7 @@ def test_phase_b_applied_fixes_tracked_separately_from_user_set_paths() -> None:
     assert seen_user_set_alb == [False]
     assert seen_effective_soilstore == [pytest.approx(75.0)]
     applied_issues = [i for i in report.issues if i.applied_fix]
-    assert applied_issues, "Expected soilstore_initialisation Phase B applied fix"
+    assert applied_issues, "Expected an applied fix of soilstore_initialisation"
     assert "sites[0].initial_states.paved.soilstore" in seen_applied[0]
     assert report.resolution_report.provenance is not None
     assert report.resolution_report.provenance.applied_fix_paths == seen_applied[0]
@@ -1148,8 +1148,8 @@ def test_each_value_cleared_with_its_block_counts_as_an_applied_fix() -> None:
     }
 
 
-def test_phase_b_fix_towards_and_away_from_default_preserves_authored_default() -> None:
-    """Phase B fixes towards a schema default do not forge authored_default."""
+def test_a_fix_towards_or_away_from_the_default_keeps_authored_default() -> None:
+    """A fix towards a schema default does not forge authored_default."""
     from supy.data_model.core.state import SurfaceInitialState  # ruff: ignore[import-outside-top-level]
 
     raw_def = SurfaceInitialState().soilstore
@@ -1158,7 +1158,7 @@ def test_phase_b_fix_towards_and_away_from_default_preserves_authored_default() 
     )
     target_path = "sites[0].initial_states.paved.soilstore"
 
-    # Case 1: User authored above capacity; Phase B clamps towards schema default.
+    # Case 1: User authored above capacity; the fix clamps towards schema default.
     raw_towards = _load_sample_dict()
     raw_towards["sites"][0]["properties"]["land_cover"]["paved"][
         "soil_store_capacity"
@@ -1176,7 +1176,7 @@ def test_phase_b_fix_towards_and_away_from_default_preserves_authored_default() 
     assert prov_towards.is_user_set(target_path)
     assert not prov_towards.is_authored_default(target_path)
 
-    # Case 2: User authored the exact schema default; Phase B clamps it away.
+    # Case 2: User authored the exact schema default; the fix clamps it away.
     raw_away = _load_sample_dict()
     raw_away["sites"][0]["properties"]["land_cover"]["paved"][
         "soil_store_capacity"
@@ -1473,7 +1473,7 @@ def test_registry_rejects_parent_descendant_write_collision_and_allows_disjoint(
     assert len(reg_sib.ordered_relations) == 2
 
 
-def test_phase_b_simultaneous_null_preserves_authored_default_on_repaired_sibling() -> None:
+def test_a_null_elsewhere_keeps_authored_default_of_a_repaired_value() -> None:
     """When another field blocks pre-fix model build, repaired sibling keeps authored_default."""
     from supy.data_model.core.state import SurfaceInitialState  # ruff: ignore[import-outside-top-level]
 

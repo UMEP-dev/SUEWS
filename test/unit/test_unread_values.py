@@ -21,6 +21,12 @@ import yaml
 
 from supy._run_rust import config_to_engine_yaml  # ruff: ignore[import-private-name]
 from supy.data_model.core.config import SUEWSConfig
+from supy.data_model.core.human_activity import (
+    AnthropogenicEmissions,
+    AnthropogenicHeat,
+    CO2Params,
+    IrrigationParams,
+)
 from supy.data_model.core.model import (
     ModelPhysics,
     RCMethod,
@@ -29,12 +35,20 @@ from supy.data_model.core.model import (
 )
 from supy.data_model.core.site import (
     ArchetypeProperties,
+    SiteProperties,
     SnowParams,
     SoilObservationConfig,
+    SPARTACUSParams,
     StebbsProperties,
 )
 from supy.data_model.core.state import InitialStates, SurfaceInitialState
-from supy.data_model.core.surface import PavedProperties
+from supy.data_model.core.surface import (
+    PavedProperties,
+    RoofLayer,
+    ThermalLayers,
+    VerticalLayers,
+    WallLayer,
+)
 from supy.data_model.core.type import RefValue
 
 pytestmark = [
@@ -49,12 +63,15 @@ COVER, LAYERS = f"{SITE}.land_cover", f"{SITE}.vertical_layers"
 YEAR = f"{SITE}.temperature_air_annual_mean"
 SPREAD = f"{SITE}.temperature_air_month_mean_diffmax"
 SNOW, SOIL = f"{SITE}.snow", f"{SITE}.soil_observation"
-SWITCHES = "model.physics.stebbs"
+PHYSICS = "model.physics"
+SWITCHES = f"{PHYSICS}.stebbs"
 STEBBS, BUILDING = f"{SITE}.stebbs", f"{SITE}.building_archetype"
 HEATING = f"{BUILDING}.profile_setpoint_temperature_heating_air"
 COOLING = f"{BUILDING}.profile_setpoint_temperature_cooling_air"
+PEOPLE, IRRIGATION = f"{SITE}.anthropogenic_emissions", f"{SITE}.irrigation"
 NULL = {"value": None}
 NULL_WITH_REF = {"value": None, "ref": {"desc": "to be measured"}}
+NO_HOURS = {"working_day": {}, "holiday": None}
 
 
 def _under(block, **values):
@@ -66,13 +83,18 @@ def _day(**steps):
     return {str(i): steps.get(f"_{i}", 0.0) for i in range(1, 145)}
 
 
+def _hours(value):
+    return {str(hour): value for hour in range(1, 25)}
+
+
 def _switches(**others):
     return {SWITCHES: {"capacitance": "default", "setpoint": "constant", **others}}
 
 
+LAND = ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil")
 GROUND = {
     f"{COVER}.{surface}.{name}": value
-    for surface in ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil")
+    for surface in LAND
     for name, value in (
         ("soil_depth", 200.0),
         ("soil_store_capacity", 80.0),
@@ -81,26 +103,77 @@ GROUND = {
 }
 # A scheme -> the edits of the sample that leave it out, and what chooses it after loading.
 SCHEMES = {
-    "snow": ({"model.physics.snow": "disabled"}, ("model.physics.snow_use", 1)),
+    "snow": (_under(PHYSICS, snow="disabled"), _under(PHYSICS, snow_use=1)),
     "observed soil moisture": (
         {
-            "model.physics.soil_moisture": "modelled",
+            f"{PHYSICS}.soil_moisture": "modelled",
             SOIL: {"layer_depth": 0.2, "layer_top": 0.0},
             **GROUND,
         },
-        ("model.physics.soil_moisture", 1),
+        _under(PHYSICS, soil_moisture=1),
     ),
-    "STEBBS": (_switches(enabled=False), (f"{SWITCHES}.enabled", True)),
-    "scheduled setpoints": (_switches(enabled=True), (f"{SWITCHES}.setpoint", 2)),
+    "STEBBS": (_switches(enabled=False), _under(SWITCHES, enabled=True)),
+    "scheduled setpoints": (_switches(enabled=True), _under(SWITCHES, setpoint=2)),
     "DyOHM": (
-        {"model.physics.storage_heat": "ohm"},
-        ("model.physics.storage_heat", 6),
+        _under(PHYSICS, storage_heat="ohm"),
+        _under(PHYSICS, storage_heat=6),
+    ),
+    "OHM": (
+        _under(PHYSICS, storage_heat="observed"),
+        _under(PHYSICS, storage_heat=1),
+    ),
+    "EHC": (_under(PHYSICS, storage_heat="ohm"), _under(PHYSICS, storage_heat=5)),
+    "implicit EHC": (
+        _under(PHYSICS, storage_heat="ehc", ehc_surface_coupling="explicit"),
+        _under(PHYSICS, ehc_surface_coupling=1),
+    ),
+    "implicit EHC instead of OHM": (
+        _under(PHYSICS, storage_heat="ohm", ehc_surface_coupling="implicit"),
+        _under(PHYSICS, storage_heat=5),
+    ),
+    "SPARTACUS": (
+        _under(PHYSICS, storage_heat="ehc"),
+        _under(PHYSICS, net_radiation=1003),
+    ),
+    "EHC beside SPARTACUS": (
+        _under(
+            PHYSICS,
+            storage_heat="stebbs",
+            net_radiation={"spartacus": {"ldown": "air"}},
+        )
+        | _switches(enabled=True),
+        _under(PHYSICS, storage_heat=5),
+    ),
+    "emissions": (_under(PHYSICS, emissions="observed"), _under(PHYSICS, emissions=2)),
+    "modelled water use": (
+        {
+            f"{PHYSICS}.water_use": "observed",
+            f"{IRRIGATION}.internalwateruse_h": 0.0,
+            f"{IRRIGATION}.daywat.monday": 1.0,
+        },
+        _under(PHYSICS, water_use=0),
+    ),
+    "a day of irrigation": ({}, {f"{IRRIGATION}.daywat.monday": 1.0}),
+    "given roughness": (
+        _under(
+            PHYSICS, roughness_length_momentum="variable", roughness_sublayer="HF08"
+        ),
+        _under(PHYSICS, roughness_length_momentum=1),
+    ),
+    "roughness sublayer": (
+        _under(PHYSICS, roughness_sublayer="most"),
+        _under(PHYSICS, roughness_sublayer=1),
+    ),
+    "land": (
+        {f"{COVER}.{surface}.sfr": 0.0 for surface in LAND}
+        | {f"{COVER}.water.sfr": 1.0, f"{PHYSICS}.snow": "enabled"},
+        {f"{COVER}.water.sfr": 0.5, f"{COVER}.paved.sfr": 0.5},
     ),
 }
 
 # What nothing reads while the scheme is left out, and what the gate names once it is chosen
-# (after a pass through the state table, where that differs). Of observed soil moisture and of
-# missing values of snow it names one value at a time.
+# (after a pass through the state table, where that differs). Often it names one value at a
+# time.
 UNREAD = {
     "snow": {
         "wrong": (
@@ -149,6 +222,10 @@ UNREAD = {
             "water_holding_capacity_max",
         ),
         "null profile": ({f"{SNOW}.snow_profile_24hr": NULL}, "snow_profile_24hr"),
+        "a day without hours": (
+            {f"{SNOW}.snow_profile_24hr": NO_HOURS},
+            "snow_profile_24hr.working_day snow_profile_24hr.holiday",
+        ),
         "no block": ({SNOW: None}, "'snow'", "snow.water_holding_capacity_max"),
         "left out": (
             {SNOW: ...},
@@ -205,10 +282,10 @@ UNREAD = {
                 SWITCHES,
                 capacitance=NULL_WITH_REF,
                 setpoint=None,
-                same_albedo_wall="enabled",
-                same_albedo_roof=None,
+                same_albedo_wall=None,
+                same_albedo_roof=NULL_WITH_REF,
                 same_emissivity_wall=NULL,
-                same_emissivity_roof="disabled",
+                same_emissivity_roof=None,
             ),
             "stebbs.capacitance",
         ),
@@ -322,7 +399,221 @@ UNREAD = {
             "heating_air cooling_air",
         ),
     },
-    "DyOHM": {"wrong": ({f"{SITE}.lambda_c": -999.0}, "lambda_c")},
+    "DyOHM": {
+        "null": ({f"{SITE}.lambda_c": None}, "lambda_c"),
+        "wrong": ({f"{SITE}.lambda_c": -999.0}, "lambda_c"),
+    },
+    "OHM": {
+        "null": ({f"{PHYSICS}.ohm_inc_qf": NULL_WITH_REF}, "ohm_inc_qf"),
+        "bare null": ({f"{PHYSICS}.ohm_inc_qf": None}, "ohm_inc_qf"),
+        "wrong": ({f"{PHYSICS}.ohm_inc_qf": "TBD"}, "ohm_inc_qf"),
+        "wrong number": ({f"{PHYSICS}.ohm_inc_qf": -1}, "ohm_inc_qf"),
+        "fraction": ({f"{PHYSICS}.ohm_inc_qf": 1.5}, "ohm_inc_qf"),
+    },
+    "EHC": {
+        "null": (
+            {
+                f"{PHYSICS}.ehc_surface_coupling": NULL_WITH_REF,
+                f"{STATE}.paved.temperature": None,
+                f"{STATE}.grass.temperature": NULL_WITH_REF,
+                f"{STATE}.roofs[0].temperature": None,
+                f"{STATE}.walls[0].temperature": NULL_WITH_REF,
+            },
+            "ehc_surface_coupling",
+        ),
+        "null of the last surface": (
+            {f"{STATE}.water.temperature": None},
+            "initial_states.water.temperature",
+        ),
+        "wrong": (
+            {
+                f"{STATE}.bldgs.temperature": [15.0, None, 15.0, 15.0, 15.0],
+                f"{STATE}.evetr.temperature": [None, 12.0, 12.0, 13.0, 14.0],
+                f"{STATE}.roofs[0].temperature": [15.0, 15.0, 15.0, 15.0, None],
+            },
+            "bldgs.temperature[1] evetr.temperature[0] roofs[0].temperature[4]",
+        ),
+        "wrong height": ({f"{LAYERS}.height": [0.0, None, 20.0, 30.0]}, "height[1]"),
+        "wrong word": (
+            {f"{PHYSICS}.ehc_surface_coupling": "TBD"},
+            "ehc_surface_coupling",
+        ),
+        "wrong number": (
+            {f"{PHYSICS}.ehc_surface_coupling": -999},
+            "ehc_surface_coupling",
+        ),
+        "only null temperatures": (
+            {f"{STATE}.paved.temperature": [None] * 5},
+            "paved.temperature[0]",
+        ),
+        "only null heights": ({f"{LAYERS}.height": [None] * 4}, "height[0]"),
+        "two layers": (
+            _under(LAYERS, nlayer=2, height=[0.0, 10.0]),
+            "heights fractions scales",
+        ),
+        "no layers": (
+            _under(LAYERS, nlayer=-1, height=[0.0], building_frac=[0.1, 0.9])
+            | _under(LAYERS, roofs=None, walls=None),
+            "vertical_layers.nlayer",
+        ),
+        "no depth": ({f"{LAYERS}.ndepth": -1}, "vertical_layers.ndepth"),
+        "null depth": ({f"{LAYERS}.ndepth": None}, "vertical_layers.ndepth"),
+        "no block": ({LAYERS: None}, "vertical_layers"),
+    },
+    "implicit EHC": {
+        "null": (
+            _under(
+                PHYSICS,
+                control_ehc_stability=None,
+                control_ehc_initial_profile=NULL,
+                resistance_ehc_indoor_roof=NULL_WITH_REF,
+                resistance_ehc_indoor_wall=None,
+            ),
+            "control_ehc_stability",
+        ),
+        "wrong": (
+            _under(
+                PHYSICS,
+                control_ehc_stability="TBD",
+                control_ehc_initial_profile="TBD",
+                resistance_ehc_indoor_roof=-1.5,
+                resistance_ehc_indoor_wall=-2.0,
+            ),
+            "control_ehc_stability control_ehc_initial_profile "
+            "resistance_ehc_indoor_roof resistance_ehc_indoor_wall",
+        ),
+    },
+    "implicit EHC instead of OHM": {
+        "null": (
+            _under(
+                PHYSICS,
+                control_ehc_stability=NULL,
+                control_ehc_initial_profile=None,
+                resistance_ehc_indoor_wall=NULL,
+            ),
+            "control_ehc_stability",
+        ),
+    },
+    "SPARTACUS": {
+        "null": (
+            {
+                f"{SITE}.spartacus.n_stream_sw_urban": None,
+                f"{SITE}.spartacus.air_ext_sw": NULL_WITH_REF,
+                f"{LAYERS}.veg_frac": None,
+                f"{LAYERS}.roofs[0].alb": None,
+                f"{LAYERS}.roofs[0].roof_albedo_dir_mult_fact": None,
+                f"{LAYERS}.roofs[1].thermal_layers": None,
+                f"{LAYERS}.walls[1].emis": NULL_WITH_REF,
+                f"{STATE}.roofs[0].temperature": None,
+                f"{STATE}.walls[0].temperature": NULL_WITH_REF,
+            },
+            "air_ext_sw",
+        ),
+        "null of the first roof": (
+            {f"{LAYERS}.roofs[0].roof_albedo_dir_mult_fact": None},
+            "roofs[0].roof_albedo_dir_mult_fact",
+        ),
+        "null of the last wall": (
+            {f"{LAYERS}.walls[2].wall_specular_frac": None},
+            "walls[2].wall_specular_frac",
+        ),
+        "wrong": (
+            {
+                f"{SITE}.spartacus.air_ext_sw": -5.0,
+                f"{LAYERS}.roofs[0].alb": -0.5,
+                f"{LAYERS}.walls[2].emis": 2.0,
+            },
+            "roofs[0].alb walls[2].emis",
+        ),
+        "only null fractions": ({f"{LAYERS}.veg_frac": [None] * 3}, "veg_frac[0]"),
+        "no block": ({f"{SITE}.spartacus": None}, "properties.spartacus"),
+        "no roofs": (
+            _under(LAYERS, roofs=None, walls=None),
+            "vertical_layers.roofs vertical_layers.walls",
+        ),
+    },
+    "EHC beside SPARTACUS": {
+        "null": ({f"{LAYERS}.roofs[0].thermal_layers": None}, "roofs[0].thermal_layers")
+    },
+    "emissions": {
+        "null": (
+            _under(
+                f"{PEOPLE}.heat",
+                popdensnighttime=None,
+                ahprof_24hr=None,
+                popprof_24hr={"working_day": _hours(9.9), "holiday": None},
+            ),
+            "heat.ahprof_24hr heat.popprof_24hr.holiday",
+        ),
+        "wrong": (
+            {
+                f"{PEOPLE}.heat.popdensnighttime": -1.0,
+                f"{PEOPLE}.co2.fraction_fossil_fuel_heating": 2.5,
+            },
+            "heat.popdensnighttime co2.fraction_fossil_fuel_heating",
+        ),
+        "a day without hours": (
+            {f"{PEOPLE}.heat.ahprof_24hr": NO_HOURS},
+            "ahprof_24hr.working_day ahprof_24hr.holiday",
+        ),
+        "no block": (
+            {f"{PEOPLE}.co2": None, f"{PEOPLE}.heat.popdensnighttime": -1.0},
+            "co2",
+        ),
+    },
+    "modelled water use": {
+        "null": (
+            _under(IRRIGATION, faut=None, wuprofa_24hr=None, wuprofm_24hr=NULL),
+            "irrigation.faut",
+        ),
+        "null days": (
+            _under(
+                IRRIGATION,
+                wuprofa_24hr={"working_day": None, "holiday": _hours(0.5)},
+                wuprofm_24hr={"working_day": _hours(0.5), "holiday": None},
+            ),
+            "wuprofa_24hr.working_day wuprofm_24hr.holiday",
+        ),
+        "a day without hours": (
+            {f"{IRRIGATION}.wuprofm_24hr": NO_HOURS},
+            "wuprofm_24hr.working_day wuprofm_24hr.holiday",
+        ),
+        "wrong": ({f"{IRRIGATION}.faut": 2.0}, "irrigation.faut"),
+        "wrong day beside a bare zero": (
+            _under(
+                IRRIGATION,
+                faut=0.0,
+                ie_start={"value": 367, "ref": {"desc": "a guess"}},
+            ),
+            "ie_start",
+        ),
+    },
+    "a day of irrigation": {
+        "no profiles": (
+            _under(IRRIGATION, wuprofa_24hr=None, wuprofm_24hr=None),
+            "wuprofa_24hr wuprofm_24hr",
+        ),
+        "wrong": ({f"{IRRIGATION}.faut": 2.0}, "irrigation.faut"),
+    },
+    "given roughness": {
+        "null": (_under(SITE, z0m_in=None, zdm_in=NULL_WITH_REF), "z0m_in zdm_in"),
+        "wrong": (_under(SITE, z0m_in=5.0, zdm_in=1.0), "z0m_in"),
+    },
+    "roughness sublayer": {
+        "null": (_under(SITE, n_buildings=None, h_std=NULL_WITH_REF), "n_buildings"),
+        "wrong": (_under(SITE, n_buildings=-5, h_std=-1.0), "n_buildings h_std"),
+    },
+    "land": {
+        "null": (
+            _under(SITE, pipecapacity=NULL_WITH_REF, runofftowater=None),
+            "pipecapacity",
+        ),
+        "null share": ({f"{SITE}.runofftowater": None}, "runofftowater"),
+        "a day without hours": (
+            {f"{SNOW}.snow_profile_24hr": NO_HOURS},
+            "snow_profile_24hr.working_day snow_profile_24hr.holiday",
+        ),
+    },
 }
 ROWS = [(scheme, kind) for scheme, kinds in UNREAD.items() for kind in kinds]
 
@@ -349,7 +640,8 @@ def _set(config, path, value):
 def _choose(config, scheme):
     """A copy of *config* that has chosen *scheme*."""
     chosen = copy.deepcopy(config)
-    _set(chosen, *SCHEMES[scheme][1])
+    for path, value in SCHEMES[scheme][1].items():
+        _set(chosen, path, value)
     return chosen
 
 
@@ -366,6 +658,30 @@ def _bare(value):
     return value["value"] if isinstance(value, dict) and "value" in value else value
 
 
+def _holds_null(value):
+    if isinstance(value, dict | list):
+        parts = value.values() if isinstance(value, dict) else value
+        return not value or any(map(_holds_null, parts))
+    return value is None
+
+
+# Of these schemes the engine refuses a null and an unknown option even where nothing reads
+# them, and of every scheme a day without hours, so its document must not hold them.
+REFUSED_UNREAD = {
+    *("OHM", "EHC", "implicit EHC", "implicit EHC instead of OHM"),
+    *("emissions", "modelled water use", "a day of irrigation"),
+}
+
+
+def _in_document(document, path):
+    """What the engine's document says at *path*; None also where it says nothing."""
+    for step in path.replace("[", ".").replace("]", "").split("."):
+        if document is None:
+            return None
+        document = document[int(step)] if step.isdigit() else document.get(step)
+    return document
+
+
 def _assert_kept(config, scheme, kind, *, but_for=()):
     values = {
         path: _bare(value)
@@ -379,7 +695,8 @@ def _assert_kept(config, scheme, kind, *, but_for=()):
 def _assert_refused_once_read(config, scheme, words):
     with pytest.raises(ValueError) as error:
         _choose(config, scheme).validate_for_engine()
-    assert [word for word in words.split() if word not in str(error.value)] == []
+    missing = [word for word in words.split() if word not in str(error.value)]
+    assert not missing, str(error.value)
 
 
 @pytest.mark.parametrize(("scheme", "kind"), ROWS)
@@ -391,7 +708,11 @@ def test_unread_values_are_kept_and_refused_once_read(scheme, kind, tmp_path):
     with warnings.catch_warnings():
         warnings.simplefilter("error")  # pydantic warns about a value of a wrong type
         config.model_dump(exclude_none=True, mode="json")
-    assert yaml.safe_load(config_to_engine_yaml(config, for_file_output=False))
+    document = yaml.safe_load(config_to_engine_yaml(config, for_file_output=False))
+    for path, value in UNREAD[scheme][kind][0].items():
+        if path.startswith(PHYSICS) or _holds_null(value):
+            refused = scheme in REFUSED_UNREAD or value is NO_HOURS
+            assert not refused or _in_document(document, path) is None
 
     config.to_yaml(tmp_path / "config.yml")
     written = SUEWSConfig.from_yaml(tmp_path / "config.yml")
@@ -401,9 +722,9 @@ def test_unread_values_are_kept_and_refused_once_read(scheme, kind, tmp_path):
         field = None if value is ... else getattr(*_field(written, path))
         if value is None:
             assert field is None, path
-        elif value == NULL_WITH_REF:
-            assert field.ref.desc == "to be measured", path
-        if isinstance(value, dict) and "value" in value and "profile" not in path:
+        elif isinstance(value, dict) and "ref" in value:
+            assert field.ref.desc == value["ref"]["desc"], path
+        if isinstance(value, dict) and "value" in value and "prof" not in path:
             assert isinstance(field, RefValue), path
 
 
@@ -416,10 +737,32 @@ EMPTY_BLOCKS = {
 # The table has no column for the first of these.
 NOT_IN_THE_TABLE = {f"{COVER}.water.soil_field_capacity", *EMPTY_BLOCKS}
 
+# What the state table cannot tell from other values, and so refuses in these words.
+NO_PLACE = {
+    ("snow", "a day without hours"): "incomplete snowprof_24hr.working_day mapping",
+    ("land", "a day without hours"): "incomplete snowprof_24hr.working_day mapping",
+    ("EHC", "only null temperatures"): "all-null initial_states temperature list",
+    ("EHC", "only null heights"): "all-null vertical_layers.height list",
+    ("EHC", "no layers"): "vertical_layers with nlayer=-1",
+    ("EHC", "two layers"): "vertical_layers.veg_frac .length 3. for nlayer=2",
+    ("EHC", "no depth"): "vertical_layers with ndepth=-1",
+    ("EHC", "null depth"): "vertical_layers with ndepth=None",
+    ("SPARTACUS", "only null fractions"): "all-null vertical_layers.veg_frac list",
+    ("emissions", "a day without hours"): "incomplete ahprof_24hr.working_day mapping",
+    (
+        "modelled water use",
+        "a day without hours",
+    ): "incomplete wuprofm_24hr.working_day mapping",
+}
+
 
 @pytest.mark.parametrize(
     ("scheme", "kind"),
-    [row for row in ROWS if row[1] != "without a column in the state table"],
+    [
+        row
+        for row in ROWS
+        if row not in NO_PLACE and row[1] != "without a column in the state table"
+    ],
 )
 def test_the_state_table_keeps_unread_values_too(scheme, kind):
     config = SUEWSConfig.from_df_state(_loaded(scheme, kind).to_df_state())
@@ -476,6 +819,56 @@ def test_the_state_table_shows_unread_values_as_they_are(scheme, kind, cells):
     assert {cell: None if pd.isna(row[cell]) else row[cell] for cell in cells} == cells
 
 
+@pytest.mark.parametrize(("scheme", "kind"), NO_PLACE)
+def test_the_state_table_refuses_what_it_has_no_place_for(scheme, kind):
+    with pytest.raises(ValueError, match=f"Cannot export {NO_PLACE[scheme, kind]}"):
+        _loaded(scheme, kind).to_df_state()
+
+
+def test_a_list_that_is_too_short_comes_back_with_a_null_at_its_end():
+    """The state table has a cell for each layer; an unread list may have fewer values."""
+    lists = {
+        f"{LAYERS}.height": [0.0, 10.0, 20.0],
+        f"{LAYERS}.building_frac": [0.4, 0.3],
+        f"{LAYERS}.veg_frac": [0.1, 0.0],
+        f"{COVER}.paved.thermal_layers.dz": [0.2, 0.15, 0.1, 0.1],
+    }
+    config = SUEWSConfig.from_dict(sample_with({**SCHEMES["EHC"][0], **lists}))
+    config = SUEWSConfig.from_df_state(config.to_df_state())
+    for path, values in lists.items():
+        assert _written(getattr(*_field(config, path))) == [*values, None]
+
+
+FACETS = {
+    f"{STATE}.roofs[0].state": 1.25,
+    f"{STATE}.roofs[1].soilstore": 22.0,
+    f"{STATE}.roofs[2].state": 3.75,
+    f"{STATE}.walls[0].soilstore": 44.0,
+    f"{STATE}.walls[1].state": 5.5,
+    f"{STATE}.walls[2].soilstore": 66.0,
+}
+
+
+def test_roofs_and_walls_keep_their_states_without_a_block_of_layers():
+    edits = {f"{SITE}.spartacus": None, LAYERS: None, **SCHEMES["EHC"][0], **FACETS}
+    config = SUEWSConfig.from_dict(sample_with(edits))
+    config = SUEWSConfig.from_df_state(config.to_df_state())
+    assert config.sites[0].properties.vertical_layers is None
+    assert {path: _written(getattr(*_field(config, path))) for path in FACETS} == FACETS
+
+
+def test_ehc_alone_reads_no_temperatures_of_roofs_and_walls():
+    """SPARTACUS beside it does. Here both are chosen after loading."""
+    nulls = {
+        f"{STATE}.roofs[0].temperature": None,
+        f"{STATE}.walls[0].temperature": NULL,
+    }
+    config = SUEWSConfig.from_dict(sample_with({**SCHEMES["EHC"][0], **nulls}))
+    config = _choose(config, "EHC")
+    config.validate_for_engine()
+    _assert_refused_once_read(config, "SPARTACUS", "temperature")
+
+
 @pytest.mark.parametrize("scheme", ["snow", "observed soil moisture", "STEBBS"])
 def test_a_scheme_reads_its_own_values_only(scheme, tmp_path):
     """The wrong values of the two others stay unread, by every way in."""
@@ -515,6 +908,33 @@ FIELD_CHANGES = [
     ("STEBBS", f"{BUILDING}.thickness_wall", -2.0, False),
     ("STEBBS", f"{BUILDING}.hhs0", None, True),
     ("STEBBS", f"{BUILDING}.hhs0.value", None, True),
+    ("OHM", f"{PHYSICS}.ohm_inc_qf", None, True),
+    ("OHM", f"{PHYSICS}.ohm_inc_qf", "TBD", True),
+    ("EHC", f"{PHYSICS}.ehc_surface_coupling", None, True),
+    ("EHC", f"{STATE}.paved.temperature", None, True),
+    ("EHC", f"{STATE}.paved.temperature", [12.0, 12.0, None, 12.0, 12.0], False),
+    ("implicit EHC", f"{PHYSICS}.control_ehc_stability", None, True),
+    ("implicit EHC", f"{PHYSICS}.resistance_ehc_indoor_roof", -1.0, True),
+    ("implicit EHC", f"{PHYSICS}.resistance_ehc_indoor_roof.value", None, True),
+    ("SPARTACUS", f"{SITE}.spartacus.n_stream_sw_urban", None, True),
+    ("SPARTACUS", f"{LAYERS}.veg_frac", None, True),
+    ("SPARTACUS", f"{LAYERS}.roofs[0].alb", None, True),
+    ("SPARTACUS", f"{LAYERS}.roofs[0].alb.value", None, True),
+    ("SPARTACUS", f"{LAYERS}.roofs[0].alb", -0.5, False),
+    ("SPARTACUS", f"{STATE}.roofs[2].temperature", None, True),
+    ("emissions", f"{PEOPLE}.heat.popdensnighttime", None, False),
+    ("emissions", f"{PEOPLE}.heat.ahprof_24hr.holiday", None, False),
+    ("emissions", f"{PEOPLE}.co2.fraction_fossil_fuel_heating", 2.5, False),
+    ("modelled water use", f"{IRRIGATION}.faut", None, True),
+    ("modelled water use", f"{IRRIGATION}.faut.value", None, True),
+    ("modelled water use", f"{IRRIGATION}.faut", 2.0, False),
+    ("modelled water use", f"{IRRIGATION}.wuprofa_24hr", None, False),
+    ("given roughness", f"{SITE}.z0m_in", None, False),
+    ("given roughness", f"{SITE}.z0m_in", -1.0, True),
+    ("roughness sublayer", f"{SITE}.n_buildings", None, True),
+    ("roughness sublayer", f"{SITE}.n_buildings", -5, False),
+    ("land", f"{SITE}.pipecapacity", None, False),
+    ("land", f"{SITE}.runofftowater", 2.0, True),
 ]
 # The same for whole blocks, and the words of the refusal.
 BLOCK_CHANGES = [
@@ -547,6 +967,35 @@ BLOCK_CHANGES = [
     ),
     ("observed soil moisture", SOIL, {}, True, "soil_observation.layer_depth"),
     ("STEBBS", STEBBS, {"depth_ground": -5.0}, True, "depth_ground"),
+    (
+        "EHC",
+        LAYERS,
+        None,
+        True,
+        "vertical_layers must be a block of settings|instance of VerticalLayers",
+    ),
+    (
+        "SPARTACUS",
+        f"{SITE}.spartacus",
+        None,
+        True,
+        "spartacus is required|instance of SPARTACUSParams",
+    ),
+    ("emissions", f"{PEOPLE}.co2", None, False, "co2 must be a block of settings"),
+    (
+        "emissions",
+        PEOPLE,
+        {"co2": None},
+        True,
+        "co2 must be a block of settings|instance of CO2Params",
+    ),
+    (
+        "modelled water use",
+        IRRIGATION,
+        {"faut": None, "daywat": {"monday": 1.0}, "internalwateruse_h": 0.0},
+        True,
+        "irrigation.faut needs a number|valid number",
+    ),
 ]
 CHANGES = [
     *(
@@ -558,8 +1007,8 @@ CHANGES = [
 
 
 @cache
-def _without_any():
-    """The sample without any of the schemes; not to be changed."""
+def _without(scheme):
+    """The sample without *scheme*, snow, observed soil moisture and STEBBS; not to be changed."""
     edits = {
         **SCHEMES["snow"][0],
         **SCHEMES["observed soil moisture"][0],
@@ -567,6 +1016,11 @@ def _without_any():
         f"{SOIL}.layer_depth": {"value": 0.2},
         f"{BUILDING}.hhs0": {"value": 0.0},
         f"{STATE}.snowalb": {"value": 0.5},
+        f"{PHYSICS}.resistance_ehc_indoor_roof": {"value": 0.1},
+        f"{LAYERS}.roofs[0].alb": {"value": 0.5},
+        f"{IRRIGATION}.faut": {"value": 0.5},
+        f"{SITE}.spartacus.air_ext_lw": 0.0,
+        **SCHEMES[scheme][0],
     }
     return SUEWSConfig.from_dict(sample_with(edits))
 
@@ -577,7 +1031,8 @@ def _without_any():
     ids=[f"{path.partition('.')[2]}={value!r:.30}" for _, path, value, *_ in CHANGES],
 )
 def test_a_change_after_loading_follows_the_switch(scheme, path, value, at_once, words):
-    config = copy.deepcopy(_without_any())
+    config = copy.deepcopy(_without(scheme))
+    config.model_dump(mode="json")  # writing it out leaves the switches as they are
     _set(config, path, copy.deepcopy(value))
     config.validate_for_engine()
 
@@ -585,7 +1040,7 @@ def test_a_change_after_loading_follows_the_switch(scheme, path, value, at_once,
     with pytest.raises(ValueError, match=words):
         changed.validate_for_engine()
 
-    config = _choose(_without_any(), scheme)
+    config = _choose(_without(scheme), scheme)
     config.validate_for_engine()
     if at_once:
         with pytest.raises(ValueError, match=words):
@@ -597,41 +1052,107 @@ def test_a_change_after_loading_follows_the_switch(scheme, path, value, at_once,
 
 
 @pytest.mark.parametrize(
-    ("scheme", "path", "block", "words"),
+    ("scheme", "place", "block", "field", "words"),
     [
         (
             "snow",
-            f"{SNOW}.water_holding_capacity_max",
+            SNOW,
             SnowParams(),
+            ".water_holding_capacity_max",
             "water_holding_capacity_max needs a number; null is not accepted",
         ),
         (
             "observed soil moisture",
-            f"{SOIL}.layer_depth",
+            SOIL,
             SoilObservationConfig(layer_depth=0.2),
+            ".layer_depth",
             "layer_depth needs a number; null is not accepted",
         ),
         (
             "STEBBS",
-            f"{STEBBS}.depth_ground",
+            STEBBS,
             StebbsProperties(),
+            ".depth_ground",
             "Missing required STEBBS parameters: depth_ground",
         ),
         (
             "STEBBS",
-            f"{BUILDING}.hhs0",
+            BUILDING,
             ArchetypeProperties(),
+            ".hhs0",
             "hhs0 needs a number; null is not accepted",
+        ),
+        (
+            "SPARTACUS",
+            f"{LAYERS}.roofs",
+            [RoofLayer(), RoofLayer(), RoofLayer()],
+            "[0].alb",
+            r"roofs\[0\]\.alb needs a number; null is not accepted",
+        ),
+        (
+            "SPARTACUS",
+            f"{LAYERS}.walls",
+            [WallLayer(), WallLayer(), WallLayer()],
+            "[2].alb",
+            r"walls\[2\]\.alb needs a number; null is not accepted",
+        ),
+        (
+            "SPARTACUS",
+            f"{STATE}.roofs",
+            [SurfaceInitialState(), SurfaceInitialState(), SurfaceInitialState()],
+            "[0].temperature",
+            r"roofs\[0\]\.temperature needs a value; null is not accepted",
+        ),
+        (
+            "SPARTACUS",
+            f"{STATE}.walls",
+            [SurfaceInitialState(), SurfaceInitialState(), SurfaceInitialState()],
+            "[2].temperature",
+            r"walls\[2\]\.temperature needs a value; null is not accepted",
+        ),
+        (
+            "emissions",
+            PEOPLE,
+            AnthropogenicEmissions(),
+            ".heat.popdensnighttime",
+            r"popdensnighttime \(None\) must be finite",
+        ),
+        (
+            "modelled water use",
+            IRRIGATION,
+            IrrigationParams(daywat={"monday": 1.0}, internalwateruse_h=0.0),
+            ".faut",
+            "irrigation.faut needs a number; null is not accepted",
         ),
     ],
 )
-def test_a_block_put_in_later_follows_the_switch_too(scheme, path, block, words):
-    config = copy.deepcopy(_without_any())
-    _set(config, path.rpartition(".")[0], copy.deepcopy(block))
-    _set(config, path, None)
+def test_a_block_put_in_later_follows_the_switch_too(
+    scheme, place, block, field, words
+):
+    """Also a block that was part of a configuration with that scheme."""
+    other = _choose(_without(scheme), scheme)
+    for new in (copy.deepcopy(block), getattr(*_field(other, place))):
+        config = copy.deepcopy(_without(scheme))
+        _set(config, place, new)
+        _set(config, place + field, None)
+        config.validate_for_engine()
+        with pytest.raises(ValueError, match=words):
+            _choose(config, scheme).validate_for_engine()
+
+
+def test_a_block_of_layers_put_in_as_a_mapping_follows_both_switches():
+    """Only EHC and SPARTACUS together read the thermal layers of a wall."""
+    block = sample_with({f"{LAYERS}.walls[0].thermal_layers": None})
+    block = block["sites"][0]["properties"]["vertical_layers"]
+    scheme, words = "EHC beside SPARTACUS", r"walls\S+0\S+thermal_layers"
+    config = copy.deepcopy(_without(scheme))
+    _set(config, LAYERS, copy.deepcopy(block))
     config.validate_for_engine()
     with pytest.raises(ValueError, match=words):
         _choose(config, scheme).validate_for_engine()
+    config = _choose(_without(scheme), scheme)
+    with pytest.raises(ValueError, match=words):
+        _set(config, LAYERS, block)
 
 
 # A scheme -> a value that it reads.
@@ -639,20 +1160,39 @@ READ = {
     "snow": f"{SNOW}.water_holding_capacity_max.value",
     "observed soil moisture": f"{SOIL}.layer_depth.value",
     "STEBBS": f"{BUILDING}.hhs0.value",
+    "OHM": f"{PHYSICS}.ohm_inc_qf",
 }
 
 
-@pytest.mark.parametrize("scheme", READ)
-def test_a_value_put_in_later_follows_the_switch_too(scheme):
-    config = _choose(_without_any(), scheme)
-    field = READ[scheme].removesuffix(".value")
-    _set(config, field, 0)
-    assert getattr(*_field(config, field)) == 0
-    _set(config, field, RefValue(0.1))
+# Each block that is told which scheme reads its values, and the option that leaves the
+# scheme out again.
+@pytest.mark.parametrize(
+    ("scheme", "path", "value", "option", "code"),
+    [
+        ("snow", f"{SNOW}.water_holding_capacity_max", 0, "snow_use", 0),
+        ("observed soil moisture", f"{SOIL}.layer_depth", 0, "soil_moisture", 0),
+        ("STEBBS", f"{BUILDING}.hhs0", 0, "stebbs.enabled", 0),
+        ("DyOHM", f"{SITE}.lambda_c", 0, "storage_heat", 1),
+        ("EHC", f"{STATE}.bldgs.temperature", [0] * 5, "storage_heat", 1),
+        (
+            "implicit EHC",
+            f"{PHYSICS}.resistance_ehc_indoor_roof",
+            0,
+            "ehc_surface_coupling",
+            0,
+        ),
+        ("modelled water use", f"{IRRIGATION}.faut", 0, "water_use", 1),
+    ],
+)
+def test_a_value_put_in_later_follows_the_switch_too(scheme, path, value, option, code):
+    config = _choose(_without(scheme), scheme)
+    _set(config, path, value)
+    assert getattr(*_field(config, path)) == value
+    _set(config, path, RefValue(value))
     with pytest.raises(ValueError, match="null is not accepted"):
-        _set(config, READ[scheme], None)
-    _set(config, SCHEMES[scheme][1][0], 0)
-    _set(config, READ[scheme], None)
+        _set(config, f"{path}.value", None)
+    _set(config, f"{PHYSICS}.{option}", code)
+    _set(config, f"{path}.value", None)
     config.validate_for_engine()
 
 
@@ -670,7 +1210,8 @@ def test_a_scheme_left_out_after_loading_reads_nothing_any_more():
     for scheme, path in READ.items():
         with pytest.raises(ValueError, match="null is not accepted"):
             _set(config, path, None)
-        _set(config, SCHEMES[scheme][1][0], 0)
+        for switch in SCHEMES[scheme][1]:
+            _set(config, switch, 0)
         _set(config, path, None)
     config.validate_for_engine()
 
@@ -679,10 +1220,11 @@ def test_a_scheme_left_out_after_loading_reads_nothing_any_more():
     "make_copy", [copy.deepcopy, lambda config: config.model_copy(deep=True)]
 )
 def test_a_copy_has_a_switch_of_its_own(make_copy):
-    config = copy.deepcopy(_without_any())
+    config = copy.deepcopy(_without("OHM"))
     copied = make_copy(config)
     for scheme, path in READ.items():
-        _set(copied, *SCHEMES[scheme][1])
+        for switch in SCHEMES[scheme][1].items():
+            _set(copied, *switch)
         with pytest.raises(ValueError, match="null is not accepted"):
             _set(copied, path, None)
         _set(config, path, None)
@@ -690,8 +1232,8 @@ def test_a_copy_has_a_switch_of_its_own(make_copy):
     copied.validate_for_engine()
 
 
-# Neither a number nor a word that stands for one, or no field at all, and what the
-# message says.
+# Neither a number nor a word that stands for one, a list that does not have a value for
+# each layer, or no field at all, and what the message says.
 NO_VALUE = [
     (f"{SNOW}.typo", 1.0, "snow.typo"),
     (f"{STEBBS}.typo", 1.0, "properties.stebbs.typo"),
@@ -708,6 +1250,9 @@ NO_VALUE = [
     (f"{STEBBS}.volume_hot_water", True, "stebbs.volume_hot_water cannot be a bool"),
     (f"{BUILDING}.hhs0", {"value": "nan"}, "got nan"),
     (f"{BUILDING}.occupants", {"value": False}, "archetype.occupants cannot be a bool"),
+    (f"{PHYSICS}.resistance_ehc_indoor_roof", math.nan, "resistance_ehc_indoor_roof"),
+    (f"{STATE}.bldgs.temperature", [15.0], "temperature must have exactly 5 items"),
+    (f"{STATE}.bldgs.temperature", {"value": [15.0] * 6}, "must have exactly 5 items"),
     (f"{SWITCHES}.capacitance", math.nan, "capacitance"),
     (f"{SWITCHES}.setpoint", {"value": True}, "setpoint cannot be a boolean"),
     (f"{SWITCHES}.same_albedo_roof", {"value": math.inf}, "same_albedo_roof"),
@@ -759,6 +1304,8 @@ def test_what_is_no_value_at_all_is_refused_though_unread(path, value, words):
             False,
         ),
         (f"{STATE}.snowalb.value", None, "snowalb needs a number", True),
+        (f"{STATE}.bldgs.temperature", [15.0], "must have exactly 5 items", True),
+        (f"{STATE}.bldgs.temperature", [15.0] * 6, "must have exactly 5 items", True),
         (f"{STEBBS}.depth_ground", True, "depth_ground cannot be a boolean", True),
         (f"{STEBBS}.depth_ground", {"value": True}, "depth_ground cannot be a", True),
         (f"{STEBBS}.depth_ground", {"value": math.nan}, "must be a finite num", True),
@@ -811,7 +1358,7 @@ def test_nor_can_it_be_set_after_loading(path, value, words, at_once):
     ],
 )
 def test_a_step_of_a_profile_is_checked_though_unread(enabled, profile, step, words):
-    config = copy.deepcopy(_without_any())
+    config = copy.deepcopy(_without("STEBBS"))
     _set(config, f"{SWITCHES}.enabled", enabled)
     config.validate_for_engine()
     getattr(*_field(config, profile)).working_day["1"] = step
@@ -840,6 +1387,28 @@ def test_a_step_of_a_profile_is_checked_though_unread(enabled, profile, step, wo
         (StebbsProperties, {"internal_shading": 1}, "reduction_factor_shading must be"),
         (ArchetypeProperties, {"thickness_wall": -1.0}, "greater than 0"),
         (ArchetypeProperties, {"hhs0": NULL}, "null is not accepted"),
+        (ModelPhysics, {"ohm_inc_qf": None}, r"instance of RefValue\[OhmIncQf\]"),
+        (
+            ModelPhysics,
+            {"ehc_surface_coupling": None},
+            r"instance of RefValue\[EHCSurfaceCoupling\]",
+        ),
+        (
+            ModelPhysics,
+            {"resistance_ehc_indoor_roof": -0.1},
+            "greater than or equal to 0",
+        ),
+        (SurfaceInitialState, {"temperature": [15.0]}, "must have exactly 5 items"),
+        (SPARTACUSParams, {"n_stream_sw_urban": None}, "valid integer"),
+        (VerticalLayers, {"nlayer": -1}, "greater than or equal to 1"),
+        (RoofLayer, {"alb": -0.5}, "greater than or equal to 0"),
+        (WallLayer, {"emis": 2.0}, "less than or equal to 1"),
+        (AnthropogenicEmissions, {"co2": None}, "instance of CO2Params"),
+        (AnthropogenicHeat, {"popdensnighttime": -1.0}, "greater than or equal to 0"),
+        (CO2Params, {"fraction_fossil_fuel_heating": 2.0}, "less than or equal to 1"),
+        (IrrigationParams, {"faut": 2.0}, "less than or equal to 1"),
+        (SiteProperties, {"z0m_in": -1.0}, "greater than or equal to 0.000001"),
+        (SiteProperties, {"runofftowater": 2.0}, "less than or equal to 1"),
     ],
 )
 def test_a_part_built_on_its_own_does_not_know_that_nothing_reads_it(
@@ -863,6 +1432,40 @@ def test_the_switches_of_stebbs_know_their_own_master_switch(enabled):
     assert switches.capacitance == 0
     _set(copied, path, False)
     copied.capacitance.value = None
+
+
+@pytest.mark.parametrize("wrap", [lambda code: code, RefValue], ids=["bare", "wrapped"])
+def test_the_options_of_physics_know_each_other(wrap):
+    """Also without a configuration around them, and after every change."""
+    physics = ModelPhysics()
+    resistance = "resistance_ehc_indoor_roof"
+    option = f"{'.value' if wrap is RefValue else ''}"
+    physics.storage_heat, physics.ehc_surface_coupling = wrap(5), wrap(0)
+    for coupling, refused in ((0, False), (1, True), (0, False)):
+        _set(physics, f"ehc_surface_coupling{option}", coupling)
+        for name, value in (("control_ehc_stability", None), (resistance, -1.0)):
+            if refused:
+                with pytest.raises(ValueError, match=name):
+                    setattr(physics, name, value)
+            else:
+                setattr(physics, name, value)
+        if refused:
+            with pytest.raises(ValueError, match="control_ehc_stability"):
+                physics.validate_non_null_ref_values()
+        else:
+            physics.validate_non_null_ref_values()
+
+    # Now nothing reads the coupling either, but OHM reads its own option.
+    _set(physics, f"storage_heat{option}", 0)
+    physics.ehc_surface_coupling = physics.ohm_inc_qf = None
+    physics.validate_non_null_ref_values()
+    _set(physics, f"storage_heat{option}", 1)
+    for check in (
+        physics.validate_non_null_ref_values,
+        lambda: setattr(physics, "ohm_inc_qf", None),
+    ):
+        with pytest.raises(ValueError, match="ohm_inc_qf"):
+            check()
 
 
 def test_the_master_switch_of_stebbs_takes_yes_or_no_only():
@@ -921,7 +1524,7 @@ def test_a_file_is_not_written_while_stebbs_lacks_a_switch(tmp_path):
 
 @pytest.mark.parametrize("value", [1.5, {"value": 1.5}, 99, "TBD", None, NULL])
 def test_the_state_table_takes_no_wrong_switch_of_stebbs(value):
-    """While nothing reads it, it stands there as it is, and not as an option it is near."""
+    """While nothing reads it, the table holds it as it is, not rounded to an option."""
     physics = ModelPhysics(stebbs={"enabled": False, "capacitance": value})
     assert physics.to_df_state(1).loc[1, ("rcmethod", "0")] == _bare(value)
     physics.stebbs.enabled = True
@@ -938,11 +1541,14 @@ def test_the_state_table_holds_the_code_of_an_unread_switch_of_stebbs():
     assert {name: _written(getattr(stebbs, name)) for name in switches} == switches
 
 
-# A storage heat scheme -> which temperatures of the buildings it reads without STEBBS.
+# A storage heat scheme -> its option and the temperatures of buildings that it reads
+# without STEBBS.
 INDOOR = f"{STEBBS}.temperature_air_indoor_initial"
+HEAT_FLUX = f"{PHYSICS}.ohm_inc_qf"
 STORAGE_HEAT = {
-    ("ohm", "explicit"): [],
-    ("dyohm_building", "explicit"): [],
+    ("observed", "explicit"): [YEAR],
+    ("ohm", "explicit"): [HEAT_FLUX],
+    ("dyohm_building", "explicit"): [HEAT_FLUX],
     ("dyohm", "explicit"): [YEAR],
     ("ehc", "explicit"): [YEAR],
     ("ehc", "implicit"): [YEAR, SPREAD, INDOOR],
@@ -950,14 +1556,14 @@ STORAGE_HEAT = {
 
 
 @pytest.mark.parametrize("scheme", STORAGE_HEAT, ids=" ".join)
-def test_storage_heat_reads_temperatures_of_buildings_without_stebbs(scheme):
+def test_storage_heat_reads_some_values_without_stebbs(scheme):
     read = STORAGE_HEAT[scheme]
     edits = {
         **SCHEMES["STEBBS"][0],
         "model.physics.storage_heat": scheme[0],
         "model.physics.ehc_surface_coupling": scheme[1],
     }
-    unread = {YEAR, SPREAD, INDOOR, f"{STEBBS}.depth_ground"} - set(read)
+    unread = {HEAT_FLUX, YEAR, SPREAD, INDOOR, f"{STEBBS}.depth_ground"} - set(read)
     blocks = [BUILDING] if INDOOR in read else [BUILDING, STEBBS]
     without = sample_with({**edits, **dict.fromkeys(blocks)})
     SUEWSConfig.from_dict(without).validate_for_engine()
@@ -1085,6 +1691,100 @@ def test_a_cell_of_the_state_table_is_not_replaced(column, cell, words):
     table.loc[1, (column, "0")] = cell
     with pytest.raises(ValueError, match=words):
         SUEWSConfig.from_df_state(table).validate_for_engine()
+
+
+@pytest.mark.parametrize(
+    ("choice", "column", "is_read"),
+    [
+        ({"storage_heat": "ohm"}, "dz_surf", False),
+        ({"storage_heat": "ohm"}, "k_surf", True),
+        ({"storage_heat": "ehc"}, "dz_surf", True),
+        ({"storage_heat": "ehc"}, "dz_roof", False),
+        ({"net_radiation": {"spartacus": {"ldown": "air"}}}, "dz_roof", True),
+    ],
+)
+def test_a_gap_in_a_layer_of_the_state_table(choice, column, is_read):
+    """It is a null of the configuration if nothing reads it, and else refused."""
+    edits = _under(PHYSICS, **{"storage_heat": "ehc", **choice})
+    table = SUEWSConfig.from_dict(sample_with(edits)).to_df_state()
+    table.loc[1, (column, "(0, 2)")] = math.nan
+    if is_read:
+        with pytest.raises(ValueError, match="must be finite"):
+            SUEWSConfig.from_df_state(table)
+    else:
+        config = SUEWSConfig.from_df_state(table)
+        part = f"{COVER}.paved" if column.endswith("surf") else f"{LAYERS}.roofs[0]"
+        thickness = _written(getattr(*_field(config, f"{part}.thermal_layers.dz")))
+        assert [i for i, value in enumerate(thickness) if value is None] == [2]
+
+    # On their own the layers do not know what reads them.
+    facet = "paved" if column.endswith("surf") else "roof"
+    with pytest.raises(ValueError, match="must be finite"):
+        ThermalLayers.from_df_state(table, 1, 0, facet)
+
+
+@pytest.mark.parametrize(
+    ("gap", "words"),
+    [
+        ({"dz": [0.1] * 4}, r"thermal_layers\.dz \(length 4\)"),
+        ({"k": NULL}, r"null thermal_layers\.k"),
+    ],
+)
+def test_layers_on_their_own_are_exported_without_a_gap(gap, words):
+    layers = {"dz": [0.1] * 5, "k": [1.0] * 5, "rho_cp": [1.0e6] * 5, **gap}
+    with pytest.raises(ValueError, match=words):
+        ThermalLayers(**layers).to_df_state(1, 0, "paved")
+
+
+def test_an_hour_of_an_unread_profile_in_the_state_table():
+    """-999 stands for a missing value there, and every other number for itself."""
+    config = SUEWSConfig.from_dict(sample_with(SCHEMES["emissions"][0]))
+    table = config.to_df_state()
+    column = "popprof_24hr"
+    table.loc[1, [(column, "(0, 0)"), (column, "(23, 1)")]] = [-999.0, -1000.0]
+    profile = SUEWSConfig.from_df_state(table).sites[0].properties
+    profile = profile.anthropogenic_emissions.heat.popprof_24hr
+    assert [profile.working_day["1"], profile.holiday["24"]] == [None, -1000.0]
+    for value in (math.inf, -math.inf):
+        table.loc[1, (column, "(0, 0)")] = value
+        with pytest.raises(ValueError, match="non-finite"):
+            SUEWSConfig.from_df_state(table)
+
+
+def test_emissions_that_are_read_from_the_state_table_on_their_own():
+    """The table says itself which emissions scheme it is for."""
+    null = _loaded("emissions", "null").to_df_state()
+    wrong = _loaded("emissions", "wrong").to_df_state()
+    no_block = _loaded("emissions", "no block").to_df_state()
+    for model in (AnthropogenicEmissions, AnthropogenicHeat):
+        people = model.from_df_state(null, 1)
+        assert getattr(people, "heat", people).popdensnighttime is None
+    assert AnthropogenicEmissions.from_df_state(no_block, 1).co2 is None
+    assert CO2Params.from_df_state(no_block, 1) is None
+    share = CO2Params.from_df_state(wrong, 1).fraction_fossil_fuel_heating
+    assert _written(share) == pytest.approx(2.5)
+
+
+def test_a_profile_put_in_as_a_mapping_keeps_every_hour():
+    path = f"{SNOW}.snow_profile_24hr"
+    hours = {
+        "working_day": {str(hour): hour / 100 for hour in range(1, 25)},
+        "holiday": {str(hour): hour / 50 for hour in range(1, 25)},
+    }
+    config = copy.deepcopy(_without("snow"))
+    _set(config, path, hours)
+    config = SUEWSConfig.from_df_state(config.to_df_state())
+    assert _written(getattr(*_field(config, path))) == hours
+
+
+def test_an_empty_profile_takes_the_default_hours():
+    paths = [f"{PEOPLE}.heat.{name}" for name in ("ahprof_24hr", "popprof_24hr")]
+    edits = {**SCHEMES["emissions"][0], **{path: {} for path in paths}}
+    config = SUEWSConfig.from_dict(sample_with(edits))
+    for path in paths:
+        days = _written(getattr(*_field(config, path)))
+        assert [len(hours) for hours in days.values()] == [24, 24]
+    _choose(config, "emissions").validate_for_engine()
 
 
 @pytest.mark.parametrize("code", [1, 2])

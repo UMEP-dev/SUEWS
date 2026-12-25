@@ -158,6 +158,8 @@ class _LiveDocument:
         """Return the *wanted* part of *value*, with the values as they are."""
         if isinstance(value, RefValue) and not wanted:
             value = value.value
+            if value is None:
+                return {"value": None}  # as written in a file, not a missing field
         if "*" in wanted and isinstance(value, (list, tuple)):
             return [
                 self.read(item, wanted["*"], f"{path}[{index}]")

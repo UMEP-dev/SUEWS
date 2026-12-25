@@ -158,3 +158,14 @@ def test_a_block_that_two_groups_of_rules_miss_is_named_once():
     with pytest.raises(ValueError, match="was removed") as refused:
         config.validate_for_engine()
     assert str(refused.value).count("land_cover.bldgs") == 1
+
+
+@pytest.mark.parametrize(
+    ("value", "words"), [(..., "is missing"), ({"value": None}, "has no value")]
+)
+def test_loading_tells_a_null_from_a_missing_field(value, words):
+    """As the report does, for a field that every site needs."""
+    data = sample_with({f"{SITE}.pipecapacity": value})
+    assert words in validate_config(data, mode="dev").errors[0].message
+    with pytest.raises(ValueError, match=f"'pipecapacity' {words}"):
+        SUEWSConfig.from_dict(data)

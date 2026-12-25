@@ -89,7 +89,7 @@ def validate_spartacus_dependencies(
 
     Delegates the decision to
     ``validation.rules.hard_invariants.check_spartacus_storage_heat`` so
-    ``SUEWSConfig`` and Phase B share one authoritative rule.
+    loading and the report share one authoritative rule.
     """
     net_code = _method_code(netradiationmethod, "net_radiation")
     storage_code = _method_code(storageheatmethod, "storage_heat")
@@ -101,7 +101,6 @@ def validate_spartacus_dependencies(
         net_code,
         storage_code,
         bldgs_present=bldgs_present,
-        check_stebbs_for_method_7=False,
     )
     if violations:
         return [ValidationResult.from_violation(v) for v in violations]
@@ -526,7 +525,7 @@ def validate_stebbs_qf_dependency(
 
     Delegates the decision to
     ``validation.rules.hard_invariants.check_stebbs_qf_coupling`` so
-    ``SUEWSConfig`` and Phase B share one authoritative rule (gh#2373).
+    loading and the report share one authoritative rule (gh#2373).
     """
     emissions_code = _method_code(emissionsmethod, "emissions")
     if emissions_code != 7:

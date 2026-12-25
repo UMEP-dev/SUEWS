@@ -316,6 +316,12 @@ def _recording(recorder: _Recorder) -> Iterator[None]:
             "decide_rule_applicability",
             recorder.unattributed(other_rules.decide_rule_applicability),
         ),
+        # A view for a ``when`` condition takes every section before anything is asked.
+        mock.patch.object(
+            applicability,
+            "_resolve_guard_view",
+            recorder.unattributed(applicability._resolve_guard_view),
+        ),
     )
     with ExitStack() as stack:
         for replacement in replacements:
@@ -485,6 +491,7 @@ def _recorded_context(
             "index": source.index,
             "raw": _Recorded(source.raw, "sites.*", recorder),
             "stored_name": source.name,
+            "live": source.live,
             "recorder": recorder,
         }.items():
             object.__setattr__(twin, name, value)

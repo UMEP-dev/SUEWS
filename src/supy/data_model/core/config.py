@@ -3167,7 +3167,8 @@ class SUEWSConfig(DataModelBase):
         sublayer, the layers SPARTACUS reads, and schemes that cannot be combined.
         """
         # Lazy: the catalogue imports the data model.
-        from ..validation.model_judge import SCHEME_RULES, judge_model
+        from ..validation.model_judge import SCHEME_RULES, judge_model, model_context
+        from ..validation.rules.hard_invariants import STEBBS_QF_EMISSIONS_METHOD
 
         def is_left_for_later(finding: RuleFinding) -> bool:
             path = finding.path or ""
@@ -3176,14 +3177,26 @@ class SUEWSConfig(DataModelBase):
             if path.endswith(".lambda_c"):
                 return finding.code == "value.out_of_range"
             # `SUEWSSimulation` opens a file with a stability scheme that the
-            # roughness sublayer cannot use, so that it can be corrected. The
-            # validation report and `run` refuse it.
-            return path == "model.physics.stability"
+            # roughness sublayer cannot use, or with STEBBS off where only the
+            # storage heat of absent buildings would need it, so that it can be
+            # corrected. The validation report and `run` refuse it.
+            return path == "model.physics.stability" or (
+                path == "model.physics.stebbs.enabled"
+                and resolve_emissions_code(self.model.physics)
+                != STEBBS_QF_EMISSIONS_METHOD
+                and model_context(
+                    self, ("option_dependencies",)
+                ).view.any_buildings_present()
+                is False
+            )
 
         findings = [
             *self._stebbs_findings(),
             *(
-                finding
+                # What to choose instead is in the report beside the message.
+                replace(finding, message=f"{finding.message} {finding.fix}")
+                if finding.rule_id == "option_dependencies" and finding.fix
+                else finding
                 for finding in judge_model(self, SCHEME_RULES, at_handoff=at_handoff)
                 if not is_left_for_later(finding)
             ),

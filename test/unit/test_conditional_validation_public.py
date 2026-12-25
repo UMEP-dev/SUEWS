@@ -76,6 +76,9 @@ LOADED = {
     "SPARTACUS without buildings and OHM": (
         SPARTACUS | NO_BUILDINGS | {STORAGE_HEAT: "ohm"}
     ),
+    "SPARTACUS and STEBBS heat without buildings or STEBBS": (
+        BOTH | NO_BUILDINGS | {"model.physics.stebbs.enabled": False}
+    ),
     "shading": SHADING,
     "shading that is always there": SHADING
     | {
@@ -142,32 +145,32 @@ REFUSED = {
     "STEBBS heat without SPARTACUS": (
         BOTH,
         {NET_RADIATION: {"narp": {"ldown": "air"}}},
-        (NET_RADIATION, "requires model.physics.net_radiation to be a SPARTACUS"),
+        (NET_RADIATION, "requires a SPARTACUS-Surface net_radiation"),
     ),
     "STEBBS heat without STEBBS": (
         BOTH,
         {"model.physics.stebbs.enabled": False},
-        ("model.physics.stebbs.enabled", "storage_heat 7 requires STEBBS"),
+        ("model.physics.stebbs.enabled", "requires STEBBS to be enabled. Set model.physics.stebbs.enabled"),
     ),
     "SPARTACUS with OHM": (
         SPARTACUS,
         {STORAGE_HEAT: {"ohm": {"include_qf": False}}},
-        (STORAGE_HEAT, "got storage_heat 1"),
+        (STORAGE_HEAT, "StorageHeatMethod=1 is not supported"),
     ),
     "SPARTACUS with dynamic OHM": (
         SPARTACUS,
         {STORAGE_HEAT: "dyohm"},
-        (STORAGE_HEAT, "got storage_heat 6"),
+        (STORAGE_HEAT, "StorageHeatMethod=6 is not supported"),
     ),
     "SPARTACUS with dynamic OHM of buildings": (
         SPARTACUS,
         {STORAGE_HEAT: "dyohm_building"},
-        (STORAGE_HEAT, "got storage_heat 8"),
+        (STORAGE_HEAT, "roof and wall facets. Set model.physics.storage_heat to stebbs"),
     ),
     "SPARTACUS with observed heat": (
         SPARTACUS | NO_BUILDINGS,
         {STORAGE_HEAT: "observed"},
-        (STORAGE_HEAT, "observed storage heat fluxes (storage_heat 0) are not"),
+        (STORAGE_HEAT, "Observed storage heat fluxes (StorageHeatMethod=0) are not"),
     ),
     "buildings above the layers": (
         SPARTACUS,

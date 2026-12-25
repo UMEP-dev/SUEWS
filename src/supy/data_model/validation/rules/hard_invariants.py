@@ -26,7 +26,6 @@ import numpy as np
 from ....constants import C2K
 from ..read_conditions import absent_field_code, absent_fields_code
 from ..required_fields import (
-    BUILDING_PRESENT_SFR_TOL,
     DYOHM_BUILDING_LAYERS_REQUIRED,
     DYOHM_BUILDING_METHODS,
     RSL_VARIABLE_BLDGS_REQUIRED,
@@ -162,10 +161,6 @@ def check_spartacus_storage_heat(
     storage_heat_code: int | None,
     *,
     bldgs_present: bool,
-    bldgs_sfr: float | None = None,
-    stebbs_method: int | None = None,
-    site_name: str | None = None,
-    check_stebbs_for_method_7: bool = False,
 ) -> list[InvariantViolation]:
     """Validate storage-heat compatibility with SPARTACUS radiation (gh#1834).
 
@@ -177,18 +172,6 @@ def check_spartacus_storage_heat(
         Resolved integer code for ``model.physics.storage_heat``.
     bldgs_present : bool
         Whether buildings are present (``land_cover.bldgs.sfr > BUILDING_PRESENT_SFR_TOL``).
-    bldgs_sfr : float, optional
-        Concrete site building surface fraction when checking one site.
-    stebbs_method : int, optional
-        Composed STEBBS method code (0/1/2), checked when
-        ``check_stebbs_for_method_7`` is True.
-    site_name : str, optional
-        Site label used in ``SUEWSConfig`` per-site error messages. When
-        ``None``, emits the model-wide Phase B phrasing.
-    check_stebbs_for_method_7 : bool, default False
-        When True (``SUEWSConfig`` path), also reject ``storage_heat == 7``
-        with buildings present when STEBBS is not enabled. Phase B reports that
-        separately in ``validate_storageheatmethod_dependencies``.
     """
     if net_radiation_code not in SPARTACUS_METHODS or storage_heat_code is None:
         return []
@@ -196,17 +179,10 @@ def check_spartacus_storage_heat(
     violations: list[InvariantViolation] = []
 
     if storage_heat_code == SPARTACUS_OBSERVED_STORAGE_METHOD:
-        if site_name is not None:
-            msg = (
-                f"{site_name}: observed storage heat fluxes (storage_heat 0) "
-                "are not supported with SPARTACUS; use storage_heat: ehc "
-                "or storage_heat: stebbs"
-            )
-        else:
-            msg = (
-                "Observed storage heat fluxes (StorageHeatMethod=0) are "
-                "not supported with SPARTACUS."
-            )
+        msg = (
+            "Observed storage heat fluxes (StorageHeatMethod=0) are "
+            "not supported with SPARTACUS."
+        )
         violations.append(
             InvariantViolation(
                 code="scheme.incompatible",
@@ -222,33 +198,16 @@ def check_spartacus_storage_heat(
         )
         return violations
 
-    effective_bldgs_present = (
-        bldgs_sfr > BUILDING_PRESENT_SFR_TOL if bldgs_sfr is not None else bldgs_present
-    )
-    if not effective_bldgs_present:
+    if not bldgs_present:
         return violations
 
     if storage_heat_code not in SPARTACUS_BUILDING_STORAGE_METHODS:
-        if site_name is not None:
-            sfr_label = (
-                f"land_cover.bldgs.sfr={bldgs_sfr}"
-                if bldgs_sfr is not None
-                else "land_cover.bldgs.sfr > 0"
-            )
-            msg = (
-                f"{site_name}: SPARTACUS with buildings "
-                f"({sfr_label}) requires a facet-resolved "
-                "storage heat method: storage_heat stebbs (with "
-                "model.physics.stebbs.enabled: true) or ehc; got "
-                f"storage_heat {storage_heat_code}"
-            )
-        else:
-            msg = (
-                f"StorageHeatMethod={storage_heat_code} is not supported "
-                "with SPARTACUS when buildings are present "
-                "(land_cover.bldgs.sfr > 0 at a site): SPARTACUS needs a "
-                "storage heat method that resolves roof and wall facets."
-            )
+        msg = (
+            f"StorageHeatMethod={storage_heat_code} is not supported "
+            "with SPARTACUS when buildings are present "
+            "(land_cover.bldgs.sfr > 0 at a site): SPARTACUS needs a "
+            "storage heat method that resolves roof and wall facets."
+        )
         violations.append(
             InvariantViolation(
                 code="scheme.incompatible",
@@ -259,29 +218,6 @@ def check_spartacus_storage_heat(
                 suggested_value=(
                     "Set model.physics.storage_heat to stebbs (with "
                     "model.physics.stebbs.enabled: true) or ehc."
-                ),
-            )
-        )
-    elif (
-        check_stebbs_for_method_7
-        and storage_heat_code == 7
-        and stebbs_method not in {1, 2}
-    ):
-        prefix = f"{site_name}: " if site_name is not None else ""
-        violations.append(
-            InvariantViolation(
-                code="scheme.incompatible",
-                category="MODEL_OPTIONS",
-                parameter="storageheatmethod-stebbsmethod",
-                path="model.physics.stebbs.enabled",
-                message=(
-                    f"{prefix}SPARTACUS with buildings and storage_heat 7 "
-                    "requires STEBBS to be enabled "
-                    "(model.physics.stebbs.enabled=true)"
-                ),
-                suggested_value=(
-                    "Set model.physics.stebbs.enabled=true with parameters "
-                    "default or provided."
                 ),
             )
         )

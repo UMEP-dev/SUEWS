@@ -17,6 +17,12 @@ LAYERS = f"{SITE}.vertical_layers"
 PHYSICS = "model.physics"
 SPARTACUS = {f"{PHYSICS}.net_radiation": {"spartacus": {"ldown": "air"}}}
 EHC = {f"{PHYSICS}.storage_heat": "ehc"}
+NO_BUILDINGS = {
+    f"{SITE}.land_cover.paved.sfr": 0.81,
+    f"{SITE}.land_cover.bldgs.sfr": 0.0,
+    f"{LAYERS}.building_frac": [0.0, 0.0, 0.0],
+    f"{LAYERS}.building_scale": [0.0, 0.0, 0.0],
+}
 
 DYOHM = {
     f"{PHYSICS}.storage_heat": "dyohm_building",
@@ -112,12 +118,22 @@ def test_report_loader_and_handoff_refuse_with_the_words_of_one_rule(name):
     assert words in str(refused.value)
 
 
-def test_a_stability_scheme_that_does_not_fit_can_be_corrected_after_loading():
+@pytest.mark.parametrize(
+    "edits",
+    [
+        {
+            f"{PHYSICS}.roughness_sublayer": "variable",
+            f"{PHYSICS}.stability": "hoegstrom",
+        },
+        SPARTACUS
+        | NO_BUILDINGS
+        | {f"{PHYSICS}.storage_heat": "stebbs", f"{PHYSICS}.stebbs.enabled": False},
+    ],
+    ids=["stability", "STEBBS heat of absent buildings"],
+)
+def test_schemes_that_do_not_fit_can_be_corrected_after_loading(edits):
     """Opening the file for a simulation asks for the state; `run` asks the report."""
-    data = sample_with({
-        f"{PHYSICS}.roughness_sublayer": "variable",
-        f"{PHYSICS}.stability": "hoegstrom",
-    })
+    data = sample_with(edits)
     assert [e.rule_id for e in validate_config(data, mode="dev").errors] == [
         "option_dependencies"
     ]

@@ -16,7 +16,12 @@ from ...core.type import (
     resolve_snow_use_code,
 )
 from ..pipeline.document import unwrap_entry
-from ..required_fields import BIOGENIC_CO2_REQUIRED, LAI_POWER_REQUIRED
+from ..required_fields import (
+    BIOGENIC_CO2_REQUIRED,
+    BIOGENIC_CO2_SURFACES,
+    LAI_POWER_REQUIRED,
+    WATER_USE_MODELLED,
+)
 from ..rules.emissions import (
     DAYS,
     FRACTIONS,
@@ -32,9 +37,10 @@ from ..rules.emissions import (
 )
 from ..rules.hard_invariants import is_modelled_irrigation_active
 from ..rules.land_cover_kernels import NON_WATER_SURFACE_NAMES
-from ..rules.typed_view import model_block, model_number, surface_fraction
+from ..rules.typed_view import model_block, model_number, surface_fraction, surface_properties
 from .field_paths import field_paths, property_paths
 from .rules_core import RulesRegistry, ValidationResult
+from .waiting import per_site, water_use_observed
 
 _SWITCH = "model.physics.emissions"
 
@@ -160,8 +166,52 @@ def _when_hourly(view):
     )
 
 
+def _hourly_parts(site, view):
+    """Name each owner of hourly profiles, held back by its own switches alone."""
+    snow = site.properties.get("snow")
+    irrigation = site.properties.get("irrigation")
+    irrigation = irrigation if isinstance(irrigation, Mapping) else None
+    observed = water_use_observed(view)
+    try:
+        water_use = view.physics.read("water_use", WATER_USE_MODELLED)
+    except (TypeError, ValueError):
+        water_use = None
+    irrigated = (
+        not observed
+        and irrigation is not None
+        and is_modelled_irrigation_active(water_use, irrigation)
+    )
+    weekdays = (
+        () if observed or irrigated else property_paths("irrigation.daywat.<weekday>")
+    )
+    try:
+        snow_code = view.physics.code("snow_use", 0)
+    except (TypeError, ValueError):
+        snow_code = None
+    snow_surface_active = any(
+        (sfr := surface_fraction(props)) is not None and 0.0 < sfr <= 1.0
+        for surface in NON_WATER_SURFACE_NAMES
+        if (props := surface_properties(site, surface)) is not None
+    )
+    fractions = (
+        ()
+        if snow_code == 0 or snow_surface_active
+        else property_paths("land_cover.<land>.sfr")
+    )
+    for owner, names in PROFILES.items():
+        if owner == "irrigation":
+            yield owner, ("model.physics.water_use", *weekdays)
+        elif owner != "snow":
+            yield owner, ("model.physics.emissions",)
+        elif isinstance(snow, Mapping) and any(
+            isinstance(snow.get(name), Mapping) for name in names
+        ):
+            yield owner, ("model.physics.snow_use", *fractions)
+
+
 @RulesRegistry.add_rule(
     "hourly_profile_complete",
+    title="Complete hourly profiles",
     category="EMISSIONS",
     blocking_class="invariant",
     reads=(
@@ -184,6 +234,7 @@ def _when_hourly(view):
         "irrigation.wuprofm_24hr.<day>",
         "snow.snow_profile_24hr.<day>",
     ),
+    waits_for=per_site(_hourly_parts),
     switch_paths=(_SWITCH, "model.physics.snow_use", "model.physics.water_use"),
     when=_when_hourly,
     when_description="An hourly profile is active or a supplied inactive profile is malformed.",
@@ -260,8 +311,19 @@ def _when_emissions(view):
     )
 
 
+def _reports_density(_site, path):
+    """Return whether *path* is the night population density."""
+    return path == (
+        "properties",
+        "anthropogenic_emissions",
+        "heat",
+        "popdensnighttime",
+    )
+
+
 @RulesRegistry.add_rule(
     "anthropogenic_emission_inputs_present",
+    title="Anthropogenic emission inputs",
     category="EMISSIONS",
     blocking_class="invariant",
     reads=field_paths("sites.*.{name,gridiv}", "model.physics.emissions"),
@@ -274,6 +336,7 @@ def _when_emissions(view):
         "anthropogenic_emissions.heat.{ahprof_24hr,popprof_24hr}.<day>",
         "anthropogenic_emissions.heat.popdensnighttime",
     ),
+    reports_itself=_reports_density,
     switch_paths=(_SWITCH,),
     when=_when_emissions,
     when_description="Anthropogenic emissions are active or a supplied input is non-finite.",
@@ -303,6 +366,7 @@ def _detailed_emissions(view):
 
 @RulesRegistry.add_rule(
     "traffic_rate_basis",
+    title="Traffic rate basis",
     category="EMISSIONS",
     blocking_class="invariant",
     reads=field_paths("sites.*.{name,gridiv}", "model.physics.emissions"),
@@ -368,6 +432,7 @@ def _when_vegetated(view):
 
 @RulesRegistry.add_rule(
     "biogenic_co2_inputs_present",
+    title="Biogenic CO2 inputs",
     category="EMISSIONS",
     blocking_class="invariant",
     reads=(
@@ -379,6 +444,20 @@ def _when_vegetated(view):
         "senescence_sdd}",
         "land_cover.<vegetated>.{alpha_bio_co2,beta_bio_co2,resp_a,resp_b,"
         "theta_bio_co2}",
+    ),
+    waits_for=(
+        *field_paths("model.physics.{emissions,laimethod}"),
+        *property_paths(
+            *(
+                f"land_cover.{surface}.{name}"
+                for surface in BIOGENIC_CO2_SURFACES
+                for name in (
+                    "sfr",
+                    *BIOGENIC_CO2_REQUIRED,
+                    *(f"lai.lai_power.{name}" for name in LAI_POWER_REQUIRED),
+                )
+            )
+        ),
     ),
     switch_paths=(_SWITCH, "model.physics.laimethod"),
     when=_when_vegetated,

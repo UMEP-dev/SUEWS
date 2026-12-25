@@ -202,7 +202,7 @@ def test_rulebook_structure_and_no_legacy_stage_wording() -> None:
         "``initial_states``",
     ]
 
-    known_titles = set(docs._RULE_TITLES.values())
+    known_titles = {meta.title for meta in RulesRegistry.catalogue().values()}
     for slug in ("land-cover", "building"):
         content = pages[RULEBOOK_DIR / f"{slug}.rst"]
         h2s = re.findall(r"^([^\n]+)\n-{3,}$", content, re.M)

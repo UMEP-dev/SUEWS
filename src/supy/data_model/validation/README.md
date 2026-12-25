@@ -98,12 +98,16 @@ Reports use `ACTION NEEDED`, `REVIEW ADVISED`, `SUGGESTED UPDATES`,
 ### Adding Catalogue Rules
 
 1. Add the rule implementation to the appropriate file in `catalogue/`.
-2. Register it with `RulesRegistry.add_rule("rule_id")`.
-3. Add the rule id to `DEFAULT_RULE_ORDER` in `catalogue/__init__.py`.
-4. Return `ValidationResult` objects with stable severity values.
-5. Give the rule a row in `RULE_CASES` in `test/unit/test_validator_rule_catalogue.py`:
+2. Declare it with `RulesRegistry.add_rule`: its title, the fields it reads and
+   judges, when it applies, the problem codes it introduces (`own_codes`) and
+   which fields must be usable before it runs (`waits_for`). The docstring of
+   `catalogue/rules_core.py` shows an example. No other source file needs an entry.
+3. Return `ValidationResult` objects with stable severity values.
+4. Give the rule a row in `RULE_CASES` in `test/unit/test_validator_rule_catalogue.py`:
    a configuration with the problem, what is reported and where, one without the
-   problem, and what switches the rule off.
+   problem, and what switches the rule off. Add its limits to
+   `test/unit/test_validator_rule_limits.py`, and rebuild the rulebook pages
+   with `python docs/generate_rulebook_rst.py`.
 
 ### Adding Scientific Transformations
 

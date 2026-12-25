@@ -28,14 +28,10 @@ from pydantic import BaseModel, ValidationError
 from pydantic_core import SchemaValidator, core_schema
 
 from ..core.field_names import spellings_of
-from ..core.profile import TEN_MINUTE_PROFILE_PATHS
 from ..core.surface import strip_vertical_layer_cross_facet_keys_in_raw_config
 from .applicability import RuleApplicability, thaw_for_source_view
-from .catalogue.land_cover_rules import drain_equation
-from .catalogue.required_input_rules import capacity_reader
 from .catalogue.rules_core import (
     MAIN_PASS_LEVELS,
-    STATIC_RULE_CATALOGUE,
     RuleEvaluationRecord,
     RulesRegistry,
     ValidationContext,
@@ -44,7 +40,7 @@ from .catalogue.rules_core import (
     field_label,
     normalise_field_path,
 )
-from .core.yaml_helpers import get_ref_or_bare, read_section
+from .catalogue.waiting import parts_of, water_use_observed
 from .pipeline.document import is_ref_wrapper, read_raw_tokens
 from .pipeline.report_schema import (
     Issue,
@@ -52,40 +48,9 @@ from .pipeline.report_schema import (
     finding_identity_key,
     is_invalid_field_finding,
 )
-from .required_fields import (
-    BIOGENIC_CO2_ENH_FIELDS,
-    BIOGENIC_CO2_ENH_SURFACE,
-    BIOGENIC_CO2_NON_NULL_FAMILIES,
-    BIOGENIC_CO2_REQUIRED,
-    BIOGENIC_CO2_SURFACES,
-    DAY_PROFILE_DAYS,
-    DAY_PROFILE_HEAT_ALWAYS,
-    DYOHM_BUILDING_LAYERS_REQUIRED,
-    LAI_POWER_REQUIRED,
-    LAND_COVER_SURFACES,
-    WATER_USE_MODELLED,
-    WATER_USE_OBSERVED,
-)
-from .rules.emissions import PROFILES
-from .rules.engine_contract_kernels import (
-    DAY_PROFILE_FIELDS,
-    active_fraction,
-    storage_fields,
-    storage_method,
-)
-from .rules.hard_invariants import (
-    _IRRIGATION_WEEKDAYS,
-    is_modelled_irrigation_active,
-    resolve_water_use_code,
-)
-from .rules.land_cover_kernels import NON_WATER_SURFACE_NAMES, VEGETATED_SURFACES
 from .rules.typed_view import (
-    WAVE1_FIELD_KINDS,
     lax_integer,
     model_integer,
-    read_field,
-    surface_fraction,
-    surface_properties,
 )
 
 # Pydantic appends the member of a union or a validator wrapper to the
@@ -109,28 +74,6 @@ _TYPE_TAGS = frozenset({
 
 ENGINE_CONTRACT_LEVELS: tuple[str, ...] = ("run_ready",)
 
-# Concrete dependencies for each independent kernel invocation. Site names
-# and grid IDs are diagnostic labels, not inputs to the decisions.
-_SURFACE_FIELDS = {
-    "soil_depth_capacity": ("sfr", "soil_depth", "soil_store_capacity"),
-    "vegetation_lai_max_positive": ("sfr", "lai.lai_max"),
-    "water_distribution_routing": ("sfr", "waterdist"),
-    "drainage_coefficients": ("sfr", "storage_drain_params"),
-    "drainage_blocks_present": ("sfr", *spellings_of(None, "storage_drain_params")),
-    "vegetation_albedo_range": ("sfr", "alb_min", "alb_max"),
-    "deciduous_porosity_range": ("porosity_min_deciduous", "porosity_max_deciduous"),
-}
-
-
-_VEGETATED = tuple(name for name, _ in VEGETATED_SURFACES)
-_SURFACES = {
-    "vegetation_albedo_range": _VEGETATED,
-    "vegetation_lai_max_positive": _VEGETATED,
-    "deciduous_porosity_range": ("dectr",),
-    "water_distribution_routing": LAND_COVER_SURFACES,
-}
-
-
 def _is_daywat_switch_path(path: Any) -> bool:
     norm = tuple(normalise_field_path(path).split("."))
     return (
@@ -138,489 +81,6 @@ def _is_daywat_switch_path(path: Any) -> bool:
         and norm[0] == "sites"
         and norm[2:5] == ("properties", "irrigation", "daywat")
     )
-
-
-def _water_use_observed(view) -> bool:
-    try:
-        raw = view.physics.read("water_use", WATER_USE_MODELLED)
-    except (TypeError, ValueError):
-        return False
-    return resolve_water_use_code(raw) == WATER_USE_OBSERVED
-
-
-def _scheme_instances(site, storage, *, water_observed: bool):
-    """Separate profile switches from surface-specific null checks."""
-    index = site.index
-    props = f"sites[{index}].properties"
-    for section, name in DAY_PROFILE_FIELDS:
-        always = section == "heat" and name in DAY_PROFILE_HEAT_ALWAYS
-        for day in DAY_PROFILE_DAYS:
-            field = f"{section}.{name}.{day}"
-            path = f"{props}.anthropogenic_emissions.{field}"
-            yield (
-                (index, f"emissions.{field}"),
-                (path,) if always else ("model.physics.emissions", path),
-            )
-    if not water_observed:
-        for day in _IRRIGATION_WEEKDAYS:
-            flag = f"{props}.irrigation.daywat.{day}"
-            yield (index, f"daywat.{day}"), ("model.physics.water_use", flag)
-            yield (
-                (index, f"daywatper.{day}"),
-                ("model.physics.water_use", flag, f"{props}.irrigation.daywatper.{day}"),
-            )
-    veg_active = any(
-        (sfr := active_fraction(surface_fraction(sprops))) is not None and sfr <= 1.0
-        for surf in BIOGENIC_CO2_SURFACES
-        if (sprops := surface_properties(site, surf)) is not None
-    )
-    for surface in LAND_COVER_SURFACES:
-        prefix = f"{props}.land_cover.{surface}"
-        if surface in BIOGENIC_CO2_SURFACES:
-            for name in BIOGENIC_CO2_NON_NULL_FAMILIES:
-                yield (
-                    (index, f"emissions.{surface}.{name}"),
-                    ("model.physics.emissions", f"{prefix}.sfr", f"{prefix}.{name}"),
-                )
-            if surface == BIOGENIC_CO2_ENH_SURFACE:
-                extra_reads = (
-                    ()
-                    if veg_active
-                    else tuple(
-                        f"{props}.land_cover.{surf}.sfr"
-                        for surf in BIOGENIC_CO2_SURFACES
-                    )
-                )
-            else:
-                extra_reads = (
-                    *(
-                        f"{props}.land_cover.{surf}.sfr"
-                        for surf in BIOGENIC_CO2_SURFACES
-                    ),
-                    *(
-                        f"{props}.land_cover.{surf}.{coef}"
-                        for surf in BIOGENIC_CO2_SURFACES
-                        for coef in ("alpha_bio_co2", "beta_bio_co2", "theta_bio_co2")
-                    ),
-                    *(
-                        f"{props}.land_cover.{BIOGENIC_CO2_ENH_SURFACE}.{coef}"
-                        for coef in BIOGENIC_CO2_ENH_FIELDS
-                    ),
-                )
-            for name in BIOGENIC_CO2_ENH_FIELDS:
-                yield (
-                    (index, f"emissions.{surface}.{name}"),
-                    ("model.physics.emissions", *extra_reads, f"{prefix}.{name}"),
-                )
-        fields = tuple(storage_fields(storage, surface))
-        entries = surface_properties(site, surface) or {}
-        for field in fields:
-            reads = ("model.physics.storage_heat", f"{prefix}.{field}")
-            if get_ref_or_bare(entries, field, default="") is None:
-                # Only a null needs to know whether the surface has an area.
-                reads += (f"{prefix}.sfr",)
-            if field == "ohm_threshold_wet_dry":
-                reads += (f"{prefix}.soil_store_capacity",)
-            yield (index, f"storage_heat.{surface}.{field}"), reads
-
-
-# A presence or range check diagnoses its own target. Only prerequisites
-# must be valid before that check runs (e.g. daywat gates irrigation, while
-# the weekday check itself must still diagnose a non-binary flag).
-_SITE = "sites.*.properties."
-_FRACTIONS = _SITE + "land_cover.*.sfr"
-_STEBBS = "model.physics.stebbs.enabled"
-_WEEKDAYS = tuple(_SITE + "irrigation.daywat." + day for day in _IRRIGATION_WEEKDAYS)
-_PROFILE_PATHS = tuple(
-    _SITE + f"{section}.{key}" for section, key in TEN_MINUTE_PROFILE_PATHS
-)
-_PREREQUISITES = {
-    "physics_params": (),
-    "option_dependencies": (),
-    "physics_scheme_fields_present": (),
-    "net_radiation_observed_ldown_sample_forcing": ("model.physics.net_radiation",),
-    "forcing_height": ("model.physics.net_radiation",),
-    "land_cover": (),
-    "geographic": ("model.control.start_time",),
-    "morphology": (
-        "model.physics.frontal_area_index",
-        *(_SITE + f"land_cover.{name}.sfr" for name in ("bldgs", "evetr", "dectr")),
-    ),
-    "irrigation_weekday_flags": ("model.physics.water_use",),
-    "irrigation": ("model.physics.water_use", "model.control.start_time", *_WEEKDAYS),
-    "veg_albedo": (
-        *(_SITE + f"land_cover.{name}.sfr" for name in _VEGETATED),
-        *(f"sites.*.initial_states.{name}.alb_id" for name in _VEGETATED),
-    ),
-    "snow_parameter_order": ("model.physics.snow_use",),
-    "snow_block_present": ("model.physics.snow_use", _FRACTIONS),
-    "soil_observation_consistency": (
-        "model.physics.soil_moisture",
-        _SITE + "soil_observation",
-    ),
-    "biogenic_co2_inputs_present": (
-        "model.physics.emissions",
-        "model.physics.laimethod",
-        *(
-            _SITE + f"land_cover.{surface}.{key}"
-            for surface in BIOGENIC_CO2_SURFACES
-            for key in (
-                "sfr",
-                *BIOGENIC_CO2_REQUIRED,
-                *("lai.lai_power." + f for f in LAI_POWER_REQUIRED),
-            )
-        ),
-    ),
-    # These name what a null block lacks and skip a block of a wrong type, so
-    # only what decides whether a value is read holds them back.
-    "co2_parameters_present": ("model.physics.emissions",),
-    "snow_initial_states_range": ("model.physics.snow_use",),
-    "stebbs_blocks_present": (_STEBBS, "model.physics.storage_heat"),
-    "ten_minute_profile_keys": (),
-    "setpoint": (_STEBBS, "model.physics.stebbs.setpoint"),
-    "stebbs_ten_minute_profiles_complete": (_STEBBS,),
-    "archetype_properties": (_STEBBS,),
-    "occupants_metabolism": (_STEBBS,),
-    "daylight_control": (_STEBBS,),
-    "stebbs_props": (_STEBBS,),
-    "same_albedo": (_STEBBS,),
-    "same_emissivity": (_STEBBS,),
-    "stebbs_required_parameters": (_STEBBS,),
-    "wwr_wall_window_cleanup": (_STEBBS,),
-    "setpoint_cleanup": (_STEBBS,),
-    "same_surface_property_uniform": (
-        _STEBBS,
-        *(
-            _SITE + f"building_archetype.{prop}_{facet}_external"
-            for facet in ("roof", "wall")
-            for prop in ("emissivity", "reflectivity")
-        ),
-        *(
-            _SITE + f"vertical_layers.{facet}.*.{prop}"
-            for facet in ("roofs", "walls")
-            for prop in ("alb", "emis")
-        ),
-    ),
-    "internal_shading": (_STEBBS, _SITE + "stebbs.internal_shading"),
-    STATIC_RULE_CATALOGUE["rcmethod_capacity_fix"].depends_on[0]: (
-        _STEBBS,
-        "model.physics.stebbs.capacitance",
-    ),
-    "site_required_scheme_fields": (
-        "model.physics.roughness_length_momentum",
-        "model.physics.roughness_sublayer",
-        _FRACTIONS,
-    ),
-    "rsl_building_frontal_area": (
-        "model.physics.roughness_sublayer",
-        _SITE + "land_cover.bldgs.sfr",
-        _SITE + "land_cover.bldgs.faibldg",
-    ),
-}
-
-
-def _site_reads(rule_id, site, reads, *, water_observed: bool = False):
-    """Bind selectors and the concrete blocks the site adapter consumes."""
-    paths = _PREREQUISITES.get(rule_id, reads)
-    if rule_id == "site_scheme_scalars_present":
-        # The rule counts an unusable STEBBS switch or EHC coupling as off, so
-        # neither holds back the scalars that do not depend on them.
-        paths = tuple(
-            path
-            for path in reads
-            if path
-            not in {
-                "model.physics.stebbs.enabled",
-                "model.physics.ehc_surface_coupling",
-            }
-        )
-    elif rule_id == "irrigation_engine_inputs_present":
-        paths = ("model.physics.water_use",)
-        if isinstance(site.properties.get("irrigation"), Mapping):
-            paths += tuple(
-                _SITE + "irrigation." + key
-                for key in ("daywat", "faut", "h_maintain", "internalwateruse_h")
-            )
-    elif rule_id == "snow_engine_inputs_present":
-        paths = (
-            "model.physics.snow_use",
-            "model.physics.storage_heat",
-            *(
-                tuple(
-                    _SITE + f"snow.ohm_coef.winter_wet.{coef}"
-                    for coef in ("a1", "a2", "a3")
-                )
-                if isinstance(site.properties.get("snow"), Mapping)
-                else ()
-            ),
-            *(
-                _SITE + f"land_cover.{surface}.{key}"
-                for surface in NON_WATER_SURFACE_NAMES
-                if (props := surface_properties(site, surface)) is not None
-                and surface_fraction(props) is not None
-                for key in ("sfr", "snowpack_limit")
-            ),
-        )
-    return tuple(
-        path.replace("sites.*.", f"sites.{site.index}.", 1)
-        for path in paths
-        if path not in {"sites.*.name", "sites.*.gridiv"}
-    )
-
-
-def _irrigation_instances(site, view, *, water_observed: bool):
-    """Yield per-field and per-surface irrigation engine-input instances."""
-    irr = site.properties.get("irrigation")
-    irr_mapping = irr if isinstance(irr, Mapping) else None
-    irr_prefix = f"sites.{site.index}.properties.irrigation"
-    try:
-        raw_water_use = view.physics.read("water_use", WATER_USE_MODELLED)
-    except (TypeError, ValueError):
-        raw_water_use = None
-    daywat_active = (
-        not water_observed
-        and irr_mapping is not None
-        and is_modelled_irrigation_active(raw_water_use, irr_mapping)
-    )
-    daywat_reads = (
-        ()
-        if water_observed or daywat_active or irr_mapping is None
-        else (f"{irr_prefix}.daywat",)
-    )
-    for field_name in ("faut", "h_maintain", "internalwateruse_h"):
-        field_reads: tuple[str, ...] = ("model.physics.water_use",)
-        if irr_mapping is not None:
-            field_reads += (f"{irr_prefix}.{field_name}",)
-        if field_name != "internalwateruse_h" or not water_observed:
-            field_reads += daywat_reads
-        yield (site.index, field_name), field_reads
-    for surface in LAND_COVER_SURFACES:
-        yield (
-            (site.index, surface),
-            (
-                "model.physics.water_use",
-                *(
-                    f"sites.{site.index}.properties.land_cover.{surface}.{key}"
-                    for key in spellings_of(None, "irrigation_fraction")
-                ),
-            ),
-        )
-
-
-def _hourly_profile_instances(site, view, *, water_observed: bool):
-    """Plan hourly profile checks per owner so unrelated surface errors do not block them."""
-    snow = site.properties.get("snow")
-    irr = site.properties.get("irrigation")
-    irr_mapping = irr if isinstance(irr, Mapping) else None
-    prefix = f"sites.{site.index}.properties."
-    try:
-        raw_water_use = view.physics.read("water_use", WATER_USE_MODELLED)
-    except (TypeError, ValueError):
-        raw_water_use = None
-    irr_active = (
-        not water_observed
-        and irr_mapping is not None
-        and is_modelled_irrigation_active(raw_water_use, irr_mapping)
-    )
-    weekdays = (
-        ()
-        if water_observed or irr_active
-        else tuple(
-            path.replace("sites.*.", f"sites.{site.index}.", 1) for path in _WEEKDAYS
-        )
-    )
-    try:
-        snow_code = view.physics.code("snow_use", 0)
-    except (TypeError, ValueError):
-        snow_code = None
-    snow_surface_active = any(
-        (sfr := surface_fraction(sprops)) is not None and 0.0 < sfr <= 1.0
-        for surf in NON_WATER_SURFACE_NAMES
-        if (sprops := surface_properties(site, surf)) is not None
-    )
-    non_water_fracts = (
-        ()
-        if snow_code == 0 or snow_surface_active
-        else tuple(f"{prefix}land_cover.{surf}.sfr" for surf in NON_WATER_SURFACE_NAMES)
-    )
-    for owner, fields in PROFILES.items():
-        if owner == "snow":
-            if not (
-                isinstance(snow, Mapping)
-                and any(isinstance(snow.get(field), Mapping) for field in fields)
-            ):
-                continue
-            deps: tuple[str, ...] = ("model.physics.snow_use", *non_water_fracts)
-        elif owner == "irrigation":
-            deps = ("model.physics.water_use", *weekdays)
-        else:
-            deps = ("model.physics.emissions",)
-        yield (site.index, owner), deps
-
-
-def _surface_input_instances(site, _view):
-    """Hold back each value by what decides whether it is needed, and no other."""
-    yield (site.index, "frontal_area"), ("model.physics.frontal_area_index",)
-    yield (site.index, "leaf_area"), ("model.physics.laimethod",)
-    land = f"sites.{site.index}.properties.land_cover"
-    for surface in NON_WATER_SURFACE_NAMES:
-        yield (site.index, surface), (f"{land}.{surface}.sfr",)
-
-
-def _storage_capacity_instances(site, view):
-    """Hold the capacity back only while no value given already asks for it."""
-    land = f"sites.{site.index}.properties.land_cover"
-    for surface in LAND_COVER_SURFACES:
-        props = surface_properties(site, surface) or {}
-        equation = drain_equation(props.get("storage_drain_params"))
-        drain = f"{land}.{surface}.storage_drain_params"
-        reads = [f"{land}.{surface}.sfr", f"{drain}.store_max"]
-        if capacity_reader(view, surface, equation and equation.value) is None:
-            reads.append("model.physics.evapmethod")
-            if surface != "water":
-                reads.append(f"{drain}.drain_eq")
-            if surface == "bldgs":
-                reads += ["model.physics.net_radiation", "model.physics.storage_heat"]
-        yield (site.index, surface), tuple(reads)
-
-
-def _ohm_coefficient_instances(site, _view):
-    """Hold back each surface by its own fraction and the storage heat scheme."""
-    land = f"sites.{site.index}.properties.land_cover"
-    for surface in LAND_COVER_SURFACES:
-        yield (
-            (site.index, surface),
-            ("model.physics.storage_heat", f"{land}.{surface}.sfr"),
-        )
-
-
-def _conductance_instances(site, _view):
-    """One vegetated surface with an area is enough to need the parameters."""
-    for surface in _VEGETATED:
-        yield (
-            (site.index, surface),
-            (f"sites.{site.index}.properties.land_cover.{surface}.sfr",),
-        )
-
-
-_REQUIRED_INPUT_INSTANCES = {
-    "conductance_parameters_present": _conductance_instances,
-    "surface_inputs_present": _surface_input_instances,
-    "storage_capacity_present": _storage_capacity_instances,
-    "ohm_coefficients_present": _ohm_coefficient_instances,
-}
-
-
-def _site_special_instances(rule_id, site, view, *, water_observed: bool):
-    """Yield per-site instances for rules with fine-grained branch splits."""
-    if rule_id == "hourly_profile_complete":
-        yield from _hourly_profile_instances(site, view, water_observed=water_observed)
-        return
-    if rule_id == "stebbs_blocks_present":
-        try:
-            stebbs_on = view.physics.stebbs_method_int in {1, 2}
-        except (TypeError, ValueError):
-            stebbs_on = False
-        yield (
-            (site.index, "site"),
-            (_STEBBS,) if stebbs_on else (_STEBBS, "model.physics.storage_heat"),
-        )
-        return
-    if rule_id == "active_scheme_nulls":
-        yield from _scheme_instances(
-            site, storage_method(view.physics.raw), water_observed=water_observed
-        )
-        return
-    if rule_id == "irrigation_engine_inputs_present":
-        yield from _irrigation_instances(site, view, water_observed=water_observed)
-        return
-    if rule_id == "dyohm_storage_inputs":
-        prefix = f"sites.{site.index}.properties"
-        for branch, path in (
-            *(
-                (arr, f"land_cover.bldgs.thermal_layers.{arr}")
-                for arr in DYOHM_BUILDING_LAYERS_REQUIRED
-            ),
-            ("ratio", "lambda_c"),
-        ):
-            yield (
-                (site.index, branch),
-                ("model.physics.storage_heat", f"{prefix}.{path}"),
-            )
-        return
-    if rule_id in _REQUIRED_INPUT_INSTANCES:
-        yield from _REQUIRED_INPUT_INSTANCES[rule_id](site, view)
-        return
-    if rule_id == "vegetation_albedo_range":
-        root = f"sites[{site.index}]"
-        land = f"{root}.properties.land_cover"
-        for surface in _VEGETATED:
-            endpoints = tuple(
-                f"{land}.{surface}.{field}" for field in ("alb_min", "alb_max", "sfr")
-            )
-            yield (site.index, f"{surface}.endpoints"), endpoints
-            yield (
-                (site.index, f"{surface}.initial"),
-                (
-                    *endpoints,
-                    f"{root}.initial_states.{surface}.alb_id",
-                    "strict_initial_state_bounds",
-                ),
-            )
-
-
-_SPECIAL_SITE_RULES = frozenset({
-    "hourly_profile_complete",
-    "stebbs_blocks_present",
-    "active_scheme_nulls",
-    "irrigation_engine_inputs_present",
-    "dyohm_storage_inputs",
-    "vegetation_albedo_range",
-    *_REQUIRED_INPUT_INSTANCES,
-})
-
-
-def _instances(rule_id, view, reads):
-    """Bind catalogue reads to original site indices before calling a kernel."""
-    if rule_id == "output_frequency_timestep":
-        yield (0, "freq"), ("model.control.output.freq",)
-        yield (0, "divisibility"), ("model.control.tstep", "model.control.output.freq")
-        return
-    if not any(path.startswith("sites.") for path in reads):
-        yield (0, "global"), _PREREQUISITES.get(rule_id, reads)
-        return
-    water_observed = _water_use_observed(view)
-    for site in view.sites:
-        if rule_id in _SPECIAL_SITE_RULES:
-            yield from _site_special_instances(
-                rule_id, site, view, water_observed=water_observed
-            )
-            continue
-        if rule_id not in _SURFACE_FIELDS:
-            yield (
-                (site.index, "site"),
-                _site_reads(rule_id, site, reads, water_observed=water_observed),
-            )
-            continue
-        root = f"sites[{site.index}]"
-        land = f"{root}.properties.land_cover"
-        surfaces = _SURFACES.get(rule_id, NON_WATER_SURFACE_NAMES)
-        for surface in surfaces:
-            fields = _SURFACE_FIELDS[rule_id]
-            if rule_id == "water_distribution_routing" and surface == "water":
-                # Water takes no routing block, so its fraction is not looked at.
-                fields = ("waterdist",)
-            props = surface_properties(site, surface)
-            if (
-                "sfr" in fields
-                and rule_id != "water_distribution_routing"
-                and isinstance(props, Mapping)
-                and surface_fraction(props) == 0
-            ):
-                continue
-            yield (site.index, surface), tuple(
-                f"{land}.{surface}.{field}" for field in fields
-            )
 
 
 @dataclasses.dataclass(frozen=True)
@@ -673,7 +133,7 @@ def plan_instances(
     # The canonical switch keys include those covered by domain-specific
     # errors. Keep the original spelling of any more specific model error.
     switches = (*inspection.switch_errors, *inspection.null_switch_errors)
-    if _water_use_observed(view):
+    if water_use_observed(view):
         switches = tuple(path for path in switches if not _is_daywat_switch_path(path))
     invalid = (
         *supplied,
@@ -684,122 +144,17 @@ def plan_instances(
     return [(rid, fn, _scope(metadata(rid), view, invalid)) for rid, fn in items]
 
 
-# These adapters report malformed values directly, including their public
-# diagnostic codes. Other consumers of the same path must still skip.
-_DIAGNOSTIC_FIELDS = {
-    "vertical_layer_dimensions": {
-        ("properties", "vertical_layers"),
-        ("properties", "vertical_layers", "ndepth"),
-    },
-    "spartacus_inputs_present": {("properties", "spartacus")},
-    "anthropogenic_emission_inputs_present": {
-        ("properties", "anthropogenic_emissions", "heat", "popdensnighttime")
-    },
-}
-
-
-def _site_by_index(view, index_str: str):
-    return next((site for site in view.sites if str(site.index) == index_str), None)
-
-
-def _diagnoses_wave1_value(rule_id, path, site) -> bool:
-    """Return True when a Wave-1 catalogue rule itself owns *path*'s value check."""
+def _reports_itself(meta, path, view):
+    """Return whether the check of *meta* reports the refused value at *path*."""
     if (
-        rule_id == "dyohm_storage_inputs"
-        and len(path) in {7, 8}
-        and path[2:6] == ("properties", "land_cover", "bldgs", "thermal_layers")
-        and path[6] in DYOHM_BUILDING_LAYERS_REQUIRED
+        meta.reports_itself is None
+        or not isinstance(path, tuple)
+        or len(path) < 2
+        or path[0] != "sites"
     ):
-        bldgs = surface_properties(site, "bldgs")
-        layers = (
-            read_section(bldgs, "thermal_layers").mapping if bldgs is not None else None
-        )
-        return isinstance(layers, Mapping) and isinstance(
-            layers.get(path[6]), (list, tuple)
-        )
-    if (
-        rule_id == "soil_observation_consistency"
-        and len(path) == 5
-        and path[2:4] == ("properties", "soil_observation")
-        and path[4] == "layer_depth"
-    ):
-        soil_obs = read_section(site.raw, "properties", "soil_observation").mapping
-        return (
-            isinstance(soil_obs, Mapping)
-            and read_field(soil_obs, "layer_depth").state == "value"
-        )
-    if (
-        rule_id == "vegetation_albedo_range"
-        and len(path) == 5
-        and path[2] == "initial_states"
-        and path[4] == "alb_id"
-    ):
-        state = read_section(site.raw, "initial_states", path[3]).mapping
-        return (
-            isinstance(state, Mapping) and read_field(state, "alb_id").state == "value"
-        )
-    if (
-        rule_id == "water_distribution_routing"
-        and len(path) == 7
-        and path[2:4] == ("properties", "land_cover")
-        and path[5] == "waterdist"
-    ):
-        props = surface_properties(site, path[4])
-        wd = read_section(props, "waterdist").mapping if props is not None else None
-        return (
-            isinstance(wd, Mapping)
-            and read_field(wd, path[6], WAVE1_FIELD_KINDS["to_*"]).state == "value"
-        )
-    if (
-        rule_id == "vegetation_lai_max_positive"
-        and len(path) == 7
-        and path[2:4] == ("properties", "land_cover")
-        and path[5:] == ("lai", "lai_max")
-    ):
-        props = surface_properties(site, path[4])
-        lai = read_section(props, "lai").mapping if props is not None else None
-        return (
-            isinstance(lai, Mapping) and read_field(lai, "lai_max").state == "value"
-        )
-    return False
-
-
-def _diagnoses(rule_id, path, view):
-    if not isinstance(path, tuple) or path[:1] != ("sites",):
         return False
-    # These adapters only visit existing surfaces. A null block is refused
-    # by the loader and has no albedo, soil or frontal area to evaluate.
-    if (
-        rule_id
-        in {
-            "vegetation_albedo_range",
-            "soil_observation_consistency",
-            "rsl_building_frontal_area",
-        }
-        and len(path) == 5
-        and path[2:4] == ("properties", "land_cover")
-    ):
-        return any(
-            str(site.index) == path[1] and site.land_cover.get(path[4], {}) is None
-            for site in view.sites
-        )
-    # Both rules report the lists that a null block of thermal layers lacks.
-    if (
-        rule_id in {"ehc_facet_inputs_present", "dyohm_storage_inputs"}
-        and len(path) == 6
-        and path[2:4] == ("properties", "land_cover")
-        and path[5] == "thermal_layers"
-    ):
-        site = _site_by_index(view, path[1])
-        props = None if site is None else surface_properties(site, path[4])
-        return props is not None and props.get("thermal_layers", {}) is None
-    if rule_id == "ehc_facet_inputs_present":
-        return path[2:3] == ("initial_states",) and path[-1] == "temperature"
-    if len(path) > 1:
-        site = _site_by_index(view, path[1])
-        if site is not None and _diagnoses_wave1_value(rule_id, path, site):
-            return True
-    return path[2:] in _DIAGNOSTIC_FIELDS.get(rule_id, ())
+    site = next((site for site in view.sites if str(site.index) == path[1]), None)
+    return site is not None and meta.reports_itself(site, path[2:])
 
 
 class _ShadowedField(tuple):
@@ -820,12 +175,12 @@ def _scope(meta, view, invalid):
         path
         for path in invalid
         if not isinstance(path, _ShadowedField)
-        and not _diagnoses(meta.rule_id, path, view)
+        and not _reports_itself(meta, path, view)
     ]
     blocked = []
     paths = {}
     runnable = False
-    for key, reads in _instances(meta.rule_id, view, meta.reads):
+    for key, reads in parts_of(meta, view):
         held = (
             *blocking_field_paths(reads, plain),
             *(f.written for f in shadowed if blocking_field_paths(reads, (f,))),
@@ -838,7 +193,7 @@ def _scope(meta, view, invalid):
             runnable = True
     # A false surface guard is inconclusive if the fraction itself is
     # unreadable. A definitive scheme decision always takes precedence.
-    activity_unknown = "sfr" in _SURFACE_FIELDS.get(meta.rule_id, ()) and bool(
+    activity_unknown = getattr(meta.waits_for, "need_the_fraction", False) and bool(
         blocking_field_paths(
             (f"sites.{i}.properties.land_cover.{name}.sfr" for i, name in blocked),
             (*plain, *shadowed),

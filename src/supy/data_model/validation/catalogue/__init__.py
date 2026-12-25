@@ -1,7 +1,6 @@
 """Validator rule catalogue registration.
 
-Rules are imported explicitly for their registration side effects. The execution
-order is kept in one place so validation reports stay deterministic.
+Rules are imported explicitly for their registration side effects.
 """
 
 from .rules_core import (
@@ -39,6 +38,8 @@ from .physics_rules import (
 )
 
 
+#: The order in which these rules run and report. A new rule needs no entry: a
+#: rule not named here runs after these.
 DEFAULT_RULE_ORDER = (
     "physics_params",
     "option_dependencies",

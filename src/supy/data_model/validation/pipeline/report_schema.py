@@ -33,6 +33,7 @@ from typing import TYPE_CHECKING, Any, List, Literal, Optional, Union
 
 from ..problem_codes import (
     ABSENT_FIELD_CODES,
+    HOW_TO_ADD_A_CODE,
     LAYER_LENGTH,
     PARSE_FAILURE_CODES,
     RULE_FAILED,
@@ -264,8 +265,7 @@ class Issue:
     def __setattr__(self, name: str, value: Any) -> None:
         if name == "code" and not is_known_problem_code(value):
             raise ValueError(
-                f"Unknown problem code {value!r}; register it in "
-                "supy.data_model.validation.problem_codes.PROBLEM_CODES (gh#2870)."
+                f"Unknown problem code {value!r}; {HOW_TO_ADD_A_CODE} (gh#2870)."
             )
         object.__setattr__(self, name, value)
 
@@ -281,8 +281,7 @@ class Issue:
             )
         if not is_known_problem_code(self.code):
             raise ValueError(
-                f"Unknown problem code {self.code!r}; register it in "
-                "supy.data_model.validation.problem_codes.PROBLEM_CODES (gh#2870)."
+                f"Unknown problem code {self.code!r}; {HOW_TO_ADD_A_CODE} (gh#2870)."
             )
         if self.verdict is not None:
             valid_verdicts = {

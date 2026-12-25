@@ -8,6 +8,7 @@ from ..rules import facet_water_kernels as water, spartacus_ehc_kernels as check
 from ..rules.typed_view import TypedConfigView, model_bool
 from .field_paths import field_paths, property_paths
 from .rules_core import STATIC_RULE_CATALOGUE, RulesRegistry, ValidationResult
+from .waiting import null_thermal_layers
 
 _NET = "model.physics.net_radiation"
 _STORAGE = "model.physics.storage_heat"
@@ -92,8 +93,14 @@ def validate_dimensions(context):
     return results
 
 
+def _reports_block(_site, path):
+    """Return whether *path* is the SPARTACUS block."""
+    return path == ("properties", "spartacus")
+
+
 @RulesRegistry.add_rule(
     "spartacus_inputs_present",
+    title="SPARTACUS inputs",
     category="PHYSICS",
     blocking_class="invariant",
     reads=(
@@ -108,6 +115,7 @@ def validate_dimensions(context):
         "n_vegetation_region_urban,use_sw_direct_albedo,veg_contact_fraction_const,"
         "veg_fsd_const,veg_ssa_lw,veg_ssa_sw}",
     ),
+    reports_itself=_reports_block,
     switch_paths=(_NET,),
     when=_check_parameters,
     when_description="SPARTACUS active or non-finite SPARTACUS input",
@@ -135,6 +143,7 @@ def validate_spartacus_inputs(context):
 
 @RulesRegistry.add_rule(
     "spartacus_geometry",
+    title="SPARTACUS geometry",
     category="PHYSICS",
     blocking_class="invariant",
     reads=field_paths(
@@ -153,14 +162,25 @@ def validate_spartacus_inputs(context):
     switch_paths=(_NET,),
     when=_spartacus,
     when_description="SPARTACUS active",
-    codes=(
-        "spartacus.fraction_sum",
-        "spartacus.ground_veg_missing",
-        "spartacus.height_exceeds_domain",
-        "spartacus.veg_above_canopy",
-        "value.out_of_range",
-        "value.wrong_order",
-    ),
+    codes=("value.out_of_range", "value.wrong_order"),
+    own_codes={
+        "spartacus.fraction_sum": (
+            "SPARTACUS building and vegetation layer fractions exceed 1.0 in a "
+            "vertical layer."
+        ),
+        "spartacus.ground_veg_missing": (
+            "SPARTACUS upper layers contain vegetation while the ground-level "
+            "vegetation fraction is zero."
+        ),
+        "spartacus.height_exceeds_domain": (
+            "Building or tree height exceeds the top of the SPARTACUS vertical layer "
+            "domain."
+        ),
+        "spartacus.veg_above_canopy": (
+            "SPARTACUS layer contains nonzero vegetation fraction above the tallest "
+            "configured tree height."
+        ),
+    },
 )
 def validate_geometry(context):
     """Check the layer boundaries, the content of each layer and the canopy.
@@ -220,6 +240,7 @@ def _warning(site, finding):
 
 @RulesRegistry.add_rule(
     "building_tree_heights_agree",
+    title="Building and tree heights agree",
     category="PHYSICS",
     blocking_class="advisory",
     reads=(
@@ -246,11 +267,19 @@ def _warning(site, finding):
         "height (dectr, evetr) with sfr > 0 against the vegetated layers under "
         "SPARTACUS radiation"
     ),
-    codes=(
-        "building.height_archetype_mismatch",
-        "building.height_profile_mismatch",
-        "spartacus.tree_above_vegetation",
-    ),
+    own_codes={
+        "building.height_archetype_mismatch": (
+            "Building height differs from the STEBBS building archetype height."
+        ),
+        "building.height_profile_mismatch": (
+            "Building height differs from the mean building height implied by the "
+            "vertical layer profile."
+        ),
+        "spartacus.tree_above_vegetation": (
+            "Tree height lies above the top of the highest SPARTACUS vertical layer "
+            "that holds vegetation."
+        ),
+    },
 )
 def validate_heights_agree(context):
     """Warn when the heights given for the same buildings, or trees, do not match.
@@ -312,6 +341,7 @@ def _layers_carry_building_water(view: TypedConfigView) -> bool:
 
 @RulesRegistry.add_rule(
     "building_facet_water_agree",
+    title="Building and layer water values agree",
     category="PHYSICS",
     blocking_class="advisory",
     reads=(
@@ -334,7 +364,12 @@ def _layers_carry_building_water(view: TypedConfigView) -> bool:
         "EHC storage heat with SPARTACUS radiation and snow off, at sites where "
         "bldgs.sfr > 0"
     ),
-    codes=("building.facet_water_mismatch",),
+    own_codes={
+        "building.facet_water_mismatch": (
+            "A water property of the buildings is not used, because every roof and "
+            "wall layer has its own value and their area-weighted mean differs."
+        ),
+    },
 )
 def validate_facet_water(context):
     """Warn when no roof or wall uses the water values given for the buildings.
@@ -376,6 +411,7 @@ def validate_facet_water(context):
 
 @RulesRegistry.add_rule(
     "spartacus_direct_albedo",
+    title="Direct-beam albedo multipliers",
     category="PHYSICS",
     blocking_class="invariant",
     reads=(
@@ -455,8 +491,16 @@ def _check_thermal(view):
     )
 
 
+def _reports_facet(site, path):
+    """Return whether *path* is a start temperature, or null thermal layers."""
+    return (
+        path[:1] == ("initial_states",) and path[-1] == "temperature"
+    ) or null_thermal_layers(site, path)
+
+
 @RulesRegistry.add_rule(
     "ehc_facet_inputs_present",
+    title="EHC facet and layer inputs",
     category="PHYSICS",
     blocking_class="invariant",
     reads=(
@@ -482,6 +526,7 @@ def _check_thermal(view):
             "vertical_layers.walls.*.thermal_layers.{dz,k,rho_cp}",
         ),
     ),
+    reports_itself=_reports_facet,
     switch_paths=(_STORAGE, _NET),
     when=_check_thermal,
     when_description=(
@@ -521,6 +566,7 @@ def _reads_thermal_layers(view):
 
 @RulesRegistry.add_rule(
     "thermal_layers_positive",
+    title="Positive thermal layer values",
     category="PHYSICS",
     blocking_class="invariant",
     reads=field_paths(

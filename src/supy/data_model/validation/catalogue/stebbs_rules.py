@@ -27,6 +27,7 @@ from .rules_core import (
     RulesRegistry,
     ValidationResult,
 )
+from .waiting import per_site
 
 
 def check_archetype_radiation_properties(archetype_data, facet, given=None):
@@ -136,6 +137,7 @@ def check_archetype_radiation_properties(archetype_data, facet, given=None):
 
 @RulesRegistry.add_rule(
     "archetype_properties",
+    title="Building radiation properties",
     category="Archetype",
     blocking_class="invariant",
     fix="none",
@@ -150,18 +152,24 @@ def check_archetype_radiation_properties(archetype_data, facet, given=None):
         "reflectivity_roof_external,reflectivity_wall_external,"
         "transmissivity_roof_external,transmissivity_wall_external}",
     ),
+    waits_for=("model.physics.stebbs.enabled",),
     depends_on=("option_dependencies",),
     read_when_paths=("sites.*.properties.building_archetype",),
     when_description="STEBBS active",
     level="config_runnable",
     codes=(
-        "building.facet_radiation_sum",
         "field.missing",
         "field.needed_by_scheme",
         "value.not_finite",
         "value.out_of_range",
         "value.wrong_type",
     ),
+    own_codes={
+        "building.facet_radiation_sum": (
+            "Building facet reflectivity, absorptivity, and transmissivity do not sum "
+            "to 1.0."
+        ),
+    },
 )
 def check_archetype_properties(context):
     """Validate the radiation properties of the building archetype.
@@ -212,6 +220,7 @@ def check_archetype_properties(context):
 
 @RulesRegistry.add_rule(
     "occupants_metabolism",
+    title="Occupancy and metabolism",
     category="MODEL_OPTIONS",
     blocking_class="invariant",
     fix="none",
@@ -220,11 +229,17 @@ def check_archetype_properties(context):
         "building_archetype.occupants",
         "building_archetype.profile_metabolism.<day>",
     ),
+    waits_for=("model.physics.stebbs.enabled",),
     depends_on=("option_dependencies",),
     read_when_paths=("sites.*.properties.building_archetype",),
     when_description="STEBBS active",
     level="config_runnable",
-    codes=("stebbs.metabolism_without_occupants",),
+    own_codes={
+        "stebbs.metabolism_without_occupants": (
+            "STEBBS metabolism profile is nonzero while building occupant count is "
+            "zero."
+        ),
+    },
 )
 def check_occupants_metabolism(context):
     """Check that occupancy and the metabolism profile agree.
@@ -297,6 +312,7 @@ def check_occupants_metabolism(context):
 
 @RulesRegistry.add_rule(
     "daylight_control",
+    title="Daylight control settings",
     category="MODEL_OPTIONS",
     blocking_class="invariant",
     fix="none",
@@ -304,6 +320,7 @@ def check_occupants_metabolism(context):
     judges_alone=property_paths(
         "stebbs.{daylight_control,threshold_lighting_illuminance}",
     ),
+    waits_for=("model.physics.stebbs.enabled",),
     depends_on=("option_dependencies",),
     read_when_paths=("sites.*.properties.stebbs.daylight_control",),
     when_description="STEBBS active",
@@ -385,6 +402,7 @@ def check_daylight_control(context):
 
 @RulesRegistry.add_rule(
     "internal_shading",
+    title="Internal window shading",
     category="MODEL_OPTIONS",
     blocking_class="invariant",
     fix="none",
@@ -392,6 +410,9 @@ def check_daylight_control(context):
     judges_alone=property_paths(
         "stebbs.{internal_shading,radiation_threshold_shading,"
         "reduction_factor_shading,temperature_threshold_shading}",
+    ),
+    waits_for=field_paths(
+        "model.physics.stebbs.enabled", "sites.*.properties.stebbs.internal_shading"
     ),
     depends_on=("option_dependencies",),
     read_when_paths=("sites.*.properties.stebbs.internal_shading",),
@@ -464,11 +485,13 @@ def check_internal_shading(context):
 
 @RulesRegistry.add_rule(
     "stebbs_props",
+    title="Hot water flow profile",
     category="MODEL_OPTIONS",
     blocking_class="invariant",
     fix="none",
     reads=("sites.*.gridiv", "model.physics.stebbs.enabled"),
     judges_alone=property_paths("stebbs.profile_flow_hot_water.<day>"),
+    waits_for=("model.physics.stebbs.enabled",),
     depends_on=("option_dependencies",),
     read_when_paths=("sites.*.properties.stebbs.profile_flow_hot_water",),
     when_description="STEBBS active",
@@ -566,6 +589,7 @@ def _unusual_setpoints(profile, *, heating):
 
 @RulesRegistry.add_rule(
     "setpoint",
+    title="Heating and cooling setpoints",
     category="MODEL_OPTIONS",
     blocking_class="invariant",
     fix="none",
@@ -578,16 +602,18 @@ def _unusual_setpoints(profile, *, heating):
         "building_archetype.{setpoint_temperature_cooling_air,"
         "setpoint_temperature_heating_air}",
     ),
+    waits_for=field_paths("model.physics.stebbs.{enabled,setpoint}"),
     depends_on=("option_dependencies",),
     read_when_paths=("sites.*.properties.building_archetype",),
     switch_paths=("model.physics.stebbs.setpoint",),
     when_description="STEBBS active",
     level="config_runnable",
-    codes=(
-        "field.missing",
-        "field.needed_by_scheme",
-        "stebbs.setpoint_unusual",
-    ),
+    codes=("field.missing", "field.needed_by_scheme"),
+    own_codes={
+        "stebbs.setpoint_unusual": (
+            "STEBBS heating or cooling setpoint lies outside the typical comfort range."
+        ),
+    },
 )
 def validate_model_option_setpoint(context) -> List[ValidationResult]:
     """Validate the heating and cooling setpoint configuration.
@@ -842,8 +868,19 @@ def _findings(site, parameter, code, errors):
     ]
 
 
+def _block_parts(_site, view):
+    """Ask for the storage heat option only while the STEBBS switch does not decide."""
+    try:
+        stebbs_on = view.physics.stebbs_method_int in {1, 2}
+    except (TypeError, ValueError):
+        stebbs_on = False
+    switch = "model.physics.stebbs.enabled"
+    yield "site", (switch,) if stebbs_on else (switch, "model.physics.storage_heat")
+
+
 @RulesRegistry.add_rule(
     "stebbs_blocks_present",
+    title="STEBBS blocks present",
     category="MODEL_OPTIONS",
     blocking_class="invariant",
     reads=field_paths(
@@ -858,6 +895,7 @@ def _findings(site, parameter, code, errors):
             "stebbs.temperature_air_indoor_initial",
         ),
     ),
+    waits_for=per_site(_block_parts),
     switch_paths=(
         _STEBBS_MASTER,
         "model.physics.storage_heat",
@@ -964,6 +1002,7 @@ def _scheduled_setpoints(view):
 
 @RulesRegistry.add_rule(
     "ten_minute_profile_keys",
+    title="Ten-minute profile time keys",
     category="MODEL_OPTIONS",
     blocking_class="invariant",
     reads=field_paths(
@@ -977,6 +1016,7 @@ def _scheduled_setpoints(view):
         "stebbs.profile_appliance.<day>",
         "stebbs.profile_flow_hot_water.<day>",
     ),
+    waits_for=(),
     codes=("profile.bad_keys",),
 )
 def check_profile_keys(context):
@@ -1001,6 +1041,7 @@ def check_profile_keys(context):
 
 @RulesRegistry.add_rule(
     "stebbs_ten_minute_profiles_complete",
+    title="Complete ten-minute profiles",
     category="MODEL_OPTIONS",
     blocking_class="invariant",
     reads=field_paths(
@@ -1014,6 +1055,7 @@ def check_profile_keys(context):
         "stebbs.profile_appliance.<day>",
         "stebbs.profile_flow_hot_water.<day>",
     ),
+    waits_for=("model.physics.stebbs.enabled",),
     read_when_paths=("sites.*.properties.building_archetype",),
     switch_paths=(_STEBBS_MASTER,),
     when=_active,
@@ -1112,6 +1154,7 @@ _LEFT_TO_OTHER_CHECKS = frozenset(
 
 @RulesRegistry.add_rule(
     "stebbs_required_parameters",
+    title="Required STEBBS inputs",
     category="MODEL_OPTIONS",
     blocking_class="invariant",
     reads=(
@@ -1130,6 +1173,7 @@ _LEFT_TO_OTHER_CHECKS = frozenset(
             "stebbs.{profile_appliance,profile_flow_hot_water}",
         ),
     ),
+    waits_for=("model.physics.stebbs.enabled",),
     read_when_paths=("sites.*.properties.building_archetype",),
     switch_paths=(_STEBBS_MASTER,),
     when=_active,
@@ -1177,6 +1221,7 @@ def check_required_parameters(context):
 
 @RulesRegistry.add_rule(
     "same_surface_property_uniform",
+    title="Uniform wall and roof layers",
     category="MODEL_OPTIONS",
     blocking_class="invariant",
     reads=field_paths(
@@ -1198,6 +1243,14 @@ def check_required_parameters(context):
         "vertical_layers.roofs.*.{alb,emis}",
         "vertical_layers.walls.*.{alb,emis}",
     ),
+    waits_for=(
+        "model.physics.stebbs.enabled",
+        *property_paths(
+            "building_archetype.{emissivity,reflectivity}_roof_external",
+            "building_archetype.{emissivity,reflectivity}_wall_external",
+            "vertical_layers.{roofs,walls}.*.{alb,emis}",
+        ),
+    ),
     read_when_paths=("sites.*.properties.building_archetype",),
     switch_paths=(
         _STEBBS_MASTER,
@@ -1208,15 +1261,26 @@ def check_required_parameters(context):
     ),
     when_description="STEBBS active and a same-surface switch enabled",
     codes=(
-        "building.same_value_archetype_differs",
-        "building.same_value_layers_differ",
-        "building.same_value_no_layers",
         "field.missing",
         "field.needed_by_scheme",
         "value.not_finite",
         "value.out_of_range",
         "value.wrong_type",
     ),
+    own_codes={
+        "building.same_value_archetype_differs": (
+            "Building archetype facet property differs from the uniform vertical layer "
+            "value while same-value mode is enabled."
+        ),
+        "building.same_value_layers_differ": (
+            "Vertical layer wall or roof properties are not uniform across layers "
+            "while same-value mode is enabled."
+        ),
+        "building.same_value_no_layers": (
+            "Same-value facade uniformity check cannot run because no vertical layers "
+            "with valid property values are configured."
+        ),
+    },
 )
 def check_uniform_surfaces(context):
     """Require the same albedo or emissivity in all wall or roof layers and the archetype.

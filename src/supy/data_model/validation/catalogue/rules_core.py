@@ -1,24 +1,29 @@
-"""
-Development script for assigning rules to the validator controller
+"""The rule catalogue: how a validation rule is declared and run.
 
-All functions should expect a single argument of type ValidationContext and
-to retrieve all arguments from the class properties.
+A rule is one function below one ``RulesRegistry.add_rule`` block in a
+``*_rules`` module of this package. The block says what the catalogue needs to
+know about the rule, so a new rule needs no entry in any other source file::
 
-ValidationContext is designed to be immutable and as such property assignments cannot be made
-and all data types are immutable data types. For instance checks for dict, use type Mapping
-from collections.abc import Mapping.
+    @RulesRegistry.add_rule(
+        "building_height_positive",
+        title="Building height above zero",  # its heading in the rulebook
+        category="LAND_COVER",
+        blocking_class="advisory",
+        reads=property_paths("land_cover.bldgs.sfr"),
+        judges_alone=property_paths("land_cover.bldgs.bldgh"),
+        when=_has_buildings,
+        when_description="sites where bldgs.sfr > 0",
+        codes=("value.out_of_range",),  # codes that exist already
+        own_codes={"building.no_height": "The buildings have no height."},
+    )
+    def validate_building_height(context):
+        '''Say in the rulebook's words what the rule asks for.'''
+        return [ValidationResult(...)]
 
-Example Usage:
-
-@RulesRegistry.add_rule("rule name/descriptor")
-def function_name(context):
-    variable = context.variable
-
-    errors = [ValidationResult()]
-    
-    # Validation logic
-
-    return errors
+:class:`RuleMetadata` explains each argument, and ``catalogue.waiting`` how a
+rule says which fields must be usable before it runs. ``context`` is a
+:class:`ValidationContext`. It cannot be changed, and the blocks in it are read
+only: test for ``Mapping`` (``collections.abc``), not for ``dict``.
 """
 
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
@@ -40,16 +45,19 @@ from ..applicability import (
 from ...core.field_errors import InvalidFieldValue
 from ..problem_codes import (
     CHECK_PASSED,
+    HOW_TO_ADD_A_CODE,
     RULE_FAILED,
     SHARED_EXECUTION_CODES,
+    declare_problem_codes,
     is_known_problem_code,
 )
-from ..rules.typed_view import TypedConfigView, stebbs_switch as _switch
+from ..rules.typed_view import SiteView, TypedConfigView, stebbs_switch as _switch
 from ..read_conditions import absent_field_code
 from ..rules.site_kernels import switch_value_code
 from ..pipeline.document import ConfigPatch, deep_freeze, thaw_copy
 from ..saved_state import name_saved_values, with_saved_states
 from .field_paths import STEBBS_PARAMETER_PATHS, field_paths, property_paths
+from .waiting import WaitsFor
 
 
 logger = logging.getLogger("supy.data_model")
@@ -229,6 +237,16 @@ class RuleMetadata:
 
     The field coverage page of the rulebook lists the judged fields.
 
+    ``waits_for`` says which fields must be usable before the check runs. Left
+    out, it is every field in ``reads``. ``catalogue.waiting`` describes the
+    other ways to say it. ``reports_itself`` takes a site and the path of a
+    refused field below it, and returns whether the check reports that value
+    itself, in which case it does not wait for it.
+
+    ``title`` names the rule in the generated rulebook. ``codes`` names every
+    problem code the rule can report. A code that the rule introduces is written
+    in ``own_codes`` instead, with what it means, and is added to ``codes``.
+
     ``description`` is the user-facing explanation rendered in the generated
     validation rulebook (``docs/generate_rulebook_rst.py``). Rules registered
     through ``RulesRegistry.add_rule`` may leave it empty, in which case
@@ -256,6 +274,10 @@ class RuleMetadata:
     judges_alone: tuple[str, ...] = ()
     judges_together: tuple[str, ...] = ()
     judges_on_load: tuple[str, ...] = ()
+    title: str = ""
+    own_codes: Mapping[str, str] = field(default_factory=dict)
+    waits_for: WaitsFor | None = None
+    reports_itself: Callable[[SiteView, tuple[str, ...]], bool] | None = None
 
     def __post_init__(self) -> None:
         if self.blocking_class not in VALID_BLOCKING_CLASSES:
@@ -283,13 +305,19 @@ class RuleMetadata:
                 f"not {type(self.codes).__name__}"
             )
         codes_tuple = tuple(self.codes)
-        unknown_codes = [c for c in codes_tuple if not is_known_problem_code(c)]
+        unknown_codes = [
+            c
+            for c in codes_tuple
+            if c not in self.own_codes and not is_known_problem_code(c)
+        ]
         if unknown_codes:
             raise ValueError(
                 f"Rule {self.rule_id!r}: unknown problem code(s) {unknown_codes!r}; "
-                "register them in supy.data_model.validation.problem_codes.PROBLEM_CODES "
-                "(gh#2870)."
+                f"{HOW_TO_ADD_A_CODE} (gh#2870)."
             )
+        if self.own_codes:
+            others = (c for c in codes_tuple if c not in self.own_codes)
+            codes_tuple = tuple(sorted((*others, *self.own_codes)))
         reserved_codes = [
             c for c in codes_tuple if c in SHARED_EXECUTION_CODES or c == CHECK_PASSED
         ]
@@ -329,6 +357,18 @@ class RuleMetadata:
         object.__setattr__(self, "read_when_paths", tuple(self.read_when_paths))
         object.__setattr__(self, "switch_paths", tuple(self.switch_paths))
         object.__setattr__(self, "codes", codes_tuple)
+        if self.waits_for is not None and not callable(self.waits_for):
+            if not isinstance(self.waits_for, tuple) or not all(
+                any(_field_paths_overlap(read, path) for read in self.reads)
+                for path in self.waits_for
+            ):
+                raise ValueError(
+                    f"Rule {self.rule_id!r}: waits_for must be a tuple of paths that "
+                    f"the rule reads, or of blocks that hold them, not "
+                    f"{self.waits_for!r}"
+                )
+        declare_problem_codes(self.rule_id, self.own_codes, codes_tuple)
+        object.__setattr__(self, "own_codes", MappingProxyType(dict(self.own_codes)))
 
     @property
     def is_conditional(self) -> bool:
@@ -1031,6 +1071,7 @@ def _when_stebbs_capacitance_default(view: TypedConfigView) -> bool:
 STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     "experimental_features": RuleMetadata(
         rule_id="experimental_features",
+        title="Experimental schemes in use",
         description=(
             "Checks whether ``model.physics`` enables an experimental scheme "
             "(STEBBS, or snow with ``snow_use: enabled``). Each one is a blocking "
@@ -1048,6 +1089,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "schema_completeness": RuleMetadata(
         rule_id="schema_completeness",
+        title="Configuration completeness",
         description=(
             "Compares the configuration with the ``SUEWSConfig`` schema, skipping "
             "parameters of inactive schemes. Missing physics options are blocking "
@@ -1090,6 +1132,14 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "vertical_layer_dimensions": RuleMetadata(
         rule_id="vertical_layer_dimensions",
+        reports_itself=lambda _site, path: (
+            path
+            in {
+                ("properties", "vertical_layers"),
+                ("properties", "vertical_layers", "ndepth"),
+            }
+        ),
+        title="Vertical layer dimensions",
         description=(
             "Applies when vertical layers are in use (EHC storage heat or SPARTACUS "
             "radiation). Each site's ``vertical_layers.nlayer`` must be an integer "
@@ -1140,6 +1190,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "site_gridiv_unique": RuleMetadata(
         rule_id="site_gridiv_unique",
+        title="Unique site identifiers",
         description=(
             "In a configuration with two or more sites, every site must have "
             "a distinct effective ``gridiv`` (where an omitted ``gridiv`` "
@@ -1160,6 +1211,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "forcing_data": RuleMetadata(
         rule_id="forcing_data",
+        title="Forcing files readable and valid",
         description=(
             "When forcing checks are enabled, each forcing file named in "
             "``model.control.forcing`` must exist, load, and pass the forcing "
@@ -1191,6 +1243,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "run_period": RuleMetadata(
         rule_id="run_period",
+        title="Forcing covers the run period",
         description=(
             "Loads the forcing as a run would (resampled to "
             "``model.control.tstep``, with several files merged), cuts it to the "
@@ -1216,6 +1269,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "restart_readiness": RuleMetadata(
         rule_id="restart_readiness",
+        title="Restart and streaming output settings",
         description=(
             "Checks that site ``gridiv`` values are unique and that the "
             "streaming-output settings under ``model.control.output`` are valid. "
@@ -1246,6 +1300,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "backend_readiness": RuleMetadata(
         rule_id="backend_readiness",
+        title="Simulation engine available",
         description=(
             "Checks that the compiled simulation backend can be imported and that "
             "its output layout is compatible. When validating a YAML file, a "
@@ -1263,6 +1318,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "pydantic_model": RuleMetadata(
         rule_id="pydantic_model",
+        title="Field types and value limits",
         description=(
             "Builds a ``SUEWSConfig`` from the configuration and reports each "
             "data-model validation error as a blocking error. An unknown key that "
@@ -1302,6 +1358,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "critical_physics_nulls": RuleMetadata(
         rule_id="critical_physics_nulls",
+        title="Physics options not left empty",
         description=(
             "Checks the required physics options in ``model.physics`` and, when "
             "STEBBS is active, the STEBBS switches under ``model.physics.stebbs`` "
@@ -1329,6 +1386,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "land_cover_sum_kernel": RuleMetadata(
         rule_id="land_cover_sum_kernel",
+        title="Surface fractions sum to one",
         description=(
             "For each site, sums the surface fractions (``sfr``) under "
             "``properties.land_cover``. A total within 1e-6 of 1.0 passes, a total "
@@ -1358,6 +1416,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     # Scientific fix planners (consent-gated when physics=True or destructive=True)
     "land_cover_fraction_fix": RuleMetadata(
         rule_id="land_cover_fraction_fix",
+        title="Surface fraction rounding fix",
         description=(
             "When a site's surface fractions sum to within 1e-4 of 1.0 but not "
             "within 1e-6, proposes adding the remainder to the ``sfr`` of the "
@@ -1379,6 +1438,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "initial_state_temperatures": RuleMetadata(
         rule_id="initial_state_temperatures",
+        title="Initial temperatures from climate",
         description=(
             "Using the CRU monthly mean air temperature for the site's ``lat`` and "
             "``lng`` in the month of the start date, proposes initial surface "
@@ -1421,6 +1481,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "seasonal_lai_albedo": RuleMetadata(
         rule_id="seasonal_lai_albedo",
+        title="Seasonal initial LAI and albedo",
         description=(
             "Works out the season at the start date from the site latitude. For "
             "active deciduous trees, proposes an initial leaf area index "
@@ -1463,6 +1524,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "soilstore_initialisation": RuleMetadata(
         rule_id="soilstore_initialisation",
+        title="Initial soil water store",
         description=(
             "For each active non-water surface with a soil-store capacity of at "
             "least 10 mm, inspects the initial ``soilstore``. A null value gets a "
@@ -1494,6 +1556,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "dls_timezone_fix": RuleMetadata(
         rule_id="dls_timezone_fix",
+        title="Site time zone from location",
         description=(
             "From the site's ``lat`` and ``lng`` and the model year, computes the "
             "UTC offset and daylight-saving schedule. Proposes setting ``timezone`` "
@@ -1526,6 +1589,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "rcmethod_capacity_fix": RuleMetadata(
         rule_id="rcmethod_capacity_fix",
+        title="External heat capacity fix",
         description=(
             "When STEBBS is active and ``model.physics.stebbs.capacitance`` is "
             "``default``, proposes setting the archetype's external heat-capacity "
@@ -1559,6 +1623,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "disabled_scheme_nullification": RuleMetadata(
         rule_id="disabled_scheme_nullification",
+        title="Unused STEBBS and CO2 inputs",
         description=(
             "When STEBBS is switched off, proposes nulling each site's ``stebbs`` "
             "and ``building_archetype`` blocks, keeping the fields other active "
@@ -1613,6 +1678,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "setpoint_cleanup": RuleMetadata(
         rule_id="setpoint_cleanup",
+        title="Clear unused setpoint inputs",
         description=(
             "When STEBBS is active, removes the setpoint inputs the selected "
             "``model.physics.stebbs.setpoint`` option does not use: with "
@@ -1646,6 +1712,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "wwr_wall_window_cleanup": RuleMetadata(
         rule_id="wwr_wall_window_cleanup",
+        title="Unused window or external-wall inputs",
         description=(
             "When STEBBS is active, reads each site's "
             "``building_archetype.ratio_window_to_wall``. At 0 it proposes nulling "
@@ -1704,6 +1771,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     # being scheduled on every clean configuration.
     "file_not_found": RuleMetadata(
         rule_id="file_not_found",
+        title="Configuration file not found",
         description="A configuration given as a path must exist.",
         category="PIPELINE",
         blocking_class="invariant",
@@ -1715,6 +1783,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "read_error": RuleMetadata(
         rule_id="read_error",
+        title="Configuration file unreadable",
         description=(
             "The configuration must be a readable UTF-8 file whose name ends "
             "in ``.yml`` or ``.yaml``."
@@ -1732,6 +1801,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "yaml_parse_error": RuleMetadata(
         rule_id="yaml_parse_error",
+        title="Invalid YAML syntax",
         description=(
             "Reports when the configuration text cannot be parsed as valid YAML, "
             "including syntax errors and duplicate mapping keys detected during loading."
@@ -1746,6 +1816,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "yaml_not_mapping": RuleMetadata(
         rule_id="yaml_not_mapping",
+        title="YAML top level not a mapping",
         description=(
             "Reports when the top-level YAML document is not a key-value mapping "
             "(for example a list, scalar, or empty file)."
@@ -1760,6 +1831,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "invalid_document": RuleMetadata(
         rule_id="invalid_document",
+        title="Disallowed YAML document features",
         description=(
             "Reports when a YAML document or in-memory configuration violates "
             "document-graph constraints, such as disallowed aliases or aliased "
@@ -1775,6 +1847,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "spelling_clash": RuleMetadata(
         rule_id="spelling_clash",
+        title="Conflicting field spellings",
         description=(
             "Reports when a configuration supplies two conflicting spellings or "
             "aliases for the same field within the same mapping (for example both "
@@ -1790,6 +1863,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "normalisation_error": RuleMetadata(
         rule_id="normalisation_error",
+        title="Configuration form not recognised",
         description=(
             "Reports when the loaded configuration cannot be normalised into the "
             "canonical representation expected by the validator (for example a "
@@ -1805,6 +1879,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "schema_version": RuleMetadata(
         rule_id="schema_version",
+        title="Unsupported schema version",
         description=(
             "Reports when the configuration declares a ``schema_version`` (or "
             "legacy version metadata) that the validator cannot read or convert. "
@@ -1840,6 +1915,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "schema_converted": RuleMetadata(
         rule_id="schema_converted",
+        title="Older schema converted",
         description=(
             "Emits a non-blocking warning when an older supported schema version "
             "is converted in memory to the current schema before running checks."
@@ -1854,6 +1930,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "older_schema_validation": RuleMetadata(
         rule_id="older_schema_validation",
+        title="Errors against an older schema",
         description=(
             "Checked against an older saved schema named by the caller, the "
             "file must match that schema; when the check cannot be done, the "
@@ -1879,6 +1956,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "invalid_field_value": RuleMetadata(
         rule_id="invalid_field_value",
+        title="Invalid field value",
         description=(
             "Reports when a field's own value cannot be read or resolved (for "
             "example an unknown physics scheme name, wrong type, non-finite "
@@ -1906,6 +1984,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "invalid_model_state": RuleMetadata(
         rule_id="invalid_model_state",
+        title="Inconsistent in-memory configuration",
         description=(
             "Reports when a live ``SUEWSConfig`` instance fails pre-serialisation "
             "shape checks or cannot be safely snapshotted or serialised for "
@@ -1921,6 +2000,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "site_structure": RuleMetadata(
         rule_id="site_structure",
+        title="Malformed sites section",
         description=(
             "Reports when a present ``sites`` section is null or not a list or "
             "mapping, or when an entry in ``sites`` is not a mapping of site "
@@ -1936,6 +2016,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "default_applied": RuleMetadata(
         rule_id="default_applied",
+        title="Default value applied",
         description=(
             "Emits an informational notice for each omitted or null scalar field "
             "in a valid configuration that ``SUEWSConfig`` interprets using its "
@@ -1951,6 +2032,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "profile_key_error": RuleMetadata(
         rule_id="profile_key_error",
+        title="Invalid profile time keys",
         description=(
             "Reports when pre-serialisation validation of a live ``SUEWSConfig`` "
             "detects invalid or colliding diurnal or sub-hourly profile keys "
@@ -1971,6 +2053,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "senescence_state_error": RuleMetadata(
         rule_id="senescence_state_error",
+        title="Invalid leaf senescence state",
         description=(
             "Reports when pre-serialisation validation of a live ``SUEWSConfig`` "
             "detects an invalid vegetation senescence degree-day (``sdd_id``) "
@@ -1986,6 +2069,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "non_null_value_error": RuleMetadata(
         rule_id="non_null_value_error",
+        title="Required value left empty",
         description=(
             "Reports when pre-serialisation validation of a live ``SUEWSConfig`` "
             "detects a null value on a non-optional field without a more specific "
@@ -2001,6 +2085,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "simulation_bounds": RuleMetadata(
         rule_id="simulation_bounds",
+        title="Invalid start or end time",
         description=(
             "Reports when ``model.control.start_time`` or "
             "``model.control.end_time`` is malformed or unordered, preventing the "
@@ -2017,6 +2102,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "seasonal_bounds_unavailable": RuleMetadata(
         rule_id="seasonal_bounds_unavailable",
+        title="Start season unknown",
         description=(
             "Emits a non-blocking warning when ``model.control.start_time`` is "
             "not set and the forcing bounds cannot be read, so season-dependent "
@@ -2032,6 +2118,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "patch_conflict": RuleMetadata(
         rule_id="patch_conflict",
+        title="Conflicting automatic fixes",
         description=(
             "Reports when two proposed scientific fixes target the same or "
             "overlapping YAML paths with conflicting values; fix application is "
@@ -2047,6 +2134,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "fix_oscillation": RuleMetadata(
         rule_id="fix_oscillation",
+        title="Automatic fixes repeating",
         description=(
             "Reports when the iterative scientific fix-recheck loop returns to a "
             "previously visited configuration state; fix application is aborted."
@@ -2061,6 +2149,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "fix_round_cap": RuleMetadata(
         rule_id="fix_round_cap",
+        title="Automatic fix limit reached",
         description=(
             "Reports when the iterative scientific fix-recheck loop reaches its "
             "maximum round limit without converging; fix application is aborted."
@@ -2075,6 +2164,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "apply_patches": RuleMetadata(
         rule_id="apply_patches",
+        title="Failure applying fixes",
         description=(
             "Reports an unexpected failure while applying a planned batch of "
             "scientific fix patches. Emits only the shared execution code "
@@ -2090,6 +2180,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "accepted_suggestion": RuleMetadata(
         rule_id="accepted_suggestion",
+        title="Suggestion to accept not found or not applied",
         description=(
             "Reports a name given to ``--accept`` that no suggestion for this "
             "file has. No suggestion is then applied and no file is written. "
@@ -2106,6 +2197,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "fix_loop_fingerprint": RuleMetadata(
         rule_id="fix_loop_fingerprint",
+        title="Failure tracking fix progress",
         description=(
             "Reports an unexpected failure while computing a canonical state "
             "fingerprint inside the fix-recheck loop. Emits only the shared "
@@ -2121,6 +2213,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "validation_initialization": RuleMetadata(
         rule_id="validation_initialization",
+        title="Checks could not start",
         description=(
             "Reports when the scientific checks cannot initialise from the "
             "supplied configuration input."
@@ -2135,6 +2228,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "validation_summary": RuleMetadata(
         rule_id="validation_summary",
+        title="Validation summary message",
         description=(
             "Emits informational summary messages attached to a validated "
             "``SUEWSConfig`` once consistency checks finish with no errors."
@@ -2149,6 +2243,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "cleanup_warning": RuleMetadata(
         rule_id="cleanup_warning",
+        title="Temporary files not removed",
         description=(
             "Emits a non-blocking warning when the validator cannot remove its "
             "temporary working directory after publishing outputs."
@@ -2163,6 +2258,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "pipeline_exception": RuleMetadata(
         rule_id="pipeline_exception",
+        title="Unexpected validator error",
         description=(
             "When a check, or publishing the outputs, fails unexpectedly, the "
             "report says validation could not finish and gives the error."
@@ -2220,7 +2316,7 @@ class ValidationResult:
         ):
             raise ValueError(
                 f"Unknown problem code {value!r} for {self.parameter!r}; "
-                "register it in supy.data_model.validation.problem_codes.PROBLEM_CODES (gh#2870)."
+                f"{HOW_TO_ADD_A_CODE} (gh#2870)."
             )
         if name in {"status", "severity"} and isinstance(value, str):
             norm = value.upper()
@@ -2258,7 +2354,7 @@ class ValidationResult:
         if not is_known_problem_code(self.code):
             raise ValueError(
                 f"Unknown problem code {self.code!r} for {self.parameter!r}; "
-                "register it in supy.data_model.validation.problem_codes.PROBLEM_CODES (gh#2870)."
+                f"{HOW_TO_ADD_A_CODE} (gh#2870)."
             )
         if self.path is None:
             object.__setattr__(self, "path", self.parameter)
@@ -2511,6 +2607,7 @@ class RulesRegistry:
         rule_id: str,
         *,
         metadata: RuleMetadata | None = None,
+        title: str = "",
         category: str = "GENERAL",
         blocking_class: BlockingClass = "invariant",
         fix: FixKind = "none",
@@ -2520,6 +2617,8 @@ class RulesRegistry:
         judges_alone: Sequence[str] = (),
         judges_together: Sequence[str] = (),
         judges_on_load: Sequence[str] = (),
+        waits_for: WaitsFor | None = None,
+        reports_itself: Callable[[SiteView, tuple[str, ...]], bool] | None = None,
         writes: Sequence[str] = (),
         depends_on: Sequence[str] = (),
         read_when_paths: Sequence[str] = (),
@@ -2529,9 +2628,11 @@ class RulesRegistry:
         level: RuleLevel = "config_runnable",
         kind: RuleKind = "check",
         codes: Sequence[str] = (),
+        own_codes: Mapping[str, str] = MappingProxyType({}),
     ):
         meta = metadata or RuleMetadata(
             rule_id=rule_id,
+            title=title,
             category=category,
             blocking_class=blocking_class,
             fix=fix,
@@ -2541,6 +2642,8 @@ class RulesRegistry:
             judges_alone=tuple(judges_alone),
             judges_together=tuple(judges_together),
             judges_on_load=tuple(judges_on_load),
+            waits_for=waits_for,
+            reports_itself=reports_itself,
             writes=tuple(writes),
             depends_on=tuple(depends_on),
             read_when_paths=tuple(read_when_paths),
@@ -2550,6 +2653,7 @@ class RulesRegistry:
             level=level,
             kind=kind,
             codes=codes if isinstance(codes, (str, bytes)) else tuple(codes),
+            own_codes=own_codes,
         )
 
         def decorator(rule_fn):

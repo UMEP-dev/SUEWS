@@ -78,7 +78,6 @@ KEEPS = {
     f"{CATALOGUE}/__init__.py": {"rcmethod"},
     f"{CATALOGUE}/rules_core.py": {"rcmethod"},
     f"{CATALOGUE}/stebbs_rules.py": {"rcmethod", "stebbs_method"},
-    "docs/generate_rulebook_rst.py": {"rcmethod"},
     # The arguments of a function that takes option codes, and the rule above.
     f"{CATALOGUE}/physics_rules.py": {
         "emissionsmethod",

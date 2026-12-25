@@ -1,19 +1,33 @@
-"""The configuration-schema freezer (gh#2733)."""
+"""The configuration-schema freezer (gh#2733).
+
+The closing rule, the local references and the sections of a supplement are
+pure functions and are asked directly. ``--check``, ``--append-only``,
+``--release`` and ``--reexport`` work on a small artefact tree of their own, so
+that a new release changes nothing for them. The first tests check the artefacts
+that the repository holds.
+"""
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from datetime import UTC, datetime
 import hashlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 import sysconfig
 import typing
+import zipfile
 
-from jsonschema import Draft7Validator, Draft201909Validator, Draft202012Validator
+from jsonschema import Draft202012Validator
+import pydantic
+import pydantic_core
 import pytest
 
 pytestmark = [pytest.mark.tooling, pytest.mark.contract("C-SCHEMA", "C-TOOLING")]
@@ -34,239 +48,321 @@ def _load_script(name: str, path: Path):
 
 
 freezer = _load_script("freeze_configuration_schema", SCRIPT)
+inner = freezer.inner
+frozen_schema = freezer.frozen_schema
+
+# The tests that run the export itself start it through a stand-in interpreter.
+posix_only = pytest.mark.skipif(
+    sys.platform == "win32", reason="the stand-in interpreter is a POSIX shell script"
+)
 
 
-def test_encoded_leading_slash_validates_instances():
-    schema = {"$defs": {"A": {"type": "integer"}}, "$ref": "#%2F$defs%2FA"}
-    forms = {"properties": {}, "exclusive": {}, "alternatives": {}, "bookkeeping": {}}
-    freezer._check_local_refs(schema)
-    assembled = freezer.frozen_schema.assemble_input_schema(schema, forms)
-    freezer._check_local_refs(assembled)
-    validator = Draft202012Validator(assembled)
-    assert validator.is_valid(1)
-    assert not validator.is_valid("1")
+# ---------------------------------------------------------------------------
+# The committed artefacts
+# ---------------------------------------------------------------------------
 
 
-def test_artefacts_are_consistent() -> None:
+def test_committed_artefacts_are_consistent() -> None:
     """Index, manifests, digests, canonical bytes, release coverage, registry."""
     assert freezer.check() == []
 
 
-def test_mappings_agree_with_the_tree() -> None:
-    lineages = freezer.release_lineages()
-    assert lineages
-    assert set(lineages) == set(freezer.CURRENT_SCHEMA_VERSIONS)
-    assert set(lineages.values()) <= set(freezer.lineage_labels())
-    for release in lineages:
-        assert (RELEASE_SAMPLES / f"{release}.yml").is_file()
+def test_committed_supplements_are_complete_and_intact() -> None:
+    assert freezer.input_forms_problems() == []
 
 
-@pytest.mark.parametrize(
-    "text",
-    ["versions: [{tag\n", "versions:\n  - released: 2026\n"],
-    ids=["yaml", "no tag"],
-)
-def test_an_unreadable_registry_is_a_fail_line(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys, text: str
-) -> None:
-    registry = tmp_path / "registry.yaml"
-    registry.write_text(text, encoding="utf-8")
-    monkeypatch.setattr(freezer, "REGISTRY", registry)
-    assert freezer.main(["--check"]) == 1
-    err = capsys.readouterr().err
-    assert err.startswith("FAIL registry.yaml is not readable: ")
-    assert err.count("\n") == 1
-
-
-def test_a_missing_yaml_module_is_a_fail_line(
-    monkeypatch: pytest.MonkeyPatch, capsys
-) -> None:
-    # A None entry in sys.modules makes `import yaml` raise ImportError.
-    monkeypatch.setitem(sys.modules, "yaml", None)
-    assert freezer.main(["--check"]) == 1
-    assert capsys.readouterr().err == (
-        "FAIL registry.yaml cannot be read: PyYAML is not installed\n"
-    )
-
-
-def test_generated_files_are_ascii() -> None:
+def test_committed_schemas_are_closed_and_ascii() -> None:
     for path in sorted(freezer.ARTEFACTS.rglob("*.json")):
         data = path.read_bytes()
         assert data.isascii(), path
         assert data.endswith(b"\n"), path
+        if path.name == "schema.json":
+            closed, opened = inner.close_schema(json.loads(data))
+            assert opened == [], path
+            assert inner.canonical_bytes(closed) == data, path
 
 
-# A small export: the root and a def are objects with properties, one left
-# open; a map schema; literal data that looks like schema keywords.
-EXPORT = {
-    "type": "object",
-    "properties": {
-        "site": {"$ref": "#/$defs/Site"},
-        "tags": {"type": "object", "additionalProperties": {"type": "string"}},
-    },
-    "additionalProperties": True,
-    "$defs": {
-        "Site": {
-            "type": "object",
-            "properties": {"lat": {"type": "number"}},
-            "default": {"type": "object", "properties": {"x": {}}},
-            "examples": [{"type": "object", "properties": {"y": {}}}],
+def test_every_formal_release_has_a_sample_configuration() -> None:
+    releases = freezer.release_lineages()
+    assert releases
+    for release in releases:
+        assert (RELEASE_SAMPLES / f"{release}.yml").is_file()
+
+
+# ---------------------------------------------------------------------------
+# Closing a schema
+# ---------------------------------------------------------------------------
+
+# An object schema with a named property that still accepts other keys.
+OPEN = {"type": "object", "properties": {"a": {}}}
+CLOSED = {**OPEN, "additionalProperties": False}
+
+
+def _with_node(node: dict, **definitions) -> dict:
+    """Return a closed root whose definition ``Node`` is ``node``."""
+    return {**CLOSED, "$defs": {"Node": node, **definitions}}
+
+
+def test_closing_shuts_objects_with_named_properties_only() -> None:
+    literal = {"type": "object", "properties": {"x": {}}}
+    export = {
+        "type": "object",
+        "properties": {
+            "site": {"$ref": "#/$defs/Site"},
+            "whole": {"$ref": "#"},
+            "tags": {"type": "object", "additionalProperties": {"type": "string"}},
         },
-    },
-}
-
-
-def test_close_schema_closes_named_objects_only() -> None:
-    closed, opened = freezer.inner.close_schema(EXPORT)
-    # The root is open with additionalProperties: true; Site is open because
-    # it has no additionalProperties at all, which JSON Schema reads as true.
+        "additionalProperties": True,
+        "$defs": {"Site": {**OPEN, "default": literal, "examples": [literal]}},
+    }
+    before = json.dumps(export)
+    closed, opened = inner.close_schema(export)
+    # The root says that it is open; Site says nothing, which means the same.
     assert opened == ["#", "Site"]
-    assert closed["additionalProperties"] is False
-    assert closed["$defs"]["Site"]["additionalProperties"] is False
-    assert closed["properties"]["tags"]["additionalProperties"] == {"type": "string"}
-    assert closed["$defs"]["Site"]["default"] == EXPORT["$defs"]["Site"]["default"]
-    assert closed["$defs"]["Site"]["examples"] == EXPORT["$defs"]["Site"]["examples"]
-    assert EXPORT["additionalProperties"] is True
-    assert freezer.inner.unclosed_objects(closed) == []
+    assert closed == {
+        **export,
+        "additionalProperties": False,
+        "$defs": {"Site": {**export["$defs"]["Site"], "additionalProperties": False}},
+    }
+    assert json.dumps(export) == before
+    assert inner.close_schema(closed) == (closed, [])
 
 
 @pytest.mark.parametrize(
-    ("node", "pointer"),
+    ("node", "left_open"),
     [
-        ({"type": ["object", "null"], "properties": {"a": {}}}, "#/$defs/Node"),
         ({"properties": {"a": {}}}, "#/$defs/Node"),
-        (
-            {"anyOf": [{"properties": {"a": {}}}, {"type": "null"}]},
-            "#/$defs/Node/anyOf/0",
-        ),
+        ({"type": ["object", "null"], "properties": {"a": {}}}, "#/$defs/Node"),
         (
             {"type": ["object"], "properties": {"a": {}}, "additionalProperties": {}},
             "#/$defs/Node",
         ),
+        (
+            {"anyOf": [{"properties": {"a": {}}}, {"type": "null"}]},
+            "#/$defs/Node/anyOf/0",
+        ),
+        ({"type": "string", "properties": {"a": {}}}, None),
     ],
+    ids=["no type", "nullable", "any value", "branch", "never an object"],
 )
-def test_export_fails_when_an_object_schema_is_left_open(node, pointer) -> None:
-    export = {**EXPORT, "$defs": {**EXPORT["$defs"], "Node": node}}
-    closed, _ = freezer.inner.close_schema(export)
-    assert freezer.inner.unclosed_objects(closed) == [pointer]
-    with pytest.raises(ValueError, match=re.escape(pointer)):
-        freezer.inner.require_closed(closed)
-
-
-def test_guard_ignores_schemas_that_cannot_hold_an_object() -> None:
-    node = {"type": "string", "properties": {"a": {}}}
-    export = {**EXPORT, "$defs": {**EXPORT["$defs"], "Node": node}}
-    closed, _ = freezer.inner.close_schema(export)
-    freezer.inner.require_closed(closed)
-
-
-# An object schema with named properties, left open, to place in every form
-# the walker's table handles.
-OPEN = {"type": "object", "properties": {"a": {}}}
-
-
-def _placements(keyword: str, form: str):
-    """Yield ``(value, pointer suffix of OPEN)`` for each form of a keyword."""
-    if form in ("schema", "schema|list"):
-        yield OPEN, ""
-    if form in ("list", "schema|list"):
-        yield [{"type": "null"}, OPEN], "/1"
-    if form == "map":
-        yield {"n": OPEN}, "/n"
-    if form == "dependencies":
-        yield {"n": OPEN, "m": ["a"]}, "/n"
-
-
-FORM_CASES = [
-    pytest.param(keyword, value, suffix, id=f"{keyword}-{suffix or 'schema'}")
-    for keyword, form in freezer.inner.SCHEMA_FORMS.items()
-    for value, suffix in _placements(keyword, form)
-]
-
-
-def test_schema_form_table_covers_draft_07_and_2020_12() -> None:
-    assert set(freezer.inner.SCHEMA_FORMS) >= {
-        "additionalItems", "additionalProperties", "allOf", "anyOf", "contains",
-        "definitions", "$defs", "dependencies", "dependentSchemas", "else", "if",
-        "items", "not", "oneOf", "patternProperties", "prefixItems", "properties",
-        "propertyNames", "then", "unevaluatedItems", "unevaluatedProperties",
-    }  # fmt: skip
-
-
-@pytest.mark.parametrize(("keyword", "value", "suffix"), FORM_CASES)
-def test_guard_finds_and_closes_an_open_object_in_every_form(
-    keyword: str, value, suffix: str
-) -> None:
-    node = {"type": "object", keyword: value}
-    export = {**EXPORT, "$defs": {**EXPORT["$defs"], "Node": node}}
-    pointer = f"#/$defs/Node/{keyword}{suffix}"
-    if keyword in {*freezer.inner.NOT_CLOSABLE_UNDER, "oneOf"}:
-        # Both export and checking refuse unsafe testing contexts.
-        refused = freezer.inner.UnhandledSchemaForm
-        with pytest.raises(refused, match=f"under {keyword},"):
-            freezer.inner.unclosed_objects(export)
-        with pytest.raises(refused, match=f"under {keyword},"):
-            freezer.inner.close_schema(export)
+def test_the_guard_names_an_object_that_closing_leaves_open(node, left_open) -> None:
+    closed, _ = inner.close_schema(_with_node(node))
+    if left_open is None:
+        inner.require_closed(closed)
         return
-    assert pointer in freezer.inner.unclosed_objects(export)
-    closed, opened = freezer.inner.close_schema(export)
-    assert freezer.inner._def_name(pointer) in opened
-    assert freezer.inner.unclosed_objects(closed) == []
+    assert inner.unclosed_objects(closed) == [left_open]
+    with pytest.raises(ValueError, match=re.escape(left_open)):
+        inner.require_closed(closed)
+
+
+def _placements(form: str, held: dict = OPEN):
+    """Yield each value that holds a schema in this form, and the pointer to it."""
+    if form in {"schema", "schema|list"}:
+        yield held, ""
+    if form in {"list", "schema|list"}:
+        yield [{"type": "null"}, held], "/1"
+    if form == "map":
+        yield {"n": held}, "/n"
+    if form == "dependencies":
+        yield {"n": held, "m": ["a"]}, "/n"
+        yield {"m": ["a"], "n": held}, "/n"
+
+
+# An object under one of these cannot be closed without changing what the
+# schema accepts.
+REFUSED_UNDER = {
+    "contains", "dependencies", "dependentSchemas", "if", "not", "oneOf",
+    "propertyNames",
+}  # fmt: skip
+
+
+# What a value holds -> the keywords of draft-07 and 2020-12 that take such a value.
+KEYWORDS = {
+    "schema": (
+        "additionalItems", "additionalProperties", "contains", "contentSchema", "else",
+        "if", "not", "propertyNames", "then", "unevaluatedItems", "unevaluatedProperties",
+    ),
+    "list": ("allOf", "anyOf", "oneOf", "prefixItems"),
+    "schema|list": ("items",),
+    "map": (
+        "$defs", "definitions", "dependentSchemas", "patternProperties", "properties",
+    ),
+    "dependencies": ("dependencies",),
+}  # fmt: skip
+VALUE_FORMS = {
+    keyword: form for form, keywords in KEYWORDS.items() for keyword in keywords
+}
+
+
+def test_the_walker_knows_every_keyword_that_holds_schemas() -> None:
+    assert inner.SCHEMA_FORMS == VALUE_FORMS
 
 
 @pytest.mark.parametrize(
-    ("node", "pointer", "keyword"),
+    ("keyword", "value", "suffix"),
     [
-        ({"not": OPEN}, "#/$defs/Node/not", "not"),
-        ({"if": OPEN, "then": {}}, "#/$defs/Node/if", "if"),
-        ({"contains": OPEN}, "#/$defs/Node/contains", "contains"),
-        ({"propertyNames": OPEN}, "#/$defs/Node/propertyNames", "propertyNames"),
-        # Anywhere below the keyword, not only directly under it.
-        (
-            {"not": {"anyOf": [{"type": "null"}, OPEN]}},
-            "#/$defs/Node/not/anyOf/1",
-            "not",
-        ),
-        ({"if": {"properties": {"x": OPEN}}}, "#/$defs/Node/if", "if"),
-        # Closed already: refused all the same.
-        (
-            {"not": {**OPEN, "additionalProperties": False}},
-            "#/$defs/Node/not",
-            "not",
-        ),
+        pytest.param(keyword, value, suffix, id=keyword + suffix)
+        for keyword, form in VALUE_FORMS.items()
+        for value, suffix in _placements(form)
     ],
 )
-def test_close_schema_refuses_an_object_below_a_testing_keyword(
-    node, pointer: str, keyword: str
-) -> None:
-    # Closing it would make `not` accept more, or change what `if`,
-    # `contains` or `propertyNames` selects.
-    export = {**EXPORT, "$defs": {**EXPORT["$defs"], "Node": node}}
-    message = f"{pointer} is an object schema with named properties under {keyword},"
-    with pytest.raises(freezer.inner.UnhandledSchemaForm, match=re.escape(message)):
-        freezer.inner.close_schema(export)
+def test_an_open_object_is_found_under_every_keyword(keyword, value, suffix) -> None:
+    schema = _with_node({"type": "object", keyword: value})
+    pointer = f"#/$defs/Node/{keyword}{suffix}"
+    if keyword in REFUSED_UNDER:
+        for guard in (inner.close_schema, inner.unclosed_objects):
+            with pytest.raises(
+                inner.UnhandledSchemaForm, match=re.escape(f"{pointer} is an object")
+            ) as caught:
+                guard(schema)
+            assert f"under {keyword}," in str(caught.value)
+        return
+    assert pointer in inner.unclosed_objects(schema)
+    closed, opened = inner.close_schema(schema)
+    assert opened == ["n" if keyword in {"definitions", "$defs"} else "Node"]
+    assert inner.unclosed_objects(closed) == []
 
 
-def test_close_schema_closes_properties_named_like_testing_keywords() -> None:
-    node = {"type": "object", "properties": {"not": OPEN, "if": OPEN}}
-    export = {**EXPORT, "$defs": {**EXPORT["$defs"], "Node": node}}
-    closed, _ = freezer.inner.close_schema(export)
-    properties = closed["$defs"]["Node"]["properties"]
-    for name in ("not", "if"):
-        assert properties[name]["additionalProperties"] is False
+REF = {"$ref": "#/$defs/Open"}
+OTHER = {"type": "object", "properties": {"b": {}}}
+
+# schema -> what the refusal says. Closing any of these would change which
+# documents the schema accepts.
+UNSAFE = {
+    "deep under a keyword": (
+        _with_node({"not": {"anyOf": [{"type": "null"}, OPEN]}}),
+        "#/$defs/Node/not/anyOf/1 is an object schema with named properties under not,",
+    ),
+    "in a property under a keyword": (
+        _with_node({"if": {"properties": {"x": OPEN}}}),
+        "#/$defs/Node/if is an object schema with named properties under if,",
+    ),
+    "closed already": (
+        _with_node({"not": CLOSED}),
+        "#/$defs/Node/not is an object schema with named properties under not,",
+    ),
+    **{
+        f"reference under {keyword}": (
+            {"$defs": {"Open": OPEN}, keyword: value},
+            f"under {keyword},",
+        )
+        for keyword in sorted(REFUSED_UNDER)
+        for value, _ in _placements(VALUE_FORMS[keyword], REF)
+    },
+    "reference chain with a cycle and an escaped name": (
+        {
+            "$defs": {
+                "Alias": {"$ref": "#/$defs/a~1b~0c"},
+                "a/b~c": {**OPEN, "properties": {"next": {"$ref": "#/$defs/Alias"}}},
+            },
+            "not": {"$ref": "#/$defs/Alias"},
+        },
+        "under not,",
+    ),
+    "two conjuncts": (
+        {"allOf": [OPEN, OTHER]},
+        "unsafe object composition ($ref/allOf)",
+    ),
+    "two conjuncts, one referenced": (
+        {
+            "$defs": {"Open": OPEN, "Alias": REF},
+            "allOf": [{"$ref": "#/$defs/Alias"}, OTHER],
+        },
+        "unsafe object composition ($ref/allOf)",
+    ),
+    "two conjuncts, one nested": (
+        {"allOf": [{"allOf": [OPEN]}, OTHER]},
+        "unsafe object composition ($ref/allOf)",
+    ),
+    "a parent and a conjunct": (
+        {**OTHER, "$defs": {"Open": OPEN}, "allOf": [REF]},
+        "unsafe object composition ($ref/allOf)",
+    ),
+    "two conjuncts, closed already": (
+        {"allOf": [CLOSED, {**OTHER, "additionalProperties": False}]},
+        "unsafe object composition ($ref/allOf)",
+    ),
+    "a parent and a branch, closed already": (
+        {**OTHER, "additionalProperties": False, "anyOf": [CLOSED]},
+        "unsafe object composition (anyOf)",
+    ),
+    **{
+        f"a parent and {keyword}{', referenced' if definitions else ''}": (
+            {
+                **OTHER,
+                **definitions,
+                keyword: [branch] if keyword == "anyOf" else branch,
+            },
+            f"unsafe object composition ({keyword})",
+        )
+        for keyword in ("anyOf", "then", "else")
+        for branch, definitions in (
+            (OPEN, {}),
+            ({"$ref": "#/$defs/Alias"}, {"$defs": {"Open": OPEN, "Alias": REF}}),
+        )
+    },
+    "a reference to nothing": (
+        _with_node({"$ref": "#/$defs/Absent"}),
+        "#/$defs/Node: unresolved local $ref '#/$defs/Absent'",
+    ),
+}
+
+
+@pytest.mark.parametrize(("schema", "message"), UNSAFE.values(), ids=UNSAFE)
+def test_closing_refuses_a_schema_that_it_would_change(schema, message) -> None:
+    with pytest.raises(inner.UnhandledSchemaForm, match=re.escape(message)):
+        inner.close_schema(schema)
+
+
+CYCLE = {"$ref": "#/$defs/Cycle"}
 
 
 @pytest.mark.parametrize(
-    ("schema", "instance"),
+    ("schema", "opened"),
     [
-        ({"items": [OPEN]}, [{"a": 1, "extra": 1}]),
+        pytest.param(
+            {
+                "$defs": {
+                    "Node": {**OPEN, "properties": {"a": {"$ref": "#/$defs/Node"}}}
+                },
+                "allOf": [{"$ref": "#/$defs/Node"}],
+            },
+            ["Node"],
+            id="recursion in a single conjunct",
+        ),
+        pytest.param({**OPEN, "allOf": [True, {}]}, ["#"], id="conjuncts of any value"),
+        *[
+            pytest.param(
+                {
+                    **({} if keyword in REFUSED_UNDER else OPEN),
+                    "$defs": {"Cycle": CYCLE},
+                    keyword: [CYCLE] if keyword in {"anyOf", "oneOf"} else CYCLE,
+                },
+                [] if keyword in REFUSED_UNDER else ["#"],
+                id=f"cycle under {keyword}",
+            )
+            for keyword in ("not", "oneOf", "anyOf", "then", "else")
+        ],
+        pytest.param(
+            {"oneOf": [{"type": "string"}, {"type": "number"}]}, [], id="scalar oneOf"
+        ),
+        pytest.param(
+            {**OPEN, "dependencies": {"a": ["b"]}}, ["#"], id="property-name dependency"
+        ),
+        pytest.param(
+            _with_node({
+                "properties": {"not": OPEN, "if": OPEN},
+                "additionalProperties": False,
+            }),
+            ["Node"],
+            id="properties named like keywords",
+        ),
     ],
-    ids=["draft-07 items array"],
 )
-def test_closed_draft_07_forms_refuse_unknown_keys(schema, instance) -> None:
-    assert Draft7Validator(schema).is_valid(instance)
-    closed, _ = freezer.inner.close_schema(schema)
-    assert not Draft7Validator(closed).is_valid(instance)
+def test_closing_accepts_what_only_looks_unsafe(schema, opened) -> None:
+    closed, found = inner.close_schema(schema)
+    assert found == opened
+    assert inner.unclosed_objects(closed) == []
 
 
 @pytest.mark.parametrize(
@@ -278,735 +374,22 @@ def test_closed_draft_07_forms_refuse_unknown_keys(schema, instance) -> None:
         ({"properties": {"a": "x"}}, "#/$defs/Node/properties/a"),
         ({"dependencies": {"n": 3}}, "#/$defs/Node/dependencies/n"),
         ({"prefixItems": OPEN}, "#/$defs/Node/prefixItems"),
-        # draft-07 takes one schema here, never an array (unlike items).
+        # Unlike items, this takes one schema and never an array.
         ({"additionalItems": [OPEN]}, "#/$defs/Node/additionalItems"),
     ],
 )
-def test_walker_refuses_a_form_its_table_does_not_handle(node, pointer) -> None:
-    export = {**EXPORT, "$defs": {**EXPORT["$defs"], "Node": node}}
-    with pytest.raises(freezer.inner.UnhandledSchemaForm, match=re.escape(pointer)):
-        freezer.inner.close_schema(export)
-    with pytest.raises(freezer.inner.UnhandledSchemaForm, match=re.escape(pointer)):
-        freezer.inner.unclosed_objects(export)
+def test_the_walker_refuses_a_value_that_its_table_does_not_hold(node, pointer) -> None:
+    with pytest.raises(inner.UnhandledSchemaForm, match=re.escape(pointer)):
+        inner.unclosed_objects(_with_node(node))
 
 
-# ---------------------------------------------------------------------------
-# check() and main() against an isolated copy of the artefacts
-# ---------------------------------------------------------------------------
+def test_pointers_to_definitions_are_escaped() -> None:
+    schema = {"$defs": {"a/b~%": OPEN, "last": {**OPEN, "properties": {}}}}
+    assert inner.unclosed_objects(schema) == ["#/$defs/a~1b~0%25", "#/$defs/last"]
+    assert inner.close_schema(schema)[1] == ["a/b~%", "last"]
 
-# A synthetic release newer than any real one, so the tests hold whatever
-# the tree's own release list becomes.
-NEW_RELEASE = "9999.1.1"
-NEW_LINEAGE = "9999.1"
-# A synthetic development label: a release branch collapses the tree's own
-# .devN labels, so the tests cannot rely on finding one there.
-DEV_LINEAGE = "9999.1.dev1"
 
-# The source record the fake releases are frozen with; release_source itself
-# is tested against a temporary git repository at the end.
-FAKE_SOURCE = {"commit": "a" * 40, "evidence": "wheel-commit-hash"}
-
-
-def _stub_release_source(
-    wheel, source_commit=None, committed=None, force=False, base_ref=None, **_
-):
-    """Stand in for release_source: the committed record, else FAKE_SOURCE."""
-    return dict(committed or FAKE_SOURCE)
-
-
-# The registry the isolated freezer reads: tag -> schema_version or None.
-REGISTRY: dict[str, str | None] = {}
-
-
-@pytest.fixture
-def isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Keep the newest manifest but use a tiny closed schema for mutations.
-
-    The tree integrity tests cover every real schema and supplement.
-    ``ARTEFACTS`` and ``INDEX`` are both patched
-    (``INDEX`` is derived from ``ARTEFACTS`` at import), and so are
-    ``CURRENT_SCHEMA_VERSIONS``, the registry lookup (from which the release
-    lineages derive) and the lineage labels, so nothing reads or writes the
-    tree. The map and the registry hold the copied release (and the
-    pre-schema exceptions) only and ``pending`` starts empty, so a release
-    PR's own entries in the tree do not leak in.
-    """
-    copied = tmp_path / "artefacts"
-    lineage, release = _newest_frozen(freezer.ARTEFACTS)
-    leaf = copied / lineage / release
-    leaf.mkdir(parents=True)
-    shutil.copyfile(
-        freezer.ARTEFACTS / lineage / release / "manifest.json", leaf / "manifest.json"
-    )
-    release_lineage = {
-        leaf.name: leaf.parent.name for leaf in copied.glob("*/*") if leaf.is_dir()
-    }
-    current = {
-        release: freezer.CURRENT_SCHEMA_VERSIONS[release] for release in release_lineage
-    }
-    labels = [*freezer.lineage_labels(), NEW_LINEAGE, DEV_LINEAGE]
-    monkeypatch.setattr(freezer, "ARTEFACTS", copied)
-    monkeypatch.setattr(freezer, "INDEX", copied / "index.json")
-    monkeypatch.setattr(freezer, "CURRENT_SCHEMA_VERSIONS", current)
-    REGISTRY.clear()
-    REGISTRY.update(dict.fromkeys(freezer.PRE_SCHEMA_RELEASES))
-    REGISTRY.update(release_lineage)
-    monkeypatch.setattr(freezer, "registry_entries", lambda: dict(REGISTRY))
-    monkeypatch.setattr(freezer, "lineage_labels", lambda: list(labels))
-    # Retain both the overwritten field and June's non-schema default target.
-    default = {"DOI": "test doi", "ID": "test id", "desc": None}
-    _replace_isolated_schema(copied, {
-        "title": "SUEWSConfig",
-        "type": "object",
-        "additionalProperties": False,
-        "properties": {"physics": {"$ref": "#/$defs/ModelPhysics"}},
-        "$defs": {
-            "ModelPhysics": {
-                "type": "object",
-                "additionalProperties": False,
-                "properties": {"stebbs": {"type": "boolean"}},
-            },
-            "Conductance": {
-                "type": "object",
-                "additionalProperties": False,
-                "properties": {"ref": {"default": default}},
-            },
-        },
-    })
-    assert release_lineage == {release: lineage}
-    return copied
-
-
-def _add_release(tag: str = NEW_RELEASE, lineage: str = NEW_LINEAGE) -> None:
-    """Add a release as a release PR does: registry and CURRENT_SCHEMA_VERSIONS."""
-    REGISTRY[tag] = lineage
-    freezer.CURRENT_SCHEMA_VERSIONS[tag] = lineage
-
-
-def _write_index(pending: list[str]) -> None:
-    freezer.INDEX.write_bytes(freezer.dump_json(freezer.build_index(pending)))
-
-
-def _snapshot(root: Path) -> dict[str, bytes | None]:
-    """Every file's bytes and every directory (as ``None``) under ``root``."""
-    return {
-        str(path.relative_to(root)): path.read_bytes() if path.is_file() else None
-        for path in sorted(root.rglob("*"))
-    }
-
-
-def test_newest_release_orders_calver_and_hotfix_tags(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    releases = {"2026.6.5": "2026.5", "2026.10.2": "2026.10", "2026.9.30": "2026.9"}
-    monkeypatch.setattr(freezer, "release_lineages", lambda: dict(releases))
-    assert freezer.newest_release() == "2026.10.2"
-    releases["2026.10.2.1"] = "2026.10"
-    assert freezer.newest_release() == "2026.10.2.1"
-
-
-def _newest_frozen(root: Path) -> tuple[str, str]:
-    """Return ``(lineage, release)`` of the newest leaf on disk."""
-    leaf = max(
-        (p for p in root.glob("*/*") if p.is_dir()),
-        key=lambda p: freezer.release_key(p.name),
-    )
-    return leaf.parent.name, leaf.name
-
-
-def test_check_accepts_the_newest_release_pending(isolated: Path) -> None:
-    _add_release()
-    _write_index([NEW_RELEASE])
-    assert freezer.check() == []
-
-
-def test_check_fails_when_a_release_has_no_artefact_and_no_pending_entry(
-    isolated: Path,
-) -> None:
-    _add_release()
-    _write_index([])
-    assert freezer.check() == [
-        f"release {NEW_RELEASE} has neither an artefact under {NEW_LINEAGE}/ "
-        "nor a pending entry"
-    ]
-
-
-def test_check_and_freeze_refuse_a_development_lineage(isolated: Path) -> None:
-    dev = DEV_LINEAGE
-    _add_release(NEW_RELEASE, dev)
-    _write_index([NEW_RELEASE])
-    assert freezer.check() == [
-        f"release {NEW_RELEASE}: lineage label {dev!r} is a development label, "
-        "not a released one (YYYY.M)"
-    ]
-    with pytest.raises(freezer.FreezeFailure, match="development labels"):
-        freezer.release_lineage(NEW_RELEASE)
-
-
-def test_install_refuses_a_wheel_whose_sha256_differs_from_pypi(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # PyPI lists one digest, the download has another: refused before install.
-    work = tmp_path / "work"
-    python = work / f"venv-{NEW_RELEASE}" / "bin" / "python"
-    python.parent.mkdir(parents=True)
-    python.write_text("", encoding="utf-8")
-    wheel = f"supy-{NEW_RELEASE}-cp312-abi3-manylinux_2_28_x86_64.whl"
-    installs = []
-
-    def run(command, **kwargs):
-        if "install" in command:
-            installs.append(command)
-        stdout = "cp312-abi3-manylinux_2_28_x86_64\n"
-        return freezer.subprocess.CompletedProcess(command, 0, stdout=stdout)
-
-    class Download:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc):
-            return False
-
-        def read(self):
-            return b"not the published wheel"
-
-    monkeypatch.setattr(freezer.subprocess, "run", run)
-    monkeypatch.setattr(
-        freezer.urllib.request, "urlopen", lambda url, timeout: Download()
-    )
-    release = {
-        "files": [
-            {
-                "filename": wheel,
-                "sha256": hashlib.sha256(b"the published wheel").hexdigest(),
-                "upload_time": "2026-12-01T00:00:00Z",
-                "url": f"https://files.example/{wheel}",
-            }
-        ],
-        "exclude_newer": "2026-12-01T01:00:00Z",
-    }
-    with pytest.raises(freezer.FreezeFailure, match="sha256 does not match PyPI"):
-        freezer.install_release(NEW_RELEASE, work, release)
-    # Only the packaging helper was installed, never the wheel.
-    assert all(str(work / "wheels" / wheel) not in c for c in installs)
-
-
-@pytest.mark.parametrize("differ", ["bytes", "bases"])
-def test_export_refuses_two_runs_that_differ(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, differ: str
-) -> None:
-    runs = []
-
-    def run(command, **kwargs):
-        runs.append(command)
-        schema = Path(command[command.index("--schema") + 1])
-        out = Path(command[command.index("--out") + 1])
-        schema.write_bytes(b'{"run":%d}\n' % (len(runs) if differ == "bytes" else 0))
-        bases = {"A": [f"B{len(runs)}" if differ == "bases" else "B"]}
-        out.write_text(json.dumps({"bases": bases}), encoding="utf-8")
-        return freezer.subprocess.CompletedProcess(command, 0, stdout="", stderr="")
-
-    monkeypatch.setattr(freezer.subprocess, "run", run)
-    with pytest.raises(freezer.FreezeFailure, match=f"gave different {differ}"):
-        freezer.export(tmp_path / "python")
-    assert len(runs) == 2
-
-
-@pytest.mark.parametrize(
-    ("record", "message"),
-    [
-        (
-            {"package_version": "9999.1.0", "current_schema_version": NEW_LINEAGE},
-            "environment has supy 9999.1.0",
-        ),
-        (
-            {"package_version": NEW_RELEASE, "current_schema_version": "0.1"},
-            f"supy {NEW_RELEASE} carries CURRENT_SCHEMA_VERSION '0.1', "
-            f"expected '{NEW_LINEAGE}'",
-        ),
-    ],
-    ids=["package version", "CURRENT_SCHEMA_VERSION"],
-)
-def test_prepare_refuses_an_environment_that_is_not_the_release(
-    isolated: Path, tmp_path: Path, monkeypatch, record: dict, message: str
-) -> None:
-    _add_release()
-    monkeypatch.setattr(
-        freezer,
-        "pypi_release",
-        lambda version: {"files": [], "exclude_newer": "2026-12-01T00:00:00Z"},
-    )
-    monkeypatch.setattr(
-        freezer,
-        "install_release",
-        lambda version, work, release: (
-            tmp_path / "python",
-            {"filename": "supy-fake.whl", "sha256": "0" * 64},
-        ),
-    )
-    monkeypatch.setattr(freezer, "release_source", _stub_release_source)
-    monkeypatch.setattr(freezer, "export", lambda python: (b"{}\n", record))
-    with pytest.raises(freezer.FreezeFailure, match=re.escape(message)):
-        freezer.prepare_release(NEW_RELEASE, tmp_path / "work")
-
-
-def test_check_fails_when_pending_holds_an_older_release(isolated: Path) -> None:
-    _add_release()
-    lineage, older = _newest_frozen(isolated)
-    shutil.rmtree(isolated / lineage / older)
-    _write_index([older, NEW_RELEASE])
-    assert freezer.check() == [
-        f"pending holds {older}, which is not the newest formal release ({NEW_RELEASE})"
-    ]
-
-
-def test_check_fails_when_a_pending_release_has_an_artefact(isolated: Path) -> None:
-    _, newest = _newest_frozen(isolated)
-    _write_index([newest])
-    assert freezer.check() == [
-        f"release {newest} is pending but already has an artefact"
-    ]
-
-
-def test_check_reports_a_malformed_pending_entry(isolated: Path) -> None:
-    index = json.loads(freezer.INDEX.read_text(encoding="utf-8"))
-    index["pending"] = ["not-a-tag"]
-    freezer.INDEX.write_bytes(freezer.dump_json(index))
-    assert freezer.check() == [
-        "artefacts/index.json: pending holds entries that are not release tags: "
-        "['not-a-tag']",
-        "artefacts/index.json does not match the leaves on disk",
-    ]
-
-
-def test_check_fails_for_a_registry_release_with_no_schema_version(
-    isolated: Path,
-) -> None:
-    # A newer release in the registry with schema_version null, no leaf and
-    # no pending entry: outside PRE_SCHEMA_RELEASES it must have a schema.
-    REGISTRY[NEW_RELEASE] = None
-    assert freezer.check() == [
-        f"release {NEW_RELEASE} has no schema_version in registry.yaml; give it "
-        "one, or list it in PRE_SCHEMA_RELEASES"
-    ]
-
-
-def test_check_fails_for_a_pending_release_missing_from_the_maps(
-    isolated: Path,
-) -> None:
-    # A pending release whose lineage is unknown and which has no
-    # CURRENT_SCHEMA_VERSIONS entry.
-    REGISTRY[NEW_RELEASE] = "9998.1"
-    _write_index([NEW_RELEASE])
-    assert freezer.check() == [
-        "registry.yaml and CURRENT_SCHEMA_VERSIONS name different formal "
-        f"releases: ['{NEW_RELEASE}']",
-        f"release {NEW_RELEASE}: lineage label '9998.1' is not in SCHEMA_VERSIONS",
-        f"pending release {NEW_RELEASE} is not in CURRENT_SCHEMA_VERSIONS",
-    ]
-
-
-def test_check_fails_for_a_pending_tag_in_neither_map(isolated: Path) -> None:
-    _, newest = _newest_frozen(isolated)
-    _write_index([NEW_RELEASE])
-    assert freezer.check() == [
-        f"pending release {NEW_RELEASE} is not in registry.yaml or "
-        "CURRENT_SCHEMA_VERSIONS",
-        f"pending holds {NEW_RELEASE}, which is not the newest formal release "
-        f"({newest})",
-    ]
-
-
-def test_check_fails_for_stale_pre_schema_exceptions(isolated: Path) -> None:
-    del REGISTRY["2016a"]
-    REGISTRY["2025.7.6"] = "2025.7"
-    assert freezer.check() == [
-        "pre-schema release 2016a (PRE_SCHEMA_RELEASES) is not in registry.yaml",
-        "pre-schema release 2025.7.6 has schema_version '2025.7' in registry.yaml",
-    ]
-
-
-def test_check_reports_an_unhandled_form_in_a_leaf(isolated: Path) -> None:
-    lineage, release = _newest_frozen(isolated)
-    leaf = isolated / lineage / release
-    schema = json.loads((leaf / "schema.json").read_bytes())
-    schema["not"] = 3
-    data = freezer.inner.canonical_bytes(schema)
-    (leaf / "schema.json").write_bytes(data)
-    manifest = json.loads((leaf / "manifest.json").read_bytes())
-    manifest["files"]["schema.json"] = freezer.digest_bytes(data)
-    (leaf / "manifest.json").write_bytes(freezer.dump_json(manifest))
-    _write_index([])
-    assert freezer.check() == [
-        f"{lineage}/{release}/schema.json: #/not has a form the walker does not "
-        "handle (int; expected schema)"
-    ]
-
-
-def _unsafe_branch_schema(keyword: str, referenced: bool) -> dict:
-    """Return compositions whose naive closure reverses acceptance of a and b."""
-    branch = {"type": "object", "properties": {"b": {}}, "required": ["b"]}
-    definitions = {}
-    if keyword == "oneOf":
-        branch["properties"]["a"] = {}
-        branch["required"] = ["a", "b"]
-    if referenced:
-        definitions = {"$defs": {"Alias": {"$ref": "#/$defs/Branch"}, "Branch": branch}}
-        branch = {"$ref": "#/$defs/Alias"}
-    parent = {"type": "object", "properties": {"a": {}}, "required": ["a"]}
-    if keyword == "oneOf":
-        if referenced:
-            definitions["$defs"]["Parent"] = parent
-            parent = {"$ref": "#/$defs/Parent"}
-        return {**definitions, "oneOf": [parent, branch]}
-    if keyword == "anyOf":
-        return {**definitions, **parent, "anyOf": [branch]}
-    return {**definitions, **parent, "if": keyword == "then", keyword: branch}
-
-
-BRANCH_CASES = [
-    pytest.param(
-        keyword, referenced, id=f"{keyword}-{'ref-chain' if referenced else 'inline'}"
-    )
-    for keyword in ("oneOf", "anyOf", "then", "else")
-    for referenced in (False, True)
-]
-
-
-@pytest.mark.parametrize(("keyword", "referenced"), BRANCH_CASES)
-def test_branch_closure_changes_acceptance(keyword: str, referenced: bool) -> None:
-    schema = _unsafe_branch_schema(keyword, referenced)
-    instance = {"a": 1, "b": 2}
-    # This deliberately models the old, unsafe closure to pin the semantic
-    # counterexample independently of the new guard's diagnostic.
-    closed = json.loads(json.dumps(schema))
-    for node, _ in freezer.inner._walk(closed, "#"):
-        if node.get("type") == "object" and "properties" in node:
-            node["additionalProperties"] = False
-    assert Draft7Validator(schema).is_valid(instance) is (keyword != "oneOf")
-    assert Draft7Validator(closed).is_valid(instance) is (keyword == "oneOf")
-
-
-UNSAFE_BRANCH_SCHEMAS = [
-    pytest.param(
-        _unsafe_branch_schema(keyword, referenced),
-        "under oneOf,"
-        if keyword == "oneOf"
-        else f"unsafe object composition ({keyword})",
-        id=f"{keyword}-{'ref-chain' if referenced else 'inline'}",
-    )
-    for keyword in ("oneOf", "anyOf", "then", "else")
-    for referenced in (False, True)
-]
-
-
-def _unsafe_dependency_schema(keyword: str, referenced: bool, parent: bool) -> dict:
-    """A dependency whose independent closure rejects a valid trigger key."""
-    branch = {"type": "object", "properties": {"b": {}}, "required": ["b"]}
-    schema = {}
-    if referenced:
-        schema["$defs"] = {"Alias": {"$ref": "#/$defs/Branch"}, "Branch": branch}
-        branch = {"$ref": "#/$defs/Alias"}
-    if parent:
-        schema.update(type="object", properties={"a": {}}, required=["a"])
-    schema[keyword] = {"a": branch}
-    return schema
-
-
-DEPENDENCY_CASES = [
-    (keyword, referenced, parent)
-    for keyword in ("dependencies", "dependentSchemas")
-    for referenced in (False, True)
-    for parent in (False, True)
-]
-
-
-@pytest.mark.parametrize(("keyword", "referenced", "parent"), DEPENDENCY_CASES)
-def test_dependency_closure_changes_acceptance(keyword, referenced, parent) -> None:
-    schema = _unsafe_dependency_schema(keyword, referenced, parent)
-    closed = json.loads(json.dumps(schema))
-    for node, _ in freezer.inner._walk(closed, "#"):
-        if node.get("type") == "object" and "properties" in node:
-            node["additionalProperties"] = False
-    validators = (
-        (Draft7Validator,)
-        if keyword == "dependencies"
-        else (Draft201909Validator, Draft202012Validator)
-    )
-    for validator in validators:
-        assert validator(schema).is_valid({"a": 1, "b": 2})
-        assert not validator(closed).is_valid({"a": 1, "b": 2})
-
-
-def test_property_name_dependencies_remain_closable() -> None:
-    schema = {
-        "type": "object",
-        "properties": {"a": {}, "b": {}},
-        "dependencies": {"a": ["b"]},
-    }
-    closed, opened = freezer.inner.close_schema(schema)
-    assert opened == ["#"]
-    assert closed == {**schema, "additionalProperties": False}
-    freezer.inner.validate_structure(closed)
-    freezer.inner.require_closed(closed)
-    validator = Draft7Validator(closed)
-    assert validator.is_valid({"a": 1, "b": 2})
-    assert not validator.is_valid({"a": 1})
-    assert not validator.is_valid({"a": 1, "b": 2, "extra": 3})
-
-
-UNSAFE_DEPENDENCY_SCHEMAS = [
-    pytest.param(
-        _unsafe_dependency_schema(keyword, referenced, parent),
-        f"under {keyword},",
-        id=f"{keyword}-ref-{referenced}-parent-{parent}",
-    )
-    for keyword, referenced, parent in DEPENDENCY_CASES
-]
-
-
-UNSAFE_SCHEMAS = [
-    pytest.param(
-        {
-            "$defs": {"Open": OPEN},
-            keyword: (
-                {"a": {"$ref": "#/$defs/Open"}}
-                if keyword in {"dependencies", "dependentSchemas"}
-                else {"$ref": "#/$defs/Open"}
-            ),
-        },
-        f"under {keyword},",
-        id=f"{keyword}-ref",
-    )
-    for keyword in freezer.inner.NOT_CLOSABLE_UNDER
-] + [
-    pytest.param(
-        {
-            "$defs": {
-                "Alias": {"$ref": "#/$defs/a~1b~0c"},
-                "a/b~c": {**OPEN, "properties": {"next": {"$ref": "#/$defs/Alias"}}},
-            },
-            "not": {"$ref": "#/$defs/Alias"},
-        },
-        "under not,",
-        id="not-ref-chain-cycle-escaped-pointer",
-    ),
-    pytest.param(
-        {"allOf": [OPEN, {"type": "object", "properties": {"b": {}}}]},
-        "unsafe object composition",
-        id="allOf-separate-properties",
-    ),
-    pytest.param(
-        {
-            "$defs": {"A": OPEN, "B": {"$ref": "#/$defs/A"}},
-            "allOf": [{"$ref": "#/$defs/B"}, {"properties": {"b": {}}}],
-        },
-        "unsafe object composition",
-        id="allOf-ref-chain",
-    ),
-    pytest.param(
-        {**OPEN, "$defs": {"A": OPEN}, "allOf": [{"$ref": "#/$defs/A"}]},
-        "unsafe object composition",
-        id="allOf-parent-properties",
-    ),
-    pytest.param(
-        {"allOf": [{"allOf": [OPEN]}, {"properties": {"b": {}}}]},
-        "unsafe object composition",
-        id="nested-allOf",
-    ),
-]
-
-
-@pytest.mark.parametrize(
-    ("schema", "message"),
-    UNSAFE_SCHEMAS + UNSAFE_BRANCH_SCHEMAS + UNSAFE_DEPENDENCY_SCHEMAS,
-)
-@pytest.mark.parametrize("already_closed", [False, True])
-def test_closing_and_check_refuse_unsafe_structure(
-    isolated: Path, schema, message: str, already_closed: bool, capsys
-) -> None:
-    schema = json.loads(json.dumps(schema))
-    if already_closed:
-        for node, _ in freezer.inner._walk(schema, "#"):
-            if "properties" in node:
-                node["additionalProperties"] = False
-    for guard in (
-        freezer.inner.close_schema,
-        freezer.inner.validate_structure,
-        freezer.inner.require_closed,
-        freezer.inner.unclosed_objects,
-    ):
-        with pytest.raises(freezer.inner.UnhandledSchemaForm, match=re.escape(message)):
-            guard(schema)
-    _replace_isolated_schema(isolated, schema)
-    problems = freezer.check()
-    assert len(problems) == 1
-    assert message in problems[0]
-    assert freezer.main(["--check"]) == 1
-    assert capsys.readouterr().err == f"FAIL {problems[0]}\n"
-
-
-def test_safe_recursive_ref_and_single_allOf_remain_closable() -> None:
-    schema = {
-        "$defs": {
-            "Node": {
-                "type": "object",
-                "properties": {"next": {"$ref": "#/$defs/Node"}},
-            },
-            "Cycle": {"$ref": "#/$defs/Cycle"},
-        },
-        "allOf": [{"$ref": "#/$defs/Node"}],
-        "not": {"$ref": "#/$defs/Cycle"},
-    }
-    closed, _ = freezer.inner.close_schema(schema)
-    assert closed["$defs"]["Node"]["additionalProperties"] is False
-    assert freezer.inner.unclosed_objects(closed) == []
-
-
-@pytest.mark.parametrize("keyword", ["oneOf", "anyOf", "then", "else"])
-def test_branch_ref_cycles_terminate(keyword: str) -> None:
-    schema = {
-        "$defs": {"Cycle": {"$ref": "#/$defs/Cycle"}},
-        keyword: [{"$ref": "#/$defs/Cycle"}]
-        if keyword in {"oneOf", "anyOf"}
-        else {"$ref": "#/$defs/Cycle"},
-    }
-    if keyword != "oneOf":
-        schema.update(OPEN)
-    closed, _ = freezer.inner.close_schema(schema)
-    assert freezer.inner.unclosed_objects(closed) == []
-
-
-def test_scalar_oneOf_remains_closable() -> None:
-    schema = {"oneOf": [{"type": "string"}, {"type": "number"}]}
-    closed, opened = freezer.inner.close_schema(schema)
-    assert closed == schema
-    assert opened == []
-
-
-def test_closing_committed_schemas_preserves_every_byte() -> None:
-    for path in sorted(freezer.ARTEFACTS.rglob("schema.json")):
-        data = path.read_bytes()
-        closed, opened = freezer.inner.close_schema(json.loads(data))
-        assert opened == []
-        assert freezer.inner.unclosed_objects(closed) == []
-        assert freezer.inner.canonical_bytes(closed) == data
-
-
-@pytest.mark.parametrize(
-    "manifest_bytes",
-    [b"not json\n", b'{\n "label": "2026.5"\n}\n', b'{\n "files": []\n}\n'],
-    ids=["not JSON", "no files", "files not an object"],
-)
-def test_check_reports_a_damaged_manifest_as_a_fail_line(
-    isolated: Path, capsys, manifest_bytes: bytes
-) -> None:
-    lineage, release = _newest_frozen(isolated)
-    (isolated / lineage / release / "manifest.json").write_bytes(manifest_bytes)
-    _write_index([])
-    problem = (
-        f"{lineage}/{release}/manifest.json is not a JSON object with a "
-        "schema.json digest under files"
-    )
-    # The standalone supplement check also needs the manifest digest.
-    assert freezer.main(["--check"]) == 1
-    assert capsys.readouterr().err == (
-        f"FAIL {problem}\n"
-        f"FAIL input_forms/{release}.json: missing or invalid schema.json digest in manifest.json\n"
-    )
-
-
-def test_check_reports_a_schema_that_is_not_json(isolated: Path) -> None:
-    lineage, release = _newest_frozen(isolated)
-    leaf = isolated / lineage / release
-    (leaf / "schema.json").write_bytes(b"{\n")
-    manifest = json.loads((leaf / "manifest.json").read_bytes())
-    manifest["files"]["schema.json"] = freezer.digest_bytes(b"{\n")
-    (leaf / "manifest.json").write_bytes(freezer.dump_json(manifest))
-    _write_index([])
-    assert freezer.check() == [f"{lineage}/{release}/schema.json is not a JSON object"]
-
-
-def _newest_leaf(root: Path) -> tuple[str, str, Path]:
-    lineage, release = _newest_frozen(root)
-    return lineage, release, root / lineage / release
-
-
-def test_check_reports_a_schema_whose_digest_differs_from_its_manifest(
-    isolated: Path,
-) -> None:
-    lineage, release, leaf = _newest_leaf(isolated)
-    schema = json.loads((leaf / "schema.json").read_bytes())
-    schema["title"] = "edited after freezing"
-    (leaf / "schema.json").write_bytes(freezer.inner.canonical_bytes(schema))
-    assert freezer.check() == [f"{lineage}/{release}/schema.json: digest mismatch"]
-
-
-@pytest.mark.parametrize("target", ["schema.json", "manifest.json", "index.json"])
-def test_check_reports_a_file_that_is_not_canonical(
-    isolated: Path, target: str
-) -> None:
-    # Same content, other bytes, every digest consistent with them.
-    lineage, release, leaf = _newest_leaf(isolated)
-    if target == "index.json":
-        index = json.loads(freezer.INDEX.read_bytes())
-        freezer.INDEX.write_bytes(json.dumps(index).encode("ascii"))
-        expected = "artefacts/index.json is not in canonical form"
-    else:
-        manifest = json.loads((leaf / "manifest.json").read_bytes())
-        if target == "schema.json":
-            schema = json.loads((leaf / "schema.json").read_bytes())
-            data = json.dumps(schema, indent=1, sort_keys=True).encode("ascii")
-            (leaf / "schema.json").write_bytes(data)
-            manifest["files"]["schema.json"] = freezer.digest_bytes(data)
-            manifest_bytes = freezer.dump_json(manifest)
-        else:
-            manifest_bytes = json.dumps(manifest, sort_keys=True).encode("ascii")
-        (leaf / "manifest.json").write_bytes(manifest_bytes)
-        _write_index([])
-        expected = f"{lineage}/{release}/{target} is not canonical"
-    assert freezer.check() == [expected]
-
-
-def test_check_reports_a_manifest_with_another_current_schema_version(
-    isolated: Path,
-) -> None:
-    lineage, release, leaf = _newest_leaf(isolated)
-    manifest = json.loads((leaf / "manifest.json").read_bytes())
-    manifest["current_schema_version"] = "0.1"
-    (leaf / "manifest.json").write_bytes(freezer.dump_json(manifest))
-    _write_index([])
-    expected = freezer.CURRENT_SCHEMA_VERSIONS[release]
-    assert expected != "0.1"
-    assert freezer.check() == [
-        f"{lineage}/{release}: current_schema_version '0.1' is not {expected!r}"
-    ]
-
-
-@pytest.mark.parametrize("name", freezer.LEAF_FILES)
-def test_check_reports_a_leaf_with_a_file_missing(isolated: Path, name: str) -> None:
-    lineage, release, leaf = _newest_leaf(isolated)
-    (leaf / name).unlink()
-    _write_index([])
-    assert freezer.check() == [f"{lineage}/{release}: missing {name}"]
-
-
-def test_check_reports_a_leaf_for_a_release_not_in_the_registry(
-    isolated: Path,
-) -> None:
-    _, _, leaf = _newest_leaf(isolated)
-    shutil.copytree(leaf, isolated / NEW_LINEAGE / NEW_RELEASE)
-    _write_index([])
-    assert freezer.check() == [
-        f"{NEW_LINEAGE}/{NEW_RELEASE} is not a formal release with that "
-        "schema_version in registry.yaml"
-    ]
-
-
-def test_model_bases_keys_generic_parametrisations_by_class_name() -> None:
-    pydantic = pytest.importorskip(
-        "pydantic", reason="model_bases walks pydantic models"
-    )
+def test_model_bases_names_models_by_class() -> None:
     T = typing.TypeVar("T")
 
     class Ref(pydantic.BaseModel, typing.Generic[T]):
@@ -1017,9 +400,9 @@ def test_model_bases_keys_generic_parametrisations_by_class_name() -> None:
 
     class Config(Section):
         a: Ref[float]
-        b: list[Ref[int]] = []
+        b: list[Ref[int]] | None = None
 
-    assert freezer.inner.model_bases(Config) == {
+    assert inner.model_bases(Config) == {
         "Config": ["Section"],
         "Ref[float]": ["Ref"],
         "Ref[int]": ["Ref"],
@@ -1027,78 +410,1258 @@ def test_model_bases_keys_generic_parametrisations_by_class_name() -> None:
 
 
 def test_model_bases_refuses_two_models_with_one_class_name() -> None:
-    pydantic = pytest.importorskip(
-        "pydantic", reason="model_bases walks pydantic models"
-    )
-
-    def make():
+    def twin():
         class Twin(pydantic.BaseModel):
             x: int = 0
 
         return Twin
 
-    first, second = make(), make()
+    first, second = twin(), twin()
 
     class Config(pydantic.BaseModel):
         a: first | None = None
-        b: list[second] = []
+        b: list[second] | None = None
 
-    with pytest.raises(ValueError, match="share a class name.*'Twin'"):
-        freezer.inner.model_bases(Config)
+    with pytest.raises(ValueError, match=r"share a class name.*'Twin'"):
+        inner.model_bases(Config)
 
 
-def test_check_reports_a_malformed_bases_map(isolated: Path) -> None:
-    lineage, release = _newest_frozen(isolated)
-    leaf = isolated / lineage / release
-    manifest = json.loads((leaf / "manifest.json").read_bytes())
-    manifest["bases"] = {"Loose": "Section"}
-    (leaf / "manifest.json").write_bytes(freezer.dump_json(manifest))
-    _write_index([])
-    assert freezer.check() == [
-        f"{lineage}/{release}/manifest.json: bases is not a map of model "
-        "name -> [base model names]"
-    ]
+# ---------------------------------------------------------------------------
+# Local references
+# ---------------------------------------------------------------------------
+
+NO_FORMS = {"properties": {}, "exclusive": {}, "alternatives": {}, "bookkeeping": {}}
+NAMES = ("A", "%", "a/b", "bad~2name", "bad%ZZname")
+REFERENCES = {
+    "title": "References",
+    "type": "object",
+    "additionalProperties": False,
+    "$defs": {
+        **{name: {"const": name} for name in NAMES},
+        "choices": {
+            "anyOf": [{"const": "first"}, {"const": "second"}],
+            "const": {},
+            "enum": [{}],
+            "examples": [{}],
+            "title": "Choices",
+        },
+    },
+}
+
+
+def _with_probe(probe: dict) -> dict:
+    return {**REFERENCES, "$defs": {**REFERENCES["$defs"], "probe": probe}}
 
 
 @pytest.mark.parametrize(
-    ("key", "value"), [("label", "2025.10"), ("release", "2025.10.15")]
+    ("ref", "accepted"),
+    [
+        ("#", [{}]),
+        ("#/additionalProperties", []),
+        ("#/$defs/%41", ["A"]),
+        ("#%2F$defs%2FA", ["A"]),
+        ("#/$defs/%25", ["%"]),
+        ("#/$defs/a~1b", ["a/b"]),
+        ("#/$defs/bad~02name", ["bad~2name"]),
+        ("#/$defs/choices/anyOf/1", ["second"]),
+    ],
 )
-def test_check_reports_a_manifest_that_names_another_leaf(
-    isolated: Path, key: str, value: str
+def test_a_reference_reaches_the_schema_that_it_names(ref, accepted) -> None:
+    """The walker accepts it, and jsonschema then reads the same schema."""
+    document = _with_probe({"$ref": ref})
+    frozen_schema.check_local_refs(document)
+    document = frozen_schema.assemble_input_schema(document, NO_FORMS)
+    frozen_schema.check_local_refs(document)
+    probe = Draft202012Validator(document).evolve(schema=document["$defs"]["probe"])
+    values = [*NAMES, "first", "second", {}]
+    assert [value for value in values if probe.is_valid(value)] == accepted
+
+
+NOT_A_SCHEMA = "does not target a schema location"
+
+
+@pytest.mark.parametrize(
+    ("probe", "message"),
+    [
+        *[
+            pytest.param({"$ref": ref}, message, id=ref)
+            for ref, message in (
+                ("#/$defs/Absent", "unresolved local $ref"),
+                ("#/$defs/a%2Fb", "unresolved local $ref"),
+                ("#/$defs/choices/anyOf/2", "unresolved local $ref"),
+                ("#/$defs/choices/anyOf/-1", "unresolved local $ref"),
+                ("#/$defs/choices/anyOf/+1", "unresolved local $ref"),
+                ("#/$defs/choices/anyOf/01", "unresolved local $ref"),
+                ("#/title", NOT_A_SCHEMA),
+                ("#/$defs/choices/title", NOT_A_SCHEMA),
+                ("#/$defs/choices/const", NOT_A_SCHEMA),
+                ("#/$defs/choices/enum/0", NOT_A_SCHEMA),
+                ("#/$defs/choices/examples/0", NOT_A_SCHEMA),
+                ("#/$defs/bad~2name", "malformed JSON Pointer escape"),
+                ("#/$defs/bad%ZZname", "malformed percent escape"),
+                ("#/$defs/%FF", "invalid UTF-8"),
+                ("#Anchor", "unsupported $ref '#Anchor'"),
+                (
+                    "https://example.invalid/schema.json",
+                    "unsupported $ref 'https://example.invalid/schema.json'",
+                ),
+            )
+        ],
+        *[
+            pytest.param(probe, f"unsupported {next(iter(probe))} in input schema")
+            for probe in (
+                {"$id": "urn:example:inner", "$ref": "#/$defs/A"},
+                {"$anchor": "meta"},
+                {"$dynamicAnchor": "meta"},
+                {"$dynamicRef": "#meta"},
+                {"$recursiveAnchor": True},
+                {"$recursiveRef": "#"},
+            )
+        ],
+        pytest.param(
+            {"default": {"$ref": "#"}}, "outside a schema location", id="in a default"
+        ),
+        pytest.param(
+            {"not": {"$ref": "#"}, "default": {"$ref": "#"}, "if": {"$ref": "#"}},
+            "outside a schema location",
+            id="in a default between two good ones",
+        ),
+        pytest.param(
+            {"anyOf": [{"$ref": "#"}, {"$ref": "#/$defs/Absent"}, {"$ref": "#"}]},
+            "unresolved local $ref",
+            id="between two good ones",
+        ),
+    ],
+)
+def test_a_reference_that_cannot_be_followed_is_refused(probe, message) -> None:
+    with pytest.raises(ValueError, match=re.escape(message)):
+        frozen_schema.check_local_refs(_with_probe(probe))
+
+
+# ---------------------------------------------------------------------------
+# A small artefact tree
+# ---------------------------------------------------------------------------
+
+LINEAGE, RELEASE = "2026.1", "2026.1.1"
+NEW_LINEAGE, NEW_RELEASE = "2026.2", "2026.2.1"
+DEV_LINEAGE = "2026.2.dev1"
+LEAF, NEW_LEAF = f"{LINEAGE}/{RELEASE}", f"{NEW_LINEAGE}/{NEW_RELEASE}"
+FORMS_INDEX = "input_forms/index.json"
+FORMS = f"input_forms/{RELEASE}.json"
+NO_DIGEST = "sha256:" + "0" * 64
+
+SOURCE = {"commit": "a" * 40, "evidence": "wheel-commit-hash"}
+SCHEMA = {
+    **CLOSED,
+    "$defs": {
+        "ModelPhysics": {**CLOSED, "properties": {"stebbs": {"type": "boolean"}}},
+        # Not a selector, so it needs no rule in a supplement.
+        "Mixed": {"enum": ["a", 1, None]},
+    },
+}
+MANIFEST = {
+    "bases": {"ModelPhysics": ["Section"]},
+    "opened_before_closing": ["#"],
+    "python": "3.12.0",
+    "pydantic": "2.0.0",
+    "pydantic_core": "2.1.0",
+    "package": {
+        "wheel": "supy.whl",
+        "wheel_sha256": "0" * 64,
+        "exclude_newer": "2026-01-01T00:00:00Z",
+    },
+    "source": SOURCE,
+}
+SUPPLEMENT = {
+    **NO_FORMS,
+    "rules": {
+        "version": 1,
+        "inventory": {},
+        "enums": {},
+        "profiles": {},
+        "timezone": None,
+        "nonnull": {},
+        "folds": {},
+    },
+}
+
+
+def _read(path: Path):
+    return json.loads(path.read_bytes())
+
+
+def _edit(path: Path, change) -> None:
+    """Apply ``change`` to the JSON value in ``path``; write it in canonical form."""
+    data = _read(path)
+    change(data)
+    path.write_bytes(freezer.dump_json(data))
+
+
+@dataclass
+class Tree:
+    """Artefacts that hold one release, and the registry that goes with them."""
+
+    root: Path
+    registry: dict[str, str | None]
+    current: dict[str, str]
+
+    @property
+    def leaf(self) -> Path:
+        return self.root / LEAF
+
+    def freeze(
+        self,
+        lineage: str = LINEAGE,
+        release: str = RELEASE,
+        schema: dict | bytes = SCHEMA,
+        **fields,
+    ) -> None:
+        """Write a leaf and its supplement; ``fields`` go into the manifest."""
+        data = schema if isinstance(schema, bytes) else inner.canonical_bytes(schema)
+        manifest = {
+            **MANIFEST,
+            "label": lineage,
+            "release": release,
+            "current_schema_version": lineage,
+            "files": {"schema.json": freezer.digest_bytes(data)},
+            **fields,
+        }
+        leaf = self.root / lineage / release
+        leaf.mkdir(parents=True, exist_ok=True)
+        (leaf / "schema.json").write_bytes(data)
+        (leaf / "manifest.json").write_bytes(freezer.dump_json(manifest))
+        self.supplement(release, manifest)
+
+    def supplement(self, release: str = RELEASE, manifest=None, **sections) -> None:
+        """Write a release's supplement; ``sections`` replace those of an empty one."""
+        manifest = manifest or _read(self.leaf / "manifest.json")
+        forms = {
+            **SUPPLEMENT,
+            "release": release,
+            "package": manifest["package"],
+            "schema_sha256": manifest["files"]["schema.json"],
+            **sections,
+        }
+        path = self.root / "input_forms" / f"{release}.json"
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(freezer.dump_json(forms))
+
+    def index(self, *pending: str) -> None:
+        """Write both indexes for the files on disk."""
+        index = freezer.build_index(list(pending))
+        (self.root / "index.json").write_bytes(freezer.dump_json(index))
+        forms = self.root / "input_forms"
+        digests = {
+            path.stem: freezer.digest_bytes(path.read_bytes())
+            for path in forms.glob("*.json")
+            if path.name != "index.json"
+        }
+        (forms / "index.json").write_bytes(freezer.dump_json(digests))
+
+    def announce(self, release: str = NEW_RELEASE, lineage: str = NEW_LINEAGE) -> None:
+        """Register a release, as the pull request that prepares it does."""
+        self.registry[release] = self.current[release] = lineage
+
+    def rename(self, lineage: str) -> None:
+        """Move the leaf to another lineage and change its label, nothing else."""
+        self.root.joinpath(lineage).mkdir(exist_ok=True)
+        shutil.move(self.leaf, self.root / lineage / RELEASE)
+        self.leaf.parent.rmdir()
+        manifest = self.root / lineage / RELEASE / "manifest.json"
+        _edit(manifest, lambda data: data.update(label=lineage))
+
+    def snapshot(self) -> dict[str, bytes | None]:
+        """Every file's bytes, and every directory as ``None``."""
+        return {
+            path.relative_to(self.root).as_posix(): (
+                path.read_bytes() if path.is_file() else None
+            )
+            for path in sorted(self.root.rglob("*"))
+        }
+
+
+@pytest.fixture
+def tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Tree:
+    """Point the freezer at a small tree and registry of its own."""
+    made = Tree(
+        tmp_path / "clone" / "artefacts",
+        registry={**dict.fromkeys(freezer.PRE_SCHEMA_RELEASES), RELEASE: LINEAGE},
+        current={RELEASE: LINEAGE},
+    )
+    for name, value in {
+        "REPO": made.root.parent,
+        "ARTEFACTS": made.root,
+        "INDEX": made.root / "index.json",
+        "CURRENT_SCHEMA_VERSIONS": made.current,
+        "registry_entries": lambda: dict(made.registry),
+        "lineage_labels": lambda: [LINEAGE, NEW_LINEAGE, DEV_LINEAGE],
+    }.items():
+        monkeypatch.setattr(freezer, name, value)
+    made.freeze()
+    made.index()
+    return made
+
+
+def _refuses(tree: Tree, capsys, *argv: str) -> str:
+    """Run a command that must refuse and write nothing; return its FAIL line."""
+    before = tree.snapshot()
+    capsys.readouterr()
+    assert freezer.main([*argv]) == 1
+    assert tree.snapshot() == before
+    (line,) = capsys.readouterr().err.splitlines()
+    assert line.startswith("FAIL ")
+    return line
+
+
+# ---------------------------------------------------------------------------
+# --check
+# ---------------------------------------------------------------------------
+
+
+def _rewrite(tree: Tree, name: str) -> None:
+    """Write a file of the leaf with spaces, every digest in step."""
+    data = json.dumps(_read(tree.leaf / name), indent=2).encode()
+    if name == "schema.json":
+        tree.freeze(schema=data)
+    else:
+        (tree.leaf / name).write_bytes(data)
+    tree.index()
+
+
+def _manifest(tree: Tree, **fields) -> None:
+    """Change fields of the manifest, every digest in step."""
+    _edit(tree.leaf / "manifest.json", lambda manifest: manifest.update(fields))
+    tree.index()
+
+
+def _manifest_without(tree: Tree, field: str) -> None:
+    """Take a field out of the manifest, every digest in step."""
+    _edit(tree.leaf / "manifest.json", lambda manifest: manifest.pop(field))
+    tree.index()
+
+
+def _pin(digest: str) -> None:
+    """Make the index record ``digest`` for the leaf."""
+    _edit(
+        freezer.INDEX,
+        lambda index: index["lineages"][LINEAGE].update({RELEASE: digest}),
+    )
+
+
+NO_FILES = (
+    f"{LEAF}/manifest.json is not a JSON object with a schema.json digest under files"
+)
+OUT_OF_STEP = "artefacts/index.json does not match the leaves on disk"
+
+# What is done to the tree -> every problem that --check then reports.
+CHECKS = {
+    "nothing": (lambda t: None, []),
+    # The index.
+    "no index": (lambda t: freezer.INDEX.unlink(), ["artefacts/index.json is missing"]),
+    "an index that is no object": (
+        lambda t: freezer.INDEX.write_bytes(b"[]\n"),
+        ["artefacts/index.json is not a JSON object"],
+    ),
+    "an index with spaces": (
+        lambda t: freezer.INDEX.write_bytes(json.dumps(_read(freezer.INDEX)).encode()),
+        ["artefacts/index.json is not in canonical form"],
+    ),
+    "another digest in the index": (lambda t: _pin(NO_DIGEST), [OUT_OF_STEP]),
+    "a pending entry that is no tag": (
+        lambda t: (
+            t.announce(),
+            _edit(
+                freezer.INDEX,
+                lambda index: index.update(pending=[NEW_RELEASE, "not-a-tag"]),
+            ),
+        ),
+        [
+            "artefacts/index.json: pending holds entries that are not release tags: "
+            "['not-a-tag']",
+            OUT_OF_STEP,
+        ],
+    ),
+    # Releases and the pending list.
+    "the newest release is pending": (
+        lambda t: (t.announce(), t.index(NEW_RELEASE)),
+        [],
+    ),
+    "a release is not pending": (
+        lambda t: (t.announce(), t.index()),
+        [
+            f"release {NEW_RELEASE} has neither an artefact under {NEW_LINEAGE}/ "
+            "nor a pending entry"
+        ],
+    ),
+    "an older release is pending": (
+        lambda t: (t.announce(), shutil.rmtree(t.leaf), t.index(RELEASE, NEW_RELEASE)),
+        [
+            f"pending holds {RELEASE}, which is not the newest formal release "
+            f"({NEW_RELEASE})"
+        ],
+    ),
+    "a frozen release is pending": (
+        lambda t: t.index(RELEASE),
+        [f"release {RELEASE} is pending but already has an artefact"],
+    ),
+    "a pending release that nothing names": (
+        lambda t: t.index(NEW_RELEASE),
+        [
+            f"pending release {NEW_RELEASE} is not in registry.yaml or "
+            "CURRENT_SCHEMA_VERSIONS",
+            f"pending holds {NEW_RELEASE}, which is not the newest formal release "
+            f"({RELEASE})",
+        ],
+    ),
+    # The registry and the two maps.
+    "a release without a schema version": (
+        lambda t: t.registry.update({NEW_RELEASE: None}),
+        [
+            f"release {NEW_RELEASE} has no schema_version in registry.yaml; give it "
+            "one, or list it in PRE_SCHEMA_RELEASES"
+        ],
+    ),
+    "a development lineage": (
+        lambda t: (t.announce(lineage=DEV_LINEAGE), t.index(NEW_RELEASE)),
+        [
+            f"release {NEW_RELEASE}: lineage label {DEV_LINEAGE!r} is a development "
+            "label, not a released one (YYYY.M)"
+        ],
+    ),
+    "a release that only the registry names": (
+        lambda t: (t.registry.update({NEW_RELEASE: "2026.9"}), t.index(NEW_RELEASE)),
+        [
+            "registry.yaml and CURRENT_SCHEMA_VERSIONS name different formal "
+            f"releases: ['{NEW_RELEASE}']",
+            f"release {NEW_RELEASE}: lineage label '2026.9' is not in SCHEMA_VERSIONS",
+            f"pending release {NEW_RELEASE} is not in CURRENT_SCHEMA_VERSIONS",
+        ],
+    ),
+    "exceptions that no longer hold": (
+        lambda t: (t.registry.pop("2016a"), t.registry.update({"2025.7.6": "2025.7"})),
+        [
+            "pre-schema release 2016a (PRE_SCHEMA_RELEASES) is not in registry.yaml",
+            "pre-schema release 2025.7.6 has schema_version '2025.7' in registry.yaml",
+        ],
+    ),
+    # Its wrong label is not reported: the leaf is not looked into.
+    "a leaf that the registry does not name": (
+        lambda t: (t.freeze(NEW_LINEAGE, NEW_RELEASE, label="other"), t.index()),
+        [
+            f"{NEW_LEAF} is not a formal release with that schema_version in registry.yaml"
+        ],
+    ),
+    # The files of a leaf.
+    "no schema": (
+        lambda t: (t.leaf / "schema.json").unlink(),
+        [f"{LEAF}: missing schema.json"],
+    ),
+    "no manifest": (
+        lambda t: ((t.leaf / "manifest.json").unlink(), t.index()),
+        [f"{LEAF}: missing manifest.json"],
+    ),
+    "a third file": (
+        lambda t: (t.leaf / "notes.txt").write_bytes(b""),
+        [f"{LEAF}: holds files other than schema.json, manifest.json: notes.txt"],
+    ),
+    "a schema with spaces": (
+        lambda t: _rewrite(t, "schema.json"),
+        [f"{LEAF}/schema.json is not canonical"],
+    ),
+    "a manifest with spaces": (
+        lambda t: _rewrite(t, "manifest.json"),
+        [f"{LEAF}/manifest.json is not canonical"],
+    ),
+    "a schema edited after freezing": (
+        lambda t: (t.leaf / "schema.json").write_bytes(
+            inner.canonical_bytes({**SCHEMA, "title": "edited"})
+        ),
+        [f"{LEAF}/schema.json: digest mismatch"],
+    ),
+    "a schema that is no JSON": (
+        lambda t: (t.freeze(schema=b"{\n"), t.index()),
+        [f"{LEAF}/schema.json is not a JSON object"],
+    ),
+    "an open schema": (
+        lambda t: (
+            t.freeze(schema={**SCHEMA, **OPEN, "additionalProperties": {}}),
+            t.index(),
+        ),
+        [f"{LEAF}/schema.json leaves 1 object schemas open, first #"],
+    ),
+    "a schema form without a rule": (
+        lambda t: (t.freeze(schema={**SCHEMA, "not": 3}), t.index()),
+        [
+            f"{LEAF}/schema.json: #/not has a form the walker does not handle "
+            "(int; expected schema)"
+        ],
+    ),
+    # The manifest.
+    "a manifest that is no JSON": (
+        lambda t: ((t.leaf / "manifest.json").write_bytes(b"no\n"), t.index()),
+        [NO_FILES],
+    ),
+    "no digests": (lambda t: _manifest_without(t, "files"), [NO_FILES]),
+    "digests that are no object": (lambda t: _manifest(t, files=[]), [NO_FILES]),
+    "a digest that is no text": (
+        lambda t: _manifest(t, files={"schema.json": 42}),
+        [NO_FILES],
+    ),
+    "a label of another leaf": (
+        lambda t: _manifest(t, label="2025.10"),
+        [f"{LEAF}/manifest.json: label is '2025.10', not '{LINEAGE}' as its path says"],
+    ),
+    "a release of another leaf": (
+        lambda t: _manifest(t, release="2025.10.15"),
+        [
+            f"{LEAF}/manifest.json: release is '2025.10.15', not '{RELEASE}' as its "
+            "path says"
+        ],
+    ),
+    "another current schema version": (
+        lambda t: _manifest(t, current_schema_version="0.1"),
+        [f"{LEAF}: current_schema_version '0.1' is not '{LINEAGE}'"],
+    ),
+    "bases that are no lists": (
+        lambda t: _manifest(t, bases={"Loose": "Section"}),
+        [
+            f"{LEAF}/manifest.json: bases is not a map of model name -> "
+            "[base model names]"
+        ],
+    ),
+    "no source": (
+        lambda t: _manifest_without(t, "source"),
+        [f"{LEAF}/manifest.json: no source (the commit the schema is exported from)"],
+    ),
+    "a source without evidence": (
+        lambda t: _manifest(t, source={"commit": SOURCE["commit"]}),
+        [
+            f"{LEAF}/manifest.json: source is not an object with exactly commit and "
+            "evidence"
+        ],
+    ),
+    "a source with a short commit": (
+        lambda t: _manifest(t, source={**SOURCE, "commit": "a" * 12}),
+        [
+            f"{LEAF}/manifest.json: source commit 'aaaaaaaaaaaa' is not a full "
+            "40-character SHA"
+        ],
+    ),
+    "a source with a commit in capitals": (
+        lambda t: _manifest(t, source={**SOURCE, "commit": "A" * 40}),
+        [
+            f"{LEAF}/manifest.json: source commit '{'A' * 40}' is not a full "
+            "40-character SHA"
+        ],
+    ),
+    "a source with unknown evidence": (
+        lambda t: _manifest(t, source={**SOURCE, "evidence": "tag"}),
+        [
+            f"{LEAF}/manifest.json: source evidence 'tag' is not one of "
+            "wheel-commit-hash, release-build-run, wheel-build-time, "
+            "sources-match-wheel"
+        ],
+    ),
+}
+
+
+@pytest.mark.parametrize(("change", "problems"), CHECKS.values(), ids=CHECKS)
+def test_check_reports(tree: Tree, change, problems) -> None:
+    change(tree)
+    assert freezer.check() == problems
+
+
+# ---------------------------------------------------------------------------
+# Input-form supplements
+# ---------------------------------------------------------------------------
+
+
+def _forms(change) -> None:
+    """Change the digests that ``input_forms/index.json`` records."""
+    _edit(freezer.ARTEFACTS / FORMS_INDEX, change)
+
+
+def _supplement(tree: Tree, *without: str, **sections) -> None:
+    """Take fields out of the supplement and change others, its digest in step."""
+
+    def change(forms: dict) -> None:
+        for field in without:
+            del forms[field]
+        forms.update(sections)
+
+    _edit(tree.root / FORMS, change)
+    tree.index()
+
+
+def _stebbs(schema: dict) -> dict:
+    """The forms of a release that reads ``stebbs`` as ``schema``."""
+    return {"ModelPhysics": {"stebbs": schema}}
+
+
+def _without_errno(problems: list[str]) -> list[str]:
+    """Cut the text of the operating system off."""
+    return [problem.partition(": [Errno")[0] for problem in problems]
+
+
+NO_SCHEMA_DIGEST = f"{FORMS}: missing or invalid schema.json digest in manifest.json"
+
+# What is done to the tree -> every problem of its supplements.
+SUPPLEMENTS = {
+    "nothing": (lambda t: None, []),
+    "no index": (
+        lambda t: (t.root / FORMS_INDEX).unlink(),
+        [f"{FORMS_INDEX} is missing"],
+    ),
+    "an index of other things than digests": (
+        lambda t: _forms(lambda index: index.update({RELEASE: 1})),
+        [f"{FORMS_INDEX} is not a JSON object of release digests"],
+    ),
+    "a supplement that is not listed": (
+        lambda t: _forms(lambda index: index.pop(RELEASE)),
+        [
+            f"{FORMS_INDEX} has no entry for frozen release {RELEASE}",
+            f"{FORMS} is not listed in {FORMS_INDEX}",
+        ],
+    ),
+    "no supplement": (
+        lambda t: (t.root / FORMS).unlink(),
+        [f"{FORMS} is missing ({FORMS_INDEX} lists it)"],
+    ),
+    "another digest": (
+        lambda t: _forms(lambda index: index.update({RELEASE: NO_DIGEST})),
+        [f"{FORMS}: digest does not match {FORMS_INDEX}"],
+    ),
+    "no leaf": (
+        lambda t: shutil.rmtree(t.leaf),
+        [f"{FORMS}: {RELEASE} has no frozen artefact"],
+    ),
+    "a release in two lineages": (
+        lambda t: shutil.copytree(t.leaf, t.root / NEW_LINEAGE / RELEASE),
+        [f"duplicate release {RELEASE} in lineages {LINEAGE} and {NEW_LINEAGE}"],
+    ),
+    "no manifest": (
+        lambda t: (t.leaf / "manifest.json").unlink(),
+        [f"{FORMS}: cannot verify manifest.json schema digest"],
+    ),
+    "a manifest that is no JSON": (
+        lambda t: (t.leaf / "manifest.json").write_bytes(b"{"),
+        [NO_SCHEMA_DIGEST],
+    ),
+    "a manifest without the digest": (
+        lambda t: _manifest(t, files={}),
+        [NO_SCHEMA_DIGEST],
+    ),
+    "a manifest without digests": (
+        lambda t: _manifest_without(t, "files"),
+        [NO_SCHEMA_DIGEST],
+    ),
+    "a schema edited after freezing": (
+        lambda t: (t.leaf / "schema.json").write_bytes(b"{}\n"),
+        [NO_SCHEMA_DIGEST],
+    ),
+    "the supplement of another freeze": (
+        lambda t: _supplement(
+            t, release=NEW_RELEASE, package=None, schema_sha256=NO_DIGEST
+        ),
+        [
+            f"{FORMS}: release is '{NEW_RELEASE}', not {RELEASE}",
+            f"{FORMS}: package does not match the frozen wheel",
+            f"{FORMS}: schema_sha256 does not match {LEAF}/manifest.json",
+        ],
+    ),
+    "a supplement that does not say what it belongs to": (
+        lambda t: _supplement(t, "release", "package", "schema_sha256"),
+        [
+            f"{FORMS}: release is None, not {RELEASE}",
+            f"{FORMS}: package does not match the frozen wheel",
+            f"{FORMS}: schema_sha256 does not match {LEAF}/manifest.json",
+        ],
+    ),
+    "a manifest that does not name the wheel": (
+        lambda t: _manifest_without(t, "package"),
+        [f"{FORMS}: package does not match the frozen wheel"],
+    ),
+    "a bad section": (
+        lambda t: _supplement(t, exclusive=[]),
+        [f"{FORMS}: exclusive must be an object"],
+    ),
+    "a form that is no JSON Schema": (
+        lambda t: _supplement(t, properties=_stebbs({"type": "invalid-type"})),
+        [
+            f"{FORMS}: invalid input schema: 'invalid-type' is not valid under any "
+            "of the given schemas"
+        ],
+    ),
+    "a form with a reference to nothing": (
+        lambda t: _supplement(t, properties=_stebbs({"$ref": "#/$defs/Absent"})),
+        [f"{FORMS}: unresolved local $ref '#/$defs/Absent'"],
+    ),
+    "a reference to nothing that a form hides": (
+        lambda t: (
+            t.freeze(
+                schema={
+                    **SCHEMA,
+                    "$defs": {
+                        "ModelPhysics": {
+                            **CLOSED,
+                            "properties": {"stebbs": {"$ref": "#/$defs/Absent"}},
+                        }
+                    },
+                }
+            ),
+            _supplement(t, properties=_stebbs({})),
+        ),
+        [f"{FORMS}: unresolved local $ref '#/$defs/Absent'"],
+    ),
+}
+
+
+@pytest.mark.parametrize(("change", "problems"), SUPPLEMENTS.values(), ids=SUPPLEMENTS)
+def test_supplements_are_checked(tree: Tree, change, problems) -> None:
+    change(tree)
+    assert _without_errno(freezer.input_forms_problems()) == problems
+
+
+MISSING = object()  # Stands for a section that the supplement does not have.
+SPELLING_PAIRS = "must be a list of distinct spelling pairs"
+FIELD_SCHEMAS = "must map field names to schema objects"
+
+
+@pytest.mark.parametrize(
+    ("sections", "error"),
+    [
+        *[
+            ({section: MISSING}, f"{section} must be an object")
+            for section in ("properties", "exclusive", "alternatives", "bookkeeping")
+        ],
+        ({"extra": {}}, "unknown input section ['extra']"),
+        ({"package": {"wheel_sha256": "0"}}, "invalid wheel digest"),
+        *[
+            ({section: {"ModelPhysics": value}}, f"{section}.ModelPhysics {reason}")
+            for section, value, reason in (
+                ("properties", None, FIELD_SCHEMAS),
+                ("properties", {"stebbs": []}, FIELD_SCHEMAS),
+                ("exclusive", None, SPELLING_PAIRS),
+                ("exclusive", [["stebbs"]], SPELLING_PAIRS),
+                ("exclusive", [["stebbs", 1]], SPELLING_PAIRS),
+                ("exclusive", [["stebbs", "stebbs"]], SPELLING_PAIRS),
+                ("exclusive", [["stebbs", "other"]], "names an unknown spelling"),
+                ("alternatives", [], "must be a schema object"),
+                ("bookkeeping", None, "must be a schema object"),
+            )
+        ],
+        (
+            {"properties": {"Absent": {}}},
+            "properties.Absent names an unknown definition",
+        ),
+        *[
+            ({"rules": {**SUPPLEMENT["rules"], **rule}}, error)
+            for rule, error in (
+                ({"unknown": {}}, "invalid measured rules or unknown operation"),
+                ({"version": True}, "unsupported input rules version"),
+                (
+                    {"inventory": {"ModelPhysics.unknown": "aliases"}},
+                    "unknown before operation ModelPhysics.unknown: aliases",
+                ),
+                (
+                    {"enums": {"absent": ["int"]}},
+                    "enum rules must cover exactly the frozen enums",
+                ),
+                (
+                    {"profiles": {"absent": {"bool": True}}},
+                    "profile rules do not match the inventory",
+                ),
+                (
+                    {"nonnull": {"ModelPhysics": ["absent"]}},
+                    "invalid nonnull path in ModelPhysics",
+                ),
+                ({"folds": {"unknown": True}}, "missing or unknown fold operation"),
+            )
+        ],
+    ],
+)
+def test_sections_of_a_supplement_are_checked(sections, error) -> None:
+    forms = {**SUPPLEMENT, **sections}
+    forms = {name: value for name, value in forms.items() if value is not MISSING}
+    assert list(frozen_schema.input_section_errors(forms, SCHEMA["$defs"])) == [error]
+
+
+def test_the_reader_refuses_the_supplement_that_the_check_reports(
+    tree: Tree, monkeypatch
 ) -> None:
-    # Self-consistent digests, but the manifest says it belongs elsewhere.
-    lineage, release = _newest_frozen(isolated)
-    leaf = isolated / lineage / release
-    manifest = json.loads((leaf / "manifest.json").read_bytes())
-    manifest[key] = value
-    (leaf / "manifest.json").write_bytes(freezer.dump_json(manifest))
-    _write_index([])
-    expected = {"label": lineage, "release": release}[key]
-    assert freezer.check() == [
-        f"{lineage}/{release}/manifest.json: {key} is {value!r}, "
-        f"not {expected!r} as its path says"
+    monkeypatch.setattr(frozen_schema, "_artefacts_root", lambda: tree.root)
+    assert frozen_schema.input_schema(RELEASE)
+    _supplement(tree, rules={**SUPPLEMENT["rules"], "version": 2})
+    assert freezer.input_forms_problems() == [
+        f"{FORMS}: unsupported input rules version"
     ]
+    with pytest.raises(frozen_schema.FrozenSchemaError):
+        frozen_schema.input_schema(RELEASE)
 
 
-def test_check_fails_on_an_open_but_self_consistent_leaf(isolated: Path) -> None:
-    lineage, release = _newest_frozen(isolated)
-    leaf = isolated / lineage / release
-    schema = json.loads((leaf / "schema.json").read_bytes())
-    del schema["additionalProperties"]
-    data = freezer.inner.canonical_bytes(schema)
-    (leaf / "schema.json").write_bytes(data)
-    manifest = json.loads((leaf / "manifest.json").read_bytes())
-    manifest["files"]["schema.json"] = freezer.digest_bytes(data)
-    (leaf / "manifest.json").write_bytes(freezer.dump_json(manifest))
-    _write_index([])
-    assert freezer.check() == [
-        f"{lineage}/{release}/schema.json leaves 1 object schemas open, first #"
-    ]
+# ---------------------------------------------------------------------------
+# The command line, --check and --mark-pending
+# ---------------------------------------------------------------------------
 
 
-# A stand-in release package for main(): supy, its SUEWSConfig and its
-# CURRENT_SCHEMA_VERSION, run by the real inner script in a subprocess.
-FAKE_PACKAGE = {
+def test_main_check_reports_the_leaves_and_the_supplements(tree: Tree, capsys) -> None:
+    assert freezer.main(["--check"]) == 0
+    assert capsys.readouterr().out == (
+        "frozen configuration schemas and input-form supplements: OK\n"
+    )
+    (tree.leaf / "notes.txt").write_bytes(b"")
+    (tree.root / FORMS).unlink()
+    assert freezer.main(["--check"]) == 1
+    assert capsys.readouterr().err == (
+        f"FAIL {LEAF}: holds files other than schema.json, manifest.json: notes.txt\n"
+        f"FAIL {FORMS} is missing ({FORMS_INDEX} lists it)\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    [
+        ([], "give one of --release, --check, "),
+        (["--check", "--release", RELEASE], "give one of --release, --check, "),
+        (["--check", "--force"], "--force applies to --release only"),
+        (
+            [
+                "--release",
+                RELEASE,
+                "--release",
+                NEW_RELEASE,
+                "--source-commit",
+                "a" * 40,
+            ],
+            "--source-commit applies to one --release only",
+        ),
+        (
+            ["--check", "--source-commit", "a" * 40],
+            "--source-commit applies to one --release only",
+        ),
+        (
+            ["--check", "--base-ref", "upstream/master"],
+            "--base-ref applies to --reexport and --release only",
+        ),
+    ],
+)
+def test_options_that_do_not_go_together_are_a_usage_error(
+    capsys, argv, message
+) -> None:
+    with pytest.raises(SystemExit) as caught:
+        freezer.main(argv)
+    assert caught.value.code == 2
+    assert message in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["versions: [{tag\n", "versions:\n  - released: 2026\n"],
+    ids=["yaml", "no tag"],
+)
+def test_an_unreadable_registry_is_one_fail_line(
+    tmp_path: Path, monkeypatch, capsys, text
+) -> None:
+    registry = tmp_path / "registry.yaml"
+    registry.write_text(text, encoding="utf-8")
+    monkeypatch.setattr(freezer, "REGISTRY", registry)
+    assert freezer.main(["--check"]) == 1
+    (line,) = capsys.readouterr().err.splitlines()
+    assert line.startswith("FAIL registry.yaml is not readable: ")
+
+
+def test_a_missing_yaml_module_is_one_fail_line(monkeypatch, capsys) -> None:
+    # A None entry in sys.modules makes `import yaml` raise ImportError.
+    monkeypatch.setitem(sys.modules, "yaml", None)
+    assert freezer.main(["--check"]) == 1
+    assert capsys.readouterr().err == (
+        "FAIL registry.yaml cannot be read: PyYAML is not installed\n"
+    )
+
+
+def test_mark_pending_adds_the_tag_to_the_canonical_index(tree: Tree, capsys) -> None:
+    tree.announce()
+    assert freezer.main(["--mark-pending", NEW_RELEASE]) == 0
+    out = capsys.readouterr().out
+    assert f"marked {NEW_RELEASE} pending" in out
+    assert "frozen configuration schemas: OK" in out
+    assert freezer.INDEX.read_bytes() == freezer.dump_json(
+        freezer.build_index([NEW_RELEASE])
+    )
+    marked = tree.snapshot()
+    assert freezer.main(["--mark-pending", NEW_RELEASE]) == 0
+    assert "already pending" in capsys.readouterr().out
+    assert tree.snapshot() == marked
+
+
+def test_mark_pending_reports_what_the_pull_request_still_lacks(
+    tree: Tree, capsys
+) -> None:
+    tree.registry[NEW_RELEASE] = NEW_LINEAGE
+    assert freezer.main(["--mark-pending", NEW_RELEASE]) == 1
+    assert freezer.read_pending() == [NEW_RELEASE]
+    assert (
+        f"FAIL pending release {NEW_RELEASE} is not in CURRENT_SCHEMA_VERSIONS"
+        in capsys.readouterr().err
+    )
+
+
+@pytest.mark.parametrize(
+    ("change", "tag", "message"),
+    [
+        (lambda t: None, RELEASE, f"{RELEASE} already has an artefact ({LEAF})"),
+        (lambda t: None, "2026.12", "'2026.12' is not a release tag"),
+        (lambda t: _pin(NO_DIGEST), NEW_RELEASE, f"{OUT_OF_STEP}; fix it first"),
+        (
+            lambda t: _edit(
+                freezer.INDEX, lambda index: index.update(pending=["no-tag"])
+            ),
+            NEW_RELEASE,
+            "pending holds entries that are not release tags: ['no-tag']",
+        ),
+        (lambda t: freezer.INDEX.unlink(), NEW_RELEASE, "index.json is missing or not"),
+    ],
+    ids=["frozen", "no tag", "index out of step", "malformed index", "no index"],
+)
+def test_mark_pending_refuses(tree: Tree, capsys, change, tag, message) -> None:
+    tree.announce()
+    change(tree)
+    assert message in _refuses(tree, capsys, "--mark-pending", tag)
+
+
+# ---------------------------------------------------------------------------
+# The commit that a release was built from
+# ---------------------------------------------------------------------------
+
+# When the clone's first commit was made, and when the wheels were built.
+COMMITTED = "2026-01-01T00:00:00Z"
+BUILT = (2026, 1, 1, 12, 0, 0)
+
+SOURCES = {
+    "supy/data_model/model.py": b"X = 1\n",
+    "supy/a.json": b"{}\n",
+    "supy/b.yml": b"b: 1\n",
+    "supy/c.yaml": b"c: 1\n",
+}
+IN_WHEEL = {
+    **SOURCES,
+    # What the build writes is not compared with the commit.
+    "supy/supy_driver.py": b"generated\n",
+    "supy/_vendor/f90wrap/runtime.py": b"vendored\n",
+    "supy/knowledge/pack/current/manifest.json": b"{}\n",
+    "supy/_supy_driver.so": b"binary",
+}
+
+
+def _git(*args: str, date: str = COMMITTED) -> str:
+    """Run git in the clone; a commit that it makes has ``date``."""
+    env = {**os.environ, "GIT_AUTHOR_DATE": date, "GIT_COMMITTER_DATE": date}
+    command = ["git", "-C", str(freezer.REPO), *args]
+    done = subprocess.run(command, check=True, capture_output=True, text=True, env=env)
+    return done.stdout.strip()
+
+
+def _commit(date: str = COMMITTED) -> str:
+    """Commit all that the clone holds; return the commit."""
+    _git("add", "-A")
+    _git("commit", "-q", "--allow-empty", "-m", "a change", date=date)
+    return _git("rev-parse", "HEAD")
+
+
+@pytest.fixture
+def base_commit(tree: Tree, monkeypatch: pytest.MonkeyPatch) -> str:
+    """Commit the tree, with a pending release, and a package; return the commit."""
+    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    for person in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{person}_NAME", "t")
+        monkeypatch.setenv(f"GIT_{person}_EMAIL", "t@t")
+    tree.announce()
+    tree.index(NEW_RELEASE)
+    for name, data in SOURCES.items():
+        path = freezer.REPO / "src" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    _git("init", "-q")
+    _git("commit", "-q", "--allow-empty", "-m", "before the first artefact")
+    return _commit()
+
+
+def _wheel(path: Path, files=IN_WHEEL, *, commit=None, scm="", built=BUILT) -> Path:
+    """Write a wheel that names ``commit``, if any, in its _version_scm.py.
+
+    ``built`` is the time that each file carries, or a time for each file.
+    """
+    if commit is not None:
+        scm = f"__version__ = '1'\n__commit_hash__ = commit_hash = {commit!r}\n"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(path, "w") as wheel:
+        for name, data in {"supy/_version_scm.py": scm, **files}.items():
+            time = built.get(name, BUILT) if isinstance(built, dict) else built
+            wheel.writestr(zipfile.ZipInfo(name, date_time=time), data)
+    return path
+
+
+def test_the_source_is_the_commit_that_the_wheel_names(
+    base_commit: str, tmp_path: Path
+) -> None:
+    wheel = _wheel(tmp_path / "w.whl", files={}, commit=base_commit[:7])
+    record = {"commit": base_commit, "evidence": "wheel-commit-hash"}
+    assert freezer.release_source(wheel) == record
+    assert freezer.release_source(wheel, base_commit) == record
+
+
+@pytest.mark.parametrize("named", [None, "unknown"], ids=["nothing", "no commit"])
+def test_the_source_is_inferred_from_the_build_time(
+    base_commit: str, tmp_path: Path, capsys, named
+) -> None:
+    """The newest commit of the main line that is no later than the wheel."""
+    main = _git("rev-parse", "--abbrev-ref", "HEAD")
+    _git("checkout", "-q", "-b", "side")
+    _commit("2026-01-01T06:00:00Z")
+    _git("checkout", "-q", main)
+    midnight = "2026-01-02T00:00:00Z"
+    _git("merge", "-q", "--no-ff", "-m", "a merge", "side", date=midnight)
+    wheel = _wheel(tmp_path / "w.whl", commit=named)
+    assert freezer.wheel_build_time(wheel) == datetime(*BUILT, tzinfo=UTC)
+    assert freezer.release_source(wheel, base_ref="HEAD") == {
+        "commit": base_commit,
+        "evidence": "wheel-build-time",
+    }
+    assert not capsys.readouterr().err
+
+    # A commit of the same second is taken, and the base may be stale.
+    later = _wheel(tmp_path / "later.whl", built=(2026, 1, 2, 0, 0, 0))
+    assert freezer.wheel_build_commit(later, "HEAD") == _git("rev-parse", "HEAD")
+    assert capsys.readouterr().err == (
+        "warning: the build commit inferred for later.whl is the tip of HEAD; "
+        "fetch HEAD if it may be stale\n"
+    )
+
+
+def test_a_given_source_needs_the_files_of_the_wheel(
+    base_commit: str, tmp_path: Path
+) -> None:
+    later = _commit("2026-01-02T00:00:00Z")
+    wheel = _wheel(tmp_path / "w.whl")
+    for commit, evidence in (
+        (base_commit, "wheel-build-time"),
+        (later, "sources-match-wheel"),
+    ):
+        record = freezer.release_source(wheel, commit, base_ref="HEAD")
+        assert record == {"commit": commit, "evidence": evidence}
+
+
+OTHER_COMMIT = "b" * 40
+
+
+@pytest.mark.parametrize(
+    ("wheel", "options", "message"),
+    [
+        (
+            {"scm": "__commit_hash__ = compute()\n"},
+            {},
+            "supy/_version_scm.py does not give __commit_hash__ as a literal",
+        ),
+        (
+            {"commit": "abcdef0"},
+            {},
+            "abcdef0, which git cannot resolve to one commit in this clone",
+        ),
+        (
+            {"commit": "{commit:.7}"},
+            {"source_commit": OTHER_COMMIT},
+            f"--source-commit {OTHER_COMMIT} is not the commit {{commit}} that w.whl",
+        ),
+        (
+            {},
+            {"source_commit": "{commit:.12}"},
+            "is not a full 40-character commit SHA",
+        ),
+        (
+            {},
+            {"source_commit": OTHER_COMMIT},
+            f"commit {OTHER_COMMIT} is not in this clone; fetch the history of HEAD",
+        ),
+        (
+            {"files": {**IN_WHEEL, **dict.fromkeys(SOURCES, b"other\n")}},
+            {"source_commit": "{commit}"},
+            "the sources in w.whl do not match commit {commit}: 4 files differ, first "
+            "supy/a.json, supy/b.yml, supy/c.yaml, supy/data_model/model.py",
+        ),
+        (
+            {"files": {**IN_WHEEL, "supy/extra.py": b""}},
+            {},
+            "do not match commit {commit}: 1 files differ, first supy/extra.py "
+            "(absent at the commit)",
+        ),
+        (
+            # The first file has another time, and so has the last one.
+            {
+                "built": {
+                    "supy/_version_scm.py": (2026, 1, 1, 12, 0, 2),
+                    "supy/_supy_driver.so": (2026, 1, 1, 12, 0, 4),
+                }
+            },
+            {},
+            "w.whl: its files carry 3 different timestamps",
+        ),
+        (
+            {"built": (2025, 12, 31, 23, 59, 58)},
+            {},
+            "no first-parent commit of HEAD was made at or before "
+            "2025-12-31T23:59:58Z, when w.whl was built",
+        ),
+        (
+            {},
+            {"base_ref": "no-such-ref"},
+            "base ref no-such-ref is not a commit in this clone",
+        ),
+    ],
+    ids=[
+        "hash is no literal",
+        "wheel names an unknown commit",
+        "wheel names another commit",
+        "abbreviated",
+        "not in the clone",
+        "a file differs",
+        "a file is not in the commit",
+        "three build times",
+        "built before the first commit",
+        "unknown base",
+    ],
+)
+def test_a_source_that_the_wheel_does_not_show_is_refused(
+    base_commit: str, tmp_path: Path, wheel, options, message
+) -> None:
+    def fill(values: dict) -> dict:
+        return {
+            key: value.format(commit=base_commit) if isinstance(value, str) else value
+            for key, value in values.items()
+        }
+
+    made = _wheel(tmp_path / "w.whl", **fill(wheel))
+    with pytest.raises(
+        freezer.FreezeFailure, match=re.escape(message.format(commit=base_commit))
+    ):
+        freezer.release_source(made, **{"base_ref": "HEAD", **fill(options)})
+
+
+def test_a_committed_source_changes_only_with_force(
+    base_commit: str, tmp_path: Path
+) -> None:
+    committed = {"commit": "c" * 40, "evidence": "release-build-run"}
+    wheel = _wheel(tmp_path / "w.whl")
+    assert freezer.release_source(wheel, committed=committed) == committed
+    assert freezer.release_source(wheel, "c" * 40, committed=committed) == committed
+    named = _wheel(tmp_path / "named.whl", commit=base_commit[:7])
+    for made, given, name in (
+        (wheel, base_commit, "--source-commit"),
+        (named, None, "named.whl"),
+    ):
+        with pytest.raises(
+            freezer.FreezeFailure, match=f"^{name} names commit {base_commit}, but"
+        ):
+            freezer.release_source(made, given, committed=committed)
+    for made, evidence in ((named, "wheel-commit-hash"), (wheel, "wheel-build-time")):
+        forced = freezer.release_source(
+            made, committed=committed, force=True, base_ref="HEAD"
+        )
+        assert forced == {"commit": base_commit, "evidence": evidence}
+
+
+LINUX = "manylinux2014_x86_64.manylinux_2_17_x86_64"
+
+
+@pytest.mark.parametrize(
+    ("tags", "chosen"),
+    [
+        (
+            [
+                "cp312-cp312-macosx_11_0_arm64",
+                "cp312-cp312-manylinux2014_aarch64",
+                f"cp311-cp311-{LINUX}",
+                f"cp312-cp312-{LINUX}",
+                f"cp39-abi3-{LINUX}",
+            ],
+            f"cp312-cp312-{LINUX}",
+        ),
+        (["cp39-abi3-macosx_11_0_arm64", f"cp39-abi3-{LINUX}"], f"cp39-abi3-{LINUX}"),
+        (["cp312-cp312-macosx_11_0_arm64", f"cp311-cp311-{LINUX}"], None),
+    ],
+    ids=["cp312", "abi3", "none"],
+)
+def test_the_build_time_is_read_from_a_linux_wheel(tags, chosen) -> None:
+    names = ["supy-1.tar.gz", *(f"supy-1-{tag}.whl" for tag in tags)]
+    release = {"files": [{"filename": name} for name in names]}
+    if chosen is None:
+        with pytest.raises(
+            freezer.FreezeFailure, match="has no cp312 or abi3 manylinux"
+        ):
+            freezer.reference_wheel_file("1", release)
+    else:
+        file = freezer.reference_wheel_file("1", release)
+        assert file == {"filename": f"supy-1-{chosen}.whl"}
+
+
+# ---------------------------------------------------------------------------
+# --release
+# ---------------------------------------------------------------------------
+
+# What the export of a release returns: the closed schema and a record of the
+# environment and the package that wrote it.
+RECORD = {
+    **{key: MANIFEST[key] for key in ("bases", "opened_before_closing")},
+    **{key: MANIFEST[key] for key in ("python", "pydantic", "pydantic_core")},
+    "package_version": NEW_RELEASE,
+    "current_schema_version": NEW_LINEAGE,
+}
+EXPORT = (inner.canonical_bytes(SCHEMA), RECORD)
+REAL_EXPORT, REAL_SOURCE = freezer.export, freezer.release_source
+
+
+def _install(
+    monkeypatch,
+    python=None,
+    *,
+    wheel="supy.whl",
+    files=(),
+    cutoff="2026-02-01T00:00:00Z",
+):
+    """Take ``python`` for the environment of the release instead of installing one."""
+    release = {"files": files, "exclude_newer": cutoff}
+    monkeypatch.setattr(freezer, "pypi_release", lambda version: release)
+    monkeypatch.setattr(
+        freezer,
+        "install_release",
+        lambda version, work, release: (
+            python,
+            {"filename": wheel, "sha256": hashlib.sha256(wheel.encode()).hexdigest()},
+        ),
+    )
+
+
+@pytest.fixture
+def pending(tree: Tree, monkeypatch: pytest.MonkeyPatch) -> Tree:
+    """A tree with a release that is ready to be frozen, and what it exports."""
+    tree.announce()
+    tree.index(NEW_RELEASE)
+    _install(monkeypatch)
+    monkeypatch.setattr(freezer, "export", lambda python: EXPORT)
+    monkeypatch.setattr(
+        freezer,
+        "release_source",
+        lambda wheel, source_commit=None, committed=None, **_: dict(
+            committed or SOURCE
+        ),
+    )
+    return tree
+
+
+# The package of a release that exports what its export.json holds.
+PACKAGE = {
     "supy/__init__.py": f'__version__ = "{NEW_RELEASE}"\n',
     "supy/data_model/__init__.py": (
         "import json\n"
@@ -1124,1844 +1687,851 @@ FAKE_PACKAGE = {
     ),
 }
 
-CLOSABLE = {"type": "object", "properties": {"x": {"type": "number"}}}
-UNCLOSABLE = {"properties": {"x": {"type": "number"}}}
 
-
-def _fake_package(tmp_path: Path, loose: dict) -> Path:
-    """Write a fake release package whose export is given; return its interpreter.
-
-    The stand-in interpreter runs with ``-S``, so no ``.pth`` file is read
-    and an editable install of the real supy (whose import hook would
-    otherwise take precedence) cannot shadow the fake package; the current
-    environment's site-packages follow it on ``PYTHONPATH`` for pydantic.
-    """
-    site = tmp_path / "fake-site"
-    for name, text in FAKE_PACKAGE.items():
-        path = site / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+def _package(folder: Path, loose: dict) -> Path:
+    """Write the package with ``loose`` as the definition of ``Loose``."""
     export = {
         "type": "object",
         "properties": {"loose": {"$ref": "#/$defs/Loose"}},
         "$defs": {"Loose": loose},
     }
-    (site / "supy" / "data_model" / "export.json").write_text(
-        json.dumps(export), encoding="utf-8"
-    )
+    files = {**PACKAGE, "supy/data_model/export.json": json.dumps(export)}
+    for name, text in files.items():
+        path = folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    return folder
+
+
+def _interpreter(folder: Path, *search: Path) -> Path:
+    """Write an interpreter that finds ``search`` before the site directories.
+
+    It runs with ``-S``, so no ``.pth`` file is read and an editable install of
+    the real supy cannot take the place of the package.
+    """
     paths = sysconfig.get_paths()
-    search = ":".join(dict.fromkeys([str(site), paths["purelib"], paths["platlib"]]))
-    python = tmp_path / "bin" / "python"
-    python.parent.mkdir(exist_ok=True)
+    found = dict.fromkeys([*map(str, search), paths["purelib"], paths["platlib"]])
+    python = folder / "python"
     python.write_text(
-        f"#!/bin/sh\nPYTHONPATH='{search}' exec '{sys.executable}' -S \"$@\"\n",
+        f"#!/bin/sh\nPYTHONPATH='{':'.join(found)}' exec '{sys.executable}' -S \"$@\"\n",
         encoding="utf-8",
     )
     python.chmod(0o755)
     return python
 
 
-def _fake_install(monkeypatch, python: Path) -> None:
-    """Make main() --release take ``python`` as the release's environment.
-
-    The fake wheel is not a file, so its source record is given too.
-    """
-    monkeypatch.setattr(freezer, "release_source", _stub_release_source)
-    monkeypatch.setattr(
-        freezer,
-        "pypi_release",
-        lambda version: {"files": [], "exclude_newer": "2026-12-01T00:00:00Z"},
-    )
-    monkeypatch.setattr(
-        freezer,
-        "install_release",
-        lambda version, work, release: (
-            python,
-            {"filename": "supy-fake.whl", "sha256": "0" * 64},
-        ),
-    )
-
-
-def _fake_release(tmp_path: Path, monkeypatch, loose: dict) -> None:
-    """Make main() --release install and export a fake package (real subprocesses)."""
-    _fake_install(monkeypatch, _fake_package(tmp_path, loose))
-
-
-CHANGED = {**CLOSABLE, "title": "changed"}
-
-
-@pytest.fixture(scope="module")
-def exports(tmp_path_factory: pytest.TempPathFactory) -> dict[str, tuple]:
-    """The real ``export()`` of the fake package, once per module and export.
-
-    Each export spawns the inner script twice. The tests that use this
-    fixture check what --release does with an export (comparison with a
-    frozen leaf, publishing), not the export itself, which
-    ``test_main_writes_the_leaf_and_drops_the_tag_from_pending`` and
-    ``test_main_refuses_an_export_before_writing`` run for real.
-    """
-    return {
-        name: freezer.export(_fake_package(tmp_path_factory.mktemp(name), loose))
-        for name, loose in (("closable", CLOSABLE), ("changed", CHANGED))
-    }
-
-
-def _exported_release(tmp_path: Path, monkeypatch, result: tuple) -> None:
-    """Make main() --release take ``result`` as the export of the fake package."""
-    _fake_install(monkeypatch, tmp_path / "bin" / "python")
-    schema_bytes, record = result
-    monkeypatch.setattr(
-        freezer, "export", lambda python: (schema_bytes, json.loads(json.dumps(record)))
-    )
-
-
-posix_only = pytest.mark.skipif(
-    sys.platform == "win32", reason="the stand-in interpreter is a POSIX shell script"
-)
-
-
-def test_main_refuses_a_malformed_index_before_installing(
-    isolated: Path, tmp_path: Path, monkeypatch, capsys
-) -> None:
-    _add_release()
-    index = json.loads(freezer.INDEX.read_text(encoding="utf-8"))
-    index["pending"] = [NEW_RELEASE, "not-a-tag"]
-    freezer.INDEX.write_bytes(freezer.dump_json(index))
-    before = _snapshot(isolated)
-
-    def no_install(*args):
-        pytest.fail("the index must be validated before anything is installed")
-
-    monkeypatch.setattr(freezer, "pypi_release", no_install)
-    argv = ["--release", NEW_RELEASE, "--work-dir", str(tmp_path / "work")]
-    assert freezer.main(argv) == 1
-    assert "not release tags: ['not-a-tag']" in capsys.readouterr().err
-    assert _snapshot(isolated) == before
-
-
-def test_main_refuses_a_broken_digest_pin_before_installing(
-    isolated: Path, tmp_path: Path, monkeypatch, capsys
-) -> None:
-    # A valid pending list, but the index pins a manifest that is not on
-    # disk: --release must stop before fetching a wheel, and must not
-    # rebuild the index over the evidence.
-    _add_release()
-    index = freezer.build_index([NEW_RELEASE])
-    lineage, release = _newest_frozen(isolated)
-    index["lineages"][lineage][release] = "sha256:" + "0" * 64
-    freezer.INDEX.write_bytes(freezer.dump_json(index))
-    before = _snapshot(isolated)
-
-    def no_install(*args):
-        pytest.fail("the artefacts must be checked before anything is installed")
-
-    monkeypatch.setattr(freezer, "pypi_release", no_install)
-    argv = ["--release", NEW_RELEASE, "--work-dir", str(tmp_path / "work")]
-    assert freezer.main(argv) == 1
-    assert "does not match the leaves on disk" in capsys.readouterr().err
-    assert _snapshot(isolated) == before
-
-
 @posix_only
 @pytest.mark.os_compat
-@pytest.mark.parametrize(
-    ("loose", "message"),
-    [
-        (UNCLOSABLE, "still open to other keys after closing: #/$defs/Loose"),
-        (
-            {**CLOSABLE, "items": 3},
-            "#/$defs/Loose/items has a form the walker does not handle",
-        ),
-    ],
-    ids=["open object", "unhandled form"],
-)
-def test_main_refuses_an_export_before_writing(
-    isolated: Path, tmp_path: Path, monkeypatch, capsys, loose, message
+def test_release_writes_the_leaf_and_drops_the_tag_from_pending(
+    pending: Tree, tmp_path: Path, monkeypatch
 ) -> None:
-    _add_release()
-    _write_index([NEW_RELEASE])
-    before = _snapshot(isolated)
-    _fake_release(tmp_path, monkeypatch, loose)
-    argv = ["--release", NEW_RELEASE, "--work-dir", str(tmp_path / "work")]
-    assert freezer.main(argv) == 1
-    assert message in capsys.readouterr().err
-    assert _snapshot(isolated) == before
-
-
-@posix_only
-@pytest.mark.os_compat
-def test_main_writes_the_leaf_and_drops_the_tag_from_pending(
-    isolated: Path, tmp_path: Path, monkeypatch
-) -> None:
-    _add_release()
-    _write_index([NEW_RELEASE])
-    _fake_release(tmp_path, monkeypatch, CLOSABLE)
-    argv = ["--release", NEW_RELEASE, "--work-dir", str(tmp_path / "work")]
-    assert freezer.main(argv) == 0
-    leaf = isolated / NEW_LINEAGE / NEW_RELEASE
-    schema = json.loads((leaf / "schema.json").read_bytes())
+    """Here the export itself runs, on the package above."""
+    _install(monkeypatch, _interpreter(tmp_path, _package(tmp_path / "package", OPEN)))
+    monkeypatch.setattr(freezer, "export", REAL_EXPORT)
+    assert freezer.main(["--release", NEW_RELEASE]) == 0
+    leaf = pending.root / NEW_LEAF
+    schema = _read(leaf / "schema.json")
     assert schema["additionalProperties"] is False
-    assert schema["$defs"]["Loose"]["additionalProperties"] is False
-    manifest = json.loads((leaf / "manifest.json").read_bytes())
+    assert schema["$defs"] == {"Loose": CLOSED}
+    manifest = _read(leaf / "manifest.json")
     assert manifest["opened_before_closing"] == ["#", "Loose"]
     # Reached through Optional and list annotations; Plain has no base model
     # other than BaseModel, so it is left out.
     assert manifest["bases"] == {"Loose": ["Section"], "SUEWSConfig": ["Section"]}
-    assert manifest["source"] == FAKE_SOURCE
+    assert manifest["source"] == SOURCE
     assert freezer.read_pending() == []
     assert freezer.check() == []
 
 
+def test_the_manifest_records_how_the_leaf_was_made(pending: Tree) -> None:
+    assert freezer.main(["--release", NEW_RELEASE]) == 0
+    assert _read(pending.root / NEW_LEAF / "manifest.json") == {
+        "label": NEW_LINEAGE,
+        "release": NEW_RELEASE,
+        "current_schema_version": NEW_LINEAGE,
+        "files": {"schema.json": freezer.digest_bytes(EXPORT[0])},
+        "export": (
+            "SUEWSConfig.model_json_schema(), closed by "
+            "freeze_configuration_schema_inner.close_schema"
+        ),
+        "bases": {"ModelPhysics": ["Section"]},
+        "opened_before_closing": ["#"],
+        "python": "3.12.0",
+        "pydantic": "2.0.0",
+        "pydantic_core": "2.1.0",
+        "package": {
+            "name": "supy",
+            "version": NEW_RELEASE,
+            "wheel": "supy.whl",
+            "wheel_sha256": hashlib.sha256(b"supy.whl").hexdigest(),
+            "exclude_newer": "2026-02-01T00:00:00Z",
+        },
+        "generator": "scripts/data_model/freeze_configuration_schema.py",
+        "source": SOURCE,
+    }
+
+
 @posix_only
 @pytest.mark.os_compat
-@pytest.mark.parametrize("case", ["a file cannot be written", "the check fails"])
-def test_release_leaves_it_to_git_to_undo_a_failed_freeze(
-    isolated: Path, tmp_path: Path, monkeypatch, capsys, exports, case
+def test_release_refuses_an_export_that_stays_open(
+    pending: Tree, tmp_path: Path, monkeypatch, capsys
 ) -> None:
-    _add_release()
-    _write_index([NEW_RELEASE])
-    schema_bytes, record = exports["closable"]
+    untyped = {"properties": {"x": {"type": "number"}}}
+    _install(
+        monkeypatch, _interpreter(tmp_path, _package(tmp_path / "package", untyped))
+    )
+    monkeypatch.setattr(freezer, "export", REAL_EXPORT)
+    assert "still open to other keys after closing: #/$defs/Loose" in _refuses(
+        pending, capsys, "--release", NEW_RELEASE
+    )
+
+
+@posix_only
+@pytest.mark.os_compat
+def test_export_reads_a_source_tree_without_running_its_init(tmp_path: Path) -> None:
+    """The interpreter finds pydantic but no supy; the tree has the package.
+
+    It is laid out as in older releases, with the class and the version elsewhere.
+    """
+    package = _package(tmp_path / "tree", OPEN) / "supy"
+    (package / "__init__.py").write_text("raise ImportError\n", encoding="utf-8")
+    data_model = package / "data_model"
+    (data_model / "__init__.py").rename(data_model / "core.py")
+    (data_model / "__init__.py").touch()
+    (data_model / "configuration").rename(data_model / "schema")
+    schema, record = freezer.export(
+        _interpreter(tmp_path), source=(package, NEW_RELEASE)
+    )
+    assert json.loads(schema)["$defs"]["Loose"] == CLOSED
+    assert record["package_version"] == NEW_RELEASE
+    assert record["current_schema_version"] == NEW_LINEAGE
+    assert record["supy_file"] == str(package / "__init__.py")
+    assert [record[key] for key in ("python", "pydantic", "pydantic_core")] == [
+        ".".join(map(str, sys.version_info[:3])),
+        pydantic.VERSION,
+        pydantic_core.__version__,
+    ]
+
+
+@pytest.mark.parametrize("differ", ["bytes", "bases"])
+def test_export_refuses_two_runs_that_differ(
+    tmp_path: Path, monkeypatch, differ
+) -> None:
+    runs = []
+
+    def run(command, **kwargs):
+        runs.append(command)
+        number = {"bytes": 0, "bases": 0, differ: len(runs)}
+        schema, out = (
+            Path(command[command.index(option) + 1]) for option in ("--schema", "--out")
+        )
+        schema.write_text(str(number["bytes"]), encoding="utf-8")
+        bases = {"A": [f"B{number['bases']}"]}
+        out.write_text(json.dumps({"bases": bases}), encoding="utf-8")
+        return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    with pytest.raises(freezer.FreezeFailure, match=f"gave different {differ}"):
+        freezer.export(tmp_path / "python")
+    assert len(runs) == 2
+
+
+def test_release_checks_the_tree_before_it_installs_anything(
+    pending: Tree, monkeypatch, capsys
+) -> None:
+    index = freezer.build_index([NEW_RELEASE])
+    index["lineages"][LINEAGE][RELEASE] = NO_DIGEST
+    freezer.INDEX.write_bytes(freezer.dump_json(index))
+    monkeypatch.setattr(
+        freezer, "pypi_release", lambda version: pytest.fail("nothing may be fetched")
+    )
+    assert OUT_OF_STEP in _refuses(pending, capsys, "--release", NEW_RELEASE)
+
+
+@pytest.mark.parametrize("case", ["a file cannot be written", "the check fails"])
+def test_a_freeze_that_fails_is_left_to_git_to_undo(
+    pending: Tree, monkeypatch, capsys, case
+) -> None:
     if case == "the check fails":
-        schema_bytes += b"\n"
-        message = f"{NEW_LINEAGE}/{NEW_RELEASE}/schema.json is not canonical"
+        schema, record = EXPORT
+        monkeypatch.setattr(freezer, "export", lambda python: (schema + b"\n", record))
+        message = f"{NEW_LEAF}/schema.json is not canonical"
     else:
-        (isolated / NEW_LINEAGE).write_text("in the way", encoding="utf-8")
+        (pending.root / NEW_LINEAGE).write_text("in the way", encoding="utf-8")
         message = "writing stopped at "
-    _exported_release(tmp_path, monkeypatch, (schema_bytes, record))
-    argv = ["--release", NEW_RELEASE, "--work-dir", str(tmp_path / "work")]
-    assert freezer.main(argv) == 1
+    assert freezer.main(["--release", NEW_RELEASE]) == 1
     (line,) = capsys.readouterr().err.splitlines()
     assert line.startswith("FAIL ")
     assert message in line
     assert freezer.UNDO in line
 
 
-@posix_only
-@pytest.mark.os_compat
-def test_release_refuses_to_change_a_frozen_release_without_force(
-    isolated: Path, tmp_path: Path, monkeypatch, capsys, exports
+def test_release_keeps_a_frozen_leaf_that_only_another_machine_would_change(
+    pending: Tree, monkeypatch, capsys
 ) -> None:
-    _add_release()
-    _write_index([NEW_RELEASE])
-    _exported_release(tmp_path, monkeypatch, exports["closable"])
-    argv = ["--release", NEW_RELEASE, "--work-dir", str(tmp_path / "work")]
-    assert freezer.main(argv) == 0
-    frozen = _snapshot(isolated)
+    assert freezer.main(["--release", NEW_RELEASE]) == 0
+    frozen = pending.snapshot()
+    schema, record = EXPORT
+    kept = f"unchanged {NEW_RELEASE} as {NEW_LEAF}: {len(schema)} bytes"
     capsys.readouterr()
+    assert freezer.main(["--release", NEW_RELEASE]) == 0
+    assert capsys.readouterr().out == f"{kept}\n"
 
-    # The same export again: success, nothing written.
-    assert freezer.main(argv) == 0
-    assert f"unchanged {NEW_RELEASE}" in capsys.readouterr().out
-    assert _snapshot(isolated) == frozen
-
-    # A different export: refused, naming the files, unless --force.
-    _exported_release(tmp_path, monkeypatch, exports["changed"])
-    assert freezer.main(argv) == 1
-    err = capsys.readouterr().err
-    assert "is already frozen and the new export differs in schema.json, " in err
-    assert "manifest.json" in err
-    assert _snapshot(isolated) == frozen
-    assert freezer.main([*argv, "--force"]) == 0
-    schema = json.loads(
-        (isolated / NEW_LINEAGE / NEW_RELEASE / "schema.json").read_bytes()
-    )
-    assert schema["$defs"]["Loose"]["title"] == "changed"
-    assert freezer.check() == []
-
-
-@posix_only
-@pytest.mark.os_compat
-@pytest.mark.parametrize("force", [False, True], ids=["plain", "force"])
-@pytest.mark.parametrize("field", ["package", "python", "pydantic", "pydantic_core"])
-def test_release_keeps_a_leaf_whose_environment_record_alone_differs(
-    isolated: Path, tmp_path: Path, monkeypatch, capsys, exports, field, force
-) -> None:
-    # Another machine freezes the same release: same schema, but another
-    # interpreter or pydantic, or another wheel for its platform with another
-    # digest and cut-off. The leaf is kept as committed and the run
-    # succeeds, with --force too.
-    _add_release()
-    _write_index([NEW_RELEASE])
-    _exported_release(tmp_path, monkeypatch, exports["closable"])
-    argv = ["--release", NEW_RELEASE, "--work-dir", str(tmp_path / "work")]
-    assert freezer.main(argv) == 0
-    frozen = _snapshot(isolated)
-    capsys.readouterr()
-    if field == "package":
-        python = tmp_path / "bin" / "python"
-        monkeypatch.setattr(
-            freezer,
-            "pypi_release",
-            lambda version: {"files": [], "exclude_newer": "2026-12-02T00:00:00Z"},
-        )
-        monkeypatch.setattr(
-            freezer,
-            "install_release",
-            lambda version, work, release: (
-                python,
-                {"filename": "supy-other-platform.whl", "sha256": "1" * 64},
-            ),
-        )
-    else:
-        schema_bytes, record = exports["closable"]
-        assert record[field] != "0.0.0"
-        other = (schema_bytes, {**record, field: "0.0.0"})
-        _exported_release(tmp_path, monkeypatch, other)
-    assert freezer.main([*argv, "--force"] if force else argv) == 0
-    out = capsys.readouterr().out
-    assert (
-        f"unchanged {NEW_RELEASE} as {NEW_LINEAGE}/{NEW_RELEASE}: " in out
-        and "the environment record in manifest.json differs and the committed "
-        "one was kept"
-        in out
-    )
-    assert _snapshot(isolated) == frozen
-
-
-@posix_only
-@pytest.mark.os_compat
-def test_release_refuses_a_leaf_whose_manifest_differs_outside_the_environment(
-    isolated: Path, tmp_path: Path, monkeypatch, capsys, exports
-) -> None:
-    # Same schema.json, but the committed manifest's bases differ from the
-    # new export's: a field of the release, so it is refused, naming it.
-    _add_release()
-    _write_index([NEW_RELEASE])
-    _exported_release(tmp_path, monkeypatch, exports["closable"])
-    argv = ["--release", NEW_RELEASE, "--work-dir", str(tmp_path / "work")]
-    assert freezer.main(argv) == 0
-    path = isolated / NEW_LINEAGE / NEW_RELEASE / "manifest.json"
-    manifest = json.loads(path.read_bytes())
-    manifest["bases"] = {"Loose": ["Other"]}
-    path.write_bytes(freezer.dump_json(manifest))
-    _write_index([])
-    assert freezer.check() == []
-    frozen = _snapshot(isolated)
-    capsys.readouterr()
-    assert freezer.main(argv) == 1
-    err = capsys.readouterr().err
-    assert (
-        "is already frozen and the new export differs in manifest.json (bases);" in err
-    )
-    assert "schema.json," not in err
-    assert _snapshot(isolated) == frozen
-
-
-def test_mark_pending_writes_the_canonical_index(isolated: Path, capsys) -> None:
-    _add_release()
-    assert freezer.main(["--mark-pending", NEW_RELEASE]) == 0
-    assert freezer.INDEX.read_bytes() == freezer.dump_json(
-        freezer.build_index([NEW_RELEASE])
-    )
-    assert freezer.read_pending() == [NEW_RELEASE]
-    out = capsys.readouterr().out
-    assert f"marked {NEW_RELEASE} pending" in out
-    assert "frozen configuration schemas: OK" in out
-    marked = _snapshot(isolated)
-    assert freezer.main(["--mark-pending", NEW_RELEASE]) == 0
-    assert "already pending" in capsys.readouterr().out
-    assert _snapshot(isolated) == marked
-
-
-def test_mark_pending_reports_what_the_release_pr_still_lacks(
-    isolated: Path, capsys
-) -> None:
-    # The registry entry is there but CURRENT_SCHEMA_VERSIONS is not: the tag
-    # is marked, and the check that follows names what is missing.
-    REGISTRY[NEW_RELEASE] = NEW_LINEAGE
-    assert freezer.main(["--mark-pending", NEW_RELEASE]) == 1
-    assert freezer.read_pending() == [NEW_RELEASE]
-    err = capsys.readouterr().err
-    assert (
-        f"FAIL pending release {NEW_RELEASE} is not in CURRENT_SCHEMA_VERSIONS" in err
-    )
-
-
-@pytest.mark.parametrize("case", ["frozen", "not a tag", "index out of step"])
-def test_mark_pending_refuses(isolated: Path, capsys, case: str) -> None:
-    _add_release()
-    lineage, newest = _newest_frozen(isolated)
-    tag, message = NEW_RELEASE, ""
-    if case == "frozen":
-        tag, message = newest, f"{newest} already has an artefact ({lineage}/{newest})"
-    elif case == "not a tag":
-        tag, message = "2026.12", "'2026.12' is not a release tag"
-    else:
-        index = freezer.build_index([])
-        index["lineages"][lineage][newest] = "sha256:" + "0" * 64
-        freezer.INDEX.write_bytes(freezer.dump_json(index))
-        message = "does not match the leaves on disk; fix it first"
-    before = _snapshot(isolated)
-    assert freezer.main(["--mark-pending", tag]) == 1
-    err = capsys.readouterr().err
-    assert err.startswith("FAIL ")
-    assert message in err
-    assert err.count("\n") == 1
-    assert _snapshot(isolated) == before
-
-
-def test_release_reports_pypi_refusal_as_one_fail_line(
-    isolated: Path, tmp_path: Path, monkeypatch, capsys
-) -> None:
-    # Step 8 run before the wheel is on PyPI: one FAIL line, no traceback.
-    _add_release()
-    _write_index([NEW_RELEASE])
-    before = _snapshot(isolated)
-
-    def not_found(url, timeout):
-        raise freezer.urllib.error.HTTPError(url, 404, "Not Found", None, None)
-
-    monkeypatch.setattr(freezer.urllib.request, "urlopen", not_found)
-    argv = ["--release", NEW_RELEASE, "--work-dir", str(tmp_path / "work")]
-    assert freezer.main(argv) == 1
-    err = capsys.readouterr().err
-    assert err.startswith(f"FAIL supy {NEW_RELEASE} on PyPI")
-    assert "answered HTTP 404" in err
-    assert err.count("\n") == 1
-    assert _snapshot(isolated) == before
-
-
-@pytest.mark.parametrize(
-    ("error", "message"),
-    [
-        (FileNotFoundError("uv"), "FAIL uv is not on PATH"),
-        (
-            freezer.subprocess.CalledProcessError(2, ["uv", "venv"]),
-            "FAIL uv venv --quiet ... failed with exit status 2",
-        ),
-    ],
-    ids=["uv missing", "uv fails"],
-)
-def test_release_reports_a_uv_failure_as_one_fail_line(
-    isolated: Path, tmp_path: Path, monkeypatch, capsys, error, message
-) -> None:
-    _add_release()
-    _write_index([NEW_RELEASE])
+    # The same schema from another interpreter, wheel and dependency cut-off.
+    versions = dict.fromkeys(("python", "pydantic", "pydantic_core"), "9.9.9")
+    _install(monkeypatch, wheel="other.whl", cutoff="2026-03-01T00:00:00Z")
     monkeypatch.setattr(
-        freezer,
-        "pypi_release",
-        lambda version: {"files": [], "exclude_newer": "2026-12-01T00:00:00Z"},
+        freezer, "export", lambda python: (schema, {**record, **versions})
     )
-
-    def run(command, **kwargs):
-        raise error
-
-    monkeypatch.setattr(freezer.subprocess, "run", run)
-    argv = ["--release", NEW_RELEASE, "--work-dir", str(tmp_path / "work")]
-    assert freezer.main(argv) == 1
-    assert capsys.readouterr().err == message + "\n"
-
-
-def test_force_needs_release(capsys) -> None:
-    with pytest.raises(SystemExit) as caught:
-        freezer.main(["--check", "--force"])
-    assert caught.value.code == 2
-    assert "--force applies to --release only" in capsys.readouterr().err
-
-
-# ---------------------------------------------------------------------------
-# The source record, --reexport and --append-only
-# ---------------------------------------------------------------------------
+    for option in ([], ["--force"]):
+        assert freezer.main(["--release", NEW_RELEASE, *option]) == 0
+        assert capsys.readouterr().out == (
+            f"{kept}; the environment record in manifest.json differs and the "
+            "committed one was kept\n"
+        )
+        assert pending.snapshot() == frozen
 
 
 @pytest.mark.parametrize(
-    ("source", "problem"),
+    ("schema", "record", "differs"),
     [
-        (None, "no source (the commit the schema is exported from)"),
-        (
-            {"commit": "a" * 40},
-            "source is not an object with exactly commit and evidence",
-        ),
-        (
-            {"commit": "a" * 12, "evidence": "wheel-commit-hash"},
-            f"source commit {'a' * 12!r} is not a full 40-character SHA",
-        ),
-        (
-            {"commit": "A" * 40, "evidence": "wheel-commit-hash"},
-            f"source commit {'A' * 40!r} is not a full 40-character SHA",
-        ),
-        (
-            {"commit": "a" * 40, "evidence": "tag"},
-            "source evidence 'tag' is not one of wheel-commit-hash, "
-            "release-build-run, wheel-build-time, sources-match-wheel",
-        ),
+        ({**SCHEMA, "title": "changed"}, {}, "schema.json, manifest.json (files);"),
+        (SCHEMA, {"bases": {"Loose": ["Other"]}}, "manifest.json (bases);"),
     ],
-    ids=["missing", "no evidence", "short", "upper case", "unknown evidence"],
+    ids=["schema", "bases"],
 )
-def test_check_reports_a_bad_source_record(isolated: Path, source, problem) -> None:
-    lineage, release, leaf = _newest_leaf(isolated)
-    manifest = json.loads((leaf / "manifest.json").read_bytes())
-    if source is None:
-        del manifest["source"]
-    else:
-        manifest["source"] = source
-    (leaf / "manifest.json").write_bytes(freezer.dump_json(manifest))
-    _write_index([])
-    assert freezer.check() == [f"{lineage}/{release}/manifest.json: {problem}"]
-
-
-# The commit date of the repo fixture's commit, and the build time of the
-# wheels the release-source tests write: twelve hours after it.
-BASE_DATE = "2026-01-01T00:00:00Z"
-BUILT = (2026, 1, 1, 12, 0, 0)
-
-
-def _git(repo: Path, *args: str, date: str | None = None) -> str:
-    """Run git in ``repo`` free of the caller's repository and identity.
-
-    ``date`` (ISO 8601) is the author and committer date of a commit made.
-    """
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
-    if date is not None:
-        env.update(GIT_AUTHOR_DATE=date, GIT_COMMITTER_DATE=date)
-    command = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
-    command += ["-c", "commit.gpgsign=false", *args]
-    return freezer.subprocess.run(
-        command, check=True, capture_output=True, text=True, env=env
-    ).stdout.strip()
-
-
-def _commit(repo: Path, message: str, date: str = BASE_DATE) -> str:
-    _git(repo, "add", "-A")
-    _git(repo, "commit", "-q", "--allow-empty", "-m", message, date=date)
-    return _git(repo, "rev-parse", "HEAD")
-
-
-# A frozen leaf at the base of the append-only tests, and the source tree
-# the release-source and re-export tests archive.
-BASE_MANIFEST = {"files": {"schema.json": freezer.digest_bytes(b"{}\n")}, "release": "2026.1.1"}
-SOURCE_FILES = {"src/supy/data_model/model.py": b"X = 1\n", "src/supy/a.json": b"{}\n"}
-
-
-@pytest.fixture
-def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, str]:
-    """A git repository holding one leaf and a source tree; return it and its commit.
-
-    The freezer's ``REPO``, ``ARTEFACTS`` and ``INDEX`` point into it. The
-    index lists the leaf and has ``2026.2.1`` pending.
-    """
-    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
-        monkeypatch.delenv(name, raising=False)
-    root = tmp_path / "repo"
-    _git(tmp_path, "init", "-q", str(root))
-    artefacts = root / "art"
-    leaf = artefacts / "2026.1" / "2026.1.1"
-    leaf.mkdir(parents=True)
-    (leaf / "schema.json").write_bytes(b"{}\n")
-    (leaf / "manifest.json").write_bytes(freezer.dump_json(BASE_MANIFEST))
-    index = {"lineages": {"2026.1": {"2026.1.1": "sha256:0"}}, "pending": ["2026.2.1"]}
-    (artefacts / "index.json").write_bytes(freezer.dump_json(index))
-    for name, data in SOURCE_FILES.items():
-        (root / name).parent.mkdir(parents=True, exist_ok=True)
-        (root / name).write_bytes(data)
-    commit = _commit(root, "base")
-    monkeypatch.setattr(freezer, "REPO", root)
-    monkeypatch.setattr(freezer, "ARTEFACTS", artefacts)
-    monkeypatch.setattr(freezer, "INDEX", artefacts / "index.json")
-    return root, commit
-
-
-def _edit_json(path: Path, edit) -> None:
-    data = json.loads(path.read_bytes())
-    edit(data)
-    path.write_bytes(freezer.dump_json(data))
-
-
-def _freeze_new_leaf(artefacts: Path) -> None:
-    """Add the pending release's leaf and move it from pending to the index."""
-    leaf = artefacts / "2026.2" / "2026.2.1"
-    leaf.mkdir(parents=True)
-    (leaf / "schema.json").write_bytes(APPENDED_BYTES)
-    (leaf / "manifest.json").write_bytes(b"{}\n")
-
-    def edit(index):
-        index["lineages"]["2026.2"] = {"2026.2.1": "sha256:1"}
-        index["pending"].remove("2026.2.1")
-
-    _edit_json(artefacts / "index.json", edit)
-
-
-def test_append_only_accepts_additions(repo, capsys) -> None:
-    _, base = repo
-    artefacts = freezer.ARTEFACTS
-    _write_base_forms()
-    assert freezer.append_only_problems(base) == []
-    # A release PR marks a newer tag pending; the freeze PR adds its leaf and
-    # drops it from pending.
-    _edit_json(artefacts / "index.json", lambda i: i["pending"].append("2026.3.1"))
-    _append_supplement()
-    assert freezer.main(["--append-only", base]) == 0
-    assert "unchanged since" in capsys.readouterr().out
-
-
-def _change_schema(artefacts: Path) -> None:
-    (artefacts / "2026.1" / "2026.1.1" / "schema.json").write_bytes(b"{ }\n")
-
-
-def _remove_manifest(artefacts: Path) -> None:
-    (artefacts / "2026.1" / "2026.1.1" / "manifest.json").unlink()
-
-
-def _add_source(artefacts: Path) -> None:
-    # Even a record the base lacks: a manifest never changes in any byte.
-    _edit_json(
-        artefacts / "2026.1" / "2026.1.1" / "manifest.json",
-        lambda m: m.update(source=FAKE_SOURCE),
-    )
-
-
-def _drop_leaf_from_index(artefacts: Path) -> None:
-    _edit_json(artefacts / "index.json", lambda i: i["lineages"].pop("2026.1"))
-
-
-def _drop_pending(artefacts: Path) -> None:
-    _edit_json(artefacts / "index.json", lambda i: i.update(pending=[]))
-
-
-@pytest.mark.parametrize(
-    ("edit", "problem"),
-    [
-        (_change_schema, "2026.1/2026.1.1/schema.json differs from {base}"),
-        (_remove_manifest, "2026.1/2026.1.1/manifest.json is at {base} but is gone"),
-        (_add_source, "2026.1/2026.1.1/manifest.json differs from {base}"),
-        (
-            _drop_leaf_from_index,
-            "index.json no longer lists 2026.1/2026.1.1, which it lists at {base}",
-        ),
-        (
-            _drop_pending,
-            "index.json drops 2026.2.1 from pending, but no leaf for 2026.2.1 is added",
-        ),
-    ],
-    ids=["schema", "vanished", "manifest gains source", "index leaf", "pending"],
-)
-def test_append_only_refuses_a_change_to_the_base(repo, edit, problem) -> None:
-    _, base = repo
-    edit(freezer.ARTEFACTS)
-    problems = freezer.append_only_problems(base)
-    assert len(problems) == 2
-    assert problems[0] == "input_forms/index.json is missing"
-    assert problems[1].startswith(problem.format(base=base))
-
-
-def _rename_base_lineage(
-    artefacts: Path, *, old_lineage: str = "2026.1", release: str = "2026.1.1", new_lineage: str = "2025.11"
-) -> Path:
-    """Perform a pure 1-to-1 lineage directory rename of old_lineage/release."""
-    old_leaf = artefacts / old_lineage / release
-    new_leaf = artefacts / new_lineage / release
-    new_leaf.parent.mkdir(parents=True, exist_ok=True)
-    shutil.move(str(old_leaf), str(new_leaf))
-    if not any((artefacts / old_lineage).iterdir()):
-        (artefacts / old_lineage).rmdir()
-    manifest_path = new_leaf / "manifest.json"
-    manifest = json.loads(manifest_path.read_bytes())
-    manifest["label"] = new_lineage
-    new_manifest_bytes = freezer.dump_json(manifest)
-    manifest_path.write_bytes(new_manifest_bytes)
-    new_digest = freezer.digest_bytes(new_manifest_bytes)
-
-    def edit_index(index):
-        del index["lineages"][old_lineage]
-        index["lineages"][new_lineage] = {release: new_digest}
-
-    _edit_json(artefacts / "index.json", edit_index)
-    return new_leaf
-
-
-def test_append_only_accepts_pure_lineage_rename(repo, capsys) -> None:
-    root, _ = repo
-    manifest_path = freezer.ARTEFACTS / "2026.1" / "2026.1.1" / "manifest.json"
-    _edit_json(manifest_path, lambda m: m.update(label="2026.1"))
-    real_digest = freezer.digest_bytes(manifest_path.read_bytes())
-    _edit_json(
-        freezer.ARTEFACTS / "index.json",
-        lambda i: i["lineages"]["2026.1"].update({"2026.1.1": real_digest}),
-    )
-    base = _with_input_forms(root)
-    _rename_base_lineage(freezer.ARTEFACTS)
-    assert freezer.append_only_problems(base) == []
-    assert freezer.main(["--append-only", base]) == 0
-    assert "unchanged since" in capsys.readouterr().out
-
-
-@pytest.mark.parametrize(
-    ("damage", "expected"),
-    [
-        ("schema_bytes", "must keep identical bytes"),
-        ("manifest_field", "changes fields other than 'label'"),
-        ("manifest_label", "expected '2025.11'"),
-        ("manifest_noncanonical", "not canonical JSON"),
-        ("index_digest", "does not match"),
-        ("old_left_behind", "still exists alongside renamed"),
-    ],
-)
-def test_append_only_refuses_impure_lineage_rename(repo, damage, expected) -> None:
-    root, _ = repo
-    base = _with_input_forms(root)
-    new_leaf = _rename_base_lineage(freezer.ARTEFACTS)
-    if damage == "schema_bytes":
-        (new_leaf / "schema.json").write_bytes(b"{ }\n")
-    elif damage == "manifest_field":
-        _edit_json(
-            new_leaf / "manifest.json",
-            lambda m: m.update(current_schema_version="changed"),
-        )
-        new_digest = freezer.digest_bytes((new_leaf / "manifest.json").read_bytes())
-        _edit_json(
-            freezer.ARTEFACTS / "index.json",
-            lambda i: i["lineages"]["2025.11"].update({"2026.1.1": new_digest}),
-        )
-    elif damage == "manifest_label":
-        _edit_json(
-            new_leaf / "manifest.json",
-            lambda m: m.update(label="2026.1"),
-        )
-    elif damage == "manifest_noncanonical":
-        manifest = json.loads((new_leaf / "manifest.json").read_bytes())
-        raw = json.dumps(manifest, indent=2).encode("ascii")
-        (new_leaf / "manifest.json").write_bytes(raw)
-        new_digest = freezer.digest_bytes(raw)
-        _edit_json(
-            freezer.ARTEFACTS / "index.json",
-            lambda i: i["lineages"]["2025.11"].update({"2026.1.1": new_digest}),
-        )
-    elif damage == "index_digest":
-        _edit_json(
-            freezer.ARTEFACTS / "index.json",
-            lambda i: i["lineages"]["2025.11"].update({"2026.1.1": "sha256:" + "0" * 64}),
-        )
-    elif damage == "old_left_behind":
-        (freezer.ARTEFACTS / "2026.1" / "2026.1.1").mkdir(parents=True)
-    problems = freezer.append_only_problems(base)
-    assert any(expected in p for p in problems), problems
-
-
-def test_append_only_refuses_merging_lineage_into_existing_lineage(repo) -> None:
-    root, _ = repo
-    artefacts = freezer.ARTEFACTS
-    _write_base_forms()
-    # Add a second existing lineage 2026.2/2026.2.1 before cutting the base commit.
-    _append_supplement()
-    base = _commit(root, "two lineages")
-    # Attempt to move 2026.2/2026.2.1 into existing lineage 2026.1 (merge).
-    old_leaf = artefacts / "2026.2" / "2026.2.1"
-    merged_leaf = artefacts / "2026.1" / "2026.2.1"
-    shutil.move(str(old_leaf), str(merged_leaf))
-    (artefacts / "2026.2").rmdir()
-    manifest_path = merged_leaf / "manifest.json"
-    manifest = json.loads(manifest_path.read_bytes())
-    manifest["label"] = "2026.1"
-    new_manifest_bytes = freezer.dump_json(manifest)
-    manifest_path.write_bytes(new_manifest_bytes)
-    new_digest = freezer.digest_bytes(new_manifest_bytes)
-
-    def edit_index(index):
-        del index["lineages"]["2026.2"]
-        index["lineages"]["2026.1"]["2026.2.1"] = new_digest
-
-    _edit_json(artefacts / "index.json", edit_index)
-    problems = freezer.append_only_problems(base)
-    assert any("no longer lists 2026.2/2026.2.1" in p for p in problems), problems
-
-
-def test_append_only_refuses_splitting_multi_release_lineage(repo) -> None:
-    root, _ = repo
-    artefacts = freezer.ARTEFACTS
-    _write_base_forms()
-    # Place a second release 2026.1.2 inside existing lineage 2026.1 before base commit.
-    leaf2 = artefacts / "2026.1" / "2026.1.2"
-    leaf2.mkdir(parents=True)
-    (leaf2 / "schema.json").write_bytes(APPENDED_BYTES)
-    m2 = dict(BASE_MANIFEST, release="2026.1.2", label="2026.1", files={"schema.json": freezer.digest_bytes(APPENDED_BYTES)})
-    m2_bytes = freezer.dump_json(m2)
-    (leaf2 / "manifest.json").write_bytes(m2_bytes)
-    _edit_json(
-        artefacts / "index.json",
-        lambda i: i["lineages"]["2026.1"].update({"2026.1.2": freezer.digest_bytes(m2_bytes)}),
-    )
-    forms = artefacts / "input_forms"
-    sup2 = freezer.dump_json({**APPENDED_FORMS, "release": "2026.1.2", "schema_sha256": m2["files"]["schema.json"]})
-    (forms / "2026.1.2.json").write_bytes(sup2)
-    _edit_json(forms / "index.json", lambda i: i.update({"2026.1.2": freezer.digest_bytes(sup2)}))
-    base = _commit(root, "multi-release lineage")
-
-    # Attempt to split 2026.1 into two new lineages 2025.10 and 2025.11.
-    for rel, dest_lin in (("2026.1.1", "2025.10"), ("2026.1.2", "2025.11")):
-        src = artefacts / "2026.1" / rel
-        dst = artefacts / dest_lin / rel
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(src), str(dst))
-        mp = dst / "manifest.json"
-        m = json.loads(mp.read_bytes())
-        m["label"] = dest_lin
-        mb = freezer.dump_json(m)
-        mp.write_bytes(mb)
-        _edit_json(
-            artefacts / "index.json",
-            lambda i, dl=dest_lin, r=rel, d=freezer.digest_bytes(mb): i["lineages"].setdefault(dl, {}).update({r: d}),
-        )
-    (artefacts / "2026.1").rmdir()
-    _edit_json(artefacts / "index.json", lambda i: i["lineages"].pop("2026.1"))
-    problems = freezer.append_only_problems(base)
-    assert any("no longer lists 2026.1/2026.1.1" in p for p in problems), problems
-    assert any("no longer lists 2026.1/2026.1.2" in p for p in problems), problems
-
-
-def _write_base_forms() -> None:
-    forms = freezer.ARTEFACTS / "input_forms"
-    forms.mkdir()
-    data = freezer.dump_json({
-        **APPENDED_FORMS,
-        "release": "2026.1.1",
-        "schema_sha256": BASE_MANIFEST["files"]["schema.json"],
-    })
-    (forms / "2026.1.1.json").write_bytes(data)
-    index = {"2026.1.1": freezer.digest_bytes(data)}
-    (forms / "index.json").write_bytes(freezer.dump_json(index))
-
-
-def _with_input_forms(root: Path) -> str:
-    """Record one release supplement digest at a new base commit."""
-    _write_base_forms()
-    return _commit(root, "input forms")
-
-
-@pytest.mark.parametrize(
-    ("damage", "message"),
-    [
-        ("absent", "input_forms/index.json is missing"),
-        ("empty", "has no entry for frozen release 2026.1.1"),
-        ("unlisted", "has no entry for frozen release 2026.2.1"),
-        ("missing", "input_forms/2026.2.1.json is missing"),
-    ],
-)
-def test_r8_standalone_append_only_coverage(repo, capsys, damage, message):
-    root, base = repo
-    if damage == "empty":
-        forms = freezer.ARTEFACTS / "input_forms"
-        forms.mkdir()
-        (forms / "index.json").write_bytes(b"{}")
-    elif damage in {"unlisted", "missing"}:
-        base = _with_input_forms(root)
-        if damage == "unlisted":
-            _freeze_new_leaf(freezer.ARTEFACTS)
-        else:
-            _append_supplement().unlink()
-    assert freezer.main(["--append-only", base]) == 1
-    assert message in capsys.readouterr().err
-
-
-APPENDED_BYTES = freezer.dump_json({"$defs": {"ModelPhysics": {"properties": {}}}})
-APPENDED_SCHEMA = freezer.digest_bytes(APPENDED_BYTES)
-APPENDED_FORMS = {
-    "release": "2026.2.1",
-    "schema_sha256": APPENDED_SCHEMA,
-    "rules": {"version": 1, "inventory": {}, "enums": {}, "profiles": {},
-              "timezone": None, "nonnull": {}, "folds": {}},
-    "properties": {},
-    "exclusive": {},
-    "alternatives": {},
-    "bookkeeping": {},
-}
-
-
-def _append_supplement(supplement: bytes | None = None, digest: str | None = None):
-    """Freeze 2026.2.1 and list its supplement; return the supplement path."""
-    _freeze_new_leaf(freezer.ARTEFACTS)
-    manifest = {"files": {"schema.json": APPENDED_SCHEMA}, "release": "2026.2.1"}
-    leaf = freezer.ARTEFACTS / "2026.2" / "2026.2.1"
-    (leaf / "manifest.json").write_bytes(freezer.dump_json(manifest))
-    forms = freezer.ARTEFACTS / "input_forms"
-    forms.mkdir(exist_ok=True)
-    if supplement is None:
-        supplement = freezer.dump_json(APPENDED_FORMS)
-    path = forms / "2026.2.1.json"
-    path.write_bytes(supplement)
-    entry = {"2026.2.1": digest or freezer.digest_bytes(supplement)}
-    index = forms / "index.json"
-    if index.is_file():
-        _edit_json(index, lambda i: i.update(entry))
-    else:
-        index.write_bytes(freezer.dump_json(entry))
-    return path
-
-
-def test_r5_input_forms_index_accepts_an_appended_release(repo) -> None:
-    root, _ = repo
-    base = _with_input_forms(root)
-    _append_supplement()
-    assert freezer.append_only_problems(base) == []
-
-
-@pytest.mark.parametrize(
-    ("edit", "problem"),
-    [
-        (
-            lambda i: i.update({"2026.1.1": "sha256:c"}),
-            "input_forms/index.json changes the digest of 2026.1.1 recorded at {base}",
-        ),
-        (
-            lambda i: i.pop("2026.1.1"),
-            "input_forms/index.json no longer lists 2026.1.1, which it lists at {base}",
-        ),
-    ],
-    ids=["mutated", "deleted"],
-)
-def test_r5_input_forms_index_refuses_a_recorded_digest_change(
-    repo, edit, problem
+def test_release_changes_a_frozen_leaf_only_with_force(
+    pending: Tree, monkeypatch, capsys, schema, record, differs
 ) -> None:
-    root, _ = repo
-    base = _with_input_forms(root)
-    _edit_json(freezer.ARTEFACTS / "input_forms" / "index.json", edit)
-    problems = freezer.append_only_problems(base)
-    if "digest" in problem:
-        assert problems == [
-            "input_forms/2026.1.1.json: digest does not match input_forms/index.json",
-            problem.format(base=base) + "; a released supplement never changes",
-        ]
-    else:
-        assert problems == [
-            "input_forms/index.json has no entry for frozen release 2026.1.1",
-            "input_forms/2026.1.1.json is not listed in input_forms/index.json",
-            problem.format(base=base),
-        ]
-
-
-@pytest.mark.parametrize("with_base_index", [True, False], ids=["indexed", "unindexed"])
-@pytest.mark.parametrize(
-    ("damage", "problem"),
-    [
-        (
-            "digest",
-            "input_forms/2026.2.1.json: digest does not match input_forms/index.json",
-        ),
-        (
-            "missing",
-            "input_forms/2026.2.1.json is missing (input_forms/index.json lists it)",
-        ),
-        (
-            "schema",
-            "input_forms/2026.2.1.json: schema_sha256 does not match "
-            "2026.2/2026.2.1/manifest.json",
-        ),
-    ],
-)
-def test_r6_append_only_checks_an_appended_supplement(
-    repo, with_base_index, damage, problem
-) -> None:
-    """An appended supplement must match its index digest and its release schema.
-
-    ``unindexed`` is a base with no supplement index at all, where every
-    listed supplement is appended.
-    """
-    root, base = repo
-    if with_base_index:
-        base = _with_input_forms(root)
-    else:
-        _write_base_forms()
-    if damage == "schema":
-        _append_supplement(
-            freezer.dump_json({**APPENDED_FORMS, "schema_sha256": "sha256:9"})
-        )
-    else:
-        path = _append_supplement(digest="sha256:b" if damage == "digest" else None)
-        if damage == "missing":
-            path.unlink()
-    assert freezer.append_only_problems(base) == [problem]
-
-
-def _isolated_supplement(isolated: Path) -> tuple[str, Path]:
-    """Return the release and the directory holding its signed supplement."""
-    _, release = _newest_frozen(isolated)
-    return release, isolated / "input_forms"
-
-
-def _replace_isolated_schema(isolated: Path, schema: dict) -> None:
-    _, release, leaf = _newest_leaf(isolated)
-    data = freezer.inner.canonical_bytes(schema)
-    (leaf / "schema.json").write_bytes(data)
-    manifest = json.loads((leaf / "manifest.json").read_bytes())
-    manifest["files"]["schema.json"] = freezer.digest_bytes(data)
-    (leaf / "manifest.json").write_bytes(freezer.dump_json(manifest))
-    _resign_supplement(isolated, release, freezer.digest_bytes(data))
-    _write_index([])
-
-
-def _resign_supplement(isolated: Path, release: str, schema_digest: str) -> None:
-    """Point the isolated supplement at a rewritten schema, as a refreeze would."""
-    forms = isolated / "input_forms"
-    forms.mkdir(exist_ok=True)
-    _, _, leaf = _newest_leaf(isolated)
-    manifest = json.loads((leaf / "manifest.json").read_bytes())
-    supplement = {**APPENDED_FORMS, "release": release, "schema_sha256": schema_digest,
-                  "package": manifest["package"]}
-    data = freezer.dump_json(supplement)
-    (forms / f"{release}.json").write_bytes(data)
-    (forms / "index.json").write_bytes(
-        freezer.dump_json({release: freezer.digest_bytes(data)})
-    )
-
-
-def test_r6_input_forms_of_the_tree_are_complete_and_intact() -> None:
-    assert freezer.input_forms_problems() == []
-
-
-def test_r6_check_reports_input_form_problems(isolated: Path, capsys) -> None:
-    release, forms = _isolated_supplement(isolated)
+    assert freezer.main(["--release", NEW_RELEASE]) == 0
+    export = (inner.canonical_bytes(schema), {**RECORD, **record})
+    monkeypatch.setattr(freezer, "export", lambda python: export)
+    line = _refuses(pending, capsys, "--release", NEW_RELEASE)
+    assert f"is already frozen and the new export differs in {differs}" in line
+    assert freezer.main(["--release", NEW_RELEASE, "--force"]) == 0
+    leaf = pending.root / NEW_LEAF
+    assert (leaf / "schema.json").read_bytes() == export[0]
+    assert _read(leaf / "manifest.json")["bases"] == export[1]["bases"]
     assert freezer.check() == []
-    assert freezer.input_forms_problems() == []
-    assert freezer.main(["--check"]) == 0
-    assert "input-form supplements: OK" in capsys.readouterr().out
-
-    (forms / f"{release}.json").unlink()
-    assert freezer.input_forms_problems() == [
-        f"input_forms/{release}.json is missing (input_forms/index.json lists it)"
-    ]
-    assert freezer.main(["--check"]) == 1
-    assert capsys.readouterr().err == (
-        f"FAIL input_forms/{release}.json is missing (input_forms/index.json "
-        "lists it)\n"
-    )
 
 
-def test_r6_check_reports_a_supplement_with_a_wrong_digest(isolated: Path) -> None:
-    release, forms = _isolated_supplement(isolated)
-    path = forms / f"{release}.json"
-    path.write_bytes(path.read_bytes() + b" ")
-    assert freezer.input_forms_problems() == [
-        f"input_forms/{release}.json: digest does not match input_forms/index.json"
-    ]
-
-
-def test_r6_check_reports_a_supplement_of_another_schema(isolated: Path) -> None:
-    release, forms = _isolated_supplement(isolated)
-    path = forms / f"{release}.json"
-    supplement = json.loads(path.read_bytes())
-    supplement["schema_sha256"] = "sha256:" + "0" * 64
-    data = json.dumps(supplement, sort_keys=True, indent=1).encode() + b"\n"
-    path.write_bytes(data)
-    _edit_json(forms / "index.json", lambda i: i.update({release: freezer.digest_bytes(data)}))
-    lineage, _ = _newest_frozen(isolated)
-    assert freezer.input_forms_problems() == [
-        f"input_forms/{release}.json: schema_sha256 does not match "
-        f"{lineage}/{release}/manifest.json"
-    ]
-
-
-def test_r6_check_reports_uncovered_and_unlisted_supplements(isolated: Path) -> None:
-    release, forms = _isolated_supplement(isolated)
-    (forms / "index.json").write_bytes(freezer.dump_json({}))
-    assert freezer.input_forms_problems() == [
-        f"input_forms/index.json has no entry for frozen release {release}",
-        f"input_forms/{release}.json is not listed in input_forms/index.json",
-    ]
-    (forms / "index.json").unlink()
-    assert freezer.input_forms_problems() == ["input_forms/index.json is missing"]
-
-
-def test_append_only_reports_an_unknown_base(repo, capsys) -> None:
-    assert freezer.main(["--append-only", "no-such-ref"]) == 1
-    assert capsys.readouterr().err == (
-        "FAIL base ref no-such-ref is not a commit in this clone\n"
-    )
-
-
-def _wheel(
-    path: Path,
-    commit_hash: str | None,
-    files: dict[str, bytes],
-    scm: str = "",
-    built: tuple[int, ...] = BUILT,
-    stamps: dict[str, tuple[int, ...]] | None = None,
-) -> Path:
-    """Write a wheel with ``files`` and a _version_scm.py naming ``commit_hash``.
-
-    ``scm`` is appended to the _version_scm.py written. Every file carries
-    the zip timestamp ``built``, except those ``stamps`` gives another.
-    """
-    version = "__version__ = version = '2026.1.1'\n"
-    if commit_hash is not None:
-        version += f"__commit_hash__ = commit_hash = '{commit_hash}'\n"
-    version += scm
-    stamps = stamps or {}
-    with freezer.zipfile.ZipFile(path, "w") as wheel:
-        for name, data in {"supy/_version_scm.py": version, **files}.items():
-            info = freezer.zipfile.ZipInfo(name, date_time=stamps.get(name, built))
-            wheel.writestr(info, data)
-    return path
-
-
-# The wheel's view of SOURCE_FILES, plus files written at build time.
-WHEEL_FILES = {
-    **{name.removeprefix("src/"): data for name, data in SOURCE_FILES.items()},
-    "supy/supy_driver.py": b"generated\n",
-    "supy/_vendor/f90wrap/runtime.py": b"vendored\n",
-    "supy/_supy_driver.so": b"binary",
-}
-
-
-def test_release_source_resolves_the_commit_the_wheel_names(repo, tmp_path) -> None:
-    _, commit = repo
-    wheel = _wheel(tmp_path / "w.whl", commit[:7], {})
-    assert freezer.release_source(wheel) == {
-        "commit": commit,
-        "evidence": "wheel-commit-hash",
-    }
-    assert freezer.release_source(wheel, commit)["commit"] == commit
-
-
-def test_release_source_accepts_a_commit_whose_sources_match(repo, tmp_path) -> None:
-    # --source-commit overrides the build-time inference; the inferred commit
-    # keeps its evidence, and any other matching commit is sources-match-wheel.
-    root, commit = repo
-    later = _commit(root, "docs only", "2026-01-02T00:00:00Z")
-    wheel = _wheel(tmp_path / "w.whl", None, WHEEL_FILES)
-    assert freezer.release_source(wheel, commit, base_ref="HEAD") == {
-        "commit": commit,
-        "evidence": "wheel-build-time",
-    }
-    assert freezer.release_source(wheel, later, base_ref="HEAD") == {
-        "commit": later,
-        "evidence": "sources-match-wheel",
-    }
-
-
-@pytest.mark.parametrize(
-    "case",
-    [
-        "not literal",
-        "abbreviated",
-        "not in the clone",
-        "sources differ",
-        "absent",
-        "disagrees",
-        "unknown",
-    ],
-)
-def test_release_source_refuses(repo, tmp_path, case: str) -> None:
-    _, commit = repo
-    files, commit_hash, given, scm = dict(WHEEL_FILES), None, commit, ""
-    if case == "not literal":
-        scm, given = "__commit_hash__ = compute()\n", None
-        message = "supy/_version_scm.py does not give __commit_hash__ as a literal"
-    elif case == "not in the clone":
-        given = "b" * 40
-        message = f"commit {given} is not in this clone; fetch the history of "
-    elif case == "abbreviated":
-        given, message = commit[:12], "is not a full 40-character commit SHA"
-    elif case == "sources differ":
-        files["supy/a.json"] = b"[]\n"
-        message = "1 files differ, first supy/a.json"
-    elif case == "absent":
-        files["supy/extra.py"] = b""
-        message = "first supy/extra.py (absent at the commit)"
-    elif case == "disagrees":
-        commit_hash, given = commit[:7], "b" * 40
-        message = f"is not the commit {commit} that"
-    else:
-        commit_hash, given = "abcdef0", None
-        message = "which git cannot resolve to one commit"
-    wheel = _wheel(tmp_path / "w.whl", commit_hash, files, scm)
-    with pytest.raises(freezer.FreezeFailure, match=re.escape(message)):
-        freezer.release_source(wheel, given, base_ref="HEAD")
-
-
-def test_release_source_carries_the_committed_record_forward(repo, tmp_path) -> None:
-    _, commit = repo
+def test_release_carries_the_committed_source_forward(
+    pending: Tree, tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """The wheel names no commit and none is given: the committed record stays."""
+    assert freezer.main(["--release", NEW_RELEASE]) == 0
     committed = {"commit": "c" * 40, "evidence": "release-build-run"}
-    plain = _wheel(tmp_path / "plain.whl", None, WHEEL_FILES)
-    # No --source-commit needed, and the evidence is kept whatever it is.
-    assert freezer.release_source(plain, committed=committed) == committed
-    assert freezer.release_source(plain, "c" * 40, committed=committed) == committed
-    with pytest.raises(freezer.FreezeFailure, match="give --force only to fix it"):
-        freezer.release_source(plain, commit, committed=committed)
-    named = _wheel(tmp_path / "named.whl", commit[:7], {})
-    with pytest.raises(freezer.FreezeFailure, match=f"named.whl names commit {commit}"):
-        freezer.release_source(named, committed=committed)
-    # --force replaces it, by the usual rules.
-    assert freezer.release_source(
-        plain, committed=committed, force=True, base_ref="HEAD"
-    ) == {"commit": commit, "evidence": "wheel-build-time"}
+    manifest = pending.root / NEW_LEAF / "manifest.json"
+    _edit(manifest, lambda data: data.update(source=committed))
+    pending.index()
+    frozen = pending.snapshot()
+    monkeypatch.setattr(freezer, "release_source", REAL_SOURCE)
+    _wheel(tmp_path / "work" / "wheels" / "supy.whl", files={})
+    argv = ["--release", NEW_RELEASE, "--work-dir", str(tmp_path / "work")]
+    capsys.readouterr()
+    assert freezer.main(argv) == 0
+    assert capsys.readouterr().out.startswith(f"unchanged {NEW_RELEASE} as ")
+    assert pending.snapshot() == frozen
+    line = _refuses(pending, capsys, *argv, "--source-commit", "d" * 40)
+    assert "give --force only to fix it" in line
 
 
-def _side_branch_merge(root: Path, base: str) -> tuple[str, str]:
-    """Merge a side-branch commit into HEAD; return the side commit and the merge.
-
-    The side commit (06:00) is newer than the base (00:00) but older than the
-    wheels' build time (12:00); the merge is the next day.
-    """
-    branch = _git(root, "rev-parse", "--abbrev-ref", "HEAD")
-    _git(root, "checkout", "-q", "-b", "side", base)
-    (root / "src/supy/side.py").write_bytes(b"S = 1\n")
-    side = _commit(root, "side", "2026-01-01T06:00:00Z")
-    _git(root, "checkout", "-q", branch)
-    _git(
-        root,
-        "merge",
-        "-q",
-        "--no-ff",
-        "-m",
-        "merge",
-        "side",
-        date="2026-01-02T00:00:00Z",
-    )
-    return side, _git(root, "rev-parse", "HEAD")
-
-
-@pytest.mark.parametrize("commit_hash", [None, "unknown"])
-def test_release_source_infers_the_build_commit_from_the_build_time(
-    repo, tmp_path, capsys, commit_hash: str | None
+def test_release_infers_the_source_from_the_linux_wheel(
+    tree: Tree, base_commit: str, tmp_path: Path, monkeypatch
 ) -> None:
-    # A wheel with no usable commit hash (none, or a build without git): the
-    # newest first-parent commit at or before its build time, not the newer
-    # side-branch commit that only a walk of all parents would reach.
-    root, commit = repo
-    _side, merge = _side_branch_merge(root, commit)
-    wheel = _wheel(tmp_path / "w.whl", commit_hash, WHEEL_FILES)
-    assert freezer.wheel_build_time(wheel) == freezer.dt.datetime(
-        *BUILT, tzinfo=freezer.dt.UTC
-    )
-    assert freezer.wheel_build_commit(wheel, "HEAD") == commit
-    assert freezer.release_source(wheel, base_ref="HEAD") == {
-        "commit": commit,
-        "evidence": "wheel-build-time",
+    """Not from the installed wheel: on macOS its files carry several times."""
+    pypi, work = tmp_path / "pypi", tmp_path / "work"
+    installed = f"supy-{NEW_RELEASE}-cp312-cp312-macosx_11_0_arm64.whl"
+    linux = f"supy-{NEW_RELEASE}-cp312-cp312-{LINUX}.whl"
+    _wheel(work / "wheels" / installed, built={"supy/a.json": (2026, 1, 1, 12, 0, 2)})
+    file = {
+        "filename": linux,
+        "sha256": hashlib.sha256(_wheel(pypi / linux).read_bytes()).hexdigest(),
+        "url": f"https://pypi.invalid/{linux}",
     }
-    assert "warning" not in capsys.readouterr().err
-    # At or before: a commit made at the build time itself is the build commit.
-    # It is the tip of the base, so the base may be stale: a warning only.
-    at_merge = _wheel(tmp_path / "m.whl", None, {}, built=(2026, 1, 2, 0, 0, 0))
-    assert freezer.wheel_build_commit(at_merge, "HEAD") == merge
-    assert capsys.readouterr().err == (
-        "warning: the build commit inferred for m.whl is the tip of HEAD; "
-        "fetch HEAD if it may be stale\n"
-    )
-
-
-def _pypi_file(name: str, path: Path) -> dict:
-    """A PyPI file entry for the wheel at ``path``, served by the fake _fetch."""
-    return {
-        "filename": name,
-        "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
-        "upload_time": "2026-01-01T13:00:00Z",
-        "url": f"https://pypi.invalid/{name}",
-    }
-
-
-LINUX = "manylinux2014_x86_64.manylinux_2_17_x86_64"
-
-
-@pytest.mark.parametrize(
-    ("names", "chosen"),
-    [
-        (
-            [
-                "supy-1-cp312-cp312-macosx_11_0_arm64.whl",
-                "supy-1-cp312-cp312-win_amd64.whl",
-                "supy-1-cp312-cp312-manylinux2014_aarch64.whl",
-                f"supy-1-cp311-cp311-{LINUX}.whl",
-                f"supy-1-cp312-cp312-{LINUX}.whl",
-                "supy-1.tar.gz",
-            ],
-            f"supy-1-cp312-cp312-{LINUX}.whl",
-        ),
-        (
-            ["supy-1-cp39-abi3-macosx_11_0_arm64.whl", f"supy-1-cp39-abi3-{LINUX}.whl"],
-            f"supy-1-cp39-abi3-{LINUX}.whl",
-        ),
-        (["supy-1-cp312-cp312-macosx_11_0_arm64.whl"], None),
-    ],
-    ids=["cp312", "abi3", "none"],
-)
-def test_reference_wheel_file_is_the_manylinux_x86_64_wheel(names, chosen) -> None:
-    release = {"files": [{"filename": name} for name in names]}
-    if chosen is None:
-        with pytest.raises(
-            freezer.FreezeFailure,
-            match="has no cp312 or abi3 manylinux x86_64 wheel on PyPI",
-        ):
-            freezer.reference_wheel_file("1", release)
-    else:
-        assert freezer.reference_wheel_file("1", release)["filename"] == chosen
-
-
-def test_prepare_infers_the_build_commit_from_the_manylinux_wheel(
-    repo, tmp_path, monkeypatch
-) -> None:
-    # The installed wheel is a macOS one, whose files carry several
-    # timestamps; the build commit still comes from the cp312 manylinux
-    # x86_64 wheel on PyPI, not from it nor from the cp311 one.
-    _, commit = repo
-    pypi = tmp_path / "pypi"
-    pypi.mkdir()
-    mac = "supy-2026.1.1-cp312-cp312-macosx_11_0_arm64.whl"
-    old = f"supy-2026.1.1-cp311-cp311-{LINUX}.whl"
-    linux = f"supy-2026.1.1-cp312-cp312-{LINUX}.whl"
-    _wheel(
-        pypi / mac, None, WHEEL_FILES, stamps={"supy/a.json": (2026, 1, 1, 12, 0, 2)}
-    )
-    _wheel(pypi / old, None, WHEEL_FILES, built=(2025, 12, 31, 0, 0, 0))
-    _wheel(pypi / linux, None, WHEEL_FILES)
-    files = [_pypi_file(name, pypi / name) for name in (mac, old, linux)]
-    work = tmp_path / "work"
-
-    def install(version, work, release):
-        (work / "wheels").mkdir(parents=True, exist_ok=True)
-        shutil.copy(pypi / mac, work / "wheels" / mac)
-        return tmp_path / "python", files[0]
-
-    def stop(python):
-        raise freezer.FreezeFailure("stopped after the source record")
-
-    seen = []
-    real_release_source = freezer.release_source
-    monkeypatch.setattr(
-        freezer,
-        "release_source",
-        lambda *a, **k: seen.append(real_release_source(*a, **k)) or seen[-1],
-    )
-    monkeypatch.setattr(
-        freezer,
-        "pypi_release",
-        lambda version: {"files": files, "exclude_newer": "2026-01-01T14:00:00Z"},
-    )
-    monkeypatch.setattr(freezer, "install_release", install)
+    _install(monkeypatch, wheel=installed, files=[file])
     monkeypatch.setattr(
         freezer,
         "_fetch",
         lambda url, what, timeout: (pypi / url.rsplit("/", 1)[1]).read_bytes(),
     )
-    monkeypatch.setattr(freezer, "release_lineage", lambda version: "2026.1")
-    monkeypatch.setattr(freezer, "_committed_source", lambda lineage, version: None)
-    monkeypatch.setattr(freezer, "export", stop)
-    with pytest.raises(freezer.FreezeFailure, match="stopped after the source record"):
-        freezer.prepare_release("2026.1.1", work, base_ref="HEAD")
-    assert seen == [{"commit": commit, "evidence": "wheel-build-time"}]
-    assert (work / "wheels" / linux).is_file()
-    assert not (work / "wheels" / old).exists()
+    monkeypatch.setattr(freezer, "export", lambda python: EXPORT)
+    argv = ["--release", NEW_RELEASE, "--base-ref", "HEAD", "--work-dir", str(work)]
+    assert freezer.main(argv) == 0
+    manifest = tree.root / NEW_LEAF / "manifest.json"
+    inferred = {"commit": base_commit, "evidence": "wheel-build-time"}
+    assert _read(manifest)["source"] == inferred
+
+    # With --force it also takes the place of another record.
+    _edit(manifest, lambda data: data.update(source={**inferred, "commit": "c" * 40}))
+    tree.index()
+    assert freezer.main([*argv, "--force"]) == 0
+    assert _read(manifest)["source"] == inferred
 
 
-@pytest.mark.parametrize(
-    "case",
-    ["timestamps differ", "built before every commit", "sources differ", "no base"],
-)
-def test_release_source_refuses_an_inferred_build_commit(
-    repo, tmp_path, case: str
-) -> None:
-    root, _ = repo
-    files, built, stamps, base_ref = dict(WHEEL_FILES), BUILT, None, "HEAD"
-    if case == "timestamps differ":
-        stamps = {"supy/a.json": (2026, 1, 1, 12, 0, 2)}
-        message = "w.whl: its files carry 2 different timestamps"
-    elif case == "built before every commit":
-        built = (2025, 12, 31, 23, 59, 58)
-        message = (
-            "no first-parent commit of HEAD was made at or before "
-            "2025-12-31T23:59:58Z, when w.whl was built"
-        )
-    elif case == "sources differ":
-        # The build commit by time is a later commit whose sources differ.
-        (root / "src/supy/a.json").write_bytes(b"[]\n")
-        later = _commit(root, "later", "2026-01-01T06:00:00Z")
-        message = f"the sources in w.whl do not match commit {later}: 1 files differ"
-    else:
-        base_ref = "no-such-ref"
-        message = "base ref no-such-ref is not a commit in this clone"
-    wheel = _wheel(tmp_path / "w.whl", None, files, built=built, stamps=stamps)
-    with pytest.raises(freezer.FreezeFailure, match=re.escape(message)):
-        freezer.release_source(wheel, base_ref=base_ref)
-
-
-def test_release_passes_the_base_ref_on(monkeypatch) -> None:
+def test_release_hands_its_options_on(monkeypatch) -> None:
     seen = {}
     monkeypatch.setattr(
         freezer, "freeze_releases", lambda versions, work, **kw: seen.update(kw)
     )
-    assert freezer.main(["--release", "2026.1.1", "--base-ref", "upstream/master"]) == 0
-    assert seen["base_ref"] == "upstream/master"
-
-
-def test_base_ref_applies_to_reexport_and_release_only(capsys) -> None:
-    with pytest.raises(SystemExit) as caught:
-        freezer.main(["--check", "--base-ref", "upstream/master"])
-    assert caught.value.code == 2
-    assert (
-        "--base-ref applies to --reexport and --release only" in capsys.readouterr().err
-    )
-
-
-def test_source_commit_needs_exactly_one_release(capsys) -> None:
-    with pytest.raises(SystemExit) as caught:
-        freezer.main(["--check", "--source-commit", "a" * 40])
-    assert caught.value.code == 2
-    assert "--source-commit applies to one --release only" in capsys.readouterr().err
-
-
-def _reexport_leaf(source: dict, schema_bytes: bytes) -> None:
-    """Freeze ``schema_bytes`` as the repo's leaf, built from ``source``."""
-    leaf = freezer.ARTEFACTS / "2026.1" / "2026.1.1"
-    manifest = {
-        "bases": {"A": ["B"]},
-        "current_schema_version": "2026.1",
-        "files": {"schema.json": freezer.digest_bytes(schema_bytes)},
-        "opened_before_closing": ["#"],
-        "package": {"exclude_newer": "2026-01-01T00:00:00Z"},
-        "pydantic": "2.0.0",
-        "pydantic_core": "2.1.0",
-        "source": source,
+    argv = ["--release", RELEASE, "--force", "--base-ref", "upstream/master"]
+    assert freezer.main([*argv, "--source-commit", "a" * 40]) == 0
+    assert seen == {
+        "force": True,
+        "base_ref": "upstream/master",
+        "source_commit": "a" * 40,
     }
-    (leaf / "manifest.json").write_bytes(freezer.dump_json(manifest))
-    (leaf / "schema.json").write_bytes(schema_bytes)
 
 
-RECORD = {"bases": {"A": ["B"]}, "current_schema_version": "2026.1"}
-RECORD["opened_before_closing"] = ["#"]
-VERSIONS = {"pydantic": "2.0.0", "pydantic_core": "2.1.0"}
-
-
-def _fake_reexport(monkeypatch, exported: bytes, seen: list) -> None:
-    """Replace the environment and the export of --reexport (no network, no uv)."""
-    monkeypatch.setattr(
-        freezer, "reexport_environment", lambda release, manifest, work: Path("py")
-    )
-    monkeypatch.setattr(freezer, "environment_versions", lambda python: dict(VERSIONS))
-
-    def export(python, source=None):
-        root, version = source
-        seen.append((version, (root / "data_model" / "model.py").read_bytes()))
-        return exported, dict(RECORD)
-
-    monkeypatch.setattr(freezer, "export", export)
-
-
-def test_reexport_reproduces_the_stored_digest(repo, tmp_path, monkeypatch, capsys):
-    _, commit = repo
-    _reexport_leaf({"commit": commit, "evidence": "wheel-commit-hash"}, b"{}\n")
-    seen: list = []
-    _fake_reexport(monkeypatch, b"{}\n", seen)
-    argv = ["--reexport", "--base-ref", commit, "--work-dir", str(tmp_path / "w")]
-    assert freezer.main(argv) == 0
-    # The export read the release's own tree, archived from its commit.
-    assert seen == [("2026.1.1", SOURCE_FILES["src/supy/data_model/model.py"])]
-    out = capsys.readouterr().out
-    assert "re-export of 2026.1/2026.1.1 reproduces schema.json" in out
-
-
-def _no_export(*args, **kwargs):
-    pytest.fail("no code of a refused commit may be installed or exported")
-
-
-@pytest.mark.parametrize("shallow", [False, True], ids=["full", "shallow"])
-def test_reexport_refuses_a_commit_that_is_not_an_ancestor(
-    repo, tmp_path, monkeypatch, capsys, shallow: bool
-):
-    root, first = repo
-    (root / "later.txt").write_text("x", encoding="utf-8")
-    later = _commit(root, "later")
-    _reexport_leaf({"commit": later, "evidence": "wheel-commit-hash"}, b"{}\n")
-    monkeypatch.setattr(freezer, "reexport_environment", _no_export)
-    monkeypatch.setattr(freezer, "export", _no_export)
-    monkeypatch.setattr(freezer, "is_shallow", lambda: shallow)
-    argv = ["--reexport", "2026.1.1", "--base-ref", first, "--work-dir", str(tmp_path)]
-    assert freezer.main(argv) == 1
-    hint = (
-        f"; this clone is shallow, and the check needs the full history of {first}"
-        if shallow
-        else ""
-    )
-    assert capsys.readouterr().err.splitlines() == [
-        f"FAIL 2026.1/2026.1.1: commit {later} is not an ancestor of {first}{hint}"
-    ]
-
-
-def test_reexport_never_fetches_a_missing_commit(repo, tmp_path, monkeypatch, capsys):
-    _, first = repo
-    absent = "b" * 40
-    _reexport_leaf({"commit": absent, "evidence": "wheel-commit-hash"}, b"{}\n")
-    monkeypatch.setattr(freezer, "reexport_environment", _no_export)
-    calls: list = []
-    real_git = freezer._git
-    monkeypatch.setattr(
-        freezer, "_git", lambda *args, **kw: calls.append(args) or real_git(*args, **kw)
-    )
-    argv = ["--reexport", "--base-ref", first, "--work-dir", str(tmp_path)]
-    assert freezer.main(argv) == 1
-    assert capsys.readouterr().err.startswith(
-        f"FAIL 2026.1/2026.1.1: commit {absent} is not in this clone; fetch the "
-        f"history of {first} and retry"
-    )
-    assert not [args for args in calls if args[0] == "fetch"]
-
-
-def test_reexport_reports_each_problem_on_its_own_line(
-    repo, tmp_path, monkeypatch, capsys
-):
-    _, commit = repo
-    # Frozen with other bytes than the export gives, committed with other
-    # bytes than the manifest records, in an environment with another
-    # pydantic_core.
-    _reexport_leaf({"commit": commit, "evidence": "wheel-commit-hash"}, b"[]\n")
-    (freezer.ARTEFACTS / "2026.1" / "2026.1.1" / "schema.json").write_bytes(b"[ ]\n")
-    _fake_reexport(monkeypatch, b"{}\n", [])
-    monkeypatch.setattr(
-        freezer,
-        "environment_versions",
-        lambda python: {**VERSIONS, "pydantic_core": "2.9.9"},
-    )
-    argv = ["--reexport", "2026.1.1", "--base-ref", commit, "--work-dir", str(tmp_path)]
-    assert freezer.main(argv) == 1
-    exported, stored = freezer.digest_bytes(b"{}\n"), freezer.digest_bytes(b"[]\n")
-    assert capsys.readouterr().err.splitlines() == [
-        "FAIL 2026.1/2026.1.1/schema.json on disk does not match the manifest's "
-        f"digest {stored}",
-        "FAIL 2026.1/2026.1.1: the environment has pydantic_core 2.9.9, the "
-        "manifest records 2.1.0",
-        f"FAIL 2026.1/2026.1.1: schema.json digest mismatch: the re-export from "
-        f"{commit} gives {exported}, the manifest records {stored}",
-    ]
-
-
-def test_reexport_reports_an_unknown_release_and_a_missing_source(
-    repo, tmp_path, monkeypatch, capsys
-):
-    monkeypatch.setattr(
-        freezer,
-        "reexport_environment",
-        lambda *args: pytest.fail("nothing may be installed without a source"),
-    )
-    argv = ["--reexport", "2026.1.1", "2099.1.1", "--work-dir", str(tmp_path)]
-    assert freezer.main(argv) == 1
-    # The repo's leaf has no source and no record of its environment.
-    assert capsys.readouterr().err.splitlines() == [
-        "FAIL 2026.1/2026.1.1/manifest.json: no source (the commit the schema is "
-        "exported from)",
-        "FAIL 2026.1/2026.1.1/manifest.json: package.exclude_newer is missing or "
-        "not a string",
-        "FAIL 2026.1/2026.1.1/manifest.json: pydantic is missing or not a string",
-        "FAIL 2026.1/2026.1.1/manifest.json: pydantic_core is missing or not a string",
-        "FAIL 2099.1.1 has no frozen artefact",
-    ]
-
-
-@posix_only
-@pytest.mark.os_compat
-def test_export_from_a_source_tree_reads_the_tree(tmp_path: Path) -> None:
-    # The interpreter sees pydantic but no supy; the launcher supplies the
-    # release's package from the tree, without running its __init__.py.
-    tree = _fake_package(tmp_path / "tree", CLOSABLE).parents[1] / "fake-site"
-    (tree / "supy" / "__init__.py").write_text("raise ImportError\n", encoding="utf-8")
-    paths = sysconfig.get_paths()
-    search = ":".join(dict.fromkeys([paths["purelib"], paths["platlib"]]))
-    python = tmp_path / "python"
-    python.write_text(
-        f"#!/bin/sh\nPYTHONPATH='{search}' exec '{sys.executable}' -S \"$@\"\n",
-        encoding="utf-8",
-    )
-    python.chmod(0o755)
-    schema_bytes, record = freezer.export(python, source=(tree / "supy", NEW_RELEASE))
-    assert json.loads(schema_bytes)["$defs"]["Loose"]["additionalProperties"] is False
-    assert record["package_version"] == NEW_RELEASE
-    assert record["supy_file"] == str(tree / "supy" / "__init__.py")
-
-
-def test_check_reports_an_extra_file_in_a_leaf(isolated: Path) -> None:
-    lineage, release, leaf = _newest_leaf(isolated)
-    (leaf / "notes.txt").write_text("x", encoding="utf-8")
-    assert freezer.check() == [
-        f"{lineage}/{release}: holds files other than schema.json, manifest.json: "
-        "notes.txt"
-    ]
-
-
-@posix_only
-@pytest.mark.os_compat
 @pytest.mark.parametrize(
-    "evidence", ["sources-match-wheel", "release-build-run", "wheel-build-time"]
+    ("record", "message"),
+    [
+        ({"package_version": "2026.2.0"}, "environment has supy 2026.2.0"),
+        (
+            {"current_schema_version": "0.1"},
+            f"supy {NEW_RELEASE} carries CURRENT_SCHEMA_VERSION '0.1', "
+            f"expected '{NEW_LINEAGE}'",
+        ),
+    ],
+    ids=["package version", "schema version"],
 )
-def test_release_keeps_the_committed_source_of_a_frozen_release(
-    isolated: Path, tmp_path: Path, monkeypatch, capsys, exports, evidence: str
+def test_release_refuses_an_environment_that_is_not_the_release(
+    pending: Tree, monkeypatch, capsys, record, message
 ) -> None:
-    # A leaf recorded with a source no wheel gives: re-running --release, with
-    # the real release_source and a wheel that names no commit, needs no
-    # --source-commit, carries the record forward and writes nothing.
-    _add_release()
-    _write_index([NEW_RELEASE])
-    real_release_source = freezer.release_source
-    _exported_release(tmp_path, monkeypatch, exports["closable"])
-    argv = ["--release", NEW_RELEASE, "--work-dir", str(tmp_path / "work")]
-    assert freezer.main(argv) == 0
-    committed = {"commit": "c" * 40, "evidence": evidence}
-    manifest = isolated / NEW_LINEAGE / NEW_RELEASE / "manifest.json"
-    _edit_json(manifest, lambda m: m.update(source=committed))
-    _write_index([])
-    assert freezer.check() == []
-    frozen = _snapshot(isolated)
-    monkeypatch.setattr(freezer, "release_source", real_release_source)
-    wheel = tmp_path / "work" / "wheels" / "supy-fake.whl"
-    wheel.parent.mkdir(parents=True, exist_ok=True)
-    _wheel(wheel, None, {})
-    capsys.readouterr()
-    assert freezer.main(argv) == 0
-    assert f"unchanged {NEW_RELEASE} as " in capsys.readouterr().out
-    assert _snapshot(isolated) == frozen
-    # Another commit is refused, and nothing is written.
-    assert freezer.main([*argv, "--source-commit", "d" * 40]) == 1
-    assert "give --force only to fix it" in capsys.readouterr().err
-    assert _snapshot(isolated) == frozen
-
-
-@pytest.mark.parametrize("section", ["properties", "exclusive", "alternatives", "bookkeeping"])
-def test_r7_check_refuses_missing_section(isolated, section, capsys):
-    release, forms = _isolated_supplement(isolated)
-    path = forms / f"{release}.json"
-    _edit_json(path, lambda data: data.pop(section))
-    digest = freezer.digest_bytes(path.read_bytes())
-    _edit_json(forms / "index.json", lambda index: index.update({release: digest}))
-    assert freezer.main(["--check"]) == 1
-    assert section in capsys.readouterr().err
-
-
-@pytest.mark.parametrize("section", ["properties", "exclusive", "alternatives", "bookkeeping"])
-@pytest.mark.parametrize("damage", ["missing", "wrong type", "malformed entry"])
-def test_r7_append_only_refuses_invalid_section(repo, section, damage, capsys):
-    _, base = repo
-    forms = APPENDED_FORMS.copy()
-    if damage == "missing":
-        forms.pop(section)
-    else:
-        forms[section] = [] if damage == "wrong type" else {"ModelPhysics": None}
-    _append_supplement(freezer.dump_json(forms))
-    assert freezer.main(["--append-only", base]) == 1
-    diagnostic = f"{section} must be an object"
-    if damage == "malformed entry":
-        reason = {
-            "properties": "must map field names to schema objects",
-            "exclusive": "must be a list of distinct spelling pairs",
-            "alternatives": "must be a schema object",
-            "bookkeeping": "must be a schema object",
-        }[section]
-        diagnostic = f"{section}.ModelPhysics {reason}"
-    assert diagnostic in capsys.readouterr().err
-
-
-def test_percent_encoded_leading_slash_in_fragment():
-    assert freezer.inner.pointer_tokens("#%2F$defs%2Fa~1b") == ("$defs", "a/b")
-
-
-@pytest.mark.parametrize("indexed", [False, True])
-@pytest.mark.parametrize("damage", ["missing", "unreadable", "no digest", "invalid digest"])
-def test_r7_append_only_requires_manifest_digest(repo, indexed, damage, capsys):
-    root, base = repo
-    if indexed:
-        base = _with_input_forms(root)
-    _append_supplement()
-    path = freezer.ARTEFACTS / "2026.2" / "2026.2.1" / "manifest.json"
-    if damage == "missing":
-        path.unlink()
-    elif damage == "unreadable":
-        path.write_bytes(b"{")
-    elif damage == "no digest":
-        _edit_json(path, lambda data: data["files"].pop("schema.json"))
-    else:
-        _edit_json(path, lambda data: data["files"].update({"schema.json": 42}))
-    assert freezer.main(["--append-only", base]) == 1
-    assert "manifest.json" in capsys.readouterr().err
+    export = (EXPORT[0], {**RECORD, **record})
+    monkeypatch.setattr(freezer, "export", lambda python: export)
+    assert _refuses(pending, capsys, "--release", NEW_RELEASE) == f"FAIL {message}"
 
 
 @pytest.mark.parametrize(
-    ("section", "bad"),
+    ("change", "message"),
     [
-        ("properties", {"ModelPhysics": {"stebbs": []}}),
-        ("exclusive", {"ModelPhysics": [["stebbs", 1]]}),
-        ("exclusive", {"ModelPhysics": [["stebbs"]]}),
-        ("alternatives", {"ModelPhysics": []}),
-        ("bookkeeping", {"_path": "string"}),
+        (
+            lambda t: None,
+            "is not a formal release with a schema_version in registry.yaml",
+        ),
+        (
+            lambda t: t.announce(lineage=DEV_LINEAGE),
+            "development labels are not frozen",
+        ),
+        (
+            lambda t: t.registry.update({NEW_RELEASE: NEW_LINEAGE}),
+            "is not a release in CURRENT_SCHEMA_VERSIONS",
+        ),
+        (lambda t: t.announce(lineage="2026.9"), "is not in SCHEMA_VERSIONS"),
     ],
+    ids=["unknown", "development label", "no constant", "unknown lineage"],
 )
-def test_r7_nested_supplement_shapes(isolated, section, bad):
-    release, forms = _isolated_supplement(isolated)
-    path = forms / f"{release}.json"
-    _edit_json(path, lambda data: data.update({section: bad}))
-    digest = freezer.digest_bytes(path.read_bytes())
-    _edit_json(forms / "index.json", lambda index: index.update({release: digest}))
-    assert any(section in error for error in freezer.input_forms_problems())
+def test_a_release_that_the_maps_do_not_hold_has_no_lineage(
+    tree: Tree, change, message
+) -> None:
+    change(tree)
+    with pytest.raises(freezer.FreezeFailure, match=message):
+        freezer.release_lineage(NEW_RELEASE)
 
 
-@pytest.mark.parametrize("mode", ["--check", "--append-only"])
+def test_the_newest_release_is_found_by_number(monkeypatch) -> None:
+    names = ["2026.6.5", "2025.11.20", "2026.10.2", "2026.9.30"]
+    releases = dict.fromkeys(names, "a lineage")
+    monkeypatch.setattr(freezer, "release_lineages", lambda: dict(releases))
+    assert freezer.newest_release() == "2026.10.2"
+    releases["2026.10.2.1"] = "a lineage"
+    assert freezer.newest_release() == "2026.10.2.1"
+
+
+# ---------------------------------------------------------------------------
+# PyPI, uv and the wheel
+# ---------------------------------------------------------------------------
+
+
+def test_a_release_that_pypi_does_not_have_yet_is_refused(monkeypatch) -> None:
+    def not_found(url, timeout):
+        raise freezer.urllib.error.HTTPError(url, 404, "Not Found", None, None)
+
+    monkeypatch.setattr(freezer.urllib.request, "urlopen", not_found)
+    with pytest.raises(freezer.FreezeFailure) as caught:
+        freezer.pypi_release(NEW_RELEASE)
+    assert str(caught.value).startswith(f"supy {NEW_RELEASE} on PyPI")
+    assert "answered HTTP 404" in str(caught.value)
+
+
 @pytest.mark.parametrize(
-    ("damage", "message"),
+    ("command", "message"),
     [
-        ({"type": "invalid-type"}, "invalid input schema"),
-        ({"$ref": "#/$defs/DoesNotExist"}, "unresolved local $ref"),
-        (None, "duplicate release"),
+        (["no-such-program", "venv"], "no-such-program is not on PATH"),
+        (
+            [sys.executable, "-c", "raise SystemExit(2)", "x"],
+            f"{sys.executable} -c raise SystemExit(2) ... failed with exit status 2",
+        ),
     ],
+    ids=["missing", "fails"],
 )
-def test_r9_candidate_integrity(isolated, monkeypatch, capsys, mode, damage, message):
-    _assert_candidate_result(isolated, monkeypatch, capsys, mode, damage, message)
+def test_a_program_that_fails_is_refused_by_name(command, message) -> None:
+    with pytest.raises(freezer.FreezeFailure, match=re.escape(message)):
+        freezer._run(command)
 
 
-@pytest.mark.parametrize("mode", ["--check", "--append-only"])
-def test_r10_ref_to_title(isolated, monkeypatch, capsys, mode):
-    _assert_candidate_result(
-        isolated, monkeypatch, capsys, mode, {"$ref": "#/title"}, "does not target a schema"
+WHEEL = f"supy-{NEW_RELEASE}-cp312-abi3-manylinux_2_28_x86_64.whl"
+
+
+@pytest.fixture
+def commands(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    """Stand in for PyPI and for every program; return the commands that are run."""
+    files = [
+        {
+            "filename": name,
+            "digests": {"sha256": hashlib.sha256(b"the wheel").hexdigest()},
+            "upload_time_iso_8601": uploaded,
+            "url": f"https://files.example/{name}",
+        }
+        # Not in the order of the uploads.
+        for name, uploaded in (
+            ("supy.zip", "2026-02-01T08:00:00.000000Z"),
+            ("supy.tar.gz", "2026-02-01T09:30:15.123456Z"),
+            (WHEEL, "2026-02-01T09:00:00.000000Z"),
+        )
+    ]
+    answers = {
+        f"https://pypi.org/pypi/supy/{NEW_RELEASE}/json": json.dumps({"urls": files}),
+        f"https://files.example/{WHEEL}": "the wheel",
+    }
+    commands = []
+
+    def run(command, **_):
+        commands.append(command)
+        tags = "cp312-abi3-manylinux_2_28_x86_64\n"
+        return subprocess.CompletedProcess(command, 0, stdout=tags)
+
+    monkeypatch.setattr(freezer, "_run", run)
+    monkeypatch.setattr(
+        freezer.urllib.request,
+        "urlopen",
+        lambda url, timeout: io.BytesIO(answers[url].encode()),
     )
+    return commands
 
 
-@pytest.mark.parametrize("mode", ["--check", "--append-only"])
-@pytest.mark.parametrize("ref", ["#MissingAnchor", "https://example.invalid/schema.json"])
-def test_r11_unsupported_ref(isolated, monkeypatch, capsys, mode, ref):
-    _assert_candidate_result(
-        isolated, monkeypatch, capsys, mode, {"$ref": ref}, f"unsupported $ref {ref!r}"
+def test_a_reexport_has_the_dependencies_of_the_first_export(
+    commands: list[list[str]], tmp_path: Path
+) -> None:
+    """They are as of the hour after the last upload; supy itself is taken out."""
+    release = freezer.pypi_release(NEW_RELEASE)
+    assert release["exclude_newer"] == "2026-02-01T10:30:15Z"
+
+    recorded = {"package": {"exclude_newer": "2026-01-01T00:00:00Z"}}
+    python = freezer.reexport_environment(NEW_RELEASE, recorded, tmp_path)
+    assert commands.pop(2)[:2] == [str(python), "-I"]  # Which wheels fit?
+    install = ["uv", "pip", "install", "--quiet", "--python", str(python)]
+    install += ["--exclude-newer", "2026-01-01T00:00:00Z"]
+    wheel = str(tmp_path / "wheels" / WHEEL)
+    assert commands == [
+        ["uv", "venv", "--quiet", "--python", "3.12", str(python.parents[1])],
+        [*install, "packaging"],
+        [*install, "--reinstall-package", "supy", wheel, "jsonschema", "pyyaml"],
+        ["uv", "pip", "uninstall", "--quiet", "--python", str(python), "supy"],
+    ]
+
+
+def test_a_wheel_with_another_digest_than_pypi_is_not_installed(
+    commands: list[list[str]], tmp_path: Path
+) -> None:
+    release = freezer.pypi_release(NEW_RELEASE)
+    release["files"].reverse()  # The wheel is found as the first file too.
+    for file in release["files"]:
+        file["sha256"] = "0" * 64
+    with pytest.raises(freezer.FreezeFailure, match="sha256 does not match PyPI"):
+        freezer.install_release(NEW_RELEASE, tmp_path, release)
+    assert not [part for command in commands for part in command if WHEEL in part]
+
+
+# ---------------------------------------------------------------------------
+# --reexport
+# ---------------------------------------------------------------------------
+
+
+def _reexports(monkeypatch, tree: Tree, commit: str, export=None) -> list:
+    """Record ``commit`` as the source of the leaf; stand in for its re-export.
+
+    It gives ``export``, or what the leaf holds. The list returned grows with every
+    environment and package that is asked for.
+    """
+    _manifest(tree, source={"commit": commit, "evidence": "wheel-commit-hash"})
+    schema, manifest = tree.leaf / "schema.json", tree.leaf / "manifest.json"
+    export = export or (schema.read_bytes(), _read(manifest))
+    asked = []
+    monkeypatch.setattr(
+        freezer, "reexport_environment", lambda release, *_: asked.append(release)
     )
+    versions = {key: MANIFEST[key] for key in ("pydantic", "pydantic_core")}
+    monkeypatch.setattr(freezer, "environment_versions", lambda python: versions)
+
+    def read(python, source):
+        root, release = source
+        asked.append((release, (root / "data_model" / "model.py").read_bytes()))
+        return export
+
+    monkeypatch.setattr(freezer, "export", read)
+    return asked
 
 
-@pytest.mark.parametrize("mode", ["--check", "--append-only"])
+def test_reexport_reads_the_package_at_the_commit_of_the_leaf(
+    tree: Tree, base_commit: str, monkeypatch, capsys
+) -> None:
+    """Not what a later commit, or the working tree, makes of it."""
+    asked = _reexports(monkeypatch, tree, base_commit)
+    (freezer.REPO / "src" / "supy" / "data_model" / "model.py").write_bytes(b"X = 2\n")
+    _commit()
+    assert freezer.main(["--reexport", "--base-ref", base_commit]) == 0
+    assert asked == [RELEASE, (RELEASE, SOURCES["supy/data_model/model.py"])]
+    assert f"re-export of {LEAF} reproduces schema.json" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize(
-    "damage",
+    ("commit", "shallow", "message"),
     [
-        {"$id": "urn:example:inner", "$ref": "#/$defs/Reference"},
-        {"$anchor": "meta"},
-        {"$dynamicAnchor": "meta"},
-        {"$dynamicRef": "#meta"},
-        {"$recursiveAnchor": True},
-        {"$recursiveRef": "#"},
+        ("later", False, "is not an ancestor of {base}"),
+        (
+            "later",
+            True,
+            "is not an ancestor of {base}; this clone is shallow, and the check "
+            "needs the full history of {base}",
+        ),
+        (
+            OTHER_COMMIT,
+            False,
+            "is not in this clone; fetch the history of {base} and retry (the "
+            "freezer never fetches a commit by its SHA)",
+        ),
     ],
+    ids=["not an ancestor", "shallow", "not in the clone"],
 )
-def test_r12_resource_keywords(isolated, monkeypatch, capsys, mode, damage):
-    keyword = next(iter(damage))
-    _assert_candidate_result(
-        isolated, monkeypatch, capsys, mode, damage, f"unsupported {keyword} in input schema"
+def test_reexport_runs_no_code_of_a_commit_that_the_base_does_not_hold(
+    tree: Tree, base_commit: str, monkeypatch, capsys, commit, shallow, message
+) -> None:
+    commit = _commit() if commit == "later" else commit
+    asked = _reexports(monkeypatch, tree, commit)
+    git, calls = freezer._git, []
+    monkeypatch.setattr(
+        freezer, "_git", lambda *args, **kw: calls.append(args[0]) or git(*args, **kw)
     )
+    monkeypatch.setattr(freezer, "is_shallow", lambda: shallow)
+    line = _refuses(tree, capsys, "--reexport", RELEASE, "--base-ref", base_commit)
+    assert line == f"FAIL {LEAF}: commit {commit} {message.format(base=base_commit)}"
+    assert asked == []
+    assert "fetch" not in calls
 
 
-@pytest.mark.parametrize("mode", ["--check", "--append-only"])
-@pytest.mark.parametrize(
-    ("ref", "error"),
-    [
-        ("#/$defs/Conductance/properties/ref/default", "does not target a schema location"),
-        ("#/$defs/bad~2name", "malformed JSON Pointer escape"),
-        ("#/$defs/bad~02name", None),
-        ("#/$defs/bad%ZZname", "malformed percent escape"),
-        ("#/$defs/a%2Fb", "unresolved local $ref"),
-        ("#/$defs/%41", None),
-        ("#/$defs/a~1b", None),
-        ("#/$defs/%25", None),
-        ("#/$defs/%FF", "invalid UTF-8"),
-        ("#/$defs/choices/anyOf/-1", "unresolved local $ref"),
-        ("#/$defs/choices/anyOf/+1", "unresolved local $ref"),
-        ("#/$defs/choices/anyOf/01", "unresolved local $ref"),
+def test_reexport_reports_every_difference(
+    tree: Tree, base_commit: str, monkeypatch, capsys
+) -> None:
+    frozen = _read(tree.leaf / "manifest.json")["files"]["schema.json"]
+    exported = b'{"type":"object"}\n'
+    record = {"bases": {}, "opened_before_closing": [], "current_schema_version": "0.1"}
+    _reexports(monkeypatch, tree, base_commit, (exported, record))
+    _manifest(tree, pydantic="1.0.0", pydantic_core="1.1.0")
+    (tree.leaf / "schema.json").write_bytes(b"{}\n")
+    assert freezer.main(["--reexport", RELEASE, "--base-ref", base_commit]) == 1
+    assert capsys.readouterr().err.splitlines() == [
+        f"FAIL {LEAF}/schema.json on disk does not match the manifest's digest {frozen}",
+        f"FAIL {LEAF}: the environment has pydantic 2.0.0, the manifest records 1.0.0",
+        f"FAIL {LEAF}: the environment has pydantic_core 2.1.0, the manifest records "
+        "1.1.0",
+        f"FAIL {LEAF}: schema.json digest mismatch: the re-export from {base_commit} gives "
+        f"{freezer.digest_bytes(exported)}, the manifest records {frozen}",
         *[
-            (f"#/$defs/choices/{suffix}", "does not target a schema location")
-            for suffix in ("const", "enum/0", "examples/0", "title")
+            f"FAIL {LEAF}: {key} of the re-export from {base_commit} differs from the manifest"
+            for key in ("current_schema_version", "bases", "opened_before_closing")
         ],
-        ("#/$defs/choices/anyOf/0", None),
-        ("#/$defs/choices/anyOf/00", "unresolved local $ref"),
-        ("#/additionalProperties", None),
-        ("#", None),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("change", "problems"),
+    [
+        (
+            lambda t: (t.leaf / "manifest.json").write_bytes(b"{}\n"),
+            [
+                f"{LEAF}/manifest.json: no source (the commit the schema is exported "
+                "from)",
+                *[
+                    f"{LEAF}/manifest.json: {name} is missing or not a string"
+                    for name in (
+                        "files.schema.json",
+                        "package.exclude_newer",
+                        "pydantic",
+                        "pydantic_core",
+                    )
+                ],
+                "2099.1.1 has no frozen artefact",
+            ],
+        ),
+        (
+            lambda t: (t.leaf / "manifest.json").write_bytes(b"[]\n"),
+            [
+                f"{LEAF}/manifest.json is not a JSON object",
+                "2099.1.1 has no frozen artefact",
+            ],
+        ),
+        # In the last of all folders.
+        (
+            lambda t: shutil.copytree(t.leaf, t.root / "z" / RELEASE),
+            [f"duplicate release {RELEASE} in lineages {LINEAGE} and z"],
+        ),
+    ],
+    ids=["empty manifest", "manifest is no object", "release in two lineages"],
+)
+def test_reexport_reports_what_it_cannot_compare(
+    tree: Tree, monkeypatch, capsys, change, problems
+) -> None:
+    monkeypatch.setattr(
+        freezer, "reexport_environment", lambda *_: pytest.fail("nothing to install")
+    )
+    change(tree)
+    assert freezer.main(["--reexport", RELEASE, "2099.1.1"]) == 1
+    err = capsys.readouterr().err.splitlines()
+    assert err == [f"FAIL {problem}" for problem in problems]
+
+
+# ---------------------------------------------------------------------------
+# --append-only
+# ---------------------------------------------------------------------------
+
+RENAMED = "2025.11"
+RENAMED_LEAF = f"{RENAMED}/{RELEASE}"
+
+
+def _freeze_new(tree: Tree) -> None:
+    """Add the pending release, as the pull request that freezes it does."""
+    tree.freeze(NEW_LINEAGE, NEW_RELEASE)
+    tree.index()
+
+
+def _rename(tree: Tree, change=lambda path: None) -> None:
+    """Rename the lineage, then change the files that ``change`` is given."""
+    tree.rename(RENAMED)
+    change(tree.root / RENAMED_LEAF)
+    tree.index(NEW_RELEASE)
+
+
+# What is done to the tree -> every problem of --append-only against {base}.
+APPEND_ONLY = {
+    "nothing": (lambda t: None, []),
+    "the pending release is frozen": (_freeze_new, []),
+    "another release is pending": (lambda t: t.index(NEW_RELEASE, "2026.3.1"), []),
+    "the leaf is frozen again": (
+        lambda t: (t.freeze(schema=CLOSED), t.index(NEW_RELEASE)),
+        [
+            f"{LEAF}/manifest.json differs from {{base}}; a released artefact never "
+            "changes",
+            f"{LEAF}/schema.json differs from {{base}}; a released artefact never "
+            "changes",
+            f"{FORMS} differs from {{base}}; a released artefact never changes",
+            f"{FORMS_INDEX} changes the digest of {RELEASE} recorded at {{base}}; a "
+            "released supplement never changes",
+        ],
+    ),
+    "the leaf is removed": (
+        lambda t: (
+            shutil.rmtree(t.leaf.parent),
+            (t.root / FORMS).unlink(),
+            t.index(NEW_RELEASE),
+        ),
+        [
+            f"{LEAF}/manifest.json is at {{base}} but is gone",
+            f"{LEAF}/schema.json is at {{base}} but is gone",
+            f"index.json no longer lists {LEAF}, which it lists at {{base}}",
+            f"{FORMS} is at {{base}} but is gone",
+            f"{FORMS_INDEX} no longer lists {RELEASE}, which it lists at {{base}}",
+        ],
+    ),
+    "a release is no longer pending": (
+        lambda t: t.index(),
+        [
+            f"index.json drops {NEW_RELEASE} from pending, but no leaf for "
+            f"{NEW_RELEASE} is added"
+        ],
+    ),
+    "no indexes": (
+        lambda t: (freezer.INDEX.unlink(), (t.root / FORMS_INDEX).unlink()),
+        [
+            f"{FORMS_INDEX} is missing",
+            "index.json is missing or not a JSON object (it is one at {base})",
+            f"{FORMS_INDEX} is missing or not a JSON object (it is one at {{base}})",
+        ],
+    ),
+    "a new leaf without its supplement": (
+        lambda t: (
+            _freeze_new(t),
+            (t.root / f"input_forms/{NEW_RELEASE}.json").unlink(),
+        ),
+        [f"input_forms/{NEW_RELEASE}.json is missing ({FORMS_INDEX} lists it)"],
+    ),
+    "the lineage is renamed": (_rename, []),
+    "a renamed schema differs": (
+        lambda t: _rename(t, lambda leaf: (leaf / "schema.json").write_bytes(b"{}\n")),
+        [
+            NO_SCHEMA_DIGEST,
+            f"{RENAMED_LEAF}/schema.json differs from {{base}}:{LEAF}/schema.json; a "
+            "renamed artefact must keep identical bytes",
+        ],
+    ),
+    "a renamed schema is gone": (
+        lambda t: _rename(t, lambda leaf: (leaf / "schema.json").unlink()),
+        [
+            f"{FORMS}: cannot verify manifest.json schema digest",
+            f"{LEAF}/schema.json is at {{base}} (renamed to {RENAMED_LEAF}/schema.json) "
+            f"but {RENAMED_LEAF}/schema.json is missing",
+        ],
+    ),
+    "a renamed manifest has the old label": (
+        lambda t: _rename(
+            t,
+            lambda leaf: _edit(
+                leaf / "manifest.json", lambda data: data.update(label=LINEAGE)
+            ),
+        ),
+        [f"{RENAMED_LEAF}/manifest.json label is '{LINEAGE}', expected '{RENAMED}'"],
+    ),
+    "a renamed manifest differs elsewhere": (
+        lambda t: _rename(
+            t,
+            lambda leaf: _edit(
+                leaf / "manifest.json", lambda data: data.update(python="3.13.0")
+            ),
+        ),
+        [
+            f"{RENAMED_LEAF}/manifest.json changes fields other than 'label' relative "
+            f"to {{base}}:{LEAF}/manifest.json; a lineage rename may only update "
+            "manifest.label"
+        ],
+    ),
+    "a renamed manifest is written in another form": (
+        lambda t: _rename(
+            t,
+            lambda leaf: (leaf / "manifest.json").write_text(
+                json.dumps(_read(leaf / "manifest.json"), indent=2), encoding="utf-8"
+            ),
+        ),
+        [
+            f"{RENAMED_LEAF}/manifest.json is not canonical JSON after rename from "
+            f"{{base}}:{LEAF}/manifest.json"
+        ],
+    ),
+    "a renamed leaf has another digest in the index": (
+        lambda t: (
+            _rename(t),
+            _edit(
+                freezer.INDEX,
+                lambda index: index["lineages"][RENAMED].update({RELEASE: NO_DIGEST}),
+            ),
+        ),
+        [
+            f"index.json digest for renamed {RENAMED_LEAF} ('{NO_DIGEST}') does not "
+            f"match {RENAMED_LEAF}/manifest.json ({{renamed}})"
+        ],
+    ),
+    "the old lineage is left behind": (
+        lambda t: (_rename(t), (t.root / LINEAGE).mkdir()),
+        [f"{LINEAGE} still exists alongside renamed {RENAMED}"],
+    ),
+}
+
+
+@pytest.mark.parametrize(("change", "problems"), APPEND_ONLY.values(), ids=APPEND_ONLY)
+def test_append_only_reports(tree: Tree, base_commit: str, change, problems) -> None:
+    change(tree)
+    manifest = {**_read_at(base_commit, f"{LEAF}/manifest.json"), "label": RENAMED}
+    renamed = freezer.digest_bytes(freezer.dump_json(manifest))
+    assert _without_errno(freezer.append_only_problems(base_commit)) == [
+        problem.format(base=base_commit, renamed=renamed) for problem in problems
+    ]
+
+
+def test_append_only_looks_for_each_release_of_a_lineage(tree: Tree) -> None:
+    lost = ["2026.1.2", "2026.1.3"]
+    index = _read(freezer.INDEX)
+    index["lineages"][LINEAGE].update(dict.fromkeys(lost, NO_DIGEST))
+    assert freezer.index_append_problems(freezer.dump_json(index), "the base") == [
+        f"index.json no longer lists {LINEAGE}/{release}, which it lists at the base"
+        for release in lost
+    ]
+
+
+def test_append_only_lets_the_first_ones_in(tree: Tree, base_commit: str) -> None:
+    """The first release, and later the first supplement; the index is compared."""
+    assert freezer.append_only_problems(f"{base_commit}~1") == []
+
+    shutil.rmtree(tree.root / "input_forms")
+    without_supplements = _commit()
+    tree.supplement()
+    tree.index()
+    assert freezer.append_only_problems(without_supplements) == [
+        f"index.json drops {NEW_RELEASE} from pending, but no leaf for {NEW_RELEASE} "
+        "is added"
+    ]
+
+
+def _read_at(commit: str, name: str):
+    """Return the JSON value that ``commit`` holds in an artefact."""
+    return json.loads(_git("show", f"{commit}:artefacts/{name}"))
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "renames"),
+    [
+        ({"a": "1"}, {"b": "1"}, {("a", "1"): "b"}),
+        ({"a": "12"}, {"b": "12"}, {("a", "1"): "b", ("a", "2"): "b"}),
+        (
+            {"a": "1", "b": "2"},
+            {"c": "1", "d": "2"},
+            {("a", "1"): "c", ("b", "2"): "d"},
+        ),
+        ({"a": "1", "b": "2"}, {"b": "12"}, {}),
+        ({"a": "1", "b": "2"}, {"c": "12"}, {}),
+        ({"a": "12"}, {"b": "1", "c": "2"}, {}),
+        ({"a": "12"}, {"b": "1"}, {}),
+        ({"a": "1"}, {"b": "13"}, {}),
+        ({"a": "1"}, {"b": "1", "c": "1"}, {}),
+        ({"a": "1", "b": "2"}, {"b": "12", "c": "1"}, {}),
+        *[
+            ({"a": "1"}, {name: "1"}, {})
+            for name in (" ", ".", "..", "x/y", "x\\y", "x\0")
+        ],
+    ],
+    ids=[
+        "one release",
+        "two releases",
+        "two lineages",
+        "into another lineage",
+        "two into one",
+        "split",
+        "a release is lost",
+        "a release is added",
+        "twice",
+        "also in another lineage",
+        *[f"unsafe name {number}" for number in range(6)],
     ],
 )
-def test_r14_schema_pointers(isolated, monkeypatch, capsys, mode, ref, error):
-    _, _, leaf = _newest_leaf(isolated)
-    schema = json.loads((leaf / "schema.json").read_bytes())
-    schema["$defs"].update({
-        "bad~2name": {}, "bad%ZZname": {}, "a/b": {}, "A": {}, "%": {},
-        "choices": {
-            "anyOf": [True, False], "const": {}, "enum": [{}], "examples": [{}],
-            "title": "Choices",
-        },
-    })
-    if error is None:
-        schema["$defs"]["probe"] = {"$ref": ref}
-        assert freezer.inner.unclosed_objects(schema) == []
-        validator = Draft202012Validator(schema).evolve(schema={"$ref": ref})
-        # False schemas resolve successfully and reject every instance.
-        expected = Draft202012Validator(schema).is_valid({}) if ref == "#" else ref != "#/additionalProperties"
-        assert validator.is_valid({}) is expected
+def test_only_a_whole_lineage_is_renamed(old, new, renames) -> None:
+    """Each lineage is given as the string of its releases, one letter each."""
 
-    assert schema["additionalProperties"] is False
-    assert isinstance(schema["$defs"]["Conductance"]["properties"]["ref"]["default"], dict)
-    _replace_isolated_schema(isolated, schema)
-    _assert_candidate_result(isolated, monkeypatch, capsys, mode, {"$ref": ref}, error)
+    def index(lineages: dict[str, str]) -> dict:
+        return {
+            "lineages": {
+                name: dict.fromkeys(releases, NO_DIGEST)
+                for name, releases in lineages.items()
+            }
+        }
+
+    assert freezer._lineage_renames(index(old), index(new)) == renames
 
 
-@pytest.mark.parametrize("mode", ["--check", "--append-only"])
-def test_r14_hidden_raw_ref(isolated, monkeypatch, capsys, mode):
-    _, _, leaf = _newest_leaf(isolated)
-    schema = json.loads((leaf / "schema.json").read_bytes())
-    schema["$defs"]["ModelPhysics"]["properties"]["stebbs"] = {"$ref": "#/$defs/missing"}
-    _replace_isolated_schema(isolated, schema)
-    _assert_candidate_result(
-        isolated, monkeypatch, capsys, mode, {}, "unresolved local $ref"
+def test_main_append_only_names_its_base(base_commit: str, capsys) -> None:
+    assert freezer.main(["--append-only", base_commit]) == 0
+    assert capsys.readouterr().out == (
+        f"released configuration schemas unchanged since {base_commit}: OK\n"
     )
-
-
-def test_r14_escaped_closure_paths():
-    schema = {"$defs": {"a/b~%": {"type": "object", "properties": {}}}}
-    assert freezer.inner.unclosed_objects(schema) == ["#/$defs/a~1b~0%25"]
-    assert freezer.inner.close_schema(schema)[1] == ["a/b~%"]
-
-
-@pytest.mark.parametrize("mode", ["--check", "--append-only"])
-def test_r13_ref_in_default(isolated, monkeypatch, capsys, mode):
-    _assert_candidate_result(
-        isolated,
-        monkeypatch,
-        capsys,
-        mode,
-        {"default": {"$ref": "#"}},
-        "outside a schema location",
+    assert freezer.main(["--append-only", "no-such-ref"]) == 1
+    assert capsys.readouterr().err == (
+        "FAIL base ref no-such-ref is not a commit in this clone\n"
     )
-
-
-def _assert_candidate_result(isolated, monkeypatch, capsys, mode, damage, message):
-    lineage, release = _newest_frozen(isolated)
-    args = [mode]
-    if mode == "--append-only":
-        # Start with an empty base so immutability cannot mask a bad new leaf.
-        root = isolated.parent
-        for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
-            monkeypatch.delenv(name, raising=False)
-        _git(root, "init", "-q")
-        _git(root, "commit", "-q", "--allow-empty", "-m", "base")
-        monkeypatch.setattr(freezer, "REPO", root)
-        args.append("HEAD")
-    if damage is None:
-        shutil.copytree(isolated / lineage / release, isolated / NEW_LINEAGE / release)
-    else:
-        forms = isolated / "input_forms"
-        path = forms / f"{release}.json"
-        supplement = json.loads(path.read_bytes())
-        supplement["properties"] = {"ModelPhysics": {"stebbs": damage}}
-        path.write_bytes(freezer.dump_json(supplement))
-        digest = freezer.digest_bytes(path.read_bytes())
-        _edit_json(forms / "index.json", lambda index: index.update({release: digest}))
-    status = freezer.main(args)
-    stderr = capsys.readouterr().err
-    if message is None:
-        assert status == 0, stderr
-    else:
-        assert status == 1
-        assert message in stderr
-
-
-@pytest.mark.parametrize("damage", [
-    {"version": True},
-    {"folds": {"unknown": True}},
-    {"nonnull": {"ModelPhysics": ["absent"]}},
-    {"profiles": {"absent": {"bool": True}}},
-    {"enums": {"absent": ["int"]}},
-    {"inventory": {"ModelPhysics.unknown": "aliases"}},
-    {"unknown": {}},
-])
-def test_r23_resigned_invalid_rules_fail_runtime_and_check(isolated, monkeypatch, damage):
-    release, forms = _isolated_supplement(isolated)
-    path = forms / f"{release}.json"
-    _edit_json(path, lambda data: data["rules"].update(damage))
-    digest = freezer.digest_bytes(path.read_bytes())
-    _edit_json(forms / "index.json", lambda index: index.update({release: digest}))
-    runtime = freezer.frozen_schema
-    monkeypatch.setattr(runtime, "_artefacts_root", lambda: isolated)
-    with pytest.raises(runtime.FrozenSchemaError):
-        runtime.input_schema(release)
-    assert freezer.main(["--check"]) == 1

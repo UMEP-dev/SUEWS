@@ -225,6 +225,8 @@ def test_generated_contract_artefacts_are_excluded_and_declared(tmp_path: Path) 
         path_repo / "src/supy/data_model/forcing/artefacts/1.0.0.json",
         '{"missing_value":-999.0}\n',
     )
+    snapshot = "src/supy/data_model/contract_artefacts/forcing/1.0.0/manifest.json"
+    _write(path_repo / snapshot, '{"version":"1.0.0"}\n')
     frozen_schema = "src/supy/data_model/configuration/artefacts/2026.5/2026.6.5"
     _write(path_repo / frozen_schema / "schema.json", '{"type":"object"}\n')
     _write(path_repo / frozen_schema / "manifest.json", '{"label": "2026.5"}\n')
@@ -235,6 +237,7 @@ def test_generated_contract_artefacts_are_excluded_and_declared(tmp_path: Path) 
 
     assert "src/supy/data_model/output/artefacts/1.0.0/catalogue.json" not in paths
     assert "src/supy/data_model/forcing/artefacts/1.0.0.json" not in paths
+    assert snapshot not in paths
     assert not any(path.startswith(frozen_schema) for path in paths)
     for root in EXCLUDED_GENERATED_ROOTS:
         assert root in manifest["excluded_roots"]

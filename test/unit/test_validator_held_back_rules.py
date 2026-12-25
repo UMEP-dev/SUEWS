@@ -332,6 +332,7 @@ CASES: dict[
         (
             OBSERVED_WATER,
             _set(f"{WATER}.daywat.monday", 0.5),
+            _set(f"{WATER}.daywatper.monday", None),
             _set(f"{WATER}.internalwateruse_h", None),
             SHORT_HEAT_PROFILE,
         ),
@@ -394,6 +395,18 @@ CASES: dict[
             _set("snow.snow_profile_24hr.working_day.23", ...),
         ),
         [("hourly_profile_complete", "snow.snow_profile_24hr")],
+        READ_THE_FRACTION,
+    ),
+    "a fraction beside empty values that no option reads": (
+        (
+            LARGE_FRACTION,
+            _set("model.physics.storage_heat", "observed"),
+            _set("land_cover.water.ohm_threshold_summer_winter", None),
+            _set("land_cover.water.sfr", "bad"),
+            _set(f"{GRASS}.alpha_enh_bioco2", None),
+            _set(f"{EVERGREEN}.theta_bio_co2", "bad"),
+        ),
+        [],
         READ_THE_FRACTION,
     ),
     "one coefficient of the carbon uptake": (

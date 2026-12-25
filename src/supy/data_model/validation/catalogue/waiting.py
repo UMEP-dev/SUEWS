@@ -164,7 +164,7 @@ def what_decides(
     needs : Iterable of str
         Fields that say in the data model when the run needs them. Each way in
         which one can be needed is a part, so a wrong option holds back only the
-        values that it decides about.
+        values that it decides about. A way that the options rule out is none.
     apart_from : Collection of str
         Options whose needs another rule reports.
     reported : Callable, optional
@@ -180,12 +180,12 @@ def what_decides(
     """
     needs = tuple(needs)
 
-    def ways(site: SiteView, _view: TypedConfigView) -> Iterable[Part]:
+    def ways(site: SiteView, view: TypedConfigView) -> Iterable[Part]:
         graph = compile_activation_graph()
         found = {
             way: by
             for path in needs
-            for way, by in graph.needed_by(path).items()
+            for way, by in graph.needed_by(path, options=view.raw).items()
             if reported is None or not any(map(_of_site, by)) or reported(site, path)
         }
         return ((way, by) for way, by in found.items() if not set(by) & set(apart_from))

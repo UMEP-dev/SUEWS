@@ -24,7 +24,7 @@ from ...core.field_names import spellings_of
 from ...core.type import is_finite_real_number, resolve_emissions_code
 from ..core.yaml_helpers import get_ref_or_bare
 from ..pipeline.document import unwrap_entry
-from ..read_conditions import absent_field_code
+from ..read_conditions import absent_field_code, compile_activation_graph
 from ..required_fields import (
     BIOGENIC_CO2_ENH_FIELDS,
     BIOGENIC_CO2_ENH_SURFACE,
@@ -278,8 +278,12 @@ def _has_all_coefficients(site) -> bool:
     )
 
 
-def _wait_for_stand_in(site, _view: TypedConfigView):
-    if any(_is_null(site, path) for path in _STAND_INS):
+def _wait_for_stand_in(site, view: TypedConfigView):
+    needed_by = compile_activation_graph().needed_by
+    if any(
+        _is_null(site, path) and needed_by(path, options=view.raw)
+        for path in _STAND_INS
+    ):
         yield "stand_in", _DECIDE_STAND_IN
 
 

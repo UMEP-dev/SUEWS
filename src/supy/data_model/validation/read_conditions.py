@@ -578,15 +578,21 @@ class ActivationGraph:
             )
         return _evaluate(condition, config, list(segments))
 
-    def needed_by(self, path: str) -> dict[str, tuple[str, ...]]:
+    def needed_by(self, path: str, options: Any = None) -> dict[str, tuple[str, ...]]:
         """Return what decides each way in which the field at *path* is needed.
 
         A field that is needed with one option or with another has two ways, and
         a wrong value in the one does not leave the other open. A way is known by
-        its label, and holds the paths of the values that decide it.
+        its label, and holds the paths of the values that decide it. *options* is a
+        configuration as for :meth:`is_read`: ways that its options rule out,
+        whatever the values of its sites, are then left out.
         """
         condition = self.nodes[pattern_of(path)].presence_condition
-        return {_way_label(way): tuple(sorted(_sources_of((way,)))) for way in condition}
+        return {
+            _way_label(way): tuple(sorted(_sources_of((way,))))
+            for way in condition
+            if options is None or not _ruled_out_by_options(way, options)
+        }
 
 
 def pattern_of(path: str) -> str:
@@ -747,6 +753,14 @@ def _sources_of(condition: Condition) -> set[str]:
 
 def _way_label(way: tuple) -> str:
     return " and ".join(sorted(_sources_of((way,)))) or "always"
+
+
+def _ruled_out_by_options(way: tuple, config: Any) -> bool:
+    return any(
+        _atom_holds(atom, config, []) is False
+        for atom in way
+        if not any("*" in path for path in atom.paths)
+    )
 
 
 def _check_wildcards(nodes: dict[str, FieldNode]) -> None:

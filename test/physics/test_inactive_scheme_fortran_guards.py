@@ -1146,9 +1146,9 @@ if (.not. (ieee_is_finite(fc_photo_leaf) .and. ieee_is_finite(fc_bio_leaf))) sto
 ! (c) Method 32 with absent ConifSurf and VALID unequal coefficients
 !     [0.01, 0.02, 0.04] must give the uptake of probe (b), where they are NaN:
 !     a type without area has no weight in the averages (#3293), through
-!     SUEWS_cal_BiogenCO2 as well as CO2_biogen directly. The enhancement
-!     terms are the same for all types on purpose: the two probes take them
-!     from different types.
+!     SUEWS_cal_BiogenCO2 as well as CO2_biogen directly. In the direct calls
+!     the enhancement terms are the same for all types on purpose: the two
+!     probes take them from different types.
 siteInfo%sfr_surf = 0.0d0
 siteInfo%sfr_surf(PavSurf) = 0.5d0
 siteInfo%sfr_surf(ConifSurf) = 0.0d0

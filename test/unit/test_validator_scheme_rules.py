@@ -9,6 +9,7 @@ import pytest
 
 from supy import validate_config
 from supy.data_model.core.config import SUEWSConfig
+from supy.data_model.core.type import RefValue
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
 
@@ -169,3 +170,10 @@ def test_loading_tells_a_null_from_a_missing_field(value, words):
     assert words in validate_config(data, mode="dev").errors[0].message
     with pytest.raises(ValueError, match=f"'pipecapacity' {words}"):
         SUEWSConfig.from_dict(data)
+
+
+def test_an_empty_value_does_not_stand_in_for_a_block():
+    config = SUEWSConfig.from_dict(sample_with({}))
+    vars(config.sites[0].properties)["lumps"] = RefValue(None)
+    with pytest.raises(ValueError, match="'lumps' is missing"):
+        config.validate_for_engine()

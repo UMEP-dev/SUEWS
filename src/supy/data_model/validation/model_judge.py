@@ -142,6 +142,13 @@ def _fault(owner: BaseModel, name: str, *, is_block: bool) -> str | None:
     return judge(owner.__dict__[name], _kinds(type(owner), name))
 
 
+def _holds_null(owner: BaseModel, name: str) -> bool:
+    """Return whether *owner* has a null value in *name*, a field that takes one."""
+    return isinstance(getattr(owner, name, None), RefValue) and RefValue in _kinds(
+        type(owner), name
+    )
+
+
 @dataclass
 class _LiveDocument:
     """The part of a model that some rules read, as a document.
@@ -158,8 +165,6 @@ class _LiveDocument:
         """Return the *wanted* part of *value*, with the values as they are."""
         if isinstance(value, RefValue) and not wanted:
             value = value.value
-            if value is None:
-                return {"value": None}  # as written in a file, not a missing field
         if "*" in wanted and isinstance(value, (list, tuple)):
             return [
                 self.read(item, wanted["*"], f"{path}[{index}]")
@@ -194,6 +199,8 @@ class _LiveDocument:
         for name, sub in wanted.items():
             place = f"{path}.{name}".lstrip(".")
             block[name] = self.read(getattr(value, name, None), sub, place)
+            if block[name] is None and _holds_null(value, name):
+                block[name] = {"value": None}  # as in a file: not a missing field
             fault = _fault(value, name, is_block=bool(sub))
             if fault is not None:
                 self.unreadable[place] = fault

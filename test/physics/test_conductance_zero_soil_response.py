@@ -80,8 +80,8 @@ def test_zero_response_is_the_limit_of_a_small_one(conductance_run):
 def test_w16_without_a_threshold(conductance_run):
     """With S1 = S2 = 0 the W16 denominator is 0 and the term has a stated value.
 
-    A response without a threshold closes the stomata at any deficit, which the
-    kernel reports and replaces by 0.0001, as it does for every negative term.
+    A response without a threshold closes the stomata at any deficit. The kernel
+    then uses 0.0001, as it does for every negative term.
     """
     _, no_response = conductance_run[W16, 0.0, 0.0, 0.0]
     _, closed = conductance_run[W16, 0.05, 0.0, 0.0]

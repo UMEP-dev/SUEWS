@@ -335,7 +335,7 @@ CONTAINS
          ! soil moisture deficit
          ! =======================================================================================
          ! TS 20241210: added comments to explain the numerical implications of the parameters
-         ! G_sm: soil moisture sensitivity parameter (>= 0; 0 means no response) - larger values mean stronger sensitivity
+         ! G_sm: soil moisture sensitivity parameter (>= 0; 0 means no response, the term is then 1 - EXP(-S1)) - larger values mean stronger sensitivity
          !       - Increase G_sm for steeper response to soil moisture changes
          !       - Decrease G_sm for more gradual response
          ! S1: parameter controlling the baseline conductance by moving the response curve up/down
@@ -522,7 +522,7 @@ CONTAINS
       ELSEIF (G_sm == 0.0D0) THEN
          g_smd = 1.0D0 ! no response to soil moisture
       ELSE
-         g_smd = -1.0D0 ! no usable response: the caller warns, as for any negative value
+         g_smd = -1.0D0 ! no usable response: the caller uses 0.0001, as for any negative value
       END IF
 
    END FUNCTION cal_g_smd_W16

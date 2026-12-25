@@ -129,6 +129,9 @@ CONTAINS
          QF_SAHP_base, & !Anthropogenic heat flux calculated by SAHP (temp independent part)
          QF_SAHP_heating, & !Anthropogenic heat flux calculated by SAHP (heating part only)
          QF_SAHP_cooling, & !AC contribution
+         AH_heating, & !Heating part before the daily profile, L11 methods [W m-2]
+         AH_cooling, & !AC part before the daily profile, L11 methods [W m-2]
+         QF_build_percap, & !Building heat before the daily profile, per population density [W m-2 (cap ha-1)-1]
          PopDorNorT, & ! Population
          ActDorNorT, & ! Human activity
          TraffDorNorT, & ! Traffic
@@ -139,6 +142,7 @@ CONTAINS
       QF_traff = 0
       QF_SAHP_heating = 0
       QF_SAHP_cooling = 0
+      QF_build_percap = 0.0D0
       NumCapita = 0.0D0
       calc_co2 = emissions_has_co2(EmissionsMethod)
       use_detailed_qf = emissions_qf_detailed(EmissionsMethod)
@@ -207,15 +211,18 @@ CONTAINS
 
          IF (Tair < BaseT_Heating(iu)) THEN
             ! QF_SAHP = (AH_MIN(iu) + AH_SLOPE_Heating(iu)*(BaseT_Heating(iu) - Temp_C))*AHDorNorT
-            QF_SAHP_heating = (AH_SLOPE_Heating(iu)*(BaseT_Heating(iu) - Tair))*AHDorNorT
+            AH_heating = AH_SLOPE_Heating(iu)*(BaseT_Heating(iu) - Tair)
          ELSE
-            QF_SAHP_heating = 0
+            AH_heating = 0.0D0
             !    QF_SAHP = AH_MIN(iu)*AHDorNorT
          END IF
 
          ! Need to be checked later, not recommended to use
          QF_SAHP_base = AH_MIN(iu)*AHDorNorT ! Temperature-independent contribution
+         QF_SAHP_heating = AH_heating*AHDorNorT
          QF_SAHP_cooling = 0 ! No AC contribution with this method
+
+         IF (NumCapita(iu) > 0.0D0) QF_build_percap = (AH_MIN(iu)*QF0_BEU(iu) + AH_heating)/NumCapita(iu)
 
       ELSEIF (emissions_is_packed(EmissionsMethod) .AND. &
               emissions_qf_basis(EmissionsMethod) == QF_HEAT_J11) THEN ! (formerly SAHP_2 subroutine)
@@ -226,6 +233,8 @@ CONTAINS
          QF_SAHP_base = (Qf_a(iu))*DP_x_RhoPop ! Temperature-independent contribution from buildings, traffic and human metabolism
          QF_SAHP_heating = (Qf_c(iu)*HDD_daily)*DP_x_RhoPop ! Heating contribution
          QF_SAHP_cooling = (Qf_b(iu)*CDD_daily)*DP_x_RhoPop ! Cooling (AC) contribution
+
+         QF_build_percap = Qf_a(iu)*QF0_BEU(iu) + Qf_c(iu)*HDD_daily + Qf_b(iu)*CDD_daily
 
       ELSEIF (emissions_is_packed(EmissionsMethod) .AND. &
               emissions_qf_basis(EmissionsMethod) == QF_HEAT_L11_UPDATED) THEN
@@ -238,17 +247,22 @@ CONTAINS
          QF_SAHP_base = AH_MIN(iu)*AHDorNorT ! Temperature-independent contribution
 
          IF (Tair_avg_daily < BaseT_Heating(iu)) THEN ! Heating
-            QF_SAHP_heating = (AH_SLOPE_Heating(iu)*(BaseT_Heating(iu) - Tair_avg_daily))*AHDorNorT ! Heating contribution
-            QF_SAHP_cooling = 0
+            AH_heating = AH_SLOPE_Heating(iu)*(BaseT_Heating(iu) - Tair_avg_daily)
+            AH_cooling = 0.0D0
 
          ELSEIF (Tair_avg_daily > BaseT_Cooling(iu)) THEN ! Air-conditioning
-            QF_SAHP_heating = 0
-            QF_SAHP_cooling = (AH_SLOPE_Cooling(iu)*(Tair_avg_daily - BaseT_Cooling(iu)))*AHDorNorT ! AC contribution
+            AH_heating = 0.0D0
+            AH_cooling = AH_SLOPE_Cooling(iu)*(Tair_avg_daily - BaseT_Cooling(iu))
 
          ELSE
-            QF_SAHP_heating = 0
-            QF_SAHP_cooling = 0
+            AH_heating = 0.0D0
+            AH_cooling = 0.0D0
          END IF
+
+         QF_SAHP_heating = AH_heating*AHDorNorT ! Heating contribution
+         QF_SAHP_cooling = AH_cooling*AHDorNorT ! AC contribution
+
+         IF (NumCapita(iu) > 0.0D0) QF_build_percap = (AH_MIN(iu)*QF0_BEU(iu) + AH_heating + AH_cooling)/NumCapita(iu)
 
       ELSE
          WRITE (err_msg, '(A,I0)') 'AnthropogenicEmissions: unsupported EmissionsMethod=', EmissionsMethod
@@ -351,10 +365,10 @@ CONTAINS
 
          ! Energy released from buildings only
          ! Should buildings have their own profile? Now using population profile
-         ! Check for zero population density to avoid division by zero
-         IF (DP_x_RhoPop > 0.0D0) THEN
-            QF_build = ((QF_SAHP_base*QF0_BEU(iu) + QF_SAHP_heating + QF_SAHP_cooling)/DP_x_RhoPop)* &
-                       (PopDensNighttime*(2 - PopDorNorT) + PopDensDaytime(iu)*(PopDorNorT - 1))
+         ! The population profile replaces the anthropogenic heat profile, which is
+         ! therefore left out of QF_build_percap and may be 0 at some hours (GH#3292)
+         IF (NumCapita(iu) > 0.0D0) THEN
+            QF_build = QF_build_percap*(PopDensNighttime*(2 - PopDorNorT) + PopDensDaytime(iu)*(PopDorNorT - 1))
          ELSE
             ! If population density is zero, building energy flux should also be zero
             QF_build = 0.0D0

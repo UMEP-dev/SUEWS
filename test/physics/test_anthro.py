@@ -1,7 +1,8 @@
 """Test suews_phys_anthro - anthropogenic heat flux calculations.
 
 Regression tests for Issue #240 (zero population density division-by-zero guard
-in the detailed anthropogenic heat branch, EmissionsMethod=5), scenario
+in the detailed anthropogenic heat branch, EmissionsMethod=5) and Issue #3292
+(hours with a zero anthropogenic heat profile), scenario
 sensitivity across multi-day (holiday -> working-day) runs, and exact daily
 vehicle-energy conversion in ``QF_traff``.
 """
@@ -39,7 +40,7 @@ def _build_anthro_config(scenario: str) -> SUEWSConfig:
     """Build a scenario-specific SUEWSConfig on the detailed anthropogenic branch.
 
     Uses ``emissions=5`` (detailed anthropogenic branch with J11 heat basis)
-    because that branch computes ``QF_build`` via division by ``DP_x_RhoPop``
+    because that branch computes ``QF_build`` per population density
     (where Issue #240 guarded against zero population density) and adds
     area-based traffic heat ``QF_traff`` independently of population.
     """
@@ -531,3 +532,101 @@ def test_traffic_co2_stays_non_negative_when_metabolism_exceeds_its_share(
     # of the base heat where metabolism leaves room for it.
     np.testing.assert_allclose(shipped["QF"], no_traffic["QF"], rtol=1e-12)
     assert (all_traffic["FcTraff"] > 0.0).any()
+
+
+ZERO_PROFILE_HOURS = ("3", "4", "5")
+POPULATION_NIGHT = 100.0  # [cap ha-1]
+POPULATION_DAY = 250.0  # [cap ha-1]
+
+
+@pytest.fixture(scope="module")
+def heat_profile_outputs(sample_forcing_parsed):
+    """Run each detailed heat basis with a normal, a small and a zero night profile.
+
+    Only the anthropogenic heat profile at ``ZERO_PROFILE_HOURS`` differs. The run
+    ``unheated`` has a zero profile and no building heat, which leaves the heat of
+    people and traffic. Two J11 runs without the detailed heat show the simple
+    method. The day is a holiday, and more people are in the area by day.
+    """
+    _, df_forcing = sample_forcing_parsed(TIMESTEPS_PER_DAY)
+
+    def run(
+        emissions: dict, profile_at_night: float | None, *, unheated: bool = False
+    ) -> pd.DataFrame:
+        data = yaml.safe_load(
+            files("supy")
+            .joinpath("sample_data/sample_config.yml")
+            .read_text(encoding="utf-8")
+        )
+        data["model"]["physics"]["emissions"] = emissions
+        heat = data["sites"][0]["properties"]["anthropogenic_emissions"]["heat"]
+        heat["popdensnighttime"] = POPULATION_NIGHT
+        heat["popdensdaytime"] = dict.fromkeys(
+            ("working_day", "holiday"), POPULATION_DAY
+        )
+        if unheated:
+            for name in ("qf_a", "qf_b", "qf_c"):
+                heat[name] = {"working_day": 0.0, "holiday": 0.0}
+        if profile_at_night is not None:
+            for day in ("working_day", "holiday"):
+                for hour in ZERO_PROFILE_HOURS:
+                    heat["ahprof_24hr"][day][hour] = profile_at_night
+        sim = SUEWSSimulation(SUEWSConfig.from_dict(data))
+        sim.update_forcing(df_forcing)
+        out = sim.run(start_date=df_forcing.index[0], end_date=df_forcing.index[-1])
+        return out.df["SUEWS"].droplevel("grid").astype(float)
+
+    outputs = {}
+    for basis in ("L11", "J11", "L11_updated"):
+        detailed = {"heat": basis, "co2": {"anthropogenic": "detailed"}}
+        for name, value in (("sample", None), ("small", 1e-6), ("zero", 0.0)):
+            outputs[basis, name] = run(detailed, value)
+    outputs["J11", "unheated"] = run(
+        {"heat": "J11", "co2": {"anthropogenic": "detailed"}}, 0.0, unheated=True
+    )
+    outputs["simple", "sample"] = run({"heat": "J11"}, None)
+    outputs["simple", "zero"] = run({"heat": "J11"}, 0.0)
+    return outputs
+
+
+@pytest.mark.parametrize("basis", ["L11", "J11", "L11_updated"])
+def test_detailed_building_heat_does_not_need_the_heat_profile(
+    basis, heat_profile_outputs
+):
+    """The detailed heat is the same for any value of the heat profile, also 0 (#3292)."""
+    reference = heat_profile_outputs[basis, "sample"]["QF"]
+
+    assert (reference > 5.0).all()
+    for name in ("small", "zero"):
+        np.testing.assert_allclose(
+            heat_profile_outputs[basis, name]["QF"], reference, rtol=1e-9
+        )
+
+
+def test_detailed_building_heat_follows_the_population(heat_profile_outputs):
+    """Building heat grows with the people present, from night to day density.
+
+    The J11 heating demand is a daily value, so within the day only the
+    population profile changes the building heat. The last timestep, which
+    belongs to the next day, is left out.
+    """
+    building = (
+        heat_profile_outputs["J11", "zero"]["QF"]
+        - heat_profile_outputs["J11", "unheated"]["QF"]
+    ).iloc[:-1]
+
+    assert building.min() > 5.0
+    assert building.max() / building.min() == pytest.approx(
+        POPULATION_DAY / POPULATION_NIGHT, rel=1e-9
+    )
+
+
+def test_simple_heat_still_follows_the_heat_profile(heat_profile_outputs):
+    """Without the detailed method a profile of 0 means no anthropogenic heat."""
+    sample = heat_profile_outputs["simple", "sample"]["QF"]
+    zero = heat_profile_outputs["simple", "zero"]["QF"]
+    # Key "4" holds the value at 03:00 and key "5" the one at 04:00.
+    at_night = zero.index.hour == 3
+
+    assert (sample[at_night] > 5.0).all()
+    np.testing.assert_allclose(zero[at_night], 0.0, atol=1e-12)

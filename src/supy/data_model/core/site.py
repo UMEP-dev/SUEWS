@@ -1120,7 +1120,7 @@ class EvetrProperties(VegetatedSurfaceProperties):  # TODO: Move waterdist VWD h
         ge=0,
         le=FRONTAL_AREA_INDEX_MAX,
         default=None,
-        description="Frontal area index of evergreen trees",
+        description="Frontal area index of evergreen trees, referenced to the full grid area",
         json_schema_extra={
             "unit": "1",
             "display_name": "Evergreen Tree Frontal Area Index",
@@ -1216,7 +1216,7 @@ class DectrProperties(VegetatedSurfaceProperties):
         ge=0,
         le=FRONTAL_AREA_INDEX_MAX,
         default=None,
-        description="Frontal area index of deciduous trees",
+        description="Frontal area index of deciduous trees, referenced to the full grid area",
         json_schema_extra={
             "unit": "1",
             "display_name": "Deciduous Tree Frontal Area Index",

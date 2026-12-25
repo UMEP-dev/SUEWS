@@ -218,13 +218,12 @@ For a cell without buildings BEERS is not calculated, and its outputs should not
 The rest of SUEWS does not use its results, with one exception: when STEBBS is enabled with a net radiation option other than SPARTACUS-Surface, STEBBS takes its roof and wall irradiances from the BEERS fluxes of the previous timestep.
 
 **Canyon geometry:** The canyon height-to-width ratio is :math:`H/W = 2\lambda_F/(1-\lambda_P)`, which assumes square buildings.
-Here :math:`\lambda_P` is the building fraction relative to the building and paved fractions together, and :math:`\lambda_F` is the frontal area index from the roughness calculation.
+Here :math:`\lambda_P` is the building fraction relative to the building and paved fractions together, and :math:`\lambda_F` is the frontal area index of buildings relative to the building and paved fractions together.
 The sky-view factors of the ground and of the roofs follow from :math:`H/W` through empirical relations fitted to New York City building data.
 The sunlit fractions of the ground and of the walls are those of an infinitely long canyon, averaged over eight canyon orientations.
 Roofs are treated as fully sunlit during the day.
 
 **Vegetation:** The vegetation sky-view factors are fixed at 1, which stands for no vegetation, so the vegetation terms inherited from SOLWEIG have no effect.
-Trees enter BEERS only through the geometry: where trees are present, :math:`\lambda_F` includes their frontal area, which raises :math:`H/W` as if the trees were building walls.
 
 **Radiation and surface temperatures:** Global shortwave radiation is split into direct and diffuse components with the correlation of :cite:t:`R90`.
 Downward longwave radiation combines the incoming longwave radiation from SUEWS, weighted by the roof sky-view factor, with emission and reflection from the surrounding walls.

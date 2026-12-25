@@ -1670,7 +1670,7 @@ class BldgsProperties(
         ge=0,
         le=FRONTAL_AREA_INDEX_MAX,
         default=None,
-        description="Frontal area index of buildings",
+        description="Frontal area index of buildings, referenced to the full grid area",
         json_schema_extra={
             "unit": "1",
             "display_name": "Building Frontal Area Index",

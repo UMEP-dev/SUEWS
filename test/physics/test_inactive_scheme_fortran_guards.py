@@ -18,6 +18,9 @@ corrupt active outputs or trigger errors:
   vegetation; absent vegetation surfaces (``sfr == 0``) are skipped in
   ``SUEWS_cal_DailyState``, ``update_gddlai``, ``update_Veg``, and
   ``LUMPS_cal_QHQE``.
+- ``SnowUse == 0`` and ``SMDMethod == 0`` (modelled soil moisture): outputs do not
+  depend on snow parameters, snow states or the description of the soil observation,
+  be they out of range or null.
 - ``EmissionsMethod`` inactive sub-schemes: ``SUEWS_cal_DailyState`` and
   ``update_DailyState_Day`` ignore inactive heating/cooling base temperatures;
   ``SUEWS_cal_AnthropogenicEmission`` and ``AnthropogenicEmissions`` ignore
@@ -189,6 +192,64 @@ def test_ehc_with_stebbs_disabled_ignores_inactive_stebbs_archetype_parameters(
     assert np.isfinite(df_mut.xs("SUEWS", level="group", axis=1)["QS"]).all()
 
 
+def _wrong_snow_and_soil(cfg) -> None:
+    """Set values that the snow scheme and observed soil moisture would refuse."""
+    site = cfg.sites[0]
+    snow, paved = site.properties.snow, site.initial_states.paved
+    for name, value in {
+        "water_holding_capacity_min": 0.95,
+        "water_holding_capacity_max": 0.05,
+        "snow_albedo_min": 0.95,
+        "snow_albedo_max": 0.1,
+        "narp_emissivity_snow": -999.0,
+        "precipitation_threshold_albedo_reset": -5.0,
+        "tau_cold_snow": None,
+        "snow_profile_24hr": None,
+    }.items():
+        setattr(snow, name, value)
+    for name, value in {
+        "snowfrac": -999.0,
+        "snowpack": -10.0,
+        "icefrac": 2.0,
+        "snowwater": -1.0,
+        "snowdens": -50.0,
+    }.items():
+        setattr(paved, name, value)
+    site.initial_states.snowalb = -999.0
+    site.properties.soil_observation = {
+        "layer_depth": -999.0,
+        "layer_top": -1.0,
+        "bulk_density": 0.0,
+        "soil_not_rocks": 0.0,
+    }
+    for name in ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil"):
+        getattr(site.properties.land_cover, name).soil_field_capacity = -999.0
+
+
+def _no_snow_and_soil(cfg) -> None:
+    cfg.sites[0].properties.snow = None
+    cfg.sites[0].properties.soil_observation = None
+
+
+def test_outputs_do_not_depend_on_snow_and_soil_values_that_nothing_reads(
+    _two_day_sample,
+):
+    base_cfg, df_forcing = _two_day_sample
+
+    def run(change=None) -> pd.DataFrame:
+        def leave_out(cfg) -> None:
+            cfg.model.physics.snow_use = 0
+            cfg.model.physics.soil_moisture = 0
+            if change is not None:
+                change(cfg)
+
+        return _run_short_sim(base_cfg, df_forcing, mutate_config=leave_out)
+
+    expected = run()
+    for change in (_wrong_snow_and_soil, _no_snow_and_soil):
+        pd.testing.assert_frame_equal(run(change), expected, check_exact=True)
+
+
 def test_active_stebbs_matches_reference_building_outputs():
     """Active STEBBS (storage_heat=7, stebbs enabled) matches shipped reference outputs."""
     sim = SUEWSSimulation(STEBBS_FIXTURE_CONFIG)
@@ -309,6 +370,8 @@ def test_observed_emissions_ignores_inactive_base_temps_and_co2_parameters(
         _set_val(co2, "emission_co2_metabolism_min", 999.0)
         _set_val(co2, "fraction_fossil_fuel_heating", 0.99)
         _set_val(co2, "fraction_fossil_fuel_non_heating", 0.99)
+        heat.popprof_24hr.working_day["1"] = None
+        co2.profile_human_activity_24hr.working_day["1"] = None
 
     df_base = _run_short_sim(
         base_cfg,

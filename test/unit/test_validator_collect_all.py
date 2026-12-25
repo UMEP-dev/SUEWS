@@ -179,11 +179,21 @@ def test_the_command_lists_what_the_library_lists(tmp_path, options) -> None:
         result = CliRunner().invoke(cli, [*options, *more])
 
         assert result.exit_code == 1, result.output
+        answer = json.loads(result.stdout)
         errors = [
             (error["rule_id"], error["issue_code"], error.get("yaml_path"))
-            for error in json.loads(result.stdout)["errors"]
+            for error in answer["errors"]
         ]
         assert sorted(errors, key=str) == sorted(expected, key=str)
+
+        # Two of the warnings are on the shares of the surfaces; none is merged.
+        report = validate_config(path, forcing="on", continue_on_error=not more)
+        warnings = [(item.rule_id, item.message) for item in report.warnings]
+        assert [rule_id for rule_id, _ in warnings].count("land_cover") == (
+            0 if more else 2
+        )
+        said = [(item["rule_id"], item["message"]) for item in answer["warnings"]]
+        assert said == warnings
 
 
 def _entry(config: dict[str, Any]) -> Any:

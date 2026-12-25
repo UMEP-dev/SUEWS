@@ -67,6 +67,7 @@ from ..rules.typed_view import (
     read_list,
     stebbs_switch as _switch,
     surface_fraction,
+    surface_properties,
 )
 from ..source_values import source_view
 from .field_paths import field_paths, property_paths
@@ -74,6 +75,7 @@ from .rules_core import (
     RulesRegistry,
     ValidationResult,
 )
+from .waiting import null_surface, null_thermal_layers, per_site
 
 
 def _stebbs_enabled_flag(physics: Mapping) -> bool:
@@ -117,6 +119,7 @@ def validate_spartacus_dependencies(
 
 @RulesRegistry.add_rule(
     "physics_params",
+    title="Required physics options",
     category="PHYSICS",
     blocking_class="invariant",
     fix="none",
@@ -128,6 +131,7 @@ def validate_spartacus_dependencies(
         "roughness_sublayer_level,snow_use,soil_moisture,stability,storage_heat,"
         "surface_conductance,water_use}",
     ),
+    waits_for=(),
     switch_paths=(
         *(f"model.physics.{opt}" for opt in REQUIRED_PHYSICS_OPTIONS),
         "model.physics.stebbs.enabled",
@@ -135,12 +139,13 @@ def validate_spartacus_dependencies(
     ),
     when_description="always",
     level="config_runnable",
-    codes=(
-        "field.missing",
-        "field.needed_by_scheme",
-        "scheme.section_empty",
-        "value.wrong_type",
-    ),
+    codes=("field.missing", "field.needed_by_scheme", "value.wrong_type"),
+    own_codes={
+        "scheme.section_empty": (
+            "Physics configuration section is empty or missing required scheme "
+            "selectors."
+        ),
+    },
 )
 def validate_physics_parameters(context) -> List[ValidationResult]:
     """Validate that the required physics options are present and set.
@@ -600,6 +605,7 @@ def _locate_displaced_ohm_finding(results, written_paths):
 
 @RulesRegistry.add_rule(
     "option_dependencies",
+    title="Compatible physics options",
     category="MODEL_OPTIONS",
     blocking_class="invariant",
     fix="none",
@@ -609,6 +615,7 @@ def _locate_displaced_ohm_finding(results, written_paths):
         "model.physics.{emissions,net_radiation,ohm_inc_qf,roughness_sublayer,"
         "stability,storage_heat}",
     ),
+    waits_for=(),
     depends_on=("physics_params",),
     switch_paths=(
         "model.physics.roughness_sublayer",
@@ -623,12 +630,13 @@ def _locate_displaced_ohm_finding(results, written_paths):
     ),
     when_description="always",
     level="config_runnable",
-    codes=(
-        "field.missing",
-        "field.needed_by_scheme",
-        "scheme.coefficients_mismatch",
-        "scheme.incompatible",
-    ),
+    codes=("field.missing", "field.needed_by_scheme", "scheme.incompatible"),
+    own_codes={
+        "scheme.coefficients_mismatch": (
+            "Selected option needs coefficients fitted for it, and the usual ones may "
+            "not be."
+        ),
+    },
 )
 def validate_model_option_dependencies(context) -> List[ValidationResult]:
     """Validate the consistency of interdependent physics options.
@@ -771,6 +779,7 @@ def _when_rsl_variable(view: TypedConfigView) -> bool:
 
 @RulesRegistry.add_rule(
     "rsl_building_frontal_area",
+    title="Building frontal area for RSL",
     category="MODEL_OPTIONS",
     blocking_class="invariant",
     fix="none",
@@ -779,6 +788,11 @@ def _when_rsl_variable(view: TypedConfigView) -> bool:
         *property_paths("land_cover.bldgs.sfr"),
     ),
     judges_alone=property_paths("land_cover.bldgs.faibldg"),
+    waits_for=field_paths(
+        "model.physics.roughness_sublayer",
+        "sites.*.properties.land_cover.bldgs.{sfr,faibldg}",
+    ),
+    reports_itself=null_surface,
     depends_on=("physics_params",),
     switch_paths=("model.physics.roughness_sublayer",),
     when=_when_rsl_variable,
@@ -847,8 +861,36 @@ def _when_building_dyohm(view: TypedConfigView) -> bool:
     return _explicit_physics_code(view, "storage_heat") in DYOHM_BUILDING_METHODS
 
 
+def _dyohm_parts(_site, _view):
+    """Name each building input, so a wrong one does not hold back the others."""
+    paths = {
+        name: f"land_cover.bldgs.thermal_layers.{name}"
+        for name in DYOHM_BUILDING_LAYERS_REQUIRED
+    }
+    for name, path in {**paths, "ratio": "lambda_c"}.items():
+        yield name, ("model.physics.storage_heat", *property_paths(path))
+
+
+def _reports_layers(site, path):
+    """Return whether *path* is a list of building layers, or a null block of them."""
+    if (
+        len(path) in {5, 6}
+        and path[:4] == ("properties", "land_cover", "bldgs", "thermal_layers")
+        and path[4] in DYOHM_BUILDING_LAYERS_REQUIRED
+    ):
+        bldgs = surface_properties(site, "bldgs")
+        layers = (
+            None if bldgs is None else read_section(bldgs, "thermal_layers").mapping
+        )
+        return isinstance(layers, Mapping) and isinstance(
+            layers.get(path[4]), (list, tuple)
+        )
+    return null_thermal_layers(site, path)
+
+
 @RulesRegistry.add_rule(
     "dyohm_storage_inputs",
+    title="DyOHM building inputs",
     category="MODEL_OPTIONS",
     blocking_class="invariant",
     fix="none",
@@ -857,6 +899,8 @@ def _when_building_dyohm(view: TypedConfigView) -> bool:
         "lambda_c",
         "land_cover.bldgs.thermal_layers.{dz,k,rho_cp}",
     ),
+    waits_for=per_site(_dyohm_parts),
+    reports_itself=_reports_layers,
     depends_on=("physics_params",),
     switch_paths=("model.physics.storage_heat",),
     when=_when_building_dyohm,
@@ -1006,11 +1050,13 @@ def _when_scheme_fields(view):
 
 @RulesRegistry.add_rule(
     "physics_scheme_fields_present",
+    title="Physics scheme fields set",
     category="PHYSICS",
     blocking_class="invariant",
     fix="none",
     reads=("model.physics.storage_heat",),
     judges_alone=_SCHEME_FIELD_PATHS,
+    waits_for=(),
     depends_on=("physics_params",),
     when=_when_scheme_fields,
     switch_paths=(
@@ -1164,6 +1210,7 @@ def check_outercapfrac_facet(building_archetype, facet, site_idx, site_gridid):
 
 @RulesRegistry.add_rule(
     "rcmethod",
+    title="Material inputs for heat capacity",
     category="MODEL_OPTIONS",
     blocking_class="invariant",
     fix="none",
@@ -1174,6 +1221,7 @@ def check_outercapfrac_facet(building_archetype, facet, site_idx, site_gridid):
         "fraction_heat_capacity_wall_external,specific_heat_capacity_roof_outer,"
         "specific_heat_capacity_wall_outer,thickness_roof_outer,thickness_wall_outer}",
     ),
+    waits_for=field_paths("model.physics.stebbs.{enabled,capacitance}"),
     depends_on=("option_dependencies",),
     read_when_paths=("sites.*.properties.building_archetype",),
     switch_paths=("model.physics.stebbs.capacitance",),
@@ -1182,11 +1230,16 @@ def check_outercapfrac_facet(building_archetype, facet, site_idx, site_gridid):
     codes=(
         "field.missing",
         "field.needed_by_scheme",
-        "stebbs.facet_parameters_used",
         "value.not_finite",
         "value.out_of_range",
         "value.wrong_type",
     ),
+    own_codes={
+        "stebbs.facet_parameters_used": (
+            "STEBBS is active alongside supplied facet material parameters that should "
+            "be reviewed."
+        ),
+    },
 )
 def validate_model_option_rcmethod(context) -> List[ValidationResult]:
     """Validate building-material inputs for the STEBBS capacitance option.
@@ -1290,6 +1343,7 @@ def validate_model_option_same_albedo_facet(site_data, facet, *, site_view=None)
 
 @RulesRegistry.add_rule(
     "same_albedo",
+    title="Facet albedos not checked",
     category="MODEL_OPTIONS",
     blocking_class="advisory",
     fix="none",
@@ -1305,6 +1359,7 @@ def validate_model_option_same_albedo_facet(site_data, facet, *, site_view=None)
     judges_alone=field_paths(
         "model.physics.stebbs.{same_albedo_roof,same_albedo_wall}",
     ),
+    waits_for=("model.physics.stebbs.enabled",),
     depends_on=("option_dependencies",),
     read_when_paths=("sites.*.properties.building_archetype",),
     switch_paths=(
@@ -1363,6 +1418,7 @@ def validate_model_option_same_albedo(context) -> List[ValidationResult]:
 
 @RulesRegistry.add_rule(
     "same_emissivity",
+    title="Facet emissivities not checked",
     category="MODEL_OPTIONS",
     blocking_class="advisory",
     fix="none",
@@ -1377,6 +1433,7 @@ def validate_model_option_same_albedo(context) -> List[ValidationResult]:
     judges_alone=field_paths(
         "model.physics.stebbs.{same_emissivity_roof,same_emissivity_wall}",
     ),
+    waits_for=("model.physics.stebbs.enabled",),
     depends_on=("option_dependencies",),
     read_when_paths=("sites.*.properties.building_archetype",),
     switch_paths=(
@@ -1586,6 +1643,7 @@ def _effective_rsl_canopy_height(
 
 @RulesRegistry.add_rule(
     "forced_rsl_canopy",
+    title="Canopy for the forced RSL profile",
     category="MODEL_OPTIONS",
     blocking_class="invariant",
     fix="none",
@@ -1685,6 +1743,7 @@ def _highest_rsl_canopy(
 
 @RulesRegistry.add_rule(
     "forcing_height",
+    title="Forcing measurement height",
     category="FORCING",
     blocking_class="invariant",
     fix="none",
@@ -1708,6 +1767,7 @@ def _highest_rsl_canopy(
             "z",
         ),
     ),
+    waits_for=("model.physics.net_radiation",),
     depends_on=("land_cover",),
     switch_paths=(
         "model.physics.net_radiation",
@@ -1719,12 +1779,20 @@ def _highest_rsl_canopy(
         "field.missing",
         "field.needed_by_scheme",
         "forcing.height_below_canopy",
-        "forcing.height_unchecked",
-        "forcing.height_unusual",
         "value.not_finite",
         "value.out_of_range",
         "value.wrong_type",
     ),
+    own_codes={
+        "forcing.height_unchecked": (
+            "Forcing measurement height could not be checked against canopy height "
+            "from the supplied inputs."
+        ),
+        "forcing.height_unusual": (
+            "Forcing measurement height is outside the typical range for the "
+            "configured canopy."
+        ),
+    },
 )
 def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
     """Validate the forcing height against building and effective RSL canopy height.
@@ -1991,6 +2059,7 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
 
 @RulesRegistry.add_rule(
     "morphology",
+    title="Building and tree morphology",
     category="LAND_COVER",
     blocking_class="invariant",
     fix="none",
@@ -2006,6 +2075,10 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
     judges_together=property_paths(
         "land_cover.bldgs.{bldgh,faibldg,sfr}",
         "{n_buildings,surfacearea}",
+    ),
+    waits_for=(
+        "model.physics.frontal_area_index",
+        *property_paths("land_cover.{bldgs,evetr,dectr}.sfr"),
     ),
     depends_on=("land_cover",),
     switch_paths=("model.physics.frontal_area_index",),

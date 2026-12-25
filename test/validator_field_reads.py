@@ -34,13 +34,13 @@ from validator_parity_corpus import (
 import yaml
 
 from supy.data_model.core.config import SUEWSConfig
+from supy.data_model.core.field_names import spellings_of
 from supy.data_model.core.physics_families import public_model_physics_key
 from supy.data_model.core.physics_written import respell_options
 from supy.data_model.core.read_when import IRRIGATION_WEEKDAYS
 from supy.data_model.validation import (
     applicability,
     engine,
-    engine_contract,
     normalise,
     readiness,
     source_values,
@@ -52,6 +52,7 @@ from supy.data_model.validation.catalogue.rules_core import (
     RulesRegistry,
     ValidationContext,
 )
+from supy.data_model.validation.catalogue.waiting import parts_of
 from supy.data_model.validation.core import yaml_helpers
 from supy.data_model.validation.pipeline import (
     consistency_checks,
@@ -565,17 +566,26 @@ def _fields_under(path: str) -> frozenset[str]:
     return frozenset(field for field in schema_fields() if pattern.match(field))
 
 
+def _is_old_name(path: str) -> bool:
+    """Whether *path* ends in the former name of a field in the same block."""
+    block, _, name = path.rpartition(".")
+    beside = {
+        field.removeprefix(f"{block}.").split(".")[0] for field in _fields_under(block)
+    }
+    return any(name in spellings_of(None, current) for current in beside)
+
+
 def hold_back_fields(data: dict) -> dict[str, set[str]]:
     """Return, per registered check, the schema fields whose wrong value holds it back."""
     view = _plain_context(data).view
     held: dict[str, set[str]] = defaultdict(set)
     for check in RulesRegistry.rules:
-        reads = RulesRegistry.get_metadata(check).reads
-        for _, paths in engine_contract._instances(check, view, reads):
+        for _, paths in parts_of(RulesRegistry.get_metadata(check), view):
             for read in paths:
-                held[check] |= _fields_under(
-                    re.sub(r"^sites(\[\d+\]|\.\d+)", "sites.*", read)
-                )
+                pattern = re.sub(r"^sites(\[\d+\]|\.\d+)", "sites.*", read)
+                fields = _fields_under(pattern)
+                assert fields or _is_old_name(pattern), f"{check} waits for {read}"
+                held[check] |= fields
     return held
 
 

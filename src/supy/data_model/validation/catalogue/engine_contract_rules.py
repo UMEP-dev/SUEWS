@@ -30,6 +30,7 @@ from ..required_fields import (
     BIOGENIC_CO2_NON_NULL_FAMILIES,
     BIOGENIC_CO2_SURFACES,
     DAY_PROFILE_DAYS,
+    DAY_PROFILE_HEAT_ALWAYS,
     LAND_COVER_SURFACES,
     WATER_USE_MODELLED,
 )
@@ -60,6 +61,7 @@ from ..rules.typed_view import (
 from .field_paths import field_paths, property_paths
 from .land_cover_rules import drain_equation
 from .rules_core import RulesRegistry, ValidationResult
+from .waiting import per_site, per_surface, water_use_observed
 
 _SWITCHES = (
     "model.physics.emissions",
@@ -130,6 +132,7 @@ def _when_active_non_water(view):
 
 @RulesRegistry.add_rule(
     "drainage_blocks_present",
+    title="Drainage settings present",
     category="LAND_COVER",
     blocking_class="invariant",
     fix="none",
@@ -142,6 +145,7 @@ def _when_active_non_water(view):
         ),
     ),
     judges_alone=property_paths("land_cover.<land>.storage_drain_params"),
+    waits_for=per_surface("sfr", *spellings_of(None, "storage_drain_params")),
     when=_when_active_non_water,
     when_description="active non-water surfaces (sfr > 0)",
     level="run_ready",
@@ -343,8 +347,80 @@ def _null_category(issue: Mapping[str, str]) -> str:
     return "EMISSIONS"
 
 
+def _scheme_parts(site, view):
+    """Separate profile switches from surface-specific null checks."""
+    storage = storage_method(view.physics.raw)
+    props = "sites.*.properties"
+    for section, name in DAY_PROFILE_FIELDS:
+        always = section == "heat" and name in DAY_PROFILE_HEAT_ALWAYS
+        for day in DAY_PROFILE_DAYS:
+            profile = f"{section}.{name}.{day}"
+            path = f"{props}.anthropogenic_emissions.{profile}"
+            yield (
+                f"emissions.{profile}",
+                (path,) if always else ("model.physics.emissions", path),
+            )
+    if not water_use_observed(view):
+        for day in _IRRIGATION_WEEKDAYS:
+            flag = f"{props}.irrigation.daywat.{day}"
+            yield f"daywat.{day}", ("model.physics.water_use", flag)
+            yield (
+                f"daywatper.{day}",
+                (
+                    "model.physics.water_use",
+                    flag,
+                    f"{props}.irrigation.daywatper.{day}",
+                ),
+            )
+    land = f"{props}.land_cover"
+    fractions = tuple(f"{land}.{name}.sfr" for name in BIOGENIC_CO2_SURFACES)
+    veg_active = any(
+        (sfr := active_fraction(surface_fraction(sprops))) is not None and sfr <= 1.0
+        for name in BIOGENIC_CO2_SURFACES
+        if (sprops := surface_properties(site, name)) is not None
+    )
+    for surface in LAND_COVER_SURFACES:
+        prefix = f"{land}.{surface}"
+        if surface in BIOGENIC_CO2_SURFACES:
+            for name in BIOGENIC_CO2_NON_NULL_FAMILIES:
+                yield (
+                    f"emissions.{surface}.{name}",
+                    ("model.physics.emissions", f"{prefix}.sfr", f"{prefix}.{name}"),
+                )
+            if surface != BIOGENIC_CO2_ENH_SURFACE:
+                extra_reads = (
+                    *fractions,
+                    *(
+                        f"{land}.{name}.{coef}"
+                        for name in BIOGENIC_CO2_SURFACES
+                        for coef in ("alpha_bio_co2", "beta_bio_co2", "theta_bio_co2")
+                    ),
+                    *(
+                        f"{land}.{BIOGENIC_CO2_ENH_SURFACE}.{coef}"
+                        for coef in BIOGENIC_CO2_ENH_FIELDS
+                    ),
+                )
+            else:
+                extra_reads = () if veg_active else fractions
+            for name in BIOGENIC_CO2_ENH_FIELDS:
+                yield (
+                    f"emissions.{surface}.{name}",
+                    ("model.physics.emissions", *extra_reads, f"{prefix}.{name}"),
+                )
+        entries = surface_properties(site, surface) or {}
+        for name in storage_fields(storage, surface):
+            reads = ("model.physics.storage_heat", f"{prefix}.{name}")
+            if get_ref_or_bare(entries, name, default="") is None:
+                # Only a null needs to know whether the surface has an area.
+                reads += (f"{prefix}.sfr",)
+            if name == "ohm_threshold_wet_dry":
+                reads += (f"{prefix}.soil_store_capacity",)
+            yield f"storage_heat.{surface}.{name}", reads
+
+
 @RulesRegistry.add_rule(
     "active_scheme_nulls",
+    title="Empty values read by active schemes",
     category="LAND_COVER",
     blocking_class="invariant",
     fix="none",
@@ -370,6 +446,7 @@ def _null_category(issue: Mapping[str, str]) -> str:
         "ohm_threshold_wet_dry}",
         "land_cover.bsoil.ohm_threshold_wet_dry",
     ),
+    waits_for=per_site(_scheme_parts),
     switch_paths=_SWITCHES,
     when_description="always",
     level="run_ready",

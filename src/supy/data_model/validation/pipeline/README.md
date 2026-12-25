@@ -73,8 +73,8 @@ Warnings should never be placed under `NO ACTION NEEDED`.
 
 ### Catalogue Rule Order
 
-Rule registration is global, but execution order is explicit in
-`catalogue.DEFAULT_RULE_ORDER`:
+Rule registration is global. The rules in `catalogue.DEFAULT_RULE_ORDER` run
+first, in this order, and the others run after them:
 
 1. physics parameters
 2. option dependencies

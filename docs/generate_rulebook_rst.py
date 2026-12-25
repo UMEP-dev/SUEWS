@@ -465,7 +465,7 @@ def _render_rule(
     heading_marker: str = "~",
 ) -> list[str]:
     lines = [f".. _{_label(rule_id)}:", ""]
-    lines.extend(_heading(_rule_title(rule_id), heading_marker))
+    lines.extend(_heading(meta.title, heading_marker))
     # Keep Rule ID visible for Cmd+F/report lookup; the heading permalink already
     # provides the anchor, so avoid a redundant self-link.
     lines.extend([
@@ -905,158 +905,17 @@ _PAGE_LABELS: tuple[str, ...] = (
 )
 
 
-# Plain-English display titles for every shipped validation rule (Sentence case,
-# unique, ASCII-only). Machine ``rule_id`` values and ``validation-rule-*``
-# anchors stay unchanged for JSON/CLI report compatibility.
-_RULE_TITLES: dict[str, str] = {
-    # --- model.rst (19)
-    "schema_completeness": "Configuration completeness",
-    "site_gridiv_unique": "Unique site identifiers",
-    "pydantic_model": "Field types and value limits",
-    "output_stream_chunk": "Output interval and clocks",
-    "output_provisional_groups": "Provisional output groups",
-    "output_frequency_timestep": "Output frequency and timestep",
-    "output_daylight_timezone": "Output time zone and daylight saving",
-    "net_radiation_observed_ldown_sample_forcing": "Observed longwave radiation forcing",
-    "forcing_data": "Forcing files readable and valid",
-    "run_period": "Forcing covers the run period",
-    "restart_readiness": "Restart and streaming output settings",
-    "physics_params": "Required physics options",
-    "option_dependencies": "Compatible physics options",
-    "physics_scheme_fields_present": "Physics scheme fields set",
-    "heat_roughness_without_buildings": "Heat roughness option without buildings",
-    "experimental_features": "Experimental schemes in use",
-    "backend_readiness": "Simulation engine available",
-    "critical_physics_nulls": "Physics options not left empty",
-    "disabled_scheme_nullification": "Unused STEBBS and CO2 inputs",
-    # --- site.rst (24)
-    "anthropogenic_emission_inputs_present": "Anthropogenic emission inputs",
-    "traffic_rate_basis": "Traffic rate basis",
-    "co2_parameters_present": "Metabolism, vehicle and CO2 values",
-    "geographic": "Site location",
-    "snow_parameter_order": "Snow parameter limits",
-    "site_required_scheme_fields": "Site fields needed by schemes",
-    "roughness_length_order": "Roughness length below displacement height",
-    "dls_schedule_mismatch": "Daylight saving dates",
-    "conductance_parameters_present": "Surface conductance parameters",
-    "forcing_height": "Forcing measurement height",
-    "forcing_height_above_roughness": "Forcing height above roughness",
-    "forcing_height_above_computed_roughness": "Forcing height above computed roughness",
-    "dls_timezone_fix": "Site time zone from location",
-    "active_scheme_nulls": "Empty values read by active schemes",
-    "hourly_profile_complete": "Complete hourly profiles",
-    "irrigation_weekday_flags": "Water use weekdays",
-    "irrigation": "Irrigation season window",
-    "irrigation_engine_inputs_present": "Usable irrigation inputs",
-    "vertical_layer_dimensions": "Vertical layer dimensions",
-    "vegetation_albedo_range": "Vegetation albedo limits",
-    "snow_initial_states_range": "Initial snow state limits",
-    "veg_albedo": "Initial vegetation albedo set",
-    "initial_state_temperatures": "Initial temperatures from climate",
-    "seasonal_lai_albedo": "Seasonal initial LAI and albedo",
-    "soilstore_initialisation": "Initial soil water store",
-    # --- land-cover.rst (28)
-    "forced_rsl_canopy": "Canopy for the forced RSL profile",
-    "macdonald_roughness_length": "Roughness length of the MacDonald method",
-    "macdonald_tree_frontal_area": "Tree frontal area for the MacDonald method",
-    "rsl_building_frontal_area": "Building frontal area for RSL",
-    "dyohm_storage_inputs": "DyOHM building inputs",
-    "spartacus_inputs_present": "SPARTACUS inputs",
-    "spartacus_direct_albedo": "Direct-beam albedo multipliers",
-    "ehc_facet_inputs_present": "EHC facet and layer inputs",
-    "thermal_layers_positive": "Positive thermal layer values",
-    "land_cover": "Land cover fractions and parameters",
-    "deciduous_porosity_range": "Deciduous tree porosity limits",
-    "water_distribution_routing": "Water routing between surfaces",
-    "soil_depth_capacity": "Non-zero soil depth",
-    "vegetation_lai_max_positive": "Positive maximum LAI",
-    "vegetation_lai_min_positive": "Leaf area above zero",
-    "drainage_coefficients": "Drainage coefficients",
-    "drainage_blocks_present": "Drainage settings present",
-    "land_cover_parameters_present": "Consistent LAI parameters",
-    "soil_observation_consistency": "Observed soil moisture coverage",
-    "surface_inputs_present": "Soil, height and leaf area inputs",
-    "ohm_coefficients_present": "OHM coefficients",
-    "storage_capacity_present": "Water storage capacity",
-    "biogenic_co2_inputs_present": "Biogenic CO2 inputs",
-    "snow_block_present": "Snow settings present",
-    "snow_engine_inputs_present": "Snow model inputs",
-    "site_scheme_scalars_present": "Usable scheme site values",
-    "morphology": "Building and tree morphology",
-    "land_cover_sum_kernel": "Surface fractions sum to one",
-    "land_cover_fraction_fix": "Surface fraction rounding fix",
-    # --- building.rst (19)
-    "spartacus_geometry": "SPARTACUS geometry",
-    "building_tree_heights_agree": "Building and tree heights agree",
-    "building_facet_water_agree": "Building and layer water values agree",
-    "archetype_properties": "Building radiation properties",
-    "occupants_metabolism": "Occupancy and metabolism",
-    "daylight_control": "Daylight control settings",
-    "internal_shading": "Internal window shading",
-    "stebbs_props": "Hot water flow profile",
-    "ten_minute_profile_keys": "Ten-minute profile time keys",
-    "stebbs_blocks_present": "STEBBS blocks present",
-    "stebbs_ten_minute_profiles_complete": "Complete ten-minute profiles",
-    "stebbs_required_parameters": "Required STEBBS inputs",
-    "same_surface_property_uniform": "Uniform wall and roof layers",
-    "setpoint": "Heating and cooling setpoints",
-    "rcmethod": "Material inputs for heat capacity",
-    "same_albedo": "Facet albedos not checked",
-    "same_emissivity": "Facet emissivities not checked",
-    "rcmethod_capacity_fix": "External heat capacity fix",
-    "setpoint_cleanup": "Clear unused setpoint inputs",
-    "wwr_wall_window_cleanup": "Unused window or external-wall inputs",
-    # --- diagnostics.rst (33)
-    "file_not_found": "Configuration file not found",
-    "read_error": "Configuration file unreadable",
-    "yaml_parse_error": "Invalid YAML syntax",
-    "yaml_not_mapping": "YAML top level not a mapping",
-    "invalid_document": "Disallowed YAML document features",
-    "spelling_clash": "Conflicting field spellings",
-    "normalisation_error": "Configuration form not recognised",
-    "schema_version": "Unsupported schema version",
-    "schema_converted": "Older schema converted",
-    "older_schema_validation": "Errors against an older schema",
-    "invalid_field_value": "Invalid field value",
-    "invalid_model_state": "Inconsistent in-memory configuration",
-    "site_structure": "Malformed sites section",
-    "default_applied": "Default value applied",
-    "profile_key_error": "Invalid profile time keys",
-    "senescence_state_error": "Invalid leaf senescence state",
-    "non_null_value_error": "Required value left empty",
-    "simulation_bounds": "Invalid start or end time",
-    "seasonal_bounds_unavailable": "Start season unknown",
-    "validation_initialization": "Checks could not start",
-    "accepted_suggestion": "Suggestion to accept not found or not applied",
-    "patch_conflict": "Conflicting automatic fixes",
-    "fix_oscillation": "Automatic fixes repeating",
-    "fix_round_cap": "Automatic fix limit reached",
-    "apply_patches": "Failure applying fixes",
-    "fix_loop_fingerprint": "Failure tracking fix progress",
-    "validation_summary": "Validation summary message",
-    "cleanup_warning": "Temporary files not removed",
-    "pipeline_exception": "Unexpected validator error",
-}
-
-
-def _rule_title(rule_id: str) -> str:
-    return _RULE_TITLES[rule_id]
-
-
-def _rule_link(rule_id: str) -> str:
-    return f":ref:`{_rule_title(rule_id)} <{_label(rule_id)}>`"
+def _rule_link(meta: RuleMetadata) -> str:
+    return f":ref:`{meta.title} <{_label(meta.rule_id)}>`"
 
 
 def _validate_rule_titles(catalogue: Mapping[str, RuleMetadata]) -> None:
-    expected = set(catalogue)
-    actual = set(_RULE_TITLES)
-    if expected != actual:
-        missing = sorted(expected - actual)
-        extra = sorted(actual - expected)
-        raise ValueError(f"_RULE_TITLES mismatch: missing={missing}, extra={extra}")
-    normalised = [" ".join(title.lower().split()) for title in _RULE_TITLES.values()]
+    untitled = sorted(rid for rid, meta in catalogue.items() if not meta.title)
+    if untitled:
+        raise ValueError(f"rules without a title: {untitled}")
+    normalised = [" ".join(m.title.lower().split()) for m in catalogue.values()]
     if len(normalised) != len(set(normalised)):
-        raise ValueError("duplicate normalised display title in _RULE_TITLES")
+        raise ValueError("two rules have the same title")
 
 
 def _sort_rule_ids(
@@ -1066,7 +925,7 @@ def _sort_rule_ids(
         rule_ids,
         key=lambda rid: (
             _BLOCKING_CLASS_ORDER[catalogue[rid].blocking_class],
-            _rule_title(rid).lower(),
+            catalogue[rid].title.lower(),
         ),
     )
 
@@ -1126,7 +985,7 @@ def _render_summary(
         meta = catalogue[rule_id]
         summary = _first_sentence(_description(rule_id, meta, functions))
         traits = _trait_badges(meta)
-        rule_cell = _rule_link(rule_id)
+        rule_cell = _rule_link(meta)
         if traits:
             rule_cell = f"{rule_cell} {' '.join(traits)}"
         lines.extend([
@@ -1345,9 +1204,9 @@ def _render_problem_codes_page(
                 elif code == CHECK_PASSED:
                     lines.append("      *Status:* passing check marker (not an error)")
                 else:
-                    rids = sorted(owners[code], key=lambda r: _rule_title(r).lower())
+                    rids = sorted(owners[code], key=lambda r: catalogue[r].title.lower())
                     if rids:
-                        refs = [_rule_link(rid) for rid in rids]
+                        refs = [_rule_link(catalogue[rid]) for rid in rids]
                         if len(refs) <= _MAX_INLINE_REPORTERS:
                             lines.append(f"      *Reported by:* {', '.join(refs)}")
                         else:
@@ -1651,7 +1510,9 @@ def render_rulebook() -> dict[Path, str]:
         )
     pages[RULEBOOK_DIR / "field-coverage.rst"] = _format_page([
         *_generated_header(),
-        *rulebook_field_coverage.render_field_coverage_page(catalogue, _rule_link),
+        *rulebook_field_coverage.render_field_coverage_page(
+            catalogue, lambda rule_id: _rule_link(catalogue[rule_id])
+        ),
     ])
     pages[RULEBOOK_DIR / "diagnostics.rst"] = _format_page(
         _render_diagnostics_page(diagnostic_ids, catalogue, functions)

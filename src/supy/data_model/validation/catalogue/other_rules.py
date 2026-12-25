@@ -453,6 +453,7 @@ def _specialist_errors(context, view):
 
 @RulesRegistry.add_rule(
     "land_cover",
+    title="Land cover fractions and parameters",
     category="LAND_COVER",
     blocking_class="invariant",
     fix="none",
@@ -517,6 +518,7 @@ def _specialist_errors(context, view):
             "vertical_layers.{building_frac,veg_frac}",
         ),
     ),
+    waits_for=(),
     depends_on=("physics_params",),
     when_description=(
         "always (per-site surface scanning runs when land_cover is valid "
@@ -526,16 +528,26 @@ def _specialist_errors(context, view):
     codes=(
         "field.missing",
         "field.needed_by_scheme",
-        "initial_state.soil_dry_start",
         "land_cover.all_fractions_zero",
         "land_cover.fraction_drift",
         "land_cover.fraction_sum",
-        "land_cover.surface_inactive",
-        "spartacus.lowest_layer_mismatch",
         "value.not_finite",
         "value.out_of_range",
         "value.wrong_type",
     ),
+    own_codes={
+        "initial_state.soil_dry_start": (
+            "Initial soil water store starts unusually dry relative to soil store "
+            "capacity."
+        ),
+        "land_cover.surface_inactive": (
+            "Surface has zero fraction while carrying parameters beyond sfr."
+        ),
+        "spartacus.lowest_layer_mismatch": (
+            "Lowest SPARTACUS vertical layer fraction does not match the surface plan "
+            "fraction."
+        ),
+    },
 )
 def validate_land_cover_consistency(context) -> List[ValidationResult]:
     """Validate land-cover fractions and the parameters of active surfaces.
@@ -1055,6 +1067,7 @@ def _half_configured_dls_result(
 
 @RulesRegistry.add_rule(
     "geographic",
+    title="Site location",
     category="GEOGRAPHY",
     blocking_class="invariant",
     fix="none",
@@ -1067,18 +1080,28 @@ def _half_configured_dls_result(
         *field_paths("model.control.start_time"),
         *property_paths("{lat,lng}", "anthropogenic_emissions.{enddls,startdls}"),
     ),
+    waits_for=("model.control.start_time",),
     when_description="always",
     level="config_runnable",
     codes=(
         "field.missing",
         "field.needed_by_scheme",
-        "geography.dls_incomplete",
-        "geography.dls_lookup_unavailable",
-        "geography.dls_unsupported_schedule",
         "value.not_finite",
         "value.out_of_range",
         "value.wrong_type",
     ),
+    own_codes={
+        "geography.dls_incomplete": (
+            "Daylight saving configuration specifies only one of startdls and enddls."
+        ),
+        "geography.dls_lookup_unavailable": (
+            "Daylight saving schedule lookup could not run for the site coordinates."
+        ),
+        "geography.dls_unsupported_schedule": (
+            "Site timezone observes a daylight saving schedule not representable by a "
+            "single startdls/enddls pair."
+        ),
+    },
 )
 def validate_geographic_parameters(context) -> List[ValidationResult]:
     """Validate site coordinates and related location parameters.
@@ -1446,11 +1469,13 @@ def validate_irrigation_doy(
 
 @RulesRegistry.add_rule(
     "irrigation_weekday_flags",
+    title="Water use weekdays",
     category="IRRIGATION",
     blocking_class="invariant",
     fix="none",
     reads=field_paths("sites.*.{name,gridiv}", "model.physics.water_use"),
     judges_alone=property_paths("irrigation.daywat.<weekday>"),
+    waits_for=("model.physics.water_use",),
     switch_paths=("model.physics.water_use",),
     when=lambda view: daywat_flags_read(
         resolve_water_use_code(view.physics.read("water_use", 0))
@@ -1472,6 +1497,7 @@ def validate_irrigation_weekday_flags(context) -> list[ValidationResult]:
 
 @RulesRegistry.add_rule(
     "irrigation",
+    title="Irrigation season window",
     category="IRRIGATION",
     blocking_class="invariant",
     fix="none",
@@ -1484,6 +1510,10 @@ def validate_irrigation_weekday_flags(context) -> list[ValidationResult]:
         *field_paths("model.control.start_time"),
         *property_paths("irrigation.{ie_end,ie_start}", "lat"),
     ),
+    waits_for=(
+        *field_paths("model.physics.water_use", "model.control.start_time"),
+        *property_paths("irrigation.daywat.<weekday>"),
+    ),
     depends_on=("geographic",),
     read_when_paths=("sites.*.properties.irrigation.ie_start",),
     when_description="active modelled irrigation (water_use: modelled and any daywat == 1)",
@@ -1491,12 +1521,18 @@ def validate_irrigation_weekday_flags(context) -> list[ValidationResult]:
     codes=(
         "field.missing",
         "field.needed_by_scheme",
-        "irrigation.season_unusual",
-        "irrigation.window_incomplete",
         "value.not_finite",
         "value.out_of_range",
         "value.wrong_type",
     ),
+    own_codes={
+        "irrigation.season_unusual": (
+            "Irrigation start or end day of year is unusual for the site hemisphere."
+        ),
+        "irrigation.window_incomplete": (
+            "Irrigation window specifies only one of ie_start and ie_end."
+        ),
+    },
 )
 def validate_irrigation_parameters(context) -> List[ValidationResult]:
     """Validate the irrigation window for sites with modelled irrigation.
@@ -1582,6 +1618,7 @@ def validate_irrigation_parameters(context) -> List[ValidationResult]:
 
 @RulesRegistry.add_rule(
     "veg_albedo",
+    title="Initial vegetation albedo set",
     category="SEASONAL",
     blocking_class="advisory",
     fix="none",
@@ -1590,10 +1627,19 @@ def validate_irrigation_parameters(context) -> List[ValidationResult]:
         *property_paths("land_cover.<vegetated>.sfr"),
     ),
     judges_alone=field_paths("sites.*.initial_states.<vegetated>.alb_id"),
+    waits_for=field_paths(
+        "sites.*.properties.land_cover.<vegetated>.sfr",
+        "sites.*.initial_states.<vegetated>.alb_id",
+    ),
     depends_on=("land_cover",),
     when_description="active vegetated surfaces (sfr > 0)",
     level="config_runnable",
-    codes=("initial_state.computed_at_run",),
+    own_codes={
+        "initial_state.computed_at_run": (
+            "Initial state value is computed at run time and need not be supplied "
+            "manually."
+        ),
+    },
 )
 def check_missing_vegetation_albedo(context) -> List[ValidationResult]:
     """Report vegetated surfaces whose initial albedo is unset.
@@ -1962,6 +2008,7 @@ def _control_result(
 
 @RulesRegistry.add_rule(
     "output_stream_chunk",
+    title="Output interval and clocks",
     category="MODEL_CONTROL",
     blocking_class="invariant",
     judges_together=(
@@ -1974,7 +2021,12 @@ def _control_result(
         (out := _output(view)) is not None and out.get("stream_chunk") is not None
     ),
     when_description="output.stream_chunk is set",
-    codes=("output.stream_chunk",),
+    own_codes={
+        "output.stream_chunk": (
+            "Streaming output chunk configuration is invalid or incompatible with "
+            "other output settings."
+        ),
+    },
 )
 def validate_output_stream_chunk(context: ValidationContext) -> list[ValidationResult]:
     """Check the output interval and both clocks in model validation order."""
@@ -2000,10 +2052,16 @@ def validate_output_stream_chunk(context: ValidationContext) -> list[ValidationR
 
 @RulesRegistry.add_rule(
     "output_provisional_groups",
+    title="Provisional output groups",
     category="MODEL_CONTROL",
     blocking_class="advisory",
     judges_together=field_paths("model.control.output.{groups,include_provisional}"),
-    codes=("output.provisional_groups",),
+    own_codes={
+        "output.provisional_groups": (
+            "Output configuration selects provisional variable groups without "
+            "explicitly enabling include_provisional."
+        ),
+    },
 )
 def validate_output_provisional_groups(
     context: ValidationContext,
@@ -2035,12 +2093,24 @@ def validate_output_provisional_groups(
     )
 
 
+def _frequency_parts(_view):
+    """Judge the frequency by itself, and against the timestep."""
+    yield (0, "freq"), ("model.control.output.freq",)
+    yield (0, "divisibility"), field_paths("model.control.{tstep,output.freq}")
+
+
 @RulesRegistry.add_rule(
     "output_frequency_timestep",
+    title="Output frequency and timestep",
     category="MODEL_CONTROL",
     blocking_class="invariant",
     judges_together=("model.control.output.freq", "model.control.tstep"),
-    codes=("output.frequency_timestep",),
+    waits_for=_frequency_parts,
+    own_codes={
+        "output.frequency_timestep": (
+            "Output frequency is not a positive integer multiple of the model timestep."
+        ),
+    },
 )
 def validate_output_frequency(context: ValidationContext) -> list[ValidationResult]:
     """Check output frequency against the model timestep."""
@@ -2068,6 +2138,7 @@ def _uses_local_clock(view: TypedConfigView) -> bool:
 
 @RulesRegistry.add_rule(
     "output_daylight_timezone",
+    title="Output time zone and daylight saving",
     category="MODEL_CONTROL",
     blocking_class="invariant",
     reads=("sites.*.name",),
@@ -2077,7 +2148,12 @@ def _uses_local_clock(view: TypedConfigView) -> bool:
     ),
     when=_uses_local_clock,
     when_description="output.timestamp_reference is local_standard_time or daylight",
-    codes=("output.timestamp_reference",),
+    own_codes={
+        "output.timestamp_reference": (
+            "Output timestamp reference conflicts with the site timezone or daylight "
+            "saving configuration."
+        ),
+    },
 )
 def validate_output_daylight(context: ValidationContext) -> list[ValidationResult]:
     """Report zero offsets and missing daylight-saving dates together."""
@@ -2110,14 +2186,21 @@ def validate_output_daylight(context: ValidationContext) -> list[ValidationResul
 
 @RulesRegistry.add_rule(
     "net_radiation_observed_ldown_sample_forcing",
+    title="Observed longwave radiation forcing",
     category="MODEL_CONTROL",
     blocking_class="advisory",
     reads=("model.physics.net_radiation",),
     judges_alone=("model.control.forcing.file",),
+    waits_for=("model.physics.net_radiation",),
     switch_paths=("model.physics.net_radiation",),
     when=lambda view: view.physics.code("net_radiation") == 1,
     when_description="net_radiation is {narp: {ldown: observed}}",
-    codes=("forcing.sample_lacks_ldown",),
+    own_codes={
+        "forcing.sample_lacks_ldown": (
+            "Observed incoming longwave radiation is selected with the bundled sample "
+            "forcing file, which lacks Ldown."
+        ),
+    },
 )
 def validate_observed_ldown(context: ValidationContext) -> list[ValidationResult]:
     """Check the forcing filename for observed longwave radiation."""

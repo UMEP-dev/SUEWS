@@ -39,10 +39,12 @@ from ..rules.typed_view import (
     classify_entry,
     read_field,
     surface_fraction,
+    surface_properties,
 )
 from .emissions_rules import modelled_lai
 from .field_paths import field_paths, property_paths
 from .rules_core import RulesRegistry, ValidationResult
+from .waiting import null_surface, per_site, per_surface
 
 _VEGETATED_NAMES: tuple[str, ...] = tuple(name for name, _ in VEGETATED_SURFACES)
 
@@ -117,8 +119,40 @@ def _issue_result(
 # ---------------------------------------------------------------------------
 
 
+def _albedo_parts(_site, _view):
+    """Judge the range of each surface apart from its initial albedo."""
+    for surface in _VEGETATED_NAMES:
+        needs = property_paths(f"land_cover.{surface}.{{alb_min,alb_max,sfr}}")
+        yield f"{surface}.endpoints", needs
+        yield (
+            f"{surface}.initial",
+            (
+                *needs,
+                f"sites.*.initial_states.{surface}.alb_id",
+                "strict_initial_state_bounds",
+            ),
+        )
+
+
+def _is_given(block, name, *kind):
+    """Return whether *block* holds a value for the field *name*."""
+    return (
+        isinstance(block, Mapping) and read_field(block, name, *kind).state == "value"
+    )
+
+
+def _reports_initial_or_surface(site, path):
+    """Return whether *path* is an initial albedo, or a surface set to null."""
+    if len(path) == 3 and path[0] == "initial_states" and path[2] == "alb_id":
+        return _is_given(
+            read_section(site.raw, "initial_states", path[1]).mapping, "alb_id"
+        )
+    return null_surface(site, path)
+
+
 @RulesRegistry.add_rule(
     "vegetation_albedo_range",
+    title="Vegetation albedo limits",
     category="LAND_COVER",
     blocking_class="invariant",
     fix="none",
@@ -131,17 +165,24 @@ def _issue_result(
         *field_paths("sites.*.initial_states.<vegetated>.alb_id"),
         *property_paths("land_cover.<vegetated>.{alb_max,alb_min}"),
     ),
+    waits_for=per_site(_albedo_parts),
+    reports_itself=_reports_initial_or_surface,
     when_description="always",
     level="config_runnable",
     codes=(
         "field.missing",
         "field.needed_by_scheme",
-        "initial_state.albedo_relaxed_bound",
         "value.not_finite",
         "value.out_of_range",
         "value.wrong_order",
         "value.wrong_type",
     ),
+    own_codes={
+        "initial_state.albedo_relaxed_bound": (
+            "Initial surface albedo lies outside [alb_min, alb_max] while strict "
+            "initial-state bounds are disabled."
+        ),
+    },
 )
 def validate_vegetation_albedo_range(context) -> list[ValidationResult]:
     """Check the albedo range of evergreen trees, deciduous trees and grass.
@@ -221,6 +262,7 @@ def validate_vegetation_albedo_range(context) -> list[ValidationResult]:
 
 @RulesRegistry.add_rule(
     "deciduous_porosity_range",
+    title="Deciduous tree porosity limits",
     category="LAND_COVER",
     blocking_class="invariant",
     fix="none",
@@ -230,6 +272,9 @@ def validate_vegetation_albedo_range(context) -> list[ValidationResult]:
     ),
     judges_together=property_paths(
         "land_cover.dectr.{porosity_max_deciduous,porosity_min_deciduous}",
+    ),
+    waits_for=per_surface(
+        "porosity_min_deciduous", "porosity_max_deciduous", surfaces=("dectr",)
     ),
     when_description="always",
     level="config_runnable",
@@ -307,8 +352,22 @@ def _waterdist_values(block: Mapping[str, Any]) -> Mapping[str, Any]:
     }
 
 
+def _reports_routing(site, path):
+    """Return whether *path* is a routed fraction that is given."""
+    if (
+        len(path) != 5
+        or path[:2] != ("properties", "land_cover")
+        or path[3] != "waterdist"
+    ):
+        return False
+    props = surface_properties(site, path[2])
+    block = None if props is None else read_section(props, "waterdist").mapping
+    return _is_given(block, path[4], WAVE1_FIELD_KINDS["to_*"])
+
+
 @RulesRegistry.add_rule(
     "water_distribution_routing",
+    title="Water routing between surfaces",
     category="LAND_COVER",
     blocking_class="invariant",
     fix="none",
@@ -323,9 +382,22 @@ def _waterdist_values(block: Mapping[str, Any]) -> Mapping[str, Any]:
     judges_together=property_paths(
         "land_cover.<land>.waterdist.{to_<surface>,to_runoff,to_soilstore}",
     ),
+    waits_for=per_surface(
+        "sfr",
+        "waterdist",
+        surfaces=(*NON_WATER_SURFACE_NAMES, "water"),
+        skip_without_area=False,
+        # Water takes no routing block, so its fraction is not looked at.
+        other_fields={"water": ("waterdist",)},
+    ),
+    reports_itself=_reports_routing,
     when_description="always",
     level="config_runnable",
-    codes=("land_cover.water_routing",),
+    own_codes={
+        "land_cover.water_routing": (
+            "Surface water distribution fractions fail routing or sum constraints."
+        ),
+    },
 )
 def validate_water_distribution_routing(context) -> list[ValidationResult]:
     """Check each surface's within-grid water routing (``waterdist``).
@@ -416,6 +488,7 @@ def _iter_active_surfaces(
 
 @RulesRegistry.add_rule(
     "soil_depth_capacity",
+    title="Non-zero soil depth",
     category="LAND_COVER",
     blocking_class="invariant",
     fix="none",
@@ -426,10 +499,15 @@ def _iter_active_surfaces(
     judges_together=property_paths(
         "land_cover.<land>.{soil_depth,soil_store_capacity}",
     ),
+    waits_for=per_surface("sfr", "soil_depth", "soil_store_capacity"),
     when=_when_active_non_water,
     when_description="active non-water surfaces (sfr > 0)",
     level="config_runnable",
-    codes=("land_cover.soil_depth_zero",),
+    own_codes={
+        "land_cover.soil_depth_zero": (
+            "Soil depth is zero on an active surface with positive soil store capacity."
+        ),
+    },
 )
 def validate_soil_depth_capacity(context) -> list[ValidationResult]:
     """Reject ``soil_depth = 0`` under a positive soil-store capacity.
@@ -472,8 +550,23 @@ def validate_soil_depth_capacity(context) -> list[ValidationResult]:
     return results
 
 
+def _reports_lai_max(site, path):
+    """Return whether *path* is a maximum leaf area that is given."""
+    if (
+        len(path) != 5
+        or path[:2] != ("properties", "land_cover")
+        or path[3:] != ("lai", "lai_max")
+    ):
+        return False
+    props = surface_properties(site, path[2])
+    return _is_given(
+        None if props is None else read_section(props, "lai").mapping, "lai_max"
+    )
+
+
 @RulesRegistry.add_rule(
     "vegetation_lai_max_positive",
+    title="Positive maximum LAI",
     category="LAND_COVER",
     blocking_class="invariant",
     fix="none",
@@ -482,6 +575,8 @@ def validate_soil_depth_capacity(context) -> list[ValidationResult]:
         *property_paths("land_cover.<vegetated>.sfr"),
     ),
     judges_alone=property_paths("land_cover.<vegetated>.lai.lai_max"),
+    waits_for=per_surface("sfr", "lai.lai_max", surfaces=_VEGETATED_NAMES),
+    reports_itself=_reports_lai_max,
     when=_when_active_vegetation,
     when_description="active vegetated surfaces (sfr > 0)",
     level="config_runnable",
@@ -543,6 +638,7 @@ def _when_modelled_lai(view: TypedConfigView) -> bool:
 
 @RulesRegistry.add_rule(
     "vegetation_lai_min_positive",
+    title="Leaf area above zero",
     category="LAND_COVER",
     blocking_class="invariant",
     fix="none",
@@ -690,6 +786,7 @@ def drain_equation(params: Any):
 
 @RulesRegistry.add_rule(
     "drainage_coefficients",
+    title="Drainage coefficients",
     category="LAND_COVER",
     blocking_class="invariant",
     fix="none",
@@ -703,6 +800,7 @@ def drain_equation(params: Any):
     judges_alone=property_paths(
         "land_cover.<land>.storage_drain_params.{drain_coef_1,drain_coef_2,drain_eq}",
     ),
+    waits_for=per_surface("sfr", "storage_drain_params"),
     when=_when_active_non_water,
     when_description="active non-water surfaces (sfr > 0)",
     level="config_runnable",
@@ -772,6 +870,7 @@ def validate_drainage_coefficients(context) -> list[ValidationResult]:
 
 @RulesRegistry.add_rule(
     "land_cover_parameters_present",
+    title="Consistent LAI parameters",
     category="LAND_COVER",
     blocking_class="advisory",
     fix="none",
@@ -901,8 +1000,19 @@ def _soil_observation_site(site) -> SoilObservationSite:
     )
 
 
+def _reports_depth_or_surface(site, path):
+    """Return whether *path* is an observed layer depth, or a surface set to null."""
+    if path == ("properties", "soil_observation", "layer_depth"):
+        return _is_given(
+            read_section(site.raw, "properties", "soil_observation").mapping,
+            "layer_depth",
+        )
+    return null_surface(site, path)
+
+
 @RulesRegistry.add_rule(
     "soil_observation_consistency",
+    title="Observed soil moisture coverage",
     category="SOIL_OBSERVATION",
     blocking_class="invariant",
     fix="none",
@@ -916,12 +1026,20 @@ def _soil_observation_site(site) -> SoilObservationSite:
         "land_cover.<land>.{sfr,soil_depth,soil_field_capacity,soil_store_capacity}",
         "soil_observation.{layer_depth,layer_top}",
     ),
+    waits_for=field_paths(
+        "model.physics.soil_moisture", "sites.*.properties.soil_observation"
+    ),
+    reports_itself=_reports_depth_or_surface,
     depends_on=("option_dependencies",),
     switch_paths=("model.physics.soil_moisture",),
     when=_when_observed_soil_moisture,
     when_description="soil_moisture is observed",
     level="config_runnable",
-    codes=("soil_observation.inconsistent",),
+    own_codes={
+        "soil_observation.inconsistent": (
+            "Observed soil moisture configuration is internally inconsistent."
+        ),
+    },
 )
 def validate_soil_observation_consistency(context) -> list[ValidationResult]:
     """Check that observed soil moisture describes every contributing soil store.

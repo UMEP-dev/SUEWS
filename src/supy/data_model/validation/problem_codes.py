@@ -7,14 +7,16 @@ the field, the validation stage, the action taken or the rule; the intended
 contract is that the same problem carries the same code across routes (tracked
 by cross-route tests).
 
-This module holds the frozen ``PROBLEM_CODES`` table and the codes the
-validator itself branches on. It imports nothing from the validator, so any
-module can use it.
+``PROBLEM_CODES`` holds every code. A code that one catalogue rule introduces is
+written, with its meaning, in that rule's own declaration (``own_codes``); the
+rest stand in the table below: those that several checks share and those of the
+steps around the rules. The table cannot be written to from outside. This module
+imports nothing from the validator, so any module can use it.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from types import MappingProxyType
 
 #: A field read in every configuration (its schema entry declares no
@@ -48,36 +50,7 @@ PARSE_FAILURE_CODES = frozenset({
 })
 
 
-#: Frozen registry of every valid validator problem code and its description.
-#: Every ``Issue`` and ``ValidationResult`` code must be a key of this mapping.
-PROBLEM_CODES: Mapping[str, str] = MappingProxyType({
-    "building.facet_radiation_sum": (
-        "Building facet reflectivity, absorptivity, and transmissivity do not "
-        "sum to 1.0."
-    ),
-    "building.facet_water_mismatch": (
-        "A water property of the buildings is not used, because every roof and "
-        "wall layer has its own value and their area-weighted mean differs."
-    ),
-    "building.height_archetype_mismatch": (
-        "Building height differs from the STEBBS building archetype height."
-    ),
-    "building.height_profile_mismatch": (
-        "Building height differs from the mean building height implied by the "
-        "vertical layer profile."
-    ),
-    "building.same_value_archetype_differs": (
-        "Building archetype facet property differs from the uniform vertical "
-        "layer value while same-value mode is enabled."
-    ),
-    "building.same_value_layers_differ": (
-        "Vertical layer wall or roof properties are not uniform across layers "
-        "while same-value mode is enabled."
-    ),
-    "building.same_value_no_layers": (
-        "Same-value facade uniformity check cannot run because no vertical "
-        "layers with valid property values are configured."
-    ),
+_CODES: dict[str, str] = {
     "building.same_value_unchecked": (
         "Same-value facade uniformity check was not run because the active "
         "scheme or input state leaves it unchecked."
@@ -113,9 +86,7 @@ PROBLEM_CODES: Mapping[str, str] = MappingProxyType({
     "document.unreadable": (
         "Configuration file could not be read or decoded as UTF-8 text."
     ),
-    "document.yaml_syntax": (
-        "Configuration file contains invalid YAML syntax."
-    ),
+    "document.yaml_syntax": ("Configuration file contains invalid YAML syntax."),
     "field.legacy_name": (
         "Configuration uses a retired or legacy parameter name instead of the "
         "current canonical name."
@@ -136,8 +107,7 @@ PROBLEM_CODES: Mapping[str, str] = MappingProxyType({
         "same parameter."
     ),
     "field.unknown": (
-        "Configuration contains an unrecognised field not permitted by the "
-        "schema."
+        "Configuration contains an unrecognised field not permitted by the schema."
     ),
     "field.unused_value": (
         "Field carries a value that is unused under the selected model options "
@@ -147,17 +117,8 @@ PROBLEM_CODES: Mapping[str, str] = MappingProxyType({
         "Forcing measurement height lies at or below the urban canopy or "
         "displacement height."
     ),
-    "forcing.height_unchecked": (
-        "Forcing measurement height could not be checked against canopy height "
-        "from the supplied inputs."
-    ),
-    "forcing.height_unusual": (
-        "Forcing measurement height is outside the typical range for the "
-        "configured canopy."
-    ),
     "forcing.invalid": (
-        "Forcing file reference or forcing data fails structural or content "
-        "validation."
+        "Forcing file reference or forcing data fails structural or content validation."
     ),
     "forcing.run_period": (
         "Forcing preparation, run-period coverage, or physics validation "
@@ -166,55 +127,16 @@ PROBLEM_CODES: Mapping[str, str] = MappingProxyType({
     "forcing.runtime_warning": (
         "Forcing check deferred or issued a non-blocking runtime warning."
     ),
-    "forcing.sample_lacks_ldown": (
-        "Observed incoming longwave radiation is selected with the bundled "
-        "sample forcing file, which lacks Ldown."
-    ),
     "forcing.timestep_mismatch": (
         "Forcing data cadence does not match the configured model timestep."
-    ),
-    "geography.dls_incomplete": (
-        "Daylight saving configuration specifies only one of startdls and "
-        "enddls."
-    ),
-    "geography.dls_lookup_unavailable": (
-        "Daylight saving schedule lookup could not run for the site "
-        "coordinates."
-    ),
-    "geography.dls_schedule_mismatch": (
-        "Configured daylight saving dates do not match the expected schedule "
-        "for the site location and year."
-    ),
-    "geography.dls_unsupported_schedule": (
-        "Site timezone observes a daylight saving schedule not representable "
-        "by a single startdls/enddls pair."
     ),
     "geography.timezone_mismatch": (
         "Site UTC timezone offset is inconsistent with the location's "
         "standard UTC offset for the simulation year."
     ),
-    "initial_state.albedo_relaxed_bound": (
-        "Initial surface albedo lies outside [alb_min, alb_max] while strict "
-        "initial-state bounds are disabled."
-    ),
-    "initial_state.computed_at_run": (
-        "Initial state value is computed at run time and need not be supplied "
-        "manually."
-    ),
     "initial_state.seasonal_value": (
         "Initial state (LAI, albedo, or temperature) does not match the "
         "expected seasonal value for the start date."
-    ),
-    "initial_state.soil_dry_start": (
-        "Initial soil water store starts unusually dry relative to soil store "
-        "capacity."
-    ),
-    "irrigation.season_unusual": (
-        "Irrigation start or end day of year is unusual for the site "
-        "hemisphere."
-    ),
-    "irrigation.window_incomplete": (
-        "Irrigation window specifies only one of ie_start and ie_end."
     ),
     "land_cover.all_fractions_zero": (
         "All seven land-cover surface fractions are zero or missing."
@@ -227,38 +149,10 @@ PROBLEM_CODES: Mapping[str, str] = MappingProxyType({
         "Land-cover surface fractions do not sum to 1.0 within tolerance."
     ),
     "land_cover.frontal_area": (
-        "Frontal area index is inconsistent with building or tree plan "
-        "geometry."
-    ),
-    "land_cover.soil_depth_zero": (
-        "Soil depth is zero on an active surface with positive soil store "
-        "capacity."
-    ),
-    "land_cover.surface_inactive": (
-        "Surface has zero fraction while carrying parameters beyond sfr."
-    ),
-    "land_cover.water_routing": (
-        "Surface water distribution fractions fail routing or sum constraints."
-    ),
-    "output.frequency_timestep": (
-        "Output frequency is not a positive integer multiple of the model "
-        "timestep."
-    ),
-    "output.provisional_groups": (
-        "Output configuration selects provisional variable groups without "
-        "explicitly enabling include_provisional."
-    ),
-    "output.stream_chunk": (
-        "Streaming output chunk configuration is invalid or incompatible with "
-        "other output settings."
-    ),
-    "output.timestamp_reference": (
-        "Output timestamp reference conflicts with the site timezone or "
-        "daylight saving configuration."
+        "Frontal area index is inconsistent with building or tree plan geometry."
     ),
     "profile.bad_keys": (
-        "Diurnal or sub-hourly profile contains invalid or unrecognised slot "
-        "keys."
+        "Diurnal or sub-hourly profile contains invalid or unrecognised slot keys."
     ),
     "profile.incomplete": (
         "Diurnal or sub-hourly profile is missing required slots, malformed, "
@@ -278,12 +172,7 @@ PROBLEM_CODES: Mapping[str, str] = MappingProxyType({
         "Checkpoint grid IDs do not match the configured site grid IDs."
     ),
     "runtime.restart_invalid": (
-        "Restart checkpoint, site grid IDs, or runtime preflight checks "
-        "failed."
-    ),
-    "scheme.coefficients_mismatch": (
-        "Selected option needs coefficients fitted for it, and the usual ones "
-        "may not be."
+        "Restart checkpoint, site grid IDs, or runtime preflight checks failed."
     ),
     "scheme.experimental": (
         "Configuration enables an experimental physics or model scheme."
@@ -291,58 +180,11 @@ PROBLEM_CODES: Mapping[str, str] = MappingProxyType({
     "scheme.incompatible": (
         "Selected physics or model options are incompatible with each other."
     ),
-    "scheme.section_empty": (
-        "Physics configuration section is empty or missing required scheme "
-        "selectors."
-    ),
     "scheme.unknown_name": (
         "Physics option specifies an unrecognised scheme name or code."
     ),
-    "scheme.unsuited_site": (
-        "Selected option was derived for a kind of site that this one is not."
-    ),
     "site.duplicate_gridiv": (
-        "Two or more configured sites share the same effective gridiv "
-        "identifier."
-    ),
-    "soil_observation.inconsistent": (
-        "Observed soil moisture configuration is internally inconsistent."
-    ),
-    "spartacus.fraction_sum": (
-        "SPARTACUS building and vegetation layer fractions exceed 1.0 in a "
-        "vertical layer."
-    ),
-    "spartacus.ground_veg_missing": (
-        "SPARTACUS upper layers contain vegetation while the ground-level "
-        "vegetation fraction is zero."
-    ),
-    "spartacus.height_exceeds_domain": (
-        "Building or tree height exceeds the top of the SPARTACUS vertical "
-        "layer domain."
-    ),
-    "spartacus.lowest_layer_mismatch": (
-        "Lowest SPARTACUS vertical layer fraction does not match the surface "
-        "plan fraction."
-    ),
-    "spartacus.tree_above_vegetation": (
-        "Tree height lies above the top of the highest SPARTACUS vertical "
-        "layer that holds vegetation."
-    ),
-    "spartacus.veg_above_canopy": (
-        "SPARTACUS layer contains nonzero vegetation fraction above the "
-        "tallest configured tree height."
-    ),
-    "stebbs.facet_parameters_used": (
-        "STEBBS is active alongside supplied facet material parameters that "
-        "should be reviewed."
-    ),
-    "stebbs.metabolism_without_occupants": (
-        "STEBBS metabolism profile is nonzero while building occupant count "
-        "is zero."
-    ),
-    "stebbs.setpoint_unusual": (
-        "STEBBS heating or cooling setpoint lies outside the typical comfort "
-        "range."
+        "Two or more configured sites share the same effective gridiv identifier."
     ),
     "validator.check_passed": (
         "Validation check completed without reporting a problem."
@@ -351,8 +193,7 @@ PROBLEM_CODES: Mapping[str, str] = MappingProxyType({
         "Validator could not remove a temporary working artefact after a run."
     ),
     "validator.fix_oscillation": (
-        "Iterative scientific fix planner detected oscillating patches and "
-        "stopped."
+        "Iterative scientific fix planner detected oscillating patches and stopped."
     ),
     "validator.init_failed": (
         "Validation pipeline could not initialise from the supplied input."
@@ -375,15 +216,9 @@ PROBLEM_CODES: Mapping[str, str] = MappingProxyType({
         "A suggestion the user asked to accept is not one the validator makes "
         "for this file."
     ),
-    "validator.summary": (
-        "Summary record emitted at the end of a validation pass."
-    ),
-    "value.invalid": (
-        "Parameter value fails a domain validation constraint."
-    ),
-    "value.not_allowed": (
-        "Parameter value is not among the allowed discrete values."
-    ),
+    "validator.summary": ("Summary record emitted at the end of a validation pass."),
+    "value.invalid": ("Parameter value fails a domain validation constraint."),
+    "value.not_allowed": ("Parameter value is not among the allowed discrete values."),
     "value.not_finite": (
         "Numeric parameter value is NaN, infinite, or overflows float range."
     ),
@@ -403,7 +238,61 @@ PROBLEM_CODES: Mapping[str, str] = MappingProxyType({
     "vertical_layers.too_many": (
         "Number of vertical layers exceeds the model maximum."
     ),
-})
+}
+
+#: Every valid problem code and its meaning. The code of every ``Issue`` and
+#: ``ValidationResult`` must be a key of this mapping.
+PROBLEM_CODES: Mapping[str, str] = MappingProxyType(_CODES)
+
+
+#: Which rule introduced each code that is not in the table above.
+_OWNERS: dict[str, str] = {}
+
+#: What to do about an unknown code; the end of several error messages.
+HOW_TO_ADD_A_CODE = (
+    "write a new code, with its meaning, in the own_codes of its rule, or in the "
+    "table in supy.data_model.validation.problem_codes if several rules report it"
+)
+
+
+def declare_problem_codes(
+    rule_id: str, own_codes: Mapping[str, str], codes: Iterable[str] = ()
+) -> None:
+    """Add the codes that a rule introduces, with what each one means.
+
+    Parameters
+    ----------
+    rule_id : str
+        The rule. Declaring the same rule again changes nothing.
+    own_codes : Mapping[str, str]
+        Each new code and its meaning.
+    codes : Iterable of str
+        Every code that the rule can report.
+
+    Raises
+    ------
+    ValueError
+        If a new code stands in the table already or has another meaning, or if
+        another rule introduced one of the codes.
+    """
+    for code in {**own_codes, **dict.fromkeys(codes)}:
+        owner = _OWNERS.get(code)
+        if owner is None and code in own_codes and code in _CODES:
+            raise ValueError(
+                f"Rule {rule_id!r}: problem code {code!r} is in the table in "
+                "problem_codes.py already; name it in codes"
+            )
+        if owner not in {None, rule_id}:
+            raise ValueError(
+                f"Rule {rule_id!r}: rule {owner!r} introduces problem code {code!r}; "
+                "a code of several rules belongs in the table in problem_codes.py"
+            )
+        if owner and code in own_codes and own_codes[code] != _CODES[code]:
+            raise ValueError(
+                f"Rule {rule_id!r}: problem code {code!r} already has another meaning"
+            )
+    _CODES.update(own_codes)
+    _OWNERS.update(dict.fromkeys(own_codes, rule_id))
 
 
 #: Private marks on ``vertical_layer_dimensions`` findings, not problem codes

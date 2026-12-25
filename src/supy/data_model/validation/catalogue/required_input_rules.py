@@ -44,11 +44,12 @@ from ..required_fields import (
     ohm_coef_read,
 )
 from ..rules.engine_contract_kernels import storage_method
-from ..rules.typed_view import classify_entry, surface_fraction
+from ..rules.typed_view import classify_entry, surface_fraction, surface_properties
 from .emissions_rules import modelled_lai
 from .field_paths import field_paths, property_paths
 from .land_cover_rules import drain_equation
 from .rules_core import RulesRegistry, ValidationResult
+from .waiting import per_site
 
 #: What the model asks these rules about: missing inputs of present surfaces,
 #: of the storage heat scheme and of the emissions scheme.
@@ -197,8 +198,17 @@ def _surface_table(name: str, *, given_fai: bool) -> dict[str, tuple[str, str]]:
     return {**own, **(fai if given_fai else {}), **SOIL_REQUIRED}
 
 
+def _surface_parts(_site, _view):
+    """Hold back each value by what decides whether it is needed, and no other."""
+    yield "frontal_area", ("model.physics.frontal_area_index",)
+    yield "leaf_area", ("model.physics.laimethod",)
+    for surface in NON_WATER_SURFACES:
+        yield surface, property_paths(f"land_cover.{surface}.sfr")
+
+
 @RulesRegistry.add_rule(
     "surface_inputs_present",
+    title="Soil, height and leaf area inputs",
     category="LAND_COVER",
     blocking_class="invariant",
     fix="none",
@@ -219,6 +229,7 @@ def _surface_table(name: str, *, given_fai: bool) -> dict[str, tuple[str, str]]:
         "land_cover.<vegetated>.lai.{base_temperature,base_temperature_senescence,"
         "gdd_full,lai_max,sdd_full}",
     ),
+    waits_for=per_site(_surface_parts),
     switch_paths=("model.physics.frontal_area_index", "model.physics.laimethod"),
     when=_when_surface,
     when_description="A surface other than water has an area (sfr > 0).",
@@ -280,8 +291,15 @@ def _when_vegetated(view) -> bool:
     )
 
 
+def _conductance_parts(_site, _view):
+    """One vegetated surface with an area is enough to need the parameters."""
+    for path in property_paths("land_cover.<vegetated>.sfr"):
+        yield path.split(".")[-2], (path,)
+
+
 @RulesRegistry.add_rule(
     "conductance_parameters_present",
+    title="Surface conductance parameters",
     category="CONDUCTANCE",
     blocking_class="invariant",
     fix="none",
@@ -293,6 +311,7 @@ def _when_vegetated(view) -> bool:
         "conductance",
         "conductance.{g_k,g_max,g_q_base,g_q_shape,g_sm,g_t,kmax,s1,s2,th,tl}",
     ),
+    waits_for=per_site(_conductance_parts),
     when=_when_vegetated,
     when_description="A vegetated surface has an area (sfr > 0).",
     codes=_CODES,
@@ -336,8 +355,21 @@ def _when_ohm(view) -> bool:
     )
 
 
+def _ohm_parts(_site, _view):
+    """Hold back each surface by its own fraction and the storage heat scheme."""
+    for surface in LAND_COVER_SURFACES:
+        yield (
+            surface,
+            (
+                "model.physics.storage_heat",
+                *property_paths(f"land_cover.{surface}.sfr"),
+            ),
+        )
+
+
 @RulesRegistry.add_rule(
     "ohm_coefficients_present",
+    title="OHM coefficients",
     category="LAND_COVER",
     blocking_class="invariant",
     fix="none",
@@ -351,6 +383,7 @@ def _when_ohm(view) -> bool:
         "land_cover.<surface>.ohm_coef.{summer_dry,summer_wet,winter_dry,winter_wet}"
         ".{a1,a2,a3}",
     ),
+    waits_for=per_site(_ohm_parts),
     switch_paths=("model.physics.storage_heat",),
     when=_when_ohm,
     when_description=(
@@ -461,8 +494,25 @@ def _when_capacity(view) -> bool:
     )
 
 
+def _capacity_parts(site, view):
+    """Hold the capacity back only while no value given already asks for it."""
+    for surface in LAND_COVER_SURFACES:
+        props = surface_properties(site, surface) or {}
+        equation = drain_equation(props.get("storage_drain_params"))
+        drain = f"land_cover.{surface}.storage_drain_params"
+        needs = property_paths(f"land_cover.{surface}.sfr", f"{drain}.store_max")
+        if capacity_reader(view, surface, equation and equation.value) is None:
+            needs += ("model.physics.evapmethod",)
+            if surface != "water":
+                needs += property_paths(f"{drain}.drain_eq")
+            if surface == "bldgs":
+                needs += field_paths("model.physics.{net_radiation,storage_heat}")
+        yield surface, needs
+
+
 @RulesRegistry.add_rule(
     "storage_capacity_present",
+    title="Water storage capacity",
     category="LAND_COVER",
     blocking_class="invariant",
     fix="none",
@@ -477,6 +527,7 @@ def _when_capacity(view) -> bool:
         ),
     ),
     judges_alone=property_paths("land_cover.<surface>.storage_drain_params.store_cap"),
+    waits_for=per_site(_capacity_parts),
     when=_when_capacity,
     when_description=(
         "A surface other than water has an area (sfr > 0), or evapmethod is 1."
@@ -547,6 +598,7 @@ def _co2_fields(method: int | None) -> dict[str, tuple[str, str]]:
 
 @RulesRegistry.add_rule(
     "co2_parameters_present",
+    title="Metabolism, vehicle and CO2 values",
     category="EMISSIONS",
     blocking_class="invariant",
     fix="none",
@@ -559,6 +611,9 @@ def _co2_fields(method: int | None) -> dict[str, tuple[str, str]]:
         "fraction_fossil_fuel_heating,fraction_fossil_fuel_non_heating,"
         "type_traffic_rate}",
     ),
+    # Names what a null block lacks and skips a block of a wrong type, so only
+    # what decides whether a value is read holds it back.
+    waits_for=("model.physics.emissions",),
     switch_paths=("model.physics.emissions",),
     when=lambda view: is_anthropogenic_emissions_active(
         resolve_emissions_code(view.physics.raw)

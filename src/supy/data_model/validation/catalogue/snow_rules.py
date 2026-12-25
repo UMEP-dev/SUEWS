@@ -1,5 +1,7 @@
 """Read active snow inputs from the current-schema document."""
 
+from collections.abc import Mapping
+
 from ...core.type import resolve_snow_use_code, site_non_water_active
 from ..pipeline.document import unwrap_entry
 from ..read_conditions import absent_field_code
@@ -11,9 +13,10 @@ from ..required_fields import (
     SNOW_OHM_SEASON,
 )
 from ..rules import snow_kernels as checks
-from ..rules.typed_view import model_block, model_number, surface_fraction
+from ..rules.typed_view import model_block, model_number, surface_fraction, surface_properties
 from .field_paths import field_paths, property_paths
 from .rules_core import RulesRegistry, ValidationResult
+from .waiting import per_site
 
 _SWITCH = "model.physics.snow_use"
 _STORAGE = "model.physics.storage_heat"
@@ -59,12 +62,16 @@ def _findings(site, parameter, errors):
 
 @RulesRegistry.add_rule(
     "snow_block_present",
+    title="Snow settings present",
     category="MODEL_OPTIONS",
     reads=(
         *field_paths("sites.*.{name,gridiv}", "model.physics.snow_use"),
         *property_paths("land_cover.<surface>.sfr"),
     ),
     judges_alone=property_paths("snow", "snow.snow_profile_24hr"),
+    waits_for=field_paths(
+        "model.physics.snow_use", "sites.*.properties.land_cover.*.sfr"
+    ),
     switch_paths=(_SWITCH,),
     when=_active,
     when_description="snow_use is enabled",
@@ -100,6 +107,7 @@ def validate_snow_block(context):
 
 @RulesRegistry.add_rule(
     "snow_parameter_order",
+    title="Snow parameter limits",
     category="MODEL_OPTIONS",
     reads=field_paths("sites.*.{name,gridiv}", "model.physics.snow_use"),
     judges_alone=property_paths(
@@ -113,6 +121,7 @@ def validate_snow_block(context):
         "snow.{snow_albedo_max,snow_albedo_min,water_holding_capacity_max,"
         "water_holding_capacity_min}",
     ),
+    waits_for=("model.physics.snow_use",),
     switch_paths=(_SWITCH,),
     when=_active,
     when_description="snow_use is enabled",
@@ -151,6 +160,7 @@ def validate_snow_parameters(context):
 
 @RulesRegistry.add_rule(
     "snow_initial_states_range",
+    title="Initial snow state limits",
     category="MODEL_OPTIONS",
     reads=field_paths("sites.*.{name,gridiv}", "model.physics.snow_use"),
     judges_alone=field_paths(
@@ -160,6 +170,9 @@ def validate_snow_parameters(context):
         "snowwater}",
         "sites.*.initial_states.snowalb",
     ),
+    # Names what a null block lacks and skips a block of a wrong type, so only
+    # what decides whether a value is read holds it back.
+    waits_for=("model.physics.snow_use",),
     switch_paths=(_SWITCH,),
     when=_active,
     when_description="snow_use is enabled",
@@ -199,8 +212,32 @@ def validate_snow_states(context):
     return results
 
 
+def _snow_parts(site, _view):
+    """Ask only for the coefficients and limits of blocks that are there."""
+    yield (
+        "site",
+        (
+            *field_paths("model.physics.{snow_use,storage_heat}"),
+            *(
+                property_paths("snow.ohm_coef.winter_wet.{a1,a2,a3}")
+                if isinstance(site.properties.get("snow"), Mapping)
+                else ()
+            ),
+            *property_paths(
+                *(
+                    f"land_cover.{surface}.{{sfr,snowpack_limit}}"
+                    for surface in NON_WATER_SURFACES
+                    if (props := surface_properties(site, surface)) is not None
+                    and surface_fraction(props) is not None
+                )
+            ),
+        ),
+    )
+
+
 @RulesRegistry.add_rule(
     "snow_engine_inputs_present",
+    title="Snow model inputs",
     category="MODEL_OPTIONS",
     reads=(
         *field_paths("sites.*.{name,gridiv}", "model.physics.{snow_use,storage_heat}"),
@@ -211,6 +248,7 @@ def validate_snow_states(context):
         "snow.ohm_coef.winter_wet.{a1,a2,a3}",
         "snow.{snow_density_max,snow_density_min,temperature_rain_snow_threshold}",
     ),
+    waits_for=per_site(_snow_parts),
     switch_paths=(_SWITCH, _STORAGE),
     when=_active,
     when_description="snow_use is enabled",

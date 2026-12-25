@@ -77,6 +77,7 @@ from ..rules.typed_view import SiteView, TypedConfigView, as_float, surface_frac
 from .physics_rules import initial_dectr_porosity, porosity_note, seasonal_dectr_porosities
 from .field_paths import field_paths, property_paths
 from .rules_core import RulesRegistry, ValidationContext, ValidationResult
+from .waiting import per_site, water_use_observed
 
 _FLOAT = TypeAdapter(float)
 _INT = TypeAdapter(int)
@@ -289,6 +290,7 @@ _SCHEME_SWITCHES = (
 
 @RulesRegistry.add_rule(
     "site_required_scheme_fields",
+    title="Site fields needed by schemes",
     category="SITE",
     blocking_class="invariant",
     fix="none",
@@ -307,6 +309,10 @@ _SCHEME_SWITCHES = (
         ),
     ),
     judges_on_load=property_paths("{lat,lng,timezone}"),
+    waits_for=field_paths(
+        "model.physics.{roughness_length_momentum,roughness_sublayer}",
+        "sites.*.properties.land_cover.*.sfr",
+    ),
     switch_paths=_SCHEME_SWITCHES,
     when_description="always; scheme blocks only where their scheme reads them",
     level="config_runnable",
@@ -383,6 +389,7 @@ def validate_site_required_scheme_fields(
 
 @RulesRegistry.add_rule(
     "roughness_length_order",
+    title="Roughness length below displacement height",
     category="SITE",
     blocking_class="invariant",
     fix="none",
@@ -448,6 +455,7 @@ def _fixed_roughness(view: TypedConfigView) -> bool:
 
 @RulesRegistry.add_rule(
     "forcing_height_above_roughness",
+    title="Forcing height above roughness",
     category="SITE",
     blocking_class="invariant",
     fix="none",
@@ -603,6 +611,7 @@ def _roughness_is_computed(view: TypedConfigView) -> bool:
 
 @RulesRegistry.add_rule(
     "forcing_height_above_computed_roughness",
+    title="Forcing height above computed roughness",
     category="SITE",
     blocking_class="invariant",
     fix="none",
@@ -680,6 +689,7 @@ def validate_forcing_height_above_computed_roughness(
 
 @RulesRegistry.add_rule(
     "macdonald_roughness_length",
+    title="Roughness length of the MacDonald method",
     category="MODEL_OPTIONS",
     blocking_class="invariant",
     fix="none",
@@ -769,6 +779,7 @@ def validate_macdonald_roughness_length(
 
 @RulesRegistry.add_rule(
     "macdonald_tree_frontal_area",
+    title="Tree frontal area for the MacDonald method",
     category="LAND_COVER",
     blocking_class="advisory",
     fix="none",
@@ -862,6 +873,7 @@ _K09_CODE = HeatRoughnessMethod.KAWAI.value
 
 @RulesRegistry.add_rule(
     "heat_roughness_without_buildings",
+    title="Heat roughness option without buildings",
     category="MODEL_OPTIONS",
     blocking_class="advisory",
     fix="none",
@@ -880,7 +892,11 @@ _K09_CODE = HeatRoughnessMethod.KAWAI.value
     ),
     when_description="roughness_length_heat is VG00",
     level="config_runnable",
-    codes=("scheme.unsuited_site",),
+    own_codes={
+        "scheme.unsuited_site": (
+            "Selected option was derived for a kind of site that this one is not."
+        ),
+    },
 )
 def validate_heat_roughness_without_buildings(
     context: ValidationContext,
@@ -929,8 +945,15 @@ def validate_heat_roughness_without_buildings(
     ]
 
 
+_SCHEME_SCALARS = property_paths(
+    "{h_std,lambda_c,n_buildings,pipecapacity,runofftowater,"
+    "temperature_air_annual_mean,temperature_air_month_mean_diffmax,z0m_in,zdm_in}",
+)
+
+
 @RulesRegistry.add_rule(
     "site_scheme_scalars_present",
+    title="Usable scheme site values",
     category="SITE",
     blocking_class="invariant",
     fix="none",
@@ -943,9 +966,15 @@ def validate_heat_roughness_without_buildings(
         ),
         *property_paths("land_cover.<surface>.sfr"),
     ),
-    judges_alone=property_paths(
-        "{h_std,lambda_c,n_buildings,pipecapacity,runofftowater,"
-        "temperature_air_annual_mean,temperature_air_month_mean_diffmax,z0m_in,zdm_in}",
+    judges_alone=_SCHEME_SCALARS,
+    # The rule counts an unusable STEBBS switch or EHC coupling as off, so
+    # neither holds back the scalars that do not depend on them.
+    waits_for=(
+        *field_paths(
+            "model.physics.{roughness_length_momentum,roughness_sublayer,storage_heat}"
+        ),
+        *property_paths("land_cover.<surface>.sfr"),
+        *_SCHEME_SCALARS,
     ),
     switch_paths=(
         "model.physics.storage_heat",
@@ -1083,6 +1112,7 @@ def _has_valid_coordinates(lat: float | None, lng: float | None) -> bool:
 
 @RulesRegistry.add_rule(
     "dls_schedule_mismatch",
+    title="Daylight saving dates",
     category="GEOGRAPHY",
     blocking_class="advisory",
     fix="none",
@@ -1098,11 +1128,16 @@ def _has_valid_coordinates(lat: float | None, lng: float | None) -> bool:
     codes=(
         "field.missing",
         "field.needed_by_scheme",
-        "geography.dls_schedule_mismatch",
         "value.not_finite",
         "value.out_of_range",
         "value.wrong_type",
     ),
+    own_codes={
+        "geography.dls_schedule_mismatch": (
+            "Configured daylight saving dates do not match the expected schedule for "
+            "the site location and year."
+        ),
+    },
 )
 def validate_dls_schedule_mismatch(
     context: ValidationContext,
@@ -1211,8 +1246,44 @@ def _null_fraction_surfaces(props: Mapping[str, Any]) -> list[str]:
     return found
 
 
+def _irrigation_parts(site, view):
+    """Name each irrigation field, and the fraction of each surface."""
+    irrigation = site.properties.get("irrigation")
+    irrigation = irrigation if isinstance(irrigation, Mapping) else None
+    observed = water_use_observed(view)
+    try:
+        water_use = view.physics.read("water_use", WATER_USE_MODELLED)
+    except (TypeError, ValueError):
+        water_use = None
+    flags_are_settled = (
+        observed
+        or irrigation is None
+        or is_modelled_irrigation_active(water_use, irrigation)
+    )
+    flags = () if flags_are_settled else property_paths("irrigation.daywat")
+    for name in ("faut", "h_maintain", "internalwateruse_h"):
+        needs = ("model.physics.water_use",)
+        if irrigation is not None:
+            needs += property_paths(f"irrigation.{name}")
+        yield name, needs + flags
+    for surface in LAND_COVER_SURFACES:
+        yield (
+            surface,
+            (
+                "model.physics.water_use",
+                *property_paths(
+                    *(
+                        f"land_cover.{surface}.{key}"
+                        for key in spellings_of(None, "irrigation_fraction")
+                    )
+                ),
+            ),
+        )
+
+
 @RulesRegistry.add_rule(
     "irrigation_engine_inputs_present",
+    title="Usable irrigation inputs",
     category="IRRIGATION",
     blocking_class="invariant",
     fix="none",
@@ -1224,6 +1295,7 @@ def _null_fraction_surfaces(props: Mapping[str, Any]) -> list[str]:
         "irrigation.{faut,h_maintain,internalwateruse_h}",
         "land_cover.<surface>.irrigation_fraction",
     ),
+    waits_for=per_site(_irrigation_parts),
     depends_on=("irrigation",),
     switch_paths=("model.physics.water_use",),
     when_description="always; each input only where water use reads it",

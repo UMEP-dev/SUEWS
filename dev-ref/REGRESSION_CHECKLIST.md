@@ -19,5 +19,5 @@ An item whose check is now enforced by CI or a hook is removed, with the enforci
 | A new or changed division by a variable in physics source, or a new guard around one | Only where the variable can be 0: it is cancelled if it is also a factor of the numerator or of a later product, unless the quotient itself is needed; otherwise the code returns the physical limit or a stated value, leaves the absent surface out, or raises a fatal error if 0 is not valid; a test covers the variable at 0 | gh#240, gh#3257, gh#3291, gh#3292; `.claude/rules/fortran/conventions.md`, "Cancel a division that is multiplied back" |
 
 Each row is an index entry: the rule file named in Origin holds the requirement, and the Check column only summarises it; where they differ, the rule file governs.
-The rows whose Origin names only a rule file were seeded from rules that already existed, so they predate the admission test in this file's header; maintainers add rows from future incidents.
+The rows above were seeded from rules that already exist, so they predate the admission test in this file's header; maintainers add rows from future incidents.
 Where Origin names only a rule file, there is no single incident number; a reviewer may add one beside it.

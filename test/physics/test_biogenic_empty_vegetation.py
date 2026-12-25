@@ -9,6 +9,7 @@ import pytest
 
 from supy import SUEWSSimulation
 from supy.data_model.core.physics_written import respell_options
+from supy.data_model.core.site import LAIParams
 
 pytestmark = [pytest.mark.physics, pytest.mark.contract("C-RESPONSE")]
 
@@ -155,7 +156,7 @@ def two_type_run(sample_config_loaded, sample_data_loaded):
         present,
         absent,
         zero_absent_lai=False,
-        drop_absent_lai=False,
+        changes=None,
         days=("2012-06-15", "2012-06-15"),
     ):
         first, last = map(pd.Timestamp, days)
@@ -175,8 +176,8 @@ def two_type_run(sample_config_loaded, sample_data_loaded):
         if zero_absent_lai:
             for name in ("lai_min", "lai_max"):
                 land[absent]["lai"][name] = {"value": 0.0}
-        if drop_absent_lai:
-            del land[absent]["lai"]
+        for (surface, field), value in (changes or {}).items():
+            land[surface][field] = value
         simulation = SUEWSSimulation()
         simulation.update_config(config, auto_load_forcing=False)
         simulation.update_forcing(forcing)
@@ -206,23 +207,29 @@ def test_absent_vegetation_lai_does_not_change_surface_conductance(
 
 
 @pytest.mark.core
-@pytest.mark.parametrize(
-    "present,absent", [("grass", "evetr"), ("evetr", "dectr"), ("dectr", "grass")]
-)
-def test_absent_vegetation_needs_no_leaf_area_values(present, absent, two_type_run):
-    """No output of the site depends on the ``lai`` block of an absent type.
+def test_a_land_cover_without_area_changes_no_result(two_type_run):
+    """Values that such a land cover leaves out, or gives out of order (gh#3274).
 
-    Only the temperature and net radiation written for the absent type may differ.
-    The days are in late spring, when the leaf area of the present type grows.
+    Only what is written for the absent land covers themselves may differ. The
+    days are in late spring, when the leaf area of the trees that are present
+    grows.
     """
+    changes = {("bsoil", "ohm_coef"): None, ("water", "ohm_coef"): None}
+    for surface in ("dectr", "grass"):
+        changes |= {
+            (surface, "lai"): LAIParams().model_dump(mode="json"),
+            (surface, "ohm_coef"): None,
+            (surface, "ohm_threshold_summer_winter"): None,
+            (surface, "ohm_threshold_wet_dry"): None,
+            (surface, "alb_min"): {"value": 0.5},
+            (surface, "alb_max"): {"value": 0.2},
+        }
     days = ("2012-05-20", "2012-05-31")
-    reference = two_type_run(present, absent, days=days)
+    reference = two_type_run("evetr", "dectr", days=days)
     assert reference["QE"].notna().all() and reference["QE"].gt(0).any()
     assert reference["LAI"].nunique() > 1
-    label = {"evetr": "EveTr", "dectr": "DecTr", "grass": "Grass"}[absent]
-    own = [f"Ts_{label}", f"QN_{label}"]
+    result = two_type_run("evetr", "dectr", days=days, changes=changes)
+    own = [name for name in reference if name.endswith(("_DecTr", "_Grass"))]
     pd.testing.assert_frame_equal(
-        two_type_run(present, absent, drop_absent_lai=True, days=days).drop(columns=own),
-        reference.drop(columns=own),
-        check_exact=True,
+        result.drop(columns=own), reference.drop(columns=own), check_exact=True
     )

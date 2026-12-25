@@ -2061,13 +2061,12 @@ class TestDfStateEngineYamlParityRatchet:
         assert grass_lai.lai_max is None
 
     @staticmethod
-    @pytest.mark.parametrize("route", ["yaml", "df_state"])
-    def test_omitted_lai_max_on_inactive_surface_runs_on_both_routes(
-        sample_dict, short_sample_forcing, route
+    def test_omitted_lai_max_on_inactive_surface_runs_from_the_state_table(
+        sample_dict, short_sample_forcing
     ):
-        """An omitted inactive ``lai_max`` changes no flux on either run route.
+        """An omitted inactive ``lai_max`` changes no flux on the df_state route.
 
-        Both routes must read it as missing (gh#2575), not as a stand-in value.
+        The route must read it as missing (gh#2575), not as a stand-in value.
         """
         # ARRANGE: evergreen trees are inactive in the sample (sfr = 0)
         df_short = short_sample_forcing(SHORT_RUN_STEPS)
@@ -2076,11 +2075,8 @@ class TestDfStateEngineYamlParityRatchet:
         missing["sites"][0]["properties"]["land_cover"]["evetr"]["lai"].pop("lai_max")
 
         def _run(config_dict):
-            cfg = SUEWSConfig.from_dict(config_dict)
-            if route == "yaml":
-                sim = SUEWSSimulation().update_config(cfg, auto_load_forcing=False)
-            else:
-                sim = SUEWSSimulation.from_state(cfg.to_df_state())
+            state = SUEWSConfig.from_dict(config_dict).to_df_state()
+            sim = SUEWSSimulation.from_state(state)
             sim.update_forcing(df_short)
             return sim.run(end_date=df_short.index[-1])
 

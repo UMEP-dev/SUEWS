@@ -20,12 +20,6 @@ pytestmark = [
 ]
 
 LAND = "sites[0].properties.land_cover"
-#: The rules of the issue; ``active_scheme_nulls`` checks the two thresholds.
-RULES = {
-    "active_scheme_nulls",
-    "ohm_coefficients_present",
-    "vegetation_albedo_range",
-}
 NO_GRASS = {"grass.sfr": 0.0, "paved.sfr": 0.46}
 LITTLE_GRASS = {"grass.sfr": 0.01, "paved.sfr": 0.45}
 SWAPPED = {"grass.alb_min": 0.5, "grass.alb_max": 0.2}
@@ -73,22 +67,11 @@ EXAMPLES: dict[str, tuple[dict[str, Any], list[str]]] = {
 }
 
 
-def _refused_for(changes: dict[str, Any], rules: set[str]) -> list[str]:
-    """Return the fields that *rules*, or a limit of the field itself, refuse."""
-    config = sample_with({
-        "model.physics.storage_heat": "ohm",
-        **{
-            path if path.startswith("sites") else f"{LAND}.{path}": value
-            for path, value in changes.items()
-        },
-    })
+def _refused_for(changes: dict[str, Any]) -> list[str]:
+    """Return every field that the sample is refused for after *changes*."""
+    config = sample_with({_full(path): value for path, value in changes.items()})
     report = validate_config(config, mode="public", forcing="off")
-    paths = {
-        finding.yaml_path
-        for finding in report.errors
-        if finding.rule_id in rules or finding.yaml_path.endswith((".sfr", ".alb_max"))
-    }
-    return sorted(paths)
+    return sorted({finding.yaml_path for finding in report.errors})
 
 
 def _full(path: str) -> str:
@@ -98,10 +81,10 @@ def _full(path: str) -> str:
 @pytest.mark.parametrize("example", EXAMPLES)
 def test_a_land_cover_is_asked_for_what_its_area_needs(example):
     changes, refused = EXAMPLES[example]
-    assert _refused_for(changes, RULES) == [_full(path) for path in refused]
+    assert _refused_for(changes) == [_full(path) for path in refused]
 
 
 def test_a_wrong_fraction_is_reported_first():
     """Whether the order matters is known once the fraction is right."""
     changes = {"grass.sfr": -0.1, "paved.sfr": 0.56, **SWAPPED}
-    assert _refused_for(changes, RULES) == [_full("grass.sfr")]
+    assert _refused_for(changes) == [_full("grass.sfr")]

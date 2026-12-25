@@ -1,12 +1,12 @@
 {
-  "source_ref": "da88c91daa4a9a75179e7b6c8eea2c328e268f29",
-  "source_commit": "da88c91daa4a9a75179e7b6c8eea2c328e268f29",
-  "source_tree": "87a51a860e3dd5a399f2fe45e40a641797b697e9",
+  "source_ref": "d90f5440439a1233bb9b462597f4682f9773485a",
+  "source_commit": "d90f5440439a1233bb9b462597f4682f9773485a",
+  "source_tree": "ef3b881d21b0b226c6dd6862c21ee994d5bc441f",
   "generator": "scripts/suews/gen_stebbs_output.py",
-  "generated_date": "2026-12-24",
+  "generated_date": "2026-12-25",
   "platform": "Linux x86_64",
-  "compiler": "GNU Fortran (GCC) 10.2.1 20210130 (Red Hat 10.2.1-11)",
-  "python": "3.12.12",
+  "compiler": "GNU Fortran (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0",
+  "python": "3.12.3",
   "build_command": "make dev",
   "spin_up": "2017-08-26",
   "validation": "2017-08-27",
@@ -16,6 +16,6 @@
   "files": {
     "sample_config.yml": "47e06c834feb65de2851593a03a87c3b2023cca362d3e74a2e1a890989594824",
     "test_2017_data_15_mp.txt": "c3632f3329acc0391ebb8e605a106dd457540bd15a93a3524ae1156506257106",
-    "sample_output_stebbs.csv": "d0a6e0556cd48aa45a208ade692aa5310d90e37e51e204dfde76028841cd98ce"
+    "sample_output_stebbs.csv": "3c2d5438620ef23435aeef737f2c342ec0fb13ce3653a71aa77337006830adfe"
   }
 }

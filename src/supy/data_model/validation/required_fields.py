@@ -406,10 +406,10 @@ LAI_POWER_REQUIRED: RequirementTable = {
 # building-only DyOHM (8), which keeps grid OHM
 # for every surface before replacing the building term, and full DyOHM (6) and
 # DyOHM with STEBBS (7), which use them until their running means cover a full
-# day (gh#2810). An unresolved method counts as reading them. The engine bridge
-# (``apply_ohm_overrides``) requires every season and term on all seven
-# surfaces under these methods, whatever their ``sfr``, because
-# ``OHM_coef_cal`` loops over every surface (gh#2309).
+# day (gh#2810). An unresolved method counts as reading them. ``OHM_coef_cal``
+# weights each surface by its ``sfr``, so every season and term is required on a
+# surface with an area only; the engine bridge (``apply_ohm_overrides``) does
+# the same.
 OHM_COEF_STORAGE_HEAT_METHODS: tuple[int, ...] = (1, 6, 7, 8)
 # Surfaces whose OHM coefficients and summer/winter threshold a method in
 # OHM_COEF_STORAGE_HEAT_METHODS still never reads: under DyOHM with STEBBS (7)
@@ -675,8 +675,8 @@ _HANDOFF_OMISSION_NOTE = (
     "still load)"
 )
 _OHM_COEF_CONDITION = (
-    "used on ``land_cover.<surface>.ohm_coef`` (all seven surfaces and all "
-    "four seasons, regardless of ``sfr``; ``bldgs`` is not read under "
+    "used on ``land_cover.<surface>.ohm_coef`` (all four seasons of each "
+    "surface with ``sfr`` above zero; ``bldgs`` is not read under "
     "``stebbs``, where STEBBS supplies the building storage heat) with "
     f"{_OHM_LAND_COVER_STORAGE_HEAT} "
     f"{_HANDOFF_OMISSION_NOTE}, or on ``snow.ohm_coef.winter_wet`` when "

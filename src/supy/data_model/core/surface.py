@@ -947,6 +947,10 @@ class SurfaceProperties(DataModelBase):
         for field_name, col_name in _properties_mapping:
             if field_name in ("waterdist", "storage_drain_params", "ohm_coef"):
                 nested_obj = getattr(self, field_name)
+                if field_name == "ohm_coef" and nested_obj is None:
+                    # Same as a block that leaves every coefficient out, so
+                    # that the state can be read back.
+                    nested_obj = OHM_Coefficient_season_wetness()
                 if nested_obj is not None and hasattr(nested_obj, "_to_df_state_cols"):
                     nested_dicts.append(nested_obj._to_df_state_cols(grid_id, surf_idx))
             elif field_name == "thermal_layers":
@@ -984,6 +988,17 @@ class SurfaceProperties(DataModelBase):
                     )
                     if fc_val is not None:
                         cols[(col_name, f"({surf_idx},)")] = fc_val
+            elif field_name in {
+                "ohm_threshold_summer_winter",
+                "ohm_threshold_wet_dry",
+            }:
+                value = getattr(self, field_name)
+                value = value.value if isinstance(value, RefValue) else value
+                # A null threshold stays missing, like a coefficient that was
+                # left out; 0 would pass for a real value.
+                cols[(col_name, f"({surf_idx},)")] = (
+                    float("nan") if value is None else value
+                )
             else:
                 value = getattr(self, field_name)
                 if value is not None:
@@ -1116,6 +1131,8 @@ class SurfaceProperties(DataModelBase):
                         # (gh#2575).
                         continue
                     if field_name in {
+                        "ohm_threshold_summer_winter",
+                        "ohm_threshold_wet_dry",
                         "soil_depth",
                         "saturated_hydraulic_conductivity",
                     } and pd.isna(value):

@@ -40,11 +40,10 @@ class OHMCoefficients(DataModelBase):
         for aX, idx_a in a_map.items():
             str_idx = f"({surf_idx}, {idx_s}, {idx_a})"
             field_val = getattr(self, aX)
-            if field_val is not None:
-                val = field_val.value if isinstance(field_val, RefValue) else field_val
-            else:
-                val = 0.0
-            cols[("ohm_coef", str_idx)] = val
+            val = field_val.value if isinstance(field_val, RefValue) else field_val
+            # A coefficient that was left out stays missing: as 0 it would pass
+            # for a real value once the surface is given an area.
+            cols[("ohm_coef", str_idx)] = float("nan") if val is None else val
         return cols
 
     def to_df_state(self, grid_id: int, surf_idx: int, idx_s) -> pd.DataFrame:
@@ -86,8 +85,11 @@ class OHMCoefficients(DataModelBase):
             for aX, idx in a_map.items()
         }
 
-        # Convert to RefValue
-        params = {key: RefValue(value) for key, value in params.items()}
+        # Convert to RefValue; NaN marks a coefficient that was left out
+        params = {
+            key: None if pd.isna(value) else RefValue(value)
+            for key, value in params.items()
+        }
 
         return cls(**params)
 

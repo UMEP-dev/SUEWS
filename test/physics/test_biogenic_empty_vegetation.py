@@ -147,17 +147,26 @@ def test_absent_evergreen_local_coefficients_do_not_affect_grass(method, co2_run
 
 @pytest.fixture(scope="module")
 def two_type_run(sample_config_loaded, sample_data_loaded):
-    """Public path: 70 % paved, 30 % of one vegetation type, one summer day."""
+    """Public path: 70 % paved, 30 % of one vegetation type, by default one summer day."""
     base = sample_config_loaded.model_dump(mode="json")
     respell_options(base)
-    forcing = (
-        sample_data_loaded[1].loc["2012-06-15 00:05:00":"2012-06-16 00:00:00"].copy()
-    )
 
-    def run(present, absent, zero_absent_lai=False, drop_absent_lai=False):
+    def run(
+        present,
+        absent,
+        zero_absent_lai=False,
+        drop_absent_lai=False,
+        days=("2012-06-15", "2012-06-15"),
+    ):
+        first, last = map(pd.Timestamp, days)
+        forcing = (
+            sample_data_loaded[1]
+            .loc[first + pd.Timedelta("5min") : last + pd.Timedelta("1D")]
+            .copy()
+        )
         config = deepcopy(base)
-        config["model"]["control"]["start_time"] = "2012-06-15"
-        config["model"]["control"]["end_time"] = "2012-06-15"
+        config["model"]["control"]["start_time"] = days[0]
+        config["model"]["control"]["end_time"] = days[1]
         land = config["sites"][0]["properties"]["land_cover"]
         for surface in ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water"):
             land[surface]["sfr"] = {"value": 0.0}
@@ -201,9 +210,19 @@ def test_absent_vegetation_lai_does_not_change_surface_conductance(
     "present,absent", [("grass", "evetr"), ("evetr", "dectr"), ("dectr", "grass")]
 )
 def test_absent_vegetation_needs_no_leaf_area_values(present, absent, two_type_run):
-    """No output of the site depends on the ``lai`` block of an absent type."""
-    reference = two_type_run(present, absent)
+    """No output of the site depends on the ``lai`` block of an absent type.
+
+    Only the temperature and net radiation written for the absent type may differ.
+    The days are in late spring, when the leaf area of the present type grows.
+    """
+    days = ("2012-05-20", "2012-05-31")
+    reference = two_type_run(present, absent, days=days)
     assert reference["QE"].notna().all() and reference["QE"].gt(0).any()
+    assert reference["LAI"].nunique() > 1
+    label = {"evetr": "EveTr", "dectr": "DecTr", "grass": "Grass"}[absent]
+    own = [f"Ts_{label}", f"QN_{label}"]
     pd.testing.assert_frame_equal(
-        two_type_run(present, absent, drop_absent_lai=True), reference, check_exact=True
+        two_type_run(present, absent, drop_absent_lai=True, days=days).drop(columns=own),
+        reference.drop(columns=own),
+        check_exact=True,
     )

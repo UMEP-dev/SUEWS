@@ -160,12 +160,12 @@ def test_spec_fail_2_zero_fraction_bldgs_bare_and_ref_only() -> None:
 # --- Safety regressions proving why removal advice was unsafe -------------
 
 
-def test_removing_zero_fraction_evetr_albedo_or_ohm_breaks_sample() -> None:
-    """Active schemes still check zero-fraction evetr albedo bounds and OHM coefficients.
+def test_removing_zero_fraction_evetr_albedo_breaks_sample() -> None:
+    """The albedo bounds of zero-fraction evetr are still checked.
 
     Confirms why a blanket removal list on zero-fraction surfaces was unsafe:
-    removing ``evetr.alb_min`` or ``evetr.ohm_coef.summer_dry.a1`` turns the
-    valid packaged sample into a blocking error.
+    removing ``evetr.alb_min`` turns the valid packaged sample into a blocking
+    error. The OHM coefficients, which weigh nothing there, may be left out.
     """
     base = _load_sample_dict()
     base_report = supy.validate_config(
@@ -186,7 +186,7 @@ def test_removing_zero_fraction_evetr_albedo_or_ohm_breaks_sample() -> None:
         for e in alb_report.errors
     ), alb_report.errors
 
-    # Removing evetr.ohm_coef.summer_dry.a1 breaks OHM (default is None).
+    # OHM weights the coefficients by the fraction, so evetr needs none.
     no_ohm_a1 = copy.deepcopy(base)
     no_ohm_a1["sites"][0]["properties"]["land_cover"]["evetr"]["ohm_coef"][
         "summer_dry"
@@ -194,11 +194,7 @@ def test_removing_zero_fraction_evetr_albedo_or_ohm_breaks_sample() -> None:
     ohm_report = supy.validate_config(
         no_ohm_a1, mode="public", forcing="off", science_fixes="suggest"
     )
-    assert ohm_report.verdict == "cannot_run"
-    assert any(
-        e.yaml_path == "sites[0].properties.land_cover.evetr.ohm_coef.summer_dry.a1"
-        for e in ohm_report.errors
-    ), ohm_report.errors
+    assert ohm_report.verdict == "config_runnable"
 
 
 # --- Edge-case negative regressions ---------------------------------------

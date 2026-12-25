@@ -1307,15 +1307,13 @@ NEEDED = {
     ): "land_cover.paved.waterdist.to_grass",
 }
 
-#: Rules that judge a surface whatever its share is, and two fields that such a rule
+#: Rules that judge a surface whatever its share is, and a field that such a rule
 #: still wants only from a surface with a share.
 EVERY_SURFACE = {
-    "active_scheme_nulls",
     "deciduous_porosity_range",
     "dyohm_storage_inputs",
     "ehc_facet_inputs_present",
     "irrigation_engine_inputs_present",
-    "ohm_coefficients_present",
     "snow_initial_states_range",
     "spartacus_geometry",
     "thermal_layers_positive",
@@ -1323,7 +1321,6 @@ EVERY_SURFACE = {
     "water_distribution_routing",
 }
 WANTED_WITH_A_SHARE = {
-    "land_cover.grass.min_res_bioco2",
     "land_cover.paved.waterdist.to_grass",
 }
 

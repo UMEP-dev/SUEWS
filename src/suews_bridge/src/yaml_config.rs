@@ -1300,16 +1300,17 @@ fn set_ohm_coef_for_season(target: &mut crate::ohm_coef_lc::OhmCoefLc, season: &
 ///
 /// Option-gated per BR-03 against `suews_ctrl_driver.f95::SUEWS_cal_Qs` and
 /// `suews_phys_ohm.f95::OHM` / `OHM_coef_cal` / `OHM_coef_surface`:
-/// - `OHM` is called for `StorageHeatMethod` in `{1, 6, 7, 8}` and
-///   unconditionally calls `OHM_coef_cal` across all `1..nsurf` surfaces
-///   regardless of `sfr`. Consequently, `ohm_threshold_summer_winter` is
-///   required on all 7 surfaces, and `ohm_threshold_wet_dry` is required on
-///   soil-wetness surfaces (`evetr`, `dectr`, `grass`, `bsoil`; skipped for
-///   `paved`, `bldgs`, `water`) only when `soil_store_capacity > 0.0`
-///   (matching `SoilStoreCap(is) > 0.0D0` in `OHM_coef_surface`) under
-///   `StorageHeatMethod` in `{1, 6, 7, 8}`.
-/// - Static `ohm_coef` (all 12 season/coefficient entries) is required on all
-///   7 surfaces under `StorageHeatMethod` in `{1, 6, 7, 8}` (`6` and `7` use
+/// - `OHM` is called for `StorageHeatMethod` in `{1, 6, 7, 8}`. Its
+///   `OHM_coef_cal` loops across all `1..nsurf` surfaces and weights each by
+///   its `sfr`, so a surface without area (`active` false) adds nothing and
+///   needs no value; its coefficients then stay at zero.
+/// - On an active surface `ohm_threshold_summer_winter` is required, and
+///   `ohm_threshold_wet_dry` on soil-wetness surfaces (`evetr`, `dectr`,
+///   `grass`, `bsoil`; skipped for `paved`, `bldgs`, `water`) only when
+///   `soil_store_capacity > 0.0` (matching `SoilStoreCap(is) > 0.0D0` in
+///   `OHM_coef_surface`).
+/// - Static `ohm_coef` (all 12 season/coefficient entries) is required on an
+///   active surface under the same methods (`6` and `7` use
 ///   them until their running means cover a full day and only then overwrite
 ///   `OHM_coef(1..7, :, :)` with DyOHM/zero values, gh#2810; `0` / `5` never
 ///   call `OHM`).
@@ -1327,15 +1328,17 @@ fn apply_ohm_overrides(
     at: &str,
     surface_name: &str,
     storage_heat_method: i32,
+    active: bool,
     soil_store_capacity: f64,
 ) -> Result<(), String> {
-    let ohm_thresh_required = matches!(
-        StorageHeatMethod::try_from(storage_heat_method),
-        Ok(StorageHeatMethod::Ohm
-            | StorageHeatMethod::Dyohm
-            | StorageHeatMethod::Stebbs
-            | StorageHeatMethod::DyohmBuilding)
-    );
+    let ohm_thresh_required = active
+        && matches!(
+            StorageHeatMethod::try_from(storage_heat_method),
+            Ok(StorageHeatMethod::Ohm
+                | StorageHeatMethod::Dyohm
+                | StorageHeatMethod::Stebbs
+                | StorageHeatMethod::DyohmBuilding)
+        );
     let wet_dry_thresh_required = ohm_thresh_required
         && matches!(surface_name, "evetr" | "dectr" | "grass" | "bsoil")
         && soil_store_capacity > 0.0;
@@ -3042,6 +3045,7 @@ fn apply_land_cover_overrides(
             &at,
             "paved",
             storage_heat_method,
+            paved_sfr > 0.0,
             site.lc_paved.soil.soil_store_capacity,
         )?;
         apply_waterdist_overrides(
@@ -3086,6 +3090,7 @@ fn apply_land_cover_overrides(
             &at,
             "bldgs",
             storage_heat_method,
+            bldg_sfr > 0.0,
             site.lc_bldg.soil.soil_store_capacity,
         )?;
         apply_waterdist_overrides(
@@ -3140,6 +3145,7 @@ fn apply_land_cover_overrides(
             &at,
             "evetr",
             storage_heat_method,
+            evetr_sfr > 0.0,
             site.lc_evetr.soil.soil_store_capacity,
         )?;
         apply_bioco2_overrides(
@@ -3208,6 +3214,7 @@ fn apply_land_cover_overrides(
             &at,
             "dectr",
             storage_heat_method,
+            dectr_sfr > 0.0,
             site.lc_dectr.soil.soil_store_capacity,
         )?;
         apply_bioco2_overrides(
@@ -3261,6 +3268,7 @@ fn apply_land_cover_overrides(
             &at,
             "grass",
             storage_heat_method,
+            grass_sfr > 0.0,
             site.lc_grass.soil.soil_store_capacity,
         )?;
         apply_bioco2_overrides(
@@ -3307,6 +3315,7 @@ fn apply_land_cover_overrides(
             &at,
             "bsoil",
             storage_heat_method,
+            bsoil_sfr > 0.0,
             site.lc_bsoil.soil.soil_store_capacity,
         )?;
         apply_waterdist_overrides(
@@ -3344,6 +3353,7 @@ fn apply_land_cover_overrides(
             &at,
             "water",
             storage_heat_method,
+            water_sfr > 0.0,
             site.lc_water.soil.soil_store_capacity,
         )?;
         validate_water_surface_has_no_waterdist(lc_root, &at)?;
@@ -11915,8 +11925,8 @@ mod tests {
             remove_key(&mut lc, "ohm_coef");
             remove_key(&mut lc, "ohm_threshold_summer_winter");
             let mut ohm = crate::ohm_prm::OhmPrm::default();
-            let under_stebbs = apply_ohm_overrides(&mut ohm, &lc, "at", surface, 7, 0.0);
-            let under_dyohm = apply_ohm_overrides(&mut ohm, &lc, "at", surface, 6, 0.0);
+            let under_stebbs = apply_ohm_overrides(&mut ohm, &lc, "at", surface, 7, true, 0.0);
+            let under_dyohm = apply_ohm_overrides(&mut ohm, &lc, "at", surface, 6, true, 0.0);
             assert!(under_dyohm.is_err(), "{surface} under 6 must need OHM inputs");
             if surface == "bldgs" {
                 under_stebbs.expect("bldgs under 7 may omit ohm_coef and thresholds");
@@ -12070,9 +12080,8 @@ mod tests {
             );
         }
 
-        // Under StorageHeatMethod = 1, OHM_coef_cal loops over all 7 surfaces
-        // regardless of sfr, so even sfr == 0 (evetr with positive soil_store_capacity)
-        // requires thresholds and static ohm_coef entries.
+        // OHM_coef_cal weights each surface by its sfr, so evetr needs its
+        // thresholds and static ohm_coef entries only once it has an area.
         for (key, canonical) in [
             ("ohm_threshold_summer_winter", "ohm_threshold_summer_winter"),
             ("ohm_threshold_wet_dry", "ohm_threshold_wet_dry"),
@@ -12084,8 +12093,18 @@ mod tests {
             let evetr = get_path_mut(site, &["properties", "land_cover", "evetr"]).unwrap();
             *get_path_mut(evetr, &["sfr"]).unwrap() = serde_yaml::from_str("{value: 0.0}").unwrap();
             remove_key(evetr, key);
+            let absent = read_run_config(&mut root.clone())
+                .unwrap_or_else(|err| panic!("evetr without area needs no {key}: {err}"));
+            if key == "ohm_coef" {
+                let coef = &absent.site.lc_evetr.ohm.ohm_coef_lc[0];
+                assert_eq!(coef.summer_dry, 0.0, "an absent surface adds nothing");
+            }
+
+            let site = first_site_mut(&mut root).expect("fixture has site");
+            *get_path_mut(site, &["properties", "land_cover", "evetr", "sfr"]).unwrap() =
+                serde_yaml::from_str("{value: 0.00005}").unwrap();
             let err = read_run_config(&mut root)
-                .expect_err("StorageHeatMethod=1 must require OHM fields even when sfr=0");
+                .expect_err("StorageHeatMethod=1 must require OHM fields of a present surface");
             assert!(
                 err.contains(&format!(
                     "`sites[gridiv=1].properties.land_cover.evetr.{canonical}`"
@@ -12095,7 +12114,7 @@ mod tests {
         }
 
         // Under StorageHeatMethod = 6 (full DyOHM), the static ohm_coef is read until the running means cover a full day
-        // (gh#2810), and ohm_threshold_summer_winter (all 7 surfaces) and
+        // (gh#2810), and ohm_threshold_summer_winter (every surface with area) and
         // ohm_threshold_wet_dry (evetr/dectr/grass/bsoil) are read, so all are required.
         {
             let mut root: Value =
@@ -12124,7 +12143,7 @@ mod tests {
             remove_key(
                 get_path_mut(
                     first_site_mut(&mut root).unwrap(),
-                    &["properties", "land_cover", "evetr"],
+                    &["properties", "land_cover", "grass"],
                 )
                 .unwrap(),
                 "ohm_threshold_summer_winter",
@@ -12133,7 +12152,7 @@ mod tests {
                 .expect_err("StorageHeatMethod=6 must still require ohm_threshold_summer_winter");
             assert!(
                 err.contains(
-                    "`sites[gridiv=1].properties.land_cover.evetr.ohm_threshold_summer_winter`"
+                    "`sites[gridiv=1].properties.land_cover.grass.ohm_threshold_summer_winter`"
                 ),
                 "{err}"
             );

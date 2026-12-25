@@ -1888,11 +1888,8 @@ class SnowParams(DataModelBase):
         ):
             col = surf_cols.get(field_name, field_name)
             value = getattr(self, field_name)
-            if value is not None:
-                val = value.value if isinstance(value, RefValue) else value
-            else:
-                val = 0.0
-            cols[(col, "(7,)")] = val
+            val = value.value if isinstance(value, RefValue) else value
+            cols[(col, "(7,)")] = float("nan") if val is None else val
 
         ohm_coef = (
             self.ohm_coef if self.ohm_coef is not None else _default_snow_ohm_coef()
@@ -2011,7 +2008,8 @@ class SnowParams(DataModelBase):
         ):
             col = surf_cols.get(field_name, field_name)
             if (col, "(7,)") in df.columns:
-                ohm_params[field_name] = RefValue(df.loc[grid_id, (col, "(7,)")])
+                value = df.loc[grid_id, (col, "(7,)")]
+                ohm_params[field_name] = None if pd.isna(value) else RefValue(value)
 
         # Construct and return the SnowParams instance
         return cls(snow_profile_24hr=snow_profile_24hr, **ohm_params, **scalar_params)

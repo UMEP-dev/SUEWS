@@ -312,7 +312,13 @@ def validate_conductance_parameters_present(context) -> list[ValidationResult]:
 
 def _when_ohm(view) -> bool:
     method = storage_method(view.physics.raw)
-    return any(ohm_coef_read(method, name) for name in LAND_COVER_SURFACES)
+    names = [name for name in LAND_COVER_SURFACES if ohm_coef_read(method, name)]
+    return any(
+        (surface := site.model_surface(name)) is not None
+        and (surface_fraction(surface) or 0) > 0
+        for site in view.sites
+        for name in names
+    )
 
 
 @RulesRegistry.add_rule(
@@ -320,7 +326,10 @@ def _when_ohm(view) -> bool:
     category="LAND_COVER",
     blocking_class="invariant",
     fix="none",
-    reads=field_paths("sites.*.{name,gridiv}", "model.physics.storage_heat"),
+    reads=(
+        *field_paths("sites.*.{name,gridiv}", "model.physics.storage_heat"),
+        *property_paths("land_cover.<surface>.sfr"),
+    ),
     judges_alone=property_paths(
         "land_cover.<surface>.ohm_coef",
         "land_cover.<surface>.ohm_coef.{summer_dry,summer_wet,winter_dry,winter_wet}",
@@ -330,8 +339,8 @@ def _when_ohm(view) -> bool:
     switch_paths=("model.physics.storage_heat",),
     when=_when_ohm,
     when_description=(
-        "storage_heat is ohm, dyohm, dyohm_building or stebbs (which does not "
-        "read those of buildings)."
+        "A surface has an area (sfr > 0) and storage_heat is ohm, dyohm, "
+        "dyohm_building or stebbs (which does not read those of buildings)."
     ),
     level="run_ready",
     codes=_CODES,
@@ -339,19 +348,18 @@ def _when_ohm(view) -> bool:
 def validate_ohm_coefficients_present(context) -> list[ValidationResult]:
     """Require the OHM coefficients that the storage heat scheme reads.
 
-    The scheme reads ``a1``, ``a2`` and ``a3`` of all four seasons on every
-    land cover, also where its fraction is zero. If a land cover has none of
+    The scheme uses ``a1``, ``a2`` and ``a3`` of all four seasons on every
+    land cover with a fraction above zero. If such a land cover has none of
     the twelve, its ``ohm_coef`` block is reported once. A file that leaves
     them out can be loaded, but not run; one that sets them to null is refused
-    on loading too.
+    on loading too. A land cover without an area does not need them.
     """
     method = storage_method(context.view.physics.raw)
     user = _reader("storage heat method", method)
     results = []
     for site in context.view.sites:
-        for name in LAND_COVER_SURFACES:
-            surface = site.model_surface(name)
-            if surface is None or not ohm_coef_read(method, name):
+        for name, surface, _ in _present_surfaces(context, site, LAND_COVER_SURFACES):
+            if not ohm_coef_read(method, name):
                 continue
             path = f"land_cover.{name}.ohm_coef"
             fix = f"Supply a finite value for each coefficient of {path}"

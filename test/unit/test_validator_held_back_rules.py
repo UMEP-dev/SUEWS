@@ -248,10 +248,7 @@ CASES: dict[
             _set(f"{EVERGREEN}.sfr", "bad"),
             _set(f"{EVERGREEN}.ohm_threshold_summer_winter", None),
         ),
-        [
-            ("active_scheme_nulls", f"{EVERGREEN}.ohm_threshold_summer_winter"),
-            ("active_scheme_nulls", f"{GRASS}.ohm_threshold_summer_winter"),
-        ],
+        [("active_scheme_nulls", f"{GRASS}.ohm_threshold_summer_winter")],
         {
             "active_scheme_nulls": [
                 f"{EVERGREEN}.sfr",

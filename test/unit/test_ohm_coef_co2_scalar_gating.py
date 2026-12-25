@@ -4,7 +4,7 @@ gh#2309: the land-cover OHM coefficients ``a1``-``a3`` and the eight
 anthropogenic CO2 scalars default to None, so an omitted or null value fell
 out of the engine YAML; the configuration loaded and only the engine bridge
 refused the run. Where the selected method reads them (storage heat 1, 3, 6, 7
-and 8 for the coefficients, on all seven surfaces; DyOHM 6 and 7 read them
+and 8 for the coefficients, on each surface with an area; DyOHM 6 and 7 read them
 until a full day of running means, gh#2810; for the scalars, the heat
 metabolism bounds under every emissions method except 0, the vehicle energy
 factor under the CO2 and statistical heat methods, and the other five under
@@ -17,8 +17,8 @@ method does not read them, both are still accepted (gh#2363).
 Each case perturbs one of the physics anchors used by the adversarial mutation
 harness through ``SUEWSConfig.from_dict``; one case per family also goes
 through ``from_yaml``, and one through a live edit checked at the handoff.
-The ``df_state`` export, which would write an omitted value as 0, refuses it
-on sites that declared the owning block, so ``SUEWSSimulation`` built from a
+The ``df_state`` export refuses such an omission too, on sites that declared
+the owning block, so ``SUEWSSimulation`` built from a
 path, a mapping or a loaded configuration refuses it alike.
 """
 
@@ -28,6 +28,7 @@ from pathlib import Path
 import re
 import sys
 
+import pandas as pd
 import pytest
 import yaml
 
@@ -362,10 +363,78 @@ def test_nested_emissions_selector_is_resolved(anchors):
     ],
 )
 def test_df_state_export_rejects_omission(anchors, anchor, path, fragment):
-    """``to_df_state`` would write the omitted value as 0; it is refused instead."""
+    """``to_df_state`` refuses an omitted value that the run needs."""
     config = SUEWSConfig.from_dict(_edit(anchors, anchor, path, OMIT))
     with pytest.raises(ValueError, match=fragment):
         config.to_df_state()
+
+
+@pytest.mark.parametrize(
+    ("field", "column", "fragment"),
+    [
+        ("ohm_coef", ("ohm_coef", "(5, 1, 0)"), "bsoil.ohm_coef needs numbers"),
+        ("ohm_threshold_summer_winter", ("ohm_threshsw", "(5,)"), None),
+        ("ohm_threshold_wet_dry", ("ohm_threshwd", "(5,)"), None),
+    ],
+)
+def test_df_state_export_keeps_null_ohm_values_missing(
+    anchors, field, column, fragment
+):
+    """What an absent surface does not give is not exported as a real 0.
+
+    A state in which the surface is then given an area is refused, as the
+    configuration itself is.
+    """
+    data = copy.deepcopy(anchors[BASELINE])
+    lc = data["sites"][0]["properties"]["land_cover"]
+    lc["paved"]["sfr"]["value"] += lc["bsoil"]["sfr"]["value"]
+    lc["bsoil"]["sfr"]["value"] = 0.0
+    lc["bsoil"][field] = None
+
+    state = SUEWSConfig.from_dict(data).to_df_state()
+    assert pd.isna(state.iloc[0][column])
+    SUEWSConfig.from_df_state(state).validate_for_engine()
+
+    state["sfr_surf", "(5,)"] = 0.1
+    state["sfr_surf", "(0,)"] -= 0.1
+    with pytest.raises(ValueError, match=fragment or f"bsoil.{field} needs a number"):
+        SUEWSConfig.from_df_state(state).validate_for_engine()
+
+
+def test_df_state_export_keeps_one_left_out_ohm_coefficient_missing(anchors):
+    """One coefficient left out of a block stays missing, its neighbours stay given."""
+    data = copy.deepcopy(anchors[BASELINE])
+    lc = data["sites"][0]["properties"]["land_cover"]
+    lc["paved"]["sfr"]["value"] += lc["bsoil"]["sfr"]["value"]
+    lc["bsoil"]["sfr"]["value"] = 0.0
+    del lc["bsoil"]["ohm_coef"]["summer_dry"]["a1"]
+
+    state = SUEWSConfig.from_dict(data).to_df_state()
+    row = state.iloc[0]
+    assert pd.isna(row["ohm_coef", "(5, 1, 0)"])
+    assert not pd.isna(row["ohm_coef", "(5, 1, 1)"])
+
+    state["sfr_surf", "(5,)"] = 0.1
+    state["sfr_surf", "(0,)"] -= 0.1
+    with pytest.raises(ValueError, match=_ohm_label("bsoil", "summer_dry", "a1")):
+        SUEWSConfig.from_df_state(state).validate_for_engine()
+
+
+@pytest.mark.parametrize(
+    ("field", "column"),
+    [
+        ("ohm_threshold_summer_winter", ("ohm_threshsw", "(7,)")),
+        ("ohm_threshold_wet_dry", ("ohm_threshwd", "(7,)")),
+    ],
+)
+def test_df_state_export_keeps_null_snow_ohm_thresholds_missing(anchors, field, column):
+    """The snow thresholds, at index 7 of the table, stay null through a round trip."""
+    config = SUEWSConfig.from_dict(copy.deepcopy(anchors[BASELINE]))
+    setattr(config.sites[0].properties.snow, field, None)
+
+    state = config.to_df_state()
+    assert pd.isna(state.iloc[0][column])
+    assert getattr(SUEWSConfig.from_df_state(state).sites[0].properties.snow, field) is None
 
 
 def test_df_state_export_skips_undeclared_block(anchors):
@@ -513,8 +582,8 @@ def test_type_traffic_rate_optional_outside_detailed_emissions_methods(
     SUEWSConfig.from_dict(data).validate_for_engine()
 
 
-def test_ohm_threshold_null_rejected_even_when_sfr_zero(anchors):
-    """OHM thresholds are read on all seven surfaces regardless of sfr under OHM/DyOHM."""
+def test_ohm_threshold_null_accepted_when_sfr_zero(anchors):
+    """OHM weights each surface by its sfr, so one without area needs no threshold."""
     data = _edit(
         anchors,
         BASELINE,
@@ -527,11 +596,17 @@ def test_ohm_threshold_null_rejected_even_when_sfr_zero(anchors):
     bsoil_sfr = lc["bsoil"]["sfr"]["value"]
     lc["bsoil"]["sfr"]["value"] = 0.0
     lc["paved"]["sfr"]["value"] += bsoil_sfr
+    SUEWSConfig.from_dict(data).validate_for_engine()
+    # Giving it an area later makes the threshold needed.
+    config = SUEWSConfig.from_dict(copy.deepcopy(data))
+    config.sites[0].properties.land_cover.bsoil.sfr = 0.1
+    config.sites[0].properties.land_cover.paved.sfr = (
+        lc["paved"]["sfr"]["value"] - 0.1
+    )
     with pytest.raises(ValueError, match="ohm_threshold_summer_winter"):
-        SUEWSConfig.from_dict(data)
+        config.validate_for_engine()
 
-    # Zero-sfr wet/dry threshold is rejected when soil_store_capacity > 0 and
-    # accepted when soil_store_capacity <= 0.
+    # The wet/dry threshold likewise.
     data_wd = copy.deepcopy(anchors[BASELINE])
     lc_wd = data_wd["sites"][0]["properties"]["land_cover"]
     bsoil_sfr_wd = lc_wd["bsoil"]["sfr"]["value"]
@@ -539,6 +614,11 @@ def test_ohm_threshold_null_rejected_even_when_sfr_zero(anchors):
     lc_wd["paved"]["sfr"]["value"] += bsoil_sfr_wd
     lc_wd["bsoil"]["ohm_threshold_wet_dry"] = None
     lc_wd["bsoil"]["soil_store_capacity"] = {"value": 100.0}
+    SUEWSConfig.from_dict(data_wd).validate_for_engine()
+
+    # With an area, only a surface without a soil store needs none.
+    lc_wd["bsoil"]["sfr"]["value"] = 0.01
+    lc_wd["paved"]["sfr"]["value"] -= 0.01
     with pytest.raises(ValueError, match="ohm_threshold_wet_dry"):
         SUEWSConfig.from_dict(data_wd)
 
@@ -546,16 +626,15 @@ def test_ohm_threshold_null_rejected_even_when_sfr_zero(anchors):
     SUEWSConfig.from_dict(data_wd).validate_for_engine()
 
 
-def test_ohm_threshold_null_reported_in_collect_all_when_sfr_invalid(anchors):
-    """Collect-all reports OHM threshold null even when the surface sfr is invalid."""
+def test_ohm_threshold_null_waits_for_an_invalid_sfr(anchors):
+    """The fraction decides whether the threshold is needed, so its error comes first."""
     data = copy.deepcopy(anchors[BASELINE])
     lc = data["sites"][0]["properties"]["land_cover"]
     lc["bsoil"]["sfr"] = {"value": "bad_sfr"}
     lc["bsoil"]["ohm_threshold_summer_winter"] = None
     report = validate_config(data, forcing="off")
-    assert any(
-        "ohm_threshold_summer_winter" in f.message for f in report.errors
-    ), report.errors
+    assert any("bsoil.sfr" in f.message for f in report.errors), report.errors
+    assert not any("ohm_threshold_summer_winter" in f.message for f in report.errors)
 
 
 def test_stebbs_annual_mean_air_temp_null_gating_by_storage_heat(

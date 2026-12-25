@@ -366,7 +366,7 @@ CONTAINS
          END IF
          CALL SUEWS_cal_Qs( &
             timer_internal, config, forcing_iter1, site, datetimeLine, &
-            st_iter1, ehcDiag, dataOutLineESTM, dataOutLineSTEBBS)
+            st_iter1, ehcDiag, state%heatState%qh, dataOutLineESTM, dataOutLineSTEBBS)
          IF (supy_error_flag()) THEN
             err = 309_c_int
             RETURN
@@ -1109,7 +1109,7 @@ CONTAINS
 
          CALL SUEWS_cal_Qs( &
             tmr, config_in, frc, siteInfo, datetimeLine, &
-            oracle_state, ehcDiag, dataOutLineESTM, dataOutLineSTEBBS)
+            oracle_state, ehcDiag, st_tstepstart%heatState%qh, dataOutLineESTM, dataOutLineSTEBBS)
          IF (supy_error_flag()) THEN
             status = 416_c_int
             RETURN

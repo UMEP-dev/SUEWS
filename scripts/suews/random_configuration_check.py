@@ -146,25 +146,6 @@ KNOWN_FAULTS = (
         ),
         "cal_Stab",
     ),
-    # The storage heat of STEBBS grows without bound where a site exchanges little
-    # heat with the air: in a calm, or in light wind over a dense, smooth site.
-    KnownFault(
-        "run stopped",
-        3230,
-        lambda options: (
-            options["storage"] == "stebbs"
-            and options["fractions"][1] > 0
-            and (
-                options["lowest_wind"] <= 0.5
-                or (
-                    options["lowest_wind"] <= 1.5
-                    and options["roughness"] == "macdonald"
-                    and options["fractions"][1] >= 0.7
-                )
-            )
-        ),
-        "cal_Stab",
-    ),
     # For the next two the check itself tells the steps from others, so every
     # configuration qualifies: the sample year has calm hours of its own.
     # The wind profile keeps a gust speed in calm unstable air.

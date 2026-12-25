@@ -531,28 +531,6 @@ KNOWN = [
         },
         [{"roughness": "fixed"}, {"frontal_area": "observed"}, {"fractions": SUBURB}],
     ),
-    (
-        3230,
-        "run stopped",
-        {
-            "storage": "stebbs",
-            "roughness": "fixed",
-            "fractions": SUBURB,
-            "lowest_wind": 0.5,
-        },
-        [{"storage": "ehc"}, {"fractions": LAKE}, {"lowest_wind": 1.0}],
-    ),
-    (
-        3230,
-        "run stopped",
-        {
-            "storage": "stebbs",
-            "roughness": "macdonald",
-            "fractions": TOWN,
-            "lowest_wind": 1.2,
-        },
-        [{"roughness": "fixed"}, {"fractions": SUBURB}, {"lowest_wind": 2.0}],
-    ),
     (3195, "U10 in unstable air", {}, []),
     (3216, "RH2 with too much dew", {}, []),
 ]
@@ -574,7 +552,7 @@ def test_known_fault_covers_only_what_its_issue_describes(
         assert sweep.known_issues({**options, **change}, check, detail) == []
 
 
-@pytest.mark.parametrize("issue", [3165, 3230])
+@pytest.mark.parametrize("issue", [3165])
 def test_known_stop_does_not_cover_another_stop(issue):
     _, check, options, _ = next(case for case in KNOWN if case[0] == issue)
     refused = sweep.known_issues({**PLAIN, **options}, check, "ValueError: refused")

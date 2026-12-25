@@ -167,10 +167,11 @@ CONTAINS
       ELSEIF (emissions_uses_bioco2(EmissionsMethod, BIOCO2_BELLUCCO_GENERAL)) THEN !General model, Bellucco et al. (2017)
          ! Not currently recommended as includes also some anthropogenic impacts. Should maybe be separate from other biogen choices?
          ! Alpha and beta calculated as a function of vegetation cover fraction.
-         ! Preserve the exact legacy 3-surface formula whenever all three
-         ! surfaces are present OR carry finite non-sentinel coefficients, and
-         ! restrict to present surfaces only when an absent surface holds a
-         ! NaN or -999 sentinel (#2363).
+         ! All three surfaces are used when they are present OR carry finite
+         ! non-sentinel coefficients, and only the present ones when an absent
+         ! surface holds a NaN or -999 sentinel (#2363). An absent surface has
+         ! no weight either way. The two cases differ only in the enhancement
+         ! terms: those of the evergreen type, or of the first present type.
          all_veg_present = (sfr_surf(ConifSurf) > 0.0D0 .AND. &
                             sfr_surf(DecidSurf) > 0.0D0 .AND. &
                             sfr_surf(GrassSurf) > 0.0D0)
@@ -212,15 +213,15 @@ CONTAINS
                ! CALL ErrorHint(74, 'Check values in SUEWS_BiogenCO2.txt: ', notUsed, notUsed, notUsedI)
 
                ! Averages weighted by the share of each type in the vegetated area (GH#3293)
-               alpha_bioCO2_v2(ivConif) = (alpha_bioCO2(ivConif)*sfr_surf(ConifSurf)/VegFracSum + &
-                                           alpha_bioCO2(ivDecid)*sfr_surf(DecidSurf)/VegFracSum &
-                                           + alpha_bioCO2(ivGrass)*sfr_surf(GrassSurf)/VegFracSum)
-               beta_bioCO2_v2(ivConif) = (beta_bioCO2(ivConif)*sfr_surf(ConifSurf)/VegFracSum + &
-                                          beta_bioCO2(ivDecid)*sfr_surf(DecidSurf)/VegFracSum &
-                                          + beta_bioCO2(ivGrass)*sfr_surf(GrassSurf)/VegFracSum)
-               theta_bioCO2_v2(ivConif) = (theta_bioCO2(ivConif)*sfr_surf(ConifSurf)/VegFracSum + &
-                                           theta_bioCO2(ivDecid)*sfr_surf(DecidSurf)/VegFracSum &
-                                           + theta_bioCO2(ivGrass)*sfr_surf(GrassSurf)/VegFracSum)
+               alpha_bioCO2_v2(ivConif) = alpha_bioCO2(ivConif)*sfr_surf(ConifSurf)/VegFracSum + &
+                                          alpha_bioCO2(ivDecid)*sfr_surf(DecidSurf)/VegFracSum + &
+                                          alpha_bioCO2(ivGrass)*sfr_surf(GrassSurf)/VegFracSum
+               beta_bioCO2_v2(ivConif) = beta_bioCO2(ivConif)*sfr_surf(ConifSurf)/VegFracSum + &
+                                         beta_bioCO2(ivDecid)*sfr_surf(DecidSurf)/VegFracSum + &
+                                         beta_bioCO2(ivGrass)*sfr_surf(GrassSurf)/VegFracSum
+               theta_bioCO2_v2(ivConif) = theta_bioCO2(ivConif)*sfr_surf(ConifSurf)/VegFracSum + &
+                                          theta_bioCO2(ivDecid)*sfr_surf(DecidSurf)/VegFracSum + &
+                                          theta_bioCO2(ivGrass)*sfr_surf(GrassSurf)/VegFracSum
 
                ! Using weighted average values to calculate alpha and beta as a function of vegetation cover fraction
                alpha_bioCO2_v2(ivConif) = alpha_bioCO2_v2(ivConif) + alpha_enh_bioCO2(ivConif)* &

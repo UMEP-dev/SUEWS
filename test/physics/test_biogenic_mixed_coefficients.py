@@ -87,7 +87,7 @@ def test_mixed_vegetation_takes_up_carbon_as_its_average(cover, coefficients, up
     The model has one light response curve for the site (Bellucco et al. 2017,
     Eq. 6), so types with different coefficients and types that all have the
     average give the same uptake. The kernel divided the average once more by
-    the sum of the coefficients, which about doubled the uptake.
+    the sum of the coefficients, which more than doubled the uptake.
     """
     expected = uptake[cover, "average"]
 

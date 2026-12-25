@@ -1810,8 +1810,8 @@ CONTAINS
                      MaxConductance(ivConif) = evetrPrm%max_conductance
                   ELSE IF (emissions_uses_bioco2(EmissionsMethod, BIOCO2_BELLUCCO_GENERAL)) THEN
                      ! General Bellucco model (31..36): pass valid non-sentinel
-                     ! coefficients on absent surfaces to preserve legacy
-                     ! normalisation, or -999 sentinel when absent/poisoned.
+                     ! coefficients on absent surfaces, which have no weight in
+                     ! the averages, or -999 sentinel when absent/poisoned.
                      IF (is_valid_bioco2_val(evetrPrm%bioco2%alpha_bioco2) .AND. &
                          is_valid_bioco2_val(evetrPrm%bioco2%beta_bioCO2) .AND. &
                          is_valid_bioco2_val(evetrPrm%bioco2%theta_bioCO2) .AND. &

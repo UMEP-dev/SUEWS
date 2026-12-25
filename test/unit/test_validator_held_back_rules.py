@@ -187,7 +187,6 @@ CASES: dict[
         [],
         _held(
             "land_cover",
-            "active_scheme_nulls",
             "deciduous_porosity_range",
             "drainage_blocks_present",
             "irrigation_engine_inputs_present",
@@ -250,10 +249,7 @@ CASES: dict[
         ),
         [("active_scheme_nulls", f"{GRASS}.ohm_threshold_summer_winter")],
         {
-            "active_scheme_nulls": [
-                f"{EVERGREEN}.sfr",
-                f"{GRASS}.ohm_threshold_wet_dry",
-            ],
+            "active_scheme_nulls": [f"{EVERGREEN}.sfr"],
             "drainage_blocks_present": [f"{EVERGREEN}.sfr"],
             "soil_depth_capacity": [f"{EVERGREEN}.sfr"],
             "vegetation_albedo_range": [f"{EVERGREEN}.sfr"],
@@ -264,6 +260,7 @@ CASES: dict[
             OHM,
             _set(f"{GRASS}.soil_store_capacity", "bad"),
             _set(f"{GRASS}.ohm_threshold_summer_winter", None),
+            _set(f"{GRASS}.ohm_threshold_wet_dry", None),
         ),
         [("active_scheme_nulls", f"{GRASS}.ohm_threshold_summer_winter")],
         _held(
@@ -279,7 +276,8 @@ CASES: dict[
     "one weekday": (
         (BAD_MONDAY, WATER_ON_TUESDAY, _set(f"{WATER}.daywatper.tuesday", None)),
         [("active_scheme_nulls", f"{WATER}.daywatper.tuesday")],
-        _held(f"{WATER}.daywat.monday", "active_scheme_nulls"),
+        # Nothing is empty that Monday decides about.
+        {},
     ),
     "a weekday written as text": (
         (
@@ -301,7 +299,11 @@ CASES: dict[
         ),
     ),
     "a weekday beside an irrigated fraction": (
-        (BAD_MONDAY, _set(f"{GRASS}.irrigation_fraction", None)),
+        (
+            BAD_MONDAY,
+            _set(f"{WATER}.daywatper.monday", None),
+            _set(f"{GRASS}.irrigation_fraction", None),
+        ),
         [("irrigation_engine_inputs_present", f"{GRASS}.irrigation_fraction")],
         _held(
             f"{WATER}.daywat.monday",
@@ -324,10 +326,7 @@ CASES: dict[
             ("irrigation_engine_inputs_present", f"{WATER}.h_maintain"),
             ("irrigation_engine_inputs_present", f"{WATER}.internalwateruse_h"),
         ],
-        {
-            "active_scheme_nulls": [f"{WATER}.daywat.monday"],
-            "irrigation_engine_inputs_present": [f"{WATER}.faut"],
-        },
+        _held(f"{WATER}.faut", "irrigation_engine_inputs_present"),
     ),
     "a weekday that observed water leaves unread": (
         (
@@ -367,7 +366,7 @@ CASES: dict[
             ("active_scheme_nulls", f"{HEAT}.baset_cooling.holiday"),
             ("active_scheme_nulls", f"{HEAT}.baset_heating.working_day"),
         ],
-        _held(f"{HEAT}.baset_cooling.working_day", "active_scheme_nulls"),
+        {},
     ),
     "a fraction that a profile does not read": (
         (LARGE_FRACTION, SHORT_HEAT_PROFILE),
@@ -396,7 +395,7 @@ CASES: dict[
             ("active_scheme_nulls", f"{EVERGREEN}.beta_enh_bioco2"),
             ("active_scheme_nulls", f"{EVERGREEN}.min_res_bioco2"),
         ],
-        _held(f"{EVERGREEN}.alpha_enh_bioco2", "active_scheme_nulls"),
+        {},
     ),
     "the only fraction with carbon uptake": (
         (

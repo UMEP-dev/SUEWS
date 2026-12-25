@@ -38,8 +38,12 @@ from ..required_fields import (
     OHM_COEF_TERMS,
     SOIL_REQUIRED,
 )
-from ..rules.engine_contract_kernels import storage_method
-from ..rules.typed_view import classify_entry, surface_fraction, surface_properties
+from ..rules.typed_view import (
+    classify_entry,
+    storage_method,
+    surface_fraction,
+    surface_properties,
+)
 from .field_paths import field_paths, property_paths
 from .land_cover_rules import drain_equation
 from .rules_core import RulesRegistry, ValidationResult

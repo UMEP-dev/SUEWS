@@ -521,13 +521,14 @@ LIMITS: dict[tuple[str, str, str], dict[str, str]] = {
         "irrigation.daywat.<weekday>": "..0 or 2..",
     },
     ("active_scheme_nulls", "field.needed_by_scheme", "no_beta_on_evergreens"): {
-        "land_cover.{evetr,dectr}.sfr": "(0, inf)",
+        # The model refuses a share outside 0 to 1, here and below.
+        "land_cover.{evetr,dectr}.sfr": "(-inf, 0) or (0, inf)",
     },
     ("active_scheme_nulls", "field.needed_by_scheme", "no_drying_threshold"): {
         "land_cover.grass.soil_store_capacity": "(-inf, 0]",
     },
     ("active_scheme_nulls", "field.needed_by_scheme", "no_enhancement"): {
-        "land_cover.<vegetated>.sfr": "(-inf, 0]",
+        "land_cover.<vegetated>.sfr": "(-inf, 0] or (1, inf)",
     },
     ("active_scheme_nulls", "field.needed_by_scheme", "no_enhancement_on_grass"): {
         "land_cover.<vegetated>.{alpha,beta,theta}_bio_co2": (
@@ -1343,6 +1344,8 @@ EVERY_SURFACE = {
 WANTED_WITH_A_SHARE = {
     "land_cover.paved.waterdist.to_grass",
 }
+#: Fields that the run only reads from this share of their surface on.
+LEAST_SHARE = {"land_cover.grass.min_res_bioco2": 0.005}
 #: Limits that a field sets for another one of its surface, if that has a share.
 ORDERED_WITH_A_SHARE = {
     ("vegetation_albedo_range", "value.out_of_range", "observed"),
@@ -1536,7 +1539,7 @@ def test_a_surface_is_judged_from_the_smallest_share_on():
 
     The rules of ``EVERY_SURFACE`` report it there too, with the exception of a
     field that they want, or an order that they ask for, only on a surface with a
-    share.
+    share. A field of ``LEAST_SHARE`` is wanted from the share on that it names.
     """
     asked = [*_refused_on_surfaces()]
     assert {rule for rule, *_ in asked} >= EVERY_SURFACE
@@ -1550,7 +1553,9 @@ def test_a_surface_is_judged_from_the_smallest_share_on():
             or (rule, code, name) in ORDERED_WITH_A_SHARE
         )
         share = f"land_cover.{SURFACE_FIELD.match(field)[1]}.sfr"
-        for size, expected in ((0.0, always), (1e-9, True)):
+        shares = {0.0: always, 1e-9: field not in LEAST_SHARE}
+        shares[LEAST_SHARE.get(field, 1e-9)] = True
+        for size, expected in shares.items():
             changes = {share: size, field: refused}
             if (code in _codes(rule, _configurations()[name], changes)) is not expected:
                 verdict = "accepted" if expected else "refused"

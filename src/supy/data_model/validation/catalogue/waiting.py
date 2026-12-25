@@ -48,6 +48,10 @@ _ANY_SITE = "sites.*."
 _LABELS = frozenset({"sites.*.name", "sites.*.gridiv"})
 
 
+def _of_site(path: str) -> bool:
+    return path.startswith(_ANY_SITE)
+
+
 def _at_site(site: SiteView, paths: Iterable[str]) -> tuple[str, ...]:
     """Return *paths* with ``sites.*`` replaced by the place of *site*."""
     return tuple(
@@ -148,7 +152,10 @@ def per_surface(
 
 
 def what_decides(
-    needs: Iterable[str], *, apart_from: Collection[str] = ()
+    needs: Iterable[str],
+    *,
+    apart_from: Collection[str] = (),
+    reported: Callable[[SiteView, str], bool] | None = None,
 ) -> Callable[[TypedConfigView], Iterator[Part]]:
     """Wait for what decides whether the values of *needs* are needed.
 
@@ -160,6 +167,10 @@ def what_decides(
         values that it decides about.
     apart_from : Collection of str
         Options whose needs another rule reports.
+    reported : Callable, optional
+        Takes a site and one of *needs*, and says whether the rule would report
+        the value there if the run needs it. If not, no value of the site is
+        waited for on its account, only options.
 
     Returns
     -------
@@ -169,9 +180,14 @@ def what_decides(
     """
     needs = tuple(needs)
 
-    def ways(_site: SiteView, _view: TypedConfigView) -> Iterable[Part]:
+    def ways(site: SiteView, _view: TypedConfigView) -> Iterable[Part]:
         graph = compile_activation_graph()
-        found = {way: by for path in needs for way, by in graph.needed_by(path).items()}
+        found = {
+            way: by
+            for path in needs
+            for way, by in graph.needed_by(path).items()
+            if reported is None or not any(map(_of_site, by)) or reported(site, path)
+        }
         return ((way, by) for way, by in found.items() if not set(by) & set(apart_from))
 
     return per_site(ways)

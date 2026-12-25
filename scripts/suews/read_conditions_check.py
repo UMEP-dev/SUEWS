@@ -11,8 +11,10 @@ the random configurations of ``random_configuration_check.py`` and tries, for ea
    run must not stop.
 
 All values are changed at once, so a configuration takes three runs. Only when
-something happens is the group halved until the fields that cause it are found.
+something happens is the group halved until the fields that cause it are found. If
+an edit ends the whole process, the report names the seed but no field.
 
+A wrong "not read" is only found if the value acts within the two days of the run.
 The reverse is not checked: a value that moves nothing here may still be read in
 other weather or another season.
 
@@ -41,8 +43,8 @@ import pandas as pd
 from pydantic import BaseModel
 import random_configuration_check as sweep
 
-RUN_DAYS = 2  # enough for a daily update, and half the time of the other check
-MOST_RUNS = 50  # per configuration, when looking for the fields that cause something
+RUN_DAYS = 2  # one change of the day, and half the time of the other check
+MOST_RUNS = 50  # when looking for the fields that cause one thing
 OPEN = "in doubt: its condition cannot be judged"
 CHANGED = "read although the field says that it is not"
 LEFT_OUT = "needed although the field says that it is not"

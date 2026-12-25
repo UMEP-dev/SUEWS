@@ -1144,8 +1144,11 @@ call assert_no_fpe(129)
 if (.not. (ieee_is_finite(fc_photo_leaf) .and. ieee_is_finite(fc_bio_leaf))) stop 69
 
 ! (c) Method 32 with absent ConifSurf and VALID unequal coefficients
-!     [0.01, 0.02, 0.04] must preserve the exact legacy 3-surface denominator
-!     (0.03 / 0.07) through SUEWS_cal_BiogenCO2 as well as CO2_biogen directly.
+!     [0.01, 0.02, 0.04] must give the uptake of probe (b), where they are NaN:
+!     a type without area has no weight in the averages (#3293), through
+!     SUEWS_cal_BiogenCO2 as well as CO2_biogen directly. In the direct calls
+!     the enhancement terms are the same for all types on purpose: the two
+!     probes take them from different types.
 siteInfo%sfr_surf = 0.0d0
 siteInfo%sfr_surf(PavSurf) = 0.5d0
 siteInfo%sfr_surf(ConifSurf) = 0.0d0
@@ -1154,7 +1157,7 @@ siteInfo%sfr_surf(GrassSurf) = 0.25d0
 siteInfo%lc_evetr%bioco2%alpha_bioco2 = 0.01d0
 siteInfo%lc_dectr%bioco2%alpha_bioco2 = 0.02d0
 siteInfo%lc_grass%bioco2%alpha_bioco2 = 0.04d0
-siteInfo%lc_evetr%bioco2%alpha_enh_bioco2 = 0.0d0
+siteInfo%lc_evetr%bioco2%alpha_enh_bioco2 = 0.01d0
 siteInfo%lc_evetr%bioco2%beta_bioco2 = -2.0d0
 siteInfo%lc_dectr%bioco2%beta_bioco2 = -2.0d0
 siteInfo%lc_grass%bioco2%beta_bioco2 = -3.0d0
@@ -1173,7 +1176,7 @@ call clear_fpe()
 call SUEWS_cal_BiogenCO2(clock, config, forcing, siteInfo, modState)
 call assert_no_fpe(130)
 call CO2_biogen( &
-   [0.01d0, 0.02d0, 0.04d0], [0.0d0, 0.0d0, 0.0d0], 400.0d0, &
+   [0.01d0, 0.02d0, 0.04d0], [0.01d0, 0.01d0, 0.01d0], 400.0d0, &
    [-2.0d0, -2.0d0, -3.0d0], [20.0d0, 20.0d0, 20.0d0], BSoilSurf, &
    ConifSurf, DecidSurf, 120.5d0, 32, 0.5d0, 0.5d0, GrassSurf, 1, &
    120, 12, ivConif, ivDecid, ivGrass, [1.0d0, 2.0d0, 2.5d0], &
@@ -1183,8 +1186,7 @@ call CO2_biogen( &
    [0.0d0, 0.0d0, 0.0d0, 0.0d0, 0.0d0, 0.0d0, 0.0d0], &
    20.0d0, [0.8d0, 0.8d0, 0.7d0], fc_bio_leaf, fc_photo_ref, fc_respi_leaf)
 if (abs(modState%anthroEmisState%Fc_photo - fc_photo_ref) > 1.0d-12) stop 70
-! Verify legacy 3-surface denominator (0.03/0.07) differs from 2-surface (0.03/0.06)
-if (abs(fc_photo_ref - fc_photo_leaf) <= 1.0d-6) stop 71
+if (abs(fc_photo_ref - fc_photo_leaf) > 1.0d-12) stop 71
 
 ! Active CO2-enabled AnthropogenicEmissions (em=11, 12, 15, 42) with poisoned
 ! inactive sub-method parameters must produce finite non-zero Fc_anthro.

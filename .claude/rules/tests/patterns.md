@@ -529,7 +529,7 @@ Levels, and what each one owns:
 
 The validator is made of rules, of functions that read a field in any of its spellings,
 and of entry points that run the rules. Each of the three is tested on its own, and no
-test multiplies one by another. [decision: software maintainer, 2026-12-22] The one
+test multiplies one by another. [decision: software maintainer, 2026-12-22] One
 exception is the rule table, where a case can hold each site a second time with its
 numbers as text.
 [fact: git grep -n "with its numbers as text" test/unit/test_validator_rule_catalogue.py]
@@ -538,6 +538,9 @@ numbers as text.
   (`test/unit/test_validator_rule_catalogue.py`: `RULE_CASES`, or `DIAGNOSTIC_CASES`
   for a rule of kind `diagnostic`). [decision: software maintainer, 2026-12-22]
   [fact: git grep -n "^RULE_CASES: dict\|^DIAGNOSTIC_CASES: dict" test/unit/test_validator_rule_catalogue.py]
+  Two more tables hold the numeric limits that rules set (`LIMITS`) and values that no
+  chosen scheme reads (`UNREAD`).
+  [fact: git grep -n "^LIMITS: dict\|^UNREAD = {" test/unit/test_validator_rule_limits.py test/unit/test_unread_values.py]
 - **A spelling** (an old name, a value under `value:`, a number as text, an option's old
   number) is tested on the function that resolves or refuses it, and not again for each
   rule that reads the field. [decision: software maintainer, 2026-12-22] A reviewer
@@ -720,17 +723,17 @@ def sample_yaml_path() -> Iterator[Path]:
 
 ### Worked examples already in the tree
 
-Two helpers in `test/unit/test_validate_config.py` are the reference
-implementations. Copy those rather than reinventing:
+Use these rather than reinventing them: [procedure: Principle 1]
 
-- `_sample_yaml_path()` -- the `as_file` context-manager helper, for handing a
+- `sample_yaml_path` (`test/conftest.py`) -- the yield fixture above, for handing a
   real path to Click.
-- `_copy_sample_data()` -- copies the whole `sample_data` directory using
-  `iterdir()` / `is_file()` / `read_bytes()` / `write_bytes()`, all protocol
-  methods, so it needs no `as_file()` at all. Note it guards with
+  [fact: git grep -n "^def sample_yaml_path" test/conftest.py]
+- `write_case("sample", folder)` (`test/validator_parity_corpus.py`) -- writes the
+  sample, without its comments, to `sample.yml` in that folder and copies the files
+  beside it using `iterdir()` / `is_file()` / `read_bytes()` / `write_bytes()`, all
+  protocol methods, so it needs no `as_file()` at all. Note it guards with
   `.is_file()`, not `.exists()`.
-
-`test/conftest.py::sample_yaml_path` is the yield-fixture shape.
+  [fact: git grep -n "^def write_case" test/validator_parity_corpus.py]
 
 ### Why
 

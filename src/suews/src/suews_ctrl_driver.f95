@@ -1013,6 +1013,9 @@ CONTAINS
 
       REAL(KIND(1D0)), INTENT(OUT), DIMENSION(ncolumnsDataOutDebug - 5) :: dataoutlineDebug
 
+      REAL(KIND(1D0)), PARAMETER :: NAN = -999
+      REAL(KIND(1D0)) :: smd_threshold ! soil moisture deficit threshold S1/G_sm + S2 [mm]
+
       ASSOCIATE ( &
          hydroState => modState%hydroState, &
          heatState => modState%heatState, &
@@ -1062,6 +1065,12 @@ CONTAINS
             FAI => roughnessState%FAI &
             )
 
+            IF (conductancePrm%G_sm /= 0.0D0) THEN
+               smd_threshold = conductancePrm%S1/conductancePrm%G_sm + conductancePrm%S2
+            ELSE
+               smd_threshold = NAN ! no threshold without a response to soil moisture (GH#3291)
+            END IF
+
             dataoutlineDebug = &
                [MERGE(1D0, 0D0, flag_test), &
                 tsfc0_out_surf, &
@@ -1070,9 +1079,9 @@ CONTAINS
                 modState_init%hydroState%state_surf, hydroState%state_surf, &
                 modState_init%hydroState%soil_store_surf, hydroState%soil_store_surf, & ! water balance
                 RS, RA_h, RB, RAsnow, rss_surf, & ! for debugging QE
-                vsmd, conductancePrm%S1/conductancePrm%G_sm + conductancePrm%S2, &
+                vsmd, smd_threshold, &
                 conductancePrm%G_sm, &
-                conductancePrm%G_sm*(vsmd - (conductancePrm%S1/conductancePrm%G_sm + conductancePrm%S2)), & ! debug g_smd
+                conductancePrm%G_sm*(vsmd - conductancePrm%S2) - conductancePrm%S1, & ! debug g_smd: G_sm*(vsmd - smd_threshold)
                 g_kdown, g_dq, g_ta, g_smd, g_lai, & ! for debugging RS: surface resistance
                 vpd_hPa, lv_J_kg, avdens, avcp, s_hPa, psyc_hPa, & ! for debugging QE
                 i_iter*1D0, &

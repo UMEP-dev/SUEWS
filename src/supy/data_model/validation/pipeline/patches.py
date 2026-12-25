@@ -69,7 +69,6 @@ from .document import (
     _SequenceOverlay,
     apply_patches_in_place,
     nullify_tree_in_place,
-    parse_path_tokens,
     read_raw_tokens,
     read_scalar,
     site_gridid,
@@ -331,7 +330,7 @@ def science_input_signature(
 
 @dataclass(frozen=True, eq=False)
 class ScienceReplay:
-    """Collection-time evidence shared by all patches of one selection."""
+    """Evidence from planning, shared by all patches of one adjustment."""
 
     replan: Callable[[Mapping], PatchPlan]
     key: tuple
@@ -339,7 +338,7 @@ class ScienceReplay:
     inputs: tuple
 
     def matches(self, data, fresh, group, *, planned_identity=None, identities=None):
-        """Check both the fresh plan and the selected patches against the original."""
+        """Check the fresh plan and the patches of *group* against the original."""
         if fresh is None or not _strict_equal(self.key, science_group_key(fresh)):
             return False
         if not _strict_equal(
@@ -363,84 +362,6 @@ class ScienceReplay:
 def science_group_key(item):
     """Identify one adjustment without relying on display text."""
     return item.rule_id, item.site_index, item.parameter
-
-
-def _suggestion_paths(item):
-    """Expand parameter-only suggestions using their optional site index."""
-    attached = getattr(item, "patches", ())
-    if attached:
-        return [_resolve_patch_tokens(patch) for patch in attached]
-    name = item.parameter
-    if "." not in name:
-        name = "building_archetype." + name
-    return [("sites", item.site_index, "properties", *parse_path_tokens(name))]
-
-
-def _wall_targets(item):
-    """Yield site indices and paths relative to each site. None covers all sites."""
-    try:
-        paths = _suggestion_paths(item)
-    except (AttributeError, TypeError, ValueError):
-        # An unreadable path cannot rule out a write to a protected field.
-        yield None, ()
-        return
-
-    for tokens in paths:
-        if tokens == ("sites",):
-            yield None, ()
-        elif tokens[0] == "sites":
-            index = tokens[1]
-            if index is not None and not isinstance(index, int):
-                continue
-            relative = tokens[2:]
-            if not relative or (
-                relative[0] == "properties"
-                and (len(relative) == 1 or relative[1] in {"building_archetype", "stebbs"})
-            ):
-                yield index, relative
-
-
-def _unsafe_wall_targets(data, suggestions):
-    """Compare only sites touched by possible wall or window writes."""
-    local = {}
-    global_targets = []
-    for item in suggestions:
-        for index, target in _wall_targets(item):
-            bucket = global_targets if index is None else local.setdefault(index, [])
-            bucket.append((item.rule_id, target))
-    if global_targets:
-        candidates = enumerate(_iter_sites(data))
-    elif local:
-        sites = data.get("sites")
-        if not isinstance(sites, Sequence):
-            return
-        candidates = ((i, sites[i]) for i in sorted(local) if 0 <= i < len(sites))
-    else:
-        return
-
-    physics = _read_physics_mapping(data)
-    active = _stebbs_enabled_state(physics) if physics is not None else None
-    held = held_wall_fields(physics) if active else None
-    for idx, site in candidates:
-        arch = read_section(site, "properties", "building_archetype").mapping
-        ratio = read_field(arch, "ratio_window_to_wall").or_none()
-        for rule_id, target in (*global_targets, *local.get(idx, ())):
-            cleanup = rule_id == "wwr_wall_window_cleanup"
-            if active is False and rule_id == "disabled_scheme_nullification":
-                continue
-            for section, wall, window in (
-                ("building_archetype", WALL_PARAMS_ARCHETYPE, WINDOW_PARAMS_ARCHETYPE),
-                ("stebbs", WALL_PARAMS_STEBBS, WINDOW_PARAMS_STEBBS),
-            ):
-                for leaf in (*wall, *window):
-                    if (
-                        held is not None
-                        and leaf not in held
-                        and (not cleanup or ratio == int(leaf in wall))
-                    ):
-                        continue
-                    if _tokens_overlap(target, ("properties", section, leaf)):
-                        yield idx, site_gridid(site), leaf
 
 
 def _local_write_site(patch):
@@ -553,7 +474,7 @@ def _staged_replay_states(data, groups, *, identities):
 
     Keep groups atomic. Starting the second check from the prefix preserves
     caller order even when a subsequent write undoes an earlier change.
-    The caller separately validates the original selection against the input.
+    The caller checks each group against the unchanged input itself.
     """
     if not groups:
         return
@@ -603,20 +524,16 @@ def _staged_replay_states(data, groups, *, identities):
 
 
 class _ReplayScope(dict):
-    """One row for planning, retaining the original state for absolute paths."""
+    """One site for planning, with its place in the list of all sites."""
 
     def __init__(self, state, index, site):
         super().__init__(state, sites=[site])
         self.index = index
-        self.state = state
 
 
 def _replay_scope(state, group):
     """Limit site-local planners to one row without renumbering patch paths."""
-    replay = group[0].replay
-    if replay is None:
-        return state
-    index = replay.key[1]
+    index = group[0].replay.key[1]
     sites = _iter_sites(state)
     if index is None or not 0 <= index < len(sites):
         return state
@@ -649,11 +566,8 @@ def verify_science_replay(data, patches):
                 (adj for adj in plan.adjustments if science_group_key(adj) == replay.key),
                 None,
             )
-        if (
-            not replay.matches(
-                state, fresh, group, planned_identity=identity, identities=identities
-            )
-            or next(_unsafe_wall_targets(state, [fresh]), None) is not None
+        if not replay.matches(
+            state, fresh, group, planned_identity=identity, identities=identities
         ):
             raise ValueError(f"Stale science patch group at {group[0].path!r}")
 
@@ -670,8 +584,8 @@ def _guard_science_plan(planner):
     """Bind each group's original entries before it leaves the planner.
 
     Keep only the planner arguments (including any injected climate readers),
-    never the source document. Direct patch users and collected suggestions
-    therefore check the same evidence.
+    never the source document. Every use of the patches therefore checks the
+    same evidence.
     """
 
     @wraps(planner)
@@ -682,21 +596,22 @@ def _guard_science_plan(planner):
         plan = replan(yaml_data)
         if plan.adjustments and _identities is None:
             _identities = SiteIdentityIndex(yaml_data)
-        source = yaml_data.state if isinstance(yaml_data, _ReplayScope) else yaml_data
         for adj in plan.adjustments:
             replay = ScienceReplay(
                 replan,
                 science_group_key(adj),
                 tuple(map(science_write_signature, adj.patches)),
                 science_input_signature(
-                    source, adj.site_index, adj.patches, identities=_identities
+                    yaml_data, adj.site_index, adj.patches, identities=_identities
                 ),
             )
             adj.patches = tuple(
                 replace(
                     p,
                     replay=replay,
-                    had_original=_original_entry(source, _resolve_patch_tokens(p))[0],
+                    had_original=_original_entry(yaml_data, _resolve_patch_tokens(p))[
+                        0
+                    ],
                 )
                 for p in adj.patches
             )

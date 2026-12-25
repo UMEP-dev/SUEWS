@@ -50,9 +50,9 @@ Either form returns a Traversable, not a Path, so:
 Every wrong form passes under an editable install, so a green test run is not
 evidence the conversion is right.
 
-Full guidance, including how to bind a real path for a test's lifetime:
-`.claude/rules/tests/patterns.md` ("Locating packaged data"). Worked examples:
-`_sample_yaml_path` / `_copy_sample_data` in `test/unit/test_validate_config.py`.\
+Full guidance, including how to bind a real path for a test's lifetime and
+which fixtures and helpers to use: `.claude/rules/tests/patterns.md`
+("Locating packaged data").\
 """
 
 

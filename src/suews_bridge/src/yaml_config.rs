@@ -3361,30 +3361,60 @@ fn apply_land_cover_overrides(
     Ok(())
 }
 
+/// Read the surface conductance parameters (`properties.conductance.*`).
+///
+/// Option-gated per BR-03 against `suews_phys_resist.f95::SurfaceResistance`:
+/// it runs on every site, but multiplies the response functions by `g_lai`,
+/// which adds up the vegetated surfaces with an area. All eleven parameters
+/// are therefore required once `evetr`, `dectr` or `grass` has an area.
+/// Without vegetation the conductance is `gsc_min` whatever they are. If one is
+/// missing there, `ConductancePrm::without_vegetation` stands in for the block,
+/// so that no response function divides by zero.
 fn apply_conductance_overrides(
     site: &mut SuewsSite,
     root: &Value,
     site_root: &Value,
+    sfr_surf: &[f64; NSURF],
 ) -> Result<(), String> {
     let site_at = site_yaml_at(site_root);
     let gs_model = require_option(root, "surface_conductance", "gsmodel")?;
+    let vegetated = sfr_surf[2..5].iter().any(|sfr| *sfr > 0.0);
 
-    let cond_root = require_mapping(site_root, &["properties", "conductance"], &site_at)?;
+    let empty = Value::Mapping(Default::default());
+    let cond_root = if vegetated {
+        require_mapping(site_root, &["properties", "conductance"], &site_at)?
+    } else {
+        validate_optional_mapping(site_root, &["properties", "conductance"], &site_at)?;
+        get_path(site_root, &["properties", "conductance"]).unwrap_or(&empty)
+    };
     let cond_at = format!("{site_at}.properties.conductance");
 
+    let mut given = [0.0; 11];
+    for (value, key) in given.iter_mut().zip([
+        "g_max", "g_k", "g_q_base", "g_q_shape", "g_t", "g_sm", "kmax", "s1", "s2", "th", "tl",
+    ]) {
+        match require_if_active_numeric(cond_root, &[key], &cond_at, vegetated)? {
+            Some(number) => *value = number,
+            None => {
+                site.conductance = crate::conductance::ConductancePrm::without_vegetation(gs_model);
+                return Ok(());
+            }
+        }
+    }
+    let [g_max, g_k, g_q_base, g_q_shape, g_t, g_sm, kmax, s1, s2, th, tl] = given;
     site.conductance = crate::conductance::ConductancePrm {
-        g_max: require_numeric(cond_root, &["g_max"], &cond_at)?,
-        g_k: require_numeric(cond_root, &["g_k"], &cond_at)?,
-        g_q_base: require_numeric(cond_root, &["g_q_base"], &cond_at)?,
-        g_q_shape: require_numeric(cond_root, &["g_q_shape"], &cond_at)?,
-        g_t: require_numeric(cond_root, &["g_t"], &cond_at)?,
-        g_sm: require_numeric(cond_root, &["g_sm"], &cond_at)?,
-        kmax: require_numeric(cond_root, &["kmax"], &cond_at)?,
+        g_max,
+        g_k,
+        g_q_base,
+        g_q_shape,
+        g_t,
+        g_sm,
+        kmax,
         gs_model,
-        s1: require_numeric(cond_root, &["s1"], &cond_at)?,
-        s2: require_numeric(cond_root, &["s2"], &cond_at)?,
-        th: require_numeric(cond_root, &["th"], &cond_at)?,
-        tl: require_numeric(cond_root, &["tl"], &cond_at)?,
+        s1,
+        s2,
+        th,
+        tl,
     };
     Ok(())
 }
@@ -4523,7 +4553,7 @@ fn apply_site_overrides(
     let spartacus_on = config.net_radiation_method > 1000;
     let kdown_split_method = config.kdown_split_method;
     let use_sw_direct_albedo = config.use_sw_direct_albedo;
-    apply_conductance_overrides(site, root, site_root)?;
+    apply_conductance_overrides(site, root, site_root, sfr_surf)?;
     site.lumps = read_lumps(site_root)?;
     apply_spartacus_overrides(
         site,
@@ -13023,6 +13053,43 @@ mod tests {
                 "{err}"
             );
         }
+    }
+
+    #[test]
+    fn a_site_without_vegetation_needs_no_conductance_values() {
+        let mut root: Value = serde_yaml::from_str(sample_fixture_yaml()).unwrap();
+        let cover = ["properties", "land_cover"];
+        for (surface, sfr) in [("paved", 0.48), ("dectr", 0.0), ("grass", 0.0)] {
+            let land = get_path_mut(first_site_mut(&mut root).unwrap(), &cover).unwrap();
+            land[surface]["sfr"] = Value::from(sfr);
+        }
+        let conductance = |edit: &dyn Fn(&mut Value)| {
+            let mut edited = root.clone();
+            edit(&mut first_site_mut(&mut edited).unwrap()["properties"]);
+            read_run_config(&mut edited).map(|parsed| parsed.site.conductance)
+        };
+
+        let given = conductance(&|_| {}).unwrap();
+        assert!(given.g_max > 0.0, "given values are kept: {given:?}");
+        let stand_in = conductance(&|props| remove_key(props, "conductance")).unwrap();
+        assert_eq!(stand_in.g_max, 0.0);
+        assert_eq!(stand_in.gs_model, given.gs_model);
+        // The denominators of the response functions in SurfaceResistance.
+        assert!(stand_in.kmax + stand_in.g_k > 0.0);
+        assert!(stand_in.tl < stand_in.g_t && stand_in.g_t < stand_in.th);
+        assert!(stand_in.g_sm * (stand_in.s1 / stand_in.g_sm + stand_in.s2) > 0.0);
+        for one_missing in [
+            conductance(&|props| remove_key(&mut props["conductance"], "g_sm")),
+            conductance(&|props| props["conductance"]["g_sm"] = Value::Null),
+        ] {
+            assert_eq!(one_missing.unwrap(), stand_in);
+        }
+        for wrong in [Value::from(f64::NAN), Value::from(f64::INFINITY)] {
+            let err = conductance(&|props| props["conductance"]["g_sm"] = wrong.clone());
+            assert!(err.unwrap_err().contains("properties.conductance.g_sm"));
+        }
+        let err = conductance(&|props| props["conductance"] = Value::from(3));
+        assert!(err.unwrap_err().contains("properties.conductance"));
     }
 
     #[test]

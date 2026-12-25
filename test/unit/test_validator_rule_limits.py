@@ -1352,6 +1352,7 @@ ABOUT_LAND = {
 }
 ABOUT_VEGETATION = {
     "biogenic_co2_inputs_present",
+    "conductance_parameters_present",
     "land_cover_parameters_present",
     "vegetation_lai_max_positive",
     "vegetation_lai_min_positive",

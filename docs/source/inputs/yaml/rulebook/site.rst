@@ -11,7 +11,7 @@ Scheduled checks for each site entry. Unless stated otherwise, all paths on this
 ``properties``
 --------------
 
-.. list-table:: properties (13 rules)
+.. list-table:: properties (12 rules)
    :header-rows: 1
    :widths: 28 58 14
    :class: rulebook-table
@@ -45,9 +45,6 @@ Scheduled checks for each site entry. Unless stated otherwise, all paths on this
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Snow parameter limits <validation-rule-snow-parameter-order>`
      - Check that the snow parameters are finite, in range and in order.
-     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
-   * - :ref:`Surface conductance parameters <validation-rule-conductance-parameters-present>`
-     - Require the surface conductance parameters.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Traffic rate basis <validation-rule-traffic-rate-basis>`
      - Require a traffic-rate basis of 1 (per area) or 2 (per capita).
@@ -328,29 +325,6 @@ resets the albedo is not negative.
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_order`, :term:`value.wrong_type`
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.snow_use <modelphysics.snow_use>`, :input:option:`sites[*].properties.snow <siteproperties.snow>` (13 settings)
-
-.. _validation-rule-conductance-parameters-present:
-
-Surface conductance parameters
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-.. container:: rulebook-meta
-
-   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``conductance_parameters_present``
-
-Require the surface conductance parameters.
-
-Every run reads all eleven: ``g_max``, ``g_k``, ``g_q_base``,
-``g_q_shape``, ``g_t``, ``g_sm``, ``kmax``, ``s1``, ``s2``, ``tl`` and
-``th``. None has a default. If all are missing, the ``conductance`` block
-is reported once. A file for a site without vegetation can be loaded
-without them, but not run.
-
-.. container:: rulebook-refs
-
-   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
-
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.conductance <siteproperties.conductance>` (11 settings)
 
 .. _validation-rule-traffic-rate-basis:
 

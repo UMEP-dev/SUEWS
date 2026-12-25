@@ -1295,6 +1295,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         verdict="cannot_run",
         yaml_path="sites[0].properties.conductance.g_max",
         applies_quiet=_QUIET_DEFAULT,
+        off=(_shift_sfr_to("paved", _VEGETATED_SURFACES),),
     ),
     "surface_inputs_present": RuleCaseSpec(
         reports=_run_in_memory(_set(("land_cover", "bldgs", "bldgh"), None, _props)),

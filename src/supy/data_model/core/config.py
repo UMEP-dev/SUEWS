@@ -3195,16 +3195,8 @@ class SUEWSConfig(DataModelBase):
         - a state export (``declared_only``) judges only the sites that declare
           the block the value belongs to.
 
-        Neither asks for the conductance of a site without vegetation. Once
-        loading refuses one of them, it names all that a run would refuse.
+        Once loading refuses one of them, it names all that a run would refuse.
         """
-
-        def has_vegetation(props: Any) -> bool:
-            cover = getattr(props, "land_cover", None)
-            return any(
-                self._active_surface_sfr(cover, name) is not None
-                for name in ("dectr", "evetr", "grass")
-            )
 
         def counts(finding: RuleFinding) -> bool:
             props = self.sites[finding.site_index].properties
@@ -3215,12 +3207,6 @@ class SUEWSConfig(DataModelBase):
             declared = block in getattr(props, "model_fields_set", ())
             if point_source:
                 return True
-            if (
-                finding.rule_id == "conductance_parameters_present"
-                and (declared_only or not at_handoff)
-                and not has_vegetation(props)
-            ):
-                return False
             if at_handoff:
                 return declared or not declared_only
             if finding.rule_id in {
@@ -3666,17 +3652,6 @@ class SUEWSConfig(DataModelBase):
         self.validate_site_required_fields()
         self.validate_snow_parameters()
         self.validate_surface_states()
-
-    @staticmethod
-    def _active_surface_sfr(land_cover: Any, surf_name: str) -> float | None:
-        """Return ``sfr`` of *surf_name* when it is a positive number, else None."""
-        surface = getattr(land_cover, surf_name, None)
-        if surface is None:
-            return None
-        sfr_val = _unwrap_value(getattr(surface, "sfr", None))
-        if not is_finite_real_number(sfr_val) or float(sfr_val) <= 0.0:
-            return None
-        return float(sfr_val)
 
     def _iter_snow_input_issues(self) -> list[dict[str, str]]:
         """Return the inputs an active snow scheme lacks, as the catalogue rules."""

@@ -360,11 +360,10 @@ class Conductance(DataModelBase):
         }
         cols = {("gridiv", "0"): grid_id}
         for param_name, value in scalar_params.items():
-            if value is not None:
-                val = value.value if isinstance(value, RefValue) else value
-            else:
-                val = 0.0
-            cols[(param_name, "0")] = val
+            val = value.value if isinstance(value, RefValue) else value
+            # A value that was left out stays missing: as 0 it would pass for a
+            # real value once the site is given vegetation.
+            cols[(param_name, "0")] = float("nan") if val is None else val
         return cols
 
     def to_df_state(self, grid_id: int) -> pd.DataFrame:
@@ -407,8 +406,11 @@ class Conductance(DataModelBase):
             "th": df.loc[grid_id, ("th", "0")],
         }
 
-        # Convert scalar parameters to RefValue
-        scalar_params = {key: RefValue(value) for key, value in scalar_params.items()}
+        # Convert scalar parameters to RefValue; NaN marks a value left out
+        scalar_params = {
+            key: None if pd.isna(value) else RefValue(value)
+            for key, value in scalar_params.items()
+        }
 
         return cls(**scalar_params)
 

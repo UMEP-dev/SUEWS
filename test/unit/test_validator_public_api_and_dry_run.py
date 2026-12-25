@@ -497,12 +497,14 @@ def test_dry_run_respects_science_fixes_continue_on_error_and_two_site_identity(
     import copy
 
     # 1. --continue-on-error controls whether downstream Phase B errors run after Phase A fails.
-    # Enable EHC (storage_heat=5) so vertical_layers.nlayer=4 is active in Phase C too,
-    # keeping Phase B's surface-fraction error distinct from Phase C's nlayer error.
+    # EHC (storage_heat=5) reads vertical_layers, so nlayer=4 is a structural error;
+    # the surface fraction is an error of the later scientific checks.
     bad_ab = _load_sample_dict()
     bad_ab["model"]["physics"]["storage_heat"] = {"value": "ehc"}
     bad_ab["sites"][0]["properties"]["vertical_layers"]["nlayer"] = {"value": 4}
     bad_ab["sites"][0]["properties"]["land_cover"]["paved"]["sfr"] = {"value": 0.99}
+    # Only the model check reports text where a number belongs.
+    bad_ab["sites"][0]["properties"]["n_buildings"] = {"value": "abc"}
     bad_ab_path = _write_yaml(tmp_path / "bad_ab.yml", bad_ab)
 
     stop_res = CliRunner().invoke(

@@ -138,9 +138,9 @@ OPTION_VALUES_REFUSED = {
     # SPARTACUS with buildings needs a facet-resolved storage heat method
     # (gh#1834), which the sample's storage_heat=1 does not satisfy; varying
     # one option at a time cannot satisfy the paired rule.
-    ("net_radiation", 1001): "SPARTACUS with buildings",
-    ("net_radiation", 1002): "SPARTACUS with buildings",
-    ("net_radiation", 1003): "SPARTACUS with buildings",
+    ("net_radiation", 1001): "with SPARTACUS when buildings are present",
+    ("net_radiation", 1002): "with SPARTACUS when buildings are present",
+    ("net_radiation", 1003): "with SPARTACUS when buildings are present",
     ("emissions", 0): "forcing column 'qf'",
     # STEBBS anthropogenic heat needs STEBBS storage heat, enabled STEBBS and
     # SPARTACUS; this sweep changes only emissions from the sample defaults.
@@ -152,7 +152,7 @@ OPTION_VALUES_REFUSED = {
     (
         "storage_heat",
         7,
-    ): "requires model.physics.net_radiation to be a SPARTACUS-Surface method",
+    ): "requires a SPARTACUS-Surface net_radiation option",
     # Observed soil moisture requires a soil_observation input block before the
     # forcing check runs, which the bundled sample does not carry.
     (

@@ -1429,7 +1429,7 @@ class TestFiveWayEntryPointNegativeParity:
     ):
         """``from_dict(sample minus land_cover)`` cannot slip into the Rust bridge.
 
-        With ``roughness_sublayer=2`` (sample default), ``_rsl_findings``
+        With ``roughness_sublayer=2`` (sample default), ``rsl_building_frontal_area``
         rejects the missing ``land_cover`` at parse time. With
         ``roughness_sublayer=0``, omitting ``land_cover`` bypasses
         ``_yaml_raw``-gated checks at parse time (so sparse metadata fixtures
@@ -2574,7 +2574,7 @@ class TestDfStateEngineYamlParityRatchet:
         """Booleans in DyOHM inputs are refused before Pydantic can coerce them.
 
         Lax float coercion would turn ``True``/``False`` into ``1.0``/``0.0``
-        before ``_validate_storage`` sees them, so the rejection has to hold at
+        before ``dyohm_storage_inputs`` sees them, so the rejection has to hold at
         ``SUEWSConfig.from_yaml`` and ``SUEWSSimulation.update_config`` too.
         """
         base = copy.deepcopy(compact_valid_dict)

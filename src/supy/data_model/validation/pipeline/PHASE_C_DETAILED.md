@@ -151,20 +151,9 @@ def validate_deciduous_porosity_ranges(self) -> "SUEWSConfig":
 - `pormin_dec < pormax_dec` (minimum < maximum porosity)
 - Applied to deciduous tree properties across all sites
 
-### 8. Building Layers Validation
+### 8. Site, Scheme and Layer Inputs
 
-```python
-@model_validator(mode="after")
-def validate_building_layers(self) -> "SUEWSConfig":
-    """Validate building layer consistency across all sites."""
-```
-
-**Function**: Building structure array consistency  
-**Validates**:
-- Building heights array: `nlayer+1` elements
-- Building fractions array: `nlayer` elements
-- Building scales array: `nlayer` elements
-- Roof/wall layer counts match `nlayer`
+`validate_site_required_fields` and `validate_scheme_gated_parameters` pass the current values to the rules in `SITE_RULES` and `SCHEME_INPUT_RULES` (`validation/model_judge.py`) and refuse what these refuse: a required site field that is missing, a value that a chosen scheme cannot use, and roof, wall and layer arrays that do not match `nlayer`. `suews validate` runs the same rules, so the conditions are stated only there. `validate_scheme_gated_parameters` then stores each accepted value in the form its field uses.
 
 ### 9. Surface States Validation
 
@@ -245,40 +234,20 @@ Phase C implements **conditional validation systems** that apply based on physic
 
 > **Important Behavior Change**: Conditional validation is now **disabled by default** unless physics parameters are explicitly configured by the user. This prevents unexpected validation failures from default physics values (e.g., `rslmethod` defaults to 2, which would otherwise trigger RSL validation). Conditional validation only applies when users explicitly set physics methods that require additional parameters.
 
-### 1. RSL Method Validation
+### 1. Schemes That Need Each Other, or Inputs Together
 
 ```python
-def _needs_rsl_validation(self) -> bool:
-    """Return True if RSL diagnostic method is explicitly enabled.
-    Only triggers validation if rslmethod == 2 AND the value was explicitly set
-    (not just the default value)."""
-    # Implementation checks both method value and explicit configuration
-    # Returns False by default to avoid triggering on default physics values
-
-def _rsl_findings(self, site: Site, site_index: int) -> list[RuleFinding]:
-    """If rslmethod==2, then for any site where bldgs.sfr > 0,
-    bldgs.faibldg must be set and non-null."""
+def _collect_conditional_findings(self, *, at_handoff: bool = False) -> list[RuleFinding]:
+    """Return what the catalogue refuses about the schemes chosen together."""
 ```
 
-- **Logic**: When `rslmethod == 2` and `bldgs.sfr > 0`, requires `bldgs.faibldg` to be set and non-null
+- **Logic**: Passes the current values to the rules in `SCHEME_RULES` (`validation/model_judge.py`) and returns what they refuse. `suews validate` runs the same rules, so the conditions are stated only there:
+  - `option_dependencies`: schemes that cannot be combined.
+  - `rsl_building_frontal_area`: `bldgs.faibldg` under the variable roughness sublayer method, where the user chose that method.
+  - `dyohm_storage_inputs`: building material layers and `lambda_c` under DyOHM storage heat.
+  - `spartacus_geometry`: layer boundaries, fractions, scales, and building and tree heights under SPARTACUS radiation.
 
-### 2. Storage Heat Method Validation
-
-```python
-def _needs_storage_validation(self) -> bool:
-    """Return True if DyOHM storage-heat method is explicitly enabled.
-    Only triggers validation if storageheatmethod is 6, 7, or 8 AND the value was explicitly set
-    (not just the default value)."""
-    # Implementation checks both method value and explicit configuration
-    # Returns False by default to avoid triggering on default physics values
-
-def _validate_storage(self, site: Site, site_index: int) -> List[str]:
-    """Validate DyOHM storage heat method parameters."""
-```
-
-- **Logic**: When `storageheatmethod` is 6, 7, or 8, requires `properties.lambda_c` to be set and non-null
-
-### 3. STEBBS Method Validation
+### 2. STEBBS Method Validation
 
 ```python
 def _stebbs_findings(self) -> list[RuleFinding]:
@@ -287,79 +256,9 @@ def _stebbs_findings(self) -> list[RuleFinding]:
 
 - **Logic**: When STEBBS is on, or an EHC scheme reads the STEBBS indoor air temperature, passes the current values to the rules in `STEBBS_MODEL_RULES` (`validation/catalogue/stebbs_rules.py`) and returns what they refuse. `suews validate` runs the same rules, so the conditions are stated only there.
 
-### 4. SPARTACUS Building Height Validation
-
-```python
-def _needs_spartacus_validation(self) -> bool:
-    """Return True if SPARTACUS is enabled (netradiationmethod == 1001, 1002, or 1003)."""
-    # Checks if SPARTACUS is selected as the radiation method (public or dev mode)
-    # Triggers additional building height validation when activated
-
-def _spartacus_building_height_findings(self, site: Site, site_index: int) -> list[RuleFinding]:
-    """
-    If SPARTACUS is enabled, enforce that bldgh and (if stebbsmethod==1) building_height do not exceed the domain top (height[nlayer]).
-    Returns one finding per problem.
-    """
-```
-
-**Logic**:  
-- When `netradiationmethod` is set to a SPARTACUS method (1001, 1002, or 1003), for every site in the configuration:
-  - The main building height (`bldgh`) from `land_cover.bldgs.bldgh` **must not exceed** the domain top height (`vertical_layers.height[nlayer+1]`).
-  - If `bldgh` exceeds the simulation domain top, an ACTION NEEDED report message is generated, and validation fails.
-
-
-- `_spartacus_layer_boundary_findings` checks the boundaries themselves: `vertical_layers.height` must start at 0, and each boundary must lie above the one before it. Until they do, no height is compared with the domain top.
-- `_spartacus_sfr_findings` also refuses an entry of `vertical_layers.veg_frac` below 0.
-- `_spartacus_layer_scale_findings` refuses a `building_scale` or `veg_scale` that is not above 0 in a layer whose `building_frac` or `veg_frac` is.
-
-### 5. SPARTACUS Surface Fraction Validation
-
-```python
-def _spartacus_sfr_findings(self, site: Site, site_index: int) -> list[RuleFinding]:
-    """
-    If SPARTACUS is enabled, check that:
-    - bldgs.sfr == building_frac[0]
-    - (evetr.sfr + dectr.sfr) == veg_frac[0]
-    Returns one finding per problem.
-    """
-```
-
-**Logic**
-
-When SPARTACUS is enabled (same condition as in `_needs_spartacus_validation`):
-
-For each site, Phase C:
-
-1. Reads land-cover surface fractions
-2. Reads SPARTACUS vertical-layer fractions from `vertical_layers`
-3. Performs consistency checks (only if arrays exist and have at least one element) 
-
-### 6. SPARTACUS vegetation structure validation
-
-```python
-def _spartacus_veg_dimensions_findings(self, site: Site, site_index: int) -> list[RuleFinding]:
-    """
-    Check that veg_scale and veg_frac are zero above the layer where max_tree falls.
-    max_tree = max(dectreeh, evetreeh)
-    The first layer where max_tree <= height[layer] (layer index 1..nlayer) is the tree layer.
-    All veg_scale and veg_frac entries above this layer (i.e., layer_index+1 to nlayer) must be zero.
-    """
-```
-
-**Logic**
-
-When SPARTACUS is enabled (i.e., `netradiationmethod` is set to 1001, 1002, or 1003), Phase C performs a vegetation structure consistency check for each site:
-
-1. Determines the maximum tree height (`max_tree`) as the greater of `dectreeh` and `evetreeh` from the land cover properties.
-2. Identifies the first vertical layer index (`tree_layer_index`) where `max_tree` is less than or equal to the corresponding domain top height (`vertical_layers.height[layer]`).
-3. For all layers from `tree_layer_index` onward (i.e., from `tree_layer_index` to `nlayer - 1`), both `veg_scale` and `veg_frac` arrays must be zero.
-4. If any value in `veg_scale` or `veg_frac` above the tree layer is nonzero, an ACTION NEEDED report message is generated and validation fails.
-
-This ensures that vegetation is not present above the physical height of the tallest trees.
-
 ### Orchestration Pattern
 
-`_collect_conditional_findings()` asks the STEBBS rules once for the whole configuration, asks each `_needs_...` method once, then runs the checks that are needed on every site and returns all their findings together. `_validate_conditional_parameters()` returns the messages of those findings.
+`_collect_conditional_findings()` asks the STEBBS rules and the rules in `SCHEME_RULES` once for the whole configuration and returns all their findings together. `_validate_conditional_parameters()` returns the messages of those findings.
 
 ## SUEWS-Specific Field Validators
 

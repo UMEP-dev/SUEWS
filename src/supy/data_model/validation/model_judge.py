@@ -22,6 +22,7 @@ from pydantic import BaseModel
 
 from ..core.field_errors import RuleFinding
 from ..core.hydro import StorageDrainParams
+from ..core.surface import VerticalLayers
 from ..core.type import RefValue
 from .catalogue import RulesRegistry, ValidationContext, ValidationResult
 from .pipeline.document import deep_freeze
@@ -43,6 +44,23 @@ SCHEDULE_RULES = (
 )
 #: What it asks about nulls, and about irrigation inputs without a default.
 SCHEME_NULL_RULES = ("active_scheme_nulls", "irrigation_engine_inputs_present")
+#: What it asks about the fields that every site must have.
+SITE_RULES = ("geographic", "site_required_scheme_fields", "roughness_length_order")
+#: What it asks about the inputs that the chosen schemes need together.
+SCHEME_RULES = (
+    "option_dependencies",
+    "rsl_building_frontal_area",
+    "dyohm_storage_inputs",
+    "spartacus_geometry",
+)
+#: What it asks about each value that a scheme reads.
+SCHEME_INPUT_RULES = (
+    "physics_scheme_fields_present",
+    "spartacus_inputs_present",
+    "vertical_layer_dimensions",
+    "site_scheme_scalars_present",
+    "anthropogenic_emission_inputs_present",
+)
 
 _INTERVALS = ("model.control.tstep", "model.control.output.freq")
 _REMOVED = "was removed from the configuration"
@@ -84,11 +102,14 @@ def _kinds(owner: type[BaseModel], name: str) -> frozenset[Any]:
 
 def _block_fault(value: Any, kinds: frozenset[Any]) -> str | None:
     """Return what is wrong with *value* where a block of settings belongs."""
-    if (value is None and NoneType in kinds) or isinstance(value, (list, tuple)):
+    if (value is None and NoneType in kinds) or isinstance(value, list):
         return None  # `_LiveDocument` looks at a list
     if isinstance(value, BaseModel) and not isinstance(value, RefValue):
         return None
-    return f"must be a block of settings, got a {type(value).__name__}"
+    wanted = (
+        "list" if any(get_origin(k) is list for k in kinds) else "block of settings"
+    )
+    return f"must be a {wanted}, got a {type(value).__name__}"
 
 
 def _value_fault(value: Any, kinds: frozenset[Any]) -> str | None:
@@ -119,6 +140,13 @@ def _fault(owner: BaseModel, name: str, *, is_block: bool) -> str | None:
         return _REMOVED
     judge = _block_fault if is_block else _value_fault
     return judge(owner.__dict__[name], _kinds(type(owner), name))
+
+
+def _holds_null(owner: BaseModel, name: str) -> bool:
+    """Return whether *owner* has a null value in *name*, a field that takes one."""
+    return isinstance(getattr(owner, name, None), RefValue) and RefValue in _kinds(
+        type(owner), name
+    )
 
 
 @dataclass
@@ -171,18 +199,28 @@ class _LiveDocument:
         for name, sub in wanted.items():
             place = f"{path}.{name}".lstrip(".")
             block[name] = self.read(getattr(value, name, None), sub, place)
+            if block[name] is None and _holds_null(value, name):
+                block[name] = {"value": None}  # as in a file: not a missing field
             fault = _fault(value, name, is_block=bool(sub))
             if fault is not None:
                 self.unreadable[place] = fault
+        if isinstance(value, VerticalLayers) and "veg_ext" in block:
+            block["veg_ext"] = self.read(value.veg_ext_by_layer(), {}, path)
         return block
+
+
+def model_context(
+    config: "SUEWSConfig", rule_ids: Collection[str], live: _LiveDocument | None = None
+) -> ValidationContext:
+    """Return the live values that the rules *rule_ids* read in *config*."""
+    document = (live or _LiveDocument()).read(config, _wanted_fields(rule_ids))
+    return ValidationContext(document, model=config)
 
 
 def _ask(config: "SUEWSConfig", rule_ids: Collection[str]) -> tuple[Any, Any, Any]:
     """Return what *rule_ids* say, the record of each, and the document they read."""
     live = _LiveDocument()
-    context = ValidationContext(
-        live.read(config, _wanted_fields(rule_ids)), model=config
-    )
+    context = model_context(config, rule_ids, live)
     results, records = RulesRegistry(rule_ids=rule_ids).run_validation_with_records(
         context
     )
@@ -265,7 +303,13 @@ def judge_model(
     report check that.
     """
     results, records, live = _ask(config, rule_ids)
-    refused = [r for r in results if r.status == "ERROR"]
+    refused = [
+        r
+        for r in results
+        if r.status == "ERROR"
+        # Text in a setting that nothing reads is kept until something does.
+        and (r.rule_id != "invalid_field_value" or _is_read(config, _place(r)))
+    ]
     findings = [_finding(r) for r in refused]
     if at_handoff:
         named = {_place(r) for r in refused}

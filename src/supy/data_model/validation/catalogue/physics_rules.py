@@ -49,7 +49,6 @@ from ..rules.hard_invariants import (
     check_dyohm_lambda_c_positive,
     check_dyohm_layers,
     check_dyohm_ratio,
-    check_dyohm_storage_inputs,
     check_dyohm_storage_net_radiation,
     check_physics_scheme_fields,
     check_roughness_element_morphology,
@@ -89,7 +88,7 @@ def validate_spartacus_dependencies(
 
     Delegates the decision to
     ``validation.rules.hard_invariants.check_spartacus_storage_heat`` so
-    ``SUEWSConfig`` and Phase B share one authoritative rule.
+    loading and the report share one authoritative rule.
     """
     net_code = _method_code(netradiationmethod, "net_radiation")
     storage_code = _method_code(storageheatmethod, "storage_heat")
@@ -101,7 +100,6 @@ def validate_spartacus_dependencies(
         net_code,
         storage_code,
         bldgs_present=bldgs_present,
-        check_stebbs_for_method_7=False,
     )
     if violations:
         return [ValidationResult.from_violation(v) for v in violations]
@@ -502,7 +500,7 @@ def validate_storageheatmethod_dependencies(
                         "StorageHeatMethod=7 uses STEBBS storage heat and "
                         "requires STEBBS to be enabled."
                     ),
-                    suggested_value="Set model.physics.stebbs.enabled=true with parameters default or provided.",
+                    suggested_value="Set model.physics.stebbs.enabled=true.",
                 )
             )
         else:
@@ -526,7 +524,7 @@ def validate_stebbs_qf_dependency(
 
     Delegates the decision to
     ``validation.rules.hard_invariants.check_stebbs_qf_coupling`` so
-    ``SUEWSConfig`` and Phase B share one authoritative rule (gh#2373).
+    loading and the report share one authoritative rule (gh#2373).
     """
     emissions_code = _method_code(emissionsmethod, "emissions")
     if emissions_code != 7:
@@ -812,6 +810,10 @@ def validate_rsl_building_frontal_area(context) -> list[ValidationResult]:
     view = getattr(context, "view", None) or TypedConfigView.from_mapping(
         context.yaml_data
     )
+    if context.model is not None and "roughness_sublayer" not in getattr(
+        context.model.model.physics, "model_fields_set", ()
+    ):
+        return []  # the default of the model, which its user did not choose
     rsl_code = _explicit_physics_code(view, "roughness_sublayer")
     results: list[ValidationResult] = []
     for site in view.sites:

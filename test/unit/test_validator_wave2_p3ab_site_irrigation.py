@@ -107,13 +107,11 @@ def _active_irrigation(data: dict[str, Any]) -> None:
 def test_required_field_kernel_reports_missing_and_valueless_fields():
     required = site_required_field_names(
         roughness_in_active=True,
-        spartacus_active=False,
-        vertical_layers_active=False,
         non_water_active=True,
         runoff_to_water_active=False,
     )
     assert {"z0m_in", "zdm_in", "pipecapacity", "irrigation"} <= set(required)
-    assert "spartacus" not in required
+    assert "runofftowater" not in required
     states = dict.fromkeys(required, FIELD_PRESENT)
     states["irrigation"] = FIELD_MISSING
     states["z0m_in"] = FIELD_NO_VALUE

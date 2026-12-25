@@ -66,7 +66,7 @@ class StructuredRuleError(ValueError):
         rendered = (
             message
             if message is not None
-            else separator.join(item.message for item in self.findings)
+            else separator.join(dict.fromkeys(item.message for item in self.findings))
         )
         super().__init__(rendered)
 

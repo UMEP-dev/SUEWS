@@ -131,8 +131,6 @@ SITE_BASE_REQUIRED_FIELDS: tuple[str, ...] = (
 def site_required_field_names(
     *,
     roughness_in_active: bool,
-    spartacus_active: bool,
-    vertical_layers_active: bool,
     non_water_active: bool,
     runoff_to_water_active: bool,
 ) -> list[str]:
@@ -143,10 +141,6 @@ def site_required_field_names(
     roughness_in_active : bool
         ``z0m_in`` and ``zdm_in`` are read (fixed momentum roughness, or a
         roughness sublayer method other than HF08).
-    spartacus_active : bool
-        ``net_radiation`` selects SPARTACUS.
-    vertical_layers_active : bool
-        EHC storage heat or SPARTACUS reads ``vertical_layers``.
     non_water_active : bool
         A non-water surface has a positive fraction.
     runoff_to_water_active : bool
@@ -160,10 +154,6 @@ def site_required_field_names(
     names = list(SITE_BASE_REQUIRED_FIELDS)
     if roughness_in_active:
         names.extend(["z0m_in", "zdm_in"])
-    if spartacus_active:
-        names.append("spartacus")
-    if vertical_layers_active:
-        names.append("vertical_layers")
     if non_water_active:
         names.append("pipecapacity")
     if runoff_to_water_active:

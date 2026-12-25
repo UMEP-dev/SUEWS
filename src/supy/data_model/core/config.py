@@ -8,6 +8,7 @@ from .df_column_renames import ANOHM_COLUMNS
 from contextlib import contextmanager
 from contextvars import ContextVar
 import math
+from dataclasses import replace
 from collections.abc import Iterable, Mapping, Sequence
 from typing import (
     List,
@@ -35,6 +36,7 @@ import pandas as pd
 import yaml
 import csv
 import os
+import re
 from pathlib import Path
 import warnings
 
@@ -130,20 +132,13 @@ from .type import (
     resolve_stebbs_shared_temp_fields,
     resolve_storage_heat_code,
     site_non_water_active,
-    site_rsl_may_run,
-    site_runoff_to_water_active,
 )
 from .state import SOILSTORE_DRY_START_MM, validate_sdd_id
 
 from ..validation.core.yaml_helpers import unwrap_value as _unwrap_value
 from ..validation.required_fields import (
-    BUILDING_PRESENT_SFR_TOL,
-    DYOHM_BUILDING_LAYERS_REQUIRED,
-    DYOHM_BUILDING_METHODS,
-    EHC_STORAGE_HEAT_METHOD,
     LAND_COVER_SURFACES,
     NON_WATER_SURFACES,
-    RSL_VARIABLE_BLDGS_REQUIRED,
     SPARTACUS_BUILDING_STORAGE_METHODS,
     SPARTACUS_OBSERVED_STORAGE_METHOD,
 )
@@ -151,26 +146,14 @@ from .field_errors import RuleFinding, StructuredRuleError, pydantic_message
 from .physics_written import refuse_numeric_option_codes, respell_options
 from ..validation.applicability import inspect_switches
 from ..validation.read_conditions import absent_field_code
-from ..validation.rules import spartacus_ehc_kernels as layer_checks
-from ..validation.rules.facet_water_kernels import FACET_WATER_FIELDS
 from ..validation.rules.advisory import check_observed_ldown_sample_forcing
 from ..validation.rules.emissions import (
     DAYS,
-    FRACTIONS,
     PROFILES,
-    emission_error_code,
-    emission_errors,
-    profile_finiteness,
 )
 from ..validation.rules.hard_invariants import (
     CRITICAL_PHYSICS_NULL,
-    RSL_VARIABLE_METHOD,
-    check_dyohm_lambda_c_positive,
-    check_dyohm_storage_inputs,
-    check_dyohm_storage_net_radiation,
     check_land_cover_fraction_sum,
-    check_physics_scheme_fields,
-    check_rsl_building_frontal_area,
     critical_physics_null_message,
     find_critical_physics_nulls,
     finite_float,
@@ -186,31 +169,25 @@ from ..validation.rules.land_cover_kernels import (
     check_zero_soil_depth,
     initial_vegetation_albedo,
 )
-from ..validation.rules.site_kernels import (
-    FIELD_MISSING,
-    FIELD_NO_VALUE,
-    check_roughness_length_order,
-    check_site_required_fields,
-    check_site_scheme_scalars,
-    site_missing_properties_message,
-    site_required_field_names,
-    site_scheme_scalar_activity,
-    site_scheme_scalar_code,
-)
 
 from datetime import datetime
 import pytz
 
 
+#: Endings of the paths of roof, wall and surface inputs that have a default.
+_FACET_INPUTS_WITH_DEFAULT = ("initial_states", ".temperature", ".thermal_layers")
+
+
 def _issue_from_finding(finding: RuleFinding) -> dict[str, str]:
     """Convert a catalogue finding into the ``{path, param, error_text}`` form."""
     site = f"sites[{finding.site_index or 0}]"
-    field = finding.path.removeprefix(f"{site}.properties.")
-    parent, _, param = field.rpartition(".")
+    field = finding.path.removeprefix(f"{site}.").removeprefix("properties.")
+    block, _, param = finding.path.removeprefix(f"{site}.").rpartition(".")
+    block = re.sub(r"\[(\d+)\]", r".\1", block)
     return {
         "error_text": finding.message,
         "code": finding.code,
-        "path": "/".join([site, "properties", *filter(None, parent.split("."))]),
+        "path": "/".join([site, *filter(None, block.split("."))]),
         "param": param,
         "message": finding.message,
         "fix": finding.fix or f"Supply a finite value for {field}",
@@ -338,104 +315,6 @@ class ConditionalValidationWarning(UserWarning):
 def _attr_value(field: Any) -> Any:
     """Return ``field.value`` when the field wraps a value, else ``field``."""
     return getattr(field, "value", field)
-
-
-def _layer_site(site: Site, index: int) -> layer_checks.LayerSite:
-    """Project live fields without serialising away inactive or edited values."""
-
-    def project(obj, fields):
-        if obj is None:
-            return None
-        return {
-            key: _unwrap_value(getattr(obj, key)) for key in fields if hasattr(obj, key)
-        }
-
-    def material(obj):
-        return project(getattr(obj, "thermal_layers", None), ("dz", "k", "rho_cp"))
-
-    props = getattr(site, "properties", None)
-    vl = getattr(props, "vertical_layers", None)
-    vertical = project(
-        vl,
-        (
-            *VerticalLayers._VL_INT_FIELDS,
-            *VerticalLayers._VL_GEOMETRY_LIST_FIELDS,
-            *VerticalLayers._VL_VEG_LIST_FIELDS,
-        ),
-    )
-    if isinstance(vl, VerticalLayers):
-        vertical["veg_ext"] = _unwrap_value(vl.veg_ext_by_layer())
-    if vertical is not None:
-        for kind in layer_checks.FACETS:
-            facets = getattr(vl, kind, None)
-            vertical[kind] = (
-                [
-                    {
-                        **project(
-                            facet,
-                            (
-                                *BuildingLayer._FACET_SPARTACUS_SCALAR_FIELDS,
-                                "soil_store_capacity",
-                            ),
-                        ),
-                        "thermal_layers": material(facet),
-                    }
-                    if facet is not None
-                    else None
-                    for facet in facets
-                ]
-                if isinstance(facets, list)
-                else facets
-            )
-    cover = getattr(props, "land_cover", None)
-    initial = getattr(site, "initial_states", None)
-    state_fields = ("temperature", "tsfc", "tin")
-    states = {}
-    surfaces = {}
-    for key in LAND_COVER_SURFACES:
-        surface = getattr(cover, key, None)
-        if surface is not None:
-            surfaces[key] = {
-                **project(
-                    surface,
-                    (
-                        "sfr",
-                        "bldgh",
-                        "height_deciduous_tree",
-                        "height_evergreen_tree",
-                        *FACET_WATER_FIELDS,
-                    ),
-                ),
-                "thermal_layers": material(surface),
-            }
-        if (state := getattr(initial, key, None)) is not None:
-            states[key] = project(state, state_fields)
-    for kind in layer_checks.FACETS:
-        values = getattr(initial, kind, None)
-        states[kind] = (
-            [project(state, state_fields) for state in values]
-            if isinstance(values, list)
-            else values
-        )
-    return layer_checks.LayerSite(
-        index,
-        getattr(site, "name", f"Site {index}"),
-        {
-            "vertical_layers": vertical,
-            "land_cover": surfaces,
-            "building_archetype": project(
-                getattr(props, "building_archetype", None), ("archetype_height",)
-            ),
-            "spartacus": project(
-                getattr(props, "spartacus", None),
-                (
-                    *SPARTACUSParams._SPARTACUS_INT_FIELDS,
-                    *SPARTACUSParams._SPARTACUS_FLOAT_FIELDS,
-                ),
-            ),
-        },
-        states if initial is not None else None,
-    )
 
 
 def _is_valid_layer_array(field) -> bool:
@@ -1844,130 +1723,23 @@ class SUEWSConfig(DataModelBase):
 
     @model_validator(mode="after")
     def validate_site_required_fields(self) -> "SUEWSConfig":
+        """Refuse a site without an input that the model needs from every site.
+
+        These are its coordinates, its other fields and blocks without a usable
+        default, and an order of roughness length and displacement height that
+        the model can use. The catalogue decides which of them are needed.
         """
-        Validate that all sites have required fields with valid values.
+        # Lazy: the catalogue imports the data model.
+        from ..validation.model_judge import SITE_RULES, judge_model
 
-        This validator ensures that each site in the configuration has all critical
-        required fields present and valid. It checks for the presence of essential
-        site properties, validates RefValue wrappers, and enforces physical constraints.
-
-        Parameters
-        ----------
-        self : SUEWSConfig
-            The SUEWSConfig instance being validated.
-
-        Returns
-        -------
-        SUEWSConfig
-            The validated SUEWSConfig instance.
-
-        Raises
-        ------
-        ValueError
-            If any required field is missing or invalid, or if physical constraints are violated.
-
-        Notes
-        -----
-        - Required fields include: lat, lng, alt, timezone, surfacearea, z, z0m_in, zdm_in,
-          pipecapacity, runofftowater, lumps, spartacus, conductance,
-          irrigation, anthropogenic_emissions, land_cover, vertical_layers.
-          ``snow`` is checked by the catalogue rule ``snow_block_present``.
-        - RefValue wrappers are unwrapped to check for None values.
-        - Enforces z0m_in < zdm_in physical constraint.
-        """
-        from .type import RefValue  # Import here to avoid circular import
-
-        findings: list[RuleFinding] = []
-
-        physics = getattr(getattr(self, "model", None), "physics", None)
-        sh_code = resolve_storage_heat_code(physics)
-        nrad_code = resolve_net_radiation_code(physics)
-        mom_code = resolve_roughness_mom_code(physics)
-        rsl_code = resolve_rsl_code(physics)
-
-        spartacus_active = is_spartacus_active_for_net_radiation(nrad_code)
-        vertical_layers_active = is_vertical_layers_active(sh_code, nrad_code)
-        roughness_in_active = is_roughness_in_active(mom_code, rsl_code)
-
-        # `conductance` stays unconditionally required because Fortran
-        # `update_debug_info` (`suews_ctrl_driver.f95`) and `SurfaceResistance`
-        # (`suews_phys_resist.f95`) as well as Rust `apply_conductance_overrides`
-        # (`yaml_config.rs`) read it regardless of vegetation fraction. The
-        # field list and the findings come from the kernel the catalogue rule
-        # `site_required_scheme_fields` shares.
-        for i, site in enumerate(self.sites):
-            if not site.properties:
-                findings.append(
-                    RuleFinding(
-                        rule_id="site_required_scheme_fields",
-                        code=absent_field_code(f"sites[{i}].properties"),
-                        message=site_missing_properties_message(
-                            i, getattr(site, "name", "unnamed")
-                        ),
-                        path=f"sites[{i}].properties",
-                        site_index=i,
-                    )
-                )
-                continue
-
-            site_name = getattr(site, "name", f"Site {i}")
-            lc = getattr(site.properties, "land_cover", None)
-            site_required_fields = site_required_field_names(
-                roughness_in_active=roughness_in_active,
-                spartacus_active=spartacus_active,
-                vertical_layers_active=vertical_layers_active,
-                non_water_active=site_non_water_active(lc),
-                runoff_to_water_active=site_runoff_to_water_active(lc),
-            )
-            states: dict[str, str] = {}
-            for field in site_required_fields:
-                value = getattr(site.properties, field, None)
-                if value is None:
-                    states[field] = FIELD_MISSING
-                elif isinstance(value, RefValue) and value.value is None:
-                    states[field] = FIELD_NO_VALUE
-            missing_fields = [f for f in site_required_fields if f in states]
-            for field, msg in zip(
-                missing_fields,
-                check_site_required_fields(states, site_required_fields, site_name),
-                strict=False,
-            ):
-                findings.append(
-                    RuleFinding(
-                        rule_id="site_required_scheme_fields",
-                        code=absent_field_code(f"sites[{i}].properties.{field}"),
-                        message=msg,
-                        path=f"sites[{i}].properties.{field}",
-                        site_index=i,
-                    )
-                )
-
-            # Physical ordering, only where z0m_in/zdm_in are consumed
-            # (shared with the catalogue rule `roughness_length_order`).
-            if (
-                roughness_in_active
-                and site.properties.z0m_in is not None
-                and site.properties.zdm_in is not None
-            ):
-                finding = check_roughness_length_order(
-                    _unwrap_value(site.properties.z0m_in),
-                    _unwrap_value(site.properties.zdm_in),
-                    site_name,
-                )
-                if finding is not None:
-                    findings.append(
-                        RuleFinding(
-                            rule_id="roughness_length_order",
-                            code="value.wrong_order",
-                            message=finding,
-                            path=f"sites[{i}].properties.z0m_in",
-                            site_index=i,
-                        )
-                    )
-
+        findings = [
+            replace(finding, message=self._message_with_site(finding))
+            for finding in judge_model(self, SITE_RULES)
+            # `_schedule_findings` names coordinates that are out of range.
+            if finding.rule_id != "geographic" or finding.code == "field.missing"
+        ]
         if findings:
             raise StructuredRuleError(findings, separator="; ")
-
         return self
 
     @model_validator(mode="after")
@@ -2519,9 +2291,6 @@ class SUEWSConfig(DataModelBase):
         sh_code = resolve_storage_heat_code(physics)
         ehc_coupling = resolve_ehc_coupling_code(physics)
         nrad_code = resolve_net_radiation_code(physics)
-        em_code = resolve_emissions_code(physics)
-        mom_code = resolve_roughness_mom_code(physics)
-        rsl_code = resolve_rsl_code(physics)
 
         ehc_active = sh_code is None or sh_code == 5
         ehc_implicit_active = ehc_active and (
@@ -2529,13 +2298,32 @@ class SUEWSConfig(DataModelBase):
         )
         ohm_active = is_ohm_inc_qf_read(sh_code)
         spartacus_active = is_spartacus_active_for_net_radiation(nrad_code)
-        vl_active = is_vertical_layers_active(sh_code, nrad_code)
-        emissions_active = is_anthropogenic_emissions_active(em_code)
-        roughness_in_active = is_roughness_in_active(mom_code, rsl_code)
-        lambda_c_active = is_lambda_c_active(sh_code)
         air_temperatures_read = resolve_site_air_temperature_fields(physics)
 
-        findings: list[RuleFinding] = []
+        # Set while unread, a numeric string is kept; it becomes a number once a
+        # scheme reads the field.
+        for site in self.sites:
+            props = getattr(site, "properties", None)
+            for name in air_temperatures_read if props is not None else ():
+                raw = getattr(props, name, None)
+                if isinstance(_unwrap_value(raw), str):
+                    ok, normalised = normalise_inactive_stebbs_scalar(raw)
+                    if ok and not isinstance(_unwrap_value(normalised), str):
+                        setattr(props, name, normalised)
+
+        # Lazy: the catalogue imports the data model.
+        from ..validation.model_judge import SCHEME_INPUT_RULES, judge_model
+
+        facet_rule = "ehc_facet_inputs_present"
+        findings = [
+            finding
+            for finding in judge_model(self, (*SCHEME_INPUT_RULES, facet_rule))
+            # Material and soil values without a default may be filled in later:
+            # `_iter_critical_null_site_param_issues` asks for them.
+            if finding.rule_id != facet_rule
+            or (finding.path or "").endswith(_FACET_INPUTS_WITH_DEFAULT)
+        ]
+        refused = {finding.path for finding in findings}
 
         # 1. ModelPhysics scheme-gated fields (ohm_inc_qf + EHC controls/resistances)
         if isinstance(physics, ModelPhysics):
@@ -2549,20 +2337,7 @@ class SUEWSConfig(DataModelBase):
             }
             for field_name in ModelPhysics._SCHEME_GATED_PHYSICS_FIELDS:
                 raw = getattr(physics, field_name, None)
-                refusals = check_physics_scheme_fields(
-                    {field_name: _unwrap_value(raw)},
-                    {field_name: phys_active_map[field_name]},
-                )
-                for v in refusals:
-                    findings.append(
-                        RuleFinding(
-                            rule_id="physics_scheme_fields_present",
-                            code=v.code,
-                            message=v.message,
-                            path=v.parameter or f"model.physics.{field_name}",
-                        )
-                    )
-                if refusals or not phys_active_map[field_name]:
+                if f"model.physics.{field_name}" in refused or not phys_active_map[field_name]:
                     continue
                 t_ohm = _OHM_ACTIVE_CONTEXT.set(True)
                 t_ehc = _EHC_ACTIVE_CONTEXT.set(True)
@@ -2610,37 +2385,9 @@ class SUEWSConfig(DataModelBase):
 
         for i, site in enumerate(self.sites):
             site_name = getattr(site, "name", f"Site {i}")
-            props = getattr(site, "properties", None)
-            inputs = _layer_site(site, i)
-            for f in layer_checks.temperatures(
-                inputs, ehc=ehc_active, spartacus=spartacus_active
-            ):
-                findings.append(
-                    RuleFinding(
-                        rule_id="ehc_facet_inputs_present",
-                        code=f.code,
-                        message=f.message,
-                        path=f"sites[{i}].{f.path}" if f.path else f"sites[{i}].initial_states",
-                        site_index=i,
-                    )
-                )
-            if props is None:
-                continue
-
-            lc = getattr(props, "land_cover", None)
-
-            sp = getattr(props, "spartacus", None)
-            refusals = layer_checks.spartacus_inputs(inputs, active=spartacus_active)
-            for f in refusals:
-                findings.append(
-                    RuleFinding(
-                        rule_id="spartacus_inputs_present",
-                        code=f.code,
-                        message=f.message,
-                        path=f"sites[{i}].{f.path}" if f.path else f"sites[{i}].properties.spartacus",
-                        site_index=i,
-                    )
-                )
+            sp = getattr(getattr(site, "properties", None), "spartacus", None)
+            block = f"sites[{i}].properties.spartacus"
+            refusals = any((path or "").startswith(block) for path in refused)
             # Rebind live wrappers after a successful activation.
             if spartacus_active and isinstance(sp, SPARTACUSParams) and not refusals:
                 sp_payload = {
@@ -2687,108 +2434,6 @@ class SUEWSConfig(DataModelBase):
                             object.__setattr__(sp, fname, coerced)
                 finally:
                     _SPARTACUS_ACTIVE_CONTEXT.reset(t_sp)
-            for f in layer_checks.layer_inputs(
-                inputs, active=vl_active, spartacus=spartacus_active
-            ):
-                findings.append(
-                    RuleFinding(
-                        rule_id="vertical_layer_dimensions",
-                        code=f.code,
-                        message=f.message,
-                        path=f"sites[{i}].{f.path}" if f.path else f"sites[{i}].properties.vertical_layers",
-                        site_index=i,
-                    )
-                )
-            if ehc_active and spartacus_active:
-                for f in layer_checks.facet_materials(inputs):
-                    findings.append(
-                        RuleFinding(
-                            rule_id="ehc_facet_inputs_present",
-                            code=f.code,
-                            message=f.message,
-                            path=f"sites[{i}].{f.path}" if f.path else f"sites[{i}].properties.vertical_layers",
-                            site_index=i,
-                        )
-                    )
-
-            # 5. SiteProperties scheme-gated scalars (kernel shared with the
-            # catalogue rule `site_scheme_scalars_present`)
-            non_water_on = site_non_water_active(lc)
-            scalar_active = site_scheme_scalar_activity(
-                roughness_in_active=roughness_in_active,
-                lambda_c_active=lambda_c_active,
-                air_temperatures_read=air_temperatures_read,
-                non_water_active=non_water_on,
-                runoff_to_water_active=site_runoff_to_water_active(lc),
-                rsl_may_run=site_rsl_may_run(rsl_code, lc),
-            )
-            for fname in SITE_AIR_TEMPERATURE_FIELDS:
-                # Set while unread, a numeric string is kept; it becomes a
-                # number once a scheme reads the field.
-                raw = getattr(props, fname, None)
-                if scalar_active[fname] and isinstance(_unwrap_value(raw), str):
-                    ok, normalised = normalise_inactive_stebbs_scalar(raw)
-                    if ok and not isinstance(_unwrap_value(normalised), str):
-                        setattr(props, fname, normalised)
-            scalar_values = {
-                fname: _unwrap_value(getattr(props, fname, None))
-                for fname in scalar_active
-            }
-            for fname, active in scalar_active.items():
-                for msg in check_site_scheme_scalars(
-                    {fname: scalar_values[fname]}, {fname: active}, site_name
-                ):
-                    findings.append(
-                        RuleFinding(
-                            rule_id="site_scheme_scalars_present",
-                            code=site_scheme_scalar_code(fname, scalar_values[fname]),
-                            message=msg,
-                            path=f"sites[{i}].properties.{fname}",
-                            site_index=i,
-                        )
-                    )
-
-            # 6. Anthropogenic heat and CO2 scalars.
-            anthro = getattr(props, "anthropogenic_emissions", None)
-            if isinstance(anthro, AnthropogenicEmissions):
-                heat = getattr(anthro, "heat", None)
-                co2 = getattr(anthro, "co2", None)
-                heat_values = (
-                    {"popdensnighttime": _unwrap_value(heat.popdensnighttime)}
-                    if isinstance(heat, AnthropogenicHeat) else None
-                )
-                co2_values = (
-                    {k: _unwrap_value(getattr(co2, k, None)) for k in FRACTIONS}
-                    if isinstance(co2, CO2Params) else None
-                )
-                for key, msg in emission_errors(
-                    site_name, heat_values, co2_values, active=emissions_active
-                ).items():
-                    findings.append(
-                        RuleFinding(
-                            rule_id="anthropogenic_emission_inputs_present",
-                            code=emission_error_code(key, heat_values, co2_values),
-                            message=msg,
-                            path=f"sites[{i}].properties.anthropogenic_emissions.{key}",
-                            site_index=i,
-                        )
-                    )
-
-            # Profiles from parts 6-8 must be finite even when inactive.
-            for name, _, days in self._hourly_profiles(props):
-                # `hourly_profile_complete` judges those of snow and irrigation.
-                if not name.startswith("anthropogenic_emissions."):
-                    continue
-                for msg in profile_finiteness(days, f"{site_name}: {name}"):
-                    findings.append(
-                        RuleFinding(
-                            rule_id="anthropogenic_emission_inputs_present",
-                            code="value.not_finite",
-                            message=msg,
-                            path=f"sites[{i}].properties.{name}",
-                            site_index=i,
-                        )
-                    )
 
         if findings:
             raise StructuredRuleError(findings, separator="; ")
@@ -3512,456 +3157,68 @@ class SUEWSConfig(DataModelBase):
 
         return judge_model(self, STEBBS_MODEL_RULES)
 
-    def _needs_rsl_validation(self) -> bool:
+    def _collect_conditional_findings(
+        self, *, at_handoff: bool = False
+    ) -> list[RuleFinding]:
+        """Return what the catalogue refuses about the schemes chosen together.
+
+        These are the inputs of STEBBS, DyOHM and the variable roughness
+        sublayer, the layers SPARTACUS reads, and schemes that cannot be combined.
         """
-        Determine if the RSL method is explicitly enabled.
+        # Lazy: the catalogue imports the data model.
+        from ..validation.model_judge import SCHEME_RULES, judge_model, model_context
+        from ..validation.rules.hard_invariants import STEBBS_QF_EMISSIONS_METHOD
 
-        Returns
-        -------
-        bool
-            True if `rsl_method` is set to 2 and was explicitly configured by the user,
-            False otherwise.
-
-        Notes
-        -----
-        - Validation is only triggered if `rsl_method == 2` AND the value was explicitly set
-          (not just the default value).
-        - Uses Pydantic's `model_fields_set` to distinguish user-provided values from defaults.
-        """
-        if not hasattr(self.model, "physics") or not hasattr(
-            self.model.physics, "roughness_sublayer"
-        ):
-            return False
-
-        rm = self.model.physics.roughness_sublayer
-        method = getattr(rm, "value", rm)
-        try:
-            method = int(method)
-        except (TypeError, ValueError):
-            pass
-
-        # Only validate if method == 2 AND it was explicitly set
-        if method == 2:
-            return self._is_physics_explicitly_configured("roughness_sublayer")
-        return False
-
-    def _rsl_findings(self, site: Site, site_index: int) -> list[RuleFinding]:
-        props = getattr(site, "properties", None)
-        if not props or not hasattr(props, "land_cover") or not props.land_cover:
-            return []
-
-        bldgs = getattr(props.land_cover, "bldgs", None)
-        if not bldgs or not hasattr(bldgs, "sfr") or bldgs.sfr is None:
-            return []
-
-        # The caller (``_needs_rsl_validation``) has already gated on rsl 2.
-        violations = check_rsl_building_frontal_area(
-            RSL_VARIABLE_METHOD,
-            getattr(bldgs.sfr, "value", bldgs.sfr),
-            {
-                field_name: _attr_value(getattr(bldgs, field_name, None))
-                for field_name in RSL_VARIABLE_BLDGS_REQUIRED
-            },
-            site_name=getattr(site, "name", f"Site {site_index}"),
-            site_index=site_index,
-        )
-        return [
-            RuleFinding(
-                rule_id="rsl_building_frontal_area",
-                code=v.code,
-                message=v.message,
-                path=v.parameter,
-                site_index=site_index,
+        def is_left_for_later(finding: RuleFinding) -> bool:
+            path = finding.path or ""
+            # A file may leave ``lambda_c`` at its default of 0, and so may the
+            # export of a state: `_validate_building_dyohm_lambda_c`.
+            if path.endswith(".lambda_c"):
+                return finding.code == "value.out_of_range"
+            if finding.code != "scheme.incompatible":
+                return False
+            # `SUEWSSimulation` opens a file with a stability scheme that the
+            # roughness sublayer cannot use, or with STEBBS off where only the
+            # storage heat of absent buildings would need it, so that it can be
+            # corrected. The validation report and `run` refuse it.
+            return path == "model.physics.stability" or (
+                path == "model.physics.stebbs.enabled"
+                and resolve_emissions_code(self.model.physics)
+                != STEBBS_QF_EMISSIONS_METHOD
+                and model_context(
+                    self, ("option_dependencies",)
+                ).view.any_buildings_present()
+                is False
             )
-            for v in violations
-        ]
 
-    def _needs_storage_validation(self) -> bool:
-        """
-        Determine if DyOHM storage-heat method is explicitly enabled.
-
-        Returns
-        -------
-        bool
-            True if `storage_heat_method` is set to 6, 7, or 8 and was explicitly configured by the user,
-            False otherwise.
-
-        Notes
-        -----
-        - Validation is only triggered if `storage_heat_method` is 6, 7, or 8 AND the value was explicitly set
-          (not just the default value).
-        - Uses Pydantic's `model_fields_set` to distinguish user-provided values from defaults.
-        """
-        if not hasattr(self.model, "physics") or not hasattr(
-            self.model.physics, "storage_heat"
-        ):
-            return False
-
-        shm = getattr(
-            self.model.physics.storage_heat,
-            "value",
-            self.model.physics.storage_heat,
-        )
-        shm = getattr(shm, "value", shm)
-        try:
-            shm = int(shm)
-        except (TypeError, ValueError):
-            pass
-
-        # Only validate if method == 6, 7, or 8 AND it was explicitly set
-        if shm in {6, 7, 8}:
-            return self._is_physics_explicitly_configured("storage_heat")
-        return False
-    
-    def _is_physics_explicitly_configured(self, option_name: str) -> bool:
-        """Check whether a physics option was explicitly set by the user.
-
-        Uses Pydantic v2 ``model_fields_set`` to distinguish user-provided
-        values from defaults, so conditional validation only fires when the
-        user actively chose the option.
-
-        Parameters
-        ----------
-        option_name : str
-            Name of the physics field to check (e.g. ``"rsl_method"``).
-        """
-        physics = getattr(self.model, "physics", None)
-        return bool(physics and hasattr(physics, "model_fields_set") and option_name in physics.model_fields_set)
-
-    def _storage_findings(self, site: Site, site_index: int) -> list[RuleFinding]:
-        site_name = getattr(site, "name", f"Site {site_index}")
-        props = getattr(site, "properties", None)
-        if not props:
-            return []
-
-        physics = getattr(getattr(self, "model", None), "physics", None)
-        storage_heat_method = self._unwrap_method_code(
-            getattr(physics, "storage_heat", None)
-        )
-        net_radiation_method = (
-            self._unwrap_method_code(getattr(physics, "net_radiation", None))
-            if storage_heat_method == 7
-            else None
-        )
-
-        land_cover = getattr(props, "land_cover", None)
-        bldgs = getattr(land_cover, "bldgs", None) if land_cover else None
-        thermal_layers = getattr(bldgs, "thermal_layers", None) if bldgs else None
-        netrad_violations = check_dyohm_storage_net_radiation(
-            storage_heat_method, net_radiation_method, site_name=site_name
-        )
-        input_violations = check_dyohm_storage_inputs(
-            storage_heat_method,
-            bldgs_present=bldgs is not None,
-            thermal_layers={
-                arr: _attr_value(getattr(thermal_layers, arr, None))
-                for arr in DYOHM_BUILDING_LAYERS_REQUIRED
-            }
-            if thermal_layers
-            else None,
-            lambda_c=_attr_value(getattr(props, "lambda_c", None)),
-            site_name=site_name,
-            site_index=site_index,
-        )
-        return [
+        findings = [
+            *self._stebbs_findings(),
             *(
-                RuleFinding(
-                    rule_id="option_dependencies",
-                    code=v.code,
-                    message=v.message,
-                    path=v.finding_path,
-                    site_index=None,
+                # What to choose instead is in the report beside the message.
+                replace(
+                    finding, message=f"{finding.message.rstrip('.')}. {finding.fix}"
                 )
-                for v in netrad_violations
-            ),
-            *(
-                RuleFinding(
-                    rule_id="dyohm_storage_inputs",
-                    code=v.code,
-                    message=v.message,
-                    path=v.parameter,
-                    site_index=site_index,
-                )
-                for v in input_violations
+                if finding.rule_id == "option_dependencies" and finding.fix
+                else finding
+                for finding in judge_model(self, SCHEME_RULES, at_handoff=at_handoff)
+                if not is_left_for_later(finding)
             ),
         ]
-
-    def _validate_storage(self, site: Site, site_index: int) -> List[str]:
-        """Validate DyOHM storage-heat method requirements for a site."""
-        return [f.message for f in self._storage_findings(site, site_index)]
-
-    @staticmethod
-    def _unwrap_method_code(field: Any) -> int | None:
-        """Unwrap a ``RefValue``/enum physics option and coerce it to ``int``."""
-        code = getattr(field, "value", field)
-        code = getattr(code, "value", code)
-        try:
-            return int(code)
-        except (TypeError, ValueError):
-            return None
-
-    def _needs_spartacus_validation(self) -> bool:
-        """
-        Determine if SPARTACUS method is enabled.
-
-        Returns
-        -------
-        bool
-            True if SPARTACUS is enabled (i.e., net_radiation_method is 1001, 1002, or 1003), False otherwise.
-
-        Notes
-        -----
-        SPARTACUS is enabled when the model physics parameter `net_radiation_method`
-        is set to one of the following values: 1001, 1002, or 1003.
-        """
-        spartacus_methods = {1001, 1002, 1003}
-        netrad_method = _unwrap_value(getattr(self.model.physics, "net_radiation", None))
-        try:
-            netrad_method = int(netrad_method)
-        except (TypeError, ValueError):
-            pass
-        return netrad_method in spartacus_methods
-
-    def _spartacus_building_height_findings(
-        self, site: Site, site_index: int
-    ) -> list[RuleFinding]:
-        return [
-            RuleFinding(
-                rule_id="spartacus_geometry",
-                code=f.code,
-                message=f.message,
-                path=f"sites[{site_index}].{f.path}",
-                site_index=site_index,
+        summary = self._validation_summary
+        for finding in findings:
+            summary["issue_types"].add("Scheme requirements")
+            if finding.site_index is None:
+                continue
+            name = getattr(
+                self.sites[finding.site_index], "name", f"Site {finding.site_index}"
             )
-            for f in layer_checks.building_height(
-                _layer_site(site, site_index),
-                stebbs=self._composed_stebbsmethod() in {1, 2},
-            )
-        ]
-
-    def _spartacus_layer_boundary_findings(
-        self, site: Site, site_index: int
-    ) -> list[RuleFinding]:
-        return [
-            RuleFinding(
-                rule_id="spartacus_geometry",
-                code=f.code,
-                message=f.message,
-                path=f"sites[{site_index}].{f.path}",
-                site_index=site_index,
-            )
-            for f in layer_checks.layer_boundaries(_layer_site(site, site_index))
-        ]
-
-    def _spartacus_sfr_findings(
-        self, site: Site, site_index: int
-    ) -> list[RuleFinding]:
-        return [
-            RuleFinding(
-                rule_id="spartacus_geometry",
-                code=f.code,
-                message=f.message,
-                path=f"sites[{site_index}].{f.path}",
-                site_index=site_index,
-            )
-            for f in layer_checks.fractions(_layer_site(site, site_index))
-        ]
-
-    def _spartacus_veg_dimensions_findings(
-        self, site: Site, site_index: int
-    ) -> list[RuleFinding]:
-        return [
-            RuleFinding(
-                rule_id="spartacus_geometry",
-                code=f.code,
-                message=f.message,
-                path=f"sites[{site_index}].{f.path}",
-                site_index=site_index,
-            )
-            for f in layer_checks.canopy(_layer_site(site, site_index))
-        ]
-
-    def _spartacus_layer_scale_findings(
-        self, site: Site, site_index: int
-    ) -> list[RuleFinding]:
-        return [
-            RuleFinding(
-                rule_id="spartacus_geometry",
-                code=f.code,
-                message=f.message,
-                path=f"sites[{site_index}].{f.path}",
-                site_index=site_index,
-            )
-            for f in layer_checks.layer_scales(_layer_site(site, site_index))
-        ]
-
-    def _spartacus_storage_heat_findings(
-        self, site: Site, site_index: int
-    ) -> list[RuleFinding]:
-        from ..validation.rules.hard_invariants import check_spartacus_storage_heat
-
-        site_name = getattr(site, "name", f"Site {site_index}")
-
-        physics = getattr(self.model, "physics", None)
-        net_rad_method = _unwrap_value(getattr(physics, "net_radiation", None))
-        try:
-            net_rad_method = int(net_rad_method)
-        except (TypeError, ValueError):
-            net_rad_method = None
-
-        storage_heat_method = _unwrap_value(getattr(physics, "storage_heat", None))
-        try:
-            storage_heat_method = int(storage_heat_method)
-        except (TypeError, ValueError):
-            storage_heat_method = None
-
-        props = getattr(site, "properties", None)
-        land_cover = getattr(props, "land_cover", None)
-        bldgs = getattr(land_cover, "bldgs", None)
-        sfr_value = _unwrap_value(getattr(bldgs, "sfr", None))
-        try:
-            sfr_value = float(sfr_value)
-        except (TypeError, ValueError):
-            sfr_value = None
-
-        violations = check_spartacus_storage_heat(
-            net_rad_method,
-            storage_heat_method,
-            bldgs_present=sfr_value is not None and sfr_value > BUILDING_PRESENT_SFR_TOL,
-            bldgs_sfr=sfr_value,
-            stebbs_method=self._composed_stebbsmethod(),
-            site_name=site_name,
-            check_stebbs_for_method_7=True,
-        )
-        return [
-            RuleFinding(
-                rule_id="option_dependencies",
-                code=v.code,
-                message=v.message,
-                path=v.finding_path,
-                site_index=None,
-            )
-            for v in violations
-        ]
-
-    def _stebbs_qf_coupling_findings(self) -> list[RuleFinding]:
-        from ..validation.rules.hard_invariants import check_stebbs_qf_coupling
-
-        physics = getattr(self.model, "physics", None)
-        violations = check_stebbs_qf_coupling(
-            resolve_emissions_code(physics),
-            resolve_storage_heat_code(physics),
-            self._composed_stebbsmethod(),
-            resolve_net_radiation_code(physics),
-        )
-        return [
-            RuleFinding(
-                rule_id="option_dependencies",
-                code=v.code,
-                message=v.message,
-                path=v.finding_path,
-                site_index=None,
-            )
-            for v in violations
-        ]
-
-    def _collect_conditional_findings(self) -> list[RuleFinding]:
-        """Run conditional, method-specific validations and return structured findings."""
-        all_findings: list[RuleFinding] = self._stebbs_qf_coupling_findings()
-        if all_findings:
-            self._validation_summary["issue_types"].add("STEBBS anthropogenic heat")
-
-        stebbs_findings = self._stebbs_findings()
-        if stebbs_findings:
-            self._validation_summary["issue_types"].add("STEBBS parameters")
-            for finding in stebbs_findings:
-                idx = finding.site_index or 0
-                site_name = getattr(self.sites[idx], "name", f"Site {idx}")
-                if site_name not in self._validation_summary["sites_with_issues"]:
-                    self._validation_summary["sites_with_issues"].append(site_name)
-            all_findings.extend(stebbs_findings)
-
-        # Determine which checks to run once up front
-        needs_rsl = self._needs_rsl_validation()
-        needs_storage = self._needs_storage_validation()
-        needs_spartacus = self._needs_spartacus_validation()
-
-        # Nothing to do?
-        if not (needs_rsl or needs_storage or needs_spartacus):
-            return all_findings
-
-        for idx, site in enumerate(self.sites):
-            site_name = getattr(site, "name", f"Site {idx}")
-
-            # RSL
-            if needs_rsl:
-                rsl_findings = self._rsl_findings(site, idx)
-                if rsl_findings:
-                    self._validation_summary["issue_types"].add("RSL faibldg")
-                    if site_name not in self._validation_summary["sites_with_issues"]:
-                        self._validation_summary["sites_with_issues"].append(site_name)
-                    all_findings.extend(rsl_findings)
-
-            # StorageHeat (DyOHM)
-            if needs_storage:
-                storage_findings = self._storage_findings(site, idx)
-                if storage_findings:
-                    self._validation_summary["issue_types"].add(
-                        "StorageHeat parameters"
-                    )
-                    if site_name not in self._validation_summary["sites_with_issues"]:
-                        self._validation_summary["sites_with_issues"].append(site_name)
-                    all_findings.extend(storage_findings)
-
-            # SPARTACUS building height, sfr, and vegetation consistency checks
-            if needs_spartacus:
-                boundary_findings = self._spartacus_layer_boundary_findings(site, idx)
-                if boundary_findings:
-                    self._validation_summary["issue_types"].add("SPARTACUS layer boundaries")
-                    if site_name not in self._validation_summary["sites_with_issues"]:
-                        self._validation_summary["sites_with_issues"].append(site_name)
-                    all_findings.extend(boundary_findings)
-
-                spartacus_findings = self._spartacus_building_height_findings(site, idx)
-                if spartacus_findings:
-                    self._validation_summary["issue_types"].add("SPARTACUS building height")
-                    if site_name not in self._validation_summary["sites_with_issues"]:
-                        self._validation_summary["sites_with_issues"].append(site_name)
-                    all_findings.extend(spartacus_findings)
-
-                spartacus_sfr_findings = self._spartacus_sfr_findings(site, idx)
-                if spartacus_sfr_findings:
-                    self._validation_summary["issue_types"].add("SPARTACUS SFR")
-                    if site_name not in self._validation_summary["sites_with_issues"]:
-                        self._validation_summary["sites_with_issues"].append(site_name)
-                    all_findings.extend(spartacus_sfr_findings)
-
-                spartacus_veg_findings = self._spartacus_veg_dimensions_findings(site, idx)
-                if spartacus_veg_findings:
-                    self._validation_summary["issue_types"].add("SPARTACUS vegetation layer consistency")
-                    if site_name not in self._validation_summary["sites_with_issues"]:
-                        self._validation_summary["sites_with_issues"].append(site_name)
-                    all_findings.extend(spartacus_veg_findings)
-
-                scale_findings = self._spartacus_layer_scale_findings(site, idx)
-                if scale_findings:
-                    self._validation_summary["issue_types"].add("SPARTACUS layer scales")
-                    if site_name not in self._validation_summary["sites_with_issues"]:
-                        self._validation_summary["sites_with_issues"].append(site_name)
-                    all_findings.extend(scale_findings)
-
-                spartacus_storage_findings = self._spartacus_storage_heat_findings(site, idx)
-                if spartacus_storage_findings:
-                    self._validation_summary["issue_types"].add("SPARTACUS storage heat method")
-                    if site_name not in self._validation_summary["sites_with_issues"]:
-                        self._validation_summary["sites_with_issues"].append(site_name)
-                    all_findings.extend(spartacus_storage_findings)
-
-        return all_findings
+            if name not in summary["sites_with_issues"]:
+                summary["sites_with_issues"].append(name)
+        return findings
 
     def _validate_conditional_parameters(self) -> List[str]:
         """Run conditional, method-specific validations for all sites."""
-        findings = self._collect_conditional_findings()
+        findings = self._collect_conditional_findings(at_handoff=True)
         schedule_findings = self._schedule_findings(at_handoff=True)
         if not schedule_findings:
             self._note_schedule_advice(only_labels=True)
@@ -4121,11 +3378,6 @@ class SUEWSConfig(DataModelBase):
         if not (from_file or include_programmatic) or not getattr(self, "sites", None):
             return []
 
-        def _with_rule_id(
-            rule_id: str, items: Iterable[dict[str, str]]
-        ) -> list[dict[str, str]]:
-            return [{**item, "rule_id": rule_id} for item in items]
-
         if missing_inputs is None:
             missing_inputs = self._missing_run_inputs()
         return [
@@ -4136,12 +3388,7 @@ class SUEWSConfig(DataModelBase):
             ),
             *self._iter_scheme_null_issues(at_handoff=include_programmatic),
             *self._iter_snow_input_issues(),
-            *_with_rule_id(
-                "ehc_facet_inputs_present", self._iter_active_thermal_issues()
-            ),
-            *_with_rule_id(
-                "ehc_facet_inputs_present", self._iter_active_facet_soil_issues()
-            ),
+            *self._iter_facet_issues(at_handoff=include_programmatic),
         ]
 
     def _iter_missing_input_issues(
@@ -4245,15 +3492,8 @@ class SUEWSConfig(DataModelBase):
                 for issue in (
                     *self._iter_scheme_null_issues(at_handoff=at_handoff),
                     *self._iter_snow_input_issues(),
+                    *self._iter_facet_issues(at_handoff=at_handoff),
                 )
-            ),
-            *(
-                _finding_from_issue_dict("ehc_facet_inputs_present", issue)
-                for issue in self._iter_active_thermal_issues()
-            ),
-            *(
-                _finding_from_issue_dict("ehc_facet_inputs_present", issue)
-                for issue in self._iter_active_facet_soil_issues()
             ),
         ]
         if null_findings:
@@ -4528,43 +3768,19 @@ class SUEWSConfig(DataModelBase):
             ) from error
 
     def _validate_building_dyohm_lambda_c(self) -> None:
-        """Require ``lambda_c > 0`` when building DyOHM (``storage_heat`` 6 or 8) runs.
+        """Refuse a ``lambda_c`` that is not positive where building DyOHM runs.
 
-        The schema only bounds ``lambda_c >= 0`` (its default is 0 and it is
-        unused by the other storage-heat methods), but building DyOHM divides
-        by the building surface-to-plan-area ratio and the Rust engine rejects
-        ``lambda_c <= 0`` (``sim.rs``). Checking here makes cold-start
-        readiness, ``validate_config`` and ``run()`` agree before the engine is
-        reached.
-
-        Raises
-        ------
-        ValueError
-            If a building-DyOHM method is selected and any site's ``lambda_c``
-            is a finite number that is not strictly positive. Missing and
-            non-finite values are reported by the existing scheme-gated checks.
+        The engine divides by it. A file may leave it at its default of 0, and so
+        may the export of a state, so only the handoff to the engine asks.
         """
-        physics = getattr(getattr(self, "model", None), "physics", None)
-        storage_heat_code = resolve_storage_heat_code(physics)
-        if storage_heat_code not in DYOHM_BUILDING_METHODS:
-            return
-        findings: list[RuleFinding] = []
-        for idx, site in enumerate(getattr(self, "sites", None) or []):
-            props = getattr(site, "properties", None)
-            findings.extend(
-                RuleFinding(
-                    rule_id="dyohm_storage_inputs",
-                    code=v.code,
-                    message=v.message,
-                    path=v.parameter,
-                    site_index=idx,
-                )
-                for v in check_dyohm_lambda_c_positive(
-                    storage_heat_code,
-                    _unwrap_value(getattr(props, "lambda_c", None)),
-                    site_label=self._format_site_label(site, idx),
-                )
-            )
+        # Lazy: the catalogue imports the data model.
+        from ..validation.model_judge import judge_model
+
+        findings = [
+            finding
+            for finding in judge_model(self, ("dyohm_storage_inputs",))
+            if (finding.path or "").endswith(".lambda_c")
+        ]
         if findings:
             raise StructuredRuleError(findings, separator="; ")
 
@@ -4650,16 +3866,6 @@ class SUEWSConfig(DataModelBase):
 
         all_critical_issues: list[str] = []
         all_critical_issues.extend(self._validate_conditional_parameters())
-        # Also catch storage_heat in {6, 7, 8} when model_construct() left
-        # model_fields_set empty so _needs_storage_validation() skipped it.
-        shm_raw = _unwrap_value(getattr(self.model.physics, "storage_heat", None))
-        try:
-            shm_int = int(shm_raw)
-        except (TypeError, ValueError):
-            shm_int = None
-        if shm_int in {6, 7, 8} and not self._needs_storage_validation():
-            for idx, site in enumerate(self.sites):
-                all_critical_issues.extend(self._validate_storage(site, idx))
         all_critical_issues.extend(self._check_critical_null_physics_params())
         all_critical_issues.extend(
             self._check_critical_null_site_params(
@@ -4684,7 +3890,6 @@ class SUEWSConfig(DataModelBase):
         self.validate_snow_parameters()
         self.validate_albedo_ranges()
         self.validate_deciduous_porosity_ranges()
-        self.validate_building_layers()
         self.validate_surface_states()
 
     @staticmethod
@@ -4727,86 +3932,16 @@ class SUEWSConfig(DataModelBase):
             )
         ]
 
-    def _iter_active_thermal_issues(self) -> list[dict[str, str]]:
-        """Return issues for thermal layers and initial temperatures a scheme reads.
+    def _iter_facet_issues(self, *, at_handoff: bool) -> list[dict[str, str]]:
+        """Return the material layers, soil stores and temperatures a scheme refuses."""
+        # Lazy: the catalogue imports the data model.
+        from ..validation.model_judge import judge_model
 
-        Each check covers a value the engine bridge reads (``yaml_config.rs``
-        ``apply_ehc_overrides`` and ``apply_state_overrides``); before it, the
-        value was dropped from the engine YAML or a short array was emitted, so
-        the configuration passed validation and only the run or the
-        ``df_state`` export refused it, or the run started from another value
-        (gh#2309). The five-entry rule is stricter than the bridge, which reads
-        only the leading entries the method uses: a shorter list is accepted
-        there, but its entries no longer sit at the layers they were written
-        for. The checks:
-
-        - a land-cover ``thermal_layers`` array the storage-heat method reads
-          (``_surface_thermal_layer_contract``) must hold
-          ``THERMAL_LAYER_COUNT`` entries, an omitted entry shifting the deeper
-          layers up. Under EHC every entry must be a finite number; under the
-          DyOHM family, and for the ``k`` and ``rho_cp`` other methods read
-          when given, the first. EHC and the DyOHM family refuse a missing
-          array as well (gh#3093); under methods 6 and 8 the building DyOHM
-          check does that for the building arrays;
-        - when EHC resolves the facets (EHC with SPARTACUS), each roof and
-          wall ``thermal_layers`` array must hold that many finite numbers;
-        - an explicit null on ``initial_states.<surface>.tsfc`` under every
-          method, on ``initial_states.<surface>.tin`` under EHC, on the roof
-          and wall ``tsfc`` under SPARTACUS and on their ``tin`` when EHC
-          resolves the facets. These carry defaults, so omitting them is fine.
-
-        An unresolved storage-heat or net-radiation selector counts as reading
-        the field. Like the null checks, this runs on every configuration at
-        load and at the engine handoff.
-        """
-        if not getattr(self, "sites", None):
-            return []
-
-        physics = getattr(getattr(self, "model", None), "physics", None)
-        sh_code = resolve_storage_heat_code(physics)
-        spartacus_on = is_spartacus_active_for_net_radiation(
-            resolve_net_radiation_code(physics)
-        )
         return [
-            issue
-            for i, site in enumerate(self.sites)
-            for issue in layer_checks.thermal_issues(
-                _layer_site(site, i), sh_code, spartacus_on=spartacus_on
+            _issue_from_finding(finding)
+            for finding in judge_model(
+                self, ("ehc_facet_inputs_present",), at_handoff=at_handoff
             )
-        ]
-
-    def _iter_active_facet_soil_issues(self) -> list[dict[str, str]]:
-        """Return issues for roof and wall soil store capacity EHC reads.
-
-        When EHC resolves the roof and wall facets (storage heat method 5 with
-        SPARTACUS), the engine bridge reads ``soil_store_capacity`` from each of
-        the first ``vertical_layers.nlayer`` roof and wall layers and refuses a
-        missing, null or non-finite value (``yaml_config.rs``
-        ``apply_ehc_overrides``, ``require_numeric``). The field has no
-        default, so before this check such a configuration loaded and only the
-        run refused it (gh#2575). Outside that combination the bridge does not
-        read the field, and an omitted value stays accepted (gh#2363).
-
-        An unresolved storage-heat or net-radiation selector counts as reading
-        the field, as in ``_iter_active_thermal_issues``. Like the other null
-        checks this runs at load and at the engine handoff.
-        """
-        if not getattr(self, "sites", None):
-            return []
-
-        physics = getattr(getattr(self, "model", None), "physics", None)
-        sh_code = resolve_storage_heat_code(physics)
-        ehc_on = sh_code is None or sh_code == EHC_STORAGE_HEAT_METHOD
-        spartacus_on = is_spartacus_active_for_net_radiation(
-            resolve_net_radiation_code(physics)
-        )
-        if not (ehc_on and spartacus_on):
-            return []
-
-        return [
-            issue
-            for i, site in enumerate(self.sites)
-            for issue in layer_checks.soil_issues(_layer_site(site, i))
         ]
 
     def _check_critical_null_site_params(
@@ -5606,49 +4741,6 @@ class SUEWSConfig(DataModelBase):
     #             else:
     #                 surface_is.state.value = 0
     #     return self
-
-    @model_validator(mode="after")
-    def validate_building_layers(self) -> "SUEWSConfig":
-        """
-        Validate building layer consistency across all sites.
-
-        Ensures that building-related arrays and lists have consistent lengths
-        with respect to the number of vertical layers (`nlayer`). This is
-        critical for correct model operation and prevents runtime errors.
-
-        Checks performed for each site:
-            - Building heights array (`height`) must have `nlayer + 1` elements.
-            - Building fractions array (`building_frac`) must have `nlayer` elements.
-            - Building scales array (`building_scale`) must have `nlayer` elements.
-            - Roof layers list (`roofs`) must have `nlayer` elements.
-            - Wall layers list (`walls`) must have `nlayer` elements.
-
-        Returns
-        -------
-        SUEWSConfig
-            The validated SUEWSConfig instance.
-
-        Raises
-        ------
-        ValueError
-            If any array or list does not match the expected length for `nlayer`.
-
-        Notes
-        -----
-        - Uses `_unwrap_value` to handle RefValue wrappers.
-        - Skips validation for missing properties or arrays.
-        """
-        physics = getattr(getattr(self, "model", None), "physics", None)
-        nrad = resolve_net_radiation_code(physics)
-        if not is_vertical_layers_active(resolve_storage_heat_code(physics), nrad):
-            return self
-        spartacus = is_spartacus_active_for_net_radiation(nrad)
-        for index, site in enumerate(self.sites):
-            inputs = _layer_site(site, index)
-            findings = layer_checks.dimensions(inputs, spartacus=spartacus)
-            if findings:
-                raise ValueError(findings[0].message)
-        return self
 
     @model_validator(mode="after")
     def validate_surface_states(self) -> "SUEWSConfig":
@@ -6718,7 +5810,6 @@ class SUEWSConfig(DataModelBase):
             if not isinstance(self.model, dict):
                 self.validate_stebbs_parameters()
                 self.validate_scheme_gated_parameters()
-                self.validate_building_layers()
                 stebbs_findings = self._stebbs_findings()
                 if stebbs_findings:
                     raise StructuredRuleError(stebbs_findings, separator="; ")

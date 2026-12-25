@@ -152,13 +152,14 @@ class Finding:
     """Site-relative field path, the message shared with the model and the problem code.
 
     ``length_mismatch`` marks an array whose length does not match ``nlayer``;
-    deduplication reads it, not ``code``.
+    deduplication reads it, not ``code``. ``fix`` says what to do about it.
     """
 
     path: str
     message: str
     code: str
     length_mismatch: bool = False
+    fix: str | None = None
 
 
 def _list_errors(
@@ -328,32 +329,29 @@ def layer_count_code(raw: Any) -> str:
     return _count_code(raw, exact_int(_value(raw)))
 
 
-def layer_inputs(site: LayerSite, *, active: bool, spartacus: bool) -> list[Finding]:
-    """Check selectors, finite lists and the scalars read from each facet."""
+def layer_inputs(site: LayerSite, *, spartacus: bool) -> list[Finding]:
+    """Check selectors, finite lists and the scalars read from each facet.
+
+    For a run that reads the layers (EHC or SPARTACUS); only SPARTACUS reads
+    the vegetation lists and the facet scalars.
+    """
     path = "properties.vertical_layers"
     if not isinstance(site.props.get("vertical_layers", {}), Mapping):
-        return (
-            [
-                Finding(
-                    path,
-                    f"{site.name}: {path} is required when EHC or SPARTACUS is active",
-                    absent_field_code(path)
-                    if site.props.get("vertical_layers") is None
-                    else "value.wrong_type",
-                )
-            ]
-            if active
-            else []
-        )
+        return [
+            Finding(
+                path,
+                f"{site.name}: {path} is required when EHC or SPARTACUS is active",
+                absent_field_code(path)
+                if site.props.get("vertical_layers") is None
+                else "value.wrong_type",
+            )
+        ]
     findings = []
     for field in ("nlayer", "ndepth"):
         raw = site.layer_count_input(field)
         number = site.count if field == "nlayer" else site.integer(raw)
         error = None
-        if not active:
-            if is_non_finite_value(raw):
-                error = ("value.not_finite", "must be finite")
-        elif field == "nlayer" and not valid_count(number):
+        if field == "nlayer" and not valid_count(number):
             error = (_count_code(raw, number), "must be an integer in [1, 15]")
         elif field == "ndepth" and number != 5:
             error = ("value.not_allowed", "must be 5")
@@ -367,13 +365,14 @@ def layer_inputs(site: LayerSite, *, active: bool, spartacus: bool) -> list[Find
                 )
             )
     for field in _ARRAYS:
-        required = spartacus if field.startswith("veg_") else active
+        if field.startswith("veg_") and not spartacus:
+            continue
         for code, msg in _list_errors(
             site,
             site.array(field),
             f"{site.name}: vertical_layers.{field}",
             path=f"{path}.{field}",
-            required=required,
+            required=True,
         ):
             findings.append(Finding(f"{path}.{field}", msg, code))
     if spartacus:

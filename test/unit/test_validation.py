@@ -17,6 +17,7 @@ import tempfile
 from types import SimpleNamespace
 import warnings
 
+from edited_sample import sample_with
 import pytest
 import yaml
 
@@ -43,20 +44,20 @@ from supy.data_model.validation.catalogue.rules_core import (
     ValidationContext,
 )
 from supy.data_model.validation.core.utils import check_missing_params
+from supy.data_model.validation.model_judge import judge_model
 from supy.data_model.validation.pipeline.science_checks import (
     adjust_model_option_rcmethod,
     adjust_model_option_setpointmethod,
     adjust_model_option_stebbsmethod,
     adjust_seasonal_parameters,
 )
+from supy.data_model.validation.rules.spartacus_ehc_kernels import (
+    LayerSite,
+    canopy,
+    fractions,
+)
 
 pytestmark = [pytest.mark.unit, pytest.mark.contract("C-VALID")]
-
-# A tiny “site” stub that only carries exactly the properties our validators look at
-class DummySite:
-    def __init__(self, properties, name="SiteX"):
-        self.properties = properties
-        self.name = name
 
 
 @pytest.fixture(scope="module")
@@ -64,115 +65,61 @@ def registry():
     return RulesRegistry()
 
 
-# Helper to construct a SUEWSConfig without running Pydantic on sites,
-# then inject the desired physics settings.
-def _force_set(model_obj, field, value):
-    """Named validation bypass for fixture mocks.
-
-    SUEWSConfig has ``validate_assignment=True`` (gh#1530 follow-up), so a
-    plain assignment would reject the SimpleNamespace stand-ins these
-    validator unit tests rely on. ``object.__setattr__`` skips pydantic's
-    assignment validation deliberately and only here.
-    """
-    object.__setattr__(model_obj, field, value)
+def _told(config, rule_id):
+    """Return the messages of what one catalogue rule refuses in a built model."""
+    return [finding.message for finding in judge_model(config, (rule_id,))]
 
 
-def make_cfg(**physics_kwargs):
-    cfg = SUEWSConfig.model_construct()  # bypass validation
-    # gh#1456: the STEBBS-scoped switches moved under a nested
-    # `model.physics.stebbs` object. The legacy `stebbs` master toggle is
-    # split into `enabled` + `parameters`; the other switches keep their
-    # leaf names (outer_cap_fraction -> capacitance). Tests pass the legacy
-    # flat kwargs; this helper folds them into the nested SimpleNamespace
-    # shape the validators now read.
-    _stebbs_leaf = {
-        "outer_cap_fraction": "capacitance",
-        "capacitance": "capacitance",
-        "setpoint": "setpoint",
-        "same_albedo_wall": "same_albedo_wall",
-        "same_albedo_roof": "same_albedo_roof",
-        "same_emissivity_wall": "same_emissivity_wall",
-        "same_emissivity_roof": "same_emissivity_roof",
-    }
-    top_kwargs = {}
-    stebbs_members = {}
-    for key, value in physics_kwargs.items():
-        if key == "stebbs":
-            # Decompose the legacy tri-state master toggle.
-            code = int(value)
-            stebbs_members["enabled"] = SimpleNamespace(value=(code != 0))
-        elif key in _stebbs_leaf:
-            stebbs_members[_stebbs_leaf[key]] = SimpleNamespace(value=value)
-        else:
-            top_kwargs[key] = SimpleNamespace(value=value)
-    phys = SimpleNamespace(**top_kwargs)
-    if stebbs_members:
-        phys.stebbs = SimpleNamespace(**stebbs_members)
-    _force_set(cfg, "model", SimpleNamespace(physics=phys))
-    return cfg
-
-
-def test_validate_rsl_no_land_cover_or_sfr():
-    cfg = make_cfg(roughness_sublayer=2)
-    site = DummySite(properties=None)
-    assert cfg._rsl_findings(site, 0) == []
-    # land_cover without bldgs
-    site2 = DummySite(properties=SimpleNamespace(land_cover=None))
-    assert cfg._rsl_findings(site2, 0) == []
-
-
-def test_validate_storage_requires_numeric_and_lambda():
-    cfg = make_cfg(storage_heat=6)
-    # Building material layers: dz has one bad None, k is valid, and rho_cp is
-    # missing.
-    th = SimpleNamespace(
-        dz=SimpleNamespace(value=[None]),
-        k=SimpleNamespace(value=[1.0, 2.0]),
-        # rho_cp attribute not defined → treated missing
+def test_the_frontal_area_rule_accepts_a_site_without_land_cover():
+    cfg = SUEWSConfig.from_dict(
+        sample_with({"model.physics.roughness_sublayer": "variable"})
     )
-    bldgs = SimpleNamespace(thermal_layers=th)
-    props = SimpleNamespace(
-        land_cover=SimpleNamespace(bldgs=bldgs),
-        lambda_c=None,  # missing
-    )
-    site = DummySite(properties=props, name="SiteS")
-    msgs = SUEWSConfig._validate_storage(cfg, site, 2)
-    # must flag dz, rho_cp and lambda_c
-    assert any("thermal_layers.dz" in m for m in msgs)
-    assert any("thermal_layers.rho_cp" in m for m in msgs)
-    assert any("properties.lambda_c must be set" in m for m in msgs)
-    # should include the site name
-    assert any("SiteS" in m for m in msgs)
+    cfg.sites[0].properties.__dict__["land_cover"] = None
+    assert _told(cfg, "rsl_building_frontal_area") == []
+    cfg.sites[0].__dict__["properties"] = None
+    assert _told(cfg, "rsl_building_frontal_area") == []
 
 
-def test_validate_storage_rejects_nonfinite_values():
-    cfg = make_cfg(storage_heat=6)
-    thermal_layers = SimpleNamespace(
-        dz=SimpleNamespace(value=[float("nan")]),
-        k=SimpleNamespace(value=[1.0]),
-        rho_cp=SimpleNamespace(value=[2_000_000.0]),
-    )
-    props = SimpleNamespace(
-        land_cover=SimpleNamespace(
-            bldgs=SimpleNamespace(thermal_layers=thermal_layers)
-        ),
-        lambda_c=SimpleNamespace(value=0.4),
-    )
-    site = DummySite(properties=props, name="SiteS")
-    site.initial_states = SimpleNamespace(
-        qn_surfs=SimpleNamespace(value=[0.0] * 7),
-        dqndt_surf=SimpleNamespace(value=[0.0] * 6 + [float("inf")]),
+def _dyohm_config():
+    return SUEWSConfig.from_dict(
+        sample_with({
+            "model.physics.storage_heat": "dyohm",
+            "sites[0].properties.lambda_c": 1.2,
+        })
     )
 
-    issues = SUEWSConfig._validate_storage(cfg, site, 2)
 
-    assert any("thermal_layers.dz" in issue and "finite" in issue for issue in issues)
+def test_dyohm_needs_building_layers_and_lambda_c():
+    cfg = _dyohm_config()
+    properties = cfg.sites[0].properties
+    layers = properties.land_cover.bldgs.thermal_layers
+    layers.__dict__.update(dz=RefValue([None]), k=RefValue([1.0, 2.0]), rho_cp=None)
+    properties.__dict__["lambda_c"] = None
+
+    messages = _told(cfg, "dyohm_storage_inputs")
+
+    assert any("thermal_layers.dz" in m for m in messages)
+    assert any("thermal_layers.rho_cp" in m for m in messages)
+    assert not any("thermal_layers.k " in m for m in messages)
+    assert any("properties.lambda_c must be set" in m for m in messages)
+    assert all(cfg.sites[0].name in m for m in messages)
+
+
+def test_dyohm_refuses_building_layers_that_are_not_finite():
+    cfg = _dyohm_config()
+    layers = cfg.sites[0].properties.land_cover.bldgs.thermal_layers
+    layers.__dict__.update(
+        dz=RefValue([float("nan")]), k=RefValue([1.0]), rho_cp=RefValue([2_000_000.0])
+    )
+
+    (message,) = _told(cfg, "dyohm_storage_inputs")
+
+    assert "thermal_layers.dz" in message and "finite" in message
 
 
 def test_validate_lai_ranges_no_land_cover():
     """Test LAI validation with no land cover."""
     cfg = SUEWSConfig.model_construct()
-    site = DummySite(properties=None)
     has_issues = cfg._check_lai_ranges(None, "TestSite")
     assert has_issues is False
 
@@ -1994,15 +1941,10 @@ def test_adjust_model_option_stebbsmethod_not_one_no_action():
         assert props["building_archetype"][param]["value"] == yaml_data["sites"][0]["properties"]["building_archetype"][param]["value"]
     assert adjustments == []
 
-def _spartacus_site(land_cover, **vertical_layers):
-    """A configuration with SPARTACUS on, and a site with these layers."""
-    cfg = SUEWSConfig.model_construct()
-    _force_set(cfg, "model", SimpleNamespace(physics=SimpleNamespace(net_radiation=1001)))
-    properties = SimpleNamespace(
-        land_cover=SimpleNamespace(**{"bldgs": None, "evetr": None, "dectr": None, **land_cover}),
-        vertical_layers=SimpleNamespace(**vertical_layers),
-    )
-    return cfg, DummySite(properties=properties, name="TestSite")
+def _layer_site(land_cover, **vertical_layers):
+    """Return a site with this land cover and these layers."""
+    properties = {"land_cover": land_cover, "vertical_layers": vertical_layers}
+    return LayerSite(0, "TestSite", properties, None)
 
 
 @pytest.mark.parametrize(
@@ -2033,13 +1975,13 @@ def _spartacus_site(land_cover, **vertical_layers):
 )
 def test_spartacus_layer_fractions(building_frac, veg_frac, refused):
     land_cover = {
-        "bldgs": SimpleNamespace(sfr=0.3),
-        "evetr": SimpleNamespace(sfr=0.05),
-        "dectr": SimpleNamespace(sfr=0.15),
+        "bldgs": {"sfr": 0.3},
+        "evetr": {"sfr": 0.05},
+        "dectr": {"sfr": 0.15},
     }
-    cfg, site = _spartacus_site(land_cover, building_frac=building_frac, veg_frac=veg_frac)
+    site = _layer_site(land_cover, building_frac=building_frac, veg_frac=veg_frac)
 
-    messages = [finding.message for finding in cfg._spartacus_sfr_findings(site, 0)]
+    messages = [finding.message for finding in fractions(site)]
 
     if refused is None:
         assert messages == []
@@ -2059,10 +2001,10 @@ def test_spartacus_layer_fractions(building_frac, veg_frac, refused):
     ],
 )
 def test_spartacus_layers_above_the_trees_have_no_vegetation(tree_height, veg_frac, refused):
-    trees = {"dectr": SimpleNamespace(height_deciduous_tree=tree_height)}
-    cfg, site = _spartacus_site(trees, height=[0, 5, 10, 15, 20], veg_frac=veg_frac)
+    trees = {"dectr": {"height_deciduous_tree": tree_height}}
+    site = _layer_site(trees, height=[0, 5, 10, 15, 20], veg_frac=veg_frac, nlayer=4)
 
-    messages = [f.message for f in cfg._spartacus_veg_dimensions_findings(site, 0)]
+    messages = [finding.message for finding in canopy(site)]
 
     if refused is None:
         assert messages == []
@@ -2076,48 +2018,23 @@ def _load_sample_config_dict() -> dict:
     return yaml.safe_load(sample_yaml.read_text(encoding="utf-8"))
 
 
-def test_is_physics_explicitly_configured_true_for_explicit_fields():
-    """Real SUEWSConfig reports True for physics options explicitly provided in YAML."""
+@pytest.mark.parametrize("physics", ["omitted", "empty"])
+def test_the_frontal_area_rule_leaves_the_default_method_alone(physics):
+    """The default is the variable method, but its user did not ask for it."""
     data = _load_sample_config_dict()
+    if physics == "omitted":
+        del data["model"]["physics"]["roughness_sublayer"]
+    else:
+        data["model"]["physics"] = {}
     cfg = SUEWSConfig.from_dict(data)
-    assert cfg._is_physics_explicitly_configured("roughness_sublayer") is True
-    assert cfg._is_physics_explicitly_configured("storage_heat") is True
-    assert cfg._is_physics_explicitly_configured("net_radiation") is True
+    cfg.sites[0].properties.land_cover.bldgs.__dict__["faibldg"] = None
 
-
-def test_is_physics_explicitly_configured_false_for_omitted_default_fields():
-    """Omitted physics options return False even when their Pydantic default is active."""
-    data = _load_sample_config_dict()
-    data["model"]["physics"].pop("roughness_sublayer", None)
-    data["model"]["physics"].pop("storage_heat", None)
-
-    cfg = SUEWSConfig.from_dict(data)
-    # Default roughness_sublayer is still RSLMethod.VARIABLE (2), yet not explicitly set.
     assert int(cfg.model.physics.roughness_sublayer.value) == 2
-    assert cfg._is_physics_explicitly_configured("roughness_sublayer") is False
-    assert cfg._is_physics_explicitly_configured("storage_heat") is False
-    assert cfg._needs_rsl_validation() is False
-    assert cfg._needs_storage_validation() is False
+    assert _told(cfg, "rsl_building_frontal_area") == []
 
-
-def test_is_physics_explicitly_configured_false_for_default_config():
-    """Default-constructed SUEWSConfig has no explicitly configured physics fields."""
-    cfg = SUEWSConfig()
-    assert cfg._is_physics_explicitly_configured("roughness_sublayer") is False
-    assert cfg._is_physics_explicitly_configured("storage_heat") is False
-    assert cfg._needs_rsl_validation() is False
-    assert cfg._needs_storage_validation() is False
-
-
-def test_is_physics_explicitly_configured_false_for_empty_physics_mapping():
-    """An empty model.physics mapping leaves all physics options unset."""
-    data = _load_sample_config_dict()
-    data["model"]["physics"] = {}
-
-    cfg = SUEWSConfig.from_dict(data)
-    assert cfg._is_physics_explicitly_configured("roughness_sublayer") is False
-    assert cfg._is_physics_explicitly_configured("storage_heat") is False
-    assert cfg._needs_rsl_validation() is False
+    cfg.model.physics.roughness_sublayer = 2
+    (message,) = _told(cfg, "rsl_building_frontal_area")
+    assert "bldgs.faibldg must be set" in message
 
 
 def test_legacy_physics_key_refused_not_read_as_configured():
@@ -2128,12 +2045,6 @@ def test_legacy_physics_key_refused_not_read_as_configured():
 
     with pytest.raises(ValueError, match="rslmethod"):
         SUEWSConfig.from_dict(data)
-
-
-def test_is_physics_explicitly_configured_false_for_unknown_option():
-    """Unknown option names return False on a real SUEWSConfig."""
-    cfg = SUEWSConfig.from_dict(_load_sample_config_dict())
-    assert cfg._is_physics_explicitly_configured("nonexistent_physics_option") is False
 
 
 def test_explicit_rsl_method_gates_rsl_validation_contract():
@@ -2160,12 +2071,6 @@ def test_explicit_rsl_method_gates_rsl_validation_contract():
 
 def test_explicit_storage_heat_dyohm_gates_storage_validation_contract():
     """Explicit storage_heat=6 enables DyOHM storage validation through from_dict."""
-    data = _load_sample_config_dict()
-    data["model"]["physics"]["storage_heat"] = {"value": "dyohm"}
-    cfg = SUEWSConfig.from_dict(data)
-    assert cfg._is_physics_explicitly_configured("storage_heat") is True
-    assert cfg._needs_storage_validation() is True
-
     # Removing building thermal layers under explicit DyOHM must fail validation.
     data_missing_layers = _load_sample_config_dict()
     data_missing_layers["model"]["physics"]["storage_heat"] = {"value": "dyohm"}

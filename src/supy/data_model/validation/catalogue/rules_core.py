@@ -2394,6 +2394,8 @@ class ValidationContext:
         if excluded:
             # Retain the original document indices for diagnostics and graph reads.
             view = replace(view, sites=tuple(s for s in view.sites if s.index not in excluded))
+        if self.model is not None:
+            view = replace(view, sites=tuple(replace(s, live=True) for s in view.sites))
         object.__setattr__(self, "_cached_view", view)
 
     def _deep_freeze(self, value):

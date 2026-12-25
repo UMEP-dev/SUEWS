@@ -16,8 +16,8 @@ This module contains:
 - The ``*_REQUIRED`` tables, which map a field name to a pair: why it is
   required, and the fix that the annotated YAML suggests.
 - ``RSL_VARIABLE_BLDGS_REQUIRED`` and the ``DYOHM_BUILDING_*`` constants,
-  which ``SUEWSConfig._rsl_findings`` and ``SUEWSConfig._validate_storage``
-  consume for their physics-dependent checks.
+  consumed by the catalogue rules ``rsl_building_frontal_area`` and
+  ``dyohm_storage_inputs``.
 - ``CO2_POINT_SOURCE_REQUIRED`` and the ``CO2_POINT_SOURCE_METHOD_*``
   constants, the CO2 point source demanded whenever the emissions method adds
   it to the CO2 flux.
@@ -38,10 +38,9 @@ This module contains:
   ``irrigation_engine_inputs_present``.
 - The thermal-layer and initial-temperature constants (``THERMAL_LAYER_*``,
   ``EHC_STORAGE_HEAT_METHOD``), mirroring the engine bridge (gh#2309),
-  consumed by ``SUEWSConfig._iter_active_thermal_issues``.
+  consumed by the catalogue rule ``ehc_facet_inputs_present``.
 - ``FACET_SOIL_REQUIRED``, the roof and wall soil store capacity read when
-  EHC resolves the facets (gh#2575), consumed by
-  ``SUEWSConfig._iter_active_facet_soil_issues``.
+  EHC resolves the facets (gh#2575), consumed by the same rule.
 - The ``DAY_PROFILE_*`` tables, the anthropogenic ``DayProfile`` fields
   with the methods under which the engine bridge reads each (gh#2309),
   consumed by the catalogue rule ``active_scheme_nulls``, and
@@ -250,19 +249,18 @@ DECIDUOUS_REQUIRED_PROVIDED_FAI: RequirementTable = {
 }
 
 
-# Physics-dependent requirements checked by SUEWSConfig._rsl_findings: when
+# Requirements of the catalogue rule rsl_building_frontal_area: when
 # model.physics.roughness_sublayer is explicitly 2 (VARIABLE), a site with
 # buildings must give these BldgsProperties fields.
 RSL_VARIABLE_BLDGS_REQUIRED: tuple[str, ...] = ("faibldg",)
 
-# Physics-dependent requirements checked by SUEWSConfig._validate_storage: the
+# Requirements of the catalogue rule dyohm_storage_inputs: the
 # building DyOHM storage-heat methods need the building thermal layers.
 DYOHM_BUILDING_METHODS: tuple[int, ...] = (6, 8)
 DYOHM_BUILDING_LAYERS_REQUIRED: tuple[str, ...] = ("dz", "k", "rho_cp")
 
-# SPARTACUS storage-heat compatibility (gh#1834), checked by both
-# SUEWSConfig._spartacus_storage_heat_findings and the rule
-# function validate_spartacus_dependencies. Observed storage heat
+# SPARTACUS storage-heat compatibility (gh#1834), checked by the catalogue
+# rule option_dependencies. Observed storage heat
 # (method 0) is never accepted with SPARTACUS. Where any building fraction
 # exceeds the tolerance, storage heat must resolve roof and wall facets:
 # EHC (5) or STEBBS (7); DyOHM (6) drives building surface temperatures to
@@ -556,7 +554,7 @@ EHC_STORAGE_HEAT_METHOD: int = 5
 # ``yaml_config.rs`` ``apply_ehc_overrides`` through ``require_numeric``). The
 # field has no default, so before this check an omitted or null value passed
 # validation and only the run refused it (gh#2575). Checked by
-# SUEWSConfig._iter_active_facet_soil_issues at load and at the engine handoff.
+# the catalogue rule ehc_facet_inputs_present.
 FACET_SOIL_REQUIRED: RequirementTable = {
     "soil_store_capacity": (
         "Soil store capacity is required for each roof and wall layer when "
@@ -648,8 +646,8 @@ _VEGETATION_PRESENT = (
 )
 _LAI_MODELLED = _option("laimethod", (1,))
 _PROVIDED_FAI = _option("frontal_area_index", (0,))
-# _rsl_findings runs only when the option is set explicitly, and VARIABLE is
-# also the default, so the condition says "set explicitly".
+# rsl_building_frontal_area applies only when the option is set explicitly, and
+# VARIABLE is also the default, so the condition says "set explicitly".
 _RSL_VARIABLE = (
     "``model.physics.roughness_sublayer`` is set explicitly to "
     f"``{option_text('roughness_sublayer', 2)}``"

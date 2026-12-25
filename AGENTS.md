@@ -68,7 +68,7 @@ Read the unscoped rules below before making changes. Read scoped rules before wo
 - [.claude/rules/docs/bib-topic-tags.md](.claude/rules/docs/bib-topic-tags.md) - `docs/source/assets/refs/*.bib`, `docs/source/*publications*.rst`, `docs/source/_ext/publications_topic_annotate.py`, `docs/source/_static/publications-filter.js`.
 - [.claude/rules/docs/conventions.md](.claude/rules/docs/conventions.md) - `docs/**/*`, `site/**/*`, `README.md`.
 - [.claude/rules/docs/release-docs-sanity.md](.claude/rules/docs/release-docs-sanity.md) - `docs/**/*`.
-- [.claude/rules/fortran/conventions.md](.claude/rules/fortran/conventions.md) - `src/suews/**/*.f9*`, `src/suews/**/*.F90`, `src/suews_bridge/c_api/**/*.f9*`.
+- [.claude/rules/fortran/conventions.md](.claude/rules/fortran/conventions.md) - `src/suews/**/*.f9*`, `src/suews/**/*.F90`, `src/suews_bridge/c_api/**/*.f9*`; Principle 1, 2.
 - [.claude/rules/fortran/error-reporting.md](.claude/rules/fortran/error-reporting.md) - `src/suews/**/*.f9*`, `src/suews/**/*.F90`, `src/suews_bridge/c_api/**/*.f9*`.
 - [.claude/rules/issue-description.md](.claude/rules/issue-description.md) - all work; Principle 1, 2, 3.
 - [.claude/rules/labels.md](.claude/rules/labels.md) - all work.

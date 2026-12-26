@@ -524,6 +524,12 @@ def check_active_veg_lai_max(
     }
 
 
+#: The smallest leaf area (m2 m-2) that a negative LAI exponent is asked of. A tiny
+#: number to a negative power is too large to calculate. The limit is chosen for the
+#: arithmetic and lies far below real values; no paper is behind it.
+LAI_MIN_NEGATIVE_EXPONENT = 0.001
+
+
 def check_veg_lai_exponents(
     *,
     site_label: str,
@@ -533,14 +539,14 @@ def check_veg_lai_exponents(
     lai_min: float | None,
     lai_id: float | None,
 ) -> list[tuple[str, str]]:
-    """Return ``(field, message)`` pairs where LAI can reach zero under a negative exponent.
+    """Return ``(field, message)`` pairs where LAI is too small for a negative exponent.
 
     ``calculate_lai`` raises the previous LAI to these exponents, which has no
-    finite value at zero. ``limit_lai`` ends each day with LAI at or above
-    ``lai_min``, so ``lai_min`` must be above zero. The initial ``lai_id`` must
-    be too: growth or senescence can be under way on the first day, before
-    ``lai_min`` has lifted it. A None value is left to the missing-parameter
-    checks.
+    finite value at zero and none that can be calculated just above it.
+    ``limit_lai`` ends each day with LAI at or above ``lai_min``, so ``lai_min``
+    must reach ``LAI_MIN_NEGATIVE_EXPONENT``. The initial ``lai_id`` must too:
+    growth or senescence can be under way on the first day, before ``lai_min``
+    has lifted it. A None value is left to the missing-parameter checks.
     """
     negative = [
         f"{name}={value:g}"
@@ -553,17 +559,17 @@ def check_veg_lai_exponents(
     if not negative:
         return []
     reason = (
-        f"must be above zero when an LAI exponent of an active {surface} surface "
-        f"is negative ({', '.join(negative)})"
+        f"must be at least {LAI_MIN_NEGATIVE_EXPONENT:g} m2 m-2 when an LAI exponent "
+        f"of an active {surface} surface is negative ({', '.join(negative)})"
     )
     found = []
-    if lai_min is not None and lai_min <= 0.0:
+    if lai_min is not None and lai_min < LAI_MIN_NEGATIVE_EXPONENT:
         found.append((
             "lai_min",
             f"{site_label}, properties.land_cover.{surface}.lai.lai_min "
             f"({lai_min:g}) {reason}",
         ))
-    if lai_id is not None and lai_id <= 0.0:
+    if lai_id is not None and lai_id < LAI_MIN_NEGATIVE_EXPONENT:
         found.append((
             "lai_id",
             f"{site_label}, initial_states.{surface}.lai_id ({lai_id:g}) {reason}",

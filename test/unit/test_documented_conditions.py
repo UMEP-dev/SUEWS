@@ -4,8 +4,10 @@
 after "Required when". They are written by hand. The conditions that the rules and
 the first pass use stand on the fields. These tests read from each text which
 physics options, which of their choices and which surfaces it names, and compare
-them with the condition of the field. They compare names only: not the bounds, nor
-the words between the names, nor a name that the option does not have.
+them with the condition of the field. A value that stands at each surface has one
+text, so its condition has to be the same at each. The tests compare names only: not
+the bounds, nor the words between the names, nor a name that the option does not have,
+nor which of several ways to need a value a name belongs to.
 """
 
 from __future__ import annotations
@@ -72,13 +74,12 @@ BY_SURFACE = [
     pytest.param(model, field, id=f"{model}.{field}")
     for model, fields in DOC_REQUIRED_WHEN.items()
     for field, text in fields.items()
-    # The text of these speaks of "each surface"; they have a test of their own.
-    if model != "OHMCoefficients"
-    and (
-        "sfr" in text
-        or any(s.endswith(".sfr") for s in _sources(_positions(model, field)))
-    )
+    if "sfr" in text
+    or any(s.endswith(".sfr") for s in _sources(_positions(model, field)))
 ]
+
+#: Values that the storage heat methods read differently for buildings.
+APART_FOR_BUILDINGS = ("ThermalLayers", "OHMCoefficients")
 
 
 def _words(form: Any) -> Iterator[str]:
@@ -154,6 +155,7 @@ def test_text_names_the_surfaces_of_the_field(model: str, field: str) -> None:
         surface
         for surface in LAND_COVER_SURFACES
         if re.search(rf"``(land_cover\.)?{surface}(\.sfr[^`]*)?``", text)
+        or "each surface with ``sfr`` above zero" in text
     }
 
     # ACT
@@ -172,12 +174,42 @@ def test_text_names_the_surfaces_of_the_field(model: str, field: str) -> None:
     assert listed == deciding
 
 
+def _at_a_surface(path: str) -> tuple[str, frozenset] | None:
+    """Return the surface of *path* and its condition, which calls it "own"."""
+    own = re.search(r"\.land_cover\.(\w+)\.", path)
+    if own is None:
+        return None
+    area = (f"sites.*.properties.land_cover.{own[1]}.sfr",)
+    return own[1], frozenset(
+        frozenset(
+            ("own" if atom.paths == area else atom.paths, atom.op, atom.operand)
+            for atom in way
+        )
+        for way in GRAPH.ways(path)
+    )
+
+
+@pytest.mark.parametrize(("model", "field"), DOCUMENTED)
+def test_one_text_holds_at_each_surface(model: str, field: str) -> None:
+    """A value is needed on the same condition at each surface that has it."""
+    # ACT
+    conditions = {
+        condition
+        for surface, condition in filter(
+            None, map(_at_a_surface, _positions(model, field))
+        )
+        if surface != "bldgs" or model not in APART_FOR_BUILDINGS
+    }
+
+    # ASSERT
+    assert len(conditions) <= 1
+
+
 @pytest.mark.parametrize(
-    ("model", "position", "sentence", "elsewhere", "bldgs"),
+    ("model", "sentence", "elsewhere", "bldgs"),
     [
         (
             "ThermalLayers",
-            "thermal_layers.dz",
             "``ehc`` and ``dyohm`` read those of every surface, ``dyohm_building`` "
             "those of ``bldgs`` only and ``stebbs`` those of every surface except "
             "``bldgs``",
@@ -186,7 +218,6 @@ def test_text_names_the_surfaces_of_the_field(model: str, field: str) -> None:
         ),
         (
             "OHMCoefficients",
-            "ohm_coef.summer_dry.a1",
             "``bldgs`` is not read under ``stebbs``",
             {1, 6, 7, 8},
             {1, 6, 8},
@@ -194,24 +225,22 @@ def test_text_names_the_surfaces_of_the_field(model: str, field: str) -> None:
     ],
 )
 def test_text_tells_buildings_from_other_surfaces(
-    model: str, position: str, sentence: str, elsewhere: set[int], bldgs: set[int]
+    model: str, sentence: str, elsewhere: set[int], bldgs: set[int]
 ) -> None:
     """Storage heat methods read a value of buildings as the text says."""
-    # ARRANGE
-    field = position.rsplit(".", 1)[-1]
+    for field, text in DOC_REQUIRED_WHEN[model].items():
+        # ACT
+        needed = {
+            path: (at[0], GRAPH.choices_that_need(path, f"{PHYSICS}storage_heat"))
+            for path in _positions(model, field)
+            if (at := _at_a_surface(path))
+        }
 
-    # ACT
-    needed = {
-        surface: GRAPH.choices_that_need(
-            f"sites.*.properties.land_cover.{surface}.{position}",
-            f"{PHYSICS}storage_heat",
-        )
-        for surface in LAND_COVER_SURFACES
-    }
-
-    # ASSERT
-    assert sentence in DOC_REQUIRED_WHEN[model][field]
-    assert needed == dict.fromkeys(LAND_COVER_SURFACES, elsewhere) | {"bldgs": bldgs}
+        # ASSERT
+        assert sentence in text
+        assert {surface for surface, _ in needed.values()} == set(LAND_COVER_SURFACES)
+        for path, (surface, choices) in needed.items():
+            assert choices == (bldgs if surface == "bldgs" else elsewhere), path
 
 
 def test_each_conditional_input_has_a_text() -> None:

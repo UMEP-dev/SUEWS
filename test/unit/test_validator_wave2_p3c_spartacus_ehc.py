@@ -160,7 +160,7 @@ GRASS = "sites[0].properties.land_cover.grass.sfr"
         ({COUPLING: "explicit", GRASS: 1.4}, True, False),
     ],
 )
-def test_the_inner_temperature_is_asked_for_where_ehc_starts_from_it(
+def test_the_inner_temperature_is_asked_for_where_its_field_needs_it(
     active, changes, roof, grass
 ):
     asked = {
@@ -176,7 +176,7 @@ def test_the_inner_temperature_is_asked_for_where_ehc_starts_from_it(
     assert found == {path for path, needed in asked.items() if needed}
 
 
-def test_a_wrong_value_does_not_hide_a_missing_one(active):
+def test_a_wrong_value_does_not_hide_a_missing_one_of_another_surface(active):
     layers = "sites[0].properties.land_cover.{}.thermal_layers.k"
     config = edit(
         deepcopy(active), {layers.format("paved"): None, layers.format("grass"): "abc"}

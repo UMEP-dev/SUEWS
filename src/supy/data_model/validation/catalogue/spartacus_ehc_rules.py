@@ -646,9 +646,9 @@ def validate_thermal_inputs(context):
     surface except ``bldgs``. Under ``dyohm`` and ``dyohm_building``,
     ``dyohm_storage_inputs`` reports the lists of ``bldgs``.
 
-    A null start temperature is an error where the run starts from it. ``ehc``
-    starts from the ``tin`` of the surfaces that have area. It uses that of the
-    roofs and walls only with SPARTACUS and ``ehc_surface_coupling: explicit``.
+    A null temperature is an error where its field needs a value. With ``ehc``
+    that is the ``tin`` of the surfaces that have area; that of the roofs and
+    walls only with SPARTACUS and ``ehc_surface_coupling: explicit``.
     """
     return [
         _result(site, finding, "PHYSICS")

@@ -302,7 +302,7 @@ def _drop_hour_24(profile_day: dict) -> None:
             id="anthro-missing-enddls",
         ),
         pytest.param(
-            2,
+            5,
             0,
             lambda p: p["anthropogenic_emissions"]["co2"][
                 "profile_human_activity_24hr"

@@ -743,7 +743,7 @@ def test_presence_omitted_submodel_checks_default_leaf_values(sample, submodel, 
 
 def test_presence_traffic_profile_uses_model_default(sample):
     mapping = copy.deepcopy(sample)
-    _set(mapping["model"]["physics"], "emissions", 11)
+    _set(mapping["model"]["physics"], "emissions", 14)
     _properties(mapping)["anthropogenic_emissions"]["co2"].pop("profile_traffic_24hr", None)
     path = "sites[0].properties.anthropogenic_emissions.co2.profile_traffic_24hr"
     assert compile_activation_graph().is_read(source_view(mapping), path) is True

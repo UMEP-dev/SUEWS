@@ -219,14 +219,17 @@ def test_traffic_profile_is_asked_for_with_detailed_emissions_only(profile):
         SUEWSConfig(model={"physics": {"emissions": unread}}, sites=[site])
 
 
-def test_traffic_day_without_hours_is_refused_as_the_run_refuses_it():
-    props = _props(TRAFFIC, {"working_day": {}, "holiday": {}})
-    for emissions in (
-        {"heat": "J11"},
-        {"heat": "J11", "co2": {"anthropogenic": "detailed"}},
-    ):
-        found = _findings(HOURLY, _context(props, emissions=emissions))
-        assert [issue.code for issue in found] == ["profile.incomplete"] * 2
+@pytest.mark.parametrize("field", ["profile_traffic_24hr", "profile_human_activity_24hr"])
+def test_a_day_without_hours_is_refused_where_the_run_uses_it(field):
+    path = f"{ANTHRO}.co2.{field}"
+    props = _props(path, {"working_day": {}, "holiday": {}})
+    detailed = {"heat": "J11", "co2": {"anthropogenic": "detailed"}}
+    found = _findings(HOURLY, _context(props, emissions=detailed))
+    assert [issue.code for issue in found] == ["profile.incomplete"] * 2
+    assert not _findings(HOURLY, _context(props, emissions={"heat": "J11"}))
+    one_hour = _props(path, {"working_day": {"1": 1.0}, "holiday": {}})
+    found = _findings(HOURLY, _context(one_hour, emissions={"heat": "J11"}))
+    assert [issue.code for issue in found] == ["profile.incomplete"]
 
 
 def test_scalar_model_parity():

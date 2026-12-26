@@ -157,7 +157,7 @@ def _judges_profile(site, path):
     reads=(
         *field_paths(
             "sites.*.{name,gridiv}",
-            "model.physics.{emissions,snow_use,water_use}",
+            "model.physics.{emissions,snow_use,storage_heat,water_use}",
         ),
         *property_paths("irrigation.daywat.<weekday>", "land_cover.<land>.sfr"),
     ),
@@ -190,7 +190,8 @@ def validate_hourly_profile_complete(context):
     profiles. For anthropogenic emissions and irrigation, an active 24-hour
     profile block set explicitly to null reports its read-condition absent-field
     code (``field.needed_by_scheme``) rather than ``profile.incomplete``. The
-    traffic profile is asked for with detailed emissions only. A
+    traffic profile is asked for with detailed emissions only, and the human
+    activity profile where the output shows the heat of human metabolism. A
     non-mapping profile value, missing day mapping, or incomplete or malformed
     profile stays ``profile.incomplete`` (or ``profile.bad_keys``). For
     ``snow.snow_profile_24hr``, ``snow_block_present`` owns absent or
@@ -254,7 +255,9 @@ def _reports_density(_site, path):
     title="Anthropogenic emission inputs",
     category="EMISSIONS",
     blocking_class="invariant",
-    reads=field_paths("sites.*.{name,gridiv}", "model.physics.emissions"),
+    reads=field_paths(
+        "sites.*.{name,gridiv}", "model.physics.{emissions,storage_heat}"
+    ),
     judges_alone=property_paths(
         "anthropogenic_emissions.co2",
         "anthropogenic_emissions.co2.{profile_human_activity_24hr,"

@@ -1437,7 +1437,7 @@ ACTIVE_FROM_YAML_SPECS: tuple[RequiredRuleSpec, ...] = (
         inactive_em=2,
     ),
     *(
-        _make_co2_scalar_spec(field, active_em=2, inactive_em=0)
+        _make_co2_scalar_spec(field, active_em=12, inactive_em=2)
         for field in HEAT_METABOLISM_SCALARS
     ),
     *(

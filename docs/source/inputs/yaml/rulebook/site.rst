@@ -71,7 +71,7 @@ Check population, fossil fuel fractions and emissions profile finiteness.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.emissions <modelphysics.emissions>`, :input:option:`sites[*].properties.anthropogenic_emissions <siteproperties.anthropogenic_emissions>` (11 settings)
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.emissions <modelphysics.emissions>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].properties.anthropogenic_emissions <siteproperties.anthropogenic_emissions>` (11 settings)
 
 .. _validation-rule-forcing-height-above-computed-roughness:
 
@@ -198,11 +198,13 @@ Metabolism, vehicle and CO2 values
 
 Require the heat and CO2 parameters that the emissions option reads.
 
-Every active option reads the two bounds of metabolic heat. The detailed
-options also read the vehicle energy factor and the basis of the traffic
-rate. The options that model CO2 read the fuel and vehicle factors, the
-fossil fuel fractions and the bounds of metabolic CO2, and those among them
-that model the biogenic flux also the CO2 point source. None has a default.
+The two bounds of metabolic heat are needed with the detailed options, with
+the options that model CO2, and with storage heat ``ehc``, whose output
+shows the heat of buildings. The detailed options also read the vehicle
+energy factor and the basis of the traffic rate. The options that model CO2
+read the fuel and vehicle factors, the fossil fuel fractions and the bounds
+of metabolic CO2, and those among them that model the biogenic flux also the
+CO2 point source. None has a default.
 A file that leaves them out can be loaded, but not run, except that the
 point source must be given on loading too.
 
@@ -210,7 +212,7 @@ point source must be given on loading too.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.emissions <modelphysics.emissions>`, :input:option:`sites[*].properties.anthropogenic_emissions <siteproperties.anthropogenic_emissions>` (10 settings)
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.emissions <modelphysics.emissions>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].properties.anthropogenic_emissions <siteproperties.anthropogenic_emissions>` (10 settings)
 
 .. _validation-rule-roughness-length-order:
 
@@ -437,7 +439,8 @@ Omitted profile blocks and empty mappings (``{}``) default to complete
 profiles. For anthropogenic emissions and irrigation, an active 24-hour
 profile block set explicitly to null reports its read-condition absent-field
 code (``field.needed_by_scheme``) rather than ``profile.incomplete``. The
-traffic profile is asked for with detailed emissions only. A
+traffic profile is asked for with detailed emissions only, and the human
+activity profile where the output shows the heat of human metabolism. A
 non-mapping profile value, missing day mapping, or incomplete or malformed
 profile stays ``profile.incomplete`` (or ``profile.bad_keys``). For
 ``snow.snow_profile_24hr``, ``snow_block_present`` owns absent or
@@ -448,7 +451,7 @@ mapping profiles.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.needed_by_scheme`, :term:`profile.bad_keys`, :term:`profile.incomplete`, :term:`value.not_finite`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.emissions <modelphysics.emissions>`, :input:option:`model.physics.snow_use <modelphysics.snow_use>`, :input:option:`model.physics.water_use <modelphysics.water_use>`, :input:option:`sites[*].properties.irrigation <siteproperties.irrigation>` (11 settings), :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (6 settings), :input:option:`sites[*].properties.anthropogenic_emissions <siteproperties.anthropogenic_emissions>` (8 settings), :input:option:`sites[*].properties.snow.snow_profile_24hr.working_day <hourlyprofile.working_day>`, :input:option:`sites[*].properties.snow.snow_profile_24hr.holiday <hourlyprofile.holiday>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.emissions <modelphysics.emissions>`, :input:option:`model.physics.snow_use <modelphysics.snow_use>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`model.physics.water_use <modelphysics.water_use>`, :input:option:`sites[*].properties.irrigation <siteproperties.irrigation>` (11 settings), :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (6 settings), :input:option:`sites[*].properties.anthropogenic_emissions <siteproperties.anthropogenic_emissions>` (8 settings), :input:option:`sites[*].properties.snow.snow_profile_24hr.working_day <hourlyprofile.working_day>`, :input:option:`sites[*].properties.snow.snow_profile_24hr.holiday <hourlyprofile.holiday>`
 
 .. _validation-rule-active-scheme-nulls:
 

@@ -1028,7 +1028,8 @@ fn apply_hourly_day_profile(
         .enumerate()
         .filter_map(|(idx, label)| label.is_none().then_some((idx + 1).to_string()))
         .collect();
-    if !missing.is_empty() {
+    // A day without hours is like a null day: fine where the run does not use it.
+    if !missing.is_empty() && (required || !day_map.is_empty()) {
         return Err(format!(
             "`{path_display}` is missing {} hour(s): {}. Must define all 24 hours `1`-`24`.",
             missing.len(),
@@ -3019,7 +3020,7 @@ fn apply_irrigation_overrides(
             &site_at,
             working,
             holiday,
-            false,
+            modelled_irrigation_active,
         )?;
     }
     Ok(())
@@ -3535,10 +3536,13 @@ fn apply_conductance_overrides(
 ///   - Heat basis: `qf_a`/`qf_b`/`qf_c` are required for J11 (`sub` in
 ///     `{2, 5}`); `ah_min`/`ah_slope_heating` for L11 and L11_UPDATED (`sub` in
 ///     `{1, 3, 4, 6}`); `ah_slope_cooling` for L11_UPDATED (`sub` in `{3, 6}`).
-///   - Metabolic heat (`MinQFMetab`, `MaxQFMetab`) is read for every
-///     `EmissionsMethod != 0`: `QF_metab` enters `QF_build` (and the EHC
-///     `qf_build` diagnostic) and the `ErrorHint(69)` check on `sub` in
-///     `1..=3`, and the QF sum on `sub` in `4..=6`. Both stay required.
+///   - Metabolic heat (`MinQFMetab`, `MaxQFMetab`) and the human activity
+///     profile set `QF_metab`. It is part of the QF sum on `sub` in `4..=6`
+///     and of the traffic share of CO2 for `EmissionsMethod >= 11`. On `sub` in
+///     `1..=3` without CO2 it only sets `QF_build`, which only the output of
+///     storage heat method EHC shows, and the check behind `ErrorHint(69)`.
+///     So there they are required with EHC alone, and may be omitted or null
+///     otherwise (#3369, BR-03). What is missing counts as 0 in the check.
 ///   - The CO2-only parameters (`EF_umolCO2perJ`, `FrFossilFuel_Heat`,
 ///     `FrFossilFuel_NonHeat`, `MinFCMetab`, `MaxFCMetab`, `FcEF_v_kgkm`) are
 ///     copied into the kernel by `SUEWS_cal_AnthropogenicEmission` only under
@@ -3548,10 +3552,10 @@ fn apply_conductance_overrides(
 ///     it (#2363, BR-03).
 ///   - `EnEF_v_Jkm` is copied only under `use_detailed_qf .OR. calc_co2`, so it
 ///     is required for `sub` in `{4, 5, 6}` or `EmissionsMethod >= 11`.
-///   - Hourly profiles: `AnthropogenicEmissions` reads `heat.ahprof_24hr`,
-///     `heat.popprof_24hr` and `co2.profile_human_activity_24hr` whenever
-///     `EmissionsMethod != 0`, so those three require complete finite
-///     `working_day` and `holiday` mappings when active.
+///   - Hourly profiles: `AnthropogenicEmissions` reads `heat.ahprof_24hr` and
+///     `heat.popprof_24hr` whenever `EmissionsMethod != 0`, so those two require
+///     complete finite `working_day` and `holiday` mappings when active, and
+///     `co2.profile_human_activity_24hr` where metabolic heat is used.
 ///     `co2.profile_traffic_24hr` (`TraffProf_24hr`) is read only under
 ///     `use_detailed_qf` (`sub` in `{4, 5, 6}`); on `sub` in `{1, 2, 3}` the
 ///     kernel sets `TraffDorNorT = 0` without reading it, so it may be
@@ -3567,6 +3571,7 @@ fn apply_anthro_emis_overrides(
     site: &mut SuewsSite,
     site_root: &Value,
     emissions_method: i32,
+    storage_heat_method: i32,
 ) -> Result<(), String> {
     let base = ["properties", "anthropogenic_emissions"];
     let site_at = site_yaml_at(site_root);
@@ -3584,6 +3589,8 @@ fn apply_anthro_emis_overrides(
     // Mirrors `calc_co2` and `use_detailed_qf` in `AnthropogenicEmissions`.
     let co2_on = emissions_has_co2(emissions_method);
     let enef_on = detailed_method || co2_on;
+    // Where `QF_metab` shows in the output.
+    let metabolism_on = enef_on || (anthro_on && ehc_is_on(storage_heat_method));
 
     // --- top-level DLS pair ---
     let startdls = require_optional_doy_i32(site_root, &[base[0], base[1], "startdls"], &site_at)?;
@@ -3790,7 +3797,7 @@ fn apply_anthro_emis_overrides(
         site_root,
         &[base[0], base[1], "co2", "maxqfmetab"],
         &site_at,
-        anthro_on,
+        metabolism_on,
     )? {
         e.maxqfmetab = v;
     }
@@ -3806,7 +3813,7 @@ fn apply_anthro_emis_overrides(
         site_root,
         &[base[0], base[1], "co2", "minqfmetab"],
         &site_at,
-        anthro_on,
+        metabolism_on,
     )? {
         e.minqfmetab = v;
     }
@@ -3840,7 +3847,7 @@ fn apply_anthro_emis_overrides(
         &site_at,
         &mut e.humactivity_24hr_working,
         &mut e.humactivity_24hr_holiday,
-        anthro_on,
+        metabolism_on,
         Some((1.0, 2.0)),
     )?;
     Ok(())
@@ -4663,7 +4670,12 @@ fn apply_site_overrides(
         use_sw_direct_albedo,
     )?;
     let stebbs_active = config.stebbs_method != StebbsMethod::None.as_i32();
-    apply_anthro_emis_overrides(site, site_root, config.emissions_method)?;
+    apply_anthro_emis_overrides(
+        site,
+        site_root,
+        config.emissions_method,
+        storage_heat_method,
+    )?;
     apply_building_archetype_overrides(site, site_root, stebbs_active)?;
     apply_stebbs_overrides(site, site_root, stebbs_active)?;
     apply_ehc_overrides(
@@ -11518,6 +11530,51 @@ mod tests {
     }
 
     #[test]
+    fn heat_of_human_metabolism_is_asked_for_where_the_run_uses_it() {
+        let fields = [
+            "emission_heat_metabolism_max",
+            "emission_heat_metabolism_min",
+            "profile_human_activity_24hr",
+        ];
+        let load = |emissions: i32, storage_heat: i32, field: &str, value: Option<Value>| {
+            let mut root: Value =
+                serde_yaml::from_str(sample_fixture_yaml()).expect("fixture should parse");
+            let physics = get_path_mut(&mut root, &["model", "physics"]).unwrap();
+            physics["emissions"] = Value::from(emissions);
+            physics["storage_heat"] = Value::from(storage_heat);
+            let co2 = get_path_mut(
+                first_site_mut(&mut root).expect("fixture has site"),
+                &["properties", "anthropogenic_emissions", "co2"],
+            )
+            .unwrap();
+            match value {
+                Some(value) => co2[field] = value,
+                None => {
+                    remove_key(co2, field);
+                }
+            }
+            read_run_config(&mut root)
+        };
+        for emissions in [0, 1, 2, 3, 4, 5, 6, 11, 12, 13, 14, 15, 16, 22, 43] {
+            for (storage_heat, ehc) in [(1, false), (5, true)] {
+                let used = emissions > 3 || (emissions > 0 && ehc);
+                for field in fields {
+                    for value in [Some(Value::Null), None] {
+                        let case = format!("{field} {emissions} {storage_heat} {value:?}");
+                        match load(emissions, storage_heat, field, value) {
+                            Ok(_) => assert!(!used, "{case} must be asked for"),
+                            Err(err) => assert!(
+                                used && err.contains(&format!("anthropogenic_emissions.co2.{field}")),
+                                "{case}: {err}"
+                            ),
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn anthro_emis_overrides_enforce_option_gated_requirements() {
         let with_emissions = |code: i32| -> Value {
             let mut root: Value =
@@ -11724,7 +11781,7 @@ mod tests {
                 "co2.emission_factor_co2_vehicle.holiday",
             ),
             (
-                2,
+                12,
                 "co2",
                 "emission_heat_metabolism_min",
                 None,
@@ -11795,7 +11852,7 @@ mod tests {
                 "co2.profile_traffic_24hr.holiday",
             ),
             (
-                2,
+                12,
                 "co2",
                 "profile_human_activity_24hr",
                 None,
@@ -11938,7 +11995,7 @@ mod tests {
                 "{err}"
             );
 
-            let mut null_slot = with_emissions(2);
+            let mut null_slot = with_emissions(12);
             let wd = get_path_mut(
                 first_site_mut(&mut null_slot).unwrap(),
                 &[
@@ -12004,6 +12061,13 @@ mod tests {
                 panic!("em={code}: unread traffic profile must accept null days: {err}")
             });
 
+            let mut no_hours = with_emissions(code);
+            get_path_mut(first_site_mut(&mut no_hours).unwrap(), &traffic_path).unwrap()
+                ["working_day"] = serde_yaml::from_str("{}").unwrap();
+            read_run_config(&mut no_hours).unwrap_or_else(|err| {
+                panic!("em={code}: unread traffic profile may have a day without hours: {err}")
+            });
+
             let mut omitted = with_emissions(code);
             remove_key(
                 get_path_mut(
@@ -12018,6 +12082,13 @@ mod tests {
             });
         }
         for code in [4, 5, 6, 14] {
+            let mut no_hours = with_emissions(code);
+            get_path_mut(first_site_mut(&mut no_hours).unwrap(), &traffic_path).unwrap()
+                ["working_day"] = serde_yaml::from_str("{}").unwrap();
+            let err = read_run_config(&mut no_hours)
+                .expect_err("read traffic profile must reject a day without hours");
+            assert!(err.contains("is missing 24 hour(s)"), "em={code}: {err}");
+
             let err = read_run_config(&mut null_traffic_slot(code))
                 .expect_err("read traffic profile must reject a null slot");
             assert!(
@@ -14453,6 +14524,32 @@ mod tests {
                 });
                 assert_eq!(rc.site.irrigation.ie_start, 0, "{label} ie_start");
                 assert_eq!(rc.site.irrigation.ie_end, 0, "{label} ie_end");
+            }
+        }
+    }
+
+    #[test]
+    fn irrigation_profiles_must_be_complete_where_a_day_is_irrigated() {
+        let load = |monday: &str, profile: &str, value: &str| {
+            let mut root: Value =
+                serde_yaml::from_str(sample_fixture_yaml()).expect("sample fixture parses");
+            *get_path_mut(&mut root, &["model", "physics", "water_use"]).unwrap() = Value::from(0);
+            let site = first_site_mut(&mut root).unwrap();
+            let irrigation = get_path_mut(site, &["properties", "irrigation"]).unwrap();
+            irrigation["daywat"]["monday"] = serde_yaml::from_str(monday).unwrap();
+            irrigation[profile] = serde_yaml::from_str(value).unwrap();
+            read_run_config(&mut root)
+        };
+        for profile in ["wuprofa_24hr", "wuprofm_24hr"] {
+            for value in [
+                "null",
+                "{working_day: null, holiday: null}",
+                "{working_day: {}, holiday: {}}",
+            ] {
+                let err = load("1.0", profile, value).expect_err("the run uses the profile");
+                assert!(err.contains(profile), "{profile} {value}: {err}");
+                load("0.0", profile, value)
+                    .unwrap_or_else(|err| panic!("{profile} {value} is not used: {err}"));
             }
         }
     }

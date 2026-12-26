@@ -104,7 +104,7 @@ HOURLY_ACTIVE = [
     ),
     (
         "human-activity",
-        BASELINE,
+        CO2_ANCHOR,
         None,
         _slot(f"{CO2}.profile_human_activity_24hr", "working_day", 12),
     ),
@@ -138,6 +138,13 @@ HOURLY_INACTIVE = [
     # suews_phys_anthro.f95 does not read the traffic profile under units digit
     # 1-3, and the engine bridge accepts the null there too (gh#2491).
     ("traffic-j11", BASELINE, None, _slot(f"{CO2}.profile_traffic_24hr", "holiday", 2)),
+    # Neither detail, CO2 nor EHC: no result uses the activity profile (gh#3369).
+    (
+        "human-activity-j11",
+        BASELINE,
+        None,
+        _slot(f"{CO2}.profile_human_activity_24hr", "working_day", 12),
+    ),
     (
         "traffic-j11-co2",
         CO2_ANCHOR,

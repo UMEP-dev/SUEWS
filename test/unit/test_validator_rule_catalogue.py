@@ -997,6 +997,11 @@ def _beside_unknown_scheme(*mutations: Mutation) -> Mutation:
 
 _ENGINE_CONTRACT_QUIET = _run_in_memory(_beside_unknown_scheme(), cacheable=True)
 
+# Emissions that use every energy parameter of the co2 block.
+_DETAILED_EMISSIONS = _set(
+    ("emissions",), {"heat": "J11", "co2": {"anthropogenic": "detailed"}}, _physics
+)
+
 # The same beside a rule that reads ``net_radiation``.
 _UNKNOWN_CONDUCTANCE_SCHEME = _set(("surface_conductance",), "nope", _physics)
 
@@ -1870,11 +1875,12 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "co2_parameters_present": RuleCaseSpec(
         reports=_run_in_memory(
             _beside_unknown_scheme(
+                _DETAILED_EMISSIONS,
                 _set(
                     ("anthropogenic_emissions", "co2", "emission_heat_metabolism_min"),
                     None,
                     _props,
-                )
+                ),
             )
         ),
         severity="ERROR",
@@ -1883,7 +1889,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         yaml_path=(
             "sites[0].properties.anthropogenic_emissions.co2.emission_heat_metabolism_min"
         ),
-        applies_quiet=_ENGINE_CONTRACT_QUIET,
+        applies_quiet=_run_in_memory(_beside_unknown_scheme(_DETAILED_EMISSIONS)),
         off=(_OBSERVED_EMISSIONS,),
         not_applicable=_QUIET_DEFAULT,
     ),

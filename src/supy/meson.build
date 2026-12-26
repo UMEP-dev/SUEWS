@@ -209,7 +209,6 @@ py.install_sources(
             'data_model/validation/rules/hard_invariants.py',
             'data_model/validation/rules/emissions.py',
             'data_model/validation/rules/land_cover_kernels.py',
-            'data_model/validation/rules/engine_contract_kernels.py',
             'data_model/validation/rules/snow_kernels.py',
             'data_model/validation/rules/site_kernels.py',
             'data_model/validation/rules/spartacus_ehc_kernels.py',

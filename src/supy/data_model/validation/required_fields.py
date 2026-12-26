@@ -25,12 +25,10 @@ This module contains:
   CO2 scalars and land-cover OHM coefficients with the methods that read them
   (gh#2309), described in ``DOC_REQUIRED_WHEN``.
 - The scheme-gated tables for the biogenic CO2 parameters
-  (``BIOGENIC_CO2_*``), the modelled-LAI power coefficients
-  (``LAI_POWER_REQUIRED``) and the land-cover OHM thresholds (``OHM_*``),
-  each recording which method codes read the field in the kernel (gh#2309).
-  The no-default biogenic CO2 and LAI-power parameters are described in
-  ``DOC_REQUIRED_WHEN``; defaulted OHM thresholds carry defaults and are not
-  listed there.
+  (``BIOGENIC_CO2_*``) and the modelled-LAI power coefficients
+  (``LAI_POWER_REQUIRED``), each recording which method codes read the field in
+  the kernel (gh#2309). Those without a default are described in
+  ``DOC_REQUIRED_WHEN``.
 - The snow and modelled-irrigation tables (``SNOW_*``, ``IRRIGATION_*``),
   mirroring the engine bridge's own requirements (gh#2309), consumed by the
   catalogue rules ``snow_engine_inputs_present`` and
@@ -40,10 +38,7 @@ This module contains:
   consumed by the catalogue rule ``ehc_facet_inputs_present``.
 - ``FACET_SOIL_REQUIRED``, the roof and wall soil store capacity read when
   EHC resolves the facets (gh#2575), consumed by the same rule.
-- The ``DAY_PROFILE_*`` tables, the anthropogenic ``DayProfile`` fields
-  with the methods under which the engine bridge reads each (gh#2309),
-  consumed by the catalogue rule ``active_scheme_nulls``, and
-  ``HOURLY_PROFILE_NULL_SLOT_DIGITS``, consumed by the rule
+- ``HOURLY_PROFILE_NULL_SLOT_DIGITS``, consumed by the rule
   ``hourly_profile_complete``.
 - ``WATER_DISTRIBUTION_REQUIRED``, the destinations each surface must route
   water to, consumed by ``WaterDistribution.validate_distribution``. A failure
@@ -357,23 +352,9 @@ BIOGENIC_CO2_REQUIRED_FAMILIES: dict[str, tuple[int, ...]] = {
     "resp_a": (1, 2, 3, 4),
     "resp_b": (1, 2, 3, 4),
 }
-# Defaulted biogenic parameters that must not be set to null where read.
-# The minimum respiration is checked on every active vegetated surface under
-# every family (gh#2087). Under the general model (3x), the engine bridge
-# unconditionally requires the evergreen enhancement pair whenever any
-# vegetation is present, and the kernel reads evergreen whenever all three
-# vegetated surfaces are present or every legacy biogenic coefficient across
-# all three surfaces (alpha/beta/theta_bio_co2 on all three, plus evergreen
-# alpha/beta_enh_bioco2) is a valid finite non-sentinel. When a vegetated
-# surface is absent and any of those coefficients is missing, non-finite, or
-# -999, Fortran falls back to the first present vegetated surface (iv_first),
-# and defaulted_null_issues rejects explicit null on that fallback surface as
-# well (gh#2309, gh#2363). Omitting them keeps the default.
-BIOGENIC_CO2_NON_NULL_FAMILIES: dict[str, tuple[int, ...]] = {
-    "min_res_bioco2": (1, 2, 3, 4),
-}
+# The pair that raises the light response, with defaults, and the plants whose pair
+# the general model (3x) takes first.
 BIOGENIC_CO2_ENH_FIELDS: tuple[str, ...] = ("alpha_enh_bioco2", "beta_enh_bioco2")
-BIOGENIC_CO2_ENH_FAMILIES: tuple[int, ...] = (3,)
 BIOGENIC_CO2_ENH_SURFACE: str = "evetr"
 
 # Modelled-LAI power coefficients on each vegetated surface with ``sfr > 0``
@@ -408,24 +389,6 @@ LAI_POWER_REQUIRED: RequirementTable = {
 # surface with an area only; the engine bridge (``apply_ohm_overrides``) does
 # the same.
 OHM_COEF_STORAGE_HEAT_METHODS: tuple[int, ...] = (1, 6, 7, 8)
-# Surfaces whose OHM coefficients and summer/winter threshold a method in
-# OHM_COEF_STORAGE_HEAT_METHODS still never reads: under DyOHM with STEBBS (7)
-# STEBBS supplies the building storage heat and OHM zeroes the building row.
-OHM_COEF_UNREAD_SURFACES: dict[int, tuple[str, ...]] = {7: ("bldgs",)}
-
-
-def ohm_coef_read(method: int | None, surface: str) -> bool:
-    """Whether storage heat ``method`` reads ``surface``'s OHM coefficients.
-
-    An unresolved method (``None``) counts as reading them.
-    """
-    if method is None:
-        return True
-    return method in OHM_COEF_STORAGE_HEAT_METHODS and surface not in (
-        OHM_COEF_UNREAD_SURFACES.get(method, ())
-    )
-
-
 OHM_COEF_SEASONS: tuple[str, ...] = (
     "summer_dry",
     "summer_wet",
@@ -442,10 +405,6 @@ LAND_COVER_SURFACES: tuple[str, ...] = (
     "bsoil",
     "water",
 )
-# The wet/dry threshold compares the soil store with its capacity, so
-# OHM_coef_surface reads it only for vegetated and bare-soil surfaces with a
-# positive soil store capacity (never paved, buildings or water).
-OHM_WET_DRY_SURFACES: tuple[str, ...] = ("evetr", "dectr", "grass", "bsoil")
 
 # Snow scalars with no default that the snow scheme reads whenever snow is
 # enabled (``snow_use != 0``): the rain/snow threshold and the density bounds
@@ -479,35 +438,6 @@ IRRIGATION_WATER_USE_REQUIRED_FIELDS: tuple[str, ...] = ("internalwateruse_h",)
 WATER_USE_OBSERVED: int = 1
 WATER_USE_MODELLED: int = 0
 
-# ``DayProfile`` fields under ``anthropogenic_emissions``, each with the
-# emissions methods under which the engine bridge
-# (``apply_anthro_emis_overrides``) requires both day values because
-# suews_phys_anthro.f95 or the daily state reads them (gh#2309). A ``working_day``
-# or ``holiday`` set to null used to be dropped from the engine YAML and
-# refused only at run time; omitting it keeps the field's default.
-# - ``baset_cooling``/``baset_heating``: every method, 0 included
-#   (``update_DailyState_Day`` reads them for the degree days);
-# - ``qf0_beu``/``popdensdaytime``: every method except 0 and 7;
-# - the other heat fields: the units digit of the method selects the heat
-#   basis (``DAY_PROFILE_HEAT_DIGITS``);
-# - ``co2.emission_factor_co2_vehicle``: the CO2 methods (11 and above);
-# - ``co2.traffic_rate``: the detailed methods (units digit 4-6).
-# The irrigation ``WeeklyProfile`` flags follow the same pattern:
-# ``daywat.<day>`` is read whenever water use is modelled, ``daywatper.<day>``
-# only when that day's ``daywat`` is 1 (``apply_irrigation_overrides``).
-DAY_PROFILE_HEAT_ALWAYS: tuple[str, ...] = ("baset_cooling", "baset_heating")
-DAY_PROFILE_HEAT_EMISSIONS_ON: tuple[str, ...] = ("qf0_beu", "popdensdaytime")
-DAY_PROFILE_HEAT_DIGITS: dict[str, tuple[int, ...]] = {
-    "qf_a": (2, 5),
-    "qf_b": (2, 5),
-    "qf_c": (2, 5),
-    "ah_min": (1, 3, 4, 6),
-    "ah_slope_heating": (1, 3, 4, 6),
-    "ah_slope_cooling": (3, 6),
-}
-DAY_PROFILE_CO2_MIN_METHOD: dict[str, int] = {"emission_factor_co2_vehicle": 11}
-DAY_PROFILE_CO2_DIGITS: dict[str, tuple[int, ...]] = {"traffic_rate": (4, 5, 6)}
-
 # Hourly profiles whose slots suews_phys_anthro.f95 reads only under some
 # emissions units digits, so that a null slot is rejected at load only there
 # (gh#2309). ``TraffProf_24hr`` is read only under ``use_detailed_qf`` (units
@@ -519,7 +449,6 @@ DAY_PROFILE_CO2_DIGITS: dict[str, tuple[int, ...]] = {"traffic_rate": (4, 5, 6)}
 HOURLY_PROFILE_NULL_SLOT_DIGITS: dict[str, tuple[int, ...]] = {
     "anthropogenic_emissions.co2.profile_traffic_24hr": (4, 5, 6),
 }
-DAY_PROFILE_DAYS: tuple[str, ...] = ("working_day", "holiday")
 
 # Thermal layers and initial temperatures, each with the condition under which
 # the engine bridge reads it (``apply_ehc_overrides`` and

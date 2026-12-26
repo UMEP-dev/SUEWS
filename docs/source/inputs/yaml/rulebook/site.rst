@@ -465,7 +465,7 @@ Check for explicit nulls that an active scheme reads.
 A null on a defaulted land-cover parameter, or on a day of an
 anthropogenic emissions or irrigation profile, is dropped from the engine
 input instead of keeping the default, so the run is refused (gh#2087,
-gh#2309). The kernels are shared with ``SUEWSConfig.validate_for_engine``.
+gh#2309).
 
 .. container:: rulebook-refs
 

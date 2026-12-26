@@ -101,6 +101,48 @@ def test_wrong_condition_is_found(site, monkeypatch, field, kind, expected):
     assert effect in found[f"{path} is {what}"]
 
 
+def test_only_the_members_that_are_not_read_change(site):
+    config, _, _ = site
+    roofs = "sites[0].properties.vertical_layers.roofs"
+    answers = {f"{roofs}[0].alb": None, f"{roofs}[1].alb": False}
+    edited = check._edited(
+        config,
+        ["sites[*].properties.vertical_layers.roofs[*].alb"],
+        lambda _, path: answers.get(path, True),
+        lambda leaf: leaf.value / 2,
+    )
+    pairs = zip(check.leaves(config), check.leaves(edited), strict=True)
+    changed = {old.path for old, new in pairs if old.value != new.value}
+    assert changed == {f"{roofs}[1].alb"}
+
+
+def test_a_condition_that_cannot_be_judged_is_reported(site):
+    class InDoubt:
+        def is_read(self, _config, path):
+            return None if path.endswith("bsoil.emis") else True
+
+        def is_required(self, _config, path):
+            return None if path.endswith("grass.emis") else True
+
+    prefix = "sites[*].properties.land_cover"
+    assert set(check.check_configuration(*site, InDoubt())) == {
+        f"{prefix}.{surface}.emis is {check.OPEN}" for surface in ("bsoil", "grass")
+    }
+
+
+def test_fields_for_the_validator_are_left_alone(site):
+    config, _, _ = site
+    graph = compile_activation_graph()
+    asks = {
+        leaf.path
+        for leaf in check.leaves(config)
+        if check.FOR_THE_VALIDATOR.match(leaf.path)
+    }
+    assert asks
+    assert {graph.is_read(config, path) for path in asks} == {False}
+    assert not asks & set(check.unread_fields(config, graph))
+
+
 def test_causes_are_found_by_halving():
     asked = []
 

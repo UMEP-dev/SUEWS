@@ -224,6 +224,38 @@ def test_unreadable_switch_gives_no_answer():
     assert _compile(Root).is_read(Root(), "x") is None
 
 
+def test_a_condition_that_contradicts_itself_waits_for_no_switch():
+    declared = {
+        "read_when": read_when(is_in("on", True)),
+        "required_when": read_when(is_in("on", False)),
+    }
+
+    class Root(BaseModel):
+        on: bool | None = None
+        x: float = Field(default=0.0, json_schema_extra=declared)
+
+    graph = _compile(Root)
+    assert graph.is_read(Root(), "x") is None
+    assert graph.is_required(Root(), "x") is False
+    assert graph.needed_by("x") == {}
+
+
+def test_only_the_options_that_rule_a_way_out_decide_about_it():
+    class Root(BaseModel):
+        a: bool | None = None
+        b: bool | None = None
+        x: float = Field(
+            default=0.0,
+            json_schema_extra={
+                "read_when": read_when([is_in("a", True), is_in("b", True)])
+            },
+        )
+
+    needed_by = _compile(Root).needed_by
+    assert [*needed_by("x", options=Root(a=False)).values()] == [("a",)]
+    assert [*needed_by("x", options=Root(a=True)).values()] == [("a", "b")]
+
+
 def test_sum_and_bounds_are_compared_as_declared():
     graph = compile_activation_graph()
     cond = graph.condition("sites.*.properties.n_buildings")

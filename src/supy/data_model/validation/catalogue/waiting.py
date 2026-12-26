@@ -148,7 +148,10 @@ def per_surface(
 
 
 def what_decides(
-    needs: Iterable[str], *, apart_from: Collection[str] = ()
+    needs: Iterable[str],
+    *,
+    apart_from: Collection[str] = (),
+    reported: Callable[[SiteView, str], bool] | None = None,
 ) -> Callable[[TypedConfigView], Iterator[Part]]:
     """Wait for what decides whether the values of *needs* are needed.
 
@@ -157,9 +160,14 @@ def what_decides(
     needs : Iterable of str
         Fields that say in the data model when the run needs them. Each way in
         which one can be needed is a part, so a wrong option holds back only the
-        values that it decides about.
+        values that it decides about. Where some options rule a way out, only
+        they are waited for.
     apart_from : Collection of str
         Options whose needs another rule reports.
+    reported : Callable, optional
+        Takes a site and one of *needs*, and says whether the rule would report
+        the value there if the run needs it. If not, nothing is waited for on
+        its account.
 
     Returns
     -------
@@ -169,9 +177,9 @@ def what_decides(
     """
     needs = tuple(needs)
 
-    def ways(_site: SiteView, _view: TypedConfigView) -> Iterable[Part]:
-        graph = compile_activation_graph()
-        found = {way: by for path in needs for way, by in graph.needed_by(path).items()}
+    def ways(site: SiteView, view: TypedConfigView) -> Iterable[Part]:
+        asked = (path for path in needs if reported is None or reported(site, path))
+        found = compile_activation_graph().needed_by(*asked, options=view.raw)
         return ((way, by) for way, by in found.items() if not set(by) & set(apart_from))
 
     return per_site(ways)

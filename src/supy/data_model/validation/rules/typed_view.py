@@ -25,7 +25,11 @@ from ...core.physics_families import (
     read_renamed_key,
     resolve_scalar_name,
 )
-from ...core.type import Reference, is_bool_scalar_or_wrapped
+from ...core.type import (
+    Reference,
+    is_bool_scalar_or_wrapped,
+    resolve_storage_heat_code,
+)
 from ..core.yaml_helpers import (
     _unwrap_enum_scalar,
     get_stebbs_block,
@@ -60,6 +64,14 @@ def _freeze_mapping(value: Any) -> Mapping[str, Any]:
 def model_block(parent, key):
     """Preserve empty default-constructed sections and explicit nulls."""
     return model_mapping(parent.get(key, {}))
+
+
+def storage_method(physics: Any) -> int | None:
+    """Resolve the storage heat method, or ``None`` where it cannot be read."""
+    try:
+        return resolve_storage_heat_code(physics)
+    except (TypeError, ValueError):
+        return None
 
 
 def surface_properties(site: SiteView, name: str) -> Mapping[str, Any] | None:

@@ -94,6 +94,7 @@ WRONG_SUM = _set("land_cover.paved.sfr", 0.53)
 PAVED = "land_cover.paved"
 GRASS = "land_cover.grass"
 EVERGREEN = "land_cover.evetr"
+DECIDUOUS = "land_cover.dectr"
 HEAT = "anthropogenic_emissions.heat"
 WATER = "irrigation"
 LAYERS = "land_cover.bldgs.thermal_layers"
@@ -120,6 +121,11 @@ BIOGENIC = _set(
         "co2": {"anthropogenic": "detailed", "biogenic": "bellucco_general"},
     },
 )
+ALL_COEFFICIENTS = [
+    _set(f"{surface}.{coefficient}_bio_co2", 0.03)
+    for surface in (EVERGREEN, DECIDUOUS, GRASS)
+    for coefficient in ("alpha", "beta", "theta")
+]
 SHORT_HEAT_PROFILE = _set(f"{HEAT}.ahprof_24hr.working_day.23", ...)
 
 # What is wrong; the errors of the rules above, each with its path; and which of them
@@ -187,7 +193,6 @@ CASES: dict[
         [],
         _held(
             "land_cover",
-            "active_scheme_nulls",
             "deciduous_porosity_range",
             "drainage_blocks_present",
             "irrigation_engine_inputs_present",
@@ -250,10 +255,7 @@ CASES: dict[
         ),
         [("active_scheme_nulls", f"{GRASS}.ohm_threshold_summer_winter")],
         {
-            "active_scheme_nulls": [
-                f"{EVERGREEN}.sfr",
-                f"{GRASS}.ohm_threshold_wet_dry",
-            ],
+            "active_scheme_nulls": [f"{EVERGREEN}.sfr"],
             "drainage_blocks_present": [f"{EVERGREEN}.sfr"],
             "soil_depth_capacity": [f"{EVERGREEN}.sfr"],
             "vegetation_albedo_range": [f"{EVERGREEN}.sfr"],
@@ -264,6 +266,7 @@ CASES: dict[
             OHM,
             _set(f"{GRASS}.soil_store_capacity", "bad"),
             _set(f"{GRASS}.ohm_threshold_summer_winter", None),
+            _set(f"{GRASS}.ohm_threshold_wet_dry", None),
         ),
         [("active_scheme_nulls", f"{GRASS}.ohm_threshold_summer_winter")],
         _held(
@@ -279,7 +282,8 @@ CASES: dict[
     "one weekday": (
         (BAD_MONDAY, WATER_ON_TUESDAY, _set(f"{WATER}.daywatper.tuesday", None)),
         [("active_scheme_nulls", f"{WATER}.daywatper.tuesday")],
-        _held(f"{WATER}.daywat.monday", "active_scheme_nulls"),
+        # Nothing is empty that Monday decides about.
+        {},
     ),
     "a weekday written as text": (
         (
@@ -301,7 +305,11 @@ CASES: dict[
         ),
     ),
     "a weekday beside an irrigated fraction": (
-        (BAD_MONDAY, _set(f"{GRASS}.irrigation_fraction", None)),
+        (
+            BAD_MONDAY,
+            _set(f"{WATER}.daywatper.monday", None),
+            _set(f"{GRASS}.irrigation_fraction", None),
+        ),
         [("irrigation_engine_inputs_present", f"{GRASS}.irrigation_fraction")],
         _held(
             f"{WATER}.daywat.monday",
@@ -324,15 +332,13 @@ CASES: dict[
             ("irrigation_engine_inputs_present", f"{WATER}.h_maintain"),
             ("irrigation_engine_inputs_present", f"{WATER}.internalwateruse_h"),
         ],
-        {
-            "active_scheme_nulls": [f"{WATER}.daywat.monday"],
-            "irrigation_engine_inputs_present": [f"{WATER}.faut"],
-        },
+        _held(f"{WATER}.faut", "irrigation_engine_inputs_present"),
     ),
     "a weekday that observed water leaves unread": (
         (
             OBSERVED_WATER,
             _set(f"{WATER}.daywat.monday", 0.5),
+            _set(f"{WATER}.daywatper.monday", None),
             _set(f"{WATER}.internalwateruse_h", None),
             SHORT_HEAT_PROFILE,
         ),
@@ -353,8 +359,43 @@ CASES: dict[
             ("active_scheme_nulls", f"{HEAT}.baset_cooling.working_day"),
             ("active_scheme_nulls", f"{WATER}.daywat.monday"),
         ],
+        _held("model.physics.emissions", "hourly_profile_complete"),
+    ),
+    "the water use": (
+        (
+            _set("model.physics.water_use", "bad"),
+            NULL_MONDAY,
+            _set(f"{HEAT}.baset_cooling.working_day", None),
+        ),
+        [("active_scheme_nulls", f"{HEAT}.baset_cooling.working_day")],
         _held(
-            "model.physics.emissions", "active_scheme_nulls", "hourly_profile_complete"
+            "model.physics.water_use",
+            "active_scheme_nulls",
+            "hourly_profile_complete",
+            "irrigation_engine_inputs_present",
+        ),
+    ),
+    "a storage heat scheme that is not known": (
+        (
+            _set("model.physics.storage_heat", "omh"),
+            NULL_MONDAY,
+            _set(f"{HEAT}.baset_cooling.working_day", None),
+        ),
+        [
+            ("active_scheme_nulls", f"{HEAT}.baset_cooling.working_day"),
+            ("active_scheme_nulls", f"{WATER}.daywat.monday"),
+        ],
+        _held("model.physics.storage_heat", "dyohm_storage_inputs"),
+    ),
+    "a storage heat scheme that is refused": (
+        (
+            _set("model.physics.storage_heat", "estm"),
+            _set(f"{PAVED}.ohm_threshold_summer_winter", None),
+            _set(f"{HEAT}.baset_cooling.working_day", None),
+        ),
+        [("active_scheme_nulls", f"{HEAT}.baset_cooling.working_day")],
+        _held(
+            "model.physics.storage_heat", "active_scheme_nulls", "dyohm_storage_inputs"
         ),
     ),
     "one day of one profile": (
@@ -367,7 +408,7 @@ CASES: dict[
             ("active_scheme_nulls", f"{HEAT}.baset_cooling.holiday"),
             ("active_scheme_nulls", f"{HEAT}.baset_heating.working_day"),
         ],
-        _held(f"{HEAT}.baset_cooling.working_day", "active_scheme_nulls"),
+        {},
     ),
     "a fraction that a profile does not read": (
         (LARGE_FRACTION, SHORT_HEAT_PROFILE),
@@ -383,6 +424,18 @@ CASES: dict[
         [("hourly_profile_complete", "snow.snow_profile_24hr")],
         READ_THE_FRACTION,
     ),
+    "a fraction beside empty values that no option reads": (
+        (
+            LARGE_FRACTION,
+            _set("model.physics.storage_heat", "observed"),
+            _set("land_cover.water.ohm_threshold_summer_winter", None),
+            _set("land_cover.water.sfr", "bad"),
+            _set(f"{GRASS}.alpha_enh_bioco2", None),
+            _set(f"{EVERGREEN}.theta_bio_co2", "bad"),
+        ),
+        [],
+        READ_THE_FRACTION,
+    ),
     "one coefficient of the carbon uptake": (
         (
             BIOGENIC,
@@ -396,7 +449,73 @@ CASES: dict[
             ("active_scheme_nulls", f"{EVERGREEN}.beta_enh_bioco2"),
             ("active_scheme_nulls", f"{EVERGREEN}.min_res_bioco2"),
         ],
-        _held(f"{EVERGREEN}.alpha_enh_bioco2", "active_scheme_nulls"),
+        {},
+    ),
+    "a fraction that decides about one of two empty values": (
+        (
+            _set(
+                "model.physics.emissions",
+                {
+                    "heat": "J11",
+                    "co2": {"anthropogenic": "detailed", "biogenic": "rectangular"},
+                },
+            ),
+            _set(f"{EVERGREEN}.sfr", "bad"),
+            _set(f"{EVERGREEN}.min_res_bioco2", None),
+            _set(f"{GRASS}.alpha_enh_bioco2", None),
+        ),
+        [],
+        _held(
+            f"{EVERGREEN}.sfr",
+            "active_scheme_nulls",
+            "drainage_blocks_present",
+            "soil_depth_capacity",
+            "vegetation_albedo_range",
+        ),
+    ),
+    "a pair that stands in for that of the evergreens": (
+        (
+            BIOGENIC,
+            *ALL_COEFFICIENTS,
+            _set(f"{EVERGREEN}.beta_enh_bioco2", "bad"),
+            _set(f"{DECIDUOUS}.alpha_enh_bioco2", None),
+        ),
+        [],
+        _held(f"{EVERGREEN}.beta_enh_bioco2", "active_scheme_nulls"),
+    ),
+    "a coefficient that only the site without evergreens needs": (
+        (
+            BIOGENIC,
+            *ALL_COEFFICIENTS,
+            _set(f"{EVERGREEN}.alpha_bio_co2", "bad"),
+            _set(f"{DECIDUOUS}.alpha_enh_bioco2", None),
+            _second_site,
+            _set(f"{EVERGREEN}.sfr", 0.02),
+            _set(f"{PAVED}.sfr", 0.41),
+        ),
+        [],
+        {
+            "active_scheme_nulls": [
+                f"sites[1].properties.{EVERGREEN}.alpha_bio_co2",
+            ]
+        },
+    ),
+    "a storage heat scheme that decides about no empty value": (
+        (
+            _set("model.physics.storage_heat", "estm"),
+            _set(f"{HEAT}.qf0_beu.working_day", None),
+        ),
+        [("active_scheme_nulls", f"{HEAT}.qf0_beu.working_day")],
+        _held("model.physics.storage_heat", "dyohm_storage_inputs"),
+    ),
+    "a coefficient that evergreens with an area need alone": (
+        (
+            BIOGENIC,
+            _set(f"{EVERGREEN}.alpha_bio_co2", "bad"),
+            _set(f"{GRASS}.alpha_enh_bioco2", None),
+        ),
+        [],
+        {},
     ),
     "the only fraction with carbon uptake": (
         (

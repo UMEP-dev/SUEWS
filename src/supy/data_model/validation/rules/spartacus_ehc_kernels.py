@@ -1,6 +1,6 @@
 """Shared checks for vertical geometry, material layers and initial temperatures."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from itertools import pairwise, zip_longest
 from typing import Any
@@ -18,7 +18,6 @@ from ..required_fields import (
     FACET_SOIL_REQUIRED,
     LAND_COVER_SURFACES,
     THERMAL_LAYER_COUNT,
-    THERMAL_LAYER_DIAGNOSTIC_FIELDS,
     THERMAL_LAYER_FIELDS,
 )
 from .land_cover_kernels import initial_vegetation_albedo
@@ -26,6 +25,8 @@ from .site_kernels import exact_int, scalar_value_code
 from .typed_view import as_float, model_integer, surface_fraction
 
 Block = Mapping[str, Any]
+#: Says whether the run needs, or reads, the field at a path of the site.
+Asked = Callable[[str], bool]
 FACETS = ("roofs", "walls")
 _DEFAULT_FACETS = ({}, {}, {})
 _ARRAYS = {
@@ -1021,10 +1022,12 @@ def direct_albedo(site: LayerSite) -> list[Finding]:
     return findings
 
 
-def facet_materials(site: LayerSite) -> list[Finding]:
+def facet_materials(site: LayerSite, needed: Asked) -> list[Finding]:
     """Distinguish null material blocks from omitted blocks with empty fields."""
     findings = []
     for kind in FACETS:
+        if not needed(f"properties.vertical_layers.{kind}.*.thermal_layers.dz"):
+            continue
         for idx, facet in enumerate(_items(site.vertical.get(kind, _DEFAULT_FACETS))):
             if isinstance(facet, Mapping) and facet.get("thermal_layers", {}) is None:
                 label = f"vertical_layers.{kind}[{idx}].thermal_layers"
@@ -1038,8 +1041,14 @@ def facet_materials(site: LayerSite) -> list[Finding]:
     return findings
 
 
-def temperatures(site: LayerSite, *, ehc: bool, spartacus: bool) -> list[Finding]:
-    """Lumped EHC allows absent facet temperatures but validates supplied lists."""
+def temperatures(
+    site: LayerSite, needed: Asked, usable: Asked, *, ehc: bool
+) -> list[Finding]:
+    """Lumped EHC allows absent facet temperatures but validates supplied lists.
+
+    *needed* says whether the run needs the list at a path of the site, and
+    *usable* whether the model takes what is there; a layer is written ``*``.
+    """
     if site.states is None:
         return (
             [
@@ -1049,51 +1058,60 @@ def temperatures(site: LayerSite, *, ehc: bool, spartacus: bool) -> list[Finding
                     absent_field_code("initial_states"),
                 )
             ]
-            if ehc
+            if any(
+                needed(f"initial_states.{field}.temperature")
+                for field in LAND_COVER_SURFACES
+            )
             else []
         )
     findings = []
 
-    def check(state: Any, path: str, *, facet: bool) -> None:
+    def check(state: Any, path: str, field: str) -> None:
+        if not usable(field):
+            return
         raw = (
             _block(state).get("temperature", (15.0,) * THERMAL_LAYER_COUNT)
             if isinstance(state, Mapping)
             else None
         )
-        required = ehc and (not facet or spartacus or _value(raw) is not None)
         for code, msg in _list_errors(
             site,
             raw,
             f"{site.name}: {path}.temperature",
             path=f"{path}.temperature",
-            required=required,
+            required=needed(field) or (ehc and _value(raw) is not None),
             length=THERMAL_LAYER_COUNT,
         ):
             findings.append(Finding(f"{path}.temperature", msg, code))
 
     for field in LAND_COVER_SURFACES:
-        check(site.states.get(field, {}), f"initial_states.{field}", facet=False)
+        path = f"initial_states.{field}"
+        check(site.states.get(field, {}), path, f"{path}.temperature")
     for kind in FACETS:
+        field = f"initial_states.{kind}.*.temperature"
         for idx, state in enumerate(_items(site.states.get(kind, _DEFAULT_FACETS))):
-            check(state, f"initial_states.{kind}[{idx}]", facet=True)
+            check(state, f"initial_states.{kind}[{idx}]", field)
     return findings
 
 
-def _material_arrays(owner, fields, *, dyohm):
+def _material_arrays(owner, *, dyohm):
     """Leave absent or empty building arrays to the DyOHM catalogue rule."""
-    for field in fields:
+    for field in THERMAL_LAYER_FIELDS:
         values = _value(_block(owner).get(field))
         if not dyohm or _items(values):
             yield field, values
 
 
 def thermal_issues(
-    site: LayerSite, sh_code: int | None, *, spartacus_on: bool
+    site: LayerSite, sh_code: int | None, needed: Asked, read: Asked
 ) -> list[dict[str, str]]:
-    """Keep the model's remediation details for material layers, tin and tsfc."""
+    """Keep the model's remediation details for material layers, tin and tsfc.
+
+    *needed* and *read* say whether the run needs, or reads, the field at a path
+    of the site; a layer of a roof or wall is written ``*``.
+    """
     i, site_name = site.index, site.name
-    ehc_on = sh_code is None or sh_code == EHC_STORAGE_HEAT_METHOD
-    facets_read = ehc_on and spartacus_on
+    ehc_on = sh_code == EHC_STORAGE_HEAT_METHOD
     n_layers = THERMAL_LAYER_COUNT
 
     issues: list[dict[str, str]] = []
@@ -1122,14 +1140,17 @@ def thermal_issues(
         owner: Any,
         prefix: str,
         path: str,
-        fields: tuple[str, ...],
+        pattern: str,
         *,
-        required: bool,
-        all_finite: bool,
         user: str,
+        reported_here: bool = True,
         dyohm: bool = False,
     ) -> None:
-        for field_name, vals in _material_arrays(owner, fields, dyohm=dyohm):
+        for field_name, vals in _material_arrays(owner, dyohm=dyohm):
+            place = f"properties.{pattern}.{field_name}"
+            if not read(place):
+                continue
+            required = reported_here and needed(place)
             label = f"{prefix}.{field_name}"
             layer_fix = (
                 f"Give {label} one finite number per material layer ({n_layers} in all)"
@@ -1169,8 +1190,8 @@ def thermal_issues(
                 continue
             if dyohm:
                 continue
-            read = vals if all_finite else vals[:1]
-            for idx, val in enumerate(read):
+            # EHC reads every layer, the other methods the outermost.
+            for idx, val in enumerate(vals if ehc_on else vals[:1]):
                 if site.number(val, material=True) is None:
                     _add(
                         i,
@@ -1204,29 +1225,24 @@ def thermal_issues(
         )
 
     for surf_name in LAND_COVER_SURFACES:
-        surface = site.cover.get(surf_name, {})
-        require_all, check_k_cp = surface_thermal_layer_contract(sh_code, surf_name)
-        if require_all or check_k_cp:
-            _check_layers(
-                i,
-                site_name,
-                _block(surface).get("thermal_layers"),
-                f"land_cover.{surf_name}.thermal_layers",
-                f"properties/land_cover/{surf_name}/thermal_layers",
-                THERMAL_LAYER_FIELDS
-                if require_all
-                else THERMAL_LAYER_DIAGNOSTIC_FIELDS,
-                # The building arrays of DyOHM have a rule of their own.
-                required=require_all and (ehc_on or surf_name != "bldgs"),
-                all_finite=ehc_on,
-                dyohm=(
-                    not site.strict
-                    and surf_name == "bldgs"
-                    and sh_code in DYOHM_BUILDING_METHODS
-                ),
-                user=f"storage heat method {sh_code} reads them",
-            )
-    if facets_read and isinstance(site.props.get("vertical_layers", {}), Mapping):
+        layers = f"land_cover.{surf_name}.thermal_layers"
+        _check_layers(
+            i,
+            site_name,
+            _block(site.cover.get(surf_name, {})).get("thermal_layers"),
+            layers,
+            f"properties/land_cover/{surf_name}/thermal_layers",
+            layers,
+            # The building arrays of DyOHM have a rule of their own.
+            reported_here=ehc_on or surf_name != "bldgs",
+            dyohm=(
+                not site.strict
+                and surf_name == "bldgs"
+                and sh_code in DYOHM_BUILDING_METHODS
+            ),
+            user=f"storage heat method {sh_code} reads them",
+        )
+    if isinstance(site.props.get("vertical_layers", {}), Mapping):
         for kind in FACETS:
             for idx, facet in enumerate(
                 _items(site.vertical.get(kind, _DEFAULT_FACETS))
@@ -1240,55 +1256,48 @@ def thermal_issues(
                     layers,
                     f"vertical_layers.{kind}[{idx}].thermal_layers",
                     f"properties/vertical_layers/{kind}/{idx}/thermal_layers",
-                    THERMAL_LAYER_FIELDS,
-                    required=True,
-                    all_finite=True,
+                    f"vertical_layers.{kind}.*.thermal_layers",
                     user="EHC resolves the roof and wall facets",
                 )
     if site.states is None:
         return issues
     for surf_name in LAND_COVER_SURFACES:
         surf_state = site.states.get(surf_name)
-        _check_null(
-            i,
-            site_name,
-            surf_state,
-            f"initial_states.{surf_name}.tsfc",
-            f"initial_states/{surf_name}",
-            "the surface energy balance starts from it",
-        )
-        if ehc_on:
-            _check_null(
-                i,
-                site_name,
-                surf_state,
-                f"initial_states.{surf_name}.tin",
-                f"initial_states/{surf_name}",
-                "EHC reads it",
-            )
-    for facet_attr in ("roofs", "walls"):
+        for field_name, user in (
+            ("tsfc", "the surface energy balance starts from it"),
+            ("tin", "EHC reads it"),
+        ):
+            label = f"initial_states.{surf_name}.{field_name}"
+            if needed(label):
+                _check_null(
+                    i,
+                    site_name,
+                    surf_state,
+                    label,
+                    f"initial_states/{surf_name}",
+                    user,
+                )
+    for facet_attr in FACETS:
         facet_states = site.states.get(facet_attr)
         if not isinstance(facet_states, (list, tuple)):
             continue
+        fields = [
+            (field_name, user)
+            for field_name, user in (
+                ("tsfc", "SPARTACUS reads it"),
+                ("tin", "EHC resolves the roof and wall facets"),
+            )
+            if needed(f"initial_states.{facet_attr}.*.{field_name}")
+        ]
         for f_idx, f_state in enumerate(facet_states):
-            path = f"initial_states/{facet_attr}/{f_idx}"
-            if spartacus_on:
+            for field_name, user in fields:
                 _check_null(
                     i,
                     site_name,
                     f_state,
-                    f"initial_states.{facet_attr}[{f_idx}].tsfc",
-                    path,
-                    "SPARTACUS reads it",
-                )
-            if facets_read:
-                _check_null(
-                    i,
-                    site_name,
-                    f_state,
-                    f"initial_states.{facet_attr}[{f_idx}].tin",
-                    path,
-                    "EHC resolves the roof and wall facets",
+                    f"initial_states.{facet_attr}[{f_idx}].{field_name}",
+                    f"initial_states/{facet_attr}/{f_idx}",
+                    user,
                 )
 
     return issues
@@ -1386,21 +1395,26 @@ def layer_signs(
     return findings
 
 
-def soil_issues(site: LayerSite) -> list[dict[str, str]]:
+def soil_issues(site: LayerSite, needed: Asked) -> list[dict[str, str]]:
     """Only the first nlayer facets supply soil stores to resolved EHC."""
     i, site_name = site.index, site.name
     issues = []
     if not isinstance(site.props.get("vertical_layers", {}), Mapping):
         return []
     nlayer = site.count
-    for facet_attr in ("roofs", "walls"):
+    for facet_attr in FACETS:
         facets = site.vertical.get(facet_attr, _DEFAULT_FACETS)
         if not isinstance(facets, (list, tuple)):
             continue
+        fields = {
+            field_name: texts
+            for field_name, texts in FACET_SOIL_REQUIRED.items()
+            if needed(f"properties.vertical_layers.{facet_attr}.*.{field_name}")
+        }
         if isinstance(nlayer, int) and not isinstance(nlayer, bool):
             facets = facets[: max(nlayer, 0)]
         for f_idx, facet in enumerate(facets):
-            for field_name, (message, fix) in FACET_SOIL_REQUIRED.items():
+            for field_name, (message, fix) in fields.items():
                 value = _value(_block(facet).get(field_name))
                 if site.number(value) is not None:
                     continue

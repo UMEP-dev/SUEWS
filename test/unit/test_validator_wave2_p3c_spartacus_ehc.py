@@ -3,6 +3,7 @@
 from copy import deepcopy
 from importlib.resources import files
 
+from edited_sample import edit
 import pytest
 import yaml
 
@@ -54,7 +55,8 @@ def test_not_applicable(physics):
     }
     context = ValidationContext({"model": {"physics": physics}, "sites": [site]})
     for rule in RULES:
-        assert not RulesRegistry.get_metadata(rule).applies(context.view)
+        # Every storage heat method starts from the surface temperatures.
+        assert RulesRegistry.get_metadata(rule).applies(context.view) == (rule == EHC)
         assert not RulesRegistry.rules[rule](context)
 
 
@@ -125,15 +127,62 @@ def test_applies_reports_matches_model(active, rule, field, bad):
 )
 def test_default_layers_and_empty_blocks(props):
     data = {
-        "model": {"physics": {"net_radiation": 1003}},
-        "sites": [{"properties": props}],
+        "model": {"physics": {"net_radiation": 1003, "storage_heat": 5}},
+        "sites": [{"name": "test site", "properties": props}],
     }
     for rule in (SP, GEO, DIM):
         assert not _run(rule, data)
-    site = checks.LayerSite(0, "test site", props, {})
-    assert site.count == 3
-    assert len(checks.soil_issues(site)) == 6
-    assert len(checks.thermal_issues(site, 5, spartacus_on=True)) == 13 * 3
+    assert checks.LayerSite(0, "test site", props, {}).count == 3
+    # Thermal layers of 7 surfaces, 3 roofs and 3 walls; soil stores of the last two.
+    found = [result.path for result in _run(EHC, data)]
+    assert len(found) == 13 * 3 + 6
+    assert sum("soil_store_capacity" in path for path in found) == 6
+
+
+STORAGE = "model.physics.storage_heat"
+NET = "model.physics.net_radiation"
+COUPLING = "model.physics.ehc_surface_coupling"
+GRASS = "sites[0].properties.land_cover.grass.sfr"
+
+
+@pytest.mark.parametrize(
+    ("changes", "roof", "grass"),
+    [
+        ({COUPLING: "explicit"}, True, True),
+        ({COUPLING: "implicit"}, False, True),
+        ({COUPLING: "explicit", NET: {"narp": {"ldown": "air"}}}, False, True),
+        ({COUPLING: "explicit", STORAGE: "dyohm"}, False, False),
+        ({COUPLING: "explicit", GRASS: 0.0}, True, False),
+        # A wrong option leaves open what it alone decides about, and no more.
+        ({COUPLING: "unknown"}, False, True),
+        ({COUPLING: "explicit", NET: "unknown"}, False, True),
+        ({COUPLING: "explicit", STORAGE: "unknown"}, False, False),
+        ({COUPLING: "explicit", GRASS: 1.4}, True, False),
+    ],
+)
+def test_the_inner_temperature_is_asked_for_where_ehc_starts_from_it(
+    active, changes, roof, grass
+):
+    asked = {
+        "sites[0].initial_states.roofs[0].tin": roof,
+        "sites[0].initial_states.grass.tin": grass,
+    }
+    config = edit(deepcopy(active), {**dict.fromkeys(asked), **changes})
+    found = {
+        issue.yaml_path
+        for issue in validate_config(config, forcing="off").errors
+        if issue.rule_id == EHC
+    }
+    assert found == {path for path, needed in asked.items() if needed}
+
+
+def test_a_wrong_value_does_not_hide_a_missing_one(active):
+    layers = "sites[0].properties.land_cover.{}.thermal_layers.k"
+    config = edit(
+        deepcopy(active), {layers.format("paved"): None, layers.format("grass"): "abc"}
+    )
+    issues = validate_config(config, forcing="off").errors
+    assert layers.format("paved") in {i.yaml_path for i in issues if i.rule_id == EHC}
 
 
 @pytest.mark.parametrize(
@@ -372,3 +421,18 @@ def test_wrong_layer_dimension_is_reported_once(active, kind):
     ]
     assert len(abc_hits) == 1
     assert "expected" in abc_hits[0].message.lower() or "length" in abc_hits[0].message.lower()
+
+
+@pytest.mark.parametrize("sites", [1, 2])
+def test_an_unused_inner_temperature_left_empty_survives_the_state_table(active, sites):
+    # The second site keeps its value, so the column of the first one holds NaN.
+    data = deepcopy(active)
+    data["sites"] = [{**deepcopy(data["sites"][0]), "gridiv": n + 1} for n in range(sites)]
+    empty = ("sites[0].initial_states.grass.tin", "sites[0].initial_states.roofs[0].tin")
+    edit(data, {**dict.fromkeys(empty), COUPLING: "implicit", GRASS: 0.0})
+    edit(data, {"sites[0].properties.land_cover.paved.sfr": 0.46})
+    back = SUEWSConfig.from_df_state(SUEWSConfig(**data).to_df_state())
+    states = back.sites[0].initial_states
+    assert states.grass.tin is None
+    assert states.roofs[0].tin is None
+    assert states.paved.tin.value == 2.0

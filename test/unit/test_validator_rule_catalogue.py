@@ -1041,7 +1041,6 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         yaml_path="sites[0].initial_states.paved.temperature",
         verdict="cannot_run",
         applies_quiet=_run_in_memory(_enable_ehc, cacheable=True),
-        off=(_OHM,),
     ),
     # --- Core configuration checks ------------------------------------------
     "physics_params": RuleCaseSpec(

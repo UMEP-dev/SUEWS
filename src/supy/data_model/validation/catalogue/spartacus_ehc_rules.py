@@ -10,7 +10,7 @@ from ..rules.typed_view import TypedConfigView, model_bool, surface_fraction
 from .field_paths import field_paths, property_paths
 from .land_cover_rules import drain_equation
 from .rules_core import STATIC_RULE_CATALOGUE, RulesRegistry, ValidationResult
-from .waiting import null_thermal_layers
+from .waiting import null_thermal_layers, what_decides
 
 _NET = "model.physics.net_radiation"
 _STORAGE = "model.physics.storage_heat"
@@ -73,12 +73,12 @@ def _check_parameters(view):
 )
 def validate_dimensions(context):
     """Check active vertical arrays and facet properties without repairing input."""
-    view = context.view
-    if not _reads_layers(view):
-        return []
-    sp = _spartacus(view)
     results = []
-    for site in view.sites:
+    for site in context.view.sites:
+        layers = f"sites[{site.index}].properties.vertical_layers"
+        if not context.reads(layers):
+            continue
+        sp = context.reads(f"{layers}.veg_ext")
         inputs = layer_site(site, states=True)
         findings = checks.layer_inputs(inputs, spartacus=sp)
         if checks.valid_count(inputs.count):
@@ -135,11 +135,13 @@ def _reports_block(_site, path):
 )
 def validate_spartacus_inputs(context):
     """Require finite SPARTACUS inputs and valid stream and vegetation counts."""
-    view = context.view
     return [
         _result(site, finding, "PHYSICS")
-        for site in view.sites
-        for finding in checks.spartacus_inputs(layer_site(site), active=_spartacus(view))
+        for site in context.view.sites
+        for finding in checks.spartacus_inputs(
+            layer_site(site),
+            active=context.reads(f"sites[{site.index}].properties.spartacus"),
+        )
     ]
 
 
@@ -554,16 +556,27 @@ def validate_direct_albedo(context):
     ]
 
 
-def _thermal_findings(view, site):
+_COUNT = "properties.vertical_layers.nlayer"
+
+
+def _thermal_findings(context, site):
+    def usable(path):
+        return not context.is_refused(f"sites[{site.index}].{path}")
+
+    def needed(path):
+        return usable(path) and context.needs(f"sites[{site.index}].{path}")
+
+    def read(path):
+        return usable(path) and context.reads(f"sites[{site.index}].{path}")
+
     inputs = layer_site(site, states=True)
-    sh = view.physics.code("storage_heat", 1)
-    sp = _spartacus(view)
-    yield from checks.temperatures(inputs, ehc=sh == 5, spartacus=sp)
-    issues = checks.thermal_issues(inputs, sh, spartacus_on=sp)
-    if sh == 5 and sp:
-        yield from checks.facet_materials(inputs)
-        issues.extend(checks.soil_issues(inputs))
-    for issue in issues:
+    method = context.view.physics.code("storage_heat", 1)
+    yield from checks.temperatures(inputs, needed, usable, ehc=method == 5)
+    yield from checks.facet_materials(inputs, needed)
+    for issue in (
+        *checks.thermal_issues(inputs, method, needed, read),
+        *(checks.soil_issues(inputs, needed) if usable(_COUNT) else ()),
+    ):
         owner = issue["path"].split("/", 1)[1].replace("/", ".")
         owner = re.sub(r"\.(\d+)", r"[\1]", owner)
         yield checks.Finding(
@@ -574,18 +587,23 @@ def _thermal_findings(view, site):
         )
 
 
-def _check_thermal(view):
-    # Some supplied material properties and tsfc are read under other schemes too.
-    return _reads_thermal_layers(view) or any(
-        finding for site in view.sites for finding in _thermal_findings(view, site)
-    )
-
-
 def _reports_facet(site, path):
     """Return whether *path* is a start temperature, or null thermal layers."""
     return (
         path[:1] == ("initial_states",) and path[-1] == "temperature"
     ) or null_thermal_layers(site, path)
+
+
+_THERMAL_INPUTS = (
+    *field_paths(
+        "sites.*.initial_states.{<surface>,roofs.*,walls.*}.{temperature,tin,tsfc}"
+    ),
+    *property_paths(
+        "land_cover.<surface>.thermal_layers.{dz,k,rho_cp}",
+        "vertical_layers.{roofs,walls}.*.{soil_store_capacity,thermal_layers.dz,"
+        "thermal_layers.k,thermal_layers.rho_cp}",
+    ),
+)
 
 
 @RulesRegistry.add_rule(
@@ -596,33 +614,19 @@ def _reports_facet(site, path):
     reads=(
         *field_paths(
             "sites.*.{name,gridiv}",
-            "model.physics.{net_radiation,storage_heat}",
+            "model.physics.{ehc_surface_coupling,net_radiation,storage_heat}",
         ),
-        *property_paths("vertical_layers.nlayer"),
+        *property_paths("land_cover.<surface>.sfr", "vertical_layers.nlayer"),
     ),
+    needs=_THERMAL_INPUTS,
     judges_alone=(
-        *field_paths(
-            "sites.*.initial_states",
-            "sites.*.initial_states.<surface>.{temperature,tin,tsfc}",
-            "sites.*.initial_states.roofs.*.{temperature,tin,tsfc}",
-            "sites.*.initial_states.walls.*.{temperature,tin,tsfc}",
-        ),
-        *property_paths(
-            "land_cover.<surface>.thermal_layers.{dz,k,rho_cp}",
-            "vertical_layers.{roofs,walls}.*.thermal_layers",
-            "vertical_layers.roofs.*.soil_store_capacity",
-            "vertical_layers.roofs.*.thermal_layers.{dz,k,rho_cp}",
-            "vertical_layers.walls.*.soil_store_capacity",
-            "vertical_layers.walls.*.thermal_layers.{dz,k,rho_cp}",
-        ),
+        "sites.*.initial_states",
+        *property_paths("vertical_layers.{roofs,walls}.*.thermal_layers"),
+    ),
+    waits_for=what_decides(
+        _THERMAL_INPUTS, usable=(*_THERMAL_INPUTS, f"sites.*.{_COUNT}")
     ),
     reports_itself=_reports_facet,
-    switch_paths=(_STORAGE, _NET),
-    when=_check_thermal,
-    when_description=(
-        "``storage_heat`` is ``ehc``, ``dyohm``, ``dyohm_building`` or ``stebbs``, "
-        "or another scheme reads an invalid thermal input"
-    ),
     codes=(
         "field.missing",
         "field.needed_by_scheme",
@@ -641,12 +645,15 @@ def validate_thermal_inputs(context):
     every surface, ``dyohm_building`` for ``bldgs`` only and ``stebbs`` for every
     surface except ``bldgs``. Under ``dyohm`` and ``dyohm_building``,
     ``dyohm_storage_inputs`` reports the lists of ``bldgs``.
+
+    A null start temperature is an error where the run starts from it. ``ehc``
+    starts from the ``tin`` of the surfaces that have area. It uses that of the
+    roofs and walls only with SPARTACUS and ``ehc_surface_coupling: explicit``.
     """
-    view = context.view
     return [
-        _result(site, f, "PHYSICS")
-        for site in view.sites
-        for f in _thermal_findings(view, site)
+        _result(site, finding, "PHYSICS")
+        for site in context.view.sites
+        for finding in _thermal_findings(context, site)
     ]
 
 

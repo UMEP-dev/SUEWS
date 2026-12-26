@@ -400,13 +400,22 @@ def _bioco2_enh_evergreen(key: str) -> list[Case]:
 def _initial_temperature(key: str) -> list[Case]:
     cls, field = key.split(".")
     if cls == "SurfaceInitialState":
-        # Roof and wall facets: tin read by EHC with SPARTACUS, tsfc by SPARTACUS.
+        # Roof and wall facets: tsfc read by SPARTACUS, tin by EHC beside it when it
+        # couples the surfaces explicitly.
         cases = []
         for facet in ("roofs", "walls"):
             path = ("sites", 0, "initial_states", facet, 0, field)
-            cases.append(
-                Case(key, f"{facet}, SPARTACUS + EHC", EHC_SPARTACUS, None, path, True)
-            )
+            for coupling in ("explicit", "implicit"):
+                cases.append(
+                    Case(
+                        key,
+                        f"{facet}, SPARTACUS + EHC, {coupling}",
+                        EHC_SPARTACUS,
+                        _physics(ehc_surface_coupling=coupling),
+                        path,
+                        field == "tsfc" or coupling == "explicit",
+                    )
+                )
             cases.append(Case(key, f"{facet}, NARP + OHM", BASE, None, path, False))
             if field == "tin":
                 cases.append(

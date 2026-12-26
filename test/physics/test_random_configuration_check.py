@@ -24,6 +24,8 @@ pytestmark = [
 CLEAN_SEED = 20261224000
 # A site with deep snow and neither irrigation nor open water, whose budgets close.
 SNOW_SEED = 20261224332
+# A tall, dense site with DyOHM and almost no wind between the buildings (#3194).
+STILL_AIR_SEED = 2034
 # A site with snow and open water, but no irrigation.
 LAKE_SEED = 20330101644
 T2_WARNING = (
@@ -374,6 +376,69 @@ def test_what_follows_from_a_runaway_storage_heat_flux_is_no_second_fault(snow_r
         assert reported == found | {"T2 near air temperature"}
 
 
+def _plant_storage_heat(output, days_of_wind, planted):
+    """Give each day a wind between the buildings, and some steps a building QS."""
+    broken = output.copy()
+    days = broken.index.normalize()
+    broken["RSL", "U_10"] = pd.Series(days_of_wind, days.unique()[:5])[days].to_numpy()
+    for (day, time), value in planted.items():
+        step = days.unique()[day] + pd.Timedelta(time)
+        broken.loc[step, ("debug", "QS_Bldgs")] = value
+    return broken
+
+
+@pytest.mark.parametrize(
+    ("days_of_wind", "time", "value", "check"),
+    [
+        ([0.02, 0.02, 1, 1, 1], "12h", 5000.0, "building QS in still air"),
+        ([0.02, 0.02, 1, 1, 1], "12h", -5000.0, "building QS in still air"),
+        ([0.02, 0.02, 1, 1, 1], "0h", 5000.0, "building QS in still air"),
+        ([0.02, 0.02, 1, 1, 1], "23h", 5000.0, "building QS in still air"),
+        ([0.04, 0.04, 1, 1, 1], "12h", 5000.0, "building QS within range"),
+        # The mean still remembers a windy day before the last one.
+        ([1, 0.02, 1, 1, 1], "12h", 5000.0, "building QS within range"),
+        ([0.02, 1, 1, 1, 1], "0h", 5000.0, "building QS within range"),
+        # It forgets faster than the mean since the start, here 0.0325 m s-1.
+        ([0.05, 0.015, 0.02, 1, 1], "12h", 5000.0, "building QS in still air"),
+        # Still air on the same day does not count yet.
+        ([1, 1, 0.02, 1, 1], "23h", 5000.0, "building QS within range"),
+        # DyOHM uses 0.1 m s-1 for no wind at all.
+        ([0, 0, 0, 0, 0], "12h", 5000.0, "building QS within range"),
+        ([1, float("nan"), 1, 1, 1], "12h", 5000.0, "building QS within range"),
+        ([0.02, 0.02, 1, 1, 1], "12h", float("nan"), "building QS within range"),
+        ([0.02, 0.02, 1, 1, 1], "12h", float("inf"), "building QS within range"),
+    ],
+)
+def test_storage_heat_in_still_air_is_told_from_other_runaways(
+    snow_run, days_of_wind, time, value, check
+):
+    """DyOHM takes a running mean of the wind between the buildings at midnight."""
+    drawn, output, kernel_warnings = snow_run
+    broken = _plant_storage_heat(output, days_of_wind, {(2, time): value})
+    assert set(sweep.check_output(drawn, broken, kernel_warnings)) == {check}
+
+
+def test_still_air_excuses_only_the_day_that_uses_it(snow_run):
+    """On the first day DyOHM has no daily mean yet and uses fixed coefficients."""
+    drawn, output, kernel_warnings = snow_run
+    planted = {(0, "18h"): 5000.0, (1, "18h"): 6000.0, (3, "18h"): 7000.0}
+    broken = _plant_storage_heat(output, [0.02, 1, 1, 1, 1], planted)
+    failures = sweep.check_output(drawn, broken, kernel_warnings)
+    assert set(failures) == {"building QS in still air", "building QS within range"}
+    assert "(1 steps" in failures["building QS in still air"]
+    assert "(2 steps" in failures["building QS within range"]
+
+
+def test_dyohm_site_with_still_air_is_recognised():
+    """The wind that the check reads is the one that DyOHM uses.
+
+    Remove this test and the entry in ``KNOWN_FAULTS`` once #3194 is repaired.
+    """
+    result = sweep.check_seed(STILL_AIR_SEED)
+    assert result.options["storage"] == "dyohm"
+    assert set(result.failures) == {"building QS in still air"}
+
+
 class RustPanic(BaseException):
     """What a panic of the bridge raises: not an ``Exception``."""
 
@@ -520,6 +585,7 @@ KNOWN = [
         {"storage": "dyohm", "weather": "windy", "fractions": TOWN},
         [{"storage": "ohm"}, {"weather": "as is"}, {"fractions": LAKE}],
     ),
+    (3194, "building QS in still air", {"storage": "dyohm"}, [{"storage": "ehc"}]),
     (
         3165,
         "run stopped",

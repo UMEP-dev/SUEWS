@@ -1061,6 +1061,10 @@ CONTAINS
    ! ------------------------------------
    ! Businger et al. (1971) modified by Hogstrom (1988)
    ! DOI: https://doi.org/10.1007/bf00119875
+   !
+   ! Heat uses the forms with a neutral value of 1 (Hogstrom 1988, p 77), not those of
+   ! Table VII with 0.95: a neutral value other than 1 also multiplies LOG(z/z0) in the
+   ! heat profile (Businger et al. 1971, eqn 30), and the callers do not do that (GH#3353).
    FUNCTION phi_mom_B71(ZL) RESULT(phim)
       ! Businger et al. (1971)
       ! modified by Hogstrom (1988): see Table VI
@@ -1082,7 +1086,7 @@ CONTAINS
 
    FUNCTION phi_heat_B71(ZL) RESULT(phih)
       ! Businger et al. (1971)
-      ! modified by Hogstrom (1988): see Table VII
+      ! modified by Hogstrom (1988): see p 77
       REAL(KIND(1D0)) :: zl, phih
 
       IF (.NOT. ieee_is_finite(zL)) THEN
@@ -1090,9 +1094,9 @@ CONTAINS
       ELSEIF (ABS(zL) <= neut_limit) THEN
          phih = 1
       ELSEIF (zL < -neut_limit) THEN
-         phih = 0.95*(1.-11.6*zl)**(-0.5)
+         phih = (1.-12.*zl)**(-0.5)
       ELSEIF (zL > neut_limit) THEN
-         phih = 0.95 + 7.8*zl
+         phih = 1 + 7.8*zl
       ELSE
          phih = invalid_stability_zl('phi_heat_B71', 'non-finite z/L')
       END IF
@@ -1129,7 +1133,7 @@ CONTAINS
       ELSEIF (ABS(zL) <= neut_limit) THEN
          psih = 0
       ELSEIF (zL < -neut_limit) THEN
-         x = 0.95*(1.-11.6*zl)**(0.5)
+         x = (1.-12.*zl)**(0.5)
          psih = 2*LOG((1 + x)/2)
       ELSEIF (zL > neut_limit) THEN
          IF (zl < 1) THEN
@@ -1186,8 +1190,11 @@ CONTAINS
       ! Based on stab_fn_heat for StabilityMethod == 2
       ! PSYH - stability function for heat
       !Input: Stability (z-d)/L
-      ! Note: Unstable part corresponds to Dyer (1974) mod. Hogstrom (1988)
+      ! Note: Unstable part corresponds to Dyer (1974), phi = (1 - 16 z/L)**(-1/2)
       ! Note: Stable part corresponds to Dyer (1974) mod. Hogstrom (1988) (implicit else case)
+      ! The neutral value is 1 and not the 0.95 of Hogstrom (1988), Table VII, because 0.95 would
+      ! also multiply LOG(z/z0) in the heat profile, and the callers do not do that (GH#3353).
+      ! With a neutral value of 1, his rescaling gives back the coefficient of 16.
 
       ! use mod_k ! Original dependency - removed as not needed in isolated function
       IMPLICIT NONE
@@ -1200,10 +1207,8 @@ CONTAINS
       ELSEIF (ABS(zL) <= neut_limit) THEN !Neutral
          psyh = 0
       ELSEIF (zL < -neut_limit) THEN ! Unstable
-         ! Dyer 1974 X=(1.-(16.*ZL))**(0.5)modified Hosgstrom
-         x = 0.95*(1.-15.2*zl)**0.5
-         ! PSYH=2*LOG((1+x**2)/2) ! Original line from snippet - potentially incorrect B-D form
-         PSYH = 2*LOG((1 + x)/2) ! Corrected form based on standard B-D type functions
+         x = (1.-16.*zl)**0.5
+         PSYH = 2*LOG((1 + x)/2)
       ELSE IF (zL > neut_limit) THEN !Stable
          ! Dyer (1974)  PSYH=(-5)*ZL        modifed  Hogstrom (1988) (implicit else case)
          PSYH = (-4.5)*Zl

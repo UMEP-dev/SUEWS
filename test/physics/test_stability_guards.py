@@ -769,6 +769,54 @@ def test_g00_phi_follows_from_psi_and_falls_with_instability(stability_nonfinite
     assert 0.0 < curve[-1] < 0.05
 
 
+# Heat functions with a neutral value of 1. BH71: Hogstrom (1988), p 77. W16: Dyer (1974)
+# where unstable, as listed by Hogstrom (1988), Table VII; the slope of that table where stable.
+HEAT_PHI = {
+    "W16": (lambda x: (1.0 - 16.0 * x) ** (-1 / 2), lambda x: 1.0 + 4.5 * x),
+    "B71": (lambda x: (1.0 - 12.0 * x) ** (-1 / 2), lambda x: 1.0 + 7.8 * x),
+}
+# psi_heat_B71 changes form at z/L = 1, so the stable values stay below that.
+HEAT_ZETA = (-2.0, -1.0, -0.5, -0.1, -0.01, -0.001, 0.001, 0.01, 0.1, 0.5, 0.9)
+
+
+@pytest.mark.core
+@pytest.mark.parametrize("scheme", ["W16", "B71"])
+def test_heat_psi_is_the_integral_of_a_phi_that_is_one_at_neutral(
+    stability_nonfinite_probe, scheme
+):
+    """A neutral value other than 1 would also have to multiply LOG(z/z0) (GH#3353)."""
+    unstable, stable = HEAT_PHI[scheme]
+    np.testing.assert_allclose(
+        _direct_values(stability_nonfinite_probe, f"psi_heat_{scheme}", HEAT_ZETA),
+        [_psi_from_phi(unstable if z < 0 else stable, z) for z in HEAT_ZETA],
+        rtol=1e-6, atol=1e-9,
+    )
+
+
+@pytest.mark.core
+def test_b71_heat_phi_has_a_neutral_value_of_one(stability_nonfinite_probe):
+    """phi_heat_B71 is the function that psi_heat_B71 integrates (GH#3353)."""
+    unstable, stable = HEAT_PHI["B71"]
+    np.testing.assert_allclose(
+        _direct_values(stability_nonfinite_probe, "phi_heat_B71", HEAT_ZETA),
+        [(unstable if z < 0 else stable)(z) for z in HEAT_ZETA],
+        rtol=1e-6,
+    )
+
+
+@pytest.mark.core
+@pytest.mark.parametrize("scheme", ["W16", "B71"])
+@pytest.mark.parametrize("quantity", ["mom", "heat"])
+def test_psi_does_not_jump_at_the_edge_of_the_neutral_range(
+    stability_nonfinite_probe, quantity, scheme
+):
+    """Just outside |z/L| = 1e-4 psi is still close to its neutral value of 0 (GH#3353)."""
+    values = _direct_values(
+        stability_nonfinite_probe, f"psi_{quantity}_{scheme}", [-1.01e-4, 1.01e-4]
+    )
+    np.testing.assert_allclose(values, 0.0, atol=1e-3)
+
+
 @pytest.mark.core
 @pytest.mark.parametrize("method", [2, 3, 4], ids=["W16", "CN98", "BH71"])
 def test_aerodynamic_resistance_is_defined_at_neutral(stability_nonfinite_probe, method):

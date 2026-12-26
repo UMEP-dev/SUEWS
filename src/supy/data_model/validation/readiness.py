@@ -248,23 +248,6 @@ def _validate_streaming_output_preflight(
     )
 
 
-_RAW_MISSING = object()
-
-
-def _resolve_raw_mapping(raw_data: Any, source_path: Path | None) -> Any:
-    """Return *raw_data* when supplied, otherwise load *source_path* YAML."""
-    if raw_data is not _RAW_MISSING:
-        return raw_data
-    if source_path is None:
-        return None
-    from ..core._yaml_io import load_user_yaml  # noqa: PLC0415
-
-    try:
-        return load_user_yaml(source_path.read_text(encoding="utf-8"))
-    except Exception:
-        return None
-
-
 def _check_checkpoint_tstep_json(ckpt: Any, expected_tstep: int | None) -> None:
     """Reject a checkpoint whose embedded ``timer.tstep`` differs from *expected_tstep*."""
     if expected_tstep is None:
@@ -300,42 +283,37 @@ def _run_native_checkpoint_preflight(config_obj: Any, ckpt: Any) -> None:
     validate_checkpoint_preflight(config_obj, ckpt)
 
 
-def _resolve_config_model_with_error(
-    raw_data: Any, *, _entry_prepared: bool = False
-) -> tuple[Any | None, str | None]:
-    """Build a ``SUEWSConfig`` from *raw_data*, returning ``(config, error)``."""
+def _resolve_config_model_with_error(raw_data: Any) -> tuple[Any | None, str | None]:
+    """Build a ``SUEWSConfig`` from *raw_data*, returning ``(config, error)``.
+
+    *raw_data* is the document that the validator's entry has already converted.
+    """
     if not isinstance(raw_data, Mapping):
         return None, "configuration mapping is unavailable"
     from ..core.config import SUEWSConfig  # noqa: PLC0415
 
     try:
-        if _entry_prepared:
-            return SUEWSConfig._from_dict_impl(dict(raw_data), _entry_prepared=True), None
-        return SUEWSConfig.from_dict(dict(raw_data)), None
+        return SUEWSConfig._from_dict_impl(dict(raw_data), _entry_prepared=True), None
     except Exception as exc:
         return None, str(exc)
 
 
-def _resolve_config_model_from_raw(
-    raw_data: Any, *, _entry_prepared: bool = False
-) -> Any | None:
+def _resolve_config_model_from_raw(raw_data: Any) -> Any | None:
     """Build a ``SUEWSConfig`` from *raw_data* when valid; return ``None`` otherwise."""
-    config_obj, _ = _resolve_config_model_with_error(raw_data, _entry_prepared=_entry_prepared)
+    config_obj, _ = _resolve_config_model_with_error(raw_data)
     return config_obj
 
 
 def _check_checkpoint_compatibility(
     checkpoint: Any,
-    raw_data: Any,
+    cfg_data: Any,
     *,
     forcing_index: Any = None,
     tstep: int | None = None,
-    source_path: Path | None = None,
     config_obj: Any | None = None,
-    _entry_prepared: bool = False,
     duplicate_gridiv_reported: bool = False,
 ) -> tuple[list[Issue], RuleEvaluationRecord]:
-    """Validate an explicit checkpoint file or ``SUEWSCheckpoint`` against *raw_data*.
+    """Validate an explicit checkpoint file or ``SUEWSCheckpoint`` against *cfg_data*.
 
     Enforces the same continuation schema/STEBBS contract
     (``validate_for_continuation``), unique site ``gridiv`` guard, site grid
@@ -367,11 +345,10 @@ def _check_checkpoint_compatibility(
             f"Checkpoint cannot be used for restart: {exc}",
         )
 
-    cfg_data = _resolve_raw_mapping(raw_data, source_path)
     resolved_config = (
         config_obj
         if config_obj is not None
-        else _resolve_config_model_from_raw(cfg_data, _entry_prepared=_entry_prepared)
+        else _resolve_config_model_from_raw(cfg_data)
     )
     duplicate_gridids_failed = False
     try:
@@ -443,7 +420,6 @@ def fitting_saved_states(
     checkpoint: Any,
     raw_data: Any,
     *,
-    source_path: Path | None = None,
     config_obj: Any | None = None,
     tstep: int | None = None,
 ) -> SavedStates:
@@ -465,12 +441,7 @@ def fitting_saved_states(
     except Exception:
         return {}
     issues, record = _check_checkpoint_compatibility(
-        checkpoint,
-        raw_data,
-        tstep=tstep,
-        source_path=source_path,
-        config_obj=config_obj,
-        _entry_prepared=True,
+        checkpoint, raw_data, tstep=tstep, config_obj=config_obj
     )
     return saved if not issues and record.status == "completed" else {}
 
@@ -512,16 +483,12 @@ def _validate_forcing_frame_against_physics(
 
 
 def _load_effective_config_forcing(
-    raw_data: Any, source_path: Path
-) -> tuple[Any, int, Mapping[str, Any]]:
-    """Load the effective combined forcing DataFrame for *raw_data* as runtime does."""
+    cfg_data: Any, source_path: Path
+) -> tuple[Any, int]:
+    """Load the effective combined forcing DataFrame for *cfg_data* as runtime does."""
     from ...suews_sim import SUEWSSimulation  # noqa: PLC0415
-    from ..core._yaml_io import load_user_yaml  # noqa: PLC0415
     from .pipeline import structure_checks as phase_a  # noqa: PLC0415
 
-    cfg_data = raw_data
-    if raw_data is _RAW_MISSING:
-        cfg_data = load_user_yaml(source_path.read_text(encoding="utf-8"))
     if not isinstance(cfg_data, Mapping):
         raise ValueError("Configuration data is unavailable for forcing load.")
     model = cfg_data.get("model")
@@ -545,19 +512,19 @@ def _load_effective_config_forcing(
         df_forcing = SUEWSSimulation._load_forcing_from_list(
             [_resolve(item) for item in forcing_file_path], tstep_mod=tstep
         )
-        return df_forcing, tstep, cfg_data
+        return df_forcing, tstep
 
     df_forcing = SUEWSSimulation._load_forcing_file(
         _resolve(forcing_file_path), tstep_mod=tstep
     )
-    return df_forcing, tstep, cfg_data
+    return df_forcing, tstep
 
 
 def _resolve_forcing_physics_inputs(
-    cfg_data: Mapping[str, Any], *, _entry_prepared: bool = False
+    cfg_data: Mapping[str, Any],
 ) -> tuple[Any | None, Mapping[str, Any] | None]:
     """Extract ``(physics_obj, physics_dict)`` from *cfg_data* for forcing checks."""
-    config_obj = _resolve_config_model_from_raw(cfg_data, _entry_prepared=_entry_prepared)
+    config_obj = _resolve_config_model_from_raw(cfg_data)
     physics_obj = (
         getattr(getattr(config_obj, "model", None), "physics", None)
         if config_obj is not None
@@ -598,9 +565,9 @@ def _forcing_failure(
 
 
 def _validate_effective_config_forcing_and_period(
-    raw_data: Any, source_path: Path, *, _entry_prepared: bool = False
+    cfg_data: Any, source_path: Path
 ) -> tuple[Any | None, int | None, list[Issue], RuleEvaluationRecord]:
-    """Validate effective resampled forcing, period coverage, and slice for *raw_data*.
+    """Validate effective resampled forcing, period coverage, and slice for *cfg_data*.
 
     Loads and resamples single-file, one-element-list, and multi-file forcing
     (using ``on_conflict="error"``) even when ``start_time`` and ``end_time``
@@ -612,9 +579,7 @@ def _validate_effective_config_forcing_and_period(
 
     tstep: int | None = None
     try:
-        df_forcing, tstep, cfg_data = _load_effective_config_forcing(
-            raw_data, source_path
-        )
+        df_forcing, tstep = _load_effective_config_forcing(cfg_data, source_path)
         control = cfg_data.get("model", {}).get("control", {})
         df_slice, _ = _select_run_forcing(
             df_forcing,
@@ -622,9 +587,7 @@ def _validate_effective_config_forcing_and_period(
             phase_a._unwrap_ref(control.get("end_time")),
             tstep=tstep,
         )
-        physics_obj, physics_dict = _resolve_forcing_physics_inputs(
-            cfg_data, _entry_prepared=_entry_prepared
-        )
+        physics_obj, physics_dict = _resolve_forcing_physics_inputs(cfg_data)
         forcing_issues = _validate_forcing_frame_against_physics(
             df_slice, physics_obj=physics_obj, physics_dict=physics_dict
         )
@@ -919,8 +882,6 @@ def _evaluate_config_restart_readiness(
     checkpoint: Any,
     forcing_index: Any,
     tstep: int | None,
-    source_path: Path | None,
-    _entry_prepared: bool = False,
     duplicate_gridiv_reported: bool = False,
 ) -> tuple[list[Issue], RuleEvaluationRecord]:
     """Evaluate grid-ID uniqueness, checkpoint compatibility, and streaming preflight."""
@@ -938,9 +899,7 @@ def _evaluate_config_restart_readiness(
             cfg_data,
             forcing_index=forcing_index,
             tstep=tstep,
-            source_path=source_path,
             config_obj=config_obj,
-            _entry_prepared=_entry_prepared,
             duplicate_gridiv_reported=duplicate_gridiv_reported,
         )
         restart_issues.extend(ckpt_issues)
@@ -982,64 +941,13 @@ def _evaluate_config_restart_readiness(
     return restart_issues, rec
 
 
-def engine_contract_alongside_errors_with_records(
-    raw_data: Any,
-    *,
-    source_path: Path | None,
-    reported_messages: Iterable[str] = (),
-    reported_keys: Iterable[tuple[str, str]] = (),
-    invalid_paths: Iterable[str] = (),
-    reported_rule_ids: Iterable[str] = (),
-    profile: str = "public",
-    raw_issues_out: list[Issue] | None = None,
-) -> tuple[list[Issue], list[RuleEvaluationRecord]]:
-    """Return the engine-contract issues and evaluation records beside other errors.
-
-    Parameters
-    ----------
-    raw_data : Any
-        The configuration mapping, or ``None`` to read *source_path*.
-    source_path : Path or None
-        YAML file read when *raw_data* is not a mapping.
-    reported_messages : iterable of str
-        Deprecated unused compatibility parameter; deduplication uses
-        *reported_keys* (``(path, code)``).
-    reported_keys : iterable of (str, str)
-        ``(normalised_path, code)`` keys of findings already reported.
-    invalid_paths : iterable of str
-        Fields already found invalid; a check reading one is held back.
-    reported_rule_ids : iterable of str
-        Rules already reported.
-    profile : str
-        Validation profile.
-
-    Returns
-    -------
-    tuple of (list of Issue, list of RuleEvaluationRecord)
-    """
-    from .engine_contract import (  # ruff: ignore[import-outside-top-level]
-        evaluate_engine_contract_alongside_errors,
-    )
-
-    return evaluate_engine_contract_alongside_errors(
-        _resolve_raw_mapping(raw_data, source_path),
-        reported_messages=reported_messages,
-        reported_keys=reported_keys,
-        invalid_paths=invalid_paths,
-        reported_rule_ids=reported_rule_ids,
-        profile=profile,
-        raw_issues_out=raw_issues_out,
-    )
-
-
 def evaluate_runtime_readiness_for_config(
-    raw_data: Any = _RAW_MISSING,
+    cfg_data: Any,
     *,
     source_path: Path | None,
     forcing: str,
     phases: Sequence[PhaseReport],
     checkpoint: Any = None,
-    _entry_prepared: bool = False,
 ) -> tuple[list[Issue], list[RuleEvaluationRecord]]:
     """Evaluate configuration-only engine invariants and runtime readiness checks.
 
@@ -1061,10 +969,7 @@ def evaluate_runtime_readiness_for_config(
     An explicit invalid ``checkpoint`` always emits a blocking error.
     """
     issues: list[Issue] = []
-    cfg_data = _resolve_raw_mapping(raw_data, source_path)
-    config_obj, config_err = _resolve_config_model_with_error(
-        cfg_data, _entry_prepared=_entry_prepared
-    )
+    config_obj, config_err = _resolve_config_model_with_error(cfg_data)
     if not any(phase.has_errors for phase in phases):
         issues.extend(_check_config_engine_contract(config_obj, config_err))
 
@@ -1097,9 +1002,7 @@ def evaluate_runtime_readiness_for_config(
             ckpt_issues, restart_record = _check_checkpoint_compatibility(
                 checkpoint,
                 cfg_data,
-                source_path=source_path,
                 config_obj=config_obj,
-                _entry_prepared=_entry_prepared,
                 duplicate_gridiv_reported=duplicate_gridiv_reported,
             )
             issues.extend(ckpt_issues)
@@ -1129,9 +1032,7 @@ def evaluate_runtime_readiness_for_config(
         ]
 
     selected_index, tstep, period_issues, period_record = (
-        _validate_effective_config_forcing_and_period(
-            cfg_data, source_path, _entry_prepared=_entry_prepared
-        )
+        _validate_effective_config_forcing_and_period(cfg_data, source_path)
     )
     issues.extend(period_issues)
 
@@ -1142,8 +1043,6 @@ def evaluate_runtime_readiness_for_config(
         checkpoint=checkpoint,
         forcing_index=selected_index,
         tstep=tstep,
-        source_path=source_path,
-        _entry_prepared=_entry_prepared,
         duplicate_gridiv_reported=duplicate_gridiv_reported,
     )
     issues.extend(restart_issues)

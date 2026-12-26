@@ -3,7 +3,7 @@
 Verifies that:
 - ``-p``/``--pipeline`` is rejected by ``suews validate`` (exit code 2);
 - ``pipeline=`` is rejected by ``validate_config`` / ``ValidationEngine.validate``
-  / ``validate_for_publication`` (``TypeError``);
+  (``TypeError``);
 - ``run_phase_a``, ``run_phase_b``, ``run_phase_c``, ``LEGACY_CODE_ALIASES``,
   ``resolve_legacy_code``, ``warn_legacy_phase_deprecation``,
   ``render_phase_compat_report``, ``render_phase_compat_dict``,
@@ -29,7 +29,7 @@ import yaml
 import supy
 from supy.cmd import json_output, validate_config as validate_cmd
 from supy.data_model import validation
-from supy.data_model.validation.engine import ValidationEngine, validate_for_publication
+from supy.data_model.validation.engine import ValidationEngine
 from supy.data_model.validation.pipeline import (
     orchestrator,
     renderers,
@@ -131,8 +131,6 @@ def test_python_apis_reject_pipeline_keyword(tmp_path: Path) -> None:
         supy.validate_config(str(cfg), pipeline="ABC")  # type: ignore[call-arg]
     with pytest.raises(TypeError, match="pipeline"):
         ValidationEngine().validate(str(cfg), pipeline="A")  # type: ignore[call-arg]
-    with pytest.raises(TypeError, match="pipeline"):
-        validate_for_publication(str(cfg), pipeline="C")  # type: ignore[call-arg]
 
 
 @pytest.mark.parametrize("flag", ["-p", "--pipeline"])

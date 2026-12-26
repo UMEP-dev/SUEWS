@@ -3,21 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 import logging
 import numbers
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
-import yaml
 
-from ...core._yaml_io import (
-    check_graph,
-    check_renderable_int_values,
-    detached_copy,
-    is_graph_refusal,
-    load_user_yaml,
-)
 from ...core.field_names import folded_leaves
 from ...core.model import REQUIRED_PHYSICS_OPTIONS, REQUIRED_STEBBS_SWITCHES
 from ...core.physics_families import read_physics_key, read_renamed_key
@@ -70,17 +62,8 @@ _STEBBS_LEAF_NAMES = frozenset(
 class PhaseCResult:
     """Result of a single-pass Phase C Pydantic validation."""
 
-    config: Any = None
-    issues: list[Issue] = field(default_factory=list)
-    raw_data: dict[str, Any] | None = None
-    had_signature: bool = True
-    exception: Exception | None = None
-    rule_evaluations: list[RuleEvaluationRecord] = field(default_factory=list)
-
-    @property
-    def has_errors(self) -> bool:
-        """Whether Phase C produced any blocking ERROR issue."""
-        return any(issue.severity == SEVERITY_ERROR for issue in self.issues)
+    issues: list[Issue]
+    rule_evaluations: list[RuleEvaluationRecord]
 
 
 _PHYSICS_KEY_MISSING = object()
@@ -311,15 +294,13 @@ def pydantic_envelope_error(err_type: Any) -> str:
     return "INVALID_VALUE"
 
 
-def collect_critical_physics_issues(
-    raw_data: Mapping[str, Any],
-    *,
-    check_missing: bool = True,
-) -> list[Issue]:
-    """Detect missing or null critical physics parameters in raw config data.
+def collect_critical_physics_issues(raw_data: Mapping[str, Any]) -> list[Issue]:
+    """Detect null or malformed critical physics parameters in raw config data.
+
+    A parameter that is missing is reported by ``schema_completeness``.
 
     Folds the current readable physics forms onto a copy, as the loader does,
-    so omitted or explicitly null choices are reported identically across the
+    so explicitly null choices are reported identically across the
     Python and CLI entry points and CLI ``--dry-run``. Older spellings and
     flat STEBBS switches are not folded: the loader refuses them in a current
     file and validate gives the same verdict (gh#2671).
@@ -327,29 +308,6 @@ def collect_critical_physics_issues(
     issues: list[Issue] = []
     for field_path, param, kind in critical_physics_findings(raw_data):
         if kind == CRITICAL_PHYSICS_MISSING:
-            if not check_missing:
-                continue
-            issues.append(
-                Issue(
-                    phase="C",
-                    severity=SEVERITY_ERROR,
-                    code=absent_field_code(field_path),
-                    _envelope_error="MISSING_REQUIRED_FIELD",
-                    message=(
-                        f"{field_path}: required physics parameter is missing "
-                        "from the input YAML; runtime requires an explicit "
-                        "choice rather than the Pydantic default"
-                    ),
-                    yaml_path=field_path,
-                    category="CONFIG_CONSISTENCY",
-                    suggested_value=(
-                        "Set explicitly to an appropriate non-null value - see "
-                        "documentation at https://docs.suews.io/stable"
-                    ),
-                    verdict="needs_input",
-                    rule_id="critical_physics_nulls",
-                )
-            )
             continue
         issues.append(
             Issue(
@@ -581,48 +539,15 @@ def _collect_land_cover_sum_issues(
     return issues
 
 
-def _phase_c_skipped_records() -> list[RuleEvaluationRecord]:
-    return [
-        RuleEvaluationRecord(rule_id=rid, status="blocked", reason="parse_failed")
-        for rid in ("pydantic_model", "critical_physics_nulls", "land_cover_sum_kernel")
-    ]
-
-
-_RAW_MISSING = object()
-
-
-def _phase_c_input(raw_data, input_yaml_file, prepared):
-    """Admit standalone inputs before indexing sites or copying model data."""
-    if raw_data is _RAW_MISSING:
-        with open(input_yaml_file, encoding="utf-8") as fh:
-            return load_user_yaml(fh)
-    if prepared:
-        return raw_data
-    from ...core._yaml_io import snapshot_model  # ruff: ignore[import-outside-top-level]
-    from ...core.config import SUEWSConfig  # ruff: ignore[import-outside-top-level]
-
-    if isinstance(raw_data, Mapping):
-        result = detached_copy(raw_data)
-    elif isinstance(raw_data, SUEWSConfig):
-        result = snapshot_model(raw_data)
-    else:
-        check_graph(raw_data)
-        result = raw_data
-    check_renderable_int_values(result)
-    return result
-
-
 def validate_phase_c(
-    input_yaml_file: str | None = None,
+    loaded: dict[str, Any],
     *,
-    raw_data: Any = _RAW_MISSING,
-    check_missing_critical_physics: bool = False,
+    yaml_path: str | None = None,
     source_label: str | None = None,
-    _entry_prepared: bool = False,
-    _written_switch_paths: Mapping[str, str] | None = None,
-    _missing_paths: Collection[str] = (),
+    written_switch_paths: Mapping[str, str] | None = None,
+    missing_paths: Collection[str] = (),
 ) -> PhaseCResult:
-    """Run a single-pass Phase C Pydantic validation and collect structured issues.
+    """Build the model from the prepared document *loaded* and collect the issues.
 
     Calls ``SUEWSConfig._prepare_raw_input`` and ``SUEWSConfig._validate_raw_mapping``
     once so site-completeness checks (``_yaml_raw``) and structured
@@ -652,7 +577,6 @@ def validate_phase_c(
         )
         return PhaseCResult(
             issues=issues,
-            exception=exc,
             rule_evaluations=[
                 RuleEvaluationRecord(
                     rule_id="pydantic_model",
@@ -672,51 +596,6 @@ def validate_phase_c(
             ],
         )
 
-    try:
-        loaded = _phase_c_input(raw_data, input_yaml_file, _entry_prepared)
-    except (OSError, yaml.YAMLError, ValueError, TypeError) as exc:
-        category = "PIPELINE"
-        code = "document.invalid" if is_graph_refusal(exc) else "document.yaml_syntax"
-        rule_id = "invalid_document" if is_graph_refusal(exc) else "yaml_parse_error"
-        if isinstance(exc, TypeError):
-            category = "CONFIG_CONSISTENCY"
-            code = "config.invalid_state"
-            rule_id = "invalid_model_state"
-        issues.append(
-            Issue(
-                phase="C",
-                severity=SEVERITY_ERROR,
-                code=code,
-                message=str(exc),
-                category=category,
-                verdict="needs_input",
-                rule_id=rule_id,
-            )
-        )
-        return PhaseCResult(
-            issues=issues,
-            exception=exc,
-            rule_evaluations=_phase_c_skipped_records(),
-        )
-
-    if not isinstance(loaded, dict):
-        issues.append(
-            Issue(
-                phase="C",
-                severity=SEVERITY_ERROR,
-                code="document.not_mapping",
-                message="YAML root is not a mapping",
-                category="PIPELINE",
-                verdict="needs_input",
-                rule_id="yaml_not_mapping",
-            )
-        )
-        return PhaseCResult(
-            issues=issues,
-            exception=ValueError("YAML root is not a mapping"),
-            rule_evaluations=_phase_c_skipped_records(),
-        )
-
     gridid_map = site_gridid_map(loaded)
     supy_logger = logging.getLogger("SuPy")
     original_level = supy_logger.level
@@ -731,7 +610,7 @@ def validate_phase_c(
         model_input = {**loaded, "_source_schema_version": source_label}
     try:
         prepared, had_signature = SUEWSConfig._prepare_raw_input(
-            model_input, yaml_path=input_yaml_file, _entry_prepared=_entry_prepared
+            model_input, yaml_path=yaml_path, _entry_prepared=True
         )
         config = SUEWSConfig._validate_raw_mapping(prepared)
     except ValidationError as exc:
@@ -750,8 +629,8 @@ def validate_phase_c(
                 prepared if prepared is not None else model_input,
                 error_type=err.get("type"),
             )
-            if _written_switch_paths:
-                gridid_path = _written_switch_paths.get(gridid_path, gridid_path)
+            if written_switch_paths:
+                gridid_path = written_switch_paths.get(gridid_path, gridid_path)
             located.append((err, gridid_path))
         selector_paths = selector_error_paths(
             [(err.get("type", "value_error"), path) for err, path in located]
@@ -775,8 +654,8 @@ def validate_phase_c(
             if isinstance(cause, StructuredRuleError):
                 for finding in cause.findings:
                     finding_path = finding.path or gridid_path
-                    if finding_path and _written_switch_paths:
-                        finding_path = _written_switch_paths.get(
+                    if finding_path and written_switch_paths:
+                        finding_path = written_switch_paths.get(
                             finding_path, finding_path
                         )
                     site_idx = (
@@ -807,10 +686,10 @@ def validate_phase_c(
 
             if isinstance(cause, InvalidFieldValue):
                 finding_path = cause.path or gridid_path
-                if finding_path and _written_switch_paths:
+                if finding_path and written_switch_paths:
                     # The refusal names the option by its public key; the file
                     # may use the other spelling.
-                    finding_path = _written_switch_paths.get(
+                    finding_path = written_switch_paths.get(
                         canonical_switch_path(finding_path), finding_path
                     )
                 invalid_code = cause.code
@@ -901,9 +780,8 @@ def validate_phase_c(
         for issue in missing_values_behind(
             model_input,
             exc,
-            _missing_paths,
-            yaml_path=input_yaml_file,
-            entry_prepared=_entry_prepared,
+            missing_paths,
+            yaml_path=yaml_path,
         ):
             if (issue.yaml_path, issue.rule_id) not in reported:
                 issue.site_gridid = gridid_map.get(issue.site_index)
@@ -920,11 +798,7 @@ def validate_phase_c(
                         if drift_hint not in issue.message:
                             issue.message = f"{issue.message}\n{drift_hint}"
         return PhaseCResult(
-            config=None,
             issues=issues,
-            raw_data=loaded,
-            had_signature=had_signature,
-            exception=exc,
             rule_evaluations=[
                 RuleEvaluationRecord(
                     rule_id="pydantic_model",
@@ -962,11 +836,7 @@ def validate_phase_c(
             )
         )
         return PhaseCResult(
-            config=None,
             issues=issues,
-            raw_data=loaded,
-            had_signature=had_signature,
-            exception=exc,
             rule_evaluations=[
                 RuleEvaluationRecord(
                     rule_id="pydantic_model",
@@ -1005,11 +875,7 @@ def validate_phase_c(
             )
         )
         return PhaseCResult(
-            config=None,
             issues=issues,
-            raw_data=loaded,
-            had_signature=had_signature,
-            exception=drift_exc,
             rule_evaluations=[
                 RuleEvaluationRecord(
                     rule_id="pydantic_model",
@@ -1041,11 +907,7 @@ def validate_phase_c(
             )
         )
         return PhaseCResult(
-            config=None,
             issues=issues,
-            raw_data=loaded,
-            had_signature=had_signature,
-            exception=exc,
             rule_evaluations=[
                 RuleEvaluationRecord(
                     rule_id="pydantic_model",
@@ -1067,9 +929,7 @@ def validate_phase_c(
     finally:
         supy_logger.setLevel(original_level)
 
-    critical_physics_issues = collect_critical_physics_issues(
-        loaded, check_missing=check_missing_critical_physics
-    )
+    critical_physics_issues = collect_critical_physics_issues(loaded)
     issues.extend(critical_physics_issues)
     land_cover_sum_issues = _collect_land_cover_sum_issues(config, gridid_map)
     issues.extend(land_cover_sum_issues)
@@ -1146,11 +1006,4 @@ def validate_phase_c(
             )
         )
 
-    return PhaseCResult(
-        config=config,
-        issues=issues,
-        raw_data=loaded,
-        had_signature=had_signature,
-        exception=None,
-        rule_evaluations=phase_c_evals,
-    )
+    return PhaseCResult(issues=issues, rule_evaluations=phase_c_evals)

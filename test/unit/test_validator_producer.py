@@ -17,11 +17,7 @@ import yaml
 import supy
 from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.validation import ValidationOptions, engine, validate
-from supy.data_model.validation.engine import (
-    ValidationEngine,
-    _RunContext,
-    validate_for_publication,
-)
+from supy.data_model.validation.engine import ValidationEngine, _RunContext
 from supy.data_model.validation.pipeline import orchestrator, renderers
 from supy.data_model.validation.pipeline.orchestrator import publish
 from supy.data_model.validation.readiness import assess_simulation_readiness
@@ -513,12 +509,6 @@ def test_writing_outputs_from_python_raises_a_write_failure(tmp_path, monkeypatc
 def test_writing_outputs_from_python_needs_a_file_path():
     with pytest.raises(ValueError, match="write_outputs=True requires"):
         supy.validate_config({}, write_outputs=True)
-
-
-def test_validate_for_publication_raises_a_rendering_failure(tmp_path, monkeypatch):
-    monkeypatch.setattr(engine, "_render_structure_document", _boom)
-    with pytest.raises(RuntimeError, match="boom"):
-        validate_for_publication(_write(tmp_path / "cfg.yml"))
 
 
 # --- independent examples ------------------------------------------------------

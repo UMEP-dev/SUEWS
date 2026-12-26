@@ -54,7 +54,7 @@ suews validate --science-fixes off config.yml
 ## Python Entry Points
 
 ```python
-from supy.data_model.validation import validate_config, validate_input_file
+from supy.data_model.validation import validate_config
 ```
 
 ## Report Sections

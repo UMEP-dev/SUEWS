@@ -338,10 +338,7 @@ def test_critical_null_pipeline_and_model_share_kernel() -> None:
 
     missing = _sample()
     _physics(missing).pop("stability")
-    missing_issues = collect_critical_physics_issues(missing)
-    assert [i.rule_id for i in missing_issues] == ["critical_physics_nulls"]
-    assert [i.code for i in missing_issues] == ["field.missing"]
-    assert collect_critical_physics_issues(missing, check_missing=False) == []
+    assert collect_critical_physics_issues(missing) == []
 
     assert collect_critical_physics_issues(_sample()) == []
     assert SUEWSConfig(**_sample())._check_critical_null_physics_params() == []
@@ -401,38 +398,6 @@ def test_rule_not_applicable(rule_id: str) -> None:
     assert record["reason"] == "inapplicable_physics", record
     assert record["issue_count"] == 0, record
     assert not record.get("blocked_by"), record
-
-
-def test_critical_physics_nulls_reports_and_stays_quiet() -> None:
-    from supy.data_model.validation.pipeline import consistency_checks, report_schema
-
-    data = _sample()
-    _physics(data).pop("stability")
-    res = consistency_checks.validate_phase_c(
-        None,
-        raw_data=data,
-        check_missing_critical_physics=True,
-        _entry_prepared=True,
-    )
-    report = report_schema.ValidationReport(
-        phases=[
-            report_schema.PhaseReport(
-                phase="C",
-                issues=res.issues,
-                extra={"rule_evaluations": [r.to_dict() for r in res.rule_evaluations]},
-            )
-        ]
-    )
-    assert [
-        (i.code, i.yaml_path)
-        for i in report.issues
-        if i.rule_id == "critical_physics_nulls"
-    ] == [("field.missing", "model.physics.stability")]
-    assert _record(report, "critical_physics_nulls")["blocks"] is True
-
-    quiet = _validate()
-    assert [i for i in quiet.issues if i.rule_id == "critical_physics_nulls"] == []
-    assert _record(quiet, "critical_physics_nulls")["status"] == "completed"
 
 
 @pytest.mark.parametrize("wrapped", [False, True])

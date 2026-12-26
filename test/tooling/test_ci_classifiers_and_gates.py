@@ -359,9 +359,6 @@ def test_a_change_to_what_is_built_or_run_starts_the_build() -> None:
         "src/suews_bridge/pyproject.toml",
         # "Rust test" runs for these, in a workflow of its own.
         *(f"src/suews_bridge/{name}" for name in ("tests", "test_observer")),
-        # These four belong to the package, so a filter should name them.
-        *("src/supy/_model_registry", "src/supy/diagnostics"),
-        *("src/supy/knowledge", "src/supy/metrics"),
     }
 
 

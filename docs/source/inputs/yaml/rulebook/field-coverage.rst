@@ -432,9 +432,9 @@ Rules on ``water``: :ref:`Initial snow state limits <validation-rule-snow-initia
      - always
      - :ref:`EHC facet and layer inputs <validation-rule-ehc-facet-inputs-present>`
      - :ref:`Initial temperatures from climate <validation-rule-initial-state-temperatures>`
-   * - ``<surface>.tin``
+   * - ``{paved,evetr,dectr,grass,bsoil,water}.tin``
      - number
-     - always
+     - ehc_surface_coupling is explicit, and storage_heat is ehc
      - :ref:`EHC facet and layer inputs <validation-rule-ehc-facet-inputs-present>`
      - :ref:`Initial temperatures from climate <validation-rule-initial-state-temperatures>`
    * - ``{paved,bldgs,evetr,dectr,grass,bsoil}.soilstore``
@@ -477,6 +477,11 @@ Rules on ``water``: :ref:`Initial snow state limits <validation-rule-snow-initia
      - always
      - -
      - -
+   * - ``bldgs.tin``
+     - number
+     - ehc_surface_coupling is explicit, and net_radiation is not spartacus, and storage_heat is ehc
+     - :ref:`EHC facet and layer inputs <validation-rule-ehc-facet-inputs-present>`
+     - :ref:`Initial temperatures from climate <validation-rule-initial-state-temperatures>`
 
 Fields of ``sites[*].properties``
 ---------------------------------

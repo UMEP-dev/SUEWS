@@ -5,10 +5,11 @@ gh#2309: where a storage-heat scheme reads a land-cover or facet
 deeper layers up) and a null entry reached the engine YAML; the configuration
 loaded and only the run or the ``df_state`` export refused it. An explicit
 null on ``initial_states.<surface>.tsfc`` (read under every method), on
-``tin`` under EHC, and on the roof and wall ``tsfc``/``tin`` where SPARTACUS
-and EHC read them (``tin`` with the explicit coupling only, gh#3284) dropped the
-key, so the model ran from another value. Each is now refused where the scheme
-reads it and still accepted where it does not (gh#2363).
+``tin`` under EHC with the explicit coupling (gh#3348; with SPARTACUS not that of
+``bldgs``), and on the roof and wall ``tsfc``/``tin`` where SPARTACUS and that
+coupling read them (gh#3284) dropped the key, so the model ran from another value.
+Each is now refused where the scheme reads it and still accepted where it does not
+(gh#2363).
 
 Each case perturbs one of the physics anchors used by the adversarial mutation
 harness through ``SUEWSConfig.from_dict``; one case per family also goes
@@ -168,7 +169,12 @@ ACCEPT_UNREAD_ENTRY = [
 REJECT_NULL_INIT = [
     ("ohm-paved-tsfc", BASELINE, f"{INIT}.paved.tsfc", "initial_states.paved.tsfc"),
     ("dyohm-water-tsfc", DYOHM, f"{INIT}.water.tsfc", "initial_states.water.tsfc"),
-    ("ehc-bldgs-tin", EHC, f"{INIT}.bldgs.tin", "initial_states.bldgs.tin"),
+    (
+        "ehc-explicit-paved-tin",
+        EHC_EXPLICIT,
+        f"{INIT}.paved.tin",
+        "initial_states.paved.tin",
+    ),
     ("ehc-roof-tsfc", EHC, f"{INIT}.roofs.0.tsfc", "initial_states.roofs[0].tsfc"),
     (
         "ehc-explicit-wall-tin",
@@ -184,8 +190,11 @@ ACCEPT_NULL_INIT = [
     ("ohm-roof-tsfc", BASELINE, f"{INIT}.roofs.0.tsfc"),
     ("dyohm-grass-tin", DYOHM, f"{INIT}.grass.tin"),
     ("dyohm-wall-tin", DYOHM, f"{INIT}.walls.0.tin"),
-    # The implicit coupling uses the indoor temperature instead.
+    # The implicit coupling uses the ground and indoor temperatures instead.
     ("ehc-implicit-wall-tin", EHC, f"{INIT}.walls.2.tin"),
+    ("ehc-implicit-paved-tin", EHC, f"{INIT}.paved.tin"),
+    # With SPARTACUS the roofs and walls stand for the buildings.
+    ("ehc-explicit-bldgs-tin", EHC_EXPLICIT, f"{INIT}.bldgs.tin"),
 ]
 
 
@@ -316,9 +325,9 @@ def test_live_edit_rejected_by_engine_handoff(anchors):
     with pytest.raises(ValueError, match=re.escape("initial_states.paved.tsfc")):
         config.validate_for_engine()
 
-    config_ehc = SUEWSConfig.from_dict(copy.deepcopy(anchors[EHC]))
-    with pytest.raises(ValueError, match=re.escape("initial_states.bldgs.tin")):
-        config_ehc.sites[0].initial_states.bldgs.tin = None
+    config_ehc = SUEWSConfig.from_dict(copy.deepcopy(anchors[EHC_EXPLICIT]))
+    with pytest.raises(ValueError, match=re.escape("initial_states.paved.tin")):
+        config_ehc.sites[0].initial_states.paved.tin = None
         config_ehc.validate_for_engine()
 
 

@@ -421,26 +421,6 @@
       "reason": "Read only where the leaf area index is modelled; here it is observed."
     },
     {
-      "id": "initial-states-tin-inactive",
-      "anchors": [
-        "all_surfaces_baseline",
-        "co2_methods",
-        "snow_cold",
-        "observed_and_dyohm",
-        "irrigation_and_dls"
-      ],
-      "path_patterns": [
-        "initial_states.\\w+.tin"
-      ],
-      "mutations": {
-        "wrapped_null": "dropped",
-        "bare_null": "dropped"
-      },
-      "category": "inactive_optional",
-      "owner_issue": "#2363",
-      "reason": "Read only by the heat storage scheme EHC and by SPARTACUS."
-    },
-    {
       "id": "thermal-layers-deeper-null-inactive-ohm",
       "anchors": [
         "all_surfaces_baseline",

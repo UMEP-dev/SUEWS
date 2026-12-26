@@ -78,6 +78,8 @@ def test_not_applicable(physics):
 )
 def test_applies_reports_matches_model(active, rule, field, bad):
     data = deepcopy(active)
+    if field.endswith(".tin"):
+        data["model"]["physics"]["ehc_surface_coupling"] = "explicit"
     parent = data["sites"][0]
     *parts, leaf = field.split(".")
     for part in parts:
@@ -146,34 +148,33 @@ GRASS = "sites[0].properties.land_cover.grass.sfr"
 
 
 @pytest.mark.parametrize(
-    ("changes", "roof", "grass"),
+    ("changes", "asked"),
     [
-        ({COUPLING: "explicit"}, True, True),
-        ({COUPLING: "implicit"}, False, True),
-        ({COUPLING: "explicit", NET: {"narp": {"ldown": "air"}}}, False, True),
-        ({COUPLING: "explicit", STORAGE: "dyohm"}, False, False),
-        ({COUPLING: "explicit", GRASS: 0.0}, True, False),
+        ({COUPLING: "explicit"}, {"roofs[0]", "grass"}),
+        ({COUPLING: "implicit"}, set()),
+        ({COUPLING: "explicit", NET: {"narp": {"ldown": "air"}}}, {"bldgs", "grass"}),
+        ({COUPLING: "implicit", NET: {"narp": {"ldown": "air"}}}, set()),
+        ({COUPLING: "explicit", STORAGE: "dyohm"}, set()),
+        ({COUPLING: "explicit", GRASS: 0.0}, {"roofs[0]"}),
         # A wrong option leaves open what it alone decides about, and no more.
-        ({COUPLING: "unknown"}, False, True),
-        ({COUPLING: "explicit", NET: "unknown"}, False, True),
-        ({COUPLING: "explicit", STORAGE: "unknown"}, False, False),
-        ({COUPLING: "explicit", GRASS: 1.4}, True, False),
+        ({COUPLING: "unknown"}, set()),
+        ({COUPLING: "explicit", NET: "unknown"}, {"grass"}),
+        ({COUPLING: "explicit", STORAGE: "unknown"}, set()),
+        ({COUPLING: "explicit", GRASS: 1.4}, {"roofs[0]"}),
     ],
 )
 def test_the_inner_temperature_is_asked_for_where_its_field_needs_it(
-    active, changes, roof, grass
+    active, changes, asked
 ):
-    asked = {
-        "sites[0].initial_states.roofs[0].tin": roof,
-        "sites[0].initial_states.grass.tin": grass,
-    }
-    config = edit(deepcopy(active), {**dict.fromkeys(asked), **changes})
+    inner = "sites[0].initial_states.{}.tin".format
+    null = dict.fromkeys(map(inner, ("roofs[0]", "bldgs", "grass")))
+    config = edit(deepcopy(active), {**null, **changes})
     found = {
         issue.yaml_path
         for issue in validate_config(config, forcing="off").errors
         if issue.rule_id == EHC
     }
-    assert found == {path for path, needed in asked.items() if needed}
+    assert found == {inner(place) for place in asked}
 
 
 def test_a_wrong_value_does_not_hide_a_missing_one_of_another_surface(active):

@@ -588,6 +588,16 @@ class ActivationGraph:
             if _sources_of((way,)).isdisjoint(apart_from)
         )
 
+    def choices_that_need(self, path: str, option: str) -> frozenset[Any]:
+        """Return the values of *option* with which the field at *path* is needed."""
+        return frozenset(
+            choice
+            for way in self.ways(path)
+            for atom in way
+            if option in atom.paths and atom.op == "in"
+            for choice in atom.operand
+        )
+
     def is_required(
         self, config: Any, path: str, *, apart_from: Collection[str] = ()
     ) -> bool | None:

@@ -23,15 +23,12 @@ from supy.data_model.validation.rules.site_kernels import (
     FIELD_NO_VALUE,
     FIELD_PRESENT,
     check_dls_schedule_mismatch,
-    check_irrigation_engine_inputs,
     check_irrigation_faut,
     check_roughness_length_order,
     check_site_required_fields,
     check_site_scheme_scalars,
     daywat_flags_read,
     find_invalid_daywat_flags,
-    site_required_field_names,
-    site_scheme_scalar_activity,
 )
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
@@ -105,13 +102,7 @@ def _active_irrigation(data: dict[str, Any]) -> None:
 
 
 def test_required_field_kernel_reports_missing_and_valueless_fields():
-    required = site_required_field_names(
-        roughness_in_active=True,
-        non_water_active=True,
-        runoff_to_water_active=False,
-    )
-    assert {"z0m_in", "zdm_in", "pipecapacity", "irrigation"} <= set(required)
-    assert "runofftowater" not in required
+    required = ("z0m_in", "zdm_in", "pipecapacity", "irrigation")
     states = dict.fromkeys(required, FIELD_PRESENT)
     states["irrigation"] = FIELD_MISSING
     states["z0m_in"] = FIELD_NO_VALUE
@@ -137,13 +128,8 @@ def test_roughness_order_kernel(z0m, zdm, expected):
 
 
 def test_scheme_scalar_kernel_checks_only_finiteness_when_inactive():
-    active = site_scheme_scalar_activity(
-        roughness_in_active=False,
-        lambda_c_active=False,
-        non_water_active=True,
-        runoff_to_water_active=True,
-        rsl_may_run=True,
-        air_temperatures_read=frozenset(),
+    active = dict.fromkeys(
+        ("pipecapacity", "runofftowater", "n_buildings", "h_std"), True
     )
     values = {
         "z0m_in": "TBD",
@@ -195,29 +181,6 @@ def test_daywat_kernel_and_read_predicate():
     assert daywat_flags_read(0)
     assert daywat_flags_read(None)
     assert not daywat_flags_read(1)
-
-
-def test_irrigation_input_kernel_follows_water_use():
-    observed = check_irrigation_engine_inputs(
-        irrigation_active=False,
-        water_use_code=1,
-        irrigation_values={"h_maintain": None, "internalwateruse_h": None},
-        null_irrigation_fraction_surfaces=["grass"],
-    )
-    assert [issue.field for issue in observed] == ["irrigation.internalwateruse_h"]
-    assert observed[0].error_text(0, SITE) == (
-        f"sites[0] ({SITE}): irrigation.internalwateruse_h (None) must be a "
-        "finite number when water use is modelled with irrigation or observed"
-    )
-    modelled_inactive = check_irrigation_engine_inputs(
-        irrigation_active=False,
-        water_use_code=0,
-        irrigation_values={"h_maintain": "TBD", "internalwateruse_h": None},
-        null_irrigation_fraction_surfaces=["grass"],
-    )
-    assert [issue.field for issue in modelled_inactive] == [
-        "land_cover.grass.irrigation_fraction"
-    ]
 
 
 @pytest.mark.parametrize(
@@ -599,14 +562,10 @@ def test_a_wrong_weekday_flag_is_reported_once(value):
     report = validate_config(data, mode="dev")
     assert sorted(i.rule_id for i in report.errors) == ["invalid_field_value"]
     assert "pydantic_model" in report.errors[0].also_reported_by
-    irr_rec = next(
-        r for r in report.rule_evaluations if r["rule_id"] == "irrigation"
-    )
+    irr_rec = next(r for r in report.rule_evaluations if r["rule_id"] == "irrigation")
     assert irr_rec["status"] == "blocked"
     assert irr_rec["reason"] == "invalid_input"
-    assert not any(
-        i.rule_id == "irrigation" for i in report.warnings
-    )
+    assert not any(i.rule_id == "irrigation" for i in report.warnings)
 
 
 @pytest.mark.parametrize("field", ["lat", "lng"])
@@ -639,8 +598,10 @@ def test_each_dyohm_input_is_reported_by_one_rule(method):
     assert dyohm_rec["status"] == "blocked"
     assert dyohm_rec["reason"] == "invalid_input"
     assert any("lambda_c" in p for p in dyohm_rec.get("blocked_by", ()))
-    assert not any(i.rule_id == "dyohm_storage_inputs" and "lambda_c" in i.message
-                   for i in report.errors)
+    assert not any(
+        i.rule_id == "dyohm_storage_inputs" and "lambda_c" in i.message
+        for i in report.errors
+    )
     for field, owner in (
         ("thermal_layers.k", "dyohm_storage_inputs"),
         ("thermal_layers.dz", "ehc_facet_inputs_present"),
@@ -686,6 +647,7 @@ def test_omitted_timezone_reports_geographic_error_without_zero_offset_notice(
         tz_suggestions = [
             i
             for i in offset_report.suggestions
-            if i.rule_id == "dls_timezone_fix" and i.yaml_path == "sites[0].properties.timezone"
+            if i.rule_id == "dls_timezone_fix"
+            and i.yaml_path == "sites[0].properties.timezone"
         ]
         assert tz_suggestions, offset_report.suggestions

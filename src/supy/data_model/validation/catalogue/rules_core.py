@@ -2560,6 +2560,16 @@ class ValidationContext:
             is True
         )
 
+    def is_refused(self, path: str) -> bool:
+        """Return whether the model check already refuses the value at *path*.
+
+        For a field that the rule names as ``usable`` (``waiting.what_decides``).
+        """
+        return any(
+            path == name.replace("sites.*.", f"sites[{index}].", 1)
+            for index, name in self.blocked_instances
+        )
+
 
 # Rule levels the science checks (the main pass) run. ``run_ready`` rules are
 # engine-contract checks, run beside other model errors (gh#2670).

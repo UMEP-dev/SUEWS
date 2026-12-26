@@ -9,14 +9,12 @@ words (gh#2622).
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
 import math
 from numbers import Integral, Real
 from typing import Any
 
 from pydantic import TypeAdapter, ValidationError
 
-from ...core.type import SITE_AIR_TEMPERATURE_FIELDS
 from ..read_conditions import absent_field_code
 
 _GRIDIV_INT = TypeAdapter(int)
@@ -58,9 +56,7 @@ def _indexed_site_mappings(raw_data: Any) -> list[tuple[int, Mapping[str, Any]]]
         ]
     if isinstance(sites, Sequence) and not isinstance(sites, (str, bytes)):
         return [
-            (idx, site)
-            for idx, site in enumerate(sites)
-            if isinstance(site, Mapping)
+            (idx, site) for idx, site in enumerate(sites) if isinstance(site, Mapping)
         ]
     return []
 
@@ -112,54 +108,6 @@ FIELD_PRESENT = "present"
 FIELD_MISSING = "missing"
 FIELD_NO_VALUE = "no_value"
 
-#: Site fields every site needs, whichever schemes run.
-SITE_BASE_REQUIRED_FIELDS: tuple[str, ...] = (
-    "lat",
-    "lng",
-    "alt",
-    "timezone",
-    "surfacearea",
-    "z",
-    "lumps",
-    "conductance",
-    "irrigation",
-    "anthropogenic_emissions",
-    "land_cover",
-)
-
-
-def site_required_field_names(
-    *,
-    roughness_in_active: bool,
-    non_water_active: bool,
-    runoff_to_water_active: bool,
-) -> list[str]:
-    """Return the site fields that must hold a value for one site.
-
-    Parameters
-    ----------
-    roughness_in_active : bool
-        ``z0m_in`` and ``zdm_in`` are read (fixed momentum roughness, or a
-        roughness sublayer method other than HF08).
-    non_water_active : bool
-        A non-water surface has a positive fraction.
-    runoff_to_water_active : bool
-        Non-water surfaces run off to an open-water surface.
-
-    Returns
-    -------
-    list of str
-        Field names in the order the model checks them.
-    """
-    names = list(SITE_BASE_REQUIRED_FIELDS)
-    if roughness_in_active:
-        names.extend(["z0m_in", "zdm_in"])
-    if non_water_active:
-        names.append("pipecapacity")
-    if runoff_to_water_active:
-        names.append("runofftowater")
-    return names
-
 
 def check_site_required_fields(
     states: Mapping[str, str], required: Sequence[str], site_name: str
@@ -172,7 +120,7 @@ def check_site_required_fields(
         ``FIELD_PRESENT``, ``FIELD_MISSING`` or ``FIELD_NO_VALUE`` for each
         field; a field absent from the mapping counts as present.
     required : Sequence of str
-        Field names to check, from :func:`site_required_field_names`.
+        Field names to check.
     site_name : str
         Site name used to prefix each finding.
 
@@ -354,28 +302,6 @@ SITE_SCHEME_SCALAR_RULES: tuple[tuple[str, str], ...] = (
 )
 
 
-def site_scheme_scalar_activity(
-    *,
-    roughness_in_active: bool,
-    lambda_c_active: bool,
-    air_temperatures_read: frozenset[str],
-    non_water_active: bool,
-    runoff_to_water_active: bool,
-    rsl_may_run: bool,
-) -> dict[str, bool]:
-    """Return whether each scheme-gated site scalar is read, keyed by field."""
-    return {
-        **{name: name in air_temperatures_read for name in SITE_AIR_TEMPERATURE_FIELDS},
-        "z0m_in": roughness_in_active,
-        "zdm_in": roughness_in_active,
-        "lambda_c": lambda_c_active,
-        "pipecapacity": non_water_active,
-        "runofftowater": runoff_to_water_active,
-        "n_buildings": rsl_may_run,
-        "h_std": rsl_may_run,
-    }
-
-
 def exact_int(val: Any) -> int | None:
     """Return an integral real value without coercing strings or booleans."""
     if isinstance(val, bool) or type(val).__name__ == "bool_":
@@ -424,7 +350,7 @@ def check_site_scheme_scalars(
         Unwrapped value of each scalar keyed by field name; a field absent
         from the mapping is not checked.
     active : Mapping
-        Whether each field is read, from :func:`site_scheme_scalar_activity`.
+        Whether each field is read.
     site_name : str
         Site name used to prefix each finding.
 
@@ -591,7 +517,9 @@ def find_invalid_daywat_flags(flags: Iterable[tuple[str, Any]]) -> list[str]:
     *flags* yields ``(day, value)`` pairs with each value already coerced
     as the model holds it; a null flag is not checked.
     """
-    from .hard_invariants import daywat_flag_is_valid  # ruff: ignore[import-outside-top-level]
+    from .hard_invariants import (
+        daywat_flag_is_valid,  # ruff: ignore[import-outside-top-level]
+    )
 
     return [
         f"{day}={value!r}"
@@ -605,93 +533,11 @@ def daywat_flags_read(water_use_code: int | None) -> bool:
 
     An unresolved method counts as reading them.
     """
-    from ..required_fields import WATER_USE_MODELLED  # ruff: ignore[import-outside-top-level]
-
-    return water_use_code in {None, WATER_USE_MODELLED}
-
-
-@dataclass(frozen=True)
-class IrrigationInputIssue:
-    """An irrigation-related value the engine reads that is missing or null."""
-
-    field: str
-    path: str
-    user: str
-
-    def error_text(self, site_index: int, site_name: str) -> str:
-        """Return the finding exactly as the model raises it."""
-        return (
-            f"sites[{site_index}] ({site_name}): {self.field} (None) must be a "
-            f"finite number when {self.user}"
-        )
-
-    @property
-    def message(self) -> str:
-        """Short message the model records for this issue."""
-        return f"{self.field} is missing or null but {self.user}"
-
-
-def check_irrigation_engine_inputs(
-    *,
-    irrigation_active: bool,
-    water_use_code: int | None,
-    irrigation_values: Mapping[str, Any] | None,
-    null_irrigation_fraction_surfaces: Sequence[str],
-) -> list[IrrigationInputIssue]:
-    """Return irrigation inputs the engine reads that are missing or null.
-
-    Parameters
-    ----------
-    irrigation_active : bool
-        Modelled irrigation runs (``water_use`` modelled and at least one
-        ``daywat`` flag equal to 1).
-    water_use_code : int or None
-        Resolved ``model.physics.water_use``.
-    irrigation_values : Mapping or None
-        Unwrapped ``h_maintain`` and ``internalwateruse_h`` (with the model
-        defaults for omitted fields); ``None`` when the block itself is null.
-    null_irrigation_fraction_surfaces : Sequence of str
-        Land-cover surfaces whose ``irrigation_fraction`` is explicitly null.
-
-    Returns
-    -------
-    list of IrrigationInputIssue
-        Issues in the order the model reports them.
-    """
-    from ..required_fields import (  # ruff: ignore[import-outside-top-level]
-        IRRIGATION_MODELLED_REQUIRED_FIELDS,
-        IRRIGATION_WATER_USE_REQUIRED_FIELDS,
-        WATER_USE_MODELLED,
-        WATER_USE_OBSERVED,
+    from ..required_fields import (
+        WATER_USE_MODELLED,  # ruff: ignore[import-outside-top-level]
     )
 
-    required: list[tuple[str, str]] = []
-    if irrigation_active:
-        required.extend(
-            (name, "modelled irrigation is active")
-            for name in IRRIGATION_MODELLED_REQUIRED_FIELDS
-        )
-    if irrigation_active or water_use_code == WATER_USE_OBSERVED:
-        required.extend(
-            (name, "water use is modelled with irrigation or observed")
-            for name in IRRIGATION_WATER_USE_REQUIRED_FIELDS
-        )
-    # The required-field check owns a null block. Fractions are independent.
-    issues = [
-        IrrigationInputIssue(f"irrigation.{name}", "irrigation", user)
-        for name, user in required
-        if irrigation_values is not None and irrigation_values.get(name) is None
-    ]
-    if water_use_code == WATER_USE_MODELLED:
-        issues.extend(
-            IrrigationInputIssue(
-                f"land_cover.{surface}.irrigation_fraction",
-                f"land_cover/{surface}",
-                "water use is modelled (omit the field to use its default)",
-            )
-            for surface in null_irrigation_fraction_surfaces
-        )
-    return issues
+    return water_use_code in {None, WATER_USE_MODELLED}
 
 
 def check_irrigation_faut(faut: Any, *, active: bool, site_name: str) -> str | None:
@@ -718,12 +564,16 @@ def check_irrigation_faut(faut: Any, *, active: bool, site_name: str) -> str | N
 
 
 def _is_finite_real_number(value: Any) -> bool:
-    from ...core.type import is_finite_real_number  # ruff: ignore[import-outside-top-level]
+    from ...core.type import (
+        is_finite_real_number,  # ruff: ignore[import-outside-top-level]
+    )
 
     return is_finite_real_number(value)
 
 
 def _is_non_finite_value(value: Any) -> bool:
-    from ...core.type import is_non_finite_value  # ruff: ignore[import-outside-top-level]
+    from ...core.type import (
+        is_non_finite_value,  # ruff: ignore[import-outside-top-level]
+    )
 
     return is_non_finite_value(value)

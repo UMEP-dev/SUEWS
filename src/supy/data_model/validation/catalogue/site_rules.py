@@ -11,7 +11,6 @@ site scalars without a default (``lat``, ``lng``, ``alt``, ``timezone``,
 """
 
 from collections.abc import Mapping
-from dataclasses import dataclass
 from functools import cache
 import math
 from typing import Any
@@ -23,34 +22,20 @@ from ...core.model import HeatRoughnessMethod
 from ...core.type import (
     POROSITY_EVETR,
     SITE_AIR_TEMPERATURE_FIELDS,
-    is_lambda_c_active,
     is_roughness_in_active,
-    resolve_ehc_coupling_code,
     resolve_roughness_mom_code,
     resolve_rsl_code,
-    resolve_stebbs_method_code,
-    resolve_storage_heat_code,
-    site_air_temperature_fields_read,
-    site_non_water_active,
-    site_rsl_may_run,
-    site_runoff_to_water_active,
 )
 from ..core.yaml_helpers import DLSCheck, DSTSchedule, resolve_dst_schedule
 from ..pipeline.document import is_ref_only, is_ref_wrapper, unwrap_entry
 from ..read_conditions import absent_field_code
 from ..required_fields import (
-    DYOHM_BUILDING_METHODS,
-    IRRIGATION_MODELLED_REQUIRED_FIELDS,
-    IRRIGATION_WATER_USE_REQUIRED_FIELDS,
     LAND_COVER_SURFACES,
-    WATER_USE_MODELLED,
 )
 from ..rules.advisory import estimate_building_fai
 from ..rules.hard_invariants import (
     ROUGHNESS_ELEMENT_FIELDS,
     check_dls_doy_pair,
-    is_modelled_irrigation_active,
-    resolve_water_use_code,
 )
 from ..rules.site_kernels import (
     CROWN_FRONTAL_RATIO,
@@ -60,7 +45,6 @@ from ..rules.site_kernels import (
     TREE_FRONTAL_AREA_FACTOR,
     check_dls_schedule_mismatch,
     check_forcing_height_gap,
-    check_irrigation_engine_inputs,
     check_irrigation_faut,
     check_roughness_length_order,
     check_site_required_fields,
@@ -69,15 +53,17 @@ from ..rules.site_kernels import (
     forcing_height_margin,
     scalar_value_code,
     site_missing_properties_message,
-    site_required_field_names,
-    site_scheme_scalar_activity,
     site_scheme_scalar_code,
 )
-from ..rules.typed_view import SiteView, TypedConfigView, as_float, surface_fraction
-from .physics_rules import initial_dectr_porosity, porosity_note, seasonal_dectr_porosities
+from ..rules.typed_view import SiteView, TypedConfigView, as_float
 from .field_paths import field_paths, property_paths
+from .physics_rules import (
+    initial_dectr_porosity,
+    porosity_note,
+    seasonal_dectr_porosities,
+)
 from .rules_core import RulesRegistry, ValidationContext, ValidationResult
-from .waiting import per_site, water_use_observed
+from .waiting import what_decides
 
 _FLOAT = TypeAdapter(float)
 _INT = TypeAdapter(int)
@@ -101,39 +87,15 @@ def _view(context: ValidationContext) -> TypedConfigView:
     )
 
 
-@dataclass(frozen=True)
-class _SchemeActivity:
-    """Physics-level activity shared by every site."""
-
-    sh_code: int | None
-    rsl_code: int | None
-    roughness_in_active: bool
-    lambda_c_active: bool
-    air_temperatures_read: frozenset[str]
+def _of_site(site: SiteView, name: str) -> str:
+    """Return the path of the field *name* of *site*."""
+    return f"sites[{site.index}].properties.{name}"
 
 
 def _roughness_inputs_read(view: TypedConfigView) -> bool:
     physics = view.physics.raw
     return is_roughness_in_active(
         resolve_roughness_mom_code(physics), resolve_rsl_code(physics)
-    )
-
-
-def _scheme_activity(view: TypedConfigView) -> _SchemeActivity:
-    physics = view.physics.raw
-    sh_code = resolve_storage_heat_code(physics)
-    return _SchemeActivity(
-        sh_code=sh_code,
-        rsl_code=resolve_rsl_code(physics),
-        roughness_in_active=_roughness_inputs_read(view),
-        lambda_c_active=is_lambda_c_active(sh_code),
-        # An unusable STEBBS switch or EHC coupling is reported by its own check
-        # and counts as off here, so no temperature is refused on a guess.
-        air_temperatures_read=site_air_temperature_fields_read(
-            sh_code,
-            stebbs_on=bool(resolve_stebbs_method_code(physics)),
-            ehc_implicit=bool(resolve_ehc_coupling_code(physics)),
-        ),
     )
 
 
@@ -145,34 +107,24 @@ def _properties(site: SiteView) -> Mapping[str, Any] | None:
 
 
 def _block(props: Mapping[str, Any], key: str) -> Mapping[str, Any] | None:
-    """Return a sub-block; ``{}`` when omitted (model defaults), ``None`` when null."""
+    """Return a sub-block: ``{}`` when omitted (model defaults), else ``None`` when unusable."""
     if key not in props:
         return {}
     raw = props[key]
-    if raw is None:
-        return None
     inner = unwrap_entry(raw) if is_ref_wrapper(raw) else raw
-    return inner if isinstance(inner, Mapping) else {}
-
-
-def _land_cover_fractions(props: Mapping[str, Any]) -> Mapping[str, Any] | None:
-    """Return ``{surface: {"sfr": fraction}}`` with the model's coerced fractions."""
-    land_cover = _block(props, "land_cover")
-    if land_cover is None:
-        return None
-    fractions: dict[str, Any] = {}
-    for name, raw_surface in land_cover.items():
-        surface = unwrap_entry(raw_surface)
-        if isinstance(surface, Mapping):
-            fractions[str(name)] = {"sfr": surface_fraction(surface)}
-    return fractions
+    return inner if isinstance(inner, Mapping) else None
 
 
 @cache
 def _default(owner: str, name: str) -> Any:
     """Return the unwrapped model default of *owner*'s field *name*."""
-    from ...core.human_activity import IrrigationParams  # ruff: ignore[import-outside-top-level]
-    from ...core.site import Conductance, SiteProperties  # ruff: ignore[import-outside-top-level]
+    from ...core.human_activity import (  # ruff: ignore[import-outside-top-level]
+        IrrigationParams,
+    )
+    from ...core.site import (  # ruff: ignore[import-outside-top-level]
+        Conductance,
+        SiteProperties,
+    )
 
     model = {
         "site": SiteProperties,
@@ -278,14 +230,25 @@ def _warning(
     )
 
 
-_SCHEME_SWITCHES = (
-    "model.physics.roughness_length_momentum",
-    "model.physics.roughness_sublayer",
-)
-
 # ---------------------------------------------------------------------------
 # P3a: site required fields and roughness ordering
 # ---------------------------------------------------------------------------
+
+#: What ``site_required_scheme_fields`` asks for, in the order of its findings.
+_REQUIRED_FIELDS = (
+    "alt",
+    "surfacearea",
+    "z",
+    "lumps",
+    "conductance",
+    "irrigation",
+    "anthropogenic_emissions",
+    "land_cover",
+    "z0m_in",
+    "zdm_in",
+    "pipecapacity",
+    "runofftowater",
+)
 
 
 @RulesRegistry.add_rule(
@@ -301,19 +264,9 @@ _SCHEME_SWITCHES = (
         ),
         *property_paths("land_cover.<surface>.sfr"),
     ),
-    judges_alone=(
-        "sites.*.properties",
-        *property_paths(
-            "{anthropogenic_emissions,conductance,irrigation,land_cover,lumps}",
-            "{alt,pipecapacity,runofftowater,surfacearea,z,z0m_in,zdm_in}",
-        ),
-    ),
+    needs=property_paths(*_REQUIRED_FIELDS),
+    judges_alone=("sites.*.properties",),
     judges_on_load=property_paths("{lat,lng,timezone}"),
-    waits_for=field_paths(
-        "model.physics.{roughness_length_momentum,roughness_sublayer}",
-        "sites.*.properties.land_cover.*.sfr",
-    ),
-    switch_paths=_SCHEME_SWITCHES,
     when_description="always; scheme blocks only where their scheme reads them",
     level="config_runnable",
     codes=(
@@ -354,10 +307,8 @@ def validate_site_required_scheme_fields(
       are reported when omitted or null.
     - ``lat``, ``lng`` and ``timezone`` are reported by ``geographic``.
     """
-    view = _view(context)
-    roughness_in_active = _roughness_inputs_read(view)
     results: list[ValidationResult] = []
-    for site in view.sites:
+    for site in _view(context).sites:
         props = _properties(site)
         if props is None:
             results.append(
@@ -369,16 +320,9 @@ def validate_site_required_scheme_fields(
                 )
             )
             continue
-        land_cover = _land_cover_fractions(props)
-        required = site_required_field_names(
-            roughness_in_active=roughness_in_active,
-            non_water_active=site_non_water_active(land_cover),
-            runoff_to_water_active=site_runoff_to_water_active(land_cover),
-        )
-        required = [name for name in required if name not in _GEOGRAPHIC_FIELDS]
-        for name in required:
+        for name in _REQUIRED_FIELDS:
             state = _field_state(props, name)
-            if state is None:
+            if state is None or not context.needs(_of_site(site, name)):
                 continue
             (message,) = check_site_required_fields(
                 {name: state}, (name,), site.model_name
@@ -443,9 +387,7 @@ def validate_roughness_length_order(
             continue
         finding = check_roughness_length_order(z0m, zdm, site.model_name)
         if finding is not None:
-            results.append(
-                _error(site, "z0m_in", "value.wrong_order", finding)
-            )
+            results.append(_error(site, "z0m_in", "value.wrong_order", finding))
     return results
 
 
@@ -945,9 +887,13 @@ def validate_heat_roughness_without_buildings(
     ]
 
 
-_SCHEME_SCALARS = property_paths(
-    "{h_std,lambda_c,n_buildings,pipecapacity,runofftowater,"
-    "temperature_air_annual_mean,temperature_air_month_mean_diffmax,z0m_in,zdm_in}",
+#: Scalars whose range the rule below checks, where the run needs them.
+_SCHEME_SCALARS = (
+    "h_std",
+    "n_buildings",
+    "temperature_air_annual_mean",
+    "temperature_air_month_mean_diffmax",
+    *sorted(_REQUIRED_FIELD_SCALARS),
 )
 
 
@@ -966,20 +912,10 @@ _SCHEME_SCALARS = property_paths(
         ),
         *property_paths("land_cover.<surface>.sfr"),
     ),
-    judges_alone=_SCHEME_SCALARS,
-    # The rule counts an unusable STEBBS switch or EHC coupling as off, so
-    # neither holds back the scalars that do not depend on them.
-    waits_for=(
-        *field_paths(
-            "model.physics.{roughness_length_momentum,roughness_sublayer,storage_heat}"
-        ),
-        *property_paths("land_cover.<surface>.sfr"),
-        *_SCHEME_SCALARS,
-    ),
-    switch_paths=(
-        "model.physics.storage_heat",
-        "model.physics.roughness_length_momentum",
-        "model.physics.roughness_sublayer",
+    judges_alone=property_paths("lambda_c", *_SCHEME_SCALARS),
+    waits_for=what_decides(
+        property_paths(*_SCHEME_SCALARS),
+        usable=property_paths("lambda_c", *_SCHEME_SCALARS),
     ),
     when_description="always; range checks only where the scheme reads the scalar",
     level="config_runnable",
@@ -1027,26 +963,21 @@ def validate_site_scheme_scalars_present(
     - Missing or null ``z0m_in``, ``zdm_in``, ``pipecapacity`` or
       ``runofftowater`` values are reported by ``site_required_scheme_fields``.
     """
-    view = _view(context)
-    activity = _scheme_activity(view)
     results: list[ValidationResult] = []
-    for site in view.sites:
+    for site in _view(context).sites:
         props = _properties(site)
         if props is None:
             continue
-        land_cover = _land_cover_fractions(props)
-        active = site_scheme_scalar_activity(
-            roughness_in_active=activity.roughness_in_active,
-            lambda_c_active=activity.lambda_c_active,
-            air_temperatures_read=activity.air_temperatures_read,
-            non_water_active=site_non_water_active(land_cover),
-            runoff_to_water_active=site_runoff_to_water_active(land_cover),
-            rsl_may_run=site_rsl_may_run(activity.rsl_code, land_cover),
-        )
+        needed = {
+            name: context.needs(_of_site(site, name))
+            for name in ("lambda_c", *_SCHEME_SCALARS)
+        }
         values: dict[str, Any] = {}
-        for name in active:
-            if name == "lambda_c" and activity.sh_code in DYOHM_BUILDING_METHODS:
+        for name, is_needed in needed.items():
+            if context.is_refused(_of_site(site, name)):
                 continue
+            if name == "lambda_c" and is_needed:
+                continue  # Left to ``dyohm_storage_inputs``.
             value = (
                 unwrap_entry(props.get(name))
                 if site.live
@@ -1059,7 +990,7 @@ def validate_site_scheme_scalars_present(
             values[name] = value
         for name, value in values.items():
             for message in check_site_scheme_scalars(
-                {name: value}, active, site.model_name
+                {name: value}, needed, site.model_name
             ):
                 results.append(
                     _error(site, name, site_scheme_scalar_code(name, value), message)
@@ -1216,14 +1147,6 @@ def validate_dls_schedule_mismatch(
 # ---------------------------------------------------------------------------
 
 
-def _water_use(view: TypedConfigView) -> Any:
-    """Read ``water_use``; an omitted selector takes the model default (modelled)."""
-    raw = view.physics.raw
-    if any(key in raw for key in spellings_of("ModelPhysics", "water_use")):
-        return view.physics.read("water_use")
-    return view.physics.read("water_use", WATER_USE_MODELLED)
-
-
 def _irrigation_fraction_is_null(surface: Mapping[str, Any]) -> bool:
     for key in spellings_of(None, "irrigation_fraction"):
         if key in surface:
@@ -1246,39 +1169,33 @@ def _null_fraction_surfaces(props: Mapping[str, Any]) -> list[str]:
     return found
 
 
-def _irrigation_parts(site, view):
-    """Name each irrigation field, and the fraction of each surface."""
-    irrigation = site.properties.get("irrigation")
-    irrigation = irrigation if isinstance(irrigation, Mapping) else None
-    observed = water_use_observed(view)
-    try:
-        water_use = view.physics.read("water_use", WATER_USE_MODELLED)
-    except (TypeError, ValueError):
-        water_use = None
-    flags_are_settled = (
-        observed
-        or irrigation is None
-        or is_modelled_irrigation_active(water_use, irrigation)
+#: The irrigation fields that must hold a value, and what reads them.
+_IRRIGATION_READERS = {
+    "h_maintain": "modelled irrigation is active",
+    "internalwateruse_h": "water use is modelled with irrigation or observed",
+}
+#: ``land_cover_consistency`` reports the null fraction of a surface with area.
+_HAS_AREA = property_paths("land_cover.<surface>.sfr")
+_IRRIGATION_INPUTS = property_paths(
+    "irrigation.{faut,h_maintain,internalwateruse_h}",
+    "land_cover.<surface>.irrigation_fraction",
+)
+
+
+def _missing_irrigation_input(site: SiteView, field: str, reader: str):
+    return ValidationResult(
+        status="ERROR",
+        category="IRRIGATION",
+        parameter=field,
+        site_index=site.index,
+        site_gridid=site.model_gridiv,
+        message=(
+            f"sites[{site.index}] ({site.model_name}): {field} (None) must be a "
+            f"finite number when {reader}"
+        ),
+        code=absent_field_code(field),
+        verdict="needs_input",
     )
-    flags = () if flags_are_settled else property_paths("irrigation.daywat")
-    for name in ("faut", "h_maintain", "internalwateruse_h"):
-        needs = ("model.physics.water_use",)
-        if irrigation is not None:
-            needs += property_paths(f"irrigation.{name}")
-        yield name, needs + flags
-    for surface in LAND_COVER_SURFACES:
-        yield (
-            surface,
-            (
-                "model.physics.water_use",
-                *property_paths(
-                    *(
-                        f"land_cover.{surface}.{key}"
-                        for key in spellings_of(None, "irrigation_fraction")
-                    )
-                ),
-            ),
-        )
 
 
 @RulesRegistry.add_rule(
@@ -1291,13 +1208,11 @@ def _irrigation_parts(site, view):
         *field_paths("sites.*.{name,gridiv}", "model.physics.water_use"),
         *property_paths("irrigation.daywat.<weekday>"),
     ),
-    judges_alone=property_paths(
-        "irrigation.{faut,h_maintain,internalwateruse_h}",
-        "land_cover.<surface>.irrigation_fraction",
+    needs=_IRRIGATION_INPUTS,
+    waits_for=what_decides(
+        _IRRIGATION_INPUTS, apart_from=_HAS_AREA, usable=_IRRIGATION_INPUTS
     ),
-    waits_for=per_site(_irrigation_parts),
     depends_on=("irrigation",),
-    switch_paths=("model.physics.water_use",),
     when_description="always; each input only where water use reads it",
     level="config_runnable",
     codes=(
@@ -1337,83 +1252,50 @@ def validate_irrigation_engine_inputs_present(
     ``internalwateruse_h`` have none); an inactive placeholder such as
     ``"TBD"`` is not reported.
     """
-    view = _view(context)
-    water_use = _water_use(view)
-    water_use_code = resolve_water_use_code(water_use)
     results: list[ValidationResult] = []
-    for site in view.sites:
+    for site in _view(context).sites:
         props = _properties(site)
         if props is None:
             continue
+        # Another check reports a block that is null or of a wrong type.
         irrigation = _block(props, "irrigation")
-        active = irrigation is not None and is_modelled_irrigation_active(
-            water_use, irrigation
-        )
-        values = (
-            None
-            if irrigation is None
-            else {
-                name: _field_value(irrigation, "irrigation", name)
-                for name in (
-                    *IRRIGATION_MODELLED_REQUIRED_FIELDS,
-                    *IRRIGATION_WATER_USE_REQUIRED_FIELDS,
-                )
-            }
-        )
-        null_fractions = (
-            [
-                name
-                for name in _null_fraction_surfaces(props)
-                if (site.index, name) not in context.blocked_instances
-            ]
-            if water_use_code == WATER_USE_MODELLED
-            else []
-        )
-        for issue in check_irrigation_engine_inputs(
-            irrigation_active=active,
-            water_use_code=water_use_code,
-            irrigation_values=values,
-            null_irrigation_fraction_surfaces=null_fractions,
-        ):
-            if (
-                issue.field.startswith("irrigation.")
-                and (site.index, issue.field.removeprefix("irrigation."))
-                in context.blocked_instances
-            ):
+        missing = {
+            f"irrigation.{name}": reader
+            for name, reader in _IRRIGATION_READERS.items()
+            if irrigation is not None
+            and _field_value(irrigation, "irrigation", name) is None
+        }
+        for surface in _null_fraction_surfaces(props):
+            missing[f"land_cover.{surface}.irrigation_fraction"] = (
+                "water use is modelled (omit the field to use its default)"
+            )
+        for field, reader in missing.items():
+            path = _of_site(site, field)
+            if context.is_refused(path):
                 continue
+            if context.needs(path, apart_from=_HAS_AREA):
+                results.append(_missing_irrigation_input(site, field, reader))
+        if irrigation is None or context.is_refused(_of_site(site, "irrigation.faut")):
+            continue
+        faut = _field_value(irrigation, "irrigation", "faut")
+        if faut is _UNCOERCIBLE:
+            continue
+        finding = check_irrigation_faut(
+            faut,
+            active=context.needs(_of_site(site, "irrigation.faut")),
+            site_name=site.model_name,
+        )
+        if finding is not None:
             results.append(
                 ValidationResult(
                     status="ERROR",
                     category="IRRIGATION",
-                    parameter=issue.field,
+                    parameter="irrigation.faut",
                     site_index=site.index,
                     site_gridid=site.model_gridiv,
-                    message=issue.error_text(site.index, site.model_name),
-                    code=absent_field_code(issue.field),
+                    message=finding,
+                    code=scalar_value_code(faut, "irrigation.faut"),
                     verdict="needs_input",
                 )
             )
-        faut = (
-            _UNCOERCIBLE
-            if irrigation is None
-            or (site.index, "faut") in context.blocked_instances
-            else _field_value(irrigation, "irrigation", "faut")
-        )
-        if faut is not _UNCOERCIBLE:
-            finding = check_irrigation_faut(
-                faut, active=active, site_name=site.model_name
-            )
-            if finding is not None:
-                results.append(
-                    ValidationResult(
-                        status="ERROR",
-                        category="IRRIGATION",
-                        parameter="irrigation.faut",
-                        site_index=site.index,
-                        site_gridid=site.model_gridiv,
-                        message=finding,
-                        code=scalar_value_code(faut, "irrigation.faut"),
-                        verdict="needs_input",
-                    )
-                )
     return results

@@ -423,18 +423,6 @@ SNOW_OHM_STORAGE_HEAT_METHODS: tuple[int, ...] = (1, 6, 7, 8)
 SNOW_OHM_SEASON: str = "winter_wet"
 SNOW_OHM_COEFFICIENTS: tuple[str, ...] = ("a1", "a2", "a3")
 
-# Water-use parameters, each with the condition under which the engine
-# bridge requires it (``apply_irrigation_overrides``) because the kernel reads
-# it (suews_phys_dailystate.f95, suews_phys_waterdist.f95). Omitted or null,
-# each was dropped from the engine YAML and refused only at run time (gh#2309):
-# - ``h_maintain``: modelled irrigation, i.e. ``water_use`` modelled (0) with
-#   at least one ``daywat == 1``;
-# - ``internalwateruse_h``: whenever water use can be non-zero, i.e. modelled
-#   irrigation or observed water use (``water_use`` 1);
-# - each surface's ``irrigation_fraction``: whenever ``water_use`` is
-#   modelled, whatever the ``daywat`` flags.
-IRRIGATION_MODELLED_REQUIRED_FIELDS: tuple[str, ...] = ("h_maintain",)
-IRRIGATION_WATER_USE_REQUIRED_FIELDS: tuple[str, ...] = ("internalwateruse_h",)
 WATER_USE_OBSERVED: int = 1
 WATER_USE_MODELLED: int = 0
 
@@ -844,11 +832,8 @@ DOC_REQUIRED_WHEN: dict[str, dict[str, str]] = {
     "IrrigationParams": {
         "ie_start": _irrigation_condition("ie_end"),
         "ie_end": _irrigation_condition("ie_start"),
-        **dict.fromkeys(IRRIGATION_MODELLED_REQUIRED_FIELDS, _MODELLED_IRRIGATION),
-        **dict.fromkeys(
-            IRRIGATION_WATER_USE_REQUIRED_FIELDS,
-            f"{_MODELLED_IRRIGATION} or {_OBSERVED_WATER_USE}",
-        ),
+        "h_maintain": _MODELLED_IRRIGATION,
+        "internalwateruse_h": f"{_MODELLED_IRRIGATION} or {_OBSERVED_WATER_USE}",
     },
     "CO2Params": {
         **dict.fromkeys(

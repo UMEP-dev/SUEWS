@@ -334,6 +334,11 @@ CASES: dict[
         ],
         _held(f"{WATER}.faut", "irrigation_engine_inputs_present"),
     ),
+    "irrigation of a wrong type": (
+        (OBSERVED_WATER, _set(WATER, [])),
+        [],
+        _held(WATER, "irrigation_engine_inputs_present"),
+    ),
     "a weekday that observed water leaves unread": (
         (
             OBSERVED_WATER,
@@ -648,6 +653,64 @@ def test_an_invalid_field_holds_back_only_what_reads_it(case: str) -> None:
         )
         assert records[rule_id]["issue_count"] == len(own), rule_id
         assert records[rule_id]["blocks"] == refuses, rule_id
+
+
+#: Changes, the values that a rule for the site reports, and what its rules wait for.
+BAD_ROUGHNESS = _set("model.physics.roughness_sublayer", "bad")
+MISSING, UNUSABLE = "site_required_scheme_fields", "site_scheme_scalars_present"
+SITE_VALUES: dict[str, tuple[list[Change], set[tuple[str, str]], dict[str, str]]] = {
+    "a roughness option": (
+        [
+            BAD_ROUGHNESS,
+            _set("model.physics.roughness_length_momentum", "variable"),
+            _set("alt", None),
+            _set("z0m_in", None),
+            _set("pipecapacity", None),
+        ],
+        {(MISSING, "alt"), (MISSING, "pipecapacity")},
+        dict.fromkeys((MISSING, UNUSABLE), "model.physics.roughness_sublayer"),
+    ),
+    "a roughness option beside a fixed roughness length": (
+        [
+            BAD_ROUGHNESS,
+            _set("model.physics.roughness_length_momentum", "fixed"),
+            _set("z0m_in", None),
+        ],
+        {(MISSING, "z0m_in")},
+        # The number of buildings still waits.
+        {UNUSABLE: "model.physics.roughness_sublayer"},
+    ),
+    "one fraction of several": (
+        [LARGE_FRACTION, _set("pipecapacity", None)],
+        {(MISSING, "pipecapacity")},
+        dict.fromkeys((MISSING, UNUSABLE), f"{PAVED}.sfr"),
+    ),
+    "a number that the model refuses": (
+        [_set("z0m_in", 0), _set("h_std", -1)],
+        {(UNUSABLE, "h_std")},
+        {UNUSABLE: "z0m_in"},
+    ),
+}
+
+
+@pytest.mark.parametrize("case", SITE_VALUES)
+def test_a_value_of_the_site_waits_for_what_decides_about_it(case: str) -> None:
+    changes, errors, held = SITE_VALUES[case]
+    report = validate_config(_sample(*changes), forcing="off")
+
+    found = {
+        (rule_id, issue.yaml_path.removeprefix("sites[0].properties."))
+        for issue in report.errors
+        for rule_id in (issue.rule_id, *issue.also_reported_by)
+        if rule_id in {MISSING, UNUSABLE}
+    }
+    assert found == errors
+    blocked = {
+        record["rule_id"]: record["blocked_by"]
+        for record in report.rule_evaluations
+        if record["rule_id"] in {MISSING, UNUSABLE} and record["status"] == "blocked"
+    }
+    assert blocked == {rule_id: [_at(path)] for rule_id, path in held.items()}
 
 
 @pytest.mark.parametrize(

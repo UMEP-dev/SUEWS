@@ -1328,7 +1328,7 @@ NEEDED = {
     ): "land_cover.bldgs.bldgh",
     (
         "irrigation_engine_inputs_present",
-        "field.missing",
+        "field.needed_by_scheme",
         "spartacus",
     ): "land_cover.grass.irrigation_fraction",
     (

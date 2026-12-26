@@ -855,8 +855,9 @@ class SurfaceProperties(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Irrigation Fraction",
-            # Modelled water use asks for it with an area or without.
-            "required_when": read_when(is_in(WATER_USE, "modelled"), gt(".sfr", 0.0)),
+            "read_when": read_when(is_in(WATER_USE, "modelled")),
+            # The engine asks for it with an area or without.
+            "required_when": always(),
         },
     )
     _surface_type: Optional[SurfaceType] = PrivateAttr(default=None)

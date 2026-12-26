@@ -1181,8 +1181,6 @@ _IRRIGATION_READERS = {
     "h_maintain": "modelled irrigation is active",
     "internalwateruse_h": "water use is modelled with irrigation or observed",
 }
-#: ``land_cover_consistency`` reports the null fraction of a surface with area.
-_HAS_AREA = property_paths("land_cover.<surface>.sfr")
 _IRRIGATION_INPUTS = property_paths(
     "irrigation.{faut,h_maintain,internalwateruse_h}",
     "land_cover.<surface>.irrigation_fraction",
@@ -1216,9 +1214,7 @@ def _missing_irrigation_input(site: SiteView, field: str, reader: str):
         *property_paths("irrigation.daywat.<weekday>"),
     ),
     needs=_IRRIGATION_INPUTS,
-    waits_for=what_decides(
-        _IRRIGATION_INPUTS, apart_from=_HAS_AREA, usable=_IRRIGATION_INPUTS
-    ),
+    waits_for=what_decides(_IRRIGATION_INPUTS, usable=_IRRIGATION_INPUTS),
     depends_on=("irrigation",),
     when_description="always; each input only where water use reads it",
     level="config_runnable",
@@ -1280,7 +1276,7 @@ def validate_irrigation_engine_inputs_present(
             path = _of_site(site, field)
             if context.is_refused(path):
                 continue
-            if context.needs(path, apart_from=_HAS_AREA):
+            if context.needs(path):
                 results.append(_missing_irrigation_input(site, field, reader))
         if irrigation is None or context.is_refused(_of_site(site, "irrigation.faut")):
             continue

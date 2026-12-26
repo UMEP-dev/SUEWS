@@ -86,7 +86,6 @@ OPTIONS: dict[str, tuple[str, dict[str, Any], str, tuple[int, ...]]] = {
 
 HINT = "null is a choice; the first pass asks whether it was meant"
 ONE_OF_TWO = "one of the two is enough, and the first pass asks for both"
-BROADER = "the rule asks for more than the run reads"
 
 #: Fields that the first pass asks for and no rule does, or the other way round:
 #: the reason, and a configuration that shows it.
@@ -105,7 +104,6 @@ DIFFERENT: dict[str, tuple[str, str]] = {
         "the rule stops at the first fault of a site",
         "matching_soil_layer",
     ),
-    "land_cover.water.snowpack_limit": (BROADER, "bright_water"),
 }
 
 

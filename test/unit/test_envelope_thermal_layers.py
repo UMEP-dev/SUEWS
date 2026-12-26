@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from itertools import accumulate, groupby
+import math
 
 from edited_sample import sample_with
 import numpy as np
@@ -230,12 +231,56 @@ def test_other_configurations_keep_their_layers(changes) -> None:
         assert _used(resolved, kind) == _used(config, kind)
 
 
+@pytest.mark.parametrize(
+    "wall",
+    [
+        [],
+        "brick",
+        [None],
+        *([{**_layer(WOOL), "conductivity": x}] for x in (None, 0.0, -1.0, math.nan)),
+        [_layer(WOOL), {**_layer(WOOL), "thickness": math.inf}],
+        [{"thickness": 0.1}],
+    ],
+    ids=str,
+)
+def test_a_wrong_construction_is_the_only_error(wall) -> None:
+    """The layers that the user left out for it are not asked for as well."""
+    changes = {
+        **SOLVED,
+        PLACE: {"wall": wall, "roof": [_layer(WOOL)]},
+        **{f"{LAYERS}.walls[{number}].thermal_layers": ... for number in range(3)},
+    }
+
+    report = validate_config(sample_with(changes), mode="public", forcing="off")
+
+    places = {str(i.yaml_path) for i in report.errors}
+    assert places
+    assert all(place.startswith(f"{PLACE}.wall") for place in places), places
+
+
+def test_layers_too_large_to_use_are_not_accepted() -> None:
+    """Each number is allowed, but density times heat capacity has no value."""
+    huge = {**_layer(WOOL), "density": 1e200, "specific_heat_capacity": 1e200}
+    changes = {
+        **SOLVED,
+        PLACE: {"wall": [huge]},
+        **{f"{LAYERS}.walls[{number}].thermal_layers": ... for number in range(3)},
+    }
+
+    report = validate_config(sample_with(changes), mode="public", forcing="off")
+
+    assert not report.is_valid
+
+
 def test_a_null_archetype_is_still_accepted() -> None:
     """Only STEBBS needs the block; EHC can do without the envelope in it."""
     changes = {**SOLVED, "sites[0].properties.building_archetype": None}
 
-    report = validate_config(
-        sample_with(changes), mode="public", forcing="off", science_fixes="suggest"
-    )
+    document = sample_with(changes)
 
-    assert report.is_valid, [i.message for i in report.issues if i.severity == "ERROR"]
+    # The run judges the loaded configuration.
+    for config in (document, SUEWSConfig.from_dict(document)):
+        report = validate_config(
+            config, mode="public", forcing="off", science_fixes="suggest"
+        )
+        assert report.is_valid, [i.message for i in report.errors]

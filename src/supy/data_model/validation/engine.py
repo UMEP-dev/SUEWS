@@ -391,6 +391,19 @@ def _live_model_field_unread(root: BaseModel, full_path: str) -> bool:
     return graph.is_read(root, full_path) is False
 
 
+def _live_model_block_dispensable(root: BaseModel, full_path: str) -> bool:
+    """Return True when the run reads the block at *full_path* but can do without it.
+
+    Its ``required_when`` says so. In doubt the block stays checked.
+    """
+    from .read_conditions import compile_activation_graph, pattern_of  # noqa: PLC0415
+
+    graph = compile_activation_graph()
+    if pattern_of(full_path) not in graph.nodes:
+        return False
+    return graph.is_required(root, full_path) is False
+
+
 def _validate_live_model_shapes(
     model_obj: BaseModel,
     *,
@@ -421,17 +434,20 @@ def _validate_live_model_shapes(
         if _live_model_field_unread(root, field_path):
             continue
         val = getattr(model_obj, field_name, None)
+        kind, target = _expected_model_or_list_kind(
+            field_info.annotation, ref_value_cls=ref_value_cls
+        )
         if val is None:
             if (
                 not _annotation_allows_none(field_info.annotation)
                 and field_info.default is not None
+                and not (
+                    kind == "model" and _live_model_block_dispensable(root, field_path)
+                )
             ):
                 errors.append(f"{field_path}: value cannot be null")
             continue
 
-        kind, target = _expected_model_or_list_kind(
-            field_info.annotation, ref_value_cls=ref_value_cls
-        )
         if kind == "model":
             if isinstance(val, BaseModel):
                 errors.extend(

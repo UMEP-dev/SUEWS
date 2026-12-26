@@ -128,41 +128,56 @@ def five_sublayers(slabs: tuple[Slab, ...]) -> tuple[Slab, ...]:
     return tuple(min(options, key=lambda option: abs(_solver_response(option) - exact)))
 
 
-def _envelope_slabs(site: LayerSite, kind: str, index: int) -> tuple[Slab, ...] | None:
-    """Return the construction the envelope gives for one roof or wall.
+def _envelope(site: LayerSite) -> Mapping[str, Any]:
+    return _block(_block(site.props.get("building_archetype")).get("envelope"))
 
-    ``None`` where it gives none, or one with a value that other checks refuse.
+
+def _numbers(site: LayerSite, layer: Any) -> list[float | None]:
+    """Return thickness, conductivity, density and specific heat capacity."""
+    names = ("thickness", "conductivity", "density", "specific_heat_capacity")
+    return [site.number(_block(layer).get(name), material=True) for name in names]
+
+
+def _usable(value: float | None) -> bool:
+    return value is not None and 0.0 < value < math.inf
+
+
+def _slabs(site: LayerSite, layers: Any) -> tuple[Slab, ...] | None:
+    """Return the slabs that a list of envelope layers describes.
+
+    ``None`` where there is no list, or one with a value that other checks refuse.
     """
-    envelope = _block(_block(site.props.get("building_archetype")).get("envelope"))
-    element = ELEMENT_OF[kind]
-    by_height = _items(envelope.get(f"{element}_by_height"))
-    layers = by_height[index] if index < len(by_height) else envelope.get(element)
-
     slabs = []
     for layer in _items(layers):
-        dz, k, density, heat_capacity = (
-            site.number(_block(layer).get(name), material=True)
-            for name in (
-                "thickness",
-                "conductivity",
-                "density",
-                "specific_heat_capacity",
-            )
-        )
-        if None in {dz, k, density, heat_capacity}:
+        numbers = _numbers(site, layer)
+        if not all(map(_usable, numbers)):
             return None
+        dz, k, density, heat_capacity = numbers
         slab = Slab(dz, k, density * heat_capacity)
-        if not all(0.0 < value < math.inf for value in slab):
+        if not _usable(slab.rho_cp):
             return None
         slabs.append(slab)
     return tuple(slabs) or None
+
+
+def _refused(site: LayerSite, layers: Any) -> bool:
+    """Whether an error of its own names what is wrong with the given *layers*."""
+    numbers = [n for layer in _items(layers) for n in _numbers(site, layer)]
+    return not numbers or not all(map(_usable, numbers))
+
+
+def _facet_construction(site: LayerSite, kind: str, index: int) -> Any:
+    """Return what the envelope says of one roof or wall, ``None`` if nothing."""
+    envelope, element = _envelope(site), ELEMENT_OF[kind]
+    by_height = _items(envelope.get(f"{element}_by_height"))
+    return by_height[index] if index < len(by_height) else envelope.get(element)
 
 
 def envelope_layers(
     site: LayerSite, kind: str, index: int
 ) -> dict[str, list[float]] | None:
     """Return the ``thermal_layers`` the envelope gives for one roof or wall."""
-    slabs = _envelope_slabs(site, kind, index)
+    slabs = _slabs(site, _facet_construction(site, kind, index))
     if slabs is None:
         return None
     columns = zip(*five_sublayers(slabs), strict=True)
@@ -170,6 +185,18 @@ def envelope_layers(
         field: list(values)
         for field, values in zip(THERMAL_LAYER_FIELDS, columns, strict=True)
     }
+
+
+def envelope_answers_for(site: LayerSite, kind: str, index: int) -> bool:
+    """Whether ``thermal_layers`` of one roof or wall may be missing.
+
+    That is so where the envelope gives the construction, also with a value that is
+    refused: then the error at that value is the one to act on.
+    """
+    layers = _facet_construction(site, kind, index)
+    return layers is not None and (
+        _refused(site, layers) or _slabs(site, layers) is not None
+    )
 
 
 def _differs(site: LayerSite, facet: Mapping[str, Any], used: dict[str, list]) -> bool:

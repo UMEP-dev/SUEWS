@@ -1196,7 +1196,7 @@ CONTAINS
       ! also multiply LOG(z/z0) in the heat profile, and the callers do not do that (GH#3353).
       ! With a neutral value of 1, his rescaling leaves the coefficients of Dyer as they are:
       ! 16 for heat and momentum where unstable, and a slope of 5 for heat where stable.
-      ! The von Karman constant (0.41 there, 0.40 here) cancels in z/L and does not change them.
+      ! His change of the von Karman constant, from the 0.41 of Dyer to 0.40, cancels in this step.
 
       ! use mod_k ! Original dependency - removed as not needed in isolated function
       IMPLICIT NONE

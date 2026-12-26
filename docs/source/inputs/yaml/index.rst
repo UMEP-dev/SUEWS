@@ -287,7 +287,7 @@ Urban Site Configuration
 Tips for Success
 ----------------
 
-1. **Start with the sample**: Always begin with the ``sample_config.yml`` written by ``suews init`` and modify it. With the physics options of the sample, loading a file raises a :class:`ValueError` if it leaves out one of these for a surface with an area (``sfr > 0``): ``conductance`` where there are trees or grass, ``lai`` for each of those surfaces, ``fai_*`` and ``height_*`` for trees, ``bldgh`` and ``faibldg`` for buildings, or an applicable destination in a ``waterdist`` block that you supply. Validation also reports the other values that a run needs.
+1. **Start with the sample**: Always begin with the ``sample_config.yml`` written by ``suews init`` and modify it. With the physics options of the sample, loading a file raises a :class:`ValueError` if it leaves out, among others, one of these for a surface with an area (``sfr > 0``): ``conductance`` where there are trees or grass, ``lai`` for each of those surfaces, ``fai_*`` and ``height_*`` for trees, ``bldgh`` and ``faibldg`` for buildings, or an applicable destination in a ``waterdist`` block that you supply (see :ref:`waterdist_yaml_rules`). Run validation to see every value that is missing.
 2. **Validate early**: Run validation before long simulations
 3. **Check the report**: Understand what the validator changed
 4. **Use meaningful names**: Help yourself remember what each simulation is for

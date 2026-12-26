@@ -396,8 +396,8 @@ schemes read: ``surface_inputs_present``, ``ohm_coefficients_present``,
   the capacity is below 10 mm, zero included, a null value or one above
   the capacity (including the 150 mm default of an omitted value) is an
   error that needs user input. A store from a saved state is an error
-  only above the capacity and with snow on, as described below, or on a
-  paved or building surface whose capacity is 0.
+  only above the capacity, and only where the model does not move the
+  excess to runoff, as described below.
 - The soil store capacity of a surface with cover must not be negative.
   This applies to the paved, building, evergreen, deciduous, grass and
   bare soil surfaces, not to water, whose soil store is not used.
@@ -412,6 +412,12 @@ schemes read: ``surface_inputs_present``, ``ohm_coefficients_present``,
   state, with snow on or off. This does not hold for a building whose
   soil water the model keeps on its roofs and walls (storage heat ``ehc``
   with SPARTACUS radiation and snow off).
+- With snow off, a paved or building surface must not start with more soil
+  water than it can hold, unless another soil surface with cover can
+  exchange water with it. That is any other surface apart from water with
+  cover and a ``soil_store_capacity`` above zero. A building whose soil
+  water the model keeps on its roofs and walls is not judged and does not
+  count as another surface.
 - With SPARTACUS on, the building and the tree cover are compared with the
   lowest entry of ``building_frac`` and ``veg_frac`` in
   ``vertical_layers``; a difference is a non-blocking warning. A

@@ -532,10 +532,11 @@ _LAI_CASES = _params(
         "lai-id-tiny-below-lai-min",
         {f"{_LAI_ID.format('grass')}.value": 0.001, **_exponents("grass", 0.02, -1.5)},
     ),
+    # The limits of the field refuse it since #3342 (test_field_limits.py).
     Case(
         "lai-id-negative",
         {f"{_LAI_ID.format('grass')}.value": -0.1, **_exponents("grass", 0.02, -1.5)},
-        (_LAI_ID.format("grass"),),
+        status="blocked",
     ),
     Case(
         "lai-id-zero-on-two-of-three-surfaces",
@@ -2126,6 +2127,122 @@ def test_soil_store_examples(case: Case) -> None:
     assert {i.yaml_path for i in errors} == set(case.paths), errors
     assert all(i.rule_id == "land_cover" for i in errors)
     assert (report.verdict == "cannot_run") is bool(case.paths)
+
+
+def _soil(*, frozen: bool = False, layers: bool = False, **surfaces: tuple) -> dict:
+    """Edits that leave a site only *surfaces*: cover, capacity and store of each."""
+    edits = _fractions(
+        **dict.fromkeys(_sample()["sites"][0]["properties"]["land_cover"], 0.0)
+    )
+    for name, (cover, *water) in surfaces.items():
+        edits.update(_fractions(**{name: cover}))
+        for path, value in zip((_CAPACITY, _STORE), water):
+            edits[f"{path.format(name)}.value"] = value
+    if frozen:
+        edits.update(_SNOW_ON)
+    if layers:
+        edits["model.physics.storage_heat"] = "ehc"
+        edits["model.physics.net_radiation"] = {"spartacus": {"ldown": "air"}}
+    return edits
+
+
+_PAVED, _BLDGS = _STORE.format("paved"), _STORE.format("bldgs")
+
+
+@pytest.mark.parametrize(
+    "case",
+    _soil_params(
+        # Issue examples (#3342), part 1.
+        Case("alone-at-capacity", _soil(paved=(1.0, 100.0, 100.0))),
+        Case("beside-grass", _soil(paved=(0.5, 100.0, 150.0), grass=(0.5, 150.0))),
+        Case("alone", _soil(paved=(1.0, 100.0, 150.0)), (_PAVED,)),
+        Case(
+            "beside-a-little-grass",
+            _soil(paved=(0.9, 100.0, 150.0), grass=(0.1, 150.0)),
+        ),
+        Case("beside-water", _soil(paved=(0.5, 100.0, 150.0), water=(0.5,)), (_PAVED,)),
+        Case(
+            "beside-a-building-without-a-store",
+            _soil(paved=(0.5, 100.0, 150.0), bldgs=(0.5, 0.0, 0.0)),
+            (_PAVED,),
+        ),
+        # Counter-examples of a reader who had only the text of the issue.
+        Case("just-above", _soil(paved=(1.0, 100.0, 100.5)), (_PAVED,)),
+        Case("building-on-its-layers", _soil(layers=True, bldgs=(1.0, 100.0, 150.0))),
+        Case(
+            "building-with-ehc-only",
+            {
+                **_soil(bldgs=(1.0, 100.0, 150.0)),
+                "model.physics.storage_heat": "ehc",
+            },
+            (_BLDGS,),
+        ),
+        Case(
+            "beside-a-building-on-its-layers",
+            _soil(layers=True, paved=(0.62, 100.0, 150.0), bldgs=(0.38, 100.0, 50.0)),
+            (_PAVED,),
+        ),
+        Case(
+            "only-the-building-on-its-layers-above",
+            _soil(layers=True, paved=(0.62, 100.0, 100.0), bldgs=(0.38, 100.0, 150.0)),
+        ),
+        Case(
+            "two-surfaces-above",
+            _soil(paved=(0.5, 100.0, 150.0), bldgs=(0.5, 100.0, 150.0)),
+        ),
+        Case(
+            "beside-grass-without-a-store",
+            _soil(paved=(0.4, 100.0, 150.0), grass=(0.3, 0.0, 0.0), water=(0.3,)),
+            (_PAVED,),
+        ),
+        Case(
+            "with-snow",
+            _soil(frozen=True, paved=(1.0, 100.0, 150.0)),
+            (_PAVED,),
+            "dev",
+        ),
+        *(
+            Case(
+                f"store-left-out-capacity-{capacity:g}",
+                _soil(paved=(1.0, capacity)),
+                (_PAVED,) if capacity < 150.0 else (),
+                remove=(_PAVED,),
+            )
+            for capacity in (150.0, 149.0)
+        ),
+        Case(
+            "each-site-alone",
+            {
+                **_SITE_2,
+                **_soil(paved=(1.0, 100.0, 150.0)),
+                "sites[1].properties.land_cover.paved.soil_store_capacity.value": 100.0,
+                "sites[1].initial_states.paved.soilstore.value": 150.0,
+            },
+            (_PAVED,),
+        ),
+        # Grass on its own passes its excess to runoff.
+        Case("grass-alone", _soil(grass=(1.0, 100.0, 150.0))),
+    ),
+)
+def test_soil_water_with_nowhere_to_go(case: Case) -> None:
+    """A store above the capacity needs a second soil surface (#3342)."""
+    report = supy.validate_config(
+        _edited(case.edits, case.remove), mode=case.mode, forcing="off"
+    )
+    errors = [i for i in report.errors if "soil" in i.yaml_path]
+
+    assert {i.yaml_path for i in errors} == set(case.paths), errors
+    assert all(i.rule_id == "land_cover" for i in errors)
+
+
+def test_lone_soil_store_can_be_lowered() -> None:
+    """The message gives surface, store and capacity; the capacity is suggested."""
+    config = _edited(_soil(paved=(1.0, 100.0, 150.0)))
+    report = supy.validate_config(config, forcing="off")
+    (issue,) = [i for i in report.errors if i.yaml_path == _PAVED]
+    for fact in ("'paved'", "150 mm", "soil_store_capacity=100 mm", "exchange"):
+        assert fact in issue.message
+    assert issue.suggested_value == 100.0
 
 
 def test_soil_store_messages_name_the_values() -> None:

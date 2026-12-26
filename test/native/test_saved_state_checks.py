@@ -431,6 +431,21 @@ def test_saved_values_that_pass(sample_state, change, saved):
             },
             id="snow-off-no-capacity",
         ),
+        # No other surface can take the water (#3342).
+        *(
+            pytest.param(
+                {
+                    **_all(COVER, "sfr", 0.0, (*SURFACES, "water")),
+                    COVER + f"{surface}.sfr": 1.0,
+                    COVER + f"{surface}.soil_store_capacity": 100.0,
+                    START + f"{surface}.soilstore": 100.0,
+                },
+                _stores(150.0),
+                {CAPACITY.format(surface): (f"'{surface}'", "150 mm", "=100 mm")},
+                id=f"snow-off-{surface}-alone",
+            )
+            for surface in ("paved", "bldgs")
+        ),
         pytest.param(
             _trees(0.1, 17.2),
             {"porosity": 0.2},

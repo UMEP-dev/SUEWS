@@ -448,7 +448,7 @@ Rules on ``water``: :ref:`Initial snow state limits <validation-rule-snow-initia
      - :ref:`Initial vegetation albedo set <validation-rule-veg-albedo>`
      - :ref:`Seasonal initial LAI and albedo <validation-rule-seasonal-lai-albedo>`, :ref:`Direct-beam albedo multipliers <validation-rule-spartacus-direct-albedo>`, :ref:`Vegetation albedo limits <validation-rule-vegetation-albedo-range>`
    * - ``{evetr,grass}.lai_id``
-     - number
+     - number: ``>= 0`` and ``<= 20``
      - always
      - -
      - :ref:`Direct-beam albedo multipliers <validation-rule-spartacus-direct-albedo>`, :ref:`Smallest leaf area with a negative exponent <validation-rule-vegetation-lai-min-positive>`
@@ -463,7 +463,7 @@ Rules on ``water``: :ref:`Initial snow state limits <validation-rule-snow-initia
      - -
      - -
    * - ``dectr.lai_id``
-     - number
+     - number: ``>= 0`` and ``<= 20``
      - always
      - -
      - :ref:`Seasonal initial LAI and albedo <validation-rule-seasonal-lai-albedo>`, :ref:`Direct-beam albedo multipliers <validation-rule-spartacus-direct-albedo>`, :ref:`Smallest leaf area with a negative exponent <validation-rule-vegetation-lai-min-positive>`
@@ -1299,7 +1299,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Building and tree morphology <validation-rule-morphology>`, :ref:`Building frontal area for RSL <validation-rule-rsl-building-frontal-area>`, :ref:`Soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
      - :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`, :ref:`Building and tree morphology <validation-rule-morphology>`
    * - ``bldgs.bldgh``
-     - number: ``>= 0``
+     - number: ``>= 0`` and ``<= 1000``
      - always
      - :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Building and tree morphology <validation-rule-morphology>`, :ref:`Soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
      - :ref:`Building and tree heights agree <validation-rule-building-tree-heights-agree>`, :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`, :ref:`Building and tree morphology <validation-rule-morphology>`, :ref:`SPARTACUS geometry <validation-rule-spartacus-geometry>`

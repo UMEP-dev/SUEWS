@@ -827,7 +827,7 @@ LEFT_TO_OTHERS: dict[str, tuple[list[Change], str]] = {
         [
             _set(f"{WATER}.daywat.tuesday", 1),
             _set(f"{GRASS}.irrigation_fraction", ...),
-            _set(f"{GRASS}.irrfrac", 5),
+            _set(f"{GRASS}.irrfrac", None),
         ],
         IRRIGATION,
     ),

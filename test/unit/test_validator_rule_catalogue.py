@@ -923,6 +923,11 @@ _OBSERVED_EMISSIONS = _set(("emissions",), {"heat": "observed"}, _physics)
 _OBSERVED_WATER_USE = _set(("water_use",), "observed", _physics)
 
 
+def _negative_density_unread(data: dict[str, Any]) -> None:
+    _OBSERVED_EMISSIONS(data)
+    _set(("anthropogenic_emissions", "heat", "popdensnighttime"), -1, _props)(data)
+
+
 def _beside_unknown_scheme(*mutations: Mutation) -> Mutation:
     """Apply *mutations* and give ``net_radiation`` an unknown scheme name.
 
@@ -1741,7 +1746,6 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         applies_quiet=_run_in_memory(
             _set(("snow", "snow_profile_24hr", "working_day", "5"), None, _props)
         ),
-        off=(_OBSERVED_EMISSIONS,),
     ),
     "anthropogenic_emission_inputs_present": RuleCaseSpec(
         reports=_run_in_memory(
@@ -1751,8 +1755,8 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         code="value.out_of_range",
         verdict="cannot_run",
         yaml_path="sites[0].properties.anthropogenic_emissions.heat.popdensnighttime",
-        applies_quiet=_QUIET_DEFAULT,
-        off=(_OBSERVED_EMISSIONS,),
+        # Observed emissions do not read the density.
+        applies_quiet=_run_in_memory(_negative_density_unread),
     ),
     "co2_parameters_present": RuleCaseSpec(
         reports=_run_in_memory(

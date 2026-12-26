@@ -13,7 +13,6 @@ from ...core.profile import (
 )
 from ...core.type import is_finite_real_number, is_non_finite_value
 from ..read_conditions import absent_field_code
-from ..required_fields import HOURLY_PROFILE_NULL_SLOT_DIGITS
 from .site_kernels import scalar_value_code
 
 DAYS = ("working_day", "holiday")
@@ -29,25 +28,30 @@ PROFILES = {
 FRACTIONS = ("fraction_fossil_fuel_heating", "fraction_fossil_fuel_non_heating")
 
 
-def emission_errors(site, heat, co2, *, active):
-    """Check population and fuel fractions, retaining inactive finiteness checks."""
+def emission_errors(site, heat, co2, *, read):
+    """Check population and fuel fractions, retaining inactive finiteness checks.
+
+    *read* says whether the run reads a field below ``anthropogenic_emissions``.
+    """
     errors = {}
     if heat is not None:
         pop = heat.get("popdensnighttime", 10.0)
-        if active and (not is_finite_real_number(pop) or pop < 0):
+        if read("heat.popdensnighttime") and (
+            not is_finite_real_number(pop) or pop < 0
+        ):
             errors["heat.popdensnighttime"] = f"({pop!r}) must be finite and >= 0"
         elif is_non_finite_value(pop):
             errors["heat.popdensnighttime"] = f"({pop!r}) must be finite"
     if co2 is None:
-        if active:
+        if read("co2"):
             errors["co2"] = "is required when emissions is not 0 or 7"
     else:
         for key in FRACTIONS:
             val = co2.get(key)
             if (
-                active
-                and val is not None
+                val is not None
                 and (not is_finite_real_number(val) or not 0 <= val <= 1)
+                and read(f"co2.{key}")
             ):
                 errors[f"co2.{key}"] = f"({val!r}) must be finite and in range [0, 1]"
             elif is_non_finite_value(val):
@@ -86,8 +90,11 @@ def profile_finiteness(profile, label):
     return errors
 
 
-def check_hourly_profile(site_name, profile_name, profile, *, active, em_code):
+def check_hourly_profile(site_name, profile_name, profile, *, active, read):
     """Return diagnostics and canonical day mappings without mutating the input.
+
+    *active* says whether the run needs the profile, and *read* whether it reads
+    it: only a profile that is not read may hold a day without hours.
 
     Each diagnostic is a ``(code, message)`` pair (gh#2870): an active profile
     that is ``None`` uses :func:`absent_field_code` (``field.needed_by_scheme``);
@@ -118,10 +125,6 @@ def check_hourly_profile(site_name, profile_name, profile, *, active, em_code):
             else []
         ), days
 
-    digits = HOURLY_PROFILE_NULL_SLOT_DIGITS.get(profile_name)
-    slots_read = active and (
-        digits is None or em_code is None or em_code % 10 in digits
-    )
     for day_type in DAYS:
         day = profile.get(day_type)
         if day is None:
@@ -144,7 +147,7 @@ def check_hourly_profile(site_name, profile_name, profile, *, active, em_code):
             ))
             continue
         days[day_type] = normalised
-        if not active and not normalised:
+        if not read and not normalised:
             continue
         prefix = f"properties.{profile_name}.{day_type}"
         non_numeric = [
@@ -169,7 +172,7 @@ def check_hourly_profile(site_name, profile_name, profile, *, active, em_code):
                 f"{label}.{day_type} must have all hours from 1 to 24. Issues: missing hours: {absent}",
             ))
         nulls = [f"{prefix}.{h}" for h, v in normalised.items() if v is None]
-        if slots_read and nulls:
+        if active and nulls:
             errors.append((
                 incomplete,
                 f"{site_name}: hourly profile slot(s) {', '.join(nulls)} are null while the owning "

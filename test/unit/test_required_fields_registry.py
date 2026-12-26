@@ -50,6 +50,7 @@ from supy.data_model.core.surface import (
     WallLayer,
 )
 from supy.data_model.core.type import RefValue, SurfaceType
+from supy.data_model.validation.read_conditions import compile_activation_graph
 from supy.data_model.validation.required_fields import (
     BIOGENIC_CO2_REQUIRED,
     BUILDING_REQUIRED,
@@ -75,7 +76,6 @@ from supy.data_model.validation.required_fields import (
     SNOW_ACTIVE_REQUIRED_FIELDS,
     SOIL_OBSERVED_REQUIRED,
     SOIL_REQUIRED,
-    STEBBS_SHADING_REQUIRED_MODES,
     WATER_DISTRIBUTION_REQUIRED,
     required_when,
 )
@@ -136,7 +136,11 @@ RULE_FIELDS_BY_MODEL = {
     "BuildingLayer": tuple(FACET_SOIL_REQUIRED),
     "RoofLayer": tuple(FACET_SOIL_REQUIRED),
     "WallLayer": tuple(FACET_SOIL_REQUIRED),
-    "StebbsProperties": tuple(STEBBS_SHADING_REQUIRED_MODES),
+    "StebbsProperties": (
+        "reduction_factor_shading",
+        "temperature_threshold_shading",
+        "radiation_threshold_shading",
+    ),
     "WaterDistribution": tuple(
         {field for fields in WATER_DISTRIBUTION_REQUIRED.values() for field in fields}
     ),
@@ -981,13 +985,19 @@ def test_water_distribution_valid_multi_step_mutation_passes_all_handoffs() -> N
     assert sim.config is cfg
 
 
-def test_shading_conditions_follow_the_shared_modes() -> None:
-    """Documented shading modes are the ones the validators enforce."""
+def test_shading_conditions_follow_the_fields() -> None:
+    """Documented shading modes are the ones with which the fields are needed."""
     # ARRANGE / ACT / ASSERT
-    for field, modes in STEBBS_SHADING_REQUIRED_MODES.items():
-        condition = required_when("StebbsProperties", field)
+    block = "sites.*.properties.stebbs"
+    for field, condition in DOC_REQUIRED_WHEN["StebbsProperties"].items():
+        modes = compile_activation_graph().choices_that_need(
+            f"{block}.{field}", f"{block}.internal_shading"
+        )
+        assert modes
         assert condition.startswith(
-            "``internal_shading`` is " + " or ".join(f"``{m}``" for m in modes) + ";"
+            "``internal_shading`` is "
+            + " or ".join(f"``{mode:g}``" for mode in sorted(modes))
+            + ";"
         )
 
 

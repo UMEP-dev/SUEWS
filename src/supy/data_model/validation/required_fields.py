@@ -35,8 +35,6 @@ This module contains:
   consumed by the catalogue rule ``ehc_facet_inputs_present``.
 - ``FACET_SOIL_REQUIRED``, the messages about a missing soil store capacity of a
   roof or wall (gh#2575), consumed by the same rule.
-- ``HOURLY_PROFILE_NULL_SLOT_DIGITS``, consumed by the rule
-  ``hourly_profile_complete``.
 - ``WATER_DISTRIBUTION_REQUIRED``, the destinations each surface must route
   water to, consumed by ``WaterDistribution.validate_distribution``. A failure
   there raises a validation error when a configuration loads, matching the
@@ -48,9 +46,6 @@ This module contains:
   ``output_daylight_timezone`` and ``geographic``, and the
   ``IrrigationParams`` entry mirrors the scheme-gated irrigation window of the
   rule ``irrigation`` (``validation.catalogue.other_rules``).
-- ``STEBBS_SHADING_REQUIRED_MODES`` and ``stebbs_shading_requirements``,
-  which share shading requirements across parameter models, full
-  configurations and raw YAML diagnostics.
 - ``STEBBS_PARAMETERISED_WALL_BULK_REQUIRED``, the wall bulk-material fields
   the kernel reads whenever ``capacitance`` is ``parameterise`` (gh#2661),
   consumed by the window-to-wall cleanup planner
@@ -81,35 +76,6 @@ from ..core.physics_written import WRITTEN_FORMS, option_text
 
 # (message, fix) keyed by field name.
 RequirementTable = dict[str, tuple[str, str]]
-
-# Fixed shading inputs that must be explicitly supplied in each active mode.
-STEBBS_SHADING_REQUIRED_MODES: dict[str, tuple[int, ...]] = {
-    "reduction_factor_shading": (1, 2),
-    "temperature_threshold_shading": (2,),
-    "radiation_threshold_shading": (2,),
-}
-
-
-def stebbs_shading_requirements(mode: int | None) -> dict[str, str]:
-    """Return required shading fields and their missing-value messages.
-
-    Parameters
-    ----------
-    mode : int or None
-        Validated shading mode; disabled or absent modes require no fields.
-
-    Returns
-    -------
-    dict of str to str
-        Required field names mapped to messages shared by model and YAML checks.
-    """
-    return {
-        field: f"{field} must be provided when internal_shading is "
-        + " or ".join(str(value) for value in modes)
-        for field, modes in STEBBS_SHADING_REQUIRED_MODES.items()
-        if mode in modes
-    }
-
 
 # Wall bulk-material fields ``gen_building`` passes to ``calculate_x1`` whenever
 # ``capacitance`` is ``parameterise`` (``RCMethod.PARAMETERISE``), at every
@@ -415,18 +381,6 @@ SNOW_OHM_COEFFICIENTS: tuple[str, ...] = ("a1", "a2", "a3")
 
 WATER_USE_OBSERVED: int = 1
 WATER_USE_MODELLED: int = 0
-
-# Hourly profiles whose slots suews_phys_anthro.f95 reads only under some
-# emissions units digits, so that a null slot is rejected at load only there
-# (gh#2309). ``TraffProf_24hr`` is read only under ``use_detailed_qf`` (units
-# digit 4-6), and under emissions 1-3 the validator's science fixes null it
-# (``_CO2_BLOCK_QF_FIELDS_4_TO_6`` in ``pipeline/patches.py``). The engine
-# bridge follows the same read condition (gh#2491), so a null slot under units
-# digit 1-3 (emissions 1-3, 11-13, ...) is accepted at load and by the bridge.
-# Presence and hour coverage keep the owning scheme's wider gate.
-HOURLY_PROFILE_NULL_SLOT_DIGITS: dict[str, tuple[int, ...]] = {
-    "anthropogenic_emissions.co2.profile_traffic_24hr": (4, 5, 6),
-}
 
 # Thermal layers. A ``thermal_layers`` array that the scheme reads must hold one
 # entry per material layer (``ThermalLayers`` holds five and
@@ -798,8 +752,9 @@ DOC_REQUIRED_WHEN: dict[str, dict[str, str]] = {
         DRAINAGE_COEFFICIENTS_REQUIRED, _DRAINAGE_COEF_CONDITION
     ),
     "StebbsProperties": {
-        field: _shading_condition(modes)
-        for field, modes in STEBBS_SHADING_REQUIRED_MODES.items()
+        "reduction_factor_shading": _shading_condition((1, 2)),
+        "temperature_threshold_shading": _shading_condition((2,)),
+        "radiation_threshold_shading": _shading_condition((2,)),
     },
     "WaterDistribution": _water_distribution_conditions(),
     "IrrigationParams": {

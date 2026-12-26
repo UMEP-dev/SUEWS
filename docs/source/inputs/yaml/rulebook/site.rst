@@ -65,8 +65,6 @@ Anthropogenic emission inputs
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``anthropogenic_emission_inputs_present``
 
-*Applies when:* Anthropogenic emissions are active or a supplied input is non-finite.
-
 Check population, fossil fuel fractions and emissions profile finiteness.
 
 .. container:: rulebook-refs
@@ -430,8 +428,6 @@ Complete hourly profiles
 .. container:: rulebook-meta
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``hourly_profile_complete``
-
-*Applies when:* An hourly profile is active or a supplied inactive profile is malformed.
 
 Check hourly coverage, slot values and day/night bounds for the four owners.
 

@@ -561,3 +561,18 @@ StebbsProperties	2026.6.dev32	retire	temperature_air_annual_mean			moved to prop
 StebbsProperties	2026.6.dev32	retire	temperature_air_month_mean_diffmax			moved to properties: the site's outdoor climate, read by EHC, DyOHM and STEBBS (#2932)	#2932	schema 2026.6.dev32	
 SiteProperties	2026.6.dev32	add		temperature_air_annual_mean		moved to properties: the site's outdoor climate, read by EHC, DyOHM and STEBBS (#2932)	#2932	schema 2026.6.dev32	
 SiteProperties	2026.6.dev32	add		temperature_air_month_mean_diffmax		moved to properties: the site's outdoor climate, read by EHC, DyOHM and STEBBS (#2932)	#2932	schema 2026.6.dev32	
+ArchetypeProperties	2026.6.dev34	add		envelope			#3318	schema 2026.6.dev34	
+BuildingEnvelope	2026.6.dev34	add		ground_floor			#3318	schema 2026.6.dev34	
+BuildingEnvelope	2026.6.dev34	add		internal_mass			#3318	schema 2026.6.dev34	
+BuildingEnvelope	2026.6.dev34	add		ref			#3318	schema 2026.6.dev34	
+EnvelopeMaterial	2026.6.dev34	add		ref			#3318	schema 2026.6.dev34	
+BuildingEnvelope	2026.6.dev34	add		roof			#3318	schema 2026.6.dev34	
+BuildingEnvelope	2026.6.dev34	add		roof_by_height			#3318	schema 2026.6.dev34	
+BuildingEnvelope	2026.6.dev34	add		wall			#3318	schema 2026.6.dev34	
+BuildingEnvelope	2026.6.dev34	add		wall_by_height			#3318	schema 2026.6.dev34	
+BuildingEnvelope	2026.6.dev34	add		window			#3318	schema 2026.6.dev34	
+EnvelopeLayer	2026.6.dev34	add		conductivity			#3318	schema 2026.6.dev34	
+EnvelopeMaterial	2026.6.dev34	add		density			#3318	schema 2026.6.dev34	
+EnvelopeLayer	2026.6.dev34	add		insulation			#3318	schema 2026.6.dev34	
+EnvelopeMaterial	2026.6.dev34	add		specific_heat_capacity			#3318	schema 2026.6.dev34	
+EnvelopeLayer	2026.6.dev34	add		thickness			#3318	schema 2026.6.dev34	

@@ -43,7 +43,6 @@ from supy.data_model.validation.catalogue.rules_core import (
     RulesRegistry,
     ValidationContext,
 )
-from supy.data_model.validation.core.utils import check_missing_params
 from supy.data_model.validation.model_judge import judge_model
 from supy.data_model.validation.rules.spartacus_ehc_kernels import (
     LayerSite,
@@ -159,6 +158,31 @@ def test_loading_notes_nothing_about_leaf_areas_in_order_or_not_given():
     assert config._lai_order_remarks() == []
     config.sites[0].properties.__dict__["land_cover"] = None
     assert config._lai_order_remarks() == []
+
+
+@pytest.mark.parametrize(
+    ("storage_heat", "field", "notes"),
+    [("ohm", "k", 1), ("ohm", "rho_cp", 1), ("ohm", "dz", 0), ("ehc", "dz", 1)],
+)
+def test_loading_notes_an_empty_list_in_the_layers_a_scheme_reads(
+    tmp_path, storage_heat, field, notes
+):
+    layers = f"{_LAND_COVER}.paved.thermal_layers"
+    document = sample_with({
+        "model.physics.storage_heat": storage_heat,
+        f"{layers}.{field}": [],
+    })
+    source = tmp_path / "site.yml"
+    source.write_text(yaml.safe_dump(document), encoding="utf-8")
+
+    config = SUEWSConfig(**document)
+
+    summary = config._validation_summary
+    assert summary["total_warnings"] == notes
+    kinds = ["Missing thermal layer parameters"] * notes
+    assert sorted(summary["issue_types"]) == kinds
+    text = Path(config.generate_annotated_yaml(str(source))).read_text(encoding="utf-8")
+    assert text.count("Incomplete thermal layer properties") == notes
 
 
 _SITE_SCALARS = {
@@ -1952,37 +1976,6 @@ sites:
             yaml_path.unlink()
             if annotated_path.exists():
                 annotated_path.unlink()
-
-
-class TestValidationUtils:
-    """Test validation utility functions still work correctly."""
-
-    def test_check_missing_params_with_refvalue(self):
-        """Test RefValue handling in validation utils."""
-
-        class TestObj:
-            good = RefValue(value=10.0)
-            bad = RefValue(value=None)
-            also_bad = None
-
-        params = {"good": "Good param", "bad": "Bad param", "also_bad": "Also bad"}
-
-        missing = check_missing_params(params, TestObj(), "test", "test")
-        assert len(missing) == 2
-        assert "bad (Bad param)" in missing
-        assert "also_bad (Also bad)" in missing
-        assert "good" not in str(missing)
-
-    def test_refvalue_zero_not_missing(self):
-        """Test that RefValue(0.0) is not considered missing."""
-
-        class TestObj:
-            zero = RefValue(value=0.0)
-            false_val = RefValue(value=False)
-
-        params = {"zero": "Zero", "false_val": "False"}
-        missing = check_missing_params(params, TestObj(), "test", "test")
-        assert len(missing) == 0
 
 
 # Optional: Integration test

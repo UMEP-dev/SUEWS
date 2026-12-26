@@ -1,15 +1,12 @@
 """SUEWS Data Model Validation Module.
 
-Provides the unified :class:`ValidationEngine` / :func:`validate_config` API,
-shared validation rules, and core validation utilities.
+Provides the unified :class:`ValidationEngine` / :func:`validate_config` API
+and shared validation rules.
 """
 
 # Re-export package-level utilities for use by submodules
 # This avoids deep relative imports like '...._env' in pipeline modules
 from ..._env import logger_supy
-
-# Core validation utilities
-from .core.utils import check_missing_params
 
 # Three-valued rule applicability
 from .applicability import (
@@ -77,7 +74,6 @@ __all__ = [
     "blocking_for_profile",
     "build_experimental_feature_issues",
     "build_rule_dependency_graph",
-    "check_missing_params",
     "check_public_mode_restrictions",
     "combine_verdicts",
     "compute_config_verdict",

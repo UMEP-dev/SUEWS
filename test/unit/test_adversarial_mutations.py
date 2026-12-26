@@ -43,7 +43,8 @@ import pytest
 import yaml
 
 from supy._run_rust import (  # ruff: ignore[import-private-name]
-    _engine_config_dict,
+    _engine_document,
+    _resolved_engine_config,
     config_to_engine_yaml,
 )
 from supy.data_model.core import SUEWSConfig
@@ -268,7 +269,7 @@ def _run(document: dict[str, Any]) -> Answer:
     """Return the configuration and what the engine gets from it, or the refusal."""
     try:
         config = SUEWSConfig.from_dict(document)
-        return config, _engine_config_dict(config)
+        return config, _engine_document(_resolved_engine_config(config)[0])
     except ValueError as refusal:
         return refusal
 

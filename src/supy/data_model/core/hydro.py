@@ -11,7 +11,6 @@ from pydantic import (
     model_serializer,
 )
 
-from ..validation.required_fields import WATER_DISTRIBUTION_REQUIRED
 from .field_names import bridge_columns
 from .type import (
     DataModelBase,
@@ -25,6 +24,41 @@ from .unit_metadata import (
     ConditionalUnitSpec,
     conditional_unit_extra,
 )
+
+# Water-distribution destinations each active surface (sfr > 0) must give when
+# its waterdist block is supplied; an omitted block takes surface-specific
+# defaults, and inactive surfaces (sfr == 0) may omit applicable destinations
+# (raising sfr from 0 to > 0 without them fails before execution). Keyed by
+# surface type value; the water surface has no distribution. Any destination
+# outside a surface's tuple (self-routing or the opposite terminal field) is
+# inapplicable: omit or set null (explicit numeric 0 is normalised to absent
+# at YAML/model load; non-zero values or post-load mutations fail).
+WATER_DISTRIBUTION_REQUIRED: dict[str, tuple[str, ...]] = {
+    "paved": (
+        "to_bldgs", "to_dectr", "to_evetr", "to_grass", "to_bsoil", "to_water",
+        "to_runoff",
+    ),
+    "bldgs": (
+        "to_paved", "to_dectr", "to_evetr", "to_grass", "to_bsoil", "to_water",
+        "to_runoff",
+    ),
+    "dectr": (
+        "to_paved", "to_bldgs", "to_evetr", "to_grass", "to_bsoil", "to_water",
+        "to_soilstore",
+    ),
+    "evetr": (
+        "to_paved", "to_bldgs", "to_dectr", "to_grass", "to_bsoil", "to_water",
+        "to_soilstore",
+    ),
+    "grass": (
+        "to_paved", "to_bldgs", "to_dectr", "to_evetr", "to_bsoil", "to_water",
+        "to_soilstore",
+    ),
+    "bsoil": (
+        "to_paved", "to_bldgs", "to_dectr", "to_evetr", "to_grass", "to_water",
+        "to_soilstore",
+    ),
+}
 
 
 class WaterDistribution(DataModelBase):

@@ -2619,7 +2619,7 @@ class SUEWSConfig(DataModelBase):
 
         # Validate land cover parameters
         if land_cover:
-            if self._check_land_cover(land_cover, site_name, site_index):
+            if self._check_land_cover(land_cover, site_name):
                 site_has_issues = True
 
         # Track sites with issues
@@ -2629,7 +2629,7 @@ class SUEWSConfig(DataModelBase):
         ):
             self._validation_summary["sites_with_issues"].append(site_name)
 
-    def _check_land_cover(self, land_cover, site_name: str, site_index: int) -> bool:
+    def _check_land_cover(self, land_cover, site_name: str) -> bool:
         """
         Check land cover parameters for all surface types.
 
@@ -2656,15 +2656,13 @@ class SUEWSConfig(DataModelBase):
             if hasattr(land_cover, surface_type):
                 surface = getattr(land_cover, surface_type)
                 if surface:
-                    if self._check_surface_parameters(
-                        surface, surface_type, site_name, site_index=site_index
-                    ):
+                    if self._check_surface_parameters(surface, surface_type, site_name):
                         has_issues = True
 
         return has_issues
 
     def _check_surface_parameters(
-        self, surface, surface_type: str, site_name: str, *, site_index: int = 0
+        self, surface, surface_type: str, site_name: str
     ) -> bool:
         """
         Check parameters for a specific surface type.
@@ -2677,8 +2675,6 @@ class SUEWSConfig(DataModelBase):
             The type of surface being checked (e.g., "bldgs", "grass").
         site_name : str
             The name of the site for reporting issues.
-        site_index : int
-            Position in the captured configuration.
 
         Returns
         -------
@@ -2732,7 +2728,6 @@ class SUEWSConfig(DataModelBase):
                         surface.thermal_layers,
                         surface_type,
                         site_name,
-                        site_index=site_index,
                         require_all=require_all_thermal,
                     ):
                         has_issues = True
@@ -2752,7 +2747,6 @@ class SUEWSConfig(DataModelBase):
         surface_type: str,
         site_name: str,
         *,
-        site_index: int,
         require_all: bool = True,
     ) -> bool:
         """
@@ -2760,7 +2754,7 @@ class SUEWSConfig(DataModelBase):
 
         This method validates the presence and completeness of thermal layer parameters
         (dz, k, rho_cp) for a given surface type (e.g., walls, roofs, etc.) in the
-        configuration. It also detects common YAML naming issues (e.g., 'cp' instead of 'rho_cp').
+        configuration.
 
         Parameters
         ----------
@@ -2770,8 +2764,6 @@ class SUEWSConfig(DataModelBase):
             The type of surface being checked (e.g., "walls", "roofs").
         site_name : str
             The name of the site for reporting issues.
-        site_index : int
-            Position in the captured configuration.
         require_all : bool, default True
             When True, require non-empty ``dz``, ``k``, and ``rho_cp``. When False
             (diagnostic layer-1 consumer only, e.g. OHM), skip ``dz``
@@ -2787,7 +2779,6 @@ class SUEWSConfig(DataModelBase):
         -----
         - Checks that dz (layer thickness), k (thermal conductivity), and rho_cp (volumetric heat capacity)
           are present and non-empty lists (either as plain lists or RefValue wrappers).
-        - If 'cp' is found instead of 'rho_cp' in the YAML, records a naming issue instead of a missing parameter.
         - Updates the validation summary with the type of issue found.
         """
         missing_params = []
@@ -2812,24 +2803,8 @@ class SUEWSConfig(DataModelBase):
 
         rho_cp_field = getattr(thermal_layers, "rho_cp", None)
         rho_cp_supplied = _unwrap_layer_field(rho_cp_field) is not None
-        missing_rho_cp = (
-            require_all or rho_cp_supplied
-        ) and not _is_valid_layer_array(rho_cp_field)
-        if missing_rho_cp:
+        if (require_all or rho_cp_supplied) and not _is_valid_layer_array(rho_cp_field):
             missing_params.append("rho_cp (Volumetric heat capacity)")
-
-        yaml_path = getattr(self, "_yaml_path", None)
-        surface_path = f"sites/{site_index}/properties/land_cover/{surface_type}"
-        has_cp_naming_issue = bool(
-            (missing_rho_cp or not rho_cp_supplied)
-            and self._check_raw_yaml_for_cp_field(yaml_path, surface_path)
-        )
-        if has_cp_naming_issue:
-            self._validation_summary["total_warnings"] += 1
-            self._validation_summary["issue_types"].add(
-                "Incorrect naming of thermal layer parameters"
-            )
-            return True
 
         if missing_params:
             self._validation_summary["total_warnings"] += len(missing_params)
@@ -2856,51 +2831,6 @@ class SUEWSConfig(DataModelBase):
             name = getattr(self.sites[finding.site_index], "name", "")
             if name not in summary["sites_with_issues"]:
                 summary["sites_with_issues"].append(name)
-
-    def _check_raw_yaml_for_cp_field(self, yaml_path: str | None, surface_path: str) -> bool:
-        """Prefer the captured configuration even when the source file changes."""
-        try:
-            data = getattr(self, "_yaml_raw", None)
-            if data is None:
-                if not yaml_path:
-                    return False
-                with open(yaml_path, "r", encoding="utf-8") as f:
-                    data = load_user_yaml(f)
-
-            # Navigate to the surface using path like "sites[0]/properties/land_cover/paved"
-            path_parts = surface_path.replace("[", "/").replace("]", "").split("/")
-
-            current = data
-            for part in path_parts:
-                if part.isdigit():
-                    current = current[int(part)]
-                elif part in current:
-                    current = current[part]
-                else:
-                    return False
-
-            # Check if thermal_layers has 'cp' field
-            if isinstance(current, dict) and "thermal_layers" in current:
-                thermal_layers = current["thermal_layers"]
-                if isinstance(thermal_layers, dict) and "cp" in thermal_layers:
-                    return True
-
-        except Exception:
-            pass
-
-        return False
-
-    def _check_thermal_layers_naming_issue(
-        self, thermal_layers, surface_type: str, site_name: str
-    ) -> bool:
-        """Check for thermal layer naming issues (cp vs rho_cp). Returns True if issues found."""
-        self._validation_summary["total_warnings"] += 1
-        self._validation_summary["issue_types"].add(
-            "Incorrect naming of thermal layer parameters"
-        )
-        if site_name not in self._validation_summary["sites_with_issues"]:
-            self._validation_summary["sites_with_issues"].append(site_name)
-        return True
 
     def _composed_stebbsmethod(self):
         """
@@ -4136,24 +4066,7 @@ class SUEWSConfig(DataModelBase):
                                     and not _is_valid_layer_array(rho_cp_field)
                                 )
 
-                            # First check if the raw YAML contains 'cp' instead of 'rho_cp'
-                            yaml_path = getattr(self, "_yaml_path", None)
-                            if self._check_raw_yaml_for_cp_field(
-                                yaml_path, path
-                            ):
-                                annotator.add_issue(
-                                    path=f"{path}/thermal_layers",
-                                    param="cp_field",
-                                    message="Found 'cp' field - should be 'rho_cp'",
-                                    fix="Change 'cp:' to 'rho_cp:' in your YAML file",
-                                    level="WARNING",
-                                )
-                                # This is a naming issue, not a missing parameter issue
-                                if self._check_thermal_layers_naming_issue(
-                                    surface.thermal_layers, surface_type, site_name
-                                ):
-                                    has_issues = True
-                            elif thermal_invalid:
+                            if thermal_invalid:
                                 annotator.add_issue(
                                     path=f"{path}/thermal_layers",
                                     param="thermal_layers",

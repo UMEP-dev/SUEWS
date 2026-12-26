@@ -984,12 +984,6 @@ def _resolved_engine_config(
     return resolve_for_export(config, contract="engine", relations=relations)
 
 
-def _engine_config_dict(config: SUEWSConfig) -> dict:
-    """Validate, resolve, and serialise the model for native execution."""
-    resolved, _ = _resolved_engine_config(config)
-    return _engine_document(resolved)
-
-
 def _engine_document(resolved: SUEWSConfig) -> dict:
     """Serialise a resolved model with its options by name.
 

@@ -10,7 +10,6 @@ validation/
 |-- engine.py                  # Unified ValidationEngine and supy.validate_config()
 |-- required_fields.py         # Conditionally required fields: messages and documentation texts
 |-- core/
-|   |-- utils.py               # Shared utility functions
 |   `-- yaml_helpers.py        # YAML scalar/RefValue helpers and CRU/DLS lookup
 |-- catalogue/                 # Unified validator rule catalogue and rules
 |-- rules/

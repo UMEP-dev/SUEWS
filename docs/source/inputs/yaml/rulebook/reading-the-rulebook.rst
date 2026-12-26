@@ -71,7 +71,7 @@ explanation in place without leaving the page.
    * - :bdg-primary-line:`suggest`
      - Can propose a fix that changes physics or removes values. Applied only when you ask for it: ``suews validate --accept`` applies the suggestions that you name, and ``--science-fixes apply`` applies them all. Check ``applied_fix`` in your report.
    * - :bdg-secondary-line:`run-ready`
-     - Also checks run-time inputs (forcing data, run period, restart files, or simulation backend), not just the YAML file.
+     - Also checks run-time inputs (forcing data, run period, a saved state if one is given, or simulation backend), not just the YAML file.
 
 .. _validation-rulebook-verdicts:
 
@@ -81,7 +81,7 @@ Can I run this configuration?
 The overall **readiness verdict** at the top of a validation report
 (``# Readiness:``) tells you whether the configuration can run:
 
-- ``run_ready``: The YAML configuration and all run-time checks (forcing data, run period, restart files, backend) passed without blocking errors. Ready to simulate.
+- ``run_ready``: The YAML configuration and all run-time checks (forcing data, run period, backend) passed without blocking errors. Ready to simulate. A saved state is checked only when one is given: see :ref:`validation-rulebook-saved-states`.
 - ``config_runnable``: The YAML configuration is valid and passed without blocking errors. Run-time checks (such as forcing data) were skipped or not requested (for example during ``--dry-run`` without ``--forcing on``).
 - ``cannot_run``: At least one blocking error or ``needs_input`` finding remains. Fix those items and re-run validation.
 - ``incomplete``: A rule could not finish running. Check the error message before relying on the rest of the report.
@@ -122,6 +122,33 @@ that set starting values.
 The starting values in the configuration must still be ones a configuration
 can hold, or it cannot be loaded: an ``alb_id`` between ``alb_min`` and
 ``alb_max``, for example.
+
+``suews validate`` takes no saved state, so it judges the run as one that
+starts from the values in the configuration. To check the continued run, give
+its dates in the configuration and check it in Python with
+:func:`~supy.validate_config`. The saved state is the file ending in
+``_SUEWS_checkpoint.json`` that ``suews run`` or
+:meth:`~supy.SUEWSSimulation.save` wrote for the earlier run (see
+:ref:`suews_checkpoint`):
+
+.. code-block:: python
+
+    import supy
+
+    report = supy.validate_config(
+        "next_period.yml",
+        forcing="on",
+        checkpoint="Output/KCL_SUEWS_checkpoint.json",
+    )
+    print(report.verdict)
+    for error in report.errors:
+        print(error.message)
+
+Or make the simulation with :meth:`~supy.SUEWSSimulation.from_checkpoint`, load
+its forcing with :meth:`~supy.SUEWSSimulation.update_forcing` and call
+:meth:`~supy.SUEWSSimulation.check_readiness`. If you give dates to
+:meth:`~supy.SUEWSSimulation.run`, give it the same ones. With the forcing at
+hand, both ways refuse a run that does not start where the saved state ends.
 
 .. _validation-rulebook-fields:
 

@@ -360,7 +360,7 @@ buildings over the year by 19 % at a 5-minute step and by 80 % at a one-hour ste
 Check that ``land_cover.bldgs.storage_drain_params`` gives ``drain_eq`` as 1, 2 or
 3, with ``drain_coef_1`` and ``drain_coef_2``; the sample uses 3, 10 and 3. If
 ``drain_eq`` is left out or has any other number, the roofs do not drain and
-evaporation becomes far too high. ``suews validate`` does not warn about it.
+evaporation becomes far too high. ``suews validate`` warns about it.
 
 The migration changes the version label and none of these values, so check your
 file:

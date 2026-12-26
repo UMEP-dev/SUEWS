@@ -518,10 +518,19 @@ def _read_old_names(physics: dict[str, Any]) -> None:
     """Give *physics* each option that it holds under an old name its name of today.
 
     The model check reports the old name. Its value is still what the file asks
-    for, so what else is needed follows from it and not from the default.
+    for, so what else is needed follows from it and not from the default. A
+    value that the option does not take says nothing, and the default stands.
     """
+    sources = compile_activation_graph().sources
     for old, name in raw_reader_renames("ModelPhysics").items():
-        if old in physics and name not in physics:
+        if old not in physics or name in physics:
+            continue
+        path = f"model.physics.{name}"
+        if (
+            read_stebbs_master({name: physics[old]}).shape == "legacy_scalar"
+            if name == "stebbs"
+            else path in sources and read_source(path, physics[old]) is not REFUSED
+        ):
             physics[name] = physics[old]
 
 

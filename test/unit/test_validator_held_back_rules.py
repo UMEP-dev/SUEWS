@@ -339,6 +339,20 @@ CASES: dict[
         [],
         _held(WATER, "irrigation_engine_inputs_present"),
     ),
+    "a weekday in the second site": (
+        (
+            _second_site,
+            _set(f"{WATER}.daywat.tuesday", 1),
+            _set(f"sites[1].properties.{WATER}.daywat.monday", "bad"),
+            _set(f"sites[1].properties.{WATER}.h_maintain", None),
+        ),
+        [],
+        _held(
+            f"sites[1].properties.{WATER}.daywat.monday",
+            "hourly_profile_complete",
+            "irrigation_engine_inputs_present",
+        ),
+    ),
     "a weekday that observed water leaves unread": (
         (
             OBSERVED_WATER,
@@ -751,6 +765,14 @@ OLD_NAMES: dict[str, tuple[str, str, str, dict[str, Any], set[tuple[str, str]]]]
         1,
         {"temperature_air_annual_mean": None},
         {(UNUSABLE, "temperature_air_annual_mean")},
+    ),
+    "an option that is not known": (
+        "roughness_sublayer",
+        "rslmethod",
+        "bad",
+        {"model.physics.roughness_length_momentum": "variable", "z0m_in": None},
+        # As if the option was left out.
+        {(MISSING, "z0m_in")},
     ),
 }
 

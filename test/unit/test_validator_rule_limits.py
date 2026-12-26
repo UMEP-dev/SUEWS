@@ -62,6 +62,25 @@ CHANGED: dict[str, tuple[str, dict[str, Any]]] = {
         "unused_building_water",
         {"vertical_layers.{building_frac,building_scale}[{1,2}]": 0.0},
     ),
+    "facets_like_the_envelope": (
+        "ehc_spartacus",
+        {
+            "building_archetype.envelope": {
+                "wall": [
+                    {
+                        "thickness": 0.05,
+                        "conductivity": 0.5,
+                        "density": 2000.0,
+                        "specific_heat_capacity": 1000.0,
+                    }
+                ]
+                * 5
+            },
+            "vertical_layers.walls[{0,1,2}].thermal_layers.dz": [0.05] * 5,
+            "vertical_layers.walls[{0,1,2}].thermal_layers.k": [0.5] * 5,
+            "vertical_layers.walls[{0,1,2}].thermal_layers.rho_cp": [2e6] * 5,
+        },
+    ),
     "dense_buildings": ("observed", {"land_cover.bldgs.sfr": 0.36}),
     "high_sensor": (
         "dyohm_stebbs",
@@ -595,6 +614,15 @@ LIMITS: dict[tuple[str, str, str], dict[str, str]] = {
         "agreeing_facets",
     ): {
         "building_archetype.archetype_height": "(-inf, 0] or [~21.9999990, ~22.0000010]",
+    },
+    (
+        "envelope_facet_layers_agree",
+        "building.facet_layers_mismatch",
+        "facets_like_the_envelope",
+    ): {
+        "vertical_layers.walls[1].thermal_layers.dz[4]": "[~0.04999995, ~0.05000005]",
+        "vertical_layers.walls[1].thermal_layers.k[2]": "[~0.4999995, ~0.5000005]",
+        "vertical_layers.walls[1].thermal_layers.rho_cp[0]": "[~1999998, ~2000002]",
     },
     ("building_tree_heights_agree", "building.height_profile_mismatch", "spartacus"): {
         "land_cover.bldgs.bldgh": "(-inf, 0] or [~21.9999990, ~22.0000010]",

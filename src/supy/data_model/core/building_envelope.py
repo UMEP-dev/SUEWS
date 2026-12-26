@@ -2,7 +2,8 @@
 
 Each element is a list of layers from outside to inside. The same materials
 are entered in three other places, one for each storage heat route that reads
-them; no scheme reads this block yet.
+them. EHC with SPARTACUS radiation takes the layers of the roofs and walls from
+this block (gh#3319); the other routes do not read it yet.
 """
 
 from math import isfinite
@@ -10,6 +11,14 @@ from typing import Annotated, Any, Optional
 
 from pydantic import ConfigDict, Field, field_validator
 
+from .read_when import (
+    NET_RADIATION,
+    SPARTACUS_NET_RADIATION,
+    STORAGE_HEAT,
+    is_in,
+    never,
+    read_when,
+)
 from .type import (
     DataModelBase,
     FlexibleRefValue,
@@ -90,8 +99,20 @@ class EnvelopeLayer(EnvelopeMaterial):
             "Whether this is the insulation layer of the element; at most one "
             "layer of an element can be"
         ),
-        json_schema_extra={"unit": None, "display_name": "Insulation Layer"},
+        json_schema_extra={
+            "unit": None,
+            "display_name": "Insulation Layer",
+            "read_when": never(),
+        },
     )
+
+
+def _facet_layers_read() -> dict[str, Any]:
+    """Read condition of the roof and wall: EHC with SPARTACUS solves their layers."""
+    return read_when([
+        is_in(STORAGE_HEAT, "ehc"),
+        is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION),
+    ])
 
 
 #: The layers of one element, from outside to inside.
@@ -105,17 +126,29 @@ class BuildingEnvelope(DataModelBase):
     left out keeps the inputs that each scheme reads elsewhere.
     """
 
-    model_config = ConfigDict(title="Building Envelope")
+    # An element that states no condition is read by no scheme yet. The rule
+    # ``building_envelope_unused`` warns when a run reads none of those given.
+    model_config = ConfigDict(
+        title="Building Envelope", json_schema_extra={"read_when": never()}
+    )
 
     wall: Optional[ElementLayers] = Field(
         default=None,
         description="Layers of the external wall, from outside to inside",
-        json_schema_extra={"display_name": "Wall Layers"},
+        json_schema_extra={
+            "display_name": "Wall Layers",
+            "read_when": _facet_layers_read(),
+            "required_when": never(),  # vertical_layers can give the layers
+        },
     )
     roof: Optional[ElementLayers] = Field(
         default=None,
         description="Layers of the roof, from outside to inside",
-        json_schema_extra={"display_name": "Roof Layers"},
+        json_schema_extra={
+            "display_name": "Roof Layers",
+            "read_when": _facet_layers_read(),
+            "required_when": never(),  # vertical_layers can give the layers
+        },
     )
     window: Optional[ElementLayers] = Field(
         default=None,
@@ -138,7 +171,11 @@ class BuildingEnvelope(DataModelBase):
             "Layers of the external wall in each layer of vertical_layers, "
             "lowest first, where they differ with height"
         ),
-        json_schema_extra={"display_name": "Wall Layers by Height"},
+        json_schema_extra={
+            "display_name": "Wall Layers by Height",
+            "read_when": _facet_layers_read(),
+            "required_when": never(),  # vertical_layers can give the layers
+        },
     )
     roof_by_height: Optional[list[ElementLayers]] = Field(
         default=None,
@@ -146,7 +183,11 @@ class BuildingEnvelope(DataModelBase):
             "Layers of the roof in each layer of vertical_layers, lowest "
             "first, where they differ with height"
         ),
-        json_schema_extra={"display_name": "Roof Layers by Height"},
+        json_schema_extra={
+            "display_name": "Roof Layers by Height",
+            "read_when": _facet_layers_read(),
+            "required_when": never(),  # vertical_layers can give the layers
+        },
     )
 
     ref: Optional[Reference] = None

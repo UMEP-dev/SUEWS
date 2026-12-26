@@ -36,7 +36,7 @@ field: whether it is known, given where it must be, and of the right type.
 Fields whose value can be worked out
 ------------------------------------
 
-SUEWS can find the value of these 25 fields itself: from other
+SUEWS can find the value of these 31 fields itself: from other
 fields, from the forcing data, or from what it falls back on when a run
 starts or its output is saved. The table says when it does so. A field that
 is not in this table may still have an ordinary default, which the
@@ -61,6 +61,12 @@ is not in this table may still have an ordinary default, which the
      - With EHC storage heat, SPARTACUS radiation and snow off, a roof or wall layer without a value takes the building value, and the building takes the area-weighted mean of its layers.
    * - ``sites[*].properties.vertical_layers.{walls,roofs}[*].wet_threshold``
      - With EHC storage heat, SPARTACUS radiation and snow off, a roof or wall layer without a value takes the building value, and the building takes the area-weighted mean of its layers.
+   * - ``sites[*].properties.vertical_layers.{walls,roofs}[*].thermal_layers.dz``
+     - With EHC storage heat and SPARTACUS radiation, the five thermal layers of every roof and wall come from the building envelope where it gives their construction.
+   * - ``sites[*].properties.vertical_layers.{walls,roofs}[*].thermal_layers.k``
+     - With EHC storage heat and SPARTACUS radiation, the five thermal layers of every roof and wall come from the building envelope where it gives their construction.
+   * - ``sites[*].properties.vertical_layers.{walls,roofs}[*].thermal_layers.rho_cp``
+     - With EHC storage heat and SPARTACUS radiation, the five thermal layers of every roof and wall come from the building envelope where it gives their construction.
    * - ``sites[*].properties.land_cover.<surface>.storage_drain_params.store_cap``
      - From ``store_max`` when omitted.
    * - ``sites[*].properties.land_cover.bldgs.state_limit``
@@ -654,20 +660,20 @@ Rules on ``walls``: :ref:`Uniform wall and roof layers <validation-rule-same-sur
      - :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
      - -
    * - ``{walls,roofs}[*].thermal_layers.dz``
-     - list (number)
+     - list (number) (worked out)
      - net_radiation is spartacus, and storage_heat is ehc
      - :ref:`EHC facet and layer inputs <validation-rule-ehc-facet-inputs-present>`, :ref:`Positive thermal layer values <validation-rule-thermal-layers-positive>`
-     - -
+     - :ref:`Roof and wall layers agree with the envelope <validation-rule-envelope-facet-layers-agree>`
    * - ``{walls,roofs}[*].thermal_layers.k``
-     - list (number)
+     - list (number) (worked out)
      - net_radiation is spartacus, and storage_heat is ehc
      - :ref:`EHC facet and layer inputs <validation-rule-ehc-facet-inputs-present>`, :ref:`Positive thermal layer values <validation-rule-thermal-layers-positive>`
-     - -
+     - :ref:`Roof and wall layers agree with the envelope <validation-rule-envelope-facet-layers-agree>`
    * - ``{walls,roofs}[*].thermal_layers.rho_cp``
-     - list (number)
+     - list (number) (worked out)
      - net_radiation is spartacus, and storage_heat is ehc
      - :ref:`EHC facet and layer inputs <validation-rule-ehc-facet-inputs-present>`, :ref:`Positive thermal layer values <validation-rule-thermal-layers-positive>`
-     - -
+     - :ref:`Roof and wall layers agree with the envelope <validation-rule-envelope-facet-layers-agree>`
    * - ``roofs[*].alb``
      - number: ``>= 0`` and ``<= 1``
      - net_radiation is spartacus
@@ -2103,24 +2109,24 @@ Rules on ``profile_setpoint_temperature_heating_air``: :ref:`Heating and cooling
      - -
    * - ``envelope.{roof_by_height,wall_by_height}[*][*].density``
      - number: ``> 0``
-     - never
+     - net_radiation is spartacus, and storage_heat is ehc
      - -
-     - -
+     - :ref:`Roof and wall layers agree with the envelope <validation-rule-envelope-facet-layers-agree>`
    * - ``envelope.{roof_by_height,wall_by_height}[*][*].specific_heat_capacity``
      - number: ``> 0``
-     - never
+     - net_radiation is spartacus, and storage_heat is ehc
      - -
-     - -
+     - :ref:`Roof and wall layers agree with the envelope <validation-rule-envelope-facet-layers-agree>`
    * - ``envelope.{roof_by_height,wall_by_height}[*][*].thickness``
      - number: ``> 0``
-     - never
+     - net_radiation is spartacus, and storage_heat is ehc
      - -
-     - -
+     - :ref:`Roof and wall layers agree with the envelope <validation-rule-envelope-facet-layers-agree>`
    * - ``envelope.{roof_by_height,wall_by_height}[*][*].conductivity``
      - number: ``> 0``
-     - never
+     - net_radiation is spartacus, and storage_heat is ehc
      - -
-     - -
+     - :ref:`Roof and wall layers agree with the envelope <validation-rule-envelope-facet-layers-agree>`
    * - ``envelope.{roof_by_height,wall_by_height}[*][*].insulation``
      - true or false: ``true`` or ``false``
      - never
@@ -2136,22 +2142,22 @@ Rules on ``profile_setpoint_temperature_heating_air``: :ref:`Heating and cooling
      - never
      - -
      - -
-   * - ``envelope.{ground_floor,window,roof,wall}[*].density``
+   * - ``envelope.{ground_floor,window}[*].density``
      - number: ``> 0``
      - never
      - -
      - -
-   * - ``envelope.{ground_floor,window,roof,wall}[*].specific_heat_capacity``
+   * - ``envelope.{ground_floor,window}[*].specific_heat_capacity``
      - number: ``> 0``
      - never
      - -
      - -
-   * - ``envelope.{ground_floor,window,roof,wall}[*].thickness``
+   * - ``envelope.{ground_floor,window}[*].thickness``
      - number: ``> 0``
      - never
      - -
      - -
-   * - ``envelope.{ground_floor,window,roof,wall}[*].conductivity``
+   * - ``envelope.{ground_floor,window}[*].conductivity``
      - number: ``> 0``
      - never
      - -
@@ -2161,6 +2167,26 @@ Rules on ``profile_setpoint_temperature_heating_air``: :ref:`Heating and cooling
      - never
      - -
      - :ref:`Building envelope layers <validation-rule-building-envelope-layers>`
+   * - ``envelope.{roof,wall}[*].density``
+     - number: ``> 0``
+     - net_radiation is spartacus, and storage_heat is ehc
+     - -
+     - :ref:`Roof and wall layers agree with the envelope <validation-rule-envelope-facet-layers-agree>`
+   * - ``envelope.{roof,wall}[*].specific_heat_capacity``
+     - number: ``> 0``
+     - net_radiation is spartacus, and storage_heat is ehc
+     - -
+     - :ref:`Roof and wall layers agree with the envelope <validation-rule-envelope-facet-layers-agree>`
+   * - ``envelope.{roof,wall}[*].thickness``
+     - number: ``> 0``
+     - net_radiation is spartacus, and storage_heat is ehc
+     - -
+     - :ref:`Roof and wall layers agree with the envelope <validation-rule-envelope-facet-layers-agree>`
+   * - ``envelope.{roof,wall}[*].conductivity``
+     - number: ``> 0``
+     - net_radiation is spartacus, and storage_heat is ehc
+     - -
+     - :ref:`Roof and wall layers agree with the envelope <validation-rule-envelope-facet-layers-agree>`
    * - ``profile_metabolism.{working_day,holiday}``
      - one entry per time of day (number)
      - stebbs.enabled is true

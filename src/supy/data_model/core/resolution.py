@@ -50,7 +50,10 @@ RESOLUTION_STATUSES: frozenset[str] = frozenset({
 CONFLICT_SEVERITIES: frozenset[str] = frozenset({"ERROR", "WARNING", "INFO"})
 
 #: Fixed execution order for production parameter relations.
-DEFAULT_RELATION_ORDER: tuple[str, ...] = ("building_facet_water",)
+DEFAULT_RELATION_ORDER: tuple[str, ...] = (
+    "building_facet_water",
+    "envelope_facet_layers",
+)
 
 _LOWERCASE_CODE_RE = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$")
 _LOWERCASE_ID_RE = re.compile(r"^[a-z][a-z0-9_]*$")
@@ -537,8 +540,11 @@ def get_default_registry() -> RelationRegistry:
     """Return the immutable production :class:`RelationRegistry`."""
     # The relation modules use the classes above and the validation kernels.
     from .building_facet_water import BUILDING_FACET_WATER  # ruff: ignore[import-outside-top-level]
+    from .envelope_thermal_layers import ENVELOPE_FACET_LAYERS  # ruff: ignore[import-outside-top-level]
 
-    return RelationRegistry((BUILDING_FACET_WATER,), order=DEFAULT_RELATION_ORDER)
+    return RelationRegistry(
+        (BUILDING_FACET_WATER, ENVELOPE_FACET_LAYERS), order=DEFAULT_RELATION_ORDER
+    )
 
 
 def resolution_registry_signature() -> tuple[str, ...]:

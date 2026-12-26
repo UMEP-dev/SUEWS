@@ -672,6 +672,7 @@ def test_an_invalid_field_holds_back_only_what_reads_it(case: str) -> None:
 #: Changes, the values that a rule for the site reports, and what its rules wait for.
 BAD_ROUGHNESS = _set("model.physics.roughness_sublayer", "bad")
 MISSING, UNUSABLE = "site_required_scheme_fields", "site_scheme_scalars_present"
+NEGATIVE = "numbers_not_negative"
 SITE_VALUES: dict[str, tuple[list[Change], set[tuple[str, str]], dict[str, str]]] = {
     "a roughness option": (
         [
@@ -704,6 +705,24 @@ SITE_VALUES: dict[str, tuple[list[Change], set[tuple[str, str]], dict[str, str]]
         {(UNUSABLE, "h_std")},
         {UNUSABLE: "z0m_in"},
     ),
+    "a negative number": (
+        [
+            _set("model.physics.snow", "bad"),
+            _set("snow.tau_cold_snow", -0.018),
+            _set("conductance.g_max", -3.5),
+        ],
+        {(NEGATIVE, "conductance.g_max")},
+        {NEGATIVE: "model.physics.snow"},
+    ),
+    "a negative number of a surface whose fraction is no number": (
+        [
+            _set("land_cover.grass.sfr", "bad"),
+            _set("land_cover.grass.soil_depth", -350),
+            _set("land_cover.paved.soil_depth", -350),
+        ],
+        {(NEGATIVE, "land_cover.paved.soil_depth")},
+        {NEGATIVE: "land_cover.grass.sfr"},
+    ),
 }
 
 
@@ -712,11 +731,12 @@ def test_a_value_of_the_site_waits_for_what_decides_about_it(case: str) -> None:
     changes, errors, held = SITE_VALUES[case]
     report = validate_config(_sample(*changes), forcing="off")
 
-    assert _found(report, {MISSING, UNUSABLE}) == errors
+    rules = {MISSING, UNUSABLE, NEGATIVE}
+    assert _found(report, rules) == errors
     blocked = {
         record["rule_id"]: record["blocked_by"]
         for record in report.rule_evaluations
-        if record["rule_id"] in {MISSING, UNUSABLE} and record["status"] == "blocked"
+        if record["rule_id"] in rules and record["status"] == "blocked"
     }
     assert blocked == {rule_id: [_at(path)] for rule_id, path in held.items()}
 

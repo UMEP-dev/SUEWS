@@ -100,6 +100,27 @@ def _bare(site: str = "KCL") -> tuple[str, ...]:
     return (ROUGHNESS, f"{site}:", *words, "built-up area", "B82")
 
 
+SITE = "sites[0].properties"
+COND = f"{SITE}.conductance"
+G_MAX, G_MAX_2 = f"{COND}.g_max", "sites[1].properties.conductance.g_max"
+SOIL = f"{LAND}.grass.soil_depth"
+SNOW_RATE = {f"{SITE}.snow.tau_cold_snow": {"value": -0.018}}
+HEAT, CO2 = (f"{SITE}.anthropogenic_emissions.{name}" for name in ("heat", "co2"))
+HOURS = f"{HEAT}.ahprof_24hr"
+NO_PLANTS = _only(paved=0.86, water=0.14)
+
+
+def _all_hours(profile: str, number: float) -> dict[str, Any]:
+    days = ("working_day", "holiday")
+    return {f"{profile}.{d}.{hour}": number for d in days for hour in range(1, 25)}
+
+
+def _negative(path: str, *numbers: str) -> tuple[str, ...]:
+    site = "KCL2" if path.startswith("sites[1]") else "KCL"
+    field = path.partition(".properties.")[2]
+    return (path, f"({site}, ", f"{field} cannot be negative, got ", *numbers)
+
+
 #: Rule, the severity of its findings, and its examples.
 EXAMPLES: dict[str, tuple[str, list[Example]]] = {
     "drainage_equation": (  # gh#3310, which widens gh#3280
@@ -360,6 +381,201 @@ EXAMPLES: dict[str, tuple[str, list[Example]]] = {
                 "no block of buildings", {**VG00, f"{LAND}.bldgs": ...}, refused=LAND
             ),
             Example("no fraction", {**VG00, SFR: ...}, refused=LAND),
+        ],
+    ),
+    "numbers_not_negative": (  # gh#3311
+        "ERROR",
+        [
+            Example("the sample", {}),
+            Example(
+                "zero",
+                {
+                    **_is(0.0, f"{COND}.g_sm"),
+                    f"{HEAT}.popdensdaytime.working_day": 0,
+                },
+            ),
+            Example("snow number, no snow scheme", SNOW_RATE),
+            Example("conductance without plants", {**NO_PLANTS, **_is(-3.5, G_MAX)}),
+            Example("no evergreen trees", _is(-7.4, f"{LAND}.evetr.max_conductance")),
+            Example(
+                "no traffic profile in an old table",
+                _all_hours(f"{CO2}.profile_traffic_24hr", -999.0),
+            ),
+            Example("conductance", _is(-3.5, G_MAX), (_negative(G_MAX, "-3.5"),)),
+            Example(
+                "water body",
+                _is(-30000, f"{LAND}.water.state_limit"),
+                (_negative(f"{LAND}.water.state_limit", "-30000"),),
+            ),
+            Example("soil", _is(-350, SOIL), (_negative(SOIL, "-350"),)),
+            Example(
+                "drainage",
+                _is(-10, f"{LAND}.paved.storage_drain_params.drain_coef_1"),
+                (_negative(f"{LAND}.paved.storage_drain_params.drain_coef_1", "-10"),),
+            ),
+            Example(
+                "unknown population by day",
+                {f"{HEAT}.popdensdaytime.working_day": -999},
+                (_negative(f"{HEAT}.popdensdaytime.working_day", "-999"),),
+            ),
+            Example(
+                "one hour of a profile",
+                {f"{HOURS}.working_day.8": -1.2},
+                (_negative(f"{HOURS}.working_day", "-1.2 at 8"),),
+            ),
+            Example(
+                "snow number, snow scheme",
+                {**SNOW_RATE, **SNOW},
+                (_negative(*SNOW_RATE, "-0.018"),),
+                refused="model.physics",
+            ),
+            Example(
+                "two fields",
+                {**_is(-3.5, G_MAX), **_is(-350, SOIL)},
+                (_negative(G_MAX, "-3.5"), _negative(SOIL, "-350")),
+            ),
+            Example(
+                "several hours",
+                {
+                    f"{HOURS}.holiday.2": -0.49,
+                    f"{HOURS}.holiday.9": -1.37,
+                    f"{HOURS}.holiday.10": -1.37,
+                    f"{HOURS}.holiday.20": -0.98,
+                    f"{HOURS}.working_day.24": -0.7,
+                },
+                (
+                    _negative(
+                        f"{HOURS}.holiday",
+                        "-0.49 at 2, -1.37 at 9, -1.37 at 10 and 1 more",
+                    ),
+                    _negative(f"{HOURS}.working_day", "-0.7 at 24"),
+                ),
+            ),
+            Example(
+                "no heat profile in an old table",
+                _all_hours(HOURS, -999.0),
+                tuple(
+                    _negative(
+                        f"{HOURS}.{day}", "-999 at 1, -999 at 2, -999 at 3 and 21"
+                    )
+                    for day in ("working_day", "holiday")
+                ),
+            ),
+            Example(
+                "beside a missing and a null value",
+                {
+                    G_MAX: ...,
+                    **_is(None, f"{COND}.kmax"),
+                    **_is(-200, f"{COND}.g_k"),
+                },
+                (_negative(f"{COND}.g_k", "-200"),),
+                refused=COND,
+            ),
+            Example(
+                "evergreen trees and no grass",
+                {
+                    **_cover(grass=0, evetr=0.03),
+                    **_is(-33.1, f"{LAND}.grass.max_conductance"),
+                    **_is(-7.4, f"{LAND}.evetr.max_conductance"),
+                },
+                (_negative(f"{LAND}.evetr.max_conductance", "-7.4"),),
+            ),
+            Example(
+                "plants at the second site only",
+                {
+                    **NO_PLANTS,
+                    **_is(-3.5, G_MAX),
+                    **_cover(SECOND, paved=0.43, bldgs=0.38, dectr=0.02, grass=0.03),
+                },
+                (_negative(G_MAX_2, "-3.5"),),
+            ),
+            Example(
+                "L11 without CO2",
+                {
+                    "model.physics.emissions.heat": "L11",
+                    f"{HEAT}.popdensdaytime.holiday": -999,
+                },
+                (_negative(f"{HEAT}.popdensdaytime.holiday", "-999"),),
+            ),
+            Example(
+                "barely negative",
+                {**_is(-0.001, SOIL), **_is(350000, f"{LAND}.paved.soil_depth")},
+                (_negative(SOIL, "-0.001"),),
+            ),
+            Example("snow scheme", SNOW, refused="model.physics"),
+            Example(
+                "fitted coefficients",
+                {**_is(-5.56, f"{COND}.s1"), **_is(-0.1, f"{COND}.s2")},
+            ),
+            Example(
+                "asked for but not always used",
+                {
+                    **_is(-0.3, f"{LAND}.dectr.capacity_min_deciduous"),
+                    **_is(-0.5, f"{LAND}.water.wet_threshold"),
+                },
+            ),
+            Example(
+                "population by night",
+                {f"{HEAT}.popdensnighttime": -999},
+                refused=f"{HEAT}.popdensnighttime",
+            ),
+            Example(
+                "plant CO2 numbers, no CO2",
+                {
+                    **_is(-0.004, f"{LAND}.grass.alpha_bio_co2"),
+                    **_is(-999, f"{LAND}.grass.resp_a"),
+                },
+            ),
+            Example(
+                "traffic and fuel numbers, no CO2",
+                {
+                    f"{CO2}.traffic_rate.working_day": -999,
+                    **_is(-999, f"{CO2}.emission_factor_co2_fuel"),
+                },
+            ),
+            Example(
+                "building profiles, no STEBBS",
+                {
+                    f"{SITE}.building_archetype.profile_metabolism.working_day.1": -1,
+                    f"{SITE}.stebbs.profile_appliance.holiday.24": -1,
+                },
+            ),
+            Example(
+                "no water body",
+                {
+                    **_cover(water=0, paved=0.57),
+                    **_is(-30000, f"{LAND}.water.state_limit"),
+                },
+            ),
+            Example(
+                "no bare soil",
+                {
+                    **_is(-350, f"{LAND}.bsoil.soil_depth"),
+                    **_is(-10, f"{LAND}.bsoil.storage_drain_params.drain_coef_1"),
+                },
+            ),
+            Example(
+                "CO2 method that asks for all plants",
+                {
+                    "model.physics.emissions.co2": {
+                        "anthropogenic": "qf_linked",
+                        "biogenic": "bellucco_general",
+                    },
+                    **_is(-999, f"{LAND}.evetr.alpha_bio_co2"),
+                    **_is(-0.004, f"{LAND}.grass.alpha_bio_co2"),
+                },
+                (_negative(f"{LAND}.grass.alpha_bio_co2", "-0.004"),),
+            ),
+            Example(
+                "detailed method without CO2",
+                {
+                    "model.physics.emissions.co2.anthropogenic": "detailed",
+                    f"{HOURS}.holiday.3": -0.46,
+                },
+                (_negative(f"{HOURS}.holiday", "-0.46 at 3"),),
+            ),
+            Example("bare number", {G_MAX: -3.5}, (_negative(G_MAX, "-3.5"),)),
+            Example("no number", _is("low", G_MAX), refused=G_MAX),
         ],
     ),
 }

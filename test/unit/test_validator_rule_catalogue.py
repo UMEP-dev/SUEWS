@@ -1333,6 +1333,14 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         applies_quiet=_QUIET_DEFAULT,
         off=(_shift_sfr_to("water", _NON_WATER_SURFACES),),
     ),
+    "numbers_not_negative": RuleCaseSpec(
+        reports=_run_in_memory(_set(("conductance", "g_max"), {"value": -3.5}, _props)),
+        severity="ERROR",
+        code="value.out_of_range",
+        verdict="cannot_run",
+        yaml_path="sites[0].properties.conductance.g_max",
+        applies_quiet=_QUIET_DEFAULT,
+    ),
     "ohm_coefficients_present": RuleCaseSpec(
         reports=_run_in_memory(
             _beside_unknown_scheme(

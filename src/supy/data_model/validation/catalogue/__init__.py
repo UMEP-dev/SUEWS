@@ -32,6 +32,7 @@ from . import land_cover_rules as _land_cover_rules  # ruff: ignore[unused-impor
 from . import required_input_rules as _required_input_rules  # ruff: ignore[unused-import]
 from . import site_rules as _site_rules  # ruff: ignore[unused-import]
 from . import spartacus_ehc_rules as _spartacus_ehc_rules  # ruff: ignore[unused-import]
+from . import value_range_rules as _value_range_rules  # ruff: ignore[unused-import]
 from .other_rules import validate_irrigation_doy
 from .physics_rules import (
     validate_rslmethod_dependency,

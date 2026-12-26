@@ -300,6 +300,8 @@ def test_a_refused_value_is_not_called_missing(rule_id, written):
         places = {
             p for p in places if not re.search(r"(properties|land_cover\.\w+)$", p)
         }
+        # A block inside another one that is replaced goes with it.
+        places = {p for p in places if not any(p.startswith(f"{q}.") for q in places)}
         for path in sorted(places):
             block, key = place(config, path)
             block[key] = deepcopy(value)

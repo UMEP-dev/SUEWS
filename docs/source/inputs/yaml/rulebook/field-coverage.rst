@@ -648,7 +648,7 @@ Rules on ``walls``: :ref:`Uniform wall and roof layers <validation-rule-same-sur
    * - ``{walls,roofs}[*].soil_store_capacity``
      - number
      - net_radiation is spartacus
-     - :ref:`EHC facet and layer inputs <validation-rule-ehc-facet-inputs-present>`
+     - :ref:`EHC facet and layer inputs <validation-rule-ehc-facet-inputs-present>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``{walls,roofs}[*].wet_threshold``
      - number (worked out)
@@ -658,7 +658,7 @@ Rules on ``walls``: :ref:`Uniform wall and roof layers <validation-rule-same-sur
    * - ``walls[*].wall_specular_frac``
      - number
      - net_radiation is spartacus
-     - :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
+     - :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
      - -
    * - ``{walls,roofs}[*].thermal_layers.dz``
      - list (number)
@@ -758,12 +758,12 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - always
      - -
      - -
-   * - ``{paved,evetr,dectr,grass,bsoil,water}.state_limit``
+   * - ``water.state_limit``
      - number
      - always
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
-   * - ``{paved,evetr,dectr,grass,bsoil,water}.wet_threshold``
+   * - ``water.wet_threshold``
      - number
      - always
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
@@ -906,7 +906,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
    * - ``{paved,bldgs,evetr,dectr,grass,bsoil}.soil_depth``
      - number
      - always
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Observed soil moisture coverage <validation-rule-soil-observation-consistency>`, :ref:`Soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`, :ref:`Observed soil moisture coverage <validation-rule-soil-observation-consistency>`, :ref:`Soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
      - :ref:`Non-zero soil depth <validation-rule-soil-depth-capacity>`, :ref:`Observed soil moisture coverage <validation-rule-soil-observation-consistency>`
    * - ``{paved,bldgs,evetr,dectr,grass,bsoil}.soil_field_capacity``
      - number: ``> 0`` and ``<= 1``
@@ -918,10 +918,20 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - always
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Observed soil moisture coverage <validation-rule-soil-observation-consistency>`, :ref:`Soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Non-zero soil depth <validation-rule-soil-depth-capacity>`, :ref:`Observed soil moisture coverage <validation-rule-soil-observation-consistency>`, :ref:`Initial soil water store <validation-rule-soilstore-initialisation>`
+   * - ``{paved,evetr,dectr,grass,bsoil}.state_limit``
+     - number
+     - always
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
+     - -
+   * - ``{paved,evetr,dectr,grass,bsoil}.wet_threshold``
+     - number
+     - always
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
+     - -
    * - ``{paved,bldgs,evetr,dectr,grass,bsoil}.saturated_hydraulic_conductivity``
      - number
      - always
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`, :ref:`Soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
      - -
    * - ``{paved,bldgs,evetr,dectr,grass,bsoil}.snowpack_limit``
      - number
@@ -936,12 +946,12 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
    * - ``{paved,bldgs,evetr,dectr,grass,bsoil}.storage_drain_params.drain_coef_1``
      - number
      - always
-     - :ref:`Drainage coefficients <validation-rule-drainage-coefficients>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
+     - :ref:`Drainage coefficients <validation-rule-drainage-coefficients>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``{paved,bldgs,evetr,dectr,grass,bsoil}.storage_drain_params.drain_coef_2``
      - number
      - always
-     - :ref:`Drainage coefficients <validation-rule-drainage-coefficients>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
+     - :ref:`Drainage coefficients <validation-rule-drainage-coefficients>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``{bldgs,evetr,dectr,grass,bsoil}.waterdist.to_paved``
      - number: ``>= 0`` and ``<= 1``
@@ -1001,7 +1011,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
    * - ``grass.beta_bio_co2``
      - number
      - emissions.co2.biogenic is rectangular or bellucco_local, and own sfr > 0; or emissions.co2.biogenic is bellucco_general, and land_cover.evetr.sfr + land_cover.dectr.sfr + own sfr > 0; or emissions.co2.biogenic is conductance
-     - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
+     - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``grass.beta_enh_bioco2``
      - number
@@ -1011,7 +1021,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
    * - ``grass.alpha_bio_co2``
      - number
      - emissions.co2.biogenic is rectangular or bellucco_local, and own sfr > 0; or emissions.co2.biogenic is bellucco_general, and land_cover.evetr.sfr + land_cover.dectr.sfr + own sfr > 0
-     - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
+     - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``grass.alpha_enh_bioco2``
      - number
@@ -1021,7 +1031,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
    * - ``grass.resp_a``
      - number
      - emissions.co2.biogenic is rectangular, bellucco_local, bellucco_general or conductance, and land_cover.evetr.sfr + land_cover.dectr.sfr + own sfr > 0.01, and own sfr > 0.005
-     - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
+     - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``grass.resp_b``
      - number
@@ -1031,12 +1041,12 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
    * - ``grass.theta_bio_co2``
      - number
      - emissions.co2.biogenic is bellucco_local, and own sfr > 0; or emissions.co2.biogenic is bellucco_general, and land_cover.evetr.sfr + land_cover.dectr.sfr + own sfr > 0
-     - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
+     - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``{evetr,dectr,grass}.max_conductance``
      - number
      - always
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``grass.min_res_bioco2``
      - number
@@ -1136,7 +1146,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
    * - ``dectr.beta_bio_co2``
      - number
      - emissions.co2.biogenic is rectangular or bellucco_local, and own sfr > 0; or emissions.co2.biogenic is bellucco_general, and land_cover.evetr.sfr + own sfr + land_cover.grass.sfr > 0; or emissions.co2.biogenic is conductance
-     - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
+     - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``dectr.beta_enh_bioco2``
      - number
@@ -1146,7 +1156,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
    * - ``dectr.alpha_bio_co2``
      - number
      - emissions.co2.biogenic is rectangular or bellucco_local, and own sfr > 0; or emissions.co2.biogenic is bellucco_general, and land_cover.evetr.sfr + own sfr + land_cover.grass.sfr > 0
-     - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
+     - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``dectr.alpha_enh_bioco2``
      - number
@@ -1156,7 +1166,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
    * - ``dectr.resp_a``
      - number
      - emissions.co2.biogenic is rectangular, bellucco_local, bellucco_general or conductance, and own sfr > 0.005, and land_cover.evetr.sfr + own sfr + land_cover.grass.sfr > 0.01
-     - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
+     - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``dectr.resp_b``
      - number
@@ -1166,7 +1176,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
    * - ``dectr.theta_bio_co2``
      - number
      - emissions.co2.biogenic is bellucco_local, and own sfr > 0; or emissions.co2.biogenic is bellucco_general, and land_cover.evetr.sfr + own sfr + land_cover.grass.sfr > 0
-     - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
+     - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``dectr.min_res_bioco2``
      - number
@@ -1221,7 +1231,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
    * - ``evetr.beta_bio_co2``
      - number
      - emissions.co2.biogenic is rectangular or bellucco_local, and own sfr > 0; or emissions.co2.biogenic is bellucco_general, and own sfr + land_cover.dectr.sfr + land_cover.grass.sfr > 0; or emissions.co2.biogenic is conductance
-     - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
+     - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``evetr.beta_enh_bioco2``
      - number
@@ -1231,7 +1241,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
    * - ``evetr.alpha_bio_co2``
      - number
      - emissions.co2.biogenic is rectangular or bellucco_local, and own sfr > 0; or emissions.co2.biogenic is bellucco_general, and own sfr + land_cover.dectr.sfr + land_cover.grass.sfr > 0
-     - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
+     - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``evetr.alpha_enh_bioco2``
      - number
@@ -1241,7 +1251,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
    * - ``evetr.resp_a``
      - number
      - emissions.co2.biogenic is rectangular, bellucco_local, bellucco_general or conductance, and own sfr > 0.005, and own sfr + land_cover.dectr.sfr + land_cover.grass.sfr > 0.01
-     - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
+     - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``evetr.resp_b``
      - number
@@ -1251,7 +1261,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
    * - ``evetr.theta_bio_co2``
      - number
      - emissions.co2.biogenic is bellucco_local, and own sfr > 0; or emissions.co2.biogenic is bellucco_general, and own sfr + land_cover.dectr.sfr + land_cover.grass.sfr > 0
-     - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
+     - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``evetr.min_res_bioco2``
      - number
@@ -1291,7 +1301,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
    * - ``bldgs.wet_threshold``
      - number (worked out)
      - always
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - :ref:`Building and layer water values agree <validation-rule-building-facet-water-agree>`
    * - ``bldgs.faibldg``
      - number: ``>= 0`` and ``<= 10``
@@ -1440,12 +1450,12 @@ Rules on ``snow_profile_24hr``: :ref:`Snow settings present <validation-rule-sno
    * - ``snow_density_min``
      - number
      - snow_use is enabled
-     - :ref:`Snow model inputs <validation-rule-snow-engine-inputs-present>`
+     - :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`, :ref:`Snow model inputs <validation-rule-snow-engine-inputs-present>`
      - -
    * - ``snow_density_max``
      - number
      - snow_use is enabled
-     - :ref:`Snow model inputs <validation-rule-snow-engine-inputs-present>`
+     - :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`, :ref:`Snow model inputs <validation-rule-snow-engine-inputs-present>`
      - -
    * - ``snow_depth_limit_building``
      - number
@@ -1460,27 +1470,27 @@ Rules on ``snow_profile_24hr``: :ref:`Snow settings present <validation-rule-sno
    * - ``tau_cold_snow``
      - number
      - snow_use is enabled
-     - :ref:`Snow parameter limits <validation-rule-snow-parameter-order>`
+     - :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`, :ref:`Snow parameter limits <validation-rule-snow-parameter-order>`
      - -
    * - ``tau_melting_snow``
      - number
      - snow_use is enabled
-     - :ref:`Snow parameter limits <validation-rule-snow-parameter-order>`
+     - :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`, :ref:`Snow parameter limits <validation-rule-snow-parameter-order>`
      - -
    * - ``tau_refreezing_snow``
      - number
      - snow_use is enabled
-     - :ref:`Snow parameter limits <validation-rule-snow-parameter-order>`
+     - :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`, :ref:`Snow parameter limits <validation-rule-snow-parameter-order>`
      - -
    * - ``temperature_melt_factor``
      - number
      - snow_use is enabled
-     - :ref:`Snow parameter limits <validation-rule-snow-parameter-order>`
+     - :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`, :ref:`Snow parameter limits <validation-rule-snow-parameter-order>`
      - -
    * - ``radiation_melt_factor``
      - number
      - snow_use is enabled
-     - :ref:`Snow parameter limits <validation-rule-snow-parameter-order>`
+     - :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`, :ref:`Snow parameter limits <validation-rule-snow-parameter-order>`
      - -
    * - ``ohm_threshold_summer_winter``
      - number
@@ -1551,12 +1561,12 @@ Rules on ``heat.popprof_24hr``: :ref:`Complete hourly profiles <validation-rule-
    * - ``co2.emission_factor_co2_fuel``
      - number
      - emissions is not observed or stebbs
-     - :ref:`Metabolism, vehicle and CO2 values <validation-rule-co2-parameters-present>`
+     - :ref:`Metabolism, vehicle and CO2 values <validation-rule-co2-parameters-present>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``co2.emission_factor_energy_vehicle``
      - number
      - emissions is not observed or stebbs
-     - :ref:`Metabolism, vehicle and CO2 values <validation-rule-co2-parameters-present>`
+     - :ref:`Metabolism, vehicle and CO2 values <validation-rule-co2-parameters-present>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``co2.fraction_fossil_fuel_heating``
      - number: ``>= 0`` and ``<= 1``
@@ -1571,7 +1581,7 @@ Rules on ``heat.popprof_24hr``: :ref:`Complete hourly profiles <validation-rule-
    * - ``co2.emission_co2_metabolism_max``
      - number
      - emissions is not observed or stebbs
-     - :ref:`Metabolism, vehicle and CO2 values <validation-rule-co2-parameters-present>`
+     - :ref:`Metabolism, vehicle and CO2 values <validation-rule-co2-parameters-present>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``co2.emission_heat_metabolism_max``
      - number
@@ -1581,7 +1591,7 @@ Rules on ``heat.popprof_24hr``: :ref:`Complete hourly profiles <validation-rule-
    * - ``co2.emission_co2_metabolism_min``
      - number
      - emissions is not observed or stebbs
-     - :ref:`Metabolism, vehicle and CO2 values <validation-rule-co2-parameters-present>`
+     - :ref:`Metabolism, vehicle and CO2 values <validation-rule-co2-parameters-present>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``co2.emission_heat_metabolism_min``
      - number
@@ -1606,7 +1616,7 @@ Rules on ``heat.popprof_24hr``: :ref:`Complete hourly profiles <validation-rule-
    * - ``co2.{traffic_rate,emission_factor_co2_vehicle}.{working_day,holiday}``
      - number
      - emissions is not observed or stebbs
-     - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`
+     - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``heat.popdensnighttime``
      - number: ``>= 0``
@@ -1618,15 +1628,20 @@ Rules on ``heat.popprof_24hr``: :ref:`Complete hourly profiles <validation-rule-
      - emissions is not observed or stebbs
      - :ref:`Anthropogenic emission inputs <validation-rule-anthropogenic-emission-inputs-present>`, :ref:`Complete hourly profiles <validation-rule-hourly-profile-complete>`
      - -
-   * - ``heat.{popdensdaytime,ah_slope_heating,ah_slope_cooling,ah_min,qf_c,qf_b,qf_a}.{working_day,holiday}``
+   * - ``heat.{popdensdaytime,ah_min,qf_a}.{working_day,holiday}``
      - number
      - emissions is not observed or stebbs
-     - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`
+     - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``heat.ahprof_24hr.{working_day,holiday}``
      - one entry per time of day (number)
      - emissions is not observed or stebbs
-     - :ref:`Anthropogenic emission inputs <validation-rule-anthropogenic-emission-inputs-present>`, :ref:`Complete hourly profiles <validation-rule-hourly-profile-complete>`
+     - :ref:`Anthropogenic emission inputs <validation-rule-anthropogenic-emission-inputs-present>`, :ref:`Complete hourly profiles <validation-rule-hourly-profile-complete>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
+     - -
+   * - ``heat.{ah_slope_heating,ah_slope_cooling,qf_c,qf_b}.{working_day,holiday}``
+     - number
+     - emissions is not observed or stebbs
+     - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`
      - -
    * - ``heat.{baset_heating,baset_cooling}.{working_day,holiday}``
      - number
@@ -1681,7 +1696,7 @@ Rules on ``wuprofm_24hr``: :ref:`Complete hourly profiles <validation-rule-hourl
    * - ``internalwateruse_h``
      - number
      - always
-     - :ref:`Usable irrigation inputs <validation-rule-irrigation-engine-inputs-present>`
+     - :ref:`Usable irrigation inputs <validation-rule-irrigation-engine-inputs-present>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``{wuprofm_24hr,wuprofa_24hr}.{working_day,holiday}``
      - one entry per time of day (number)
@@ -1696,7 +1711,7 @@ Rules on ``wuprofm_24hr``: :ref:`Complete hourly profiles <validation-rule-hourl
    * - ``daywatper.<weekday>``
      - number
      - always
-     - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`
+     - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
 
 Fields of ``sites[*].properties.conductance``
@@ -1717,22 +1732,22 @@ Rules on the block itself: :ref:`Surface conductance parameters <validation-rule
    * - ``g_max``
      - number
      - always
-     - :ref:`Surface conductance parameters <validation-rule-conductance-parameters-present>`
+     - :ref:`Surface conductance parameters <validation-rule-conductance-parameters-present>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``g_k``
      - number
      - always
-     - :ref:`Surface conductance parameters <validation-rule-conductance-parameters-present>`
+     - :ref:`Surface conductance parameters <validation-rule-conductance-parameters-present>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``g_q_base``
      - number
      - always
-     - :ref:`Surface conductance parameters <validation-rule-conductance-parameters-present>`
+     - :ref:`Surface conductance parameters <validation-rule-conductance-parameters-present>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``g_q_shape``
      - number
      - always
-     - :ref:`Surface conductance parameters <validation-rule-conductance-parameters-present>`
+     - :ref:`Surface conductance parameters <validation-rule-conductance-parameters-present>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``g_t``
      - number
@@ -1742,12 +1757,12 @@ Rules on the block itself: :ref:`Surface conductance parameters <validation-rule
    * - ``g_sm``
      - number
      - always
-     - :ref:`Surface conductance parameters <validation-rule-conductance-parameters-present>`
+     - :ref:`Surface conductance parameters <validation-rule-conductance-parameters-present>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``kmax``
      - number
      - always
-     - :ref:`Surface conductance parameters <validation-rule-conductance-parameters-present>`
+     - :ref:`Surface conductance parameters <validation-rule-conductance-parameters-present>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``s1``
      - number
@@ -2114,7 +2129,7 @@ Rules on ``profile_setpoint_temperature_heating_air``: :ref:`Heating and cooling
    * - ``profile_metabolism.{working_day,holiday}``
      - one entry per time of day (number)
      - stebbs.enabled is true
-     - :ref:`Complete ten-minute profiles <validation-rule-stebbs-ten-minute-profiles-complete>`, :ref:`Ten-minute profile time keys <validation-rule-ten-minute-profile-keys>`
+     - :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`, :ref:`Complete ten-minute profiles <validation-rule-stebbs-ten-minute-profiles-complete>`, :ref:`Ten-minute profile time keys <validation-rule-ten-minute-profile-keys>`
      - :ref:`Occupancy and metabolism <validation-rule-occupants-metabolism>`
    * - ``{profile_setpoint_temperature_cooling_air,profile_setpoint_temperature_heating_air}.{working_day,holiday}``
      - one entry per time of day (number)
@@ -2394,7 +2409,7 @@ Rules on ``profile_flow_hot_water``: :ref:`Required STEBBS inputs <validation-ru
    * - ``profile_appliance.{working_day,holiday}``
      - one entry per time of day (number)
      - stebbs.enabled is true
-     - :ref:`Complete ten-minute profiles <validation-rule-stebbs-ten-minute-profiles-complete>`, :ref:`Ten-minute profile time keys <validation-rule-ten-minute-profile-keys>`
+     - :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`, :ref:`Complete ten-minute profiles <validation-rule-stebbs-ten-minute-profiles-complete>`, :ref:`Ten-minute profile time keys <validation-rule-ten-minute-profile-keys>`
      - -
    * - ``profile_flow_hot_water.{working_day,holiday}``
      - one entry per time of day (number)
@@ -2420,12 +2435,12 @@ Rules on the block itself: :ref:`SPARTACUS inputs <validation-rule-spartacus-inp
    * - ``air_ext_lw``
      - number
      - net_radiation is spartacus
-     - :ref:`SPARTACUS inputs <validation-rule-spartacus-inputs-present>`
+     - :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`, :ref:`SPARTACUS inputs <validation-rule-spartacus-inputs-present>`
      - -
    * - ``air_ext_sw``
      - number
      - net_radiation is spartacus
-     - :ref:`SPARTACUS inputs <validation-rule-spartacus-inputs-present>`
+     - :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`, :ref:`SPARTACUS inputs <validation-rule-spartacus-inputs-present>`
      - -
    * - ``air_ssa_lw``
      - number: ``>= 0`` and ``<= 1``

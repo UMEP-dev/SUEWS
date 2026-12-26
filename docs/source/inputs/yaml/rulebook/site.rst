@@ -404,7 +404,7 @@ pair is never overwritten. Needs a start date.
 
 All rules in this section are :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`.
 
-.. list-table:: properties.irrigation (5 rules)
+.. list-table:: properties.irrigation (6 rules)
    :header-rows: 1
    :widths: 30 70
    :class: rulebook-table
@@ -417,6 +417,8 @@ All rules in this section are :bdg-danger:`Required; Errors from this rule block
      - Check for explicit nulls that an active scheme reads.
    * - :ref:`Irrigation season window <validation-rule-irrigation>`
      - Validate the irrigation window for sites with modelled irrigation.
+   * - :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
+     - Refuse a negative number where only zero and above has a meaning.
    * - :ref:`Usable irrigation inputs <validation-rule-irrigation-engine-inputs-present>`
      - Refuse irrigation inputs the engine reads that are null or unusable.
    * - :ref:`Water use weekdays <validation-rule-irrigation-weekday-flags>`
@@ -500,6 +502,37 @@ the local warm season.
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`irrigation.season_unusual`, :term:`irrigation.window_incomplete`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.water_use <modelphysics.water_use>`, :input:option:`sites[*].properties.irrigation <siteproperties.irrigation>` (9 settings), :input:option:`model.control.start_time <modelcontrol.start_time>`, :input:option:`sites[*].properties.lat <siteproperties.lat>`
+
+.. _validation-rule-numbers-not-negative:
+
+Numbers that cannot be negative
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``numbers_not_negative``
+
+*Applies when:* always; each number only where the run uses it.
+
+Refuse a negative number where only zero and above has a meaning.
+
+These are conductances, depths, storage capacities, drainage and respiration
+coefficients, population densities, emission factors, profile values and
+fractions. The model does not stop at a negative one: it calculates on and
+gives a wrong result.
+
+- A number that the run does not use is not judged, such as a plant value on a
+  site without that plant, or a snow value without the snow scheme.
+- A profile is judged value by value, and named once.
+- ``-999`` counts as any other negative number.
+- A missing or null value, or one that is no finite number, is left to other
+  checks.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`value.out_of_range`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (53 settings), :input:option:`sites[*].properties.conductance <siteproperties.conductance>` (6 settings), :input:option:`sites[*].properties.vertical_layers.roofs.*.soil_store_capacity <rooflayer.soil_store_capacity>`, :input:option:`sites[*].properties.vertical_layers.walls.*.soil_store_capacity <walllayer.soil_store_capacity>`, :input:option:`sites[*].properties.vertical_layers.walls.*.wall_specular_frac <walllayer.wall_specular_frac>`, :input:option:`sites[*].properties.spartacus.air_ext_lw <spartacusparams.air_ext_lw>`, :input:option:`sites[*].properties.spartacus.air_ext_sw <spartacusparams.air_ext_sw>`, :input:option:`sites[*].properties.snow <siteproperties.snow>` (7 settings), :input:option:`sites[*].properties.irrigation <siteproperties.irrigation>` (8 settings), :input:option:`sites[*].properties.anthropogenic_emissions <siteproperties.anthropogenic_emissions>` (16 settings), :input:option:`sites[*].properties.stebbs.profile_appliance.working_day <tenminuteprofile.working_day>`, :input:option:`sites[*].properties.stebbs.profile_appliance.holiday <tenminuteprofile.holiday>`, :input:option:`sites[*].properties.building_archetype.profile_metabolism.working_day <tenminuteprofile.working_day>`, :input:option:`sites[*].properties.building_archetype.profile_metabolism.holiday <tenminuteprofile.holiday>`
 
 .. _validation-rule-irrigation-engine-inputs-present:
 

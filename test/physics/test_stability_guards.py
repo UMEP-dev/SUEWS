@@ -197,7 +197,7 @@ def test_stability_profile_combinations(method, rsl, sample_config_loaded, sampl
             # gh#1919 (first day started at the run's first step).
             # Full reference refreshed for gh#1953 (shared physical constants)
             # with scripts/suews/gen_w16_most_output.py.
-            # Refreshed the same way for gh#3353 (heat function with a neutral value of 1).
+            # Refreshed the same way for gh#3353 (option 2 with the functions of Dyer 1974).
             path_reference = Path(__file__).resolve().parents[1] / "fixtures" / "w16_most.csv"
             df_expected = pd.read_csv(
                 path_reference, index_col=[0, 1], parse_dates=[1], float_precision="round_trip",
@@ -770,10 +770,10 @@ def test_g00_phi_follows_from_psi_and_falls_with_instability(stability_nonfinite
     assert 0.0 < curve[-1] < 0.05
 
 
-# Heat functions with a neutral value of 1. BH71: Hogstrom (1988), p 77. W16: Dyer (1974)
-# where unstable, as listed by Hogstrom (1988), Table VII; the slope of that table where stable.
+# Heat functions with a neutral value of 1. BH71: Hogstrom (1988), p 77. W16: Dyer (1974),
+# as listed by Hogstrom (1988), Table VII.
 HEAT_PHI = {
-    "W16": (lambda x: (1.0 - 16.0 * x) ** (-1 / 2), lambda x: 1.0 + 4.5 * x),
+    "W16": (lambda x: (1.0 - 16.0 * x) ** (-1 / 2), lambda x: 1.0 + 5.0 * x),
     "B71": (lambda x: (1.0 - 12.0 * x) ** (-1 / 2), lambda x: 1.0 + 7.8 * x),
 }
 # psi_heat_B71 changes form at z/L = 1, so the stable values stay below that.
@@ -790,6 +790,17 @@ def test_heat_psi_is_the_integral_of_a_phi_that_is_one_at_neutral(
     np.testing.assert_allclose(
         _direct_values(stability_nonfinite_probe, f"psi_heat_{scheme}", HEAT_ZETA),
         [_psi_from_phi(unstable if z < 0 else stable, z) for z in HEAT_ZETA],
+        rtol=1e-6, atol=1e-9,
+    )
+
+
+@pytest.mark.core
+def test_w16_momentum_psi_is_the_integral_of_the_dyer_phi(stability_nonfinite_probe):
+    """16 belongs to a neutral heat value of 1, the 15.2 of Hogstrom (1988) to 0.95 (GH#3353)."""
+    unstable = [z for z in HEAT_ZETA if z < 0]
+    np.testing.assert_allclose(
+        _direct_values(stability_nonfinite_probe, "psi_mom_W16", unstable),
+        [_psi_from_phi(lambda x: (1.0 - 16.0 * x) ** (-1 / 4), z) for z in unstable],
         rtol=1e-6, atol=1e-9,
     )
 

@@ -8,7 +8,7 @@ MODULE module_phys_atmmoiststab
    USE, INTRINSIC :: ieee_arithmetic, ONLY: ieee_is_finite, ieee_value, ieee_quiet_nan
    ! scheme codes, under the citation names used in the SELECT CASE blocks below
    USE module_ctrl_const_options, ONLY: &
-      W16 => STABILITY_HOEGSTROM, & ! momentum: Ward et al (2016) based on {unstable: Dyer (1974) modified Hogstrom (1988); and stable: Van Ulden & Holtslag (1985)}; heat: see psi_heat_W16
+      W16 => STABILITY_HOEGSTROM, & ! momentum: {unstable: Dyer (1974); stable: Van Ulden & Holtslag (1985), as in Ward et al (2016)}; heat: Dyer (1974)
       K75 => STABILITY_CAMPBELL_NORMAN, & ! Kondo (1975) adopted by Campbell & Norman eqn 7.26 p 97
       B71 => STABILITY_BUSINGER_HOEGSTROM, & ! Businger et al (1971) modifed  Hogstrom (1988)
       J12 => STABILITY_CHENG_BRUTSAERT ! Cheng and Brutsaert (2005)
@@ -1153,7 +1153,8 @@ CONTAINS
       !     PSYM - stability FUNCTION for momentum
       !Modified by LJ Mar 2010
       !Input: Stability (z-d)/L
-      ! Note: Unstable part corresponds to Dyer (1974) mod. Hogstrom (1988)
+      ! Note: Unstable part corresponds to Dyer (1974), phi = (1 - 16 z/L)**(-1/4). The 15.2 of
+      ! Hogstrom (1988), Table VI, belongs to a neutral heat value of 0.95, see psi_heat_W16.
       ! Note: Stable part corresponds to Van Ulden & Holtslag (1985) p 1206 in original code
 
       ! use mod_k ! Original dependency - removed as not needed in isolated function
@@ -1169,8 +1170,7 @@ CONTAINS
       ELSEIF (ABS(zL) <= neut_limit) THEN
          psym = 0
       ELSEIF (zL < -neut_limit) THEN !Unstable
-         !Dyer (1974)(1-16z/L)**.25' k=0.41  mod. Hogstrom (1988)v15.2
-         X = (1.-(15.2*zl))**0.25
+         X = (1.-(16.*zl))**0.25
          X2 = LOG((1 + (X**2.))/2.)
          PSYM = (2.*LOG((1 + X)/2.)) + X2 - (2.*ATAN(X)) + pi/2.0D0
 
@@ -1191,11 +1191,12 @@ CONTAINS
       ! PSYH - stability function for heat
       !Input: Stability (z-d)/L
       ! Note: Unstable part corresponds to Dyer (1974), phi = (1 - 16 z/L)**(-1/2)
-      ! Note: Stable part corresponds to Dyer (1974) mod. Hogstrom (1988) (implicit else case)
+      ! Note: Stable part corresponds to Dyer (1974), phi = 1 + 5 z/L
       ! The neutral value is 1 and not the 0.95 of Hogstrom (1988), Table VII, because 0.95 would
       ! also multiply LOG(z/z0) in the heat profile, and the callers do not do that (GH#3353).
-      ! With a neutral value of 1, his rescaling gives back the coefficient of 16. It would also
-      ! give a stable slope of 5; the 4.5 is kept, as he keeps the slope of B71 on p 77.
+      ! With a neutral value of 1, his rescaling leaves the coefficients of Dyer as they are:
+      ! 16 for heat and momentum where unstable, and a slope of 5 for heat where stable.
+      ! The von Karman constant (0.41 there, 0.40 here) cancels in z/L and does not change them.
 
       ! use mod_k ! Original dependency - removed as not needed in isolated function
       IMPLICIT NONE
@@ -1211,8 +1212,7 @@ CONTAINS
          x = (1.-16.*zl)**0.5
          PSYH = 2*LOG((1 + x)/2)
       ELSE IF (zL > neut_limit) THEN !Stable
-         ! Dyer (1974)  PSYH=(-5)*ZL        modifed  Hogstrom (1988) (implicit else case)
-         PSYH = (-4.5)*Zl
+         PSYH = (-5.)*Zl
       ELSE
          psyh = invalid_stability_zl('psi_heat_W16', 'non-finite z/L')
       END IF

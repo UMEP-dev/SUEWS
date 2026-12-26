@@ -811,6 +811,7 @@ CONTAINS
       ELSE
          alb_no_tree_bldg = 0.0D0
       END IF
+      albedo_direct = 0D0
       IF (use_sw_direct_albedo) THEN
          albedo_direct = alb_no_tree_bldg*ground_albedo_dir_mult_fact
          ! Where every surface gives exactly 1, the mean can round to just above it.

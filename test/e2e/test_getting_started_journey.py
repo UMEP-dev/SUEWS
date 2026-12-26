@@ -21,7 +21,7 @@ pytestmark = [
 ]
 
 # Reviewed literal block from docs/source/workflow.rst, not generated API code.
-# The tooling test binds this string and its surrounding prose to that guide.
+# test_user_journey_inventory.py compares it with that guide.
 QUICK_START_PYTHON = """from supy import SUEWSSimulation
 
 # Load the packaged sample configuration and forcing data
@@ -73,7 +73,7 @@ assert frame.index.is_unique and frame.columns.is_unique
 assert output.grids == [1], output.grids
 assert "SUEWS" in output.groups
 
-# The pinned sample covers the whole leap year, with right-closed intervals.
+# The packaged sample covers the whole leap year, with right-closed intervals.
 # Do not derive this expectation by copying the returned output's own limits.
 assert sim.config.model.control.tstep == 300
 assert str(sim.config.model.control.start_time) == "2012-01-01"

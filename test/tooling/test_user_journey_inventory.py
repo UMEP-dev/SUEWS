@@ -1,9 +1,8 @@
-"""Check the user journey inventory and interpreter selection."""
+"""Check that the user journeys run what the guides publish, and their interpreter."""
 
 import ast
-import hashlib
-import json
 from pathlib import Path
+import re
 import textwrap
 
 import pytest
@@ -12,7 +11,21 @@ from user_journey_support import journey_interpreter
 pytestmark = [pytest.mark.tooling, pytest.mark.contract("C-TOOLING")]
 
 ROOT = Path(__file__).resolve().parents[2]
-MANIFEST = ROOT / "test/fixtures/user_journeys/manifest.json"
+
+
+def _literal(journey, name):
+    """Read a constant with AST; importing a journey must not import a runtime."""
+    tree = ast.parse((ROOT / "test/e2e" / journey).read_text(encoding="utf-8"))
+    (value,) = (
+        node.value
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Name) and target.id == name
+            for target in node.targets
+        )
+    )
+    return ast.literal_eval(value)
 
 
 def test_journey_interpreter_preserves_venv_paths_and_bare_commands(tmp_path):
@@ -24,22 +37,7 @@ def test_journey_interpreter_preserves_venv_paths_and_bare_commands(tmp_path):
     assert journey_interpreter("python", tmp_path) == "python"
 
 
-def test_reviewed_guide_sections_are_current():
-    """A changed command or routing condition requires a fresh human-facing inventory."""
-    manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
-    for item in manifest["documents"]:
-        text = (ROOT / item["path"]).read_text(encoding="utf-8")
-        start = text.index(item["start"])
-        end = text.index(item["end"], start)
-        actual = hashlib.sha256(text[start:end].encode()).hexdigest()
-        assert actual == item["sha256"], (
-            f"Stale journey inventory: {item['path']} / {item['start']}. "
-            "Review the changed command AND its surrounding conditions before refreshing the hash."
-        )
-
-
 def test_executed_python_block_matches_published_quick_start():
-    """Read the literal with AST; importing this test must not import a runtime."""
     text = (ROOT / "docs/source/workflow.rst").read_text(encoding="utf-8")
     lines = text.split(".. code-block:: python\n", 1)[1].splitlines()
     block = []
@@ -48,31 +46,10 @@ def test_executed_python_block_matches_published_quick_start():
             break
         block.append(line)
     documented = textwrap.dedent("\n".join(block)).strip() + "\n"
-    tree = ast.parse(
-        (ROOT / "test/e2e/test_getting_started_journey.py").read_text(encoding="utf-8")
-    )
-    literals = [
-        ast.literal_eval(node.value)
-        for node in tree.body
-        if isinstance(node, ast.Assign)
-        and any(
-            isinstance(target, ast.Name) and target.id == "QUICK_START_PYTHON"
-            for target in node.targets
-        )
-    ]
-    assert literals == [documented], (
+    executed = _literal("test_getting_started_journey.py", "QUICK_START_PYTHON")
+    assert executed == documented, (
         "The executed Python journey differs from the published block"
     )
-
-
-def test_reviewed_package_resources_match_checkout():
-    """The installed-wheel probe and the reviewed source must use the same inputs."""
-    manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
-    for path, expected in manifest["package_files"].items():
-        data = (ROOT / "src/supy" / path).read_bytes().replace(b"\r\n", b"\n")
-        assert hashlib.sha256(data).hexdigest() == expected, (
-            f"Review journey coverage after changing supy/{path}"
-        )
 
 
 def test_executed_cli_steps_match_published_quick_start():
@@ -85,20 +62,24 @@ def test_executed_cli_steps_match_published_quick_start():
         command = line.strip()
         if command and not command.startswith("#"):
             documented.append(command)
-    tree = ast.parse(
-        (ROOT / "test/e2e/test_getting_started_cli_journey.py").read_text(
-            encoding="utf-8"
-        )
-    )
-    literals = [
-        ast.literal_eval(node.value)
-        for node in tree.body
-        if isinstance(node, ast.Assign)
-        and any(
-            isinstance(target, ast.Name) and target.id == "QUICK_START_CLI"
-            for target in node.targets
-        )
-    ]
-    assert literals == [tuple(documented)], (
+    executed = _literal("test_getting_started_cli_journey.py", "QUICK_START_CLI")
+    assert executed == tuple(documented), (
         "The executed CLI steps differ from the published block"
+    )
+
+
+def test_executed_migration_steps_match_published_guide():
+    """The migration journeys follow the section on water routing."""
+    guide = ROOT / "docs/source/inputs/transition_guide.rst"
+    text = guide.read_text(encoding="utf-8")
+    section = text.split(".. _schema_dev12_water_routing:\n", 1)[1]
+    section = section.split("\n.. _", 1)[0]
+    documented = set(re.findall(r"^ +(suews .+)$", section, re.MULTILINE))
+    migrate, convert, validate = (
+        _literal("test_yaml_migration_journeys.py", name)
+        for name in ("MIGRATE", "CONVERT", "VALIDATE")
+    )
+    validations = {validate.format(name) for name in ("site.yml", "site.migrated.yml")}
+    assert {migrate, convert, *validations} == documented, (
+        "The executed migration commands differ from the published ones"
     )

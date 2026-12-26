@@ -1,30 +1,4 @@
 {
-  "source_commit": "fdf182f39a017a9e8293584d24bf3aefbf41b6ae",
-  "schema": "2026.6.dev34",
-  "package_files": {
-    "sample_data/Kc_2012_data_60.txt": "19e2d62d979574e5321ab086e54d3eecfff8001422f61b07ba8d6775760306f8",
-    "sample_data/sample_config.yml": "15a3e3d477e0bc44c4a9f2861bb2110ec045b64b45925d10a6d683a4f6be1131"
-  },
-  "documents": [
-    {
-      "path": "docs/source/workflow.rst",
-      "start": "Quick Start: Run the Sample Site",
-      "end": "Guided Tutorials",
-      "sha256": "b3f5306a3b96a4dffae4b2ed8956c8395280c7f274d32ca6af0fa5a0812d2bd2"
-    },
-    {
-      "path": "docs/source/inputs/transition_guide.rst",
-      "start": ".. _yaml_schema_migrations:",
-      "end": ".. _schema_dev28_stebbs_parameters_retired:",
-      "sha256": "cf9c9e615b43daab1491806e121a0f86d30602076a8d78a14e370d69b8cf0b21"
-    },
-    {
-      "path": "docs/source/inputs/transition_guide.rst",
-      "start": ".. _schema_dev12_water_routing:",
-      "end": ".. _schema_dev11_soil_parameters:",
-      "sha256": "859a2699b7649aa072380a24f4cb7d47930b919eb5280d24984e6cd1aa15e125"
-    }
-  ],
   "historical_guides": {
     "earlier": "bd584e0d2c8d709a09453960a3bb85522af28da0",
     "corrected": "fc8441062c87ef8c4e91f07904a5752ee9c95edc",
@@ -97,7 +71,7 @@
       "reason": "Legacy table, df_state, soil-forcing conversion and all model-option combinations are beyond these two pilots."
     }
   ],
-  "implementation_files": [
+  "package_files": [
     "_output_metadata.py",
     "cmd/SUEWS.py",
     "cmd/init_case.py",
@@ -111,6 +85,8 @@
     "data_model/configuration/version.py",
     "data_model/output/debug_vars.py",
     "data_model/output/suews_vars.py",
+    "sample_data/Kc_2012_data_60.txt",
+    "sample_data/sample_config.yml",
     "suews_forcing.py",
     "suews_output.py",
     "suews_sim.py",

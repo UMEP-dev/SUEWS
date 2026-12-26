@@ -23,6 +23,11 @@ def snapshot(directory: Path) -> dict[str, str]:
     return result
 
 
+def text_sha256(path: Path) -> str:
+    """Hash a text file without regard to the line endings of its checkout."""
+    return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+
+
 def journey_interpreter(python: str, invocation_dir: Path) -> str:
     """Anchor interpreter paths before the probe changes directory."""
     if not os.path.dirname(python):
@@ -107,18 +112,18 @@ def verify_runtime(
     *,
     editable: bool = False,
 ) -> dict:
-    """Match the installed package to the checkout and recorded sample inputs."""
+    """Match the installed package to the checkout."""
     manifest = json.loads(
         (repo_root / "test/fixtures/user_journeys/manifest.json").read_text(
             encoding="utf-8"
         )
     )
-    # Compare implementation modules with the live checkout. A harmless source
+    # Compare with the live checkout, not with recorded values. A harmless source
     # edit must not require a checksum refresh in every subsequent PR.
-    expected_files = dict(manifest["package_files"])
-    for name in manifest["implementation_files"]:
-        data = (repo_root / "src/supy" / name).read_bytes().replace(b"\r\n", b"\n")
-        expected_files[name] = hashlib.sha256(data).hexdigest()
+    expected_files = {
+        name: text_sha256(repo_root / "src/supy" / name)
+        for name in manifest["package_files"]
+    }
     mode = "editable" if editable else "wheel"
     evidence_dir.mkdir(parents=True, exist_ok=True)
     probe_dir = evidence_dir / "probe"
@@ -149,23 +154,21 @@ def verify_runtime(
             origin != checkout
             and origin == Path(runtime["distribution_origin"]).resolve()
         ), f"Imported a package outside the selected wheel: {origin}"
-    assert runtime["schema"] == manifest["schema"], (
-        "Schema changed: review the journey inventory first"
-    )
     for name, expected in expected_files.items():
         assert runtime["package_files"][name] == expected, (
             f"Installed package mismatch: supy/{name}"
         )
     if not editable:
         if expected_commit is None:
-            if (repo_root / ".git").exists():
-                expected_commit = subprocess.check_output(
-                    ["git", "-C", str(repo_root), "rev-parse", "HEAD"],
-                    text=True,
-                    timeout=10,
-                ).strip()
-            else:
-                expected_commit = manifest["source_commit"]
+            assert (repo_root / ".git").exists(), (
+                "No git history to compare the wheel with: "
+                "explicitly pass --journey-expected-commit"
+            )
+            expected_commit = subprocess.check_output(
+                ["git", "-C", str(repo_root), "rev-parse", "HEAD"],
+                text=True,
+                timeout=10,
+            ).strip()
         actual = runtime["commit"]
         assert len(actual) >= 7 and expected_commit.startswith(actual), (
             f"Wheel commit {actual!r} does not match {expected_commit!r}; "

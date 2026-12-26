@@ -25,6 +25,12 @@ pytestmark = [
 DEV11 = "2026.6.dev11"
 DEV12 = "2026.6.dev12"
 
+# The commands of the section on water routing in transition_guide.rst, which
+# test_user_journey_inventory.py compares with that guide.
+MIGRATE = "suews schema migrate site.yml"
+CONVERT = "suews convert -i site.yml -o site.migrated.yml --from 2026.6.dev11"
+VALIDATE = "suews validate --dry-run {} --format json"
+
 
 def _read(path):
     return yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -44,7 +50,7 @@ def _envelope(result):
 
 def _validate(journey, workspace, path):
     before = journey.snapshot(workspace)
-    args = ["validate", "--dry-run", path.name, "--format", "json"]
+    args = VALIDATE.format(path.name).split()[1:]
     envelope = _envelope(journey.run_cli(args, cwd=workspace))
     result = envelope["data"]
     assert result["is_valid"] is True, envelope
@@ -147,7 +153,7 @@ Path('site.yml').write_bytes(resource.read_bytes())
     assert result.returncode == 0, result.stdout + result.stderr
     source = migration_workspace / "site.yml"
     document = _read(source)
-    # The session preflight pins the sample and schema to the reviewed manifest.
+    # The session preflight compared the sample and the schema with the checkout.
     assert document["schema_version"] == journey.schema_version
     return source, document
 
@@ -207,7 +213,7 @@ class TestYamlMigrationJourneys:
         output = migration_workspace / "site.migrated.yml"
         _write(source, dev11_document)
         before = journey.snapshot(migration_workspace)
-        args = ["schema", "migrate", source.name, "--format", "json"]
+        args = [*MIGRATE.split()[1:], "--format", "json"]
         if target is not None:
             args += ["--target-version", target]
 
@@ -249,10 +255,7 @@ class TestYamlMigrationJourneys:
         _write(source, document)
         before = journey.snapshot(migration_workspace)
 
-        result = journey.run_cli(
-            ["convert", "-i", source.name, "-o", output.name, "--from", DEV11],
-            cwd=migration_workspace,
-        )
+        result = journey.run_cli(CONVERT.split()[1:], cwd=migration_workspace)
         assert result.returncode == 0, result.stdout + result.stderr
         _assert_fresh_copy(before, journey.snapshot(migration_workspace), output.name)
         actual = _read(output)

@@ -1,8 +1,9 @@
-"""The examples that the issues of the validation rules give, one row each.
+"""The examples that belong to the issue of a validation rule, one row each.
 
 ``RULE_CASES`` in ``test_validator_rule_catalogue.py`` holds one site and one value for
 each rule. Here stand the examples of its issue and those that a reader wrote from the
 text of the issue alone: what is changed in the packaged sample, and what the rule says.
+Rules that are older than this table keep their examples in files of their own.
 """
 
 from __future__ import annotations
@@ -23,7 +24,11 @@ pytestmark = [
 
 
 class Example(NamedTuple):
-    """What is changed in the sample, and what the rule reports."""
+    """What is changed in the sample, and what the rule reports.
+
+    It runs with the default settings of ``validate_config``. The first example that
+    names others, or a value that the rule proposes, adds a field for them.
+    """
 
     name: str
     #: Field and new value; ``...`` removes the field. ``sites[1]`` is a copy of the
@@ -31,9 +36,11 @@ class Example(NamedTuple):
     changes: dict[str, Any]
     #: For each finding of the rule: its field, then words that its message holds.
     says: tuple[tuple[str, ...], ...] = ()
-    #: A field that another check must refuse.
+    #: The field or block where other checks find errors; without it there are none.
     refused: str = ""
-    applies: bool = True
+    #: Whether the rule applies to the run; None where the issue says that it does not
+    #: apply to a site.
+    applies: bool | None = True
 
 
 LAND = "sites[0].properties.land_cover"
@@ -117,11 +124,33 @@ EXAMPLES: dict[str, tuple[str, list[Example]]] = {
             Example("three", CARRY),
             Example("one", {**CARRY, **_is(1)}),
             Example("two", {**CARRY, **_is(2)}),
+            Example("plain number", {**CARRY, EQUATION: 4}, (_drains("is 4"),)),
             Example("options of the sample", _is(0), applies=False),
-            Example("with snow", {**CARRY, **SNOW, **_is(0)}, applies=False),
-            Example("no buildings", {**CARRY, **NO_BUILDINGS, **_is(0)}),
+            Example("options of the sample, left out", LEFT_OUT, applies=False),
+            *(
+                Example(
+                    f"with snow, {name}",
+                    {**CARRY, **SNOW, **change},
+                    refused="model.physics",
+                    applies=False,
+                )
+                for name, change in {"zero": _is(0), "left out": LEFT_OUT}.items()
+            ),
+            *(
+                Example(
+                    f"no buildings, {number}",
+                    {**CARRY, **NO_BUILDINGS, **_is(number)},
+                    applies=None,
+                )
+                for number in (0, -999)
+            ),
             Example("EHC alone", {**EHC, **_is(0)}, applies=False),
-            Example("SPARTACUS alone", {**SPARTACUS, **_is(0)}, applies=False),
+            Example(
+                "SPARTACUS alone",
+                {**SPARTACUS, **_is(0)},
+                refused="model.physics.storage_heat",
+                applies=False,
+            ),
             Example(
                 "only the other surfaces lack one",
                 {
@@ -132,7 +161,11 @@ EXAMPLES: dict[str, tuple[str, list[Example]]] = {
             ),
             Example(
                 "coefficients of zero",
-                {**CARRY, **_is(0.0, f"{DRAIN}.drain_coef_1")},
+                {
+                    **CARRY,
+                    **_is(0.0, f"{DRAIN}.drain_coef_1"),
+                    **_is(0.0, f"{DRAIN}.drain_coef_2"),
+                },
             ),
             Example("null", {**CARRY, **_is(None)}, refused=EQUATION),
             Example("no whole number", {**CARRY, **_is(2.5)}, refused=EQUATION),
@@ -164,6 +197,7 @@ EXAMPLES: dict[str, tuple[str, list[Example]]] = {
                 {**CARRY, **_is(0), EQUATION_2: ...},
                 (_drains("is 0"), _drains("is left out, which means 0", EQUATION_2)),
             ),
+            Example("neither site", {**CARRY, **_is(1), **_is(2, EQUATION_2)}),
             Example(
                 "beside another wrong value",
                 {**CARRY, **_is(0), **_is("wet", f"{DRAIN}.store_min")},
@@ -178,18 +212,65 @@ EXAMPLES: dict[str, tuple[str, list[Example]]] = {
             Example("the sample", VG00),
             Example("few buildings", {**VG00, **_cover(paved=0.80, bldgs=0.01)}),
             Example("no buildings", {**VG00, **NO_BUILDINGS}, (_bare(),)),
+            Example("open water", {**VG00, **_only(water=1.0)}, (_bare(),)),
             Example(
-                "open water", {**VG00, **SPARTACUS, **_only(water=1.0)}, (_bare(),)
+                "open water, SPARTACUS",
+                {**VG00, **SPARTACUS, **_only(water=1.0)},
+                (_bare(),),
             ),
             Example("K09", {ROUGHNESS: "K09", **NO_BUILDINGS}, applies=False),
             Example("B82", {ROUGHNESS: "B82", **NO_BUILDINGS}, applies=False),
-            Example("left out", {ROUGHNESS: ..., **NO_BUILDINGS}, applies=False),
-            Example("another code", {ROUGHNESS: 2, **NO_BUILDINGS}, applies=False),
-            Example("its old code", {ROUGHNESS: 3, **NO_BUILDINGS}, (_bare(),)),
+            Example(
+                "left out",
+                {ROUGHNESS: ..., **NO_BUILDINGS},
+                refused=ROUGHNESS,
+                applies=False,
+            ),
+            Example(
+                "another code",
+                {ROUGHNESS: 2, **NO_BUILDINGS},
+                refused=ROUGHNESS,
+                applies=False,
+            ),
+            Example(
+                "its old code",
+                {ROUGHNESS: 3, **_cover(paved=0.81, bldgs=0)},
+                (_bare(),),
+                refused=ROUGHNESS,
+            ),
+            Example(
+                "its old code, two sites with buildings",
+                {ROUGHNESS: 3, **_cover(SECOND, paved=0.80, bldgs=0.01)},
+                refused=ROUGHNESS,
+            ),
             Example("just above 0", {**VG00, **_cover(paved=0.809999, bldgs=1e-6)}),
             Example(
                 "trees only",
                 {**VG00, **_only(dectr=0.50, evetr=0.36, water=0.14)},
+                (_bare(),),
+            ),
+            Example(
+                "mostly vegetated, few buildings",
+                {
+                    **VG00,
+                    **_only(
+                        paved=0.04,
+                        bldgs=0.02,
+                        evetr=0.40,
+                        dectr=0.20,
+                        grass=0.30,
+                        water=0.04,
+                    ),
+                },
+            ),
+            Example(
+                "other schemes",
+                {
+                    **VG00,
+                    **SPARTACUS,
+                    **NO_BUILDINGS,
+                    "model.physics.roughness_length_momentum": "variable",
+                },
                 (_bare(),),
             ),
             Example(
@@ -231,9 +312,12 @@ EXAMPLES: dict[str, tuple[str, list[Example]]] = {
                 "null at the first site",
                 {**VG00, SFR: None, **NO_BUILDINGS_2},
                 (_bare("KCL2"),),
+                refused=LAND,
             ),
-            Example("no block of buildings", {**VG00, f"{LAND}.bldgs": ...}),
-            Example("no fraction", {**VG00, SFR: ...}),
+            Example(
+                "no block of buildings", {**VG00, f"{LAND}.bldgs": ...}, refused=LAND
+            ),
+            Example("no fraction", {**VG00, SFR: ...}, refused=LAND),
         ],
     ),
 }
@@ -253,19 +337,26 @@ def test_a_rule_gives_each_example_its_outcome(rule, severity, example):
     if second:
         site = {**deepcopy(config["sites"][0]), "name": "KCL2", "gridiv": 2}
         config["sites"].append(site)
-    report = validate_config(edit(config, second), mode="public", forcing="off")
+    report = validate_config(
+        edit(config, second), mode="public", forcing="off", science_fixes="suggest"
+    )
 
     found = [i for i in report.issues if rule in {i.rule_id, *i.also_reported_by}]
-    assert len(found) == len(example.says)
-    for path, *words in example.says:
-        assert any(
-            i.yaml_path == path and all(word in i.message for word in words)
-            for i in found
-        ), found
     assert {i.severity for i in found} <= {severity}
+    assert all(i.suggested_value is None and not i.changes for i in found)
+    left = list(found)
+    for path, *words in example.says:
+        at_path = [i for i in left if i.yaml_path == path]
+        said = [i for i in at_path if all(word in i.message for word in words)]
+        assert len(said) == 1, (path, words, left)
+        left.remove(said[0])
+    assert not left
+
+    elsewhere = [i.yaml_path or "" for i in report.errors if i not in found]
+    assert bool(elsewhere) == bool(example.refused), elsewhere
+    assert all(path.startswith(example.refused) for path in elsewhere), elsewhere
     (record,) = [r for r in report.rule_evaluations if r["rule_id"] == rule]
-    assert (record["status"] != "not_applicable") == example.applies
-    refused = [i.yaml_path or "" for i in report.errors]
-    assert (
-        any(path.startswith(example.refused) for path in refused) or not example.refused
-    )
+    held_back = record["status"] == "blocked"
+    assert example.refused or not held_back
+    if example.applies is not None:
+        assert (record["status"] != "not_applicable") == example.applies

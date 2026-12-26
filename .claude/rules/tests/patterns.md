@@ -554,7 +554,7 @@ numbers as text.
   [decision: software maintainer, 2026-12-26]
   [fact: git grep -n "^EXAMPLES: dict" test/unit/test_validator_rule_examples.py]
 - **A new test file** that runs the validator says why a row of these tables is not
-  enough. [decision: software maintainer, 2026-12-26]
+  enough. [decision: software maintainer, 2026-12-22; amended 2026-12-26]
 
 Loading a configuration (`SUEWSConfig`) and handing it to the engine
 (`validate_for_engine`) do not run the whole catalogue, but checks of their own and some

@@ -4,6 +4,7 @@ paths:
   - src/supy/data_model/core/**/*.py
   - .github/ISSUE_TEMPLATE/validation-rule.md
   - test/unit/test_validator_rule_catalogue.py
+  - test/unit/test_validator_rule_examples.py
   - docs/generate_rulebook_rst.py
 ---
 

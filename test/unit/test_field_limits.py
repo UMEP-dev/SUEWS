@@ -153,17 +153,17 @@ def test_smallest_site_area_holds_very_tall_buildings():
     assert _errors(data) == {}
 
 
-@pytest.mark.parametrize("surface", ["dectr", "grass"])
+@pytest.mark.parametrize("surface", ["evetr", "dectr", "grass"])
 @pytest.mark.parametrize(
     ("lai", "facts"),
     [
         (0, ()),
         (20, ()),
         (6, ()),
-        (-1, ("(-1)", "from 0 to 20")),
-        (-0.01, ("(-0.01)", "from 0 to 20")),
-        (20.1, ("(20.1)", "from 0 to 20")),
-        (1e40, ("from 0 to 20",)),
+        (-1, ("got -1", "equal to 0")),
+        (-0.01, ("got -0.01", "equal to 0")),
+        (20.1, ("got 20.1", "equal to 20")),
+        (1e40, ("equal to 20",)),
     ],
 )
 def test_starting_leaf_area(surface, lai, facts):
@@ -184,14 +184,7 @@ def test_negative_starting_leaf_area_with_the_exponents_of_the_sample():
     """The failing example of #3342 as written."""
     data = _sample({})
     data["sites"][0]["initial_states"]["grass"]["lai_id"]["value"] = -1
-    assert "from 0 to 20" in _errors(data)["sites[0].initial_states.grass.lai_id"]
-
-
-@pytest.mark.parametrize(("lai", "limit"), [(-1, "equal to 0"), (20.1, "equal to 20")])
-def test_starting_leaf_area_is_limited_without_cover_too(lai, limit):
-    data = _sample({COVER + "evetr.sfr": 0})
-    data["sites"][0]["initial_states"]["evetr"]["lai_id"] = {"value": lai}
-    assert limit in _errors(data)["sites[0].initial_states.evetr.lai_id"]
+    assert "equal to 0" in _errors(data)["sites[0].initial_states.grass.lai_id"]
 
 
 def test_site_area_is_named_on_the_site_that_is_too_small():

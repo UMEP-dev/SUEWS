@@ -722,11 +722,6 @@ class InitialStateBldgs(SurfaceInitialState):
     _surface_type: Literal[SurfaceType.BLDGS] = SurfaceType.BLDGS
 
 
-#: Limits of a starting leaf area [m2 m-2]: those of ``lai_max``. They catch
-#: typing errors (gh#3342).
-LAI_ID_LIMITS = (0.0, 20.0)
-
-
 class InitialStateVeg(SurfaceInitialState):
     """Extended initial state parameters for vegetated surfaces with LAI and phenology"""
 
@@ -758,8 +753,8 @@ class InitialStateVeg(SurfaceInitialState):
             "display_name": "Initial Leaf Area Index",
         },
         default=1.0,
-        ge=LAI_ID_LIMITS[0],
-        le=LAI_ID_LIMITS[1],
+        ge=0.0,
+        le=20.0,  # as ``lai_max``; catches typing errors (gh#3342)
     )
     gdd_id: FlexibleRefValue(float) = Field(
         description="Growing degree days at the start of the model run",

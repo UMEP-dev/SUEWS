@@ -28,7 +28,7 @@ only: test for ``Mapping`` (``collections.abc``), not for ``dict``.
 
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, fields, replace
-from functools import lru_cache
+from functools import lru_cache, partial
 import logging
 from types import MappingProxyType
 from typing import Any, Literal, Optional
@@ -55,7 +55,7 @@ from ..rules.typed_view import SiteView, TypedConfigView, stebbs_switch as _swit
 from ..read_conditions import absent_field_code, compile_activation_graph
 from ..rules.site_kernels import switch_value_code
 from ..pipeline.document import ConfigPatch, deep_freeze, thaw_copy
-from ..saved_state import name_saved_values, with_saved_states
+from ..saved_state import is_saved_number, name_saved_values, with_saved_states
 from .field_paths import STEBBS_PARAMETER_PATHS, field_paths, property_paths
 from .waiting import WaitsFor, need_part
 
@@ -2722,6 +2722,7 @@ class RulesRegistry:
             self.levels,
             invalid_paths,
             build_model=context.model is None,
+            unlimited=partial(is_saved_number, context=context),
         )
 
     def run_validation_with_records(

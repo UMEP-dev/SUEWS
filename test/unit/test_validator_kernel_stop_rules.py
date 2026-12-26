@@ -532,10 +532,11 @@ _LAI_CASES = _params(
         "lai-id-tiny-below-lai-min",
         {f"{_LAI_ID.format('grass')}.value": 0.001, **_exponents("grass", 0.02, -1.5)},
     ),
+    # The limits of the field refuse it since #3342 (test_field_limits.py).
     Case(
         "lai-id-negative",
         {f"{_LAI_ID.format('grass')}.value": -0.1, **_exponents("grass", 0.02, -1.5)},
-        (_LAI_ID.format("grass"),),
+        status="blocked",
     ),
     Case(
         "lai-id-zero-on-two-of-three-surfaces",

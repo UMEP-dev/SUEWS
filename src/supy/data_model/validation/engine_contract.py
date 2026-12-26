@@ -122,15 +122,28 @@ def _unreadable_intervals(view):
 
 
 def plan_instances(
-    items, view, inspection, metadata, levels, invalid_paths, *, build_model=True
+    items,
+    view,
+    inspection,
+    metadata,
+    levels,
+    invalid_paths,
+    *,
+    build_model=True,
+    unlimited=lambda _path: False,
 ):
-    """Plan before execution, independently of how refused switches are reported."""
+    """Plan before execution, independently of how refused switches are reported.
+
+    A value that the model check refuses holds a rule back, unless *unlimited*
+    says that the limits of the data model do not concern the value at its path.
+    """
     supplied = tuple(invalid_paths)
     model_invalid = ()
     if build_model and (
         levels is None or set(MAIN_PASS_LEVELS).intersection(levels)
     ):
-        _, model_invalid = _build_model(thaw_for_source_view(view.raw))
+        _, refused = _build_model(thaw_for_source_view(view.raw))
+        model_invalid = tuple(path for path in refused if not unlimited(path))
     # The canonical switch keys include those covered by domain-specific
     # errors. Keep the original spelling of any more specific model error.
     switches = (*inspection.switch_errors, *inspection.null_switch_errors)

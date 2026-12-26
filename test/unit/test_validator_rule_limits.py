@@ -1180,7 +1180,7 @@ LIMITS: dict[tuple[str, str, str], dict[str, str]] = {
     },
     ("vegetation_lai_min_positive", "value.out_of_range", "spartacus"): {
         "land_cover.<vegetated>.lai.lai_min": "[0.001, inf)",
-        "initial_states.<vegetated>.lai_id": "[0.001, 20]",
+        "initial_states.<vegetated>.lai_id": "[0.001, inf)",
     },
     ("vertical_layer_dimensions", "value.not_allowed", "spartacus"): {
         "vertical_layers.ndepth": "5..5",

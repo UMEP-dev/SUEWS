@@ -150,11 +150,10 @@ line from argparse on stderr, before anything is read or written.
 Schema version 2 retains the version 1 top-level fields and adds execution,
 resource and warning details. It intentionally changes warning fingerprints
 to hash normalised rather than raw text, so consumers must check
-`schema_version` before interpreting fingerprints. The deterministic consumer
-fixture is `test/fixtures/ci_metrics/schema-v2-xdist.json`.
-Since the api-workers lane, every worker record carries `peak_rss_bytes` (the
-worker process's own peak RSS on Linux, macOS and Windows) and `resources`
-carries `controller_peak_rss_bytes`; both are additive to schema v2.
+`schema_version` before interpreting fingerprints.
+Every worker record also carries `peak_rss_bytes` (the worker process's own peak
+RSS on Linux, macOS and Windows) and `resources` carries
+`controller_peak_rss_bytes`; both are additive to schema v2.
 
 | Field | Meaning |
 |---|---|

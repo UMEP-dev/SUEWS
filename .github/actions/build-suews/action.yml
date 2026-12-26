@@ -311,7 +311,7 @@ runs:
         CIBW_BEFORE_TEST: >-
           python "{package}/scripts/suews/ci_phase_metrics.py" start install
         # Pin the scheduler stack so distribution behaviour cannot drift between
-        # CI runs. Re-benchmark the fixed-worker candidates before updating.
+        # CI runs.
         # hypothesis backs test/physics/test_numerics_properties.py and is
         # pinned to the same version as the dev extra, so a property test sees
         # the same generated inputs locally and on every CI lane. It is

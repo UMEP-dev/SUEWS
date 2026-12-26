@@ -1436,7 +1436,8 @@ def _result_reasons(document: dict[str, Any], reasons: _Reasons) -> None:
         reasons.append(
             f"exit status 5 (no tests) beside {node_count!r} collected tests"
         )
-    # outcomes: the merge adds them.
+    # outcomes: the merge adds them name by name over OUTCOME_NAMES, so a missing
+    # name would fail there and an extra one would be lost.
     outcomes = reasons.field(
         document,
         "result.outcomes",
@@ -1732,6 +1733,7 @@ def validate_lane_document(document: Any) -> list[str]:
             f"a top-level kind ({document['kind']!r:.60}) marks a sidecar, not a "
             "lane document"
         )
+    # schema_version: the merge copies it into the merged document.
     reasons.field(
         document, "schema_version", lambda v: v == SCHEMA_VERSION, str(SCHEMA_VERSION)
     )

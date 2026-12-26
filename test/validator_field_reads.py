@@ -580,11 +580,10 @@ def hold_back_fields(data: dict) -> dict[str, set[str]]:
     for check in RulesRegistry.rules:
         for _, paths in parts_of(RulesRegistry.get_metadata(check), view):
             if isinstance(paths, Need):
-                paths = _sources_of(
-                    compile_activation_graph().ways(
-                        paths.path, apart_from=paths.apart_from
-                    )
+                ways = compile_activation_graph().ways(
+                    paths.path, apart_from=paths.apart_from
                 )
+                paths = (*_sources_of(ways), *paths.looks_at)
             for read in paths:
                 pattern = re.sub(r"^sites(\[\d+\]|\.\d+)", "sites.*", read)
                 fields = _fields_under(pattern)

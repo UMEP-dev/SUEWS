@@ -157,11 +157,13 @@ def per_surface(
 class Need:
     """A part of a check that asks whether the run needs the value at *path*.
 
-    It waits for the wrong values that leave this open, whatever they are.
+    It waits for the wrong values that leave this open, whatever they are, and
+    where the value is needed for a refused one of the *looks_at*.
     """
 
     path: str
     apart_from: tuple[str, ...] = ()
+    looks_at: tuple[str, ...] = ()
 
 
 def need_part(index: int, path: str) -> tuple[int, str]:
@@ -180,6 +182,7 @@ class NeedParts:
     apart_from: tuple[str, ...] = ()
     reported: Callable[[SiteView, str], bool] | None = None
     usable: tuple[str, ...] = ()
+    looks_at: Callable[[SiteView, str], Iterable[str]] | None = None
 
     def __call__(self, view: TypedConfigView) -> Iterator[Part]:
         """Give the parts of the check for every site of *view*."""
@@ -187,7 +190,9 @@ class NeedParts:
             for path in self.needs:
                 if self.reported is None or self.reported(site, path):
                     (place,) = _at_site(site, (path,))
-                    yield need_part(site.index, path), Need(place, self.apart_from)
+                    seen = self.looks_at(site, path) if self.looks_at else ()
+                    need = Need(place, self.apart_from, _at_site(site, seen))
+                    yield need_part(site.index, path), need
             for path in self.usable:
                 yield (site.index, path), _at_site(site, _spellings(path))
 
@@ -198,6 +203,7 @@ def what_decides(
     apart_from: Iterable[str] = (),
     reported: Callable[[SiteView, str], bool] | None = None,
     usable: Iterable[str] = (),
+    looks_at: Callable[[SiteView, str], Iterable[str]] | None = None,
 ) -> NeedParts:
     """Wait for what decides whether the values of *needs* are needed.
 
@@ -216,6 +222,10 @@ def what_decides(
     usable : Iterable of str
         Fields whose number the rule judges once the model takes it. Each is a
         part too, and ``context.is_refused`` says whether it is held back.
+    looks_at : Callable, optional
+        Takes a site and one of *needs*, and gives the fields in which the rule
+        looks for the value. Where the value is needed and one of them, or a
+        block around it, is refused, the part is held back.
 
     Returns
     -------
@@ -223,7 +233,9 @@ def what_decides(
         A value for ``waits_for``. A rule that ``needs`` values and leaves
         ``waits_for`` out has it already.
     """
-    return NeedParts(tuple(needs), tuple(apart_from), reported, tuple(usable))
+    return NeedParts(
+        tuple(needs), tuple(apart_from), reported, tuple(usable), looks_at
+    )
 
 
 def parts_of(rule: RuleMetadata, view: TypedConfigView) -> Iterator[Part]:

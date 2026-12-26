@@ -38,7 +38,7 @@ from ..rules.land_cover_kernels import NON_WATER_SURFACE_NAMES
 from ..rules.typed_view import model_block, model_number, surface_fraction, surface_properties
 from .field_paths import field_paths, property_paths
 from .rules_core import RulesRegistry, ValidationResult
-from .waiting import per_site, water_use_observed
+from .waiting import per_site, water_use_observed, what_decides
 
 _SWITCH = "model.physics.emissions"
 
@@ -429,6 +429,15 @@ _BIOGENIC_INPUTS = (
 )
 
 
+#: The values that :func:`validate_biogenic_co2_inputs` asks for.
+_BIOGENIC_NEEDS = property_paths(
+    "land_cover.<vegetated>.lai.lai_power.{growth_gdd,growth_lai,senescence_lai,"
+    "senescence_sdd}",
+    "land_cover.<vegetated>.{alpha_bio_co2,beta_bio_co2,resp_a,resp_b,"
+    "theta_bio_co2}",
+)
+
+
 @RulesRegistry.add_rule(
     "biogenic_co2_inputs_present",
     title="Biogenic CO2 inputs",
@@ -438,12 +447,8 @@ _BIOGENIC_INPUTS = (
         *field_paths("sites.*.{name,gridiv}", "model.physics.{emissions,laimethod}"),
         *property_paths("land_cover.<vegetated>.sfr"),
     ),
-    needs=property_paths(
-        "land_cover.<vegetated>.lai.lai_power.{growth_gdd,growth_lai,senescence_lai,"
-        "senescence_sdd}",
-        "land_cover.<vegetated>.{alpha_bio_co2,beta_bio_co2,resp_a,resp_b,"
-        "theta_bio_co2}",
-    ),
+    needs=_BIOGENIC_NEEDS,
+    waits_for=what_decides(_BIOGENIC_NEEDS, looks_at=lambda _site, path: (path,)),
     # Some methods need values of a surface without an area too, which this rule
     # does not judge.
     when=lambda view: any(_vegetation(site) for site in view.sites),
@@ -463,10 +468,8 @@ def validate_biogenic_co2_inputs(context):
             for block, table, reader in _BIOGENIC_INPUTS:
                 path = f"land_cover.{name}{block}"
                 values = _section(surface, block[1:]) if block else surface
-                if values is None and (
-                    context.model is None or _section(surface, "lai") is None
-                ):
-                    continue  # another check names the block
+                if values is None and _section(surface, "lai") is None:
+                    continue
                 for field, (_, fix) in table.items():
                     place = f"sites[{site.index}].properties.{path}.{field}"
                     if unwrap_entry(

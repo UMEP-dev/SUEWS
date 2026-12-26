@@ -834,6 +834,65 @@ def test_an_input_waits_only_for_what_can_ask_for_it(case: str) -> None:
     assert (record["status"], record["blocked_by"]) == ("blocked", [_at(waits_for)])
 
 
+RUTTER = _set("model.physics.evapmethod", 1)
+#: A needed value that a rule cannot look at: the rule, the changes and the
+#: refused value or block. None: the rule has judged, and finds nothing.
+OUT_OF_SIGHT: dict[str, tuple[str, list[Change], str | None]] = {
+    "a null block": (
+        CAPACITY,
+        [RUTTER, _set(f"{PAVED}.storage_drain_params", None)],
+        f"{PAVED}.storage_drain_params",
+    ),
+    "a block that is text": (
+        CAPACITY,
+        [RUTTER, _set(f"{PAVED}.storage_drain_params", "bad")],
+        f"{PAVED}.storage_drain_params",
+    ),
+    "a refused value that would stand in": (
+        CAPACITY,
+        [
+            RUTTER,
+            _set(_capacity("paved"), None),
+            _set(f"{PAVED}.storage_drain_params.store_max", "bad"),
+        ],
+        f"{PAVED}.storage_drain_params.store_max",
+    ),
+    "a refused value that need not stand in": (
+        CAPACITY,
+        [RUTTER, _set(f"{PAVED}.storage_drain_params.store_max", "bad")],
+        None,
+    ),
+    "a refused capacity, which is there": (
+        CAPACITY,
+        [RUTTER, _set(_capacity("paved"), "bad")],
+        None,
+    ),
+    "a null block of growth powers": (
+        "biogenic_co2_inputs_present",
+        [_set(f"{GRASS}.lai.lai_power", None)],
+        f"{GRASS}.lai.lai_power",
+    ),
+    "a null option": (
+        "rsl_building_frontal_area",
+        [
+            _set("model.physics.roughness_sublayer", None),
+            _set("land_cover.bldgs.faibldg", None),
+        ],
+        "model.physics.roughness_sublayer",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", OUT_OF_SIGHT)
+def test_a_rule_that_cannot_look_at_a_value_says_so(case: str) -> None:
+    rule_id, changes, refused = OUT_OF_SIGHT[case]
+    report = validate_config(_sample(*changes), forcing="off")
+
+    (record,) = (r for r in report.rule_evaluations if r["rule_id"] == rule_id)
+    expected = ("completed", None) if refused is None else ("blocked", [_at(refused)])
+    assert (record["status"], record.get("blocked_by")) == expected
+
+
 def test_a_refused_drainage_equation_leaves_only_its_capacity_open() -> None:
     """The other values that are left out are still named."""
     drainage = f"{PAVED}.storage_drain_params"

@@ -610,6 +610,8 @@ class ActivationGraph:
         unknown. It matters only where it can change the answer: not in a way
         that a usable value rules out, nor where usable values alone ask for
         the field, nor beside a way that is open for part of the same reasons.
+        Each way is judged alone. So a wrong value also counts where any usable
+        one would lead to the same answer, by different ways or within a sum.
         *apart_from* is as for :meth:`ways`.
         """
         segments = list(_parse_path(path)[0])

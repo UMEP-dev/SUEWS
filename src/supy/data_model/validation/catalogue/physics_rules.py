@@ -762,7 +762,7 @@ _FRONTAL_AREA_INDEX = ("model.physics.frontal_area_index",)
 def _when_rsl_chosen(view: TypedConfigView) -> bool:
     """Guard: ``roughness_sublayer`` is given, as its default asks for nothing."""
     try:
-        return view.physics.read("roughness_sublayer", None) is not None
+        return view.physics.read("roughness_sublayer", ...) is not ...
     except (TypeError, ValueError):
         return True  # what it stands for is open, and the rule waits for that
 

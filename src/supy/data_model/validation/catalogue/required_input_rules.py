@@ -413,6 +413,18 @@ def _capacity_reader(context, site, surface: str) -> str | None:
     return None
 
 
+_CAPACITY = property_paths("land_cover.<surface>.storage_drain_params.store_cap")
+
+
+def _stand_in(site, path: str) -> tuple[str, ...]:
+    """Give the ``store_max`` that stands in where ``store_cap`` is left out."""
+    surface = path.split(".")[-3]
+    block = _section(site.model_surface(surface) or {}, "storage_drain_params")
+    if block and "store_cap" not in _states(block, ("store_cap",)):
+        return ()
+    return (path.replace("store_cap", "store_max"),)
+
+
 @RulesRegistry.add_rule(
     "storage_capacity_present",
     title="Water storage capacity",
@@ -429,7 +441,8 @@ def _capacity_reader(context, site, surface: str) -> str | None:
             "land_cover.<surface>.storage_drain_params.{drain_eq,store_max}",
         ),
     ),
-    needs=property_paths("land_cover.<surface>.storage_drain_params.store_cap"),
+    needs=_CAPACITY,
+    waits_for=what_decides(_CAPACITY, looks_at=_stand_in),
     when_description=(
         "A surface has an area (sfr > 0), and its drain_eq is 1 (not water), "
         "evapmethod is 1, or, for buildings, EHC runs with SPARTACUS."

@@ -572,9 +572,14 @@ def test_the_rutter_scheme_reads_the_capacity_of_every_surface(surface):
     edits = _capacity(surface, 3, None, None)
     path = f"{COVER}.{surface}.storage_drain_params.store_cap"
     assert _errors(sample_with(edits)) == []
-    assert _errors(sample_with({**edits, "model.physics.evapmethod": 1})) == [
-        ("storage_capacity_present", path)
-    ]
+    report = validate_config(
+        sample_with({**edits, "model.physics.evapmethod": 1}), forcing="off"
+    )
+    (error,) = report.errors
+    assert (error.rule_id, error.yaml_path) == ("storage_capacity_present", path)
+    # Water has no drainage equation, and the one of grass is another.
+    assert "evapmethod" in error.message
+    assert "drain_eq" not in error.message
 
 
 def test_a_refused_file_names_what_the_run_needs_too():

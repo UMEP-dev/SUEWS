@@ -184,6 +184,7 @@ def _scope(meta, view, source, invalid):
     blocked = []
     paths = {}
     runnable = False
+    graph = compile_activation_graph()
 
     def wrong(*reads):
         return (
@@ -193,9 +194,10 @@ def _scope(meta, view, source, invalid):
 
     for key, reads in parts_of(meta, view):
         if isinstance(reads, Need):
-            held = compile_activation_graph().left_open_by(
-                source, reads.path, wrong, apart_from=reads.apart_from
-            )
+            path, apart_from = reads.path, reads.apart_from
+            held = graph.left_open_by(source, path, wrong, apart_from=apart_from)
+            if not held and graph.is_required(source, path, apart_from=apart_from):
+                held = wrong(*reads.looks_at)
         else:
             held = wrong(*reads)
         if held:

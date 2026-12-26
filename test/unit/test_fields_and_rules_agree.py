@@ -101,10 +101,6 @@ DIFFERENT: dict[str, tuple[str, str]] = {
         ONE_OF_TWO,
         "evaporation_1",
     ),
-    "land_cover.<vegetated>.{alpha,beta,theta}_bio_co2": (
-        "some methods refuse to run without those of an absent surface, unseen by a rule",
-        "emissions_31",
-    ),
     "land_cover.<land>.soil_field_capacity": (
         "the rule stops at the first fault of a site",
         "matching_soil_layer",

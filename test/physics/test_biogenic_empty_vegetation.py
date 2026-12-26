@@ -31,7 +31,8 @@ def co2_run(sample_config_loaded, sample_data_loaded):
         theta=0.96,
         method=32,
         zero_lai=None,
-        zero_evergreen_coefficients=False,
+        evergreen_coefficients="as sample",
+        evergreen_enhanced_beta=None,
     ):
         config = deepcopy(base)
         config["model"]["physics"]["emissions"] = {"value": method}
@@ -47,9 +48,11 @@ def co2_run(sample_config_loaded, sample_data_loaded):
         if zero_lai is not None:
             for name in ("lai_min", "lai_max"):
                 land[zero_lai]["lai"][name] = {"value": 0.0}
-        if zero_evergreen_coefficients:
+        if evergreen_coefficients != "as sample":
             for name in ("alpha_bio_co2", "beta_bio_co2", "theta_bio_co2"):
-                land["evetr"][name] = {"value": 0.0}
+                land["evetr"][name] = {"value": evergreen_coefficients}
+        if evergreen_enhanced_beta is not None:
+            land["evetr"]["beta_enh_bioco2"] = {"value": evergreen_enhanced_beta}
         simulation = SUEWSSimulation()
         simulation.update_config(config, auto_load_forcing=False)
         simulation.update_forcing(forcing)
@@ -137,13 +140,40 @@ def test_absent_evergreen_lai_preserves_active_grass(
         assert dormant["FcRespi"].gt(0).any()
 
 
+@pytest.mark.parametrize("given", [0.0, None], ids=["zero", "left out"])
 @pytest.mark.parametrize("method", [12, 22])
-def test_absent_evergreen_local_coefficients_do_not_affect_grass(method, co2_run):
+def test_absent_evergreen_local_coefficients_do_not_affect_grass(
+    method, given, co2_run
+):
     reference = carbon_fluxes(co2_run("paved", 0.3, method=method))
     dormant = carbon_fluxes(
-        co2_run("paved", 0.3, method=method, zero_evergreen_coefficients=True)
+        co2_run("paved", 0.3, method=method, evergreen_coefficients=given)
     )
     pd.testing.assert_frame_equal(dormant, reference, check_exact=True)
+
+
+def test_absent_evergreen_coefficients_can_be_left_out(co2_run):
+    """The general method takes them as the -999 of a table file.
+
+    It then uses the enhanced pair of the plants that are present. The pairs
+    differ here, so that a number in place of the -999 would show.
+    """
+
+    def uptake(method, given):
+        return co2_run(
+            "paved",
+            0.3,
+            method=method,
+            evergreen_coefficients=given,
+            evergreen_enhanced_beta=20.0,
+        )
+
+    for method, same_as in ((32, -999.0), (42, "as sample")):
+        left_out = uptake(method, None)
+        assert carbon_fluxes(left_out)["FcPhoto"].ne(0).any()
+        pd.testing.assert_frame_equal(left_out, uptake(method, same_as), check_exact=True)
+    with_values = carbon_fluxes(uptake(32, "as sample"))
+    assert with_values["FcPhoto"].ne(carbon_fluxes(uptake(32, None))["FcPhoto"]).any()
 
 
 @pytest.fixture(scope="module")

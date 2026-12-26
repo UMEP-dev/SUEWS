@@ -1013,9 +1013,9 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - always
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Vegetation albedo limits <validation-rule-vegetation-albedo-range>`
      - :ref:`Seasonal initial LAI and albedo <validation-rule-seasonal-lai-albedo>`, :ref:`Direct-beam albedo multipliers <validation-rule-spartacus-direct-albedo>`, :ref:`Vegetation albedo limits <validation-rule-vegetation-albedo-range>`
-   * - ``grass.beta_bio_co2``
+   * - ``{evetr,dectr,grass}.beta_bio_co2``
      - number
-     - emissions.co2.biogenic is rectangular or bellucco_local, and own sfr > 0; or emissions.co2.biogenic is bellucco_general, and land_cover.evetr.sfr + land_cover.dectr.sfr + own sfr > 0; or emissions.co2.biogenic is conductance
+     - emissions.co2.biogenic is rectangular, bellucco_local, bellucco_general or conductance, and own sfr > 0
      - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``grass.beta_enh_bioco2``
@@ -1023,9 +1023,9 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - emissions.co2.biogenic is bellucco_general, and land_cover.dectr.sfr is 0, and land_cover.evetr.sfr is 0, and land_cover.evetr.sfr + land_cover.dectr.sfr + own sfr > 0, and own sfr > 0
      - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
      - -
-   * - ``grass.alpha_bio_co2``
+   * - ``{evetr,dectr,grass}.alpha_bio_co2``
      - number
-     - emissions.co2.biogenic is rectangular or bellucco_local, and own sfr > 0; or emissions.co2.biogenic is bellucco_general, and land_cover.evetr.sfr + land_cover.dectr.sfr + own sfr > 0
+     - emissions.co2.biogenic is rectangular, bellucco_local or bellucco_general, and own sfr > 0
      - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``grass.alpha_enh_bioco2``
@@ -1043,9 +1043,9 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - emissions.co2.biogenic is rectangular, bellucco_local, bellucco_general or conductance, and land_cover.evetr.sfr + land_cover.dectr.sfr + own sfr > 0.01, and own sfr > 0.005
      - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
      - -
-   * - ``grass.theta_bio_co2``
+   * - ``{evetr,dectr,grass}.theta_bio_co2``
      - number
-     - emissions.co2.biogenic is bellucco_local, and own sfr > 0; or emissions.co2.biogenic is bellucco_general, and land_cover.evetr.sfr + land_cover.dectr.sfr + own sfr > 0
+     - emissions.co2.biogenic is bellucco_local or bellucco_general, and own sfr > 0
      - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``{evetr,dectr,grass}.max_conductance``
@@ -1148,20 +1148,10 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - always
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`
      - :ref:`Canopy for the forced RSL profile <validation-rule-forced-rsl-canopy>`, :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Surface fraction rounding fix <validation-rule-land-cover-fraction-fix>`, :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`, :ref:`Tree frontal area for the MacDonald method <validation-rule-macdonald-tree-frontal-area>`, :ref:`Observed soil moisture coverage <validation-rule-soil-observation-consistency>`
-   * - ``dectr.beta_bio_co2``
-     - number
-     - emissions.co2.biogenic is rectangular or bellucco_local, and own sfr > 0; or emissions.co2.biogenic is bellucco_general, and land_cover.evetr.sfr + own sfr + land_cover.grass.sfr > 0; or emissions.co2.biogenic is conductance
-     - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
-     - -
    * - ``dectr.beta_enh_bioco2``
      - number
      - emissions.co2.biogenic is bellucco_general, and own sfr > 0, and land_cover.evetr.sfr is 0, and land_cover.evetr.sfr + own sfr + land_cover.grass.sfr > 0
      - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
-     - -
-   * - ``dectr.alpha_bio_co2``
-     - number
-     - emissions.co2.biogenic is rectangular or bellucco_local, and own sfr > 0; or emissions.co2.biogenic is bellucco_general, and land_cover.evetr.sfr + own sfr + land_cover.grass.sfr > 0
-     - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``dectr.alpha_enh_bioco2``
      - number
@@ -1177,11 +1167,6 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - number
      - emissions.co2.biogenic is rectangular, bellucco_local, bellucco_general or conductance, and own sfr > 0.005, and land_cover.evetr.sfr + own sfr + land_cover.grass.sfr > 0.01
      - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
-     - -
-   * - ``dectr.theta_bio_co2``
-     - number
-     - emissions.co2.biogenic is bellucco_local, and own sfr > 0; or emissions.co2.biogenic is bellucco_general, and land_cover.evetr.sfr + own sfr + land_cover.grass.sfr > 0
-     - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``dectr.min_res_bioco2``
      - number
@@ -1233,20 +1218,10 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - never
      - :ref:`Water routing between surfaces <validation-rule-water-distribution-routing>`
      - :ref:`Water routing between surfaces <validation-rule-water-distribution-routing>`
-   * - ``evetr.beta_bio_co2``
-     - number
-     - emissions.co2.biogenic is rectangular or bellucco_local, and own sfr > 0; or emissions.co2.biogenic is bellucco_general, and own sfr + land_cover.dectr.sfr + land_cover.grass.sfr > 0; or emissions.co2.biogenic is conductance
-     - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
-     - -
    * - ``evetr.beta_enh_bioco2``
      - number
      - emissions.co2.biogenic is bellucco_general, and own sfr + land_cover.dectr.sfr + land_cover.grass.sfr > 0
      - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
-     - -
-   * - ``evetr.alpha_bio_co2``
-     - number
-     - emissions.co2.biogenic is rectangular or bellucco_local, and own sfr > 0; or emissions.co2.biogenic is bellucco_general, and own sfr + land_cover.dectr.sfr + land_cover.grass.sfr > 0
-     - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``evetr.alpha_enh_bioco2``
      - number
@@ -1262,11 +1237,6 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - number
      - emissions.co2.biogenic is rectangular, bellucco_local, bellucco_general or conductance, and own sfr > 0.005, and own sfr + land_cover.dectr.sfr + land_cover.grass.sfr > 0.01
      - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
-     - -
-   * - ``evetr.theta_bio_co2``
-     - number
-     - emissions.co2.biogenic is bellucco_local, and own sfr > 0; or emissions.co2.biogenic is bellucco_general, and own sfr + land_cover.dectr.sfr + land_cover.grass.sfr > 0
-     - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``evetr.min_res_bioco2``
      - number

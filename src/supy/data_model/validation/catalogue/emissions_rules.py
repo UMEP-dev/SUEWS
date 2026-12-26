@@ -380,11 +380,6 @@ _BIOGENIC_NEEDS = property_paths(
     ),
     needs=_BIOGENIC_NEEDS,
     waits_for=what_decides(_BIOGENIC_NEEDS, looks_at=the_value),
-    # Some methods need values of a surface without an area too, which this rule
-    # does not judge. A fraction that cannot be read leaves that open.
-    when=lambda view: any(
-        _fraction(site, name) != 0 for site in view.sites for name in _VEGETATED
-    ),
     when_description="Vegetation is present and biogenic CO2 or modelled LAI reads its parameters.",
     codes=(
         "field.missing",

@@ -279,6 +279,29 @@ def test_respiration_thresholds(sfr, total_other, read):
     assert not any("dectr" in field for field in fields)
 
 
+@pytest.mark.parametrize(
+    "biogenic,used",
+    [
+        ("rectangular", {"alpha", "beta"}),
+        ("bellucco_local", {"alpha", "beta", "theta"}),
+        ("bellucco_general", {"alpha", "beta", "theta"}),
+        ("conductance", {"beta"}),
+    ],
+)
+def test_light_response_is_asked_for_where_plants_have_an_area(biogenic, used):
+    ctx = _context(
+        {"land_cover": {"grass": {"sfr": 0.3}, "evetr": {"sfr": 0}, "dectr": {"sfr": 0}}},
+        emissions={"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": biogenic}},
+        leaf_area_index="observed",
+    )
+    asked_for = {
+        i.parameter
+        for i in _findings(BIO, ctx)
+        if i.parameter.endswith(("alpha_bio_co2", "beta_bio_co2", "theta_bio_co2"))
+    }
+    assert asked_for == {f"land_cover.grass.{name}_bio_co2" for name in used}
+
+
 def test_lai_power_is_read_whatever_the_emissions():
     results = _findings(
         BIO,

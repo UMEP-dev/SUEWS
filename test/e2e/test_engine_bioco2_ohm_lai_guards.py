@@ -285,8 +285,8 @@ def test_data_model_emits_required_bioco2_ohm_lai_defaults(tmp_path: Path):
             42,
             1,
             None,
-            ("evetr", "beta_bio_co2"),
-            "properties.land_cover.evetr.beta_bio_co2",
+            ("grass", "beta_bio_co2"),
+            "properties.land_cover.grass.beta_bio_co2",
         ),
         (
             12,

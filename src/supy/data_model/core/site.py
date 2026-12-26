@@ -863,27 +863,29 @@ class LAIParams(DataModelBase):
 
 # Biogenic CO2 (emissions methods 11 and above). The family is the code's
 # tens digit: 1 rectangular hyperbola, 2 and 3 Bellucco (local, general),
-# 4 conductance. Light-response parameters are read per present surface in
-# families 1 and 2, on every vegetated surface once any vegetation is present
-# in family 3; respiration wherever vegetation and the surface pass the
-# kernel's single-precision thresholds.
+# 4 conductance. Light-response parameters are read per present surface, the
+# enhanced pair of family 3 once any vegetation is present, and respiration
+# wherever vegetation and the surface pass the kernel's single-precision
+# thresholds.
 _VEG_SFR_SUM = tuple(land_cover_sfr(s) for s in ("evetr", "dectr", "grass"))
 
 
 def _bioco2_read_when(*alternatives: str) -> dict:
     """Read condition of a biogenic CO2 parameter from named alternatives."""
     terms = {
-        "rect_present": [is_in(EMISSIONS, *emissions_family(1)), gt(".sfr", 0.0)],
-        "rect_bellucco_present": [
-            is_in(EMISSIONS, *emissions_family(1, 2)),
+        "any_method": [
+            is_in(EMISSIONS, *emissions_family(1, 2, 3, 4)),
             gt(".sfr", 0.0),
         ],
-        "local_present": [is_in(EMISSIONS, *emissions_family(2)), gt(".sfr", 0.0)],
+        "light_response": [
+            is_in(EMISSIONS, *emissions_family(1, 2, 3)),
+            gt(".sfr", 0.0),
+        ],
+        "bellucco": [is_in(EMISSIONS, *emissions_family(2, 3)), gt(".sfr", 0.0)],
         "general_any_veg": [
             is_in(EMISSIONS, *emissions_family(3)),
             gt(_VEG_SFR_SUM, 0.0),
         ],
-        "conductance": [is_in(EMISSIONS, *emissions_family(4))],
         "respiration": [
             is_in(EMISSIONS, *emissions_family(1, 2, 3, 4)),
             gt(_VEG_SFR_SUM, f32(0.01)),
@@ -914,8 +916,9 @@ def _enhanced_bioco2_fallback(*absent_before: str, surface: str) -> dict:
 
 def _bioco2_extra(unit: str, display_name: str, *alternatives: str) -> dict:
     condition = _bioco2_read_when(*alternatives)
-    # Needed wherever it is read: some methods ask for the values of all three
-    # vegetated surfaces, those without an area included.
+    # Needed wherever it is read. The general method averages the plants with an
+    # area. Whether those without one have values decides only whose enhanced pair
+    # it takes (see above).
     return {
         "unit": unit,
         "display_name": display_name,
@@ -943,7 +946,7 @@ class VegetatedSurfaceProperties(SurfaceProperties):
         default=None,
         description="Light-saturated gross photosynthesis rate of the canopy",
         json_schema_extra=_bioco2_extra(
-            "umol m-2 s-1", "Biogenic CO2 Beta Coefficient", "rect_bellucco_present", "general_any_veg", "conductance"
+            "umol m-2 s-1", "Biogenic CO2 Beta Coefficient", "any_method"
         ),
     )
     beta_enh_bioco2: Optional[FlexibleRefValue(float)] = Field(
@@ -957,7 +960,7 @@ class VegetatedSurfaceProperties(SurfaceProperties):
         default=None,
         description="Mean apparent ecosystem quantum yield (CO2 per photon; initial slope of light-response curve)",
         json_schema_extra=_bioco2_extra(
-            "umol umol-1", "Biogenic CO2 Alpha Coefficient", "rect_bellucco_present", "general_any_veg"
+            "umol umol-1", "Biogenic CO2 Alpha Coefficient", "light_response"
         ),
     )
     alpha_enh_bioco2: Optional[FlexibleRefValue(float)] = Field(
@@ -985,7 +988,7 @@ class VegetatedSurfaceProperties(SurfaceProperties):
         default=None,
         description="Curvature parameter for non-rectangular hyperbola at light saturation",
         json_schema_extra=_bioco2_extra(
-            "1", "Biogenic CO2 Theta Parameter", "local_present", "general_any_veg"
+            "1", "Biogenic CO2 Theta Parameter", "bellucco"
         ),
     )
     max_conductance: FlexibleRefValue(float) = Field(

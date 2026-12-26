@@ -197,6 +197,7 @@ def test_stability_profile_combinations(method, rsl, sample_config_loaded, sampl
             # gh#1919 (first day started at the run's first step).
             # Full reference refreshed for gh#1953 (shared physical constants)
             # with scripts/suews/gen_w16_most_output.py.
+            # Refreshed the same way for gh#3353 (heat function with a neutral value of 1).
             path_reference = Path(__file__).resolve().parents[1] / "fixtures" / "w16_most.csv"
             df_expected = pd.read_csv(
                 path_reference, index_col=[0, 1], parse_dates=[1], float_precision="round_trip",

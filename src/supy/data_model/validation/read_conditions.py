@@ -578,21 +578,26 @@ class ActivationGraph:
             )
         return _evaluate(condition, config, list(segments))
 
-    def needed_by(self, path: str, options: Any = None) -> dict[str, tuple[str, ...]]:
-        """Return what decides each way in which the field at *path* is needed.
+    def needed_by(
+        self, *paths: str, options: Any = None
+    ) -> dict[str, tuple[str, ...]]:
+        """Return what decides each way in which the fields at *paths* are needed.
 
         A field that is needed with one option or with another has two ways, and
         a wrong value in the one does not leave the other open. A way is known by
-        its label, and holds the paths of the values that decide it. *options* is a
-        configuration as for :meth:`is_read`. Where its options alone rule a way
-        out, only they decide, and not the values of its sites.
+        its label, and holds the paths of the values that decide it. Fields with
+        the same label share a way, also where they name different options.
+        *options* is a configuration as for :meth:`is_read`. Where its options
+        alone rule a way out for a field, only they decide, and not the values of
+        its sites.
         """
         found: dict[str, set[str]] = {}
-        for way in self.nodes[pattern_of(path)].presence_condition:
-            by = _sources_of((way,))
-            if options is not None and _ruled_out_by_options(way, options):
-                by = {source for source in by if "*" not in source}
-            found.setdefault(_way_label(way), set()).update(by)
+        for path in paths:
+            for way in self.nodes[pattern_of(path)].presence_condition:
+                by = _sources_of((way,))
+                if options is not None and _ruled_out_by_options(way, options):
+                    by = {source for source in by if "*" not in source}
+                found.setdefault(_way_label(way), set()).update(by)
         return {label: tuple(sorted(by)) for label, by in found.items()}
 
 
@@ -757,6 +762,7 @@ def _way_label(way: tuple) -> str:
 
 
 def _ruled_out_by_options(way: tuple, config: Any) -> bool:
+    """Return whether an option of *config* that can be read excludes *way*."""
     return any(
         _atom_holds(atom, config, []) is False
         for atom in way

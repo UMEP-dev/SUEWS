@@ -445,6 +445,28 @@ CASES: dict[
         ],
         {},
     ),
+    "a fraction that decides about one of two empty values": (
+        (
+            _set(
+                "model.physics.emissions",
+                {
+                    "heat": "J11",
+                    "co2": {"anthropogenic": "detailed", "biogenic": "rectangular"},
+                },
+            ),
+            _set(f"{EVERGREEN}.sfr", "bad"),
+            _set(f"{EVERGREEN}.min_res_bioco2", None),
+            _set(f"{GRASS}.alpha_enh_bioco2", None),
+        ),
+        [],
+        _held(
+            f"{EVERGREEN}.sfr",
+            "active_scheme_nulls",
+            "drainage_blocks_present",
+            "soil_depth_capacity",
+            "vegetation_albedo_range",
+        ),
+    ),
     "a coefficient that evergreens with an area need alone": (
         (
             BIOGENIC,

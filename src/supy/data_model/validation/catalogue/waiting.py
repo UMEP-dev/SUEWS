@@ -48,10 +48,6 @@ _ANY_SITE = "sites.*."
 _LABELS = frozenset({"sites.*.name", "sites.*.gridiv"})
 
 
-def _of_site(path: str) -> bool:
-    return path.startswith(_ANY_SITE)
-
-
 def _at_site(site: SiteView, paths: Iterable[str]) -> tuple[str, ...]:
     """Return *paths* with ``sites.*`` replaced by the place of *site*."""
     return tuple(
@@ -182,13 +178,8 @@ def what_decides(
     needs = tuple(needs)
 
     def ways(site: SiteView, view: TypedConfigView) -> Iterable[Part]:
-        graph = compile_activation_graph()
-        found = {
-            way: by
-            for path in needs
-            for way, by in graph.needed_by(path, options=view.raw).items()
-            if reported is None or reported(site, path)
-        }
+        asked = (path for path in needs if reported is None or reported(site, path))
+        found = compile_activation_graph().needed_by(*asked, options=view.raw)
         return ((way, by) for way, by in found.items() if not set(by) & set(apart_from))
 
     return per_site(ways)

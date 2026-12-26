@@ -8,8 +8,8 @@ Left out of the list are
 - the coefficients of fitted equations, which may be negative (``ie_a``, ``ie_m``,
   ``resp_b``, ``s1``, ``s2``);
 - numbers that a run asks for also where it does not use them, such as the traffic
-  profile and the depths of snow clearing, where a file from old tables holds
-  ``-999``;
+  profile, the depths of snow clearing and the irrigated fraction of a surface;
+  there a file from old tables can hold ``-999``;
 - numbers for which ``-999`` has a meaning: in ``veg_ext`` that the model
   calculates the value, at all hours of an irrigation profile an even one;
 - numbers that the model takes as 0 when they are negative (``min_res_bioco2``,
@@ -74,7 +74,7 @@ def _entries(block: Any, names: Sequence[str], place: str) -> Iterator[tuple[str
 def _negative_numbers(site: SiteView, pattern: str) -> Iterator[tuple[str, list[str]]]:
     """Give each place of *pattern* that holds negative numbers, and these in words."""
     names = pattern.removeprefix("sites.*.properties.").split(".")
-    if names[0] == "land_cover" and not site.surface_sfr(names[1]):
+    if names[0] == "land_cover" and site.surface_sfr(names[1]) == 0:
         # Some CO2 methods ask for the values of all plants, but calculate with those
         # of the plants that have an area. There ``-999`` stands for no value.
         return

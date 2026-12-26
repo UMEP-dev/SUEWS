@@ -714,6 +714,15 @@ SITE_VALUES: dict[str, tuple[list[Change], set[tuple[str, str]], dict[str, str]]
         {(NEGATIVE, "conductance.g_max")},
         {NEGATIVE: "model.physics.snow"},
     ),
+    "a negative number of a surface whose fraction is no number": (
+        [
+            _set("land_cover.grass.sfr", "bad"),
+            _set("land_cover.grass.soil_depth", -350),
+            _set("land_cover.paved.soil_depth", -350),
+        ],
+        {(NEGATIVE, "land_cover.paved.soil_depth")},
+        {NEGATIVE: "land_cover.grass.sfr"},
+    ),
 }
 
 

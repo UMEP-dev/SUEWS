@@ -147,6 +147,14 @@ def test_a_rule_waits_for_paths_it_reads(paths) -> None:
         RuleMetadata("probe", reads=("z", "zz"), waits_for=paths)
 
 
+def test_a_rule_that_needs_values_names_no_options() -> None:
+    """The fields say which options ask for them; a second list could disagree."""
+    needs = ("sites.*.properties.lambda_c",)
+    RuleMetadata("probe", needs=needs)
+    with pytest.raises(ValueError, match="switch_paths"):
+        RuleMetadata("probe", needs=needs, switch_paths=("model.physics.snow",))
+
+
 _READS = property_paths("land_cover.{paved,evetr}.sfr", "z")
 
 

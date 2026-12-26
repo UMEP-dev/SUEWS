@@ -19,7 +19,6 @@ from ..pipeline.document import unwrap_entry
 from ..read_conditions import absent_field_code
 from ..required_fields import (
     BIOGENIC_CO2_REQUIRED,
-    BIOGENIC_CO2_SURFACES,
     LAI_POWER_REQUIRED,
     WATER_USE_MODELLED,
 )
@@ -445,21 +444,6 @@ _BIOGENIC_INPUTS = (
         "land_cover.<vegetated>.{alpha_bio_co2,beta_bio_co2,resp_a,resp_b,"
         "theta_bio_co2}",
     ),
-    waits_for=(
-        *field_paths("model.physics.{emissions,laimethod}"),
-        *property_paths(
-            *(
-                f"land_cover.{surface}.{name}"
-                for surface in BIOGENIC_CO2_SURFACES
-                for name in (
-                    "sfr",
-                    *BIOGENIC_CO2_REQUIRED,
-                    *(f"lai.lai_power.{name}" for name in LAI_POWER_REQUIRED),
-                )
-            )
-        ),
-    ),
-    switch_paths=(_SWITCH, "model.physics.laimethod"),
     # Some methods need values of a surface without an area too, which this rule
     # does not judge.
     when=lambda view: any(_vegetation(site) for site in view.sites),
@@ -479,8 +463,10 @@ def validate_biogenic_co2_inputs(context):
             for block, table, reader in _BIOGENIC_INPUTS:
                 path = f"land_cover.{name}{block}"
                 values = _section(surface, block[1:]) if block else surface
-                if values is None and _section(surface, "lai") is None:
-                    continue
+                if values is None and (
+                    context.model is None or _section(surface, "lai") is None
+                ):
+                    continue  # another check names the block
                 for field, (_, fix) in table.items():
                     place = f"sites[{site.index}].properties.{path}.{field}"
                     if unwrap_entry(

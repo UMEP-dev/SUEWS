@@ -366,6 +366,11 @@ class RuleMetadata:
         object.__setattr__(self, "read_when_paths", tuple(self.read_when_paths))
         object.__setattr__(self, "switch_paths", tuple(self.switch_paths))
         object.__setattr__(self, "codes", codes_tuple)
+        if self.needs and self.switch_paths:
+            raise ValueError(
+                f"Rule {self.rule_id!r}: with needs, switch_paths would let one wrong "
+                "option hold back values that it does not decide about; leave it out"
+            )
         if self.waits_for is not None and not callable(self.waits_for):
             if not isinstance(self.waits_for, tuple) or not all(
                 any(_field_paths_overlap(read, path) for read in self.reads)

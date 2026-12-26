@@ -308,31 +308,6 @@ def test_emission_boolean_contract(path):
     assert not _findings(HEAT, _context(props))
 
 
-@pytest.mark.parametrize("emissions", [0, 12])
-@pytest.mark.parametrize("selector", [999, "unknown"])
-def test_invalid_lai_option_blocks_only_what_needs_it(emissions, selector):
-    from supy.data_model.validation.applicability import decide_rule_applicability
-
-    ctx = _context(
-        {"land_cover": {"grass": {"sfr": 0.5}}},
-        emissions=emissions,
-        leaf_area_index=selector,
-    )
-    invalid_out = {}
-    decision = decide_rule_applicability(
-        RulesRegistry.get_metadata(BIO), ctx.view, invalid_out=invalid_out
-    )
-    assert "model.physics.leaf_area_index" in invalid_out
-    if emissions == 12:
-        assert decision.value == "applies"
-    else:
-        assert decision.value == "unknown"
-        assert decision.blocked_by == ("model.physics.leaf_area_index",)
-    fields = {i.parameter for i in RulesRegistry.rules[BIO](ctx)}
-    assert not any("lai_power" in field for field in fields)
-    assert ("land_cover.grass.alpha_bio_co2" in fields) == (emissions == 12)
-
-
 def test_observed_lai_skips_null_lai_power():
     ctx = _context(
         {

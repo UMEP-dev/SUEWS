@@ -598,10 +598,11 @@ class ActivationGraph:
         its label, and holds the paths of the values that decide it. Fields with
         the same label share a way, also where they name different options.
         *options* is a configuration as for :meth:`is_read`. Where some of its
-        options rule a way out for a field, only they decide. Where the values
-        that a way names are all there, only this way is left, and it hangs on
-        those values. Ways that a value in *apart_from* has a part in are left
-        out.
+        values rule a way out for a field, only they decide, and a value that
+        every way asks for goes before the others. Where the options that a way
+        names are all there, and what else it asks for is asked by every way,
+        only this way is left, and it hangs on those values. Ways that a value
+        in *apart_from* has a part in are left out.
         """
         found: dict[str, set[str]] = {}
         for path in paths:
@@ -611,13 +612,18 @@ class ActivationGraph:
                 for way in self.nodes[pattern].presence_condition
                 if _sources_of((way,)).isdisjoint(apart_from)
             ]
+            shared = tuple(set(ways[0]).intersection(*ways)) if ways else ()
             met = options is not None and [
-                way for way in ways if _options_ask_for(way, options, segments)
+                way for way in ways if _options_ask_for(way, options, segments, shared)
             ]
             for way in met or ways:
                 by = _sources_of((way,))
                 if options is not None and not met:
-                    by = _options_that_exclude(way, options) or by
+                    by = (
+                        _values_that_exclude(shared, options, segments)
+                        or _values_that_exclude(way, options, segments)
+                        or by
+                    )
                 found.setdefault(_way_label(way), set()).update(by)
         return {label: tuple(sorted(by)) for label, by in found.items()}
 
@@ -782,24 +788,31 @@ def _way_label(way: tuple) -> str:
     return " and ".join(sorted(_sources_of((way,)))) or "always"
 
 
-def _options_that_exclude(way: Conjunction, config: Any) -> set[str]:
-    """Return the options that *config* gives a value with which *way* fails."""
+def _values_that_exclude(
+    way: Conjunction, config: Any, segments: list[str]
+) -> set[str]:
+    """Return the values that *config* gives and with which *way* fails."""
     return {
         path
         for atom in way
-        if not any("*" in path for path in atom.paths)
-        and _atom_holds(atom, config, []) is False
+        if _atom_holds(atom, config, segments) is False
         for path in atom.paths
     }
 
 
-def _options_ask_for(way: Conjunction, config: Any, segments: list[str]) -> bool:
-    """Return whether *way* asks for named values alone, and *config* has them all.
+def _options_ask_for(
+    way: Conjunction, config: Any, segments: list[str], shared: Collection[Atom]
+) -> bool:
+    """Return whether *way* holds in *config*, and no other way can matter.
 
-    A number above a limit does not count: it can be too large for its field,
-    and then another way may be the one that holds.
+    A number above a limit does not count, unless the limit is one of the
+    *shared* ones, which every way has: the number can be too large for its
+    field, and then another way may be the one that holds.
     """
-    return all(atom.op == "in" and _atom_holds(atom, config, segments) for atom in way)
+    return any(atom.op == "in" for atom in way) and all(
+        (atom.op == "in" or atom in shared) and _atom_holds(atom, config, segments)
+        for atom in way
+    )
 
 
 def _check_wildcards(nodes: dict[str, FieldNode]) -> None:

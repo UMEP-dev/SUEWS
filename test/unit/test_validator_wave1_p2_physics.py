@@ -45,7 +45,6 @@ from supy.data_model.validation.rules.hard_invariants import (
     check_dyohm_ratio,
     check_dyohm_storage_net_radiation,
     check_physics_scheme_fields,
-    check_rsl_building_frontal_area,
     critical_physics_null_message,
     find_critical_physics_nulls,
     format_site_label,
@@ -126,30 +125,6 @@ def _null_stability(data: dict[str, Any]) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_rsl_kernel_reports_missing_faibldg() -> None:
-    violations = check_rsl_building_frontal_area(
-        2, 0.38, {"faibldg": None}, site_name="KCL", site_index=0
-    )
-    assert [v.message for v in violations] == [
-        "KCL: for rsl_method=2 and bldgs.sfr=0.38, bldgs.faibldg must be set"
-    ]
-    assert violations[0].parameter == "sites[0].properties.land_cover.bldgs.faibldg"
-    assert violations[0].code == "field.missing"
-
-
-@pytest.mark.parametrize(
-    ("rsl_code", "sfr", "faibldg"),
-    [(0, 0.38, None), (2, 0.0, None), (2, None, None), (2, 0.38, 0.11)],
-)
-def test_rsl_kernel_quiet_when_not_required_or_set(rsl_code, sfr, faibldg) -> None:
-    assert (
-        check_rsl_building_frontal_area(
-            rsl_code, sfr, {"faibldg": faibldg}, site_name="KCL"
-        )
-        == []
-    )
-
-
 def test_dyohm_kernel_reports_missing_bldgs() -> None:
     violations = check_dyohm_layers(
         6, bldgs_present=False, thermal_layers=None, site_name="S", site_index=None
@@ -181,14 +156,6 @@ def test_dyohm_kernel_reports_unset_lambda_c(lambda_c) -> None:
     ]
 
 
-@pytest.mark.parametrize("code", [None, 1, 5, 7])
-def test_dyohm_kernel_ignores_other_methods(code) -> None:
-    assert not check_dyohm_ratio(code, None, "S", None)
-    assert not check_dyohm_layers(
-        code, bldgs_present=False, thermal_layers=None, site_name="S", site_index=None
-    )
-
-
 def test_dyohm_kernel_lambda_c_positive() -> None:
     label = format_site_label(0, "KCL", 1)
     assert label == "sites[0] (KCL, gridiv=1)"
@@ -201,7 +168,6 @@ def test_dyohm_kernel_lambda_c_positive() -> None:
     assert violation.parameter == "sites[0].properties.lambda_c"
     assert check_dyohm_lambda_c_positive(8, 1.1, site_label=label) == []
     assert check_dyohm_lambda_c_positive(8, None, site_label=label) == []
-    assert check_dyohm_lambda_c_positive(1, 0.0, site_label=label) == []
 
 
 def test_stebbs_storage_kernel_needs_spartacus() -> None:

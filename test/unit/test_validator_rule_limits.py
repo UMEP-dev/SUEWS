@@ -1357,7 +1357,6 @@ ABOUT_LAND = {
     "drainage_blocks_present",
     "drainage_coefficients",
     "soil_depth_capacity",
-    "storage_capacity_present",
     "surface_inputs_present",
 }
 ABOUT_VEGETATION = {
@@ -1565,7 +1564,11 @@ def test_a_surface_is_judged_from_the_smallest_share_on():
 
 @pytest.mark.parametrize("share", field_paths("land_cover.<land>.sfr"))
 def test_a_rule_applies_from_the_smallest_share_of_its_surfaces_on(share):
-    """``ABOUT_LAND`` and ``ABOUT_VEGETATION`` name the rules that a share switches on."""
+    """``ABOUT_LAND`` and ``ABOUT_VEGETATION`` name the rules that a share switches on.
+
+    The sample chooses the roughness sublayer method that reads the frontal area
+    of buildings, and no scheme that reads a storage capacity.
+    """
     config = _configurations()["sample"]
     water_alone = dict.fromkeys(field_paths("land_cover.<land>.sfr"), 0.0)
     without, with_it = (
@@ -1574,6 +1577,8 @@ def test_a_rule_applies_from_the_smallest_share_of_its_surfaces_on(share):
     )
     vegetated = share in field_paths("land_cover.<vegetated>.sfr")
     expected = ABOUT_LAND | (ABOUT_VEGETATION if vegetated else set())
+    if share == "land_cover.bldgs.sfr":
+        expected |= {"rsl_building_frontal_area"}
     assert (with_it - without, without - with_it) == (expected, set())
 
 

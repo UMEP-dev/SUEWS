@@ -13,11 +13,7 @@ from ...core.profile import (
 )
 from ...core.type import is_finite_real_number, is_non_finite_value
 from ..read_conditions import absent_field_code
-from ..required_fields import (
-    CO2_POINT_SOURCE_METHOD_DIGITS,
-    CO2_POINT_SOURCE_METHOD_FAMILIES,
-    HOURLY_PROFILE_NULL_SLOT_DIGITS,
-)
+from ..required_fields import HOURLY_PROFILE_NULL_SLOT_DIGITS
 from .site_kernels import scalar_value_code
 
 DAYS = ("working_day", "holiday")
@@ -205,14 +201,3 @@ def traffic_basis_error(site, basis):
         "be 1 (traffic rate per area) or 2 (traffic rate per capita) when a "
         "detailed emissions method reads it"
     )
-
-
-def biogenic_family(method):
-    """Return the biogenic family of a supported emissions code."""
-    if (
-        isinstance(method, int)
-        and method // 10 in CO2_POINT_SOURCE_METHOD_FAMILIES
-        and method % 10 in CO2_POINT_SOURCE_METHOD_DIGITS
-    ):
-        return method // 10
-    return None

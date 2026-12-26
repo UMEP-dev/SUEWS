@@ -256,6 +256,40 @@ def test_only_the_options_that_rule_a_way_out_decide_about_it():
     assert [*needed_by("x", options=Root(a=True)).values()] == [("a", "b")]
 
 
+def test_what_every_way_asks_for_decides_first():
+    class Leaf(BaseModel):
+        x: float = 0.0
+
+    class Tile(BaseModel):
+        share: float | None = None
+        x: float = Field(
+            default=0.0,
+            json_schema_extra={
+                "read_when": read_when(
+                    [is_in("a", True), gt(".share", 0.0)],
+                    [is_in("b", True), gt(".share", 0.0)],
+                )
+            },
+        )
+
+    class Root(BaseModel):
+        a: bool | None = None
+        b: bool | None = None
+        tiles: list[Tile] = Field(default_factory=list)
+
+    needed_by = _compile(Root).needed_by
+
+    def decided(share, a, b=None):
+        root = Root(a=a, b=b, tiles=[Tile(share=share)])
+        return {by for by in needed_by("tiles[0].x", options=root).values()}
+
+    # A share of zero rules every way out, whatever the options say.
+    assert decided(0.0, a=False) == decided(0.0, a=True) == {("tiles.*.share",)}
+    # One option asks for the value, so the other makes no difference.
+    assert decided(0.5, a=True) == {("a", "tiles.*.share")}
+    assert decided(None, a=True) == {("a", "tiles.*.share"), ("b", "tiles.*.share")}
+
+
 def test_where_one_way_is_met_only_its_values_decide():
     class Root(BaseModel):
         a: bool | None = None

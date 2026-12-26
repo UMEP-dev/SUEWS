@@ -731,6 +731,120 @@ def _found(report: Any, rule_ids: set[str]) -> set[tuple[str, str]]:
     }
 
 
+def _capacity(surface: str) -> str:
+    return f"land_cover.{surface}.storage_drain_params.store_cap"
+
+
+def _left_empty(*surfaces: str) -> list[Change]:
+    """Leave these surfaces without a storage capacity, under both of its names."""
+    return [
+        _set(path, None)
+        for surface in surfaces
+        for path in (_capacity(surface), _capacity(surface).replace("cap", "max"))
+    ]
+
+
+#: A rule, changes, the value it reports, and what it waits for with the others.
+INPUTS_OF_OPTIONS: dict[str, tuple[str, list[Change], str, str]] = {
+    "leaf growth waits for the leaf area option, respiration does not": (
+        "biogenic_co2_inputs_present",
+        [
+            BIOGENIC,
+            _set("model.physics.leaf_area_index", "bad"),
+            _set(f"{GRASS}.lai.lai_power.growth_lai", None),
+            _set(f"{GRASS}.resp_a", None),
+        ],
+        f"{GRASS}.resp_a",
+        "model.physics.leaf_area_index",
+    ),
+    "respiration waits for the emissions option, leaf growth does not": (
+        "biogenic_co2_inputs_present",
+        [
+            _set("model.physics.emissions", "bad"),
+            _set(f"{GRASS}.lai.lai_power.growth_lai", None),
+            _set(f"{GRASS}.resp_a", None),
+        ],
+        f"{GRASS}.lai.lai_power.growth_lai",
+        "model.physics.emissions",
+    ),
+    "snow coefficients wait for the storage heat option": (
+        "snow_engine_inputs_present",
+        [
+            _set("model.physics.snow", "enabled"),
+            _set("model.physics.storage_heat", "bad"),
+            _set("snow.temperature_rain_snow_threshold", None),
+            _set("snow.ohm_coef.winter_wet.a1", None),
+        ],
+        "snow.temperature_rain_snow_threshold",
+        "model.physics.storage_heat",
+    ),
+    "a capacity that the drainage equation needs waits for no option": (
+        "storage_capacity_present",
+        [
+            _set("model.physics.evapmethod", "bad"),
+            _set("land_cover.bldgs.storage_drain_params.drain_eq", 1),
+            *_left_empty("bldgs", "grass"),
+        ],
+        _capacity("bldgs"),
+        "model.physics.evapmethod",
+    ),
+    "a drainage equation decides about its own surface": (
+        "storage_capacity_present",
+        [
+            _set("land_cover.bldgs.storage_drain_params.drain_eq", 1),
+            _set(f"{PAVED}.storage_drain_params.drain_eq", "bad"),
+            *_left_empty("bldgs", "paved"),
+        ],
+        _capacity("bldgs"),
+        f"{PAVED}.storage_drain_params.drain_eq",
+    ),
+    "a building fraction decides about its own site": (
+        "rsl_building_frontal_area",
+        [
+            _second_site,
+            _set("model.physics.roughness_sublayer", "variable"),
+            _set("land_cover.bldgs.sfr", "bad"),
+            _set("sites[1].properties.land_cover.bldgs.faibldg", None),
+        ],
+        "sites[1].properties.land_cover.bldgs.faibldg",
+        "land_cover.bldgs.sfr",
+    ),
+    "the soil does not wait for the frontal area option": (
+        "surface_inputs_present",
+        [
+            _set("model.physics.frontal_area_index", "bad"),
+            _set(f"{PAVED}.soil_depth", None),
+        ],
+        f"{PAVED}.soil_depth",
+        "model.physics.frontal_area_index",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", INPUTS_OF_OPTIONS)
+def test_an_input_waits_only_for_what_can_ask_for_it(case: str) -> None:
+    rule_id, changes, reported, waits_for = INPUTS_OF_OPTIONS[case]
+    report = validate_config(_sample(*changes), forcing="off")
+
+    assert _found(report, {rule_id}) == {(rule_id, reported)}
+    (record,) = (r for r in report.rule_evaluations if r["rule_id"] == rule_id)
+    assert (record["status"], record["blocked_by"]) == ("blocked", [_at(waits_for)])
+
+
+def test_a_refused_drainage_equation_leaves_only_its_capacity_open() -> None:
+    """The other values that are left out are still named."""
+    drainage = f"{PAVED}.storage_drain_params"
+    changes = [
+        _set(f"{drainage}.drain_eq", "bad"),
+        _set(f"{drainage}.store_cap", ...),
+        _set(f"{drainage}.store_max", ...),
+        _set(f"{PAVED}.soil_depth", ...),
+    ]
+    report = validate_config(_sample(*changes), forcing="off")
+    paths = {issue.yaml_path for issue in report.errors}
+    assert paths == {_at(f"{drainage}.drain_eq"), _at(f"{PAVED}.soil_depth")}
+
+
 IRRIGATION = "irrigation_engine_inputs_present"
 #: An option under an old name, values to leave out, and those that are missed.
 OLD_NAMES: dict[str, tuple[str, str, str, dict[str, Any], set[tuple[str, str]]]] = {

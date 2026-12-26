@@ -1027,18 +1027,6 @@ def _blocking_switches(meta, inspection, extra_errors):
         emissions = "model.physics.emissions"
         if emissions not in blocked_switches or blocked_switches == {emissions}:
             blocked.clear()
-    if blocked and meta.rule_id == "biogenic_co2_inputs_present":
-        lai = "model.physics.laimethod"
-        if blocked_switches == {lai}:
-            from ..core.type import resolve_emissions_code  # ruff: ignore[import-outside-top-level]
-            from .rules.emissions import biogenic_family  # ruff: ignore[import-outside-top-level]
-
-            model = inspection.src_view.get("model")
-            physics = model.get("physics", {}) if isinstance(model, Mapping) else {}
-            if isinstance(physics, Mapping) and biogenic_family(
-                resolve_emissions_code(physics)
-            ) is not None:
-                blocked.clear()
     if blocked and _any_valid_switch_on(meta.rule_id, blocked_switches, inspection):
         blocked.clear()
     return tuple(dict.fromkeys(blocked))

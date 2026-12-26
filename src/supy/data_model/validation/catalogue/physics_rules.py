@@ -32,11 +32,7 @@ from ..core.yaml_helpers import (
 from ..pipeline.document import unwrap_entry
 from ..problem_codes import CHECK_PASSED
 from ..read_conditions import absent_field_code, compile_activation_graph
-from ..required_fields import (
-    DYOHM_BUILDING_LAYERS_REQUIRED,
-    DYOHM_BUILDING_METHODS,
-    RSL_VARIABLE_BLDGS_REQUIRED,
-)
+from ..required_fields import DYOHM_BUILDING_LAYERS_REQUIRED
 from ..rules.advisory import (
     check_building_fai_geometry_advisory,
     check_same_surface_unchecked_advisory,
@@ -44,15 +40,14 @@ from ..rules.advisory import (
 from ..rules.hard_invariants import (
     CRITICAL_PHYSICS_MISSING,
     ROUGHNESS_ELEMENT_FIELDS,
-    RSL_VARIABLE_METHOD,
     SPARTACUS_METHODS,
+    InvariantViolation,
     check_dyohm_lambda_c_positive,
     check_dyohm_layers,
     check_dyohm_ratio,
     check_dyohm_storage_net_radiation,
     check_physics_scheme_fields,
     check_roughness_element_morphology,
-    check_rsl_building_frontal_area,
     check_spartacus_storage_heat,
     check_stebbs_qf_coupling,
     format_site_label,
@@ -65,6 +60,7 @@ from ..rules.typed_view import (
     method_code as _method_code,
     read_field,
     read_list,
+    storage_method,
     stebbs_switch as _switch,
     surface_fraction,
     surface_properties,
@@ -75,7 +71,7 @@ from .rules_core import (
     RulesRegistry,
     ValidationResult,
 )
-from .waiting import null_surface, null_thermal_layers, per_site
+from .waiting import null_thermal_layers, per_site, what_decides
 
 
 def _stebbs_enabled_flag(physics: Mapping) -> bool:
@@ -747,21 +743,6 @@ def validate_model_option_dependencies(context) -> List[ValidationResult]:
     return results
 
 
-_MISSING_KEY = object()
-
-
-def _explicit_physics_code(view: TypedConfigView, key: str) -> int | None:
-    """Return the method code of *key* only when the document sets it.
-
-    The model checks these dependencies only for a value the user gave
-    (``model_fields_set``); an omitted option keeps its default unchecked.
-    Raises ``InvalidFieldValue`` for a value that names no scheme.
-    """
-    if view.physics.read(key, _MISSING_KEY) is _MISSING_KEY:
-        return None
-    return view.physics.code(key)
-
-
 def _site_results(violations, site) -> list[ValidationResult]:
     """Convert kernel violations for one site into catalogue results."""
     return [
@@ -772,9 +753,18 @@ def _site_results(violations, site) -> list[ValidationResult]:
     ]
 
 
-def _when_rsl_variable(view: TypedConfigView) -> bool:
-    """Guard: ``roughness_sublayer`` is set to the variable RSL method (2)."""
-    return _explicit_physics_code(view, "roughness_sublayer") == RSL_VARIABLE_METHOD
+#: The building value that the variable RSL method needs.
+_RSL_INPUTS = property_paths("land_cover.bldgs.faibldg")
+#: ``surface_inputs_present`` reports what this option needs.
+_FRONTAL_AREA_INDEX = ("model.physics.frontal_area_index",)
+
+
+def _when_rsl_chosen(view: TypedConfigView) -> bool:
+    """Guard: ``roughness_sublayer`` is given, as its default asks for nothing."""
+    try:
+        return view.physics.read("roughness_sublayer", None) is not None
+    except (TypeError, ValueError):
+        return True  # what it stands for is open, and the rule waits for that
 
 
 @RulesRegistry.add_rule(
@@ -787,15 +777,10 @@ def _when_rsl_variable(view: TypedConfigView) -> bool:
         *field_paths("sites.*.{name,gridiv}", "model.physics.roughness_sublayer"),
         *property_paths("land_cover.bldgs.sfr"),
     ),
-    judges_alone=property_paths("land_cover.bldgs.faibldg"),
-    waits_for=field_paths(
-        "model.physics.roughness_sublayer",
-        "sites.*.properties.land_cover.bldgs.{sfr,faibldg}",
-    ),
-    reports_itself=null_surface,
+    needs=_RSL_INPUTS,
+    waits_for=what_decides(_RSL_INPUTS, apart_from=_FRONTAL_AREA_INDEX),
     depends_on=("physics_params",),
-    switch_paths=("model.physics.roughness_sublayer",),
-    when=_when_rsl_variable,
+    when=_when_rsl_chosen,
     when_description="roughness_sublayer is variable",
     level="config_runnable",
     codes=(
@@ -828,37 +813,33 @@ def validate_rsl_building_frontal_area(context) -> list[ValidationResult]:
         context.model.model.physics, "model_fields_set", ()
     ):
         return []  # the default of the model, which its user did not choose
-    rsl_code = _explicit_physics_code(view, "roughness_sublayer")
     results: list[ValidationResult] = []
     for site in view.sites:
+        path = f"sites[{site.index}].properties.land_cover.bldgs.faibldg"
         # Omitted and ``{}`` bldgs are model-default surfaces (sfr = 1/7).
         bldgs = site.model_surface("bldgs")
-        if bldgs is None:
+        if bldgs is None or not context.needs(path, apart_from=_FRONTAL_AREA_INDEX):
             continue
-        sfr = surface_fraction(bldgs)
-        if sfr is None:
-            continue
-        violations = check_rsl_building_frontal_area(
-            rsl_code,
-            sfr,
-            {
-                field_name: read_field(
-                    bldgs,
-                    field_name,
-                    default=site.surface_field("bldgs", {}, field_name),
-                ).for_kernel()
-                for field_name in RSL_VARIABLE_BLDGS_REQUIRED
-            },
-            site_name=site.model_name,
-            site_index=site.index,
+        faibldg = read_field(
+            bldgs, "faibldg", default=site.surface_field("bldgs", {}, "faibldg")
         )
-        results.extend(_site_results(violations, site))
+        if faibldg.for_kernel() is not None:
+            continue
+        violation = InvariantViolation(
+            code=absent_field_code("properties.land_cover.bldgs.faibldg"),
+            category="PHYSICS",
+            parameter=path,
+            message=(
+                f"{site.model_name}: for rsl_method=2 and "
+                f"bldgs.sfr={surface_fraction(bldgs)}, bldgs.faibldg must be set"
+            ),
+            suggested_value=(
+                "Set land_cover.bldgs.faibldg, or choose another "
+                "model.physics.roughness_sublayer method"
+            ),
+        )
+        results.extend(_site_results([violation], site))
     return results
-
-
-def _when_building_dyohm(view: TypedConfigView) -> bool:
-    """Guard: ``storage_heat`` is set to a building DyOHM method (6 or 8)."""
-    return _explicit_physics_code(view, "storage_heat") in DYOHM_BUILDING_METHODS
 
 
 def _dyohm_parts(_site, _view):
@@ -895,15 +876,13 @@ def _reports_layers(site, path):
     blocking_class="invariant",
     fix="none",
     reads=field_paths("sites.*.{name,gridiv}", "model.physics.storage_heat"),
-    judges_alone=property_paths(
-        "lambda_c",
-        "land_cover.bldgs.thermal_layers.{dz,k,rho_cp}",
-    ),
+    # The layers of the building go with its area ratio; those that EHC reads are
+    # judged by ehc_facet_inputs_present.
+    needs=property_paths("lambda_c"),
+    judges_alone=property_paths("land_cover.bldgs.thermal_layers.{dz,k,rho_cp}"),
     waits_for=per_site(_dyohm_parts),
     reports_itself=_reports_layers,
     depends_on=("physics_params",),
-    switch_paths=("model.physics.storage_heat",),
-    when=_when_building_dyohm,
     when_description="storage_heat set to building DyOHM (dyohm or dyohm_building)",
     level="config_runnable",
     codes=(
@@ -946,11 +925,13 @@ def validate_dyohm_storage_inputs(context) -> list[ValidationResult]:
     view = getattr(context, "view", None) or TypedConfigView.from_mapping(
         context.yaml_data
     )
-    storage_code = _explicit_physics_code(view, "storage_heat")
+    storage_code = storage_method(view.physics.raw)
     results: list[ValidationResult] = []
     for site in view.sites:
         site_name = site.model_name
-        if read_section(site.raw, "properties").rejected:
+        if read_section(site.raw, "properties").rejected or not context.needs(
+            f"sites[{site.index}].properties.lambda_c"
+        ):
             continue
         violations = []
         readable = tuple(

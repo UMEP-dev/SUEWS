@@ -15,12 +15,10 @@ This module contains:
 
 - The ``*_REQUIRED`` tables, which map a field name to a pair: why it is
   required, and the fix that the annotated YAML suggests.
-- ``RSL_VARIABLE_BLDGS_REQUIRED`` and the ``DYOHM_BUILDING_*`` constants,
-  consumed by the catalogue rules ``rsl_building_frontal_area`` and
+- The ``DYOHM_BUILDING_*`` constants, consumed by the catalogue rule
   ``dyohm_storage_inputs``.
-- ``CO2_POINT_SOURCE_REQUIRED`` and the ``CO2_POINT_SOURCE_METHOD_*``
-  constants, the CO2 point source demanded whenever the emissions method adds
-  it to the CO2 flux.
+- ``CO2_POINT_SOURCE_REQUIRED``, the CO2 point source demanded whenever the
+  emissions method adds it to the CO2 flux.
 - ``CO2_*``, ``HEAT_METABOLISM_SCALARS`` and ``OHM_COEF_*``, the anthropogenic
   CO2 scalars and land-cover OHM coefficients with the methods that read them
   (gh#2309), described in ``DOC_REQUIRED_WHEN``.
@@ -243,11 +241,6 @@ DECIDUOUS_REQUIRED_PROVIDED_FAI: RequirementTable = {
 }
 
 
-# Requirements of the catalogue rule rsl_building_frontal_area: when
-# model.physics.roughness_sublayer is explicitly 2 (VARIABLE), a site with
-# buildings must give these BldgsProperties fields.
-RSL_VARIABLE_BLDGS_REQUIRED: tuple[str, ...] = ("faibldg",)
-
 # Requirements of the catalogue rule dyohm_storage_inputs: the
 # building DyOHM storage-heat methods need the building thermal layers.
 DYOHM_BUILDING_METHODS: tuple[int, ...] = (6, 8)
@@ -266,10 +259,8 @@ BUILDING_PRESENT_SFR_TOL: float = 1e-6
 # Emission methods whose CO2 flux includes the point source: the biogenic
 # families (tens digit 1-4) with a heat method 1-6 (suews_phys_anthro.f95).
 # Methods 0-6 compute it too, but SUEWS_cal_AnthropogenicEmission then
-# discards every CO2 flux for them, so the value has no effect there. Checked
-# by the rule co2_parameters_present (gh#2001).
-CO2_POINT_SOURCE_METHOD_FAMILIES: tuple[int, ...] = (1, 2, 3, 4)
-CO2_POINT_SOURCE_METHOD_DIGITS: tuple[int, ...] = (1, 2, 3, 4, 5, 6)
+# discards every CO2 flux for them, so the value has no effect there. The field
+# says so; the rule co2_parameters_present asks it (gh#2001).
 CO2_POINT_SOURCE_REQUIRED: RequirementTable = {
     "emission_co2_point_source": (
         "CO2 point source is required when the emissions method uses it",

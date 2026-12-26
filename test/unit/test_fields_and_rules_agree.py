@@ -98,7 +98,7 @@ DIFFERENT: dict[str, tuple[str, str]] = {
     ),
     "land_cover.<surface>.storage_drain_params.{store_cap,store_max}": (
         ONE_OF_TWO,
-        "observed",
+        "evaporation_1",
     ),
     "land_cover.<vegetated>.{alpha,beta,theta}_bio_co2": (
         "some methods refuse to run without those of an absent surface, unseen by a rule",

@@ -364,7 +364,7 @@ def test_rsl_cal_prms_rejects_derived_non_finite_scales(
         # Lc = (1 - 0.3)/1e-5*zh = 7e304 m: Lc/L overflows, the bound |L| >= Lc/2 does not
         (1.0e300, 1.0e-5, 0.3, 2.0e-6, 3.5e304),
         (1.0e300, 1.0e-5, 0.3, -2.0e-6, -3.5e304),
-        # Lc is about 1e-21 m: Lc/L underflows to 0, and L is within its bound
+        # Lc is about 1e-20 m: Lc/L underflows to 0, and L is within its bound
         (0.4, 1.0e20, 0.5, 1.0e308, 1.0e308),
     ],
 )

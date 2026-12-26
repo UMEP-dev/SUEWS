@@ -45,15 +45,17 @@ comma-separated files are rejected by the loaders).
 Quick check from the command line:
 
 ```bash
-suews validate --format json config.yml | jq '.warnings, .errors'
+suews validate --format json config.yml | jq '.data.verdict, .warnings, .errors'
 suews inspect --format json config.yml | jq '.data.forcing_summary'
 ```
 
 `suews validate` reads the forcing file and writes a report and an updated YAML
 next to the config. `--dry-run` applies the same rules to the configuration and
-writes nothing, but it checks neither the forcing file, the run period, a saved
-state to continue from nor the installed engine. Its best `data.verdict` is
-therefore `config_runnable`, not `run_ready`. Add `--forcing on` to check these too.
+writes nothing, but it leaves out the forcing file, the run period and the
+installed engine. Its best `data.verdict` is therefore `config_runnable`, not
+`run_ready`. Add `--forcing on` to check these too; where no engine can run, the
+verdict then stays `config_runnable`, and no message says so. A saved state to
+continue from is not checked by this command, but by the run that starts from it.
 
 Run `python .agents/skills/suews/scripts/check_forcing_columns.py <forcing>`
 (or `plugins/suews/skills/suews/scripts/check_forcing_columns.py` when installed
@@ -102,10 +104,10 @@ name; do not name other GIS datasets from memory.
 Two findings are errors and stop the run:
 
 - `forcing.height_below_canopy`: `z` is not above the mean building height
-  (`land_cover.bldgs.bldgh`), not above the canopy height that the roughness
-  sublayer scheme works out from buildings and trees (where that scheme is
-  active), or not above the displacement height by more than the roughness length
-  (where the model computes the two).
+  (`land_cover.bldgs.bldgh`, where the site has buildings), not above the canopy
+  height that the roughness sublayer scheme works out from buildings and trees
+  (where that scheme is active), or not above the displacement height by more than
+  the roughness length (where the model computes the two).
 - `value.wrong_order`: with `roughness_length_momentum: fixed`, `z` is not above
   `zdm_in` by more than `z0m_in`.
 
@@ -123,10 +125,10 @@ Why this bites a fresh user:
   (<factor>* mean building height = <n>)`. Check whether `z` or `bldgh` is wrong;
   if both are right, the forcing may come from inside the roughness sublayer:
   record that in the assumption ledger.
-- A **scenario edit that changes land cover** (e.g. greening) shifts `bldgs.sfr`
-  and with it the lower factor: it rises from 1.5 to 2 when `bldgs.sfr` falls
-  below 0.35, so a `z` without a warning before can give one after. Re-validate
-  after any land-cover change.
+- A **scenario edit that changes land cover** (e.g. greening) can change the
+  outcome for the same `z`. The lower factor rises from 1.5 to 2 when `bldgs.sfr`
+  falls below 0.35, which can bring the warning. More or taller trees raise the
+  canopy height, which can bring the error. Re-validate after any land-cover change.
 - If you raise `z` only to clear validation, it no longer matches the height the
   forcing data represents -- record that in the assumption ledger.
 

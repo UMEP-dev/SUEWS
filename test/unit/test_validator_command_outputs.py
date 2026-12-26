@@ -31,7 +31,7 @@ from typing import Any
 
 from click.testing import CliRunner, Result
 from conftest import resolve_suews_cli_command
-from edited_sample import sample_with
+from edited_sample import in_plain_numbers, sample_with
 import pytest
 from rich.console import Console
 import yaml
@@ -123,15 +123,6 @@ def _escaped(text: str | Path) -> str:
     return str(text).encode("ascii", "backslashreplace").decode("ascii")
 
 
-def _plain(node: Any) -> Any:
-    """Return a part of a configuration without wrappers and references."""
-    if isinstance(node, dict) and "value" in node:
-        return _plain(node["value"])
-    if isinstance(node, dict):
-        return {key: _plain(item) for key, item in node.items() if key != "ref"}
-    return [_plain(item) for item in node] if isinstance(node, list) else node
-
-
 def test_the_updated_file_is_the_same_configuration(source: Path) -> None:
     """Of two sites in plain numbers, with a time step that is a text.
 
@@ -144,13 +135,14 @@ def test_the_updated_file_is_the_same_configuration(source: Path) -> None:
     )
     edits = {"model.control.tstep": "300"}
     edits.update({f"sites[0].{path}": ... for path in left_out})
-    document = _plain(sample_with(edits))
+    document = in_plain_numbers(sample_with(edits))
     document["sites"].append({**copy.deepcopy(document["sites"][0]), "gridiv": 2})
     source.write_text(yaml.safe_dump(document), encoding="utf-8")
     written = source.read_bytes()
 
     result = _validate(source, "--format", "json")
-    assert (result.exit_code, json.loads(result.stdout)["errors"]) == (0, [])
+    answer = json.loads(result.stdout)
+    assert (result.exit_code, answer["status"], answer["errors"]) == (0, "warning", [])
     assert source.read_bytes() == written
     given, updated = (
         SUEWSConfig.from_yaml(path).model_dump(mode="json", exclude={"_yaml_path"})
@@ -201,7 +193,7 @@ def test_the_updated_file_with_the_suggestions_passes_too(
         block, _, name = path.rpartition(".")
         for step in block.split("."):
             site = site[step]
-        assert _plain(site.get(name)) == value
+        assert in_plain_numbers(site.get(name)) == value
     result = _validate(updated, *options, "--format", "json")
     assert (result.exit_code, json.loads(result.stdout)["errors"]) == (0, [])
 
@@ -487,25 +479,44 @@ def test_a_name_that_the_terminal_cannot_show_is_escaped(
     assert "1/2 files valid" in result.stdout
 
 
-@pytest.mark.parametrize(
-    ("options", "looks"),
-    [
-        ("", True),
-        ("--forcing off", False),
-        ("--dry-run", False),
-        ("--dry-run --forcing on", True),
-    ],
-)
-def test_a_command_looks_for_the_forcing_file(
-    source: Path, options: str, looks: bool
+#: Every option that changes what is checked -> what the engine is then asked for.
+ASKED: dict[str, dict[str, object]] = {
+    "": {},
+    "--mode dev": {"mode": "dev"},
+    "--forcing on": {"forcing": "on"},
+    "--forcing off": {"forcing": "off"},
+    "--science-fixes apply": {"science_fixes": "apply"},
+    "--science-fixes off": {"science_fixes": "off"},
+    "--accept a --accept b": {"accept": ("a", "b")},
+    "--stop-on-error": {"continue_on_error": False},
+}
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+@pytest.mark.parametrize("options", ASKED)
+def test_a_command_asks_the_engine_for_what_it_is_told(
+    monkeypatch: pytest.MonkeyPatch, options: str, dry_run: bool
 ) -> None:
-    """Which the sample names, but which does not lie beside this copy of it."""
-    arguments = ["validate", str(source), "--format", "json", *options.split()]
-    result = CliRunner().invoke(cli, arguments)
-    errors = json.loads(result.stdout)["errors"]
-    assert [error["rule_id"] for error in errors] == ["forcing_data"] * looks
-    assert all("Kc_2012_data_60.txt" in error["message"] for error in errors)
-    assert result.exit_code == (1 if looks else 0)
+    """A dry run asks for the same, but looks at the forcing only if told to."""
+    asked = []
+
+    def _ask(source: str, options: engine.ValidationOptions) -> None:
+        asked.append((source, options))
+        raise RuntimeError("asked")
+
+    monkeypatch.setattr(engine, "validate", _ask)
+    words = ["validate", "site.yml", *options.split(), *["--dry-run"] * dry_run]
+    assert str(CliRunner().invoke(cli, words).exception) == "asked"
+    expected = {
+        "mode": "public",
+        "forcing": "off" if dry_run else "on",
+        "science_fixes": "suggest",
+        "accept": (),
+        "continue_on_error": True,
+        "render_document": not dry_run,
+    }
+    expected = engine.ValidationOptions(**{**expected, **ASKED[options]})
+    assert asked == [("site.yml", expected)]
 
 
 @pytest.mark.parametrize(

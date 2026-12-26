@@ -437,7 +437,7 @@ def test_combine_vertical_checks_recomputes_blocks_and_verdict() -> None:
 
 
 def test_invalid_start_time_and_blocked_fix_planners() -> None:
-    """Invalid start_time blocks seasonal planners with invalid_input; a structural error blocks fixes with upstream_failed."""
+    """Invalid start_time blocks seasonal planners with invalid_input; any other error blocks fixes with upstream_failed."""
     bad_start = _sample_dict()
     bad_start["model"]["control"]["start_time"] = "not-a-date"
     rep = validate_config(bad_start, mode="public", forcing="off", science_fixes="suggest")
@@ -447,18 +447,20 @@ def test_invalid_start_time_and_blocked_fix_planners() -> None:
         assert recs[rid]["reason"] == "invalid_input", rid
         assert "model.control.start_time" in (recs[rid].get("blocked_by") or ()), rid
 
-    # A structural error (duplicate gridiv, with no scientific error) suppresses
-    # science_fixes="apply", so an applicable planner is blocked, not completed.
-    dup_gridiv = _sample_dict()
+    # A structural error (duplicate gridiv, with no scientific error) and a
+    # scientific one alone each suppress science_fixes="apply", so an applicable
+    # planner is blocked, not completed.
+    dup_gridiv, no_soil = _sample_dict(), _sample_dict()
     second_site = copy.deepcopy(dup_gridiv["sites"][0])
     second_site["name"] = "Second"
     dup_gridiv["sites"].append(second_site)
-    rec = _records_by_id(
-        validate_config(
-            dup_gridiv, mode="public", forcing="off", science_fixes="apply"
+    no_soil["sites"][0]["properties"]["land_cover"]["paved"]["soil_depth"] = 0
+    for config in (dup_gridiv, no_soil):
+        rep = validate_config(
+            config, mode="public", forcing="off", science_fixes="apply"
         )
-    )["land_cover_fraction_fix"]
-    assert (rec["status"], rec["reason"]) == ("blocked", "upstream_failed")
+        rec = _records_by_id(rep)["land_cover_fraction_fix"]
+        assert (rec["status"], rec["reason"]) == ("blocked", "upstream_failed")
 
 
 def _unique_run_ready(report_or_phases: Any) -> dict[str, dict[str, Any]]:

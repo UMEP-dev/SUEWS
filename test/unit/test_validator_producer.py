@@ -173,6 +173,7 @@ def test_an_interruption_propagates(monkeypatch):
 def test_validate_config_reports_what_validate_reports(tmp_path):
     path = _write(tmp_path / "cfg.yml")
     assert supy.validate_config(path).to_dict() == validate(path).to_dict()
+    assert _outputs(tmp_path) == []
 
 
 # --- validate: the document is rendered only when asked ----------------------

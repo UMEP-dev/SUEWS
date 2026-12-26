@@ -28,7 +28,6 @@ from importlib import import_module
 from importlib.resources import files
 import io
 from itertools import permutations
-import json
 from pathlib import Path
 import pkgutil
 import re
@@ -3581,36 +3580,6 @@ def test_catalogue_codes_metadata_and_ast_coverage() -> None:
     assert adj_issue.rule_id == "land_cover_fraction_fix"
     assert adj_issue.rule_id in catalogue
     assert adj_issue.code in _codes_of(catalogue[adj_issue.rule_id])
-
-    snapshot_path = (
-        repo_root / "test" / "fixtures" / "validator_parity" / "snapshot.json"
-    )
-    snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
-    snapshot_findings = 0
-
-    def _walk_snapshot(obj: Any, loc: str = "") -> None:
-        nonlocal snapshot_findings
-        if isinstance(obj, dict):
-            if "rule_id" in obj and "code" in obj and "severity" in obj:
-                snapshot_findings += 1
-                rid, code, sev = obj["rule_id"], obj["code"], obj["severity"]
-                assert rid in catalogue, (loc, rid, code)
-                assert sev != "PASS", (loc, rid, code)
-                assert code in _codes_of(catalogue[rid]), (loc, rid, code)
-                assert obj.get("category") == catalogue[rid].category, (
-                    loc,
-                    rid,
-                    obj.get("category"),
-                    catalogue[rid].category,
-                )
-            for key, val in obj.items():
-                _walk_snapshot(val, f"{loc}.{key}" if loc else str(key))
-        elif isinstance(obj, list):
-            for idx, val in enumerate(obj):
-                _walk_snapshot(val, f"{loc}[{idx}]")
-
-    _walk_snapshot(snapshot)
-    assert snapshot_findings > 0
 
 
 def test_critical_physics_nulls_and_sum_kernel_fire_in_consistency_kernel() -> None:

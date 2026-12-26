@@ -1669,10 +1669,11 @@ def test_messages_name_the_heights_and_the_missing_canopy() -> None:
         for i in heights.errors
         if i.rule_id == "forcing_height_above_roughness"
     ]
-    assert "22.5" in message
-    assert "zdm_in" in message and "21" in message
-    assert "z0m_in" in message and "(2" in message
-    assert "must exceed 2.002" in message
+    assert message == (
+        "KCL: forcing height z (22.5) must lie above the displacement height "
+        "zdm_in (21.0) by more than the roughness length z0m_in (2.0); "
+        "z - zdm_in is 1.5 and must exceed 2.002"
+    )
 
     canopy = _edited({_RSL: "hf08", **_NO_CANOPY})
     report = supy.validate_config(canopy, mode="public", forcing="off")

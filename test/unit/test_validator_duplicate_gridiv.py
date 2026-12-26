@@ -101,6 +101,7 @@ def test_a_shared_number_is_reported_beside_other_errors(
         "site_gridiv_unique",
         "forcing_data",
     ]
+    assert report.errors[-2].verdict == "needs_input"
 
 
 @pytest.mark.parametrize(

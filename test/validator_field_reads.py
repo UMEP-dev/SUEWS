@@ -17,6 +17,7 @@ from contextlib import ExitStack, contextmanager, suppress
 from copy import deepcopy
 from dataclasses import dataclass
 from functools import cache
+from importlib.resources import files
 from pathlib import Path
 import re
 import sys
@@ -24,13 +25,9 @@ from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 
+from edited_sample import sample_with
 from pydantic import BaseModel
-from validator_parity_corpus import (
-    RELEASE_DIR,
-    SAMPLE_CASES,
-    _load_sample,
-    _sample_dir,
-)
+from validator_parity_corpus import RELEASE_DIR, SAMPLE_CASES, sample_case
 import yaml
 
 from supy.data_model.core.config import SUEWSConfig
@@ -390,14 +387,9 @@ SCHEMES: dict[str, dict[str, int]] = {
 _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 
-@cache
-def _sample() -> dict:
-    return _load_sample()
-
-
 def _scheme_config(name: str) -> dict:
     """Return the sample with one row of ``SCHEMES`` and what those options need."""
-    config = deepcopy(_sample())
+    config = sample_with({})
     control, physics = config["model"]["control"], config["model"]["physics"]
     properties = config["sites"][0]["properties"]
     for option, code in SCHEMES[name].items():
@@ -460,10 +452,7 @@ def _scheme_config(name: str) -> dict:
 def configurations() -> dict[str, dict]:
     """Return the parity corpus and one configuration for each of ``SCHEMES``."""
     configs = {name: _scheme_config(name) for name in SCHEMES}
-    for name, mutate in SAMPLE_CASES.items():
-        configs[name] = deepcopy(_sample())
-        if mutate is not None:
-            mutate(configs[name])
+    configs |= {name: sample_case(name) for name in SAMPLE_CASES}
     for path in sorted(RELEASE_DIR.glob("*.yml")):
         configs[path.stem] = yaml.load(
             path.read_text(encoding="utf-8"), Loader=_YAML_LOADER
@@ -518,14 +507,14 @@ def _recorded_context(
     return context
 
 
-def _plain_context(data: dict) -> ValidationContext:
+def plain_context(data: dict) -> ValidationContext:
     start = str(data["model"]["control"].get("start_time") or "2012-01-01")[:10]
     return ValidationContext(
         yaml_data=data, start_date=start, model_year=int(start[:4])
     )
 
 
-def _applying_rules(context: ValidationContext) -> list[RuleMetadata]:
+def applying_rules(context: ValidationContext) -> list[RuleMetadata]:
     inspection = applicability.inspect_switches(context.view.raw)
     applying = []
     for rule_id in RulesRegistry.rules:
@@ -551,9 +540,9 @@ def _run_registered_rules(
 
 def reported(data: dict) -> set[tuple[str, str, str]]:
     """Return the rule, the schema path and the code of every registered finding."""
-    context = _plain_context(data)
+    context = plain_context(data)
     found = set()
-    for meta in _applying_rules(context):
+    for meta in applying_rules(context):
         for result in RulesRegistry.rules[meta.rule_id](context):
             path = public_yaml_path(
                 result.path or result.parameter, site_index=result.site_index
@@ -588,7 +577,7 @@ def _is_old_name(path: str) -> bool:
 
 def hold_back_fields(data: dict) -> dict[str, set[str]]:
     """Return, per registered check, the schema fields whose wrong value holds it back."""
-    view = _plain_context(data).view
+    view = plain_context(data).view
     held: dict[str, set[str]] = defaultdict(set)
     for check in RulesRegistry.rules:
         for _, paths in parts_of(RulesRegistry.get_metadata(check), view):
@@ -724,10 +713,10 @@ def _run_model_checks(model: SUEWSConfig, recorder: _Recorder) -> None:
 
 def _run_forcing_checks(recorder: _Recorder) -> None:
     """Run the two forcing checks on the sample and its forcing file."""
-    config = deepcopy(_sample())
+    config = sample_with({})
     data = normalise.normalise_config(config).data
     model = SUEWSConfig.from_dict(config)
-    path = Path(str(_sample_dir() / "sample_config.yml"))
+    path = Path(str(files("supy") / "sample_data" / "sample_config.yml"))
     with _recording(recorder), _recording_model(model, recorder):
         document_copy = _Recorded(data, "", recorder)
         with recorder.running("forcing_data"):
@@ -769,8 +758,8 @@ def observe(configs: Mapping[str, dict]) -> Observed:
     recorder = _Recorder()
     for config in configs.values():
         data = normalise.normalise_config(config).data
-        context = _plain_context(data)
-        applying = _applying_rules(context)
+        context = plain_context(data)
+        applying = applying_rules(context)
         context = _recorded_context(context, recorder)
         _run_registered_rules(context, applying, recorder)
         _run_raw_checks(data, context, recorder)

@@ -1,24 +1,24 @@
-"""Parity guard for the validator restructuring: ``validate_config`` profiles.
+"""Each case of the corpus has the verdict and the problems of the snapshot.
 
-Each corpus case in ``validator_parity_corpus`` is validated through the
-``validate_config`` profiles and compared with the committed snapshot. These
-profiles need no compiled code; the ``suews validate`` profiles, whose
-run-readiness checks probe the compiled backend, are compared in
-``test/native/test_validator_parity_cli.py``. A difference is either a
-regression or an intended change; intended changes regenerate the snapshot
-with ``python test/validator_parity_corpus.py --write`` and list each
-difference in the pull request.
+What a difference means and how to write the snapshot again is said in
+``validator_parity_corpus``. ``test/native/test_validator_parity_cli.py`` holds the
+command against the same records.
 """
 
 from __future__ import annotations
 
 import pytest
 from validator_parity_corpus import (
-    PROFILES,
-    case_names,
-    diff_snapshots,
+    CASES,
+    differences,
     load_snapshot,
-    snapshot_case,
+    record_of,
+    reports_of,
+)
+
+from supy.data_model.validation.catalogue.rules_core import (
+    SHARED_EXECUTION_CODES,
+    RulesRegistry,
 )
 
 pytestmark = [
@@ -28,24 +28,20 @@ pytestmark = [
     pytest.mark.contract("C-VALID"),
 ]
 
-_SNAPSHOT = load_snapshot()
+
+@pytest.mark.parametrize("case", CASES)
+def test_the_library_finds_what_the_snapshot_says(case: str) -> None:
+    catalogue = RulesRegistry.catalogue()
+    reports = reports_of(case)
+
+    lines = differences(case, {way: record_of(reports[way]) for way in reports})
+
+    assert not lines, "\n".join(lines)
+    for finding in (row for report in reports.values() for row in report["findings"]):
+        rule = catalogue[finding["rule_id"]]
+        assert finding["code"] in SHARED_EXECUTION_CODES.union(rule.codes), finding
+        assert finding["category"] == rule.category, finding
 
 
-@pytest.mark.parametrize("case", case_names())
-def test_validator_output_matches_snapshot(case: str) -> None:
-    """``validate_config`` verdict and issues for *case* match the snapshot."""
-    # ARRANGE
-    recorded = _SNAPSHOT.get(case, {})
-    expected = {case: {name: recorded.get(name) for name in PROFILES}}
-
-    # ACT
-    actual = {case: snapshot_case(case, cli=False)}
-
-    # ASSERT
-    differences = diff_snapshots(expected, actual)
-    assert not differences, "\n".join(differences)
-
-
-def test_snapshot_covers_every_case() -> None:
-    """The committed snapshot holds exactly the corpus cases."""
-    assert sorted(_SNAPSHOT) == sorted(case_names())
+def test_the_snapshot_holds_each_case_and_no_other() -> None:
+    assert sorted(load_snapshot()) == sorted(CASES)

@@ -20,9 +20,9 @@ from typing import Any
 from edited_sample import edit, place
 import pytest
 from validator_field_reads import (
-    _applying_rules,  # ruff: ignore[import-private-name]
-    _plain_context,  # ruff: ignore[import-private-name]
+    applying_rules,
     configurations,
+    plain_context,
 )
 
 from supy.data_model.validation.catalogue.field_paths import field_paths
@@ -1033,7 +1033,10 @@ LIMITS: dict[tuple[str, str, str], dict[str, str]] = {
         "land_cover.grass.sfr": "(0, inf)",
     },
     ("soil_observation_consistency", "soil_observation.inconsistent", "two_sites"): {
+        "soil_observation.layer_depth": "[~0.3499998, ~0.3500010]",
+        "land_cover.grass.soil_depth": "[~349.9999820, ~350.0000180]",
         "land_cover.grass.soil_store_capacity": "[~149.9999910, ~150.0000090]",
+        "land_cover.grass.soil_field_capacity": "[~0.4999999743, ~0.5000000257]",
     },
     ("spartacus_direct_albedo", "value.out_of_range", "bright_water"): {
         "land_cover.water.sfr": "(-inf, 1e-12]",
@@ -1369,13 +1372,11 @@ ABOUT_VEGETATION = {
 #: Configurations in which the limits of a surface depend on its share.
 SHARE_DECIDES = {
     "always_leafy_trees",
-    "canopy_closing_in_summer",
     "leafy_trees",
     "low_sensor",
     "no_enhancement_on_grass",
     "no_vegetation",
     "one_building",
-    "strong_beam_on_grass",
     "strong_beam_without_ground",
     "two_sites",
 }
@@ -1403,9 +1404,13 @@ def _configurations() -> dict[str, dict[str, Any]]:
         config = configs[name] = deepcopy(configs[base])
         for pattern, value in changes.items():
             edit(config, {_whole(field): value for field in field_paths(pattern)})
-    # A site and its twin: some values have to be the same at all sites.
+    # A site and its twin: some values have to be the same at all sites. The layer of
+    # the twin is a little deeper, as far as its own soil allows, so that the layer of
+    # the first site cannot be as shallow as its own soil would allow.
     twins = configs["two_sites"] = deepcopy(configs["matching_soil_layer"])
-    twins["sites"].append(deepcopy(twins["sites"][0]))
+    twin = deepcopy(twins["sites"][0])
+    twin["properties"]["soil_observation"]["layer_depth"] = 0.3500008
+    twins["sites"].append(twin)
     return configs
 
 
@@ -1467,7 +1472,7 @@ def _part(config: dict[str, Any], part: str) -> tuple[Callable[[float], bool], l
 def _context(config: dict[str, Any], changes: dict[str, Any]) -> ValidationContext:
     """Return what a rule is given for *config* with *changes*."""
     changed = {_whole(field): number for field, number in changes.items()}
-    return _plain_context(edit(deepcopy(config), changed))
+    return plain_context(edit(deepcopy(config), changed))
 
 
 def _codes(rule: str, config: dict[str, Any], changes: dict[str, Any]) -> set[str]:
@@ -1513,7 +1518,7 @@ def test_a_rule_allows_the_numbers_of_its_table(rule, code, name):
 
 
 def _refused_on_surfaces() -> Iterator[tuple[str, str, str, str, float | None]]:
-    """Yield a field for each surface of a pattern, with a value that its rule refuses."""
+    """Yield each field of a surface that a rule judges, with a value that it refuses."""
     for key, field in NEEDED.items():
         yield *key, field, None
     for (rule, code, name), limits in LIMITS.items():
@@ -1521,13 +1526,10 @@ def _refused_on_surfaces() -> Iterator[tuple[str, str, str, str, float | None]]:
             continue
         config = _configurations()[name]
         for pattern, allowed in limits.items():
-            first: dict[str, str] = {}
-            for field in field_paths(pattern):
-                if match := SURFACE_FIELD.match(field):
-                    first.setdefault(match[1], field)
-            if first:
+            fields = [f for f in field_paths(pattern) if SURFACE_FIELD.match(f)]
+            if fields:
                 *_, refused = (x for x, ok in _tries_of(config, allowed) if not ok)
-                for field in first.values():
+                for field in fields:
                     yield rule, code, name, field, refused
 
 
@@ -1566,7 +1568,7 @@ def test_a_rule_applies_from_the_smallest_share_of_its_surfaces_on(share):
     config = _configurations()["sample"]
     water_alone = dict.fromkeys(field_paths("land_cover.<land>.sfr"), 0.0)
     without, with_it = (
-        {meta.rule_id for meta in _applying_rules(_context(config, changes))}
+        {meta.rule_id for meta in applying_rules(_context(config, changes))}
         for changes in (water_alone, {**water_alone, share: 1e-9})
     )
     vegetated = share in field_paths("land_cover.<vegetated>.sfr")

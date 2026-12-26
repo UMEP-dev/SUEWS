@@ -1061,17 +1061,10 @@ def test_stebbs_heat_requires_coupled_buildings(
     [
         ((7, 7, 1, 1003), []),
         ((2, 1, 0, 3), []),
-        ((7, 1, 1, 1003), [("scheme.incompatible", "emissions-storageheatmethod")]),
-        ((7, 7, 0, 1003), [("scheme.incompatible", "emissions-stebbsmethod")]),
-        ((7, 7, 1, 3), [("scheme.incompatible", "emissions-netradiationmethod")]),
-        (
-            (7, 1, 0, 3),
-            [
-                ("scheme.incompatible", "emissions-storageheatmethod"),
-                ("scheme.incompatible", "emissions-stebbsmethod"),
-                ("scheme.incompatible", "emissions-netradiationmethod"),
-            ],
-        ),
+        ((7, 1, 1, 1003), ["storage_heat"]),
+        ((7, 7, 0, 1003), ["stebbs.enabled"]),
+        ((7, 7, 1, 3), ["net_radiation"]),
+        ((7, 1, 0, 3), ["storage_heat", "stebbs.enabled", "net_radiation"]),
     ],
 )
 def test_stebbs_qf_kernel_matches_phase_b_option_dependencies(codes, expected):
@@ -1080,7 +1073,9 @@ def test_stebbs_qf_kernel_matches_phase_b_option_dependencies(codes, expected):
     violations = check_stebbs_qf_coupling(
         emissions, storage_heat, stebbs, net_radiation
     )
-    assert [(v.code, v.parameter) for v in violations] == expected
+    assert [(v.code, v.path) for v in violations] == [
+        ("scheme.incompatible", f"model.physics.{option}") for option in expected
+    ]
 
     ctx = ValidationContext(
         yaml_data={

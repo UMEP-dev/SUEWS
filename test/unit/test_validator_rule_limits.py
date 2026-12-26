@@ -1101,6 +1101,26 @@ LIMITS: dict[tuple[str, str, str], dict[str, str]] = {
         "spartacus.ground_albedo_dir_mult_fact": "[0, inf)",
         "spartacus.n_stream_{lw,sw}_{urban,forest}": "1..",
     },
+    (
+        "stebbs_outer_capacity_share",
+        "stebbs.capacity_share_out_of_range",
+        "stebbs_walls_only",
+    ): {
+        # Other checks refuse 0 and below.
+        "building_archetype.thickness_wall": "(-inf, 0] or (~0.08329629, inf)",
+        "building_archetype.density_wall": "(-inf, 0] or (~621.3716, inf)",
+        "building_archetype.specific_heat_capacity_wall": (
+            "(-inf, 0] or (~360.27807, inf)"
+        ),
+        "building_archetype.thickness_roof": "(-inf, 0] or (~0.02246370, inf)",
+        "building_archetype.density_roof": "(-inf, 0] or (~885.5045, inf)",
+        "building_archetype.specific_heat_capacity_roof": (
+            "(-inf, 0] or (~591.37498, inf)"
+        ),
+        "building_archetype.density_roof_outer": "(-inf, ~1872.0112)",
+        "building_archetype.specific_heat_capacity_roof_outer": "(-inf, ~1250.2032)",
+        "building_archetype.conductivity_roof_outer": "(-inf, ~19.884386)",
+    },
     ("stebbs_props", "value.out_of_range", "ehc_spartacus"): {
         "stebbs.profile_flow_hot_water.<day>.{1,144}": "[0, 1]",
     },

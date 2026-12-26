@@ -6,7 +6,7 @@
 Problem codes
 =============
 
-Every finding in a validation report carries one of the 98
+Every finding in a validation report carries one of the 99
 lowercase ``domain.problem`` codes below (for example ``field.missing``).
 Prefixes are grouped by topic below for easier browsing. The shared code
 :term:`validator.rule_failed` can be emitted if any rule fails to run,
@@ -756,6 +756,13 @@ Building and radiation codes
 ~~~~~~~~~~~~~~~~
 
 .. glossary::
+
+   stebbs.capacity_share_out_of_range
+      The share of the heat capacity of a wall or roof outside the insulation, as the model calculates it, is not between 0 and 1.
+
+      *Reported by:* :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`
+
+      *Related settings:* :input:option:`model.physics.stebbs <modelphysics.stebbs>`
 
    stebbs.facet_parameters_used
       STEBBS is active alongside supplied facet material parameters that should be reviewed.

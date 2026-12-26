@@ -548,11 +548,14 @@ numbers as text.
 - **An entry point** that runs the whole catalogue, such as `suews validate`, has one test
   that shows that it does, and a rule is not tested again at each entry point.
   [decision: software maintainer, 2026-12-22]
-- **A new test file** that runs the validator says why a row of the rule table is not
-  enough. [decision: software maintainer, 2026-12-22]
+- **The examples** that the issue and the review of a rule give
+  (`.claude/rules/python/validation-rules.md`) go into one table for all rules,
+  `EXAMPLES` in `test/unit/test_validator_rule_examples.py`.
+  [decision: software maintainer, 2026-12-26]
+  [fact: git grep -n "^EXAMPLES: dict" test/unit/test_validator_rule_examples.py]
+- **A new test file** that runs the validator says why a row of these tables is not
+  enough. [decision: software maintainer, 2026-12-26]
 
-What else the issue or the review of a rule asks to show
-(`.claude/rules/python/validation-rules.md`) is a test beside the row.
 Loading a configuration (`SUEWSConfig`) and handing it to the engine
 (`validate_for_engine`) do not run the whole catalogue, but checks of their own and some
 of its rules [fact: git grep -n "judge_model(self" src/supy/data_model/core/config.py].
@@ -726,11 +729,12 @@ def sample_yaml_path() -> Iterator[Path]:
 Use these rather than reinventing them: [procedure: Principle 1]
 
 - `sample_yaml_path` (`test/conftest.py`) -- the yield fixture above, for handing a
-  real path to Click.
+  real path to code that only reads it. A command that writes beside its input gets
+  a copy from `write_case`.
   [fact: git grep -n "^def sample_yaml_path" test/conftest.py]
 - `write_case("sample", folder)` (`test/validator_parity_corpus.py`) -- writes the
   sample, without its comments, to `sample.yml` in that folder and copies the files
-  beside it using `iterdir()` / `is_file()` / `read_bytes()` / `write_bytes()`, all
+  beside it using `iterdir()` / `is_file()` / `read_bytes()`, all
   protocol methods, so it needs no `as_file()` at all. Note it guards with
   `.is_file()`, not `.exists()`.
   [fact: git grep -n "^def write_case" test/validator_parity_corpus.py]

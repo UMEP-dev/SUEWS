@@ -10,7 +10,7 @@ import json
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Type, Union, get_args, get_origin
+from typing import Annotated, Any, Dict, List, Optional, Set, Type, Union, get_args, get_origin
 
 from pydantic import BaseModel
 from pydantic.fields import FieldInfo
@@ -132,6 +132,7 @@ class ModelDocExtractor:
             "supy.data_model.core.human_activity",
             "supy.data_model.core.state",
             "supy.data_model.core.surface",
+            "supy.data_model.core.building_envelope",
             "supy.data_model.core.site",
         ]
 
@@ -484,30 +485,16 @@ class ModelDocExtractor:
         return None
 
     def _find_nested_model(self, field_type: Any) -> Optional[str]:
-        """Find nested model name in field type."""
-        origin = get_origin(field_type)
-        args = get_args(field_type)
-
-        # Check all possible types
-        possible_types = [field_type]
-        if args:
-            possible_types.extend(args)
-
-        # Check inside List/Dict
-        for arg in args:
-            if get_origin(arg) in {list, dict}:
-                possible_types.extend(get_args(arg))
-
-        for pt in possible_types:
-            origin_pt = get_origin(pt) or pt
-            if (
-                hasattr(origin_pt, "__name__")
-                and origin_pt.__name__ in self.all_models
-                and issubclass(origin_pt, BaseModel)
-            ):
-                return origin_pt.__name__
-
-        return None
+        """Find nested model name in field type, at any depth."""
+        origin_type = get_origin(field_type) or field_type
+        if (
+            inspect.isclass(origin_type)
+            and issubclass(origin_type, BaseModel)
+            and origin_type.__name__ in self.all_models
+        ):
+            return origin_type.__name__
+        nested = map(self._find_nested_model, get_args(field_type))
+        return next((name for name in nested if name), None)
 
     def _get_type_string(self, type_hint: Any) -> str:
         """Get string representation of type."""
@@ -519,6 +506,8 @@ class ModelDocExtractor:
                 non_none = next(arg for arg in args if arg is not type(None))
                 return f"Optional[{self._get_type_string(non_none)}]"
             return f"Union[{', '.join(self._get_type_string(arg) for arg in args)}]"
+        elif origin is Annotated:
+            return self._get_type_string(args[0])
         elif origin is list:
             return f"List[{self._get_type_string(args[0])}]" if args else "List"
         elif origin is dict:

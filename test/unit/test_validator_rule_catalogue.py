@@ -53,7 +53,7 @@ from supy.data_model.validation import (
     decide_rule_applicability,
     resolve_rule_execution_order,
 )
-from supy.data_model.validation.catalogue import RulesRegistry
+from supy.data_model.validation.catalogue import RulesRegistry, envelope_rules
 from supy.data_model.validation.problem_codes import (
     CHECK_PASSED,
     PROBLEM_CODES,
@@ -821,6 +821,47 @@ def _forced_rsl(*, canopy: bool) -> Mutation:
     return _mutate
 
 
+def _envelope_wall(*, insulated: tuple[str, ...]) -> Mutation:
+    """Give the wall of #3318, with the layers in *insulated* marked as insulation."""
+
+    def _mutate(data: dict[str, Any]) -> None:
+        brick = {
+            "thickness": 0.105,
+            "conductivity": 0.77,
+            "density": 1750,
+            "specific_heat_capacity": 1000,
+        }
+        wool = {
+            "thickness": 0.05,
+            "conductivity": 0.042,
+            "density": 12,
+            "specific_heat_capacity": 1030,
+        }
+        layers = {"first": brick, "second": wool, "third": dict(brick)}
+        for name in insulated:
+            layers[name]["insulation"] = True
+        envelope = {"wall": list(layers.values())}
+        _props(data)["building_archetype"]["envelope"] = envelope
+
+    return _mutate
+
+
+def _with_envelope_read(
+    _tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> ValidationReport:
+    """Validate the wall of #3318 as if a scheme read it, which none does yet."""
+
+    class _WallIsRead:
+        @staticmethod
+        def is_read(_config: Any, path: str) -> bool:
+            return path.endswith(".envelope.wall")
+
+    monkeypatch.setattr(envelope_rules, "compile_activation_graph", _WallIsRead)
+    data = _load_sample_dict()
+    _envelope_wall(insulated=("second",))(data)
+    return supy.validate_config(data, **_EXAMPLE_SETTINGS)
+
+
 def _trees_above_buildings(data: dict[str, Any]) -> None:
     """Compute the roughness (#3040) of tall trees, with z just above the roofs."""
     _physics(data)["roughness_length_momentum"] = "variable"
@@ -1019,6 +1060,31 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         not_applicable=_run_in_memory(
             _layers_set_wet_threshold, kwargs=_EXAMPLE_SETTINGS
         ),
+    ),
+    # Built from the examples of #3318, run in the same way.
+    "building_envelope_layers": RuleCaseSpec(
+        reports=_run_in_memory(
+            _envelope_wall(insulated=("first", "second")), kwargs=_EXAMPLE_SETTINGS
+        ),
+        severity="ERROR",
+        code="building.several_insulation_layers",
+        yaml_path="sites[0].properties.building_archetype.envelope.wall",
+        verdict="cannot_run",
+        applies_quiet=_run_in_memory(
+            _envelope_wall(insulated=("second",)), kwargs=_EXAMPLE_SETTINGS
+        ),
+        not_applicable=_run_in_memory(kwargs=_EXAMPLE_SETTINGS, cacheable=True),
+    ),
+    "building_envelope_unused": RuleCaseSpec(
+        reports=_run_in_memory(
+            _envelope_wall(insulated=("second",)), kwargs=_EXAMPLE_SETTINGS
+        ),
+        severity="WARNING",
+        code="field.unused_value",
+        yaml_path="sites[0].properties.building_archetype.envelope",
+        verdict="config_runnable",
+        applies_quiet=_with_envelope_read,
+        not_applicable=_run_in_memory(kwargs=_EXAMPLE_SETTINGS, cacheable=True),
     ),
     # Built from the examples of #3280 (3, 1, 6), run in the same way.
     "building_layers_drain": RuleCaseSpec(

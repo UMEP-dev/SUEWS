@@ -27,6 +27,7 @@ from . import other_rules as _other_rules
 from . import snow_rules as _snow_rules  # ruff: ignore[unused-import]
 from . import stebbs_rules as _stebbs_rules
 from . import emissions_rules as _emissions_rules  # ruff: ignore[unused-import]
+from . import envelope_rules as _envelope_rules  # ruff: ignore[unused-import]
 from . import engine_contract_rules as _engine_contract_rules  # ruff: ignore[unused-import]
 from . import land_cover_rules as _land_cover_rules  # ruff: ignore[unused-import]
 from . import required_input_rules as _required_input_rules  # ruff: ignore[unused-import]

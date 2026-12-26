@@ -6,7 +6,7 @@
 Problem codes
 =============
 
-Every finding in a validation report carries one of the 98
+Every finding in a validation report carries one of the 100
 lowercase ``domain.problem`` codes below (for example ``field.missing``).
 Prefixes are grouped by topic below for easier browsing. The shared code
 :term:`validator.rule_failed` can be emitted if any rule fails to run,
@@ -191,7 +191,7 @@ Field and value codes
    field.unused_value
       Field carries a value that is unused under the selected model options and can be cleared.
 
-      *Reported by:* :ref:`Clear unused setpoint inputs <validation-rule-setpoint-cleanup>`, :ref:`External heat capacity fix <validation-rule-rcmethod-capacity-fix>`, :ref:`Unused STEBBS and CO2 inputs <validation-rule-disabled-scheme-nullification>`, :ref:`Unused window or external-wall inputs <validation-rule-wwr-wall-window-cleanup>`
+      *Reported by:* :ref:`Building envelope not used by the run <validation-rule-building-envelope-unused>`, :ref:`Clear unused setpoint inputs <validation-rule-setpoint-cleanup>`, :ref:`External heat capacity fix <validation-rule-rcmethod-capacity-fix>`, :ref:`Unused STEBBS and CO2 inputs <validation-rule-disabled-scheme-nullification>`, :ref:`Unused window or external-wall inputs <validation-rule-wwr-wall-window-cleanup>`
 
       *Related settings:* :input:option:`model.physics.stebbs <modelphysics.stebbs>`, :input:option:`sites[*].properties.anthropogenic_emissions.co2 <anthropogenicemissions.co2>`
 
@@ -642,6 +642,11 @@ Building and radiation codes
 
 .. glossary::
 
+   building.envelope_height_mismatch
+      A list of envelope layers by height does not have one entry for each vertical layer.
+
+      *Reported by:* :ref:`Building envelope layers <validation-rule-building-envelope-layers>`
+
    building.facet_radiation_sum
       Building facet reflectivity, absorptivity, and transmissivity do not sum to 1.0.
 
@@ -704,6 +709,11 @@ Building and radiation codes
       *Reported by:* :ref:`Facet albedos not checked <validation-rule-same-albedo>`, :ref:`Facet emissivities not checked <validation-rule-same-emissivity>`
 
       *Related settings:* :input:option:`model.physics.stebbs <modelphysics.stebbs>`
+
+   building.several_insulation_layers
+      More than one layer of a building element is marked as insulation.
+
+      *Reported by:* :ref:`Building envelope layers <validation-rule-building-envelope-layers>`
 
 .. _validation-codes-spartacus:
 

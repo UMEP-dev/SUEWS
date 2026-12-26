@@ -50,6 +50,8 @@ __all__ = [
 
 _VALUE_OPS = ("in", "not_in")
 _COMPARE_OPS = ("gt", "lt")
+#: The list positions at the end of the path of a list item.
+_LIST_ITEMS = re.compile(r"(\.\*)+$")
 _INDEX = re.compile(r"\[(\d+)\]")
 
 
@@ -134,21 +136,21 @@ def _is_model(arm: Any) -> bool:
     )
 
 
-def _held_model(annotation: Any) -> tuple[type[BaseModel] | None, bool]:
-    """Return (model class held by a field, whether it is held in a list)."""
+def _held_model(annotation: Any) -> tuple[type[BaseModel] | None, int]:
+    """Return (model class held by a field, how many lists it is held in)."""
     for arm in _arms(annotation):
         if _is_model(arm):
-            return arm, False
+            return arm, 0
         if get_origin(arm) is list:
-            inner = [a for a in _arms(get_args(arm)[0]) if _is_model(a)]
-            if inner:
-                return inner[0], True
-    return None, False
+            held, lists = _held_model(get_args(arm)[0])
+            if held is not None:
+                return held, lists + 1
+    return None, 0
 
 
 def holds_model_list(annotation: Any) -> bool:
     """Return whether a field so annotated holds a list of models, not one model."""
-    return _held_model(annotation)[1]
+    return _held_model(annotation)[1] > 0
 
 
 def _leaf_kind(annotation: Any) -> tuple[str, type[Enum] | None]:
@@ -377,8 +379,8 @@ def _schema_leaf(root: type[BaseModel], pattern: str) -> Any:
         if cls is None or seg not in cls.model_fields:
             raise KeyError(pattern)
         info = cls.model_fields[seg]
-        held, is_list = _held_model(info.annotation)
-        if is_list:
+        held, lists = _held_model(info.annotation)
+        for _ in range(lists):
             if i + 1 >= len(segments) or segments[i + 1] != "*":
                 raise KeyError(pattern)
             i += 1
@@ -685,8 +687,8 @@ def schema_has_path(path: str) -> bool:
         if seg not in cls.model_fields:
             return False
         annotation = cls.model_fields[seg].annotation
-        held, is_list = _held_model(annotation)
-        if is_list:
+        held, lists = _held_model(annotation)
+        for _ in range(lists):
             if i + 1 < len(segments) and segments[i + 1] != "*":
                 return False
             i += 1
@@ -720,18 +722,17 @@ def _parse_path(path: str) -> tuple[tuple[str, ...], str]:
 
 def _positions(
     root: type[BaseModel],
-) -> Iterator[tuple[str, type[BaseModel], str, Any, type[BaseModel] | None, bool]]:
-    """Yield (owner path, owner class, field name, info, held model, is list)."""
+) -> Iterator[tuple[str, type[BaseModel], str, Any, type[BaseModel] | None, int]]:
+    """Yield (owner path, owner class, field name, info, held model, lists around it)."""
     stack: list[tuple[str, type[BaseModel], tuple[type, ...]]] = [("", root, (root,))]
     while stack:
         owner_path, cls, lineage = stack.pop()
         for name, info in cls.model_fields.items():
-            held, is_list = _held_model(info.annotation)
-            yield owner_path, cls, name, info, held, is_list
+            held, lists = _held_model(info.annotation)
+            yield owner_path, cls, name, info, held, lists
             if held is not None and held not in lineage:
                 child_path = f"{owner_path}{'.' if owner_path else ''}{name}"
-                if is_list:
-                    child_path += ".*"
+                child_path += ".*" * lists
                 stack.append((child_path, held, (*lineage, held)))
 
 
@@ -756,7 +757,7 @@ def _walk(
     # Owner paths hold inherited requirements; (owner, child) keys hold overrides.
     requirements: dict[str | tuple[str, str], Condition] = {"": ALWAYS}
     additions: dict[tuple[str, str], tuple[Condition, DeclarationSite]] = {}
-    for owner_path, cls, name, _info, held, is_list in _positions(root):
+    for owner_path, cls, name, _info, held, lists in _positions(root):
         decl = compile_class(cls)
         where = _where(cls, name)
         site = None
@@ -779,12 +780,12 @@ def _walk(
             ))
         presence = _and(presence, requirements.get((owner_path, name), ALWAYS))
         nodes[path] = FieldNode(
-            path, cls, name, cond, owner_path.removesuffix(".*"), owner_path, site, override, presence,
+            path, cls, name, cond, _LIST_ITEMS.sub("", owner_path), owner_path, site, override, presence,
             _resolve(root, decl.authored[name], owner_path, f"{where}.authored_when")
             if name in decl.authored else NEVER,
         )
         if held is not None:
-            child_owner = f"{path}.*" if is_list else path
+            child_owner = path + ".*" * lists
             inherited.setdefault(child_owner, cond)
             requirements.setdefault(child_owner, presence)
             for child, raw in decl.required_children.get(name, {}).items():

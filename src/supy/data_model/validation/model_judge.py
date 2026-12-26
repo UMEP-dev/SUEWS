@@ -53,11 +53,13 @@ SCHEME_RULES = (
     "dyohm_storage_inputs",
     "spartacus_geometry",
 )
-#: What it asks about each value that a scheme reads.
+#: What it asks about each value that a scheme reads, and about the building
+#: envelope whether or not a scheme reads it.
 SCHEME_INPUT_RULES = (
     "physics_scheme_fields_present",
     "spartacus_inputs_present",
     "vertical_layer_dimensions",
+    "building_envelope_layers",
     "site_scheme_scalars_present",
     "anthropogenic_emission_inputs_present",
 )

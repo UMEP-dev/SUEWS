@@ -559,6 +559,10 @@ LIMITS: dict[tuple[str, str, str], dict[str, str]] = {
         # 0.01 in single precision.
         "land_cover.grass.sfr": "(-inf, 0.009999999776482582] or (1, inf)",
     },
+    ("building_envelope_layers", "building.envelope_height_mismatch", "envelope"): {
+        # The lists by height have three entries. Other checks refuse 0 and 16.
+        "vertical_layers.nlayer": "..0 or 3..3 or 16..",
+    },
     (
         "building_facet_water_agree",
         "building.facet_water_mismatch",
@@ -1211,6 +1215,7 @@ LIMITS: dict[tuple[str, str, str], dict[str, str]] = {
 #: Rules that set no limit. They look whether a value is there, or at names and codes;
 #: ``NEEDED`` shows for which of them the surface has to have a share.
 NO_LIMITS = {
+    "building_envelope_unused",
     "co2_parameters_present",
     "conductance_parameters_present",
     "drainage_blocks_present",

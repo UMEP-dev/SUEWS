@@ -117,7 +117,6 @@ from .read_when import (
 from ..._env import logger_supy
 from ...constants import C2K
 from ..validation.core.utils import check_missing_params
-from ..validation.required_fields import stebbs_shading_requirements
 from .surface import (
     FRONTAL_AREA_INDEX_MAX,
     _water_distribution_fields,

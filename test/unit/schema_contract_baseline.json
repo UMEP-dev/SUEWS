@@ -5,7 +5,7 @@
   "doc_required_when_pending_from_yaml": {},
   "groups": {
     "cond_stebbs_shading": {
-      "reason": "Listed in DOC_REQUIRED_WHEN (STEBBS_SHADING_REQUIRED_MODES); explicit value required in active shading modes via model_fields_set."
+      "reason": "Listed in DOC_REQUIRED_WHEN; explicit value required in active shading modes via model_fields_set."
     },
     "nullable_forcing_file": {
       "reason": "Explicit null selects runtime forcing via SUEWSSimulation.update_forcing() (gh#1722); omitted defaults to 'forcing.txt'."

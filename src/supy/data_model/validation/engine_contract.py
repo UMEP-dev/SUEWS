@@ -438,12 +438,8 @@ def _as_issue(result: ValidationResult) -> Issue:
 def evaluate_engine_contract_alongside_errors(
     cfg_data: Any,
     *,
-    reported_messages: Iterable[str] = (),
-    reported_keys: Iterable[tuple[str, str]] = (),
     invalid_paths: Iterable[str] = (),
-    reported_rule_ids: Iterable[str] = (),
     profile: str = "public",
-    raw_issues_out: list[Issue] | None = None,
 ) -> tuple[list[Issue], list[RuleEvaluationRecord]]:
     """Run the engine-contract rules on a document that has other errors.
 
@@ -451,18 +447,9 @@ def evaluate_engine_contract_alongside_errors(
     ----------
     cfg_data : Mapping
         The configuration document as validated.
-    reported_messages : iterable of str
-        Deprecated unused parameter kept for signature compatibility;
-        deduplication uses *reported_keys* (``(normalised_path, code)``).
-    reported_keys : iterable of (str, str)
-        ``(normalised_path, code)`` keys of findings already reported;
-        matching findings are not repeated.
     invalid_paths : iterable of str
         Fields already found invalid, in addition to those the model check
         finds here.
-    reported_rule_ids : iterable of str
-        Rules whose findings are already in the report; their findings are
-        not repeated.
     profile : str
         Validation profile.
 
@@ -475,14 +462,11 @@ def evaluate_engine_contract_alongside_errors(
         _check_config_engine_contract,
     )
 
-    _ = reported_messages
     if not isinstance(cfg_data, Mapping):
         return [], []
     config_obj, model_invalid = _build_model(cfg_data)
     held = tuple(dict.fromkeys([*model_invalid, *invalid_paths]))
-    external_keys: set[tuple[str, str]] = {k for k in reported_keys if k is not None}
     model_rule_keys: set[tuple[str, tuple[str, str]]] = set()
-    reported_rule_ids = set(reported_rule_ids)
 
     registry = RulesRegistry(
         context=ValidationContext(yaml_data=dict(cfg_data), profile=profile),
@@ -496,15 +480,10 @@ def evaluate_engine_contract_alongside_errors(
     issues: list[Issue] = []
     if config_obj is not None:
         # When the model builds, ``validate_for_engine`` is the reference: its
-        # findings are kept when not already reported under the same
-        # ``(path, code)`` key, and the rules below add only what its
+        # findings are kept, and the rules below add only what its
         # stop-at-first pass did not reach.
         for issue in _check_config_engine_contract(config_obj, None):
-            if raw_issues_out is not None:
-                raw_issues_out.append(issue)
             key = finding_identity_key(issue)
-            if key is not None and key in external_keys:
-                continue
             issues.append(issue)
             if key is not None and issue.rule_id:
                 model_rule_keys.add((issue.rule_id, key))
@@ -517,13 +496,8 @@ def evaluate_engine_contract_alongside_errors(
             # Structure errors and refused switches are the main pass's to report.
             continue
         issue = _as_issue(result)
-        if raw_issues_out is not None:
-            raw_issues_out.append(issue)
         key = finding_identity_key(issue)
-        if result.rule_id in reported_rule_ids or (
-            key is not None
-            and (key in external_keys or (result.rule_id, key) in model_rule_keys)
-        ):
+        if key is not None and (result.rule_id, key) in model_rule_keys:
             continue
         issues.append(issue)
 

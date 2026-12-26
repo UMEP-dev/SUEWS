@@ -73,11 +73,11 @@ NEVER_WAIT = {
 WAIT_FOR_ALL_BUT = {
     "forcing_height": {"roughness_sublayer"},
     "forcing_height_above_computed_roughness": {"frontal_area_index"},
-    "hourly_profile_complete": {"daywat"},
     "irrigation_weekday_flags": {"daywat"},
     "macdonald_roughness_length": {"frontal_area_index"},
     "physics_scheme_fields_present": {"ehc_surface_coupling", "ohm_inc_qf"},
     # Each value waits for the switches that decide about it alone.
+    "hourly_profile_complete": {"daywat", "emissions", "snow_use", "water_use"},
     "site_scheme_scalars_present": {
         "ehc_surface_coupling",
         "roughness_length_momentum",

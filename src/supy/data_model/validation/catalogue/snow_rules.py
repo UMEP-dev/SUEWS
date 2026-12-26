@@ -1,6 +1,6 @@
 """Read active snow inputs from the current-schema document."""
 
-from ...core.type import resolve_snow_use_code, site_non_water_active
+from ...core.type import resolve_snow_use_code
 from ..pipeline.document import unwrap_entry
 from ..read_conditions import absent_field_code
 from ..required_fields import (
@@ -11,7 +11,7 @@ from ..required_fields import (
     SNOW_OHM_SEASON,
 )
 from ..rules import snow_kernels as checks
-from ..rules.typed_view import model_block, model_number, storage_method, surface_fraction
+from ..rules.typed_view import model_block, model_number, storage_method
 from .field_paths import field_paths, property_paths
 from .rules_core import RulesRegistry, ValidationResult
 from .waiting import the_value, what_decides
@@ -65,12 +65,7 @@ def _findings(site, parameter, errors):
         *field_paths("sites.*.{name,gridiv}", "model.physics.snow_use"),
         *property_paths("land_cover.<surface>.sfr"),
     ),
-    judges_alone=property_paths("snow", "snow.snow_profile_24hr"),
-    waits_for=field_paths(
-        "model.physics.snow_use", "sites.*.properties.land_cover.*.sfr"
-    ),
-    switch_paths=(_SWITCH,),
-    when=_active,
+    needs=property_paths("snow", "snow.snow_profile_24hr"),
     when_description="snow_use is enabled",
     codes=(
         "field.missing",
@@ -82,19 +77,15 @@ def validate_snow_block(context):
     results = []
     for site in context.view.sites:
         snow = model_block(site.properties, "snow")
-        cover = {}
-        for key in LAND_COVER_SURFACES:
-            surface = model_block(site.land_cover, key)
-            cover[key] = {
-                "sfr": surface_fraction(surface) if surface is not None else None
-            }
+        properties = f"sites[{site.index}].properties"
         errors = checks.check_snow_block(
             site.model_name,
             present=snow is not None,
             profile=(
                 snow is not None and model_block(snow, "snow_profile_24hr") is not None
             ),
-            non_water=site_non_water_active(cover),
+            needed=context.needs(f"{properties}.snow"),
+            profile_needed=context.needs(f"{properties}.snow.snow_profile_24hr"),
         )
         target_path = "snow.snow_profile_24hr" if snow is not None else "snow"
         code = absent_field_code(target_path)

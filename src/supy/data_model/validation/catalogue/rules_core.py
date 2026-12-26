@@ -169,28 +169,9 @@ CANONICAL_BLOCKING_TABLE: Mapping[str, Mapping[str, bool]] = MappingProxyType({
 })
 
 
-@dataclass(frozen=True, slots=True)
-class ValidationProfile:
-    """Validation profile controlling which rule classes block."""
-
-    mode: str = "public"
-    strict_initial_state_bounds: bool = True
-    check_forcing: bool = True
-    require_land_cover: bool = True
-
-    def __post_init__(self) -> None:
-        norm = str(self.mode).lower()
-        if norm not in VALID_PROFILES:
-            raise ValueError(
-                f"Unknown validation profile mode {self.mode!r}; "
-                f"expected one of {sorted(VALID_PROFILES)}"
-            )
-        object.__setattr__(self, "mode", norm)
-
-
 def blocking_for_profile(
     blocking_class: str,
-    profile: str | ValidationProfile = "public",
+    profile: str = "public",
 ) -> bool:
     """Look up blocking policy in :data:`CANONICAL_BLOCKING_TABLE`."""
     if blocking_class not in CANONICAL_BLOCKING_TABLE:
@@ -198,7 +179,7 @@ def blocking_for_profile(
             f"Unknown blocking_class {blocking_class!r}; "
             f"expected one of {sorted(VALID_BLOCKING_CLASSES)}"
         )
-    mode = profile.mode if isinstance(profile, ValidationProfile) else str(profile).lower()
+    mode = str(profile).lower()
     if mode not in VALID_PROFILES:
         raise ValueError(
             f"Unknown validation profile {profile!r}; "
@@ -390,7 +371,7 @@ class RuleMetadata:
         """Return True when this rule is gated by schema read conditions or a guard."""
         return bool(self.read_when_paths or self.needs or self.when is not None)
 
-    def blocks(self, profile: str | ValidationProfile = "public") -> bool:
+    def blocks(self, profile: str = "public") -> bool:
         """Return whether an issue emitted by this rule blocks under *profile*."""
         return blocking_for_profile(self.blocking_class, profile)
 
@@ -1379,11 +1360,8 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
             "STEBBS is active, the STEBBS switches under ``model.physics.stebbs`` "
             "(``ohm_inc_qf`` is skipped unless storage heat is ``ohm`` or "
             "``dyohm_building``, which read it). An option set "
-            "explicitly to null is a blocking error. Options missing altogether are "
-            "reported here only when ``schema_completeness`` did not run, as it "
-            "reports them otherwise. When ``storage_heat`` is left out, only "
-            "``storage_heat`` is reported as missing: whether ``ohm_inc_qf`` has to "
-            "be written is asked once the storage heat scheme is chosen."
+            "explicitly to null is a blocking error. An option that is left out "
+            "altogether is reported by ``physics_params``."
         ),
         category="CONFIG_CONSISTENCY",
         blocking_class="invariant",
@@ -2608,7 +2586,6 @@ class RulesRegistry:
             raise ValueError(f"No such validation rule: {', '.join(sorted(unknown))}")
         self.rule_order = tuple(rule_order) if rule_order is not None else None
         self.levels = frozenset(levels) if levels is not None else None
-        self.last_evaluations: list[RuleEvaluationRecord] = []
 
     def selected_rule_ids(self) -> tuple[str, ...]:
         """Return the registered rules at the levels this registry runs.
@@ -2752,7 +2729,7 @@ class RulesRegistry:
         self,
         context: ValidationContext | None = None,
         *,
-        profile: str | ValidationProfile | None = None,
+        profile: str | None = None,
         invalid_paths: Iterable[str] = (),
     ) -> tuple[list[ValidationResult], list[RuleEvaluationRecord]]:
         """Execute the selected rules, returning ``(results, evaluation_records)``.
@@ -3094,15 +3071,7 @@ class RulesRegistry:
                 )
             )
 
-        self.last_evaluations = evaluation_records
         return validation_results, evaluation_records
-
-    def run_validation(self, context: ValidationContext = None):
-        results, _ = self.run_validation_with_records(context=context)
-        return results
-
-
-_DEFAULT_RUN_VALIDATION = RulesRegistry.run_validation
 
 
 _VERDICT_PRIORITY: Mapping[str, int] = MappingProxyType({

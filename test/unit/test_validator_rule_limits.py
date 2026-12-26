@@ -1016,7 +1016,7 @@ LIMITS: dict[tuple[str, str, str], dict[str, str]] = {
         "land_cover.<land>.sfr": "(-inf, 0] or (1, inf)",
     },
     ("snow_block_present", "field.needed_by_scheme", "water_without_snow_profile"): {
-        "land_cover.<land>.sfr": "(-inf, 0]",
+        "land_cover.<land>.sfr": "(-inf, 0] or (1, inf)",
     },
     ("snow_initial_states_range", "value.out_of_range", "spartacus"): {
         "initial_states.snowalb": "[0, 1]",

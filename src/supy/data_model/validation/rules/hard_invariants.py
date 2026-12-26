@@ -24,12 +24,11 @@ from typing import Any, Literal
 import numpy as np
 
 from ....constants import C2K
-from ..read_conditions import absent_field_code
+from ..read_conditions import absent_field_code, compile_activation_graph
 from ..required_fields import (
     DYOHM_BUILDING_LAYERS_REQUIRED,
     SPARTACUS_BUILDING_STORAGE_METHODS,
     SPARTACUS_OBSERVED_STORAGE_METHOD,
-    stebbs_shading_requirements,
 )
 from .site_kernels import scalar_value_code
 
@@ -478,6 +477,25 @@ def check_same_surface_property(
     return violations
 
 
+def _shading_inputs(mode: float | None) -> dict[str, str]:
+    """Return the shading inputs that *mode* needs, each with its message."""
+    if not mode:
+        return {}
+    block = "sites.*.properties.stebbs"
+    graph = compile_activation_graph()
+    needed = {}
+    for field in _SHADING_MISSING_SUGGESTIONS:
+        modes = graph.choices_that_need(
+            f"{block}.{field}", f"{block}.internal_shading"
+        )
+        if mode in modes:
+            needed[field] = (
+                f"{field} must be provided when internal_shading is "
+                + " or ".join(f"{choice:g}" for choice in sorted(modes))
+            )
+    return needed
+
+
 def check_stebbs_internal_shading(
     shading_mode: Any,
     values_by_field: Mapping[str, Any],
@@ -518,7 +536,7 @@ def check_stebbs_internal_shading(
         )
         return violations
 
-    required_fields = stebbs_shading_requirements(shading_mode)
+    required_fields = _shading_inputs(shading_mode)
     if not required_fields:
         return violations
 

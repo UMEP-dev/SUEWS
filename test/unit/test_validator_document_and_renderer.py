@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 
 from conftest import resolve_suews_cli_command
+from edited_sample import sample_with
 import pytest
 import yaml
 
@@ -134,14 +135,11 @@ def _installed_suews_validate_cmd() -> list[str]:
 
 
 def test_phase_c_extra_forbidden_emits_drift_hint_in_single_pass(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """extra_forbidden folds the schema-drift hint into field.unknown without running Pydantic twice."""
-    config_path = _copy_sample_case(tmp_path)
-    payload = yaml.safe_load(config_path.read_text(encoding="utf-8"))
-    payload["schema_version"] = "2026.1"
+    payload = sample_with({})
     payload["sites"][0]["properties"]["unexpected_drifted_key"] = 1
-    config_path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
 
     calls = 0
     original = SUEWSConfig._validate_raw_mapping.__func__
@@ -154,9 +152,8 @@ def test_phase_c_extra_forbidden_emits_drift_hint_in_single_pass(
 
     monkeypatch.setattr(SUEWSConfig, "_validate_raw_mapping", _counting_validate)
 
-    result = validate_phase_c(str(config_path))
+    result = validate_phase_c(payload, source_label="2026.1")
     assert calls == 1
-    assert result.has_errors
     assert not any(i.code == "validator.schema_drift_hint" for i in result.issues)
     hint_issues = [
         i

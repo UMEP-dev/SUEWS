@@ -451,7 +451,8 @@ def test_a_value_that_is_left_out_counts_as_its_default(rule, field, rest, other
     def found(value):
         data = sample_with(rest | {f"{block}.{name}": value})
         context = ValidationContext(yaml_data=data)
-        findings = RulesRegistry(context=context, rule_ids=[rule]).run_validation()
+        registry = RulesRegistry(context=context, rule_ids=[rule])
+        findings, _ = registry.run_validation_with_records()
         return [finding for finding in findings if finding.status != "PASS"]
 
     default = owner.model_fields[name].default
@@ -540,7 +541,7 @@ def test_a_bad_value_is_reported_by_one_rule_at_most(path, value, switches, rule
     """Several rules read these values, and none of them fails over what it finds."""
     given = switches | {path: value}
     context = ValidationContext(yaml_data=sample_with(given))
-    findings = RulesRegistry(context=context).run_validation()
+    findings, _ = RulesRegistry(context=context).run_validation_with_records()
     errors = [row for row in findings if row.status == "ERROR"]
     assert [row.rule_id for row in errors] == [rule] * (rule is not None)
     if rule is None:
@@ -680,7 +681,8 @@ def test_the_view_is_built_once_and_not_for_every_rule(monkeypatch):
         return build(document)
 
     monkeypatch.setattr(typed_view.TypedConfigView, "from_mapping", recorded)
-    assert RulesRegistry(context=context).run_validation()
+    findings, _ = RulesRegistry(context=context).run_validation_with_records()
+    assert findings
     # The engine contract builds the model, which asks the catalogue about missing
     # inputs, nulls, sites, layers, schemes, ranges, a derived albedo, the order of leaf
     # areas, schedules and advice, and not once for every rule.

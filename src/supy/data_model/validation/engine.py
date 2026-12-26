@@ -92,17 +92,16 @@ from .pipeline.orchestrator import (
     restamp_yaml_header,
 )
 from .engine_contract import (
+    evaluate_engine_contract_alongside_errors,
     not_evaluated_records as not_evaluated_engine_contract_records,
 )
 from .readiness import (
     fitting_saved_states,
     _resolve_config_model_with_error,
-    engine_contract_alongside_errors_with_records,
     evaluate_runtime_readiness_for_config,
     missing_run_ready_records,
 )
 from .catalogue import (
-    _DEFAULT_RUN_VALIDATION,
     CANONICAL_BLOCKING_TABLE,
     STATIC_RULE_CATALOGUE,
     RuleEvaluationRecord,
@@ -2164,28 +2163,6 @@ def _run_phase_b_in_memory(
     """
     if accepted is not None:
         science_fixes = "apply"
-    if not isinstance(working_data, Mapping):
-        return (
-            working_data,
-            PhaseReport(
-                phase="B",
-                issues=[
-                    Issue(
-                        phase="B",
-                        severity=SEVERITY_ERROR,
-                        code="document.not_mapping",
-                        message=(
-                            "YAML root must be a mapping (got "
-                            f"{type(working_data).__name__})"
-                        ),
-                        category="STRUCTURE",
-                        rule_id="yaml_not_mapping",
-                    )
-                ],
-                yaml_in=str(source_path) if source_path is not None else None,
-            ),
-        )
-
     data = thaw_copy(working_data)
     effective_fixes = (
         "off" if upstream_has_errors and science_fixes == "apply" else science_fixes
@@ -2219,17 +2196,13 @@ def _run_phase_b_in_memory(
         registry = RulesRegistry(
             context=validation_context, levels=MAIN_PASS_LEVELS
         )
-        if RulesRegistry.run_validation is not _DEFAULT_RUN_VALIDATION:
-            rule_results = registry.run_validation()
-            eval_records = []
-        else:
-            rule_results, eval_records = registry.run_validation_with_records(
-                profile=mode,
-                invalid_paths=[
-                    *held_paths,
-                    *(r.path for r in bound_notes if r.status == "ERROR" and r.path),
-                ],
-            )
+        rule_results, eval_records = registry.run_validation_with_records(
+            profile=mode,
+            invalid_paths=[
+                *held_paths,
+                *(r.path for r in bound_notes if r.status == "ERROR" and r.path),
+            ],
+        )
         validation_results = bound_notes + rule_results
     except (ValueError, KeyError, FileNotFoundError, TypeError) as exc:
         from ..core.field_errors import StructuredRuleError  # noqa: PLC0415
@@ -2312,11 +2285,7 @@ def _run_phase_b_in_memory(
                     already_reported_paths=already_reported_paths,
                     continued=saved_states is not None,
                 )
-            if (
-                adjustments
-                and not any(r.status == "ERROR" for r in adjustment_errors)
-                and RulesRegistry.run_validation is _DEFAULT_RUN_VALIDATION
-            ):
+            if adjustments and not any(r.status == "ERROR" for r in adjustment_errors):
                 post_ctx = ValidationContext(
                     yaml_data=data,
                     start_date=start_date,
@@ -2416,7 +2385,7 @@ def _run_phase_b_in_memory(
     )
     if has_blocking_result or has_blocking_eval:
         adjustments = []
-        data = thaw_copy(working_data) if isinstance(working_data, Mapping) else {}
+        data = thaw_copy(working_data)
 
     if applied_fix_paths_out is not None and adjustments:
         def _record_tree_leaves(
@@ -2483,22 +2452,17 @@ def _run_phase_c_in_memory(
     working_data: Any,
     *,
     source_path: Path | None,
-    check_missing_critical_physics: bool = False,
     source_label: str | None = None,
     written_switch_paths: Mapping[str, str] | None = None,
     missing_paths: Collection[str] = (),
 ) -> PhaseReport:
     """Run single-pass Phase C Pydantic validation in memory."""
     result = phase_c.validate_phase_c(
-        str(source_path) if source_path is not None else None,
-        raw_data=deepcopy(working_data)
-        if isinstance(working_data, dict)
-        else working_data,
-        check_missing_critical_physics=check_missing_critical_physics,
+        deepcopy(working_data),
+        yaml_path=str(source_path) if source_path is not None else None,
         source_label=source_label,
-        _entry_prepared=True,
-        _written_switch_paths=written_switch_paths,
-        _missing_paths=missing_paths,
+        written_switch_paths=written_switch_paths,
+        missing_paths=missing_paths,
     )
     return PhaseReport(
         phase="C",
@@ -2696,16 +2660,6 @@ def _prepend_rule_evaluations(
     ]
 
 
-def _record_producer_batch(
-    sink: list[tuple[str, dict[str, Any]]],
-    route: str,
-    issues: Sequence[Issue],
-) -> None:
-    """Append detached finding dictionary copies from one producer *route* before merging."""
-    for issue in issues:
-        sink.append((route, deepcopy(issue.to_finding_dict())))
-
-
 class ValidationEngine:
     """Single entry point for SUEWS YAML configuration validation.
 
@@ -2728,7 +2682,6 @@ class ValidationEngine:
         checkpoint: Any = None,
         _preserve_resolved_defaults: bool = False,
         _admitted_models: list[BaseModel] | None = None,
-        _pre_merge_findings: list[tuple[str, dict[str, Any]]] | None = None,
         _relations: Any = None,
         _authored_provenance: UserProvenance | None = None,
         _saved_states: Any = None,
@@ -2745,7 +2698,6 @@ class ValidationEngine:
         context = _RunContext(
             preserve_resolved_defaults=_preserve_resolved_defaults,
             admitted_models=_admitted_models,
-            pre_merge_findings=_pre_merge_findings,
             relations=_relations,
             authored_provenance=_authored_provenance,
             saved_states=_saved_states,
@@ -2789,7 +2741,6 @@ class ValidationEngine:
         source_text: str | None = None,
         _prepared_entry: PreparedEntry | None = None,
         _admitted_models: list[BaseModel] | None = None,
-        _pre_merge_findings: list[tuple[str, dict[str, Any]]] | None = None,
         _relations: Any = None,
         _authored_provenance: UserProvenance | None = None,
         _saved_states: Any = None,
@@ -2876,7 +2827,6 @@ class ValidationEngine:
                         source_text=entry_text[0] if entry_text else None,
                         _prepared_entry=readable,
                         _admitted_models=_admitted_models,
-                        _pre_merge_findings=_pre_merge_findings,
                         _relations=_relations,
                         _authored_provenance=_authored_provenance,
                         _saved_states=_saved_states,
@@ -3068,16 +3018,10 @@ class ValidationEngine:
             if isinstance(yaml_path_attr, (str, Path)) and str(yaml_path_attr).strip():
                 bound_base_dir = Path(yaml_path_attr).resolve().parent
 
-        if _pre_merge_findings is not None:
-            _record_producer_batch(
-                _pre_merge_findings, "phase_a", phase_a_report.issues
-            )
         applied_fix_paths: set[str] = set()
         if not has_errors or continue_on_error:
             if _saved_states is None and checkpoint is not None:
-                _saved_states = fitting_saved_states(
-                    checkpoint, working_data, source_path=source_path
-                )
+                _saved_states = fitting_saved_states(checkpoint, working_data)
             phase_b_out, phase_b_report = _run_phase_b_in_memory(
                 working_data,
                 source_path=source_path,
@@ -3093,10 +3037,6 @@ class ValidationEngine:
                 held_paths=entry.held,
                 saved_states=_saved_states,
             )
-            if _pre_merge_findings is not None:
-                _record_producer_batch(
-                    _pre_merge_findings, "phase_b", phase_b_report.issues
-                )
             phase_a.combine_vertical_checks(phase_a_report, phase_b_report)
             phases.append(phase_b_report)
             if not phase_b_report.has_errors:
@@ -3116,7 +3056,6 @@ class ValidationEngine:
             phase_c_report = _run_phase_c_in_memory(
                 working_data,
                 source_path=source_path,
-                check_missing_critical_physics=False,
                 source_label=source_label,
                 written_switch_paths=written_switch_paths,
                 missing_paths={
@@ -3126,10 +3065,6 @@ class ValidationEngine:
                 },
             )
             phases.append(phase_c_report)
-            if _pre_merge_findings is not None:
-                _record_producer_batch(
-                    _pre_merge_findings, "phase_c", phase_c_report.issues
-                )
             merge_phase_findings(phases)
             previous_doc = (
                 document
@@ -3181,11 +3116,8 @@ class ValidationEngine:
                 forcing=forcing_norm,
                 phases=phases,
                 checkpoint=checkpoint,
-                _entry_prepared=True,
             )
             if rt_issues:
-                if _pre_merge_findings is not None:
-                    _record_producer_batch(_pre_merge_findings, "runtime", rt_issues)
                 phases[-1].issues.extend(rt_issues)
             if rt_records:
                 existing_evals = phases[-1].extra.get("rule_evaluations", [])
@@ -3209,10 +3141,8 @@ class ValidationEngine:
             _append_engine_contract(
                 phases,
                 working_data,
-                source_path=source_path,
                 run_alongside=bool(checks_failed and continue_on_error),
                 profile=mode_norm,
-                pre_merge_findings=_pre_merge_findings,
                 held_paths=entry.held,
             )
 
@@ -3312,7 +3242,6 @@ class _RunContext:
 
     preserve_resolved_defaults: bool = False
     admitted_models: list[BaseModel] | None = None
-    pre_merge_findings: list[tuple[str, dict[str, Any]]] | None = None
     relations: Any = None
     authored_provenance: UserProvenance | None = None
     saved_states: Any = None
@@ -3323,7 +3252,6 @@ class _RunContext:
             item is None
             for item in (
                 self.admitted_models,
-                self.pre_merge_findings,
                 self.relations,
                 self.authored_provenance,
                 self.saved_states,
@@ -3407,7 +3335,6 @@ def validate(
             preserve_resolved_defaults=context.preserve_resolved_defaults,
             want_document=options.render_document,
             _admitted_models=context.admitted_models,
-            _pre_merge_findings=context.pre_merge_findings,
             _relations=context.relations,
             _authored_provenance=context.authored_provenance,
             _saved_states=context.saved_states,
@@ -3552,44 +3479,6 @@ def _internal_error_report(
     )
 
 
-def validate_for_publication(
-    source: str | Path,
-    *,
-    mode: str = "public",
-    forcing: str = "on",
-    science_fixes: str = "suggest",
-    continue_on_error: bool = True,
-    source_text: str | None = None,
-    _prepared_entry: PreparedEntry | None = None,
-) -> tuple[ValidationReport, PublishedDocument | None]:
-    """Validate a YAML file in memory and render the updated YAML it publishes.
-
-    The report is the one :func:`validate_config` returns for the same
-    arguments, except that an internal error is raised; the document is what ``suews validate`` writes as
-    ``updated_<name>.yml`` (``None`` when no check produced one). Nothing is
-    written. ``suews validate`` itself now uses :func:`validate` with
-    ``render_document=True`` and
-    :func:`~supy.data_model.validation.pipeline.orchestrator.publish`.
-
-    *source_text* is the file's text when the caller has already read it;
-    the file is then not opened again.
-    An error while rendering the document is raised too.
-    """
-    report, document = ValidationEngine()._validate_in_memory(
-        source,
-        mode_norm=_normalise_mode_arg(mode),
-        forcing_norm=_normalise_forcing_arg(forcing),
-        fixes_norm=_normalise_science_fixes_arg(science_fixes),
-        continue_on_error=continue_on_error,
-        want_document=True,
-        source_text=source_text,
-        _prepared_entry=_prepared_entry,
-    )
-    if report._document_error is not None:
-        raise report._document_error
-    return report, document
-
-
 def validate_config(
     source: str | Path | Mapping[str, Any] | SUEWSConfig,
     *,
@@ -3691,10 +3580,8 @@ def _append_engine_contract(
     phases: list[Any],
     working_data: Any,
     *,
-    source_path: str | None,
     run_alongside: bool,
     profile: str,
-    pre_merge_findings: list[tuple[str, dict[str, Any]]] | None = None,
     held_paths: Sequence[str] = (),
 ) -> None:
     """Add the engine-contract findings and records to the last phase.
@@ -3709,11 +3596,8 @@ def _append_engine_contract(
     """
     if run_alongside:
         reported = [issue for phase in phases for issue in phase.issues]
-        raw_ec_issues: list[Issue] | None = [] if pre_merge_findings is not None else None
-        ec_issues, ec_records = engine_contract_alongside_errors_with_records(
+        ec_issues, ec_records = evaluate_engine_contract_alongside_errors(
             working_data,
-            source_path=source_path,
-            reported_keys=(),
             invalid_paths=[
                 *held_paths,
                 *(
@@ -3726,12 +3610,7 @@ def _append_engine_contract(
                 ),
             ],
             profile=profile,
-            raw_issues_out=raw_ec_issues,
         )
-        if pre_merge_findings is not None and raw_ec_issues is not None:
-            _record_producer_batch(
-                pre_merge_findings, "engine_contract", raw_ec_issues
-            )
         phases[-1].issues.extend(ec_issues)
     else:
         ec_records = not_evaluated_engine_contract_records()
@@ -3865,9 +3744,7 @@ def _evaluate_parameter_resolution(
     ):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            pre_fix_model, _ = _resolve_config_model_with_error(
-                pre_fix_doc, _entry_prepared=True
-            )
+            pre_fix_model, _ = _resolve_config_model_with_error(pre_fix_doc)
         if pre_fix_model is not None:
             authored_provenance = enrich_provenance_with_model_defaults(
                 authored_provenance, pre_fix_model
@@ -3945,12 +3822,10 @@ def _evaluate_parameter_resolution(
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             effective_model, effective_err = _resolve_config_model_with_error(
-                effective_doc, _entry_prepared=True
+                effective_doc
             )
     else:
-        effective_model, effective_err = _resolve_config_model_with_error(
-            effective_doc, _entry_prepared=True
-        )
+        effective_model, effective_err = _resolve_config_model_with_error(effective_doc)
     if effective_model is None:
         return ResolutionReport(
             status="unavailable",

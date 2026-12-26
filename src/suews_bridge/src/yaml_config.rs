@@ -1928,6 +1928,40 @@ fn apply_lai_overrides(
     Ok(())
 }
 
+/// The marker for a missing biogenic CO2 coefficient, in the kernel and in table files.
+const BIO_CO2_ABSENT: f64 = -999.0;
+
+/// The vegetated surface whose enhanced pair the general CO2 model takes.
+///
+/// `evetr`, with or without an area, unless a surface without an area lacks a
+/// value the model looks for: then the first surface that has an area
+/// (`all_veg_present` in `suews_phys_biogenco2.f95`). An enhanced pair of `evetr`
+/// that is not there at all does not count as lacking: it is asked for.
+fn enhanced_pair_surface(site_root: &Value, vegetation: [(&'static str, f64); 3]) -> &'static str {
+    let read = |surface: &str, key: &str| {
+        let path = ["properties", "land_cover", surface, key];
+        require_if_active_numeric(site_root, &path, "", false)
+            .ok()
+            .flatten()
+    };
+    let lacks_a_value = |surface: &str| {
+        ["beta_bioco2", "alpha_bioco2", "theta_bioco2"]
+            .iter()
+            .any(|key| read(surface, key).map_or(true, |v| v == BIO_CO2_ABSENT))
+            || surface == "evetr"
+                && ["beta_enh_bioco2", "alpha_enh_bioco2"]
+                    .iter()
+                    .any(|key| read(surface, key) == Some(BIO_CO2_ABSENT))
+    };
+    let evergreen_stands_for_all = vegetation
+        .iter()
+        .all(|(surface, sfr)| *sfr > 0.0 || !lacks_a_value(surface));
+    match vegetation.iter().find(|(_, sfr)| *sfr > 0.0) {
+        Some((first_present, _)) if !evergreen_stands_for_all => first_present,
+        _ => "evetr",
+    }
+}
+
 /// Read biogenic CO2 parameters for one vegetated land cover (`evetr`, `dectr`, `grass`).
 ///
 /// Option-gated per BR-03 against `suews_ctrl_driver.f95::SUEWS_cal_BiogenCO2`
@@ -1940,11 +1974,10 @@ fn apply_lai_overrides(
 ///   and `theta_bio_co2` on active surfaces (`sfr > 0.0`; `sfr == 0` hits `CYCLE`).
 /// - `31..=36` (general Bellucco 2017): requires `beta_bio_co2`,
 ///   `alpha_bio_co2`, and `theta_bio_co2` on active surfaces, because the kernel
-///   averages them by area. When total vegetation fraction `veg_frac_sum > 0.0`
-///   it also requires `beta_enh_bioco2` and `alpha_enh_bioco2` on `evetr`
-///   (`ivConif`), with or without an area. A value that an absent surface leaves
-///   out is passed on as the `-999` sentinel: the kernel then averages the
-///   surfaces that are present and takes the enhanced pair of the first of them.
+///   averages them by area. A value that an absent surface leaves out is passed
+///   on as the `-999` sentinel. When total vegetation fraction
+///   `veg_frac_sum > 0.0` it also requires `beta_enh_bioco2` and
+///   `alpha_enh_bioco2` on the surface that [`enhanced_pair_surface`] names.
 /// - `41..=46` (conductance): requires `beta_bio_co2` on active surfaces
 ///   (`sfr == 0` hits `CYCLE`).
 /// - Respiration (`resp_a`, `resp_b`, `min_res_bioco2`): for all
@@ -1958,7 +1991,7 @@ fn apply_bioco2_overrides(
     bioco2: &mut crate::bioco2::BioCo2Prm,
     lc_root: &Value,
     at: &str,
-    surface_name: &str,
+    gives_enhanced_pair: bool,
     sfr: f64,
     veg_frac_sum: f64,
     emissions_method: i32,
@@ -1968,7 +2001,6 @@ fn apply_bioco2_overrides(
     // `0.005`) do not slip past validation while Fortran enters respiration.
     const BIO_CO2_VEG_SUM_THRESHOLD: f64 = 0.01_f32 as f64;
     const BIO_CO2_SURF_THRESHOLD: f64 = 0.005_f32 as f64;
-    const BIO_CO2_ABSENT: f64 = -999.0;
 
     let bioco2_on = emissions_has_co2(emissions_method);
     let family = emissions_biogenic(emissions_method);
@@ -1984,7 +2016,7 @@ fn apply_bioco2_overrides(
         bioco2_on && surface_active && (rectangular_or_local || general || conductance);
     let alpha_required = bioco2_on && surface_active && (rectangular_or_local || general);
     let theta_required = bioco2_on && surface_active && (local || general);
-    let enh_required = bioco2_on && general && any_veg_active && surface_name == "evetr";
+    let enh_required = bioco2_on && general && any_veg_active && gives_enhanced_pair;
     let resp_required = bioco2_on
         && veg_frac_sum.is_finite()
         && veg_frac_sum > BIO_CO2_VEG_SUM_THRESHOLD
@@ -3018,6 +3050,14 @@ fn apply_land_cover_overrides(
     let water_sfr = sfr_surf[6];
     let paved_sfr = sfr_surf[0];
     let veg_frac_sum = evetr_sfr + dectr_sfr + grass_sfr;
+    let enhanced_pair = enhanced_pair_surface(
+        site_root,
+        [
+            ("evetr", evetr_sfr),
+            ("dectr", dectr_sfr),
+            ("grass", grass_sfr),
+        ],
+    );
     let emis_paved_bldg = emis_all || bldg_sfr > 0.0;
     let irrfrac_active = config.water_use_method == WaterUseMethod::Modelled.as_i32();
     let fai_provided = config.fai_method == FaiMethod::Observed.as_i32();
@@ -3158,7 +3198,7 @@ fn apply_land_cover_overrides(
             &mut site.lc_evetr.bioco2,
             lc_root,
             &at,
-            "evetr",
+            enhanced_pair == "evetr",
             evetr_sfr,
             veg_frac_sum,
             emissions_method,
@@ -3227,7 +3267,7 @@ fn apply_land_cover_overrides(
             &mut site.lc_dectr.bioco2,
             lc_root,
             &at,
-            "dectr",
+            enhanced_pair == "dectr",
             dectr_sfr,
             veg_frac_sum,
             emissions_method,
@@ -3281,7 +3321,7 @@ fn apply_land_cover_overrides(
             &mut site.lc_grass.bioco2,
             lc_root,
             &at,
-            "grass",
+            enhanced_pair == "grass",
             grass_sfr,
             veg_frac_sum,
             emissions_method,
@@ -12714,8 +12754,8 @@ mod tests {
         }
 
         // Family 3 (32): requires beta/alpha/theta on active vegetation and, when
-        // veg_frac_sum > 0, *_enh_bioco2 on evetr (here with sfr == 0);
-        // *_enh_bioco2 on grass/dectr are not read.
+        // veg_frac_sum > 0, *_enh_bioco2 on evetr (here with sfr == 0). Those of
+        // grass and dectr are not read while every surface has its coefficients.
         for (surface, key) in [
             ("grass", "beta_bio_co2"),
             ("grass", "alpha_bio_co2"),
@@ -12766,6 +12806,35 @@ mod tests {
                 "{given}"
             );
         }
+        // The kernel then takes the enhanced pair of the first surface that is
+        // present, so that pair is required and the one of evetr is not.
+        for left_out in ["theta_bio_co2", "alpha_enh_bioco2"] {
+            let mut root = with_emissions(32);
+            let cover = get_path_mut(
+                first_site_mut(&mut root).unwrap(),
+                &["properties", "land_cover"],
+            )
+            .unwrap();
+            *get_path_mut(cover, &["evetr", left_out]).unwrap() =
+                serde_yaml::from_str("-999.0").unwrap();
+            remove_key(get_path_mut(cover, &["evetr"]).unwrap(), "beta_enh_bioco2");
+            remove_key(get_path_mut(cover, &["grass"]).unwrap(), "beta_enh_bioco2");
+            read_run_config(&mut root.clone()).expect("the pair of dectr is there");
+
+            remove_key(
+                get_path_mut(
+                    first_site_mut(&mut root).unwrap(),
+                    &["properties", "land_cover", "dectr"],
+                )
+                .unwrap(),
+                "beta_enh_bioco2",
+            );
+            let err = read_run_config(&mut root).expect_err("the kernel takes the pair of dectr");
+            assert!(
+                err.contains("`sites[gridiv=1].properties.land_cover.dectr.beta_enh_bioco2`"),
+                "{err}"
+            );
+        }
         {
             let mut root = with_emissions(32);
             let grass = get_path_mut(
@@ -12775,7 +12844,8 @@ mod tests {
             .unwrap();
             remove_key(grass, "beta_enh_bioco2");
             remove_key(grass, "alpha_enh_bioco2");
-            read_run_config(&mut root).expect("family 3 reads *_enh_bioco2 from evetr only");
+            read_run_config(&mut root)
+                .expect("family 3 reads *_enh_bioco2 of grass only as a stand-in");
         }
 
         // Family 4 (42): requires beta_bio_co2 on active vegetation;

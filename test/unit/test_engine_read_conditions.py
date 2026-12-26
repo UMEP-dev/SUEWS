@@ -3,10 +3,10 @@
 Two guarantees live here:
 
 1. **Source guard.** Neither ``validation/engine.py`` nor
-   ``validation/pipeline/phase_a.py`` defines, imports or reads a hand-written
-   activation predicate of its own; both consult ``compile_activation_graph``
-   from ``validation/read_conditions.py``, and the transitional parity test
-   files and spies from gh#2662 and gh#2672 are gone.
+   ``validation/pipeline/structure_checks.py`` defines, imports or reads a
+   hand-written activation predicate of its own; both consult
+   ``compile_activation_graph`` from ``validation/read_conditions.py``, and the
+   transitional parity test files and spies from gh#2662 and gh#2672 are gone.
 2. **Behavioural contracts through ``validate_config``.** Live-model shape
    checks now follow the model-source ``read_when`` declarations, each paired
    with a positive control in the opposite direction:
@@ -91,7 +91,7 @@ def _set(node: dict, key: str, value) -> None:
 
 
 def test_engine_and_precheck_carry_no_activation_predicate_of_their_own() -> None:
-    """AST guard: engine.py and phase_a.py consult only compile_activation_graph."""
+    """AST guard: engine.py and structure_checks.py consult only compile_activation_graph."""
     for source_path in (_ENGINE_PATH, _PRECHECK_PATH):
         tree = ast.parse(
             source_path.read_text(encoding="utf-8"), filename=str(source_path)

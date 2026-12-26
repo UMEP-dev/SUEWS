@@ -137,6 +137,4 @@ Why this bites a fresh user:
 
 > The full rules are the three rulebook entries on the forcing height, which are
 > generated from the code: `docs/source/inputs/yaml/rulebook/site.rst`, or
-> https://docs.suews.io/latest/inputs/yaml/rulebook/site.html. The page
-> `PHASE_B_DETAILED.md`, which a knowledge query may return, gives an older rule
-> (an error below 2x). Do not use it.
+> https://docs.suews.io/latest/inputs/yaml/rulebook/site.html.

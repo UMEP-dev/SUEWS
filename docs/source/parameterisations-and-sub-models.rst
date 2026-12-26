@@ -39,11 +39,27 @@ The first pass of a timestep takes the solved value unchanged, and the following
 The factor is multiplied by 0.7 each time the change :math:`\zeta^{*}_n - \zeta_{n-1}` has the opposite sign to that of the previous pass, that is, when the iteration has stepped across a solution or across a jump in the solved value.
 While :math:`(z-d)/L` keeps moving in one direction the factor stays as it is, however many passes that takes.
 Near the stable fold the solved value can jump from a small :math:`(z-d)/L` to the stable clip as downward sensible heat flux grows.
+
+Surface temperatures are damped between passes as well: each pass moves them 30 % of the way to the temperature that would carry the latest sensible heat flux.
+EHC with its default implicit coupling needs no such damping, because it solves the surface temperature together with the heat conduction.
+Where :math:`r_a` is large, a step of 30 % can overshoot so far that the passes move apart.
+Two set-ups therefore take a smaller step there: EHC with explicit coupling, and the surface variant of NARP (``net_radiation: {narp: {variant: surface}}``) with a storage heat method other than EHC, DyOHM and STEBBS.
+Each surface, roof or wall then moves by the fraction :math:`1/(1+G)`, with
+
+.. math::
+
+   G = \frac{(4 \sigma T_s^3 + \Gamma)\, r_a}{\rho c_p},
+
+wherever 30 % is more than 1.5 times this fraction.
+Here :math:`T_s` is the surface temperature in kelvin and :math:`\Gamma` is the additional heat flux into the material below, averaged over the timestep, for each degree that the surface is warmer; it is taken as zero for the NARP surface variant.
+The step changes how the solution is reached, not the equations that are solved.
+
 The outer iteration stops when the surface temperature changes by no more than 0.05 K between passes and, over the same pass, :math:`(z-d)/L` has changed by less than 0.005 and the free-convection velocity (below) by less than 0.005 m |s^-1|.
+The temperature test uses the change before damping; with explicit EHC coupling it uses the change that a step of 30 % would give, so that a smaller step does not pass for a smaller error.
 EHC with its default implicit coupling uses a tighter temperature limit of 0.01 K and also requires the heat balance of each solved surface to close to within 1 W |m^-2|; explicit coupling requires 5 W |m^-2|.
 The temperature test alone can pass while the relaxed stability is still moving, which leaves :math:`r_a` alternating from one timestep to the next.
 The iteration also goes on while the solved :math:`\zeta^{*}_n` and the relaxed :math:`\zeta_n` have opposite signs and :math:`\zeta^{*}_n` differs from :math:`\zeta_{n-1}` by more than 0.01, because the resistance would then belong to the wrong side of neutral for the heat flux.
-A timestep that reaches the limit on the number of passes without meeting all tests carries the warning that its surface temperature iteration did not converge.
+A timestep that reaches the limit of 59 passes without meeting all tests carries the warning that its surface temperature iteration did not converge; see :ref:`troubleshooting_not_converged`.
 The factor can still become small enough to end the iteration on these tests without reaching a fixed point, for example where the solved value jumps to the stable clip.
 Passing these tests does not establish a vanishing unrelaxed stability residual or bound differences from the unrelaxed model.
 After the loop, any required flux-sign reconciliation uses the unrelaxed solve and recomputes its dependent scales.

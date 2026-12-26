@@ -266,6 +266,54 @@ minimal reproducing inputs; see :ref:`troubleshooting_getting_help`.
 Warnings and physical results
 -----------------------------
 
+.. _troubleshooting_not_converged:
+
+``surface temperature iteration did not converge`` warning
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+In every timestep, SUEWS repeats the calculation until the surface temperature
+and the stability of the air no longer change (see
+:ref:`aerodynamic_resistance_limit` for the exact tests). If that has not
+happened after 59 passes, the run keeps the result of the last pass, goes on
+with the next timestep, and gives this warning. The heat fluxes and surface
+temperatures of such a timestep are unreliable. With EHC storage heat the
+timesteps after it can be affected too, because they start from the ground
+temperatures it leaves behind.
+
+The log gives the number of timesteps for each grid at the end of the run. In
+Python, :attr:`~supy.SUEWSSimulation.kernel_warnings` lists them (if there are very
+many, the list is cut short and the log gives the full number):
+
+.. code-block:: python
+
+   warnings = sim.kernel_warnings
+   failed = warnings[warnings["message"].str.contains("did not converge")]
+   print(failed[["grid", "datetime"]])
+
+If only a few timesteps are listed, leave them out when you compare the output
+with observations. If there are many, do not use the run before you have found
+the cause:
+
+- **Very light wind.** The warning is most common when there is almost no wind.
+  Check the wind speed in the forcing for wrong units and for gaps that were
+  filled with zero or a very small number.
+- **Explicit EHC coupling.** If the configuration sets
+  ``model.physics.ehc_surface_coupling: explicit``, try the default,
+  ``implicit``. The results will differ somewhat, because implicit coupling
+  also treats the indoor and deep-soil boundaries in another way (see
+  :ref:`outputs_ehc`).
+- **Starting temperatures.** With explicit coupling, warnings in the first
+  timesteps can come from roof and wall layers whose initial ``temperature`` is
+  far from the indoor temperature ``tin``. Choose layer temperatures that
+  change gradually from the outdoor to the indoor side, and leave the first
+  days out of the analysis.
+- **Many buildings with OHM or STEBBS storage heat.** Where buildings cover
+  about 65 % of the site or more, many timesteps can fail in light wind. This
+  is a known fault. EHC storage heat converged at the sites where it was found.
+
+If many timesteps remain, please report it with your configuration; see
+:ref:`troubleshooting_getting_help`.
+
 ``T changed to fit limits`` warning
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

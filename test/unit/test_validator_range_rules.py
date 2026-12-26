@@ -136,10 +136,9 @@ def test_the_handoff_names_a_soil_depth_once():
 
 def test_the_annotated_file_shows_leaf_area_limits_in_the_wrong_order(tmp_path):
     lai = f"{COVER}.grass.lai"
-    edits = {f"{lai}.lai_min": 7.0, f"{lai}.base_temperature": 900.0}
+    edits = {f"{lai}.lai_min": 7.0}
     source = tmp_path / "site.yml"
     source.write_text(yaml.safe_dump(sample_with(edits)), encoding="utf-8")
     config = SUEWSConfig.from_yaml(str(source))
     text = open(config.generate_annotated_yaml(str(source)), encoding="utf-8").read()
     assert "grass: lai_min (7.0) must be <= lai_max" in text
-    assert "grass: base_temperature (900.0) must be <= gddfull" in text

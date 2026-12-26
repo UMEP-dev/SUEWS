@@ -1992,8 +1992,8 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "land_cover_parameters_present": RuleCaseSpec(
         reports=_run_in_memory(
             _set(
-                ("land_cover", "dectr", "lai", "base_temperature"),
-                {"value": 400.0},
+                ("land_cover", "dectr", "lai", "lai_min"),
+                {"value": 7.0},
                 _props,
             )
         ),

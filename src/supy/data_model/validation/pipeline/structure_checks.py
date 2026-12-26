@@ -1521,11 +1521,13 @@ def _unwrap_ref(value):
 
 
 def _control_tstep(control: dict) -> int:
-    """Return ``model.control.tstep`` as an int, defaulting to 300 s."""
-    try:
-        return int(_unwrap_ref(control.get("tstep", 300)))
-    except (TypeError, ValueError):
-        return 300
+    """Return ``model.control.tstep`` as the model reads it, or its default of 300 s.
+
+    A value that is no time step is refused on its own field. The checks that need a
+    step go on with the default.
+    """
+    tstep = model_integer(control.get("tstep", 300))
+    return tstep if tstep is not None and tstep > 0 else 300
 
 
 def _load_forcing_index(forcing_file_path, yaml_dir: Path, tstep: int):

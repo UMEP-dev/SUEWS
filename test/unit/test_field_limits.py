@@ -8,6 +8,8 @@ import copy
 from importlib.resources import files
 import math
 
+from edited_sample import sample_with
+from pydantic import ValidationError
 import pytest
 import yaml
 
@@ -36,6 +38,8 @@ Z0M = "z0m_in"
 VEG_TYPE = "lumps.veg_type"
 AREA = "surfacearea"
 HEIGHT = COVER + "bldgs.bldgh"
+TSTEP = "model.control.tstep"
+FREQ = "model.control.output.freq"
 
 
 def _sample(changes, *, site=0):
@@ -212,3 +216,90 @@ def test_a_state_keeps_only_a_missing_frontal_area_that_is_read(
     properties = trees.from_df_state(df_state, df_state.index[0])
     field = {2: "fai_evergreen_tree", 3: "fai_deciduous_tree"}[surface]
     assert getattr(properties, field).value == pytest.approx(-999 if kept else 1)
+
+
+@pytest.mark.parametrize(
+    ("step", "others"),
+    [
+        (300, {}),
+        (1, {}),
+        (3600, {}),
+        (..., {}),
+        ("300", {}),
+        ({"value": 1}, {}),
+        ({"value": 300.0, "ref": {"desc": "run plan"}}, {}),
+        (7200, {FREQ: 7200}),
+    ],
+)
+def test_a_positive_time_step_that_fits_the_output_passes(step, others):
+    assert not validate_config(sample_with({TSTEP: step, **others})).errors
+
+
+@pytest.mark.parametrize(
+    ("step", "others"),
+    [
+        (-300, {}),
+        (0, {}),
+        (-7, {}),
+        ({"value": -300}, {}),
+        (-1, {}),
+        (0.0, {}),
+        (False, {}),
+        ("-300", {}),
+        ({"value": -7, "ref": {"desc": "run plan"}}, {}),
+        (-300, {FREQ: 1000}),
+        (0, {"sites": [SAMPLE["sites"][0], {**SAMPLE["sites"][0], "gridiv": 2}]}),
+    ],
+)
+def test_a_time_step_that_is_not_positive_is_the_one_fault(step, others):
+    """The output interval, which must fit the time step, is not blamed (gh#3365)."""
+    (error,) = validate_config(sample_with({TSTEP: step, **others})).errors
+    assert error.yaml_path == TSTEP
+    assert "greater than 0" in error.message
+    assert str(step["value"] if isinstance(step, dict) else step) in error.message
+
+
+def _errors_with_forcing(tmp_path, changes):
+    """Return the errors in a file with the sample and *changes*, forcing included."""
+    data = sample_with(changes)
+    forcing = data["model"]["control"]["forcing"]["file"]
+    forcing["value"] = str(files("supy") / "sample_data" / forcing["value"])
+    path = tmp_path / "site.yml"
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    return validate_config(path, forcing="on").errors
+
+
+@pytest.mark.parametrize("step", [-300, 0, -7, {"value": -300}, "-300"])
+def test_the_forcing_is_not_blamed_for_the_time_step(tmp_path, step):
+    (error,) = _errors_with_forcing(tmp_path, {TSTEP: step})
+    assert error.yaml_path == TSTEP
+
+
+@pytest.mark.parametrize(
+    ("end", "fault"),
+    [("2013-06-30", "Forcing does not cover"), ("2011-12-31", "end_time")],
+)
+def test_a_wrong_time_step_does_not_hide_other_faults(tmp_path, end, fault):
+    changes = {TSTEP: 0, "model.control.end_time": end}
+    changes["sites[0].properties.lat.value"] = 200
+    found = [error.message for error in _errors_with_forcing(tmp_path, changes)]
+    for part in ("greater than 0", fault, "Latitude"):
+        assert sum(part in message for message in found) == 1, found
+    assert len(found) == 3
+
+
+@pytest.mark.parametrize("step", [None, -0.5, {"value": 1.5}, "5min", 7, 7200])
+def test_another_fault_of_the_time_step_is_told_as_such(step):
+    messages = [e.message for e in validate_config(sample_with({TSTEP: step})).errors]
+    assert messages
+    assert not any("greater than 0" in message for message in messages)
+
+
+def test_a_loaded_configuration_refuses_a_time_step_that_is_not_positive():
+    """A number changed inside its wrapper is refused at its first use."""
+    config = SUEWSConfig.model_validate(sample_with({TSTEP: {"value": 300}}))
+    with pytest.raises(ValidationError, match="greater than 0"):
+        config.model.control.tstep = 0
+    config.model.control.tstep.value = -300
+    with pytest.raises(ValueError, match="greater than 0"):
+        config.to_df_state()

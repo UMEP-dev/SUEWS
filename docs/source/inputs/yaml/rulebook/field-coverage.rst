@@ -2761,7 +2761,7 @@ Fields of ``model.control``
      - Judged alone
      - Judged with others
    * - ``tstep``
-     - whole number
+     - whole number: ``> 0``
      - always
      - -
      - :ref:`Forcing files readable and valid <validation-rule-forcing-data>`, :ref:`Output frequency and timestep <validation-rule-output-frequency-timestep>`, :ref:`Restart and streaming output settings <validation-rule-restart-readiness>`, :ref:`Forcing covers the run period <validation-rule-run-period>`

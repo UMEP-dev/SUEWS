@@ -2137,7 +2137,9 @@ def validate_output_frequency(context: ValidationContext) -> list[ValidationResu
     if output is None:
         return []
     freq = read_field(output, "freq").or_none()
-    tstep = read_field(context.view.control.raw, "tstep", default=300).or_none()
+    tstep = None
+    if (0, "divisibility") not in context.blocked_instances:
+        tstep = read_field(context.view.control.raw, "tstep", default=300).or_none()
     try:
         check_output_frequency_timestep(freq, tstep)
     except ValueError as exc:

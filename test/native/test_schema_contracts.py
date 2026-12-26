@@ -892,7 +892,7 @@ def _make_biogenic_co2_spec(
 
     def alt_inactive_missing(base: dict[str, Any]) -> dict[str, Any]:
         if field in {"resp_a", "resp_b"}:
-            # Below BIOGENIC_RESPIRATION_SFR_MIN (0.005) while biogenic CO2 is active.
+            # Below the respiration threshold (0.005) while biogenic CO2 is active.
             return _prepare(base, em_code=active_em, surf_sfr=0.004, drop=True)
         return _prepare(base, em_code=active_em, surf_sfr=0.0, drop=True)
 

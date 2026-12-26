@@ -65,23 +65,28 @@ def _only(**fractions: Any) -> dict[str, Any]:
 NO_BUILDINGS = _cover(paved=0.81, bldgs=0.0)
 NO_BUILDINGS_2 = _cover(SECOND, paved=0.81, bldgs=0.0)
 
-DRAIN = f"{LAND}.bldgs.storage_drain_params"
-EQUATION, EQUATION_2 = (
-    f"{DRAIN}.drain_eq",
-    f"{SECOND}.bldgs.storage_drain_params.drain_eq",
+
+def _equation(surface: str, land: str = LAND) -> str:
+    return f"{land}.{surface}.storage_drain_params.drain_eq"
+
+
+PAVED, BLDGS, EVETR, DECTR, GRASS, BSOIL, WATER = map(
+    _equation, ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water")
 )
+PAVED_2 = _equation("paved", SECOND)
+DRAIN = f"{LAND}.paved.storage_drain_params"
+#: Roofs and walls carry the water of the building.
 CARRY = {**EHC, **SPARTACUS}
 SNOW = {"model.physics.snow": "enabled"}
-LEFT_OUT = {EQUATION: ...}
 
 
-def _is(number: Any, path: str = EQUATION) -> dict[str, Any]:
-    return {path: {"value": number}}
+def _is(number: Any, *paths: str) -> dict[str, Any]:
+    return {path: {"value": number} for path in paths or (PAVED,)}
 
 
-def _drains(what: str, path: str = EQUATION) -> tuple[str, ...]:
-    site = "KCL2" if path == EQUATION_2 else "KCL"
-    field = "land_cover.bldgs.storage_drain_params.drain_eq"
+def _drains(what: str, path: str = PAVED) -> tuple[str, ...]:
+    site = "KCL2" if path.startswith(SECOND) else "KCL"
+    field = path.partition(".properties.")[2]
     return (path, f"Site '{site}': {field} {what}, and only 1, 2 and 3")
 
 
@@ -95,115 +100,170 @@ def _bare(site: str = "KCL") -> tuple[str, ...]:
     return (ROUGHNESS, f"{site}:", *words, "built-up area", "B82")
 
 
+SITE = "sites[0].properties"
+COND = f"{SITE}.conductance"
+G_MAX, G_MAX_2 = f"{COND}.g_max", "sites[1].properties.conductance.g_max"
+SOIL = f"{LAND}.grass.soil_depth"
+SNOW_RATE = {f"{SITE}.snow.tau_cold_snow": {"value": -0.018}}
+HEAT, CO2 = (f"{SITE}.anthropogenic_emissions.{name}" for name in ("heat", "co2"))
+HOURS = f"{HEAT}.ahprof_24hr"
+NO_PLANTS = _only(paved=0.86, water=0.14)
+
+
+def _all_hours(profile: str, number: float) -> dict[str, Any]:
+    days = ("working_day", "holiday")
+    return {f"{profile}.{d}.{hour}": number for d in days for hour in range(1, 25)}
+
+
+def _negative(path: str, *numbers: str) -> tuple[str, ...]:
+    site = "KCL2" if path.startswith("sites[1]") else "KCL"
+    field = path.partition(".properties.")[2]
+    return (path, f"({site}, ", f"{field} cannot be negative, got ", *numbers)
+
+
 #: Rule, the severity of its findings, and its examples.
 EXAMPLES: dict[str, tuple[str, list[Example]]] = {
-    "building_layers_drain": (  # gh#3280
+    "drainage_equation": (  # gh#3310, which widens gh#3280
         "WARNING",
         [
-            Example("zero", {**CARRY, **_is(0)}, (_drains("is 0"),)),
-            Example("four", {**CARRY, **_is(4)}, (_drains("is 4"),)),
+            Example("the sample", {}),
+            Example("one", _is(1)),
+            Example("two", _is(2)),
+            Example("water in the building layers", CARRY),
+            Example("zero", _is(0), (_drains("is 0"),)),
+            Example("nine", _is(9, BLDGS), (_drains("is 9", BLDGS),)),
+            Example("left out", {PAVED: ...}, (_drains("is left out, which means 0"),)),
             Example(
-                "left out",
-                {**CARRY, **LEFT_OUT},
-                (_drains("is left out, which means 0"),),
+                "two surfaces",
+                _is(0, PAVED, GRASS),
+                (_drains("is 0"), _drains("is 0", GRASS)),
             ),
-            Example("sentinel", {**CARRY, **_is(-999)}, (_drains("is -999"),)),
             Example(
-                "few buildings",
-                {**CARRY, **_cover(paved=0.80, bldgs=0.01), **_is(0)},
+                "building layers, buildings",
+                {**CARRY, **_is(0, BLDGS)},
+                (_drains("is 0", BLDGS),),
+            ),
+            Example("no evergreen trees", _is(0, EVETR), applies=None),
+            Example("open water", _is(-999, WATER), applies=None),
+            Example(
+                "none on any surface",
+                _is(0, PAVED, BLDGS, EVETR, DECTR, GRASS, BSOIL, WATER),
+                tuple(_drains("is 0", x) for x in (PAVED, BLDGS, DECTR, GRASS)),
+            ),
+            Example(
+                "evergreen trees for deciduous ones",
+                {**_cover(evetr=0.02, dectr=0), **_is(0, EVETR, DECTR)},
+                (_drains("is 0", EVETR),),
+            ),
+            Example(
+                "very little bare soil",
+                {**_cover(bsoil=0.001, grass=0.029), **_is(0, BSOIL)},
+                (_drains("is 0", BSOIL),),
+            ),
+            Example(
+                "four and minus one",
+                {**_is(4, DECTR), **_is(-1, GRASS)},
+                (_drains("is 4", DECTR), _drains("is -1", GRASS)),
+            ),
+            Example(
+                "three faults and one equation",
+                {PAVED: ..., **_is(9, BLDGS), **_is(-999, DECTR), **_is(1, GRASS)},
+                (
+                    _drains("is left out, which means 0"),
+                    _drains("is 9", BLDGS),
+                    _drains("is -999", DECTR),
+                ),
+            ),
+            Example(
+                "building layers, paved surface",
+                {**CARRY, **_is(0)},
                 (_drains("is 0"),),
             ),
-            Example("negative", {**CARRY, **_is(-1)}, (_drains("is -1"),)),
             Example(
-                "nearly empty block",
-                {**CARRY, DRAIN: {"store_cap": {"value": 0.25}}},
-                (_drains("is left out, which means 0"),),
+                "building layers, left out",
+                {**CARRY, BLDGS: ...},
+                (_drains("is left out, which means 0", BLDGS),),
             ),
-            Example(
-                "another surface has one",
-                {**CARRY, **_is(5), **_is(1, EQUATION.replace("bldgs", "paved"))},
-                (_drains("is 5"),),
-            ),
-            Example("three", CARRY),
-            Example("one", {**CARRY, **_is(1)}),
-            Example("two", {**CARRY, **_is(2)}),
-            Example("plain number", {**CARRY, EQUATION: 4}, (_drains("is 4"),)),
-            Example("options of the sample", _is(0), applies=False),
-            Example("options of the sample, left out", LEFT_OUT, applies=False),
-            *(
-                Example(
-                    f"with snow, {name}",
-                    {**CARRY, **SNOW, **change},
-                    refused="model.physics",
-                    applies=False,
-                )
-                for name, change in {"zero": _is(0), "left out": LEFT_OUT}.items()
-            ),
-            *(
-                Example(
-                    f"no buildings, {number}",
-                    {**CARRY, **NO_BUILDINGS, **_is(number)},
-                    applies=None,
-                )
-                for number in (0, -999)
-            ),
-            Example("EHC alone", {**EHC, **_is(0)}, applies=False),
-            Example(
-                "SPARTACUS alone",
-                {**SPARTACUS, **_is(0)},
-                refused="model.physics.storage_heat",
-                applies=False,
-            ),
-            Example(
-                "only the other surfaces lack one",
-                {
-                    **CARRY,
-                    **_is(0, EQUATION.replace("bldgs", "paved")),
-                    **_is(4, EQUATION.replace("bldgs", "dectr")),
-                },
-            ),
-            Example(
-                "coefficients of zero",
-                {
-                    **CARRY,
-                    **_is(0.0, f"{DRAIN}.drain_coef_1"),
-                    **_is(0.0, f"{DRAIN}.drain_coef_2"),
-                },
-            ),
-            Example("null", {**CARRY, **_is(None)}, refused=EQUATION),
-            Example("no whole number", {**CARRY, **_is(2.5)}, refused=EQUATION),
-            Example(
-                "only a reference",
-                {**CARRY, EQUATION: {"ref": {"desc": "none"}}},
-                refused=EQUATION,
-            ),
-            Example("no block", {**CARRY, DRAIN: ...}, refused=DRAIN),
-            Example("empty block", {**CARRY, DRAIN: {}}, refused=DRAIN),
-            Example("null block", {**CARRY, DRAIN: None}, refused=DRAIN),
             Example(
                 "second site",
-                {**CARRY, **_is(4, EQUATION_2)},
-                (_drains("is 4", EQUATION_2),),
+                {PAVED_2: ...},
+                (_drains("is left out, which means 0", PAVED_2),),
             ),
             Example(
-                "no buildings at the first",
+                "each equation once",
+                {**_is(2), **_is(1, BLDGS, GRASS), **_is(3, DECTR)},
+            ),
+            Example(
+                "area at one site and no equation at the other",
+                {
+                    **_is(0, EVETR),
+                    **_cover(SECOND, evetr=0.02, dectr=0),
+                    **_is(2, _equation("evetr", SECOND)),
+                },
+            ),
+            Example("null", _is(None), refused=PAVED),
+            Example("no whole number", _is(2.5, GRASS), refused=GRASS),
+            Example("open water, zero", _is(0, WATER)),
+            Example("open water, left out", {WATER: ...}),
+            Example(
+                "two surfaces without area",
+                {BSOIL: ..., **_is(-999, EVETR)},
+            ),
+            Example("bare soil for paving", {**_cover(paved=0, bsoil=0.43), **_is(0)}),
+            Example(
+                "building layers, no buildings",
+                {**CARRY, **NO_BUILDINGS, **_is(0, BLDGS)},
+                applies=None,
+            ),
+            Example(
+                "building layers, buildings at the second site only",
                 {
                     **CARRY,
                     **NO_BUILDINGS,
-                    **_is(0),
+                    **_is(0, BLDGS),
                     **_cover(SECOND, paved=0.43, bldgs=0.38),
                 },
-                (_drains("is 0", EQUATION_2),),
+                (_drains("is 0", _equation("bldgs", SECOND)),),
             ),
+            *(
+                Example(
+                    f"buildings, {name}",
+                    {**options, **_is(0, BLDGS)},
+                    (_drains("is 0", BLDGS),),
+                    refused=refused,
+                )
+                for name, options, refused in (
+                    ("options of the sample", {}, ""),
+                    ("snow", {**CARRY, **SNOW}, "model.physics"),
+                    ("EHC alone", EHC, ""),
+                    ("SPARTACUS alone", SPARTACUS, "model.physics.storage_heat"),
+                )
+            ),
+            Example("only water", {**_only(water=1.0), **_is(0)}, applies=False),
+            Example("plain number", {PAVED: 4}, (_drains("is 4"),)),
+            Example(
+                "nearly empty block",
+                {DRAIN: {"store_cap": {"value": 0.48}}},
+                (_drains("is left out, which means 0"),),
+            ),
+            Example(
+                "coefficients of zero",
+                _is(0.0, f"{DRAIN}.drain_coef_1", f"{DRAIN}.drain_coef_2"),
+            ),
+            Example(
+                "only a reference", {PAVED: {"ref": {"desc": "none"}}}, refused=PAVED
+            ),
+            Example("no block", {DRAIN: ...}, refused=DRAIN),
+            Example("empty block", {DRAIN: {}}, refused=DRAIN),
+            Example("null block", {DRAIN: None}, refused=DRAIN),
             Example(
                 "both sites",
-                {**CARRY, **_is(0), EQUATION_2: ...},
-                (_drains("is 0"), _drains("is left out, which means 0", EQUATION_2)),
+                {**_is(0), **_is(4, PAVED_2)},
+                (_drains("is 0"), _drains("is 4", PAVED_2)),
             ),
-            Example("neither site", {**CARRY, **_is(1), **_is(2, EQUATION_2)}),
             Example(
                 "beside another wrong value",
-                {**CARRY, **_is(0), **_is("wet", f"{DRAIN}.store_min")},
+                {**_is(0), **_is("wet", f"{DRAIN}.store_min")},
                 (_drains("is 0"),),
                 refused=f"{DRAIN}.store_min",
             ),
@@ -321,6 +381,201 @@ EXAMPLES: dict[str, tuple[str, list[Example]]] = {
                 "no block of buildings", {**VG00, f"{LAND}.bldgs": ...}, refused=LAND
             ),
             Example("no fraction", {**VG00, SFR: ...}, refused=LAND),
+        ],
+    ),
+    "numbers_not_negative": (  # gh#3311
+        "ERROR",
+        [
+            Example("the sample", {}),
+            Example(
+                "zero",
+                {
+                    **_is(0.0, f"{COND}.g_sm"),
+                    f"{HEAT}.popdensdaytime.working_day": 0,
+                },
+            ),
+            Example("snow number, no snow scheme", SNOW_RATE),
+            Example("conductance without plants", {**NO_PLANTS, **_is(-3.5, G_MAX)}),
+            Example("no evergreen trees", _is(-7.4, f"{LAND}.evetr.max_conductance")),
+            Example(
+                "no traffic profile in an old table",
+                _all_hours(f"{CO2}.profile_traffic_24hr", -999.0),
+            ),
+            Example("conductance", _is(-3.5, G_MAX), (_negative(G_MAX, "-3.5"),)),
+            Example(
+                "water body",
+                _is(-30000, f"{LAND}.water.state_limit"),
+                (_negative(f"{LAND}.water.state_limit", "-30000"),),
+            ),
+            Example("soil", _is(-350, SOIL), (_negative(SOIL, "-350"),)),
+            Example(
+                "drainage",
+                _is(-10, f"{LAND}.paved.storage_drain_params.drain_coef_1"),
+                (_negative(f"{LAND}.paved.storage_drain_params.drain_coef_1", "-10"),),
+            ),
+            Example(
+                "unknown population by day",
+                {f"{HEAT}.popdensdaytime.working_day": -999},
+                (_negative(f"{HEAT}.popdensdaytime.working_day", "-999"),),
+            ),
+            Example(
+                "one hour of a profile",
+                {f"{HOURS}.working_day.8": -1.2},
+                (_negative(f"{HOURS}.working_day", "-1.2 at 8"),),
+            ),
+            Example(
+                "snow number, snow scheme",
+                {**SNOW_RATE, **SNOW},
+                (_negative(*SNOW_RATE, "-0.018"),),
+                refused="model.physics",
+            ),
+            Example(
+                "two fields",
+                {**_is(-3.5, G_MAX), **_is(-350, SOIL)},
+                (_negative(G_MAX, "-3.5"), _negative(SOIL, "-350")),
+            ),
+            Example(
+                "several hours",
+                {
+                    f"{HOURS}.holiday.2": -0.49,
+                    f"{HOURS}.holiday.9": -1.37,
+                    f"{HOURS}.holiday.10": -1.37,
+                    f"{HOURS}.holiday.20": -0.98,
+                    f"{HOURS}.working_day.24": -0.7,
+                },
+                (
+                    _negative(
+                        f"{HOURS}.holiday",
+                        "-0.49 at 2, -1.37 at 9, -1.37 at 10 and 1 more",
+                    ),
+                    _negative(f"{HOURS}.working_day", "-0.7 at 24"),
+                ),
+            ),
+            Example(
+                "no heat profile in an old table",
+                _all_hours(HOURS, -999.0),
+                tuple(
+                    _negative(
+                        f"{HOURS}.{day}", "-999 at 1, -999 at 2, -999 at 3 and 21"
+                    )
+                    for day in ("working_day", "holiday")
+                ),
+            ),
+            Example(
+                "beside a missing and a null value",
+                {
+                    G_MAX: ...,
+                    **_is(None, f"{COND}.kmax"),
+                    **_is(-200, f"{COND}.g_k"),
+                },
+                (_negative(f"{COND}.g_k", "-200"),),
+                refused=COND,
+            ),
+            Example(
+                "evergreen trees and no grass",
+                {
+                    **_cover(grass=0, evetr=0.03),
+                    **_is(-33.1, f"{LAND}.grass.max_conductance"),
+                    **_is(-7.4, f"{LAND}.evetr.max_conductance"),
+                },
+                (_negative(f"{LAND}.evetr.max_conductance", "-7.4"),),
+            ),
+            Example(
+                "plants at the second site only",
+                {
+                    **NO_PLANTS,
+                    **_is(-3.5, G_MAX),
+                    **_cover(SECOND, paved=0.43, bldgs=0.38, dectr=0.02, grass=0.03),
+                },
+                (_negative(G_MAX_2, "-3.5"),),
+            ),
+            Example(
+                "L11 without CO2",
+                {
+                    "model.physics.emissions.heat": "L11",
+                    f"{HEAT}.popdensdaytime.holiday": -999,
+                },
+                (_negative(f"{HEAT}.popdensdaytime.holiday", "-999"),),
+            ),
+            Example(
+                "barely negative",
+                {**_is(-0.001, SOIL), **_is(350000, f"{LAND}.paved.soil_depth")},
+                (_negative(SOIL, "-0.001"),),
+            ),
+            Example("snow scheme", SNOW, refused="model.physics"),
+            Example(
+                "fitted coefficients",
+                {**_is(-5.56, f"{COND}.s1"), **_is(-0.1, f"{COND}.s2")},
+            ),
+            Example(
+                "asked for but not always used",
+                {
+                    **_is(-0.3, f"{LAND}.dectr.capacity_min_deciduous"),
+                    **_is(-0.5, f"{LAND}.water.wet_threshold"),
+                },
+            ),
+            Example(
+                "population by night",
+                {f"{HEAT}.popdensnighttime": -999},
+                refused=f"{HEAT}.popdensnighttime",
+            ),
+            Example(
+                "plant CO2 numbers, no CO2",
+                {
+                    **_is(-0.004, f"{LAND}.grass.alpha_bio_co2"),
+                    **_is(-999, f"{LAND}.grass.resp_a"),
+                },
+            ),
+            Example(
+                "traffic and fuel numbers, no CO2",
+                {
+                    f"{CO2}.traffic_rate.working_day": -999,
+                    **_is(-999, f"{CO2}.emission_factor_co2_fuel"),
+                },
+            ),
+            Example(
+                "building profiles, no STEBBS",
+                {
+                    f"{SITE}.building_archetype.profile_metabolism.working_day.1": -1,
+                    f"{SITE}.stebbs.profile_appliance.holiday.24": -1,
+                },
+            ),
+            Example(
+                "no water body",
+                {
+                    **_cover(water=0, paved=0.57),
+                    **_is(-30000, f"{LAND}.water.state_limit"),
+                },
+            ),
+            Example(
+                "no bare soil",
+                {
+                    **_is(-350, f"{LAND}.bsoil.soil_depth"),
+                    **_is(-10, f"{LAND}.bsoil.storage_drain_params.drain_coef_1"),
+                },
+            ),
+            Example(
+                "CO2 method that asks for all plants",
+                {
+                    "model.physics.emissions.co2": {
+                        "anthropogenic": "qf_linked",
+                        "biogenic": "bellucco_general",
+                    },
+                    **_is(-999, f"{LAND}.evetr.alpha_bio_co2"),
+                    **_is(-0.004, f"{LAND}.grass.alpha_bio_co2"),
+                },
+                (_negative(f"{LAND}.grass.alpha_bio_co2", "-0.004"),),
+            ),
+            Example(
+                "detailed method without CO2",
+                {
+                    "model.physics.emissions.co2.anthropogenic": "detailed",
+                    f"{HOURS}.holiday.3": -0.46,
+                },
+                (_negative(f"{HOURS}.holiday", "-0.46 at 3"),),
+            ),
+            Example("bare number", {G_MAX: -3.5}, (_negative(G_MAX, "-3.5"),)),
+            Example("no number", _is("low", G_MAX), refused=G_MAX),
         ],
     ),
 }

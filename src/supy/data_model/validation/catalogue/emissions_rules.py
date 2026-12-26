@@ -189,7 +189,8 @@ def validate_hourly_profile_complete(context):
     Omitted profile blocks and empty mappings (``{}``) default to complete
     profiles. For anthropogenic emissions and irrigation, an active 24-hour
     profile block set explicitly to null reports its read-condition absent-field
-    code (``field.needed_by_scheme``) rather than ``profile.incomplete``; a
+    code (``field.needed_by_scheme``) rather than ``profile.incomplete``. The
+    traffic profile is asked for with detailed emissions only. A
     non-mapping profile value, missing day mapping, or incomplete or malformed
     profile stays ``profile.incomplete`` (or ``profile.bad_keys``). For
     ``snow.snow_profile_24hr``, ``snow_block_present`` owns absent or

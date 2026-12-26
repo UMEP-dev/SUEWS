@@ -590,13 +590,6 @@ LIMITS: dict[tuple[str, str, str], dict[str, str]] = {
         "vertical_layers.building_frac[2]": "[-999, -999] or (0, inf)",
     },
     (
-        "building_layers_drain",
-        "building.layers_do_not_drain",
-        "ehc_spartacus_no_snow",
-    ): {
-        "land_cover.bldgs.storage_drain_params.drain_eq": "1..3",
-    },
-    (
         "building_tree_heights_agree",
         "building.height_archetype_mismatch",
         "agreeing_facets",
@@ -644,6 +637,9 @@ LIMITS: dict[tuple[str, str, str], dict[str, str]] = {
     },
     ("drainage_coefficients", "value.out_of_range", "observed"): {
         "land_cover.<land>.storage_drain_params.drain_eq": "-2147483648..2147483647",
+    },
+    ("drainage_equation", "land_cover.no_drainage_equation", "observed"): {
+        "land_cover.<land>.storage_drain_params.drain_eq": "1..3",
     },
     ("dyohm_storage_inputs", "value.out_of_range", "dyohm"): {
         "lambda_c": "(0, inf)",
@@ -901,6 +897,36 @@ LIMITS: dict[tuple[str, str, str], dict[str, str]] = {
         "land_cover.bldgs.{bldgh,faibldg}": "(0, inf)",
         "land_cover.dectr.{height_deciduous_tree,fai_deciduous_tree}": "(0, inf)",
         "land_cover.evetr.{height_evergreen_tree,fai_evergreen_tree}": "(0, inf)",
+    },
+    ("numbers_not_negative", "value.out_of_range", "ehc_spartacus"): dict.fromkeys(
+        (
+            "conductance.{g_max,g_k,g_q_base,g_q_shape,g_sm,kmax}",
+            "land_cover.grass.{wet_threshold,soil_depth}",
+            "land_cover.grass.saturated_hydraulic_conductivity",
+            "land_cover.grass.storage_drain_params.drain_coef_{1,2}",
+            "land_cover.grass.{max_conductance,beta_bio_co2,resp_a}",
+            "land_cover.water.state_limit",
+            "vertical_layers.{roofs,walls}[2].soil_store_capacity",
+            "vertical_layers.walls[2].wall_specular_frac",
+            "spartacus.air_ext_{lw,sw}",
+            "snow.{snow_density_min,snow_density_max}",
+            "snow.{temperature,radiation}_melt_factor",
+            "snow.tau_{cold,melting,refreezing}_snow",
+            "irrigation.internalwateruse_h",
+            "irrigation.daywatper.monday",
+            "anthropogenic_emissions.heat.{qf_a,popdensdaytime}.working_day",
+            "anthropogenic_emissions.heat.ahprof_24hr.holiday.24",
+            "anthropogenic_emissions.co2.emission_factor_{co2_fuel,energy_vehicle}",
+            "anthropogenic_emissions.co2.emission_co2_metabolism_{min,max}",
+            "anthropogenic_emissions.co2.{emission_factor_co2_vehicle,traffic_rate}.holiday",
+            "stebbs.profile_appliance.holiday.144",
+            "building_archetype.profile_metabolism.working_day.1",
+        ),
+        "[0, inf)",
+    ),
+    ("numbers_not_negative", "value.out_of_range", "no_beta_on_evergreens"): {
+        "land_cover.grass.{alpha,theta}_bio_co2": "[0, inf)",
+        "anthropogenic_emissions.heat.ah_min.working_day": "[0, inf)",
     },
     ("occupants_metabolism", "stebbs.metabolism_without_occupants", "ehc_spartacus"): {
         "building_archetype.occupants": "(-inf, 0) or (0, inf)",
@@ -1365,7 +1391,10 @@ WANTED_WITH_A_SHARE = {
     "land_cover.paved.waterdist.to_grass",
 }
 #: Fields that the run only reads from this share of their surface on.
-LEAST_SHARE = {"land_cover.grass.min_res_bioco2": 0.005}
+LEAST_SHARE = {
+    "land_cover.grass.min_res_bioco2": 0.005,
+    "land_cover.grass.resp_a": 0.005,
+}
 #: Limits that a field sets for another one of its surface, if that has a share.
 ORDERED_WITH_A_SHARE = {
     ("vegetation_albedo_range", "value.out_of_range", "observed"),
@@ -1377,6 +1406,7 @@ ORDERED_WITH_A_SHARE = {
 ABOUT_LAND = {
     "drainage_blocks_present",
     "drainage_coefficients",
+    "drainage_equation",
     "soil_depth_capacity",
     "surface_inputs_present",
 }

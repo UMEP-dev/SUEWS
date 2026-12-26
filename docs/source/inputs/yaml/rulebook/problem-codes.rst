@@ -232,11 +232,11 @@ Field and value codes
    value.out_of_range
       Numeric or sequence parameter value lies outside its permitted bounds.
 
-      *Reported by:* 36 rules. Use ``yaml_path`` and ``rule_id`` in your report to jump directly to the field and rule.
+      *Reported by:* 37 rules. Use ``yaml_path`` and ``rule_id`` in your report to jump directly to the field and rule.
 
-      .. dropdown:: Show all 36 reporting rules
+      .. dropdown:: Show all 37 reporting rules
 
-         :ref:`Anthropogenic emission inputs <validation-rule-anthropogenic-emission-inputs-present>`, :ref:`Building and tree morphology <validation-rule-morphology>`, :ref:`Building radiation properties <validation-rule-archetype-properties>`, :ref:`Complete ten-minute profiles <validation-rule-stebbs-ten-minute-profiles-complete>`, :ref:`Daylight saving dates <validation-rule-dls-schedule-mismatch>`, :ref:`Deciduous tree porosity limits <validation-rule-deciduous-porosity-range>`, :ref:`Direct-beam albedo multipliers <validation-rule-spartacus-direct-albedo>`, :ref:`Drainage coefficients <validation-rule-drainage-coefficients>`, :ref:`DyOHM building inputs <validation-rule-dyohm-storage-inputs>`, :ref:`EHC facet and layer inputs <validation-rule-ehc-facet-inputs-present>`, :ref:`Errors against an older schema <validation-rule-older-schema-validation>`, :ref:`Field types and value limits <validation-rule-pydantic-model>`, :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Hot water flow profile <validation-rule-stebbs-props>`, :ref:`Initial snow state limits <validation-rule-snow-initial-states-range>`, :ref:`Initial soil water store <validation-rule-soilstore-initialisation>`, :ref:`Internal window shading <validation-rule-internal-shading>`, :ref:`Invalid field value <validation-rule-invalid-field-value>`, :ref:`Irrigation season window <validation-rule-irrigation>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`, :ref:`Physics scheme fields set <validation-rule-physics-scheme-fields-present>`, :ref:`Positive maximum LAI <validation-rule-vegetation-lai-max-positive>`, :ref:`Positive thermal layer values <validation-rule-thermal-layers-positive>`, :ref:`Site location <validation-rule-geographic>`, :ref:`Smallest leaf area with a negative exponent <validation-rule-vegetation-lai-min-positive>`, :ref:`Snow parameter limits <validation-rule-snow-parameter-order>`, :ref:`SPARTACUS geometry <validation-rule-spartacus-geometry>`, :ref:`SPARTACUS inputs <validation-rule-spartacus-inputs-present>`, :ref:`STEBBS blocks present <validation-rule-stebbs-blocks-present>`, :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`, :ref:`Uniform wall and roof layers <validation-rule-same-surface-property-uniform>`, :ref:`Usable irrigation inputs <validation-rule-irrigation-engine-inputs-present>`, :ref:`Usable scheme site values <validation-rule-site-scheme-scalars-present>`, :ref:`Vegetation albedo limits <validation-rule-vegetation-albedo-range>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
+         :ref:`Anthropogenic emission inputs <validation-rule-anthropogenic-emission-inputs-present>`, :ref:`Building and tree morphology <validation-rule-morphology>`, :ref:`Building radiation properties <validation-rule-archetype-properties>`, :ref:`Complete ten-minute profiles <validation-rule-stebbs-ten-minute-profiles-complete>`, :ref:`Daylight saving dates <validation-rule-dls-schedule-mismatch>`, :ref:`Deciduous tree porosity limits <validation-rule-deciduous-porosity-range>`, :ref:`Direct-beam albedo multipliers <validation-rule-spartacus-direct-albedo>`, :ref:`Drainage coefficients <validation-rule-drainage-coefficients>`, :ref:`DyOHM building inputs <validation-rule-dyohm-storage-inputs>`, :ref:`EHC facet and layer inputs <validation-rule-ehc-facet-inputs-present>`, :ref:`Errors against an older schema <validation-rule-older-schema-validation>`, :ref:`Field types and value limits <validation-rule-pydantic-model>`, :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Hot water flow profile <validation-rule-stebbs-props>`, :ref:`Initial snow state limits <validation-rule-snow-initial-states-range>`, :ref:`Initial soil water store <validation-rule-soilstore-initialisation>`, :ref:`Internal window shading <validation-rule-internal-shading>`, :ref:`Invalid field value <validation-rule-invalid-field-value>`, :ref:`Irrigation season window <validation-rule-irrigation>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`, :ref:`Physics scheme fields set <validation-rule-physics-scheme-fields-present>`, :ref:`Positive maximum LAI <validation-rule-vegetation-lai-max-positive>`, :ref:`Positive thermal layer values <validation-rule-thermal-layers-positive>`, :ref:`Site location <validation-rule-geographic>`, :ref:`Smallest leaf area with a negative exponent <validation-rule-vegetation-lai-min-positive>`, :ref:`Snow parameter limits <validation-rule-snow-parameter-order>`, :ref:`SPARTACUS geometry <validation-rule-spartacus-geometry>`, :ref:`SPARTACUS inputs <validation-rule-spartacus-inputs-present>`, :ref:`STEBBS blocks present <validation-rule-stebbs-blocks-present>`, :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`, :ref:`Uniform wall and roof layers <validation-rule-same-surface-property-uniform>`, :ref:`Usable irrigation inputs <validation-rule-irrigation-engine-inputs-present>`, :ref:`Usable scheme site values <validation-rule-site-scheme-scalars-present>`, :ref:`Vegetation albedo limits <validation-rule-vegetation-albedo-range>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
 
    value.wrong_order
       Paired parameter values violate a required ordering constraint.
@@ -532,6 +532,11 @@ Site and surface codes
 
       *Reported by:* :ref:`Building and tree morphology <validation-rule-morphology>`, :ref:`Tree frontal area for the MacDonald method <validation-rule-macdonald-tree-frontal-area>`
 
+   land_cover.no_drainage_equation
+      A surface has no drainage equation, so the water on it does not drain.
+
+      *Reported by:* :ref:`Drainage equation <validation-rule-drainage-equation>`
+
    land_cover.soil_depth_zero
       Soil depth is zero on an active surface with positive soil store capacity.
 
@@ -674,13 +679,6 @@ Building and radiation codes
       *Reported by:* :ref:`Building and tree heights agree <validation-rule-building-tree-heights-agree>`
 
       *Related settings:* :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`
-
-   building.layers_do_not_drain
-      The roofs and walls have no drainage equation, so water on the roofs does not drain.
-
-      *Reported by:* :ref:`Roofs and walls drain <validation-rule-building-layers-drain>`
-
-      *Related settings:* :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.snow_use <modelphysics.snow_use>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`
 
    building.same_value_archetype_differs
       Building archetype facet property differs from the uniform vertical layer value while same-value mode is enabled.

@@ -230,6 +230,7 @@ py.install_sources(
             'data_model/validation/catalogue/snow_rules.py',
             'data_model/validation/catalogue/site_rules.py',
             'data_model/validation/catalogue/spartacus_ehc_rules.py',
+            'data_model/validation/catalogue/value_range_rules.py',
             'data_model/validation/pipeline/__init__.py',
             'data_model/validation/pipeline/document.py',
             'data_model/validation/pipeline/orchestrator.py',

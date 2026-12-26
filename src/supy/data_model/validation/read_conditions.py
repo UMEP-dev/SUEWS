@@ -78,6 +78,15 @@ class Atom:
     boolean: bool = False
 
 
+def _choices(atom: Atom) -> frozenset[Any]:
+    """Return the choices of an option with which *atom* holds."""
+    if atom.op == "in":
+        return atom.operand
+    if atom.op == "not_in" and atom.domain is not None:
+        return atom.domain - atom.operand
+    raise ReadConditionError(f"{atom.paths[0]!r} has no list of choices")
+
+
 # A condition in disjunctive normal form: any of the conjunctions holds, a
 # conjunction holding when all its atoms hold. () is never; ((),) is always.
 Conjunction = tuple[Atom, ...]
@@ -591,14 +600,20 @@ class ActivationGraph:
         )
 
     def choices_that_need(self, path: str, option: str) -> frozenset[Any]:
-        """Return the values of *option* with which the field at *path* is needed."""
-        return frozenset(
-            choice
-            for way in self.ways(path)
-            for atom in way
-            if option in atom.paths and atom.op == "in"
-            for choice in atom.operand
-        )
+        """Return the choices of *option* by which the field at *path* is needed.
+
+        Each way in which the field can be needed adds the choices that it
+        accepts. A way that does not look at the option adds none, so the field
+        can still be needed with a choice that is left out. An option that is
+        compared with a bound, such as a surface fraction, has no choices and
+        raises.
+        """
+        choices: set[Any] = set()
+        for way in self.ways(path):
+            tests = [atom for atom in way if atom.paths == (option,)]
+            if tests:
+                choices |= frozenset.intersection(*map(_choices, tests))
+        return frozenset(choices)
 
     def is_required(
         self, config: Any, path: str, *, apart_from: Collection[str] = ()

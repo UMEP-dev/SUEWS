@@ -186,8 +186,9 @@ not use them.
        coefficients. Buildings use ``land_cover.bldgs.thermal_layers``; each
        non-building land cover uses its own ``thermal_layers``. Roof and wall
        material properties are not used by DyOHM.
-     - Keep the five-entry arrays for a consistent configuration, but only
-       element ``0`` affects DyOHM results.
+     - Provide complete five-entry ``dz``, ``k``, and ``rho_cp`` arrays in
+       ``thermal_layers`` for every land cover. Validation requires them for
+       covers with zero fraction too. Only element ``0`` affects DyOHM results.
    * - STEBBS buildings with DyOHM non-building surfaces (``stebbs``)
      - STEBBS supplies the building storage heat and roof/wall temperatures, so
        ``land_cover.bldgs.thermal_layers`` is not used. Each non-building land
@@ -195,17 +196,20 @@ not use them.
        its DyOHM surface-temperature update. This method requires
        SPARTACUS-Surface net radiation, which uses the separate STEBBS roof and
        wall temperatures.
-     - Provide five-entry ``dz``, ``k``, and ``rho_cp`` arrays for the
-       non-building surfaces. Material layer ``0`` supplies the properties used
-       by this path. No building material-layer properties are required by
-       this method.
+     - Provide complete five-entry ``dz``, ``k``, and ``rho_cp`` arrays in
+       ``thermal_layers`` for every non-building land cover. Validation requires
+       them for covers with zero fraction too. Material layer ``0`` supplies the
+       properties used by this path. No building material-layer properties are
+       required by this method.
    * - Building-only DyOHM (``dyohm_building``)
      - Only the outermost material layer of
        ``land_cover.bldgs.thermal_layers`` affects the building dynamic OHM
        coefficients. Roof and wall material properties are not used, and
        non-building surfaces use ordinary OHM coefficients.
-     - Keep five-entry arrays for a consistent configuration, but only
-       ``land_cover.bldgs`` element ``0`` affects the DyOHM building calculation.
+     - Provide complete five-entry ``dz``, ``k``, and ``rho_cp`` arrays in
+       ``land_cover.bldgs.thermal_layers``. Validation requires them for a zero
+       building fraction too. Only element ``0`` affects the DyOHM building
+       calculation. The arrays of the other land covers may be left out.
 
 When roof and wall optical properties affect the calculation
 ------------------------------------------------------------

@@ -228,11 +228,12 @@ class RuleMetadata:
     problem code the rule can report. A code that the rule introduces is written
     in ``own_codes`` instead, with what it means, and is added to ``codes``.
 
-    ``needs`` names the fields whose absence the check reports. Each says in the
-    data model when the run needs it (``required_when``, ``core.read_when``), and
-    the check takes it from there: it applies where one of them is needed at
-    some site, waits for what decides that, and asks ``context.needs`` about each.
-    They are added to ``judges_alone``.
+    ``needs`` names the fields that the check judges only where the run needs
+    them, such as those whose absence it reports. Each says in the data model
+    when that is (``required_when``, ``core.read_when``), and the check takes it
+    from there: it applies where one of them is needed at some site, waits for
+    what decides that, and asks ``context.needs`` about each. They are added to
+    ``judges_alone``.
 
     ``description`` is the user-facing explanation rendered in the generated
     validation rulebook (``docs/generate_rulebook_rst.py``). Rules registered

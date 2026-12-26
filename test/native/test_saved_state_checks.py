@@ -411,6 +411,17 @@ def test_saved_values_that_pass(sample_state, change, saved):
             {CAPACITY.format("paved"): ("150", "100")},
             id="message-gives-the-saved-store",
         ),
+        # Roofs and walls hold the water of the building, not that of paved.
+        pytest.param(
+            {
+                **DIRECT,
+                "properties.spartacus.use_sw_direct_albedo": False,
+                **_all(COVER, "soil_store_capacity", 0.0, ("paved", "bldgs")),
+            },
+            _stores(5.0),
+            {CAPACITY.format("paved"): ("'paved'", "5 mm")},
+            id="snow-off-no-capacity-water-on-roofs",
+        ),
         pytest.param(
             _all(COVER, "soil_store_capacity", 0.0, ("paved", "bldgs", "grass")),
             _stores(5.0),

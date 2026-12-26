@@ -136,12 +136,12 @@ continues from one. ``accept=["sites[0].initial_states.grass.alb_id"]``
 applies the suggestions named in the list (see `Accepting chosen suggestions`_).
 The changes are only in the report, unless you add ``write_outputs=True`` with a
 YAML file path to write them to ``updated_config.yml``. For a loaded simulation,
-:meth:`~supy.SUEWSSimulation.check_readiness` adds the forcing, run-period,
-restart and backend checks; note that it defaults to ``mode="dev"``, whereas
-``suews validate`` (see :ref:`api_command_line`) and
-:func:`~supy.validate_config` default to the public profile. Both return a
-:class:`~supy.ValidationReport`. See :doc:`/api/simulation` and
-:doc:`/auto_examples/index` for Python usage examples.
+:meth:`~supy.SUEWSSimulation.check_readiness` adds the forcing, run-period and
+backend checks, and the check of the saved state if the simulation was made from
+one; note that it defaults to ``mode="dev"``, whereas ``suews validate`` (see
+:ref:`api_command_line`) and :func:`~supy.validate_config` default to the public
+profile. Both return a :class:`~supy.ValidationReport`. See
+:doc:`/api/simulation` and :doc:`/auto_examples/index` for Python usage examples.
 
 Older files and outdated names
 ------------------------------

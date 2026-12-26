@@ -26,7 +26,12 @@ from ...core.type import (
     resolve_roughness_mom_code,
     resolve_rsl_code,
 )
-from ..core.yaml_helpers import DLSCheck, DSTSchedule, resolve_dst_schedule
+from ..core.yaml_helpers import (
+    DLSCheck,
+    DSTSchedule,
+    read_section,
+    resolve_dst_schedule,
+)
 from ..pipeline.document import is_ref_only, is_ref_wrapper, unwrap_entry
 from ..read_conditions import absent_field_code
 from ..required_fields import (
@@ -320,6 +325,8 @@ def validate_site_required_scheme_fields(
                 )
             )
             continue
+        if read_section(site.raw, "properties").state == "malformed":
+            continue  # the model check reports the block
         for name in _REQUIRED_FIELDS:
             state = _field_state(props, name)
             if state is None or not context.needs(_of_site(site, name)):

@@ -82,7 +82,7 @@ do i = 1, n
   else
     ! zzd, z0m, U, L, u*, w_f, VegFraction, stability method, roughness-length method
     read(*, *) a, b, c, d, e, f, g, meth, rlh
-    call AerodynamicResistance(a, b, c, d, e, f, g, 2, meth, rlh, ra, z0v, state)
+    call AerodynamicResistance(a, b, c, a/d, e, f, g, 2, meth, rlh, ra, z0v, state)
     psim = stab_psi_mom(meth, a/d) - stab_psi_mom(meth, b/d)
     psih = stab_psi_heat(meth, a/d) - stab_psi_heat(meth, z0v/d)
     write(*, '(4ES26.17E3)') ra, z0v, psim, psih

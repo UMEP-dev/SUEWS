@@ -498,8 +498,8 @@ CONTAINS
 
       IF (ABS(zl) <= ZL_NEUTRAL) THEN
          ! Neutral: a long but ordinary length (|z/L| = ZL_NEUTRAL), so z/L is
-         ! effectively zero downstream and reciprocals such as the RSL
-         ! Lc/(Lc/L) round trip stay finite. HUGE would overflow there.
+         ! effectively zero downstream, and heights or lengths multiplied by
+         ! it stay finite. HUGE would overflow there.
          length = zzd/SIGN(ZL_NEUTRAL, zl)
       ELSE
          length = zzd/zl
@@ -887,14 +887,14 @@ CONTAINS
 
    FUNCTION phi_conv(ZL, ax) RESULT(phiC)
       ! Grachev et al. (2000), eqn 15
-      REAL(KIND(1D0)) :: zl, phiC, ax, dPsi_dzL
+      REAL(KIND(1D0)) :: zl, phiC, ax, zL_dPsi_dzL
 
-      ! d(psi_conv)/d(zL)
-      dPsi_dzL = (9 + 4*(-3 + SQRT(3.))*ax*zL - 9*(1 - ax*zL)**(1/3.))/ &
-                 (6.*zL*(2 - 2*ax*zL + (1 - ax*zL)**(2/3.)))
+      ! zL*d(psi_conv)/d(zL); the derivative alone has zL in its denominator, which cancels here
+      zL_dPsi_dzL = (9 + 4*(-3 + SQRT(3.))*ax*zL - 9*(1 - ax*zL)**(1/3.))/ &
+                    (6.*(2 - 2*ax*zL + (1 - ax*zL)**(2/3.)))
 
       ! phi=1-zL*d(Psi)/d(zL)
-      phiC = 1 - zl*dPsi_dzL
+      phiC = 1 - zL_dPsi_dzL
 
    END FUNCTION
 

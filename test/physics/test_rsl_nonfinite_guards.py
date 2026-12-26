@@ -336,33 +336,12 @@ def test_rsl_cal_prms_rejects_non_finite_canopy_geometry(
             -50.0,
             "RSL_cal_prms: non-finite canopy drag length scale Lc_min",
         ),
-        (
-            1.0e300,
-            1.0e-5,
-            0.3,
-            2.0e-6,
-            "RSL_cal_prms: non-finite stability ratio lc_over_L = Lc/L_MOD",
-        ),
-        (
-            1.0e300,
-            1.0e-5,
-            0.3,
-            -2.0e-6,
-            "RSL_cal_prms: non-finite stability ratio lc_over_L = Lc/L_MOD",
-        ),
-        (
-            0.4,
-            1.0e20,
-            0.5,
-            1.0e308,
-            "RSL_cal_prms: non-finite clamped Obukhov length L_MOD_RSL",
-        ),
     ],
 )
 def test_rsl_cal_prms_rejects_derived_non_finite_scales(
     rsl_nonfinite_probe, zh, fai, pai, l_mod, expected_msg
 ):
-    """Finite inputs yielding non-finite Lc, lc_over_L, or L_MOD_RSL raise fatal code 114."""
+    """Finite inputs yielding a non-finite Lc or Lc_min raise fatal code 114."""
     res = rsl_nonfinite_probe(
         mode="prms",
         field="none",
@@ -380,11 +359,39 @@ def test_rsl_cal_prms_rejects_derived_non_finite_scales(
 
 
 @pytest.mark.parametrize(
+    "zh,fai,pai,l_mod,expected_l_mod_rsl",
+    [
+        # Lc = (1 - 0.3)/1e-5*zh = 7e304 m: Lc/L overflows, the bound |L| >= Lc/2 does not
+        (1.0e300, 1.0e-5, 0.3, 2.0e-6, 3.5e304),
+        (1.0e300, 1.0e-5, 0.3, -2.0e-6, -3.5e304),
+        # Lc is about 1e-21 m: Lc/L underflows to 0, and L is within its bound
+        (0.4, 1.0e20, 0.5, 1.0e308, 1.0e308),
+    ],
+)
+def test_rsl_cal_prms_bounds_l_without_dividing(
+    rsl_nonfinite_probe, zh, fai, pai, l_mod, expected_l_mod_rsl
+):
+    """The bound on L_MOD_RSL holds where the ratio Lc/L_MOD itself is out of range."""
+    res = rsl_nonfinite_probe(
+        mode="prms",
+        field="none",
+        kind="finite",
+        method=3,
+        zh=zh,
+        fai=fai,
+        pai=pai,
+        l_mod=l_mod,
+    )
+    assert res["flag"] == 0
+    assert res["L_MOD_RSL"] == pytest.approx(expected_l_mod_rsl, rel=1e-12, abs=0.0)
+
+
+@pytest.mark.parametrize(
     "l_mod,expected_l_mod_rsl",
     [
-        (1.0e-9, 17.5),  # |L_MOD| < 1e-6 -> lc_over_L = +2 -> Lc / 2 = 35 / 2
-        (-1.0e-9, -17.5),  # |L_MOD| < 1e-6 -> lc_over_L = -2 -> Lc / (-2) = -17.5
-        (0.0, 17.5),  # exact +0.0 -> SIGN(2.0, +0.0) = +2 -> +17.5
+        (1.0e-9, 17.5),  # |Lc / L_MOD| > 2 -> Lc / 2 = 35 / 2
+        (-1.0e-9, -17.5),  # |Lc / L_MOD| > 2 -> -Lc / 2 = -17.5
+        (0.0, 17.5),  # exact +0.0 takes the positive bound -> +17.5
         (2.0, 17.5),  # Lc / L_MOD = 17.5 clamped to +2 -> +17.5
         (-2.0, -17.5),  # Lc / L_MOD = -17.5 clamped to -2 -> -17.5
         (50.0, 50.0),  # |Lc / L_MOD| = 0.7 <= 2 -> unchanged

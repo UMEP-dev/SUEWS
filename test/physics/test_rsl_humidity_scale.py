@@ -50,3 +50,26 @@ def test_humidity_scale_is_kinematic_moisture_flux(sample_run_cached):
         rtol=1e-6,
         err_msg="humidity profile is not scaled by -QE/(lv*rho)/UStar_heat (gh#1867)",
     )
+
+
+@pytest.mark.core
+def test_no_moisture_flux_means_no_humidity_gradient(short_sample_sim):
+    """Without evaporation the humidity is the same at every level.
+
+    The kernel used a scale of 1e-10 in place of 0, from a time when the
+    profile was divided by it; the profile then had a small gradient.
+    """
+    sim = short_sample_sim()
+    config = sim.config.model_copy(deep=True)
+    site = config.sites[0].properties
+    for name in ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water"):
+        getattr(site.land_cover, name).sfr = {"bldgs": 0.6, "paved": 0.4}.get(name, 0.0)
+    sim.update_config(config)
+    grid = sim.run().df.droplevel("grid")
+    dry = grid["SUEWS"]["QE"] == 0
+    assert dry.sum() > 10
+
+    humidity = grid["RSL"].loc[dry, [f"q_{level}" for level in range(1, UPPER + 1)]]
+    np.testing.assert_allclose(
+        humidity.sub(humidity[f"q_{UPPER}"], axis=0), 0.0, rtol=0, atol=1e-12
+    )

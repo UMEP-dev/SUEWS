@@ -329,6 +329,7 @@ do
     case ('psi_heat_B71');  val = psi_heat_B71(zl)
     case ('psi_mom_W16');   val = psi_mom_W16(zl)
     case ('psi_heat_W16');  val = psi_heat_W16(zl)
+    case ('phi_conv');      val = phi_conv(zl, 10.0d0)
     case default
       stop 2
     end select
@@ -600,7 +601,7 @@ def test_public_selectors_keep_method_error_precedence_on_non_finite_zl(
         ("stability_scales", 5, "-inf", 0.0),
         ("cal_Stab_avdens", 3, "qnan", 0.0),
         ("AerodynamicResistance", 3, "qnan", 0.0),
-        ("AerodynamicResistance", 4, "finite", 0.0),
+        ("AerodynamicResistance", 4, "+inf", 0.0),
         ("cal_beta_lc", 3, "qnan", 0.0),
         ("cal_beta_lc", 3, "-inf", 0.0),
         ("cal_cm", 3, "qnan", 0.0),
@@ -681,6 +682,30 @@ def test_same_thread_tls_recovery_after_code_112(
     assert recovered[0] == "finite" and np.isfinite(recovered[1])
     assert recovered[1] == pytest.approx(clean[1], rel=0.0, abs=0.0)
     assert recovered[2] == 0 and recovered[3] == 0 and not recovered[4]
+
+
+@pytest.mark.core
+def test_phi_conv_is_one_in_neutral_conditions(stability_nonfinite_probe):
+    """zL cancels between the factor and the slope, so zL = 0 gives 1 and not NaN."""
+    cls, phi, _, _, _ = stability_nonfinite_probe(
+        "direct", "phi_conv", 0, 0, "finite", 0.0
+    )
+    assert cls == "finite"
+    assert phi == pytest.approx(1.0, rel=0.0, abs=1e-15)
+
+
+@pytest.mark.core
+@pytest.mark.parametrize("method", [2, 3, 4], ids=["W16", "CN98", "BH71"])
+def test_aerodynamic_resistance_is_defined_at_neutral(stability_nonfinite_probe, method):
+    """zL = 0 gives the limit of a vanishing zL; the kernel no longer needs L there."""
+    cls, neutral, flag, _, _ = stability_nonfinite_probe(
+        "caller", "AerodynamicResistance", method, 0, "finite", 0.0
+    )
+    _, limit, _, _, _ = stability_nonfinite_probe(
+        "caller", "AerodynamicResistance", method, 0, "finite", 1e-10
+    )
+    assert cls == "finite" and flag == 0
+    assert neutral == pytest.approx(limit, rel=1e-8)
 
 
 @pytest.mark.core

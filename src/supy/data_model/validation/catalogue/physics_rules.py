@@ -71,7 +71,7 @@ from .rules_core import (
     RulesRegistry,
     ValidationResult,
 )
-from .waiting import null_thermal_layers, per_site, what_decides
+from .waiting import null_thermal_layers, per_site, the_value, what_decides
 
 
 def _stebbs_enabled_flag(physics: Mapping) -> bool:
@@ -760,11 +760,12 @@ _FRONTAL_AREA_INDEX = ("model.physics.frontal_area_index",)
 
 
 def _when_rsl_chosen(view: TypedConfigView) -> bool:
-    """Guard: ``roughness_sublayer`` is given, as its default asks for nothing."""
-    try:
-        return view.physics.read("roughness_sublayer", ...) is not ...
-    except (TypeError, ValueError):
-        return True  # what it stands for is open, and the rule waits for that
+    """Guard: ``roughness_sublayer`` is given, as its default asks for nothing.
+
+    An unusable option under an old name of the field leaves the default.
+    """
+    option, physics = "roughness_sublayer", view.physics
+    return option in physics.raw or physics.code(option) is not None
 
 
 @RulesRegistry.add_rule(
@@ -778,7 +779,9 @@ def _when_rsl_chosen(view: TypedConfigView) -> bool:
         *property_paths("land_cover.bldgs.sfr"),
     ),
     needs=_RSL_INPUTS,
-    waits_for=what_decides(_RSL_INPUTS, apart_from=_FRONTAL_AREA_INDEX),
+    waits_for=what_decides(
+        _RSL_INPUTS, apart_from=_FRONTAL_AREA_INDEX, looks_at=the_value
+    ),
     depends_on=("physics_params",),
     when=_when_rsl_chosen,
     when_description="roughness_sublayer is variable",

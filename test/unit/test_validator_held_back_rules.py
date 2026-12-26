@@ -835,6 +835,7 @@ def test_an_input_waits_only_for_what_can_ask_for_it(case: str) -> None:
 
 
 RUTTER = _set("model.physics.evapmethod", 1)
+SNOW = _set("model.physics.snow", "enabled")
 #: A needed value that a rule cannot look at: the rule, the changes and the
 #: refused value or block. None: the rule has judged, and finds nothing.
 OUT_OF_SIGHT: dict[str, tuple[str, list[Change], str | None]] = {
@@ -880,6 +881,27 @@ OUT_OF_SIGHT: dict[str, tuple[str, list[Change], str | None]] = {
         ],
         "model.physics.roughness_sublayer",
     ),
+    "a null season of snow coefficients": (
+        "snow_engine_inputs_present",
+        [SNOW, _set("snow.ohm_coef.winter_wet", None)],
+        "snow.ohm_coef.winter_wet",
+    ),
+    "a frontal area that is text": (
+        "rsl_building_frontal_area",
+        [_set("land_cover.bldgs.faibldg", "bad")],
+        "land_cover.bldgs.faibldg",
+    ),
+    "the fraction of the only vegetation": (
+        "biogenic_co2_inputs_present",
+        [
+            BIOGENIC,
+            _set(f"{EVERGREEN}.sfr", 0),
+            _set(f"{DECIDUOUS}.sfr", 0),
+            _set(f"{GRASS}.sfr", "bad"),
+            _set(f"{GRASS}.resp_a", None),
+        ],
+        f"{GRASS}.sfr",
+    ),
 }
 
 
@@ -891,6 +913,37 @@ def test_a_rule_that_cannot_look_at_a_value_says_so(case: str) -> None:
     (record,) = (r for r in report.rule_evaluations if r["rule_id"] == rule_id)
     expected = ("completed", None) if refused is None else ("blocked", [_at(refused)])
     assert (record["status"], record.get("blocked_by")) == expected
+
+
+NO_FRONTAL_AREA = _set("land_cover.bldgs.faibldg", None)
+MODELLED_INDEX = _set("model.physics.frontal_area_index", "modelled")
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        # An option that is left out asks for nothing, nor does an unusable one
+        # under an old name.
+        [MODELLED_INDEX, _set("model.physics.roughness_sublayer", ...)],
+        *(
+            [
+                MODELLED_INDEX,
+                _set("model.physics.roughness_sublayer", ...),
+                _set("model.physics.rslmethod", value),
+            ]
+            for value in (None, {"value": None}, 99)
+        ),
+        # Another rule asks for the frontal area of an observed index.
+        [_set("model.physics.roughness_sublayer", "most")],
+    ],
+    ids=["left out", "old name, null", "old name, no value", "old name, 99", "observed"],
+)
+def test_no_roughness_sublayer_option_asks_for_the_frontal_area(changes) -> None:
+    report = validate_config(_sample(*changes, NO_FRONTAL_AREA), forcing="off")
+    rule_id = "rsl_building_frontal_area"
+    assert not [i for i in report.errors if i.rule_id == rule_id]
+    (record,) = (r for r in report.rule_evaluations if r["rule_id"] == rule_id)
+    assert record["status"] == "not_applicable"
 
 
 def test_a_refused_drainage_equation_leaves_only_its_capacity_open() -> None:

@@ -38,7 +38,7 @@ from ..rules.land_cover_kernels import NON_WATER_SURFACE_NAMES
 from ..rules.typed_view import model_block, model_number, surface_fraction, surface_properties
 from .field_paths import field_paths, property_paths
 from .rules_core import RulesRegistry, ValidationResult
-from .waiting import per_site, water_use_observed, what_decides
+from .waiting import per_site, the_value, water_use_observed, what_decides
 
 _SWITCH = "model.physics.emissions"
 
@@ -402,10 +402,13 @@ def validate_traffic_rate_basis(context):
     return results
 
 
+_VEGETATED = ("dectr", "evetr", "grass")
+
+
 def _vegetation(site):
     return {
         name: sfr
-        for name in ("dectr", "evetr", "grass")
+        for name in _VEGETATED
         if (sfr := _fraction(site, name)) is not None and sfr > 0
     }
 
@@ -448,10 +451,12 @@ _BIOGENIC_NEEDS = property_paths(
         *property_paths("land_cover.<vegetated>.sfr"),
     ),
     needs=_BIOGENIC_NEEDS,
-    waits_for=what_decides(_BIOGENIC_NEEDS, looks_at=lambda _site, path: (path,)),
+    waits_for=what_decides(_BIOGENIC_NEEDS, looks_at=the_value),
     # Some methods need values of a surface without an area too, which this rule
-    # does not judge.
-    when=lambda view: any(_vegetation(site) for site in view.sites),
+    # does not judge. A fraction that cannot be read leaves that open.
+    when=lambda view: any(
+        _fraction(site, name) != 0 for site in view.sites for name in _VEGETATED
+    ),
     when_description="Vegetation is present and biogenic CO2 or modelled LAI reads its parameters.",
     codes=(
         "field.missing",

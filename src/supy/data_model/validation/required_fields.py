@@ -15,8 +15,8 @@ This module contains:
 
 - The ``*_REQUIRED`` tables, which map a field name to a pair: why it is
   required, and the fix that the annotated YAML suggests.
-- The ``DYOHM_BUILDING_*`` constants, consumed by the catalogue rule
-  ``dyohm_storage_inputs``.
+- The ``DYOHM_BUILDING_*`` constants, consumed by the rules that ask for
+  thermal layers.
 - ``CO2_POINT_SOURCE_REQUIRED``, the CO2 point source demanded whenever the
   emissions method adds it to the CO2 flux.
 - ``CO2_*``, ``HEAT_METABOLISM_SCALARS`` and ``OHM_COEF_*``, the anthropogenic

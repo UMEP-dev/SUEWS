@@ -14,6 +14,7 @@ from ..rules import snow_kernels as checks
 from ..rules.typed_view import model_block, model_number, storage_method, surface_fraction
 from .field_paths import field_paths, property_paths
 from .rules_core import RulesRegistry, ValidationResult
+from .waiting import the_value, what_decides
 
 _SWITCH = "model.physics.snow_use"
 
@@ -238,6 +239,13 @@ def _empty_inputs(site):
             )
 
 
+_SNOW_INPUTS = property_paths(
+    "land_cover.<land>.snowpack_limit",
+    "snow.ohm_coef.winter_wet.{a1,a2,a3}",
+    "snow.{snow_density_max,snow_density_min,temperature_rain_snow_threshold}",
+)
+
+
 @RulesRegistry.add_rule(
     "snow_engine_inputs_present",
     title="Snow model inputs",
@@ -246,11 +254,8 @@ def _empty_inputs(site):
         *field_paths("sites.*.{name,gridiv}", "model.physics.{snow_use,storage_heat}"),
         *property_paths("land_cover.<land>.sfr"),
     ),
-    needs=property_paths(
-        "land_cover.<land>.snowpack_limit",
-        "snow.ohm_coef.winter_wet.{a1,a2,a3}",
-        "snow.{snow_density_max,snow_density_min,temperature_rain_snow_threshold}",
-    ),
+    needs=_SNOW_INPUTS,
+    waits_for=what_decides(_SNOW_INPUTS, looks_at=the_value),
     when_description="snow_use is enabled",
     codes=(
         "field.missing",

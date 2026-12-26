@@ -197,6 +197,14 @@ class NeedParts:
                 yield (site.index, path), _at_site(site, _spellings(path))
 
 
+def the_value(_site: SiteView, path: str) -> tuple[str, ...]:
+    """Give *path* itself, for ``looks_at`` of a rule that reads usable values only.
+
+    Such a rule takes a refused value, or one in a refused block, for a missing one.
+    """
+    return (path,)
+
+
 def what_decides(
     needs: Iterable[str],
     *,

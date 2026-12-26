@@ -1107,14 +1107,14 @@ def thermal_issues(
     sh_code: int | None,
     needed: Asked,
     read: Asked,
-    from_envelope: Callable[[str, int], bool],
+    from_envelope: Callable[..., bool],
 ) -> list[dict[str, str]]:
     """Keep the model's remediation details for material layers, tin and tsfc.
 
     *needed* and *read* say whether the run needs, or reads, the field at a path
     of the site; a layer of a roof or wall is written ``*``. *from_envelope*
-    says whether the building envelope gives the layers of one roof or wall, whose
-    lists can then be left out.
+    says whether the building envelope gives the layers of one roof or wall, or of
+    ``bldgs``, whose lists can then be left out.
     """
     i, site_name = site.index, site.name
     ehc_on = sh_code == EHC_STORAGE_HEAT_METHOD
@@ -1240,7 +1240,8 @@ def thermal_issues(
             f"properties/land_cover/{surf_name}/thermal_layers",
             layers,
             # The building arrays of DyOHM have a rule of their own.
-            reported_here=ehc_on or surf_name != "bldgs",
+            reported_here=surf_name != "bldgs"
+            or (ehc_on and not from_envelope(surf_name)),
             dyohm=(
                 not site.strict
                 and surf_name == "bldgs"

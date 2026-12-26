@@ -1637,6 +1637,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
                 "model.physics.{ehc_surface_coupling,emissions,storage_heat}",
             ),
             *property_paths(
+                "building_archetype.envelope",
                 "anthropogenic_emissions.co2.emission_factor_co2_vehicle.<day>",
                 "anthropogenic_emissions.co2.profile_human_activity_24hr.<day>",
                 "anthropogenic_emissions.co2.profile_traffic_24hr.<day>",

@@ -40,6 +40,7 @@ from ..core.yaml_helpers import (
     resolve_dst_schedule,
 )
 from ..required_fields import STEBBS_PARAMETERISED_WALL_BULK_REQUIRED
+from ..rules.envelope_kernels import WALL_RATIO_FIELDS
 from ..rules.hard_invariants import (
     LAND_COVER_SUM_AUTO_FIX_TOL,
     LandCoverSumResult,
@@ -1129,15 +1130,19 @@ def _plan_disabled_stebbs_patches(
         gid = site_gridid(site)
         for block_name in ("stebbs", "building_archetype"):
             # The envelope is no input of STEBBS, and a layer without values is
-            # refused, so it stays as it is (#3318).
+            # refused, so it stays as it is (#3318). The areas that turn it into
+            # the slab of the buildings stay with it (#3320).
             section = read_section(props, block_name).mapping or {}
-            block = {key: section[key] for key in section if key != "envelope"}
+            kept = {"envelope"}
+            if section.get("envelope") is not None:
+                kept.update(WALL_RATIO_FIELDS)
+            block = {key: section[key] for key in section if key not in kept}
             if not block or not validate_ref_tree(block):
                 continue
             # Preserve the STEBBS temperature field actively consumed by EHC
             # implicit boundaries (#2363).
             skip_keys = (
-                {*bridge_only, "envelope"}
+                {*bridge_only, *kept}
                 if block_name == "building_archetype"
                 else shared_temp_fields
             )

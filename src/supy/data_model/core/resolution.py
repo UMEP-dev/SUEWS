@@ -53,6 +53,7 @@ CONFLICT_SEVERITIES: frozenset[str] = frozenset({"ERROR", "WARNING", "INFO"})
 DEFAULT_RELATION_ORDER: tuple[str, ...] = (
     "building_facet_water",
     "envelope_facet_layers",
+    "envelope_building_slab",
 )
 
 _LOWERCASE_CODE_RE = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$")
@@ -262,7 +263,8 @@ class ParameterRelation:
 
     ``applies`` tells from the schemes of a configuration whether the relation
     has anything to settle. One that does not apply is not run, and where none
-    does the configuration is exported without a copy.
+    does the configuration is exported without a copy. ``counts_if_given`` names
+    the ``reads`` whose schema default the relation does not use.
     """
 
     relation_id: str
@@ -273,6 +275,7 @@ class ParameterRelation:
     depends_on: tuple[str, ...]
     apply: Callable[[ResolutionContext], RelationOutcome]
     applies: Callable[[SUEWSConfig], bool] = _always
+    counts_if_given: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         """Validate identifiers and callables, and freeze tuples."""
@@ -286,6 +289,7 @@ class ParameterRelation:
         object.__setattr__(self, "reads", tuple(self.reads))
         object.__setattr__(self, "writes", tuple(self.writes))
         object.__setattr__(self, "depends_on", tuple(self.depends_on))
+        object.__setattr__(self, "counts_if_given", tuple(self.counts_if_given))
 
 
 @dataclass(frozen=True, slots=True)
@@ -540,10 +544,14 @@ def get_default_registry() -> RelationRegistry:
     """Return the immutable production :class:`RelationRegistry`."""
     # The relation modules use the classes above and the validation kernels.
     from .building_facet_water import BUILDING_FACET_WATER  # ruff: ignore[import-outside-top-level]
-    from .envelope_thermal_layers import ENVELOPE_FACET_LAYERS  # ruff: ignore[import-outside-top-level]
+    from .envelope_thermal_layers import (  # ruff: ignore[import-outside-top-level]
+        ENVELOPE_BUILDING_SLAB,
+        ENVELOPE_FACET_LAYERS,
+    )
 
     return RelationRegistry(
-        (BUILDING_FACET_WATER, ENVELOPE_FACET_LAYERS), order=DEFAULT_RELATION_ORDER
+        (BUILDING_FACET_WATER, ENVELOPE_FACET_LAYERS, ENVELOPE_BUILDING_SLAB),
+        order=DEFAULT_RELATION_ORDER,
     )
 
 
@@ -723,11 +731,12 @@ def resolve_config_parameters(
 
 
 def omit_unset_relation_targets(document: Any, config: SUEWSConfig) -> None:
-    """Drop from a dumped *document* the values relations settle and nobody gave.
+    """Drop from a dumped *document* the defaults that a relation must not see.
 
     A dump spells out schema defaults. A default written for a value that a
-    relation takes from elsewhere would count as given when the file is loaded
-    again, and the saved configuration would then settle differently.
+    relation takes from elsewhere, or uses only where the user gave it, would
+    count as given when the file is loaded again, and the saved configuration
+    would then settle differently.
     """
     given = capture_provenance_from_model(config).user_set_paths
 
@@ -744,7 +753,7 @@ def omit_unset_relation_targets(document: Any, config: SUEWSConfig) -> None:
                 del node[name]
 
     for relation in get_default_registry():
-        for target in relation.writes:
+        for target in (*relation.writes, *relation.counts_if_given):
             drop(document, "", _footprint_segments(target))
 
 

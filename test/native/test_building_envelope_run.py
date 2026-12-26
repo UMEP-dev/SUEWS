@@ -1,4 +1,4 @@
-"""Which runs use ``building_archetype.envelope``, and how (#3318, #3319)."""
+"""Which runs use ``building_archetype.envelope``, and how (#3318 to #3320)."""
 
 from edited_sample import sample_with
 import pandas as pd
@@ -87,5 +87,30 @@ def test_ehc_solves_the_layers_that_the_envelope_gives(run_day) -> None:
     derived = run_day({**ehc, PLACE: {"wall": WALL}, **dict.fromkeys(walls, ...)})
 
     # The layers agree to rounding, not to the last bit.
+    pd.testing.assert_frame_equal(written, derived, rtol=1e-6)
+    assert not written["SUEWS"]["QS"].equals(run_day(ehc)["SUEWS"]["QS"])
+
+
+def test_ehc_solves_the_slab_that_the_envelope_gives(run_day) -> None:
+    """Without SPARTACUS the run is that with the same slab written in ``bldgs``.
+
+    A wall and a roof of one layer, two square metres of wall for each of roof.
+    """
+    ehc = {"model.physics.storage_heat": "ehc"}
+    slab = "sites[0].properties.land_cover.bldgs.thermal_layers"
+    archetype = "sites[0].properties.building_archetype"
+    areas = {
+        f"{archetype}.area_wall_external": 200.0,
+        f"{archetype}.area_footprint": 100,
+    }
+    shares = [1.5**i / 13.1875 for i in range(5)]
+    by_hand = {
+        "dz": [0.105 * share for share in shares],
+        "k": [3 * 0.77] * 5,
+        "rho_cp": [3 * 1.75e6] * 5,
+    }
+    written = run_day({**ehc, slab: by_hand})
+    derived = run_day({**ehc, **areas, PLACE: {"wall": [LAYER], "roof": [LAYER]}})
+
     pd.testing.assert_frame_equal(written, derived, rtol=1e-6)
     assert not written["SUEWS"]["QS"].equals(run_day(ehc)["SUEWS"]["QS"])

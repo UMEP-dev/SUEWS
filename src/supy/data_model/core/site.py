@@ -2227,10 +2227,31 @@ def _parameterised_capacitance() -> dict:
     return read_when(is_in(STEBBS_CAPACITANCE, "parameterise"))
 
 
+def _wall_ratio_area(display_name: str) -> dict[str, Any]:
+    """Schema entry of an area that STEBBS reads, and EHC without SPARTACUS.
+
+    EHC reads it only at a site whose envelope gives the wall and the roof, which a
+    read condition cannot say. The rule ``envelope_building_slab`` asks for it there.
+    """
+    return {
+        "unit": "m2",
+        "display_name": display_name,
+        "read_when": read_when(
+            is_in(STEBBS_ENABLED, True),
+            [
+                is_in(STORAGE_HEAT, "ehc"),
+                not_in(NET_RADIATION, *SPARTACUS_NET_RADIATION),
+            ],
+        ),
+        "required_when": read_when(is_in(STEBBS_ENABLED, True)),
+    }
+
+
 class ArchetypeProperties(DataModelBase):
     """Urban morphology and archetype properties."""
 
-    # Read only when STEBBS is enabled, except the envelope (it declares its own).
+    # Read only when STEBBS is enabled, except the envelope and the two areas that
+    # EHC needs with it (they declare their own).
     model_config = ConfigDict(
         title="Archetype Properties",
         json_schema_extra={"read_when": read_when(is_in(STEBBS_ENABLED, True))},
@@ -2284,13 +2305,13 @@ class ArchetypeProperties(DataModelBase):
     area_footprint: Optional[FlexibleRefValue(float)] = Field(
         default=64.0,
         description="Building footprint area. This should be consistent with building_height and wall_external_area. [m2]",
-        json_schema_extra={"unit": "m2", "display_name": "Footprint Area"},
+        json_schema_extra=_wall_ratio_area("Footprint Area"),
         gt=0.0,
     )
     area_wall_external: Optional[FlexibleRefValue(float)] = Field(
         default=80.0,
         description="External wall area (including window area). This should be consistent with building_height and footprint_area. [m2]",
-        json_schema_extra={"unit": "m2", "display_name": "Wall External Area"},
+        json_schema_extra=_wall_ratio_area("Wall External Area"),
         gt=0.0,
     )
     ratio_internal_mass_volume: Optional[FlexibleRefValue(float)] = Field(
@@ -5013,15 +5034,10 @@ class SiteProperties(DataModelBase):
     building_archetype: ArchetypeProperties = Field(
         default_factory=ArchetypeProperties,
         description="Parameters for building archetypes",
-        # STEBBS on, or EHC with SPARTACUS, which takes the layers of the roofs and
-        # walls from the envelope.
+        # STEBBS on, or EHC, which takes the layers of the building from the envelope.
         json_schema_extra={
             "read_when": read_when(
-                is_in(STEBBS_ENABLED, True),
-                [
-                    is_in(STORAGE_HEAT, "ehc"),
-                    is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION),
-                ],
+                is_in(STEBBS_ENABLED, True), is_in(STORAGE_HEAT, "ehc")
             ),
             # EHC can do without the envelope.
             "required_when": read_when(is_in(STEBBS_ENABLED, True)),

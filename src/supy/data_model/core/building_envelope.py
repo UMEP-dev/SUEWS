@@ -2,8 +2,9 @@
 
 Each element is a list of layers from outside to inside. The same materials
 are entered in three other places, one for each storage heat route that reads
-them. EHC with SPARTACUS radiation takes the layers of the roofs and walls from
-this block (gh#3319); the other routes do not read it yet.
+them. EHC takes the layers of the roofs and walls from this block with SPARTACUS
+radiation (gh#3319), and the slab of the building without it (gh#3320); the
+other routes do not read it yet.
 """
 
 from math import isfinite
@@ -107,8 +108,8 @@ class EnvelopeLayer(EnvelopeMaterial):
     )
 
 
-def _facet_layers_read() -> dict[str, Any]:
-    """Read condition of the roof and wall: EHC with SPARTACUS solves their layers."""
+def _by_height_read() -> dict[str, Any]:
+    """Read condition of a list by height: only SPARTACUS tells heights apart."""
     return read_when([
         is_in(STORAGE_HEAT, "ehc"),
         is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION),
@@ -137,8 +138,8 @@ class BuildingEnvelope(DataModelBase):
         description="Layers of the external wall, from outside to inside",
         json_schema_extra={
             "display_name": "Wall Layers",
-            "read_when": _facet_layers_read(),
-            "required_when": never(),  # vertical_layers can give the layers
+            "read_when": read_when(is_in(STORAGE_HEAT, "ehc")),
+            "required_when": never(),  # other blocks can give the layers
         },
     )
     roof: Optional[ElementLayers] = Field(
@@ -146,8 +147,8 @@ class BuildingEnvelope(DataModelBase):
         description="Layers of the roof, from outside to inside",
         json_schema_extra={
             "display_name": "Roof Layers",
-            "read_when": _facet_layers_read(),
-            "required_when": never(),  # vertical_layers can give the layers
+            "read_when": read_when(is_in(STORAGE_HEAT, "ehc")),
+            "required_when": never(),  # other blocks can give the layers
         },
     )
     window: Optional[ElementLayers] = Field(
@@ -173,7 +174,7 @@ class BuildingEnvelope(DataModelBase):
         ),
         json_schema_extra={
             "display_name": "Wall Layers by Height",
-            "read_when": _facet_layers_read(),
+            "read_when": _by_height_read(),
             "required_when": never(),  # vertical_layers can give the layers
         },
     )
@@ -185,7 +186,7 @@ class BuildingEnvelope(DataModelBase):
         ),
         json_schema_extra={
             "display_name": "Roof Layers by Height",
-            "read_when": _facet_layers_read(),
+            "read_when": _by_height_read(),
             "required_when": never(),  # vertical_layers can give the layers
         },
     )

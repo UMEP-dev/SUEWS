@@ -425,9 +425,12 @@ jobs:
       install_mcp: true
       serial_platforms: ${{ inputs.serial_platforms }}
 
-  # Verify the built Linux cp312 wheel installs and passes core/smoke tests
+  # Verify the built Linux cp312 wheel installs and passes core/native tests
   # against the lowest declared runtime dependency floors via uv
-  # --resolution=lowest-direct (gh#2104 F-17a). It is chained here, behind
+  # --resolution=lowest-direct (gh#2104 F-17a). The engine is compiled, so the
+  # versions of the Python packages do not change its numbers: of the physics
+  # tests only the smoke ones run here. The native tests read forcing, resample
+  # and write output through those packages. The job is chained here, behind
   # this call's wheel only, so it starts when the Linux wheel exists instead
   # of after every test lane. The caller decides when it runs (dependency-
   # audit paths changed on a PR or in the queue, the schedule, or a dispatch
@@ -459,7 +462,7 @@ jobs:
           name: cp312-manylinux-x86_64
           path: wheelhouse/
 
-      - name: Install built wheel with --resolution=lowest-direct and run core/smoke tests
+      - name: Install built wheel with --resolution=lowest-direct and run core/native tests
         shell: bash
         run: |
           set -euo pipefail
@@ -533,7 +536,7 @@ jobs:
             exit 1
           fi
           .lowest-venv/bin/python -m pytest -n 4 --dist worksteal -q --tb=short \
-            -m "(smoke or core) and not slow and not qgis" \
+            -m "(smoke or native or (core and not physics)) and not slow and not qgis" \
             "${WAVE3_DIRS[@]}"
           printf '{"result": "success"}\n' > lowest-direct-deps-result.json
 

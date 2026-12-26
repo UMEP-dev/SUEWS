@@ -1,0 +1,243 @@
+"""The documentation says when a value is needed as the field itself says it.
+
+``DOC_REQUIRED_WHEN`` holds the texts that the configuration reference prints
+after "Required when". They are written by hand. The conditions that the rules and
+the first pass use stand on the fields. These tests read from each text which
+physics options, which of their choices and which surfaces it names, and compare
+them with the condition of the field. They compare names only: not the bounds, nor
+the words between the names, nor a name that the option does not have.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator, Mapping
+import re
+from typing import Any
+
+import pytest
+
+from supy.data_model.core.physics_written import WRITTEN_FORMS
+from supy.data_model.validation.read_conditions import (
+    ALWAYS,
+    NEVER,
+    compile_activation_graph,
+)
+from supy.data_model.validation.required_fields import (
+    DOC_REQUIRED_WHEN,
+    LAND_COVER_SURFACES,
+)
+
+pytestmark = [pytest.mark.unit, pytest.mark.contract("C-VALID")]
+
+GRAPH = compile_activation_graph()
+PHYSICS = "model.physics."
+
+#: Needed only by some runs, null by default and without a text.
+WITHOUT_TEXT = {
+    "store_cap": "either it or store_max will do",
+    "store_max": "either it or store_cap will do",
+}
+
+#: Each value that has a text, and those whose text lists surfaces by fraction.
+DOCUMENTED = [
+    pytest.param(model, field, id=f"{model}.{field}")
+    for model, fields in DOC_REQUIRED_WHEN.items()
+    for field in fields
+]
+BY_SURFACE = [
+    pytest.param(model, field, id=f"{model}.{field}")
+    for model, fields in DOC_REQUIRED_WHEN.items()
+    for field, text in fields.items()
+    if "sfr" in text and "each surface" not in text
+]
+
+
+def _positions(model: str, field: str) -> list[str]:
+    """Return where the *field* of a *model* or of its subclasses can be needed."""
+    return [
+        path
+        for path, node in GRAPH.nodes.items()
+        if node.name == field
+        and model in {owner.__name__ for owner in node.owner.__mro__}
+        and GRAPH.ways(path) != NEVER
+    ]
+
+
+def _sources(paths: list[str]) -> set[str]:
+    """Return the values by which the run decides whether it needs *paths*."""
+    return {
+        source
+        for path in paths
+        for way in GRAPH.ways(path)
+        for atom in way
+        for source in atom.paths
+    }
+
+
+def _words(form: Any) -> Iterator[str]:
+    """Return the words by which a configuration writes one choice of an option."""
+    if isinstance(form, Mapping):
+        for key, value in form.items():
+            yield key
+            yield from _words(value)
+    else:
+        yield str(form)
+
+
+def _named_choices(text: str, option: str) -> frozenset[int]:
+    """Return the choices of *option* that *text* names or does not rule out."""
+    forms = {code: set(_words(form)) for code, form in WRITTEN_FORMS[option].items()}
+    named: set[int] = set()
+    for part in text.split(f"``{PHYSICS}")[1:]:
+        name, _, rest = part.partition("``")
+        if name != option:
+            continue
+        words = set(re.findall(r"``([^`]+)``", rest))
+        chosen = {code for code, form in forms.items() if form & words}
+        # "is not A", or "any method except A and B": the others are meant.
+        excluded = re.search(r"\b(?:is not|except) ``(\w+)``", rest)
+        if excluded and any(excluded[1] in form for form in forms.values()):
+            chosen = set(forms) - chosen
+        named |= chosen
+    return frozenset(named)
+
+
+@pytest.mark.parametrize(("model", "field"), DOCUMENTED)
+def test_text_names_the_options_of_the_field(model: str, field: str) -> None:
+    """The text names each physics option that decides, and no other."""
+    # ARRANGE
+    text = DOC_REQUIRED_WHEN[model][field]
+    paths = _positions(model, field)
+    expected = {s for s in _sources(paths) if s.startswith(PHYSICS)}
+    if model == "StebbsProperties":
+        # Its page is about STEBBS: the texts take for granted that it is on.
+        expected.remove(f"{PHYSICS}stebbs.enabled")
+
+    # ACT
+    named = set(re.findall(rf"``({re.escape(PHYSICS)}[\w.]+)", text))
+
+    # ASSERT
+    assert paths
+    assert named == expected
+
+
+@pytest.mark.parametrize(("model", "field"), DOCUMENTED)
+def test_text_names_the_choices_of_the_field(model: str, field: str) -> None:
+    """For each option the text names the choices with which the value is needed."""
+    # ARRANGE
+    text = DOC_REQUIRED_WHEN[model][field]
+    paths = _positions(model, field)
+
+    for option in sorted(set(re.findall(rf"``{re.escape(PHYSICS)}(\w+)", text))):
+        # ACT
+        needed = frozenset().union(
+            *(GRAPH.choices_that_need(path, f"{PHYSICS}{option}") for path in paths)
+        )
+
+        # ASSERT
+        assert _named_choices(text, option) == needed, option
+
+
+@pytest.mark.parametrize(("model", "field"), BY_SURFACE)
+def test_text_names_the_surfaces_of_the_field(model: str, field: str) -> None:
+    """A text that lists surfaces lists those whose fraction decides."""
+    # ARRANGE
+    text = DOC_REQUIRED_WHEN[model][field]
+    listed = {
+        surface
+        for surface in LAND_COVER_SURFACES
+        if re.search(rf"``(land_cover\.)?{surface}(\.sfr[^`]*)?``", text)
+    }
+
+    # ACT
+    deciding = set()
+    for path in _positions(model, field):
+        own = re.search(r"\.land_cover\.(\w+)\.", path)
+        fractions = {
+            source.split(".")[-2]
+            for source in _sources([path])
+            if source.endswith(".sfr")
+        }
+        # Of the values of one surface the text speaks of that surface.
+        deciding |= fractions & {own.group(1)} if own else fractions
+
+    # ASSERT
+    assert listed == deciding
+
+
+@pytest.mark.parametrize(
+    ("model", "position", "sentence", "elsewhere", "bldgs"),
+    [
+        (
+            "ThermalLayers",
+            "thermal_layers.dz",
+            "``ehc`` and ``dyohm`` read those of every surface, ``dyohm_building`` "
+            "those of ``bldgs`` only and ``stebbs`` those of every surface except "
+            "``bldgs``",
+            {5, 6, 7},
+            {5, 6, 8},
+        ),
+        (
+            "OHMCoefficients",
+            "ohm_coef.summer_dry.a1",
+            "``bldgs`` is not read under ``stebbs``",
+            {1, 6, 7, 8},
+            {1, 6, 8},
+        ),
+    ],
+)
+def test_text_tells_buildings_from_other_surfaces(
+    model: str, position: str, sentence: str, elsewhere: set[int], bldgs: set[int]
+) -> None:
+    """Storage heat methods read a value of buildings as the text says."""
+    # ARRANGE
+    field = position.rsplit(".", 1)[-1]
+
+    # ACT
+    needed = {
+        surface: GRAPH.choices_that_need(
+            f"sites.*.properties.land_cover.{surface}.{position}",
+            f"{PHYSICS}storage_heat",
+        )
+        for surface in LAND_COVER_SURFACES
+    }
+
+    # ASSERT
+    assert sentence in DOC_REQUIRED_WHEN[model][field]
+    assert needed == dict.fromkeys(LAND_COVER_SURFACES, elsewhere) | {"bldgs": bldgs}
+
+
+def test_each_conditional_input_has_a_text() -> None:
+    """A value that is null by default and that only some runs need has its text."""
+    # ACT
+    missing = {
+        f"{node.owner.__name__}.{node.name}"
+        for path, node in GRAPH.nodes.items()
+        if GRAPH.ways(path) not in {ALWAYS, NEVER}
+        and not any(other.parent == path for other in GRAPH.nodes.values())
+        and node.name != "ref"
+        and node.owner.__name__ != "Reference"
+        and node.name not in WITHOUT_TEXT
+        and node.owner.model_fields[node.name].default is None
+        and node.owner.model_fields[node.name].default_factory is None
+        and node.name not in DOC_REQUIRED_WHEN.get(node.owner.__name__, {})
+    }
+
+    # ASSERT
+    assert not missing
+
+
+@pytest.mark.parametrize(
+    ("path", "option", "choices"),
+    [
+        ("sites.*.properties.snow", "snow_use", {1}),
+        ("sites.*.properties.z0m_in", "roughness_sublayer", {0, 2}),
+        ("sites.*.properties.z0m_in", "roughness_length_momentum", {1}),
+        ("sites.*.properties.land_cover.bldgs.ohm_coef", "storage_heat", {1, 6, 8}),
+        ("sites.*.properties.lat", "storage_heat", set()),
+    ],
+)
+def test_choices_that_need(path: str, option: str, choices: set[int]) -> None:
+    """Listed and ruled out choices count alike, and tests in one way together."""
+    # ACT / ASSERT
+    assert GRAPH.choices_that_need(path, f"{PHYSICS}{option}") == choices

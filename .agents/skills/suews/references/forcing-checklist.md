@@ -50,8 +50,10 @@ suews inspect --format json config.yml | jq '.data.forcing_summary'
 ```
 
 `suews validate` reads the forcing file and writes a report and an updated YAML
-next to the config. `--dry-run` makes the same checks and writes nothing, but it
-leaves the forcing file out unless you add `--forcing on`.
+next to the config. `--dry-run` applies the same rules to the configuration and
+writes nothing, but it checks neither the forcing file, the run period, a saved
+state to continue from nor the installed engine. Its best `data.verdict` is
+therefore `config_runnable`, not `run_ready`. Add `--forcing on` to check these too.
 
 Run `python .agents/skills/suews/scripts/check_forcing_columns.py <forcing>`
 (or `plugins/suews/skills/suews/scripts/check_forcing_columns.py` when installed
@@ -96,24 +98,31 @@ name; do not name other GIS datasets from memory.
 
 ## Forcing / measurement height (`z`)
 
-`sites[i].properties.z` is the height the forcing represents. It should sit above
-the roughness sublayer, so the rule `forcing_height` compares it with the mean
-building height (`land_cover.bldgs.bldgh`):
+`sites[i].properties.z` is the height the forcing represents. Three rules judge it.
+Two findings are errors and stop the run:
 
-- **ERROR** `forcing.height_below_canopy`: `z` is not above the mean building
-  height. Where the roughness sublayer scheme is active, `z` must also be above
-  the canopy height that this scheme works out from buildings and trees.
-- **Warning** `forcing.height_unusual`: `z` is above the buildings but below 2x
-  or above 5x their mean height. The lower factor is 1.5 where the building
-  fraction `bldgs.sfr` is 0.35 or more. The tallest building height is compared
-  in the same way.
+- `forcing.height_below_canopy`: `z` is not above the mean building height
+  (`land_cover.bldgs.bldgh`), not above the canopy height that the roughness
+  sublayer scheme works out from buildings and trees (where that scheme is
+  active), or not above the displacement height by more than the roughness length
+  (where the model computes the two).
+- `value.wrong_order`: with `roughness_length_momentum: fixed`, `z` is not above
+  `zdm_in` by more than `z0m_in`.
+
+One is a warning, because `z` should sit above the roughness sublayer:
+
+- `forcing.height_unusual`: `z` is below 2x or above 5x the mean building height.
+  The lower factor is 1.5 where the building fraction `bldgs.sfr` is 0.35 or more.
+  The tallest building height that the active schemes know is compared in the same
+  way. A `z` below the buildings gives this warning beside the error.
 
 Why this bites a fresh user:
 
-- Tall buildings with a low `z` give the warning `... is below the minimum
-  allowed (<factor>* mean building height = <n>)`. The run is not blocked. Check
-  whether `z` or `bldgh` is wrong; if both are right, the forcing may come from
-  inside the roughness sublayer: record that in the assumption ledger.
+- Tall buildings with a low `z`: the run stops where `z` is not above `bldgh`.
+  Higher up it goes ahead, with the warning `... is below the minimum allowed
+  (<factor>* mean building height = <n>)`. Check whether `z` or `bldgh` is wrong;
+  if both are right, the forcing may come from inside the roughness sublayer:
+  record that in the assumption ledger.
 - A **scenario edit that changes land cover** (e.g. greening) shifts `bldgs.sfr`
   and with it the lower factor: it rises from 1.5 to 2 when `bldgs.sfr` falls
   below 0.35, so a `z` without a warning before can give one after. Re-validate
@@ -121,5 +130,8 @@ Why this bites a fresh user:
 - If you raise `z` only to clear validation, it no longer matches the height the
   forcing data represents -- record that in the assumption ledger.
 
-> The full rule is the rulebook entry "Forcing measurement height"
-> (`docs/source/inputs/yaml/rulebook/site.rst`), which is generated from the code.
+> The full rules are the three rulebook entries on the forcing height, which are
+> generated from the code: `docs/source/inputs/yaml/rulebook/site.rst`, or
+> https://docs.suews.io/latest/inputs/yaml/rulebook/site.html. The page
+> `PHASE_B_DETAILED.md`, which a knowledge query may return, gives an older rule
+> (an error below 2x). Do not use it.

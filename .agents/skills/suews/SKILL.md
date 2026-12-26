@@ -193,7 +193,7 @@ These are the standard moves; expand by reading the referenced files.
   (note positional `TARGET_DIR`, not `-o`), edit, then
   `suews validate --dry-run --format json demo/sample_config.yml`. See
   `references/forcing-checklist.md` before adding forcing.
-- **Failed run**: `suews validate --dry-run --format json <config>` ->
+- **Failed run**: `suews validate --dry-run --forcing on --format json <config>` ->
   `suews inspect --format json <config>` -> `suews diagnose --format json <run_dir>`.
   Read `references/common-errors.md` for the most frequent diagnoses.
 - **Namelist -> YAML migration**: `suews convert --format json -i RunControl.nml -o config.yml`,

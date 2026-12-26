@@ -121,6 +121,53 @@ def _negative(path: str, *numbers: str) -> tuple[str, ...]:
     return (path, f"({site}, ", f"{field} cannot be negative, got ", *numbers)
 
 
+ENVELOPE, ENVELOPE_2 = (
+    f"sites[{site}].properties.building_archetype.envelope" for site in (0, 1)
+)
+FACETS, FACETS_2 = (f"sites[{site}].properties.vertical_layers" for site in (0, 1))
+BRICK = [
+    {
+        "thickness": 0.2,
+        "conductivity": 0.77,
+        "density": 1750,
+        "specific_heat_capacity": 1000,
+    }
+]
+FIVE = [
+    {
+        "thickness": 0.05,
+        "conductivity": 0.5,
+        "density": 2000,
+        "specific_heat_capacity": 1000,
+    }
+] * 5
+#: The thermal layers that the envelope ``FIVE`` gives.
+LIKE_FIVE = {"dz": [0.05] * 5, "k": [0.5] * 5, "rho_cp": [2e6] * 5}
+SOLVED = {**EHC, **SPARTACUS}
+
+
+def _layers(kind: str, layers: Any, facets: str = FACETS) -> dict[str, Any]:
+    """Give the three roofs or walls these thermal layers."""
+    return {f"{facets}.{kind}[{i}].thermal_layers": layers for i in range(3)}
+
+
+def _in_wall(number: int, **lists: Any) -> dict[str, Any]:
+    """Change some lists of one wall."""
+    place = f"{FACETS}.walls[{number}].thermal_layers"
+    return {f"{place}.{name}": values for name, values in lists.items()}
+
+
+def _not_used(kind: str, *numbers: int, facets: str = FACETS) -> tuple[str, ...]:
+    named = ", ".join(f"{kind}[{i}]" for i in numbers)
+    site = "KCL2" if facets == FACETS_2 else "KCL"
+    words = f"Site '{site}': the thermal_layers given for {named} in vertical_layers"
+    return (f"{facets}.{kind}", words, f"Delete thermal_layers from the {kind}")
+
+
+WALLS_LIKE_FIVE = {ENVELOPE: {"wall": FIVE}, **_layers("walls", LIKE_FIVE)}
+NO_WALL_LAYERS = _layers("walls", ...)
+UNREAD = (ENVELOPE, "no scheme chosen for this run reads it")
+
 #: Rule, the severity of its findings, and its examples.
 EXAMPLES: dict[str, tuple[str, list[Example]]] = {
     "drainage_equation": (  # gh#3310, which widens gh#3280
@@ -576,6 +623,201 @@ EXAMPLES: dict[str, tuple[str, list[Example]]] = {
             ),
             Example("bare number", {G_MAX: -3.5}, (_negative(G_MAX, "-3.5"),)),
             Example("no number", _is("low", G_MAX), refused=G_MAX),
+        ],
+    ),
+    "envelope_facet_layers_agree": (  # gh#3319
+        "WARNING",
+        [
+            Example(
+                "layers left out",
+                {
+                    **SOLVED,
+                    ENVELOPE: {"wall": BRICK, "roof": BRICK},
+                    **NO_WALL_LAYERS,
+                    **_layers("roofs", ...),
+                },
+            ),
+            Example("same five layers", {**SOLVED, **WALLS_LIKE_FIVE}),
+            Example(
+                "wall",
+                {**SOLVED, ENVELOPE: {"wall": BRICK}},
+                (_not_used("walls", 0, 1, 2),),
+            ),
+            Example("window", {**SOLVED, ENVELOPE: {"window": BRICK}}),
+            Example(
+                "options of the sample", {ENVELOPE: {"wall": BRICK}}, applies=False
+            ),
+            Example(
+                "roof",
+                {**SOLVED, ENVELOPE: {"roof": BRICK}, **_layers("roofs", LIKE_FIVE)},
+                (_not_used("roofs", 0, 1, 2),),
+            ),
+            Example(
+                "roof and wall",
+                {
+                    **SOLVED,
+                    ENVELOPE: {"wall": BRICK, "roof": BRICK},
+                    **_layers("walls", LIKE_FIVE),
+                    **_layers("roofs", LIKE_FIVE),
+                },
+                (_not_used("roofs", 0, 1, 2), _not_used("walls", 0, 1, 2)),
+            ),
+            Example(
+                "one value of one wall",
+                {
+                    **SOLVED,
+                    **WALLS_LIKE_FIVE,
+                    **_in_wall(1, k=[0.5, 0.5, 0.6, 0.5, 0.5]),
+                },
+                (_not_used("walls", 1),),
+            ),
+            Example(
+                "inside the tolerance",
+                {
+                    **SOLVED,
+                    **WALLS_LIKE_FIVE,
+                    **_in_wall(0, k=[0.50000025, *[0.5] * 4]),
+                },
+            ),
+            Example(
+                "outside the tolerance",
+                {**SOLVED, **WALLS_LIKE_FIVE, **_in_wall(0, k=[0.500005, *[0.5] * 4])},
+                (_not_used("walls", 0),),
+            ),
+            Example(
+                "by height in place of the wall",
+                {
+                    **SOLVED,
+                    ENVELOPE: {"wall": BRICK, "wall_by_height": [FIVE] * 3},
+                    **_layers("walls", LIKE_FIVE),
+                },
+            ),
+            Example(
+                "one height differs",
+                {
+                    **SOLVED,
+                    ENVELOPE: {"wall_by_height": [FIVE, FIVE, BRICK]},
+                    **_layers("walls", LIKE_FIVE),
+                },
+                (_not_used("walls", 2),),
+            ),
+            Example(
+                "two sites",
+                {
+                    **SOLVED,
+                    ENVELOPE: {"wall": BRICK},
+                    ENVELOPE_2: {"wall": FIVE},
+                    **_layers("walls", LIKE_FIVE, FACETS_2),
+                },
+                (_not_used("walls", 0, 1, 2),),
+            ),
+            Example(
+                "second site",
+                {**SOLVED, ENVELOPE: {}, ENVELOPE_2: {"wall": BRICK}},
+                (_not_used("walls", 0, 1, 2, facets=FACETS_2),),
+            ),
+            Example(
+                "lists of four",
+                {
+                    **SOLVED,
+                    ENVELOPE: {"wall": BRICK},
+                    **_layers("walls", {name: x[:4] for name, x in LIKE_FIVE.items()}),
+                },
+                refused=f"{FACETS}.walls",
+            ),
+            Example(
+                "null in one list, another differs",
+                {
+                    **SOLVED,
+                    **WALLS_LIKE_FIVE,
+                    **_in_wall(
+                        0,
+                        dz=[0.05, None, 0.05, 0.05, 0.05],
+                        k=[0.9, *[0.5] * 4],
+                    ),
+                },
+                (_not_used("walls", 0),),
+                refused=f"{FACETS}.walls[0]",
+            ),
+            Example(
+                "walls left out",
+                {**SOLVED, ENVELOPE: {"wall": BRICK}, **NO_WALL_LAYERS},
+            ),
+            Example("null list", {**SOLVED, **WALLS_LIKE_FIVE, **_in_wall(0, k=None)}),
+            Example(
+                "walls left out, roof given",
+                {
+                    **SOLVED,
+                    ENVELOPE: {"roof": FIVE},
+                    **_layers("roofs", LIKE_FIVE),
+                    **NO_WALL_LAYERS,
+                },
+                refused=f"{FACETS}.walls",
+            ),
+            Example(
+                "one wall left out",
+                {
+                    **SOLVED,
+                    ENVELOPE: {"wall": BRICK},
+                    f"{FACETS}.walls[0].thermal_layers": ...,
+                },
+                (_not_used("walls", 1, 2),),
+            ),
+            Example(
+                "roofs by height, left out",
+                {
+                    **SOLVED,
+                    ENVELOPE: {"roof_by_height": [BRICK, FIVE, BRICK]},
+                    **_layers("roofs", ...),
+                },
+            ),
+            Example(
+                "walls left out, envelope at the second site",
+                {
+                    **SOLVED,
+                    ENVELOPE_2: {"wall": BRICK},
+                    **NO_WALL_LAYERS,
+                },
+                refused=f"{FACETS}.walls",
+            ),
+            Example(
+                "read and unread elements",
+                {
+                    **SOLVED,
+                    **WALLS_LIKE_FIVE,
+                    ENVELOPE: {"wall": FIVE, "window": BRICK},
+                },
+            ),
+        ],
+    ),
+    "building_envelope_unused": (  # gh#3319; those of #3318 have a file of their own
+        "WARNING",
+        [
+            Example("wall", {**SOLVED, ENVELOPE: {"wall": BRICK}}),
+            Example("window", {**SOLVED, ENVELOPE: {"window": BRICK}}, (UNREAD,)),
+            Example("options of the sample", {ENVELOPE: {"wall": BRICK}}, (UNREAD,)),
+            Example(
+                "read and unread elements",
+                {**SOLVED, ENVELOPE: {"wall": FIVE, "window": BRICK}},
+            ),
+            Example(
+                "roof, walls left out",
+                {**SOLVED, ENVELOPE: {"roof": FIVE}, **NO_WALL_LAYERS},
+                refused=f"{FACETS}.walls",
+            ),
+            Example(
+                "window, walls left out",
+                {**SOLVED, ENVELOPE: {"window": BRICK}, **NO_WALL_LAYERS},
+                (UNREAD,),
+                refused=f"{FACETS}.walls",
+            ),
+            Example("EHC alone", {**EHC, ENVELOPE: {"wall": BRICK}}, (UNREAD,)),
+            Example(
+                "SPARTACUS alone",
+                {**SPARTACUS, ENVELOPE: {"wall": BRICK}},
+                (UNREAD,),
+                refused="model.physics.storage_heat",
+            ),
         ],
     ),
 }

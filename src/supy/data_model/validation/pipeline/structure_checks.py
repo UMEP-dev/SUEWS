@@ -21,7 +21,8 @@ from ...core.model import (
     REQUIRED_STEBBS_SWITCHES,
 )
 from ...core.type import NULL_REJECTED_FIELDS, RefValue
-from ..rules.spartacus_ehc_kernels import layer_count_code, valid_count
+from ..rules.envelope_kernels import facet_construction
+from ..rules.spartacus_ehc_kernels import LayerSite, layer_count_code, valid_count
 from ..rules.typed_view import model_integer
 from ..problem_codes import FIELD_MISSING, LAYER_INPUT, LAYER_LENGTH, LAYER_LIMIT
 from ..read_conditions import (
@@ -406,6 +407,10 @@ def _spartacus_active_in_phase_a(user_data: object) -> bool:
 _NLAYER_MODEL_LIST_RE = re.compile(
     r"^sites\[(\d+)\]\.(?:properties\.vertical_layers|initial_states)\.(?:roofs|walls)$"
 )
+_FACET_THERMAL_LAYERS_RE = re.compile(
+    r"^sites\[(\d+)\]\.properties\.vertical_layers\.(roofs|walls)\[(\d+)\]"
+    r"\.thermal_layers(?:\.|$)"
+)
 
 
 def _phase_a_read_view(user_data: object) -> object:
@@ -467,6 +472,23 @@ def _read_positions(full_path: str, view: object, length: int) -> int:
     if not isinstance(nlayer, int) or isinstance(nlayer, bool):
         return length
     return min(length, nlayer)
+
+
+def _given_by_envelope(full_path: str, view: dict) -> bool:
+    """Whether the building envelope stands in for the value at *full_path*.
+
+    That holds for the ``thermal_layers`` of a roof or wall that
+    ``building_archetype.envelope`` gives the layers of (gh#3319).
+    """
+    match = _FACET_THERMAL_LAYERS_RE.match(full_path)
+    if not match:
+        return False
+    index, kind, number = int(match[1]), match[2], int(match[3])
+    properties = view["sites"][index].get("properties")
+    if not isinstance(properties, Mapping):
+        return False
+    inputs = LayerSite(index, "", properties, None, strict=False)
+    return facet_construction(inputs, kind, number) is not None
 
 
 def _presence_value_missing(value: object) -> bool:
@@ -565,7 +587,7 @@ def find_missing_parameters_from_schema(
                 _walk(child, raw_child, nested, full_path)
 
     _walk(values, user_data, SUEWSConfig, "")
-    return missing
+    return [item for item in missing if not _given_by_envelope(item[0], read_view)]
 
 
 LEGACY_SOIL_SELECTORS = _legacy_soil_selectors()

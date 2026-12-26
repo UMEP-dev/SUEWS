@@ -568,7 +568,7 @@ def test_snow_profile_owner(document, mode, profile):
     owners = [
         i.rule_id
         for i in [*report.errors, *report.warnings]
-        if "snow_profile_24hr" in i.message
+        if "snow_profile_24hr" in str(i.yaml_path)
         and i.rule_id in {BLOCK, "hourly_profile_complete"}
     ]
     assert owners == [BLOCK]

@@ -1273,8 +1273,8 @@ _PAIRING_CASES = _params(
     Case("businger-hoegstrom-hf08", {_STABILITY: "businger_hoegstrom", _RSL: "hf08"}),
     Case("codes-2-and-1", {_STABILITY: 2, _RSL: 1}, (_STABILITY,)),
     Case("codes-2-and-0", {_STABILITY: 2, _RSL: 0}),
-    # A missing selector is still refused, as it was before #2996.
-    Case("stability-null", {_STABILITY: None, _RSL: "variable"}, (_STABILITY,)),
+    # The check for missing values refuses this one (#3378).
+    Case("stability-null", {_STABILITY: None, _RSL: "variable"}),
     Case(
         "canopy-outside-rsl-range",
         {

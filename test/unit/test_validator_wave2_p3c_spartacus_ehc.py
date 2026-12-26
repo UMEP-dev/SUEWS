@@ -438,13 +438,13 @@ ROOF_T = "sites[0].initial_states.roofs[1].temperature"
     [
         # A value that the model check refuses is left to it.
         ({GRASS_K: "x"}, {(MODEL, GRASS_K)}),
-        ({GRASS_T: [1.0, 2.0, "x", 4.0, 5.0]}, {(MODEL, GRASS_T), (MODEL, f"{GRASS_T}[2]")}),
+        ({GRASS_T: [1.0, 2.0, "x", 4.0, 5.0]}, {(MODEL, f"{GRASS_T}[2]")}),
         # It holds back the same value of the other roofs.
         ({SOIL.format(0): "x", SOIL.format(1): None}, {(MODEL, SOIL.format(0))}),
         # Without a layer count nothing says how many soil stores a roof needs.
         ({COUNT: "x", SOIL.format(0): None}, {(DIM, COUNT)}),
         # EHC checks a supplied list of a roof that it does not resolve.
-        ({**NARP, ROOF_T: "x"}, {(EHC, ROOF_T), (MODEL, ROOF_T)}),
+        ({**NARP, ROOF_T: "x"}, {(EHC, ROOF_T)}),
     ],
     ids=["layers", "one_temperature", "soil", "count", "unresolved_roof"],
 )

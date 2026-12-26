@@ -10,6 +10,7 @@ from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
+from ...core.field_errors import SELECTOR_ERRORS
 from ...core.field_names import folded_leaves
 from ...core.model import REQUIRED_PHYSICS_OPTIONS, REQUIRED_STEBBS_SWITCHES
 from ...core.physics_families import read_physics_key, read_renamed_key
@@ -150,26 +151,6 @@ _PYDANTIC_RANGE_TYPES = frozenset({
 
 _NO_INPUT = object()
 
-#: Error types pydantic raises for a value outside a selector's options.
-_SELECTOR_ERROR_TYPES = frozenset({"enum", "literal_error"})
-
-
-def selector_error_paths(errors: Sequence[tuple[Any, str]]) -> set[str]:
-    """Return the paths of option selectors refused by an enum or literal error.
-
-    *errors* pairs each pydantic error type with its formatted path. A
-    selector written bare is refused by every branch of its union type (the
-    options, and the ``{value: ...}`` wrapper); every error at such a path
-    reports the same written value, so it gets the code the selector's own
-    error gets (gh#2870).
-    """
-    return {
-        _selector_key(path)
-        for kind, path in errors
-        if str(kind) in _SELECTOR_ERROR_TYPES and path
-    }
-
-
 def _selector_key(path: str | None) -> str:
     """Name the selector *path* belongs to, dropping a trailing ``value`` key."""
     path = str(path or "")
@@ -232,7 +213,7 @@ def pydantic_problem_code(
         if kind == "less_than_equal" and _is_nlayer_above_limit(yaml_path, value):
             return "vertical_layers.too_many"
         return "value.out_of_range"
-    if kind in _SELECTOR_ERROR_TYPES:
+    if kind in SELECTOR_ERRORS:
         return switch_value_code(value, yaml_path or "")
     if kind.endswith(("_type", "_parsing")) or kind == "int_from_float":
         return "value.wrong_type"
@@ -264,7 +245,7 @@ def validation_error_code(
     if not errors:
         return "value.invalid"
     selector = next(
-        (err for err in errors if err["type"] in _SELECTOR_ERROR_TYPES), None
+        (err for err in errors if err["type"] in SELECTOR_ERRORS), None
     )
     first = selector or errors[0]
     cause = (first.get("ctx") or {}).get("error")
@@ -617,24 +598,31 @@ def validate_phase_c(
         from ...core.field_errors import (
             InvalidFieldValue,
             StructuredRuleError,
+            one_error_for_each_value,
             pydantic_message,
         )
 
         has_extra_forbidden = False
         pydantic_err_count = 0
         located = []
-        for err in exc.errors():
+        errors = one_error_for_each_value(exc.errors())
+        misspelt = {e["loc"][:-1] for e in errors if e["type"] == "extra_forbidden"}
+        for err in errors:
             gridid_path = format_pydantic_loc(
                 err.get("loc", ()),
                 prepared if prepared is not None else model_input,
                 error_type=err.get("type"),
             )
+            if (
+                err["type"] == "missing"
+                and gridid_path.endswith(".value")
+                and err["loc"][:-1] not in misspelt
+            ):
+                # Without its number the field itself is not given.
+                gridid_path = gridid_path.removesuffix(".value")
             if written_switch_paths:
                 gridid_path = written_switch_paths.get(gridid_path, gridid_path)
             located.append((err, gridid_path))
-        selector_paths = selector_error_paths(
-            [(err.get("type", "value_error"), path) for err, path in located]
-        )
         for err, formatted_path in located:
             gridid_path = formatted_path
             loc_tuple = err.get("loc", ())
@@ -731,7 +719,7 @@ def validate_phase_c(
 
             inferred_rule_id = "pydantic_model"
             problem_code = pydantic_problem_code(
-                "enum" if _selector_key(gridid_path) in selector_paths else err_type,
+                err_type,
                 gridid_path,
                 err.get("input", _NO_INPUT),
             )

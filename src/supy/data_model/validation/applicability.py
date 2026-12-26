@@ -424,12 +424,18 @@ def _describe_refused_source(
             parent.model_construct(), block, held
         )
     except ValidationError as exc:
+        from ..core.field_errors import (  # ruff: ignore[import-outside-top-level]
+            one_error_for_each_value,
+        )
         from .pipeline.consistency_checks import (  # ruff: ignore[import-outside-top-level]
             validation_error_code,
         )
 
-        first = exc.errors()[0] if exc.errors() else None
-        detail = first["msg"] if first and "msg" in first else str(exc)
+        errors = one_error_for_each_value(exc.errors())
+        detail = errors[0]["msg"] if errors else str(exc)
+        if errors and errors[0]["type"] == "enum":
+            # Pydantic lists the numbers of the options, which a file may not use.
+            detail = f"needs the name of an option, got {_unwrap_enum_scalar(raw)!r}"
         # One written value, one code: named as the model check names it,
         # whichever branch of the field's type refused it (gh#2870).
         return InvalidFieldValue(

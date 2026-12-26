@@ -262,14 +262,13 @@ def validate_rslmethod_dependency(rslmethod, stabilitymethod):
       profile needs, so it runs only with MOST (`rslmethod` 0). It is refused
       with `rslmethod` 2 whatever the canopy, because the plan area index can
       change during a run.
-    - If `rslmethod` is 2, `stabilitymethod` must be 3 or 4; a missing or
-      unreadable value is refused too.
+    - If `rslmethod` is 2, `stabilitymethod` must be 3 or 4. A missing or
+      unreadable value is an error of its own that other checks report.
     - If `stabilitymethod` is 1, `rslmethod` must be provided (not None).
     """
     if (rslmethod == 1 and stabilitymethod == 2) or (
-        rslmethod == 2 and stabilitymethod not in {3, 4}
+        rslmethod == 2 and stabilitymethod not in {None, 3, 4}
     ):
-        chosen = "missing or unknown" if stabilitymethod is None else stabilitymethod
         return ValidationResult(
             status="ERROR",
             category="MODEL_OPTIONS",
@@ -277,7 +276,7 @@ def validate_rslmethod_dependency(rslmethod, stabilitymethod):
             parameter="rslmethod-stabilitymethod",
             path="model.physics.stability",
             message=(
-                f"stability ({chosen}) cannot be used with "
+                f"stability ({stabilitymethod}) cannot be used with "
                 f"roughness_sublayer ({rslmethod}): the roughness sublayer "
                 "profile needs stability CN98 or BH71. Choose one of them, or "
                 "roughness_sublayer: most."

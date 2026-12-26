@@ -180,10 +180,7 @@ DRY_RUN_CURRENT = {
         1,
         [(4001, "SCHEMA_VERSION_MISMATCH", "document.schema_unsupported")],
     ),
-    "type_error": (
-        1,
-        [(*_TYPE_ERROR, "value.wrong_type"), (*_INVALID_VALUE, "value.wrong_type")],
-    ),
+    "type_error": (1, [(*_INVALID_VALUE, "value.wrong_type")]),
     "missing_required": (1, [(*_INVALID_VALUE, "field.missing")]),
     "out_of_range": (1, [(*_INVALID_VALUE, "value.out_of_range")]),
     "stebbs_public": (1, [(*_FAILED, "scheme.experimental")]),
@@ -205,10 +202,7 @@ SINGLE_FILE_CURRENT = {
         False,
         [(4001, "SCHEMA_VERSION_MISMATCH", "document.schema_unsupported")],
     ),
-    "type_error": (
-        False,
-        [(*_INVALID_VALUE, "value.wrong_type"), (*_TYPE_ERROR, "value.wrong_type")],
-    ),
+    "type_error": (False, [(*_INVALID_VALUE, "value.wrong_type")]),
     "missing_required": (False, [(*_INVALID_VALUE, "field.missing")]),
     "out_of_range": (False, [(*_INVALID_VALUE, "value.out_of_range")]),
     # Experimental features are warnings here: the function checks in dev mode.

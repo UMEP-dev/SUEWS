@@ -545,7 +545,9 @@ def test_a_bad_value_is_reported_by_one_rule_at_most(path, value, switches, rule
     assert [row.rule_id for row in errors] == [rule] * (rule is not None)
     if rule is None:
         report = validate_config(sample_with(given))
-        assert path in {issue.yaml_path for issue in report.errors}
+        # A reference that is a text is reported where it stands.
+        here = {path, f"{path}.ref"}
+        assert here & {issue.yaml_path for issue in report.errors}
     for row in errors:
         assert row.code != "validator.rule_failed"
         # It points to the value or to the block around it, and its words name the value.

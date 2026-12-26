@@ -738,7 +738,6 @@
   },
   "suggest": {
    "issues": [
-    "ERROR|value.wrong_type|sites[0].initial_states.roofs[1].temperature",
     "ERROR|value.wrong_type|sites[0].initial_states.roofs[1].temperature.value[1]",
     "INFO|geography.dls_schedule_mismatch|sites[0].properties.anthropogenic_emissions.enddls",
     "INFO|geography.dls_schedule_mismatch|sites[0].properties.anthropogenic_emissions.startdls",

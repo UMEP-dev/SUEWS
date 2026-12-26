@@ -36,7 +36,7 @@ field: whether it is known, given where it must be, and of the right type.
 Fields whose value can be worked out
 ------------------------------------
 
-SUEWS can find the value of these 31 fields itself: from other
+SUEWS can find the value of these 34 fields itself: from other
 fields, from the forcing data, or from what it falls back on when a run
 starts or its output is saved. The table says when it does so. A field that
 is not in this table may still have an ordinary default, which the
@@ -73,6 +73,12 @@ is not in this table may still have an ordinary default, which the
      - With EHC storage heat, SPARTACUS radiation and snow off, a roof or wall layer without a value takes the building value, and the building takes the area-weighted mean of its layers.
    * - ``sites[*].properties.land_cover.bldgs.wet_threshold``
      - With EHC storage heat, SPARTACUS radiation and snow off, a roof or wall layer without a value takes the building value, and the building takes the area-weighted mean of its layers.
+   * - ``sites[*].properties.land_cover.bldgs.thermal_layers.dz``
+     - With EHC storage heat and no SPARTACUS radiation, the thermal layers of the buildings come from the building envelope where it gives the construction of both the wall and the roof.
+   * - ``sites[*].properties.land_cover.bldgs.thermal_layers.k``
+     - With EHC storage heat and no SPARTACUS radiation, the thermal layers of the buildings come from the building envelope where it gives the construction of both the wall and the roof.
+   * - ``sites[*].properties.land_cover.bldgs.thermal_layers.rho_cp``
+     - With EHC storage heat and no SPARTACUS radiation, the thermal layers of the buildings come from the building envelope where it gives the construction of both the wall and the roof.
    * - ``sites[*].properties.stebbs.temperature_air_indoor_initial``
      - From a fixed 20 degC in the implicit EHC scheme when the value is ``0`` (the default), unless STEBBS gives the indoor temperature.
    * - ``model.control.start_time``
@@ -1295,20 +1301,20 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Building and tree morphology <validation-rule-morphology>`, :ref:`Soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
      - :ref:`Building and tree heights agree <validation-rule-building-tree-heights-agree>`, :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`, :ref:`Building and tree morphology <validation-rule-morphology>`, :ref:`SPARTACUS geometry <validation-rule-spartacus-geometry>`
    * - ``bldgs.thermal_layers.dz``
-     - list (number)
+     - list (number) (worked out)
      - storage_heat is not observed, ohm or stebbs
      - :ref:`DyOHM building inputs <validation-rule-dyohm-storage-inputs>`, :ref:`EHC facet and layer inputs <validation-rule-ehc-facet-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Positive thermal layer values <validation-rule-thermal-layers-positive>`
-     - -
+     - :ref:`Building slab from the envelope <validation-rule-envelope-building-slab>`
    * - ``bldgs.thermal_layers.k``
-     - list (number)
+     - list (number) (worked out)
      - storage_heat is not stebbs
      - :ref:`DyOHM building inputs <validation-rule-dyohm-storage-inputs>`, :ref:`EHC facet and layer inputs <validation-rule-ehc-facet-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Positive thermal layer values <validation-rule-thermal-layers-positive>`
-     - -
+     - :ref:`Building slab from the envelope <validation-rule-envelope-building-slab>`
    * - ``bldgs.thermal_layers.rho_cp``
-     - list (number)
+     - list (number) (worked out)
      - storage_heat is not stebbs
      - :ref:`DyOHM building inputs <validation-rule-dyohm-storage-inputs>`, :ref:`EHC facet and layer inputs <validation-rule-ehc-facet-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Positive thermal layer values <validation-rule-thermal-layers-positive>`
-     - -
+     - :ref:`Building slab from the envelope <validation-rule-envelope-building-slab>`
    * - ``bldgs.waterdist.to_bldgs``
      - number: ``>= 0`` and ``<= 1``
      - never
@@ -1806,14 +1812,14 @@ Rules on ``profile_setpoint_temperature_heating_air``: :ref:`Heating and cooling
      - :ref:`Building and tree heights agree <validation-rule-building-tree-heights-agree>`, :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`SPARTACUS geometry <validation-rule-spartacus-geometry>`
    * - ``area_footprint``
      - number: ``> 0``
-     - stebbs.enabled is true
+     - stebbs.enabled is true; or net_radiation is not spartacus, and storage_heat is ehc
      - :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`
-     - -
+     - :ref:`Building slab from the envelope <validation-rule-envelope-building-slab>`
    * - ``area_wall_external``
      - number: ``> 0``
-     - stebbs.enabled is true
+     - stebbs.enabled is true; or net_radiation is not spartacus, and storage_heat is ehc
      - :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`
-     - -
+     - :ref:`Building slab from the envelope <validation-rule-envelope-building-slab>`
    * - ``ratio_internal_mass_volume``
      - number: ``> 0`` and ``< 1``
      - stebbs.enabled is true
@@ -2166,24 +2172,24 @@ Rules on ``profile_setpoint_temperature_heating_air``: :ref:`Heating and cooling
      - :ref:`Building envelope layers <validation-rule-building-envelope-layers>`
    * - ``envelope.{roof,wall}[*].density``
      - number: ``> 0``
-     - net_radiation is spartacus, and storage_heat is ehc
+     - storage_heat is ehc
      - -
-     - :ref:`Roof and wall layers agree with the envelope <validation-rule-envelope-facet-layers-agree>`
+     - :ref:`Building slab from the envelope <validation-rule-envelope-building-slab>`, :ref:`Roof and wall layers agree with the envelope <validation-rule-envelope-facet-layers-agree>`
    * - ``envelope.{roof,wall}[*].specific_heat_capacity``
      - number: ``> 0``
-     - net_radiation is spartacus, and storage_heat is ehc
+     - storage_heat is ehc
      - -
-     - :ref:`Roof and wall layers agree with the envelope <validation-rule-envelope-facet-layers-agree>`
+     - :ref:`Building slab from the envelope <validation-rule-envelope-building-slab>`, :ref:`Roof and wall layers agree with the envelope <validation-rule-envelope-facet-layers-agree>`
    * - ``envelope.{roof,wall}[*].thickness``
      - number: ``> 0``
-     - net_radiation is spartacus, and storage_heat is ehc
+     - storage_heat is ehc
      - -
-     - :ref:`Roof and wall layers agree with the envelope <validation-rule-envelope-facet-layers-agree>`
+     - :ref:`Building slab from the envelope <validation-rule-envelope-building-slab>`, :ref:`Roof and wall layers agree with the envelope <validation-rule-envelope-facet-layers-agree>`
    * - ``envelope.{roof,wall}[*].conductivity``
      - number: ``> 0``
-     - net_radiation is spartacus, and storage_heat is ehc
+     - storage_heat is ehc
      - -
-     - :ref:`Roof and wall layers agree with the envelope <validation-rule-envelope-facet-layers-agree>`
+     - :ref:`Building slab from the envelope <validation-rule-envelope-building-slab>`, :ref:`Roof and wall layers agree with the envelope <validation-rule-envelope-facet-layers-agree>`
    * - ``profile_metabolism.{working_day,holiday}``
      - one entry per time of day (number)
      - stebbs.enabled is true

@@ -166,6 +166,33 @@ def _not_used(kind: str, *numbers: int, facets: str = FACETS) -> tuple[str, ...]
 
 WALLS_LIKE_FIVE = {ENVELOPE: {"wall": FIVE}, **_layers("walls", LIKE_FIVE)}
 NO_WALL_LAYERS = _layers("walls", ...)
+BOTH = {"wall": BRICK, "roof": BRICK}
+ARCHETYPE = "sites[0].properties.building_archetype"
+EQUAL_AREAS = {
+    f"{ARCHETYPE}.{name}": 100.0 for name in ("area_wall_external", "area_footprint")
+}
+SLAB = "sites[0].properties.land_cover.bldgs.thermal_layers"
+#: What ``BRICK`` for the wall and the roof gives where both have the same area: twice
+#: the conductance and the heat capacity, each sublayer 1.5 times as thick as the last.
+TWO_BRICKS = {
+    "dz": [0.2 * 1.5**i / 13.1875 for i in range(5)],
+    "k": [1.54] * 5,
+    "rho_cp": [3.5e6] * 5,
+}
+
+
+def _two_bricks(**lists: Any) -> dict[str, Any]:
+    """Give a wall and a roof of ``BRICK`` and their slab, with some lists changed."""
+    return {**EHC, ENVELOPE: BOTH, **EQUAL_AREAS, SLAB: {**TWO_BRICKS, **lists}}
+
+
+SLAB_NOT_USED = (
+    SLAB,
+    "Site 'KCL': land_cover.bldgs.thermal_layers is not used",
+    "Delete land_cover.bldgs.thermal_layers",
+)
+NO_ROOF = (f"{ENVELOPE}.roof", "gives the wall but not the roof", "Give the roof too")
+NO_WALL = (f"{ENVELOPE}.wall", "gives the roof but not the wall", "Give the wall too")
 UNREAD = (ENVELOPE, "no scheme chosen for this run reads it")
 
 #: Rule, the severity of its findings, and its examples.
@@ -790,6 +817,153 @@ EXAMPLES: dict[str, tuple[str, list[Example]]] = {
             ),
         ],
     ),
+    "envelope_building_slab": (  # gh#3320, the warnings
+        "WARNING",
+        [
+            Example("slab left out", {**EHC, ENVELOPE: BOTH, SLAB: ...}),
+            Example("both elements", {**EHC, ENVELOPE: BOTH}, (SLAB_NOT_USED,)),
+            Example("wall alone", {**EHC, ENVELOPE: {"wall": BRICK}}, (NO_ROOF,)),
+            Example("roof alone", {**EHC, ENVELOPE: {"roof": BRICK}}, (NO_WALL,)),
+            Example(
+                "wall alone, slab left out",
+                {**EHC, ENVELOPE: {"wall": BRICK}, SLAB: ...},
+                (NO_ROOF,),
+                refused=SLAB,
+            ),
+            Example("SPARTACUS", {**SOLVED, ENVELOPE: BOTH}, applies=False),
+            Example("options of the sample", {ENVELOPE: BOTH}, applies=False),
+            Example("by height", {**EHC, ENVELOPE: {"wall_by_height": [BRICK] * 3}}),
+            Example(
+                "the same slab",
+                _two_bricks(),
+            ),
+            Example(
+                "one value of the slab",
+                _two_bricks(k=[1.54, 1.54, 1.54, 1.54, 1.55]),
+                (SLAB_NOT_USED,),
+            ),
+            Example(
+                "lists of four",
+                _two_bricks(**{name: x[:4] for name, x in TWO_BRICKS.items()}),
+                refused=SLAB,
+            ),
+            Example(
+                "no buildings",
+                {
+                    **EHC,
+                    ENVELOPE: BOTH,
+                    "sites[0].properties.land_cover.bldgs.sfr": 0.0,
+                    "sites[0].properties.land_cover.paved.sfr": 0.81,
+                },
+            ),
+            Example(
+                "second site",
+                {**EHC, ENVELOPE_2: {"wall": BRICK}},
+                ((f"{ENVELOPE_2}.roof", "gives the wall but not the roof"),),
+            ),
+            # Written by a reader of the issue who had not seen the code.
+            Example("inside the tolerance", _two_bricks(k=[1.54 * (1 + 5e-7)] * 5)),
+            Example(
+                "outside the tolerance",
+                _two_bricks(k=[1.54, 1.54, 1.54, 1.54, 1.54 * (1 + 1e-5)]),
+                (SLAB_NOT_USED,),
+            ),
+            Example(
+                "wall area doubled",
+                {**_two_bricks(), f"{ARCHETYPE}.area_wall_external": 200.0},
+                (SLAB_NOT_USED,),
+            ),
+            Example(
+                "both areas doubled",
+                {**_two_bricks(), **dict.fromkeys(EQUAL_AREAS, 200.0)},
+            ),
+            Example(
+                "slab without the windows",  # a fifth of the wall
+                _two_bricks(k=[1.8 * 0.77] * 5, rho_cp=[1.8 * 1.75e6] * 5),
+                (SLAB_NOT_USED,),
+            ),
+            Example(
+                "null lists",
+                _two_bricks(dz=None, k=None, rho_cp=None),
+                refused=SLAB,
+            ),
+            Example("null slab", {**_two_bricks(), SLAB: None}, refused=SLAB),
+            Example(
+                "text in a list",
+                _two_bricks(k=["abc", 9.0, 9.0, 9.0, 9.0]),
+                refused=SLAB,
+            ),
+            Example(
+                "by height beside wall and roof",
+                {
+                    **_two_bricks(),
+                    ENVELOPE: {
+                        **BOTH,
+                        "wall_by_height": [FIVE] * 3,
+                        "roof_by_height": [FIVE] * 3,
+                    },
+                },
+            ),
+            Example(
+                "very small wall",
+                {
+                    **EHC,
+                    ENVELOPE: BOTH,
+                    SLAB: ...,
+                    f"{ARCHETYPE}.area_wall_external": 0.001,
+                },
+            ),
+            Example(
+                "wall alone, no wall area",
+                {
+                    **EHC,
+                    ENVELOPE: {"wall": BRICK},
+                    f"{ARCHETYPE}.area_wall_external": ...,
+                },
+                (NO_ROOF,),
+            ),
+            Example(
+                "wall, and roof by height",
+                {**EHC, ENVELOPE: {"wall": BRICK, "roof_by_height": [BRICK] * 3}},
+                (NO_ROOF,),
+            ),
+            Example(
+                "SPARTACUS, no wall area",
+                {
+                    **SOLVED,
+                    ENVELOPE: {"wall": BRICK},
+                    f"{ARCHETYPE}.area_wall_external": ...,
+                },
+                applies=False,
+            ),
+            Example(
+                "options of the sample, wall area of zero",
+                {ENVELOPE: BOTH, f"{ARCHETYPE}.area_wall_external": 0.0},
+                applies=False,
+            ),
+            Example(
+                "no buildings and no areas",
+                {
+                    **EHC,
+                    ENVELOPE: BOTH,
+                    "sites[0].properties.land_cover.bldgs.sfr": 0.0,
+                    "sites[0].properties.land_cover.paved.sfr": 0.81,
+                    **dict.fromkeys(EQUAL_AREAS, ...),
+                },
+            ),
+            Example(
+                "second site without the envelope",
+                {
+                    **EHC,
+                    ENVELOPE: BOTH,
+                    SLAB: ...,
+                    ENVELOPE_2: ...,
+                    SLAB.replace("sites[0]", "sites[1]"): TWO_BRICKS,
+                    **{path.replace("[0]", "[1]"): ... for path in EQUAL_AREAS},
+                },
+            ),
+        ],
+    ),
     "building_envelope_unused": (  # gh#3319; those of #3318 have a file of their own
         "WARNING",
         [
@@ -811,7 +985,17 @@ EXAMPLES: dict[str, tuple[str, list[Example]]] = {
                 (UNREAD,),
                 refused=f"{FACETS}.walls",
             ),
-            Example("EHC alone", {**EHC, ENVELOPE: {"wall": BRICK}}, (UNREAD,)),
+            Example("EHC alone", {**EHC, ENVELOPE: {"wall": BRICK}}),
+            Example(
+                "EHC alone, by height",
+                {**EHC, ENVELOPE: {"wall_by_height": [BRICK] * 3}},
+                (UNREAD,),
+            ),
+            Example(
+                "both elements with the options of the sample",
+                {ENVELOPE: BOTH},
+                (UNREAD,),
+            ),
             Example(
                 "SPARTACUS alone",
                 {**SPARTACUS, ENVELOPE: {"wall": BRICK}},

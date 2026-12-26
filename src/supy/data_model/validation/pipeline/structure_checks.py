@@ -21,9 +21,10 @@ from ...core.model import (
     REQUIRED_STEBBS_SWITCHES,
 )
 from ...core.type import NULL_REJECTED_FIELDS, RefValue
-from ..rules.envelope_kernels import facet_construction
+from ..rules.envelope_kernels import describes_building_slab, facet_construction
 from ..rules.spartacus_ehc_kernels import LayerSite, layer_count_code, valid_count
-from ..rules.typed_view import model_integer
+from ..rules.typed_view import PhysicsView, model_integer
+from ..required_fields import EHC_STORAGE_HEAT_METHOD
 from ..problem_codes import FIELD_MISSING, LAYER_INPUT, LAYER_LENGTH, LAYER_LIMIT
 from ..read_conditions import (
     absent_field_code,
@@ -411,6 +412,9 @@ _FACET_THERMAL_LAYERS_RE = re.compile(
     r"^sites\[(\d+)\]\.properties\.vertical_layers\.(roofs|walls)\[(\d+)\]"
     r"\.thermal_layers(?:\.|$)"
 )
+_BUILDING_SLAB_RE = re.compile(
+    r"^sites\[(\d+)\]\.properties\.land_cover\.bldgs\.thermal_layers(?:\.|$)"
+)
 
 
 def _phase_a_read_view(user_data: object) -> object:
@@ -477,18 +481,32 @@ def _read_positions(full_path: str, view: object, length: int) -> int:
 def _given_by_envelope(full_path: str, view: dict) -> bool:
     """Whether the building envelope stands in for the value at *full_path*.
 
-    That holds for the ``thermal_layers`` of a roof or wall that
-    ``building_archetype.envelope`` gives the layers of (gh#3319).
+    With EHC storage heat that holds for the ``thermal_layers`` of a roof or wall
+    that ``building_archetype.envelope`` gives the layers of (gh#3319) and, without
+    SPARTACUS radiation, for those of the buildings (gh#3320).
     """
-    match = _FACET_THERMAL_LAYERS_RE.match(full_path)
+    facet = _FACET_THERMAL_LAYERS_RE.match(full_path)
+    match = facet or _BUILDING_SLAB_RE.match(full_path)
     if not match:
         return False
-    index, kind, number = int(match[1]), match[2], int(match[3])
+    index = int(match[1])
     properties = view["sites"][index].get("properties")
     if not isinstance(properties, Mapping):
         return False
     inputs = LayerSite(index, "", properties, None, strict=False)
-    return facet_construction(inputs, kind, number) is not None
+    if facet:
+        return facet_construction(inputs, facet[2], int(facet[3])) is not None
+    # Other schemes read these layers too, and take them as they are written.
+    model = view.get("model")
+    physics = model.get("physics") if isinstance(model, Mapping) else None
+    if not isinstance(physics, Mapping):
+        return False
+    physics = PhysicsView(physics)
+    return (
+        physics.code("storage_heat") == EHC_STORAGE_HEAT_METHOD
+        and not physics.is_spartacus_enabled
+        and describes_building_slab(inputs)
+    )
 
 
 def _presence_value_missing(value: object) -> bool:

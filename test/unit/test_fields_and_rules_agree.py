@@ -104,6 +104,10 @@ DIFFERENT: dict[str, tuple[str, str]] = {
         "the rule stops at the first fault of a site",
         "matching_soil_layer",
     ),
+    "building_archetype.{area_wall_external,area_footprint}": (
+        "EHC needs them only at a site whose envelope gives the wall and the roof",
+        "slab_like_the_envelope",
+    ),
 }
 
 

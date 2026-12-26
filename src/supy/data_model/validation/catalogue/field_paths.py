@@ -205,6 +205,10 @@ _ARCHETYPE_PARAMETERS: tuple[str, ...] = (
     "specific_heat_capacity_wall_outer",
 )
 
+#: The areas that weight wall and roof in the slab of the building (gh#3320).
+ENVELOPE_AREA_PATHS: tuple[str, ...] = property_paths(
+    "building_archetype.{area_wall_external,area_footprint}"
+)
 #: What the building envelope says of the roofs and walls (gh#3319).
 ENVELOPE_FACET_PATHS: tuple[str, ...] = property_paths(
     "building_archetype.envelope.{wall,roof}.*.{thickness,conductivity,density,"

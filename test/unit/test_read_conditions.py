@@ -914,6 +914,13 @@ _DECLARED_OVER_INCLUSIONS = [
         "src/suews/src/suews_phys_ehc.f95:933",
         "the ground column weights each surface by its area, here zero",
     ),
+    (
+        "sites[0].properties.building_archetype.area_footprint",
+        {"model.physics.storage_heat": 5},
+        "src/supy/data_model/validation/rules/envelope_kernels.py",
+        "both areas weight the wall of the envelope in the slab of the building; "
+        "this site gives no envelope, which the condition does not look at",
+    ),
 ]
 
 

@@ -1,133 +1,109 @@
-# SUEWS Validation Module
+# SUEWS validation
 
-This package implements the three-phase validation system used by
-`suews-validate`.
+This package checks a SUEWS YAML configuration. It serves `suews validate`,
+`supy.validate_config()`, the check that `SUEWSSimulation` makes before a run,
+and the `validate_config` tool of the MCP server. Loading a configuration
+(`SUEWSConfig`) asks only some of the rules: those in the `*_RULES` lists of
+`model_judge.py` and of the snow, STEBBS and required-input files in
+`catalogue/`, and a few that `core/config.py` names. A file can therefore load
+and still fail validation.
 
-## Module Structure
+This page is for people who change the code. For users there are
+`docs/source/inputs/yaml/validation.rst` and the rulebook, which
+`docs/generate_rulebook_rst.py` writes from the rule catalogue.
 
-```text
-validation/
-|-- engine.py                  # Unified ValidationEngine and supy.validate_config()
-|-- required_fields.py         # Conditionally required fields: messages and documentation texts
-|-- core/
-|   `-- yaml_helpers.py        # YAML scalar/RefValue helpers and CRU/DLS lookup
-|-- catalogue/                 # Unified validator rule catalogue and rules
-|-- rules/
-|   |-- typed_view.py          # Deeply immutable typed view over YAML mappings
-|   |-- hard_invariants.py     # Tier-1 hard invariants shared with Pydantic models
-|   `-- advisory.py            # Tier-2 scientific advisories
-`-- pipeline/
-    |-- document.py            # RefValue helpers, frozen views, ConfigPatch
-    |-- patch_normaliser.py    # Strict value comparison and patch conflicts
-    |-- orchestrator.py        # Input file check and output publication
-    |-- patches.py             # Pure scientific patch planners
-    |-- structure_checks.py    # Schema-driven structural completeness
-    |-- science_checks.py      # Scientific validation and patch application
-    |-- consistency_checks.py  # Single-pass Pydantic model validation
-    |-- renderers.py           # Pure structured text report renderer
-    |-- report_schema.py       # Canonical Issue / PhaseReport / ValidationReport
-    `-- report_writer.py       # Report file I/O
-```
+## How a configuration is checked
 
-## Three-Phase Validation System
+`engine.py` takes these steps in memory, in this order:
 
-### Phase A: Completeness Check
+1. **Entry.** The source is read. A file labelled with an older schema version
+   is converted, so the later steps meet current names only. A file that fits no
+   release is refused, and where possible the other checks still run on a copy
+   read as its closest release (`closest_release.py`). An experimental scheme is
+   an error with `mode="public"` and a warning with `mode="dev"`.
+2. **Structure** (`pipeline/structure_checks.py`). The keys are compared with
+   the data model: what is missing, what is unknown, which layer lists have the
+   wrong length. The forcing files are checked here when forcing is on and the
+   configuration comes from a file.
+3. **Science** (`pipeline/science_checks.py`). The rules in `catalogue/` run,
+   except those of level `run_ready`: the one on forcing belongs to step 2, the
+   others to step 5. If no rule reports an error, the scientific fixes are worked
+   out (`pipeline/patches.py`) and proposed, applied or left out, as
+   `science_fixes` says. After an error in an earlier step, `apply` neither
+   applies nor proposes any; `suggest` still proposes them.
+4. **Model** (`pipeline/consistency_checks.py`). `SUEWSConfig` is built, and its
+   errors become findings.
+5. **Run** (`readiness.py`, `engine_contract.py`). The rest of what a run needs
+   is checked, as far as it was asked for: its period, a saved state to continue
+   from, and what the engine accepts.
 
-- Introspects `SUEWSConfig` directly to detect missing critical physics options
-  and undeclared extra parameters (without padding omitted optional fields with
-  nulls).
-- Updates deprecated parameter names to current snake_case names.
-- Validates forcing data unless `--forcing off` is selected.
-- Leaves blocking missing physics options for the report.
+The report and many names in the code call steps 2, 3 and 4 by the letters A, B
+and C. The report lists what step 1 finds under A, and what step 5 finds under
+the last of the three that ran.
 
-### Phase B: Scientific Validation
+An error does not stop steps 2 to 4, so that one run lists as much as possible;
+`continue_on_error=False` stops at the first step with an error. Step 5 differs:
+after an error only the rules on what the engine accepts run, unless a saved
+state was given. The others are listed as blocked if they were asked for. A rule
+does not run either when a field that it waits for (`waits_for`) was found wrong;
+it is then listed as blocked too.
 
-- Runs deterministic validation rules for physics parameters, option
-  dependencies, land cover, geography, irrigation, STEBBS, radiation/albedo,
-  emissivity, and forcing height.
-- Collects scientific initialisation suggestions by default.
-- Applies scientific transformations only when `--science-fixes apply` is used.
+A finding names its rule, a problem code (`problem_codes.py`) and a place in the
+file. When two rules or two steps find the same problem at the same place, it is
+listed once (`merge_phase_findings` in `pipeline/report_schema.py`).
 
-Scientific transformations include CRU-derived initial temperatures, annual and
-monthly temperature metrics, DLS/timezone suggestions, deciduous LAI seasonality,
-vegetation albedo, snow albedo nullification, CO2/STEBBS nullification,
-setpoint/profile cleanup, WWR-dependent nullification, and small land-cover
-fraction normalisation within `1e-4`.
+`validate_config()` writes nothing unless `write_outputs=True`; the command
+writes unless it is given `--dry-run`. `pipeline/orchestrator.py` then writes the
+updated YAML, the text report and the JSON report as one set.
 
-### Phase C: Model Compatibility
+## Adding a rule
 
-- Validates the YAML against the SUEWS data model.
-- Checks runtime blockers and critical null physics parameters.
-- Produces the final YAML/report when used in a combined pipeline.
+A rule starts from an issue (`.github/ISSUE_TEMPLATE/validation-rule.md`) that
+gives its words and its examples. `.claude/rules/python/validation-rules.md` says
+what the issue and the pull request must hold.
 
-## Public Interfaces
-
-The preferred Python entry point is `supy.validate_config()` (or
-`ValidationEngine` directly), which runs in memory with zero disk writes by
-default and supports `write_outputs=True` for staged file publication:
-
-```python
-import supy
-
-report = supy.validate_config("config.yml")
-if not report.is_valid:
-    print(report.to_text())
-```
-
-## CLI Integration
-
-`suews-validate config.yml` runs the ABC pipeline and writes:
-
-- `updated_config.yml`
-- `report_config.txt`
-
-Phase B scientific transformations are controlled by:
-
-```bash
-suews-validate --science-fixes suggest config.yml  # default
-suews-validate --science-fixes apply config.yml
-suews-validate --science-fixes off config.yml
-```
-
-Reports use `ACTION NEEDED`, `REVIEW ADVISED`, `SUGGESTED UPDATES`,
-`APPLIED UPDATES`, and `INFO`.
-
-## Development Guidelines
-
-### Adding Catalogue Rules
-
-1. Add the rule implementation to the appropriate file in `catalogue/`.
-2. Declare it with `RulesRegistry.add_rule`: its title, the fields it reads and
-   judges, when it applies, the problem codes it introduces (`own_codes`) and
-   which fields must be usable before it runs (`waits_for`). The docstring of
-   `catalogue/rules_core.py` shows an example. No other source file needs an entry.
-3. Return `ValidationResult` objects with stable severity values.
+1. Add the function to the fitting file in `catalogue/`. A new file there also
+   needs a line in `catalogue/__init__.py` and in `src/supy/meson.build`.
+2. Declare it with `RulesRegistry.add_rule`: its title, whether its errors stop a
+   run (`blocking_class`; left out, they do), the fields it reads and judges, when
+   it applies, the problem codes it introduces (`own_codes`) and which fields must
+   be usable before it runs (`waits_for`). The docstring of
+   `catalogue/rules_core.py` shows an example.
+3. Return `ValidationResult` objects with stable severity values. A rule never
+   changes the configuration.
 4. Give the rule a row in `RULE_CASES` in `test/unit/test_validator_rule_catalogue.py`:
    a configuration with the problem, what is reported and where, one without the
    problem, and what switches the rule off. Put the examples of its issue into
-   `EXAMPLES` in `test/unit/test_validator_rule_examples.py`, add its limits to
-   `test/unit/test_validator_rule_limits.py`, and rebuild the rulebook pages
-   with `python docs/generate_rulebook_rst.py`.
+   `EXAMPLES` in `test/unit/test_validator_rule_examples.py`. Add its limits to
+   `LIMITS` in `test/unit/test_validator_rule_limits.py`, or its name to
+   `NO_LIMITS` there.
+5. If loading must refuse such a file too, the rule must be of the class
+   `invariant`, the default. Add it to the fitting list, for example `RANGE_RULES`
+   in `model_judge.py`.
+6. Rebuild the rulebook pages with `python docs/generate_rulebook_rst.py`.
 
-### Adding Scientific Transformations
+## Adding a scientific fix
 
-Keep validation checks and transformations separate:
+1. Declare it in `STATIC_RULE_CATALOGUE` in `catalogue/rules_core.py`, with the
+   kind of fix (`fix`), the fields it reads, judges and writes, the rule whose
+   finding it corrects (`depends_on`) and a `description` for the rulebook.
+2. Write its planner in `pipeline/patches.py`, below `@_guard_science_plan`. A
+   planner reads the configuration, changes nothing in it and returns a
+   `PatchPlan`. Record a `PlannedAdjustment` that gives the reason for each
+   change: a change without one is dropped.
+3. List the planner in `_plan_all_scientific_patches` in
+   `pipeline/science_checks.py`.
+4. Give it a row in `RULE_CASES` as above, and one in `RAW_CHECKS` in
+   `test/validator_field_reads.py`, which finds the fields that it reads without
+   declaring them. Fixes that depend on each other are tested in
+   `test/unit/test_validator_science_fixes.py`.
+5. Rebuild the rulebook pages, as for a rule.
 
-- validation checks return `ValidationResult`;
-- transformations should be exposed through `collect_science_suggestions`;
-- YAML mutation belongs behind `run_scientific_adjustment_pipeline`, or behind
-  `run_accepted_suggestions` when the user chooses the suggestions.
-
-### Testing
-
-Run the rule tables and the targeted validation tests first:
+## Tests
 
 ```bash
-pytest test/unit/test_validator_rule_catalogue.py test/unit/test_validator_rule_examples.py test/unit/test_validation.py test/unit/test_yaml_processing.py -v
-```
-
-Finish with:
-
-```bash
+pytest test/unit/test_validator_rule_catalogue.py -k your_rule_id
+pytest test/unit/test_validator_rule_examples.py -k your_rule_id
+pytest test/unit/test_validator_rule_limits.py -n auto
 make test-smoke
 ```

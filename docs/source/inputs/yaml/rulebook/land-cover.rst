@@ -97,8 +97,8 @@ Scheduled checks covering ``sites[*].properties.land_cover`` and related surface
    * - :ref:`Consistent LAI parameters <validation-rule-land-cover-parameters-present>`
      - Warn about inconsistent LAI parameters on vegetated surfaces.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
-   * - :ref:`Roofs and walls drain <validation-rule-building-layers-drain>`
-     - Warn when the roofs and walls have no drainage equation.
+   * - :ref:`Drainage equation <validation-rule-drainage-equation>`
+     - Warn when a land surface has no drainage equation.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
    * - :ref:`Surface fraction rounding fix <validation-rule-land-cover-fraction-fix>` :bdg-success-line:`auto-fix; Can apply a unique non-physics fix automatically. Check applied_fix.`
      - When a site's surface fractions sum to within 1e-4 of 1.0 but not within 1e-6, proposes adding the remainder to the ``sfr`` of the largest surface whose adjustment does not cross a building- or canopy-fraction threshold, so that the fractions sum to exactly 1.0.
@@ -884,27 +884,28 @@ Missing land-cover parameters on active surfaces are errors of the
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (15 settings)
 
-.. _validation-rule-building-layers-drain:
+.. _validation-rule-drainage-equation:
 
-Roofs and walls drain
----------------------
+Drainage equation
+-----------------
 
 .. container:: rulebook-meta
 
-   :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`  Rule ID: ``building_layers_drain``
+   :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`  Rule ID: ``drainage_equation``
 
-*Applies when:* EHC storage heat with SPARTACUS radiation and snow off, at sites where bldgs.sfr > 0.
+*Applies when:* active non-water surfaces (sfr > 0).
 
-Warn when the roofs and walls have no drainage equation.
+Warn when a land surface has no drainage equation.
 
-When roofs and walls carry the building's water balance, they drain by the
-equation that ``land_cover.bldgs.storage_drain_params.drain_eq`` selects,
-so ``drain_eq`` must be 1, 2 or 3. With any other number, or when it is
-left out, water on the roofs does not drain and evaporation is far too
-high (gh#3280). The run is not stopped.
+The drainage equation of a land surface,
+``land_cover.<surface>.storage_drain_params.drain_eq``, must be 1, 2 or 3.
+With any other number, or when it is left out, water on that surface does
+not drain, so evaporation is far too high and runoff far too low. The run
+is not stopped.
 
 - A ``drain_eq`` that is left out counts as its schema default, 0.
   ``-999`` counts as any other number.
+- Open water and surfaces without area are not looked at.
 - A missing or empty ``storage_drain_params``, and a ``drain_eq`` that is
   null or not a whole number, are reported by other checks, not here.
 - With ``drain_eq`` 1, 2 or 3 the two coefficients are left to
@@ -912,9 +913,9 @@ high (gh#3280). The run is not stopped.
 
 .. container:: rulebook-refs
 
-   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`building.layers_do_not_drain`
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`land_cover.no_drainage_equation`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.snow_use <modelphysics.snow_use>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (7 settings)
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (42 settings)
 
 .. _validation-rule-land-cover-fraction-fix:
 

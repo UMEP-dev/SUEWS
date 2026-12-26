@@ -419,17 +419,6 @@ def _spartacus_ehc_layers_set_wet_threshold(data: dict[str, Any]) -> None:
     _layers_set_wet_threshold(data)
 
 
-def _drain_nothing(data: dict[str, Any]) -> None:
-    """Example 6 of #3280: a number that selects no drainage equation."""
-    _bldgs(data)["storage_drain_params"]["drain_eq"] = {"value": 0}
-
-
-def _spartacus_ehc_drain_nothing(data: dict[str, Any]) -> None:
-    """Example 3 of #3280: the roofs and walls carry the building's water."""
-    _spartacus_ehc(data)
-    _drain_nothing(data)
-
-
 def _short_temperature(data: dict[str, Any]) -> None:
     _enable_ehc(data)
     _states(data)["paved"]["temperature"] = [15.0]
@@ -1019,20 +1008,6 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         not_applicable=_run_in_memory(
             _layers_set_wet_threshold, kwargs=_EXAMPLE_SETTINGS
         ),
-    ),
-    # Built from the examples of #3280 (3, 1, 6), run in the same way.
-    "building_layers_drain": RuleCaseSpec(
-        reports=_run_in_memory(_spartacus_ehc_drain_nothing, kwargs=_EXAMPLE_SETTINGS),
-        severity="WARNING",
-        code="building.layers_do_not_drain",
-        yaml_path=(
-            "sites[0].properties.land_cover.bldgs.storage_drain_params.drain_eq"
-        ),
-        verdict="config_runnable",
-        applies_quiet=_run_in_memory(
-            _spartacus_ehc, kwargs=_EXAMPLE_SETTINGS, cacheable=True
-        ),
-        not_applicable=_run_in_memory(_drain_nothing, kwargs=_EXAMPLE_SETTINGS),
     ),
     "ehc_facet_inputs_present": RuleCaseSpec(
         reports=_run_in_memory(_short_temperature),
@@ -1857,6 +1832,21 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         yaml_path=(
             "sites[0].properties.land_cover.dectr.storage_drain_params.drain_coef_1"
         ),
+        applies_quiet=_QUIET_DEFAULT,
+        off=(_shift_sfr_to("water", _NON_WATER_SURFACES),),
+    ),
+    "drainage_equation": RuleCaseSpec(
+        reports=_run_in_memory(
+            _set(
+                ("land_cover", "paved", "storage_drain_params", "drain_eq"),
+                {"value": 0},
+                _props,
+            )
+        ),
+        severity="WARNING",
+        code="land_cover.no_drainage_equation",
+        verdict="config_runnable",
+        yaml_path="sites[0].properties.land_cover.paved.storage_drain_params.drain_eq",
         applies_quiet=_QUIET_DEFAULT,
         off=(_shift_sfr_to("water", _NON_WATER_SURFACES),),
     ),

@@ -12,6 +12,7 @@ from dataclasses import replace
 from typing import Any
 
 from ..core.yaml_helpers import read_section
+from ..required_fields import DRAINAGE_REQUIRED_EQUATIONS
 from ..rules.hard_invariants import InvariantViolation
 from ..rules.land_cover_kernels import (
     NON_WATER_SURFACE_NAMES,
@@ -860,6 +861,85 @@ def validate_drainage_coefficients(context) -> list[ValidationResult]:
                     surface=f"{surface}.storage_drain_params",
                 )
             )
+    return results
+
+
+@RulesRegistry.add_rule(
+    "drainage_equation",
+    title="Drainage equation",
+    category="LAND_COVER",
+    blocking_class="advisory",
+    reads=(
+        *field_paths("sites.*.{name,gridiv}"),
+        *property_paths(
+            "land_cover.<land>.sfr",
+            "land_cover.<land>.storage_drain_params.{drain_coef_1,drain_coef_2,"
+            "store_cap,store_max,store_min}",
+        ),
+    ),
+    judges_alone=property_paths("land_cover.<land>.storage_drain_params.drain_eq"),
+    # The other values only tell whether the block is empty.
+    waits_for=per_surface("sfr", "storage_drain_params.drain_eq"),
+    when=_when_active_non_water,
+    when_description="active non-water surfaces (sfr > 0)",
+    own_codes={
+        "land_cover.no_drainage_equation": (
+            "A surface has no drainage equation, so the water on it does not drain."
+        ),
+    },
+)
+def validate_drainage_equation(context) -> list[ValidationResult]:
+    """Warn when a land surface has no drainage equation.
+
+    The drainage equation of a land surface,
+    ``land_cover.<surface>.storage_drain_params.drain_eq``, must be 1, 2 or 3.
+    With any other number, or when it is left out, water on that surface does
+    not drain, so evaporation is far too high and runoff far too low. The run
+    is not stopped.
+
+    Notes
+    -----
+    - A ``drain_eq`` that is left out counts as its schema default, 0.
+      ``-999`` counts as any other number.
+    - Open water and surfaces without area are not looked at.
+    - A missing or empty ``storage_drain_params``, and a ``drain_eq`` that is
+      null or not a whole number, are reported by other checks, not here.
+    - With ``drain_eq`` 1, 2 or 3 the two coefficients are left to
+      ``drainage_coefficients``.
+    """
+    results: list[ValidationResult] = []
+    for site, surface, props, sfr in _iter_active_surfaces(
+        context, NON_WATER_SURFACE_NAMES
+    ):
+        block = props.get("storage_drain_params")
+        equation = drain_equation(block)
+        if (
+            not sfr
+            or equation is None
+            or equation.value in {None, *DRAINAGE_REQUIRED_EQUATIONS}
+        ):
+            continue
+        name = f"land_cover.{surface}.storage_drain_params.drain_eq"
+        state = "is" if "drain_eq" in block else "is left out, which means"
+        results.append(
+            ValidationResult(
+                status="WARNING",
+                category="LAND_COVER",
+                parameter=f"properties.{name}",
+                path=f"sites[{site.index}].properties.{name}",
+                site_index=site.index,
+                site_gridid=site.model_gridiv,
+                message=(
+                    f"Site '{site.model_name}': {name} {state} {equation.value}, and "
+                    "only 1, 2 and 3 select a drainage equation. Water on this "
+                    "surface will not drain, so evaporation will be far too high and "
+                    "runoff far too low. Set drain_eq to 1, 2 or 3, with "
+                    "drain_coef_1 and drain_coef_2."
+                ),
+                code="land_cover.no_drainage_equation",
+                verdict="notice",
+            )
+        )
     return results
 
 

@@ -586,13 +586,6 @@ LIMITS: dict[tuple[str, str, str], dict[str, str]] = {
         "vertical_layers.building_frac[2]": "[-999, -999] or (0, inf)",
     },
     (
-        "building_layers_drain",
-        "building.layers_do_not_drain",
-        "ehc_spartacus_no_snow",
-    ): {
-        "land_cover.bldgs.storage_drain_params.drain_eq": "1..3",
-    },
-    (
         "building_tree_heights_agree",
         "building.height_archetype_mismatch",
         "agreeing_facets",
@@ -640,6 +633,9 @@ LIMITS: dict[tuple[str, str, str], dict[str, str]] = {
     },
     ("drainage_coefficients", "value.out_of_range", "observed"): {
         "land_cover.<land>.storage_drain_params.drain_eq": "-2147483648..2147483647",
+    },
+    ("drainage_equation", "land_cover.no_drainage_equation", "observed"): {
+        "land_cover.<land>.storage_drain_params.drain_eq": "1..3",
     },
     ("dyohm_storage_inputs", "value.out_of_range", "dyohm"): {
         "lambda_c": "(0, inf)",
@@ -1353,6 +1349,7 @@ ORDERED_WITH_A_SHARE = {
 ABOUT_LAND = {
     "drainage_blocks_present",
     "drainage_coefficients",
+    "drainage_equation",
     "soil_depth_capacity",
     "surface_inputs_present",
 }

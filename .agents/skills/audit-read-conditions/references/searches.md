@@ -70,7 +70,7 @@ review found some of those statements wrong or incomplete, so they were cut.
   `grep -n "def _grid_config_jsons\|def config_to_engine_yaml" src/supy/_run_rust.py`.
 - Validator transforms that change input before the model sees it (out of
   scope unless traced):
-  `grep -n "def adjust_model_dependent_nullification" src/supy/data_model/validation/pipeline/science_checks.py`.
+  `grep -n "^def plan_.*_patches" src/supy/data_model/validation/pipeline/patches.py`.
 
 ## The test's tables and helpers
 

@@ -14,10 +14,10 @@ suews validate --format json config.yml
 
 The first command produces a current-schema YAML. The second confirms it
 parses and passes schema/science validation, including the forcing file (it
-writes a report and an updated YAML next to the config; `--dry-run` would check
-only the schema and Pydantic model). Read both envelopes -- `warnings`
-from `convert` often flag fields that received a default because the namelist
-did not provide them.
+writes a report and an updated YAML next to the config; `--dry-run` writes
+nothing and leaves the forcing file out unless `--forcing on` is given). Read
+both envelopes -- `warnings` from `convert` often flag fields that received a
+default because the namelist did not provide them.
 
 ## Cross-release YAML upgrade
 

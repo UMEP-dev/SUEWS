@@ -1122,7 +1122,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         applies_quiet=_run_in_memory(_macdonald_with_sparse_crowns, cacheable=True),
         off=(_FIXED_ROUGHNESS,),
     ),
-    # Built from the examples of #3251; test_validator_heat_roughness.py runs
+    # Built from the examples of #3251; test_validator_rule_examples.py runs
     # every example. The report verdicts are recorded as observed.
     "heat_roughness_without_buildings": RuleCaseSpec(
         reports=_run_in_memory(_vg00_without_buildings),

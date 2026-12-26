@@ -1146,6 +1146,7 @@ def check_rcmethod2_facet(
                 category="MODEL_OPTIONS",
                 code="stebbs.facet_parameters_used",
                 parameter=f"building_archetype.{facet.lower()}_external_parameters",
+                path=f"building_archetype.{required_params[0]}",
                 site_index=site_idx,
                 site_gridid=site_gridid,
                 message=f"The following {facet.lower()} material parameters will be used for parameterisation: {', '.join(provided_facet)}. Please check that these values are valid for your building material.",

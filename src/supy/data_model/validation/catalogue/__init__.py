@@ -104,6 +104,7 @@ DEFAULT_RULE_ORDER = (
     "same_surface_property_uniform",
     "setpoint",
     "rcmethod",
+    "stebbs_outer_capacity_share",
     "same_albedo",
     "same_emissivity",
     "forced_rsl_canopy",

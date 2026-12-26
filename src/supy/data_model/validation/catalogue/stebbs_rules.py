@@ -858,6 +858,145 @@ def check_blocks(context):
     return results
 
 
+_CAPACITY_INPUTS = {
+    facet: tuple(
+        f"{quantity}_{facet}{layer}"
+        for layer, quantities in (
+            ("", ("thickness", "density", "specific_heat_capacity")),
+            (
+                "_outer",
+                ("thickness", "conductivity", "density", "specific_heat_capacity"),
+            ),
+        )
+        for quantity in quantities
+    )
+    for facet in ("wall", "roof")
+}
+
+
+def _capacity_share(site, facet):
+    """Return the share of *facet*, or None where one of its values is unusable."""
+    values = {
+        name: checks.finite_float(_parameter(site, "building_archetype", name))
+        for name in _CAPACITY_INPUTS[facet]
+    }
+    if any(value is None or value <= 0 for value in values.values()):
+        return None
+    whole, outer = {}, {}
+    for name, value in values.items():
+        quantity, _, layer = name.partition(f"_{facet}")
+        (outer if layer else whole)[quantity] = value
+    return checks.stebbs_outer_capacity_share(whole, outer)
+
+
+@RulesRegistry.add_rule(
+    "stebbs_outer_capacity_share",
+    title="Heat capacity outside the insulation",
+    category="MODEL_OPTIONS",
+    blocking_class="invariant",
+    fix="none",
+    reads=field_paths("sites.*.gridiv", "model.physics.stebbs.{capacitance,enabled}"),
+    judges_alone=property_paths(
+        *(
+            f"building_archetype.{name}"
+            for names in _CAPACITY_INPUTS.values()
+            for name in names
+        )
+    ),
+    waits_for=what_decides(
+        property_paths("building_archetype.thickness_{wall,roof}_outer"),
+        usable=property_paths(
+            *(
+                f"building_archetype.{name}"
+                for names in _CAPACITY_INPUTS.values()
+                for name in names
+            )
+        ),
+    ),
+    depends_on=("option_dependencies",),
+    read_when_paths=("sites.*.properties.building_archetype",),
+    switch_paths=("model.physics.stebbs.capacitance",),
+    when=lambda view: _active(view) and _switch(view, "capacitance") == 2,
+    when_description="STEBBS on and ``capacitance: parameterise``",
+    level="config_runnable",
+    own_codes={
+        "stebbs.capacity_share_out_of_range": (
+            "The share of the heat capacity of a wall or roof outside the insulation, "
+            "as the model calculates it, is not between 0 and 1."
+        ),
+    },
+)
+def check_outer_capacity_share(context):
+    """Refuse a calculated share of heat capacity that is not between 0 and 1.
+
+    With ``capacitance: parameterise``, the model calculates which share of the
+    heat capacity of the walls and of the roof lies outside the insulation. Each
+    share must lie between 0 and 1.
+
+    Parameters
+    ----------
+    context : ValidationContext
+        Immutable validation context; rules read the configuration through
+        ``context.view``.
+
+    Returns
+    -------
+    list of ValidationResult
+        One result per wall or roof (empty when nothing is reported).
+
+    Notes
+    -----
+    - The model stops with code 102 when a share is 0 or less, or 1 or more. The
+      check repeats the formula of the model (``calculate_x1``).
+    - A thin outer layer that conducts well, such as 3 mm of aluminium, gives a
+      share below 0. A thick outer layer, or a thin concrete wall without
+      insulation, gives a share above 1.
+    - Another check reports a value that is missing, zero or negative.
+    """
+    results = []
+    for site in context.view.sites:
+        if _section(site, "building_archetype") is None:
+            continue
+        block = f"sites[{site.index}].properties.building_archetype"
+        for facet, names in _CAPACITY_INPUTS.items():
+            if not context.needs(f"{block}.thickness_{facet}_outer") or any(
+                context.is_refused(f"{block}.{name}") for name in names
+            ):
+                continue
+            share = _capacity_share(site, facet)
+            if share is None or 0 < share < 1:
+                continue
+            shown = f"{share:.3g}"
+            if float(shown) in {0.0, 1.0}:
+                shown = repr(share)
+            outer = [name for name in names if name.endswith("_outer")]
+            results.append(
+                ValidationResult(
+                    status="ERROR",
+                    category="MODEL_OPTIONS",
+                    code="stebbs.capacity_share_out_of_range",
+                    parameter=f"building_archetype.{outer[0]}",
+                    site_index=site.index,
+                    site_gridid=site.gridid,
+                    message=(
+                        f"With capacitance: parameterise, the calculated share of the "
+                        f"heat capacity of the {facet} outside the insulation is "
+                        f"{shown}. It must lie between 0 and 1. It follows from "
+                        f"{', '.join(outer[:-1])} and {outer[-1]}, and from the "
+                        f"thickness, density and specific heat capacity of the whole "
+                        f"{facet}."
+                    ),
+                    suggested_value=(
+                        "Set model.physics.stebbs.capacitance to provided, and give "
+                        "fraction_heat_capacity_wall_external and "
+                        "fraction_heat_capacity_roof_external, each between 0 and 1. "
+                        f"Or review the outer layer of the {facet}."
+                    ),
+                )
+            )
+    return results
+
+
 #: The rules ``SUEWSConfig`` asks when it is loaded, exported or run.
 STEBBS_MODEL_RULES = (
     "stebbs_blocks_present",
@@ -866,6 +1005,7 @@ STEBBS_MODEL_RULES = (
     "setpoint",
     "internal_shading",  # ``StebbsProperties`` refuses the same values itself.
     "rcmethod",
+    "stebbs_outer_capacity_share",
     "daylight_control",
     "same_surface_property_uniform",
     "archetype_properties",

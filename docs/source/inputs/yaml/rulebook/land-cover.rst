@@ -345,9 +345,10 @@ every surface, ``dyohm_building`` for ``bldgs`` only and ``stebbs`` for every
 surface except ``bldgs``. Under ``dyohm`` and ``dyohm_building``,
 ``dyohm_storage_inputs`` reports the lists of ``bldgs``.
 
-A null temperature is an error where its field needs a value. With ``ehc``
-that is the ``tin`` of the surfaces that have area; that of the roofs and
-walls only with SPARTACUS and ``ehc_surface_coupling: explicit``.
+A null temperature is an error where its field needs a value. The ``tin`` is
+needed with ``ehc`` and ``ehc_surface_coupling: explicit``: that of the surfaces
+that have area, and with SPARTACUS that of the roofs and walls instead of
+``bldgs``.
 
 .. container:: rulebook-refs
 

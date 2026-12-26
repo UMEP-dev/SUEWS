@@ -562,6 +562,53 @@ _SOURCE_WITNESSES = [
         },
         False,
     ),
+    # Land-cover tin: the same coupling; with SPARTACUS the roofs and walls stand
+    # for the buildings (suews_phys_ehc.f95).
+    (
+        "sites[0].initial_states.paved.tin",
+        {
+            "model.physics.net_radiation": 1003,
+            "model.physics.storage_heat": 5,
+            "model.physics.ehc_surface_coupling": 0,
+        },
+        True,
+    ),
+    (
+        "sites[0].initial_states.paved.tin",
+        {
+            "model.physics.net_radiation": 1003,
+            "model.physics.storage_heat": 5,
+            "model.physics.ehc_surface_coupling": 1,
+        },
+        False,
+    ),
+    (
+        "sites[0].initial_states.paved.tin",
+        {
+            "model.physics.net_radiation": 3,
+            "model.physics.storage_heat": 5,
+            "model.physics.ehc_surface_coupling": 1,
+        },
+        False,
+    ),
+    (
+        "sites[0].initial_states.bldgs.tin",
+        {
+            "model.physics.net_radiation": 3,
+            "model.physics.storage_heat": 5,
+            "model.physics.ehc_surface_coupling": 0,
+        },
+        True,
+    ),
+    (
+        "sites[0].initial_states.bldgs.tin",
+        {
+            "model.physics.net_radiation": 1003,
+            "model.physics.storage_heat": 5,
+            "model.physics.ehc_surface_coupling": 0,
+        },
+        False,
+    ),
     # Enhanced biogenic pair: read on evergreen trees, and on the first
     # present vegetated surface when evergreen trees are absent.
     (
@@ -837,6 +884,17 @@ _DECLARED_OVER_INCLUSIONS = [
         "the roof column's first layer thickness is the -999 sentinel, so "
         "explicit EHC skips the conduction that uses tin as its inner "
         "boundary",
+    ),
+    (
+        "sites[0].initial_states.bsoil.tin",
+        {
+            "model.physics.net_radiation": 3,
+            "model.physics.storage_heat": 5,
+            "model.physics.ehc_surface_coupling": 0,
+            **_balanced(bsoil=0.0),
+        },
+        "src/suews/src/suews_phys_ehc.f95:933",
+        "the ground column weights each surface by its area, here zero",
     ),
 ]
 

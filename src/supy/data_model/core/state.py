@@ -45,6 +45,7 @@ from .read_when import (
     is_in,
     land_cover_sfr,
     never,
+    not_in,
     read_when,
 )
 from ..._env import logger_supy
@@ -1353,13 +1354,22 @@ def _surface_state(display_name: str, surface: str) -> dict:
 
     The soil store and the inner temperature are needed only if the surface has
     an area. The other values are asked for on every surface.
+
+    Only the explicit coupling of EHC reads the inner temperature, as its lower
+    boundary. The implicit solver takes the annual course of the ground temperature
+    and the indoor temperature instead, and with SPARTACUS the roofs and walls stand
+    for the buildings (``suews_phys_ehc.f95``).
     """
-    present = gt(land_cover_sfr(surface), 0.0)
+    present = read_when(gt(land_cover_sfr(surface), 0.0))
+    tin = [is_in(STORAGE_HEAT, "ehc"), is_in(EHC_SURFACE_COUPLING, "explicit")]
+    if surface == "bldgs":
+        tin.append(not_in(NET_RADIATION, *SPARTACUS_NET_RADIATION))
     return {
         "display_name": display_name,
+        "read_when_fields": {"tin": read_when(tin)},
         "required_when_fields": {
-            "soilstore": read_when(present),
-            "tin": read_when([present, is_in(STORAGE_HEAT, "ehc")]),
+            "soilstore": present,
+            "tin": present,
             **dict.fromkeys(_SNOW_STATES, read_when(is_in(SNOW_USE, "enabled"))),
         },
     }

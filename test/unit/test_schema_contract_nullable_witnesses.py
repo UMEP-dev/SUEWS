@@ -432,7 +432,22 @@ def _initial_temperature(key: str) -> list[Case]:
     cases = []
     for surf in INITIAL_STATES[cls]:
         path = ("sites", 0, "initial_states", surf, field)
-        cases.append(Case(key, f"{surf}, EHC", EHC_SPARTACUS, None, path, True))
+        # The explicit coupling of EHC reads it, that of buildings without SPARTACUS.
+        narp = _physics(
+            ehc_surface_coupling="explicit", net_radiation={"narp": {"ldown": "air"}}
+        )
+        cases += [
+            Case(key, f"{surf}, explicit EHC", EHC_SPARTACUS, narp, path, True),
+            Case(key, f"{surf}, implicit EHC", EHC_SPARTACUS, None, path, False),
+            Case(
+                key,
+                f"{surf}, explicit EHC + SPARTACUS",
+                EHC_SPARTACUS,
+                _physics(ehc_surface_coupling="explicit"),
+                path,
+                surf != "bldgs",
+            ),
+        ]
         cases.append(Case(key, f"{surf}, OHM", BASE, None, path, False))
     return cases
 

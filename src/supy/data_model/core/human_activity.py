@@ -21,7 +21,6 @@ from pydantic import (
 )
 from pydantic_core import PydanticUndefined
 
-from ..validation.core.utils import check_missing_params
 from .read_when import (
     EMISSIONS,
     EMISSIONS_CO2,

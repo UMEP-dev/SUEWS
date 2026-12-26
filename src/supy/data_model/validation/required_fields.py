@@ -38,7 +38,8 @@ This module contains:
 - ``WATER_DISTRIBUTION_REQUIRED``, the destinations each surface must route
   water to, consumed by ``WaterDistribution.validate_distribution``. A failure
   there raises a validation error when a configuration loads, matching the
-  documented requirement.
+  documented requirement. The table stands beside that class, in ``core.hydro``,
+  because the land-cover models read it while they are being defined.
 - ``DOC_REQUIRED_WHEN``, which maps a model class name to a reader-facing
   description of when each field is required. This is consumed by the
   documentation generator. Most entries are derived from the constants above;
@@ -72,6 +73,7 @@ from __future__ import annotations
 
 import struct
 
+from ..core.hydro import WATER_DISTRIBUTION_REQUIRED
 from ..core.physics_written import WRITTEN_FORMS, option_text
 
 # (message, fix) keyed by field name.
@@ -432,42 +434,6 @@ SOIL_REQUIRED: RequirementTable = {
 # Enforced unconditionally by the rule soil_observation_consistency when
 # observed soil moisture is selected.
 SOIL_OBSERVED_REQUIRED: tuple[str, ...] = ("soil_field_capacity",)
-
-# Water-distribution destinations each active surface (sfr > 0) must give when
-# its waterdist block is supplied; an omitted block takes surface-specific
-# defaults, and inactive surfaces (sfr == 0) may omit applicable destinations
-# (raising sfr from 0 to > 0 without them fails before execution). Keyed by
-# surface type value; the water surface has no distribution. Any destination
-# outside a surface's tuple (self-routing or the opposite terminal field) is
-# inapplicable: omit or set null (explicit numeric 0 is normalised to absent
-# at YAML/model load; non-zero values or post-load mutations fail).
-WATER_DISTRIBUTION_REQUIRED: dict[str, tuple[str, ...]] = {
-    "paved": (
-        "to_bldgs", "to_dectr", "to_evetr", "to_grass", "to_bsoil", "to_water",
-        "to_runoff",
-    ),
-    "bldgs": (
-        "to_paved", "to_dectr", "to_evetr", "to_grass", "to_bsoil", "to_water",
-        "to_runoff",
-    ),
-    "dectr": (
-        "to_paved", "to_bldgs", "to_evetr", "to_grass", "to_bsoil", "to_water",
-        "to_soilstore",
-    ),
-    "evetr": (
-        "to_paved", "to_bldgs", "to_dectr", "to_grass", "to_bsoil", "to_water",
-        "to_soilstore",
-    ),
-    "grass": (
-        "to_paved", "to_bldgs", "to_dectr", "to_evetr", "to_bsoil", "to_water",
-        "to_soilstore",
-    ),
-    "bsoil": (
-        "to_paved", "to_bldgs", "to_dectr", "to_evetr", "to_grass", "to_water",
-        "to_soilstore",
-    ),
-}
-
 
 # Active non-water drainage equations and coefficients enforced by
 # the rule ``drainage_coefficients``.

@@ -200,7 +200,6 @@ py.install_sources(
             'data_model/validation/model_judge.py',
             'data_model/validation/saved_state.py',
             'data_model/validation/core/__init__.py',
-            'data_model/validation/core/utils.py',
             'data_model/validation/core/yaml_helpers.py',
             'data_model/validation/derived_fields.py',
             'data_model/validation/required_fields.py',

@@ -63,7 +63,6 @@ from .type import (
     surface_thermal_layer_contract,
     unwrap_df_state_cell,
 )
-from ..validation.required_fields import WATER_DISTRIBUTION_REQUIRED
 from ..._env import logger_supy
 
 from .ohm import OHM_Coefficient_season_wetness
@@ -93,7 +92,7 @@ def _land_cover_thermal_strict_fields(surface_type: str) -> frozenset[str]:
 
 from .type import SurfaceType
 
-from .hydro import WaterDistribution, StorageDrainParams
+from .hydro import WATER_DISTRIBUTION_REQUIRED, WaterDistribution, StorageDrainParams
 
 #: Largest frontal area index [-] of buildings or trees, far above any real site.
 #: At 1e6 the roughness sublayer schemes stop the run with code 112 (gh#3115).

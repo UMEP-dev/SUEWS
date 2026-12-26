@@ -418,11 +418,6 @@ def _surface_parameter_code(surface_props, surface_type, param_name):
     return absent_field_code(path)
 
 
-def _check_surface_parameters(surface_props, surface_type, *, physics=None):
-    """Return only missing parameters for which the aggregate owns the error."""
-    return scan_surface(surface_props, surface_type, physics=physics)[0]
-
-
 def _specialist_errors(context, view):
     """Track exact specialist findings, respecting each rule's activation."""
     rules = (

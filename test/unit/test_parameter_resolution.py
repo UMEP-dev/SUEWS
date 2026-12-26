@@ -17,7 +17,7 @@ from supy._env import trv_supy_module  # ruff: ignore[import-private-name]
 from supy._provenance import json_sha256  # ruff: ignore[import-private-name]
 from supy._run_period import canonicalise_resolved_bound  # ruff: ignore[import-private-name]
 from supy._run_rust import (  # ruff: ignore[import-private-name]
-    _engine_config_dict,
+    _engine_document,
     _grid_config_jsons,
     _resolved_engine_config,
     _yaml_Dumper,
@@ -291,7 +291,7 @@ def test_export_routes_unchanged_when_no_relation_applies() -> None:
 
     # The engine's document names the physics options; nothing else differs.
     respell_options(expected_dump)
-    assert _engine_config_dict(cfg) == expected_dump
+    assert _engine_document(resolved) == expected_dump
 
     expected_yaml_dict = deepcopy(expected_dump)
     for key in ("start_time", "end_time"):

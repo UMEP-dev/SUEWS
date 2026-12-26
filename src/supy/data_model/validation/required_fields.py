@@ -31,11 +31,10 @@ This module contains:
   mirroring the engine bridge's own requirements (gh#2309), consumed by the
   catalogue rules ``snow_engine_inputs_present`` and
   ``irrigation_engine_inputs_present``.
-- The thermal-layer and initial-temperature constants (``THERMAL_LAYER_*``,
-  ``EHC_STORAGE_HEAT_METHOD``), mirroring the engine bridge (gh#2309),
+- The thermal-layer constants (``THERMAL_LAYER_*``, ``EHC_STORAGE_HEAT_METHOD``),
   consumed by the catalogue rule ``ehc_facet_inputs_present``.
-- ``FACET_SOIL_REQUIRED``, the roof and wall soil store capacity read when
-  EHC resolves the facets (gh#2575), consumed by the same rule.
+- ``FACET_SOIL_REQUIRED``, the messages about a missing soil store capacity of a
+  roof or wall (gh#2575), consumed by the same rule.
 - ``HOURLY_PROFILE_NULL_SLOT_DIGITS``, consumed by the rule
   ``hourly_profile_complete``.
 - ``WATER_DISTRIBUTION_REQUIRED``, the destinations each surface must route
@@ -429,37 +428,20 @@ HOURLY_PROFILE_NULL_SLOT_DIGITS: dict[str, tuple[int, ...]] = {
     "anthropogenic_emissions.co2.profile_traffic_24hr": (4, 5, 6),
 }
 
-# Thermal layers and initial temperatures, each with the condition under which
-# the engine bridge reads it (``apply_ehc_overrides`` and
-# ``apply_state_overrides`` in ``yaml_config.rs``; gh#2309):
-# - a land-cover ``thermal_layers`` array the scheme reads must hold one entry
-#   per material layer (``ThermalLayers`` holds five and
-#   ``vertical_layers.ndepth`` must be 5), because an omitted entry shifts the
-#   deeper layers up. EHC (5) reads every layer of ``dz``, ``k`` and
-#   ``rho_cp``; the DyOHM family (6, 7 outside the buildings, 8 on the
-#   buildings) reads the first; every other method reads the first ``k`` and
-#   ``rho_cp`` when they are given, for the diagnostic surface temperature
-#   (``suews_update_tsurf_dyohm``). Which surfaces each method reads is
-#   ``SUEWSConfig._surface_thermal_layer_contract``. A missing array is
-#   refused under EHC and the DyOHM family (gh#3093), the building arrays of
-#   DyOHM through ``DYOHM_BUILDING_LAYERS_REQUIRED``;
-# - the roof and wall ``thermal_layers`` when EHC resolves the facets (EHC
-#   with SPARTACUS), every layer;
-# - ``initial_states.<surface>.tsfc`` under every method (the surface energy
-#   balance starts from it), ``initial_states.<surface>.tin`` under EHC, the
-#   roof and wall ``tsfc`` under SPARTACUS and their ``tin`` when EHC resolves
-#   the facets. These have defaults, so only an explicit null is refused.
+# Thermal layers. A ``thermal_layers`` array that the scheme reads must hold one
+# entry per material layer (``ThermalLayers`` holds five and
+# ``vertical_layers.ndepth`` must be 5), because an omitted entry shifts the
+# deeper layers up (gh#2309). EHC (5) reads every layer; the DyOHM family (6, 7
+# and 8) reads the first; every other method reads the first ``k`` and ``rho_cp``
+# when they are given, for the diagnostic surface temperature
+# (``suews_update_tsurf_dyohm``). The fields say which method needs which array
+# (``core.read_when``).
 THERMAL_LAYER_COUNT: int = 5
 THERMAL_LAYER_FIELDS: tuple[str, ...] = ("dz", "k", "rho_cp")
-THERMAL_LAYER_DIAGNOSTIC_FIELDS: tuple[str, ...] = ("k", "rho_cp")
 EHC_STORAGE_HEAT_METHOD: int = 5
 
-# Roof and wall ``soil_store_capacity``, which the engine bridge reads for every
-# building layer when EHC resolves the facets (EHC with SPARTACUS;
-# ``yaml_config.rs`` ``apply_ehc_overrides`` through ``require_numeric``). The
-# field has no default, so before this check an omitted or null value passed
-# validation and only the run refused it (gh#2575). Checked by
-# the catalogue rule ehc_facet_inputs_present.
+# What to say of a missing roof or wall ``soil_store_capacity`` (gh#2575). Checked
+# by the catalogue rule ehc_facet_inputs_present.
 FACET_SOIL_REQUIRED: RequirementTable = {
     "soil_store_capacity": (
         "Soil store capacity is required for each roof and wall layer when "

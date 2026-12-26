@@ -627,7 +627,12 @@ class SurfaceInitialState(DataModelBase):
 
         # Exterior and interior surface temperature
         tsfc = RefValue(safe_get_value(f"tsfc_{str_type}", surf_idx))
-        tin = RefValue(safe_get_value(f"tin_{str_type}", surf_idx))
+        # Export leaves the column of a null ``tin`` out; beside another site it is NaN.
+        try:
+            tin = safe_get_value(f"tin_{str_type}", surf_idx)
+        except KeyError:
+            tin = None
+        tin = None if pd.isna(tin) else RefValue(tin)
 
         return cls(
             state=state,

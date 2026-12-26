@@ -110,8 +110,6 @@ DIFFERENT: dict[str, tuple[str, str]] = {
         "matching_soil_layer",
     ),
     "land_cover.water.snowpack_limit": (BROADER, "bright_water"),
-    "initial_states.{roofs,walls}[*].tin": (BROADER, "ehc_spartacus"),
-    "initial_states.{<land>,water}.tin": (BROADER, "nothing_but_buildings"),
 }
 
 
@@ -260,7 +258,7 @@ CALLED_MISSING = {("site_required_scheme_fields", "only a ref")}
 def _needed_somewhere(rule_id: str) -> dict[str, set[str]]:
     """Return configurations that need the values *rule_id* asks for, and where."""
     left = {
-        _short(path).replace("sites.*.properties.", "")
+        re.sub(r"^sites\.\*\.(properties\.)?", "", path).replace(".*", "[*]")
         for path in RulesRegistry.get_metadata(rule_id).needs
     }
     chosen: dict[str, set[str]] = {}

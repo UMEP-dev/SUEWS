@@ -336,8 +336,6 @@ EHC facet and layer inputs
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``ehc_facet_inputs_present``
 
-*Applies when:* ``storage_heat`` is ``ehc``, ``dyohm``, ``dyohm_building`` or ``stebbs``, or another scheme reads an invalid thermal input.
-
 Check material layers, exposed facet soil stores and initial temperatures.
 
 A surface whose thermal layers are read by the chosen storage heat scheme must
@@ -347,11 +345,15 @@ every surface, ``dyohm_building`` for ``bldgs`` only and ``stebbs`` for every
 surface except ``bldgs``. Under ``dyohm`` and ``dyohm_building``,
 ``dyohm_storage_inputs`` reports the lists of ``bldgs``.
 
+A null temperature is an error where its field needs a value. With ``ehc``
+that is the ``tin`` of the surfaces that have area; that of the roofs and
+walls only with SPARTACUS and ``ehc_surface_coupling: explicit``.
+
 .. container:: rulebook-refs
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`, :term:`vertical_layers.dimension_mismatch`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].properties.vertical_layers <siteproperties.vertical_layers>` (9 settings), :input:option:`sites[*].initial_states <site.initial_states>` (27 settings), :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (21 settings)
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.ehc_surface_coupling <modelphysics.ehc_surface_coupling>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (28 settings), :input:option:`sites[*].properties.vertical_layers <siteproperties.vertical_layers>` (9 settings), :input:option:`sites[*].initial_states <site.initial_states>` (27 settings)
 
 .. _validation-rule-land-cover:
 

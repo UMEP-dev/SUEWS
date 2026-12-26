@@ -2562,6 +2562,15 @@ class ValidationContext:
             is True
         )
 
+    def reads(self, path: str) -> bool:
+        """Return whether the run reads the value at *path*, as its field says.
+
+        A run can read a value that it does not need. False where a wrong option
+        leaves that open.
+        """
+        graph = compile_activation_graph()
+        return graph.is_read(self.switches.src_view, path) is True
+
     def is_refused(self, path: str) -> bool:
         """Return whether the model check already refuses the value at *path*.
 

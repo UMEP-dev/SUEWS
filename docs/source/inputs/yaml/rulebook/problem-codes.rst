@@ -532,6 +532,11 @@ Site and surface codes
 
       *Reported by:* :ref:`Building and tree morphology <validation-rule-morphology>`, :ref:`Tree frontal area for the MacDonald method <validation-rule-macdonald-tree-frontal-area>`
 
+   land_cover.no_drainage_equation
+      A surface has no drainage equation, so the water on it does not drain.
+
+      *Reported by:* :ref:`Drainage equation <validation-rule-drainage-equation>`
+
    land_cover.soil_depth_zero
       Soil depth is zero on an active surface with positive soil store capacity.
 
@@ -669,13 +674,6 @@ Building and radiation codes
       *Reported by:* :ref:`Building and tree heights agree <validation-rule-building-tree-heights-agree>`
 
       *Related settings:* :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`
-
-   building.layers_do_not_drain
-      The roofs and walls have no drainage equation, so water on the roofs does not drain.
-
-      *Reported by:* :ref:`Roofs and walls drain <validation-rule-building-layers-drain>`
-
-      *Related settings:* :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.snow_use <modelphysics.snow_use>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`
 
    building.same_value_archetype_differs
       Building archetype facet property differs from the uniform vertical layer value while same-value mode is enabled.

@@ -313,37 +313,52 @@ def test_the_forcing_is_not_blamed_for_the_time_step(tmp_path, step, minutes):
     assert error.yaml_path == TSTEP
 
 
-@pytest.mark.parametrize("forcing", ["off", "on"])
 @pytest.mark.parametrize(
-    ("step", "fault"), [(300, "timestep 60 s does not match"), (-60, "greater than 0")]
+    ("step", "fault", "forcing", "period"),
+    [
+        (300, "timestep 60 s does not match", "off", "not_applicable"),
+        (300, "timestep 60 s does not match", "on", "completed"),
+        (-60, "greater than 0", "off", "not_applicable"),
+        (-60, "greater than 0", "on", "blocked"),
+    ],
 )
-def test_a_saved_state_is_not_blamed_for_the_time_step(tmp_path, step, fault, forcing):
+def test_a_saved_state_is_not_blamed_for_the_time_step(
+    tmp_path, step, fault, forcing, period
+):
     saved = SUEWSCheckpoint(
         checkpoint_schema_version=CURRENT_CHECKPOINT_SCHEMA_VERSION,
         last_timestamp="2012-01-01T00:00:00",
         grid_states={1: json.dumps({"state": {}, "timer": {"tstep": 60}})},
     )
     options = {"forcing": forcing, "checkpoint": saved}
-    errors = _with_forcing(tmp_path, {TSTEP: step}, **options).errors
-    assert errors
-    assert all(fault in error.message for error in errors)
+    report = _with_forcing(tmp_path, {TSTEP: step}, **options)
+    assert report.errors
+    assert all(fault in error.message for error in report.errors)
+    records = {record["rule_id"]: record for record in report.rule_evaluations}
+    assert records["run_period"]["status"] == period
 
 
-def test_a_fraction_is_not_cut_to_whole_seconds_for_the_forcing(tmp_path):
-    """At one second, a year of forcing would fill the memory."""
-    late = {TSTEP: 1.5, "model.control.end_time": "2013-06-30"}
+@pytest.mark.parametrize(("step", "first"), [(1.5, "01:00:00"), (True, "00:00:01")])
+def test_the_forcing_is_checked_at_the_step_that_the_model_reads(tmp_path, step, first):
+    """The model reads ``true`` as 1. A fraction is no step: the rows stay hourly."""
+    late = {TSTEP: step, "model.control.end_time": "2013-06-30"}
     messages = [error.message for error in _with_forcing(tmp_path, late).errors]
-    assert any("forcing rows 2012-01-01 01:00:00 to" in text for text in messages)
+    assert any(f"forcing rows 2012-01-01 {first} to" in text for text in messages)
 
 
 @pytest.mark.parametrize(
-    ("end", "fault"),
-    [("2013-06-30", "Forcing does not cover"), ("2011-12-31", "end_time")],
+    ("end", "fault", "minutes"),
+    [
+        ("2013-06-30", "Forcing does not cover", [60]),
+        ("2011-12-31", "end_time", [60]),
+        ("2011-12-31", "end_time", [30, 60]),
+    ],
 )
-def test_a_wrong_time_step_does_not_hide_other_faults(tmp_path, end, fault):
+def test_a_wrong_time_step_does_not_hide_other_faults(tmp_path, end, fault, minutes):
     changes = {TSTEP: 0, "model.control.end_time": end}
     changes["sites[0].properties.lat.value"] = 200
-    found = [error.message for error in _with_forcing(tmp_path, changes).errors]
+    report = _with_forcing(tmp_path, changes, minutes)
+    found = [error.message for error in report.errors]
     for part in ("greater than 0", fault, "Latitude"):
         assert sum(part in message for message in found) == 1, found
     assert len(found) == 3

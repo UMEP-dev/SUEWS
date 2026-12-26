@@ -23,7 +23,7 @@ from ...core.model import (
 from ...core.type import NULL_REJECTED_FIELDS, RefValue
 from ..rules.envelope_kernels import facet_construction
 from ..rules.spartacus_ehc_kernels import LayerSite, layer_count_code, valid_count
-from ..rules.typed_view import model_integer
+from ..rules.typed_view import lax_integer, model_integer
 from ..problem_codes import FIELD_MISSING, LAYER_INPUT, LAYER_LENGTH, LAYER_LIMIT
 from ..read_conditions import (
     absent_field_code,
@@ -1548,7 +1548,7 @@ def _control_tstep(control: dict) -> int | None:
     None stands for a value that is no time step. It is refused on its own field, so
     no other check may blame the forcing or a saved state for it.
     """
-    tstep = model_integer(control.get("tstep", 300))
+    tstep = lax_integer(control.get("tstep", 300))
     return tstep if tstep is not None and tstep > 0 else None
 
 
@@ -1644,9 +1644,9 @@ def check_forcing_period(control: dict, forcing_file_path, yaml_dir: Path) -> li
         )
 
         index = _load_forcing_index(forcing_file_path, yaml_dir, tstep)
+        period = resolve_run_period(start_time, end_time, index)
         if tstep is None and _forcing_step(index) is None:
             return []  # rows at different intervals need a time step
-        period = resolve_run_period(start_time, end_time, index)
         problem = coverage_problem(period, index, tstep)
     except Exception as e:
         return [

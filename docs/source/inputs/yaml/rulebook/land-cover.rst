@@ -89,7 +89,7 @@ Scheduled checks covering ``sites[*].properties.land_cover`` and related surface
      - Check each surface's within-grid water routing (``waterdist``).
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Water storage capacity <validation-rule-storage-capacity-present>` :bdg-secondary-line:`run-ready; Also checks forcing data, run period, or backend availability.`
-     - Require the water storage capacity of a surface where the run reads it.
+     - Require the water storage capacity of a surface where the run needs it.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Building and layer water values agree <validation-rule-building-facet-water-agree>`
      - Warn when no roof or wall uses the water values given for the buildings.
@@ -799,9 +799,9 @@ Water storage capacity
 
 *Applies when:* A surface has an area (sfr > 0), and its drain_eq is 1 (not water), evapmethod is 1, or, for buildings, EHC runs with SPARTACUS.
 
-Require the water storage capacity of a surface where the run reads it.
+Require the water storage capacity of a surface where the run needs it.
 
-``store_cap`` is read with drainage equation 1 (``drain_eq: 1``, not of
+``store_cap`` is needed with drainage equation 1 (``drain_eq: 1``, not of
 water), for buildings when EHC runs with SPARTACUS, and of every surface
 with an area under the Rutter evaporation scheme. Without it the model takes
 ``store_max``, so one of the two must be given. Otherwise neither is

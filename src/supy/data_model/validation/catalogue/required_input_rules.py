@@ -393,7 +393,7 @@ _CAPACITY_READERS = {
         "the Rutter evaporation scheme (evapmethod 1) reads it"
     ),
     "model.physics.storage_heat": (
-        "the soil store of roofs and walls (EHC with SPARTACUS) reads it"
+        "EHC with SPARTACUS does not run without it"
     ),
 }
 
@@ -451,9 +451,9 @@ def _stand_in(site, path: str) -> tuple[str, ...]:
     codes=_CODES,
 )
 def validate_storage_capacity_present(context) -> list[ValidationResult]:
-    """Require the water storage capacity of a surface where the run reads it.
+    """Require the water storage capacity of a surface where the run needs it.
 
-    ``store_cap`` is read with drainage equation 1 (``drain_eq: 1``, not of
+    ``store_cap`` is needed with drainage equation 1 (``drain_eq: 1``, not of
     water), for buildings when EHC runs with SPARTACUS, and of every surface
     with an area under the Rutter evaporation scheme. Without it the model takes
     ``store_max``, so one of the two must be given. Otherwise neither is

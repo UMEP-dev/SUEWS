@@ -1761,7 +1761,8 @@ class BldgsProperties(
     storage_drain_params: StorageDrainParams = Field(
         default_factory=StorageDrainParams,
         description="Storage and drain parameters",
-        # The soil store of resolved roofs and walls reads the capacity too.
+        # The Rust bridge refuses such a run without the capacity, although roofs
+        # and walls read it only with drainage equation 1.
         json_schema_extra=_capacity_required(
             [
                 is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION),

@@ -24,13 +24,11 @@ from typing import Any, Literal
 import numpy as np
 
 from ....constants import C2K
-from ..read_conditions import absent_field_code, absent_fields_code
+from ..read_conditions import absent_field_code
 from ..required_fields import (
     DYOHM_BUILDING_LAYERS_REQUIRED,
     SPARTACUS_BUILDING_STORAGE_METHODS,
     SPARTACUS_OBSERVED_STORAGE_METHOD,
-    STEBBS_PARAMETERISED_WALL_BULK_REQUIRED,
-    STEBBS_SHADING_REQUIRED_MODES,
     stebbs_shading_requirements,
 )
 from .site_kernels import scalar_value_code
@@ -1627,123 +1625,6 @@ def _is_non_finite_number(value: Any) -> bool:
 
 
 STEBBS_SURFACE_TOL = 1e-6
-STEBBS_REQUIRED_PARAMS = [
-    "convection_coefficient_wall_internal",
-    "convection_coefficient_roof_internal",
-    "convection_coefficient_internal_mass",
-    "convection_coefficient_ground_floor_internal",
-    "convection_coefficient_window_internal",
-    "convection_coefficient_wall_external",
-    "convection_coefficient_roof_external",
-    "convection_coefficient_window_external",
-    "depth_ground",
-    "thermal_conductivity_ground",
-    "threshold_metabolism",
-    "ratio_latent_sensible",
-    "daylight_control",
-    "threshold_lighting_illuminance",
-    "internal_shading",
-    *STEBBS_SHADING_REQUIRED_MODES,
-    "profile_appliance",
-    "power_density_lighting",
-    "efficiency_heating_system_air",
-    "destination_waste_heat",
-    "fraction_convective_heating",
-    "max_power_cooling_system_air",
-    "efficiency_cooling_system_air",
-    "rate_ventilation",
-    "temperature_air_outdoor_initial",
-    "temperature_air_indoor_initial",
-    "thickness_hot_water_tank_wall",
-    "temperature_mains_water",
-    "surface_area_hot_water_tank",
-    "setpoint_temperature_heating_water",
-    "emissivity_hot_water_tank_wall",
-    "thickness_hot_water_vessel_wall",
-    "volume_hot_water",
-    "surface_area_hot_water",
-    "rate_flow_hot_water",
-    "profile_flow_hot_water",
-    "specific_heat_capacity_hot_water",
-    "specific_heat_capacity_hot_water_tank_wall",
-    "specific_heat_capacity_hot_water_vessel_wall",
-    "density_hot_water",
-    "density_hot_water_tank_wall",
-    "density_hot_water_vessel_wall",
-    "conductivity_hot_water_tank_wall",
-    "convection_coefficient_hot_water_tank_wall_internal",
-    "convection_coefficient_hot_water_tank_wall_external",
-    "conductivity_hot_water_vessel_wall",
-    "convection_coefficient_hot_water_tank_vessel_internal",
-    "convection_coefficient_hot_water_tank_vessel_external",
-    "emissivity_hot_water_vessel_wall",
-    "efficiency_heating_system_water",
-]
-
-ARCHETYPE_REQUIRED_PARAMS = [
-    "archetype_name",
-    "archetype_building_count",
-    "occupants",
-    "profile_metabolism",
-    "archetype_height",
-    "area_footprint",
-    "area_wall_external",
-    "ratio_internal_mass_volume",
-    "area_internal_mass",
-    "ratio_window_to_wall",
-    "thickness_wall",
-    "conductivity_wall",
-    "density_wall",
-    "specific_heat_capacity_wall",
-    "fraction_heat_capacity_wall_external",
-    "emissivity_wall_external",
-    "emissivity_wall_internal",
-    "transmissivity_wall_external",
-    "absorptivity_wall_external",
-    "reflectivity_wall_external",
-    "thickness_roof",
-    "conductivity_roof",
-    "density_roof",
-    "specific_heat_capacity_roof",
-    "emissivity_roof_external",
-    "emissivity_roof_internal",
-    "transmissivity_roof_external",
-    "absorptivity_roof_external",
-    "reflectivity_roof_external",
-    "thickness_ground_floor",
-    "conductivity_ground_floor",
-    "density_ground_floor",
-    "specific_heat_capacity_ground_floor",
-    "thickness_window",
-    "conductivity_window",
-    "density_window",
-    "specific_heat_capacity_window",
-    "emissivity_window_external",
-    "emissivity_window_internal",
-    "transmissivity_window_external",
-    "absorptivity_window_external",
-    "reflectivity_window_external",
-    "density_internal_mass",
-    "specific_heat_capacity_internal_mass",
-    "emissivity_internal_mass",
-    "max_power_heating_system_air",
-    "volume_hot_water_tank",
-    "max_power_heating_system_water",
-    "setpoint_temperature_heating_air",
-    "setpoint_temperature_cooling_air",
-    "profile_setpoint_temperature_heating_air",
-    "profile_setpoint_temperature_cooling_air",
-]
-_OUTER_FIELDS = tuple(
-    f"{field}_{facet}_outer"
-    for facet in ("roof", "wall")
-    for field in ("thickness", "conductivity", "density", "specific_heat_capacity")
-)
-ARCHETYPE_INPUTS = (
-    *ARCHETYPE_REQUIRED_PARAMS,
-    "fraction_heat_capacity_roof_external",
-    *_OUTER_FIELDS,
-)
 
 
 def check_stebbs_blocks(
@@ -1884,88 +1765,3 @@ def missing_setpoint_message(key: str) -> str:
 
 
 MISSING_ILLUMINANCE = "stebbs.threshold_lighting_illuminance must be provided when daylight_control is 1."
-
-
-def _reported_by_another_rule(
-    key: str, capacitance: int | None, shading: int | None
-) -> bool:
-    """Whether the setpoint, shading, capacitance or daylight rule names a missing *key*."""
-    return (
-        ("setpoint_temperature_" in key and key.endswith("_air"))
-        or (key in STEBBS_SHADING_REQUIRED_MODES and shading in {1, 2})
-        or key in _OUTER_FIELDS
-        or (capacitance == 1 and key.startswith("fraction_heat_capacity_"))
-        or key == "threshold_lighting_illuminance"
-    )
-
-
-def check_stebbs_required(
-    stebbs: Mapping[str, Any] | None,
-    archetype: Mapping[str, Any] | None,
-    *,
-    capacitance: int | None = None,
-) -> tuple[str, str, str] | None:
-    """Return ``(path, message, code)`` naming the missing required inputs, or None.
-
-    An input whose absence another catalogue rule reports is left to that rule.
-    *code* is ``field.needed_by_scheme`` when any of the fields is read only
-    under a selected option (:func:`~..read_conditions.absent_fields_code`).
-    """
-    wwr = archetype.get("ratio_window_to_wall") if archetype is not None else None
-    shading = stebbs.get("internal_shading") if stebbs is not None else None
-    excluded = set()
-    if archetype is None:
-        # Without WWR neither wall nor window convection is known to be active.
-        excluded.update(
-            f"convection_coefficient_{facet}_{side}"
-            for facet in ("wall", "window")
-            for side in ("internal", "external")
-        )
-    elif wwr in {0, 1}:
-        facet = "window" if wwr == 0 else "wall"
-        excluded.update({
-            f"convection_coefficient_{facet}_internal",
-            f"convection_coefficient_{facet}_external",
-            f"emissivity_{facet}_external",
-            f"emissivity_{facet}_internal",
-            f"transmissivity_{facet}_external",
-            f"absorptivity_{facet}_external",
-            f"reflectivity_{facet}_external",
-            f"thickness_{facet}",
-            f"conductivity_{facet}",
-            f"density_{facet}",
-            f"specific_heat_capacity_{facet}",
-        })
-    if shading in {0, 1, 2}:
-        excluded.update(
-            STEBBS_SHADING_REQUIRED_MODES.keys()
-            - stebbs_shading_requirements(shading).keys()
-        )
-
-    if capacitance is None:
-        excluded.add("fraction_heat_capacity_wall_external")
-    elif capacitance == 2:
-        # The wall bulk inputs are consumed even at WWR = 1.
-        excluded.difference_update(STEBBS_PARAMETERISED_WALL_BULK_REQUIRED)
-
-    missing = [
-        f"{name}.{key}"
-        for name, block, fields in (
-            ("stebbs", stebbs, STEBBS_REQUIRED_PARAMS),
-            ("building_archetype", archetype, ARCHETYPE_REQUIRED_PARAMS),
-        )
-        if block is not None
-        for key in fields
-        if key not in excluded
-        and block.get(key) is None
-        and not _reported_by_another_rule(key, capacitance, shading)
-    ]
-    if not missing:
-        return None
-    sections = {path.partition(".")[0] for path in missing}
-    names = ", ".join(path.partition(".")[2] for path in missing)
-    return (
-        sections.pop() if len(sections) == 1 else "properties",
-        f"Missing required STEBBS parameters: {names} (required when STEBBS is enabled)",
-        absent_fields_code(missing),
-    )

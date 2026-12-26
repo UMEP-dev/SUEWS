@@ -85,14 +85,19 @@ NEVER: Condition = ()
 
 
 def _and(left: Condition, right: Condition) -> Condition:
-    """Conjoin two conditions, keeping the result in disjunctive normal form."""
+    """Conjoin two conditions, keeping the result in disjunctive normal form.
+
+    A way that asks for all that another way asks for, and more, adds nothing and
+    is left out: a field read with STEBBS, in a block read with STEBBS or with
+    EHC, depends on STEBBS alone.
+    """
     out: list[Conjunction] = []
     for a in left:
         for b in right:
             merged = tuple(dict.fromkeys(a + b))
             if merged not in out and _can_hold(merged):
                 out.append(merged)
-    return tuple(out)
+    return tuple(way for way in out if not any(set(o) < set(way) for o in out))
 
 
 def _can_hold(way: Conjunction) -> bool:

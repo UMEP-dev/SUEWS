@@ -308,11 +308,17 @@ def test_a_refused_value_is_not_called_missing(rule_id, written):
         seen += len(places)
         report = validate_config(config, forcing="off")
         called_missing = {
-            issue.yaml_path
+            path
+            for path in places
             for issue in report.errors
             if rule_id in (issue.rule_id, *issue.also_reported_by)
             and issue.code in ABSENT
-            and any(str(issue.yaml_path).startswith(path) for path in places)
+            and (
+                str(issue.yaml_path).startswith(path)
+                # A finding on a block names its fields in the message.
+                or path.startswith(f"{issue.yaml_path}.")
+                and re.search(rf"\b{path.rpartition('.')[2]}\b", issue.message)
+            )
         }
         assert not called_missing
     assert seen or whole_block

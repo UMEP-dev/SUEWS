@@ -205,13 +205,15 @@ def test_profile_kernel_preserves_input():
     assert checks.check_ten_minute_keys({"145": 0}, "profile")[1]
 
 
-def test_wwr_and_capacitance_kernel():
-    stebbs = dict.fromkeys(checks.STEBBS_REQUIRED_PARAMS, 0)
-    arch = dict.fromkeys(checks.ARCHETYPE_INPUTS, 1)
-    arch["thickness_wall"] = None
-    assert checks.check_stebbs_required(stebbs, arch, capacitance=0) is None
-    _, message, _ = checks.check_stebbs_required(stebbs, arch, capacitance=2)
-    assert "thickness_wall" in message
+@pytest.mark.parametrize("ratio", [None, "abc", 1.4])
+def test_an_unusable_ratio_leaves_open_what_walls_and_windows_need(document, ratio):
+    document["model"]["physics"]["stebbs"]["enabled"] = True
+    arch = document["sites"][0]["properties"]["building_archetype"]
+    arch.update(ratio_window_to_wall=ratio, density_window=None, density_wall=None)
+    document["sites"][0]["properties"]["stebbs"]["depth_ground"] = None
+    names = _one(_run(document)[0], REQUIRED).message.partition(": ")[2].split(" (")[0]
+    wanted = {"depth_ground"} | ({"ratio_window_to_wall"} if ratio is None else set())
+    assert set(names.split(", ")) == wanted
 
 
 def test_scheduled_profile_is_consumed_only_when_selected(document):
@@ -970,6 +972,14 @@ _EXAMPLES = {
         REQUIRED,
         None,
     ),
+    "capacitance_by_default_reads_no_fraction": (
+        {
+            f"{_ARCH}.fraction_heat_capacity_{facet}_external.value": None
+            for facet in ("roof", "wall")
+        },
+        REQUIRED,
+        None,
+    ),
     "given_is_not_plausible": (
         {
             f"{_ST}.depth_ground.value": -999,
@@ -1121,21 +1131,24 @@ def test_example_does_not_apply_with_stebbs_off(document, changes, rule, mode):
 
 
 @pytest.mark.parametrize(
-    "path",
+    ("path", "rule"),
     [
-        f"{_ARCH}.fraction_heat_capacity_wall_external",
-        f"{_ST}.temperature_air_outdoor_initial",
-        f"{_ST}.temperature_air_indoor_initial",
+        (f"{_ARCH}.fraction_heat_capacity_wall_external", "rcmethod"),
+        (f"{_ST}.temperature_air_outdoor_initial", REQUIRED),
+        (f"{_ST}.temperature_air_indoor_initial", REQUIRED),
     ],
 )
-def test_dev_mode_does_not_fill_a_missing_input(document, path):
+def test_dev_mode_does_not_fill_a_missing_input(document, path, rule):
     """The three inputs that a science suggestion could fill are errors first."""
-    data = _example(document, {f"{_SWITCHES}.enabled": True, f"{path}.value": None})
+    changes = {f"{_SWITCHES}.enabled": True, f"{path}.value": None}
+    if rule == "rcmethod":
+        changes[f"{_SWITCHES}.capacitance"] = "provided"
+    data = _example(document, changes)
     report = supy.validate_config(
         data, mode="dev", forcing="off", science_fixes="apply"
     )
     (error,) = report.errors
-    assert error.rule_id == REQUIRED
+    assert error.rule_id == rule
     assert path.rsplit(".", 1)[1] in error.message
     assert not report.applied_fixes
 

@@ -1109,14 +1109,11 @@ LIMITS: dict[tuple[str, str, str], dict[str, str]] = {
     ("stebbs_props", "value.out_of_range", "ehc_spartacus"): {
         "stebbs.profile_flow_hot_water.<day>.{1,144}": "[0, 1]",
     },
-    ("stebbs_required_parameters", "field.needed_by_scheme", "no_shading_factor"): {
-        "stebbs.internal_shading": "0..2",
-    },
     ("stebbs_required_parameters", "field.needed_by_scheme", "no_wall_density"): {
-        "building_archetype.ratio_window_to_wall": "[1, 1]",
+        "building_archetype.ratio_window_to_wall": "(-inf, 0) or [1, inf)",
     },
     ("stebbs_required_parameters", "field.needed_by_scheme", "no_window_density"): {
-        "building_archetype.ratio_window_to_wall": "[0, 0]",
+        "building_archetype.ratio_window_to_wall": "(-inf, 0] or (1, inf)",
     },
     ("storage_capacity_present", "field.missing", "no_storage_capacity"): {
         "land_cover.paved.storage_drain_params.drain_eq": "..0 or 2..",

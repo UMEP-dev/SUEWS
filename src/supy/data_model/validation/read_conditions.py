@@ -90,9 +90,19 @@ def _and(left: Condition, right: Condition) -> Condition:
     for a in left:
         for b in right:
             merged = tuple(dict.fromkeys(a + b))
-            if merged not in out:
+            if merged not in out and _can_hold(merged):
                 out.append(merged)
     return tuple(out)
+
+
+def _can_hold(way: Conjunction) -> bool:
+    """Return whether every switch has a value that all tests in *way* allow."""
+    allowed: dict[tuple[str, ...], frozenset] = {}
+    for atom in way:
+        if atom.domain is not None:
+            values = atom.operand if atom.op == "in" else atom.domain - atom.operand
+            allowed[atom.paths] = allowed.get(atom.paths, atom.domain) & values
+    return all(allowed.values())
 
 
 # --- annotations ---------------------------------------------------------
@@ -587,17 +597,16 @@ class ActivationGraph:
         a wrong value in the one does not leave the other open. A way is known by
         its label, and holds the paths of the values that decide it. Fields with
         the same label share a way, also where they name different options.
-        *options* is a configuration as for :meth:`is_read`. Where its options
-        alone rule a way out for a field, only they decide, and not the values of
-        its sites.
+        *options* is a configuration as for :meth:`is_read`. Where some of its
+        options rule a way out for a field, only they decide.
         """
         found: dict[str, set[str]] = {}
         for path in paths:
             for way in self.nodes[pattern_of(path)].presence_condition:
-                by = _sources_of((way,))
-                if options is not None and _ruled_out_by_options(way, options):
-                    by = {source for source in by if "*" not in source}
-                found.setdefault(_way_label(way), set()).update(by)
+                by = options is not None and _options_that_exclude(way, options)
+                found.setdefault(_way_label(way), set()).update(
+                    by or _sources_of((way,))
+                )
         return {label: tuple(sorted(by)) for label, by in found.items()}
 
 
@@ -761,13 +770,15 @@ def _way_label(way: tuple) -> str:
     return " and ".join(sorted(_sources_of((way,)))) or "always"
 
 
-def _ruled_out_by_options(way: tuple, config: Any) -> bool:
-    """Return whether an option of *config* that can be read excludes *way*."""
-    return any(
-        _atom_holds(atom, config, []) is False
+def _options_that_exclude(way: Conjunction, config: Any) -> set[str]:
+    """Return the options that *config* gives a value with which *way* fails."""
+    return {
+        path
         for atom in way
         if not any("*" in path for path in atom.paths)
-    )
+        and _atom_holds(atom, config, []) is False
+        for path in atom.paths
+    }
 
 
 def _check_wildcards(nodes: dict[str, FieldNode]) -> None:

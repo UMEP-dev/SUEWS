@@ -160,8 +160,8 @@ def what_decides(
     needs : Iterable of str
         Fields that say in the data model when the run needs them. Each way in
         which one can be needed is a part, so a wrong option holds back only the
-        values that it decides about. Where the options rule a way out, no value
-        of a site is waited for.
+        values that it decides about. Where some options rule a way out, only
+        they are waited for.
     apart_from : Collection of str
         Options whose needs another rule reports.
     reported : Callable, optional

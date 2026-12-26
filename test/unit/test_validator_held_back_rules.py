@@ -94,6 +94,7 @@ WRONG_SUM = _set("land_cover.paved.sfr", 0.53)
 PAVED = "land_cover.paved"
 GRASS = "land_cover.grass"
 EVERGREEN = "land_cover.evetr"
+DECIDUOUS = "land_cover.dectr"
 HEAT = "anthropogenic_emissions.heat"
 WATER = "irrigation"
 LAYERS = "land_cover.bldgs.thermal_layers"
@@ -120,6 +121,11 @@ BIOGENIC = _set(
         "co2": {"anthropogenic": "detailed", "biogenic": "bellucco_general"},
     },
 )
+ALL_COEFFICIENTS = [
+    _set(f"{surface}.{coefficient}_bio_co2", 0.03)
+    for surface in (EVERGREEN, DECIDUOUS, GRASS)
+    for coefficient in ("alpha", "beta", "theta")
+]
 SHORT_HEAT_PROFILE = _set(f"{HEAT}.ahprof_24hr.working_day.23", ...)
 
 # What is wrong; the errors of the rules above, each with its path; and which of them
@@ -466,6 +472,41 @@ CASES: dict[
             "soil_depth_capacity",
             "vegetation_albedo_range",
         ),
+    ),
+    "a pair that stands in for that of the evergreens": (
+        (
+            BIOGENIC,
+            *ALL_COEFFICIENTS,
+            _set(f"{EVERGREEN}.beta_enh_bioco2", "bad"),
+            _set(f"{DECIDUOUS}.alpha_enh_bioco2", None),
+        ),
+        [],
+        _held(f"{EVERGREEN}.beta_enh_bioco2", "active_scheme_nulls"),
+    ),
+    "a coefficient that only the site without evergreens needs": (
+        (
+            BIOGENIC,
+            *ALL_COEFFICIENTS,
+            _set(f"{EVERGREEN}.alpha_bio_co2", "bad"),
+            _set(f"{DECIDUOUS}.alpha_enh_bioco2", None),
+            _second_site,
+            _set(f"{EVERGREEN}.sfr", 0.02),
+            _set(f"{PAVED}.sfr", 0.41),
+        ),
+        [],
+        {
+            "active_scheme_nulls": [
+                f"sites[1].properties.{EVERGREEN}.alpha_bio_co2",
+            ]
+        },
+    ),
+    "a storage heat scheme that decides about no empty value": (
+        (
+            _set("model.physics.storage_heat", "estm"),
+            _set(f"{HEAT}.qf0_beu.working_day", None),
+        ),
+        [("active_scheme_nulls", f"{HEAT}.qf0_beu.working_day")],
+        _held("model.physics.storage_heat", "dyohm_storage_inputs"),
     ),
     "a coefficient that evergreens with an area need alone": (
         (

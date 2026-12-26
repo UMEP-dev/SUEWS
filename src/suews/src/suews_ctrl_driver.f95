@@ -4523,7 +4523,7 @@ CONTAINS
             QE_LUMPS => heatState%QE_LUMPS, &
             ev_per_tstep => hydroState%ev_per_tstep, &
             wu_ext => hydroState%wu_ext, &
-            fcld => forcing%f_cloud, &
+            fcld => atmState%f_cloud, &
             Fc => anthroemisState%Fc, &
             Fc_build => anthroemisState%Fc_build, &
             Fc_metab => anthroemisState%Fc_metab, &

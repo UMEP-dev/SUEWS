@@ -960,6 +960,16 @@ _EXAMPLES = {
         REQUIRED,
         None,
     ),
+    "only_window_parameterised_reads_the_wall": (
+        {
+            f"{_SWITCHES}.capacitance": "parameterise",
+            f"{_ARCH}.ratio_window_to_wall.value": 1,
+            f"{_ARCH}.thickness_wall.value": None,
+            f"{_ARCH}.conductivity_wall.value": None,
+        },
+        REQUIRED,
+        ["parameters: thickness_wall (required"],
+    ),
     "small_window_reads_both": (
         {
             f"{_ARCH}.ratio_window_to_wall.value": 0.01,

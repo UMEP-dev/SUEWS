@@ -653,8 +653,12 @@ def test_presence_null_daylight_saving_counterpart(sample):
 
 
 def test_presence_omitted_building_reports_null_default_leaves(sample):
-    """All 21 missing_bldgs additions are null leaves of its default model."""
+    """All 21 missing_bldgs additions are null leaves of its default model.
+
+    The Rutter evaporation scheme reads the water storage capacity too.
+    """
     mapping = copy.deepcopy(sample)
+    mapping["model"]["physics"]["evapmethod"] = 1
     del _properties(mapping)["land_cover"]["bldgs"]
     prefix = "sites[0].properties.land_cover.bldgs."
     expected = {
@@ -674,7 +678,8 @@ def test_presence_historical_reports_and_scientific_fix_boundary(case, tmp_path)
     """Every historical delta follows default-created submodels; criticals stay.
 
     Evergreen trees and bare soil have no area in these files, and water does not
-    drain, so nothing is asked for them.
+    drain, so nothing is asked for them. No option of these files reads the water
+    storage capacity.
     """
     path = write_case(case, tmp_path)
     pre_merge: list[tuple[str, dict]] = []
@@ -686,7 +691,7 @@ def test_presence_historical_reports_and_scientific_fix_boundary(case, tmp_path)
     expected = {
         *(f"{prefix}{surface}.storage_drain_params.{name}"
           for surface in ("paved", "bldgs", "dectr", "grass")
-          for name in ("drain_coef_1", "drain_coef_2", "store_cap", "store_max")),
+          for name in ("drain_coef_1", "drain_coef_2")),
         *(f"{prefix}{surface}.lai.lai_power.{name}"
           for surface in ("dectr", "grass")
           for name in ("growth_gdd", "growth_lai", "senescence_lai", "senescence_sdd")),
@@ -740,6 +745,8 @@ def test_presence_legacy_spellings_keep_critical_errors_and_block_fixes(tmp_path
 ])
 def test_presence_omitted_submodel_checks_default_leaf_values(sample, submodel, leaves):
     mapping = copy.deepcopy(sample)
+    # The Rutter evaporation scheme reads the water storage capacity.
+    mapping["model"]["physics"]["evapmethod"] = 1
     node = _properties(mapping)["land_cover"]["grass"]
     parts = submodel.split(".")
     for part in parts[:-1]:

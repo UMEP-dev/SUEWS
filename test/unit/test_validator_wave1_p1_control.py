@@ -251,7 +251,6 @@ def test_document_local_standard_time():
         "output_daylight_timezone",
         RADIATION,
         "rsl_building_frontal_area",
-        "dyohm_storage_inputs",
         "physics_scheme_fields_present",
         "soil_depth_capacity",
         "vegetation_lai_max_positive",

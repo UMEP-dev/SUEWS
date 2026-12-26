@@ -8,7 +8,7 @@ Building and STEBBS checks
 
 Scheduled checks covering ``sites[*].properties.building_archetype`` and ``sites[*].properties.stebbs``.
 
-.. list-table:: Building and STEBBS checks (22 rules)
+.. list-table:: Building and STEBBS checks (24 rules)
    :header-rows: 1
    :widths: 28 58 14
    :class: rulebook-table
@@ -27,6 +27,9 @@ Scheduled checks covering ``sites[*].properties.building_archetype`` and ``sites
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Daylight control settings <validation-rule-daylight-control>`
      - Validate the STEBBS daylight-control switch.
+     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
+   * - :ref:`EHC facet and layer inputs <validation-rule-ehc-facet-inputs-present>`
+     - Check material layers, exposed facet soil stores and initial temperatures.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`
      - Refuse a calculated share of heat capacity that is not between 0 and 1.
@@ -78,6 +81,9 @@ Scheduled checks covering ``sites[*].properties.building_archetype`` and ``sites
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
    * - :ref:`Facet emissivities not checked <validation-rule-same-emissivity>`
      - Advise when facet emissivities are not checked against the archetype.
+     - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
+   * - :ref:`Roof and wall layers agree with the envelope <validation-rule-envelope-facet-layers-agree>`
+     - Warn when the envelope replaces thermal layers given for a roof or wall.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
    * - :ref:`Unused window or external-wall inputs <validation-rule-wwr-wall-window-cleanup>` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --accept or --science-fixes apply.`
      - When STEBBS is active, reads each site's ``building_archetype.ratio_window_to_wall``.
@@ -180,6 +186,36 @@ not reported by this rule.
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_allowed`
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`sites[*].properties.stebbs.daylight_control <stebbsproperties.daylight_control>`, :input:option:`sites[*].properties.stebbs.threshold_lighting_illuminance <stebbsproperties.threshold_lighting_illuminance>`
+
+.. _validation-rule-ehc-facet-inputs-present:
+
+EHC facet and layer inputs
+--------------------------
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``ehc_facet_inputs_present``
+
+Check material layers, exposed facet soil stores and initial temperatures.
+
+A surface whose thermal layers are read by the chosen storage heat scheme must
+have all three lists: thickness (``dz``), conductivity (``k``) and heat capacity
+(``rho_cp``). A missing list is an error. ``ehc`` and ``dyohm`` read them for
+every surface, ``dyohm_building`` for ``bldgs`` only and ``stebbs`` for every
+surface except ``bldgs``. Under ``dyohm`` and ``dyohm_building``,
+``dyohm_storage_inputs`` reports the lists of ``bldgs``. The lists of a roof
+or wall can be left out where ``building_archetype.envelope`` gives its layers.
+
+A null temperature is an error where its field needs a value. The ``tin`` is
+needed with ``ehc`` and ``ehc_surface_coupling: explicit``: that of the surfaces
+that have area, and with SPARTACUS that of the roofs and walls instead of
+``bldgs``.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`, :term:`vertical_layers.dimension_mismatch`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.ehc_surface_coupling <modelphysics.ehc_surface_coupling>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (28 settings), :input:option:`sites[*].properties.vertical_layers <siteproperties.vertical_layers>` (9 settings), :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>` (16 settings), :input:option:`sites[*].initial_states <site.initial_states>` (27 settings)
 
 .. _validation-rule-stebbs-outer-capacity-share:
 
@@ -527,15 +563,17 @@ Building envelope not used by the run
 
 Tell the user when the run does not use ``building_archetype.envelope``.
 
-This is so when no scheme chosen for the run reads the block. No scheme reads
-it yet, so every run that has one gets the warning. The run goes ahead with
-the thermal inputs given elsewhere.
+This is so when no scheme chosen for the run reads an element that the block
+gives. The run goes ahead with the thermal inputs given elsewhere.
+
+- EHC storage heat with SPARTACUS radiation reads the roof and the wall, also
+  by height. No scheme reads the other elements yet.
 
 .. container:: rulebook-refs
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.unused_value`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.building_archetype.envelope <archetypeproperties.envelope>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>` (8 settings)
 
 .. _validation-rule-setpoint-cleanup:
 
@@ -633,6 +671,46 @@ external emissivity, because their consistency is then not checked.
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`building.same_value_unchecked`
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`model.physics.stebbs.same_emissivity_roof <stebbsphysics.same_emissivity_roof>`, :input:option:`model.physics.stebbs.same_emissivity_wall <stebbsphysics.same_emissivity_wall>`, :input:option:`sites[*].properties.building_archetype.emissivity_roof_external <archetypeproperties.emissivity_roof_external>`, :input:option:`sites[*].properties.building_archetype.emissivity_wall_external <archetypeproperties.emissivity_wall_external>`, :input:option:`sites[*].properties.vertical_layers.roofs.*.emis <rooflayer.emis>`, :input:option:`sites[*].properties.vertical_layers.walls.*.emis <walllayer.emis>`
+
+.. _validation-rule-envelope-facet-layers-agree:
+
+Roof and wall layers agree with the envelope
+--------------------------------------------
+
+.. container:: rulebook-meta
+
+   :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`  Rule ID: ``envelope_facet_layers_agree``
+
+*Applies when:* EHC storage heat with SPARTACUS radiation, at sites that give building_archetype.envelope.
+
+Warn when the envelope replaces thermal layers given for a roof or wall.
+
+With EHC storage heat and SPARTACUS radiation, the model solves heat
+conduction through the five ``thermal_layers`` of every roof and wall in
+``vertical_layers``. Where ``building_archetype.envelope`` gives the layers of
+the roof or the wall, the five are derived from them (#3319), and the
+``thermal_layers`` in ``vertical_layers`` can be left out. Values given there
+that differ by more than one part in a million are not used, and the validator
+warns. The run is not stopped.
+
+- There is one finding for the roofs and one for the walls, which names the
+  layers of ``vertical_layers`` concerned.
+- ``wall_by_height`` and ``roof_by_height`` give each height its own layers.
+  They take the place of ``wall`` and ``roof``.
+- With up to five layers, every boundary between them is kept, and the layers
+  that resolve the daily heat wave least are cut into thinner ones. With more,
+  neighbouring layers are merged first, those whose merging changes the daily
+  heat flux least. Total resistance and heat capacity do not change.
+- Where the envelope does not give the roof, or the wall, ``vertical_layers``
+  is used and nothing is reported.
+- A list that is missing, too short or holds a value that is no number is not
+  compared.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`building.facet_layers_mismatch`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>` (16 settings), :input:option:`sites[*].properties.vertical_layers <siteproperties.vertical_layers>` (6 settings)
 
 .. _validation-rule-wwr-wall-window-cleanup:
 

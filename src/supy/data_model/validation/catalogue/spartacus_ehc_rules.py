@@ -4,9 +4,13 @@ import re
 
 from ...core.type import resolve_snow_use_code
 from ..problem_codes import LAYER_INPUT, LAYER_LENGTH
-from ..rules import facet_water_kernels as water, spartacus_ehc_kernels as checks
+from ..rules import (
+    envelope_kernels as envelope,
+    facet_water_kernels as water,
+    spartacus_ehc_kernels as checks,
+)
 from ..rules.typed_view import TypedConfigView, model_bool
-from .field_paths import field_paths, property_paths
+from .field_paths import ENVELOPE_FACET_PATHS, field_paths, property_paths
 from .rules_core import STATIC_RULE_CATALOGUE, RulesRegistry, ValidationResult
 from .waiting import null_thermal_layers, what_decides
 
@@ -482,9 +486,13 @@ def _thermal_findings(context, site):
     inputs = layer_site(site, states=True)
     method = context.view.physics.code("storage_heat", 1)
     yield from checks.temperatures(inputs, needed, usable, ehc=method == 5)
+
+    def from_envelope(kind, index):
+        return envelope.envelope_layers(inputs, kind, index) is not None
+
     yield from checks.facet_materials(inputs, needed)
     for issue in (
-        *checks.thermal_issues(inputs, method, needed, read),
+        *checks.thermal_issues(inputs, method, needed, read, from_envelope),
         *(checks.soil_issues(inputs, needed) if usable(_COUNT) else ()),
     ):
         owner = issue["path"].split("/", 1)[1].replace("/", ".")
@@ -527,6 +535,7 @@ _THERMAL_INPUTS = (
             "model.physics.{ehc_surface_coupling,net_radiation,storage_heat}",
         ),
         *property_paths("land_cover.<surface>.sfr", "vertical_layers.nlayer"),
+        *ENVELOPE_FACET_PATHS,
     ),
     needs=_THERMAL_INPUTS,
     judges_alone=(
@@ -554,7 +563,8 @@ def validate_thermal_inputs(context):
     (``rho_cp``). A missing list is an error. ``ehc`` and ``dyohm`` read them for
     every surface, ``dyohm_building`` for ``bldgs`` only and ``stebbs`` for every
     surface except ``bldgs``. Under ``dyohm`` and ``dyohm_building``,
-    ``dyohm_storage_inputs`` reports the lists of ``bldgs``.
+    ``dyohm_storage_inputs`` reports the lists of ``bldgs``. The lists of a roof
+    or wall can be left out where ``building_archetype.envelope`` gives its layers.
 
     A null temperature is an error where its field needs a value. The ``tin`` is
     needed with ``ehc`` and ``ehc_surface_coupling: explicit``: that of the surfaces

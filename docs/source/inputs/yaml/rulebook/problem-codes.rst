@@ -6,7 +6,7 @@
 Problem codes
 =============
 
-Every finding in a validation report carries one of the 101
+Every finding in a validation report carries one of the 102
 lowercase ``domain.problem`` codes below (for example ``field.missing``).
 Prefixes are grouped by topic below for easier browsing. The shared code
 :term:`validator.rule_failed` can be emitted if any rule fails to run,
@@ -651,6 +651,13 @@ Building and radiation codes
       A list of envelope layers by height does not have one entry for each vertical layer.
 
       *Reported by:* :ref:`Building envelope layers <validation-rule-building-envelope-layers>`
+
+   building.facet_layers_mismatch
+      Thermal layers given for the roofs or walls are not used, because the building envelope gives other ones.
+
+      *Reported by:* :ref:`Roof and wall layers agree with the envelope <validation-rule-envelope-facet-layers-agree>`
+
+      *Related settings:* :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`
 
    building.facet_radiation_sum
       Building facet reflectivity, absorptivity, and transmissivity do not sum to 1.0.

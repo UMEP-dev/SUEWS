@@ -54,7 +54,7 @@ from supy.data_model.validation import (
     decide_rule_applicability,
     resolve_rule_execution_order,
 )
-from supy.data_model.validation.catalogue import RulesRegistry, envelope_rules
+from supy.data_model.validation.catalogue import RulesRegistry
 from supy.data_model.validation.problem_codes import (
     CHECK_PASSED,
     PROBLEM_CODES,
@@ -846,20 +846,17 @@ def _envelope_wall(*, insulated: tuple[str, ...]) -> Mutation:
     return _mutate
 
 
-def _with_envelope_read(
-    _tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> ValidationReport:
-    """Validate the wall of #3318 as if a scheme read it, which none does yet."""
-
-    class _WallIsRead:
-        @staticmethod
-        def is_read(_config: Any, path: str) -> bool:
-            return path.endswith(".envelope.wall")
-
-    monkeypatch.setattr(envelope_rules, "compile_activation_graph", _WallIsRead)
-    data = _load_sample_dict()
+def _ehc_reads_the_envelope(data: dict[str, Any]) -> None:
+    """Give the wall of #3318 to a run that takes its layers from it (#3319)."""
+    _spartacus_ehc(data)
     _envelope_wall(insulated=("second",))(data)
-    return supy.validate_config(data, **_EXAMPLE_SETTINGS)
+
+
+def _ehc_with_the_envelope_alone(data: dict[str, Any]) -> None:
+    """The same, with the thermal layers of the walls left out."""
+    _ehc_reads_the_envelope(data)
+    for wall in _props(data)["vertical_layers"]["walls"]:
+        del wall["thermal_layers"]
 
 
 def _trees_above_buildings(data: dict[str, Any]) -> None:
@@ -1088,8 +1085,23 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         code="field.unused_value",
         yaml_path="sites[0].properties.building_archetype.envelope",
         verdict="config_runnable",
-        applies_quiet=_with_envelope_read,
+        applies_quiet=_run_in_memory(
+            _ehc_reads_the_envelope, kwargs=_EXAMPLE_SETTINGS
+        ),
         not_applicable=_run_in_memory(kwargs=_EXAMPLE_SETTINGS, cacheable=True),
+    ),
+    "envelope_facet_layers_agree": RuleCaseSpec(
+        reports=_run_in_memory(_ehc_reads_the_envelope, kwargs=_EXAMPLE_SETTINGS),
+        severity="WARNING",
+        code="building.facet_layers_mismatch",
+        yaml_path="sites[0].properties.vertical_layers.walls",
+        verdict="config_runnable",
+        applies_quiet=_run_in_memory(
+            _ehc_with_the_envelope_alone, kwargs=_EXAMPLE_SETTINGS
+        ),
+        not_applicable=_run_in_memory(
+            _envelope_wall(insulated=("second",)), kwargs=_EXAMPLE_SETTINGS
+        ),
     ),
     "ehc_facet_inputs_present": RuleCaseSpec(
         reports=_run_in_memory(_short_temperature),

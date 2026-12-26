@@ -8,7 +8,7 @@ Land cover checks
 
 Scheduled checks covering ``sites[*].properties.land_cover`` and related surface-level inputs.
 
-.. list-table:: Land cover checks (30 rules)
+.. list-table:: Land cover checks (29 rules)
    :header-rows: 1
    :widths: 28 58 14
    :class: rulebook-table
@@ -39,9 +39,6 @@ Scheduled checks covering ``sites[*].properties.land_cover`` and related surface
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`DyOHM building inputs <validation-rule-dyohm-storage-inputs>`
      - Require the building inputs of building DyOHM storage heat.
-     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
-   * - :ref:`EHC facet and layer inputs <validation-rule-ehc-facet-inputs-present>`
-     - Check material layers, exposed facet soil stores and initial temperatures.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
      - Validate land-cover fractions and the parameters of active surfaces.
@@ -326,35 +323,6 @@ layers and the building surface-to-plan-area ratio, so every site needs a
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].properties.land_cover.bldgs.thermal_layers.dz <thermallayers.dz>`, :input:option:`sites[*].properties.land_cover.bldgs.thermal_layers.k <thermallayers.k>`, :input:option:`sites[*].properties.land_cover.bldgs.thermal_layers.rho_cp <thermallayers.rho_cp>`, :input:option:`sites[*].properties.lambda_c <siteproperties.lambda_c>`
-
-.. _validation-rule-ehc-facet-inputs-present:
-
-EHC facet and layer inputs
---------------------------
-
-.. container:: rulebook-meta
-
-   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``ehc_facet_inputs_present``
-
-Check material layers, exposed facet soil stores and initial temperatures.
-
-A surface whose thermal layers are read by the chosen storage heat scheme must
-have all three lists: thickness (``dz``), conductivity (``k``) and heat capacity
-(``rho_cp``). A missing list is an error. ``ehc`` and ``dyohm`` read them for
-every surface, ``dyohm_building`` for ``bldgs`` only and ``stebbs`` for every
-surface except ``bldgs``. Under ``dyohm`` and ``dyohm_building``,
-``dyohm_storage_inputs`` reports the lists of ``bldgs``.
-
-A null temperature is an error where its field needs a value. The ``tin`` is
-needed with ``ehc`` and ``ehc_surface_coupling: explicit``: that of the surfaces
-that have area, and with SPARTACUS that of the roofs and walls instead of
-``bldgs``.
-
-.. container:: rulebook-refs
-
-   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`, :term:`vertical_layers.dimension_mismatch`
-
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.ehc_surface_coupling <modelphysics.ehc_surface_coupling>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (28 settings), :input:option:`sites[*].properties.vertical_layers <siteproperties.vertical_layers>` (9 settings), :input:option:`sites[*].initial_states <site.initial_states>` (27 settings)
 
 .. _validation-rule-land-cover:
 

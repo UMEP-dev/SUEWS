@@ -1,19 +1,24 @@
-"""Rules for ``building_archetype.envelope`` (gh#3318)."""
+"""Rules for ``building_archetype.envelope`` (gh#3318, gh#3319)."""
 
 from collections.abc import Iterator, Mapping, Sequence
 from typing import Any
 
 from ..read_conditions import compile_activation_graph
+from ..required_fields import EHC_STORAGE_HEAT_METHOD
+from ..rules.envelope_kernels import unused_facet_layers
 from ..rules.spartacus_ehc_kernels import valid_count
 from ..rules.typed_view import SiteView, TypedConfigView, model_bool
-from .field_paths import field_paths, property_paths
+from .field_paths import ENVELOPE_FACET_PATHS, field_paths, property_paths
 from .rules_core import RulesRegistry, ValidationResult
 from .spartacus_ehc_rules import layer_site
 
 _BLOCK = "properties.building_archetype.envelope"
 _ELEMENTS = ("wall", "roof", "window", "ground_floor")
 _BY_HEIGHT = ("wall_by_height", "roof_by_height")
+_ALL = (*_ELEMENTS, *_BY_HEIGHT, "internal_mass")
 _LABELS = field_paths("sites.*.{name,gridiv}")
+#: The schemes that decide whether an element is read.
+_SWITCHES = field_paths("model.physics.{net_radiation,storage_heat}")
 
 
 def _envelope(site: SiteView) -> Mapping[str, Any] | None:
@@ -137,8 +142,16 @@ def validate_envelope_layers(context) -> list[ValidationResult]:
     title="Building envelope not used by the run",
     category="STRUCTURE",
     blocking_class="advisory",
-    reads=(*_LABELS, *property_paths("building_archetype.envelope")),
+    reads=(
+        *_LABELS,
+        *_SWITCHES,
+        *property_paths(
+            "building_archetype.envelope",
+            f"building_archetype.envelope.{{{','.join(_ALL)}}}",
+        ),
+    ),
     judges_alone=property_paths("building_archetype.envelope"),
+    switch_paths=_SWITCHES,
     when=_has_envelope,
     when_description="sites that give building_archetype.envelope",
     codes=("field.unused_value",),
@@ -146,24 +159,105 @@ def validate_envelope_layers(context) -> list[ValidationResult]:
 def validate_envelope_used(context) -> list[ValidationResult]:
     """Tell the user when the run does not use ``building_archetype.envelope``.
 
-    This is so when no scheme chosen for the run reads the block. No scheme reads
-    it yet, so every run that has one gets the warning. The run goes ahead with
-    the thermal inputs given elsewhere.
+    This is so when no scheme chosen for the run reads an element that the block
+    gives. The run goes ahead with the thermal inputs given elsewhere.
+
+    Notes
+    -----
+    - EHC storage heat with SPARTACUS radiation reads the roof and the wall, also
+      by height. No scheme reads the other elements yet.
     """
     graph = compile_activation_graph()
+    results = []
+    for site in context.view.sites:
+        envelope = _envelope(site)
+        if envelope is None:
+            continue
+        given = [name for name in _ALL if envelope.get(name) is not None]
+        block = f"sites[{site.index}].{_BLOCK}"
+        if not any(graph.is_read(context.view.raw, f"{block}.{n}") for n in given):
+            results.append(
+                _result(
+                    site,
+                    "",
+                    "field.unused_value",
+                    "is given, but no scheme chosen for this run reads it, so it has "
+                    "no effect on the results.",
+                    severity="WARNING",
+                )
+            )
+    return results
+
+
+def _solves_facet_layers(view: TypedConfigView) -> bool:
+    return (
+        view.physics.code("storage_heat", 1) == EHC_STORAGE_HEAT_METHOD
+        and view.physics.is_spartacus_enabled
+        and _has_envelope(view)
+    )
+
+
+@RulesRegistry.add_rule(
+    "envelope_facet_layers_agree",
+    title="Roof and wall layers agree with the envelope",
+    category="STRUCTURE",
+    blocking_class="advisory",
+    reads=(*_LABELS, *_SWITCHES),
+    judges_together=(
+        *ENVELOPE_FACET_PATHS,
+        *property_paths("vertical_layers.{roofs,walls}.*.thermal_layers.{dz,k,rho_cp}"),
+    ),
+    switch_paths=_SWITCHES,
+    when=_solves_facet_layers,
+    when_description=(
+        "EHC storage heat with SPARTACUS radiation, at sites that give "
+        "building_archetype.envelope"
+    ),
+    own_codes={
+        "building.facet_layers_mismatch": (
+            "Thermal layers given for the roofs or walls are not used, because the "
+            "building envelope gives other ones."
+        ),
+    },
+)
+def validate_facet_layers(context) -> list[ValidationResult]:
+    """Warn when the envelope replaces thermal layers given for a roof or wall.
+
+    With EHC storage heat and SPARTACUS radiation, the model solves heat
+    conduction through the five ``thermal_layers`` of every roof and wall in
+    ``vertical_layers``. Where ``building_archetype.envelope`` gives the layers of
+    the roof or the wall, the five are derived from them (#3319), and the
+    ``thermal_layers`` in ``vertical_layers`` can be left out. Values given there
+    that differ by more than one part in a million are not used, and the validator
+    warns. The run is not stopped.
+
+    Notes
+    -----
+    - There is one finding for the roofs and one for the walls, which names the
+      layers of ``vertical_layers`` concerned.
+    - ``wall_by_height`` and ``roof_by_height`` give each height its own layers.
+      They take the place of ``wall`` and ``roof``.
+    - With up to five layers, every boundary between them is kept, and the layers
+      that resolve the daily heat wave least are cut into thinner ones. With more,
+      neighbouring layers are merged first, those whose merging changes the daily
+      heat flux least. Total resistance and heat capacity do not change.
+    - Where the envelope does not give the roof, or the wall, ``vertical_layers``
+      is used and nothing is reported.
+    - A list that is missing, too short or holds a value that is no number is not
+      compared.
+    """
     return [
-        _result(
-            site,
-            "",
-            "field.unused_value",
-            "is given, but no scheme chosen for this run reads it, so it has no "
-            "effect on the results.",
-            severity="WARNING",
+        ValidationResult(
+            status="WARNING",
+            category="STRUCTURE",
+            parameter=finding.path,
+            path=f"sites[{site.index}].{finding.path}",
+            site_index=site.index,
+            site_gridid=site.model_gridiv,
+            message=finding.message,
+            code=finding.code,
+            verdict="notice",
         )
         for site in context.view.sites
-        if _envelope(site) is not None
-        and not any(
-            graph.is_read(context.view.raw, f"sites[{site.index}].{_BLOCK}.{name}")
-            for name in (*_ELEMENTS, *_BY_HEIGHT, "internal_mass")
-        )
+        for finding in unused_facet_layers(layer_site(site))
     ]

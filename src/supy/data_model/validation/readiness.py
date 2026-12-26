@@ -484,8 +484,11 @@ def _validate_forcing_frame_against_physics(
 
 def _load_effective_config_forcing(
     cfg_data: Any, source_path: Path
-) -> tuple[Any, int]:
-    """Load the effective combined forcing DataFrame for *cfg_data* as runtime does."""
+) -> tuple[Any | None, int | None]:
+    """Load the effective combined forcing DataFrame for *cfg_data* as runtime does.
+
+    Without a valid time step there is no such forcing: both are None.
+    """
     from ...suews_sim import SUEWSSimulation  # noqa: PLC0415
     from .pipeline import structure_checks as phase_a  # noqa: PLC0415
 
@@ -502,6 +505,8 @@ def _load_effective_config_forcing(
         raise ValueError("Forcing file path is missing or runtime-deferred.")
 
     tstep = phase_a._control_tstep(control)
+    if tstep is None:
+        return None, None
     yaml_dir = source_path.parent
 
     def _resolve(item: Any) -> Path:
@@ -580,6 +585,11 @@ def _validate_effective_config_forcing_and_period(
     tstep: int | None = None
     try:
         df_forcing, tstep = _load_effective_config_forcing(cfg_data, source_path)
+        if tstep is None:
+            waits = RuleEvaluationRecord(
+                rule_id="run_period", status="blocked", reason="upstream_failed"
+            )
+            return None, None, [], waits
         control = cfg_data.get("model", {}).get("control", {})
         df_slice, _ = _select_run_forcing(
             df_forcing,

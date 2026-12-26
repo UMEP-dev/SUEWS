@@ -714,9 +714,9 @@ def test_disabled_stebbs_nullification_leaves_site_air_temperatures(
     props["temperature_air_annual_mean"] = {"value": 12.5}
     props["temperature_air_month_mean_diffmax"] = {"value": 14.0}
 
-    applied = plan_model_dependent_nullification_patches(data).apply_to_dict(
-        data, in_place=False
-    )["sites"][0]["properties"]
+    applied = plan_model_dependent_nullification_patches(data).apply_to_dict(data)[
+        "sites"
+    ][0]["properties"]
 
     assert applied["stebbs"]["depth_ground"] == {"value": None}
     assert applied["temperature_air_annual_mean"] == {"value": 12.5}

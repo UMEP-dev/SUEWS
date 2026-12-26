@@ -382,20 +382,26 @@ def test_an_invalid_report_that_names_no_cause_gets_an_entry_only():
 
 
 @pytest.mark.parametrize(
-    ("severities", "said"),
+    ("severities", "published", "said"),
     [
-        (("WARNING", "INFO", "WARNING"), ["Warnings: 2"]),
-        (("INFO", "SUGGESTION"), []),
+        (("WARNING", "INFO", "WARNING"), {}, ["Warnings: 2"]),
+        (("INFO", "SUGGESTION"), {}, []),
+        # A warning about the clean-up has its own line and is not in the report.
+        (
+            ("WARNING",),
+            {"report_path": "report.txt", "cleanup_issue": _issue(severity="WARNING")},
+            ["Warnings: 1 (listed in the report)"],
+        ),
     ],
 )
-def test_the_terminal_counts_only_warnings_and_names_no_report_that_is_not_there(
-    capsys, severities, said
+def test_the_terminal_counts_the_warnings_that_the_report_lists(
+    capsys, severities, published, said
 ):
     report = _report(*(_issue(severity=severity) for severity in severities))
     validate_config._emit_full_result(
         report,
         "cfg.yml",
-        PublicationResult(report=report),
+        PublicationResult(report=report, **published),
         out_format="table",
         command="",
         started_at="",

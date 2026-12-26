@@ -43,10 +43,11 @@ kernel:
     not_reachable: Code 14 stops the same configurations earlier in the step.
   62:  # soil store below zero or above capacity
     stops: 3
-    refused_by: [data_model, land_cover, spartacus_geometry]
+    refused_by: [data_model, land_cover, saved_state_values, spartacus_geometry]
     not_reachable: >-
-      The initial soil store cannot be negative, and the water balance moves any
-      excess over the capacity to runoff before the total is checked. It does
+      The initial soil store cannot be negative, nor can one from a saved state,
+      and the water balance moves any excess over the capacity to runoff before
+      the total is checked. It does
       not on paved and building surfaces, nor, with snow on, on the other
       surfaces that start with a snow fraction of 1, and there the check refuses
       the excess. The exception is a building whose water the model keeps on its

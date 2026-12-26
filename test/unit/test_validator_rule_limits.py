@@ -1337,6 +1337,8 @@ NO_LIMITS = {
     "rsl_building_frontal_area",
     "same_albedo",
     "same_emissivity",
+    # Its limits are for a saved state, see ``test/native/test_saved_state_checks.py``.
+    "saved_state_values",
     "snow_engine_inputs_present",
     "stebbs_blocks_present",
     "stebbs_ten_minute_profiles_complete",

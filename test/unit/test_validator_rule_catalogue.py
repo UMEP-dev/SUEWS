@@ -55,6 +55,11 @@ from supy.data_model.validation import (
     resolve_rule_execution_order,
 )
 from supy.data_model.validation.catalogue import RulesRegistry
+from supy.data_model.validation.engine import (
+    ValidationOptions,
+    _RunContext,
+    validate,
+)
 from supy.data_model.validation.problem_codes import (
     CHECK_PASSED,
     PROBLEM_CODES,
@@ -742,6 +747,25 @@ def _restart_missing_checkpoint_reports(
     return report
 
 
+def _continued_run(**saved_grass: float) -> CaseRunner:
+    """Validate a run that continues from a state with *saved_grass* in it."""
+    saved = {
+        **{surface: {"soilstore": 20.0} for surface in ("paved", "bldgs", "bsoil")},
+        **{tree: {"soilstore": 20.0, "lai_id": 2.0} for tree in ("evetr", "dectr")},
+        "grass": saved_grass,
+    }
+
+    def _run(_tmp_path: Path, _monkeypatch: pytest.MonkeyPatch) -> ValidationReport:
+        data = _load_sample_dict()
+        return validate(
+            data,
+            ValidationOptions(forcing="off", science_fixes="off"),
+            _context=_RunContext(saved_states={data["sites"][0]["gridiv"]: saved}),
+        )
+
+    return _run
+
+
 def _backend_unavailable_reports(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> ValidationReport:
@@ -1275,6 +1299,17 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         yaml_path="sites[0].properties.land_cover.dectr.lai.lai_min",
         applies_quiet=_QUIET_DEFAULT,
         off=(_set(("leaf_area_index",), "observed", _physics),),
+    ),
+    # The saved states that the compiled model writes and reads are in
+    # ``test/native/test_saved_state_checks.py``.
+    "saved_state_values": RuleCaseSpec(
+        reports=_continued_run(soilstore=-5.0, lai_id=2.0),
+        severity="ERROR",
+        code="value.out_of_range",
+        verdict="cannot_run",
+        yaml_path="sites[0].initial_states.grass.soilstore",
+        sites=(0,),
+        applies_quiet=_continued_run(soilstore=0.0, lai_id=25.0),
     ),
     "thermal_layers_positive": RuleCaseSpec(
         reports=_run_in_memory(_ehc_paved_gap),

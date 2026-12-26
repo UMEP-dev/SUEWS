@@ -729,6 +729,10 @@ class StorageDrainParams(DataModelBase):
 
     @model_serializer(mode="wrap")
     def _dump_storage(self, handler, info):
+        if not isinstance(self, StorageDrainParams):
+            # Pydantic hands over whatever was assigned to the field, null too.
+            # The check of the field refuses it, once it has been written out.
+            return handler(self)
         if self.is_placeholder():
             # Preserve supplied metadata and nulls without emitting factory values.
             supplied = {

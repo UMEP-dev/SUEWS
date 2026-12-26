@@ -440,7 +440,7 @@ Rules on ``water``: :ref:`Initial snow state limits <validation-rule-snow-initia
    * - ``{paved,bldgs,evetr,dectr,grass,bsoil}.soilstore``
      - number: ``>= 0``
      - always
-     - :ref:`Initial soil water store <validation-rule-soilstore-initialisation>`
+     - :ref:`Soil water and leaf area in a saved state <validation-rule-saved-state-values>`, :ref:`Initial soil water store <validation-rule-soilstore-initialisation>`
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Initial soil water store <validation-rule-soilstore-initialisation>`
    * - ``{evetr,dectr,grass}.alb_id``
      - number: ``>= 0`` and ``<= 1`` (worked out)
@@ -450,7 +450,7 @@ Rules on ``water``: :ref:`Initial snow state limits <validation-rule-snow-initia
    * - ``{evetr,grass}.lai_id``
      - number: ``>= 0`` and ``<= 20``
      - always
-     - -
+     - :ref:`Soil water and leaf area in a saved state <validation-rule-saved-state-values>`
      - :ref:`Direct-beam albedo multipliers <validation-rule-spartacus-direct-albedo>`, :ref:`Smallest leaf area with a negative exponent <validation-rule-vegetation-lai-min-positive>`
    * - ``{evetr,dectr,grass}.gdd_id``
      - number
@@ -465,7 +465,7 @@ Rules on ``water``: :ref:`Initial snow state limits <validation-rule-snow-initia
    * - ``dectr.lai_id``
      - number: ``>= 0`` and ``<= 20``
      - always
-     - -
+     - :ref:`Soil water and leaf area in a saved state <validation-rule-saved-state-values>`
      - :ref:`Seasonal initial LAI and albedo <validation-rule-seasonal-lai-albedo>`, :ref:`Direct-beam albedo multipliers <validation-rule-spartacus-direct-albedo>`, :ref:`Smallest leaf area with a negative exponent <validation-rule-vegetation-lai-min-positive>`
    * - ``dectr.porosity_id``
      - number: ``>= 0`` and ``<= 1``

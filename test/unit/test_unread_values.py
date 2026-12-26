@@ -33,6 +33,7 @@ from supy.data_model.core.model import (
     SetpointMethod,
     StebbsPhysics,
 )
+from supy.data_model.core.read_when import IRRIGATION_WEEKDAYS
 from supy.data_model.core.site import (
     ArchetypeProperties,
     SiteProperties,
@@ -739,8 +740,6 @@ NOT_IN_THE_TABLE = {f"{COVER}.water.soil_field_capacity", *EMPTY_BLOCKS}
 
 # What the state table cannot tell from other values, and so refuses in these words.
 NO_PLACE = {
-    ("snow", "a day without hours"): "incomplete snowprof_24hr.working_day mapping",
-    ("land", "a day without hours"): "incomplete snowprof_24hr.working_day mapping",
     ("EHC", "only null temperatures"): "all-null initial_states temperature list",
     ("EHC", "only null heights"): "all-null vertical_layers.height list",
     ("EHC", "no layers"): "vertical_layers with nlayer=-1",
@@ -748,11 +747,6 @@ NO_PLACE = {
     ("EHC", "no depth"): "vertical_layers with ndepth=-1",
     ("EHC", "null depth"): "vertical_layers with ndepth=None",
     ("SPARTACUS", "only null fractions"): "all-null vertical_layers.veg_frac list",
-    ("emissions", "a day without hours"): "incomplete ahprof_24hr.working_day mapping",
-    (
-        "modelled water use",
-        "a day without hours",
-    ): "incomplete wuprofm_24hr.working_day mapping",
 }
 
 
@@ -766,11 +760,17 @@ NO_PLACE = {
 )
 def test_the_state_table_keeps_unread_values_too(scheme, kind):
     config = SUEWSConfig.from_df_state(_loaded(scheme, kind).to_df_state())
-    _assert_kept(config, scheme, kind, but_for=NOT_IN_THE_TABLE)
-    _assert_refused_once_read(config, scheme, UNREAD[scheme][kind][-1])
-    for path, value in UNREAD[scheme][kind][0].items():
+    edits, *_, words = UNREAD[scheme][kind]
+    empty = {path for path, value in edits.items() if value is NO_HOURS}
+    _assert_kept(config, scheme, kind, but_for=NOT_IN_THE_TABLE | empty)
+    if empty:  # a profile without any hour comes back as no profile
+        words = " ".join(path.rpartition(".")[2] for path in empty)
+    _assert_refused_once_read(config, scheme, words)
+    for path, value in edits.items():
         field = getattr(*_field(config, path))
-        if value is None and path in EMPTY_BLOCKS:
+        if path in empty:
+            assert field is None, path
+        elif value is None and path in EMPTY_BLOCKS:
             held = {name for name, v in field if _written(v) is not None}
             assert held == EMPTY_BLOCKS[path], path
         elif value is not ... and _bare(value) is None:
@@ -1822,6 +1822,24 @@ def test_profiles_in_the_state_table(block, name, emptied):
     assert _written(getattr(first, name))["working_day"] == _day(_1=None)
     assert _written(getattr(second, name)) == other[name]
     assert getattr(first, emptied) is None
+
+
+def test_each_site_says_itself_which_profiles_it_uses():
+    """The second site irrigates on no day, so there the state table takes days without hours."""
+    data = sample_with({**SCHEMES["a day of irrigation"][1]})
+    other = {**copy.deepcopy(data["sites"][0]), "name": "two", "gridiv": 2}
+    data["sites"].append(other)
+    irrigation = other["properties"]["irrigation"]
+    irrigation["daywat"] = dict.fromkeys(IRRIGATION_WEEKDAYS, 0.0)
+    irrigation["wuprofa_24hr"] = {"working_day": {}, "holiday": {}}
+    irrigation["wuprofm_24hr"] = {"working_day": _hours(0.5), "holiday": {}}
+
+    config = SUEWSConfig.from_dict(data)
+    first, second = SUEWSConfig.from_df_state(config.to_df_state()).sites
+    kept = config.sites[0].properties.irrigation.wuprofa_24hr
+    assert _written(first.properties.irrigation.wuprofa_24hr) == _written(kept)
+    assert second.properties.irrigation.wuprofa_24hr is None
+    assert second.properties.irrigation.wuprofm_24hr.holiday is None
 
 
 def test_a_switch_left_out_leaves_its_scheme_out():

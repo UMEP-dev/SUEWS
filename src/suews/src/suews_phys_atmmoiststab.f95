@@ -13,8 +13,11 @@ MODULE module_phys_atmmoiststab
       B71 => STABILITY_BUSINGER_HOEGSTROM, & ! Businger et al (1971) modifed  Hogstrom (1988)
       J12 => STABILITY_CHENG_BRUTSAERT ! Cheng and Brutsaert (2005)
    IMPLICIT NONE
-   PRIVATE :: invalid_stability_zl
+   PRIVATE :: invalid_stability_zl, blend_psi_G00, blend_phi_G00, psi_mom_P70
    REAL(KIND(1D0)), PARAMETER :: neut_limit = 1.E-4 !Limit for neutral stability
+   ! convective constants of Grachev et al. (2000), sect. 3.2 (p 504)
+   REAL(KIND(1D0)), PARAMETER, PRIVATE :: AM_G00 = 10 ! momentum
+   REAL(KIND(1D0)), PARAMETER, PRIVATE :: AH_G00 = 34 ! heat
    REAL(KIND(1D0)), PARAMETER :: k = 0.4 !Von Karman's contant
    REAL(KIND(1D0)), PARAMETER :: grav = 9.80665 !g - gravity - physics today august 1987
    ! Under-relaxation of (z-d)/L and w_f between outer surface-temperature passes
@@ -754,26 +757,22 @@ CONTAINS
    ! https://doi.org/10.1023/a:1002452529672
    ! !ONLY DEFINED FOR UNSTABLE CONDITIONS!
    ! used in J12 under unstable conditions
+   !
+   ! psi blends a near-neutral (Kansas) part and a convective part (eqn 18), and phi
+   ! follows from that psi by definition (eqn 15), so the two always agree.
+   ! The convective constants were found by matching a Kansas part with a coefficient of 16
+   ! (sect. 3.2), so that part is Paulson (1970), as in Jimenez et al. (2012), and not B71.
+   ! For heat it is the unstable branch of K75.
    FUNCTION psi_mom_G00(ZL) RESULT(psim)
       ! Grachev et al. (2000), eqn 18
-      ! determination of `am` see sect. 4.1 of G00
-      REAL(KIND(1D0)), PARAMETER :: am = 10
       REAL(KIND(1D0)) :: zl, psim
-      REAL(KIND(1D0)) :: psim_k
-      REAL(KIND(1D0)) :: psim_c
 
       IF (.NOT. ieee_is_finite(zL)) THEN
          psim = invalid_stability_zl('psi_mom_G00', 'non-finite z/L')
       ELSEIF (ABS(zL) <= neut_limit) THEN
          psim = 0
       ELSEIF (zL < -neut_limit) THEN
-         ! Kansas part:
-         psim_k = psi_mom_B71(ZL)
-         ! convective contribution:
-         psim_c = psi_conv(ZL, am)
-         ! zL weighted sum:
-         psim = DOT_PRODUCT([psim_k, psim_c], [1D0, zL**2])
-         psim = psim/SUM([1D0, zL**2])
+         psim = blend_psi_G00(zL, psi_mom_P70(zL), AM_G00)
       ELSE
          psim = invalid_stability_zl('psi_mom_G00', 'stable z/L > neut_limit outside unstable/neutral G00 domain')
       END IF
@@ -782,65 +781,30 @@ CONTAINS
 
    FUNCTION psi_heat_G00(ZL) RESULT(psih)
       ! Grachev et al. (2000), eqn 18
-      ! determination of `ah` see sect. 4.1 of G00
-      REAL(KIND(1D0)), PARAMETER :: ah = 34
-
       REAL(KIND(1D0)) :: zl, psih
-      REAL(KIND(1D0)) :: psih_k
-      REAL(KIND(1D0)) :: psih_c
 
       IF (.NOT. ieee_is_finite(zL)) THEN
          psih = invalid_stability_zl('psi_heat_G00', 'non-finite z/L')
       ELSEIF (ABS(zL) <= neut_limit) THEN
          psih = 0
       ELSEIF (zL < -neut_limit) THEN
-         ! Kansas part:
-         psih_k = psi_heat_B71(ZL)
-         ! convective contribution:
-         psih_c = psi_conv(ZL, ah)
-         ! zL weighted sum:
-         psih = DOT_PRODUCT([psih_k, psih_c], [1D0, zL**2])
-         psih = psih/SUM([1D0, zL**2])
+         psih = blend_psi_G00(zL, psi_heat_K75(zL), AH_G00)
       ELSE
          psih = invalid_stability_zl('psi_heat_G00', 'stable z/L > neut_limit outside unstable/neutral G00 domain')
       END IF
 
    END FUNCTION
 
-   ! NB: the formulation of phi(zL) below is "correct" by definition:
-   ! phi=1-zL*d(Psi)/d(zL)
-   ! which however shows strange numeric behaviour:
-   ! a jumpy transition from phih_K to phih_C and dives into a negative range at some point
-   ! thus it's NOT adopted here
-   ! instead the following formulations phi_m/phi_h similar to the weighted psi_hm are used:
-
    FUNCTION phi_mom_G00(ZL) RESULT(phim)
-      REAL(KIND(1D0)), PARAMETER :: am = 10
+      ! Grachev et al. (2000), eqn 15 applied to eqn 18
       REAL(KIND(1D0)) :: zl, phim
-      REAL(KIND(1D0)) :: phim_K ! Kansas part
-      ! REAL(KIND(1D0)):: psim_K ! Kansas part
-      REAL(KIND(1D0)) :: phim_C ! convective part
-      ! REAL(KIND(1D0)):: psim_C ! convective part
 
       IF (.NOT. ieee_is_finite(zL)) THEN
          phim = invalid_stability_zl('phi_mom_G00', 'non-finite z/L')
       ELSEIF (ABS(zL) <= neut_limit) THEN
          phim = 1
       ELSEIF (zL < -neut_limit) THEN
-         ! kansas
-         ! psim_K = psi_mom_B71(ZL)
-         phim_K = phi_mom_B71(ZL)
-
-         ! convective
-         ! psim_C = psi_conv(ZL, am)
-         phim_C = phi_conv(ZL, am)
-
-         ! by definition correct but not used due to bizzare numeric behaviour
-         ! phim = 1 - zL*dPsi_dzL_G00(zL, psim_K, phim_K, psim_C, phim_C)
-
-         ! weighted sum:
-         phim = DOT_PRODUCT([phim_k, phim_c], [1D0, zL**2])
-         phim = phim/SUM([1D0, zL**2])
+         phim = blend_phi_G00(zL, psi_mom_P70(zL), phi_mom_K75(zL), AM_G00)
       ELSE
          phim = invalid_stability_zl('phi_mom_G00', 'stable z/L > neut_limit outside unstable/neutral G00 domain')
       END IF
@@ -848,53 +812,77 @@ CONTAINS
    END FUNCTION
 
    FUNCTION phi_heat_G00(ZL) RESULT(phih)
-      REAL(KIND(1D0)), PARAMETER :: ah = 34
+      ! Grachev et al. (2000), eqn 15 applied to eqn 18
       REAL(KIND(1D0)) :: zl, phih
-      REAL(KIND(1D0)) :: phih_K ! Kansas part
-      ! REAL(KIND(1D0)):: psih_K ! Kansas part
-      REAL(KIND(1D0)) :: phih_C ! convective part
-      ! REAL(KIND(1D0)):: psih_C ! convective part
 
       IF (.NOT. ieee_is_finite(zL)) THEN
          phih = invalid_stability_zl('phi_heat_G00', 'non-finite z/L')
       ELSEIF (ABS(zL) <= neut_limit) THEN
          phih = 1
       ELSEIF (zL < -neut_limit) THEN
-         ! kansas
-         ! psih_K = psi_heat_B71(ZL)
-         phih_K = phi_heat_B71(ZL)
-
-         ! convective
-         ! psih_C = psi_conv(ZL, ah)
-         phih_C = phi_conv(ZL, ah)
-
-         phih = DOT_PRODUCT([phih_k, phih_c], [1D0, zL**2])
-         phih = phih/SUM([1D0, zL**2])
+         phih = blend_phi_G00(zL, psi_heat_K75(zL), phi_heat_K75(zL), AH_G00)
       ELSE
          phih = invalid_stability_zl('phi_heat_G00', 'stable z/L > neut_limit outside unstable/neutral G00 domain')
       END IF
 
    END FUNCTION
 
-   FUNCTION psi_conv(ZL, ax) RESULT(psiC)
-      ! Grachev et al. (2000), eqn 12
-      REAL(KIND(1D0)) :: zl, psiC, y, ax
+   FUNCTION blend_psi_G00(ZL, psi_k, ax) RESULT(psi)
+      ! Grachev et al. (2000), eqn 18: weights of 1 (Kansas part) and zL**2 (convective part)
+      REAL(KIND(1D0)), INTENT(IN) :: zl
+      REAL(KIND(1D0)), INTENT(IN) :: psi_k ! Kansas part
+      REAL(KIND(1D0)), INTENT(IN) :: ax ! convective constant
+      REAL(KIND(1D0)) :: psi
 
-      y = (1 - ax*zl)**(1/3.)
-      psiC = 3./2*LOG(y**2 + y + 1/3.) - SQRT(3.)*ATAN(2*y + 1/SQRT(3.)) + pi/SQRT(3.)
+      psi = (psi_k + zL**2*psi_conv(zL, ax))/(1 + zL**2)
+
+   END FUNCTION
+
+   FUNCTION blend_phi_G00(ZL, psi_k, phi_k, ax) RESULT(phi)
+      ! phi = 1 - zL*d(psi)/d(zL) (Grachev et al. 2000, eqn 15) of the psi in blend_psi_G00.
+      ! The second term comes from the weights changing with zL.
+      REAL(KIND(1D0)), INTENT(IN) :: zl
+      REAL(KIND(1D0)), INTENT(IN) :: psi_k, phi_k ! Kansas part
+      REAL(KIND(1D0)), INTENT(IN) :: ax ! convective constant
+      REAL(KIND(1D0)) :: phi
+
+      phi = (phi_k + zL**2*phi_conv(zL, ax))/(1 + zL**2) &
+            - 2*zL**2*(psi_conv(zL, ax) - psi_k)/(1 + zL**2)**2
+
+   END FUNCTION
+
+   FUNCTION psi_conv(ZL, ax) RESULT(psiC)
+      ! Grachev et al. (2000), eqn 12: integral form of phi_conv, 0 at zL = 0.
+      ! Two misprints to keep out of here: eqn 12 has a second LN in place of ATAN (compare
+      ! eqn 8 and the constant in eqn 13), and Jimenez et al. (2012, p 903) print the terms
+      ! as "y**2 + y + 1/3" and "2*y + 1/SQRT(3)", which gives 1.005 at zL = 0.
+      REAL(KIND(1D0)), INTENT(IN) :: zl, ax
+      REAL(KIND(1D0)) :: psiC, y
+      REAL(KIND(1D0)), PARAMETER :: SQRT3 = SQRT(3D0)
+
+      y = (1 - ax*zL)**(1/3D0)
+      psiC = 1.5D0*LOG((y**2 + y + 1)/3) - SQRT3*ATAN((2*y + 1)/SQRT3) + pi/SQRT3
 
    END FUNCTION
 
    FUNCTION phi_conv(ZL, ax) RESULT(phiC)
-      ! Grachev et al. (2000), eqn 15
-      REAL(KIND(1D0)) :: zl, phiC, ax, zL_dPsi_dzL
+      ! Grachev et al. (2000), eqn 11
+      REAL(KIND(1D0)), INTENT(IN) :: zl, ax
+      REAL(KIND(1D0)) :: phiC
 
-      ! zL*d(psi_conv)/d(zL); the derivative alone has zL in its denominator, which cancels here
-      zL_dPsi_dzL = (9 + 4*(-3 + SQRT(3.))*ax*zL - 9*(1 - ax*zL)**(1/3.))/ &
-                    (6.*(2 - 2*ax*zL + (1 - ax*zL)**(2/3.)))
+      phiC = (1 - ax*zL)**(-1/3D0)
 
-      ! phi=1-zL*d(Psi)/d(zL)
-      phiC = 1 - zL_dPsi_dzL
+   END FUNCTION
+
+   FUNCTION psi_mom_P70(ZL) RESULT(psim)
+      ! Paulson (1970): integral form of the unstable phi_mom_K75, (1 - 16*zL)**(-1/4).
+      ! psi_mom_K75 is an approximation of it (0.6*psi_heat_K75).
+      ! Taken from Jimenez et al. (2012), eqn 13.
+      REAL(KIND(1D0)), INTENT(IN) :: zl
+      REAL(KIND(1D0)) :: psim, x
+
+      x = (1 - 16*zL)**0.25D0
+      psim = 2*LOG((1 + x)/2) + LOG((1 + x**2)/2) - 2*ATAN(x) + pi/2
 
    END FUNCTION
 

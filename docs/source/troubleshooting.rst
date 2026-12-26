@@ -276,40 +276,53 @@ and the stability of the air no longer change (see
 :ref:`aerodynamic_resistance_limit` for the exact tests). If that has not
 happened after 59 passes, the run keeps the result of the last pass, goes on
 with the next timestep, and gives this warning. The heat fluxes and surface
-temperatures of such a timestep are unreliable. With EHC storage heat the
-timesteps after it can be affected too, because they start from the ground
-temperatures it leaves behind.
+temperatures of such a timestep are unreliable. With EHC, DyOHM or STEBBS
+storage heat the timesteps after it can be affected too, because they start from
+the ground or building temperatures it leaves behind.
 
 The log gives the number of timesteps for each grid at the end of the run. In
-Python, :attr:`~supy.SUEWSSimulation.kernel_warnings` lists them (if there are very
-many, the list is cut short and the log gives the full number):
+Python, :attr:`~supy.SUEWSSimulation.kernel_warnings` lists them:
 
 .. code-block:: python
 
+   output = sim.run()
    warnings = sim.kernel_warnings
    failed = warnings[warnings["message"].str.contains("did not converge")]
    print(failed[["grid", "datetime"]])
 
+Both can stop short in a run with hundreds of warnings of any kind; a further
+line in the log then gives the total. In that case, find the timesteps in the
+output instead:
+
+.. code-block:: python
+
+   iterations = output.df["debug"]["iter"]
+   print(iterations[iterations >= 60])
+
 If only a few timesteps are listed, leave them out when you compare the output
-with observations. If there are many, do not use the run before you have found
-the cause:
+with observations; with hourly output, leave out the whole hour. If there are
+many, do not use the run before you have found the cause:
 
 - **Very light wind.** The warning is most common when there is almost no wind.
-  Check the wind speed in the forcing for wrong units and for gaps that were
-  filled with zero or a very small number.
+  Check the forcing for gaps or calms that were filled with a very small wind
+  speed, such as 0.01 m |s^-1|, the smallest value that SUEWS accepts.
 - **Explicit EHC coupling.** If the configuration sets
   ``model.physics.ehc_surface_coupling: explicit``, try the default,
   ``implicit``. The results will differ somewhat, because implicit coupling
   also treats the indoor and deep-soil boundaries in another way (see
-  :ref:`outputs_ehc`).
-- **Starting temperatures.** With explicit coupling, warnings in the first
-  timesteps can come from roof and wall layers whose initial ``temperature`` is
-  far from the indoor temperature ``tin``. Choose layer temperatures that
+  :ref:`outputs_ehc`). With explicit coupling and SPARTACUS-Surface radiation,
+  many of the warnings concern only ``Ts_Bldgs``, the temperature of the
+  building surface as a whole, on which no heat flux depends.
+- **Starting temperatures.** With explicit coupling and SPARTACUS-Surface
+  radiation, warnings in the first timesteps can come from roof and wall layers
+  (``initial_states.roofs`` and ``initial_states.walls``) whose ``temperature``
+  is far from the indoor temperature ``tin``. Choose layer temperatures that
   change gradually from the outdoor to the indoor side, and leave the first
   days out of the analysis.
-- **Many buildings with OHM or STEBBS storage heat.** Where buildings cover
-  about 65 % of the site or more, many timesteps can fail in light wind. This
-  is a known fault. EHC storage heat converged at the sites where it was found.
+- **Many buildings with OHM, DyOHM or STEBBS storage heat.** Where buildings
+  cover about 65 % of the site or more, many timesteps can fail in light wind.
+  This is a known fault. EHC storage heat with its default ``implicit`` coupling
+  converged at the sites where it was found.
 
 If many timesteps remain, please report it with your configuration; see
 :ref:`troubleshooting_getting_help`.

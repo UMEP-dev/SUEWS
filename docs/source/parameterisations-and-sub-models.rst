@@ -52,6 +52,7 @@ Each surface, roof or wall then moves by the fraction :math:`1/(1+G)`, with
 
 wherever 30 % is more than 1.5 times this fraction.
 Here :math:`T_s` is the surface temperature in kelvin and :math:`\Gamma` is the additional heat flux into the material below, averaged over the timestep, for each degree that the surface is warmer; it is taken as zero for the NARP surface variant.
+With explicit EHC coupling and SPARTACUS-Surface radiation, the building surface as a whole keeps the step of 30 %, because its fluxes are those of its roofs and walls.
 The step changes how the solution is reached, not the equations that are solved.
 
 The outer iteration stops when the surface temperature changes by no more than 0.05 K between passes and, over the same pass, :math:`(z-d)/L` has changed by less than 0.005 and the free-convection velocity (below) by less than 0.005 m |s^-1|.
@@ -60,7 +61,7 @@ EHC with its default implicit coupling uses a tighter temperature limit of 0.01 
 The temperature test alone can pass while the relaxed stability is still moving, which leaves :math:`r_a` alternating from one timestep to the next.
 The iteration also goes on while the solved :math:`\zeta^{*}_n` and the relaxed :math:`\zeta_n` have opposite signs and :math:`\zeta^{*}_n` differs from :math:`\zeta_{n-1}` by more than 0.01, because the resistance would then belong to the wrong side of neutral for the heat flux.
 A timestep that reaches the limit of 59 passes without meeting all tests carries the warning that its surface temperature iteration did not converge; see :ref:`troubleshooting_not_converged`.
-The factor can still become small enough to end the iteration on these tests without reaching a fixed point, for example where the solved value jumps to the stable clip.
+The factor :math:`\alpha_n` can still become small enough to end the iteration on these tests without reaching a fixed point, for example where the solved value jumps to the stable clip.
 Passing these tests does not establish a vanishing unrelaxed stability residual or bound differences from the unrelaxed model.
 After the loop, any required flux-sign reconciliation uses the unrelaxed solve and recomputes its dependent scales.
 

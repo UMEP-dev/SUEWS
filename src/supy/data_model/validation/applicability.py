@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from pydantic import ValidationError
 
 from ..core.field_errors import InvalidFieldValue
+from ..core.field_names import raw_reader_renames
 from ..core.model import (
     DEPRECATED_STEBBS_SWITCHES,
     REQUIRED_PHYSICS_OPTIONS,
@@ -513,6 +514,26 @@ def _check_stebbs_enabled_entry(raw_entry: Any) -> InvalidFieldValue | None:
     return None
 
 
+def _read_old_names(physics: dict[str, Any]) -> None:
+    """Give *physics* each option that it holds under an old name its name of today.
+
+    The model check reports the old name. Its value is still what the file asks
+    for, so what else is needed follows from it and not from the default. A
+    value that the option does not take says nothing, and the default stands.
+    """
+    sources = compile_activation_graph().sources
+    for old, name in raw_reader_renames("ModelPhysics").items():
+        if old not in physics or name in physics:
+            continue
+        path = f"model.physics.{name}"
+        if (
+            read_stebbs_master({name: physics[old]}).shape == "legacy_scalar"
+            if name == "stebbs"
+            else path in sources and read_source(path, physics[old]) is not REFUSED
+        ):
+            physics[name] = physics[old]
+
+
 def _prepare_read_doc(
     working: Mapping[str, Any],
 ) -> tuple[dict[str, Any], bool]:
@@ -525,6 +546,7 @@ def _prepare_read_doc(
         read_doc["model"] = {"physics": REFUSED}
     elif section.mapping is not None:
         physics = read_doc["model"]["physics"]
+        _read_old_names(physics)
         master = read_stebbs_master(physics)
         if master.shape == "legacy_scalar":
             physics["stebbs"] = {"enabled": master.code != 0}

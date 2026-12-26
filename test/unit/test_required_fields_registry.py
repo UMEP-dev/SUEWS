@@ -68,8 +68,6 @@ from supy.data_model.validation.required_fields import (
     EVERGREEN_REQUIRED_PROVIDED_FAI,
     FACET_SOIL_REQUIRED,
     HEAT_METABOLISM_SCALARS,
-    IRRIGATION_MODELLED_REQUIRED_FIELDS,
-    IRRIGATION_WATER_USE_REQUIRED_FIELDS,
     LAI_CALCULATED_ONLY_REQUIRED,
     LAI_POWER_REQUIRED,
     LAI_REQUIRED,
@@ -128,10 +126,7 @@ RULE_FIELDS_BY_MODEL = {
     "OHMCoefficients": OHM_COEF_TERMS,
     "SnowParams": SNOW_ACTIVE_REQUIRED_FIELDS,
     "StorageDrainParams": DRAINAGE_COEFFICIENTS_REQUIRED,
-    "IrrigationParams": (
-        *IRRIGATION_MODELLED_REQUIRED_FIELDS,
-        *IRRIGATION_WATER_USE_REQUIRED_FIELDS,
-    ),
+    "IrrigationParams": ("h_maintain", "internalwateruse_h"),
     "CO2Params": (
         *CO2_ONLY_SCALARS,
         CO2_TRAFFIC_TYPE_SCALAR,

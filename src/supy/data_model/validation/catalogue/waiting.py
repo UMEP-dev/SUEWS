@@ -24,6 +24,7 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, S
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from ...core.field_names import spellings_of
 from ..read_conditions import compile_activation_graph
 from ..required_fields import WATER_USE_MODELLED, WATER_USE_OBSERVED
 from ..rules.hard_invariants import resolve_water_use_code
@@ -55,6 +56,12 @@ def _at_site(site: SiteView, paths: Iterable[str]) -> tuple[str, ...]:
         for path in paths
         if path not in _LABELS
     )
+
+
+def _spellings(path: str) -> tuple[str, ...]:
+    """Return *path* with each name that its field has had."""
+    block, _, field = path.rpartition(".")
+    return tuple(f"{block}.{name}" for name in spellings_of(None, field))
 
 
 def per_site(
@@ -152,6 +159,7 @@ def what_decides(
     *,
     apart_from: Collection[str] = (),
     reported: Callable[[SiteView, str], bool] | None = None,
+    usable: Iterable[str] = (),
 ) -> Callable[[TypedConfigView], Iterator[Part]]:
     """Wait for what decides whether the values of *needs* are needed.
 
@@ -161,13 +169,16 @@ def what_decides(
         Fields that say in the data model when the run needs them. Each way in
         which one can be needed is a part, so a wrong option holds back only the
         values that it decides about. Where some options rule a way out, only
-        they are waited for.
+        they are waited for, and where some already ask for a value, only those.
     apart_from : Collection of str
         Options whose needs another rule reports.
     reported : Callable, optional
         Takes a site and one of *needs*, and says whether the rule would report
         the value there if the run needs it. If not, nothing is waited for on
         its account.
+    usable : Iterable of str
+        Fields whose number the rule judges once the model takes it. Each is a
+        part too, and ``context.is_refused`` says whether it is held back.
 
     Returns
     -------
@@ -176,11 +187,16 @@ def what_decides(
         ``waits_for`` out has it already.
     """
     needs = tuple(needs)
+    themselves = tuple((path, _spellings(path)) for path in usable)
 
     def ways(site: SiteView, view: TypedConfigView) -> Iterable[Part]:
         asked = (path for path in needs if reported is None or reported(site, path))
-        found = compile_activation_graph().needed_by(*asked, options=view.raw)
-        return ((way, by) for way, by in found.items() if not set(by) & set(apart_from))
+        found = compile_activation_graph().needed_by(
+            *(path.replace(_ANY_SITE, f"sites[{site.index}].", 1) for path in asked),
+            options=view.raw,
+            apart_from=apart_from,
+        )
+        return (*found.items(), *themselves)
 
     return per_site(ways)
 

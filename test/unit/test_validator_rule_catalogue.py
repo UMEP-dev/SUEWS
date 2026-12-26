@@ -190,9 +190,13 @@ def _matches(issue: Any, severity: str, code: str) -> bool:
 
 
 def _has_read_condition_or_guard(rule_id: str, meta: RuleMetadata) -> bool:
-    """Return True when *rule_id* is gated by schema read conditions or a guard."""
+    """Return True when *rule_id* is gated by schema read conditions or a guard.
+
+    A rule of which some value is needed whatever the options says so.
+    """
+    always_needs = meta.needs and meta.when_description.startswith("always")
     return bool(
-        meta.is_conditional
+        (meta.is_conditional and not always_needs)
         or rule_id in _START_DATE_PLANNER_RULES
         or meta.level == "run_ready"
     )

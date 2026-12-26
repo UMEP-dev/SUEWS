@@ -256,6 +256,29 @@ def test_only_the_options_that_rule_a_way_out_decide_about_it():
     assert [*needed_by("x", options=Root(a=True)).values()] == [("a", "b")]
 
 
+def test_where_one_way_is_met_only_its_values_decide():
+    class Root(BaseModel):
+        a: bool | None = None
+        b: float = 0.0
+        c: float = 0.0
+        x: float = Field(
+            default=0.0,
+            json_schema_extra={
+                "read_when": read_when(is_in("a", True), is_in("b", 1.0), gt("c", 0.0))
+            },
+        )
+
+    needed_by = _compile(Root).needed_by
+    assert needed_by("x", options=Root(b=1.0)) == {"b": ("b",)}
+    # A number above a limit can still be refused, and then another way may hold.
+    waits = {"a": ("a",), "b": ("b",), "c": ("c",)}
+    assert needed_by("x", options=Root(c=5.0)) == waits
+    assert needed_by("x", options=Root(b=1.0), apart_from=["b"]) == {
+        "a": ("a",),
+        "c": ("c",),
+    }
+
+
 def test_sum_and_bounds_are_compared_as_declared():
     graph = compile_activation_graph()
     cond = graph.condition("sites.*.properties.n_buildings")

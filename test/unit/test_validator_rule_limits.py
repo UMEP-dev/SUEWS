@@ -177,7 +177,6 @@ CHANGED: dict[str, tuple[str, dict[str, Any]]] = {
             "land_cover.<surface>.sfr": 0.0,
         },
     ),
-    "no_storage_heat": ("observed", {"model.physics.storage_heat": None}),
     "no_runoff_share": (
         "observed",
         {
@@ -948,17 +947,17 @@ LIMITS: dict[tuple[str, str, str], dict[str, str]] = {
         "building_archetype.profile_setpoint_temperature_cooling_air.<day>.{1,144}": "(15, inf)",
     },
     ("site_required_scheme_fields", "field.needed_by_scheme", "no_runoff_share"): {
-        "land_cover.water.sfr": "(-inf, 1.0000000116860974e-07]",
+        "land_cover.water.sfr": "(-inf, 1.0000000116860974e-07] or (1, inf)",
     },
     ("site_required_scheme_fields", "field.needed_by_scheme", "water_without_pipes"): {
-        "land_cover.<land>.sfr": "(-inf, 0]",
+        "land_cover.<land>.sfr": "(-inf, 0] or (1, inf)",
     },
     (
         "site_required_scheme_fields",
         "field.needed_by_scheme",
         "water_without_runoff_share",
     ): {
-        "land_cover.<land>.sfr": "(-inf, 0]",
+        "land_cover.<land>.sfr": "(-inf, 0] or (1, inf)",
     },
     ("site_scheme_scalars_present", "value.out_of_range", "dyohm_stebbs"): {
         "h_std": "[0, inf)",
@@ -967,27 +966,24 @@ LIMITS: dict[tuple[str, str, str], dict[str, str]] = {
     },
     ("site_scheme_scalars_present", "value.out_of_range", "no_canopy_on_buildings"): {
         "land_cover.bldgs.sfr": "(-inf, 0.10000000149011612] or [0.6800000071525574, inf)",
-        "land_cover.{evetr,dectr}.sfr": "(-inf, 0.10000000149011612]",
-    },
-    ("site_scheme_scalars_present", "value.out_of_range", "no_storage_heat"): {
-        "lambda_c": "[0, inf)",
+        "land_cover.{evetr,dectr}.sfr": "(-inf, 0.10000000149011612] or (1, inf)",
     },
     ("site_scheme_scalars_present", "value.out_of_range", "observed"): {
         "{z0m_in,zdm_in,pipecapacity}": "(0, inf)",
         "runofftowater": "[0, 1]",
     },
     ("site_scheme_scalars_present", "value.out_of_range", "runoff_share_of_two"): {
-        "land_cover.water.sfr": "(-inf, 1.0000000116860974e-07]",
+        "land_cover.water.sfr": "(-inf, 1.0000000116860974e-07] or (1, inf)",
     },
     ("site_scheme_scalars_present", "value.out_of_range", "water_without_pipes"): {
-        "land_cover.<land>.sfr": "(-inf, 0]",
+        "land_cover.<land>.sfr": "(-inf, 0] or (1, inf)",
     },
     (
         "site_scheme_scalars_present",
         "value.out_of_range",
         "water_without_runoff_share",
     ): {
-        "land_cover.<land>.sfr": "(-inf, 0]",
+        "land_cover.<land>.sfr": "(-inf, 0] or (1, inf)",
     },
     ("snow_block_present", "field.needed_by_scheme", "water_without_snow_profile"): {
         "land_cover.<land>.sfr": "(-inf, 0]",

@@ -334,6 +334,25 @@ CASES: dict[
         ],
         _held(f"{WATER}.faut", "irrigation_engine_inputs_present"),
     ),
+    "irrigation of a wrong type": (
+        (OBSERVED_WATER, _set(WATER, [])),
+        [],
+        _held(WATER, "irrigation_engine_inputs_present"),
+    ),
+    "a weekday in the second site": (
+        (
+            _second_site,
+            _set(f"{WATER}.daywat.tuesday", 1),
+            _set(f"sites[1].properties.{WATER}.daywat.monday", "bad"),
+            _set(f"sites[1].properties.{WATER}.h_maintain", None),
+        ),
+        [],
+        _held(
+            f"sites[1].properties.{WATER}.daywat.monday",
+            "hourly_profile_complete",
+            "irrigation_engine_inputs_present",
+        ),
+    ),
     "a weekday that observed water leaves unread": (
         (
             OBSERVED_WATER,
@@ -648,6 +667,180 @@ def test_an_invalid_field_holds_back_only_what_reads_it(case: str) -> None:
         )
         assert records[rule_id]["issue_count"] == len(own), rule_id
         assert records[rule_id]["blocks"] == refuses, rule_id
+
+
+#: Changes, the values that a rule for the site reports, and what its rules wait for.
+BAD_ROUGHNESS = _set("model.physics.roughness_sublayer", "bad")
+MISSING, UNUSABLE = "site_required_scheme_fields", "site_scheme_scalars_present"
+SITE_VALUES: dict[str, tuple[list[Change], set[tuple[str, str]], dict[str, str]]] = {
+    "a roughness option": (
+        [
+            BAD_ROUGHNESS,
+            _set("model.physics.roughness_length_momentum", "variable"),
+            _set("alt", None),
+            _set("z0m_in", None),
+            _set("pipecapacity", None),
+        ],
+        {(MISSING, "alt"), (MISSING, "pipecapacity")},
+        dict.fromkeys((MISSING, UNUSABLE), "model.physics.roughness_sublayer"),
+    ),
+    "a roughness option beside a fixed roughness length": (
+        [
+            BAD_ROUGHNESS,
+            _set("model.physics.roughness_length_momentum", "fixed"),
+            _set("z0m_in", None),
+        ],
+        {(MISSING, "z0m_in")},
+        # The number of buildings still waits.
+        {UNUSABLE: "model.physics.roughness_sublayer"},
+    ),
+    "one fraction of several": (
+        [LARGE_FRACTION, _set("pipecapacity", None)],
+        {(MISSING, "pipecapacity")},
+        dict.fromkeys((MISSING, UNUSABLE), f"{PAVED}.sfr"),
+    ),
+    "a number that the model refuses": (
+        [_set("z0m_in", 0), _set("h_std", -1)],
+        {(UNUSABLE, "h_std")},
+        {UNUSABLE: "z0m_in"},
+    ),
+}
+
+
+@pytest.mark.parametrize("case", SITE_VALUES)
+def test_a_value_of_the_site_waits_for_what_decides_about_it(case: str) -> None:
+    changes, errors, held = SITE_VALUES[case]
+    report = validate_config(_sample(*changes), forcing="off")
+
+    assert _found(report, {MISSING, UNUSABLE}) == errors
+    blocked = {
+        record["rule_id"]: record["blocked_by"]
+        for record in report.rule_evaluations
+        if record["rule_id"] in {MISSING, UNUSABLE} and record["status"] == "blocked"
+    }
+    assert blocked == {rule_id: [_at(path)] for rule_id, path in held.items()}
+
+
+def _found(report: Any, rule_ids: set[str]) -> set[tuple[str, str]]:
+    """Return the rule and the field of each error that one of *rule_ids* found."""
+    return {
+        (rule_id, issue.yaml_path.removeprefix("sites[0].properties."))
+        for issue in report.errors
+        for rule_id in (issue.rule_id, *issue.also_reported_by)
+        if rule_id in rule_ids
+    }
+
+
+IRRIGATION = "irrigation_engine_inputs_present"
+#: An option under an old name, values to leave out, and those that are missed.
+OLD_NAMES: dict[str, tuple[str, str, str, dict[str, Any], set[tuple[str, str]]]] = {
+    "water use observed": (
+        "water_use",
+        "waterusemethod",
+        "observed",
+        {
+            f"{WATER}.daywat.tuesday": 1,
+            f"{WATER}.h_maintain": None,
+            f"{WATER}.internalwateruse_h": None,
+        },
+        {(IRRIGATION, f"{WATER}.internalwateruse_h")},
+    ),
+    "a fixed roughness length": (
+        "roughness_length_momentum",
+        "roughlenmommethod",
+        "fixed",
+        {"model.physics.roughness_sublayer": "hf08", "z0m_in": None},
+        {(MISSING, "z0m_in")},
+    ),
+    "no roughness sublayer": (
+        "roughness_sublayer",
+        "rslmethod",
+        "most",
+        {"model.physics.roughness_length_momentum": "fixed", "n_buildings": None},
+        set(),
+    ),
+    "STEBBS": (
+        "stebbs",
+        "stebbsmethod",
+        1,
+        {"temperature_air_annual_mean": None},
+        {(UNUSABLE, "temperature_air_annual_mean")},
+    ),
+    "an option that is not known": (
+        "roughness_sublayer",
+        "rslmethod",
+        "bad",
+        {"model.physics.roughness_length_momentum": "variable", "z0m_in": None},
+        # As if the option was left out.
+        {(MISSING, "z0m_in")},
+    ),
+}
+
+
+@pytest.mark.parametrize("case", OLD_NAMES)
+def test_an_option_under_its_old_name_still_says_what_is_needed(case: str) -> None:
+    """The old name is an error, but the default is not what the file asks for."""
+    name, old, option, values, missed = OLD_NAMES[case]
+    config = _sample(
+        _set(f"model.physics.{name}", ...),
+        _set(f"model.physics.{old}", option),
+        *(_set(path, value) for path, value in values.items()),
+    )
+    report = validate_config(config, forcing="off")
+
+    assert _found(report, {MISSING, UNUSABLE, IRRIGATION}) == missed
+    assert f"model.physics.{old}" in {issue.yaml_path for issue in report.errors}
+
+
+def test_an_option_written_as_a_code_does_not_say_what_is_needed() -> None:
+    config = _sample(
+        _set("model.physics.water_use", 0),
+        _set(f"{WATER}.daywat.friday", {"value": None}),
+    )
+    report = validate_config(config, forcing="off")
+
+    assert not _found(report, {"active_scheme_nulls"})
+    held = {
+        record["rule_id"]: record.get("blocked_by")
+        for record in report.rule_evaluations
+    }
+    assert held["active_scheme_nulls"] == ["model.physics.water_use"]
+
+
+#: Changes with one wrong value each, and the rules that leave it to another check.
+LEFT_TO_OTHERS: dict[str, tuple[list[Change], str]] = {
+    "a number of the second site": (
+        [
+            _set("model.physics.roughness_length_momentum", "fixed"),
+            _set("sites[1].properties.z0m_in", 0.0),
+        ],
+        UNUSABLE,
+    ),
+    "an irrigated share under observed water use": (
+        [
+            _set("model.physics.water_use", "observed"),
+            _set(f"{GRASS}.irrigation_fraction", None),
+        ],
+        IRRIGATION,
+    ),
+    "an irrigated share under its old name": (
+        [
+            _set(f"{WATER}.daywat.tuesday", 1),
+            _set(f"{GRASS}.irrigation_fraction", ...),
+            _set(f"{GRASS}.irrfrac", None),
+        ],
+        IRRIGATION,
+    ),
+}
+
+
+@pytest.mark.parametrize("case", LEFT_TO_OTHERS)
+def test_a_value_that_another_check_refuses_is_reported_once(case: str) -> None:
+    changes, rule_id = LEFT_TO_OTHERS[case]
+    report = validate_config(_sample(_second_site, *changes), forcing="off")
+
+    assert report.errors
+    assert not _found(report, {rule_id})
 
 
 @pytest.mark.parametrize(

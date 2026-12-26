@@ -589,7 +589,7 @@ class ActivationGraph:
         return _evaluate(condition, config, list(segments))
 
     def needed_by(
-        self, *paths: str, options: Any = None
+        self, *paths: str, options: Any = None, apart_from: Collection[str] = ()
     ) -> dict[str, tuple[str, ...]]:
         """Return what decides each way in which the fields at *paths* are needed.
 
@@ -598,15 +598,27 @@ class ActivationGraph:
         its label, and holds the paths of the values that decide it. Fields with
         the same label share a way, also where they name different options.
         *options* is a configuration as for :meth:`is_read`. Where some of its
-        options rule a way out for a field, only they decide.
+        options rule a way out for a field, only they decide. Where the values
+        that a way names are all there, only this way is left, and it hangs on
+        those values. Ways that a value in *apart_from* has a part in are left
+        out.
         """
         found: dict[str, set[str]] = {}
         for path in paths:
-            for way in self.nodes[pattern_of(path)].presence_condition:
-                by = options is not None and _options_that_exclude(way, options)
-                found.setdefault(_way_label(way), set()).update(
-                    by or _sources_of((way,))
-                )
+            segments, pattern = _parse_path(path)
+            ways = [
+                way
+                for way in self.nodes[pattern].presence_condition
+                if _sources_of((way,)).isdisjoint(apart_from)
+            ]
+            met = options is not None and [
+                way for way in ways if _options_ask_for(way, options, segments)
+            ]
+            for way in met or ways:
+                by = _sources_of((way,))
+                if options is not None and not met:
+                    by = _options_that_exclude(way, options) or by
+                found.setdefault(_way_label(way), set()).update(by)
         return {label: tuple(sorted(by)) for label, by in found.items()}
 
 
@@ -779,6 +791,15 @@ def _options_that_exclude(way: Conjunction, config: Any) -> set[str]:
         and _atom_holds(atom, config, []) is False
         for path in atom.paths
     }
+
+
+def _options_ask_for(way: Conjunction, config: Any, segments: list[str]) -> bool:
+    """Return whether *way* asks for named values alone, and *config* has them all.
+
+    A number above a limit does not count: it can be too large for its field,
+    and then another way may be the one that holds.
+    """
+    return all(atom.op == "in" and _atom_holds(atom, config, segments) for atom in way)
 
 
 def _check_wildcards(nodes: dict[str, FieldNode]) -> None:

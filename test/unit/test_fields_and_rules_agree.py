@@ -119,8 +119,6 @@ def _all_configurations() -> dict[str, dict[str, Any]]:
     """Return the configurations of the other tests and those of ``OPTIONS``."""
     known = _configurations()
     configs = {name: known[name] for name in {*SCHEMES, *CHANGED}}
-    # Without a storage heat method nothing says which values are needed.
-    del configs["no_storage_heat"]
     for option, (base, changes, field, codes) in OPTIONS.items():
         for code in codes:
             config = edit(deepcopy(known[base]), changes)

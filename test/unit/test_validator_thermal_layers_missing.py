@@ -199,18 +199,12 @@ def test_each_site_is_checked() -> None:
 
 
 @pytest.mark.parametrize(
-    ("scheme", "status"),
-    [
-        (DYOHM, "completed"),
-        (DYOHM_BUILDING, "completed"),
-        (STEBBS, "completed"),
-        (EHC, "completed"),
-        ({}, "not_applicable"),
-    ],
+    "scheme",
+    [DYOHM, DYOHM_BUILDING, STEBBS, EHC, {}],
     ids=["dyohm", "dyohm_building", "stebbs", "ehc", "ohm"],
 )
-def test_the_rule_is_recorded_as_checked_where_the_scheme_reads_layers(
-    scheme: dict[str, Any], status: str
+def test_the_rule_is_recorded_as_checked_with_every_storage_heat_scheme(
+    scheme: dict[str, Any],
 ) -> None:
     report = validate_config(sample_with(scheme), mode="dev", forcing="off")
 
@@ -219,7 +213,7 @@ def test_the_rule_is_recorded_as_checked_where_the_scheme_reads_layers(
         for row in report.rule_evaluations
         if row["rule_id"] == "ehc_facet_inputs_present"
     ]
-    assert record["status"] == status
+    assert record["status"] == "completed"
 
 
 @pytest.mark.parametrize("scheme", [DYOHM, STEBBS], ids=["dyohm", "stebbs"])

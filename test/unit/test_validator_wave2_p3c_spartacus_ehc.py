@@ -423,6 +423,35 @@ def test_wrong_layer_dimension_is_reported_once(active, kind):
     assert "expected" in abc_hits[0].message.lower() or "length" in abc_hits[0].message.lower()
 
 
+MODEL = "pydantic_model"
+NARP = {NET: {"narp": {"ldown": "air"}}}
+SOIL = "sites[0].properties.vertical_layers.roofs[{}].soil_store_capacity"
+COUNT = "sites[0].properties.vertical_layers.nlayer"
+GRASS_K = "sites[0].properties.land_cover.grass.thermal_layers.k"
+GRASS_T = "sites[0].initial_states.grass.temperature"
+ROOF_T = "sites[0].initial_states.roofs[1].temperature"
+
+
+@pytest.mark.parametrize(
+    ("changes", "reported"),
+    [
+        # A value that the model check refuses is left to it.
+        ({GRASS_K: "x"}, {(MODEL, GRASS_K)}),
+        ({GRASS_T: [1.0, 2.0, "x", 4.0, 5.0]}, {(MODEL, GRASS_T), (MODEL, f"{GRASS_T}[2]")}),
+        # It holds back the same value of the other roofs.
+        ({SOIL.format(0): "x", SOIL.format(1): None}, {(MODEL, SOIL.format(0))}),
+        # Without a layer count nothing says how many soil stores a roof needs.
+        ({COUNT: "x", SOIL.format(0): None}, {(DIM, COUNT)}),
+        # EHC checks a supplied list of a roof that it does not resolve.
+        ({**NARP, ROOF_T: "x"}, {(EHC, ROOF_T), (MODEL, ROOF_T)}),
+    ],
+    ids=["layers", "one_temperature", "soil", "count", "unresolved_roof"],
+)
+def test_which_check_reports_a_wrong_thermal_input(active, changes, reported):
+    issues = validate_config(edit(deepcopy(active), changes), forcing="off").errors
+    assert {(issue.rule_id, issue.yaml_path) for issue in issues} == reported
+
+
 @pytest.mark.parametrize("sites", [1, 2])
 def test_an_unused_inner_temperature_left_empty_survives_the_state_table(active, sites):
     # The second site keeps its value, so the column of the first one holds NaN.

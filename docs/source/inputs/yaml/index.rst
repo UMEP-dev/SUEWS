@@ -287,7 +287,7 @@ Urban Site Configuration
 Tips for Success
 ----------------
 
-1. **Start with the sample**: Always begin with the ``sample_config.yml`` written by ``suews init`` and modify it; configs that omit physics-required blocks (``conductance``, per-surface ``lai``, tree ``fai_*``/``height_*``, ``bldgs.bldgh``/``faibldg``) or omit applicable destinations inside a supplied active-surface (``sfr > 0``) ``waterdist`` block raise a :class:`ValueError` at load time.
+1. **Start with the sample**: Always begin with the ``sample_config.yml`` written by ``suews init`` and modify it. A config that lacks a value the physics needs raises a :class:`ValueError` at load time. Most of these values are needed only where the surface has an area (``sfr > 0``): ``conductance`` on a site with trees or grass, ``lai`` for each of these surfaces, ``fai_*`` and ``height_*`` for trees, and ``bldgh`` and ``faibldg`` for buildings. A ``waterdist`` block of a surface with an area must name all its applicable destinations.
 2. **Validate early**: Run validation before long simulations
 3. **Check the report**: Understand what the validator changed
 4. **Use meaningful names**: Help yourself remember what each simulation is for

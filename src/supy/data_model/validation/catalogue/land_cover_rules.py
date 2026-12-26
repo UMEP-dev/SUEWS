@@ -980,7 +980,7 @@ def validate_drainage_equation(context) -> list[ValidationResult]:
         *property_paths("land_cover.<vegetated>.sfr"),
     ),
     judges_together=property_paths(
-        "land_cover.<vegetated>.lai.{base_temperature,gdd_full,lai_max,lai_min}",
+        "land_cover.<vegetated>.lai.{lai_max,lai_min}",
     ),
     depends_on=("land_cover",),
     when=_when_active_vegetation,
@@ -989,11 +989,10 @@ def validate_drainage_equation(context) -> list[ValidationResult]:
     codes=("value.wrong_order",),
 )
 def check_land_cover_lai_ranges(context) -> list[ValidationResult]:
-    """Warn about inconsistent LAI parameters on vegetated surfaces.
+    """Warn when the smallest leaf area is above the largest.
 
     For each evergreen-tree, deciduous-tree or grass surface not switched
-    off (``sfr`` not zero), warns when ``lai_min`` exceeds ``lai_max`` or
-    ``base_temperature`` exceeds ``gdd_full``.
+    off (``sfr`` not zero), warns when ``lai_min`` exceeds ``lai_max``.
 
     Parameters
     ----------
@@ -1035,8 +1034,6 @@ def check_land_cover_lai_ranges(context) -> list[ValidationResult]:
                     lai, "lai_min", default=LAIParams.model_fields["lai_min"].default
                 ).for_kernel(),
                 lai_max=read_field(lai, "lai_max").for_kernel(),
-                base_temperature=read_field(lai, "base_temperature").for_kernel(),
-                gdd_full=read_field(lai, "gdd_full").for_kernel(),
             ):
                 results.append(
                     ValidationResult(
@@ -1046,9 +1043,7 @@ def check_land_cover_lai_ranges(context) -> list[ValidationResult]:
                         site_index=site.index,
                         site_gridid=site.model_gridiv,
                         message=msg,
-                        suggested_value=(
-                            "Set lai_min <= lai_max and base_temperature <= gdd_full"
-                        ),
+                        suggested_value="Set lai_min <= lai_max",
                         code="value.wrong_order",
                     )
                 )

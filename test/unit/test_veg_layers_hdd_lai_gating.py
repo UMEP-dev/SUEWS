@@ -11,8 +11,8 @@ gh#2309 Wave E3, three gaps:
 - ``initial_states.hdd_id`` given as a list shorter than twelve was replaced by
   the defaults, so every slot started from zero. It is now refused with its
   path;
-- ``{value: null}`` on ``lai.base_temperature``, ``lai.gdd_full`` or
-  ``lai.lai_max`` raised a raw ``TypeError`` in the LAI range check, reported
+- ``{value: null}`` on ``lai.base_temperature`` or ``lai.lai_max`` raised a
+  raw ``TypeError`` in the LAI range check, reported
   as "suspected schema drift" with no field path. The range check now skips a
   value it cannot compare, so the active-scheme checks report the field; under
   observed LAI the GDD thresholds are not read and the null is accepted.
@@ -273,7 +273,7 @@ def test_omitted_hdd_id_starts_from_zero(anchors):
 
 
 @pytest.mark.parametrize("anchor", MODELLED_LAI)
-@pytest.mark.parametrize("field_name", ["base_temperature", "gdd_full", "lai_max"])
+@pytest.mark.parametrize("field_name", ["base_temperature", "lai_max"])
 def test_modelled_lai_wrapped_null_rejected_with_path(anchors, anchor, field_name):
     data = _with_lai(anchors, anchor, "grass", field_name, {"value": None})
     with pytest.raises(ValueError) as excinfo:
@@ -281,6 +281,16 @@ def test_modelled_lai_wrapped_null_rejected_with_path(anchors, anchor, field_nam
     message = str(excinfo.value)
     assert "schema drift" not in message
     assert field_name in message
+
+
+@pytest.mark.parametrize("anchor", MODELLED_LAI)
+@pytest.mark.parametrize("field_name", ["gdd_full", "sdd_full"])
+def test_modelled_lai_accepts_wrapped_null_season_total(anchors, anchor, field_name):
+    """The fixed growing seasons read neither total (gh#3363)."""
+    data = _with_lai(anchors, anchor, "grass", field_name, {"value": None})
+    config = SUEWSConfig.from_dict(data)
+    config.validate_for_engine()
+    assert not config.to_df_state().empty
 
 
 @pytest.mark.parametrize("surface", VEGETATED)
@@ -330,9 +340,11 @@ def test_observed_lai_rejects_wrapped_null_lai_max(anchors):
             id="hdd-id",
         ),
         pytest.param(
-            lambda a: _with_lai(a, BASELINE, "dectr", "gdd_full", {"value": None}),
-            "gdd_full",
-            id="lai-gdd-full",
+            lambda a: _with_lai(
+                a, BASELINE, "dectr", "base_temperature", {"value": None}
+            ),
+            "base_temperature",
+            id="lai-base-temperature",
         ),
     ],
 )

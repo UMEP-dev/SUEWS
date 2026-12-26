@@ -46,7 +46,7 @@ _FACET = (
 OWNERS = {
     hydro.StorageDrainParams: ["drain_eq", "drain_coef_1", "drain_coef_2"],
     hydro.WaterDistribution: ["to_*"],
-    site.LAIParams: ["lai_min", "lai_max", "base_temperature", "gdd_full"],
+    site.LAIParams: ["lai_min", "lai_max"],
     site.DectrProperties: [
         "sfr",
         "soil_depth",

@@ -1166,7 +1166,7 @@ def _null_fraction_surfaces(props: Mapping[str, Any]) -> list[str]:
     if not land_cover:
         return []
     found: list[str] = []
-    for name in LAND_COVER_SURFACES:
+    for name in ("evetr", "dectr", "grass"):
         surface = land_cover.get(name, _ABSENT)
         if surface is _ABSENT or surface is None:
             continue
@@ -1183,8 +1183,18 @@ _IRRIGATION_READERS = {
 }
 _IRRIGATION_INPUTS = property_paths(
     "irrigation.{faut,h_maintain,internalwateruse_h}",
-    "land_cover.<surface>.irrigation_fraction",
+    "land_cover.<vegetated>.irrigation_fraction",
 )
+
+
+def _reports_irrigation(site: SiteView, path: str) -> bool:
+    """Return whether the rule reports *path* if the run needs it.
+
+    Of an ``irrigation_fraction`` it only reports a null.
+    """
+    if not path.endswith(".irrigation_fraction"):
+        return True
+    return path.split(".")[-2] in _null_fraction_surfaces(site.properties)
 
 
 def _missing_irrigation_input(site: SiteView, field: str, reader: str):
@@ -1211,10 +1221,12 @@ def _missing_irrigation_input(site: SiteView, field: str, reader: str):
     fix="none",
     reads=(
         *field_paths("sites.*.{name,gridiv}", "model.physics.water_use"),
-        *property_paths("irrigation.daywat.<weekday>"),
+        *property_paths("irrigation.daywat.<weekday>", "land_cover.<vegetated>.sfr"),
     ),
-    needs=_IRRIGATION_INPUTS,
-    waits_for=what_decides(_IRRIGATION_INPUTS, usable=_IRRIGATION_INPUTS),
+    judges_alone=_IRRIGATION_INPUTS,
+    waits_for=what_decides(
+        _IRRIGATION_INPUTS, reported=_reports_irrigation, usable=_IRRIGATION_INPUTS
+    ),
     depends_on=("irrigation",),
     when_description="always; each input only where water use reads it",
     level="config_runnable",
@@ -1234,9 +1246,10 @@ def validate_irrigation_engine_inputs_present(
     Under modelled irrigation (``water_use`` modelled and a ``daywat`` flag
     of 1) ``h_maintain`` is needed and ``faut`` must be a finite number in
     [0, 1]; under modelled irrigation or observed water use
-    ``internalwateruse_h`` is needed; whenever water use is modelled no
-    land-cover ``irrigation_fraction`` may be set to null. Wherever it is not
-    read, ``faut`` must still not be NaN or infinite.
+    ``internalwateruse_h`` is needed; whenever water use is modelled the
+    ``irrigation_fraction`` of vegetation that has an area must not be null (no
+    other surface is irrigated). Wherever it is not read, ``faut`` must still
+    not be NaN or infinite.
 
     Parameters
     ----------

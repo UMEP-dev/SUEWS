@@ -1814,15 +1814,15 @@ const LAI_PHENOLOGY_KEYS: [&[&str]; 9] = [
 ///
 /// Option-gated per BR-03 against `suews_phys_lai.f95::update_gddlai` and
 /// `suews_phys_dailystate.f95::update_Veg`:
-/// - `base_temperature`, `gdd_full`, `base_temperature_senescence` and
-///   `sdd_full` are required on a surface that has an area when
-///   `laimethod != 0`. When `laimethod == 0` (observed LAI) the kernel does not
-///   read them: `update_gddlai` returns straight after `observed_lai`, and
-///   `SUEWS_cal_DailyState` copies the phenology parameters only inside
-///   `IF (LAICalcYes /= 0)`, so omission and null are accepted there and the
-///   Fortran defaults stay unread (#2363, BR-03). `gdd_full` and `sdd_full` are
-///   carried in the parameter type but read by no kernel routine; they follow
-///   the same gate so the bridge and the Python data model agree.
+/// - `base_temperature` and `base_temperature_senescence` are required on a
+///   surface that has an area when `laimethod != 0`. When `laimethod == 0`
+///   (observed LAI) the kernel does not read them: `update_gddlai` returns
+///   straight after `observed_lai`, and `SUEWS_cal_DailyState` copies the
+///   phenology parameters only inside `IF (LAICalcYes /= 0)`, so omission and
+///   null are accepted there and the Fortran defaults stay unread (#2363, BR-03).
+/// - `gdd_full` and `sdd_full` are carried in the parameter type but read by no
+///   kernel routine, so they are never required (#3363). A value that reaches
+///   this reader still has to be finite.
 /// - `lai_min` and `lai_max` are required on a surface that has an area, under
 ///   modelled and observed LAI alike, and `lai_max` must be above zero there
 ///   (#2149, #2083). An explicit `lai_max == 0.0` on `sfr == 0.0` is permitted.
@@ -1859,18 +1859,14 @@ fn apply_lai_overrides(
     {
         lai.base_temperature = v;
     }
-    if let Some(v) =
-        require_if_active_numeric(lc_root, &["lai", "gddfull"], at, phenology_required)?
-    {
+    if let Some(v) = require_if_active_numeric(lc_root, &["lai", "gddfull"], at, false)? {
         lai.gdd_full = v;
     }
     if let Some(v) = require_if_active_numeric(lc_root, &["lai", "basete"], at, phenology_required)?
     {
         lai.base_temperature_senescence = v;
     }
-    if let Some(v) =
-        require_if_active_numeric(lc_root, &["lai", "sddfull"], at, phenology_required)?
-    {
+    if let Some(v) = require_if_active_numeric(lc_root, &["lai", "sddfull"], at, false)? {
         lai.sdd_full = v;
     }
     let absent = |path: &&[&str]| {
@@ -3049,13 +3045,12 @@ fn apply_irrigation_overrides(
 /// - `wet_threshold`: active unconditionally across all 7 surfaces when
 ///   `snow_use == 0` (`cal_evap_multi`), and gated on `sfr > 0` when
 ///   `snow_use != 0` (`SnowCalc`).
-/// - `irrigation_fraction`: active across all 7 surfaces when
-///   `water_use_method == 0` (`SUEWS_cal_WaterUse` multiplies `wu_surf * IrrFrac`).
-///   Omitting `irrigation_fraction` in Python emits `default=0.0` (#2001 parity);
-///   explicit `None`/`{value: null}` acceptance in `SurfaceProperties` is tracked
-///   separately under #2101 (`debt_opt_surface_thresholds` /
-///   `irrigation-fraction-null-active`), so rejecting missing/null here ensures
-///   active nulls fail loudly instead of silently substituting `0.0`.
+/// - `irrigation_fraction`: active for a vegetated surface that has an area, when
+///   water use is modelled (`SUEWS_cal_WaterUse` multiplies the daily budget by it;
+///   `update_WaterUse` leaves the budget of the other surfaces at zero). `daywat`
+///   does not matter: a run that continues in the middle of a day brings the budget
+///   of that day with it. A missing or null value fails there and is never replaced
+///   by `0.0`. Elsewhere it keeps the kernel default (0).
 /// - `bldgh`, `height_evergreen_tree`, `height_deciduous_tree`: active when
 ///   their own surface has `sfr > 0` (`SUEWS_cal_RoughnessParameters` and
 ///   `SPARTACUS` mask zero-fraction terms, matching the Python data model).
@@ -3116,7 +3111,7 @@ fn apply_land_cover_overrides(
         {
             site.lc_paved.wet_threshold = v;
         }
-        if let Some(v) = require_if_active_numeric(lc_root, &["irrfrac"], &at, irrfrac_active)? {
+        if let Some(v) = require_if_active_numeric(lc_root, &["irrfrac"], &at, false)? {
             site.lc_paved.irrfracpaved = v;
         }
         let used = soil_use(paved_sfr, snow_off, false);
@@ -3162,7 +3157,7 @@ fn apply_land_cover_overrides(
         {
             site.lc_bldg.wet_threshold = v;
         }
-        if let Some(v) = require_if_active_numeric(lc_root, &["irrfrac"], &at, irrfrac_active)? {
+        if let Some(v) = require_if_active_numeric(lc_root, &["irrfrac"], &at, false)? {
             site.lc_bldg.irrfracbldgs = v;
         }
         let used = soil_use(bldg_sfr, snow_off, facets_carry_water);
@@ -3213,7 +3208,9 @@ fn apply_land_cover_overrides(
         {
             site.lc_evetr.wet_threshold = v;
         }
-        if let Some(v) = require_if_active_numeric(lc_root, &["irrfrac"], &at, irrfrac_active)? {
+        if let Some(v) =
+            require_if_active_numeric(lc_root, &["irrfrac"], &at, irrfrac_active && evetr_sfr > 0.0)?
+        {
             site.lc_evetr.irrfracevetr = v;
         }
         if let Some(v) =
@@ -3283,7 +3280,9 @@ fn apply_land_cover_overrides(
         {
             site.lc_dectr.wet_threshold = v;
         }
-        if let Some(v) = require_if_active_numeric(lc_root, &["irrfrac"], &at, irrfrac_active)? {
+        if let Some(v) =
+            require_if_active_numeric(lc_root, &["irrfrac"], &at, irrfrac_active && dectr_sfr > 0.0)?
+        {
             site.lc_dectr.irrfracdectr = v;
         }
         if let Some(v) =
@@ -3338,7 +3337,9 @@ fn apply_land_cover_overrides(
         {
             site.lc_grass.wet_threshold = v;
         }
-        if let Some(v) = require_if_active_numeric(lc_root, &["irrfrac"], &at, irrfrac_active)? {
+        if let Some(v) =
+            require_if_active_numeric(lc_root, &["irrfrac"], &at, irrfrac_active && grass_sfr > 0.0)?
+        {
             site.lc_grass.irrfracgrass = v;
         }
         if let Some(v) =
@@ -3391,7 +3392,7 @@ fn apply_land_cover_overrides(
         {
             site.lc_bsoil.wet_threshold = v;
         }
-        if let Some(v) = require_if_active_numeric(lc_root, &["irrfrac"], &at, irrfrac_active)? {
+        if let Some(v) = require_if_active_numeric(lc_root, &["irrfrac"], &at, false)? {
             site.lc_bsoil.irrfracbsoil = v;
         }
         let used = soil_use(bsoil_sfr, snow_off, false);
@@ -3430,7 +3431,7 @@ fn apply_land_cover_overrides(
         {
             site.lc_water.wet_threshold = v;
         }
-        if let Some(v) = require_if_active_numeric(lc_root, &["irrfrac"], &at, irrfrac_active)? {
+        if let Some(v) = require_if_active_numeric(lc_root, &["irrfrac"], &at, false)? {
             site.lc_water.irrfracwater = v;
         }
         apply_soil_overrides(&mut site.lc_water.soil, lc_root, &at, SoilUse::NONE)?;
@@ -9517,6 +9518,60 @@ mod tests {
     }
 
     #[test]
+    fn irrigated_fraction_is_asked_for_where_the_kernel_irrigates() {
+        let surfaces = ["paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water"];
+        let load = |water_use: &str, area: f64, surface: &str, fraction: &str| {
+            let mut root: Value =
+                serde_yaml::from_str(sample_fixture_yaml()).expect("fixture should parse");
+            root["model"]["physics"]["water_use"] = Value::from(water_use);
+            let site = first_site_mut(&mut root).expect("fixture has site");
+            let land_cover = get_path_mut(site, &["properties", "land_cover"]).unwrap();
+            for name in surfaces {
+                land_cover[name]["sfr"] = Value::from(0.0);
+            }
+            let rest = if surface == "paved" { "bsoil" } else { "paved" };
+            land_cover[rest]["sfr"] = Value::from(1.0 - area);
+            land_cover[surface]["sfr"] = Value::from(area);
+            land_cover[surface]["irrigation_fraction"] = serde_yaml::from_str(fraction).unwrap();
+            load_run_config_from_value(&mut root)
+        };
+        for surface in surfaces {
+            let vegetated = matches!(surface, "evetr" | "dectr" | "grass");
+            for (water_use, area, irrigated) in [
+                ("modelled", 0.1, vegetated),
+                ("modelled", 0.0, false),
+                ("observed", 0.1, false),
+            ] {
+                let case = format!("{surface} {water_use} {area}");
+                match load(water_use, area, surface, "{value: null}") {
+                    Ok(_) => assert!(!irrigated, "{case} must be asked for"),
+                    Err(err) => assert!(
+                        irrigated
+                            && err.contains(&format!("land_cover.{surface}.irrigation_fraction`")),
+                        "{case}: {err}"
+                    ),
+                }
+                let err = load(water_use, area, surface, ".nan")
+                    .expect_err("a value that is not finite is refused everywhere");
+                assert!(err.contains("irrigation_fraction"), "{case}: {err}");
+            }
+        }
+    }
+
+    #[test]
+    fn growing_season_totals_are_never_asked_for() {
+        let mut root: Value =
+            serde_yaml::from_str(sample_fixture_yaml()).expect("fixture should parse");
+        let site = first_site_mut(&mut root).expect("fixture has site");
+        for surface in ["evetr", "dectr", "grass"] {
+            let lai = get_path_mut(site, &["properties", "land_cover", surface, "lai"]).unwrap();
+            remove_key(lai, "gdd_full");
+            remove_key(lai, "sdd_full");
+        }
+        load_run_config_from_value(&mut root).expect("the kernel reads neither");
+    }
+
+    #[test]
     fn inactive_and_water_surfaces_allow_omitted_soil_parameters() {
         let mut root: Value =
             serde_yaml::from_str(sample_fixture_yaml()).expect("fixture should parse");
@@ -10468,7 +10523,6 @@ mod tests {
             ("dectr", "capacity_max_deciduous", "capacity_max_deciduous"),
             ("dectr", "capacity_min_deciduous", "capacity_min_deciduous"),
             ("grass", "wet_threshold", "wet_threshold"),
-            ("bsoil", "irrigation_fraction", "irrigation_fraction"),
             ("water", "state_limit", "state_limit"),
         ] {
             let mut root = base_root.clone();
@@ -12352,12 +12406,10 @@ mod tests {
         // phenology field and reports canonical data-model paths on absence/malformed.
         for (path, expected_display) in [
             (vec!["base_temperature"], "lai.base_temperature"),
-            (vec!["gdd_full"], "lai.gdd_full"),
             (
                 vec!["base_temperature_senescence"],
                 "lai.base_temperature_senescence",
             ),
-            (vec!["sdd_full"], "lai.sdd_full"),
             (vec!["lai_min"], "lai.lai_min"),
             (vec!["lai_power", "growth_lai"], "lai.lai_power.growth_lai"),
             (vec!["lai_power", "growth_gdd"], "lai.lai_power.growth_gdd"),

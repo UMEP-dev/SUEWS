@@ -601,7 +601,7 @@ class LAIParams(DataModelBase):
         json_schema_extra={
             "unit": "K d",
             "display_name": "Growing Degree Days for Full LAI",
-            "required_when": read_when(is_in(LAI_METHOD, "modelled")),
+            "read_when": never(),
         },
     )
     base_temperature_senescence: Optional[FlexibleRefValue(float)] = Field(
@@ -622,7 +622,7 @@ class LAIParams(DataModelBase):
         json_schema_extra={
             "unit": "K d",
             "display_name": "Senescence Degree Days for Leaf Off",
-            "required_when": read_when(is_in(LAI_METHOD, "modelled")),
+            "read_when": never(),
         },
     )
     lai_min: FlexibleRefValue(float) = Field(
@@ -2088,7 +2088,10 @@ class LandCover(DataModelBase):
         default_factory=PavedProperties,
         description="Properties for paved surfaces like roads and pavements",
         json_schema_extra={
-            "read_when_fields": {"ohm_threshold_wet_dry": never()},
+            "read_when_fields": {
+                "ohm_threshold_wet_dry": never(),
+                "irrigation_fraction": never(),  # only vegetation is irrigated
+            },
         },
     )
     bldgs: BldgsProperties = Field(
@@ -2097,6 +2100,7 @@ class LandCover(DataModelBase):
         json_schema_extra={
             "read_when_fields": {
                 "ohm_threshold_wet_dry": never(),
+                "irrigation_fraction": never(),
                 # Under DyOHM with STEBBS (7) STEBBS supplies the building
                 # storage heat, so OHM never reads the building row.
                 "ohm_coef": read_when(not_in(STORAGE_HEAT, "stebbs")),
@@ -2135,7 +2139,9 @@ class LandCover(DataModelBase):
         json_schema_extra=_enhanced_bioco2_fallback("evetr", "dectr", surface="grass"),
     )
     bsoil: BsoilProperties = Field(
-        default_factory=BsoilProperties, description="Properties for bare soil surfaces"
+        default_factory=BsoilProperties,
+        description="Properties for bare soil surfaces",
+        json_schema_extra={"read_when_fields": {"irrigation_fraction": never()}},
     )
     water: WaterProperties = Field(
         default_factory=WaterProperties,
@@ -2143,6 +2149,7 @@ class LandCover(DataModelBase):
         json_schema_extra={
             "read_when_fields": {
                 "ohm_threshold_wet_dry": never(),
+                "irrigation_fraction": never(),
                 "snowpack_limit": never(),
                 # There is no soil below water.
                 "soil_depth": never(),

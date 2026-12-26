@@ -3766,8 +3766,9 @@ class TestSparseYmlCriticalMissing:
         # LAI phenology fields on active vegetated surfaces (Tier 2).
         assert "lai_max" in message
         assert "base_temperature" in message
-        assert "gdd_full" in message
-        assert "sdd_full" in message
+        # The model reads neither of these totals.
+        assert "gdd_full" not in message
+        assert "sdd_full" not in message
 
     def test_sample_config_still_loads(self):
         """Packaged sample config is complete and must not trigger the new check."""

@@ -92,7 +92,7 @@ Scheduled checks covering ``sites[*].properties.land_cover`` and related surface
      - Warn when no roof or wall uses the water values given for the buildings.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
    * - :ref:`Consistent LAI parameters <validation-rule-land-cover-parameters-present>`
-     - Warn about inconsistent LAI parameters on vegetated surfaces.
+     - Warn when the smallest leaf area is above the largest.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
    * - :ref:`Drainage equation <validation-rule-drainage-equation>`
      - Warn when a land surface has no drainage equation.
@@ -637,16 +637,16 @@ and buildings need none of the three where their roof and wall layers carry
 the water. Observed soil moisture needs the depth and the capacity of each.
 Buildings and trees also need their height, and their frontal area index where
 ``frontal_area_index`` takes it from the file. Vegetation needs
-``lai.lai_max`` and, unless leaf area is observed, the base temperatures
-and degree-day totals of its growing season. These have no default: left
-out or null, there is nothing to run with. If a surface has none of its
-``lai`` values, the block is reported once.
+``lai.lai_max`` and, unless leaf area is observed, the two base temperatures
+of its growing season. These have no default: left out or null, there is
+nothing to run with. If a surface has none of its ``lai`` values, the block
+is reported once.
 
 .. container:: rulebook-refs
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics <model.physics>` (6 settings), :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (45 settings)
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics <model.physics>` (6 settings), :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (39 settings)
 
 .. _validation-rule-spartacus-inputs-present:
 
@@ -852,11 +852,10 @@ Consistent LAI parameters
 
 *Applies when:* active vegetated surfaces (sfr > 0).
 
-Warn about inconsistent LAI parameters on vegetated surfaces.
+Warn when the smallest leaf area is above the largest.
 
 For each evergreen-tree, deciduous-tree or grass surface not switched
-off (``sfr`` not zero), warns when ``lai_min`` exceeds ``lai_max`` or
-``base_temperature`` exceeds ``gdd_full``.
+off (``sfr`` not zero), warns when ``lai_min`` exceeds ``lai_max``.
 
 Missing land-cover parameters on active surfaces are errors of the
 ``land_cover`` rule and are not repeated here.
@@ -865,7 +864,7 @@ Missing land-cover parameters on active surfaces are errors of the
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`value.wrong_order`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (15 settings)
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (9 settings)
 
 .. _validation-rule-drainage-equation:
 

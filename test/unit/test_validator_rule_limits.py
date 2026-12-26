@@ -899,9 +899,6 @@ LIMITS: dict[tuple[str, str, str], dict[str, str]] = {
         "land_cover.dectr.lai.lai_min": "(-inf, land_cover.dectr.lai.lai_max]",
         "land_cover.evetr.lai.lai_min": "(-inf, land_cover.evetr.lai.lai_max]",
         "land_cover.grass.lai.lai_min": "(-inf, land_cover.grass.lai.lai_max]",
-        "land_cover.dectr.lai.base_temperature": "(-inf, land_cover.dectr.lai.gdd_full]",
-        "land_cover.evetr.lai.base_temperature": "(-inf, land_cover.evetr.lai.gdd_full]",
-        "land_cover.grass.lai.base_temperature": "(-inf, land_cover.grass.lai.gdd_full]",
     },
     ("macdonald_roughness_length", "scheme.incompatible", "ehc"): {
         "land_cover.bldgs.sfr": "(-inf, ~0.84200000]",
@@ -1415,7 +1412,6 @@ EVERY_SURFACE = {
     "deciduous_porosity_range",
     "dyohm_storage_inputs",
     "ehc_facet_inputs_present",
-    "irrigation_engine_inputs_present",
     "snow_initial_states_range",
     "spartacus_geometry",
     "thermal_layers_positive",

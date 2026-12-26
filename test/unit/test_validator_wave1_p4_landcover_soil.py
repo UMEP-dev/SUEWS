@@ -172,7 +172,7 @@ REPORTING: dict[str, Mutation] = {
         ("dectr", "storage_drain_params", "drain_coef_1"), {"value": None}
     ),
     "land_cover_parameters_present": _set_lc(
-        ("dectr", "lai", "base_temperature"), {"value": 400.0}
+        ("dectr", "lai", "lai_min"), {"value": 19.0}
     ),
     "soil_observation_consistency": _observed(0.5),
 }
@@ -378,27 +378,12 @@ def test_drainage_kernel_execution_only_missing_block() -> None:
 
 
 def test_lai_range_kernel() -> None:
-    """``lai_min > lai_max`` and ``base_temperature > gdd_full`` are reported."""
-    messages = check_lai_ranges(
-        site_name="s",
-        surface="dectr",
-        lai_min=6.0,
-        lai_max=5.5,
-        base_temperature=400.0,
-        gdd_full=300.0,
-    )
-    assert len(messages) == 2
-    assert (
-        check_lai_ranges(
-            site_name="s",
-            surface="dectr",
-            lai_min=1.0,
-            lai_max=5.5,
-            base_temperature=6.5,
-            gdd_full=300.0,
-        )
-        == []
-    )
+    """``lai_min > lai_max`` is reported."""
+    grass = {"site_name": "s", "surface": "grass", "lai_max": 5.5}
+    assert check_lai_ranges(**grass, lai_min=6.0) == [
+        "s grass: lai_min (6.0) must be <= lai_max (5.5)"
+    ]
+    assert check_lai_ranges(**grass, lai_min=1.0) == []
 
 
 def test_soilstore_kernel_dry_start_and_zero_capacity() -> None:

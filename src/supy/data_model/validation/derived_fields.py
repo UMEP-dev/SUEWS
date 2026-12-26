@@ -111,6 +111,7 @@ _WATER_SOIL_UNUSED = (
     "no effect on results for the water surface (the soil store is "
     "modelled only for non-water surfaces)"
 )
+_GROWING_SEASON_UNUSED = "not read by the model"
 _REFERENCE_UNUSED = "bibliographic metadata, not read by the model"
 
 # Map of Pydantic model class name -> {field_name: reason}. Each entry is a
@@ -132,6 +133,10 @@ DOC_UNUSED_WHEN_OMITTED: dict[str, dict[str, str]] = {
         "soil_store_capacity": _WATER_SOIL_UNUSED,
         "saturated_hydraulic_conductivity": _WATER_SOIL_UNUSED,
         "soil_field_capacity": _WATER_SOIL_UNUSED,
+    },
+    "LAIParams": {
+        "gdd_full": _GROWING_SEASON_UNUSED,
+        "sdd_full": _GROWING_SEASON_UNUSED,
     },
     "OutputControl": {
         "stream_chunk": "omit to keep the run's output in memory until it is saved",

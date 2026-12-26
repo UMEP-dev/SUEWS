@@ -190,7 +190,7 @@ _SURFACE_INPUTS = property_paths(
     "land_cover.evetr.{fai_evergreen_tree,height_evergreen_tree}",
     "land_cover.<vegetated>.lai",
     "land_cover.<vegetated>.lai.{base_temperature,base_temperature_senescence,"
-    "gdd_full,lai_max,sdd_full}",
+    "lai_max}",
 )
 #: ``rsl_building_frontal_area`` reports what this option needs.
 _ROUGHNESS_SUBLAYER = ("model.physics.roughness_sublayer",)
@@ -225,10 +225,10 @@ def validate_surface_inputs_present(context) -> list[ValidationResult]:
     the water. Observed soil moisture needs the depth and the capacity of each.
     Buildings and trees also need their height, and their frontal area index where
     ``frontal_area_index`` takes it from the file. Vegetation needs
-    ``lai.lai_max`` and, unless leaf area is observed, the base temperatures
-    and degree-day totals of its growing season. These have no default: left
-    out or null, there is nothing to run with. If a surface has none of its
-    ``lai`` values, the block is reported once.
+    ``lai.lai_max`` and, unless leaf area is observed, the two base temperatures
+    of its growing season. These have no default: left out or null, there is
+    nothing to run with. If a surface has none of its ``lai`` values, the block
+    is reported once.
     """
     results = []
     for site in context.view.sites:

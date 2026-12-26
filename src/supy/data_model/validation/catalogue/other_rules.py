@@ -1945,7 +1945,7 @@ def _check_initial_soilstore(
                     f"{excess} It will be lowered to the capacity."
                     if will_be_lowered
                     else f"{excess} {where_kept}, the model does not move the "
-                    "excess on this surface to runoff, and the run stops."
+                    "excess on this surface to runoff, and the run can stop."
                 ),
                 suggested_value=(
                     None

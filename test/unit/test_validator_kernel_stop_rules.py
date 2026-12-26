@@ -2160,7 +2160,15 @@ _PAVED, _BLDGS = _STORE.format("paved"), _STORE.format("bldgs")
             "beside-a-little-grass",
             _soil(paved=(0.9, 100.0, 150.0), grass=(0.1, 150.0)),
         ),
-        Case("beside-water", _soil(paved=(0.5, 100.0, 150.0), water=(0.5,)), (_PAVED,)),
+        # Water has no soil store to exchange with, whatever its capacity says.
+        *(
+            Case(
+                f"beside-water-of-capacity-{capacity:g}",
+                _soil(paved=(0.5, 100.0, 150.0), water=(0.5, capacity)),
+                (_PAVED,),
+            )
+            for capacity in (0.0, 150.0)
+        ),
         Case(
             "beside-a-building-without-a-store",
             _soil(paved=(0.5, 100.0, 150.0), bldgs=(0.5, 0.0, 0.0)),

@@ -180,6 +180,13 @@ def test_starting_leaf_area(surface, lai, facts):
         assert fact in message
 
 
+def test_negative_starting_leaf_area_with_the_exponents_of_the_sample():
+    """The failing example of #3342 as written."""
+    data = _sample({})
+    data["sites"][0]["initial_states"]["grass"]["lai_id"]["value"] = -1
+    assert "equal to 0" in _errors(data)["sites[0].initial_states.grass.lai_id"]
+
+
 def test_site_area_is_named_on_the_site_that_is_too_small():
     errors = validate_config(
         _sample({AREA: 0.5}, site=1), mode="public", forcing="off"

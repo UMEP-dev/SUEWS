@@ -110,9 +110,10 @@ def test_a_computed_albedo_never_leaves_its_range():
 
 
 @pytest.mark.parametrize("name", ["evetr", "dectr", "grass"])
-def test_an_albedo_derived_from_no_number_is_refused_on_loading(name):
+def test_no_albedo_is_derived_from_a_leaf_area_that_is_no_number(name):
+    """The limits of ``lai_id`` refuse it first (#3342)."""
     edits = {f"{STATES}.{name}.alb_id": ..., f"{STATES}.{name}.lai_id": float("nan")}
-    with pytest.raises(ValueError, match=rf"initial_states\.{name}\.alb_id[^$]*\(nan\) must be in range"):
+    with pytest.raises(ValueError, match=rf"{name}\.lai_id[^$]*got nan"):
         SUEWSConfig.from_dict(sample_with(edits))
 
 

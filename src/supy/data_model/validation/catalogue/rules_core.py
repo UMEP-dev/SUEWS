@@ -57,7 +57,7 @@ from ..rules.site_kernels import switch_value_code
 from ..pipeline.document import ConfigPatch, deep_freeze, thaw_copy
 from ..saved_state import name_saved_values, with_saved_states
 from .field_paths import STEBBS_PARAMETER_PATHS, field_paths, property_paths
-from .waiting import WaitsFor
+from .waiting import WaitsFor, need_part
 
 
 logger = logging.getLogger("supy.data_model")
@@ -2549,19 +2549,15 @@ class ValidationContext:
         False where a wrong value leaves that open. For a rule that declares
         ``needs``; *apart_from* names options whose needs another rule reports.
         """
-        graph = compile_activation_graph()
-        held = {
-            way
-            for index, way in self.blocked_instances
-            if path.startswith(f"sites[{index}].")
-        }
-        left_out = {
-            way
-            for way, by in graph.needed_by(path).items()
-            if way in held or not set(by).isdisjoint(apart_from)
-        }
+        if any(
+            (index, part) == need_part(index, path.replace(f"[{index}]", ".*", 1))
+            for index, part in self.blocked_instances
+        ):
+            return False
         return (
-            graph.is_required(self.switches.src_view, path, leaving_out=left_out)
+            compile_activation_graph().is_required(
+                self.switches.src_view, path, apart_from=apart_from
+            )
             is True
         )
 

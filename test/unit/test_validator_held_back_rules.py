@@ -694,10 +694,10 @@ SITE_VALUES: dict[str, tuple[list[Change], set[tuple[str, str]], dict[str, str]]
         # The number of buildings still waits.
         {UNUSABLE: "model.physics.roughness_sublayer"},
     ),
-    "one fraction of several": (
+    "one fraction beside others that need the value as well": (
         [LARGE_FRACTION, _set("pipecapacity", None)],
         {(MISSING, "pipecapacity")},
-        dict.fromkeys((MISSING, UNUSABLE), f"{PAVED}.sfr"),
+        {},
     ),
     "a number that the model refuses": (
         [_set("z0m_in", 0), _set("h_std", -1)],
@@ -729,6 +729,9 @@ def _found(report: Any, rule_ids: set[str]) -> set[tuple[str, str]]:
         for rule_id in (issue.rule_id, *issue.also_reported_by)
         if rule_id in rule_ids
     }
+
+
+CAPACITY = "storage_capacity_present"
 
 
 def _capacity(surface: str) -> str:
@@ -779,7 +782,7 @@ INPUTS_OF_OPTIONS: dict[str, tuple[str, list[Change], str, str]] = {
         "model.physics.storage_heat",
     ),
     "a capacity that the drainage equation needs waits for no option": (
-        "storage_capacity_present",
+        CAPACITY,
         [
             _set("model.physics.evapmethod", "bad"),
             _set("land_cover.bldgs.storage_drain_params.drain_eq", 1),
@@ -789,7 +792,7 @@ INPUTS_OF_OPTIONS: dict[str, tuple[str, list[Change], str, str]] = {
         "model.physics.evapmethod",
     ),
     "a drainage equation decides about its own surface": (
-        "storage_capacity_present",
+        CAPACITY,
         [
             _set("land_cover.bldgs.storage_drain_params.drain_eq", 1),
             _set(f"{PAVED}.storage_drain_params.drain_eq", "bad"),
@@ -880,6 +883,17 @@ OLD_NAMES: dict[str, tuple[str, str, str, dict[str, Any], set[tuple[str, str]]]]
         {"temperature_air_annual_mean": None},
         {(UNUSABLE, "temperature_air_annual_mean")},
     ),
+    "EHC beside SPARTACUS": (
+        "storage_heat",
+        "storageheatmethod",
+        "ehc",
+        {
+            "model.physics.net_radiation": {"spartacus": {"ldown": "air"}},
+            _capacity("bldgs"): None,
+            _capacity("bldgs").replace("cap", "max"): None,
+        },
+        {(CAPACITY, _capacity("bldgs"))},
+    ),
     "an option that is not known": (
         "roughness_sublayer",
         "rslmethod",
@@ -902,7 +916,7 @@ def test_an_option_under_its_old_name_still_says_what_is_needed(case: str) -> No
     )
     report = validate_config(config, forcing="off")
 
-    assert _found(report, {MISSING, UNUSABLE, IRRIGATION}) == missed
+    assert _found(report, {MISSING, UNUSABLE, IRRIGATION, CAPACITY}) == missed
     assert f"model.physics.{old}" in {issue.yaml_path for issue in report.errors}
 
 

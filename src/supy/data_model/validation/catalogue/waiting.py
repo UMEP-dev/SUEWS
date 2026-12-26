@@ -20,12 +20,11 @@ whose fields are not usable and reports them as skipped.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from ...core.field_names import spellings_of
-from ..read_conditions import compile_activation_graph
 from ..required_fields import WATER_USE_MODELLED, WATER_USE_OBSERVED
 from ..rules.hard_invariants import resolve_water_use_code
 from ..rules.land_cover_kernels import NON_WATER_SURFACE_NAMES
@@ -40,7 +39,7 @@ if TYPE_CHECKING:
     from .rules_core import RuleMetadata
 
 #: One part of a check: its site and name, and the fields it needs.
-Part = tuple[tuple[int, str], tuple[str, ...]]
+Part = tuple[tuple[int, str], "tuple[str, ...] | Need"]
 #: The ways a rule can say what it waits for.
 WaitsFor = Sequence[str] | Callable[[TypedConfigView], Iterable[Part]]
 
@@ -154,23 +153,61 @@ def per_surface(
     return SurfaceParts(fields, surfaces, skip_without_area, other_fields or {})
 
 
+@dataclass(frozen=True)
+class Need:
+    """A part of a check that asks whether the run needs the value at *path*.
+
+    It waits for the wrong values that leave this open, whatever they are.
+    """
+
+    path: str
+    apart_from: tuple[str, ...] = ()
+
+
+def need_part(index: int, path: str) -> tuple[int, str]:
+    """Name the part of a check that asks for the need of *path* at a site.
+
+    The value itself can be a part too, under its path.
+    """
+    return index, f"{path} is needed"
+
+
+@dataclass(frozen=True)
+class NeedParts:
+    """One part per needed value of each site; made by :func:`what_decides`."""
+
+    needs: tuple[str, ...]
+    apart_from: tuple[str, ...] = ()
+    reported: Callable[[SiteView, str], bool] | None = None
+    usable: tuple[str, ...] = ()
+
+    def __call__(self, view: TypedConfigView) -> Iterator[Part]:
+        """Give the parts of the check for every site of *view*."""
+        for site in view.sites:
+            for path in self.needs:
+                if self.reported is None or self.reported(site, path):
+                    (place,) = _at_site(site, (path,))
+                    yield need_part(site.index, path), Need(place, self.apart_from)
+            for path in self.usable:
+                yield (site.index, path), _at_site(site, _spellings(path))
+
+
 def what_decides(
     needs: Iterable[str],
     *,
-    apart_from: Collection[str] = (),
+    apart_from: Iterable[str] = (),
     reported: Callable[[SiteView, str], bool] | None = None,
     usable: Iterable[str] = (),
-) -> Callable[[TypedConfigView], Iterator[Part]]:
+) -> NeedParts:
     """Wait for what decides whether the values of *needs* are needed.
 
     Parameters
     ----------
     needs : Iterable of str
-        Fields that say in the data model when the run needs them. Each way in
-        which one can be needed is a part, so a wrong option holds back only the
-        values that it decides about. Where some options rule a way out, only
-        they are waited for, and where some already ask for a value, only those.
-    apart_from : Collection of str
+        Fields that say in the data model when the run needs them. Each is a
+        part. A wrong value holds one back only where the other values of the
+        file do not settle whether it is needed.
+    apart_from : Iterable of str
         Options whose needs another rule reports.
     reported : Callable, optional
         Takes a site and one of *needs*, and says whether the rule would report
@@ -182,23 +219,11 @@ def what_decides(
 
     Returns
     -------
-    Callable
+    NeedParts
         A value for ``waits_for``. A rule that ``needs`` values and leaves
         ``waits_for`` out has it already.
     """
-    needs = tuple(needs)
-    themselves = tuple((path, _spellings(path)) for path in usable)
-
-    def ways(site: SiteView, view: TypedConfigView) -> Iterable[Part]:
-        asked = (path for path in needs if reported is None or reported(site, path))
-        found = compile_activation_graph().needed_by(
-            *(path.replace(_ANY_SITE, f"sites[{site.index}].", 1) for path in asked),
-            options=view.raw,
-            apart_from=apart_from,
-        )
-        return (*found.items(), *themselves)
-
-    return per_site(ways)
+    return NeedParts(tuple(needs), tuple(apart_from), reported, tuple(usable))
 
 
 def parts_of(rule: RuleMetadata, view: TypedConfigView) -> Iterator[Part]:

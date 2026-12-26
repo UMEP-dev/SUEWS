@@ -49,7 +49,7 @@ from supy.data_model.validation.catalogue.rules_core import (
     RulesRegistry,
     ValidationContext,
 )
-from supy.data_model.validation.catalogue.waiting import parts_of
+from supy.data_model.validation.catalogue.waiting import Need, parts_of
 from supy.data_model.validation.core import yaml_helpers
 from supy.data_model.validation.pipeline import (
     consistency_checks,
@@ -285,10 +285,8 @@ def _recording(recorder: _Recorder) -> Iterator[None]:
     is_required = ActivationGraph.is_required
 
     def is_required_recorded(graph, config, path, **left_out):
-        ways = graph.needed_by(path)
-        for way in set(ways) - set(left_out.get("leaving_out", ())):
-            for source in ways[way]:
-                recorder.add(_dotted(source))
+        for source in _sources_of(graph.ways(path, **left_out)):
+            recorder.add(_dotted(source))
         with recorder.running(None):
             return is_required(graph, config, path, **left_out)
 
@@ -581,6 +579,12 @@ def hold_back_fields(data: dict) -> dict[str, set[str]]:
     held: dict[str, set[str]] = defaultdict(set)
     for check in RulesRegistry.rules:
         for _, paths in parts_of(RulesRegistry.get_metadata(check), view):
+            if isinstance(paths, Need):
+                paths = _sources_of(
+                    compile_activation_graph().ways(
+                        paths.path, apart_from=paths.apart_from
+                    )
+                )
             for read in paths:
                 pattern = re.sub(r"^sites(\[\d+\]|\.\d+)", "sites.*", read)
                 fields = _fields_under(pattern)

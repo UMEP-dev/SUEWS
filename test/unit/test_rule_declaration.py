@@ -15,6 +15,8 @@ from supy.data_model.validation.catalogue.rules_core import (
     ValidationResult,
 )
 from supy.data_model.validation.catalogue.waiting import (
+    Need,
+    need_part,
     parts_of,
     per_site,
     per_surface,
@@ -224,25 +226,17 @@ _SLOPE = property_paths("land_cover.paved.ohm_coef.summer_dry.a1")
 def test_a_rule_that_needs_values_waits_for_what_decides_that() -> None:
     """The fields say when they are needed; the rule does not repeat it."""
 
-    def fraction(index, name):
-        return f"sites.{index}.properties.land_cover.{name}.sfr"
+    def parts(paths, apart_from=()):
+        return {
+            need_part(i, path): Need(path.replace("*", str(i), 1), apart_from)
+            for i in (0, 1)
+            for path in paths
+        }
 
-    depths = {
-        (i, f"sites.*.properties.land_cover.{name}.sfr"): (fraction(i, name),)
-        for i in (0, 1)
-        for name in ("paved", "evetr")
-    }
-    assert _parts(needs=_DEPTH) == depths
-    heat = {
-        (i, f"{_HEAT} and sites.*.properties.land_cover.paved.sfr"): (
-            _HEAT,
-            fraction(i, "paved"),
-        )
-        for i in (0, 1)
-    }
     needs = (*_DEPTH, *_SLOPE)
-    assert _parts(needs=needs) == {**depths, **heat}
-    assert _parts(waits_for=what_decides(needs, apart_from=(_HEAT,))) == depths
+    assert _parts(needs=needs) == parts(needs)
+    apart = what_decides(needs, apart_from=(_HEAT,))
+    assert _parts(waits_for=apart) == parts(needs, (_HEAT,))
     assert RuleMetadata("probe", needs=needs, judges_alone=("z",)).judges_alone == (
         "z",
         *needs,

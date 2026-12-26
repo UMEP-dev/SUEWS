@@ -339,6 +339,17 @@ COUNTER_EXAMPLES = {
         },
         {"storage_capacity_present": [f"{COVER}.bldgs.storage_drain_params.store_cap"]},
     ),
+    **{
+        f"SPARTACUS with {method}": (
+            {
+                **EHC_SPARTACUS,
+                "model.physics.storage_heat": method,
+                **_capacity("bldgs", 3, None, None),
+            },
+            {},
+        )
+        for method in ("ohm", "dyohm", "dyohm_building", "stebbs")
+    },
     "EHC without SPARTACUS": (
         {
             "model.physics.storage_heat": "ehc",

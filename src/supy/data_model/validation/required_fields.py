@@ -484,10 +484,45 @@ _NON_VEGETATED_LAND_PRESENT = (
 _SOIL_OBSERVED = _option("soil_moisture", "observed")
 
 
-def _soil_conditions(present: str) -> dict[str, str]:
-    """Describe when soil properties must be supplied for a non-water surface."""
+_SNOW_DISABLED = _option("snow_use", "disabled")
+_BUILDINGS_ON_THE_GROUND = (
+    "either ``model.physics.storage_heat`` is not ``ehc`` or "
+    "``model.physics.net_radiation`` is not ``spartacus`` (together they give the "
+    "water of buildings to the roofs and walls)"
+)
+
+
+def _soil_conditions(
+    present: str, *, buildings: bool = False, others: bool = True
+) -> dict[str, str]:
+    """Describe when soil properties must be supplied for a non-water surface.
+
+    *buildings* says whether the page is about ``bldgs``, and *others* whether it
+    is about other surfaces: a page may be about both.
+    """
+    land = {
+        "soil_depth": f"{present} and either {_SNOW_DISABLED} or {_SOIL_OBSERVED}",
+        "soil_store_capacity": present,
+        "saturated_hydraulic_conductivity": f"{present} and {_SNOW_DISABLED}",
+    }
+    with_ground = {
+        "soil_depth": f"{_SOIL_OBSERVED}, or {_SNOW_DISABLED} and "
+        f"{_BUILDINGS_ON_THE_GROUND}",
+        "soil_store_capacity": f"{_SOIL_OBSERVED}, {_SNOW_ENABLED}, or "
+        f"{_BUILDINGS_ON_THE_GROUND}",
+        "saturated_hydraulic_conductivity": f"{_SNOW_DISABLED} and "
+        f"{_BUILDINGS_ON_THE_GROUND}",
+    }
+    texts = land
+    if buildings:
+        texts = {
+            field: f"{land[field]}; for ``bldgs`` only when {ground}"
+            if others
+            else f"{present}, and {ground}"
+            for field, ground in with_ground.items()
+        }
     return {
-        **dict.fromkeys(SOIL_REQUIRED, present),
+        **texts,
         **dict.fromkeys(SOIL_OBSERVED_REQUIRED, f"{present} and {_SOIL_OBSERVED}"),
     }
 
@@ -619,10 +654,12 @@ DOC_REQUIRED_WHEN: dict[str, dict[str, str]] = {
         LAI_POWER_REQUIRED,
         f"{_VEGETATION_PRESENT} and {_LAI_MODELLED}",
     ),
-    "SurfaceProperties": _soil_conditions(_NON_WATER_PRESENT),
+    "SurfaceProperties": _soil_conditions(_NON_WATER_PRESENT, buildings=True),
     # Shared base models, documented on their own reference pages: the soil
     # conditions match those of the concrete non-water subclasses (gh#2076).
-    "NonVegetatedSurfaceProperties": _soil_conditions(_NON_VEGETATED_LAND_PRESENT),
+    "NonVegetatedSurfaceProperties": _soil_conditions(
+        _NON_VEGETATED_LAND_PRESENT, buildings=True
+    ),
     "VegetatedSurfaceProperties": {
         **_soil_conditions(_VEGETATION_PRESENT),
         **_biogenic_co2_conditions(
@@ -631,7 +668,7 @@ DOC_REQUIRED_WHEN: dict[str, dict[str, str]] = {
     },
     "PavedProperties": _soil_conditions(_PAVED_PRESENT),
     "BldgsProperties": {
-        **_soil_conditions(_BUILDINGS_PRESENT),
+        **_soil_conditions(_BUILDINGS_PRESENT, buildings=True, others=False),
         "bldgh": _BUILDINGS_PRESENT,
         "faibldg": _fai_condition(_BUILDINGS_PRESENT, rsl_applies=True),
     },

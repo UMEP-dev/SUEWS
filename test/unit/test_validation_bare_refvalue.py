@@ -378,7 +378,7 @@ def test_rules_registry_isolates_a_crashing_rule(monkeypatch):
 
 @pytest.mark.parametrize("fixes", ["suggest", "apply"])
 def test_adjustment_pipeline_isolates_a_crashing_step(fixes, monkeypatch):
-    """A raising step is reported once; the others are proposed, and nothing is changed."""
+    """A raising step is reported once. The others still propose, and nothing is applied."""
     def _boom(yaml_data, **_):
         raise ValueError("broken step")
 
@@ -391,8 +391,12 @@ def test_adjustment_pipeline_isolates_a_crashing_step(fixes, monkeypatch):
     ]
     assert "broken step" in report.errors[0].message
     assert report.applied_fixes == []
-    others = {fix.rule_id for fix in report.suggestions}
-    assert ("initial_state_temperatures" in others) is (fixes == "suggest")
+    if fixes == "suggest":
+        assert {fix.rule_id for fix in report.suggestions} == {
+            "initial_state_temperatures",
+            "disabled_scheme_nullification",
+            "seasonal_lai_albedo",
+        }
 
 
 def _stebbs_off_yaml():

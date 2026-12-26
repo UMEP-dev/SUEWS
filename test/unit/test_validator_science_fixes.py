@@ -281,8 +281,9 @@ HOURS = f"{ARCHETYPE}.profile_setpoint_temperature"
 PLANTS = "sites[0].properties.land_cover"
 MEASURED = {"desc": "measured"}
 
-# A fix, the settings it is asked about, and every value that it writes. A plain
-# value stays plain, and a wrapped one keeps what stands beside it.
+# A fix, the settings it is asked about, every value that it writes, and the names
+# under which it reports them. A plain value stays plain, and a wrapped one keeps
+# what stands beside it.
 WRITTEN = {
     "half of the heat outside": (
         plan_rcmethod_patches,
@@ -292,11 +293,13 @@ WRITTEN = {
             f"{SHARE}_roof_external": {"value": 0.3, "ref": MEASURED},
         },
         {f"{SHARE}_wall_external": 0.5, f"{SHARE}_roof_external.value": 0.5},
+        [f"{SHARE}_roof_external", f"{SHARE}_wall_external"],
     ),
     "a share that is not given": (
         plan_rcmethod_patches,
         {**ON, f"{SHARE}_wall_external": None, f"{SHARE}_roof_external": ...},
         {f"{SHARE}_wall_external": 0.5, f"{SHARE}_roof_external": {"value": 0.5}},
+        [f"{SHARE}_roof_external", f"{SHARE}_wall_external"],
     ),
     "a share that is read": (
         plan_rcmethod_patches,
@@ -306,6 +309,7 @@ WRITTEN = {
             f"{SHARE}_wall_external": 0.3,
         },
         {},
+        [],
     ),
     "the set points of some hours": (
         plan_setpointmethod_patches,
@@ -321,6 +325,7 @@ WRITTEN = {
             f"{HOURS}_heating_air.working_day.1": None,
             f"{HOURS}_heating_air.working_day.2.value": None,
         },
+        [f"{HOURS}_heating_air.working_day"],
     ),
     "set points for all hours": (
         plan_setpointmethod_patches,
@@ -331,6 +336,7 @@ WRITTEN = {
             f"{SET_POINT}_cooling_air": {"value": 25.0, "ref": MEASURED},
         },
         {f"{SET_POINT}_heating_air": None, f"{SET_POINT}_cooling_air.value": None},
+        [f"{SET_POINT}_heating_air", f"{SET_POINT}_cooling_air"],
     ),
     "carbon dioxide that is not asked for": (
         plan_model_dependent_nullification_patches,
@@ -350,12 +356,15 @@ WRITTEN = {
             f"{PLANTS}.evetr.theta_bio_co2": None,
             f"{PLANTS}.grass.beta_bio_co2": None,
         },
+        [CO2, f"{PLANTS}.dectr.biogenic_params"],
     ),
 }
 
 
-@pytest.mark.parametrize("planner,settings,written", WRITTEN.values(), ids=WRITTEN)
-def test_what_a_fix_writes(planner, settings, written):
+@pytest.mark.parametrize(
+    "planner,settings,written,names", WRITTEN.values(), ids=WRITTEN
+)
+def test_what_a_fix_writes(planner, settings, written, names):
     config = sample_with(settings)
     plan = planner(config)
 
@@ -363,11 +372,7 @@ def test_what_a_fix_writes(planner, settings, written):
 
     assert _changes(config, fixed) == written
     assert planner(fixed).patches == []
-    # A fix is named after what it writes; the values of the plants have one name.
-    for name in (
-        a.parameter.removesuffix(".biogenic_params") for a in plan.adjustments
-    ):
-        assert any(path.startswith(f"sites[0].properties.{name}") for path in written)
+    assert [f"sites[0].properties.{a.parameter}" for a in plan.adjustments] == names
 
 
 @pytest.mark.parametrize(
@@ -389,7 +394,7 @@ def test_what_a_fix_writes(planner, settings, written):
     ids=["three plants", "one plant"],
 )
 def test_a_fix_names_every_value_that_it_empties(others, emptied):
-    _, settings, _ = WRITTEN["carbon dioxide that is not asked for"]
+    _, settings, *_ = WRITTEN["carbon dioxide that is not asked for"]
     config = sample_with({
         **settings,
         f"{PLANTS}.evetr": others,
@@ -398,11 +403,9 @@ def test_a_fix_names_every_value_that_it_empties(others, emptied):
 
     traffic, plant = plan_model_dependent_nullification_patches(config).adjustments
 
-    assert traffic.parameter == "anthropogenic_emissions.co2"
     assert traffic.old_value.endswith(
         "2 related parameters - traffic_rate.working_day, traffic_rate.holiday"
     )
-    assert plant.parameter == "land_cover.dectr.biogenic_params"
     assert plant.old_value.endswith(f" present {emptied}")
 
 

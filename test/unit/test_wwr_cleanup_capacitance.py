@@ -109,7 +109,7 @@ def test_each_site_is_judged_by_its_own_ratio():
 
 
 @pytest.mark.parametrize("switches", [{"capacitance": "unknown"}, {"enabled": False}])
-def test_nothing_is_cleared_while_nobody_knows_what_is_read(switches):
+def test_nothing_is_cleared_unless_a_known_scheme_is_on(switches):
     config = _all_glass_config(**switches)
     assert not plan_stebbsmethod_wwr_patches(config).patches
 

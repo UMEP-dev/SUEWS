@@ -232,54 +232,85 @@ def test_other_configurations_keep_their_layers(changes) -> None:
 
 
 @pytest.mark.parametrize(
-    "wall",
+    "envelope",
     [
-        [],
+        *(
+            {"wall": wall}
+            for wall in (
+                [],
+                "brick",
+                [None],
+                [{**_layer(WOOL), "conductivity": None}],
+                [{**_layer(WOOL), "conductivity": 0.0}],
+                [{**_layer(WOOL), "conductivity": -1.0}],
+                [{**_layer(WOOL), "conductivity": math.nan}],
+                [_layer(WOOL), {**_layer(WOOL), "thickness": math.inf}],
+                [{"thickness": 0.1}],
+            )
+        ),
+        {"wall_by_height": "brick"},
+        {"wall_by_height": []},
+        {"wall_by_height": [[_layer(WOOL)]] * 2},
+        {"wall_by_height": [[_layer(WOOL)]] * 2, "wall": [_layer(WOOL)]},
+        {"wall_by_height": [None, *[[_layer(WOOL)]] * 2], "wall": [_layer(WOOL)]},
         "brick",
-        [None],
-        *([{**_layer(WOOL), "conductivity": x}] for x in (None, 0.0, -1.0, math.nan)),
-        [_layer(WOOL), {**_layer(WOOL), "thickness": math.inf}],
-        [{"thickness": 0.1}],
+        [],
     ],
     ids=str,
 )
-def test_a_wrong_construction_is_the_only_error(wall) -> None:
+def test_a_wrong_envelope_is_the_only_error(envelope) -> None:
     """The layers that the user left out for it are not asked for as well."""
-    changes = {
+    document = sample_with({
         **SOLVED,
-        PLACE: {"wall": wall, "roof": [_layer(WOOL)]},
+        PLACE: envelope,
         **{f"{LAYERS}.walls[{number}].thermal_layers": ... for number in range(3)},
-    }
+    })
 
-    report = validate_config(sample_with(changes), mode="public", forcing="off")
+    report = validate_config(document, mode="public", forcing="off")
 
     places = {str(i.yaml_path) for i in report.errors}
     assert places
-    assert all(place.startswith(f"{PLACE}.wall") for place in places), places
+    assert all(place.startswith(PLACE) for place in places), places
+    with pytest.raises(ValueError, match="envelope") as refused:
+        SUEWSConfig.from_dict(document)
+    assert "thermal_layers" not in str(refused.value)
+
+
+ABSURD_WALLS = {
+    "heat capacity": [
+        {**_layer(WOOL), "density": 1e200, "specific_heat_capacity": 1e200}
+    ],
+    "resistance": [{**_layer(WOOL), "thickness": 1e300, "conductivity": 1e-300}] * 8,
+}
 
 
 @pytest.mark.parametrize("left_out", [True, False])
+@pytest.mark.parametrize("wall", ABSURD_WALLS.values(), ids=ABSURD_WALLS)
 @pytest.mark.parametrize(
-    "wall",
+    ("by_height", "place", "facets"),
     [
-        [{**_layer(WOOL), "density": 1e200, "specific_heat_capacity": 1e200}],
-        [{**_layer(WOOL), "thickness": 1e300, "conductivity": 1e-300}] * 8,
+        (False, "wall", r"walls\[0\], walls\[1\], walls\[2\]"),
+        (True, "wall_by_height[1]", r"for walls\[1\] from"),
     ],
-    ids=["heat capacity", "resistance"],
 )
-def test_a_wall_too_extreme_to_compute_stops_the_run(wall, left_out) -> None:
+def test_a_wall_too_extreme_to_compute_stops_the_run(
+    by_height, place, facets, wall, left_out
+) -> None:
     """Each number is allowed, but nothing can be computed with them together."""
     lists = {f"{LAYERS}.walls[{number}].thermal_layers": ... for number in range(3)}
+    heights = [[_layer(WOOL)], wall, [_layer(WOOL)]]
     document = sample_with({
         **SOLVED,
-        PLACE: {"wall": wall},
+        PLACE: {"wall_by_height": heights} if by_height else {"wall": wall},
         **(lists if left_out else {}),
     })
 
     report = validate_config(document, mode="public", forcing="off")
 
-    assert {i.yaml_path for i in report.errors} == {f"{PLACE}.wall"}
-    with pytest.raises(ValueError, match=r"walls\[0\], walls\[1\], walls\[2\]"):
+    assert {(i.yaml_path, i.rule_id) for i in report.errors} == {
+        (f"{PLACE}.{place}", "building_envelope_layers")
+    }
+    with pytest.raises(ValueError, match=facets):
         resolve_for_export(SUEWSConfig.from_dict(document))
 
 

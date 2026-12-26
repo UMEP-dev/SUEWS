@@ -74,6 +74,7 @@ def _result(
     ),
     when=_has_envelope,
     when_description="sites that give building_archetype.envelope",
+    codes=("value.out_of_range",),
     own_codes={
         "building.envelope_height_mismatch": (
             "A list of envelope layers by height does not have one entry for each "
@@ -92,6 +93,11 @@ def validate_envelope_layers(context) -> list[ValidationResult]:
     capacity, both above zero. An element has at most one layer marked as
     insulation. ``wall_by_height`` and ``roof_by_height`` have one entry for
     each vertical layer.
+
+    Notes
+    -----
+    - Where the run takes thermal layers from the envelope, numbers from which none
+      can be computed, such as a thickness of 1e300, are an error as well.
     """
     results = []
     for site in context.view.sites:

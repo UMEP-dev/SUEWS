@@ -129,10 +129,6 @@ def five_sublayers(slabs: tuple[Slab, ...]) -> tuple[Slab, ...]:
     return tuple(min(options, key=lambda option: abs(_solver_response(option) - exact)))
 
 
-def _envelope(site: LayerSite) -> Mapping[str, Any]:
-    return _block(_block(site.props.get("building_archetype")).get("envelope"))
-
-
 def _numbers(layer: Any) -> list[float | None]:
     """Return thickness, conductivity, density and specific heat capacity.
 
@@ -165,15 +161,33 @@ def _slabs(layers: Any) -> tuple[Slab, ...] | None:
     return tuple(slabs) or None
 
 
-def facet_construction(site: LayerSite, kind: str, index: int) -> Any:
+class Construction(NamedTuple):
+    """What the envelope gives for one roof or wall: its place below the block."""
+
+    place: str
+    layers: Any
+
+
+def facet_construction(site: LayerSite, kind: str, index: int) -> Construction | None:
     """Return what the envelope says of one roof or wall, ``None`` if nothing.
 
-    Where it says something, ``thermal_layers`` may be missing: the run uses the
-    envelope, or an error names what is wrong with it.
+    Where it says something, right or wrong, ``thermal_layers`` may be missing: the
+    run uses the envelope, or an error names what is wrong with it.
     """
-    envelope, element = _envelope(site), ELEMENT_OF[kind]
-    by_height = _items(envelope.get(f"{element}_by_height"))
-    return by_height[index] if index < len(by_height) else envelope.get(element)
+    envelope = _block(site.props.get("building_archetype")).get("envelope")
+    if envelope is None:
+        return None
+    if not isinstance(envelope, Mapping):
+        return Construction("", None)
+    element = ELEMENT_OF[kind]
+    by_height = envelope.get(f"{element}_by_height")
+    if by_height is None:
+        layers = envelope.get(element)
+        return None if layers is None else Construction(element, layers)
+    entries = _items(by_height)
+    if index < len(entries):
+        return Construction(f"{element}_by_height[{index}]", entries[index])
+    return Construction(f"{element}_by_height", None)
 
 
 def envelope_layers(
@@ -183,7 +197,8 @@ def envelope_layers(
 
     ``None`` where it gives no construction, or one that cannot be computed with.
     """
-    slabs = _slabs(facet_construction(site, kind, index))
+    given = facet_construction(site, kind, index)
+    slabs = _slabs(given.layers) if given else None
     if slabs is None:
         return None
     try:

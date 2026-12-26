@@ -108,9 +108,12 @@ capacity, both above zero. An element has at most one layer marked as
 insulation. ``wall_by_height`` and ``roof_by_height`` have one entry for
 each vertical layer.
 
+- Where the run takes thermal layers from the envelope, numbers from which none
+  can be computed, such as a thickness of 1e300, are an error as well.
+
 .. container:: rulebook-refs
 
-   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`building.envelope_height_mismatch`, :term:`building.several_insulation_layers`
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`building.envelope_height_mismatch`, :term:`building.several_insulation_layers`, :term:`value.out_of_range`
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>` (6 settings), :input:option:`sites[*].properties.vertical_layers.nlayer <verticallayers.nlayer>`
 

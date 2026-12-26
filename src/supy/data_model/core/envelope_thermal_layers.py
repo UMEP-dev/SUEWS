@@ -52,27 +52,25 @@ def _applies(config: SUEWSConfig) -> bool:
 
 
 def _unusable(
-    index: int, gridid: int | None, kind: str, facets: list[str]
+    index: int, gridid: int | None, place: str, facets: list[str]
 ) -> ResolutionConflict:
-    """Stop the run where the envelope is given and cannot be used."""
-    element = ELEMENT_OF[kind]
-    place = f"sites[{index}].{_ENVELOPE}.{element}"
+    """Stop the run where the envelope is given at *place* and cannot be used."""
+    path = f"sites[{index}].{_ENVELOPE}.{place}".rstrip(".")
     return ResolutionConflict(
         relation_id=RELATION_ID,
-        rule_id="envelope_facet_layers_agree",
+        rule_id="building_envelope_layers",
         code="value.out_of_range",
         severity="ERROR",
         site_index=index,
         site_gridid=gridid,
-        yaml_path=place,
+        yaml_path=path,
         related_paths=(),
         authored_value=None,
         derived_value=None,
         message=(
-            f"{place}: no thermal layers can be computed for "
-            f"{', '.join(facets)} from the layers of the {element}. Give each layer "
-            "a thickness, conductivity, density and specific heat capacity of "
-            "ordinary size."
+            f"{path}: no thermal layers can be computed for {', '.join(facets)} from "
+            "what is given here. Give a list of layers, each with a thickness, "
+            "conductivity, density and specific heat capacity of ordinary size."
         ),
     )
 
@@ -92,12 +90,13 @@ def _apply(ctx: ResolutionContext) -> RelationOutcome:
         # or one block of layers, can stand for several.
         vertical = site.properties.vertical_layers.model_copy()
         for kind in ELEMENT_OF:
-            facets, unusable = list(getattr(vertical, kind) or []), []
+            facets = list(getattr(vertical, kind) or [])
+            unusable: dict[str, list[str]] = {}
             for number, facet in enumerate(facets):
                 layers = envelope_layers(inputs, kind, number)
                 if layers is None:
-                    if facet_construction(inputs, kind, number) is not None:
-                        unusable.append(f"{kind}[{number}]")
+                    if given := facet_construction(inputs, kind, number):
+                        unusable.setdefault(given.place, []).append(f"{kind}[{number}]")
                     continue
                 place = (
                     f"sites[{index}].properties.vertical_layers.{kind}[{number}]"
@@ -124,8 +123,10 @@ def _apply(ctx: ResolutionContext) -> RelationOutcome:
                     )
             if facets:
                 setattr(vertical, kind, facets)
-            if unusable:
-                conflicts.append(_unusable(index, site.gridiv, kind, unusable))
+            conflicts.extend(
+                _unusable(index, site.gridiv, place, names)
+                for place, names in unusable.items()
+            )
         site.properties.vertical_layers = vertical
     return RelationOutcome(derived=tuple(derived), conflicts=tuple(conflicts))
 

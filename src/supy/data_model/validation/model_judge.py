@@ -28,6 +28,7 @@ from .catalogue import RulesRegistry, ValidationContext, ValidationResult
 from .pipeline.document import deep_freeze
 from .pipeline.report_schema import public_yaml_path
 from .read_conditions import ReadConditionError, compile_activation_graph
+from .rules.typed_view import model_integer
 
 if TYPE_CHECKING:
     from ..core.config import SUEWSConfig
@@ -285,7 +286,9 @@ def _unread_findings(
                 for name in path.split(".")[2:]:
                     value = getattr(value, name)
                 value = getattr(value, "value", value)
-                faults[path] = f"must be a whole number of seconds, got {value!r}"
+                whole = model_integer(value) is not None
+                need = "greater than 0" if whole else "a whole number of seconds"
+                faults[path] = f"must be {need}, got {value!r}"
         for path, what in faults.items():
             if any(_within(place, path) for place in named if place):
                 continue

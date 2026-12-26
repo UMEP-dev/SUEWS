@@ -2706,7 +2706,7 @@ class ModelControl(DataModelBase):
     model_config = ConfigDict(title="Model Control", validate_assignment=True)
 
     tstep: FlexibleRefValue(int) = Field(
-        default=300, description="Time step in seconds for model calculations"
+        default=300, description="Time step in seconds for model calculations", gt=0
     )
     forcing: ForcingControl = Field(
         default_factory=ForcingControl,

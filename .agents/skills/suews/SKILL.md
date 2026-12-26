@@ -186,13 +186,14 @@ These are the standard moves; expand by reading the referenced files.
   sample's defaults -- location, land-cover fractions, forcing -- each with its
   energy-balance role, the risk, and a checklist) -> guide the user to set
   location / timezone / land-cover fractions / forcing -> `inspect_config` to
-  confirm -> `validate_config` -> `suews validate --dry-run --forcing on <config>`
+  confirm -> `validate_config` ->
+  `suews validate --dry-run --forcing on --format json <config>`
   (`validate_config` leaves out the forcing file) -> `suews run`. **Always surface the
   assumed-defaults list before any run** so the user is never silently running
   the sample's site.
 - **New case from scratch (CLI form)**: `suews init --template simple-urban demo`
   (note positional `TARGET_DIR`, not `-o`), edit, then
-  `suews validate --dry-run --format json demo/sample_config.yml`. See
+  `suews validate --dry-run --forcing on --format json demo/sample_config.yml`. See
   `references/forcing-checklist.md` before adding forcing.
 - **Failed run**: `suews validate --dry-run --forcing on --format json <config>` ->
   `suews inspect --format json <config>` -> `suews diagnose --format json <run_dir>`.

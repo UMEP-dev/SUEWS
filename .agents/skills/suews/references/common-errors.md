@@ -10,13 +10,15 @@ the fix.
 
 - **Older `schema_version`** -- `suews validate` converts a file that says which
   older schema it follows in memory, with a warning (`document.schema_older`). A
-  file without `schema_version` is read as the current schema, so an older one
-  gives errors about missing or unknown fields. A label that does not fit the
-  fields is an error of its own (`document.schema_unsupported`). Fix an older file
-  with `suews convert --format json -i old.yml -o new.yml`; if it cannot tell which
-  release the file comes from, name it with `-f <release tag>`. The migration
-  registry in `src/supy/util/converter/yaml_upgrade.py` runs the appropriate
-  handlers. A label from a newer SUEWS gives the same error; it needs a newer SUEWS.
+  file without `schema_version`, or with the current one, is read as it stands: an
+  older file then gives errors about missing fields and many warnings about unknown
+  ones. Any other label that does not fit the fields is an error of its own
+  (`document.schema_unsupported`). Fix an older file with
+  `suews convert --format json -i old.yml -o new.yml`. If the label is missing or
+  wrong, name the release that the file comes from with `-f <release tag>`. The
+  migration registry in `src/supy/util/converter/yaml_upgrade.py` runs the
+  appropriate handlers. A label from a newer SUEWS gives the same error; it needs a
+  newer SUEWS.
 - **Unknown field** -- a key the validator does not recognise. Fix: inspect
   the schema via `suews schema --format json` (canonical `{status, data}`
   envelope) or `suews schema -q export` (raw JSON Schema on stdout; `-q`

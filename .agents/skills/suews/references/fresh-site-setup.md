@@ -307,6 +307,7 @@ If neither path is available, stop after validation and report:
 
 ```text
 Validated-ready, not run: the MCP surface needs a run_config tool or local CLI access.
+The forcing file and the run period have not been checked.
 ```
 
 Do not fake run outputs.

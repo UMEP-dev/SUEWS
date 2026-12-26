@@ -53,9 +53,11 @@ suews inspect --format json config.yml | jq '.data.forcing_summary'
 next to the config. `--dry-run` applies the same rules to the configuration and
 writes nothing, but it leaves out the forcing file, the run period and the
 installed engine. Its best `data.verdict` is therefore `config_runnable`, not
-`run_ready`. Add `--forcing on` to check these too; where no engine can run, the
-verdict then stays `config_runnable`, and no message says so. A saved state to
-continue from is not checked by this command, but by the run that starts from it.
+`run_ready`. Add `--forcing on` to check these too. Where no engine can run, the
+verdict then stays `config_runnable` without a warning; the entry
+`backend_readiness` in `data.files[0].rule_evaluations` gives the reason. A saved
+state to continue from is not checked by this command, but by the run that starts
+from it.
 
 Run `python .agents/skills/suews/scripts/check_forcing_columns.py <forcing>`
 (or `plugins/suews/skills/suews/scripts/check_forcing_columns.py` when installed
@@ -121,14 +123,15 @@ One is a warning, because `z` should sit above the roughness sublayer:
 Why this bites a fresh user:
 
 - Tall buildings with a low `z`: the run stops where `z` is not above `bldgh`.
-  Higher up it goes ahead, with the warning `... is below the minimum allowed
-  (<factor>* mean building height = <n>)`. Check whether `z` or `bldgh` is wrong;
-  if both are right, the forcing may come from inside the roughness sublayer:
-  record that in the assumption ledger.
+  Higher up it goes ahead without a word; only `suews validate` gives the warning
+  `... is below the minimum allowed (<factor>* mean building height = <n>)`. Check
+  whether `z` or `bldgh` is wrong; if both are right, the forcing may come from
+  inside the roughness sublayer: record that in the assumption ledger.
 - A **scenario edit that changes land cover** (e.g. greening) can change the
   outcome for the same `z`. The lower factor rises from 1.5 to 2 when `bldgs.sfr`
-  falls below 0.35, which can bring the warning. More or taller trees raise the
-  canopy height, which can bring the error. Re-validate after any land-cover change.
+  falls below 0.35, which can bring the warning. Trees taller than the present
+  canopy raise the canopy height, which can bring the error. Re-validate after any
+  land-cover change.
 - If you raise `z` only to clear validation, it no longer matches the height the
   forcing data represents -- record that in the assumption ledger.
 

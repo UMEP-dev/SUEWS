@@ -68,6 +68,10 @@ VAPOUR_GAS_CONSTANT = 461.5  # J kg-1 K-1
 DRYNESS_MARGIN = 1.5  # RH2 below zero over what the dew alone explains
 TURBULENT_FLUX = 3000.0  # W m-2; wet walls and trees reach 1700 in a dry gale
 STORAGE_FLUX = 1361.0  # W m-2, the sun above the atmosphere
+# Running mean of the wind between the buildings. Among the 1400 DyOHM sites with at
+# least 30 % buildings that follow seeds 600000 and 700000, storage heat ran away
+# below 0.019 m s-1, and otherwise only above 5 m s-1.
+STILL_AIR = 0.03  # m s-1
 # Missing by design: cloud cover that was not used, the leaf area of a site without
 # plants, and the temperatures of DyOHM where another scheme runs.
 MAY_BE_MISSING = ("Fcld", "LAI", "Ts_")
@@ -133,6 +137,13 @@ KNOWN_FAULTS = (
             and options["weather"] == "windy"
             and options["fractions"][1] > 0
         ),
+    ),
+    # The same coefficients divide by the wind between the buildings. The check
+    # itself finds out whether that wind was almost zero, in any weather.
+    KnownFault(
+        "building QS in still air",
+        3194,
+        lambda options: options["storage"].startswith("dyohm"),
     ),
     # The modelled frontal area of buildings is far too low, and the macdonald
     # roughness length of a dense site then falls to almost zero.
@@ -659,6 +670,23 @@ def _too_much_dew(values: pd.DataFrame, weather: pd.DataFrame) -> pd.Series:
     )
 
 
+def _in_still_air(wind: pd.Series) -> pd.Series:
+    """Find the steps for which DyOHM worked with almost no wind between buildings.
+
+    At midnight it sets its coefficients for the day from a running mean of
+    ``wind`` [m s-1] over about a day, which this repeats (#3194). Before the first
+    midnight there are none. DyOHM replaces a mean of zero or less by 0.1 m s-1.
+    """
+    means = np.empty(len(wind))
+    mean = 0.0
+    for step, value in enumerate(wind):
+        mean += (value - mean) / min(step + 1, STEPS_PER_DAY)
+        means[step] = mean
+    midnight = wind.index == wind.index.normalize()
+    used = pd.Series(means, wind.index).where(midnight).ffill()
+    return (used > 0) & (used < STILL_AIR)
+
+
 def _check_near_surface(
     drawn: Configuration,
     output: pd.DataFrame,
@@ -675,9 +703,15 @@ def _check_near_surface(
         # Walls take part here, and those of a tall building can store more per
         # unit of its plan area than the sun gives. The grid as a whole cannot.
         storage = storage * drawn.fractions[1]
-    record("building QS within range", storage[steps.judged], STORAGE_FLUX, "W m-2")
     runaway = (storage.abs() > STORAGE_FLUX) & steps.judged
     follows = runaway.cummax()
+    # DyOHM reads the wind at level 10 of the profile.
+    still = runaway & np.isfinite(storage) & _in_still_air(output["RSL"]["U_10"])
+    for name, error in (
+        ("building QS in still air", storage.where(still, 0.0)),
+        ("building QS within range", storage.mask(still, 0.0)),
+    ):
+        record(name, error[steps.judged], STORAGE_FLUX, "W m-2")
 
     def record_unless_runaway(
         name: str, error: pd.Series, limit: float, unit: str

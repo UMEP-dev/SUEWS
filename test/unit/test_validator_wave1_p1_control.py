@@ -252,7 +252,6 @@ def test_document_local_standard_time():
         RADIATION,
         "rsl_building_frontal_area",
         "physics_scheme_fields_present",
-        "soil_depth_capacity",
         "vegetation_lai_max_positive",
         "drainage_coefficients",
         "land_cover_parameters_present",

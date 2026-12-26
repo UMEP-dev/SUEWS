@@ -407,19 +407,22 @@ Non-zero soil depth
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``soil_depth_capacity``
 
-*Applies when:* active non-water surfaces (sfr > 0).
+*Applies when:* the run uses the soil depth of a non-water surface.
 
 Reject ``soil_depth = 0`` under a positive soil-store capacity.
 
 On an active (``sfr > 0``) non-water surface whose
 ``soil_store_capacity`` is positive, a zero ``soil_depth`` leaves the
-capacity with no soil to hold it.
+capacity with no soil to hold it. The depth is judged where the run uses
+it: for the exchange of water between the soils of the surfaces, which
+runs with snow off and leaves out buildings whose roof and wall layers
+carry the water, and for observed soil moisture.
 
 .. container:: rulebook-refs
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`land_cover.soil_depth_zero`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (18 settings)
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.snow_use <modelphysics.snow_use>`, :input:option:`model.physics.soil_moisture <modelphysics.soil_moisture>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (18 settings)
 
 .. _validation-rule-soil-observation-consistency:
 
@@ -627,9 +630,12 @@ Soil, height and leaf area inputs
 
 Require the soil, height and leaf area values that a present surface reads.
 
-A surface other than water with a fraction above zero needs its soil depth,
-soil store capacity and saturated hydraulic conductivity. Buildings and
-trees also need their height, and their frontal area index where
+A surface other than water with a fraction above zero needs its soil store
+capacity and, for the exchange of water between soils, its soil depth and
+saturated hydraulic conductivity. That exchange does not run with snow on,
+and buildings need none of the three where their roof and wall layers carry
+the water. Observed soil moisture needs the depth and the capacity of each.
+Buildings and trees also need their height, and their frontal area index where
 ``frontal_area_index`` takes it from the file. Vegetation needs
 ``lai.lai_max`` and, unless leaf area is observed, the base temperatures
 and degree-day totals of its growing season. These have no default: left
@@ -640,7 +646,7 @@ out or null, there is nothing to run with. If a surface has none of its
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.frontal_area_index <modelphysics.frontal_area_index>`, :input:option:`model.physics.laimethod <modelphysics.laimethod>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (45 settings)
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics <model.physics>` (6 settings), :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (45 settings)
 
 .. _validation-rule-spartacus-inputs-present:
 

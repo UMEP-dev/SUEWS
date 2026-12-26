@@ -684,7 +684,7 @@ def test_a_drainage_block_left_out_is_one_error_under_the_rutter_scheme():
 
 NULLS = {
     "conductance.g_max": (),
-    "land_cover.paved.soil_depth": ("land_cover.paved.sfr",),
+    "land_cover.paved.soil_depth": ("snow", "land_cover.paved.sfr"),
     "land_cover.bldgs.bldgh": ("land_cover.bldgs.sfr",),
     "land_cover.dectr.fai_deciduous_tree": (
         "frontal_area_index",

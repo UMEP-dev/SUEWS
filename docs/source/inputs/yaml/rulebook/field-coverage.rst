@@ -97,7 +97,7 @@ described with the rule that proposes them.
 Fields with neither a limit nor a rule
 --------------------------------------
 
-The model may read these 45 fields, and no limit or rule of
+The model may read these 42 fields, and no limit or rule of
 their own applies: only their type is checked and, for some, that the
 number is finite.
 
@@ -118,18 +118,6 @@ number is finite.
      - number
      - always
      - :ref:`EHC facet and layer inputs <validation-rule-ehc-facet-inputs-present>`, :ref:`Initial snow state limits <validation-rule-snow-initial-states-range>`
-   * - ``sites[*].properties.land_cover.water.soil_depth``
-     - number
-     - always
-     - :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`, :ref:`STEBBS blocks present <validation-rule-stebbs-blocks-present>`, :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
-   * - ``sites[*].properties.land_cover.water.soil_store_capacity``
-     - number
-     - always
-     - :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`, :ref:`STEBBS blocks present <validation-rule-stebbs-blocks-present>`, :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
-   * - ``sites[*].properties.land_cover.water.saturated_hydraulic_conductivity``
-     - number
-     - always
-     - :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`, :ref:`STEBBS blocks present <validation-rule-stebbs-blocks-present>`, :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
    * - ``sites[*].properties.snow.ohm_threshold_summer_winter``
      - number
      - snow_use is enabled
@@ -756,7 +744,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - -
    * - ``water.soil_depth``
      - number
-     - always
+     - never
      - -
      - -
    * - ``water.soil_field_capacity``
@@ -766,7 +754,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - -
    * - ``water.soil_store_capacity``
      - number
-     - always
+     - never
      - -
      - -
    * - ``water.state_limit``
@@ -781,7 +769,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - -
    * - ``water.saturated_hydraulic_conductivity``
      - number
-     - always
+     - never
      - -
      - -
    * - ``<surface>.soil_density``
@@ -914,17 +902,17 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - storage_heat is not observed or ehc, and own soil_store_capacity > 0
      - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
      - -
-   * - ``{paved,bldgs,evetr,dectr,grass,bsoil}.soil_depth``
+   * - ``{paved,evetr,dectr,grass,bsoil}.soil_depth``
      - number
-     - always
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`, :ref:`Observed soil moisture coverage <validation-rule-soil-observation-consistency>`, :ref:`Soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
+     - own sfr > 0, and (snow_use is disabled; or soil_moisture is observed)
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`, :ref:`Non-zero soil depth <validation-rule-soil-depth-capacity>`, :ref:`Observed soil moisture coverage <validation-rule-soil-observation-consistency>`, :ref:`Soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
      - :ref:`Non-zero soil depth <validation-rule-soil-depth-capacity>`, :ref:`Observed soil moisture coverage <validation-rule-soil-observation-consistency>`
    * - ``{paved,bldgs,evetr,dectr,grass,bsoil}.soil_field_capacity``
      - number: ``> 0`` and ``<= 1``
      - soil_moisture is observed, and own sfr > 0
      - :ref:`Observed soil moisture coverage <validation-rule-soil-observation-consistency>`
      - :ref:`Observed soil moisture coverage <validation-rule-soil-observation-consistency>`
-   * - ``{paved,bldgs,evetr,dectr,grass,bsoil}.soil_store_capacity``
+   * - ``{paved,evetr,dectr,grass,bsoil}.soil_store_capacity``
      - number
      - always
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Observed soil moisture coverage <validation-rule-soil-observation-consistency>`, :ref:`Soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
@@ -939,9 +927,9 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - always
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
-   * - ``{paved,bldgs,evetr,dectr,grass,bsoil}.saturated_hydraulic_conductivity``
+   * - ``{paved,evetr,dectr,grass,bsoil}.saturated_hydraulic_conductivity``
      - number
-     - always
+     - snow_use is disabled, and own sfr > 0
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`, :ref:`Soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
      - -
    * - ``{paved,bldgs,evetr,dectr,grass,bsoil}.snowpack_limit``
@@ -1274,6 +1262,16 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - storage_heat is not observed, ehc or stebbs
      - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
      - -
+   * - ``bldgs.soil_depth``
+     - number
+     - own sfr > 0, and (snow_use is disabled, and storage_heat is not ehc; or net_radiation is not spartacus, and snow_use is disabled; or soil_moisture is observed)
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`, :ref:`Non-zero soil depth <validation-rule-soil-depth-capacity>`, :ref:`Observed soil moisture coverage <validation-rule-soil-observation-consistency>`, :ref:`Soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
+     - :ref:`Non-zero soil depth <validation-rule-soil-depth-capacity>`, :ref:`Observed soil moisture coverage <validation-rule-soil-observation-consistency>`
+   * - ``bldgs.soil_store_capacity``
+     - number
+     - storage_heat is not ehc; or net_radiation is not spartacus; or snow_use is enabled; or soil_moisture is observed
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Observed soil moisture coverage <validation-rule-soil-observation-consistency>`, :ref:`Soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Non-zero soil depth <validation-rule-soil-depth-capacity>`, :ref:`Observed soil moisture coverage <validation-rule-soil-observation-consistency>`, :ref:`Initial soil water store <validation-rule-soilstore-initialisation>`
    * - ``bldgs.state_limit``
      - number (worked out)
      - always
@@ -1284,6 +1282,11 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - always
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - :ref:`Building and layer water values agree <validation-rule-building-facet-water-agree>`
+   * - ``bldgs.saturated_hydraulic_conductivity``
+     - number
+     - snow_use is disabled, and own sfr > 0, and (storage_heat is not ehc; or net_radiation is not spartacus)
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`, :ref:`Soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
+     - -
    * - ``bldgs.faibldg``
      - number: ``>= 0`` and ``<= 10``
      - always

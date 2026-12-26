@@ -58,7 +58,7 @@ CO2_POINT_SOURCE = (
     "sites.*.properties.anthropogenic_emissions.co2.emission_co2_point_source"
 )
 #: A field on the page's list of those with neither a limit nor a rule.
-UNGUARDED = "sites.*.properties.land_cover.water.soil_depth"
+UNGUARDED = "sites.*.initial_states.dectr.gdd_id"
 
 
 def _page(catalogue: Mapping[str, RuleMetadata]) -> str:

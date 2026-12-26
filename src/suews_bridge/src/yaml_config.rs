@@ -1441,24 +1441,57 @@ fn apply_snow_ohm_overrides(
     Ok(())
 }
 
+/// Which soil parameters of a land cover the kernel uses.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+struct SoilUse {
+    /// `soil_store_capacity`: the soil water balance of the surface.
+    store: bool,
+    /// `soil_depth` and `saturated_hydraulic_conductivity`: the exchange of
+    /// water with the soil of the other surfaces.
+    exchange: bool,
+}
+
+impl SoilUse {
+    const NONE: Self = Self {
+        store: false,
+        exchange: false,
+    };
+}
+
+/// Return which soil parameters of a non-water surface with fraction `sfr` the
+/// kernel uses.
+///
+/// - A surface without an area has no soil (#1991, #2002, #2077).
+/// - `SUEWS_cal_HorizontalSoilWater` is the only reader of the depth and the
+///   conductivity. `SUEWS_cal_QE` calls it, `SUEWS_cal_snow` does not.
+/// - Where roofs and walls carry the water of the buildings
+///   (`use_building_facet_hydrology` in `suews_phys_waterdist.f95`), the
+///   kernel puts their capacity in the place of the one of the building
+///   surface and leaves buildings out of the exchange.
+fn soil_use(sfr: f64, snow_off: bool, facets_carry_water: bool) -> SoilUse {
+    let store = sfr > 0.0 && !(facets_carry_water && snow_off);
+    SoilUse {
+        store,
+        exchange: store && snow_off,
+    }
+}
+
 /// Read the three soil parameters for one land cover.
 ///
-/// Active non-water surfaces (`sfr > 0.0`) participate in the soil water
-/// balance (`suews_phys_waterdist.f95` loops over `1..nsurf-1` and skips
-/// `sfr == 0`), so missing, null, non-numeric or non-finite values fail with
-/// the canonical YAML path (#1991, #2002, #2077). When `soil_store_capacity`
-/// is positive on an active non-water surface, an explicit zero `soil_depth`
-/// is also rejected because horizontal soil water redistribution divides by
-/// `soil_depth`. Inactive surfaces (`sfr == 0.0`), zero-capacity surfaces and
-/// `water` remain permitted, while malformed non-null values still fail.
+/// Where the kernel uses a parameter ([`soil_use`]), a missing, null,
+/// non-numeric or non-finite value fails with the canonical YAML path. An
+/// explicit zero `soil_depth` is also rejected where the exchange of soil water
+/// divides by it, that is for a surface with a positive `soil_store_capacity`.
+/// Elsewhere a value may be left out, while a malformed non-null one still
+/// fails.
 fn apply_soil_overrides(
     soil: &mut crate::soil::SoilPrm,
     lc_root: &Value,
     at: &str,
-    active: bool,
+    used: SoilUse,
 ) -> Result<(), String> {
-    let read_field = |key: &str| -> Result<f64, String> {
-        if active
+    let read_field = |key: &str, used: bool| -> Result<f64, String> {
+        if used
             || get_path(lc_root, &[key])
                 .and_then(given_value)
                 .is_some_and(|v| !v.is_null())
@@ -1469,10 +1502,10 @@ fn apply_soil_overrides(
         }
     };
 
-    soil.soil_depth = read_field("soildepth")?;
-    soil.soil_store_capacity = read_field("soilstorecap")?;
-    soil.saturated_hydraulic_conductivity = read_field("sathydraulicconduct")?;
-    if active && soil.soil_store_capacity > 0.0 && soil.soil_depth == 0.0 {
+    soil.soil_depth = read_field("soildepth", used.exchange)?;
+    soil.soil_store_capacity = read_field("soilstorecap", used.store)?;
+    soil.saturated_hydraulic_conductivity = read_field("sathydraulicconduct", used.exchange)?;
+    if used.exchange && soil.soil_store_capacity > 0.0 && soil.soil_depth == 0.0 {
         return Err(format!(
             "`{}` must not be 0 when surface fraction is positive and `{}` is positive ({})",
             yaml_path_display(at, &["soildepth"]),
@@ -3063,6 +3096,8 @@ fn apply_land_cover_overrides(
     let fai_provided = config.fai_method == FaiMethod::Observed.as_i32();
     let snow_off = config.snow_use == SnowUse::Disabled.as_i32();
     let storage_heat_method = config.storage_heat_method;
+    let facets_carry_water =
+        facet_layers_are_read(storage_heat_method, config.net_radiation_method > 1000);
     let emissions_method = config.emissions_method;
     let lai_method = config.lai_method;
 
@@ -3084,7 +3119,8 @@ fn apply_land_cover_overrides(
         if let Some(v) = require_if_active_numeric(lc_root, &["irrfrac"], &at, irrfrac_active)? {
             site.lc_paved.irrfracpaved = v;
         }
-        apply_soil_overrides(&mut site.lc_paved.soil, lc_root, &at, paved_sfr > 0.0)?;
+        let used = soil_use(paved_sfr, snow_off, false);
+        apply_soil_overrides(&mut site.lc_paved.soil, lc_root, &at, used)?;
         apply_ohm_overrides(
             &mut site.lc_paved.ohm,
             lc_root,
@@ -3129,7 +3165,8 @@ fn apply_land_cover_overrides(
         if let Some(v) = require_if_active_numeric(lc_root, &["irrfrac"], &at, irrfrac_active)? {
             site.lc_bldg.irrfracbldgs = v;
         }
-        apply_soil_overrides(&mut site.lc_bldg.soil, lc_root, &at, bldg_sfr > 0.0)?;
+        let used = soil_use(bldg_sfr, snow_off, facets_carry_water);
+        apply_soil_overrides(&mut site.lc_bldg.soil, lc_root, &at, used)?;
         apply_ohm_overrides(
             &mut site.lc_bldg.ohm,
             lc_root,
@@ -3184,7 +3221,8 @@ fn apply_land_cover_overrides(
         {
             site.lc_evetr.max_conductance = v;
         }
-        apply_soil_overrides(&mut site.lc_evetr.soil, lc_root, &at, evetr_sfr > 0.0)?;
+        let used = soil_use(evetr_sfr, snow_off, false);
+        apply_soil_overrides(&mut site.lc_evetr.soil, lc_root, &at, used)?;
         apply_ohm_overrides(
             &mut site.lc_evetr.ohm,
             lc_root,
@@ -3253,7 +3291,8 @@ fn apply_land_cover_overrides(
         {
             site.lc_dectr.max_conductance = v;
         }
-        apply_soil_overrides(&mut site.lc_dectr.soil, lc_root, &at, dectr_sfr > 0.0)?;
+        let used = soil_use(dectr_sfr, snow_off, false);
+        apply_soil_overrides(&mut site.lc_dectr.soil, lc_root, &at, used)?;
         apply_ohm_overrides(
             &mut site.lc_dectr.ohm,
             lc_root,
@@ -3307,7 +3346,8 @@ fn apply_land_cover_overrides(
         {
             site.lc_grass.max_conductance = v;
         }
-        apply_soil_overrides(&mut site.lc_grass.soil, lc_root, &at, grass_sfr > 0.0)?;
+        let used = soil_use(grass_sfr, snow_off, false);
+        apply_soil_overrides(&mut site.lc_grass.soil, lc_root, &at, used)?;
         apply_ohm_overrides(
             &mut site.lc_grass.ohm,
             lc_root,
@@ -3354,7 +3394,8 @@ fn apply_land_cover_overrides(
         if let Some(v) = require_if_active_numeric(lc_root, &["irrfrac"], &at, irrfrac_active)? {
             site.lc_bsoil.irrfracbsoil = v;
         }
-        apply_soil_overrides(&mut site.lc_bsoil.soil, lc_root, &at, bsoil_sfr > 0.0)?;
+        let used = soil_use(bsoil_sfr, snow_off, false);
+        apply_soil_overrides(&mut site.lc_bsoil.soil, lc_root, &at, used)?;
         apply_ohm_overrides(
             &mut site.lc_bsoil.ohm,
             lc_root,
@@ -3392,7 +3433,7 @@ fn apply_land_cover_overrides(
         if let Some(v) = require_if_active_numeric(lc_root, &["irrfrac"], &at, irrfrac_active)? {
             site.lc_water.irrfracwater = v;
         }
-        apply_soil_overrides(&mut site.lc_water.soil, lc_root, &at, false)?;
+        apply_soil_overrides(&mut site.lc_water.soil, lc_root, &at, SoilUse::NONE)?;
         apply_ohm_overrides(
             &mut site.lc_water.ohm,
             lc_root,
@@ -9423,6 +9464,56 @@ mod tests {
             err.contains("properties.land_cover.paved.soil_depth` is null"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn soil_parameters_are_asked_for_where_the_kernel_uses_them() {
+        let fields = [
+            "soil_depth",
+            "soil_store_capacity",
+            "saturated_hydraulic_conductivity",
+        ];
+        let load = |storage_heat: &str, radiation: &str, snow: &str, surface: &str, field: &str| {
+            let mut root: Value =
+                serde_yaml::from_str(sample_fixture_yaml()).expect("fixture should parse");
+            for (option, value) in [
+                ("storage_heat", storage_heat),
+                ("net_radiation", radiation),
+                ("snow_use", snow),
+            ] {
+                root["model"]["physics"][option] = serde_yaml::from_str(value).unwrap();
+            }
+            let site = first_site_mut(&mut root).expect("fixture has site");
+            let lc = get_path_mut(site, &["properties", "land_cover", surface])
+                .expect("surface block exists");
+            remove_key(lc, field);
+            load_run_config_from_value(&mut root)
+        };
+        let narp = "{narp: {ldown: air}}";
+        let spartacus = "{spartacus: {ldown: air}}";
+        // Storage heat, net radiation, snow, surface, and the fields it needs.
+        for (storage_heat, radiation, snow, surface, needed) in [
+            ("ohm", narp, "disabled", "grass", [true, true, true]),
+            ("ohm", narp, "disabled", "bldgs", [true, true, true]),
+            ("ohm", narp, "enabled", "grass", [false, true, false]),
+            ("ohm", narp, "enabled", "bldgs", [false, true, false]),
+            ("ehc", narp, "disabled", "bldgs", [true, true, true]),
+            ("ohm", spartacus, "disabled", "bldgs", [true, true, true]),
+            ("ehc", spartacus, "disabled", "bldgs", [false, false, false]),
+            ("ehc", spartacus, "disabled", "grass", [true, true, true]),
+            ("ehc", spartacus, "enabled", "bldgs", [false, true, false]),
+        ] {
+            for (field, needed) in fields.into_iter().zip(needed) {
+                let case = format!("{storage_heat} {radiation} {snow} {surface}.{field}");
+                match load(storage_heat, radiation, snow, surface, field) {
+                    Ok(_) => assert!(!needed, "{case} must be asked for"),
+                    Err(err) => assert!(
+                        needed && err.contains(&format!("land_cover.{surface}.{field}` is missing")),
+                        "{case}: {err}"
+                    ),
+                }
+            }
+        }
     }
 
     #[test]

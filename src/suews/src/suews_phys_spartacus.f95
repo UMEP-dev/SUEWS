@@ -811,8 +811,11 @@ CONTAINS
       ELSE
          alb_no_tree_bldg = 0.0D0
       END IF
+      albedo_direct = 0D0
       IF (use_sw_direct_albedo) THEN
          albedo_direct = alb_no_tree_bldg*ground_albedo_dir_mult_fact
+         ! Where every surface gives exactly 1, the mean can round to just above it.
+         IF (albedo_direct > 1D0 .AND. albedo_direct <= 1D0 + eps_fp) albedo_direct = 1D0
          IF (.NOT. IEEE_IS_FINITE(albedo_direct) .OR. albedo_direct < 0D0 .OR. albedo_direct > 1D0) THEN
             CALL set_supy_error(109, 'SPARTACUS: effective direct ground albedo must be finite and in [0,1]')
             RETURN
@@ -846,7 +849,7 @@ CONTAINS
          sw_spectral_props%roof_albedo_dir = sw_spectral_props%roof_albedo
       END IF
       IF (config%use_sw_direct_albedo) THEN
-         sw_spectral_props%ground_albedo_dir = alb_no_tree_bldg*ground_albedo_dir_mult_fact
+         sw_spectral_props%ground_albedo_dir = albedo_direct
          IF (config%do_urban) THEN
             sw_spectral_props%roof_albedo_dir(1:nspec, 1:nlayer) = &
                roof_albedo(1:nspec, 1:nlayer)*roof_albedo_dir_mult_fact(1:nspec, 1:nlayer)

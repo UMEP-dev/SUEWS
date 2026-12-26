@@ -44,7 +44,7 @@ CONTAINS
       ZZD, & ! input:
       z0m, &
       AVU1, &
-      L_mod, &
+      zL, &
       UStar, &
       w_f, &
       VegFraction, &
@@ -73,7 +73,7 @@ CONTAINS
       !         z0m = Aerodynamic roughness length (m)
       !         k2 = Power of Van Karman's constant (= 0.16 = 0.4^2)
       !         AVU1 = Mean wind speed
-      !         L_mod = Obukhov length (m)
+      !         zL = Stability parameter (z-d)/L (-), 0 in neutral conditions
       !         UStar = Friction velocity (m s-1)
       !         w_f = Free-convection velocity scale (m s-1), used only when unstable
       !         W_MIN (module constant) = minimum velocity scale (m s-1), on
@@ -90,7 +90,7 @@ CONTAINS
       REAL(KIND(1D0)), INTENT(in) :: ZZD !Active measurement height (meas. height-displac. height)
       REAL(KIND(1D0)), INTENT(in) :: z0m !Aerodynamic roughness length
       REAL(KIND(1D0)), INTENT(in) :: AVU1 !Average wind speed
-      REAL(KIND(1D0)), INTENT(in) :: L_mod !Monin-Obukhov length (either measured or modelled)
+      REAL(KIND(1D0)), INTENT(in) :: zL !Stability parameter (z-d)/L [-]
       REAL(KIND(1D0)), INTENT(in) :: UStar !Friction velocity
       REAL(KIND(1D0)), INTENT(in) :: w_f !Free-convection velocity scale [m s-1]
       REAL(KIND(1D0)), INTENT(in) :: VegFraction !Fraction of vegetation
@@ -133,17 +133,8 @@ CONTAINS
          !    assuming stability functions the same for heat and water
       ELSEIF (AerodynamicResistanceMethod == 2) THEN !Dyer (1974)
 
-         ! psim = stab_psi_mom(StabilityMethod, zzd/L_mod)
-         ! psih = stab_psi_heat(StabilityMethod, ZZD/L_mod)
-         psim = stab_psi_mom(StabilityMethod, zzd/L_mod) - stab_psi_mom(StabilityMethod, z0m/L_mod)
-         psih = stab_psi_heat(StabilityMethod, ZZD/L_mod) - stab_psi_heat(StabilityMethod, z0v/L_mod)
-
-         IF (Zzd/L_mod == 0 .OR. UStar == 0) THEN
-            RA_h = (LOG(ZZD/z0m)*LOG(ZZD/z0V))/(k2*AVU1_use) !Use neutral equation
-         ELSE
-            RA_h = ((LOG(ZZD/z0m) - psim)*(LOG(ZZD/z0V) - psih))/(K2*AVU1_use)
-            ! RA = AVU1/UStar**2
-         END IF
+         psim = stab_psi_mom(StabilityMethod, zL) - stab_psi_mom(StabilityMethod, zL*z0m/ZZD)
+         psih = stab_psi_heat(StabilityMethod, zL) - stab_psi_heat(StabilityMethod, zL*z0V/ZZD)
 
          ! Effective wind (#1979, #1956). r_a uses
          ! wind_eff = SQRT(U**2 + W_MIN**2) in place of U, with MAX(W_MIN, w_f)
@@ -166,12 +157,18 @@ CONTAINS
          ! between-pass relaxation can still make r_a differ across the sign
          ! change (pre-existing #1956 behaviour). z0V (Kawai kB-1) keeps the
          ! original UStar, and UStar itself is unchanged for the rest of the
-         ! model. L_mod must be non-zero: the stability functions above
-         ! already divide by it.
+         ! model. U itself cancels between r_a and U/wind_eff, so r_a is written
+         ! with wind_eff alone.
          wind_eff2 = AVU1_use**2 + W_MIN**2
-         IF (ZZD/L_mod < 0 .AND. w_f > 0 .AND. UStar /= 0) wind_eff2 = AVU1_use**2 + MAX(W_MIN, w_f)**2
+         IF (zL < 0 .AND. w_f > 0 .AND. UStar /= 0) wind_eff2 = AVU1_use**2 + MAX(W_MIN, w_f)**2
          wind_eff = SQRT(wind_eff2)
-         RA_h = RA_h*AVU1_use/wind_eff
+
+         IF (zL == 0 .OR. UStar == 0) THEN
+            RA_h = (LOG(ZZD/z0m)*LOG(ZZD/z0V))/(k2*wind_eff) !Use neutral equation
+         ELSE
+            RA_h = ((LOG(ZZD/z0m) - psim)*(LOG(ZZD/z0V) - psih))/(k2*wind_eff)
+            ! RA = AVU1/UStar**2
+         END IF
 
          !3) Thom and Oliver (1977)
       ELSEIF (AerodynamicResistanceMethod == 3) THEN
@@ -639,9 +636,9 @@ CONTAINS
 
       REAL(KIND(1D0)) :: z0m_zh ! z0m for roughness elements (i.e. zh>0)
       REAL(KIND(1D0)) :: zdm_zh ! zdm for roughness elements (i.e. zh>0)
-      REAL(KIND(1D0)) :: z0m_zh0 ! z0m for non-roughness elements (i.e. zh=0)
+      REAL(KIND(1D0)) :: z0m_ground ! z0m of the non-roughness elements, weighted by their share of the site
       REAL(KIND(1D0)) :: zdm_zh0 ! zdm for non-roughness elements (i.e. zh=0)
-      REAL(KIND(1D0)) :: non_rough_fraction
+      REAL(KIND(1D0)) :: zdm_ratio ! zdm_zh/Zh [-]
       CHARACTER(LEN=32) :: str_rough_method
 
       ! calculated values of FAI
@@ -733,16 +730,11 @@ CONTAINS
             PAI = DOT_PRODUCT(sfr_surf([BldgSurf, ConifSurf, DecidSurf]), [1D0, 1 - porosity_evetr, 1 - porosity_dectr])
             PAI = MIN(MAX(PAI, 0D0), 1D0)
 
-            ! z0m for non-roughness elements (i.e. zh=0)
-            non_rough_fraction = 1D0 - PAI
-            IF (non_rough_fraction > eps_fp) THEN
-               z0m_zh0 = (z0m_Paved*sfr_surf(PavSurf) &
-                          + z0m_Grass*sfr_surf(GrassSurf) &
-                          + z0m_BSoil*sfr_surf(BSoilSurf) &
-                          + z0m_Water*sfr_surf(WaterSurf))/non_rough_fraction
-            ELSE
-               z0m_zh0 = 0D0
-            END IF
+            ! roughness of the non-roughness elements (i.e. zh=0)
+            z0m_ground = z0m_Paved*sfr_surf(PavSurf) &
+                         + z0m_Grass*sfr_surf(GrassSurf) &
+                         + z0m_BSoil*sfr_surf(BSoilSurf) &
+                         + z0m_Water*sfr_surf(WaterSurf)
             zdm_zh0 = 0
 
             !------------------------------------------------------------------------------
@@ -793,10 +785,11 @@ CONTAINS
                   zdm_zh = 0.7D0*Zh*MIN(1D0, PAI/0.35D0)
                CASE (Z0M_MACDONALD) !MacDonald 1998
                   ! the plan area index holds the trees as well, less their porosity (Kent et al. 2017, #3089)
-                  zdm_zh = (1 + 4.43**(-PAI)*(PAI - 1))*Zh
-                  ! #1615: z0m must use the zdm_zh computed above, not the persistent `zdm`
+                  zdm_ratio = 1 + 4.43**(-PAI)*(PAI - 1)
+                  zdm_zh = zdm_ratio*Zh
+                  ! #1615: z0m must use the ratio computed above, not the persistent `zdm`
                   ! state (which still holds the previous timestep's PAI-blended value here)
-                  z0m_zh = ((1 - zdm_zh/Zh)*EXP(-(0.5*1.0*1.2/0.4**2*(1 - zdm_zh/Zh)*FAI)**(-0.5)))*Zh
+                  z0m_zh = ((1 - zdm_ratio)*EXP(-(0.5*1.0*1.2/0.4**2*(1 - zdm_ratio)*FAI)**(-0.5)))*Zh
                CASE (Z0M_LAMBDAP_DEPENDENT) ! lambdaP dependent as in Fig.1a of G&O (1999)
                   ! these are derived using digitalised points
                   ! zdm: the curve in the figure starts at (0, 0) and ends at (1, 1); taking off the value of
@@ -828,17 +821,17 @@ CONTAINS
                ! weighting by PAI; the roughness of the ground between the elements adds to them.
                ! Without elements they are zero, except that MacDonald needs a FAI that falls with the
                ! plan area for that (rule `macdonald_tree_frontal_area`)
-               z0m = z0m_zh + z0m_zh0*non_rough_fraction
+               z0m = z0m_zh + z0m_ground
                zdm = zdm_zh
 
             ELSEIF (Zh == 0) THEN !If zh calculated to be zero, set default roughness length and displacement height
                IF (PAI /= 0) CALL ErrorHint(15, 'In SUEWS_RoughnessParameters.f95, zh = 0 m but areaZh > 0', zh, PAI, notUsedI, modState)
                !Estimate z0 and zd using default values and surfaces that do not contribute to areaZh
-               IF (PAI /= 1) THEN
-                  z0m = z0m_zh0
+               IF (1D0 - PAI > eps_fp) THEN
+                  z0m = z0m_ground/(1D0 - PAI) ! mean over the non-roughness elements
                   zdm = zdm_zh0
                   CALL ErrorHint(15, 'Setting z0m and zdm using default values', z0m, zdm, notUsedI, modState)
-               ELSEIF (PAI == 1) THEN !If, for some reason, Zh = 0 and areaZh == 1, assume height of 10 m and use rule-of-thumb
+               ELSE !If, for some reason, Zh = 0 and areaZh == 1, assume height of 10 m and use rule-of-thumb
                   z0m = 1
                   zdm = 7
                   CALL ErrorHint(15, 'Assuming mean height = 10 m, Setting z0m and zdm to default value', z0m, zdm, notUsedI, modState)

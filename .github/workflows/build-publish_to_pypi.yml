@@ -151,7 +151,7 @@ on:
         type: boolean
         default: false
       lowest_direct_deps:
-        description: 'Also install the Linux cp312 wheel with uv --resolution=lowest-direct and run core/smoke tests against declared dependency floors (needs Linux in the matrix)'
+        description: 'Also install the Linux cp312 wheel with uv --resolution=lowest-direct and run core/native tests against declared dependency floors (needs Linux in the matrix)'
         type: boolean
         default: false
 

@@ -105,7 +105,8 @@ Reports use `ACTION NEEDED`, `REVIEW ADVISED`, `SUGGESTED UPDATES`,
 3. Return `ValidationResult` objects with stable severity values.
 4. Give the rule a row in `RULE_CASES` in `test/unit/test_validator_rule_catalogue.py`:
    a configuration with the problem, what is reported and where, one without the
-   problem, and what switches the rule off. Add its limits to
+   problem, and what switches the rule off. Put the examples of its issue into
+   `EXAMPLES` in `test/unit/test_validator_rule_examples.py`, add its limits to
    `test/unit/test_validator_rule_limits.py`, and rebuild the rulebook pages
    with `python docs/generate_rulebook_rst.py`.
 
@@ -120,10 +121,10 @@ Keep validation checks and transformations separate:
 
 ### Testing
 
-Run the rule table and the targeted validation tests first:
+Run the rule tables and the targeted validation tests first:
 
 ```bash
-pytest test/unit/test_validator_rule_catalogue.py test/unit/test_validation.py test/unit/test_yaml_processing.py -v
+pytest test/unit/test_validator_rule_catalogue.py test/unit/test_validator_rule_examples.py test/unit/test_validation.py test/unit/test_yaml_processing.py -v
 ```
 
 Finish with:

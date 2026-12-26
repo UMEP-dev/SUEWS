@@ -99,8 +99,8 @@ kernel:
     stops: 3
     refused_by: [spartacus_direct_albedo]
     known_gap: >-
-      Where every product is exactly 1, the mean over the ground surfaces can
-      round to just above 1.
+      A ground surface with a fraction of 1e-12 or less is left out of the check
+      of each surface but not of the mean, which its albedo can lift above 1.
   110:  # non-finite input to the stability solve
     stops: 1
     refused_by: [data_model, macdonald_roughness_length, spartacus_geometry]
@@ -132,7 +132,7 @@ kernel:
     stops: 2
     refused_by: [data_model]
   114:  # non-finite canopy length scale in the RSL scheme
-    stops: 7
+    stops: 5
     refused_by: [forced_rsl_canopy]
     not_reachable: >-
       With roughness elements present, this needs a numerical failure in the

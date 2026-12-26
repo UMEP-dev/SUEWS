@@ -623,7 +623,7 @@ Site and surface codes
 
       *Reported by:* :ref:`EHC facet and layer inputs <validation-rule-ehc-facet-inputs-present>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
 
-      *Related settings:* :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`
+      *Related settings:* :input:option:`model.physics.ehc_surface_coupling <modelphysics.ehc_surface_coupling>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`
 
    vertical_layers.too_many
       Number of vertical layers exceeds the model maximum.

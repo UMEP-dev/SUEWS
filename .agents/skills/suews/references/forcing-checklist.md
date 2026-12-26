@@ -45,14 +45,19 @@ comma-separated files are rejected by the loaders).
 Quick check from the command line:
 
 ```bash
-suews validate --format json config.yml | jq '.warnings, .errors'
+suews validate --format json config.yml | jq '.data.verdict, .warnings, .errors'
 suews inspect --format json config.yml | jq '.data.forcing_summary'
 ```
 
-Use the full `suews validate` here, not `--dry-run`: the dry-run path checks only
-the schema and the Pydantic model, never reads the forcing file, skips the
-Phase B science rules and never reports warnings. The full run writes a report
-and an updated YAML next to the config.
+`suews validate` reads the forcing file and writes a report and an updated YAML
+next to the config. `--dry-run` applies the same rules to the configuration and
+writes nothing, but it leaves out the forcing file, the run period and the
+installed engine. Its best `data.verdict` is therefore `config_runnable`, not
+`run_ready`. Add `--forcing on` to check these too. Where no engine can run, the
+verdict then stays `config_runnable` without a warning; the entry
+`backend_readiness` in `data.files[0].rule_evaluations` gives the reason. A saved
+state to continue from is not checked by this command, but by the run that starts
+from it.
 
 Run `python .agents/skills/suews/scripts/check_forcing_columns.py <forcing>`
 (or `plugins/suews/skills/suews/scripts/check_forcing_columns.py` when installed
@@ -97,25 +102,41 @@ name; do not name other GIS datasets from memory.
 
 ## Forcing / measurement height (`z`)
 
-`sites[i].properties.z` is the height the forcing represents. Validation
-(Phase B, code `FORCING.PROPERTIES_Z`) requires it to sit above the roughness
-sublayer: **z must be roughly 1.5x-5x the mean building height**
-(`land_cover.bldgs.bldgh`), and the exact minimum factor **depends on the
-building plan-area fraction** (`bldgs.sfr`) -- denser building cover needs a
-higher z. Below the minimum is an **ERROR**; well above the maximum is a warning.
+`sites[i].properties.z` is the height the forcing represents. Three rules judge it.
+Two findings are errors and stop the run:
+
+- `forcing.height_below_canopy`: `z` is not above the mean building height
+  (`land_cover.bldgs.bldgh`, where the site has buildings), not above the canopy
+  height that the roughness sublayer scheme works out from buildings and trees
+  (where that scheme is active), or not above the displacement height by more than
+  the roughness length (where the model computes the two).
+- `value.wrong_order`: with `roughness_length_momentum: fixed`, `z` is not above
+  `zdm_in` by more than `z0m_in`.
+
+One is a warning, because `z` should sit above the roughness sublayer:
+
+- `forcing.height_unusual`: `z` is below 2x or above 5x the mean building height.
+  The lower factor is 1.5 where the building fraction `bldgs.sfr` is 0.35 or more.
+  The tallest building height that the active schemes know is compared in the same
+  way. A `z` below the buildings gives this warning beside the error.
 
 Why this bites a fresh user:
 
-- Tall buildings with a low `z` fail with `z below the minimum allowed
-  (<factor>* mean building height = <n>)`. Fix: raise `z` above the reported
-  threshold (or lower `bldgh` if that is the offending value).
-- A **scenario edit that changes land cover** (e.g. greening) shifts `bldgs.sfr`
-  and therefore the minimum factor -- a `z` that validated before can error
-  after. Re-validate after any land-cover change.
+- Tall buildings with a low `z`: the run stops where `z` is not above `bldgh`.
+  Higher up it goes ahead without a word; only `suews validate` gives the warning
+  `... is below the minimum allowed (<factor>* mean building height = <n>)`. Check
+  whether `z` or `bldgh` is wrong; if both are right, the forcing may come from
+  inside the roughness sublayer: record that in the assumption ledger.
+- A **scenario edit that changes land cover** (e.g. greening) can change the
+  outcome for the same `z`. The lower factor rises from 1.5 to 2 when `bldgs.sfr`
+  falls below 0.35, which can bring the warning. Trees taller than the present
+  canopy raise the canopy height, which can bring the error. Re-validate after any
+  land-cover change.
 - If you raise `z` only to clear validation, it no longer matches the height the
   forcing data represents -- record that in the assumption ledger.
 
-> The authoritative rule is the sfr-dependent one in
-> `src/supy/data_model/validation/pipeline/phase_b_rules/physics_rules.py`.
-> `src/supy/data_model/validation/pipeline/PHASE_B_DETAILED.md` states it
-> differently ("fixed 2x") and is stale. Trust the code.
+> The full rules are the three rulebook entries on the forcing height, which are
+> generated from the code: `docs/source/inputs/yaml/rulebook/site.rst`, or
+> https://docs.suews.io/latest/inputs/yaml/rulebook/site.html. The page
+> `PHASE_B_DETAILED.md`, which a knowledge query may return, gives an older rule
+> (an error below 2x). Do not use it.

@@ -13,11 +13,11 @@ suews validate --format json config.yml
 ```
 
 The first command produces a current-schema YAML. The second confirms it
-parses and passes schema/science validation, including the forcing file (it
-writes a report and an updated YAML next to the config; `--dry-run` would check
-only the schema and Pydantic model). Read both envelopes -- `warnings`
-from `convert` often flag fields that received a default because the namelist
-did not provide them.
+parses and passes schema/science validation, including the forcing file and the
+run period (it writes a report and an updated YAML next to the config; `--dry-run`
+writes nothing and leaves these two out unless `--forcing on` is given). Read
+both envelopes -- `warnings` from `convert` often flag fields that received a
+default because the namelist did not provide them.
 
 ## Cross-release YAML upgrade
 
@@ -26,6 +26,9 @@ If you have an older YAML (e.g. from `2025.10.15`):
 ```bash
 suews convert --format json -i old.yml -o new.yml
 ```
+
+Where the file has no `schema_version`, or one that does not fit, add the release
+it comes from: `-f 2025.10.15`.
 
 The migration registry at `src/supy/util/converter/yaml_upgrade.py`
 applies the chain of handlers between the source and current schema.

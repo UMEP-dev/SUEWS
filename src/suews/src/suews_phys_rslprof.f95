@@ -5,7 +5,7 @@ MODULE module_phys_rslprof
    USE module_util_meteo, ONLY: RH2qa, qa2RH
    USE module_ctrl_const_allocate, ONLY: &
       nsurf, BldgSurf, ConifSurf, DecidSurf, ncolumnsDataOutRSL
-   USE module_ctrl_const_physconst, ONLY: eps_fp, C2K, SBConst
+   USE module_ctrl_const_physconst, ONLY: C2K, SBConst
    USE module_ctrl_const_options, ONLY: RSL_METHOD_MOST, RSL_METHOD_HF08, RSL_METHOD_VARIABLE
    USE module_ctrl_error_state, ONLY: set_supy_error, supy_error_flag
    USE module_ctrl_type, ONLY: error_state
@@ -452,12 +452,8 @@ CONTAINS
                UStar_heat = 1/(kappa*RA_h)*(LOG((zMeas - zd_RSL)/z0v) - psihza + psihz0)
             END IF
             TStar_RSL = -1.*(qh/(avcp*avdens))/UStar_heat
-            IF (ABS(qe) <= eps_fp) THEN
-               qStar_RSL = 10.**(-10) ! avoid the situation where qe=0, qstar_RSL=0 and the code breaks LB 21 May 2021
-            ELSE
-               ! kinematic moisture flux qe/(lv*rho), as for TStar_RSL above (#1867)
-               qStar_RSL = -1.*(qe/(lv_J_kg*avdens))/UStar_heat
-            END IF
+            ! kinematic moisture flux qe/(lv*rho), as for TStar_RSL above (#1867)
+            qStar_RSL = -1.*(qe/(lv_J_kg*avdens))/UStar_heat
             qa_gkg = RH2qa(avRH/100, Press_hPa, Temp_c)
 
             DO z = nz_can, nz
@@ -1108,28 +1104,11 @@ CONTAINS
       END IF
       Lc = MERGE(Lc, Lc_min, Lc > Lc_min)
 
-      ! a normalised scale with a physcially valid range between [-2,2] (Harman 2012, BLM)
-      IF (ABS(L_MOD) < 1.D-6) THEN
-         ! Neutral: assign sign based on very small L_MOD, clamp to limit
-         lc_over_L = SIGN(2.D0, L_MOD)
-      ELSE
-         lc_over_L = Lc/L_MOD
-         IF (.NOT. ieee_is_finite(lc_over_L)) THEN
-            CALL fail_rsl_prms('RSL_cal_prms: non-finite stability ratio lc_over_L = Lc/L_MOD')
-            RETURN
-         END IF
-         IF (lc_over_L > 0) THEN
-            lc_over_L = MIN(2., lc_over_L)
-         ELSE
-            lc_over_L = MAX(-2., lc_over_L)
-         END IF
-      END IF
-      ! correct L_MOD_RSL
-      L_MOD_RSL = Lc/lc_over_L
-      IF (.NOT. ieee_is_finite(L_MOD_RSL)) THEN
-         CALL fail_rsl_prms('RSL_cal_prms: non-finite clamped Obukhov length L_MOD_RSL')
-         RETURN
-      END IF
+      ! Lc/L has a physically valid range of [-2, 2] (Harman 2012, BLM), which is |L| >= Lc/2.
+      ! The bound is put on L itself, so L is not divided out and back. Lc is finite and above 0
+      ! here and L_MOD is finite (both checked above), so |L_MOD_RSL| > 0 and Lc/L cannot overflow.
+      L_MOD_RSL = SIGN(MAX(ABS(L_MOD), 0.5D0*Lc), L_MOD)
+      lc_over_L = Lc/L_MOD_RSL
 
       ! Step 2:
       ! Parameterise beta according to Harman 2012 with upper limit of 0.5

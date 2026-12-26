@@ -56,11 +56,11 @@ WINDOW = {
 }
 
 
-def _all_glass_config(**switches: str) -> dict:
+def _all_glass_config(**switches: object) -> dict:
     """Return the bundled sample with STEBBS on and a window-to-wall ratio of 1."""
     sample = trv_supy_module / "sample_data" / "sample_config.yml"
     config = safe_load_yaml(sample.read_text(encoding="utf-8"))
-    config["model"]["physics"]["stebbs"].update(enabled=True, **switches)
+    config["model"]["physics"]["stebbs"].update({"enabled": True, **switches})
     archetype = config["sites"][0]["properties"]["building_archetype"]
     archetype["ratio_window_to_wall"] = {"value": 1.0}
     return config
@@ -86,8 +86,10 @@ def test_which_wall_parameters_an_all_glass_building_keeps(switches, kept):
         patch.path.removeprefix("sites[0].properties.") for patch in plan.patches
     }
     assert cleared == WALL - {f"building_archetype.{name}" for name in kept}
-    assert {(step.rule_id, step.code) for step in plan.adjustments} == {
-        ("wwr_wall_window_cleanup", "field.unused_value")
+    # Each one is told by its name, and that it is cleared.
+    assert {step.parameter for step in plan.adjustments} == cleared
+    assert {(step.rule_id, step.code, step.new_value) for step in plan.adjustments} == {
+        ("wwr_wall_window_cleanup", "field.unused_value", "null")
     }
 
 
@@ -106,8 +108,9 @@ def test_each_site_is_judged_by_its_own_ratio():
     assert cleared == {"sites[0]": WALL, "sites[1]": set(), "sites[2]": WINDOW}
 
 
-def test_nothing_is_cleared_while_the_capacitance_is_unknown():
-    config = _all_glass_config(capacitance="unknown")
+@pytest.mark.parametrize("switches", [{"capacitance": "unknown"}, {"enabled": False}])
+def test_nothing_is_cleared_unless_a_known_scheme_is_on(switches):
+    config = _all_glass_config(**switches)
     assert not plan_stebbsmethod_wwr_patches(config).patches
 
 

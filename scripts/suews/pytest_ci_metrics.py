@@ -1436,8 +1436,8 @@ def _result_reasons(document: dict[str, Any], reasons: _Reasons) -> None:
         reasons.append(
             f"exit status 5 (no tests) beside {node_count!r} collected tests"
         )
-    # outcomes: the merge adds them; the exact key set is what
-    # scripts/suews/compare_scheduler_runs.py `_validate_result` expects too.
+    # outcomes: the merge adds them name by name over OUTCOME_NAMES, so a missing
+    # name would fail there and an extra one would be lost.
     outcomes = reasons.field(
         document,
         "result.outcomes",
@@ -1448,12 +1448,11 @@ def _result_reasons(document: dict[str, Any], reasons: _Reasons) -> None:
         ),
         f"a non-negative int for each of {', '.join(OUTCOME_NAMES)}",
     )
-    # A session that exited 0 failed nothing: pytest exits 1 when a test fails
-    # (scripts/suews/compare_scheduler_runs.py `_validate_result` reads the two
-    # together the same way). Conversely a session that exited 1 failed a test
-    # or a collector; an error in setup or teardown counts as failed here
-    # (`_record_outcome`), so with neither recorded the document has missed
-    # what failed, and it is refused rather than published as passing.
+    # A session that exited 0 failed nothing: pytest exits 1 when a test fails.
+    # Conversely a session that exited 1 failed a test or a collector; an error
+    # in setup or teardown counts as failed here (`_record_outcome`), so with
+    # neither recorded the document has missed what failed, and it is refused
+    # rather than published as passing.
     failed = outcomes.get("failed") if isinstance(outcomes, dict) else None
     if exit_code == 0 and _is_count(failed) and failed > 0:
         reasons.append(f"exit status 0 beside {failed} failed tests")
@@ -1734,8 +1733,7 @@ def validate_lane_document(document: Any) -> list[str]:
             f"a top-level kind ({document['kind']!r:.60}) marks a sidecar, not a "
             "lane document"
         )
-    # schema_version: scripts/suews/compare_scheduler_runs.py `_read_metrics` refuses
-    # any other version.
+    # schema_version: the merge copies it into the merged document.
     reasons.field(
         document, "schema_version", lambda v: v == SCHEMA_VERSION, str(SCHEMA_VERSION)
     )

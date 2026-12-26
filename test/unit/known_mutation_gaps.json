@@ -361,7 +361,7 @@
         "spartacus_ehc_stebbs"
       ],
       "path_patterns": [
-        "properties.building_archetype.(.*_outer|fraction_heat_capacity_roof_external)"
+        "properties.building_archetype.(.*_outer|fraction_heat_capacity_(roof|wall)_external)"
       ],
       "mutations": {
         "wrapped_null": "dropped",

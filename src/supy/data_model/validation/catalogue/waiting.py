@@ -164,13 +164,14 @@ def what_decides(
     needs : Iterable of str
         Fields that say in the data model when the run needs them. Each way in
         which one can be needed is a part, so a wrong option holds back only the
-        values that it decides about. A way that the options rule out is none.
+        values that it decides about. Where the options rule a way out, no value
+        of a site is waited for.
     apart_from : Collection of str
         Options whose needs another rule reports.
     reported : Callable, optional
         Takes a site and one of *needs*, and says whether the rule would report
-        the value there if the run needs it. If not, no value of the site is
-        waited for on its account, only options.
+        the value there if the run needs it. If not, nothing is waited for on
+        its account.
 
     Returns
     -------
@@ -186,7 +187,7 @@ def what_decides(
             way: by
             for path in needs
             for way, by in graph.needed_by(path, options=view.raw).items()
-            if reported is None or not any(map(_of_site, by)) or reported(site, path)
+            if reported is None or reported(site, path)
         }
         return ((way, by) for way, by in found.items() if not set(by) & set(apart_from))
 

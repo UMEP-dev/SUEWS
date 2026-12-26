@@ -70,7 +70,8 @@ NEVER_WAIT = {
 
 #: Others of this kind, with the only switches that they read without waiting for them.
 WAIT_FOR_ALL_BUT = {
-    "active_scheme_nulls": {"daywat"},
+    # Only the null values that a switch decides about wait for it.
+    "active_scheme_nulls": {"daywat", "emissions", "storage_heat", "water_use"},
     "forcing_height": {"roughness_sublayer"},
     "forcing_height_above_computed_roughness": {"frontal_area_index"},
     "hourly_profile_complete": {"daywat"},

@@ -46,12 +46,6 @@ from .land_cover_rules import drain_equation
 from .rules_core import RulesRegistry, ValidationResult
 from .waiting import per_site, per_surface, what_decides
 
-_SWITCHES = (
-    "model.physics.emissions",
-    "model.physics.storage_heat",
-    "model.physics.water_use",
-)
-
 
 def _view(context) -> TypedConfigView:
     return getattr(context, "view", None) or TypedConfigView.from_mapping(
@@ -279,9 +273,10 @@ def _has_all_coefficients(site) -> bool:
 
 
 def _wait_for_stand_in(site, view: TypedConfigView):
-    needed_by = compile_activation_graph().needed_by
+    is_required = compile_activation_graph().is_required
     if any(
-        _is_null(site, path) and needed_by(path, options=view.raw)
+        _is_null(site, path)
+        and is_required(view.raw, path.replace(".*", f"[{site.index}]")) is not False
         for path in _STAND_INS
     ):
         yield "stand_in", _DECIDE_STAND_IN
@@ -350,7 +345,6 @@ def _null_words(path: str, physics: Mapping[str, Any]) -> tuple[str, str]:
     ),
     needs=_NULLS,
     waits_for=_wait_for,
-    switch_paths=_SWITCHES,
     when_description="always",
     level="run_ready",
     codes=(

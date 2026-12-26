@@ -353,9 +353,7 @@ CASES: dict[
             ("active_scheme_nulls", f"{HEAT}.baset_cooling.working_day"),
             ("active_scheme_nulls", f"{WATER}.daywat.monday"),
         ],
-        _held(
-            "model.physics.emissions", "active_scheme_nulls", "hourly_profile_complete"
-        ),
+        _held("model.physics.emissions", "hourly_profile_complete"),
     ),
     "the water use": (
         (
@@ -369,6 +367,29 @@ CASES: dict[
             "active_scheme_nulls",
             "hourly_profile_complete",
             "irrigation_engine_inputs_present",
+        ),
+    ),
+    "a storage heat scheme that is not known": (
+        (
+            _set("model.physics.storage_heat", "omh"),
+            NULL_MONDAY,
+            _set(f"{HEAT}.baset_cooling.working_day", None),
+        ),
+        [
+            ("active_scheme_nulls", f"{HEAT}.baset_cooling.working_day"),
+            ("active_scheme_nulls", f"{WATER}.daywat.monday"),
+        ],
+        _held("model.physics.storage_heat", "dyohm_storage_inputs"),
+    ),
+    "a storage heat scheme that is refused": (
+        (
+            _set("model.physics.storage_heat", "estm"),
+            _set(f"{PAVED}.ohm_threshold_summer_winter", None),
+            _set(f"{HEAT}.baset_cooling.working_day", None),
+        ),
+        [("active_scheme_nulls", f"{HEAT}.baset_cooling.working_day")],
+        _held(
+            "model.physics.storage_heat", "active_scheme_nulls", "dyohm_storage_inputs"
         ),
     ),
     "one day of one profile": (
@@ -422,6 +443,15 @@ CASES: dict[
             ("active_scheme_nulls", f"{EVERGREEN}.beta_enh_bioco2"),
             ("active_scheme_nulls", f"{EVERGREEN}.min_res_bioco2"),
         ],
+        {},
+    ),
+    "a coefficient that evergreens with an area need alone": (
+        (
+            BIOGENIC,
+            _set(f"{EVERGREEN}.alpha_bio_co2", "bad"),
+            _set(f"{GRASS}.alpha_enh_bioco2", None),
+        ),
+        [],
         {},
     ),
     "the only fraction with carbon uptake": (

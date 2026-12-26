@@ -584,15 +584,16 @@ class ActivationGraph:
         A field that is needed with one option or with another has two ways, and
         a wrong value in the one does not leave the other open. A way is known by
         its label, and holds the paths of the values that decide it. *options* is a
-        configuration as for :meth:`is_read`: ways that its options rule out,
-        whatever the values of its sites, are then left out.
+        configuration as for :meth:`is_read`. Where its options alone rule a way
+        out, only they decide, and not the values of its sites.
         """
-        condition = self.nodes[pattern_of(path)].presence_condition
-        return {
-            _way_label(way): tuple(sorted(_sources_of((way,))))
-            for way in condition
-            if options is None or not _ruled_out_by_options(way, options)
-        }
+        found: dict[str, set[str]] = {}
+        for way in self.nodes[pattern_of(path)].presence_condition:
+            by = _sources_of((way,))
+            if options is not None and _ruled_out_by_options(way, options):
+                by = {source for source in by if "*" not in source}
+            found.setdefault(_way_label(way), set()).update(by)
+        return {label: tuple(sorted(by)) for label, by in found.items()}
 
 
 def pattern_of(path: str) -> str:

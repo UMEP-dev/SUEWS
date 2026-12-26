@@ -265,6 +265,11 @@ def test_a_time_step_that_is_not_positive_is_the_one_fault(step, others):
     assert str(step["value"] if isinstance(step, dict) else step) in error.message
 
 
+def test_a_wrong_output_interval_is_reported_beside_a_wrong_time_step():
+    errors = validate_config(sample_with({TSTEP: 0, FREQ: 0})).errors
+    assert sorted(error.yaml_path for error in errors) == [FREQ, TSTEP]
+
+
 def _with_forcing(folder, changes, minutes=(60,), **options):
     """Check the sample with *changes* and two days of forcing at each interval."""
     table = pd.read_csv(

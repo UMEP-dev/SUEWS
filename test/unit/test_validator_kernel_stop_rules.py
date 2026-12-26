@@ -2165,6 +2165,11 @@ _PAVED, _BLDGS = _STORE.format("paved"), _STORE.format("bldgs")
         # Issue examples (#3342), part 1.
         Case("alone-at-capacity", _soil(paved=(1.0, 100.0, 100.0))),
         Case("alone", _soil(paved=(1.0, 100.0, 150.0)), (_PAVED,)),
+        Case(
+            "beside-a-little-grass",
+            _soil(paved=(0.9, 100.0, 150.0), grass=(0.1, 150.0)),
+            (_PAVED,),
+        ),
         *(
             Case(
                 f"beside-water-of-capacity-{capacity:g}",

@@ -404,15 +404,15 @@ schemes read: ``surface_inputs_present``, ``ohm_coefficients_present``,
   bare soil surfaces, not to water, whose soil store is not used.
 - A paved or building surface must not start with more soil water than it
   can hold, with snow on or off, also when the run continues from a saved
-  state. Otherwise the run can stop, or another surface can lose its soil
-  water in the first timestep. A building whose soil water the model
-  keeps on its roofs and walls (storage heat ``ehc`` with SPARTACUS
-  radiation and snow off) is not judged.
+  state. Otherwise the run can stop, or a surface can lose its soil water in
+  the first timestep. This does not hold for a building whose soil water
+  the model keeps on its roofs and walls (storage heat ``ehc`` with
+  SPARTACUS radiation and snow off).
 - With snow on, the same holds for an evergreen-tree, deciduous-tree,
   grass or bare soil surface that starts with ``snowfrac`` 1, whether or
   not it has a snowpack.
 - ``--science-fixes apply`` lowers such a store to a capacity of at least
-  10 mm.
+  10 mm, unless it comes from a saved state.
 - With SPARTACUS on, the building and the tree cover are compared with the
   lowest entry of ``building_frac`` and ``veg_frac`` in
   ``vertical_layers``; a difference is a non-blocking warning. A

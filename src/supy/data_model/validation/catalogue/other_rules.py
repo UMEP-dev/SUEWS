@@ -596,15 +596,15 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
       bare soil surfaces, not to water, whose soil store is not used.
     - A paved or building surface must not start with more soil water than it
       can hold, with snow on or off, also when the run continues from a saved
-      state. Otherwise the run can stop, or another surface can lose its soil
-      water in the first timestep. A building whose soil water the model
-      keeps on its roofs and walls (storage heat ``ehc`` with SPARTACUS
-      radiation and snow off) is not judged.
+      state. Otherwise the run can stop, or a surface can lose its soil water in
+      the first timestep. This does not hold for a building whose soil water
+      the model keeps on its roofs and walls (storage heat ``ehc`` with
+      SPARTACUS radiation and snow off).
     - With snow on, the same holds for an evergreen-tree, deciduous-tree,
       grass or bare soil surface that starts with ``snowfrac`` 1, whether or
       not it has a snowpack.
     - ``--science-fixes apply`` lowers such a store to a capacity of at least
-      10 mm.
+      10 mm, unless it comes from a saved state.
     - With SPARTACUS on, the building and the tree cover are compared with the
       lowest entry of ``building_frac`` and ``veg_frac`` in
       ``vertical_layers``; a difference is a non-blocking warning. A
@@ -1789,7 +1789,7 @@ def _check_initial_soilstore(
     above the capacity to runoff on paved and building surfaces, nor, with
     *snow_on*, on the other surfaces that start fully snow covered. There it is an
     error too, unless *fixes_applied* lets the planner lower it: the run stops, or
-    the routine that exchanges soil water empties the store of another surface
+    the routine that exchanges soil water empties the store of a surface
     (gh#3356). The omitted default is evaluated so YAML and materialised model
     inputs agree.
 
@@ -1900,8 +1900,8 @@ def _check_initial_soilstore(
         )
         outcome = (
             "The model does not move the excess on this surface to runoff before "
-            "the surfaces exchange soil water. The run can stop, or another surface "
-            "can lose its soil water."
+            "the surfaces exchange soil water. The run can stop, or a surface can "
+            "lose its soil water."
             if not snow_on
             else "With snow on, the model does not move the excess on this surface "
             "to runoff, and the run can stop."

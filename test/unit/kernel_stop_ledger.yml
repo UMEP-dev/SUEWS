@@ -98,9 +98,6 @@ kernel:
   109:  # effective direct albedo outside 0 to 1
     stops: 3
     refused_by: [spartacus_direct_albedo]
-    known_gap: >-
-      Where every product is exactly 1, the mean over the ground surfaces can
-      round to just above 1.
   110:  # non-finite input to the stability solve
     stops: 1
     refused_by: [data_model, macdonald_roughness_length, spartacus_geometry]

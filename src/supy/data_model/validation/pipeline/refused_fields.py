@@ -17,6 +17,7 @@ from collections.abc import Collection, Mapping, Sequence
 import dataclasses
 from functools import lru_cache
 import logging
+import re
 from typing import Any
 
 from pydantic import ValidationError
@@ -87,7 +88,7 @@ def _deciding() -> frozenset[str]:
 def _blocks() -> frozenset[str]:
     """Return the patterns of the schema's blocks, which hold fields of their own."""
     return frozenset(
-        pattern.rpartition(".")[0].removesuffix(".*")
+        re.sub(r"(\.\*)+$", "", pattern.rpartition(".")[0])
         for pattern in compile_activation_graph().nodes
     )
 

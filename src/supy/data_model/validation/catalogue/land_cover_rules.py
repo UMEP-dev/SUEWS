@@ -14,6 +14,7 @@ from typing import Any
 from ..core.yaml_helpers import read_section
 from ..rules.hard_invariants import InvariantViolation
 from ..rules.land_cover_kernels import (
+    LAI_MIN_NEGATIVE_EXPONENT,
     NON_WATER_SURFACE_NAMES,
     VEGETATED_SURFACES,
     WATER_DISTRIBUTION_FIELDS,
@@ -638,7 +639,7 @@ def _when_modelled_lai(view: TypedConfigView) -> bool:
 
 @RulesRegistry.add_rule(
     "vegetation_lai_min_positive",
-    title="Leaf area above zero",
+    title="Smallest leaf area with a negative exponent",
     category="LAND_COVER",
     blocking_class="invariant",
     fix="none",
@@ -663,12 +664,11 @@ def _when_modelled_lai(view: TypedConfigView) -> bool:
     codes=("value.out_of_range",),
 )
 def validate_vegetation_lai_min_positive(context) -> list[ValidationResult]:
-    """Require LAI above zero where an LAI growth or senescence exponent is negative.
+    """Require a leaf area of at least 0.001 where an LAI exponent is negative.
 
-    When ``lai_power.growth_lai`` or ``lai_power.senescence_lai`` of an active
-    evergreen-tree, deciduous-tree or grass surface is negative, the surface
-    must start with a leaf area (``lai_id``) above zero, and ``lai_min`` must be
-    above zero as well.
+    A vegetated surface whose LAI growth or senescence exponent is negative
+    must have a smallest and a starting leaf area (``lai_min`` and ``lai_id``)
+    of at least 0.001 m2 m-2.
 
     Parameters
     ----------
@@ -684,12 +684,14 @@ def validate_vegetation_lai_min_positive(context) -> list[ValidationResult]:
     Notes
     -----
     Missing or null exponents, ``lai_min`` and ``lai_id`` are left to the
-    missing-parameter checks. Whether an initial ``lai_id`` of zero stops the
-    run depends on the weather of the first day, when growth or senescence may
-    already be under way, so it is refused whatever ``lai_min`` is. A positive
-    ``lai_min`` is suggested in its place; it is never applied. For deciduous
-    trees, applying the scientific fixes replaces ``lai_id`` by the value for
-    the season, so the value is only announced then.
+    missing-parameter checks. A tiny number to a negative power is too large to
+    calculate; the limit is chosen for that and lies far below real values.
+    Whether too small an initial ``lai_id`` stops the run depends on the weather
+    of the first day, when growth or senescence may already be under way, so it
+    is refused whatever ``lai_min`` is. A ``lai_min`` that is large enough is
+    suggested in its place; it is never applied. For deciduous trees, applying
+    the scientific fixes replaces ``lai_id`` by the value for the season, so the
+    value is only announced then.
     """
     from ...core.site import LAIParams  # ruff: ignore[import-outside-top-level]
     from ...core.state import InitialStateVeg  # ruff: ignore[import-outside-top-level]
@@ -713,7 +715,7 @@ def validate_vegetation_lai_min_positive(context) -> list[ValidationResult]:
             seasonal_values_set
             and surface == "dectr"
             and supplied_min is not None
-            and supplied_min > 0.0
+            and supplied_min >= LAI_MIN_NEGATIVE_EXPONENT
         )
         power = read_section(lai, "lai_power").mapping or {}
         state = read_section(site.initial_states, surface).mapping or {}
@@ -765,7 +767,7 @@ def validate_vegetation_lai_min_positive(context) -> list[ValidationResult]:
                         lai_min
                         if field_name == "lai_id"
                         and lai_min is not None
-                        and lai_min > 0.0
+                        and lai_min >= LAI_MIN_NEGATIVE_EXPONENT
                         else None
                     ),
                     code="value.out_of_range",

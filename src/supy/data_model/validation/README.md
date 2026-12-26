@@ -8,7 +8,7 @@ This package implements the three-phase validation system used by
 ```text
 validation/
 |-- engine.py                  # Unified ValidationEngine and supy.validate_config()
-|-- required_fields.py         # Single source of truth for required fields
+|-- required_fields.py         # Conditionally required fields: messages and documentation texts
 |-- core/
 |   `-- yaml_helpers.py        # YAML scalar/RefValue helpers and CRU/DLS lookup
 |-- catalogue/                 # Unified validator rule catalogue and rules

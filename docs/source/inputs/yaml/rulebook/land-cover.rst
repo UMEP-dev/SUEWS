@@ -46,9 +46,6 @@ Scheduled checks covering ``sites[*].properties.land_cover`` and related surface
    * - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
      - Validate land-cover fractions and the parameters of active surfaces.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
-   * - :ref:`Leaf area above zero <validation-rule-vegetation-lai-min-positive>`
-     - Require LAI above zero where an LAI growth or senescence exponent is negative.
-     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Non-zero soil depth <validation-rule-soil-depth-capacity>`
      - Reject ``soil_depth = 0`` under a positive soil-store capacity.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
@@ -63,6 +60,9 @@ Scheduled checks covering ``sites[*].properties.land_cover`` and related surface
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Positive thermal layer values <validation-rule-thermal-layers-positive>`
      - Require a positive ``dz``, ``k`` and ``rho_cp`` in every layer read.
+     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
+   * - :ref:`Smallest leaf area with a negative exponent <validation-rule-vegetation-lai-min-positive>`
+     - Require a leaf area of at least 0.001 where an LAI exponent is negative.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Snow model inputs <validation-rule-snow-engine-inputs-present>`
      - Require the inputs without a usable default that the snow scheme reads.
@@ -396,17 +396,22 @@ schemes read: ``surface_inputs_present``, ``ohm_coefficients_present``,
   the capacity is below 10 mm, zero included, a null value or one above
   the capacity (including the 150 mm default of an omitted value) is an
   error that needs user input. A store from a saved state is an error
-  only above the capacity and with snow on, as described below; with snow
-  off the model moves the excess to runoff.
+  only above the capacity and with snow on, as described below, or on a
+  paved or building surface whose capacity is 0.
 - The soil store capacity of a surface with cover must not be negative.
   This applies to the paved, building, evergreen, deciduous, grass and
   bare soil surfaces, not to water, whose soil store is not used.
 - With snow on, the soil store that a paved or building surface starts
   with must not exceed the capacity of that surface. The same holds for
   an evergreen-tree, deciduous-tree, grass or bare soil surface that
-  starts fully covered by snow (``snowfrac`` 1 and ``snowpack`` above
-  zero). ``--science-fixes apply`` lowers the store to a capacity of at
-  least 10 mm.
+  starts with ``snowfrac`` 1, whether or not it has a snowpack.
+  ``--science-fixes apply`` lowers the store to a capacity of at least
+  10 mm.
+- When a run continues from a saved state, a paved or building surface with
+  a ``soil_store_capacity`` of 0 must not have soil water in the saved
+  state, with snow on or off. This does not hold for a building whose
+  soil water the model keeps on its roofs and walls (storage heat ``ehc``
+  with SPARTACUS radiation and snow off).
 - With SPARTACUS on, the building and the tree cover are compared with the
   lowest entry of ``building_frac`` and ``veg_frac`` in
   ``vertical_layers``; a difference is a non-blocking warning. A
@@ -421,43 +426,7 @@ values judged are :ref:`those of the saved state
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`initial_state.soil_dry_start`, :term:`land_cover.all_fractions_zero`, :term:`land_cover.fraction_drift`, :term:`land_cover.fraction_sum`, :term:`land_cover.surface_inactive`, :term:`spartacus.lowest_layer_mismatch`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics <model.physics>` (7 settings), :input:option:`sites[*].initial_states <site.initial_states>` (14 settings), :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (394 settings), :input:option:`sites[*].properties.soil_observation <siteproperties.soil_observation>`, :input:option:`sites[*].properties.vertical_layers.building_frac <verticallayers.building_frac>`, :input:option:`sites[*].properties.vertical_layers.veg_frac <verticallayers.veg_frac>`
-
-.. _validation-rule-vegetation-lai-min-positive:
-
-Leaf area above zero
---------------------
-
-.. container:: rulebook-meta
-
-   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``vegetation_lai_min_positive``
-
-*Applies when:* modelled LAI on active vegetated surfaces (sfr > 0) with a negative LAI growth or senescence exponent.
-
-Require LAI above zero where an LAI growth or senescence exponent is negative.
-
-When ``lai_power.growth_lai`` or ``lai_power.senescence_lai`` of an active
-evergreen-tree, deciduous-tree or grass surface is negative, the surface
-must start with a leaf area (``lai_id``) above zero, and ``lai_min`` must be
-above zero as well.
-
-Missing or null exponents, ``lai_min`` and ``lai_id`` are left to the
-missing-parameter checks. Whether an initial ``lai_id`` of zero stops the
-run depends on the weather of the first day, when growth or senescence may
-already be under way, so it is refused whatever ``lai_min`` is. A positive
-``lai_min`` is suggested in its place; it is never applied. For deciduous
-trees, applying the scientific fixes replaces ``lai_id`` by the value for
-the season, so the value is only announced then.
-
-*Continued runs:* when a run continues from a saved state, the starting
-values judged are :ref:`those of the saved state
-<validation-rulebook-saved-states>`.
-
-.. container:: rulebook-refs
-
-   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`value.out_of_range`
-
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.laimethod <modelphysics.laimethod>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (12 settings), :input:option:`sites[*].initial_states.evetr.lai_id <initialstateevetr.lai_id>`, :input:option:`sites[*].initial_states.dectr.lai_id <initialstatedectr.lai_id>`, :input:option:`sites[*].initial_states.grass.lai_id <initialstategrass.lai_id>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics <model.physics>` (7 settings), :input:option:`sites[*].initial_states <site.initial_states>` (10 settings), :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (394 settings), :input:option:`sites[*].properties.soil_observation <siteproperties.soil_observation>`, :input:option:`sites[*].properties.vertical_layers.building_frac <verticallayers.building_frac>`, :input:option:`sites[*].properties.vertical_layers.veg_frac <verticallayers.veg_frac>`
 
 .. _validation-rule-soil-depth-capacity:
 
@@ -594,6 +563,43 @@ Require a positive ``dz``, ``k`` and ``rho_cp`` in every layer read.
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`value.out_of_range`
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.ehc_surface_coupling <modelphysics.ehc_surface_coupling>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (21 settings), :input:option:`sites[*].properties.vertical_layers <siteproperties.vertical_layers>` (6 settings)
+
+.. _validation-rule-vegetation-lai-min-positive:
+
+Smallest leaf area with a negative exponent
+-------------------------------------------
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``vegetation_lai_min_positive``
+
+*Applies when:* modelled LAI on active vegetated surfaces (sfr > 0) with a negative LAI growth or senescence exponent.
+
+Require a leaf area of at least 0.001 where an LAI exponent is negative.
+
+A vegetated surface whose LAI growth or senescence exponent is negative
+must have a smallest and a starting leaf area (``lai_min`` and ``lai_id``)
+of at least 0.001 m2 m-2.
+
+Missing or null exponents, ``lai_min`` and ``lai_id`` are left to the
+missing-parameter checks. A tiny number to a negative power is too large to
+calculate; the limit is chosen for that and lies far below real values.
+Whether too small an initial ``lai_id`` stops the run depends on the weather
+of the first day, when growth or senescence may already be under way, so it
+is refused whatever ``lai_min`` is. A ``lai_min`` that is large enough is
+suggested in its place; it is never applied. For deciduous trees, applying
+the scientific fixes replaces ``lai_id`` by the value for the season, so the
+value is only announced then.
+
+*Continued runs:* when a run continues from a saved state, the starting
+values judged are :ref:`those of the saved state
+<validation-rulebook-saved-states>`.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`value.out_of_range`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.laimethod <modelphysics.laimethod>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (12 settings), :input:option:`sites[*].initial_states.evetr.lai_id <initialstateevetr.lai_id>`, :input:option:`sites[*].initial_states.dectr.lai_id <initialstatedectr.lai_id>`, :input:option:`sites[*].initial_states.grass.lai_id <initialstategrass.lai_id>`
 
 .. _validation-rule-snow-engine-inputs-present:
 

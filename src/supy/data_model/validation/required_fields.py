@@ -6,9 +6,10 @@ report what is missing. Whether such a parameter must actually be supplied
 depends on the configuration: which surface types have a non-zero fraction, and
 which physics options are selected.
 
-The catalogue rules in ``catalogue/required_input_rules.py`` take that knowledge
-from here, and so does the documentation generator, which describes the same
-conditions to readers instead of reporting that these parameters have no default
+When a value is needed stands on its field (``required_when`` and ``read_when``),
+and the catalogue rules ask the field. They take from here what to say of a
+missing value. The documentation generator takes from here how to describe the
+condition to readers, instead of reporting that these parameters have no default
 and leaving the reader to guess.
 
 This module contains:
@@ -20,12 +21,10 @@ This module contains:
 - ``CO2_POINT_SOURCE_REQUIRED``, the CO2 point source demanded whenever the
   emissions method adds it to the CO2 flux.
 - ``CO2_*``, ``HEAT_METABOLISM_SCALARS`` and ``OHM_COEF_*``, the anthropogenic
-  CO2 scalars and land-cover OHM coefficients with the methods that read them
-  (gh#2309), described in ``DOC_REQUIRED_WHEN``.
-- The scheme-gated tables for the biogenic CO2 parameters
-  (``BIOGENIC_CO2_*``) and the modelled-LAI power coefficients
-  (``LAI_POWER_REQUIRED``), each recording which method codes read the field in
-  the kernel (gh#2309). Those without a default are described in
+  CO2 scalars and land-cover OHM coefficients (gh#2309), described in
+  ``DOC_REQUIRED_WHEN``.
+- The biogenic CO2 parameters (``BIOGENIC_CO2_*``) and the modelled-LAI power
+  coefficients (``LAI_POWER_REQUIRED``) (gh#2309), described in
   ``DOC_REQUIRED_WHEN``.
 - The snow and modelled-irrigation tables (``SNOW_*``, ``IRRIGATION_*``),
   mirroring the engine bridge's own requirements (gh#2309), consumed by the
@@ -42,7 +41,9 @@ This module contains:
   because the land-cover models read it while they are being defined.
 - ``DOC_REQUIRED_WHEN``, which maps a model class name to a reader-facing
   description of when each field is required. This is consumed by the
-  documentation generator. Most entries are derived from the constants above;
+  documentation generator. The texts are written by hand, and
+  ``test_documented_conditions.py`` compares the options, choices and surfaces
+  that they name with the conditions of the fields;
   the ``AnthropogenicEmissions`` entry mirrors the catalogue rules
   ``output_daylight_timezone`` and ``geographic``, and the
   ``IrrigationParams`` entry mirrors the scheme-gated irrigation window of the
@@ -71,10 +72,7 @@ needing a value.
 
 from __future__ import annotations
 
-import struct
-
 from ..core.hydro import WATER_DISTRIBUTION_REQUIRED
-from ..core.physics_written import WRITTEN_FORMS, option_text
 
 # (message, fix) keyed by field name.
 RequirementTable = dict[str, tuple[str, str]]
@@ -261,18 +259,9 @@ HEAT_METABOLISM_SCALARS: tuple[str, ...] = (
     "emission_heat_metabolism_min",
 )
 
-# Biogenic CO2 parameters on each vegetated surface with ``sfr > 0``, keyed by
-# the tens digit (family) of the biogenic emissions methods that read them in
-# suews_phys_biogenco2.f95: the rectangular hyperbola (1x) uses alpha and beta,
-# the Bellucco local and general models (2x, 3x) add the curvature theta, the
-# conductance model (4x) uses beta alone, and every family uses the
-# respiration coefficients, but only on a surface above
-# ``BIOGENIC_RESPIRATION_SFR_MIN`` when all vegetation together exceeds
-# ``BIOGENIC_RESPIRATION_VEG_SUM_MIN``. Omitted, each was dropped from the
-# engine YAML, so the configuration loaded and was refused only by the engine
-# bridge at run time (gh#2309). These gates never exceed the bridge's own
-# (``suews_bridge`` ``yaml_config.rs``). Checked by
-# the rule biogenic_co2_inputs_present.
+# Biogenic CO2 parameters of the vegetated surfaces (gh#2309). The fields say
+# with which emissions methods and surface fractions suews_phys_biogenco2.f95
+# reads them. Checked by the rule biogenic_co2_inputs_present.
 BIOGENIC_CO2_SURFACES: tuple[str, ...] = ("evetr", "dectr", "grass")
 BIOGENIC_CO2_REQUIRED: RequirementTable = {
     "alpha_bio_co2": (
@@ -295,20 +284,6 @@ BIOGENIC_CO2_REQUIRED: RequirementTable = {
         "Respiration temperature sensitivity is required when biogenic CO2 is active",
         "Add the respiration temperature sensitivity in K-1",
     ),
-}
-BIOGENIC_RESPIRATION_FIELDS: tuple[str, ...] = ("resp_a", "resp_b")
-# The kernel compares against default-real (single-precision) literals and the
-# bridge mirrors them as ``0.005_f32 as f64``; the same widened values are used
-# here so an ``sfr`` of exactly 0.005 (or a vegetation total of exactly 0.01)
-# counts as read, as it does there.
-BIOGENIC_RESPIRATION_SFR_MIN: float = struct.unpack("f", struct.pack("f", 0.005))[0]
-BIOGENIC_RESPIRATION_VEG_SUM_MIN: float = struct.unpack("f", struct.pack("f", 0.01))[0]
-BIOGENIC_CO2_REQUIRED_FAMILIES: dict[str, tuple[int, ...]] = {
-    "alpha_bio_co2": (1, 2, 3),
-    "beta_bio_co2": (1, 2, 3, 4),
-    "theta_bio_co2": (2, 3),
-    "resp_a": (1, 2, 3, 4),
-    "resp_b": (1, 2, 3, 4),
 }
 # The pair that raises the light response, with defaults, and the plants whose pair
 # the general model (3x) takes first.
@@ -337,16 +312,8 @@ LAI_POWER_REQUIRED: RequirementTable = {
     ),
 }
 
-# Storage-heat methods whose QS reads the land-cover OHM coefficients and the
-# thresholds that weight their regimes (suews_phys_ohm.f95): grid OHM (1),
-# building-only DyOHM (8), which keeps grid OHM
-# for every surface before replacing the building term, and full DyOHM (6) and
-# DyOHM with STEBBS (7), which use them until their running means cover a full
-# day (gh#2810). An unresolved method counts as reading them. ``OHM_coef_cal``
-# weights each surface by its ``sfr``, so every season and term is required on a
-# surface with an area only; the engine bridge (``apply_ohm_overrides``) does
-# the same.
-OHM_COEF_STORAGE_HEAT_METHODS: tuple[int, ...] = (1, 6, 7, 8)
+# Land-cover OHM coefficients: every season and term of a surface that the
+# storage heat method reads (gh#2810). The fields say with which methods.
 OHM_COEF_SEASONS: tuple[str, ...] = (
     "summer_dry",
     "summer_wet",
@@ -374,10 +341,7 @@ SNOW_ACTIVE_REQUIRED_FIELDS: tuple[str, ...] = (
     "snow_density_min",
     "snow_density_max",
 )
-# Snow storage heat reads the ``winter_wet`` OHM coefficients of the snow
-# surface when ``snow_use == 1`` and QS calls OHM: storage-heat methods 1, 6,
-# 7 and 8 (``snow_ohm_is_read`` in the bridge).
-SNOW_OHM_STORAGE_HEAT_METHODS: tuple[int, ...] = (1, 6, 7, 8)
+# Snow storage heat reads the ``winter_wet`` OHM coefficients of the snow surface.
 SNOW_OHM_SEASON: str = "winter_wet"
 SNOW_OHM_COEFFICIENTS: tuple[str, ...] = ("a1", "a2", "a3")
 
@@ -441,9 +405,9 @@ DRAINAGE_REQUIRED_EQUATIONS: tuple[int, ...] = (1, 2, 3)
 DRAINAGE_COEFFICIENTS_REQUIRED: tuple[str, ...] = ("drain_coef_1", "drain_coef_2")
 
 
-def _option(field: str, codes: tuple[int, ...]) -> str:
+def _option(field: str, *names: str) -> str:
     """Name a physics option and the choices that trigger a requirement."""
-    choices = " or ".join(f"``{option_text(field, code)}``" for code in codes)
+    choices = " or ".join(f"``{name}``" for name in names)
     return f"``model.physics.{field}`` is {choices}"
 
 
@@ -451,24 +415,22 @@ _VEGETATION_PRESENT = (
     "a vegetated surface using these parameters is present "
     "(``sfr`` above zero for ``grass``, ``dectr`` or ``evetr``)"
 )
-_LAI_MODELLED = _option("laimethod", (1,))
-_PROVIDED_FAI = _option("frontal_area_index", (0,))
+_LAI_MODELLED = _option("laimethod", "modelled")
+_PROVIDED_FAI = _option("frontal_area_index", "observed")
 # rsl_building_frontal_area applies only when the option is set explicitly, and
 # VARIABLE is also the default, so the condition says "set explicitly".
 _RSL_VARIABLE = (
-    "``model.physics.roughness_sublayer`` is set explicitly to "
-    f"``{option_text('roughness_sublayer', 2)}``"
+    "``model.physics.roughness_sublayer`` is set explicitly to ``variable``"
 )
-_SNOW_ENABLED = _option("snow_use", (1,))
+_SNOW_ENABLED = _option("snow_use", "enabled")
 _FACETS_RESOLVED = (
-    _option("storage_heat", (EHC_STORAGE_HEAT_METHOD,))
+    _option("storage_heat", "ehc")
     + " and ``model.physics.net_radiation`` selects ``spartacus``, so EHC "
     "resolves the roof and wall facets"
 )
-_OHM_LAND_COVER_STORAGE_HEAT = _option(
-    "storage_heat", OHM_COEF_STORAGE_HEAT_METHODS
+_OHM_STORAGE_HEAT = _option(
+    "storage_heat", "ohm", "dyohm", "stebbs", "dyohm_building"
 )
-_OHM_SNOW_STORAGE_HEAT = _option("storage_heat", SNOW_OHM_STORAGE_HEAT_METHODS)
 _MODELLED_IRRIGATION = (
     "modelled irrigation is active (``model.physics.water_use`` is "
     "``modelled`` and at least one weekday in ``irrigation.daywat`` is ``1.0``)"
@@ -485,9 +447,9 @@ _OHM_COEF_CONDITION = (
     "used on ``land_cover.<surface>.ohm_coef`` (all four seasons of each "
     "surface with ``sfr`` above zero; ``bldgs`` is not read under "
     "``stebbs``, where STEBBS supplies the building storage heat) with "
-    f"{_OHM_LAND_COVER_STORAGE_HEAT} "
+    f"{_OHM_STORAGE_HEAT} "
     f"{_HANDOFF_OMISSION_NOTE}, or on ``snow.ohm_coef.winter_wet`` when "
-    f"{_SNOW_ENABLED} and {_OHM_SNOW_STORAGE_HEAT} (rejected at load and "
+    f"{_SNOW_ENABLED} and {_OHM_STORAGE_HEAT} (rejected at load and "
     "engine handoff)"
 )
 _DRAINAGE_COEF_CONDITION = (
@@ -519,7 +481,7 @@ _NON_VEGETATED_LAND_PRESENT = (
     "a non-vegetated land surface using these parameters is present "
     "(``sfr`` above zero for ``paved``, ``bldgs`` or ``bsoil``)"
 )
-_SOIL_OBSERVED = _option("soil_moisture", (1,))
+_SOIL_OBSERVED = _option("soil_moisture", "observed")
 
 
 def _soil_conditions(present: str) -> dict[str, str]:
@@ -530,17 +492,16 @@ def _soil_conditions(present: str) -> dict[str, str]:
     }
 
 
-def _biogenic_family_clause(families: tuple[int, ...]) -> str:
-    """Describe the biogenic CO2 emissions methods for *families*."""
-    names = [
-        f"``{WRITTEN_FORMS['emissions'][family * 10 + 1]['co2']['biogenic']}``"
-        for family in families
-    ]
-    listed = " or ".join(filter(None, (", ".join(names[:-1]), names[-1])))
+def _biogenic_methods(*names: str) -> str:
+    """Name the biogenic CO2 methods that trigger a requirement."""
+    choices = [f"``{name}``" for name in names]
+    listed = " or ".join((", ".join(choices[:-1]), choices[-1]))
     return f"``model.physics.emissions`` has ``co2.biogenic`` set to {listed}"
 
 
-_CO2_METHODS = _biogenic_family_clause((1, 2, 3, 4))
+_CO2_METHODS = _biogenic_methods(
+    "rectangular", "bellucco_local", "bellucco_general", "conductance"
+)
 _DETAILED_EMISSIONS = "``co2.anthropogenic`` set to ``detailed``"
 
 
@@ -566,12 +527,14 @@ def _biogenic_respiration_present(surface: str | None = None, label: str = "") -
 
 def _biogenic_co2_conditions(present: str, respiration_present: str) -> dict[str, str]:
     """Describe when biogenic CO2 fields must be supplied for a vegetated surface."""
+    hyperbola = _biogenic_methods("rectangular", "bellucco_local", "bellucco_general")
+    curved = _biogenic_methods("bellucco_local", "bellucco_general")
     return {
-        field: (
-            f"{respiration_present if field in BIOGENIC_RESPIRATION_FIELDS else present} "
-            f"and {_biogenic_family_clause(families)}"
-        )
-        for field, families in BIOGENIC_CO2_REQUIRED_FAMILIES.items()
+        "alpha_bio_co2": f"{present} and {hyperbola}",
+        "beta_bio_co2": f"{present} and {_CO2_METHODS}",
+        "theta_bio_co2": f"{present} and {curved}",
+        "resp_a": f"{respiration_present} and {_CO2_METHODS}",
+        "resp_b": f"{respiration_present} and {_CO2_METHODS}",
     }
 
 

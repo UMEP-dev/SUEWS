@@ -477,6 +477,45 @@ def check_same_surface_property(
     return violations
 
 
+def stebbs_outer_capacity_share(
+    whole: Mapping[str, float], outer: Mapping[str, float]
+) -> float:
+    """Return the share of a heat capacity that lies outside the insulation.
+
+    This is ``calculate_x1`` of ``suews_phys_stebbs.f95``, which the run asks for
+    the walls and for the roof with ``capacitance: parameterise``. It stops with
+    code 102 unless the share lies between 0 and 1.
+
+    Parameters
+    ----------
+    whole : Mapping
+        ``thickness``, ``density`` and ``specific_heat_capacity`` of the wall or
+        roof, all above 0.
+    outer : Mapping
+        The same for its outer layer, and ``conductivity``.
+
+    Returns
+    -------
+    float
+        The share. NaN where the numbers are too large for one.
+    """
+    # The model holds these constants in single precision.
+    omega_slope, theta_slope, theta_offset = map(float, np.float32([8.8, 2.3, 24.4]))
+    outer_capacity = outer["density"] * outer["specific_heat_capacity"]
+    with np.errstate(all="ignore"):
+        diffusivity = np.float64(outer["conductivity"]) / outer_capacity
+        omega = -omega_slope * np.log(diffusivity) - 106.0
+        theta = -theta_slope * np.log(diffusivity) - theta_offset
+        depth = outer["thickness"]
+        effective_depth = (100 * np.sqrt(diffusivity)) * (
+            1 - np.exp(-theta * depth) * np.cos(omega * depth)
+        )
+        share = (
+            effective_depth * outer["specific_heat_capacity"] * outer["density"]
+        ) / (whole["thickness"] * whole["specific_heat_capacity"] * whole["density"])
+    return float(share)
+
+
 def _shading_inputs(mode: float | None) -> dict[str, str]:
     """Return the shading inputs that *mode* needs, each with its message."""
     if not mode:

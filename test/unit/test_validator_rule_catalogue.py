@@ -577,6 +577,18 @@ def _provided_capacitance_with_unit_fraction(data: dict[str, Any]) -> None:
     }
 
 
+def _calculated_capacity_share(roof: float | None = None) -> Mutation:
+    """Let the model calculate the shares, with an outer layer of *roof* metres."""
+
+    def _mutate(data: dict[str, Any]) -> None:
+        _physics(data)["stebbs"]["capacitance"] = "parameterise"
+        if roof is not None:
+            archetype = _props(data)["building_archetype"]
+            archetype["thickness_roof_outer"] = {"value": roof}
+
+    return _mutate
+
+
 def _uniform_wall(data: dict[str, Any]) -> None:
     _enable_stebbs(data)
     _physics(data)["stebbs"]["same_albedo_wall"] = "enabled"
@@ -1600,6 +1612,16 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         ),
         applies_quiet=_QUIET_STEBBS,
         off=(_disable_stebbs,),
+    ),
+    # Built from the examples of #2999, run in the same way.
+    "stebbs_outer_capacity_share": RuleCaseSpec(
+        reports=_run_in_memory(_calculated_capacity_share(roof=1.0), stebbs=True),
+        severity="ERROR",
+        code="stebbs.capacity_share_out_of_range",
+        verdict="cannot_run",
+        yaml_path="sites[0].properties.building_archetype.thickness_roof_outer",
+        applies_quiet=_run_in_memory(_calculated_capacity_share(), stebbs=True),
+        off=(_set(("stebbs", "capacitance"), "default", _physics),),
     ),
     "same_albedo": RuleCaseSpec(
         reports=_run_in_memory(_enable_stebbs),

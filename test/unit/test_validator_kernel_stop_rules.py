@@ -407,6 +407,10 @@ def _exponents(surface: str, growth: Any, senescence: Any) -> dict[str, Any]:
     }
 
 
+_TINY_GRASS = {
+    f"{_LAI_MIN.format('grass')}.value": 0.0001,
+    f"{_LAI_ID.format('grass')}.value": 0.0001,
+}
 _LAI_CASES = _params(
     "vegetation_lai_min_positive",
     # Issue examples (#2997).
@@ -431,6 +435,71 @@ _LAI_CASES = _params(
             f"{_LAI_MIN.format('dectr')}.value": 0.0,
         },
         status="not_applicable",
+    ),
+    # Issue examples (#3316), part 1: a tiny leaf area is too small as well.
+    Case(
+        "lai-of-one-thousandth",
+        {
+            f"{_LAI_MIN.format('grass')}.value": 0.001,
+            f"{_LAI_ID.format('grass')}.value": 0.001,
+        },
+    ),
+    *(
+        Case(f"tiny-lai{name}", {**_TINY_GRASS, **change}, expected, status=status)
+        for name, change, expected, status in (
+            (
+                "",
+                {},
+                (_LAI_MIN.format("grass"), _LAI_ID.format("grass")),
+                "completed",
+            ),
+            (
+                "-observed",
+                {"model.physics.leaf_area_index": "observed"},
+                (),
+                "not_applicable",
+            ),
+            ("-positive-exponents", _exponents("grass", 0.02, 0.02), (), "completed"),
+            # Counter-examples of a reader who had only the text of the issue.
+            ("-zero-exponents", _exponents("grass", 0, 0), (), "completed"),
+            (
+                "-min-only",
+                {
+                    f"{_LAI_MIN.format('grass')}.value": 0.0005,
+                    f"{_LAI_ID.format('grass')}.value": 1.6,
+                },
+                (_LAI_MIN.format("grass"),),
+                "completed",
+            ),
+            (
+                "-start-only",
+                {f"{_LAI_MIN.format('grass')}.value": 0.001},
+                (_LAI_ID.format("grass"),),
+                "completed",
+            ),
+        )
+    ),
+    # The missing minimum is reported first; the rule waits for it.
+    Case(
+        "tiny-lai-start-with-null-minimum",
+        {**_TINY_GRASS, f"{_LAI_MIN.format('grass')}.value": None},
+        status="blocked",
+    ),
+    Case(
+        "tiny-lai-without-cover",
+        {
+            f"{_LAI_MIN.format('evetr')}.value": 0.0001,
+            f"{_LAI_ID.format('evetr')}.value": 0.0001,
+        },
+    ),
+    Case(
+        "tiny-lai-one-negative-exponent",
+        {
+            f"{_LAI_MIN.format('dectr')}.value": 0.0001,
+            f"{_LAI_ID.format('dectr')}.value": 0.0001,
+            **_exponents("dectr", 0.02, -1.5),
+        },
+        (_LAI_MIN.format("dectr"), _LAI_ID.format("dectr")),
     ),
     # Issue examples (#3114), part 2: a positive lai_min does not lift lai_id.
     Case(
@@ -1856,7 +1925,8 @@ def _soil_params(*cases: Case) -> list[Any]:
         Case(
             "covered-by-no-snowpack",
             {**_SNOW_ON, **_covered("grass", 250, snowpack=0)},
-            mode="dev",
+            (_STORE.format("grass"),),
+            "dev",
         ),
         Case(
             "snowpack-on-no-fraction",
@@ -1892,18 +1962,74 @@ def _soil_params(*cases: Case) -> list[Any]:
             ("sites[1].initial_states.grass.soilstore",),
             "dev",
         ),
-        # The model's defaults of an omitted snowfrac and snowpack are zero.
+        # The model's defaults of an omitted snowfrac and snowpack are zero, and a
+        # full cover needs no snowpack (#3316).
         *(
             Case(
                 f"covered-{name}-omitted",
                 {**_SNOW_ON, f"{_STORE.format('grass')}.value": 250, **left},
-                mode="dev",
+                expected,
+                "dev",
                 remove=(f"{_SNOW_STATE.format('grass')}{name}",),
             )
-            for name, left in (
-                ("snowfrac", {f"{_SNOW_STATE.format('grass')}snowpack.value": 20}),
-                ("snowpack", {f"{_SNOW_STATE.format('grass')}snowfrac.value": 1}),
+            for name, left, expected in (
+                ("snowfrac", {f"{_SNOW_STATE.format('grass')}snowpack.value": 20}, ()),
+                (
+                    "snowpack",
+                    {f"{_SNOW_STATE.format('grass')}snowfrac.value": 1},
+                    (_STORE.format("grass"),),
+                ),
             )
+        ),
+        # Issue examples (#3316), part 3: water on a covered surface, no snowpack yet.
+        *(
+            Case(
+                f"wet-cover-without-pack-{name}",
+                {
+                    **snow,
+                    **_covered("grass", store, snowfrac=cover, snowpack=0),
+                    f"{_SNOW_STATE.format('grass')}state.value": water,
+                    **others,
+                },
+                (_STORE.format("grass"),) if refused else (),
+                "dev",
+            )
+            for name, snow, store, cover, water, others, refused in (
+                ("at-capacity", _SNOW_ON, 150, 1, 1, {}, False),
+                ("cover-below-1", _SNOW_ON, 160, 0.99, 1, {}, False),
+                ("above-capacity", _SNOW_ON, 160, 1, 1, {}, True),
+                ("snow-off", {}, 160, 1, 1, {}, False),
+                # Counter-examples of a reader who had only the text of the issue.
+                ("dry-surface", _SNOW_ON, 160, 1, 0, {}, True),
+                (
+                    "other-stores-empty",
+                    _SNOW_ON,
+                    160,
+                    1,
+                    1,
+                    {
+                        f"{_STORE.format(name)}.value": 0
+                        for name in ("paved", "bldgs", "evetr", "dectr", "bsoil")
+                    },
+                    True,
+                ),
+            )
+        ),
+        Case(
+            "bare-soil-just-above-capacity",
+            {
+                **_SNOW_ON,
+                **_covered("bsoil", 160, snowpack=0),
+                f"{_LAND}bsoil.sfr.value": 0.01,
+                f"{_LAND}paved.sfr.value": 0.42,
+            },
+            (_STORE.format("bsoil"),),
+            "dev",
+        ),
+        Case(
+            "covered-without-area",
+            {**_SNOW_ON, **_covered("evetr", 160, snowpack=0)},
+            mode="dev",
         ),
         # Beyond both: a covered surface with the default store.
         Case(
@@ -2040,7 +2166,7 @@ def test_starting_value_messages_name_the_values() -> None:
     assert "soil_store_capacity=150 mm" in found[_STORE.format("grass")].message
 
     grass = found[_LAI_ID.format("grass")]
-    assert "must be above zero" in grass.message
+    assert "must be at least 0.001 m2 m-2" in grass.message
     assert "growth_lai=-0.5" in grass.message
     assert "senescence_lai" not in grass.message
     lai = _sample()["sites"][0]["properties"]["land_cover"]["grass"]["lai"]
@@ -2056,11 +2182,14 @@ def test_starting_value_messages_name_the_values() -> None:
     assert {i.yaml_path for i in applied.errors} == {_LAI_ID.format("grass")}
 
 
-def test_no_leaf_area_is_suggested_without_a_positive_minimum() -> None:
-    """Neither field gets a suggested value where lai_min is zero too (#3114)."""
+@pytest.mark.parametrize("lai_min", [0, 0.0005])
+def test_no_leaf_area_is_suggested_without_a_large_enough_minimum(
+    lai_min: float,
+) -> None:
+    """Neither field gets a value where lai_min is too small as well (#3114, #3316)."""
     report = supy.validate_config(
         _edited({
-            f"{_LAI_MIN.format('grass')}.value": 0,
+            f"{_LAI_MIN.format('grass')}.value": lai_min,
             f"{_LAI_ID.format('grass')}.value": 0,
         }),
         forcing="off",
@@ -2136,11 +2265,6 @@ def test_soil_store_nulls_are_left_to_their_checks() -> None:
     [
         pytest.param({f"{_STORE.format('grass')}.value": None}, (), id="store-null"),
         pytest.param({f"{_STORE.format('grass')}.value": "wet"}, (), id="store-text"),
-        pytest.param(
-            {f"{_SNOW_STATE.format('grass')}snowpack.value": None},
-            (),
-            id="snowpack-null",
-        ),
         pytest.param({}, (_CAPACITY.format("grass"),), id="capacity-omitted"),
     ],
 )
@@ -2185,6 +2309,17 @@ def test_starting_value_rules_follow_their_own_switch(
     )
     rules = {"land_cover", "vegetation_lai_min_positive"}
     assert {i.yaml_path for i in report.errors if i.rule_id in rules} == {path}
+
+
+def test_full_cover_counts_with_an_unknown_snowpack() -> None:
+    """The store is refused whether or not there is a snowpack (#3316)."""
+    report = supy.validate_config(
+        _edited({**_SNOW_ON, **_covered("grass", 250, snowpack=None)}),
+        mode="dev",
+        forcing="off",
+    )
+    paths = [i.yaml_path for i in report.errors if i.rule_id == "land_cover"]
+    assert _STORE.format("grass") in paths
 
 
 def test_almost_full_snow_cover_is_not_full_cover() -> None:

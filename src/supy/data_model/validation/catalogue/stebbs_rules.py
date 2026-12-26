@@ -970,6 +970,12 @@ def check_outer_capacity_share(context):
             if float(shown) in {0.0, 1.0}:
                 shown = repr(share)
             outer = [name for name in names if name.endswith("_outer")]
+            archetype = _section(site, "building_archetype")
+            left_out = [
+                name
+                for name in outer
+                if read_renamed_key(archetype, name, default=_OMITTED) is _OMITTED
+            ]
             results.append(
                 ValidationResult(
                     status="ERROR",
@@ -985,6 +991,12 @@ def check_outer_capacity_share(context):
                         f"{', '.join(outer[:-1])} and {outer[-1]}, and from the "
                         f"thickness, density and specific heat capacity of the whole "
                         f"{facet}."
+                        + (
+                            f" The file leaves out {', '.join(left_out)}, so the "
+                            f"default applies."
+                            if left_out
+                            else ""
+                        )
                     ),
                     suggested_value=(
                         "Set model.physics.stebbs.capacitance to provided, and give "

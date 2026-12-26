@@ -74,7 +74,7 @@ kernel:
     not_reachable: The caller raises a wind speed of zero or below to 0.1 m s-1.
   102:  # STEBBS outer heat-capacity fraction outside 0 to 1
     stops: 2
-    refused_by: [stebbs_outer_capacity_share]
+    refused_by: [data_model, stebbs_outer_capacity_share]
   103:  # NaN height in the RSL profile interpolation
     stops: 3
     not_reachable: >-

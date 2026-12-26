@@ -107,6 +107,15 @@ def test_share_that_the_run_does_not_calculate(option) -> None:
     assert not _found(sample_with({**PARAMETERISE, **changes, **option}))
 
 
+def test_message_names_the_values_the_file_leaves_out() -> None:
+    """Without the outer thickness, the model's default of 20 m decides."""
+    config = sample_with(PARAMETERISE)
+    del config["sites"][0]["properties"]["building_archetype"]["thickness_wall_outer"]
+    report = supy.validate_config(config, mode="dev", forcing="off")
+    (message,) = [issue.message for issue in report.issues if issue.rule_id == RULE]
+    assert "leaves out thickness_wall_outer, so the default applies" in message
+
+
 def test_each_site_on_its_own() -> None:
     """The finding names the site with the bad roof."""
     config = sample_with(PARAMETERISE)
@@ -118,7 +127,7 @@ def test_each_site_on_its_own() -> None:
 
 @pytest.mark.parametrize(
     ("changes", "facet", "share"),
-    [(THICK_ROOF, "roof", "1.05"), (ALUMINIUM_WALL, "wall", "-0.0")],
+    [(THICK_ROOF, "roof", "1.05"), (ALUMINIUM_WALL, "wall", "-0.02")],
 )
 def test_message_and_loading(changes, facet, share) -> None:
     """The message says what to look at, and the model check refuses the file too."""

@@ -81,6 +81,30 @@ CHANGED: dict[str, tuple[str, dict[str, Any]]] = {
             "vertical_layers.walls[{0,1,2}].thermal_layers.rho_cp": [2e6] * 5,
         },
     ),
+    "slab_like_the_envelope": (
+        "ehc",
+        {
+            # One layer in the wall and the roof: twice the conductance and the heat
+            # capacity, each sublayer 1.5 times as thick as the last.
+            "building_archetype.envelope": {
+                element: [
+                    {
+                        "thickness": 0.2,
+                        "conductivity": 0.77,
+                        "density": 1750.0,
+                        "specific_heat_capacity": 1000.0,
+                    }
+                ]
+                for element in ("wall", "roof")
+            },
+            "building_archetype.{area_wall_external,area_footprint}": 100.0,
+            "land_cover.bldgs.thermal_layers.dz": [
+                0.2 * 1.5**i / 13.1875 for i in range(5)
+            ],
+            "land_cover.bldgs.thermal_layers.k": [1.54] * 5,
+            "land_cover.bldgs.thermal_layers.rho_cp": [3.5e6] * 5,
+        },
+    ),
     "dense_buildings": ("observed", {"land_cover.bldgs.sfr": 0.36}),
     "high_sensor": (
         "dyohm_stebbs",
@@ -614,6 +638,19 @@ LIMITS: dict[tuple[str, str, str], dict[str, str]] = {
         "agreeing_facets",
     ): {
         "building_archetype.archetype_height": "(-inf, 0] or [~21.9999990, ~22.0000010]",
+    },
+    (
+        "envelope_building_slab",
+        "building.slab_layers_mismatch",
+        "slab_like_the_envelope",
+    ): {
+        "land_cover.bldgs.thermal_layers.dz[1]": "[~0.02274879, ~0.02274884]",
+        "land_cover.bldgs.thermal_layers.k[2]": "[~1.539998, ~1.540002]",
+        "land_cover.bldgs.thermal_layers.rho_cp[0]": "[~3499996.5, ~3500003.5]",
+        "building_archetype.{area_wall_external,area_footprint}": "(-inf, 0] or [~99.9998, ~100.0002]",
+    },
+    ("envelope_building_slab", "value.out_of_range", "slab_like_the_envelope"): {
+        "building_archetype.{area_wall_external,area_footprint}": "(0, inf)",
     },
     (
         "envelope_facet_layers_agree",

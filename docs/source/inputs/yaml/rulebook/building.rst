@@ -8,7 +8,7 @@ Building and STEBBS checks
 
 Scheduled checks covering ``sites[*].properties.building_archetype`` and ``sites[*].properties.stebbs``.
 
-.. list-table:: Building and STEBBS checks (24 rules)
+.. list-table:: Building and STEBBS checks (25 rules)
    :header-rows: 1
    :widths: 28 58 14
    :class: rulebook-table
@@ -21,6 +21,9 @@ Scheduled checks covering ``sites[*].properties.building_archetype`` and ``sites
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Building radiation properties <validation-rule-archetype-properties>`
      - Validate the radiation properties of the building archetype.
+     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
+   * - :ref:`Building slab from the envelope <validation-rule-envelope-building-slab>`
+     - Check what the envelope gives for the slab of the building.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Complete ten-minute profiles <validation-rule-stebbs-ten-minute-profiles-complete>`
      - Require a finite number for all 144 steps of both days of each profile that is read.
@@ -142,6 +145,51 @@ takes the model's default. A wall or roof with a null value is left to
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>` (6 settings)
 
+.. _validation-rule-envelope-building-slab:
+
+Building slab from the envelope
+-------------------------------
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``envelope_building_slab``
+
+*Applies when:* EHC storage heat without SPARTACUS radiation, at sites with buildings that give the wall or the roof in building_archetype.envelope.
+
+Check what the envelope gives for the slab of the building.
+
+With EHC storage heat and no SPARTACUS radiation, the model solves heat
+conduction through one five-layer slab for the whole building. Where
+``building_archetype.envelope`` gives the layers of both the wall and the
+roof, the slab is derived from them (#3320), and
+``land_cover.bldgs.thermal_layers`` can be left out. Values given there that
+differ by more than one part in a million are not used, and the validator
+warns.
+
+The slab weights the wall by ``area_wall_external / area_footprint`` of
+``building_archetype``. An area that is left out, or not a number above zero, is
+an error; the default of the schema is not used.
+
+- A site without buildings keeps its ``land_cover.bldgs.thermal_layers``.
+- Where the envelope gives only one of the wall and the roof, the run keeps
+  ``land_cover.bldgs.thermal_layers``, and the validator names what is missing.
+- Wall and roof are each cut into five layers. Their first layers act in
+  parallel, and so do the second ones and so on. The heat capacity per building
+  plan area does not change. The cuts are those with which the daily heat flux
+  and the steady heat loss come closest to the wall and the roof added up.
+- Numbers from which no slab can be computed, such as a thickness of 1e300, are
+  an error at the envelope.
+- ``wall_by_height`` and ``roof_by_height`` are not used for the slab.
+- ``area_wall_external`` includes the windows. The whole of it counts as wall.
+- A list that is missing, too short or holds a value that is no number is not
+  compared.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`building.envelope_incomplete`, :term:`building.slab_layers_mismatch`, :term:`field.needed_by_scheme`, :term:`value.out_of_range`, :term:`value.wrong_type`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].properties.land_cover.bldgs.sfr <bldgsproperties.sfr>`, :input:option:`sites[*].properties.land_cover.bldgs.thermal_layers.dz <thermallayers.dz>`, :input:option:`sites[*].properties.land_cover.bldgs.thermal_layers.k <thermallayers.k>`, :input:option:`sites[*].properties.land_cover.bldgs.thermal_layers.rho_cp <thermallayers.rho_cp>`, :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>` (10 settings)
+
 .. _validation-rule-stebbs-ten-minute-profiles-complete:
 
 Complete ten-minute profiles
@@ -207,7 +255,8 @@ have all three lists: thickness (``dz``), conductivity (``k``) and heat capacity
 every surface, ``dyohm_building`` for ``bldgs`` only and ``stebbs`` for every
 surface except ``bldgs``. Under ``dyohm`` and ``dyohm_building``,
 ``dyohm_storage_inputs`` reports the lists of ``bldgs``. The lists of a roof
-or wall can be left out where ``building_archetype.envelope`` gives its layers.
+or wall, and those of ``bldgs`` with ``ehc`` without SPARTACUS, can be left out
+where the run takes them from ``building_archetype.envelope``.
 
 A null temperature is an error where its field needs a value. The ``tin`` is
 needed with ``ehc`` and ``ehc_surface_coupling: explicit``: that of the surfaces
@@ -569,7 +618,7 @@ Tell the user when the run does not use ``building_archetype.envelope``.
 This is so when no scheme chosen for the run reads an element that the block
 gives. The run goes ahead with the thermal inputs given elsewhere.
 
-- EHC storage heat with SPARTACUS radiation reads the roof and the wall, also
+- EHC storage heat reads the roof and the wall, with SPARTACUS radiation also
   by height. No scheme reads the other elements yet.
 
 .. container:: rulebook-refs

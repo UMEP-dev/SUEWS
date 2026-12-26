@@ -380,6 +380,7 @@ SCHEMES: dict[str, dict[str, int]] = {
     "stebbs_walls_only": {},
     "stebbs_windows_only": {},
     "envelope": {"storage_heat": 5, "net_radiation": 1001},
+    "envelope_slab": {"storage_heat": 5},
 }
 
 #: One layer of a building element.
@@ -436,7 +437,7 @@ def _scheme_config(name: str) -> dict:
     if name == "vg00_without_buildings":
         properties["land_cover"]["paved"]["sfr"] = {"value": 0.5}
         properties["land_cover"]["bldgs"]["sfr"] = {"value": 0.0}
-    if name == "envelope":
+    if name in {"envelope", "envelope_slab"}:
         elements = ("wall", "roof", "window", "ground_floor")
         properties["building_archetype"]["envelope"] = {
             **{element: [dict(ENVELOPE_LAYER)] for element in elements},

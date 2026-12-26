@@ -1,16 +1,17 @@
-"""Thermal layers of roofs and walls from ``building_archetype.envelope`` (gh#3319).
+"""Thermal layers that EHC takes from ``building_archetype.envelope``.
 
-EHC solves heat conduction through five sublayers of every roof and wall. The
-envelope block gives the real construction, with any number of layers. One
-reading of the block serves the parameter relation that writes the sublayers
-(:mod:`supy.data_model.core.envelope_thermal_layers`) and the rule that reports
-layers written by the user that differ.
+With SPARTACUS radiation EHC solves heat conduction through five sublayers of
+every roof and wall (gh#3319), without it through one five-layer slab for the
+whole building (gh#3320). The envelope block gives the real construction, with
+any number of layers. One reading of the block serves the parameter relations
+that write the sublayers (:mod:`supy.data_model.core.envelope_thermal_layers`)
+and the rules that report layers written by the user that differ.
 """
 
 import cmath
 from collections.abc import Mapping, Sequence
 from functools import lru_cache
-from itertools import pairwise
+from itertools import combinations, pairwise, product
 import math
 from typing import Any, NamedTuple
 
@@ -25,10 +26,12 @@ from .spartacus_ehc_kernels import (
     _items,
     _value,
 )
-from .typed_view import as_float
+from .typed_view import as_float, surface_fraction
 
 #: The element of the envelope that describes the roofs, and the walls.
 ELEMENT_OF = {"roofs": "roof", "walls": "wall"}
+#: The wall area per building plan area is the first of these over the second.
+WALL_RATIO_FIELDS = ("area_wall_external", "area_footprint")
 
 _DAILY = 2.0 * math.pi / SEC_PER_DAY  # angular frequency of the daily heat wave, s-1
 #: Each sublayer cut from one material is this much thicker than the one outside
@@ -86,6 +89,11 @@ def _subdivide(slabs: Sequence[Slab]) -> list[Slab]:
             for slab, count in zip(slabs, pieces, strict=True)
         ]
         pieces[coarseness.index(max(coarseness))] += 1
+    return _cut(slabs, pieces)
+
+
+def _cut(slabs: Sequence[Slab], pieces: Sequence[int]) -> list[Slab]:
+    """Cut each slab into its number of pieces."""
     cut = []
     for slab, count in zip(slabs, pieces, strict=True):
         shares = [_GROWTH**i for i in range(count)]
@@ -127,6 +135,72 @@ def five_sublayers(slabs: tuple[Slab, ...]) -> tuple[Slab, ...]:
         if len(merged) <= THERMAL_LAYER_COUNT:
             options.append(_subdivide(merged))
     return tuple(min(options, key=lambda option: abs(_solver_response(option) - exact)))
+
+
+def _ways_to_five(slabs: Sequence[Slab]) -> list[list[Slab]]:
+    """Return every way to cut *slabs* into five, merging neighbours first or not."""
+    ways, merged = [], list(slabs)
+    while True:
+        count = len(merged)
+        if count <= THERMAL_LAYER_COUNT:
+            for ends in combinations(range(1, THERMAL_LAYER_COUNT), count - 1):
+                bounds = (0, *ends, THERMAL_LAYER_COUNT)
+                ways.append(_cut(merged, [b - a for a, b in pairwise(bounds)]))
+        if count == 1:
+            return ways
+        merged = _merge_once(merged)
+
+
+def _in_parallel(
+    wall: Sequence[Slab], roof: Sequence[Slab], ratio: float
+) -> list[Slab]:
+    """Return one slab for a square metre of roof and *ratio* square metres of wall.
+
+    Their first sublayers act in parallel, and so do the second ones and so on:
+    heat capacities and conductances add up. The thickness is the mean over their
+    areas, which leaves both sums as they are.
+    """
+    slab = []
+    for outer_wall, outer_roof in zip(wall, roof, strict=True):
+        parts = ((ratio, outer_wall), (1.0, outer_roof))
+        dz = sum(area * part.dz for area, part in parts) / (ratio + 1.0)
+        conductance = sum(area * part.k / part.dz for area, part in parts)
+        capacity = sum(area * part.rho_cp * part.dz for area, part in parts)
+        slab.append(Slab(dz, conductance * dz, capacity / dz))
+    return slab
+
+
+def _conductance(slabs: Sequence[Slab]) -> float:
+    """Return the steady heat flux through *slabs* per kelvin across them."""
+    return 1.0 / sum(slab.dz / slab.k for slab in slabs)
+
+
+@lru_cache(maxsize=256)
+def building_slab(
+    wall: tuple[Slab, ...], roof: tuple[Slab, ...], ratio: float
+) -> tuple[Slab, ...]:
+    """Return the five sublayers that stand for the wall and the roof together.
+
+    Sublayers that act in parallel share one temperature, which wall and roof do
+    not. How far that matters depends on where each of them is cut: a metal sheet
+    beside brick would carry the heat past the outer brick. So the two are cut
+    together, in the way whose daily response and steady heat loss come closest
+    to those of the wall plus those of the roof.
+    """
+    daily = ratio * _exact_response(wall) + _exact_response(roof)
+    steady = ratio * _conductance(wall) + _conductance(roof)
+
+    def distance(slab: Sequence[Slab]) -> float:
+        return math.hypot(
+            abs(_solver_response(slab) - daily), _conductance(slab) - steady
+        )
+
+    pairs = product(_ways_to_five(wall), _ways_to_five(roof))
+    return tuple(min((_in_parallel(*pair, ratio) for pair in pairs), key=distance))
+
+
+def _given_envelope(site: LayerSite) -> Any:
+    return _block(site.props.get("building_archetype")).get("envelope")
 
 
 def _numbers(layer: Any) -> list[float | None]:
@@ -174,7 +248,7 @@ def facet_construction(site: LayerSite, kind: str, index: int) -> Construction |
     Where it says something, right or wrong, ``thermal_layers`` may be missing: the
     run uses the envelope, or an error names what is wrong with it.
     """
-    envelope = _block(site.props.get("building_archetype")).get("envelope")
+    envelope = _given_envelope(site)
     if envelope is None:
         return None
     if not isinstance(envelope, Mapping):
@@ -190,6 +264,17 @@ def facet_construction(site: LayerSite, kind: str, index: int) -> Construction |
     return Construction(f"{element}_by_height", None)
 
 
+def _columns(slabs: Sequence[Slab]) -> dict[str, list[float]] | None:
+    """Return *slabs* as the lists of a ``thermal_layers`` block, if all are usable."""
+    if not all(_usable(value) for slab in slabs for value in slab):
+        return None
+    columns = zip(*slabs, strict=True)
+    return {
+        field: list(values)
+        for field, values in zip(THERMAL_LAYER_FIELDS, columns, strict=True)
+    }
+
+
 def envelope_layers(
     site: LayerSite, kind: str, index: int
 ) -> dict[str, list[float]] | None:
@@ -199,19 +284,39 @@ def envelope_layers(
     """
     given = facet_construction(site, kind, index)
     slabs = _slabs(given.layers) if given else None
-    if slabs is None:
-        return None
     try:
-        sublayers = five_sublayers(slabs)
+        return None if slabs is None else _columns(five_sublayers(slabs))
     except ArithmeticError:  # numbers of absurd size
         return None
-    if not all(_usable(value) for slab in sublayers for value in slab):
+
+
+def _area(site: LayerSite, field: str) -> float | None:
+    archetype = _block(site.props.get("building_archetype"))
+    return as_float(archetype.get(field))
+
+
+def _wall_ratio(site: LayerSite) -> float | None:
+    """Return the wall area per building plan area, where the user gave both areas."""
+    if _absent_areas(site):
         return None
-    columns = zip(*sublayers, strict=True)
-    return {
-        field: list(values)
-        for field, values in zip(THERMAL_LAYER_FIELDS, columns, strict=True)
-    }
+    wall, footprint = (_area(site, field) for field in WALL_RATIO_FIELDS)
+    if None in {wall, footprint} or min(wall, footprint) <= 0.0:
+        return None
+    return wall / footprint
+
+
+def envelope_building_slab(site: LayerSite) -> dict[str, list[float]] | None:
+    """Return the ``thermal_layers`` of ``bldgs`` that the envelope gives."""
+    if not _has_buildings(site):
+        return None
+    envelope, ratio = _block(_given_envelope(site)), _wall_ratio(site)
+    wall, roof = (_slabs(envelope.get(name)) for name in ("wall", "roof"))
+    if None in {wall, roof, ratio}:
+        return None
+    try:
+        return _columns(building_slab(wall, roof, ratio))
+    except ArithmeticError:  # numbers of absurd size
+        return None
 
 
 def _differs(site: LayerSite, facet: Mapping[str, Any], used: dict[str, list]) -> bool:
@@ -258,3 +363,118 @@ def unused_facet_layers(site: LayerSite) -> list[Finding]:
             )
         )
     return findings
+
+
+def _absent_areas(site: LayerSite) -> list[str]:
+    """Return the areas of the wall ratio that the user left out or set to null."""
+    archetype = _block(site.props.get("building_archetype"))
+    return [
+        field
+        for field in WALL_RATIO_FIELDS
+        if site.omitted("building_archetype", field)
+        or _value(archetype.get(field)) is None
+    ]
+
+
+def _has_buildings(site: LayerSite) -> bool:
+    return (surface_fraction(_block(site.cover.get("bldgs"))) or 0.0) > 0.0
+
+
+def describes_building_slab(site: LayerSite) -> bool:
+    """Whether the slab of the buildings comes from the envelope.
+
+    That is so at a site with buildings where the envelope gives both the wall and
+    the roof. The run then does not use the lists of ``bldgs``: anything wrong with
+    the envelope, or with the areas that the slab needs, has an error of its own.
+    """
+    envelope = _given_envelope(site)
+    if envelope is None or not _has_buildings(site):
+        return False
+    return not isinstance(envelope, Mapping) or all(
+        envelope.get(name) is not None for name in ELEMENT_OF.values()
+    )
+
+
+def building_slab_issues(site: LayerSite) -> list[tuple[str, Finding]]:
+    """Report what the envelope replaces, or still needs, for the building slab.
+
+    Each finding comes with its severity.
+    """
+    bldgs = _block(site.cover.get("bldgs"))
+    envelope = _block(_given_envelope(site))
+    given = [name for name in ("wall", "roof") if _items(envelope.get(name))]
+    if not given or not _has_buildings(site):
+        return []
+    start = f"Site '{site.name}':"
+    if len(given) == 1:
+        missing = "roof" if given == ["wall"] else "wall"
+        return [
+            (
+                "WARNING",
+                Finding(
+                    f"properties.building_archetype.envelope.{missing}",
+                    f"{start} building_archetype.envelope gives the {given[0]} but not "
+                    f"the {missing}, so the run uses land_cover.bldgs.thermal_layers "
+                    "for the building. EHC without SPARTACUS needs both. Give the "
+                    f"{missing} too.",
+                    "building.envelope_incomplete",
+                ),
+            )
+        ]
+    absent = _absent_areas(site)
+    faults = dict.fromkeys(absent, ("missing", "field.needed_by_scheme"))
+    for field in WALL_RATIO_FIELDS:
+        area = _area(site, field)
+        if field in absent:
+            continue
+        if area is None:
+            faults[field] = ("not a number", "value.wrong_type")
+        elif area <= 0.0:
+            faults[field] = ("not above zero", "value.out_of_range")
+    if faults:
+        return [
+            (
+                "ERROR",
+                Finding(
+                    f"properties.building_archetype.{field}",
+                    f"{start} building_archetype.{field} is {fault}. EHC without "
+                    "SPARTACUS weights the wall of building_archetype.envelope by "
+                    "area_wall_external / area_footprint. Give both areas of the "
+                    "building.",
+                    code,
+                ),
+            )
+            for field, (fault, code) in faults.items()
+        ]
+    used = envelope_building_slab(site)
+    if used is None and describes_building_slab(site):
+        return [
+            (
+                "ERROR",
+                Finding(
+                    "properties.building_archetype.envelope",
+                    f"{start} no thermal layers can be computed for land_cover.bldgs "
+                    "from the wall and the roof in building_archetype.envelope and "
+                    "the areas beside it. Give each element a list of layers, each "
+                    "with a thickness, conductivity, density and specific heat "
+                    "capacity of ordinary size.",
+                    "value.out_of_range",
+                ),
+            )
+        ]
+    if used is None or not _differs(site, bldgs, used):
+        return []
+    return [
+        (
+            "WARNING",
+            Finding(
+                "properties.land_cover.bldgs.thermal_layers",
+                f"{start} land_cover.bldgs.thermal_layers is not used, because "
+                "building_archetype.envelope gives the wall and the roof and the slab "
+                "derived from them differs. Both describe the same building. Delete "
+                "land_cover.bldgs.thermal_layers, or delete the wall and the roof "
+                "from the envelope to use its values.",
+                "building.slab_layers_mismatch",
+            ),
+        )
+    ]

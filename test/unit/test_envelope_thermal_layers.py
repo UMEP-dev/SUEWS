@@ -1,13 +1,19 @@
-"""The five thermal layers that EHC solves, from the building envelope (#3319)."""
+"""The five thermal layers that EHC solves, from the building envelope.
+
+Of every roof and wall with SPARTACUS radiation (#3319), and of one slab for the
+whole building without it (#3320).
+"""
 
 from __future__ import annotations
 
+from copy import deepcopy
 from itertools import accumulate, groupby
 import math
 
-from edited_sample import sample_with
+from edited_sample import edit, sample_with
 import numpy as np
 import pytest
+import yaml
 
 from supy import validate_config
 from supy.data_model import SUEWSConfig
@@ -20,8 +26,9 @@ pytestmark = [pytest.mark.unit, pytest.mark.contract("C-VALID")]
 DAY = 2 * np.pi / 86400
 PLACE = "sites[0].properties.building_archetype.envelope"
 LAYERS = "sites[0].properties.vertical_layers"
+EHC = {"model.physics.storage_heat": "ehc"}
 SOLVED = {
-    "model.physics.storage_heat": "ehc",
+    **EHC,
     "model.physics.net_radiation": {"spartacus": {"ldown": "air"}},
 }
 
@@ -330,9 +337,11 @@ def test_layers_assigned_as_mappings_are_read_as_from_a_file(write) -> None:
     assert _used(resolved, "walls") == _expected(*[PAPER_WALLS["B1"]] * 3)
 
 
-def test_a_null_archetype_is_still_accepted() -> None:
+@pytest.mark.parametrize("radiation", ["with SPARTACUS", "without"])
+def test_a_null_archetype_is_still_accepted(radiation) -> None:
     """Only STEBBS needs the block; EHC can do without the envelope in it."""
-    changes = {**SOLVED, "sites[0].properties.building_archetype": None}
+    options = SOLVED if radiation == "with SPARTACUS" else EHC
+    changes = {**options, "sites[0].properties.building_archetype": None}
 
     document = sample_with(changes)
 
@@ -342,3 +351,217 @@ def test_a_null_archetype_is_still_accepted() -> None:
             config, mode="public", forcing="off", science_fixes="suggest"
         )
         assert report.is_valid, [i.message for i in report.errors]
+
+
+ARCHETYPE = "sites[0].properties.building_archetype"
+SLAB = "sites[0].properties.land_cover.bldgs.thermal_layers"
+AREAS = {f"{ARCHETYPE}.area_wall_external": 200.0, f"{ARCHETYPE}.area_footprint": 100.0}
+COVER = "sites[0].properties.land_cover"
+NO_BUILDINGS = {f"{COVER}.bldgs.sfr": 0.0, f"{COVER}.paved.sfr": 0.81}
+#: Metal sheet, wool and board: the sheet carries heat past any layer beside it.
+METAL_ROOF = (Slab(0.001, 50.0, 3.9e6), WOOL, BOARD)
+CONCRETE_ROOF = (Slab(0.02, 0.8, 1.6e6), WOOL, Slab(0.15, 1.7, 2.1e6))
+
+
+def _building(wall, roof) -> dict[str, list[dict[str, float]]]:
+    return {"wall": [_layer(s) for s in wall], "roof": [_layer(s) for s in roof]}
+
+
+def _slab_of(config: SUEWSConfig) -> list[Slab]:
+    """Return the slab that the run solves, from outside to inside."""
+    layers = resolve_for_export(config)[0].sites[0].properties.land_cover.bldgs
+    columns = [getattr(layers.thermal_layers, name) for name in ("dz", "k", "rho_cp")]
+    return [Slab(*x) for x in zip(*(getattr(c, "value", c) for c in columns))]
+
+
+def _slab_used(changes) -> list[Slab]:
+    return _slab_of(SUEWSConfig.from_dict(sample_with({**EHC, **changes})))
+
+
+@pytest.mark.parametrize("wall", [*PAPER_WALLS, "timber"])
+@pytest.mark.parametrize("roof", [METAL_ROOF, CONCRETE_ROOF], ids=["metal", "concrete"])
+def test_the_slab_stores_the_heat_of_wall_and_roof(wall, roof) -> None:
+    """Two square metres of wall and one of roof for each of building plan area."""
+    wall = (PAPER_WALLS | LONG_WALLS)[wall]
+    slab = _slab_used({PLACE: _building(wall, roof), **AREAS, SLAB: ...})
+
+    def heat_capacity(slabs) -> float:
+        return sum(s.dz * s.rho_cp for s in slabs)
+
+    def steady(slabs) -> float:
+        return 1 / sum(s.dz / s.k for s in slabs)
+
+    assert len(slab) == 5
+    assert heat_capacity(slab) == pytest.approx(
+        2 * heat_capacity(wall) + heat_capacity(roof)
+    )
+    exact = 2 * _exact(wall) + _exact(roof)
+    assert abs(_solved(slab) - exact) < 0.1 * abs(exact)
+    assert steady(slab) == pytest.approx(2 * steady(wall) + steady(roof), abs=1.0)
+
+
+def test_two_sites_that_share_a_land_cover_keep_their_own_slab() -> None:
+    config = SUEWSConfig.from_dict(sample_with({**EHC, **AREAS}))
+    first = config.sites[0]
+    second = first.model_copy(deep=True)
+    second.gridiv = 2
+    second.properties.land_cover = first.properties.land_cover
+    config.sites.append(second)
+    for site, wall in ((first, WOOL), (second, BOARD)):
+        envelope = BuildingEnvelope(**_building([wall], CONCRETE_ROOF))
+        site.properties.building_archetype.envelope = envelope
+
+    resolved, _ = resolve_for_export(config)
+
+    slabs = [s.properties.land_cover.bldgs.thermal_layers.k for s in resolved.sites]
+    assert slabs[0] != slabs[1]
+
+
+@pytest.mark.parametrize("given", [("wall", "roof"), ("wall",)], ids=" and ".join)
+def test_a_slab_that_the_envelope_gives_is_not_called_missing(given) -> None:
+    """No finding of any kind names it; without the roof it is an error as before."""
+    envelope = {element: [_layer(WOOL)] for element in given}
+    changes = {**EHC, **AREAS, PLACE: envelope, SLAB: ...}
+
+    report = validate_config(sample_with(changes), mode="public", forcing="off")
+
+    named = [i for i in report.issues if str(i.yaml_path).startswith(SLAB)]
+    assert bool(named) is ("roof" not in given)
+    assert report.is_valid is ("roof" in given)
+
+
+@pytest.mark.parametrize("conductivity", [None, -1.0, math.nan])
+def test_a_wrong_construction_is_the_only_error_without_a_slab(conductivity) -> None:
+    wall = {**_layer(WOOL), "conductivity": conductivity}
+    envelope = {"wall": [wall], "roof": [_layer(WOOL)]}
+
+    errors = _errors({**EHC, **AREAS, PLACE: envelope, SLAB: ...})
+
+    assert {path for path, _ in errors} == {f"{PLACE}.wall[0].conductivity"}
+
+
+@pytest.mark.parametrize("slab", [{}, {SLAB: ...}], ids=["with a slab", "without"])
+def test_a_wall_too_extreme_for_a_slab_stops_the_run(slab) -> None:
+    wall = {**_layer(WOOL), "density": 1e200, "specific_heat_capacity": 1e200}
+    envelope = {"wall": [wall], "roof": [_layer(WOOL)]}
+    changes = {**EHC, **AREAS, PLACE: envelope, **slab}
+
+    assert _errors(changes) == [(PLACE, "envelope_building_slab")]
+    with pytest.raises(ValueError, match=r"computed for land_cover\.bldgs"):
+        resolve_for_export(SUEWSConfig.from_dict(sample_with(changes)))
+
+
+def test_a_slab_from_layers_assigned_as_mappings_is_the_same() -> None:
+    building = _building(PAPER_WALLS["B1"], METAL_ROOF)
+    config = SUEWSConfig.from_dict(sample_with({**EHC, **AREAS}))
+    envelope = BuildingEnvelope()
+    config.sites[0].properties.building_archetype.envelope = envelope
+    for element, layers in building.items():
+        texts = [{name: str(x) for name, x in layer.items()} for layer in layers]
+        setattr(envelope, element, texts)
+
+    assert _slab_of(config) == _slab_used({**AREAS, PLACE: building})
+
+
+def test_the_slab_leaves_the_input_as_it_is() -> None:
+    walls = PAPER_WALLS["B1"]
+    changes = {**EHC, PLACE: _building(walls, METAL_ROOF), **AREAS}
+    config = SUEWSConfig.from_dict(sample_with(changes))
+    before = config.model_dump()
+
+    _, report = resolve_for_export(config)
+
+    assert config.model_dump() == before
+    derived = [d for d in report.derived if d.relation_id == "envelope_building_slab"]
+    assert {d.target_path: d.was_user_set for d in derived} == {
+        f"{SLAB}.{name}": True for name in ("dz", "k", "rho_cp")
+    }
+    assert {d.source_paths for d in derived} == {(PLACE, *AREAS)}
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {PLACE: {"wall": [_layer(WOOL)]}},
+        {PLACE: {"roof": [_layer(WOOL)]}},
+        {PLACE: {"wall_by_height": [[_layer(WOOL)]] * 3}},
+        {**SOLVED, PLACE: _building([WOOL], [WOOL])},
+        {"model.physics.storage_heat": "ohm", PLACE: _building([WOOL], [WOOL])},
+        {**NO_BUILDINGS, **AREAS, PLACE: _building([WOOL], [WOOL])},
+    ],
+    ids=["wall only", "roof only", "by height", "SPARTACUS", "ohm", "no buildings"],
+)
+def test_other_configurations_keep_their_slab(changes) -> None:
+    assert _slab_used(changes) == _slab_used({})
+
+
+def _errors(changes, second_site=None) -> list[tuple[str, str]]:
+    config = sample_with(changes)
+    if second_site is not None:
+        config["sites"].append({**deepcopy(config["sites"][0]), "name": "B"})
+        config["sites"][1]["gridiv"] = 2
+        config = edit(config, second_site)
+    report = validate_config(
+        config, mode="public", forcing="off", science_fixes="suggest"
+    )
+    return [(i.yaml_path, i.rule_id) for i in report.errors]
+
+
+@pytest.mark.parametrize("areas", [AREAS, dict.fromkeys(AREAS, ...)])
+def test_a_site_without_buildings_still_gives_its_slab(areas) -> None:
+    """The run reads the lists there as well, and takes none from the envelope."""
+    changes = {**EHC, **NO_BUILDINGS, **areas, PLACE: _building([WOOL], [WOOL])}
+
+    assert _errors(changes) == []
+    assert {path for path, _ in _errors({**changes, SLAB: ...})} == {
+        f"{SLAB}.{name}" for name in ("dz", "k", "rho_cp")
+    }
+
+
+@pytest.mark.parametrize("value", [..., None, 0.0, -100.0, "100 m2"])
+@pytest.mark.parametrize("area", ["area_wall_external", "area_footprint"])
+def test_an_area_that_is_no_area_stops_the_run(area, value) -> None:
+    """The default of the schema is not used, with or without a slab beside it."""
+    changes = {**EHC, PLACE: _building([WOOL], [WOOL]), f"{ARCHETYPE}.{area}": value}
+    expected = [(f"{ARCHETYPE}.{area}", "envelope_building_slab")]
+
+    for slab in ({}, {SLAB: ...}):
+        assert _errors({**changes, **slab}) == expected
+        config = SUEWSConfig.from_dict(sample_with({**changes, **slab}))
+        with pytest.raises(ValueError, match=area):
+            config.to_df_state()
+
+
+@pytest.mark.parametrize("area", AREAS)
+def test_an_area_left_out_is_still_left_out_of_a_saved_file(area, tmp_path) -> None:
+    """Its default would count as given when the file is loaded again."""
+    changes = {**EHC, PLACE: _building([WOOL], [WOOL]), **AREAS, area: ...}
+    SUEWSConfig.from_dict(sample_with(changes)).to_yaml(str(tmp_path / "saved.yml"))
+    saved = yaml.safe_load((tmp_path / "saved.yml").read_text(encoding="utf-8"))
+
+    report = validate_config(saved, mode="public", forcing="off")
+
+    assert [i.yaml_path for i in report.errors] == [area]
+
+
+def test_each_site_needs_both_areas_of_its_own() -> None:
+    changes = {**EHC, PLACE: _building([WOOL], [WOOL]), SLAB: ...}
+    rule = "envelope_building_slab"
+
+    assert _errors({**changes, **dict.fromkeys(AREAS, ...)}) == [
+        (path, rule) for path in AREAS
+    ]
+    second = f"{ARCHETYPE}.area_footprint".replace("[0]", "[1]")
+    assert _errors(changes, {second: 0.0}) == [(second, rule)]
+
+
+def test_the_fix_for_unused_stebbs_values_keeps_what_the_slab_needs() -> None:
+    """The sample has STEBBS off, so its other archetype values are set to null."""
+    changes = {**EHC, **AREAS, PLACE: _building([WOOL], [WOOL]), SLAB: ...}
+
+    report = validate_config(
+        sample_with(changes), mode="public", forcing="off", accept=[ARCHETYPE]
+    )
+
+    assert report.is_valid, [i.message for i in report.errors]
+    assert ARCHETYPE in {fix.yaml_path for fix in report.applied_fixes}

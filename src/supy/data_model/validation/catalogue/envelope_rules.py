@@ -1,14 +1,19 @@
-"""Rules for ``building_archetype.envelope`` (gh#3318, gh#3319)."""
+"""Rules for ``building_archetype.envelope`` (gh#3318 to gh#3320)."""
 
 from collections.abc import Iterator, Mapping, Sequence
 from typing import Any
 
 from ..read_conditions import compile_activation_graph
 from ..required_fields import EHC_STORAGE_HEAT_METHOD
-from ..rules.envelope_kernels import unused_facet_layers
+from ..rules.envelope_kernels import building_slab_issues, unused_facet_layers
 from ..rules.spartacus_ehc_kernels import valid_count
 from ..rules.typed_view import SiteView, TypedConfigView, model_bool
-from .field_paths import ENVELOPE_FACET_PATHS, field_paths, property_paths
+from .field_paths import (
+    ENVELOPE_AREA_PATHS,
+    ENVELOPE_FACET_PATHS,
+    field_paths,
+    property_paths,
+)
 from .rules_core import RulesRegistry, ValidationResult
 from .spartacus_ehc_rules import layer_site
 
@@ -170,7 +175,7 @@ def validate_envelope_used(context) -> list[ValidationResult]:
 
     Notes
     -----
-    - EHC storage heat with SPARTACUS radiation reads the roof and the wall, also
+    - EHC storage heat reads the roof and the wall, with SPARTACUS radiation also
       by height. No scheme reads the other elements yet.
     """
     graph = compile_activation_graph()
@@ -195,12 +200,18 @@ def validate_envelope_used(context) -> list[ValidationResult]:
     return results
 
 
+def _ehc_with_envelope(view: TypedConfigView) -> bool:
+    return view.physics.code(
+        "storage_heat", 1
+    ) == EHC_STORAGE_HEAT_METHOD and _has_envelope(view)
+
+
 def _solves_facet_layers(view: TypedConfigView) -> bool:
-    return (
-        view.physics.code("storage_heat", 1) == EHC_STORAGE_HEAT_METHOD
-        and view.physics.is_spartacus_enabled
-        and _has_envelope(view)
-    )
+    return view.physics.is_spartacus_enabled and _ehc_with_envelope(view)
+
+
+def _solves_building_slab(view: TypedConfigView) -> bool:
+    return not view.physics.is_spartacus_enabled and _ehc_with_envelope(view)
 
 
 @RulesRegistry.add_rule(
@@ -266,4 +277,86 @@ def validate_facet_layers(context) -> list[ValidationResult]:
         )
         for site in context.view.sites
         for finding in unused_facet_layers(layer_site(site))
+    ]
+
+
+@RulesRegistry.add_rule(
+    "envelope_building_slab",
+    title="Building slab from the envelope",
+    category="STRUCTURE",
+    blocking_class="invariant",
+    reads=(*_LABELS, *_SWITCHES, *property_paths("land_cover.bldgs.sfr")),
+    judges_together=(
+        *ENVELOPE_AREA_PATHS,
+        *property_paths(
+            "building_archetype.envelope.{wall,roof}.*.{thickness,conductivity,"
+            "density,specific_heat_capacity}",
+            "land_cover.bldgs.thermal_layers.{dz,k,rho_cp}",
+        ),
+    ),
+    switch_paths=_SWITCHES,
+    when=_solves_building_slab,
+    when_description=(
+        "EHC storage heat without SPARTACUS radiation, at sites with buildings that "
+        "give the wall or the roof in building_archetype.envelope"
+    ),
+    codes=("field.needed_by_scheme", "value.out_of_range", "value.wrong_type"),
+    own_codes={
+        "building.envelope_incomplete": (
+            "The building envelope gives only one of the wall and the roof, so the "
+            "slab of the building cannot be derived from it."
+        ),
+        "building.slab_layers_mismatch": (
+            "Thermal layers given for the buildings are not used, because the "
+            "building envelope gives other ones."
+        ),
+    },
+)
+def validate_building_slab(context) -> list[ValidationResult]:
+    """Check what the envelope gives for the slab of the building.
+
+    With EHC storage heat and no SPARTACUS radiation, the model solves heat
+    conduction through one five-layer slab for the whole building. Where
+    ``building_archetype.envelope`` gives the layers of both the wall and the
+    roof, the slab is derived from them (#3320), and
+    ``land_cover.bldgs.thermal_layers`` can be left out. Values given there that
+    differ by more than one part in a million are not used, and the validator
+    warns.
+
+    The slab weights the wall by ``area_wall_external / area_footprint`` of
+    ``building_archetype``. An area that is left out, or not a number above zero, is
+    an error; the default of the schema is not used.
+
+    Notes
+    -----
+    - A site without buildings keeps its ``land_cover.bldgs.thermal_layers``.
+    - Where the envelope gives only one of the wall and the roof, the run keeps
+      ``land_cover.bldgs.thermal_layers``, and the validator names what is missing.
+    - Wall and roof are each cut into five layers. Their first layers act in
+      parallel, and so do the second ones and so on. The heat capacity per building
+      plan area does not change. The cuts are those with which the daily heat flux
+      and the steady heat loss come closest to the wall and the roof added up.
+    - Numbers from which no slab can be computed, such as a thickness of 1e300, are
+      an error at the envelope.
+    - ``wall_by_height`` and ``roof_by_height`` are not used for the slab.
+    - ``area_wall_external`` includes the windows. The whole of it counts as wall.
+    - A list that is missing, too short or holds a value that is no number is not
+      compared.
+    """
+    return [
+        ValidationResult(
+            status=severity,
+            category="STRUCTURE",
+            parameter=finding.path,
+            path=f"sites[{site.index}].{finding.path}",
+            site_index=site.index,
+            site_gridid=site.model_gridiv,
+            message=finding.message,
+            code=finding.code,
+            verdict="needs_input" if severity == "ERROR" else "notice",
+        )
+        for site in context.view.sites
+        for severity, finding in building_slab_issues(
+            layer_site(site, user_set_paths=context.user_set_paths)
+        )
     ]

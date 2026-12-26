@@ -859,6 +859,20 @@ def _ehc_with_the_envelope_alone(data: dict[str, Any]) -> None:
         del wall["thermal_layers"]
 
 
+def _ehc_slab_from_the_envelope(data: dict[str, Any]) -> None:
+    """Give the wall and the roof to a run that solves one slab for both (#3320)."""
+    _enable_ehc(data)
+    _envelope_wall(insulated=("second",))(data)
+    envelope = _props(data)["building_archetype"]["envelope"]
+    envelope["roof"] = copy.deepcopy(envelope["wall"])
+
+
+def _ehc_slab_from_the_envelope_alone(data: dict[str, Any]) -> None:
+    """The same, with the thermal layers of the buildings left out."""
+    _ehc_slab_from_the_envelope(data)
+    del _bldgs(data)["thermal_layers"]
+
+
 def _trees_above_buildings(data: dict[str, Any]) -> None:
     """Compute the roughness (#3040) of tall trees, with z just above the roofs."""
     _physics(data)["roughness_length_momentum"] = "variable"
@@ -1098,6 +1112,19 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         verdict="config_runnable",
         applies_quiet=_run_in_memory(
             _ehc_with_the_envelope_alone, kwargs=_EXAMPLE_SETTINGS
+        ),
+        not_applicable=_run_in_memory(
+            _envelope_wall(insulated=("second",)), kwargs=_EXAMPLE_SETTINGS
+        ),
+    ),
+    "envelope_building_slab": RuleCaseSpec(
+        reports=_run_in_memory(_ehc_slab_from_the_envelope, kwargs=_EXAMPLE_SETTINGS),
+        severity="WARNING",
+        code="building.slab_layers_mismatch",
+        yaml_path="sites[0].properties.land_cover.bldgs.thermal_layers",
+        verdict="config_runnable",
+        applies_quiet=_run_in_memory(
+            _ehc_slab_from_the_envelope_alone, kwargs=_EXAMPLE_SETTINGS
         ),
         not_applicable=_run_in_memory(
             _envelope_wall(insulated=("second",)), kwargs=_EXAMPLE_SETTINGS

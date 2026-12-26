@@ -487,7 +487,11 @@ def _thermal_findings(context, site):
     method = context.view.physics.code("storage_heat", 1)
     yield from checks.temperatures(inputs, needed, usable, ehc=method == 5)
 
-    def from_envelope(kind, index):
+    spartacus = context.view.physics.is_spartacus_enabled
+
+    def from_envelope(kind, index=None):
+        if kind == "bldgs":
+            return not spartacus and envelope.describes_building_slab(inputs)
         return envelope.facet_construction(inputs, kind, index) is not None
 
     yield from checks.facet_materials(inputs, needed)
@@ -564,7 +568,8 @@ def validate_thermal_inputs(context):
     every surface, ``dyohm_building`` for ``bldgs`` only and ``stebbs`` for every
     surface except ``bldgs``. Under ``dyohm`` and ``dyohm_building``,
     ``dyohm_storage_inputs`` reports the lists of ``bldgs``. The lists of a roof
-    or wall can be left out where ``building_archetype.envelope`` gives its layers.
+    or wall, and those of ``bldgs`` with ``ehc`` without SPARTACUS, can be left out
+    where the run takes them from ``building_archetype.envelope``.
 
     A null temperature is an error where its field needs a value. The ``tin`` is
     needed with ``ehc`` and ``ehc_surface_coupling: explicit``: that of the surfaces

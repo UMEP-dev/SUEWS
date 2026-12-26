@@ -81,6 +81,9 @@ BY_SURFACE = [
 #: Values that the storage heat methods read differently for buildings.
 APART_FOR_BUILDINGS = ("ThermalLayers", "OHMCoefficients")
 
+#: By these words the text of a shared page gives buildings a condition of their own.
+ONLY_FOR_BUILDINGS = "; for ``bldgs`` only when "
+
 
 def _words(form: Any) -> Iterator[str]:
     """Return the words by which a configuration writes one choice of an option."""
@@ -192,17 +195,42 @@ def _at_a_surface(path: str) -> tuple[str, frozenset] | None:
 @pytest.mark.parametrize(("model", "field"), DOCUMENTED)
 def test_one_text_holds_at_each_surface(model: str, field: str) -> None:
     """A value is needed on the same condition at each surface that has it."""
+    # ARRANGE
+    apart = (
+        model in APART_FOR_BUILDINGS
+        or ONLY_FOR_BUILDINGS in DOC_REQUIRED_WHEN[model][field]
+    )
+
     # ACT
     conditions = {
         condition
         for surface, condition in filter(
             None, map(_at_a_surface, _positions(model, field))
         )
-        if surface != "bldgs" or model not in APART_FOR_BUILDINGS
+        if surface != "bldgs" or not apart
     }
 
     # ASSERT
     assert len(conditions) <= 1
+
+
+@pytest.mark.parametrize(
+    "model", ["SurfaceProperties", "NonVegetatedSurfaceProperties"]
+)
+@pytest.mark.parametrize(
+    "field", ["soil_depth", "soil_store_capacity", "saturated_hydraulic_conductivity"]
+)
+def test_shared_page_says_the_same_as_the_pages_of_the_surfaces(
+    model: str, field: str
+) -> None:
+    """The soil of buildings has a condition of its own, in the words of their page."""
+    # ACT
+    others, bldgs = DOC_REQUIRED_WHEN[model][field].split(ONLY_FOR_BUILDINGS)
+
+    # ASSERT
+    assert DOC_REQUIRED_WHEN["BldgsProperties"][field].endswith(f"), and {bldgs}")
+    paved = DOC_REQUIRED_WHEN["PavedProperties"][field]
+    assert others.partition(")")[2] == paved.partition(")")[2]
 
 
 @pytest.mark.parametrize(

@@ -2477,7 +2477,7 @@ def test_soil_store_nulls_are_left_to_their_checks() -> None:
     )
     assert {(i.code, i.yaml_path) for i in report.errors} == {
         ("field.missing", _STORE.format("paved")),
-        ("field.missing", _CAPACITY.format("bldgs")),
+        ("field.needed_by_scheme", _CAPACITY.format("bldgs")),
     }
 
 

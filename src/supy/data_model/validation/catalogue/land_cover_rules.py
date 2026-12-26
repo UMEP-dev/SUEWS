@@ -46,7 +46,7 @@ from ..rules.typed_view import (
 from .emissions_rules import modelled_lai
 from .field_paths import field_paths, property_paths
 from .rules_core import RulesRegistry, ValidationResult
-from .waiting import null_surface, per_site, per_surface
+from .waiting import null_surface, per_site, per_surface, what_decides
 
 _VEGETATED_NAMES: tuple[str, ...] = tuple(name for name, _ in VEGETATED_SURFACES)
 
@@ -488,6 +488,14 @@ def _iter_active_surfaces(
                 yield site, name, props, surface_fraction(props)
 
 
+_SOIL_DEPTHS = property_paths("land_cover.<land>.soil_depth")
+
+
+def _soil_depth_and_capacity(_site, path: str) -> tuple[str, str]:
+    """Give the soil depth at *path* and the store capacity beside it."""
+    return path, path.removesuffix("soil_depth") + "soil_store_capacity"
+
+
 @RulesRegistry.add_rule(
     "soil_depth_capacity",
     title="Non-zero soil depth",
@@ -495,15 +503,18 @@ def _iter_active_surfaces(
     blocking_class="invariant",
     fix="none",
     reads=(
-        *field_paths("sites.*.{name,gridiv}"),
+        *field_paths(
+            "sites.*.{name,gridiv}",
+            "model.physics.{net_radiation,snow_use,soil_moisture,storage_heat}",
+        ),
         *property_paths("land_cover.<land>.sfr"),
     ),
     judges_together=property_paths(
         "land_cover.<land>.{soil_depth,soil_store_capacity}",
     ),
-    waits_for=per_surface("sfr", "soil_depth", "soil_store_capacity"),
-    when=_when_active_non_water,
-    when_description="active non-water surfaces (sfr > 0)",
+    needs=_SOIL_DEPTHS,
+    waits_for=what_decides(_SOIL_DEPTHS, looks_at=_soil_depth_and_capacity),
+    when_description="the run uses the soil depth of a non-water surface",
     level="config_runnable",
     own_codes={
         "land_cover.soil_depth_zero": (
@@ -516,7 +527,10 @@ def validate_soil_depth_capacity(context) -> list[ValidationResult]:
 
     On an active (``sfr > 0``) non-water surface whose
     ``soil_store_capacity`` is positive, a zero ``soil_depth`` leaves the
-    capacity with no soil to hold it.
+    capacity with no soil to hold it. The depth is judged where the run uses
+    it: for the exchange of water between the soils of the surfaces, which
+    runs with snow off and leaves out buildings whose roof and wall layers
+    carry the water, and for observed soil moisture.
 
     Parameters
     ----------
@@ -533,6 +547,9 @@ def validate_soil_depth_capacity(context) -> list[ValidationResult]:
     for site, surface, props, sfr in _iter_active_surfaces(
         context, NON_WATER_SURFACE_NAMES
     ):
+        depth = f"properties.land_cover.{surface}.soil_depth"
+        if not context.needs(f"sites[{site.index}].{depth}"):
+            continue
         issue = check_zero_soil_depth(
             site_label=_site_label(site),
             site_index=site.index,

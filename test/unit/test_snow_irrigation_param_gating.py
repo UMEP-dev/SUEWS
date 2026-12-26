@@ -42,12 +42,14 @@ SNOW = "snow_cold"
 IRRIGATION = "irrigation_and_dls"
 BASELINE = "all_surfaces_baseline"
 OBSERVED = "observed_and_dyohm"
+FACETS = "spartacus_ehc_stebbs"
 
 
 @pytest.fixture(scope="module")
 def anchors():
     return {
-        name: build_anchor_dict(name) for name in (SNOW, IRRIGATION, BASELINE, OBSERVED)
+        name: build_anchor_dict(name)
+        for name in (SNOW, IRRIGATION, BASELINE, OBSERVED, FACETS)
     }
 
 
@@ -225,6 +227,16 @@ def test_inactive_scheme_accepts_missing_value(anchors, anchor, physics, path, v
         (BASELINE, "grass", "irrigation_fraction", ["irrigation_engine_inputs_present"]),
         (SNOW, "water", "snowpack_limit", []),
         (SNOW, "grass", "snowpack_limit", ["snow_engine_inputs_present"]),
+        # The exchange of water between soils does not run with snow on.
+        (SNOW, "grass", "soil_depth", []),
+        (SNOW, "bldgs", "saturated_hydraulic_conductivity", []),
+        (SNOW, "bldgs", "soil_store_capacity", ["surface_inputs_present"]),
+        (BASELINE, "grass", "soil_depth", ["surface_inputs_present"]),
+        # The roof and wall layers carry the water of the buildings.
+        (FACETS, "bldgs", "soil_depth", []),
+        (FACETS, "bldgs", "soil_store_capacity", []),
+        (FACETS, "bldgs", "saturated_hydraulic_conductivity", []),
+        (FACETS, "grass", "soil_store_capacity", ["surface_inputs_present"]),
     ],
 )
 def test_the_report_asks_once_and_only_where_the_run_reads(
@@ -235,6 +247,24 @@ def test_the_report_asks_once_and_only_where_the_run_reads(
     issues = validate_config(data, forcing="off").errors
     named = [i for i in issues if i.yaml_path.endswith(f".{surface}.{field}")]
     assert [i.rule_id for i in named] == rules
+
+
+@pytest.mark.parametrize(
+    ("anchor", "field"),
+    [
+        (SNOW, "soil_depth"),
+        (FACETS, "soil_depth"),
+        (FACETS, "soil_store_capacity"),
+    ],
+)
+def test_observed_soil_moisture_uses_the_soil_of_every_surface(anchors, anchor, field):
+    """The conversion before the run needs what the run itself then does not."""
+    observed = {"soil_moisture": "observed"}
+    data = _build(anchors, anchor, f"{LC}.bldgs.{field}", None, observed)
+    issues = validate_config(data, forcing="off").errors
+    assert "surface_inputs_present" in {
+        i.rule_id for i in issues if i.yaml_path.endswith(f".bldgs.{field}")
+    }
 
 
 def test_snowpack_limit_on_zero_area_surface_accepts_null(anchors):

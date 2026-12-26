@@ -5,7 +5,7 @@
 membership (`shard_of`), rejects fixture errors and missing worker acknowledgements via
 `scripts.suews.pytest_coverage_guard`, stages each shard's `.coverage` SQLite
 database under a non-dot filename beside a completion marker, and fails closed
-in `python_coverage_combine` (without importing `pytest`) unless all six shards
+in `python_coverage_combine` (without importing `pytest`) unless all eight shards
 are complete, certified with distinct inventories, and readable by the pinned
 `coverage.py` implementation.
 """

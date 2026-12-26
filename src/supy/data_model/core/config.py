@@ -3373,7 +3373,8 @@ class SUEWSConfig(DataModelBase):
         ValueError
             If the configuration contains unvalidated dict sub-models, live null
             ``RefValue`` wrappers, zero ``soil_depth`` on active surfaces with
-            positive ``soil_store_capacity``, non-positive or non-finite
+            positive ``soil_store_capacity`` where the run uses the depth,
+            non-positive or non-finite
             ``lai_max`` on active vegetated surfaces, invalid per-surface
             ``WaterDistribution`` invariants, incomplete or invalid 24-hour
             profile keys, non-integer or out-of-range (``1..366``) day-of-year

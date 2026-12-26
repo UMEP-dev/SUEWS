@@ -23,6 +23,7 @@ from supy.cmd.validate_config import cli, validate_single_file
 from supy.cmd.validate_render import entry, envelope_code, render
 from supy.data_model.validation import engine
 from supy.data_model.validation.catalogue.rules_core import RuleEvaluationRecord
+from supy.data_model.validation.pipeline.orchestrator import PublicationResult
 from supy.data_model.validation.pipeline.report_schema import (
     Issue,
     PhaseReport,
@@ -378,6 +379,35 @@ def test_an_invalid_report_that_names_no_cause_gets_an_entry_only():
     assert error["file"] == "cfg.yml"
     assert report.findings == findings_before
     assert rendered["record"]["valid"] is False
+
+
+@pytest.mark.parametrize(
+    ("severities", "published", "said"),
+    [
+        (("WARNING", "INFO", "WARNING"), {}, ["Warnings: 2"]),
+        (("INFO", "SUGGESTION"), {}, []),
+        # A warning about the clean-up has its own line and is not in the report.
+        (
+            ("WARNING",),
+            {"report_path": "report.txt", "cleanup_issue": _issue(severity="WARNING")},
+            ["Warnings: 1 (listed in the report)"],
+        ),
+    ],
+)
+def test_the_terminal_counts_the_warnings_that_the_report_lists(
+    capsys, severities, published, said
+):
+    report = _report(*(_issue(severity=severity) for severity in severities))
+    validate_config._emit_full_result(
+        report,
+        "cfg.yml",
+        PublicationResult(report=report, **published),
+        out_format="table",
+        command="",
+        started_at="",
+    )
+    lines = capsys.readouterr().out.splitlines()
+    assert [line for line in lines if line.startswith("Warnings")] == said
 
 
 def test_render_is_json_safe():

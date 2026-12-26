@@ -112,7 +112,8 @@ class _Scope:
 def _unreadable_intervals(view):
     """Catch malformed control values even when an earlier validator failed."""
     control = view.control.raw
-    if model_integer(control.get("tstep", 300)) is None:
+    tstep = model_integer(control.get("tstep", 300))
+    if tstep is None or tstep <= 0:
         yield "model.control.tstep"
     output = control.get("output")
     if isinstance(output, Mapping):

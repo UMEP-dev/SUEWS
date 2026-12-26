@@ -205,7 +205,8 @@ _ROUGHNESS_SUBLAYER = ("model.physics.roughness_sublayer",)
     reads=(
         *field_paths(
             "sites.*.{name,gridiv}",
-            "model.physics.{frontal_area_index,laimethod}",
+            "model.physics.{frontal_area_index,laimethod,net_radiation,"
+            "snow_use,soil_moisture,storage_heat}",
         ),
         *property_paths("land_cover.<land>.sfr"),
     ),
@@ -217,9 +218,12 @@ _ROUGHNESS_SUBLAYER = ("model.physics.roughness_sublayer",)
 def validate_surface_inputs_present(context) -> list[ValidationResult]:
     """Require the soil, height and leaf area values that a present surface reads.
 
-    A surface other than water with a fraction above zero needs its soil depth,
-    soil store capacity and saturated hydraulic conductivity. Buildings and
-    trees also need their height, and their frontal area index where
+    A surface other than water with a fraction above zero needs its soil store
+    capacity and, for the exchange of water between soils, its soil depth and
+    saturated hydraulic conductivity. That exchange does not run with snow on,
+    and buildings need none of the three where their roof and wall layers carry
+    the water. Observed soil moisture needs the depth and the capacity of each.
+    Buildings and trees also need their height, and their frontal area index where
     ``frontal_area_index`` takes it from the file. Vegetation needs
     ``lai.lai_max`` and, unless leaf area is observed, the base temperatures
     and degree-day totals of its growing season. These have no default: left

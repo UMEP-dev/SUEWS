@@ -441,7 +441,8 @@ CASES: dict[
             _set("snow.snow_profile_24hr.working_day.23", ...),
         ),
         [("hourly_profile_complete", "snow.snow_profile_24hr")],
-        READ_THE_FRACTION,
+        # With snow on the run does not use the soil depth, whatever the fraction.
+        _held(f"{PAVED}.sfr", "drainage_blocks_present"),
     ),
     "a fraction beside empty values that no option reads": (
         (

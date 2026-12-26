@@ -122,8 +122,8 @@ EXAMPLES: dict[str, tuple[str, list[Example]]] = {
                 {**CARRY, **_is(0, BLDGS)},
                 (_drains("is 0", BLDGS),),
             ),
-            Example("no evergreen trees", _is(0, EVETR)),
-            Example("open water", _is(-999, WATER)),
+            Example("no evergreen trees", _is(0, EVETR), applies=None),
+            Example("open water", _is(-999, WATER), applies=None),
             Example(
                 "none on any surface",
                 _is(0, PAVED, BLDGS, EVETR, DECTR, GRASS, BSOIL, WATER),
@@ -192,6 +192,17 @@ EXAMPLES: dict[str, tuple[str, list[Example]]] = {
             Example(
                 "building layers, no buildings",
                 {**CARRY, **NO_BUILDINGS, **_is(0, BLDGS)},
+                applies=None,
+            ),
+            Example(
+                "building layers, buildings at the second site only",
+                {
+                    **CARRY,
+                    **NO_BUILDINGS,
+                    **_is(0, BLDGS),
+                    **_cover(SECOND, paved=0.43, bldgs=0.38),
+                },
+                (_drains("is 0", _equation("bldgs", SECOND)),),
             ),
             *(
                 Example(

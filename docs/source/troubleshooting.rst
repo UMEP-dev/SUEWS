@@ -299,8 +299,11 @@ output instead:
    iterations = output.df["debug"]["iter"]
    print(iterations[iterations >= 60])
 
+This can also list the odd timestep that did converge, on the very last pass.
+
 If only a few timesteps are listed, leave them out when you compare the output
-with observations; with hourly output, leave out the whole hour. If there are
+with observations; with hourly output, leave out the whole hour. With EHC, DyOHM
+or STEBBS storage heat, check the timesteps after them as well. If there are
 many, do not use the run before you have found the cause:
 
 - **Very light wind.** The warning is most common when there is almost no wind.

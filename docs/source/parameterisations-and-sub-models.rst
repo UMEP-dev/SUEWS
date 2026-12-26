@@ -43,7 +43,7 @@ Near the stable fold the solved value can jump from a small :math:`(z-d)/L` to t
 Surface temperatures are damped between passes as well: each pass moves them 30 % of the way to the temperature that would carry the latest sensible heat flux.
 EHC with its default implicit coupling needs no such damping, because it solves the surface temperature together with the heat conduction.
 Where :math:`r_a` is large, a step of 30 % can overshoot so far that the passes move apart.
-Two set-ups therefore take a smaller step there: EHC with explicit coupling, and the surface variant of NARP (``net_radiation: {narp: {variant: surface}}``) with a storage heat method other than EHC, DyOHM and STEBBS.
+Two set-ups therefore take a smaller step there: EHC with explicit coupling, and the surface variant of NARP (``net_radiation: {narp: {ldown: air, variant: surface}}``) with a storage heat method other than EHC, DyOHM and STEBBS.
 Each surface, roof or wall then moves by the fraction :math:`1/(1+G)`, with
 
 .. math::

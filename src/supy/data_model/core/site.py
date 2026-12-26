@@ -85,6 +85,7 @@ from .profile import (
     HeatingSetpointProfile,
     CoolingSetpointProfile,
 )
+from .building_envelope import BuildingEnvelope
 from .timezone_enum import TimezoneOffset
 from .read_when import (
     EHC_SURFACE_COUPLING,
@@ -2798,6 +2799,17 @@ class ArchetypeProperties(DataModelBase):
         },
     )
 
+    envelope: Optional[BuildingEnvelope] = Field(
+        default=None,
+        description=(
+            "Materials of the walls, roof, windows, ground floor and internal "
+            "mass, each given once. No scheme reads this block yet"
+        ),
+        # The rule ``building_envelope_unused`` warns as long as this holds. A scheme
+        # that starts to read an element changes it here and on that element.
+        json_schema_extra={"display_name": "Building Envelope", "read_when": never()},
+    )
+
     # Occupancy descriptors carried by the kernel's building archetype type
     # (suews_type_stebbs.f95) and the Rust bridge, which read them under these
     # exact keys. No physics uses them yet; they are emitted with zero
@@ -2880,7 +2892,7 @@ class ArchetypeProperties(DataModelBase):
         }
     )
     _ARCHETYPE_NON_SCALAR_FIELDS: ClassVar[frozenset[str]] = (
-        frozenset({"archetype_name", "ref"}) | _ARCHETYPE_PROFILE_FIELDS
+        frozenset({"archetype_name", "envelope", "ref"}) | _ARCHETYPE_PROFILE_FIELDS
     )
 
     _stebbs_validation_active: bool = PrivateAttr(default=True)
@@ -3148,6 +3160,7 @@ class ArchetypeProperties(DataModelBase):
     }
 
     def _to_df_state_cols(self, grid_id: int) -> dict:
+        # The DataFrame state has no columns for ``envelope``.
         string_fields = {"archetype_name"}
         ten_minute_profile_fields = {
             "profile_metabolism",
@@ -3157,7 +3170,7 @@ class ArchetypeProperties(DataModelBase):
         excluded_fields = (
             string_fields
             | ten_minute_profile_fields
-            | {"ref"}
+            | {"envelope", "ref"}
             | self._BRIDGE_ONLY_FIELDS
         )
 
@@ -3218,7 +3231,7 @@ class ArchetypeProperties(DataModelBase):
         params: Dict[str, object] = {}
 
         for field_name, field_info in cls.model_fields.items():
-            if field_name == "ref" or field_name in cls._BRIDGE_ONLY_FIELDS:
+            if field_name in {"envelope", "ref"} | cls._BRIDGE_ONLY_FIELDS:
                 continue
 
             if field_name in string_fields:

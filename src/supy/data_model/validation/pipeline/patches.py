@@ -1128,13 +1128,16 @@ def _plan_disabled_stebbs_patches(
             continue
         gid = site_gridid(site)
         for block_name in ("stebbs", "building_archetype"):
-            block = read_section(props, block_name).mapping
+            # The envelope is no input of STEBBS, and a layer without values is
+            # refused, so it stays as it is (#3318).
+            section = read_section(props, block_name).mapping or {}
+            block = {key: section[key] for key in section if key != "envelope"}
             if not block or not validate_ref_tree(block):
                 continue
             # Preserve the STEBBS temperature field actively consumed by EHC
             # implicit boundaries (#2363).
             skip_keys = (
-                bridge_only
+                {*bridge_only, "envelope"}
                 if block_name == "building_archetype"
                 else shared_temp_fields
             )

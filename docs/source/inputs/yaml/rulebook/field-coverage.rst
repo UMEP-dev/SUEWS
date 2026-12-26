@@ -6,7 +6,7 @@
 Checks by configuration field
 =============================
 
-Every setting of a configuration file (871 fields), with the
+Every setting of a configuration file (903 fields), with the
 limits it declares, when the model may read it, and the rules that judge it.
 Use it to see which checks a setting has, which settings have none, and
 where two rules judge the same one.
@@ -599,7 +599,7 @@ Rules on ``walls``: :ref:`Uniform wall and roof layers <validation-rule-same-sur
      - whole number: ``>= 1`` and ``<= 15``
      - storage_heat is ehc; or net_radiation is spartacus
      - :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
-     - :ref:`SPARTACUS geometry <validation-rule-spartacus-geometry>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
+     - :ref:`Building envelope layers <validation-rule-building-envelope-layers>`, :ref:`SPARTACUS geometry <validation-rule-spartacus-geometry>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
    * - ``ndepth``
      - whole number: ``>= 5`` and ``<= 5`` (internal)
      - storage_heat is ehc; or net_radiation is spartacus
@@ -1790,13 +1790,15 @@ Fields of ``sites[*].properties.building_archetype``
 
 Rules on the block itself: :ref:`Uniform wall and roof layers <validation-rule-same-surface-property-uniform>`, :ref:`STEBBS blocks present <validation-rule-stebbs-blocks-present>`, :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`.
 
+Rules on ``envelope``: :ref:`Building envelope not used by the run <validation-rule-building-envelope-unused>`.
+
 Rules on ``profile_metabolism``: :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`.
 
 Rules on ``profile_setpoint_temperature_cooling_air``: :ref:`Heating and cooling setpoints <validation-rule-setpoint>`.
 
 Rules on ``profile_setpoint_temperature_heating_air``: :ref:`Heating and cooling setpoints <validation-rule-setpoint>`.
 
-.. list-table:: Fields of sites[*].properties.building_archetype (70 fields)
+.. list-table:: Fields of sites[*].properties.building_archetype (102 fields)
    :header-rows: 1
    :widths: 24 16 22 19 19
    :class: rulebook-table
@@ -2126,6 +2128,66 @@ Rules on ``profile_setpoint_temperature_heating_air``: :ref:`Heating and cooling
      - stebbs.enabled is true
      - -
      - -
+   * - ``envelope.{roof_by_height,wall_by_height}[*][*].density``
+     - number: ``> 0``
+     - never
+     - -
+     - -
+   * - ``envelope.{roof_by_height,wall_by_height}[*][*].specific_heat_capacity``
+     - number: ``> 0``
+     - never
+     - -
+     - -
+   * - ``envelope.{roof_by_height,wall_by_height}[*][*].thickness``
+     - number: ``> 0``
+     - never
+     - -
+     - -
+   * - ``envelope.{roof_by_height,wall_by_height}[*][*].conductivity``
+     - number: ``> 0``
+     - never
+     - -
+     - -
+   * - ``envelope.{roof_by_height,wall_by_height}[*][*].insulation``
+     - true or false: ``true`` or ``false``
+     - never
+     - -
+     - :ref:`Building envelope layers <validation-rule-building-envelope-layers>`
+   * - ``envelope.internal_mass.density``
+     - number: ``> 0``
+     - never
+     - -
+     - -
+   * - ``envelope.internal_mass.specific_heat_capacity``
+     - number: ``> 0``
+     - never
+     - -
+     - -
+   * - ``envelope.{ground_floor,window,roof,wall}[*].density``
+     - number: ``> 0``
+     - never
+     - -
+     - -
+   * - ``envelope.{ground_floor,window,roof,wall}[*].specific_heat_capacity``
+     - number: ``> 0``
+     - never
+     - -
+     - -
+   * - ``envelope.{ground_floor,window,roof,wall}[*].thickness``
+     - number: ``> 0``
+     - never
+     - -
+     - -
+   * - ``envelope.{ground_floor,window,roof,wall}[*].conductivity``
+     - number: ``> 0``
+     - never
+     - -
+     - -
+   * - ``envelope.{ground_floor,window,roof,wall}[*].insulation``
+     - true or false: ``true`` or ``false``
+     - never
+     - -
+     - :ref:`Building envelope layers <validation-rule-building-envelope-layers>`
    * - ``profile_metabolism.{working_day,holiday}``
      - one entry per time of day (number)
      - stebbs.enabled is true

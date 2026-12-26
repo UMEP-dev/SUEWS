@@ -89,7 +89,7 @@ def schema_fields() -> frozenset[str]:
         for path in map(_dotted, compile_activation_graph().nodes)
         if "ref" not in path.split(".")
     }
-    blocks = {path.rpartition(".")[0].removesuffix(".*") for path in nodes}
+    blocks = {re.sub(r"(\.\*)+$", "", path.rpartition(".")[0]) for path in nodes}
     return frozenset(nodes - blocks)
 
 
@@ -379,6 +379,16 @@ SCHEMES: dict[str, dict[str, int]] = {
     "vg00_without_buildings": {"roughness_length_heat": 3},
     "stebbs_walls_only": {},
     "stebbs_windows_only": {},
+    "envelope": {},
+}
+
+#: One layer of a building element.
+ENVELOPE_LAYER = {
+    "thickness": 0.105,
+    "conductivity": 0.77,
+    "density": 1750.0,
+    "specific_heat_capacity": 1000.0,
+    "insulation": True,
 }
 
 
@@ -426,6 +436,14 @@ def _scheme_config(name: str) -> dict:
     if name == "vg00_without_buildings":
         properties["land_cover"]["paved"]["sfr"] = {"value": 0.5}
         properties["land_cover"]["bldgs"]["sfr"] = {"value": 0.0}
+    if name == "envelope":
+        elements = ("wall", "roof", "window", "ground_floor")
+        properties["building_archetype"]["envelope"] = {
+            **{element: [dict(ENVELOPE_LAYER)] for element in elements},
+            "internal_mass": {"density": 1750.0, "specific_heat_capacity": 1000.0},
+            "wall_by_height": [[dict(ENVELOPE_LAYER)] for _ in range(3)],
+            "roof_by_height": [[dict(ENVELOPE_LAYER)] for _ in range(3)],
+        }
     if name.startswith("stebbs_"):
         physics["stebbs"] = {"enabled": True, "capacitance": "parameterise"}
         ratio = float(name == "stebbs_windows_only")

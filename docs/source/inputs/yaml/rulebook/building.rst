@@ -8,7 +8,7 @@ Building and STEBBS checks
 
 Scheduled checks covering ``sites[*].properties.building_archetype`` and ``sites[*].properties.stebbs``.
 
-.. list-table:: Building and STEBBS checks (20 rules)
+.. list-table:: Building and STEBBS checks (22 rules)
    :header-rows: 1
    :widths: 28 58 14
    :class: rulebook-table
@@ -16,6 +16,9 @@ Scheduled checks covering ``sites[*].properties.building_archetype`` and ``sites
    * - Rule
      - What it checks
      - Level
+   * - :ref:`Building envelope layers <validation-rule-building-envelope-layers>`
+     - Check the layers that ``building_archetype.envelope`` gives.
+     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Building radiation properties <validation-rule-archetype-properties>`
      - Validate the radiation properties of the building archetype.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
@@ -61,6 +64,9 @@ Scheduled checks covering ``sites[*].properties.building_archetype`` and ``sites
    * - :ref:`Building and tree heights agree <validation-rule-building-tree-heights-agree>`
      - Warn when the heights given for the same buildings, or trees, do not match.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
+   * - :ref:`Building envelope not used by the run <validation-rule-building-envelope-unused>`
+     - Tell the user when the run does not use ``building_archetype.envelope``.
+     - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
    * - :ref:`Clear unused setpoint inputs <validation-rule-setpoint-cleanup>` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --accept or --science-fixes apply.`
      - When STEBBS is active, removes the setpoint inputs the selected ``model.physics.stebbs.setpoint`` option does not use: with ``scheduled`` it proposes nulling the scalar ``setpoint_temperature_heating_air`` and ``setpoint_temperature_cooling_air``; with ``constant`` or ``dependent`` it proposes nulling the corresponding ``profile_setpoint_temperature_*`` profiles.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
@@ -76,6 +82,31 @@ Scheduled checks covering ``sites[*].properties.building_archetype`` and ``sites
    * - :ref:`Unused window or external-wall inputs <validation-rule-wwr-wall-window-cleanup>` :bdg-primary-line:`suggest; Can propose a fix. Applied only with --accept or --science-fixes apply.`
      - When STEBBS is active, reads each site's ``building_archetype.ratio_window_to_wall``.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
+
+.. _validation-rule-building-envelope-layers:
+
+Building envelope layers
+------------------------
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``building_envelope_layers``
+
+*Applies when:* sites that give building_archetype.envelope.
+
+Check the layers that ``building_archetype.envelope`` gives.
+
+Every layer gives its thickness, conductivity, density and specific heat
+capacity, all above zero. Internal mass gives its density and specific heat
+capacity, both above zero. An element has at most one layer marked as
+insulation. ``wall_by_height`` and ``roof_by_height`` have one entry for
+each vertical layer.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`building.envelope_height_mismatch`, :term:`building.several_insulation_layers`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>` (6 settings), :input:option:`sites[*].properties.vertical_layers.nlayer <verticallayers.nlayer>`
 
 .. _validation-rule-archetype-properties:
 
@@ -482,6 +513,29 @@ not stopped.
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`building.height_archetype_mismatch`, :term:`building.height_profile_mismatch`, :term:`spartacus.tree_above_vegetation`
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (6 settings), :input:option:`sites[*].properties.building_archetype.archetype_height <archetypeproperties.archetype_height>`, :input:option:`sites[*].properties.vertical_layers.building_frac <verticallayers.building_frac>`, :input:option:`sites[*].properties.vertical_layers.height <verticallayers.height>`, :input:option:`sites[*].properties.vertical_layers.veg_frac <verticallayers.veg_frac>`
+
+.. _validation-rule-building-envelope-unused:
+
+Building envelope not used by the run
+-------------------------------------
+
+.. container:: rulebook-meta
+
+   :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`  Rule ID: ``building_envelope_unused``
+
+*Applies when:* sites that give building_archetype.envelope.
+
+Tell the user when the run does not use ``building_archetype.envelope``.
+
+This is so when no scheme chosen for the run reads the block. No scheme reads
+it yet, so every run that has one gets the warning. The run goes ahead with
+the thermal inputs given elsewhere.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.unused_value`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.building_archetype.envelope <archetypeproperties.envelope>`
 
 .. _validation-rule-setpoint-cleanup:
 

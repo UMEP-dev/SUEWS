@@ -1359,11 +1359,8 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
             "STEBBS is active, the STEBBS switches under ``model.physics.stebbs`` "
             "(``ohm_inc_qf`` is skipped unless storage heat is ``ohm`` or "
             "``dyohm_building``, which read it). An option set "
-            "explicitly to null is a blocking error. Options missing altogether are "
-            "reported here only when ``schema_completeness`` did not run, as it "
-            "reports them otherwise. When ``storage_heat`` is left out, only "
-            "``storage_heat`` is reported as missing: whether ``ohm_inc_qf`` has to "
-            "be written is asked once the storage heat scheme is chosen."
+            "explicitly to null is a blocking error. An option that is left out "
+            "altogether is reported by ``physics_params``."
         ),
         category="CONFIG_CONSISTENCY",
         blocking_class="invariant",

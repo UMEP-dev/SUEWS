@@ -4904,8 +4904,8 @@ class SiteProperties(DataModelBase):
         default=None,
     )
     surfacearea: Optional[FlexibleRefValue(float)] = Field(
-        gt=0,
-        description="Total surface area of the site",
+        ge=1,
+        description="Total surface area of the site, at least 1 m2",
         json_schema_extra={"unit": "m2", "display_name": "Surface area"},
         default=None,
     )

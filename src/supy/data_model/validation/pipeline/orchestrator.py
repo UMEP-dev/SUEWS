@@ -330,7 +330,7 @@ def _write_outputs(
         else:
             # It may hold the only backups of earlier outputs: keep it, and
             # say where it is.
-            exc.add_note(f"Evidence preserved at: {workspace}")
+            exc.add_note(f"Files kept in: {workspace}")
             try:
                 exc.evidence_dir = workspace
             except AttributeError:  # An exception type that takes no attributes.
@@ -511,7 +511,7 @@ def _cleanup_issue(result: ABCPipelineResult) -> Issue | None:
     if not result.cleanup_warning:
         return None
     evidence_note = (
-        f" Evidence preserved at: {result.evidence_dir}" if result.evidence_dir else ""
+        f" Files kept in: {result.evidence_dir}" if result.evidence_dir else ""
     )
     return Issue(
         phase="C",

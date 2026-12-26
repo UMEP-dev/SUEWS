@@ -453,7 +453,7 @@ def test_a_failed_replacement_keeps_the_backups(tmp_path, monkeypatch):
     (workspace,) = [n for n in os.listdir(tmp_path) if n.startswith(".suews-validate-")]
     assert (tmp_path / workspace / "previous_0").is_file()
     assert result.evidence_dir == tmp_path / workspace
-    assert f"Evidence preserved at: {tmp_path / workspace}" in result.failure.message
+    assert f"Files kept in: {tmp_path / workspace}" in result.failure.message
 
 
 def test_an_interruption_before_replacing_leaves_no_workspace(tmp_path, monkeypatch):

@@ -119,7 +119,6 @@ def validate_spartacus_dependencies(
     title="Required physics options",
     category="PHYSICS",
     blocking_class="invariant",
-    fix="none",
     judges_alone=field_paths(
         "model.physics",
         "model.physics.stebbs.{capacitance,enabled,setpoint}",
@@ -606,7 +605,6 @@ def _locate_displaced_ohm_finding(results, written_paths):
     title="Compatible physics options",
     category="MODEL_OPTIONS",
     blocking_class="invariant",
-    fix="none",
     reads=property_paths("land_cover.bldgs.sfr"),
     judges_together=field_paths(
         "model.physics.stebbs.{capacitance,enabled}",
@@ -775,7 +773,6 @@ def _when_rsl_chosen(view: TypedConfigView) -> bool:
     title="Building frontal area for RSL",
     category="MODEL_OPTIONS",
     blocking_class="invariant",
-    fix="none",
     reads=(
         *field_paths("sites.*.{name,gridiv}", "model.physics.roughness_sublayer"),
         *property_paths("land_cover.bldgs.sfr"),
@@ -879,7 +876,6 @@ def _reports_layers(site, path):
     title="DyOHM building inputs",
     category="MODEL_OPTIONS",
     blocking_class="invariant",
-    fix="none",
     reads=field_paths("sites.*.{name,gridiv}", "model.physics.storage_heat"),
     # The layers of the building go with its area ratio; those that EHC reads are
     # judged by ehc_facet_inputs_present.
@@ -1039,7 +1035,6 @@ def _when_scheme_fields(view):
     title="Physics scheme fields set",
     category="PHYSICS",
     blocking_class="invariant",
-    fix="none",
     reads=("model.physics.storage_heat",),
     judges_alone=_SCHEME_FIELD_PATHS,
     waits_for=(),
@@ -1200,7 +1195,6 @@ def check_outercapfrac_facet(building_archetype, facet, site_idx, site_gridid):
     title="Material inputs for heat capacity",
     category="MODEL_OPTIONS",
     blocking_class="invariant",
-    fix="none",
     reads=field_paths("sites.*.gridiv", "model.physics.stebbs.{capacitance,enabled}"),
     judges_alone=property_paths(
         "building_archetype.{conductivity_roof_outer,conductivity_wall_outer,"
@@ -1323,7 +1317,6 @@ def validate_model_option_same_albedo_facet(site_data, facet, *, site_view=None)
     title="Facet albedos not checked",
     category="MODEL_OPTIONS",
     blocking_class="advisory",
-    fix="none",
     reads=(
         *field_paths("sites.*.{name,gridiv}", "model.physics.stebbs.enabled"),
         *property_paths(
@@ -1398,7 +1391,6 @@ def validate_model_option_same_albedo(context) -> List[ValidationResult]:
     title="Facet emissivities not checked",
     category="MODEL_OPTIONS",
     blocking_class="advisory",
-    fix="none",
     reads=(
         *field_paths("sites.*.{name,gridiv}", "model.physics.stebbs.enabled"),
         *property_paths(
@@ -1623,7 +1615,6 @@ def _effective_rsl_canopy_height(
     title="Canopy for the forced RSL profile",
     category="MODEL_OPTIONS",
     blocking_class="invariant",
-    fix="none",
     reads=field_paths("sites.*.{name,gridiv}"),
     judges_together=(
         "model.physics.roughness_sublayer",
@@ -1723,7 +1714,6 @@ def _highest_rsl_canopy(
     title="Forcing measurement height",
     category="FORCING",
     blocking_class="invariant",
-    fix="none",
     reads=field_paths(
         "sites.*.{name,gridiv}",
         "model.physics.stebbs.enabled",
@@ -2041,7 +2031,6 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
     title="Building and tree morphology",
     category="LAND_COVER",
     blocking_class="invariant",
-    fix="none",
     reads=(
         *field_paths("sites.*.{name,gridiv}", "model.physics.frontal_area_index"),
         *property_paths("land_cover.{evetr,dectr}.sfr"),

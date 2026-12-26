@@ -1847,7 +1847,7 @@ def _assert_no_aliased_containers(value: Any, *, snapshots=None) -> None:
 
 
 def verify_patch_replay(target: Mapping, patches: Sequence[ConfigPatch]) -> None:
-    """Check collected science groups before writing them."""
+    """Check that the science fixes still suit *target* before any is written."""
     if any(p.replay is not None for p in patches):
         from .patches import verify_science_replay  # ruff: ignore[import-outside-top-level]
 

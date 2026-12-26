@@ -157,7 +157,6 @@ def _reports_initial_or_surface(site, path):
     title="Vegetation albedo limits",
     category="LAND_COVER",
     blocking_class="invariant",
-    fix="none",
     reads=(
         *field_paths("sites.*.{name,gridiv}", "strict_initial_state_bounds"),
         *property_paths("land_cover.<vegetated>.sfr"),
@@ -267,7 +266,6 @@ def validate_vegetation_albedo_range(context) -> list[ValidationResult]:
     title="Deciduous tree porosity limits",
     category="LAND_COVER",
     blocking_class="invariant",
-    fix="none",
     reads=field_paths("sites.*.{name,gridiv}"),
     judges_alone=property_paths(
         "land_cover.dectr.{porosity_max_deciduous,porosity_min_deciduous}",
@@ -372,7 +370,6 @@ def _reports_routing(site, path):
     title="Water routing between surfaces",
     category="LAND_COVER",
     blocking_class="invariant",
-    fix="none",
     reads=(
         *field_paths("sites.*.{name,gridiv}"),
         *property_paths("land_cover.<land>.sfr"),
@@ -501,7 +498,6 @@ def _soil_depth_and_capacity(_site, path: str) -> tuple[str, str]:
     title="Non-zero soil depth",
     category="LAND_COVER",
     blocking_class="invariant",
-    fix="none",
     reads=(
         *field_paths(
             "sites.*.{name,gridiv}",
@@ -588,7 +584,6 @@ def _reports_lai_max(site, path):
     title="Positive maximum LAI",
     category="LAND_COVER",
     blocking_class="invariant",
-    fix="none",
     reads=(
         *field_paths("sites.*.{name,gridiv}"),
         *property_paths("land_cover.<vegetated>.sfr"),
@@ -660,7 +655,6 @@ def _when_modelled_lai(view: TypedConfigView) -> bool:
     title="Smallest leaf area with a negative exponent",
     category="LAND_COVER",
     blocking_class="invariant",
-    fix="none",
     reads=(
         *field_paths("sites.*.{name,gridiv}", "model.physics.laimethod"),
         *property_paths("land_cover.<vegetated>.sfr"),
@@ -918,7 +912,6 @@ def drain_equation(params: Any):
     title="Drainage coefficients",
     category="LAND_COVER",
     blocking_class="invariant",
-    fix="none",
     reads=(
         *field_paths("sites.*.{name,gridiv}"),
         *property_paths(
@@ -1081,7 +1074,6 @@ def validate_drainage_equation(context) -> list[ValidationResult]:
     title="Consistent LAI parameters",
     category="LAND_COVER",
     blocking_class="advisory",
-    fix="none",
     reads=(
         *field_paths("sites.*.{name,gridiv}"),
         *property_paths("land_cover.<vegetated>.sfr"),
@@ -1218,7 +1210,6 @@ def _reports_depth_or_surface(site, path):
     title="Observed soil moisture coverage",
     category="SOIL_OBSERVATION",
     blocking_class="invariant",
-    fix="none",
     reads=field_paths("sites.*.{name,gridiv}", "model.physics.soil_moisture"),
     judges_alone=property_paths(
         "land_cover.<land>.{soil_depth,soil_field_capacity,soil_store_capacity}",

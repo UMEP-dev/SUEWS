@@ -54,9 +54,9 @@ _SNIPPET_BYTES_CAP = 2_000
 # patterns are deliberately broad — when in doubt fall back to
 # ``developer_doc`` rather than ``user_yaml``.
 _AUDIENCE_PATTERNS: tuple[tuple[str, str], ...] = (
-    # Pipeline / orchestrator code is internal. Keep this before the
+    # The validator is internal code. Keep this before the
     # broader ``src/supy/data_model/`` rule below.
-    ("internal_runtime", "src/supy/data_model/validation/pipeline/"),
+    ("internal_runtime", "src/supy/data_model/validation/"),
     # Pydantic data models (the YAML schema's source of truth).
     ("user_yaml", "src/supy/data_model/"),
     # Fortran kernel and Rust bridge — runtime, not user-facing YAML.

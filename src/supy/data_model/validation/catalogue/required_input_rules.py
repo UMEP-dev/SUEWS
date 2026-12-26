@@ -201,7 +201,6 @@ _ROUGHNESS_SUBLAYER = ("model.physics.roughness_sublayer",)
     title="Soil, height and leaf area inputs",
     category="LAND_COVER",
     blocking_class="invariant",
-    fix="none",
     reads=(
         *field_paths(
             "sites.*.{name,gridiv}",
@@ -263,7 +262,6 @@ def validate_surface_inputs_present(context) -> list[ValidationResult]:
     title="Surface conductance parameters",
     category="CONDUCTANCE",
     blocking_class="invariant",
-    fix="none",
     reads=(
         *field_paths("sites.*.{name,gridiv}"),
         *property_paths("land_cover.<vegetated>.sfr"),
@@ -307,7 +305,6 @@ def validate_conductance_parameters_present(context) -> list[ValidationResult]:
     title="OHM coefficients",
     category="LAND_COVER",
     blocking_class="invariant",
-    fix="none",
     reads=(
         *field_paths("sites.*.{name,gridiv}", "model.physics.storage_heat"),
         *property_paths("land_cover.<surface>.sfr"),
@@ -431,7 +428,6 @@ def _stand_in(site, path: str) -> tuple[str, ...]:
     title="Water storage capacity",
     category="LAND_COVER",
     blocking_class="invariant",
-    fix="none",
     reads=(
         *field_paths(
             "sites.*.{name,gridiv}",
@@ -509,7 +505,6 @@ _CO2_TABLE = {
     title="Metabolism, vehicle and CO2 values",
     category="EMISSIONS",
     blocking_class="invariant",
-    fix="none",
     reads=field_paths(
         "sites.*.{name,gridiv}", "model.physics.{emissions,storage_heat}"
     ),

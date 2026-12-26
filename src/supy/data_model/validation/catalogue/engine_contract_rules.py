@@ -108,7 +108,6 @@ def _when_active_non_water(view):
     title="Drainage settings present",
     category="LAND_COVER",
     blocking_class="invariant",
-    fix="none",
     reads=(
         *field_paths("sites.*.{name,gridiv}"),
         *property_paths(
@@ -330,7 +329,6 @@ def _null_words(path: str, physics: Mapping[str, Any]) -> tuple[str, str]:
     title="Empty values read by active schemes",
     category="LAND_COVER",
     blocking_class="invariant",
-    fix="none",
     reads=(
         *field_paths(
             "sites.*.{name,gridiv}",

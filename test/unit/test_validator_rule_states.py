@@ -685,7 +685,6 @@ def test_assess_simulation_readiness_deduplicates_inner_runtime_records(
             forcing="off",
             phases=[phase_a_pf],
             checkpoint=object(),
-            _entry_prepared=True,
         )
     rt_map = {r.rule_id: r for r in rt_records}
     for rid in ("run_period", "backend_readiness"):

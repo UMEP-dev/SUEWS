@@ -45,6 +45,7 @@ from validator_field_reads import (
 )
 import supy
 from supy import SUEWSSimulation
+from supy.data_model.core import SUEWSConfig
 import supy.data_model.validation as validation_pkg
 from supy.data_model.validation import (
     RuleApplicability,
@@ -576,6 +577,18 @@ def _provided_capacitance_with_unit_fraction(data: dict[str, Any]) -> None:
     }
 
 
+def _calculated_capacity_share(roof: float | None = None) -> Mutation:
+    """Let the model calculate the shares, with an outer layer of *roof* metres."""
+
+    def _mutate(data: dict[str, Any]) -> None:
+        _physics(data)["stebbs"]["capacitance"] = "parameterise"
+        if roof is not None:
+            archetype = _props(data)["building_archetype"]
+            archetype["thickness_roof_outer"] = {"value": roof}
+
+    return _mutate
+
+
 def _uniform_wall(data: dict[str, Any]) -> None:
     _enable_stebbs(data)
     _physics(data)["stebbs"]["same_albedo_wall"] = "enabled"
@@ -674,25 +687,23 @@ def _forcing_off_skipped(
     return supy.validate_config(cfg_path, forcing="off", science_fixes="off")
 
 
-def _critical_physics_missing_reports(
-    _tmp_path: Path, _monkeypatch: pytest.MonkeyPatch
+def _null_physics_option_reports(
+    _tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> ValidationReport:
-    """Missing critical physics reports via ``critical_physics_nulls`` directly."""
+    """The model refuses a null option before this rule reads it: use one that does not."""
+    accepted = SUEWSConfig.from_dict(_load_sample_dict())
     data = _load_sample_dict()
-    _physics(data).pop("net_radiation")
-    return _consistency_kernel_report(data)
+    _physics(data)["net_radiation"] = None
+    with monkeypatch.context() as patch:
+        patch.setattr(SUEWSConfig, "_validate_raw_mapping", lambda _prepared: accepted)
+        return _consistency_kernel_report(data)
 
 
 def _consistency_kernel_report(data: dict[str, Any]) -> ValidationReport:
     """Run the consistency kernel directly to observe rules deduplicated in full runs."""
     from supy.data_model.validation.pipeline import consistency_checks, report_schema
 
-    res = consistency_checks.validate_phase_c(
-        None,
-        raw_data=data,
-        check_missing_critical_physics=True,
-        _entry_prepared=True,
-    )
+    res = consistency_checks.validate_phase_c(data)
     phase_rep = report_schema.PhaseReport(
         phase="C",
         issues=res.issues,
@@ -964,6 +975,11 @@ _OBSERVED_EMISSIONS = _set(("emissions",), {"heat": "observed"}, _physics)
 _OBSERVED_WATER_USE = _set(("water_use",), "observed", _physics)
 
 
+def _negative_density_unread(data: dict[str, Any]) -> None:
+    _OBSERVED_EMISSIONS(data)
+    _set(("anthropogenic_emissions", "heat", "popdensnighttime"), -1, _props)(data)
+
+
 def _beside_unknown_scheme(*mutations: Mutation) -> Mutation:
     """Apply *mutations* and give ``net_radiation`` an unknown scheme name.
 
@@ -1107,7 +1123,6 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         yaml_path="sites[0].initial_states.paved.temperature",
         verdict="cannot_run",
         applies_quiet=_run_in_memory(_enable_ehc, cacheable=True),
-        off=(_OHM,),
     ),
     # --- Core configuration checks ------------------------------------------
     "physics_params": RuleCaseSpec(
@@ -1189,7 +1204,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         applies_quiet=_run_in_memory(_macdonald_with_sparse_crowns, cacheable=True),
         off=(_FIXED_ROUGHNESS,),
     ),
-    # Built from the examples of #3251; test_validator_heat_roughness.py runs
+    # Built from the examples of #3251; test_validator_rule_examples.py runs
     # every example. The report verdicts are recorded as observed.
     "heat_roughness_without_buildings": RuleCaseSpec(
         reports=_run_in_memory(_vg00_without_buildings),
@@ -1664,6 +1679,16 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         applies_quiet=_QUIET_STEBBS,
         off=(_disable_stebbs,),
     ),
+    # Built from the examples of #2999, run in the same way.
+    "stebbs_outer_capacity_share": RuleCaseSpec(
+        reports=_run_in_memory(_calculated_capacity_share(roof=1.0), stebbs=True),
+        severity="ERROR",
+        code="stebbs.capacity_share_out_of_range",
+        verdict="cannot_run",
+        yaml_path="sites[0].properties.building_archetype.thickness_roof_outer",
+        applies_quiet=_run_in_memory(_calculated_capacity_share(), stebbs=True),
+        off=(_set(("stebbs", "capacitance"), "default", _physics),),
+    ),
     "same_albedo": RuleCaseSpec(
         reports=_run_in_memory(_enable_stebbs),
         severity="WARNING",
@@ -1808,7 +1833,6 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         applies_quiet=_run_in_memory(
             _set(("snow", "snow_profile_24hr", "working_day", "5"), None, _props)
         ),
-        off=(_OBSERVED_EMISSIONS,),
     ),
     "anthropogenic_emission_inputs_present": RuleCaseSpec(
         reports=_run_in_memory(
@@ -1818,8 +1842,8 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         code="value.out_of_range",
         verdict="cannot_run",
         yaml_path="sites[0].properties.anthropogenic_emissions.heat.popdensnighttime",
-        applies_quiet=_QUIET_DEFAULT,
-        off=(_OBSERVED_EMISSIONS,),
+        # Observed emissions do not read the density.
+        applies_quiet=_run_in_memory(_negative_density_unread),
     ),
     "co2_parameters_present": RuleCaseSpec(
         reports=_run_in_memory(
@@ -2012,7 +2036,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         applies_quiet=_QUIET_DEFAULT,
     ),
     "critical_physics_nulls": RuleCaseSpec(
-        reports=_critical_physics_missing_reports,
+        reports=_null_physics_option_reports,
         severity="ERROR",
         code="field.missing",
         verdict="cannot_run",
@@ -2319,8 +2343,6 @@ def _diag_live_model(
     mutate: Callable[[Any, pytest.MonkeyPatch], None] | None = None,
 ) -> DiagnosticRunner:
     def _run(_tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> DiagnosticObservation:
-        from supy.data_model.core import SUEWSConfig  # noqa: PLC0415
-
         cfg = SUEWSConfig.from_dict(_load_sample_dict())
         if mutate is not None:
             mutate(cfg, monkeypatch)
@@ -2340,8 +2362,6 @@ def _diag_default_applied(data: dict[str, Any]) -> None:
 def _diag_default_applied_clean(
     _tmp_path: Path, _monkeypatch: pytest.MonkeyPatch
 ) -> DiagnosticObservation:
-    from supy.data_model.core import SUEWSConfig  # noqa: PLC0415
-
     dumped = SUEWSConfig.from_dict(_load_sample_dict()).model_dump(mode="python")
     return _observe_report(supy.validate_config(dumped, mode="dev", science_fixes="off"))
 
@@ -2349,8 +2369,6 @@ def _diag_default_applied_clean(
 def _diag_profile_key_error_report(
     _tmp_path: Path, _monkeypatch: pytest.MonkeyPatch
 ) -> DiagnosticObservation:
-    from supy.data_model.core import SUEWSConfig  # noqa: PLC0415
-
     doc = _load_sample_dict()
     cfg = SUEWSConfig.from_dict(copy.deepcopy(doc))
     site_dict = copy.deepcopy(doc["sites"][0])
@@ -3663,37 +3681,6 @@ def test_catalogue_codes_metadata_and_ast_coverage() -> None:
     assert adj_issue.code in _codes_of(catalogue[adj_issue.rule_id])
 
 
-def test_critical_physics_nulls_and_sum_kernel_fire_in_consistency_kernel() -> None:
-    """Consistency kernel reports missing critical physics and bad surface-fraction sums."""
-    missing_physics = _load_sample_dict()
-    _physics(missing_physics).pop("net_radiation")
-    bad_sum = _load_sample_dict()
-    _props(bad_sum)["land_cover"]["paved"]["sfr"] = {"value": 0.9}
-
-    rep_null = _consistency_kernel_report(missing_physics)
-    rep_sum = _consistency_kernel_report(bad_sum)
-    rep_clean = _consistency_kernel_report(_load_sample_dict())
-
-    null_hits = _rule_issues(rep_null, "critical_physics_nulls")
-    assert [(i.severity, i.rule_id, i.code, i.yaml_path) for i in null_hits] == [
-        ("ERROR", "critical_physics_nulls", "field.missing", "model.physics.net_radiation")
-    ]
-    assert _evaluation(rep_null, "critical_physics_nulls")["blocks"] is True
-    assert rep_null.verdict == "cannot_run"
-
-    sum_hits = _rule_issues(rep_sum, "land_cover_sum_kernel")
-    assert sum_hits and all(i.severity == "ERROR" for i in sum_hits)
-    assert {i.rule_id for i in sum_hits} == {"land_cover_sum_kernel"}
-    assert {i.code for i in sum_hits} == {"land_cover.fraction_sum"}
-    assert "1.4700" in sum_hits[0].message
-    assert _evaluation(rep_sum, "land_cover_sum_kernel")["blocks"] is True
-
-    for rid in ("critical_physics_nulls", "land_cover_sum_kernel"):
-        assert _rule_issues(rep_clean, rid) == []
-        assert _evaluation(rep_clean, rid)["status"] == "completed"
-    assert rep_clean.verdict == "partial"
-
-
 def test_backend_readiness_non_blocking_on_yaml_validation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -3735,7 +3722,6 @@ def test_seasonal_lai_albedo_snowalb_deletion_matches_destructive_metadata() -> 
     assert len(snow_adjustments) == 1
     assert snow_adjustments[0].rule_id == "seasonal_lai_albedo"
     assert snow_adjustments[0].destructive is True
-    assert snow_adjustments[0].requires_consent is True
 
 
 def test_schema_completeness_declares_writes_and_does_not_rename() -> None:

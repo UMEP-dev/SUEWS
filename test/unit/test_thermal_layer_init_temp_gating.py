@@ -6,9 +6,9 @@ deeper layers up) and a null entry reached the engine YAML; the configuration
 loaded and only the run or the ``df_state`` export refused it. An explicit
 null on ``initial_states.<surface>.tsfc`` (read under every method), on
 ``tin`` under EHC, and on the roof and wall ``tsfc``/``tin`` where SPARTACUS
-and EHC read them dropped the key, so the model ran from another value. Each is
-now refused where the scheme reads it and still accepted where it does not
-(gh#2363).
+and EHC read them (``tin`` with the explicit coupling only, gh#3284) dropped the
+key, so the model ran from another value. Each is now refused where the scheme
+reads it and still accepted where it does not (gh#2363).
 
 Each case perturbs one of the physics anchors used by the adversarial mutation
 harness through ``SUEWSConfig.from_dict``; one case per family also goes
@@ -54,12 +54,16 @@ OMIT = object()
 
 BASELINE = "all_surfaces_baseline"
 EHC = "spartacus_ehc_stebbs"
+EHC_EXPLICIT = "spartacus_ehc_stebbs_explicit"
 DYOHM = "observed_and_dyohm"
 
 
 @pytest.fixture(scope="module")
 def anchors():
-    return {name: build_anchor_dict(name) for name in (BASELINE, EHC, DYOHM)}
+    built = {name: build_anchor_dict(name) for name in (BASELINE, EHC, DYOHM)}
+    explicit = copy.deepcopy(built[EHC])
+    explicit["model"]["physics"]["ehc_surface_coupling"] = "explicit"
+    return {**built, EHC_EXPLICIT: explicit}
 
 
 def _node(data, dotted):
@@ -166,7 +170,12 @@ REJECT_NULL_INIT = [
     ("dyohm-water-tsfc", DYOHM, f"{INIT}.water.tsfc", "initial_states.water.tsfc"),
     ("ehc-bldgs-tin", EHC, f"{INIT}.bldgs.tin", "initial_states.bldgs.tin"),
     ("ehc-roof-tsfc", EHC, f"{INIT}.roofs.0.tsfc", "initial_states.roofs[0].tsfc"),
-    ("ehc-wall-tin", EHC, f"{INIT}.walls.2.tin", "initial_states.walls[2].tin"),
+    (
+        "ehc-explicit-wall-tin",
+        EHC_EXPLICIT,
+        f"{INIT}.walls.2.tin",
+        "initial_states.walls[2].tin",
+    ),
 ]
 
 # (case id, anchor, path) -- an explicit null is accepted where nothing reads it.
@@ -175,6 +184,8 @@ ACCEPT_NULL_INIT = [
     ("ohm-roof-tsfc", BASELINE, f"{INIT}.roofs.0.tsfc"),
     ("dyohm-grass-tin", DYOHM, f"{INIT}.grass.tin"),
     ("dyohm-wall-tin", DYOHM, f"{INIT}.walls.0.tin"),
+    # The implicit coupling uses the indoor temperature instead.
+    ("ehc-implicit-wall-tin", EHC, f"{INIT}.walls.2.tin"),
 ]
 
 

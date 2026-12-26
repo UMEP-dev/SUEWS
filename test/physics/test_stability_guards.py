@@ -10,6 +10,7 @@ from conftest import TIMESTEPS_PER_DAY, require_fortran_probe_toolchain
 import numpy as np
 import pandas as pd
 import pytest
+from scipy.integrate import quad
 
 import supy as sp
 
@@ -329,6 +330,9 @@ do
     case ('psi_heat_B71');  val = psi_heat_B71(zl)
     case ('psi_mom_W16');   val = psi_mom_W16(zl)
     case ('psi_heat_W16');  val = psi_heat_W16(zl)
+    case ('phi_conv');      val = phi_conv(zl, 10.0d0)
+    case ('psi_conv_mom');  val = psi_conv(zl, 10.0d0)
+    case ('psi_conv_heat'); val = psi_conv(zl, 34.0d0)
     case default
       stop 2
     end select
@@ -600,7 +604,7 @@ def test_public_selectors_keep_method_error_precedence_on_non_finite_zl(
         ("stability_scales", 5, "-inf", 0.0),
         ("cal_Stab_avdens", 3, "qnan", 0.0),
         ("AerodynamicResistance", 3, "qnan", 0.0),
-        ("AerodynamicResistance", 4, "finite", 0.0),
+        ("AerodynamicResistance", 4, "+inf", 0.0),
         ("cal_beta_lc", 3, "qnan", 0.0),
         ("cal_beta_lc", 3, "-inf", 0.0),
         ("cal_cm", 3, "qnan", 0.0),
@@ -681,6 +685,102 @@ def test_same_thread_tls_recovery_after_code_112(
     assert recovered[0] == "finite" and np.isfinite(recovered[1])
     assert recovered[1] == pytest.approx(clean[1], rel=0.0, abs=0.0)
     assert recovered[2] == 0 and recovered[3] == 0 and not recovered[4]
+
+
+@pytest.mark.core
+def test_phi_conv_is_one_in_neutral_conditions(stability_nonfinite_probe):
+    """Eqn 11 of Grachev et al. (2000) gives 1 at zL = 0."""
+    cls, phi, _, _, _ = stability_nonfinite_probe(
+        "direct", "phi_conv", 0, 0, "finite", 0.0
+    )
+    assert cls == "finite"
+    assert phi == pytest.approx(1.0, rel=0.0, abs=1e-15)
+
+
+def _psi_from_phi(phi, zeta):
+    """Integrate (1 - phi)/zeta from neutral conditions (Grachev et al. 2000, eqn 8)."""
+    integral, _ = quad(lambda x: (1.0 - phi(x)) / x, 0.0, zeta, epsabs=1e-12, epsrel=1e-12)
+    return integral
+
+
+# Kansas and convective phi of Grachev et al. (2000): a coefficient of 16 in the
+# Kansas part, and the constants 10 and 34 found by matching it (p 504).
+G00_PHI = {
+    "mom": (lambda x: (1.0 - 16.0 * x) ** (-1 / 4), lambda x: (1.0 - 10.0 * x) ** (-1 / 3)),
+    "heat": (lambda x: (1.0 - 16.0 * x) ** (-1 / 2), lambda x: (1.0 - 34.0 * x) ** (-1 / 3)),
+}
+G00_ZETA = (-0.001, -0.01, -0.1, -0.5, -1.0, -2.0, -5.0, -20.0, -100.0)
+
+
+def _direct_values(probe, name, zetas):
+    results = probe.sequence([("direct", name, 0, 0, "finite", z, True) for z in zetas])
+    assert all(cls == "finite" and flag == 0 for cls, _, flag, _, _ in results)
+    return np.array([value for _, value, _, _, _ in results])
+
+
+@pytest.mark.core
+@pytest.mark.parametrize("quantity", ["mom", "heat"])
+def test_convective_psi_is_the_integral_of_its_phi(stability_nonfinite_probe, quantity):
+    """psi_conv is 0 in neutral conditions and the integral of eqn 11 elsewhere (GH#3333)."""
+    name = f"psi_conv_{quantity}"
+    assert _direct_values(stability_nonfinite_probe, name, [0.0])[0] == pytest.approx(0.0, abs=1e-14)
+    _, phi_convective = G00_PHI[quantity]
+    np.testing.assert_allclose(
+        _direct_values(stability_nonfinite_probe, name, G00_ZETA),
+        [_psi_from_phi(phi_convective, zeta) for zeta in G00_ZETA],
+        rtol=1e-9, atol=1e-12,
+    )
+
+
+@pytest.mark.core
+@pytest.mark.parametrize("quantity", ["mom", "heat"])
+def test_g00_psi_blends_the_integrals_of_both_parts(stability_nonfinite_probe, quantity):
+    """psi follows eqn 18 of Grachev et al. (2000), with weights 1 and zeta**2 (GH#3333)."""
+    expected = [
+        (_psi_from_phi(kansas, zeta) + zeta**2 * _psi_from_phi(convective, zeta)) / (1.0 + zeta**2)
+        for kansas, convective in [G00_PHI[quantity]]
+        for zeta in G00_ZETA
+    ]
+    np.testing.assert_allclose(
+        _direct_values(stability_nonfinite_probe, f"psi_{quantity}_G00", G00_ZETA),
+        expected, rtol=1e-9, atol=1e-12,
+    )
+
+
+@pytest.mark.core
+@pytest.mark.parametrize("quantity", ["mom", "heat"])
+def test_g00_phi_follows_from_psi_and_falls_with_instability(stability_nonfinite_probe, quantity):
+    """phi = 1 - zeta*dpsi/dzeta (eqn 15), positive and without a jump or a dip (GH#3333)."""
+    zeta = np.array(G00_ZETA)
+    step = 1e-4
+    psi = f"psi_{quantity}_G00"
+    slope = (
+        _direct_values(stability_nonfinite_probe, psi, zeta * (1 + step))
+        - _direct_values(stability_nonfinite_probe, psi, zeta * (1 - step))
+    ) / (2 * step)
+    phi = f"phi_{quantity}_G00"
+    np.testing.assert_allclose(
+        _direct_values(stability_nonfinite_probe, phi, zeta), 1.0 - slope, rtol=1e-6
+    )
+
+    curve = _direct_values(stability_nonfinite_probe, phi, -np.logspace(-3.9, 3, 400))
+    assert (np.diff(curve) < 0).all()
+    assert curve[0] < 1.0
+    assert 0.0 < curve[-1] < 0.05
+
+
+@pytest.mark.core
+@pytest.mark.parametrize("method", [2, 3, 4], ids=["W16", "CN98", "BH71"])
+def test_aerodynamic_resistance_is_defined_at_neutral(stability_nonfinite_probe, method):
+    """zL = 0 gives the limit of a vanishing zL; the kernel no longer needs L there."""
+    cls, neutral, flag, _, _ = stability_nonfinite_probe(
+        "caller", "AerodynamicResistance", method, 0, "finite", 0.0
+    )
+    _, limit, _, _, _ = stability_nonfinite_probe(
+        "caller", "AerodynamicResistance", method, 0, "finite", 1e-10
+    )
+    assert cls == "finite" and flag == 0
+    assert neutral == pytest.approx(limit, rel=1e-8)
 
 
 @pytest.mark.core

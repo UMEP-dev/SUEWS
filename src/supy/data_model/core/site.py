@@ -118,7 +118,6 @@ from .read_when import (
 from ..._env import logger_supy
 from ...constants import C2K
 from ..validation.core.utils import check_missing_params
-from ..validation.required_fields import stebbs_shading_requirements
 from .surface import (
     FRONTAL_AREA_INDEX_MAX,
     _water_distribution_fields,
@@ -4918,8 +4917,8 @@ class SiteProperties(DataModelBase):
         default=None,
     )
     surfacearea: Optional[FlexibleRefValue(float)] = Field(
-        gt=0,
-        description="Total surface area of the site",
+        ge=1,
+        description="Total surface area of the site, at least 1 m2",
         json_schema_extra={"unit": "m2", "display_name": "Surface area"},
         default=None,
     )

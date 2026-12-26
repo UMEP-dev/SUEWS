@@ -110,8 +110,6 @@ DIFFERENT: dict[str, tuple[str, str]] = {
         "matching_soil_layer",
     ),
     "land_cover.water.snowpack_limit": (BROADER, "bright_water"),
-    "initial_states.{roofs,walls}[*].tin": (BROADER, "ehc_spartacus"),
-    "initial_states.{<land>,water}.tin": (BROADER, "nothing_but_buildings"),
 }
 
 
@@ -136,8 +134,13 @@ def _short(path: str) -> str:
     return re.sub(r"\[\d+\]", "[*]", path)
 
 
-def _values(block: Any, path: str = "") -> Iterator[tuple[str, Any]]:
-    """Yield every value under *block* with its path; a day of a profile is one."""
+def _values(
+    block: Any, path: str = "", *, blocks: bool = False
+) -> Iterator[tuple[str, Any]]:
+    """Yield every value under *block* with its path; a day of a profile is one.
+
+    With *blocks* those are yielded too, in front of what they hold.
+    """
     items = (
         ((f"{path}.{key}".lstrip("."), key, value) for key, value in block.items())
         if isinstance(block, dict)
@@ -145,7 +148,9 @@ def _values(block: Any, path: str = "") -> Iterator[tuple[str, Any]]:
     )
     for where, key, value in items:
         if isinstance(value, dict | list) and key not in DAYS:
-            yield from _values(value, where)
+            if blocks:
+                yield where, value
+            yield from _values(value, where, blocks=blocks)
         else:
             yield where, value
 
@@ -253,14 +258,19 @@ REFUSED = {
     "only a ref": ({"ref": {"desc": "to be measured"}}, False),
     "a block that is text": ("abc", True),
 }
-#: The model check, too, calls a value of the site with only a ref missing.
-CALLED_MISSING = {("site_required_scheme_fields", "only a ref")}
+#: The model check, too, calls a value of the site with only a ref missing, and a
+#: snow block that is text is no snow block.
+CALLED_MISSING = {
+    ("site_required_scheme_fields", "only a ref"),
+    ("snow_block_present", "text"),
+    ("snow_block_present", "a block that is text"),
+}
 
 
 def _needed_somewhere(rule_id: str) -> dict[str, set[str]]:
     """Return configurations that need the values *rule_id* asks for, and where."""
     left = {
-        _short(path).replace("sites.*.properties.", "")
+        re.sub(r"^sites\.\*\.(properties\.)?", "", path).replace(".*", "[*]")
         for path in RulesRegistry.get_metadata(rule_id).needs
     }
     chosen: dict[str, set[str]] = {}
@@ -268,7 +278,7 @@ def _needed_somewhere(rule_id: str) -> dict[str, set[str]]:
         view = _source(name)
         fields = {
             field
-            for field, value in _values(_all_configurations()[name])
+            for field, value in _values(_all_configurations()[name], blocks=True)
             if value is not None
             and _short(field) in left
             and GRAPH.is_required(view, field)
@@ -301,6 +311,10 @@ def test_a_refused_value_is_not_called_missing(rule_id, written):
         # The block of a site or a surface holds what decides about the need.
         places = {
             p for p in places if not re.search(r"(properties|land_cover\.\w+)$", p)
+        }
+        # What a refused block holds is refused with it.
+        places = {
+            p for p in places if not any(p.startswith(f"{other}.") for other in places)
         }
         for path in sorted(places):
             block, key = place(config, path)

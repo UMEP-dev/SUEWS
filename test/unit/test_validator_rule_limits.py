@@ -862,7 +862,6 @@ LIMITS: dict[tuple[str, str, str], dict[str, str]] = {
     },
     ("land_cover", "value.out_of_range", "overfull_under_snow"): {
         "initial_states.grass.snowfrac": "(-inf, 1)",
-        "initial_states.grass.snowpack": "(-inf, 0]",
     },
     ("land_cover", "value.out_of_range", "small_soil_store"): {
         "initial_states.<land>.soilstore": "(-inf, 5]",
@@ -990,7 +989,7 @@ LIMITS: dict[tuple[str, str, str], dict[str, str]] = {
         "land_cover.<land>.sfr": "(-inf, 0] or (1, inf)",
     },
     ("snow_block_present", "field.needed_by_scheme", "water_without_snow_profile"): {
-        "land_cover.<land>.sfr": "(-inf, 0]",
+        "land_cover.<land>.sfr": "(-inf, 0] or (1, inf)",
     },
     ("snow_initial_states_range", "value.out_of_range", "spartacus"): {
         "initial_states.snowalb": "[0, 1]",
@@ -1110,6 +1109,26 @@ LIMITS: dict[tuple[str, str, str], dict[str, str]] = {
         "spartacus.ground_albedo_dir_mult_fact": "[0, inf)",
         "spartacus.n_stream_{lw,sw}_{urban,forest}": "1..",
     },
+    (
+        "stebbs_outer_capacity_share",
+        "stebbs.capacity_share_out_of_range",
+        "stebbs_walls_only",
+    ): {
+        # Other checks refuse 0 and below.
+        "building_archetype.thickness_wall": "(-inf, 0] or (~0.08329629, inf)",
+        "building_archetype.density_wall": "(-inf, 0] or (~621.3716, inf)",
+        "building_archetype.specific_heat_capacity_wall": (
+            "(-inf, 0] or (~360.27807, inf)"
+        ),
+        "building_archetype.thickness_roof": "(-inf, 0] or (~0.02246370, inf)",
+        "building_archetype.density_roof": "(-inf, 0] or (~885.5045, inf)",
+        "building_archetype.specific_heat_capacity_roof": (
+            "(-inf, 0] or (~591.37498, inf)"
+        ),
+        "building_archetype.density_roof_outer": "(-inf, ~1872.0112)",
+        "building_archetype.specific_heat_capacity_roof_outer": "(-inf, ~1250.2032)",
+        "building_archetype.conductivity_roof_outer": "(-inf, ~19.884386)",
+    },
     ("stebbs_props", "value.out_of_range", "ehc_spartacus"): {
         "stebbs.profile_flow_hot_water.<day>.{1,144}": "[0, 1]",
     },
@@ -1164,8 +1183,8 @@ LIMITS: dict[tuple[str, str, str], dict[str, str]] = {
         "land_cover.<vegetated>.lai.lai_power.{growth_lai,senescence_lai}": "[0, inf)",
     },
     ("vegetation_lai_min_positive", "value.out_of_range", "spartacus"): {
-        "land_cover.<vegetated>.lai.lai_min": "(0, inf)",
-        "initial_states.<vegetated>.lai_id": "(0, inf)",
+        "land_cover.<vegetated>.lai.lai_min": "[0.001, inf)",
+        "initial_states.<vegetated>.lai_id": "[0.001, inf)",
     },
     ("vertical_layer_dimensions", "value.not_allowed", "spartacus"): {
         "vertical_layers.ndepth": "5..5",

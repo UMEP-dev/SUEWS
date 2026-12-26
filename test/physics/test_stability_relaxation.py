@@ -65,7 +65,7 @@ do i = 1, n
     read(*, *) zzd, z0m, u, zl, ustar
     ! stability method 2 (with the minimum velocity scale), K75 functions, no w_f
     call state%errorstate%clear_log()
-    call AerodynamicResistance(zzd, z0m, u, zzd/zl, ustar, 0.0d0, 0.0d0, 2, 3, 2, ra, z0v, state)
+    call AerodynamicResistance(zzd, z0m, u, zl, ustar, 0.0d0, 0.0d0, 2, 3, 2, ra, z0v, state)
     write(*, '(ES25.17)') ra
   else
     read(*, *) zzd, z0m, u

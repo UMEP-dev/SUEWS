@@ -300,7 +300,7 @@ def _rule_findings(err: Mapping[str, Any]) -> Sequence[Any]:
 
 
 def _ask(
-    document: dict[str, Any], *, yaml_path: str | None, entry_prepared: bool
+    document: dict[str, Any], *, yaml_path: str | None
 ) -> tuple[list[Issue], list[Mapping[str, Any]]]:
     """Return what the model says about *document*: its findings, and its refusals.
 
@@ -317,7 +317,7 @@ def _ask(
 
     try:
         prepared, _ = SUEWSConfig._prepare_raw_input(
-            document, yaml_path=yaml_path, _entry_prepared=entry_prepared
+            document, yaml_path=yaml_path, _entry_prepared=True
         )
         config = SUEWSConfig._validate_raw_mapping(prepared)
         return _check_config_engine_contract(config, None), []
@@ -367,7 +367,6 @@ def missing_values_behind(
     missing_paths: Collection[str],
     *,
     yaml_path: str | None,
-    entry_prepared: bool,
 ) -> list[Issue]:
     """Return the missing-value errors that a refused field kept back.
 
@@ -390,9 +389,7 @@ def missing_values_behind(
         for _ in range(_MAX_ATTEMPTS):
             if not readable.set_aside(refused):
                 return []
-            found, refused = _ask(
-                readable.document, yaml_path=yaml_path, entry_prepared=entry_prepared
-            )
+            found, refused = _ask(readable.document, yaml_path=yaml_path)
             if not refused:
                 break
         else:

@@ -1,8 +1,8 @@
-"""Input file check and output publication for SUEWS configuration validation.
+"""Output publication for SUEWS configuration validation.
 
 The checks themselves run in memory (``validation.engine``). This module
-checks that the input file can be read, and writes the updated YAML, the text
-report and its JSON sidecar beside the input as one set.
+writes the updated YAML, the text report and its JSON sidecar beside the
+input as one set.
 """
 
 from __future__ import annotations
@@ -35,35 +35,6 @@ def input_name_error(user_yaml_file: str | Path) -> str | None:
     if str(user_yaml_file).lower().endswith((".yml", ".yaml")):
         return None
     return f"Input file must be a YAML file (.yml or .yaml): {user_yaml_file}"
-
-
-def validate_input_file(user_yaml_file: str, text_out: list[str] | None = None) -> str:
-    """Validate input YAML file exists and is readable.
-
-    When *text_out* is given, the whole file is read here and its text
-    appended to it, so the caller reads the file once (gh#2671). A file
-    that is not valid UTF-8 is then refused here, wherever the bad byte is
-    (``UnicodeDecodeError``); reading one character refused it only when the
-    bad byte was in the first block read.
-    """
-    yaml_path = Path(user_yaml_file)
-    if not yaml_path.exists():
-        raise FileNotFoundError(f"Input file not found: {user_yaml_file}")
-
-    name_error = input_name_error(user_yaml_file)
-    if name_error is not None:
-        raise ValueError(name_error)
-
-    try:
-        with open(user_yaml_file, "r", encoding="utf-8") as f:
-            if text_out is None:
-                f.read(1)
-            else:
-                text_out.append(f.read())
-    except PermissionError:
-        raise PermissionError(f"Cannot read input file: {user_yaml_file}")
-
-    return str(yaml_path.resolve())
 
 
 def report_json_sidecar(report_file: str | Path) -> Path:

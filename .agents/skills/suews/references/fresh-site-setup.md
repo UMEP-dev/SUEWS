@@ -280,6 +280,13 @@ Call `mcp__suews__validate_config` after each edit cycle. Classify findings as:
 - unit problems
 - physically suspicious values
 
+`validate_config` leaves out the forcing file and the run period. Once the forcing
+is in place, check them too:
+
+```bash
+suews validate --dry-run --forcing on --format json <config.yml>
+```
+
 Fix blocking validation errors before attempting a run. If validation warnings
 remain, carry them into the final report and readiness judgement.
 
@@ -300,6 +307,7 @@ If neither path is available, stop after validation and report:
 
 ```text
 Validated-ready, not run: the MCP surface needs a run_config tool or local CLI access.
+The forcing file and the run period have not been checked.
 ```
 
 Do not fake run outputs.

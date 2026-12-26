@@ -284,7 +284,10 @@ def test_ci_workflows_wire_lowest_direct_resolution_and_smoke_tests() -> None:
     assert 'export PATH="$PWD/.lowest-venv/bin:$PATH"' in wheel_runs
     assert "command -v suews-validate" in wheel_runs
     assert "$PWD/.lowest-venv/bin/suews-validate" in wheel_runs
-    assert '-m "(smoke or core) and not slow and not qgis"' in wheel_runs
+    assert (
+        '-m "(smoke or native or (core and not physics)) and not slow and not qgis"'
+        in wheel_runs
+    )
 
     declared_needs = json.loads(
         (REPO_ROOT / ".github/ci-metrics-needs.json").read_text(encoding="utf-8")

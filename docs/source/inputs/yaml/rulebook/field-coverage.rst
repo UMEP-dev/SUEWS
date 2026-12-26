@@ -451,7 +451,7 @@ Rules on ``water``: :ref:`Initial snow state limits <validation-rule-snow-initia
      - number
      - always
      - -
-     - :ref:`Direct-beam albedo multipliers <validation-rule-spartacus-direct-albedo>`, :ref:`Leaf area above zero <validation-rule-vegetation-lai-min-positive>`
+     - :ref:`Direct-beam albedo multipliers <validation-rule-spartacus-direct-albedo>`, :ref:`Smallest leaf area with a negative exponent <validation-rule-vegetation-lai-min-positive>`
    * - ``{evetr,dectr,grass}.gdd_id``
      - number
      - always
@@ -466,7 +466,7 @@ Rules on ``water``: :ref:`Initial snow state limits <validation-rule-snow-initia
      - number
      - always
      - -
-     - :ref:`Seasonal initial LAI and albedo <validation-rule-seasonal-lai-albedo>`, :ref:`Direct-beam albedo multipliers <validation-rule-spartacus-direct-albedo>`, :ref:`Leaf area above zero <validation-rule-vegetation-lai-min-positive>`
+     - :ref:`Seasonal initial LAI and albedo <validation-rule-seasonal-lai-albedo>`, :ref:`Direct-beam albedo multipliers <validation-rule-spartacus-direct-albedo>`, :ref:`Smallest leaf area with a negative exponent <validation-rule-vegetation-lai-min-positive>`
    * - ``dectr.porosity_id``
      - number: ``>= 0`` and ``<= 1``
      - always
@@ -514,7 +514,7 @@ Rules on the block itself: :ref:`Site fields needed by schemes <validation-rule-
      - :ref:`Site location <validation-rule-geographic>`, :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`
      - :ref:`Site time zone from location <validation-rule-dls-timezone-fix>`, :ref:`Output time zone and daylight saving <validation-rule-output-daylight-timezone>`
    * - ``surfacearea``
-     - number: ``> 0``
+     - number: ``>= 1``
      - always
      - :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`
      - :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`, :ref:`Building and tree morphology <validation-rule-morphology>`
@@ -1077,7 +1077,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - number: ``>= 0`` and ``<= 20``
      - always
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
-     - :ref:`Consistent LAI parameters <validation-rule-land-cover-parameters-present>`, :ref:`Direct-beam albedo multipliers <validation-rule-spartacus-direct-albedo>`, :ref:`Leaf area above zero <validation-rule-vegetation-lai-min-positive>`
+     - :ref:`Consistent LAI parameters <validation-rule-land-cover-parameters-present>`, :ref:`Direct-beam albedo multipliers <validation-rule-spartacus-direct-albedo>`, :ref:`Smallest leaf area with a negative exponent <validation-rule-vegetation-lai-min-positive>`
    * - ``{evetr,grass}.lai.lai_max``
      - number: ``>= 0`` and ``<= 20``
      - always
@@ -1102,7 +1102,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - number: ``>= -10`` and ``<= 10``
      - always
      - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
-     - :ref:`Leaf area above zero <validation-rule-vegetation-lai-min-positive>`
+     - :ref:`Smallest leaf area with a negative exponent <validation-rule-vegetation-lai-min-positive>`
    * - ``{evetr,dectr,grass}.lai.lai_power.growth_gdd``
      - number: ``>= -10`` and ``<= 10``
      - always
@@ -1112,7 +1112,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - number: ``>= -10`` and ``<= 10``
      - always
      - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
-     - :ref:`Leaf area above zero <validation-rule-vegetation-lai-min-positive>`
+     - :ref:`Smallest leaf area with a negative exponent <validation-rule-vegetation-lai-min-positive>`
    * - ``{evetr,dectr,grass}.lai.lai_power.senescence_sdd``
      - number: ``>= -10`` and ``<= 10``
      - always
@@ -1207,7 +1207,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - number: ``>= 0`` and ``<= 20``
      - always
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
-     - :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Consistent LAI parameters <validation-rule-land-cover-parameters-present>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`, :ref:`Seasonal initial LAI and albedo <validation-rule-seasonal-lai-albedo>`, :ref:`Direct-beam albedo multipliers <validation-rule-spartacus-direct-albedo>`, :ref:`Leaf area above zero <validation-rule-vegetation-lai-min-positive>`
+     - :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Consistent LAI parameters <validation-rule-land-cover-parameters-present>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`, :ref:`Seasonal initial LAI and albedo <validation-rule-seasonal-lai-albedo>`, :ref:`Direct-beam albedo multipliers <validation-rule-spartacus-direct-albedo>`, :ref:`Smallest leaf area with a negative exponent <validation-rule-vegetation-lai-min-positive>`
    * - ``dectr.lai.lai_max``
      - number: ``>= 0`` and ``<= 20``
      - always
@@ -1841,7 +1841,7 @@ Rules on ``profile_setpoint_temperature_heating_air``: :ref:`Heating and cooling
    * - ``thickness_wall``
      - number: ``> 0``
      - stebbs.enabled is true
-     - :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`
+     - :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`, :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`
      - -
    * - ``conductivity_wall``
      - number: ``> 0``
@@ -1851,32 +1851,32 @@ Rules on ``profile_setpoint_temperature_heating_air``: :ref:`Heating and cooling
    * - ``density_wall``
      - number: ``> 0``
      - stebbs.enabled is true
-     - :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`
+     - :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`, :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`
      - -
    * - ``specific_heat_capacity_wall``
      - number: ``> 0``
      - stebbs.enabled is true
-     - :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`
+     - :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`, :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`
      - -
    * - ``thickness_wall_outer``
      - number: ``> 0``
      - stebbs.enabled is true
-     - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`
+     - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`, :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`
      - -
    * - ``conductivity_wall_outer``
      - number: ``> 0``
      - stebbs.enabled is true
-     - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`
+     - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`, :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`
      - -
    * - ``density_wall_outer``
      - number: ``> 0``
      - stebbs.enabled is true
-     - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`
+     - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`, :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`
      - -
    * - ``specific_heat_capacity_wall_outer``
      - number: ``> 0``
      - stebbs.enabled is true
-     - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`
+     - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`, :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`
      - -
    * - ``fraction_heat_capacity_wall_external``
      - number: ``> 0`` and ``< 1``
@@ -1911,7 +1911,7 @@ Rules on ``profile_setpoint_temperature_heating_air``: :ref:`Heating and cooling
    * - ``thickness_roof``
      - number: ``> 0``
      - stebbs.enabled is true
-     - :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`
+     - :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`, :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`
      - -
    * - ``conductivity_roof``
      - number: ``> 0``
@@ -1921,32 +1921,32 @@ Rules on ``profile_setpoint_temperature_heating_air``: :ref:`Heating and cooling
    * - ``density_roof``
      - number: ``> 0``
      - stebbs.enabled is true
-     - :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`
+     - :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`, :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`
      - -
    * - ``specific_heat_capacity_roof``
      - number: ``> 0``
      - stebbs.enabled is true
-     - :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`
+     - :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`, :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`
      - -
    * - ``thickness_roof_outer``
      - number: ``> 0``
      - stebbs.enabled is true
-     - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`
+     - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`, :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`
      - -
    * - ``conductivity_roof_outer``
      - number: ``> 0``
      - stebbs.enabled is true
-     - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`
+     - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`, :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`
      - -
    * - ``density_roof_outer``
      - number: ``> 0``
      - stebbs.enabled is true
-     - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`
+     - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`, :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`
      - -
    * - ``specific_heat_capacity_roof_outer``
      - number: ``> 0``
      - stebbs.enabled is true
-     - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`
+     - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`, :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`
      - -
    * - ``fraction_heat_capacity_roof_external``
      - number: ``> 0`` and ``< 1``

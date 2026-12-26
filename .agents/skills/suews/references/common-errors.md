@@ -8,10 +8,17 @@ the fix.
 
 ## Schema errors
 
-- **`schema_version` mismatch** -- the YAML's `schema_version` is older
-  than `CURRENT_SCHEMA_VERSION`. Fix: `suews convert --format json -i old.yml
-  -o new.yml`. The migration registry in
-  `src/supy/util/converter/yaml_upgrade.py` runs the appropriate handlers.
+- **Older `schema_version`** -- `suews validate` converts a file that says which
+  older schema it follows in memory, with a warning (`document.schema_older`). A
+  file without `schema_version`, or with the current one, is read as it stands: an
+  older file then gives errors about missing fields and many warnings about unknown
+  ones. Any other label that does not fit the fields is an error of its own
+  (`document.schema_unsupported`). Fix an older file with
+  `suews convert --format json -i old.yml -o new.yml`. If the label is missing or
+  wrong, name the release that the file comes from with `-f <release tag>`. The
+  migration registry in `src/supy/util/converter/yaml_upgrade.py` runs the
+  appropriate handlers. A label from a newer SUEWS gives the same error; it needs a
+  newer SUEWS.
 - **Unknown field** -- a key the validator does not recognise. Fix: inspect
   the schema via `suews schema --format json` (canonical `{status, data}`
   envelope) or `suews schema -q export` (raw JSON Schema on stdout; `-q`
@@ -37,8 +44,9 @@ the fix.
 - **Forcing time axis irregular** -- gaps or duplicate rows in the time
   index. Fix: resample to the model timestep before running.
 - **Land cover does not sum to 1** -- the seven `sfr` values must sum to
-  1.0 (within 1e-6). Fix: rebalance, usually by absorbing the residual
-  into the largest fraction.
+  1.0 (within 1e-6). A difference of up to 1e-4 gives a warning, a larger one an
+  error. Fix: rebalance, usually by absorbing the residual into the largest
+  fraction.
 
 ## Unit errors
 

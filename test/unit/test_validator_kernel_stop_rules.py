@@ -1802,9 +1802,15 @@ def _soil_params(*cases: Case) -> list[Any]:
             Case(
                 f"negative-{surface}",
                 {f"{_CAPACITY.format(surface)}.value": -10.0},
-                (_CAPACITY.format(surface),),
+                # The store of paving and buildings is above it as well (#3356).
+                (_CAPACITY.format(surface), *stores),
             )
-            for surface in ("paved", "bldgs", "dectr", "grass")
+            for surface, stores in (
+                ("paved", (_STORE.format("paved"),)),
+                ("bldgs", (_STORE.format("bldgs"),)),
+                ("dectr", ()),
+                ("grass", ()),
+            )
         ),
         Case(
             "just-below-zero",
@@ -1845,7 +1851,12 @@ def _soil_params(*cases: Case) -> list[Any]:
             (_STORE.format("paved"),),
             "dev",
         ),
-        Case("no-snow-above-capacity", {f"{_STORE.format('paved')}.value": 200.0}),
+        # #3046 let it pass; #3356 does not.
+        Case(
+            "no-snow-above-capacity",
+            {f"{_STORE.format('paved')}.value": 200.0},
+            (_STORE.format("paved"),),
+        ),
         # Issue examples (#3114), part 1.
         Case(
             "covered-store-equals-capacity",
@@ -2108,8 +2119,8 @@ def _soil_params(*cases: Case) -> list[Any]:
             "snow-off-in-a-wrapper",
             {
                 "model.physics.snow": {"value": "disabled"},
-                f"{_CAPACITY.format('bldgs')}.value": 100.0,
-                f"{_STORE.format('paved')}.value": 200.0,
+                f"{_CAPACITY.format('grass')}.value": 100.0,
+                **_covered("dectr", 200),
             },
         ),
     ),
@@ -2153,13 +2164,12 @@ _PAVED, _BLDGS = _STORE.format("paved"), _STORE.format("bldgs")
     _soil_params(
         # Issue examples (#3342), part 1.
         Case("alone-at-capacity", _soil(paved=(1.0, 100.0, 100.0))),
-        Case("beside-grass", _soil(paved=(0.5, 100.0, 150.0), grass=(0.5, 150.0))),
         Case("alone", _soil(paved=(1.0, 100.0, 150.0)), (_PAVED,)),
         Case(
             "beside-a-little-grass",
             _soil(paved=(0.9, 100.0, 150.0), grass=(0.1, 150.0)),
+            (_PAVED,),
         ),
-        # Water has no soil store to exchange with, whatever its capacity says.
         *(
             Case(
                 f"beside-water-of-capacity-{capacity:g}",
@@ -2196,6 +2206,7 @@ _PAVED, _BLDGS = _STORE.format("paved"), _STORE.format("bldgs")
         Case(
             "two-surfaces-above",
             _soil(paved=(0.5, 100.0, 150.0), bldgs=(0.5, 100.0, 150.0)),
+            (_PAVED, _BLDGS),
         ),
         Case(
             "beside-grass-without-a-store",
@@ -2225,14 +2236,101 @@ _PAVED, _BLDGS = _STORE.format("paved"), _STORE.format("bldgs")
                 "sites[1].properties.land_cover.paved.soil_store_capacity.value": 100.0,
                 "sites[1].initial_states.paved.soilstore.value": 150.0,
             },
-            (_PAVED,),
+            (_PAVED, "sites[1].initial_states.paved.soilstore"),
         ),
         # Grass on its own passes its excess to runoff.
         Case("grass-alone", _soil(grass=(1.0, 100.0, 150.0))),
+        # Issue examples (#3356): another surface does not help.
+        Case(
+            "beside-grass-at-capacity",
+            _soil(paved=(0.5, 100.0, 100.0), grass=(0.5, 150.0, 100.0)),
+        ),
+        Case(
+            "beside-grass-above",
+            _soil(paved=(0.5, 100.0, 100.0), grass=(0.5, 150.0, 200.0)),
+        ),
+        *(
+            Case(
+                f"beside-grass-with-{store:g}",
+                _soil(paved=(0.5, 100.0, store), grass=(0.5, 150.0, 100.0)),
+                (_PAVED,),
+            )
+            for store in (150.0, 100.5)
+        ),
+        Case(
+            "without-cover",
+            _soil(paved=(0.0, 100.0, 150.0), grass=(1.0, 150.0, 100.0)),
+        ),
+        # Counter-examples of a reader who had only the text of #3356.
+        Case(
+            "building-beside-grass",
+            _soil(bldgs=(0.4, 80.0, 81.0), grass=(0.6, 150.0, 100.0)),
+            (_BLDGS,),
+        ),
+        Case(
+            "two-above-beside-grass",
+            _soil(
+                paved=(0.3, 100.0, 130.0),
+                bldgs=(0.3, 60.0, 90.0),
+                grass=(0.4, 150.0, 100.0),
+            ),
+            (_PAVED, _BLDGS),
+        ),
+        Case(
+            "building-with-ehc-only-beside-grass",
+            {
+                **_soil(bldgs=(0.5, 100.0, 140.0), grass=(0.5, 150.0, 100.0)),
+                "model.physics.storage_heat": "ehc",
+            },
+            (_BLDGS,),
+        ),
+        Case(
+            "both-above-building-on-its-layers",
+            _soil(layers=True, paved=(0.62, 100.0, 140.0), bldgs=(0.38, 100.0, 140.0)),
+            (_PAVED,),
+        ),
+        Case(
+            "building-store-left-out",
+            _soil(bldgs=(0.5, 149.0), grass=(0.5, 150.0, 100.0)),
+            (_BLDGS,),
+            remove=(_BLDGS,),
+        ),
+        Case(
+            "no-capacity-beside-grass",
+            _soil(paved=(0.5, 0.0, 0.1), grass=(0.5, 150.0, 100.0)),
+            (_PAVED,),
+        ),
+        Case(
+            "negative-capacity-and-empty-store",
+            _soil(bldgs=(0.5, -10.0, 0.0), grass=(0.5, 150.0, 100.0)),
+            (_CAPACITY.format("bldgs"), _BLDGS),
+        ),
+        Case(
+            "second-site-only",
+            {
+                **_SITE_2,
+                **_soil(paved=(0.5, 200.0, 150.0), grass=(0.5, 150.0, 100.0)),
+                "sites[1].properties.land_cover.paved.soil_store_capacity.value": 100.0,
+                "sites[1].initial_states.paved.soilstore.value": 150.0,
+            },
+            ("sites[1].initial_states.paved.soilstore",),
+        ),
+        Case(
+            "both-equal-one-left-out",
+            _soil(paved=(0.5, 150.0), bldgs=(0.5, 0.0, 0.0)),
+            remove=(_PAVED,),
+        ),
+        Case(
+            "only-the-others-above",
+            _soil(
+                paved=(0.4, 100.0, 99.9), grass=(0.3, 100.0), bsoil=(0.3, 100.0, 180.0)
+            ),
+            remove=(_STORE.format("grass"),),
+        ),
     ),
 )
-def test_soil_water_with_nowhere_to_go(case: Case) -> None:
-    """A store above the capacity needs a second soil surface (#3342)."""
+def test_soil_water_above_the_capacity(case: Case) -> None:
+    """Paving and buildings must not start above their capacity (#3342, #3356)."""
     report = supy.validate_config(
         _edited(case.edits, case.remove), mode=case.mode, forcing="off"
     )
@@ -2241,7 +2339,7 @@ def test_soil_water_with_nowhere_to_go(case: Case) -> None:
     assert all(i.rule_id == "land_cover" for i in report.errors)
 
 
-def test_lone_soil_store_can_be_lowered() -> None:
+def test_soil_store_can_be_lowered() -> None:
     """The message gives surface, store and capacity; the capacity is suggested."""
     config = _edited(_soil(paved=(1.0, 100.0, 150.0)))
     report = supy.validate_config(config, forcing="off")

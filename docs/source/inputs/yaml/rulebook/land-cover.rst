@@ -403,23 +403,17 @@ chosen schemes read: ``surface_inputs_present``, ``ohm_coefficients_present``,
 - The soil store capacity of a surface with cover must not be negative.
   This applies to the paved, building, evergreen, deciduous, grass and
   bare soil surfaces, not to water, whose soil store is not used.
-- With snow on, the soil store that a paved or building surface starts
-  with must not exceed the capacity of that surface. The same holds for
-  an evergreen-tree, deciduous-tree, grass or bare soil surface that
-  starts with ``snowfrac`` 1, whether or not it has a snowpack.
-  ``--science-fixes apply`` lowers the store to a capacity of at least
-  10 mm.
-- When a run continues from a saved state, a paved or building surface with
-  a ``soil_store_capacity`` of 0 must not have soil water in the saved
-  state, with snow on or off. This does not hold for a building whose
-  soil water the model keeps on its roofs and walls (storage heat ``ehc``
-  with SPARTACUS radiation and snow off).
-- With snow off, a paved or building surface must not start with more soil
-  water than it can hold, unless another soil surface with cover can
-  exchange water with it. That is any other surface apart from water with
-  cover and a ``soil_store_capacity`` above zero. A building whose soil
-  water the model keeps on its roofs and walls is not judged and does not
-  count as another surface.
+- A paved or building surface must not start with more soil water than it
+  can hold, with snow on or off, also when the run continues from a saved
+  state. Otherwise the run can stop, or a surface can lose its soil water in
+  the first timestep. This does not hold for a building whose soil water
+  the model keeps on its roofs and walls (storage heat ``ehc`` with
+  SPARTACUS radiation and snow off).
+- With snow on, the same holds for an evergreen-tree, deciduous-tree,
+  grass or bare soil surface that starts with ``snowfrac`` 1, whether or
+  not it has a snowpack.
+- ``--science-fixes apply`` lowers such a store to a capacity of at least
+  10 mm, unless it comes from a saved state.
 - With SPARTACUS on, the building and the tree cover are compared with the
   lowest entry of ``building_frac`` and ``veg_frac`` in
   ``vertical_layers``; a difference is a non-blocking warning. A

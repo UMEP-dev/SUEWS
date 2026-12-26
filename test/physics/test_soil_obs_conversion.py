@@ -186,6 +186,9 @@ def test_observed_simulation_unchecked_gate_and_kernel_run(short_sample_sim, con
             props["land_cover"][name].update(
                 soil_depth=200.0, soil_store_capacity=80.0, soil_field_capacity=0.6,
             )
+        # Paving and buildings must not start above their capacity (#3356).
+        for name in ("paved", "bldgs"):
+            site["initial_states"][name]["soilstore"] = 80.0
     config = SUEWSConfig.model_validate(data)
     frame = sim.forcing.df.loc["2012-01-02 10:05":"2012-01-02 11:00"].copy()
     frame["sm"] = 50.0  # FC=120, hence D=70 mm.

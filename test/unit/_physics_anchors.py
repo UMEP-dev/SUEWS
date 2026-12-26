@@ -166,6 +166,9 @@ def _build_observed_and_dyohm() -> dict[str, Any]:
         land_cover[surf]["soil_depth"] = {"value": 200.0}
         land_cover[surf]["soil_store_capacity"] = {"value": 80.0}
         land_cover[surf]["soil_field_capacity"] = {"value": 0.6}
+    # Paving and buildings must not start above their capacity (#3356).
+    for surf in ("paved", "bldgs"):
+        data["sites"][0]["initial_states"][surf]["soilstore"] = {"value": 80.0}
     return data
 
 

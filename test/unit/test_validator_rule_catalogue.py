@@ -1729,12 +1729,12 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     ),
     "soilstore_initialisation": RuleCaseSpec(
         reports=_run_in_memory(
-            _set(("paved", "soilstore"), {"value": 1.0e6}, _states)
+            _set(("grass", "soilstore"), {"value": 1.0e6}, _states)
         ),
         severity="SUGGESTION",
         code="value.out_of_range",
         verdict="config_runnable",
-        yaml_path="sites[0].initial_states.paved.soilstore",
+        yaml_path="sites[0].initial_states.grass.soilstore",
         applies_quiet=_QUIET_DEFAULT,
     ),
     "dls_timezone_fix": RuleCaseSpec(

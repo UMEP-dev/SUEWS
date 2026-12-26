@@ -81,7 +81,7 @@ Can I run this configuration?
 The overall **readiness verdict** at the top of a validation report
 (``# Readiness:``) tells you whether the configuration can run:
 
-- ``run_ready``: The YAML configuration and all run-time checks (forcing data, run period, restart files, backend) passed without blocking errors. Ready to simulate.
+- ``run_ready``: The YAML configuration and all run-time checks (forcing data, run period, backend) passed without blocking errors. Ready to simulate. A saved state is checked only when one is given: see :ref:`validation-rulebook-saved-states`.
 - ``config_runnable``: The YAML configuration is valid and passed without blocking errors. Run-time checks (such as forcing data) were skipped or not requested (for example during ``--dry-run`` without ``--forcing on``).
 - ``cannot_run``: At least one blocking error or ``needs_input`` finding remains. Fix those items and re-run validation.
 - ``incomplete``: A rule could not finish running. Check the error message before relying on the rest of the report.
@@ -122,6 +122,26 @@ that set starting values.
 The starting values in the configuration must still be ones a configuration
 can hold, or it cannot be loaded: an ``alb_id`` between ``alb_min`` and
 ``alb_max``, for example.
+
+``suews validate`` takes no saved state, so it judges the run as one that
+starts from the values in the configuration. To check the continued run, give
+the saved state to :func:`~supy.validate_config` in Python:
+
+.. code-block:: python
+
+    import supy
+
+    report = supy.validate_config(
+        "next_period.yml",
+        forcing="on",
+        checkpoint="Output/Kc_SUEWS_checkpoint.json",
+    )
+    print(report.verdict)
+
+Or make the simulation with :meth:`~supy.SUEWSSimulation.from_checkpoint`, load
+its forcing with :meth:`~supy.SUEWSSimulation.update_forcing` and call
+:meth:`~supy.SUEWSSimulation.check_readiness`. Both refuse a run that does not
+start where the saved state ends.
 
 .. _validation-rulebook-fields:
 

@@ -54,8 +54,9 @@ the configuration:
 - ``config_runnable``: every configuration rule that applies has completed and
   no blocking issue remains, but run-time checks were left out or could not run.
 - ``run_ready``: ``config_runnable`` plus the run-time checks on the forcing
-  data, the run period, restart continuity and the backend, all completed
-  without blocking errors.
+  data, the run period and the backend, all completed without blocking errors.
+  ``suews validate`` takes no saved state, so it cannot check a run that
+  continues from one: see :ref:`validation-rulebook-saved-states`.
 
 The other three mean that the configuration has not passed:
 
@@ -130,7 +131,8 @@ Python Equivalents
 :func:`~supy.validate_config` runs the same validator in memory, writes no
 files by default and leaves the forcing data out (``forcing="off"``), so its
 verdict is at most ``config_runnable``; pass ``forcing="on"`` with a YAML file
-path to evaluate ``run_ready``. ``accept=["sites[0].initial_states.grass.alb_id"]``
+path to evaluate ``run_ready``, and the saved state as ``checkpoint=`` if the run
+continues from one. ``accept=["sites[0].initial_states.grass.alb_id"]``
 applies the suggestions named in the list (see `Accepting chosen suggestions`_).
 The changes are only in the report, unless you add ``write_outputs=True`` with a
 YAML file path to write them to ``updated_config.yml``. For a loaded simulation,

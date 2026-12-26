@@ -520,6 +520,31 @@ def _collect_land_cover_sum_issues(
     return issues
 
 
+def _collect_non_finite_numbers(
+    config: Any, gridid_map: Mapping[int, Any]
+) -> list[Issue]:
+    """Name each NaN and infinity that the model took and a run would refuse."""
+    from ..model_judge import (  # ruff: ignore[import-outside-top-level]
+        numbers_that_are_not_finite,
+    )
+
+    return [
+        Issue(
+            phase="C",
+            severity=SEVERITY_ERROR,
+            code=finding.code,
+            message=finding.message,
+            yaml_path=finding.path,
+            site_index=finding.site_index,
+            site_gridid=gridid_map.get(finding.site_index),
+            category="CONFIG_CONSISTENCY",
+            verdict="needs_input",
+            rule_id=finding.rule_id,
+        )
+        for finding in numbers_that_are_not_finite(config)
+    ]
+
+
 def validate_phase_c(
     loaded: dict[str, Any],
     *,
@@ -919,6 +944,7 @@ def validate_phase_c(
 
     critical_physics_issues = collect_critical_physics_issues(loaded)
     issues.extend(critical_physics_issues)
+    issues.extend(_collect_non_finite_numbers(config, gridid_map))
     land_cover_sum_issues = _collect_land_cover_sum_issues(config, gridid_map)
     issues.extend(land_cover_sum_issues)
 

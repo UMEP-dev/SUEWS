@@ -158,7 +158,7 @@ _WITNESS_CASES = [
         ),
         ("sites[gridiv=1].properties.irrigation.h_maintain",),
         # Rejected before kernel execution by the run() catalogue (gh#2623).
-        ("sites[0] (KCL): irrigation.h_maintain",),
+        ("sites[0].properties.irrigation.h_maintain needs a finite number, got nan",),
         ValueError,
         id="irrigation-malformed-nan-h_maintain",
     ),

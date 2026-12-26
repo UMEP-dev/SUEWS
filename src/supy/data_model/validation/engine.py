@@ -12,6 +12,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from functools import partial
+from math import isfinite
 import os
 from pathlib import Path
 import types
@@ -579,6 +580,34 @@ def _restore_explicit_and_non_optional_nulls(
                     )
 
 
+def _with_non_finite_numbers(value: Any, dumped: Any) -> Any:
+    """Return *dumped* with each NaN and infinity that *value* holds.
+
+    JSON has neither, so the dump writes a null for one inside ``{value: ...}``.
+    The report would then call the value missing, which a file's report does not.
+    """
+    from ..core.type import RefValue  # noqa: PLC0415
+
+    if isinstance(value, float):
+        return dumped if isfinite(value) else value
+    if isinstance(value, RefValue):
+        parts = {"value": value.value}
+    elif isinstance(value, BaseModel):
+        parts = {name: getattr(value, name, None) for name in type(value).model_fields}
+    elif isinstance(value, Mapping):
+        parts = {str(name): item for name, item in value.items()}
+    elif isinstance(value, list) and isinstance(dumped, list):
+        return [
+            _with_non_finite_numbers(item, entry) for item, entry in zip(value, dumped)
+        ]
+    else:
+        return dumped
+    if isinstance(dumped, dict):
+        for name in parts.keys() & dumped.keys():
+            dumped[name] = _with_non_finite_numbers(parts[name], dumped[name])
+    return dumped
+
+
 def _validate_dict_backed_profile_keys(config_copy: SUEWSConfig) -> None:
     """Validate hourly and 10-minute profile keys on a Python-mode dump before JSON coercion.
 
@@ -811,6 +840,7 @@ def _dump_suews_config(
     _restore_explicit_and_non_optional_nulls(
         source_for_dump, raw_data, ref_value_cls=RefValue
     )
+    raw_data = _with_non_finite_numbers(source_for_dump, raw_data)
     node: Any = config.model
     for key in ("control", "forcing"):
         node = node.get(key) if isinstance(node, dict) else getattr(node, key, None)

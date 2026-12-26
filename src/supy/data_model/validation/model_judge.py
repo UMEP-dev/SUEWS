@@ -9,9 +9,10 @@ a file's text ``"0.3"`` is a number, because the loader converts it, while text
 assigned to a built model is not.
 """
 
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass, field as dataclass_field
 from functools import cache
+from math import isfinite
 from numbers import Real
 import re
 from types import NoneType, UnionType
@@ -20,7 +21,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Union, get_args, get_origin
 import pandas as pd
 from pydantic import BaseModel
 
-from ..core.field_errors import RuleFinding
+from ..core.field_errors import InvalidFieldValue, RuleFinding
 from ..core.hydro import StorageDrainParams
 from ..core.surface import VerticalLayers
 from ..core.type import RefValue
@@ -259,6 +260,76 @@ def _is_required(config: "SUEWSConfig", path: str) -> bool:
         return compile_activation_graph().is_required(config, path) is not False
     except (KeyError, ReadConditionError):  # a block has no condition of its own
         return True
+
+
+def _non_finite_numbers(
+    value: Any, path: str = "", *, needs_value: bool = False
+) -> Iterator[tuple[str, float, bool]]:
+    """Yield the place and value of each NaN or infinity below *value*.
+
+    With each goes *needs_value*: whether the type of its field takes no null.
+    """
+    if isinstance(value, RefValue):
+        value = value.value
+    if isinstance(value, float):
+        if not isfinite(value):
+            yield path, value, needs_value
+    elif isinstance(value, (list, tuple)):
+        for index, item in enumerate(value):
+            yield from _non_finite_numbers(item, f"{path}[{index}]")
+    elif isinstance(value, Mapping):
+        for name, item in value.items():
+            yield from _non_finite_numbers(item, f"{path}.{name}")
+    elif isinstance(value, BaseModel):
+        never_null = getattr(type(value), "_non_optional_ref_fields", ())
+        for name in type(value).model_fields:
+            yield from _non_finite_numbers(
+                getattr(value, name, None),
+                f"{path}.{name}".lstrip("."),
+                needs_value=name in never_null,
+            )
+
+
+def _null_is_refused(config: "SUEWSConfig", path: str, *, needs_value: bool) -> bool:
+    """Return whether a null in place of the value at *path* would be refused.
+
+    A field whose type takes no null refuses it as long as the model reads the field.
+    """
+    graph = compile_activation_graph()
+    asks = graph.is_read if needs_value else graph.is_required
+    while path:
+        try:
+            return asks(config, path) is not False
+        except (KeyError, ReadConditionError):  # an hour of a profile, a list item
+            path = re.sub(r"(\[\d+\]|\.?[^.\[\]]+)$", "", path)
+    return True
+
+
+def numbers_that_are_not_finite(config: "SUEWSConfig") -> list[RuleFinding]:
+    """Return a refusal of each NaN and infinity in *config* that a run would refuse.
+
+    A file may write them (``.nan``, ``.inf``) and a field takes them for
+    numbers, but JSON has neither and the engine is given a null for each. So
+    they are refused where a null would be, and left alone in a setting that
+    the run does without.
+    """
+    findings = []
+    for path, value, needs_value in _non_finite_numbers(config):
+        if not _null_is_refused(config, path, needs_value=needs_value):
+            continue
+        site = _SITE.match(path)
+        index = int(site.group(1)) if site else None
+        place = public_yaml_path(path, site_index=index) or path
+        findings.append(
+            RuleFinding(
+                rule_id=InvalidFieldValue.rule_id,
+                code="value.not_finite",
+                message=f"{place} needs a finite number, got {float(value)}",
+                path=place,
+                site_index=index,
+            )
+        )
+    return findings
 
 
 def _unread_findings(

@@ -379,7 +379,7 @@ def test_snapshot_dump_emits_no_serialiser_warnings(config, recwarn):
     partly selected ``Reference`` and ``RefValue`` fields with a full
     ``repr`` of each value, which made every export several times slower
     (gh#2715). ``core`` keeps this check in the lowest-direct dependency
-    smoke job, which runs the core-marked selection against the declared
+    smoke job, which runs the core-marked unit tests against the declared
     floors. Other warnings a serialiser may raise are not this check's
     concern.
     """

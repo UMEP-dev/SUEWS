@@ -429,8 +429,11 @@ jobs:
   # against the lowest declared runtime dependency floors via uv
   # --resolution=lowest-direct (gh#2104 F-17a). The engine is compiled, so the
   # versions of the Python packages do not change its numbers: of the physics
-  # tests only the smoke ones run here. The native tests read forcing, resample
-  # and write output through those packages. The job is chained here, behind
+  # tests only the smoke ones run here. The native tests read forcing, and
+  # resample and write output, through those packages. They take about 12
+  # minutes, and up to 18 on a slow runner. The limit of 30 leaves room for
+  # that, and code that is slow only with old packages still reaches it when it
+  # costs as much as in gh#2715 (2.5 times). The job is chained here, behind
   # this call's wheel only, so it starts when the Linux wheel exists instead
   # of after every test lane. The caller decides when it runs (dependency-
   # audit paths changed on a PR or in the queue, the schedule, or a dispatch
@@ -441,7 +444,7 @@ jobs:
     needs: build
     if: inputs.run_lowest_direct_deps
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:

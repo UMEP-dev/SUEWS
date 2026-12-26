@@ -2547,7 +2547,8 @@ class ValidationContext:
         """Return whether the run needs a value at *path*, as its field says.
 
         False where a wrong value leaves that open. For a rule that declares
-        ``needs``; *apart_from* names options whose needs another rule reports.
+        ``needs``, or that waits for all options that decide about *path*.
+        *apart_from* names options whose needs another rule reports.
         """
         if any(
             (index, part) == need_part(index, path.replace(f"[{index}]", ".*", 1))

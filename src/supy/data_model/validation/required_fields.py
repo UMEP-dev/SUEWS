@@ -54,9 +54,9 @@ This module contains:
   configurations and raw YAML diagnostics.
 - ``STEBBS_PARAMETERISED_WALL_BULK_REQUIRED``, the wall bulk-material fields
   the kernel reads whenever ``capacitance`` is ``parameterise`` (gh#2661),
-  consumed by ``SUEWSConfig`` and by the window-to-wall cleanup planner
+  consumed by the window-to-wall cleanup planner
   (``pipeline.patches.plan_stebbsmethod_wwr_patches``) so the planner never
-  proposes clearing a field the typed check demands.
+  proposes clearing a field that the rule ``stebbs_required_parameters`` demands.
 
 Only requirements that a configuration can fail are recorded. A parameter that
 carries a default never has to be supplied, so a validator that merely rejects

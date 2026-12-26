@@ -216,6 +216,15 @@ def test_an_unusable_ratio_leaves_open_what_walls_and_windows_need(document, rat
     assert set(names.split(", ")) == wanted
 
 
+def test_each_site_is_asked_about_its_own_windows(document):
+    document["model"]["physics"]["stebbs"]["enabled"] = True
+    document["sites"].append(copy.deepcopy(document["sites"][0]))
+    for site, ratio in zip(document["sites"], (1.0, 0.4), strict=True):
+        arch = site["properties"]["building_archetype"]
+        arch.update(ratio_window_to_wall=ratio, density_wall=None)
+    assert _one(_run(document)[0], REQUIRED).site_index == 1
+
+
 def test_scheduled_profile_is_consumed_only_when_selected(document):
     switches = document["model"]["physics"]["stebbs"]
     switches["enabled"] = True

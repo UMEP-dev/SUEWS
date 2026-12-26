@@ -3561,7 +3561,7 @@ sites:
       state:
         value: 0.0
       soilstore:
-        value: 120.0
+        value: 80.0
       snowfrac:
         value: 0.0
       snowpack:
@@ -3587,7 +3587,7 @@ sites:
       state:
         value: 0.0
       soilstore:
-        value: 120.0
+        value: 80.0
       snowfrac:
         value: 0.0
       snowpack:

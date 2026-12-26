@@ -232,6 +232,9 @@ def test_run_suews_rust_routes_observed_soil_moisture_representations_to_method_
         surf.soil_depth = RefValue(200.0)
         surf.soil_store_capacity = RefValue(80.0)
         surf.soil_field_capacity = RefValue(0.6)
+    # Paving and buildings must not start above their capacity (#3356).
+    for surf_name in ("paved", "bldgs"):
+        getattr(cfg.sites[0].initial_states, surf_name).soilstore = RefValue(80.0)
     cfg.model.physics.soil_moisture = raw_value
     _, df_forcing = sample_forcing_parsed(2)
     df_forcing = df_forcing.assign(sm=80.0)

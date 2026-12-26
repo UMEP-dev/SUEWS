@@ -594,23 +594,17 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
     - The soil store capacity of a surface with cover must not be negative.
       This applies to the paved, building, evergreen, deciduous, grass and
       bare soil surfaces, not to water, whose soil store is not used.
-    - With snow on, the soil store that a paved or building surface starts
-      with must not exceed the capacity of that surface. The same holds for
-      an evergreen-tree, deciduous-tree, grass or bare soil surface that
-      starts with ``snowfrac`` 1, whether or not it has a snowpack.
-      ``--science-fixes apply`` lowers the store to a capacity of at least
+    - A paved or building surface must not start with more soil water than it
+      can hold, with snow on or off, also when the run continues from a saved
+      state. Otherwise the run can stop, or another surface can lose its soil
+      water in the first timestep. A building whose soil water the model
+      keeps on its roofs and walls (storage heat ``ehc`` with SPARTACUS
+      radiation and snow off) is not judged.
+    - With snow on, the same holds for an evergreen-tree, deciduous-tree,
+      grass or bare soil surface that starts with ``snowfrac`` 1, whether or
+      not it has a snowpack.
+    - ``--science-fixes apply`` lowers such a store to a capacity of at least
       10 mm.
-    - When a run continues from a saved state, a paved or building surface with
-      a ``soil_store_capacity`` of 0 must not have soil water in the saved
-      state, with snow on or off. This does not hold for a building whose
-      soil water the model keeps on its roofs and walls (storage heat ``ehc``
-      with SPARTACUS radiation and snow off).
-    - With snow off, a paved or building surface must not start with more soil
-      water than it can hold, unless another soil surface with cover can
-      exchange water with it. That is any other surface apart from water with
-      cover and a ``soil_store_capacity`` above zero. A building whose soil
-      water the model keeps on its roofs and walls is not judged and does not
-      count as another surface.
     - With SPARTACUS on, the building and the tree cover are compared with the
       lowest entry of ``building_frac`` and ``veg_frac`` in
       ``vertical_layers``; a difference is a non-blocking warning. A
@@ -790,17 +784,6 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
 
         if view.physics.rejected:
             continue
-        exchanging = {
-            name
-            for name, sfr in surface_types
-            if sfr > 0
-            and name != "water"
-            and not (name == "bldgs" and water_on_layers)
-            and (
-                (capacity := _soil_store_capacity(model_props[name])) is None
-                or capacity > 0.0
-            )
-        }
         for surface_type, sfr_value in surface_types:
             if sfr_value > 0:
                 surface_props = model_props[surface_type]
@@ -857,7 +840,6 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                             saved=context.judges_saved(site),
                             water_on_layers=water_on_layers
                             and surface_type == "bldgs",
-                            exchanges=bool(exchanging - {surface_type}),
                         )
                     )
 
@@ -1745,11 +1727,9 @@ SOILSTORE_OMITTED_DEFAULT_MM = float(
 )
 
 
-#: Surfaces that keep an initial ``soilstore`` above the capacity with snow on,
-#: whatever their snow cover, and without snow where no other surface can exchange
-#: soil water with them.
-#: The vegetated and bare soil surfaces keep it only where they start fully snow
-#: covered.
+#: Surfaces that keep an initial ``soilstore`` above the capacity, with snow on or
+#: off. The vegetated and bare soil surfaces keep it only with snow on, and where
+#: they start fully snow covered.
 _KEEPS_EXCESS_SOILSTORE = frozenset({"paved", "bldgs"})
 
 
@@ -1794,7 +1774,6 @@ def _check_initial_soilstore(
     fixes_applied: bool,
     saved: bool,
     water_on_layers: bool,
-    exchanges: bool,
 ) -> list[ValidationResult]:
     """Check one active non-water surface's initial ``soilstore`` against capacity.
 
@@ -1806,18 +1785,18 @@ def _check_initial_soilstore(
     10 mm (zero included), a null value or one above the capacity, including
     the 150 mm default of an omitted value, cannot be repaired automatically
     and is reported as ``needs_input``; capacities of at least 10 mm are left
-    to the ``soilstore_initialisation`` planner. With *snow_on*, a store above
-    the capacity stops the run on paved and building surfaces, and on the other
-    surfaces that start fully snow covered. Without snow it does so on a paved or
-    building surface that no other surface *exchanges* soil water with. There it
-    is an error too, unless *fixes_applied* lets the planner lower it. The omitted
-    default is evaluated so YAML and materialised model inputs agree.
+    to the ``soilstore_initialisation`` planner. The model does not move a store
+    above the capacity to runoff on paved and building surfaces, nor, with
+    *snow_on*, on the other surfaces that start fully snow covered. There it is an
+    error too, unless *fixes_applied* lets the planner lower it: the run stops, or
+    the routine that exchanges soil water empties the store of another surface
+    (gh#3356). The omitted default is evaluated so YAML and materialised model
+    inputs agree.
 
     A *saved* store is no value to initialise or repair, so it is an error only
-    where it stops the run, as above, and on a paved or building surface whose
-    capacity is 0. With *water_on_layers* the model takes the store and the
-    capacity of the building from its roofs and walls, so its own capacity decides
-    nothing there.
+    above the capacity, as above. With *water_on_layers* the model takes the store
+    and the capacity of the building from its roofs and walls, so its own capacity
+    decides nothing there.
     """
     cap_val = _soil_store_capacity(surface_props)
     if cap_val is None:
@@ -1907,9 +1886,7 @@ def _check_initial_soilstore(
     kept = (
         always_kept or _starts_fully_snow_covered(surf_state)
         if snow_on
-        else always_kept
-        and not water_on_layers
-        and (not exchanges or (saved and cap_val == 0.0))
+        else always_kept and not water_on_layers
     )
     if kept and cur_val is not None and cur_val > cap_val:
         # ``soilstore_initialisation`` lowers the store on request. An error
@@ -1921,14 +1898,17 @@ def _check_initial_soilstore(
             f"{cur_val:g} mm{provenance_note} above soil_store_capacity="
             f"{cap_val:g} mm."
         )
-        where_kept = (
-            "Where the surface has no soil store"
-            if not snow_on and cap_val == 0.0
-            else "Where no other surface can exchange soil water with it"
+        outcome = (
+            "The model does not move the excess on this surface to runoff before "
+            "the surfaces exchange soil water. The run can stop, or another surface "
+            "can lose its soil water."
             if not snow_on
-            else "With snow on"
+            else "With snow on, the model does not move the excess on this surface "
+            "to runoff, and the run can stop."
             if always_kept
-            else "Where the surface starts fully covered by snow (snowfrac 1)"
+            else "Where the surface starts fully covered by snow (snowfrac 1), the "
+            "model does not move the excess on this surface to runoff, and the run "
+            "can stop."
         )
         return [
             *results,
@@ -1942,8 +1922,7 @@ def _check_initial_soilstore(
                 message=(
                     f"{excess} It will be lowered to the capacity."
                     if will_be_lowered
-                    else f"{excess} {where_kept}, the model does not move the "
-                    "excess on this surface to runoff, and the run can stop."
+                    else f"{excess} {outcome}"
                 ),
                 suggested_value=(
                     None

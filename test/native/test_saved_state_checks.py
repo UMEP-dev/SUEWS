@@ -274,7 +274,9 @@ def test_paved_surface_without_a_soil_store(tmp_path, sample_state):
         COVER + "paved.soil_store_capacity": 5.0,
         START + "paved.soilstore": 0.0,
     })
-    assert _errors(small, _state(sample_state, _stores(150.0))) == {}
+    # #3316 let this one pass; #3356 does not.
+    found = _errors(small, _state(sample_state, _stores(150.0)))
+    assert list(found) == [CAPACITY.format("paved")]
 
 
 def test_building_without_a_soil_store_under_green_roofs(tmp_path):
@@ -333,13 +335,8 @@ CAPACITY_100_START_90 = {**CAPACITY_100, **_all(START, "soilstore", 90.0)}
                 **CAPACITY_100_START_90,
                 "model.physics.snow": "disabled",
             },
-            _stores(120.0),
+            _stores(120.0, paved=100.0, bldgs=100.0),
             id="snow-off",
-        ),
-        pytest.param(
-            _all(COVER, "soil_store_capacity", 5.0),
-            _stores(120.0),
-            id="snow-off-small-capacity",
         ),
         # The model moves an excess to runoff here, but not on paved and buildings.
         pytest.param(
@@ -457,6 +454,27 @@ def test_saved_values_that_pass(sample_state, change, saved):
                 CAPACITY.format("bldgs"): ("'bldgs'", "5 mm", "soil_store_capacity=0"),
             },
             id="snow-off-no-capacity",
+        ),
+        # Another surface does not help (#3356).
+        pytest.param(
+            {
+                **_all(COVER, "sfr", 0.0, (*SURFACES, "water")),
+                **_all(COVER, "sfr", 0.5, ("paved", "grass")),
+                COVER + "paved.soil_store_capacity": 100.0,
+                START + "paved.soilstore": 100.0,
+            },
+            _stores(100.0, paved=150.0),
+            {CAPACITY.format("paved"): ("'paved'", "150 mm", "=100 mm")},
+            id="snow-off-beside-grass",
+        ),
+        pytest.param(
+            {**CAPACITY_100_START_90, "model.physics.snow": "disabled"},
+            _stores(120.0),
+            {
+                CAPACITY.format(surface): (f"'{surface}'", "120 mm", "=100 mm")
+                for surface in ("paved", "bldgs")
+            },
+            id="snow-off-all-above",
         ),
         # No limit of the data model holds back the rules that read these.
         pytest.param(

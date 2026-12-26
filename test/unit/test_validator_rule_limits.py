@@ -854,7 +854,9 @@ LIMITS: dict[tuple[str, str, str], dict[str, str]] = {
     },
     ("land_cover", "value.out_of_range", "observed"): {
         "land_cover.<surface>.sfr": "[0, 1]",
-        "land_cover.<land>.soil_store_capacity": "[10, inf)",
+        "land_cover.{evetr,dectr,grass,bsoil}.soil_store_capacity": "[10, inf)",
+        "land_cover.{paved,bldgs}.soil_store_capacity": "[120, inf)",
+        "initial_states.{paved,bldgs}.soilstore": "(-inf, 150]",
     },
     ("land_cover", "value.out_of_range", "overfull_under_snow"): {
         "initial_states.grass.snowfrac": "(-inf, 1)",

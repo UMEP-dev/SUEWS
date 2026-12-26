@@ -1854,7 +1854,7 @@ Rules on ``profile_setpoint_temperature_heating_air``: :ref:`Heating and cooling
    * - ``thickness_wall``
      - number: ``> 0``
      - stebbs.enabled is true
-     - :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`
+     - :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`, :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`
      - -
    * - ``conductivity_wall``
      - number: ``> 0``
@@ -1864,32 +1864,32 @@ Rules on ``profile_setpoint_temperature_heating_air``: :ref:`Heating and cooling
    * - ``density_wall``
      - number: ``> 0``
      - stebbs.enabled is true
-     - :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`
+     - :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`, :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`
      - -
    * - ``specific_heat_capacity_wall``
      - number: ``> 0``
      - stebbs.enabled is true
-     - :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`
+     - :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`, :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`
      - -
    * - ``thickness_wall_outer``
      - number: ``> 0``
      - stebbs.enabled is true
-     - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`
+     - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`, :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`
      - -
    * - ``conductivity_wall_outer``
      - number: ``> 0``
      - stebbs.enabled is true
-     - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`
+     - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`, :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`
      - -
    * - ``density_wall_outer``
      - number: ``> 0``
      - stebbs.enabled is true
-     - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`
+     - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`, :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`
      - -
    * - ``specific_heat_capacity_wall_outer``
      - number: ``> 0``
      - stebbs.enabled is true
-     - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`
+     - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`, :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`
      - -
    * - ``fraction_heat_capacity_wall_external``
      - number: ``> 0`` and ``< 1``
@@ -1924,7 +1924,7 @@ Rules on ``profile_setpoint_temperature_heating_air``: :ref:`Heating and cooling
    * - ``thickness_roof``
      - number: ``> 0``
      - stebbs.enabled is true
-     - :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`
+     - :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`, :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`
      - -
    * - ``conductivity_roof``
      - number: ``> 0``
@@ -1934,32 +1934,32 @@ Rules on ``profile_setpoint_temperature_heating_air``: :ref:`Heating and cooling
    * - ``density_roof``
      - number: ``> 0``
      - stebbs.enabled is true
-     - :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`
+     - :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`, :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`
      - -
    * - ``specific_heat_capacity_roof``
      - number: ``> 0``
      - stebbs.enabled is true
-     - :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`
+     - :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`, :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`
      - -
    * - ``thickness_roof_outer``
      - number: ``> 0``
      - stebbs.enabled is true
-     - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`
+     - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`, :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`
      - -
    * - ``conductivity_roof_outer``
      - number: ``> 0``
      - stebbs.enabled is true
-     - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`
+     - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`, :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`
      - -
    * - ``density_roof_outer``
      - number: ``> 0``
      - stebbs.enabled is true
-     - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`
+     - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`, :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`
      - -
    * - ``specific_heat_capacity_roof_outer``
      - number: ``> 0``
      - stebbs.enabled is true
-     - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`
+     - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`, :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`
      - -
    * - ``fraction_heat_capacity_roof_external``
      - number: ``> 0`` and ``< 1``

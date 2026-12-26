@@ -8,7 +8,7 @@ Building and STEBBS checks
 
 Scheduled checks covering ``sites[*].properties.building_archetype`` and ``sites[*].properties.stebbs``.
 
-.. list-table:: Building and STEBBS checks (19 rules)
+.. list-table:: Building and STEBBS checks (20 rules)
    :header-rows: 1
    :widths: 28 58 14
    :class: rulebook-table
@@ -24,6 +24,9 @@ Scheduled checks covering ``sites[*].properties.building_archetype`` and ``sites
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Daylight control settings <validation-rule-daylight-control>`
      - Validate the STEBBS daylight-control switch.
+     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
+   * - :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`
+     - Refuse a calculated share of heat capacity that is not between 0 and 1.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Heating and cooling setpoints <validation-rule-setpoint>`
      - Validate the heating and cooling setpoint configuration.
@@ -146,6 +149,36 @@ not reported by this rule.
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_allowed`
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`sites[*].properties.stebbs.daylight_control <stebbsproperties.daylight_control>`, :input:option:`sites[*].properties.stebbs.threshold_lighting_illuminance <stebbsproperties.threshold_lighting_illuminance>`
+
+.. _validation-rule-stebbs-outer-capacity-share:
+
+Heat capacity outside the insulation
+------------------------------------
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``stebbs_outer_capacity_share``
+
+*Applies when:* STEBBS on and ``capacitance: parameterise``.
+
+Refuse a calculated share of heat capacity that is not between 0 and 1.
+
+With ``capacitance: parameterise``, the model calculates which share of the
+heat capacity of the walls and of the roof lies outside the insulation. Each
+share must lie between 0 and 1.
+
+- The model stops with code 102 when a share is 0 or less, or 1 or more. The
+  check repeats the formula of the model (``calculate_x1``).
+- A thin outer layer that conducts well, such as 3 mm of aluminium, gives a
+  share below 0. A thick outer layer, or a thin concrete wall without
+  insulation, gives a share above 1.
+- Another check reports a value that is missing, zero or negative.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`stebbs.capacity_share_out_of_range`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.stebbs.capacitance <stebbsphysics.capacitance>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>` (14 settings)
 
 .. _validation-rule-setpoint:
 

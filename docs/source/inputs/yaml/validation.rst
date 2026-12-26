@@ -33,9 +33,11 @@ report covers them all:
   which refuses unknown names and values that the model cannot use.
 
 An unknown or outdated name is listed as a warning by the structural checks and
-refused as an error by the model checks. While such a name remains, a missing
-parameter may be listed only as a warning, so correct the names first and validate
-again.
+refused as an error by the model checks. A missing parameter that the run needs is
+an error too, even when the file has other errors. It may be listed only as a
+warning while the model checks refuse something that decides whether it is
+needed, such as the name or the value of a physics option, a land-cover fraction
+or a whole block, so correct the errors first and validate again.
 
 The per-surface ``waterdist`` rules are set out in :ref:`waterdist_yaml_rules`:
 when a ``waterdist`` block is present, an active surface (``sfr > 0``) must supply

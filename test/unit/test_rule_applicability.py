@@ -86,7 +86,6 @@ WAIT_FOR_ALL_BUT = {
         "storage_heat",
     },
     "spartacus_geometry": {"stebbs.enabled"},
-    "stebbs_required_parameters": {"stebbs.capacitance"},
     "stebbs_ten_minute_profiles_complete": {"stebbs.setpoint"},
     "ten_minute_profile_keys": {"stebbs.enabled", "stebbs.setpoint"},
     "thermal_layers_positive": {"ehc_surface_coupling"},

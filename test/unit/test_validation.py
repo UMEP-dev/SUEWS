@@ -4824,7 +4824,7 @@ class TestPhaseBRenameAwareLookups:
             check_daylight_control,
         )
 
-        ctx = SimpleNamespace(
+        ctx = ValidationContext(
             yaml_data={
                 "model": {"physics": {"stebbs": {"value": 1}}},
                 "sites": [

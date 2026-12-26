@@ -1246,57 +1246,47 @@ def validate_model_option_rcmethod(context) -> List[ValidationResult]:
     list of ValidationResult
         One result per finding (empty when nothing is reported).
     """
-    view = getattr(context, "view", None) or TypedConfigView.from_mapping(
-        context.yaml_data
-    )
+    view = context.view
     if not _stebbs_enabled_flag(view.physics.raw):
         return []
     results = []
-    rcmethod_value = _switch(view, "capacitance")
-
     for site in view.sites:
         building_archetype = read_section(
             site.raw, "properties", "building_archetype"
         ).or_default()
         if building_archetype is None:
             continue
-        site_gridid = site.gridid
-        facets = ["roof", "wall"]
 
-        if rcmethod_value == 1:
-            for facet in facets:
+        def needed(name, index=site.index):
+            return context.needs(f"sites[{index}].properties.building_archetype.{name}")
+
+        for facet in ("roof", "wall"):
+            if needed(f"fraction_heat_capacity_{facet}_external"):
                 result = check_outercapfrac_facet(
                     building_archetype=building_archetype,
                     facet=facet,
                     site_idx=site.index,
-                    site_gridid=site_gridid,
+                    site_gridid=site.gridid,
                 )
                 if result is not None:
                     results.append(result)
-
-        elif rcmethod_value == 2:
-            required_wall_params = [
-                "thickness_wall_outer",
-                "conductivity_wall_outer",
-                "density_wall_outer",
-                "specific_heat_capacity_wall_outer",
+            outer = [
+                name
+                for quantity in (
+                    "thickness",
+                    "conductivity",
+                    "density",
+                    "specific_heat_capacity",
+                )
+                if needed(name := f"{quantity}_{facet}_outer")
             ]
-            required_roof_params = [
-                "thickness_roof_outer",
-                "conductivity_roof_outer",
-                "density_roof_outer",
-                "specific_heat_capacity_roof_outer",
-            ]
-            for facet, facet_params in zip(
-                facets,
-                [required_roof_params, required_wall_params],
-            ):
+            if outer:
                 results.extend(
                     check_rcmethod2_facet(
-                        required_params=facet_params,
+                        required_params=outer,
                         building_archetype=building_archetype,
                         site_idx=site.index,
-                        site_gridid=site_gridid,
+                        site_gridid=site.gridid,
                         facet=facet,
                     )
                 )

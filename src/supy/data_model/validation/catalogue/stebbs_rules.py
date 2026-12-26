@@ -2,13 +2,12 @@ from collections.abc import Mapping
 import math
 from typing import List
 
-from ...core.model import RCMethod
 from ...core.physics_families import read_renamed_key
 from ...core.profile import TEN_MINUTE_PROFILE_PATHS
 from ...core.type import resolve_stebbs_shared_temp_fields
 from ..core.yaml_helpers import read_section
 from ..problem_codes import CHECK_PASSED
-from ..read_conditions import absent_field_code
+from ..read_conditions import absent_field_code, absent_fields_code
 from ..rules import hard_invariants as checks
 from ..rules.hard_invariants import check_stebbs_internal_shading
 from ..rules.site_kernels import scalar_value_code
@@ -17,7 +16,6 @@ from ..rules.typed_view import (
     Kind,
     TypedConfigView,
     classify_entry,
-    method_code,
     model_mapping,
     read_field,
     stebbs_switch as _switch,
@@ -27,7 +25,7 @@ from .rules_core import (
     RulesRegistry,
     ValidationResult,
 )
-from .waiting import per_site
+from .waiting import per_site, what_decides
 
 
 def check_archetype_radiation_properties(archetype_data, facet, given=None):
@@ -350,9 +348,7 @@ def check_daylight_control(context):
     list of ValidationResult
         One result per finding (empty when nothing is reported).
     """
-    view = getattr(context, "view", None) or TypedConfigView.from_mapping(
-        context.yaml_data
-    )
+    view = context.view
     results = []
 
     if view.physics.stebbs_method in (1, 2):
@@ -379,23 +375,23 @@ def check_daylight_control(context):
                     )
                 )
 
-            if dc_val in (1, 1.0):
-                lit_val = _parameter(site, "stebbs", "threshold_lighting_illuminance")
-                if lit_val is None:
-                    results.append(
-                        ValidationResult(
-                            status="ERROR",
-                            category="MODEL_OPTIONS",
-                            code=absent_field_code(
-                                "stebbs.threshold_lighting_illuminance"
-                            ),
-                            parameter="stebbs.threshold_lighting_illuminance",
-                            site_index=site.index,
-                            site_gridid=site_gridid,
-                            message=checks.MISSING_ILLUMINANCE,
-                            suggested_value="Provide a value for threshold_lighting_illuminance in stebbs.",
-                        )
+            threshold = "stebbs.threshold_lighting_illuminance"
+            if (
+                context.needs(f"sites[{site.index}].properties.{threshold}")
+                and _parameter(site, *threshold.split(".")) is None
+            ):
+                results.append(
+                    ValidationResult(
+                        status="ERROR",
+                        category="MODEL_OPTIONS",
+                        code=absent_field_code(threshold),
+                        parameter=threshold,
+                        site_index=site.index,
+                        site_gridid=site_gridid,
+                        message=checks.MISSING_ILLUMINANCE,
+                        suggested_value="Provide a value for threshold_lighting_illuminance in stebbs.",
                     )
+                )
 
     return results
 
@@ -587,6 +583,37 @@ def _unusual_setpoints(profile, *, heating):
     return outside
 
 
+#: What to set each setpoint to.
+_SETPOINTS = {
+    **{
+        f"setpoint_temperature_{use}_air": "a valid temperature value"
+        for use in ("heating", "cooling")
+    },
+    **{
+        f"profile_setpoint_temperature_{use}_air": (
+            "a mapping with working_day and holiday keys, each mapping ten-minute "
+            "slices to temperature"
+        )
+        for use in ("heating", "cooling")
+    },
+}
+
+
+def _unusual_message(key, found):
+    """Return the message on unusual setpoints of a profile, and what to do."""
+    use, extreme, limit, move = (
+        ("heating", "high", ">= 30.0 degC", "lower them below")
+        if "heating" in key
+        else ("cooling", "low", "<= 15.0 degC", "raise them above")
+    )
+    return (
+        f"{key} has unusually {extreme} values {limit} at: {', '.join(found)}. "
+        f"Verify these scheduled {use} setpoints are intentional.",
+        f"Verify scheduled {use} setpoints {limit} or {move} "
+        f"{limit.partition(' ')[2]} if unintentional.",
+    )
+
+
 @RulesRegistry.add_rule(
     "setpoint",
     title="Heating and cooling setpoints",
@@ -642,155 +669,47 @@ def validate_model_option_setpoint(context) -> List[ValidationResult]:
       The profile completeness rule checks their days and slots. Warn
       for finite heating values >= 30.0 degC and cooling values <= 15.0 degC.
     """
-    view = getattr(context, "view", None) or TypedConfigView.from_mapping(
-        context.yaml_data
-    )
+    view = context.view
     results = []
 
-    setpointmethod = _switch(view, "setpoint")
-    stebbsmethod = view.physics.stebbs_method
-
-    if stebbsmethod not in (1, 2):
-        return results
-
-    if setpointmethod == 0 or setpointmethod == 1:
-        for site in view.sites:
-            site_name = site.name
-            building_archetype = _section(site, "building_archetype")
-            if building_archetype is None:
+    for site in view.sites:
+        if _section(site, "building_archetype") is None:
+            continue
+        for key, wanted in _SETPOINTS.items():
+            path = f"building_archetype.{key}"
+            if not context.needs(f"sites[{site.index}].properties.{path}"):
                 continue
-            heating = _parameter(
-                site, "building_archetype", "setpoint_temperature_heating_air"
-            )
-            cooling = _parameter(
-                site, "building_archetype", "setpoint_temperature_cooling_air"
-            )
-            if heating is None:
-                results.append(
-                    ValidationResult(
-                        status="ERROR",
-                        category="MODEL_OPTIONS",
-                        code=absent_field_code(
-                            "building_archetype.setpoint_temperature_heating_air"
-                        ),
-                        parameter="setpoint_temperature_heating_air",
-                        path="building_archetype.setpoint_temperature_heating_air",
-                        site_gridid=site_name,
-                        site_index=site.index,
-                        message=checks.missing_setpoint_message(
-                            "setpoint_temperature_heating_air"
-                        ),
-                        suggested_value="Set setpoint_temperature_heating_air to a valid temperature value.",
-                    )
-                )
-            if cooling is None:
-                results.append(
-                    ValidationResult(
-                        status="ERROR",
-                        category="MODEL_OPTIONS",
-                        code=absent_field_code(
-                            "building_archetype.setpoint_temperature_cooling_air"
-                        ),
-                        parameter="setpoint_temperature_cooling_air",
-                        path="building_archetype.setpoint_temperature_cooling_air",
-                        site_gridid=site_name,
-                        site_index=site.index,
-                        message=checks.missing_setpoint_message(
-                            "setpoint_temperature_cooling_air"
-                        ),
-                        suggested_value="Set setpoint_temperature_cooling_air to a valid temperature value.",
-                    )
-                )
-    elif setpointmethod == 2:
-        for site in view.sites:
-            site_idx = site.index
-            site_name = site.name
-            building_archetype = _section(site, "building_archetype")
-            if building_archetype is None:
-                continue
-            # rename-aware: resolves the legacy `profile_temperature_air_*_setpoint`
-            # spellings in un-normalised (Phase-B-standalone/BC) input.
+            is_profile = key.startswith("profile_")
             # Omitted and ``{}`` profiles take complete model defaults.
-            heating_profile = ten_minute_profile(
-                site, "building_archetype", "profile_setpoint_temperature_heating_air"
+            value = (
+                model_mapping(ten_minute_profile(site, "building_archetype", key))
+                if is_profile
+                else _parameter(site, "building_archetype", key)
             )
-            cooling_profile = ten_minute_profile(
-                site, "building_archetype", "profile_setpoint_temperature_cooling_air"
+            if value is None:
+                status, code = "ERROR", absent_field_code(path)
+                message = checks.missing_setpoint_message(key)
+                suggestion = f"Set {key} to {wanted}."
+            elif is_profile and (
+                found := _unusual_setpoints(value, heating="heating" in key)
+            ):
+                status, code = "WARNING", "stebbs.setpoint_unusual"
+                message, suggestion = _unusual_message(key, found)
+            else:
+                continue
+            results.append(
+                ValidationResult(
+                    status=status,
+                    category="MODEL_OPTIONS",
+                    code=code,
+                    parameter=key,
+                    path=path,
+                    site_gridid=site.name,
+                    site_index=site.index,
+                    message=message,
+                    suggested_value=suggestion,
+                )
             )
-
-            # Check heating profile
-            if model_mapping(heating_profile) is None:
-                results.append(
-                    ValidationResult(
-                        status="ERROR",
-                        category="MODEL_OPTIONS",
-                        code=absent_field_code(
-                            "building_archetype.profile_setpoint_temperature_heating_air"
-                        ),
-                        parameter="profile_setpoint_temperature_heating_air",
-                        path="building_archetype.profile_setpoint_temperature_heating_air",
-                        site_gridid=site_name,
-                        site_index=site_idx,
-                        message=checks.missing_setpoint_message(
-                            "profile_setpoint_temperature_heating_air"
-                        ),
-                        suggested_value="Set profile_setpoint_temperature_heating_air to a mapping with working_day and holiday keys, each mapping ten-minute slices to temperature.",
-                    )
-                )
-            else:
-                heating_out_of_range = _unusual_setpoints(heating_profile, heating=True)
-                if heating_out_of_range:
-                    results.append(
-                        ValidationResult(
-                            status="WARNING",
-                            category="MODEL_OPTIONS",
-                            code="stebbs.setpoint_unusual",
-                            parameter="profile_setpoint_temperature_heating_air",
-                            path="building_archetype.profile_setpoint_temperature_heating_air",
-                            site_gridid=site_name,
-                            site_index=site_idx,
-                            message=f"profile_setpoint_temperature_heating_air has unusually high values >= 30.0 degC at: {', '.join(heating_out_of_range)}. Verify these scheduled heating setpoints are intentional.",
-                            suggested_value="Verify scheduled heating setpoints >= 30.0 degC or lower them below 30.0 degC if unintentional.",
-                        )
-                    )
-
-            # Check cooling profile
-            if model_mapping(cooling_profile) is None:
-                results.append(
-                    ValidationResult(
-                        status="ERROR",
-                        category="MODEL_OPTIONS",
-                        code=absent_field_code(
-                            "building_archetype.profile_setpoint_temperature_cooling_air"
-                        ),
-                        parameter="profile_setpoint_temperature_cooling_air",
-                        path="building_archetype.profile_setpoint_temperature_cooling_air",
-                        site_gridid=site_name,
-                        site_index=site_idx,
-                        message=checks.missing_setpoint_message(
-                            "profile_setpoint_temperature_cooling_air"
-                        ),
-                        suggested_value="Set profile_setpoint_temperature_cooling_air to a mapping with working_day and holiday keys, each mapping ten-minutes slice to temperature.",
-                    )
-                )
-            else:
-                cooling_out_of_range = _unusual_setpoints(
-                    cooling_profile, heating=False
-                )
-                if cooling_out_of_range:
-                    results.append(
-                        ValidationResult(
-                            status="WARNING",
-                            category="MODEL_OPTIONS",
-                            code="stebbs.setpoint_unusual",
-                            parameter="profile_setpoint_temperature_cooling_air",
-                            path="building_archetype.profile_setpoint_temperature_cooling_air",
-                            site_gridid=site_name,
-                            site_index=site_idx,
-                            message=f"profile_setpoint_temperature_cooling_air has unusually low values <= 15.0 degC at: {', '.join(cooling_out_of_range)}. Verify these scheduled cooling setpoints are intentional.",
-                            suggested_value="Verify scheduled cooling setpoints <= 15.0 degC or raise them above 15.0 degC if unintentional.",
-                        )
-                    )
     return results
 
 
@@ -835,21 +754,17 @@ def _parameter(site, section, key):
     block = _section(site, section)
     if block is None:
         return None
-    if key in WAVE1_FIELD_KINDS:
-        result = read_field(block, key, default=default)
-        if key == "ratio_window_to_wall":
-            return result.or_none()
-        return result.raw if result.state == "placeholder" else result.for_kernel()
     if field.default_factory:
         return read_renamed_key(block, key, default=default)
-    if key in {"internal_shading", "destination_waste_heat"}:
-        return classify_entry(
-            read_renamed_key(block, key, default=default)
-        ).for_kernel()
-    kind = Kind.INT if key in {_OCCUPANTS, "daylight_control"} else Kind.FLOAT
-    if key == "temperature_air_indoor_initial":
-        kind = Kind.FLOAT_NO_BOOL
-    entry = read_field(block, key, kind, default=default)
+    if key in WAVE1_FIELD_KINDS:
+        entry = read_field(block, key, default=default)
+    elif key in {"internal_shading", "destination_waste_heat"}:
+        entry = classify_entry(read_renamed_key(block, key, default=default))
+    else:
+        kind = Kind.INT if key in {_OCCUPANTS, "daylight_control"} else Kind.FLOAT
+        if key == "temperature_air_indoor_initial":
+            kind = Kind.FLOAT_NO_BOOL
+        entry = read_field(block, key, kind, default=default)
     return entry.raw if entry.state == "placeholder" else entry.for_kernel()
 
 
@@ -1134,22 +1049,29 @@ def check_profiles(context):
     return results
 
 
-#: Parameters whose absence ``setpoint``, ``rcmethod``, ``internal_shading`` or
-#: ``daylight_control`` reports, and the days of a profile, which
-#: ``stebbs_ten_minute_profiles_complete`` checks.
-_LEFT_TO_OTHER_CHECKS = frozenset(
-    property_paths(
+#: The inputs whose absence no other rule reports. ``setpoint``, ``rcmethod``,
+#: ``internal_shading`` and ``daylight_control`` report those of their option, and
+#: ``stebbs_ten_minute_profiles_complete`` checks the days of a profile.
+_REQUIRED_INPUTS = tuple(
+    path
+    for path in dict.fromkeys(
+        path.removesuffix(".working_day").removesuffix(".holiday")
+        for path in STEBBS_PARAMETER_PATHS
+    )
+    if path
+    not in property_paths(
+        "building_archetype.fraction_heat_capacity_{roof,wall}_external",
+        "building_archetype.{,profile_}setpoint_temperature_{cooling,heating}_air",
         "building_archetype.{conductivity,density,specific_heat_capacity,thickness}_"
         "{roof,wall}_outer",
-        "building_archetype.fraction_heat_capacity_roof_external",
-        "building_archetype.profile_metabolism.<day>",
-        "building_archetype.setpoint_temperature_{cooling,heating}_air",
-        "building_archetype.profile_setpoint_temperature_{cooling,heating}_air.<day>",
-        "stebbs.{profile_appliance,profile_flow_hot_water}.<day>",
-        "stebbs.{radiation_threshold_shading,reduction_factor_shading,"
-        "temperature_threshold_shading,threshold_lighting_illuminance}",
+        "stebbs.{radiation_threshold,reduction_factor,temperature_threshold}_shading",
+        "stebbs.threshold_lighting_illuminance",
     )
 )
+
+
+#: EHC without STEBBS reads one of them: ``stebbs_blocks_present`` asks for it.
+_EHC_ALONE = ("model.physics.storage_heat",)
 
 
 @RulesRegistry.add_rule(
@@ -1157,26 +1079,18 @@ _LEFT_TO_OTHER_CHECKS = frozenset(
     title="Required STEBBS inputs",
     category="MODEL_OPTIONS",
     blocking_class="invariant",
-    reads=(
-        *field_paths(
-            "sites.*.{name,gridiv}",
-            "model.physics.stebbs.{capacitance,enabled}",
-        ),
-        *STEBBS_PARAMETER_PATHS,
+    reads=field_paths(
+        "sites.*.{name,gridiv}",
+        "model.physics.stebbs.{capacitance,enabled}",
+        "sites.*.properties.building_archetype.ratio_window_to_wall",
     ),
+    needs=_REQUIRED_INPUTS,
+    # A finding on several inputs is reported at the block that holds them.
     judges_alone=(
         "sites.*.properties",
-        *(path for path in STEBBS_PARAMETER_PATHS if path not in _LEFT_TO_OTHER_CHECKS),
-        *property_paths(
-            "{building_archetype,stebbs}",
-            "building_archetype.profile_metabolism",
-            "stebbs.{profile_appliance,profile_flow_hot_water}",
-        ),
+        *property_paths("{building_archetype,stebbs}"),
     ),
-    waits_for=("model.physics.stebbs.enabled",),
-    read_when_paths=("sites.*.properties.building_archetype",),
-    switch_paths=(_STEBBS_MASTER,),
-    when=_active,
+    waits_for=what_decides(_REQUIRED_INPUTS, apart_from=_EHC_ALONE),
     when_description="STEBBS active",
     codes=(
         "field.missing",
@@ -1189,33 +1103,38 @@ def check_required_parameters(context):
     A missing setpoint, shading input, outer layer, provided heat capacity
     fraction or lighting threshold is reported by the rule of that option.
 
-    Missing inputs such as ``depth_ground`` are reported even if the setpoint
-    or capacitance option is invalid. Only checks that need the invalid
-    option are skipped.
+    Whether most inputs of the walls and the windows are read depends on
+    ``ratio_window_to_wall``. Without a usable ratio they are not asked for.
     """
-    view = context.view
-    try:
-        capacitance = RCMethod(_switch(view, "capacitance")).value
-    except (TypeError, ValueError):
-        capacitance = None
     results = []
-    for site in view.sites:
-        stebbs = arch = None
-        if _section(site, "stebbs") is not None:
-            stebbs = {
-                k: _parameter(site, "stebbs", k) for k in checks.STEBBS_REQUIRED_PARAMS
-            }
-            for key in ("internal_shading", "daylight_control"):
-                stebbs[key] = method_code(stebbs[key], key)
-        if _section(site, "building_archetype") is not None:
-            arch = {
-                k: _parameter(site, "building_archetype", k)
-                for k in checks.ARCHETYPE_INPUTS
-            }
-        missing = checks.check_stebbs_required(stebbs, arch, capacitance=capacitance)
-        if missing is not None:
-            path, error, code = missing
-            results.extend(_findings(site, path, code, [error]))
+    for site in context.view.sites:
+        missing = []
+        for path in _REQUIRED_INPUTS:
+            section, key = path.split(".")[-2:]
+            if (
+                context.needs(
+                    path.replace("sites.*", f"sites[{site.index}]"),
+                    apart_from=_EHC_ALONE,
+                )
+                and _section(site, section) is not None
+                and _parameter(site, section, key) is None
+            ):
+                missing.append((section, key))
+        if not missing:
+            continue
+        sections = {section for section, _ in missing}
+        names = ", ".join(key for _, key in missing)
+        results.extend(
+            _findings(
+                site,
+                sections.pop() if len(sections) == 1 else "properties",
+                absent_fields_code(map(".".join, missing)),
+                [
+                    f"Missing required STEBBS parameters: {names} (required when "
+                    "STEBBS is enabled)"
+                ],
+            )
+        )
     return results
 
 

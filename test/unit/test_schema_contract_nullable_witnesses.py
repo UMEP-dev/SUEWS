@@ -86,6 +86,7 @@ INITIAL_STATES = {
 # gen_building() reads these only under the named capacitance method.
 CAPACITANCE_ONLY = {
     "fraction_heat_capacity_roof_external": 1,
+    "fraction_heat_capacity_wall_external": 1,
     **dict.fromkeys(
         (
             "thickness_roof_outer",

@@ -1879,7 +1879,7 @@ Rules on ``profile_setpoint_temperature_heating_air``: :ref:`Heating and cooling
    * - ``fraction_heat_capacity_wall_external``
      - number: ``> 0`` and ``< 1``
      - stebbs.enabled is true
-     - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`, :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`
+     - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`
      - -
    * - ``emissivity_wall_external``
      - number: ``>= 0`` and ``<= 1``

@@ -2394,6 +2394,7 @@ class ArchetypeProperties(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Wall Outer Capacity Fraction",
+            "required_when": read_when(is_in(STEBBS_CAPACITANCE, "provided")),
         },
         gt=0.0,
         lt=1.0,

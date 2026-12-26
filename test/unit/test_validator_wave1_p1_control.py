@@ -259,7 +259,6 @@ def test_document_local_standard_time():
         "soil_observation_consistency",
         "stebbs_blocks_present",
         "stebbs_ten_minute_profiles_complete",
-        "stebbs_required_parameters",
         "same_surface_property_uniform",
     ],
 )

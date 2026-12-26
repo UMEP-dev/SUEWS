@@ -296,15 +296,14 @@ Require every STEBBS and building archetype input that the selected options read
 A missing setpoint, shading input, outer layer, provided heat capacity
 fraction or lighting threshold is reported by the rule of that option.
 
-Missing inputs such as ``depth_ground`` are reported even if the setpoint
-or capacitance option is invalid. Only checks that need the invalid
-option are skipped.
+Whether most inputs of the walls and the windows are read depends on
+``ratio_window_to_wall``. Without a usable ratio they are not asked for.
 
 .. container:: rulebook-refs
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.stebbs.capacitance <stebbsphysics.capacitance>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`sites[*].properties.stebbs <siteproperties.stebbs>` (54 settings), :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>` (64 settings)
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.stebbs.capacitance <stebbsphysics.capacitance>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>` (47 settings), :input:option:`sites[*].properties.stebbs <siteproperties.stebbs>` (48 settings)
 
 .. _validation-rule-spartacus-geometry:
 

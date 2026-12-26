@@ -1947,7 +1947,7 @@ fn enhanced_pair_surface(site_root: &Value, vegetation: [(&'static str, f64); 3]
     let lacks_a_value = |surface: &str| {
         ["beta_bioco2", "alpha_bioco2", "theta_bioco2"]
             .iter()
-            .any(|key| read(surface, key).map_or(true, |v| v == BIO_CO2_ABSENT))
+            .any(|key| read(surface, key).is_none_or(|v| v == BIO_CO2_ABSENT))
             || surface == "evetr"
                 && ["beta_enh_bioco2", "alpha_enh_bioco2"]
                     .iter()

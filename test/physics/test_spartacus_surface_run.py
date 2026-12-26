@@ -144,8 +144,8 @@ def test_spartacus_with_buildings_refuses_non_facet_storage_heat(storage_heat):
 def test_absent_land_cover_passes_the_daily_dyohm_update(paved, buildings):
     """A land cover that the site lacks keeps a longwave flux.
 
-    DyOHM divides by the daily mean QN of every surface, so a flux of exactly
-    zero stops the run with code 110 at the first midnight.
+    DyOHM reads the daily mean QN of every surface at the first midnight, the
+    ones that the site lacks included.
     """
     state, forcing = load_sample_frames()
     state = state.iloc[[0]].copy()
@@ -163,6 +163,54 @@ def test_absent_land_cover_passes_the_daily_dyohm_update(paved, buildings):
     fluxes = output["SUEWS"]
     assert (fluxes[["QN_EveTr", "QN_DecTr"]].abs().max() > 1.0).all()
     assert np.isfinite(fluxes[["QN", "QS", "QH", "QE"]].to_numpy()).all()
+
+
+def test_dyohm_runs_on_a_site_without_buildings():
+    """The daily DyOHM update accepts the zero QN of an absent building tile (GH#3257).
+
+    SPARTACUS leaves that tile at exactly zero. The a3 of Liu et al. (2026,
+    Eq. 16) is finite there, but the published form divides by the daily mean QN.
+    The second midnight has a stored temperature, so a3 follows its change.
+    """
+    state, forcing = load_sample_frames()
+    state = state.iloc[[0]].copy()
+    state.loc[:, ("netradiationmethod", "0")] = 1003
+    state.loc[:, ("storageheatmethod", "0")] = 6
+    for index in range(7):
+        state.loc[:, ("sfr_surf", f"({index},)")] = float(index == 4)  # grass only
+    output, _ = run_simulation(forcing.loc["2012-04-10 00:05":"2012-04-12 01:00"], state)
+    fluxes = output["SUEWS"]
+    np.testing.assert_array_equal(fluxes["QN_Bldgs"], 0.0)
+    assert np.isfinite(fluxes[["QN", "QS", "QH", "QE"]].to_numpy()).all()
+    daily = output["DailyState"][["a1_bldg", "a3_bldg"]].dropna().droplevel(0)
+    assert len(daily) == 2
+    a1, a3 = daily["a1_bldg"].to_numpy(), daily["a3_bldg"].to_numpy()
+    np.testing.assert_array_equal(a3[0], 0.0)
+    # With zero QN only the temperature term is left. Buildings read the air
+    # temperature at profile level 10, from the timestep before midnight.
+    t_half = output["RSL"]["T_10"].droplevel(0)
+    change = t_half["2012-04-11 23:55"] - t_half["2012-04-10 23:55"]
+    lambda_c = float(state["lambda_c", "0"].iloc[0])
+    assert a3[1] == pytest.approx(a1[1] * 5.2 * lambda_c * change, rel=1e-6)
+
+
+def test_first_dyohm_a3_is_minus_a1_times_the_daily_mean_net_radiation():
+    """The net radiation term of a3 keeps its sign and size (GH#3257).
+
+    The first update has no stored midnight temperature, so it takes no change
+    in temperature, and a3 = -a1 * (mean QN of the day).
+    """
+    state, forcing = load_sample_frames()
+    state = state.iloc[[0]].copy()
+    state.loc[:, ("storageheatmethod", "0")] = 6
+    output, _ = run_simulation(forcing.loc["2012-04-10 00:05":"2012-04-11 01:00"], state)
+    daily = output["DailyState"][["a1_bldg", "a3_bldg"]].dropna()
+    assert len(daily) == 1
+    a1, a3 = daily.iloc[0]
+    qn = output["SUEWS"]["QN_Bldgs"].droplevel(0)
+    mean_qn = qn.loc["2012-04-10 00:05":"2012-04-11 00:00"].mean()
+    assert mean_qn > 10.0
+    assert a3 == pytest.approx(-a1 * mean_qn, rel=1e-6)
 
 
 @pytest.mark.parametrize("ehc_surface_coupling", [1, 0], ids=["implicit", "explicit"])

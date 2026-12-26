@@ -25,6 +25,7 @@ from .spartacus_ehc_kernels import (
     _items,
     _value,
 )
+from .typed_view import as_float
 
 #: The element of the envelope that describes the roofs, and the walls.
 ELEMENT_OF = {"roofs": "roof", "walls": "wall"}
@@ -132,24 +133,28 @@ def _envelope(site: LayerSite) -> Mapping[str, Any]:
     return _block(_block(site.props.get("building_archetype")).get("envelope"))
 
 
-def _numbers(site: LayerSite, layer: Any) -> list[float | None]:
-    """Return thickness, conductivity, density and specific heat capacity."""
+def _numbers(layer: Any) -> list[float | None]:
+    """Return thickness, conductivity, density and specific heat capacity.
+
+    Read as the loader reads them: layers assigned in Python as plain mappings can
+    still hold text or a value mapping.
+    """
     names = ("thickness", "conductivity", "density", "specific_heat_capacity")
-    return [site.number(_block(layer).get(name), material=True) for name in names]
+    return [as_float(_block(layer).get(name)) for name in names]
 
 
 def _usable(value: float | None) -> bool:
     return value is not None and 0.0 < value < math.inf
 
 
-def _slabs(site: LayerSite, layers: Any) -> tuple[Slab, ...] | None:
+def _slabs(layers: Any) -> tuple[Slab, ...] | None:
     """Return the slabs that a list of envelope layers describes.
 
     ``None`` where there is no list, or one with a value that other checks refuse.
     """
     slabs = []
     for layer in _items(layers):
-        numbers = _numbers(site, layer)
+        numbers = _numbers(layer)
         if not all(map(_usable, numbers)):
             return None
         dz, k, density, heat_capacity = numbers
@@ -160,14 +165,12 @@ def _slabs(site: LayerSite, layers: Any) -> tuple[Slab, ...] | None:
     return tuple(slabs) or None
 
 
-def _refused(site: LayerSite, layers: Any) -> bool:
-    """Whether an error of its own names what is wrong with the given *layers*."""
-    numbers = [n for layer in _items(layers) for n in _numbers(site, layer)]
-    return not numbers or not all(map(_usable, numbers))
+def facet_construction(site: LayerSite, kind: str, index: int) -> Any:
+    """Return what the envelope says of one roof or wall, ``None`` if nothing.
 
-
-def _facet_construction(site: LayerSite, kind: str, index: int) -> Any:
-    """Return what the envelope says of one roof or wall, ``None`` if nothing."""
+    Where it says something, ``thermal_layers`` may be missing: the run uses the
+    envelope, or an error names what is wrong with it.
+    """
     envelope, element = _envelope(site), ELEMENT_OF[kind]
     by_height = _items(envelope.get(f"{element}_by_height"))
     return by_height[index] if index < len(by_height) else envelope.get(element)
@@ -176,27 +179,24 @@ def _facet_construction(site: LayerSite, kind: str, index: int) -> Any:
 def envelope_layers(
     site: LayerSite, kind: str, index: int
 ) -> dict[str, list[float]] | None:
-    """Return the ``thermal_layers`` the envelope gives for one roof or wall."""
-    slabs = _slabs(site, _facet_construction(site, kind, index))
+    """Return the ``thermal_layers`` the envelope gives for one roof or wall.
+
+    ``None`` where it gives no construction, or one that cannot be computed with.
+    """
+    slabs = _slabs(facet_construction(site, kind, index))
     if slabs is None:
         return None
-    columns = zip(*five_sublayers(slabs), strict=True)
+    try:
+        sublayers = five_sublayers(slabs)
+    except ArithmeticError:  # numbers of absurd size
+        return None
+    if not all(_usable(value) for slab in sublayers for value in slab):
+        return None
+    columns = zip(*sublayers, strict=True)
     return {
         field: list(values)
         for field, values in zip(THERMAL_LAYER_FIELDS, columns, strict=True)
     }
-
-
-def envelope_answers_for(site: LayerSite, kind: str, index: int) -> bool:
-    """Whether ``thermal_layers`` of one roof or wall may be missing.
-
-    That is so where the envelope gives the construction, also with a value that is
-    refused: then the error at that value is the one to act on.
-    """
-    layers = _facet_construction(site, kind, index)
-    return layers is not None and (
-        _refused(site, layers) or _slabs(site, layers) is not None
-    )
 
 
 def _differs(site: LayerSite, facet: Mapping[str, Any], used: dict[str, list]) -> bool:

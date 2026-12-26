@@ -488,7 +488,7 @@ def _thermal_findings(context, site):
     yield from checks.temperatures(inputs, needed, usable, ehc=method == 5)
 
     def from_envelope(kind, index):
-        return envelope.envelope_answers_for(inputs, kind, index)
+        return envelope.facet_construction(inputs, kind, index) is not None
 
     yield from checks.facet_materials(inputs, needed)
     for issue in (

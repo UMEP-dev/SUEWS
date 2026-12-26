@@ -21,7 +21,7 @@ from ...core.model import (
     REQUIRED_STEBBS_SWITCHES,
 )
 from ...core.type import NULL_REJECTED_FIELDS, RefValue
-from ..rules.envelope_kernels import envelope_answers_for
+from ..rules.envelope_kernels import facet_construction
 from ..rules.spartacus_ehc_kernels import LayerSite, layer_count_code, valid_count
 from ..rules.typed_view import model_integer
 from ..problem_codes import FIELD_MISSING, LAYER_INPUT, LAYER_LENGTH, LAYER_LIMIT
@@ -488,7 +488,7 @@ def _given_by_envelope(full_path: str, view: dict) -> bool:
     if not isinstance(properties, Mapping):
         return False
     inputs = LayerSite(index, "", properties, None, strict=False)
-    return envelope_answers_for(inputs, kind, number)
+    return facet_construction(inputs, kind, number) is not None
 
 
 def _presence_value_missing(value: object) -> bool:

@@ -391,6 +391,11 @@ def _live_model_field_unread(root: BaseModel, full_path: str) -> bool:
     return graph.is_read(root, full_path) is False
 
 
+#: Blocks that may be null where the run reads them but does not require them.
+#: Any other block is needed to write the configuration out.
+_DISPENSABLE_BLOCKS = frozenset({"sites.*.properties.building_archetype"})
+
+
 def _live_model_block_dispensable(root: BaseModel, full_path: str) -> bool:
     """Return True when the run reads the block at *full_path* but can do without it.
 
@@ -399,7 +404,7 @@ def _live_model_block_dispensable(root: BaseModel, full_path: str) -> bool:
     from .read_conditions import compile_activation_graph, pattern_of  # noqa: PLC0415
 
     graph = compile_activation_graph()
-    if pattern_of(full_path) not in graph.nodes:
+    if pattern_of(full_path) not in _DISPENSABLE_BLOCKS:
         return False
     return graph.is_required(root, full_path) is False
 

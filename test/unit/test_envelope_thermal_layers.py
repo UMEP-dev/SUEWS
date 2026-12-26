@@ -258,18 +258,45 @@ def test_a_wrong_construction_is_the_only_error(wall) -> None:
     assert all(place.startswith(f"{PLACE}.wall") for place in places), places
 
 
-def test_layers_too_large_to_use_are_not_accepted() -> None:
-    """Each number is allowed, but density times heat capacity has no value."""
-    huge = {**_layer(WOOL), "density": 1e200, "specific_heat_capacity": 1e200}
-    changes = {
+@pytest.mark.parametrize("left_out", [True, False])
+@pytest.mark.parametrize(
+    "wall",
+    [
+        [{**_layer(WOOL), "density": 1e200, "specific_heat_capacity": 1e200}],
+        [{**_layer(WOOL), "thickness": 1e300, "conductivity": 1e-300}] * 8,
+    ],
+    ids=["heat capacity", "resistance"],
+)
+def test_a_wall_too_extreme_to_compute_stops_the_run(wall, left_out) -> None:
+    """Each number is allowed, but nothing can be computed with them together."""
+    lists = {f"{LAYERS}.walls[{number}].thermal_layers": ... for number in range(3)}
+    document = sample_with({
         **SOLVED,
-        PLACE: {"wall": [huge]},
-        **{f"{LAYERS}.walls[{number}].thermal_layers": ... for number in range(3)},
-    }
+        PLACE: {"wall": wall},
+        **(lists if left_out else {}),
+    })
 
-    report = validate_config(sample_with(changes), mode="public", forcing="off")
+    report = validate_config(document, mode="public", forcing="off")
 
-    assert not report.is_valid
+    assert {i.yaml_path for i in report.errors} == {f"{PLACE}.wall"}
+    with pytest.raises(ValueError, match=r"walls\[0\], walls\[1\], walls\[2\]"):
+        resolve_for_export(SUEWSConfig.from_dict(document))
+
+
+@pytest.mark.parametrize("write", [str, lambda number: {"value": number}])
+def test_layers_assigned_as_mappings_are_read_as_from_a_file(write) -> None:
+    """Assigning does not check them, so the run meets text and value mappings."""
+    config = SUEWSConfig.from_dict(sample_with(SOLVED))
+    envelope = BuildingEnvelope()
+    config.sites[0].properties.building_archetype.envelope = envelope
+    envelope.wall = [
+        {name: write(number) for name, number in _layer(slab).items()}
+        for slab in PAPER_WALLS["B1"]
+    ]
+
+    resolved, _ = resolve_for_export(config)
+
+    assert _used(resolved, "walls") == _expected(*[PAPER_WALLS["B1"]] * 3)
 
 
 def test_a_null_archetype_is_still_accepted() -> None:

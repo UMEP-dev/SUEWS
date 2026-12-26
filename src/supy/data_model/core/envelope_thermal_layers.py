@@ -13,11 +13,16 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from ..validation.required_fields import EHC_STORAGE_HEAT_METHOD, THERMAL_LAYER_FIELDS
-from ..validation.rules.envelope_kernels import ELEMENT_OF, envelope_layers
+from ..validation.rules.envelope_kernels import (
+    ELEMENT_OF,
+    envelope_layers,
+    facet_construction,
+)
 from .resolution import (
     DerivedValue,
     ParameterRelation,
     RelationOutcome,
+    ResolutionConflict,
     ResolutionContext,
 )
 from .surface import ThermalLayers
@@ -46,12 +51,39 @@ def _applies(config: SUEWSConfig) -> bool:
     )
 
 
+def _unusable(
+    index: int, gridid: int | None, kind: str, facets: list[str]
+) -> ResolutionConflict:
+    """Stop the run where the envelope is given and cannot be used."""
+    element = ELEMENT_OF[kind]
+    place = f"sites[{index}].{_ENVELOPE}.{element}"
+    return ResolutionConflict(
+        relation_id=RELATION_ID,
+        rule_id="envelope_facet_layers_agree",
+        code="value.out_of_range",
+        severity="ERROR",
+        site_index=index,
+        site_gridid=gridid,
+        yaml_path=place,
+        related_paths=(),
+        authored_value=None,
+        derived_value=None,
+        message=(
+            f"{place}: no thermal layers can be computed for "
+            f"{', '.join(facets)} from the layers of the {element}. Give each layer "
+            "a thickness, conductivity, density and specific heat capacity of "
+            "ordinary size."
+        ),
+    )
+
+
 def _apply(ctx: ResolutionContext) -> RelationOutcome:
     # Lazy: the catalogue imports the data model.
     from ..validation.catalogue.spartacus_ehc_rules import layer_site
     from ..validation.model_judge import model_context
 
     derived: list[DerivedValue] = []
+    conflicts: list[ResolutionConflict] = []
     view = model_context(ctx.config, ("envelope_facet_layers_agree",)).view
     for site_view in view.sites:
         index, site = site_view.index, ctx.config.sites[site_view.index]
@@ -60,10 +92,12 @@ def _apply(ctx: ResolutionContext) -> RelationOutcome:
         # or one block of layers, can stand for several.
         vertical = site.properties.vertical_layers.model_copy()
         for kind in ELEMENT_OF:
-            facets = list(getattr(vertical, kind) or [])
+            facets, unusable = list(getattr(vertical, kind) or []), []
             for number, facet in enumerate(facets):
                 layers = envelope_layers(inputs, kind, number)
                 if layers is None:
+                    if facet_construction(inputs, kind, number) is not None:
+                        unusable.append(f"{kind}[{number}]")
                     continue
                 place = (
                     f"sites[{index}].properties.vertical_layers.{kind}[{number}]"
@@ -90,8 +124,10 @@ def _apply(ctx: ResolutionContext) -> RelationOutcome:
                     )
             if facets:
                 setattr(vertical, kind, facets)
+            if unusable:
+                conflicts.append(_unusable(index, site.gridiv, kind, unusable))
         site.properties.vertical_layers = vertical
-    return RelationOutcome(derived=tuple(derived))
+    return RelationOutcome(derived=tuple(derived), conflicts=tuple(conflicts))
 
 
 ENVELOPE_FACET_LAYERS = ParameterRelation(

@@ -85,14 +85,6 @@ class ValidationIssue:
                     "value": 5.0,
                     "_comment": "base temperature for senescence (°C)",
                 },
-                "gdd_full": {
-                    "value": 250.0,
-                    "_comment": "growing degree days for full leaf-on (degC d)",
-                },
-                "sdd_full": {
-                    "value": 150.0,
-                    "_comment": "senescence degree days for leaf-off (degC d)",
-                },
             },
             "g_max": {"value": 3.5, "_comment": "surface conductance scaling coefficient (dimensionless)"},
             "g_k": {"value": 200.0, "_comment": "solar radiation coefficient"},
@@ -113,14 +105,6 @@ class ValidationIssue:
             "base_temperature_senescence": {
                 "value": 5.0,
                 "_comment": "base temperature for senescence (°C)",
-            },
-            "gdd_full": {
-                "value": 250.0,
-                "_comment": "growing degree days for full leaf-on (degC d)",
-            },
-            "sdd_full": {
-                "value": 150.0,
-                "_comment": "senescence degree days for leaf-off (degC d)",
             },
             "fai_evergreen_tree": {
                 "value": 0.5,

@@ -145,13 +145,6 @@ REJECT_NULL_ONLY = [
         f"{LC}.grass.irrigation_fraction",
         "land_cover.grass.irrigation_fraction",
     ),
-    # The engine bridge requires the fraction on every surface, water included.
-    (
-        "irr-fraction-water",
-        IRRIGATION,
-        f"{LC}.water.irrigation_fraction",
-        "land_cover.water.irrigation_fraction",
-    ),
 ]
 
 # (case id, anchor, physics, path) -- the selected scheme does not read the field.
@@ -225,6 +218,11 @@ def test_inactive_scheme_accepts_missing_value(anchors, anchor, physics, path, v
     [
         (OBSERVED, "grass", "irrigation_fraction", []),
         (BASELINE, "grass", "irrigation_fraction", ["irrigation_engine_inputs_present"]),
+        # Only vegetation is irrigated.
+        (IRRIGATION, "paved", "irrigation_fraction", []),
+        (IRRIGATION, "bldgs", "irrigation_fraction", []),
+        (IRRIGATION, "bsoil", "irrigation_fraction", []),
+        (IRRIGATION, "water", "irrigation_fraction", []),
         (SNOW, "water", "snowpack_limit", []),
         (SNOW, "grass", "snowpack_limit", ["snow_engine_inputs_present"]),
         # The exchange of water between soils does not run with snow on.

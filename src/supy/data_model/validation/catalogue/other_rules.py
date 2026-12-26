@@ -340,10 +340,10 @@ def scan_surface(surface_props, surface_type, *, physics=None, soil_included=Tru
             if key in skip or key in ("sfr", "ref"):
                 continue
             if (
-                prefix == ""
+                prefix in {"", "lai"}
                 and classify_entry(value).state == "null"
                 and (
-                    key == "soil_density"
+                    key in {"soil_density", "gdd_full", "sdd_full"}
                     or (
                         surface_type == "water"
                         and key

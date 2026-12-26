@@ -191,7 +191,12 @@ def _irrigation_fraction(key: str) -> list[Case]:
     for surf in LAND_COVER[cls]:
         cases += [
             Case(
-                key, f"{surf}, modelled water use", BASE, None, _lc(surf, field), True
+                key,
+                f"{surf}, modelled water use",
+                BASE,
+                None,
+                _lc(surf, field),
+                surf in {"evetr", "dectr", "grass"},
             ),
             Case(
                 key,
@@ -222,6 +227,8 @@ def _unread_at_position(key: str) -> list[Case]:
     cls, field = key.split(".")
     if field == "snowpack_limit":
         return [Case(key, "water, snow on", SNOW, None, _lc("water", field), False)]
+    if field == "irrigation_fraction":
+        return _irrigation_fraction(key)
     if cls == "SnowParams":
         path = ("sites", 0, "properties", "snow", field)
         return [

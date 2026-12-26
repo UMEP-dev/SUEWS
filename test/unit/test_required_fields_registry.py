@@ -177,14 +177,6 @@ EXPECTED_TABLES = {
             "Senescence base temperature is required for active vegetation",
             "Add the base temperature for senescence degree day accumulation",
         ),
-        "gdd_full": (
-            "Growing degree days for full LAI are required for active vegetation",
-            "Add the growing degree day threshold for full leaf-on conditions",
-        ),
-        "sdd_full": (
-            "Senescence degree days are required for active vegetation",
-            "Add the senescence degree day threshold for leaf-off conditions",
-        ),
     },
     "CONDUCTANCE_REQUIRED": {
         "g_max": (
@@ -341,7 +333,7 @@ def test_every_physics_rule_field_has_a_documented_condition() -> None:
 @pytest.mark.parametrize(
     ("model_name", "field", "option"),
     [
-        ("LAIParams", "gdd_full", "``model.physics.laimethod``"),
+        ("LAIParams", "base_temperature", "``model.physics.laimethod``"),
         ("LAIPowerCoefficients", "growth_gdd", "``model.physics.laimethod``"),
         ("VegetatedSurfaceProperties", "alpha_bio_co2", "``model.physics.emissions``"),
         ("EvetrProperties", "resp_a", "``model.physics.emissions``"),

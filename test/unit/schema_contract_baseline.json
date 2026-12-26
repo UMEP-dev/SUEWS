@@ -20,7 +20,7 @@
       "reason": "Optional nested sub-model or temporal profile that may be None when its governing physics option is inactive."
     },
     "nullable_irrigation_fraction_gated": {
-      "reason": "Defaulted irrigation fraction read on every land cover when water use is modelled (water_use=0), matching the engine bridge's irrfrac gate; the rule irrigation_engine_inputs_present rejects an explicit null there, and null is accepted under observed water use, which does not read it (gh#2309; witness: test/unit/test_snow_irrigation_param_gating.py and test_schema_contract_nullable_witnesses.py)."
+      "reason": "Defaulted irrigation fraction read on a vegetated surface with sfr > 0 when water use is modelled (water_use=0), matching the engine bridge; the rule irrigation_engine_inputs_present rejects an explicit null there, and null is accepted elsewhere (gh#2309, gh#3363; witness: test/unit/test_snow_irrigation_param_gating.py and test_schema_contract_nullable_witnesses.py)."
     },
     "nullable_snowpack_limit_gated": {
       "reason": "Defaulted snowpack limit read on each non-water surface with sfr > 0 when snow is enabled, matching the engine bridge (snowpack_limit_required); SUEWSConfig._iter_snow_input_issues rejects an explicit null there and null is accepted with snow off (gh#1982, gh#2309; witness: test_snow_irrigation_param_gating.py and test_schema_contract_nullable_witnesses.py)."
@@ -41,7 +41,7 @@
       "reason": "Outdoor air-temperature climate of the site. temperature_air_annual_mean is read by STEBBS, EHC implicit boundaries and suews_update_tsurf_dyohm under every storage-heat method except ordinary OHM 1 and dyohm_building 8; temperature_air_month_mean_diffmax by STEBBS and EHC implicit boundaries. SUEWSConfig rejects an explicit null where consumed, and null is accepted otherwise (#2932; witness: test_unread_values.py and test_schema_contract_nullable_witnesses.py)."
     },
     "nullable_unread_at_position": {
-      "reason": "Field the kernel never reads at this position, so null is accepted under every scheme: snow ohm_threshold_* (the engine bridge's apply_snow_ohm_overrides never requires them; snow storage heat reads only the winter_wet coefficients), ohm_threshold_wet_dry on paved, buildings and water (OHM_coef_surface reads it only on soil-wetness surfaces), and the water surface's snowpack_limit (neither the snow scheme nor the bridge reads it) (gh#2309; witness: test_schema_contract_nullable_witnesses.py)."
+      "reason": "Field the kernel never reads at this position, so null is accepted under every scheme: snow ohm_threshold_* (the engine bridge's apply_snow_ohm_overrides never requires them; snow storage heat reads only the winter_wet coefficients), ohm_threshold_wet_dry on paved, buildings and water (OHM_coef_surface reads it only on soil-wetness surfaces), the water surface's snowpack_limit (neither the snow scheme nor the bridge reads it), and irrigation_fraction on paved, buildings, bare soil and water (only vegetation gets a daily water budget) (gh#2309, gh#3363; witness: test_schema_contract_nullable_witnesses.py)."
     },
     "nullable_day_profile_gated": {
       "reason": "Anthropogenic DayProfile scalar (working_day, holiday) read under the emissions methods that consume each profile (apply_anthro_emis_overrides in the engine bridge: baset_cooling/baset_heating under every method; qf0_beu/popdensdaytime except 0 and 7; heat-basis fields by units digit; emission_factor_co2_vehicle under CO2 methods >= 11; traffic_rate under detailed units digits 4-6). The rule active_scheme_nulls rejects an explicit null where read, and null is accepted elsewhere (gh#2309, gh#2490; witness: test_profile_slot_null_gating.py and test_schema_contract_nullable_witnesses.py)."
@@ -145,11 +145,11 @@
       "ArchetypeProperties.transmissivity_wall_external": "nullable_stebbs_archetype_gated",
       "ArchetypeProperties.transmissivity_window_external": "nullable_stebbs_archetype_gated",
       "ArchetypeProperties.volume_hot_water_tank": "nullable_stebbs_archetype_gated",
-      "BldgsProperties.irrigation_fraction": "nullable_irrigation_fraction_gated",
+      "BldgsProperties.irrigation_fraction": "nullable_unread_at_position",
       "BldgsProperties.ohm_threshold_summer_winter": "nullable_ohm_thresholds_gated",
       "BldgsProperties.ohm_threshold_wet_dry": "nullable_unread_at_position",
       "BldgsProperties.snowpack_limit": "nullable_snowpack_limit_gated",
-      "BsoilProperties.irrigation_fraction": "nullable_irrigation_fraction_gated",
+      "BsoilProperties.irrigation_fraction": "nullable_unread_at_position",
       "BsoilProperties.ohm_threshold_summer_winter": "nullable_ohm_thresholds_gated",
       "BsoilProperties.ohm_threshold_wet_dry": "nullable_ohm_thresholds_gated",
       "BsoilProperties.snowpack_limit": "nullable_snowpack_limit_gated",
@@ -223,11 +223,11 @@
       "InitialStateWater.snowpack": "nullable_facet_snow_state",
       "InitialStateWater.snowwater": "nullable_facet_snow_state",
       "InitialStateWater.tin": "nullable_initial_temperature_gated",
-      "NonVegetatedSurfaceProperties.irrigation_fraction": "nullable_irrigation_fraction_gated",
+      "NonVegetatedSurfaceProperties.irrigation_fraction": "nullable_unread_at_position",
       "NonVegetatedSurfaceProperties.ohm_threshold_summer_winter": "nullable_ohm_thresholds_gated",
       "NonVegetatedSurfaceProperties.ohm_threshold_wet_dry": "nullable_ohm_thresholds_gated",
       "NonVegetatedSurfaceProperties.snowpack_limit": "nullable_snowpack_limit_gated",
-      "PavedProperties.irrigation_fraction": "nullable_irrigation_fraction_gated",
+      "PavedProperties.irrigation_fraction": "nullable_unread_at_position",
       "PavedProperties.ohm_threshold_summer_winter": "nullable_ohm_thresholds_gated",
       "PavedProperties.ohm_threshold_wet_dry": "nullable_unread_at_position",
       "PavedProperties.snowpack_limit": "nullable_snowpack_limit_gated",
@@ -304,7 +304,7 @@
       "VegetatedSurfaceProperties.ohm_threshold_summer_winter": "nullable_ohm_thresholds_gated",
       "VegetatedSurfaceProperties.ohm_threshold_wet_dry": "nullable_ohm_thresholds_gated",
       "VegetatedSurfaceProperties.snowpack_limit": "nullable_snowpack_limit_gated",
-      "WaterProperties.irrigation_fraction": "nullable_irrigation_fraction_gated",
+      "WaterProperties.irrigation_fraction": "nullable_unread_at_position",
       "WaterProperties.ohm_threshold_summer_winter": "nullable_ohm_thresholds_gated",
       "WaterProperties.ohm_threshold_wet_dry": "nullable_unread_at_position",
       "WaterProperties.snowpack_limit": "nullable_unread_at_position"

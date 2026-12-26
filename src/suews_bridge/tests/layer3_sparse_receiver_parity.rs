@@ -367,7 +367,7 @@ fn test_sparse_asymmetric_ohm_receiver_parity() {
     for key in [
         "base_temperature",
         "base_temperature_senescence",
-        "gdd_full",
+        "gdd_full", // No routine of the kernel reads the two season totals (gh#3363).
         "sdd_full",
         "lai_max",
         "lai_power",
@@ -388,6 +388,12 @@ fn test_sparse_asymmetric_ohm_receiver_parity() {
         let dectr = mapping_at_mut(site_mut, &["properties", "land_cover", "dectr"]);
         set_wrapped_f64(dectr, "fai_deciduous_tree", 0.05);
         set_wrapped_f64(dectr, "height_deciduous_tree", 9.0);
+        if matches!(key, "gdd_full" | "sdd_full") {
+            load_run_config_from_value(&mut missing_lai).unwrap_or_else(|err| {
+                panic!("omitted dectr.lai.{key} must load, with an area too: {err}")
+            });
+            continue;
+        }
         let err = load_run_config_from_value(&mut missing_lai).expect_err(&format!(
             "omitted dectr.lai.{key} must be rejected on a surface with an area"
         ));

@@ -24,13 +24,7 @@ WATER_DRAIN = f"{SITE}.land_cover.water.storage_drain_params"
 GRASS_DRAIN = f"{SITE}.land_cover.grass.storage_drain_params"
 METABOLISM = f"{SITE}.anthropogenic_emissions.co2.emission_heat_metabolism_min"
 SOIL = ("soil_depth", "soil_store_capacity", "saturated_hydraulic_conductivity")
-LAI = (
-    "lai_max",
-    "base_temperature",
-    "base_temperature_senescence",
-    "gdd_full",
-    "sdd_full",
-)
+LAI = ("lai_max", "base_temperature", "base_temperature_senescence")
 BARE_SITE = {
     "lat": 51.5,
     "lng": -0.1,
@@ -57,13 +51,19 @@ QUIET = {
         f"{GRASS_DRAIN}.store_max.value": 2.0,
         f"{GRASS_DRAIN}.store_cap": ...,
     },
+    "growing-season totals": {
+        f"{SITE}.land_cover.grass.lai.gdd_full": None,
+        f"{SITE}.land_cover.grass.lai.sdd_full": {"value": None},
+        f"{SITE}.land_cover.dectr.lai.gdd_full": ...,
+        f"{SITE}.land_cover.dectr.lai.sdd_full": ...,
+    },
     "8 other schemes": {
         "model.physics.leaf_area_index": "observed",
         "model.physics.frontal_area_index": "modelled",
         "model.physics.storage_heat": "observed",
         "model.physics.emissions": "observed",
         f"{SITE}.land_cover.dectr.fai_deciduous_tree": None,
-        f"{SITE}.land_cover.grass.lai.gdd_full": None,
+        f"{SITE}.land_cover.grass.lai.base_temperature": None,
         f"{SITE}.land_cover.water.ohm_coef": None,
         METABOLISM: None,
     },
@@ -197,7 +197,7 @@ COUNTER_EXAMPLES = {
             f"{COVER}.evetr.height_evergreen_tree": None,
             f"{COVER}.evetr.fai_evergreen_tree": None,
             f"{COVER}.evetr.lai.lai_max": None,
-            f"{COVER}.evetr.lai.gdd_full": NULL,
+            f"{COVER}.evetr.lai.base_temperature": NULL,
             f"{COVER}.bsoil.soil_store_capacity": None,
             f"{COVER}.water.soil_depth": None,
             f"{COVER}.water.saturated_hydraulic_conductivity": None,
@@ -210,8 +210,6 @@ COUNTER_EXAMPLES = {
             f"{COVER}.dectr.lai": ...,
             f"{COVER}.grass.lai.base_temperature": None,
             f"{COVER}.grass.lai.base_temperature_senescence": NULL,
-            f"{COVER}.grass.lai.gdd_full": None,
-            f"{COVER}.grass.lai.sdd_full": ...,
         },
         {
             "surface_inputs_present": [
@@ -533,10 +531,10 @@ def test_beside_a_field_that_may_decide_a_null_is_an_error_and_a_gap_is_not(
         }
 
     grass = f"{COVER}.grass.lai"
-    some = {f"{grass}.lai_max": ..., f"{grass}.gdd_full": None}
+    some = {f"{grass}.lai_max": ..., f"{grass}.base_temperature": None}
     assert named({HEIGHT: ...}) == set()
     assert named({HEIGHT: None}) == {HEIGHT}
-    assert named(some) == {f"{grass}.gdd_full"}
+    assert named(some) == {f"{grass}.base_temperature"}
     # A block without any value is one finding, also where only some are null.
     assert named({f"{grass}.{field}": None for field in LAI} | some) == {grass}
 
@@ -691,7 +689,10 @@ NULLS = {
         "land_cover.dectr.sfr",
     ),
     "land_cover.grass.lai.lai_max": ("land_cover.grass.sfr",),
-    "land_cover.dectr.lai.gdd_full": ("leaf_area_index", "land_cover.dectr.sfr"),
+    "land_cover.dectr.lai.base_temperature": (
+        "leaf_area_index",
+        "land_cover.dectr.sfr",
+    ),
     "land_cover.water.ohm_coef.summer_dry.a1": (
         "storage_heat",
         "land_cover.water.sfr",

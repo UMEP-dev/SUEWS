@@ -139,16 +139,6 @@ def test_loading_notes_a_leaf_area_that_starts_above_its_maximum():
         assert "lai_min (5.0) must be <= lai_max (3.0)" in note
 
 
-def test_loading_notes_a_base_temperature_above_the_growing_degree_days():
-    lai = f"{_LAND_COVER}.dectr.lai"
-    (note,) = _lai_notes({
-        f"{lai}.base_temperature": {"value": 15.0},
-        f"{lai}.gdd_full": {"value": 10.0},
-    })
-    assert "dectr" in note
-    assert "base_temperature (15.0) must be <= gddfull (10.0)" in note
-
-
 def test_loading_notes_nothing_about_leaf_areas_in_order_or_not_given():
     assert _lai_notes({}) == []
     config = SUEWSConfig.from_dict(sample_with({}))
@@ -3766,8 +3756,9 @@ class TestSparseYmlCriticalMissing:
         # LAI phenology fields on active vegetated surfaces (Tier 2).
         assert "lai_max" in message
         assert "base_temperature" in message
-        assert "gdd_full" in message
-        assert "sdd_full" in message
+        # The model reads neither of these totals.
+        assert "gdd_full" not in message
+        assert "sdd_full" not in message
 
     def test_sample_config_still_loads(self):
         """Packaged sample config is complete and must not trigger the new check."""

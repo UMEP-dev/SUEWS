@@ -788,10 +788,10 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - never
      - -
      - -
-   * - ``<surface>.irrigation_fraction``
+   * - ``{paved,bldgs,bsoil,water}.irrigation_fraction``
      - number
-     - water_use is modelled
-     - :ref:`Usable irrigation inputs <validation-rule-irrigation-engine-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
+     - never
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
      - -
    * - ``{paved,bldgs,bsoil,water}.alb``
      - number: ``>= 0`` and ``<= 1``
@@ -1003,6 +1003,11 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - own sfr > 0
      - :ref:`Water routing between surfaces <validation-rule-water-distribution-routing>`
      - :ref:`Water routing between surfaces <validation-rule-water-distribution-routing>`
+   * - ``{evetr,dectr,grass}.irrigation_fraction``
+     - number
+     - water_use is modelled, and own sfr > 0
+     - :ref:`Usable irrigation inputs <validation-rule-irrigation-engine-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
+     - -
    * - ``{evetr,dectr,grass}.alb_min``
      - number: ``>= 0`` and ``<= 1``
      - always
@@ -1072,12 +1077,12 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - number
      - always
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
-     - :ref:`Consistent LAI parameters <validation-rule-land-cover-parameters-present>`
+     - -
    * - ``{evetr,dectr,grass}.lai.gdd_full``
      - number
-     - always
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
-     - :ref:`Consistent LAI parameters <validation-rule-land-cover-parameters-present>`
+     - never
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
+     - -
    * - ``{evetr,dectr,grass}.lai.base_temperature_senescence``
      - number
      - always
@@ -1085,8 +1090,8 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - -
    * - ``{evetr,dectr,grass}.lai.sdd_full``
      - number
-     - always
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
+     - never
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
      - -
    * - ``{evetr,grass}.lai.lai_min``
      - number: ``>= 0`` and ``<= 20``

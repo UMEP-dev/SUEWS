@@ -392,7 +392,7 @@
         "observed_and_dyohm"
       ],
       "path_patterns": [
-        "properties.land_cover.*.lai.(base_temperature|base_temperature_senescence|gdd_full|sdd_full|lai_power.*)"
+        "properties.land_cover.*.lai.(base_temperature|base_temperature_senescence|lai_power.*)"
       ],
       "mutations": {
         "omit": "dropped",

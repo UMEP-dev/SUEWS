@@ -683,10 +683,8 @@ def check_lai_ranges(
     surface: str,
     lai_min: Any,
     lai_max: Any,
-    base_temperature: Any,
-    gdd_full: Any,
 ) -> list[str]:
-    """Return LAI range warnings: ``lai_min <= lai_max`` and ``base_temperature <= gdd_full``.
+    """Return a warning when ``lai_min`` is above ``lai_max``.
 
     Values that are not finite numbers are not compared.
     """
@@ -694,15 +692,6 @@ def check_lai_ranges(
     if is_finite_number(lai_min) and is_finite_number(lai_max) and lai_min > lai_max:
         messages.append(
             f"{site_name} {surface}: lai_min ({lai_min}) must be <= lai_max ({lai_max})"
-        )
-    if (
-        is_finite_number(base_temperature)
-        and is_finite_number(gdd_full)
-        and base_temperature > gdd_full
-    ):
-        messages.append(
-            f"{site_name} {surface}: base_temperature ({base_temperature}) must "
-            f"be <= gddfull ({gdd_full})"
         )
     return messages
 

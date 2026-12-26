@@ -105,14 +105,6 @@ LAI_CALCULATED_ONLY_REQUIRED: RequirementTable = {
         "Senescence base temperature is required for active vegetation",
         "Add the base temperature for senescence degree day accumulation",
     ),
-    "gdd_full": (
-        "Growing degree days for full LAI are required for active vegetation",
-        "Add the growing degree day threshold for full leaf-on conditions",
-    ),
-    "sdd_full": (
-        "Senescence degree days are required for active vegetation",
-        "Add the senescence degree day threshold for leaf-off conditions",
-    ),
 }
 
 CONDUCTANCE_REQUIRED: RequirementTable = {

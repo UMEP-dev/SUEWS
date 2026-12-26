@@ -547,9 +547,10 @@ Refuse irrigation inputs the engine reads that are null or unusable.
 Under modelled irrigation (``water_use`` modelled and a ``daywat`` flag
 of 1) ``h_maintain`` is needed and ``faut`` must be a finite number in
 [0, 1]; under modelled irrigation or observed water use
-``internalwateruse_h`` is needed; whenever water use is modelled no
-land-cover ``irrigation_fraction`` may be set to null. Wherever it is not
-read, ``faut`` must still not be NaN or infinite.
+``internalwateruse_h`` is needed; whenever water use is modelled the
+``irrigation_fraction`` of vegetation that has an area must not be null (no
+other surface is irrigated). Wherever it is not read, ``faut`` must still
+not be NaN or infinite.
 
 An omitted field takes its model default (``h_maintain`` and
 ``internalwateruse_h`` have none); an inactive placeholder such as
@@ -559,7 +560,7 @@ An omitted field takes its model default (``h_maintain`` and
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.water_use <modelphysics.water_use>`, :input:option:`sites[*].properties.irrigation <siteproperties.irrigation>` (10 settings), :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (7 settings)
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.water_use <modelphysics.water_use>`, :input:option:`sites[*].properties.irrigation <siteproperties.irrigation>` (10 settings), :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (6 settings)
 
 .. _validation-rule-irrigation-weekday-flags:
 

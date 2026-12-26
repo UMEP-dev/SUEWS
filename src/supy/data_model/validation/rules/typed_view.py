@@ -184,8 +184,6 @@ WAVE1_FIELD_KINDS = {
             "drain_coef_2",
             "lai_max",
             "lai_min",
-            "base_temperature",
-            "gdd_full",
             "alb_min",
             "alb_max",
             "alb_id",

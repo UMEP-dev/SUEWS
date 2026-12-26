@@ -867,9 +867,10 @@ class SurfaceProperties(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Irrigation Fraction",
-            "read_when": read_when(is_in(WATER_USE, "modelled")),
-            # The engine asks for it with an area or without.
-            "required_when": always(),
+            # Only vegetation gets a daily budget of water; LandCover says so
+            # for the other surfaces. It is read without a day of irrigation
+            # too: a run that continues in the middle of a day still has a budget.
+            "read_when": read_when([gt(".sfr", 0.0), is_in(WATER_USE, "modelled")]),
         },
     )
     _surface_type: Optional[SurfaceType] = PrivateAttr(default=None)

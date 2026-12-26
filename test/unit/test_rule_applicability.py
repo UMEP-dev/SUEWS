@@ -73,6 +73,7 @@ NEVER_WAIT = {
 WAIT_FOR_ALL_BUT = {
     "forcing_height": {"roughness_sublayer"},
     "forcing_height_above_computed_roughness": {"frontal_area_index"},
+    "irrigation_engine_inputs_present": {"daywat", "water_use"},
     "irrigation_weekday_flags": {"daywat"},
     "macdonald_roughness_length": {"frontal_area_index"},
     "physics_scheme_fields_present": {"ehc_surface_coupling", "ohm_inc_qf"},

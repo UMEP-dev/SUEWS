@@ -874,6 +874,26 @@ def test_phase_b_forcing_height_missing_bldgh_or_sfr(registry):
     assert results[0].status == "WARNING"
     assert "cannot validate" in results[0].message
 
+def test_phase_b_forcing_height_below_recommended_minimum(registry):
+    """The run accepts such a height, so one warning recommends more (gh#3379)."""
+    yaml_data = {
+        "model": {"physics": {}},
+        "sites": [
+            {
+                "name": "LowZSite",
+                "gridiv": 1,
+                "properties": {
+                    "z": {"value": 12.0},
+                    "land_cover": {"bldgs": {"bldgh": {"value": 10.0}, "sfr": {"value": 0.4}}},
+                },
+            }
+        ],
+    }
+    results = registry["forcing_height"](ValidationContext(yaml_data=yaml_data))
+    assert [r.status for r in results] == ["WARNING"]
+    assert "below the recommended minimum (1.5* mean building height = 15.0)" in results[0].message
+
+
 def test_phase_b_forcing_height_above_max(registry):
     yaml_data = {
         "model": {"physics": {"stebbs": {"value": 1}}},
@@ -894,7 +914,7 @@ def test_phase_b_forcing_height_above_max(registry):
     warnings = [r for r in results if r.status == "WARNING"]
     assert not errors
     assert warnings
-    assert any("above the maximum allowed" in w.message for w in warnings)
+    assert any("above the recommended maximum" in w.message for w in warnings)
 
     # Forcing height at or below mean building height remains a blocking ERROR.
     yaml_low = copy.deepcopy(yaml_data)
@@ -3415,6 +3435,15 @@ def test_irrigation_hemisphere_warnings():
 
     results = validate_irrigation_doy(305, 90, -33.9, 2023, "test")
     assert not any(r.status == "WARNING" for r in results)
+
+    # SH: a part of that season that stays inside one year = no warning (gh#3379)
+    for start, end in ((10, 80), (310, 350)):
+        results = validate_irrigation_doy(start, end, -33.9, 2023, "test")
+        assert not any(r.status == "WARNING" for r in results)
+
+    # SH: from one warm season into the next, over the winter = warning
+    results = validate_irrigation_doy(60, 320, -33.9, 2023, "test")
+    assert [r.status for r in results if r.status != "PASS"] == ["WARNING"]
 
     # SH: outside warm season (winter) = warning (also warns about not wrapping)
     results = validate_irrigation_doy(180, 220, -33.9, 2023, "test")

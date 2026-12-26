@@ -108,3 +108,40 @@ def test_two_wrong_values_stay_two_errors():
     other = f"{GRASS}.alb"
     report = validate_config(sample_with({HEIGHT: "x", other: "y"}), forcing="off")
     assert {issue.yaml_path for issue in report.errors} == {HEIGHT, other}
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "path", "code"),
+    [
+        ("ohm", {"include_qf": "maybe"}, ".ohm.include_qf", "scheme.unknown_name"),
+        ("ohm", {"include_qf": None}, ".ohm.include_qf", "field.needed_by_scheme"),
+        ("ohm", {"include": True}, "", "scheme.unknown_name"),
+        ("estm", None, "", "field.needed_by_scheme"),
+    ],
+)
+def test_a_wrong_scheme_block_is_named_where_it_is_wrong(name, value, path, code):
+    """No warning calls the name of a scheme unknown beside the error (gh#3379)."""
+    storage = f"{PHYSICS}.storage_heat"
+    known = {issue.yaml_path for issue in validate_config(sample_with({}), forcing="off").issues}
+    edits = {storage: {name: value}}
+    report = validate_config(sample_with(edits), forcing="off")
+    assert [(issue.yaml_path, issue.code) for issue in report.errors] == [(storage + path, code)]
+    assert {issue.yaml_path for issue in report.issues} - known <= {storage + path}
+
+
+def test_a_missing_option_is_named_as_the_file_writes_it():
+    report = validate_config(sample_with({f"{PHYSICS}.snow": ...}), forcing="off")
+    assert [issue.message.split(" is ")[0] for issue in report.errors] == [
+        "Physics parameter 'snow'"
+    ]
+
+
+def test_a_site_written_as_a_list_is_called_a_list():
+    report = validate_config(sample_with({"sites": [[]]}), forcing="off")
+    assert [issue.message for issue in report.errors] == ["sites[0] must be a mapping, got list."]
+
+
+def test_a_key_beside_a_scheme_block_is_told_where_to_go():
+    value = {"ohm": {"include_qf": True}, "foo": 2}
+    report = validate_config(sample_with({f"{PHYSICS}.storage_heat": value}), forcing="off")
+    assert any("Move the family tag to the top level" in i.message for i in report.errors)

@@ -13,6 +13,7 @@ from typing import Any
 
 from supy.data_model.core.field_names import spellings_of
 
+from .field_errors import InvalidFieldValue
 from .field_names import known_spellings
 
 _MISSING = object()
@@ -395,7 +396,7 @@ def _fold_storage_heat_ohm_block(
     qf_key = qf_keys[0]
     qf_value = ohm_block.pop(qf_key)
     if qf_key == "include_qf":
-        qf_value = _normalise_include_qf(qf_value, class_name)
+        qf_value = _normalise_include_qf(qf_value)
 
     inner_foreign = [key for key in ohm_block if key != "ref"]
     if inner_foreign:
@@ -430,13 +431,16 @@ def include_qf_token(value: Any) -> str | None:
     return None
 
 
-def _normalise_include_qf(value: Any, class_name: str) -> str:
+def _normalise_include_qf(value: Any) -> str:
     token = include_qf_token(value)
     if token is not None:
         return token
-    raise ValueError(
-        f"{class_name}: 'storage_heat.ohm.include_qf' expects a boolean or one of "
-        "'include'/'exclude'."
+    absent = _unwrap_enum_scalar(value) is None
+    raise InvalidFieldValue(
+        "model.physics.storage_heat.ohm.include_qf",
+        "'storage_heat.ohm.include_qf' expects a boolean or one of "
+        "'include'/'exclude'.",
+        code="field.needed_by_scheme" if absent else "scheme.unknown_name",
     )
 
 

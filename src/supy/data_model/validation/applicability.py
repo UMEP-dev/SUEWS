@@ -50,6 +50,7 @@ from ..core.physics_families import (
 from ..core.physics_orthogonal import (
     SpellingClashError,
     coerce_orthogonal_to_flat,
+    fold_storage_heat_ohm_inc_qf,
     storage_heat_qf_paths,
 )
 from ..core.read_when import IRRIGATION_WEEKDAYS
@@ -452,6 +453,18 @@ def _describe_refused_source(
     )
 
 
+def _without_ohm_option(entry: Any) -> Any:
+    """Return *entry* without ``ohm.include_qf``, and name that option if it is wrong."""
+    try:
+        return fold_storage_heat_ohm_inc_qf(
+            {"storage_heat": entry}, "ModelPhysics", legacy_nested=False
+        )["storage_heat"]
+    except InvalidFieldValue:
+        raise
+    except (TypeError, ValueError):  # What is wrong with the scheme is said below.
+        return entry
+
+
 def _check_physics_enum_entry(
     pattern: str,
     leaf: str,
@@ -466,10 +479,13 @@ def _check_physics_enum_entry(
     candidate = raw_entry
     if leaf in PHYSICS_ENUM_FIELDS:
         try:
+            if leaf == "storage_heat":
+                candidate = _without_ohm_option(candidate)
             candidate = coerce_orthogonal_to_flat(leaf, candidate)
             candidate = coerce_nested_to_flat(leaf, candidate)
         except InvalidFieldValue as exc:
-            return InvalidFieldValue(written_path, str(exc), code=exc.code)
+            inner = exc.path.removeprefix(pattern) if leaf == "storage_heat" else ""
+            return InvalidFieldValue(written_path + inner, str(exc), code=exc.code)
         except (TypeError, ValueError) as exc:
             return InvalidFieldValue(
                 written_path,

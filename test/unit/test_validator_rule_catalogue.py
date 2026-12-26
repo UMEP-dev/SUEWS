@@ -3669,7 +3669,6 @@ def test_seasonal_lai_albedo_snowalb_deletion_matches_destructive_metadata() -> 
     assert len(snow_adjustments) == 1
     assert snow_adjustments[0].rule_id == "seasonal_lai_albedo"
     assert snow_adjustments[0].destructive is True
-    assert snow_adjustments[0].requires_consent is True
 
 
 def test_schema_completeness_declares_writes_and_does_not_rename() -> None:

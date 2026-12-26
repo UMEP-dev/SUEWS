@@ -1,8 +1,6 @@
 """Wave 4 tests: pure scientific patch planners and schema-driven Phase A.
 
 Verifies:
-- Phase B scientific suggestion planning performs zero ``deepcopy`` calls and
-  never mutates its input mapping.
 - Phase B ``apply`` mode executes all planned patches in a single pass while
   preserving bare scalar vs ``RefValue`` representation and ``ref`` metadata.
 - Phase A derives missing and extra parameters directly from ``SUEWSConfig``
@@ -63,46 +61,6 @@ def _sample_template() -> dict:
         encoding="utf-8"
     )
     return safe_load_yaml(text)
-
-
-def test_suggest_mode_performs_zero_deepcopy_and_does_not_mutate_input(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Planning Phase B suggestions avoids deep-copying and leaves input untouched."""
-    data = _load_sample_dict()
-    flatten_physics_in_config(data)
-    # Trigger land-cover drift (within tolerance) and disabled-STEBBS nullification.
-    data["sites"][0]["properties"]["land_cover"]["paved"]["sfr"]["value"] = 0.430002
-    data["sites"][0]["properties"]["stebbs"]["temperature_air_indoor_initial"] = {
-        "value": 21.0,
-        "ref": {"DOI": "10.1234/example"},
-    }
-    snapshot = deepcopy(data)
-
-    deepcopy_calls = 0
-    real_deepcopy = deepcopy
-
-    def _forbid_deepcopy(obj, *args, **kwargs):
-        nonlocal deepcopy_calls
-        deepcopy_calls += 1
-        return real_deepcopy(obj, *args, **kwargs)
-
-    monkeypatch.setattr(phase_b, "deepcopy", _forbid_deepcopy)
-    monkeypatch.setattr(
-        phase_b, "get_mean_monthly_air_temperature", lambda lat, lng, month: 12.5
-    )
-    monkeypatch.setattr(
-        phase_b, "get_monthly_air_temperature_diffmax", lambda lat, lng: 14.0
-    )
-    monkeypatch.setattr(
-        phase_b, "get_mean_annual_air_temperature", lambda lat, lng: 11.2
-    )
-
-    suggestions = phase_b.collect_science_suggestions(data, "2012-01-01", 2012)
-
-    assert deepcopy_calls == 0
-    assert data == snapshot
-    assert len(suggestions) > 0
 
 
 def test_apply_mode_single_pass_preserves_bare_refvalue_and_ref_metadata(

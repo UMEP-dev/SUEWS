@@ -8,18 +8,25 @@ a block leaves in it.
 
 from __future__ import annotations
 
-from edited_sample import place, sample_with
+import copy
+from functools import partial
+
+from edited_sample import edit, place, sample_with
 import pytest
 
 from supy.data_model.validation import validate_config
+from supy.data_model.validation.normalise import normalise_config
 from supy.data_model.validation.pipeline.document import ConfigPatch
 from supy.data_model.validation.pipeline.patch_normaliser import PatchConflictError
 from supy.data_model.validation.pipeline.patches import (
     PatchPlan,
     PlannedAdjustment,
     plan_model_dependent_nullification_patches,
+    plan_rcmethod_patches,
+    plan_seasonal_patches,
     plan_setpointmethod_patches,
     plan_soilstore_initialisation_patches,
+    plan_surface_temperature_patches,
 )
 import supy.data_model.validation.pipeline.science_checks as science
 from supy.data_model.validation.pipeline.science_checks import run_fix_recheck_loop
@@ -252,6 +259,288 @@ def test_the_set_points_that_nothing_reads_are_emptied(setpoint, emptied):
     assert _filled(config, ARCHETYPE) - _filled(fixed, ARCHETYPE) == emptied
 
 
+def _changes(old, new, path=""):
+    """What is not the same in two documents: the new value at each path."""
+    if isinstance(old, dict) and isinstance(new, dict):
+        steps = [(f".{key}", old.get(key, ...), new.get(key, ...)) for key in old | new]
+    elif isinstance(old, list) and any(isinstance(item, dict) for item in old):
+        steps = [(f"[{i}]", *both) for i, both in enumerate(zip(old, new, strict=True))]
+    else:
+        return {} if repr(old) == repr(new) else {path.lstrip("."): new}
+    return {
+        place: value
+        for step, *both in steps
+        for place, value in _changes(*both, path + step).items()
+    }
+
+
+ON = {"model.physics.stebbs.enabled": True}
+SHARE = f"{ARCHETYPE}.fraction_heat_capacity"
+SET_POINT = f"{ARCHETYPE}.setpoint_temperature"
+HOURS = f"{ARCHETYPE}.profile_setpoint_temperature"
+PLANTS = "sites[0].properties.land_cover"
+MEASURED = {"desc": "measured"}
+
+# A fix, the settings it is asked about, and every value that it writes. A plain
+# value stays plain, and a wrapped one keeps what stands beside it.
+WRITTEN = {
+    "half of the heat outside": (
+        plan_rcmethod_patches,
+        {
+            **ON,
+            f"{SHARE}_wall_external": 0.3,
+            f"{SHARE}_roof_external": {"value": 0.3, "ref": MEASURED},
+        },
+        {f"{SHARE}_wall_external": 0.5, f"{SHARE}_roof_external.value": 0.5},
+    ),
+    "a share that is not given": (
+        plan_rcmethod_patches,
+        {**ON, f"{SHARE}_wall_external": None, f"{SHARE}_roof_external": ...},
+        {f"{SHARE}_wall_external": 0.5, f"{SHARE}_roof_external": {"value": 0.5}},
+    ),
+    "a share that is read": (
+        plan_rcmethod_patches,
+        {
+            **ON,
+            "model.physics.stebbs.capacitance": "parameterise",
+            f"{SHARE}_wall_external": 0.3,
+        },
+        {},
+    ),
+    "the set points of some hours": (
+        plan_setpointmethod_patches,
+        {
+            **ON,
+            f"{HOURS}_heating_air": {
+                "working_day": {"1": 18.0, "2": {"value": 19.0}, "3": None},
+                "holiday": None,
+            },
+            f"{HOURS}_cooling_air": None,
+        },
+        {
+            f"{HOURS}_heating_air.working_day.1": None,
+            f"{HOURS}_heating_air.working_day.2.value": None,
+        },
+    ),
+    "set points for all hours": (
+        plan_setpointmethod_patches,
+        {
+            **ON,
+            "model.physics.stebbs.setpoint": "scheduled",
+            f"{SET_POINT}_heating_air": 18.0,
+            f"{SET_POINT}_cooling_air": {"value": 25.0, "ref": MEASURED},
+        },
+        {f"{SET_POINT}_heating_air": None, f"{SET_POINT}_cooling_air.value": None},
+    ),
+    "carbon dioxide that is not asked for": (
+        plan_model_dependent_nullification_patches,
+        {
+            **ON,
+            "model.physics.emissions": 0,
+            CO2: {"traffic_rate": {"working_day": 0.5, "holiday": {"value": 0.4}}},
+            f"{PLANTS}.dectr": {"alpha_bio_co2": {"value": 0.8}, "resp_a": [1.0, 2.0]},
+            f"{PLANTS}.evetr": {"theta_bio_co2": 0.9, "sfr": {"value": 0.1}},
+            f"{PLANTS}.grass": {"resp_b": None},
+        },
+        {
+            f"{CO2}.traffic_rate.working_day": None,
+            f"{CO2}.traffic_rate.holiday.value": None,
+            f"{PLANTS}.dectr.alpha_bio_co2.value": None,
+            f"{PLANTS}.dectr.resp_a": [None, None],
+            f"{PLANTS}.evetr.theta_bio_co2": None,
+        },
+    ),
+}
+
+
+@pytest.mark.parametrize("planner,settings,written", WRITTEN.values(), ids=WRITTEN)
+def test_what_a_fix_writes(planner, settings, written):
+    config = sample_with(settings)
+
+    fixed = planner(config).apply_to_dict(config)
+
+    assert _changes(config, fixed) == written
+    assert planner(fixed).patches == []
+
+
+@pytest.mark.parametrize(
+    "evergreen,emptied",
+    [
+        (
+            {"theta_bio_co2": 0.9},
+            "on dectr, evetr (4 related parameters) - land_cover.dectr.alpha_bio_co2, "
+            "land_cover.dectr.resp_a[0], land_cover.dectr.resp_a[1], "
+            "land_cover.evetr.theta_bio_co2",
+        ),
+        (
+            {},
+            "(3 related parameters) - land_cover.dectr.alpha_bio_co2, "
+            "land_cover.dectr.resp_a[0], land_cover.dectr.resp_a[1]",
+        ),
+    ],
+    ids=["two plants", "one plant"],
+)
+def test_a_fix_names_every_value_that_it_empties(evergreen, emptied):
+    _, settings, _ = WRITTEN["carbon dioxide that is not asked for"]
+    config = sample_with({**settings, f"{PLANTS}.evetr": evergreen})
+
+    traffic, plant = plan_model_dependent_nullification_patches(config).adjustments
+
+    assert traffic.parameter == "anthropogenic_emissions.co2"
+    assert traffic.old_value.endswith(
+        "2 related parameters - traffic_rate.working_day, traffic_rate.holiday"
+    )
+    assert plant.parameter == "land_cover.dectr.biogenic_params"
+    assert plant.old_value.endswith(f" present {emptied}")
+
+
+# The latitude and the first day of runs that start in a season, at both ends of it,
+# and what is there then: the leaf area and the albedos between their lowest and
+# highest values, and the albedo of snow where some may lie.
+LEAVES = {
+    "winter": (
+        [(51.5, "11-30"), (51.5, "02-29"), (-35.0, "05-30"), (-35.0, "09-05")],
+        {"dectr.lai_id": 1.0, "dectr.alb_id": 0.12, "grass.alb_id": 0.21},
+    ),
+    "between": (
+        [
+            (latitude, day)
+            for latitude in (51.5, -35.0)
+            for day in ("03-01", "05-29", "09-06", "11-29")
+        ],
+        {"dectr.lai_id": 3.25, "dectr.alb_id": 0.15, "grass.alb_id": 0.195},
+    ),
+    "summer": (
+        [
+            *[(51.5, "05-30"), (51.5, "09-05"), (-35.0, "11-30"), (-35.0, "02-29")],
+            *[(23.0, "01-15"), (-10.0, "07-15")],
+        ],
+        {
+            "dectr.lai_id": 5.5,
+            "dectr.alb_id": 0.18,
+            "grass.alb_id": 0.18,
+            "snowalb": ...,
+        },
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    "latitude,day,given,there",
+    [
+        *(
+            (*start, 0.9, there)
+            for starts, there in LEAVES.values()
+            for start in starts
+        ),
+        # Nothing is given, not even the share of the grass.
+        (51.5, "01-15", None, {"dectr.lai_id": 1.0, "dectr.alb_id": 0.12}),
+        (51.5, "04-15", None, {"dectr.lai_id": 3.25}),
+        (
+            *(51.5, "07-15", None),
+            {"dectr.lai_id": 5.5, "dectr.alb_id": 0.18, "snowalb": ...},
+        ),
+    ],
+)
+def test_the_leaves_and_the_albedo_at_the_start_are_those_of_the_season(
+    latitude, day, given, there
+):
+    start = "sites[0].initial_states"
+    config = sample_with({
+        "sites[0].properties.lat": latitude,
+        f"{PLANTS}.grass.sfr": given,
+        **{f"{start}.{name}": given for name in LEAVES["summer"][1]},
+    })
+
+    plan = plan_seasonal_patches(config, f"2012-{day}", 2012)
+
+    fixed = plan.apply_to_dict(config)
+    assert _changes(*(c["sites"][0]["initial_states"] for c in (config, fixed))) == (
+        pytest.approx(there)
+    )
+
+
+STARTED = [
+    *("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water"),
+    *(f"{facet}[{layer}]" for facet in ("roofs", "walls") for layer in range(3)),
+]
+
+# A climate made up for two places: the mean of October, that of the year, and the
+# range of the months. Nothing is known of other places and months.
+MONTH = {(51.51, -0.12, 10): 11.0, (-35.0, 149.0, 10): 14.0}
+YEAR = {(51.51, -0.12): 10.5, (-35.0, 149.0): 13.5}
+RANGE = {(51.51, -0.12): 12.5, (-35.0, 149.0): 15.5}
+
+
+@pytest.mark.parametrize(
+    "settings,options,not_written",
+    [
+        ({}, {}, []),
+        ({"model.physics.stebbs.enabled": False}, {}, ["properties"]),
+        ({}, {"starting_values": False}, ["initial"]),
+        ({"sites[0].properties.lat": None}, {}, ["sites[0]"]),
+        ({"sites[0].properties.lng": 5.0}, {}, ["sites[0]"]),
+        ({STEBBS: ...}, {}, ["stebbs."]),
+        (
+            {
+                "sites[0].properties.temperature_air_annual_mean": ...,
+                "sites[0].initial_states.paved.tin": ...,
+                "sites[0].initial_states.water.tsfc": ...,
+                "sites[0].initial_states.grass": None,
+                "sites[0].initial_states.roofs": None,
+                "sites[0].initial_states.walls[1].temperature": ...,
+                f"{STEBBS}.temperature_air_outdoor_initial": ...,
+            },
+            {},
+            [
+                *("annual_mean", "paved.tin", "water.tsfc", "grass", "roofs"),
+                *("walls[1].temperature", "outdoor"),
+            ],
+        ),
+    ],
+    ids=[
+        *("all", "STEBBS off", "from a state", "no place", "no climate"),
+        *("no STEBBS values", "not given"),
+    ],
+)
+def test_each_site_has_the_temperatures_of_its_place_and_month(
+    settings, options, not_written
+):
+    config = sample_with({**ON, **settings})
+    config["sites"] += edit(
+        copy.deepcopy(config),
+        {"sites[0].properties.lat": -35.0, "sites[0].properties.lng": 149.0},
+    )["sites"]
+    planner = partial(
+        plan_surface_temperature_patches,
+        start_date="2012-10-05",
+        get_monthly_temp=lambda *place: MONTH.get(place),
+        get_annual_temp=lambda *place: YEAR.get(place),
+        get_diffmax_temp=lambda *place: RANGE.get(place),
+        **options,
+    )
+
+    fixed = planner(config).apply_to_dict(config)
+
+    written = {}
+    for site, month, year, span in ((0, 11.0, 10.5, 12.5), (1, 14.0, 13.5, 15.5)):
+        start, block = f"sites[{site}].initial_states", f"sites[{site}].properties"
+        for name in STARTED:
+            written[f"{start}.{name}.temperature.value"] = [month] * 5
+            written[f"{start}.{name}.tsfc.value"] = month
+            written[f"{start}.{name}.tin.value"] = month
+        for side in ("indoor", "outdoor"):
+            written[f"{block}.stebbs.temperature_air_{side}_initial.value"] = month
+        written[f"{block}.temperature_air_annual_mean.value"] = year
+        written[f"{block}.temperature_air_month_mean_diffmax.value"] = span
+    assert _changes(config, fixed) == {
+        path: value
+        for path, value in written.items()
+        if not any(part in path for part in not_written)
+    }
+    assert planner(fixed).patches == []
+
+
 def test_the_temperatures_at_the_start_are_those_of_the_month():
     """Of the air indoors too, whatever its set points are (#1973)."""
     config = sample_with({
@@ -261,12 +550,8 @@ def test_the_temperatures_at_the_start_are_those_of_the_month():
 
     report = validate_config(config, mode="dev", forcing="off")
 
-    started = [
-        *("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water"),
-        *(f"{facet}[{layer}]" for facet in ("roofs", "walls") for layer in range(3)),
-    ]
     of_the_month = [
-        *(f"sites[0].initial_states.{name}" for name in started),
+        *(f"sites[0].initial_states.{name}" for name in STARTED),
         f"{STEBBS}.temperature_air_indoor_initial",
         f"{STEBBS}.temperature_air_outdoor_initial",
     ]
@@ -434,6 +719,23 @@ def test_only_the_rounding_of_the_shares_is_no_matter_of_choice(mode, changes, r
         (rule, "suggest") for rule in rules
     }
     assert {fix.applied_fix for fix in fixes} == {mode == "apply"}
+
+
+def test_a_proposal_changes_nothing_by_itself():
+    """The checks that follow and the file that is written hold the user's values."""
+    config = normalise_config(
+        sample_with({
+            **MORE,
+            "model.physics.stebbs.setpoint": "constant",
+            f"{ARCHETYPE}.ratio_window_to_wall": 0.0,
+        })
+    ).data
+    before = copy.deepcopy(config)
+
+    proposals = science.collect_science_suggestions(config, "2012-01-01", 2012)
+
+    assert {fix.rule_id for fix in proposals} == {*EIGHT, "land_cover_fraction_fix"}
+    assert config == before
 
 
 def test_a_store_that_is_too_small_for_any_start_is_asked_for():

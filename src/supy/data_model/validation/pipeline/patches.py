@@ -191,11 +191,6 @@ class PlannedAdjustment:
     rule_id: str | None = None
     fix_kind: str = "unique"
 
-    @property
-    def requires_consent(self) -> bool:
-        """Return True when this adjustment changes physics or nulls a whole block."""
-        return self.physics or self.destructive or self.fix_kind == "multiple"
-
 
 def science_write_signature(patch: ConfigPatch) -> tuple:
     """Canonical target and forward write, independent of the display text."""
@@ -642,19 +637,13 @@ class PatchPlan:
         self.adjustments.extend(other.adjustments)
         self._bound_patch_count = len(self.patches)
 
-    def apply_to_dict(
-        self, yaml_data: Mapping[str, Any], *, in_place: bool = False
-    ) -> dict[str, Any]:
-        """Apply all patches to *yaml_data* (returning a single copy unless ``in_place``)."""
-        if not in_place:
-            if self.patches:
-                _assert_no_aliased_containers(yaml_data)
-            copied = _prepare_working_dict(yaml_data)
-            apply_patches_in_place(copied, self.patches)
-            return copied
-        assert isinstance(yaml_data, dict)
-        apply_patches_in_place(yaml_data, self.patches)
-        return yaml_data
+    def apply_to_dict(self, yaml_data: Mapping[str, Any]) -> dict[str, Any]:
+        """Return a copy of *yaml_data* with all patches applied."""
+        if self.patches:
+            _assert_no_aliased_containers(yaml_data)
+        copied = _prepare_working_dict(yaml_data)
+        apply_patches_in_place(copied, self.patches)
+        return copied
 
 
 def collect_nullifiable_paths(

@@ -17,7 +17,6 @@ without duplicating parameter detection or YAML structure validation.
 """
 
 from collections.abc import Callable, Mapping, Sequence
-from copy import deepcopy
 from dataclasses import dataclass, field
 import json
 import math
@@ -43,7 +42,6 @@ from ..core.yaml_helpers import (
 )
 from .document import (
     ConfigPatch,
-    _apply_verified_patches_in_place,
     _assert_no_aliased_containers,
     thaw_copy,
 )
@@ -254,11 +252,6 @@ class ScientificAdjustment:
     rule_id: Optional[str] = None
     fix_kind: str = "unique"
 
-    @property
-    def requires_consent(self) -> bool:
-        """Whether applying this adjustment requires explicit user consent."""
-        return self.physics or self.destructive or self.fix_kind == "multiple"
-
 
 @dataclass
 class ScienceSuggestion:
@@ -301,11 +294,6 @@ class ScienceSuggestion:
                 physics=self.physics,
                 destructive=self.destructive,
             )
-
-    @property
-    def requires_consent(self) -> bool:
-        """Whether applying this suggestion requires explicit user consent."""
-        return self.physics or self.destructive or self.fix_kind == "multiple"
 
     def to_dict(self) -> dict:
         return {
@@ -879,111 +867,6 @@ def _to_scientific_adjustments(
     ]
 
 
-# These adjust_* functions consume their own plan immediately. Replanning
-# here would read the climate data twice for each site. Returned patches
-# retain their evidence for any subsequent replay.
-def adjust_surface_temperatures(
-    yaml_data: dict, start_date: str
-) -> Tuple[dict, List[ScientificAdjustment]]:
-    """Set initial surface temperatures based on location and season (delegates to ``patches``)."""
-    _assert_no_aliased_containers(yaml_data)
-    plan = plan_surface_temperature_patches(
-        yaml_data,
-        start_date,
-        get_monthly_temp=get_mean_monthly_air_temperature,
-        get_diffmax_temp=get_monthly_air_temperature_diffmax,
-        get_annual_temp=get_mean_annual_air_temperature,
-    )
-    _apply_verified_patches_in_place(yaml_data, plan.patches)
-    return yaml_data, _to_scientific_adjustments(plan.adjustments)
-
-
-def adjust_land_cover_fractions(
-    yaml_data: dict,
-) -> Tuple[dict, List[ScientificAdjustment]]:
-    """Auto-fix small floating-point errors in surface fractions (delegates to ``patches``)."""
-    _assert_no_aliased_containers(yaml_data)
-    plan = plan_land_cover_fraction_patches(yaml_data)
-    _apply_verified_patches_in_place(yaml_data, plan.patches)
-    return yaml_data, _to_scientific_adjustments(plan.adjustments)
-
-
-def adjust_model_dependent_nullification(
-    yaml_data: dict,
-) -> Tuple[dict, List[ScientificAdjustment]]:
-    """Nullify parameters for disabled model options (delegates to ``patches``)."""
-    _assert_no_aliased_containers(yaml_data)
-    plan = plan_model_dependent_nullification_patches(yaml_data)
-    _apply_verified_patches_in_place(yaml_data, plan.patches)
-    return yaml_data, _to_scientific_adjustments(plan.adjustments)
-
-
-def adjust_seasonal_parameters(
-    yaml_data: dict, start_date: str, model_year: int
-) -> Tuple[dict, List[ScientificAdjustment]]:
-    """Apply seasonal LAI, snowalb, vegetation albedo, DLS, and timezone patches."""
-    _assert_no_aliased_containers(yaml_data)
-    plan = plan_seasonal_patches(yaml_data, start_date, model_year, dls_cls=DLSCheck)
-    _apply_verified_patches_in_place(yaml_data, plan.patches)
-    return yaml_data, _to_scientific_adjustments(plan.adjustments)
-
-
-def adjust_model_option_rcmethod(
-    yaml_data: dict,
-) -> Tuple[dict, List[ScientificAdjustment]]:
-    """Adjust outer heat-capacity fractions when ``capacitance == 0`` (delegates to ``patches``)."""
-    _assert_no_aliased_containers(yaml_data)
-    plan = plan_rcmethod_patches(yaml_data)
-    _apply_verified_patches_in_place(yaml_data, plan.patches)
-    return yaml_data, _to_scientific_adjustments(plan.adjustments)
-
-
-def adjust_model_option_setpointmethod(
-    yaml_data: dict,
-    *,
-    skip_when_stebbs_off: bool = True,
-) -> Tuple[dict, List[ScientificAdjustment]]:
-    """Nullify unused setpoint scalars or profiles based on ``stebbs.setpoint``."""
-    _assert_no_aliased_containers(yaml_data)
-    plan = plan_setpointmethod_patches(
-        yaml_data, skip_when_stebbs_off=skip_when_stebbs_off
-    )
-    _apply_verified_patches_in_place(yaml_data, plan.patches)
-    return yaml_data, _to_scientific_adjustments(plan.adjustments)
-
-
-def adjust_model_option_stebbsmethod(
-    yaml_data: dict,
-) -> Tuple[dict, List[ScientificAdjustment]]:
-    """Nullify WWR-dependent window or external wall parameters when STEBBS is active."""
-    _assert_no_aliased_containers(yaml_data)
-    plan = plan_stebbsmethod_wwr_patches(yaml_data)
-    _apply_verified_patches_in_place(yaml_data, plan.patches)
-    return yaml_data, _to_scientific_adjustments(plan.adjustments)
-
-
-def adjust_soilstore_initialisation(
-    yaml_data: dict,
-) -> Tuple[dict, List[ScientificAdjustment]]:
-    """Initialise missing or zero non-water ``soilstore_id`` from ``soilstorecap``."""
-    _assert_no_aliased_containers(yaml_data)
-    plan = plan_soilstore_initialisation_patches(yaml_data)
-    _apply_verified_patches_in_place(yaml_data, plan.patches)
-    return yaml_data, _to_scientific_adjustments(plan.adjustments)
-
-
-_DEFAULT_ADJUST_FUNCS = {
-    "adjust_surface_temperatures": adjust_surface_temperatures,
-    "adjust_land_cover_fractions": adjust_land_cover_fractions,
-    "adjust_model_dependent_nullification": adjust_model_dependent_nullification,
-    "adjust_seasonal_parameters": adjust_seasonal_parameters,
-    "adjust_model_option_rcmethod": adjust_model_option_rcmethod,
-    "adjust_model_option_setpointmethod": adjust_model_option_setpointmethod,
-    "adjust_model_option_stebbsmethod": adjust_model_option_stebbsmethod,
-    "adjust_soilstore_initialisation": adjust_soilstore_initialisation,
-}
-
-
 def _canonicalise_for_fingerprint(
     value: Any,
     *,
@@ -1199,7 +1082,7 @@ def run_fix_recheck_loop(
             _record_or_raise_patch_conflicts(conflicts, errors)
             return thaw_copy(yaml_data), []
 
-        next_working = plan.apply_to_dict(working, in_place=False)
+        next_working = plan.apply_to_dict(working)
         next_fp = _fingerprint_or_record_error(next_working, errors)
         if next_fp is None:
             return thaw_copy(yaml_data), []
@@ -1230,7 +1113,7 @@ def run_fix_recheck_loop(
         if residual_conflicts:
             _record_or_raise_patch_conflicts(residual_conflicts, errors)
             return thaw_copy(yaml_data), []
-        probe = residual.apply_to_dict(working, in_place=False)
+        probe = residual.apply_to_dict(working)
         probe_fp = _fingerprint_or_record_error(probe, errors)
         if probe_fp is None:
             return thaw_copy(yaml_data), []
@@ -1262,11 +1145,9 @@ def _plan_all_scientific_patches(
     already_reported_paths: frozenset[str] = frozenset(),
     continued: bool = False,
 ) -> Tuple[Optional[dict], List[ScientificAdjustment]]:
-    """Run all Phase B planners cleanly with optional bounded conflict-checked application.
+    """Plan every scientific adjustment and, with *apply_changes*, apply them.
 
-    Uses pure read-only planners (zero ``deepcopy`` in suggest mode, single copy
-    in apply mode) unless a test has monkeypatched one of the ``adjust_*``
-    symbols on this module, in which case that override runs on an isolated copy.
+    The planners only read *yaml_data*; the changes go into a copy.
     When ``start_date`` is ``None`` (no ``start_time`` and no readable forcing),
     the season-dependent steps are skipped. A run *continued* from a saved
     state does not use the initial states, so the rules that set them are left out.
@@ -1281,7 +1162,6 @@ def _plan_all_scientific_patches(
     )
     steps = [
         (
-            "adjust_surface_temperatures",
             ("initial_state_temperatures",),
             lambda data, **kw: plan_surface_temperature_patches(
                 data,
@@ -1292,25 +1172,15 @@ def _plan_all_scientific_patches(
                 starting_values=not continued,
                 **kw,
             ),
-            (start_date,),
             True,
         ),
+        (("land_cover_fraction_fix",), plan_land_cover_fraction_patches, False),
         (
-            "adjust_land_cover_fractions",
-            ("land_cover_fraction_fix",),
-            plan_land_cover_fraction_patches,
-            (),
-            False,
-        ),
-        (
-            "adjust_model_dependent_nullification",
             ("disabled_scheme_nullification",),
             plan_model_dependent_nullification_patches,
-            (),
             False,
         ),
         (
-            "adjust_seasonal_parameters",
             ("seasonal_lai_albedo", "dls_timezone_fix"),
             lambda data, **kw: plan_seasonal_patches(
                 data,
@@ -1320,45 +1190,24 @@ def _plan_all_scientific_patches(
                 starting_values=not continued,
                 **kw,
             ),
-            (start_date, effective_year),
             True,
         ),
+        (("rcmethod_capacity_fix",), plan_rcmethod_patches, False),
         (
-            "adjust_model_option_rcmethod",
-            ("rcmethod_capacity_fix",),
-            plan_rcmethod_patches,
-            (),
-            False,
-        ),
-        (
-            "adjust_model_option_setpointmethod",
             ("setpoint_cleanup",),
             lambda data, **kw: plan_setpointmethod_patches(
                 data, skip_when_stebbs_off=True, **kw
             ),
-            (),
             False,
         ),
-        (
-            "adjust_model_option_stebbsmethod",
-            ("wwr_wall_window_cleanup",),
-            plan_stebbsmethod_wwr_patches,
-            (),
-            False,
-        ),
-        (
-            "adjust_soilstore_initialisation",
-            ("soilstore_initialisation",),
-            plan_soilstore_initialisation_patches,
-            (),
-            False,
-        ),
+        (("wwr_wall_window_cleanup",), plan_stebbsmethod_wwr_patches, False),
+        (("soilstore_initialisation",), plan_soilstore_initialisation_patches, False),
     ]
 
     if continued:
         steps = [
-            (name, kept, *rest)
-            for name, rule_ids, *rest in steps
+            (kept, *rest)
+            for rule_ids, *rest in steps
             if (kept := tuple(r for r in rule_ids if r not in _STARTING_VALUE_RULES))
         ]
 
@@ -1417,11 +1266,6 @@ def _plan_all_scientific_patches(
                 )
             )
 
-    # Fast pure path when no adjust_* helper was monkeypatched.
-    any_override = any(
-        globals()[name] is not _DEFAULT_ADJUST_FUNCS[name] for name, _, _, _, _ in steps
-    )
-
     planner_catalogue_items = [
         (rid, STATIC_RULE_CATALOGUE[rid]) for rid in PHASE_B_PLANNER_RULE_IDS
     ]
@@ -1451,212 +1295,113 @@ def _plan_all_scientific_patches(
                 blocked_by=blocked_by,
             )
 
-    if not any_override:
-
-        def _build_plan_once(target_data: dict) -> PatchPlan:
-            combined = PatchPlan()
-            index = SiteIdentityIndex(target_data)
-            decisions: dict[str, Any] = {}
-            invalid_fields: dict[str, InvalidFieldValue] = {}
-            if isinstance(target_data, Mapping):
-                decisions, invalid_fields = decide_catalogue_applicability(
-                    planner_catalogue_items,
-                    target_data,
-                    written_paths=written_paths,
-                    has_start_date=has_start,
-                    start_date_rules=_START_DATE_PLANNER_RULES,
-                )
-            for step_name, step_rule_ids, planner, _extra_args, needs_start in steps:
-                primary_rid = step_rule_ids[0]
-                if decisions:
-                    any_applies = False
-                    for rid in step_rule_ids:
-                        decision = decisions[rid]
-                        if decision.value == "unknown":
-                            _record_step_blocked((rid,), decision.blocked_by)
-                        elif decision.value == "does_not_apply":
-                            if rid in _START_DATE_PLANNER_RULES and not has_start:
-                                step_records.setdefault(
-                                    rid,
-                                    RuleEvaluationRecord(
-                                        rule_id=rid,
-                                        status="blocked",
-                                        reason="deferred_input",
-                                    ),
-                                )
-                            else:
-                                step_records.setdefault(
-                                    rid,
-                                    RuleEvaluationRecord(
-                                        rule_id=rid,
-                                        status="not_applicable",
-                                        reason="inapplicable_physics",
-                                    ),
-                                )
+    def _build_plan_once(target_data: dict) -> PatchPlan:
+        combined = PatchPlan()
+        index = SiteIdentityIndex(target_data)
+        decisions: dict[str, Any] = {}
+        invalid_fields: dict[str, InvalidFieldValue] = {}
+        if isinstance(target_data, Mapping):
+            decisions, invalid_fields = decide_catalogue_applicability(
+                planner_catalogue_items,
+                target_data,
+                written_paths=written_paths,
+                has_start_date=has_start,
+                start_date_rules=_START_DATE_PLANNER_RULES,
+            )
+        for step_rule_ids, planner, needs_start in steps:
+            primary_rid = step_rule_ids[0]
+            if decisions:
+                any_applies = False
+                for rid in step_rule_ids:
+                    decision = decisions[rid]
+                    if decision.value == "unknown":
+                        _record_step_blocked((rid,), decision.blocked_by)
+                    elif decision.value == "does_not_apply":
+                        if rid in _START_DATE_PLANNER_RULES and not has_start:
+                            step_records.setdefault(
+                                rid,
+                                RuleEvaluationRecord(
+                                    rule_id=rid,
+                                    status="blocked",
+                                    reason="deferred_input",
+                                ),
+                            )
                         else:
-                            any_applies = True
-                    if not any_applies:
-                        continue
-                elif needs_start and not has_start:
-                    for rid in step_rule_ids:
-                        step_records.setdefault(
-                            rid,
-                            RuleEvaluationRecord(
-                                rule_id=rid,
-                                status="blocked",
-                                reason="deferred_input",
-                            ),
-                        )
-                    continue
-                try:
-                    step_plan = planner(target_data, _identities=index)
-                except InvalidFieldValue as exc:
-                    invalid_fields.setdefault(exc.path, exc)
-                    _record_step_blocked(step_rule_ids, (exc.path,))
-                    continue
-                except Exception as exc:
-                    if errors is None:
-                        raise
-                    logger_supy.debug(
-                        "Phase B adjustment %s (%s) failed",
-                        step_name,
-                        primary_rid,
-                        exc_info=True,
-                    )
-                    errors.append(
-                        rule_crash_result(
-                            f"adjustment '{primary_rid}'", primary_rid, exc
-                        )
-                    )
-                    for rid in step_rule_ids:
-                        step_records[rid] = RuleEvaluationRecord(
-                            rule_id=rid,
-                            status="incomplete",
-                            error=f"{type(exc).__name__}: {exc}",
-                        )
-                    continue
-                combined.extend(step_plan)
-                _record_completed_step(step_rule_ids, step_plan.adjustments)
-            _emit_invalid_fields(invalid_fields)
-            if accepted is not None:
-                chosen = PatchPlan()
-                for adj in combined.adjustments:
-                    if _accept_name(adj.patches) in accepted:
-                        chosen.extend(PatchPlan(list(adj.patches), [adj]))
-                return chosen
-            return combined
-
-        if not apply_changes:
-            combined = _build_plan_once(yaml_data)
-            _finalise_records()
-            return None, _to_scientific_adjustments(combined.adjustments)
-
-        try:
-            updated, applied = run_fix_recheck_loop(
-                yaml_data,
-                _build_plan_once,
-                max_rounds=DEFAULT_MAX_FIX_RECHECK_ROUNDS,
-                errors=errors,
-            )
-            _finalise_records()
-            return updated, applied
-        except Exception as exc:
-            if errors is None:
-                raise
-            logger_supy.debug("Phase B patch application failed", exc_info=True)
-            errors.append(rule_crash_result("patch application", "apply_patches", exc))
-            _finalise_records()
-            return thaw_copy(yaml_data), []
-
-    # Fallback path preserving test monkeypatches on phase_b.adjust_* with rollback.
-    updated_data = thaw_copy(yaml_data)
-    adjustments: List[ScientificAdjustment] = []
-    fallback_decisions: dict[str, Any] = {}
-    fallback_invalid: dict[str, InvalidFieldValue] = {}
-    if isinstance(updated_data, Mapping):
-        fallback_decisions, fallback_invalid = decide_catalogue_applicability(
-            planner_catalogue_items,
-            updated_data,
-            written_paths=written_paths,
-            has_start_date=has_start,
-            start_date_rules=_START_DATE_PLANNER_RULES,
-        )
-    for step_name, step_rule_ids, _planner, extra_args, needs_start in steps:
-        primary_rid = step_rule_ids[0]
-        if fallback_decisions:
-            any_applies = False
-            for rid in step_rule_ids:
-                decision = fallback_decisions[rid]
-                if decision.value == "unknown":
-                    _record_step_blocked((rid,), decision.blocked_by)
-                elif decision.value == "does_not_apply":
-                    if rid in _START_DATE_PLANNER_RULES and not has_start:
-                        step_records.setdefault(
-                            rid,
-                            RuleEvaluationRecord(
-                                rule_id=rid,
-                                status="blocked",
-                                reason="deferred_input",
-                            ),
-                        )
+                            step_records.setdefault(
+                                rid,
+                                RuleEvaluationRecord(
+                                    rule_id=rid,
+                                    status="not_applicable",
+                                    reason="inapplicable_physics",
+                                ),
+                            )
                     else:
-                        step_records.setdefault(
-                            rid,
-                            RuleEvaluationRecord(
-                                rule_id=rid,
-                                status="not_applicable",
-                                reason="inapplicable_physics",
-                            ),
-                        )
-                else:
-                    any_applies = True
-            if not any_applies:
+                        any_applies = True
+                if not any_applies:
+                    continue
+            elif needs_start and not has_start:
+                for rid in step_rule_ids:
+                    step_records.setdefault(
+                        rid,
+                        RuleEvaluationRecord(
+                            rule_id=rid,
+                            status="blocked",
+                            reason="deferred_input",
+                        ),
+                    )
                 continue
-        elif needs_start and not has_start:
-            for rid in step_rule_ids:
-                step_records.setdefault(
-                    rid,
-                    RuleEvaluationRecord(
+            try:
+                step_plan = planner(target_data, _identities=index)
+            except InvalidFieldValue as exc:
+                invalid_fields.setdefault(exc.path, exc)
+                _record_step_blocked(step_rule_ids, (exc.path,))
+                continue
+            except Exception as exc:
+                if errors is None:
+                    raise
+                logger_supy.debug("Adjustment %s failed", primary_rid, exc_info=True)
+                errors.append(
+                    rule_crash_result(f"adjustment '{primary_rid}'", primary_rid, exc)
+                )
+                for rid in step_rule_ids:
+                    step_records[rid] = RuleEvaluationRecord(
                         rule_id=rid,
-                        status="blocked",
-                        reason="deferred_input",
-                    ),
-                )
-            continue
-        adjust_func = globals()[step_name]
-        snapshot = deepcopy(updated_data)
-        try:
-            updated_data, adj = adjust_func(updated_data, *extra_args)
-        except InvalidFieldValue as exc:
-            updated_data = snapshot
-            fallback_invalid.setdefault(exc.path, exc)
-            _record_step_blocked(step_rule_ids, (exc.path,))
-            continue
-        except Exception as exc:
-            updated_data = snapshot
-            if errors is None:
-                raise
-            logger_supy.debug(
-                "Phase B adjustment %s (%s) failed",
-                step_name,
-                primary_rid,
-                exc_info=True,
-            )
-            errors.append(
-                rule_crash_result(f"adjustment '{primary_rid}'", primary_rid, exc)
-            )
-            for rid in step_rule_ids:
-                step_records[rid] = RuleEvaluationRecord(
-                    rule_id=rid,
-                    status="incomplete",
-                    error=f"{type(exc).__name__}: {exc}",
-                )
-            continue
-        adjustments.extend(adj)
-        _record_completed_step(step_rule_ids, adj)
-    _emit_invalid_fields(fallback_invalid)
-    _finalise_records()
-    return (updated_data if apply_changes else None), adjustments
+                        status="incomplete",
+                        error=f"{type(exc).__name__}: {exc}",
+                    )
+                continue
+            combined.extend(step_plan)
+            _record_completed_step(step_rule_ids, step_plan.adjustments)
+        _emit_invalid_fields(invalid_fields)
+        if accepted is not None:
+            chosen = PatchPlan()
+            for adj in combined.adjustments:
+                if _accept_name(adj.patches) in accepted:
+                    chosen.extend(PatchPlan(list(adj.patches), [adj]))
+            return chosen
+        return combined
+
+    if not apply_changes:
+        combined = _build_plan_once(yaml_data)
+        _finalise_records()
+        return None, _to_scientific_adjustments(combined.adjustments)
+
+    try:
+        updated, applied = run_fix_recheck_loop(
+            yaml_data,
+            _build_plan_once,
+            max_rounds=DEFAULT_MAX_FIX_RECHECK_ROUNDS,
+            errors=errors,
+        )
+        _finalise_records()
+        return updated, applied
+    except Exception as exc:
+        if errors is None:
+            raise
+        logger_supy.debug("Phase B patch application failed", exc_info=True)
+        errors.append(rule_crash_result("patch application", "apply_patches", exc))
+        _finalise_records()
+        return thaw_copy(yaml_data), []
 
 
 def run_scientific_adjustment_pipeline(

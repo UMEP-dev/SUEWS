@@ -35,6 +35,7 @@ EXPONENTS = tuple(
 Z0M = "z0m_in"
 VEG_TYPE = "lumps.veg_type"
 AREA = "surfacearea"
+HEIGHT = COVER + "bldgs.bldgh"
 
 
 def _sample(changes, *, site=0):
@@ -78,14 +79,15 @@ def _errors(data):
         pytest.param({VEG_TYPE: 2}, id="irrigated-area"),
         pytest.param({AREA: 1}, id="site-area-at-limit"),
         pytest.param({AREA: 10000}, id="site-of-one-hectare"),
+        pytest.param({HEIGHT: 1000, "z": 1750}, id="height-at-limit"),
     ],
 )
 def test_values_within_the_limits_pass(changes):
-    limited = {*FAI, *EXPONENTS, Z0M, VEG_TYPE, AREA}
+    limited = {*FAI, *EXPONENTS, Z0M, VEG_TYPE, AREA, HEIGHT}
     assert limited.isdisjoint(_errors(_sample(changes)))
 
 
-@pytest.mark.parametrize("path", [FAIBLDG, EXPONENTS[8], Z0M, AREA])
+@pytest.mark.parametrize("path", [FAIBLDG, EXPONENTS[8], Z0M, AREA, HEIGHT])
 def test_a_missing_value_is_left_to_its_own_check(path):
     assert "Input should be" not in _errors(_sample({path: None}))[path]
 
@@ -118,6 +120,8 @@ def test_a_missing_value_is_left_to_its_own_check(path):
         (AREA, 0.999, ("0.999", "equal to 1")),
         (AREA, 0, ("got 0", "equal to 1")),
         (AREA, -1, ("got -1", "equal to 1")),
+        (HEIGHT, 30000, ("got 30000", "equal to 1000")),
+        (HEIGHT, 1000.1, ("got 1000.1", "equal to 1000")),
     ],
 )
 @pytest.mark.parametrize("wrapped", [False, True], ids=["bare", "refvalue"])
@@ -147,6 +151,40 @@ def test_smallest_site_area_holds_very_tall_buildings():
     data = _sample({AREA: 1, COVER + "bldgs.bldgh": 800, "z": 1300})
     data["model"]["physics"]["frontal_area_index"] = "modelled"
     assert _errors(data) == {}
+
+
+@pytest.mark.parametrize("surface", ["evetr", "dectr", "grass"])
+@pytest.mark.parametrize(
+    ("lai", "facts"),
+    [
+        (0, ()),
+        (20, ()),
+        (6, ()),
+        (-1, ("got -1", "equal to 0")),
+        (-0.01, ("got -0.01", "equal to 0")),
+        (20.1, ("got 20.1", "equal to 20")),
+        (1e40, ("equal to 20",)),
+    ],
+)
+def test_starting_leaf_area(surface, lai, facts):
+    """The limits do not depend on ``lai_max`` or the exponents (#3342)."""
+    data = _sample({
+        f"{COVER}{surface}.lai.lai_power.{name}": 0.03
+        for name in ("growth_lai", "senescence_lai")
+    })
+    data["sites"][0]["initial_states"][surface]["lai_id"] = {"value": lai}
+    path = f"sites[0].initial_states.{surface}.lai_id"
+    message = _errors(data).get(path, "")
+    assert bool(message) is bool(facts)
+    for fact in facts:
+        assert fact in message
+
+
+def test_negative_starting_leaf_area_with_the_exponents_of_the_sample():
+    """The failing example of #3342 as written."""
+    data = _sample({})
+    data["sites"][0]["initial_states"]["grass"]["lai_id"]["value"] = -1
+    assert "equal to 0" in _errors(data)["sites[0].initial_states.grass.lai_id"]
 
 
 def test_site_area_is_named_on_the_site_that_is_too_small():

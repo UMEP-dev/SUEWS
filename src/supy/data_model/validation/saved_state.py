@@ -142,6 +142,24 @@ def saved_field(path: str | None) -> tuple[str, str] | None:
     return (".".join(surface), field) if known else None
 
 
+def is_saved_number(path: tuple[str, ...], context: "ValidationContext") -> bool:
+    """Return whether *path*, split into its parts, holds a saved number.
+
+    The limits of the data model are for what a user writes. A saved number
+    outside them is judged by the rules alone, and holds none of them back.
+    """
+    found = saved_field(".".join(path))
+    if context.saved_states is None or found is None or path[0] != "sites":
+        return False
+    site = next((s for s in context.view.sites if str(s.index) == path[1]), None)
+    if site is None or not context.judges_saved(site):
+        return False
+    surface, field = found
+    states = site.initial_states
+    held = states.get(surface, {}) if surface else states
+    return isinstance(held.get(field), float)
+
+
 def _field_to_change(surface: str, field: str, site: Any) -> str:
     """Return the configuration field that sets the limit of a saved value."""
     if field == "alb_id":
@@ -150,6 +168,9 @@ def _field_to_change(surface: str, field: str, site: Any) -> str:
         alb_id = read_field(site.initial_states[surface], "alb_id").or_none()
         if None not in {alb_min, alb_id} and alb_id < alb_min:
             field = "alb_min"
+    if field == "lai_id" and (site.initial_states[surface]["lai_id"] or 0.0) < 0.0:
+        # No field of the configuration allows such a value.
+        return f"sites[{site.index}].initial_states.{surface}.lai_id"
     return f"sites[{site.index}].{_COUNTERPART[field].format(surface=surface)}"
 
 

@@ -49,17 +49,12 @@ kernel:
       any excess over the capacity to runoff before the total is checked. With
       snow on it does not on paved and building surfaces, nor on the other
       surfaces that start with a snow fraction of 1, and there the check refuses
-      the excess. With snow off it does not on paved and building surfaces with
-      a capacity of 0, and there the check refuses water in a saved state. The
-      exception is a building whose water the model keeps on its roofs and walls
-      (EHC with SPARTACUS, snow off), where the building's own capacity is not
-      used.
-    known_gap: >-
-      With snow off, the excess of a paved or building surface goes to runoff
-      only while soil water is exchanged with a second surface that has cover
-      and a capacity above 0. On a site without one, such as all paved, an
-      initial or saved store above the capacity can stop the run. A building whose
-      water is kept on its roofs and walls does not count as a second surface.
+      the excess. With snow off it does not on paved and building surfaces that
+      have a capacity of 0, or that no other surface with cover and a capacity
+      above 0 can exchange soil water with, and there the check refuses it too.
+      The exception is a building whose water the model keeps on its roofs and
+      walls (EHC with SPARTACUS, snow off), where the building's own capacity is
+      not used.
   71:  # unknown conductance model
     stops: 1
     refused_by: [data_model]
@@ -128,11 +123,9 @@ kernel:
     refused_by: [data_model]
     not_reachable: >-
       The stability solve returns a finite value for a frontal area of a real
-      size, and the functions that hold on one side of neutral only are called
-      on that side.
-    known_gap: >-
-      Building height (bldgh) has no upper limit. A modelled frontal area grows
-      with it, and at 30 km on a site of 1 m2 it makes z/L non-finite.
+      size. The limits on the site area and the building height (bldgh) keep a
+      modelled one to that size. The functions that hold on one side of neutral
+      only are called on that side.
   113:  # unknown momentum roughness method
     stops: 2
     refused_by: [data_model]
@@ -161,10 +154,10 @@ kernel:
   117:  # LAI growth that is singular or non-finite
     stops: 7
     refused_by: [data_model, vegetation_lai_min_positive, macdonald_roughness_length]
-    known_gap: >-
-      The starting leaf area (lai_id) has no limits of its own. Where both LAI
-      exponents are 0 or above, a negative one stops the run. One as large as
-      1e40 stops it where the exponent in use is about 8 or more.
+    not_reachable: >-
+      A leaf area from a saved state may be above the limit of the
+      configuration, and the model lowers it to lai_max. Only a damaged state
+      holds one so large (1e40) that the growth is non-finite.
   118:  # timestep changed inside a day
     stops: 1
     not_reachable: >-

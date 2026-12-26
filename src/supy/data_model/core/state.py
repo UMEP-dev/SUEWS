@@ -754,6 +754,8 @@ class InitialStateVeg(SurfaceInitialState):
             "display_name": "Initial Leaf Area Index",
         },
         default=1.0,
+        ge=0.0,
+        le=20.0,  # as ``lai_max``; catches typing errors (gh#3342)
     )
     gdd_id: FlexibleRefValue(float) = Field(
         description="Growing degree days at the start of the model run",

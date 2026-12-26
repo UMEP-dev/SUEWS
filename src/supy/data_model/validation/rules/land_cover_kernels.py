@@ -546,8 +546,18 @@ def check_veg_lai_exponents(
     ``limit_lai`` ends each day with LAI at or above ``lai_min``, so ``lai_min``
     must reach ``LAI_MIN_NEGATIVE_EXPONENT``. The initial ``lai_id`` must too:
     growth or senescence can be under way on the first day, before ``lai_min``
-    has lifted it. A None value is left to the missing-parameter checks.
+    has lifted it. A negative ``lai_id``, which only a saved state can hold,
+    stops the run whatever the exponents are. A None value is left to the
+    missing-parameter checks.
     """
+    found = []
+    if lai_id is not None and lai_id < 0.0:
+        found.append((
+            "lai_id",
+            f"{site_label}, initial_states.{surface}.lai_id ({lai_id:g}) must not be "
+            "negative",
+        ))
+        lai_id = None
     negative = [
         f"{name}={value:g}"
         for name, value in (
@@ -557,12 +567,11 @@ def check_veg_lai_exponents(
         if value is not None and value < 0.0
     ]
     if not negative:
-        return []
+        return found
     reason = (
         f"must be at least {LAI_MIN_NEGATIVE_EXPONENT:g} m2 m-2 when an LAI exponent "
         f"of an active {surface} surface is negative ({', '.join(negative)})"
     )
-    found = []
     if lai_min is not None and lai_min < LAI_MIN_NEGATIVE_EXPONENT:
         found.append((
             "lai_min",

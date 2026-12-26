@@ -128,6 +128,8 @@ MEMBERS = {
 SAVED_NAMES = {
     "porosity": ("phenology_state", "porosity_id"),
     "grass_albedo": ("phenology_state", "alb_grass_id"),
+    "evetr_lai": ("phenology_state", "lai_id.evetr"),
+    "grass_lai": ("phenology_state", "lai_id.grass"),
     **{
         f"{surface}_store": (
             "hydro_state",
@@ -174,14 +176,18 @@ def _stores(value, **others):
     return {f"{s}_store": others.get(s, value) for s in SURFACES}
 
 
-def _errors(data, checkpoint, mode="public"):
-    report = validate_config(
+def _report(data, checkpoint, mode="public"):
+    return validate_config(
         data,
         mode=mode,
         forcing="off",
         science_fixes="suggest",
         checkpoint=checkpoint,
     )
+
+
+def _errors(data, checkpoint, mode="public"):
+    report = _report(data, checkpoint, mode)
     return {
         finding["yaml_path"]: finding["message"]
         for finding in report.findings
@@ -190,6 +196,7 @@ def _errors(data, checkpoint, mode="public"):
 
 
 CAPACITY = "sites[0]." + COVER + "{}.soil_store_capacity"
+LAI_ID = "sites[0]." + START + "grass.lai_id"
 FACTOR = "sites[0].properties.spartacus.ground_albedo_dir_mult_fact"
 
 
@@ -381,10 +388,30 @@ CAPACITY_100_START_90 = {**CAPACITY_100, **_all(START, "soilstore", 90.0)}
             {"porosity": 0.2},
             id="roughness-not-computed",
         ),
+        # The limits of ``lai_id`` are for what a user writes (#3342). The model
+        # lowers a larger leaf area to ``lai_max``, and reads none at all where
+        # leaf area is observed or the surface has no cover.
+        pytest.param({}, {"grass_lai": 25.0}, id="leaf-area-above-the-limit"),
+        pytest.param(DIRECT, {"grass_lai": 25.0}, id="leaf-area-above-with-direct"),
+        *(
+            pytest.param(
+                {**DIRECT, "model.physics.leaf_area_index": "observed"},
+                {"grass_lai": lai},
+                id=f"observed-leaf-area-saved-{lai:g}",
+            )
+            for lai in (25.0, -1.0)
+        ),
+        pytest.param(
+            {**DIRECT, COVER + "evetr.sfr": 0.0},
+            {"evetr_lai": -1.0},
+            id="leaf-area-without-cover",
+        ),
     ],
 )
 def test_saved_values_that_pass(sample_state, change, saved):
-    assert _errors(_config(change), _state(sample_state, saved), mode="dev") == {}
+    report = _report(_config(change), _state(sample_state, saved), mode="dev")
+    # A rule that is held back without an error would make it "partial".
+    assert report.verdict == "config_runnable", report.findings
 
 
 @pytest.mark.parametrize(
@@ -430,6 +457,53 @@ def test_saved_values_that_pass(sample_state, change, saved):
                 CAPACITY.format("bldgs"): ("'bldgs'", "5 mm", "soil_store_capacity=0"),
             },
             id="snow-off-no-capacity",
+        ),
+        # No limit of the data model holds back the rules that read these.
+        pytest.param(
+            _trees(0.2, 17.2),
+            {"porosity": -0.5},
+            {"sites[0].properties.z": ("porosity", "-0.5")},
+            id="porosity-below-zero",
+        ),
+        pytest.param(
+            DIRECT,
+            {"grass_albedo": 1.5},
+            {
+                "sites[0]." + COVER + "grass.alb_max": ("1.5",),
+                "sites[0].properties.spartacus.ground_albedo_dir_mult_fact": ("1.5",),
+            },
+            id="albedo-above-one-with-direct",
+        ),
+        # No other surface can take the water (#3342).
+        *(
+            pytest.param(
+                {
+                    **_all(COVER, "sfr", 0.0, (*SURFACES, "water")),
+                    COVER + f"{surface}.sfr": 1.0,
+                    COVER + f"{surface}.soil_store_capacity": 100.0,
+                    START + f"{surface}.soilstore": 100.0,
+                },
+                _stores(150.0),
+                {CAPACITY.format(surface): (f"'{surface}'", "150 mm", "=100 mm")},
+                id=f"snow-off-{surface}-alone",
+            )
+            for surface in ("paved", "bldgs")
+        ),
+        # A negative leaf area stops the run whatever the exponents are (#3342).
+        *(
+            pytest.param(
+                {COVER + "grass.lai.lai_power.senescence_lai": exponent},
+                {"grass_lai": lai},
+                {LAI_ID: (f"({lai:g})", "must not be negative")},
+                id=f"leaf-area-{lai:g}-exponent-{exponent:g}",
+            )
+            for lai, exponent in ((-1.0, 0.03), (-0.1, -1.5))
+        ),
+        pytest.param(
+            {COVER + "grass.lai.lai_power.senescence_lai": -1.5},
+            {"grass_lai": 0.0},
+            {"sites[0]." + COVER + "grass.lai.lai_power": ("(0)", "at least 0.001")},
+            id="no-leaf-area-with-a-negative-exponent",
         ),
         pytest.param(
             _trees(0.1, 17.2),

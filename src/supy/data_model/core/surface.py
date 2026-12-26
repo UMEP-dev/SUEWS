@@ -1729,6 +1729,7 @@ class BldgsProperties(
     )
     bldgh: Optional[FlexibleRefValue(float)] = Field(
         ge=0,
+        le=1000,  # above any building; catches typing errors (gh#3342)
         default=None,
         description="Building height",
         json_schema_extra={"unit": "m", "display_name": "Building Height"},

@@ -62,7 +62,7 @@ Scheduled checks covering ``sites[*].properties.land_cover`` and related surface
      - Require a positive ``dz``, ``k`` and ``rho_cp`` in every layer read.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Smallest leaf area with a negative exponent <validation-rule-vegetation-lai-min-positive>`
-     - Require a leaf area of at least 0.001 where an LAI exponent is negative.
+     - Require a leaf area that the growth of the leaves can start from.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Snow model inputs <validation-rule-snow-engine-inputs-present>`
      - Require the inputs without a usable default that the snow scheme reads.
@@ -397,8 +397,8 @@ schemes read: ``surface_inputs_present``, ``ohm_coefficients_present``,
   the capacity is below 10 mm, zero included, a null value or one above
   the capacity (including the 150 mm default of an omitted value) is an
   error that needs user input. A store from a saved state is an error
-  only above the capacity and with snow on, as described below, or on a
-  paved or building surface whose capacity is 0.
+  only above the capacity, and only where the model does not move the
+  excess to runoff, as described below.
 - The soil store capacity of a surface with cover must not be negative.
   This applies to the paved, building, evergreen, deciduous, grass and
   bare soil surfaces, not to water, whose soil store is not used.
@@ -413,6 +413,12 @@ schemes read: ``surface_inputs_present``, ``ohm_coefficients_present``,
   state, with snow on or off. This does not hold for a building whose
   soil water the model keeps on its roofs and walls (storage heat ``ehc``
   with SPARTACUS radiation and snow off).
+- With snow off, a paved or building surface must not start with more soil
+  water than it can hold, unless another soil surface with cover can
+  exchange water with it. That is any other surface apart from water with
+  cover and a ``soil_store_capacity`` above zero. A building whose soil
+  water the model keeps on its roofs and walls is not judged and does not
+  count as another surface.
 - With SPARTACUS on, the building and the tree cover are compared with the
   lowest entry of ``building_frac`` and ``veg_frac`` in
   ``vertical_layers``; a difference is a non-blocking warning. A
@@ -574,13 +580,14 @@ Smallest leaf area with a negative exponent
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``vegetation_lai_min_positive``
 
-*Applies when:* modelled LAI on active vegetated surfaces (sfr > 0) with a negative LAI growth or senescence exponent.
+*Applies when:* modelled LAI on active vegetated surfaces (sfr > 0) with a negative LAI growth or senescence exponent, or with a starting leaf area from a saved state.
 
-Require a leaf area of at least 0.001 where an LAI exponent is negative.
+Require a leaf area that the growth of the leaves can start from.
 
 A vegetated surface whose LAI growth or senescence exponent is negative
 must have a smallest and a starting leaf area (``lai_min`` and ``lai_id``)
-of at least 0.001 m2 m-2.
+of at least 0.001 m2 m-2. A starting leaf area from a saved state must not
+be negative, whatever the exponents are.
 
 Missing or null exponents, ``lai_min`` and ``lai_id`` are left to the
 missing-parameter checks. A tiny number to a negative power is too large to

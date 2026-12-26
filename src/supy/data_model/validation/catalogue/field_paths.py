@@ -205,6 +205,14 @@ _ARCHETYPE_PARAMETERS: tuple[str, ...] = (
     "specific_heat_capacity_wall_outer",
 )
 
+#: What the building envelope says of the roofs and walls (gh#3319).
+ENVELOPE_FACET_PATHS: tuple[str, ...] = property_paths(
+    "building_archetype.envelope.{wall,roof}.*.{thickness,conductivity,density,"
+    "specific_heat_capacity}",
+    "building_archetype.envelope.{wall_by_height,roof_by_height}.*.*.{thickness,"
+    "conductivity,density,specific_heat_capacity}",
+)
+
 #: Every field of the ``stebbs`` and ``building_archetype`` site blocks.
 STEBBS_PARAMETER_PATHS: tuple[str, ...] = (
     *_parameter_paths("stebbs", _STEBBS_PARAMETERS),

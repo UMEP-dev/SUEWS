@@ -1103,12 +1103,18 @@ def _material_arrays(owner, *, dyohm):
 
 
 def thermal_issues(
-    site: LayerSite, sh_code: int | None, needed: Asked, read: Asked
+    site: LayerSite,
+    sh_code: int | None,
+    needed: Asked,
+    read: Asked,
+    from_envelope: Callable[[str, int], bool],
 ) -> list[dict[str, str]]:
     """Keep the model's remediation details for material layers, tin and tsfc.
 
     *needed* and *read* say whether the run needs, or reads, the field at a path
-    of the site; a layer of a roof or wall is written ``*``.
+    of the site; a layer of a roof or wall is written ``*``. *from_envelope*
+    says whether the building envelope gives the layers of one roof or wall, whose
+    lists can then be left out.
     """
     i, site_name = site.index, site.name
     ehc_on = sh_code == EHC_STORAGE_HEAT_METHOD
@@ -1258,6 +1264,7 @@ def thermal_issues(
                     f"properties/vertical_layers/{kind}/{idx}/thermal_layers",
                     f"vertical_layers.{kind}.*.thermal_layers",
                     user="EHC resolves the roof and wall facets",
+                    reported_here=not from_envelope(kind, idx),
                 )
     if site.states is None:
         return issues

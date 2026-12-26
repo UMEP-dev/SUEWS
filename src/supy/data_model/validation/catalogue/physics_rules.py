@@ -1208,7 +1208,7 @@ def check_outercapfrac_facet(building_archetype, facet, site_idx, site_gridid):
     ),
     waits_for=field_paths("model.physics.stebbs.{enabled,capacitance}"),
     depends_on=("option_dependencies",),
-    read_when_paths=("sites.*.properties.building_archetype",),
+    read_when_paths=("sites.*.properties.building_archetype.archetype_height",),
     switch_paths=("model.physics.stebbs.capacitance",),
     when_description="STEBBS enabled",
     level="config_runnable",
@@ -1336,7 +1336,7 @@ def validate_model_option_same_albedo_facet(site_data, facet, *, site_view=None)
     ),
     waits_for=("model.physics.stebbs.enabled",),
     depends_on=("option_dependencies",),
-    read_when_paths=("sites.*.properties.building_archetype",),
+    read_when_paths=("sites.*.properties.building_archetype.archetype_height",),
     switch_paths=(
         "model.physics.stebbs.same_albedo_wall",
         "model.physics.stebbs.same_albedo_roof",
@@ -1410,7 +1410,7 @@ def validate_model_option_same_albedo(context) -> List[ValidationResult]:
     ),
     waits_for=("model.physics.stebbs.enabled",),
     depends_on=("option_dependencies",),
-    read_when_paths=("sites.*.properties.building_archetype",),
+    read_when_paths=("sites.*.properties.building_archetype.archetype_height",),
     switch_paths=(
         "model.physics.stebbs.same_emissivity_wall",
         "model.physics.stebbs.same_emissivity_roof",

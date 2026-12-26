@@ -175,7 +175,10 @@ def _noop_relation(
 
 def test_default_registry_holds_the_production_relations() -> None:
     """The registry holds each relation of the production order, by its ID."""
-    assert DEFAULT_RELATION_ORDER == ("building_facet_water",)
+    assert DEFAULT_RELATION_ORDER == (
+        "building_facet_water",
+        "envelope_facet_layers",
+    )
     assert resolution_registry_signature() == DEFAULT_RELATION_ORDER
     assert len(get_default_registry()) == len(DEFAULT_RELATION_ORDER)
 

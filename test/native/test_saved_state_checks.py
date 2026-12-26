@@ -492,7 +492,7 @@ def test_saved_values_that_pass(sample_state, change, saved):
             },
             id="albedo-above-one-with-direct",
         ),
-        # No other surface can take the water (#3342).
+        # Paving or buildings alone (#3342).
         *(
             pytest.param(
                 {

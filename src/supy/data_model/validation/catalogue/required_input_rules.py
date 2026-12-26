@@ -513,7 +513,9 @@ _CO2_TABLE = {
     category="EMISSIONS",
     blocking_class="invariant",
     fix="none",
-    reads=field_paths("sites.*.{name,gridiv}", "model.physics.emissions"),
+    reads=field_paths(
+        "sites.*.{name,gridiv}", "model.physics.{emissions,storage_heat}"
+    ),
     needs=property_paths(
         "anthropogenic_emissions.co2.{emission_co2_metabolism_max,"
         "emission_co2_metabolism_min,emission_co2_point_source,"
@@ -529,11 +531,13 @@ _CO2_TABLE = {
 def validate_co2_parameters_present(context) -> list[ValidationResult]:
     """Require the heat and CO2 parameters that the emissions option reads.
 
-    Every active option reads the two bounds of metabolic heat. The detailed
-    options also read the vehicle energy factor and the basis of the traffic
-    rate. The options that model CO2 read the fuel and vehicle factors, the
-    fossil fuel fractions and the bounds of metabolic CO2, and those among them
-    that model the biogenic flux also the CO2 point source. None has a default.
+    The two bounds of metabolic heat are needed with the detailed options, with
+    the options that model CO2, and with storage heat ``ehc``, whose output
+    shows the heat of buildings. The detailed options also read the vehicle
+    energy factor and the basis of the traffic rate. The options that model CO2
+    read the fuel and vehicle factors, the fossil fuel fractions and the bounds
+    of metabolic CO2, and those among them that model the biogenic flux also the
+    CO2 point source. None has a default.
     A file that leaves them out can be loaded, but not run, except that the
     point source must be given on loading too.
     """

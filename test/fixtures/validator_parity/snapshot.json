@@ -205,8 +205,6 @@
     "WARNING|field.missing|sites[0].properties.land_cover.paved.soil_store_capacity",
     "WARNING|field.missing|sites[0].properties.land_cover.paved.storage_drain_params.drain_coef_1",
     "WARNING|field.missing|sites[0].properties.land_cover.paved.storage_drain_params.drain_coef_2",
-    "WARNING|field.needed_by_scheme|sites[0].properties.anthropogenic_emissions.co2.emission_heat_metabolism_max",
-    "WARNING|field.needed_by_scheme|sites[0].properties.anthropogenic_emissions.co2.emission_heat_metabolism_min",
     "WARNING|field.needed_by_scheme|sites[0].properties.land_cover.bldgs.saturated_hydraulic_conductivity",
     "WARNING|field.needed_by_scheme|sites[0].properties.land_cover.bldgs.soil_depth",
     "WARNING|field.needed_by_scheme|sites[0].properties.land_cover.bldgs.soil_store_capacity",

@@ -233,8 +233,10 @@ CO2_POINT_SOURCE_REQUIRED: RequirementTable = {
 #   (``EmissionsMethod >= 11``, ``calc_co2``);
 # - the vehicle energy factor converts traffic QF to CO2 under a CO2 method
 #   and builds QF itself under the statistical heat methods (units digit 4-6);
-# - the heat metabolism bounds set ``QF_metab`` under every method except 0
-#   and 7 (STEBBS heat never enters ``AnthropogenicEmissions``).
+# - the heat metabolism bounds set ``QF_metab``, which is part of QF under the
+#   methods with units digit 4-6 and of the traffic CO2 under a CO2 method.
+#   Otherwise it only sets the heat of buildings in the EHC output (gh#3369).
+#   STEBBS heat never enters ``AnthropogenicEmissions``.
 # Omitted or null, each was dropped from the engine YAML and refused only at
 # run time. Checked by the rule co2_parameters_present.
 CO2_ONLY_SCALARS: tuple[str, ...] = (
@@ -741,7 +743,9 @@ DOC_REQUIRED_WHEN: dict[str, dict[str, str]] = {
         **dict.fromkeys(
             HEAT_METABOLISM_SCALARS,
             "``model.physics.emissions`` models anthropogenic heat (any "
-            "method except ``observed`` and ``stebbs``) "
+            "method except ``observed`` and ``stebbs``) and "
+            f"{_option('storage_heat', 'ehc')}, or ``model.physics.emissions`` has "
+            "``co2.anthropogenic`` set to ``detailed`` or ``qf_linked`` "
             f"{_HANDOFF_OMISSION_NOTE}",
         ),
     },

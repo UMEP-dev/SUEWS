@@ -23,6 +23,10 @@ SITE = "sites[0].properties"
 WATER_DRAIN = f"{SITE}.land_cover.water.storage_drain_params"
 GRASS_DRAIN = f"{SITE}.land_cover.grass.storage_drain_params"
 METABOLISM = f"{SITE}.anthropogenic_emissions.co2.emission_heat_metabolism_min"
+#: Emissions that use the heat of human metabolism whatever the storage heat.
+DETAILED = {
+    "model.physics.emissions": {"heat": "J11", "co2": {"anthropogenic": "detailed"}}
+}
 SOIL = ("soil_depth", "soil_store_capacity", "saturated_hydraulic_conductivity")
 LAI = ("lai_max", "base_temperature", "base_temperature_senescence")
 BARE_SITE = {
@@ -56,6 +60,15 @@ QUIET = {
         f"{SITE}.land_cover.grass.lai.sdd_full": {"value": None},
         f"{SITE}.land_cover.dectr.lai.gdd_full": ...,
         f"{SITE}.land_cover.dectr.lai.sdd_full": ...,
+    },
+    "heat of human metabolism without detail, CO2 and EHC": {
+        METABOLISM: None,
+        f"{SITE}.anthropogenic_emissions.co2.emission_heat_metabolism_max": ...,
+        f"{SITE}.anthropogenic_emissions.co2.profile_human_activity_24hr": None,
+        f"{SITE}.anthropogenic_emissions.co2.profile_traffic_24hr": {
+            "working_day": {},
+            "holiday": None,
+        },
     },
     "8 other schemes": {
         "model.physics.leaf_area_index": "observed",
@@ -100,10 +113,16 @@ REFUSED = {
         False,
     ),
     "7 emissions parameter": (
-        {METABOLISM: ...},
+        {**DETAILED, METABOLISM: ...},
         "co2_parameters_present",
         METABOLISM,
         False,
+    ),
+    "7 emissions parameter with EHC": (
+        {"model.physics.storage_heat": "ehc", METABOLISM: None},
+        "co2_parameters_present",
+        METABOLISM,
+        True,
     ),
     "an OHM coefficient set to null": (
         {f"{SITE}.land_cover.water.ohm_coef.summer_dry.a1": None},
@@ -365,11 +384,18 @@ COUNTER_EXAMPLES = {
         {},
     ),
     "both bounds of metabolic heat": (
-        {f"{CO2}.emission_heat_metabolism_max": NULL, METABOLISM: ...},
+        {
+            **DETAILED,
+            f"{CO2}.emission_heat_metabolism_max": NULL,
+            METABOLISM: ...,
+        },
         {"co2_parameters_present": [METABOLISM, f"{CO2}.emission_heat_metabolism_max"]},
     ),
     "only the point source": (
-        {CO2: {"emission_co2_point_source": {"value": 0.0}}},
+        {
+            "model.physics.storage_heat": "ehc",
+            CO2: {"emission_co2_point_source": {"value": 0.0}},
+        },
         {"co2_parameters_present": [METABOLISM, f"{CO2}.emission_heat_metabolism_max"]},
     ),
     "blocks of a wrong type": (
@@ -581,7 +607,7 @@ def test_the_rutter_scheme_reads_the_capacity_of_every_surface(surface):
 
 
 def test_a_refused_file_names_what_the_run_needs_too():
-    data = sample_with({HEIGHT: ..., METABOLISM: ...})
+    data = sample_with({**DETAILED, HEIGHT: ..., METABOLISM: ...})
     with pytest.raises(ValueError, match="bldgh needs") as refusal:
         SUEWSConfig.from_dict(data)
     assert "emission_heat_metabolism_min needs" in str(refusal.value)
@@ -730,6 +756,7 @@ def test_only_what_decides_whether_a_value_is_needed_can_hold_it_back(fault):
     """All nulls are errors beside any other fault, but for the values it decides."""
     option = "." not in fault and fault not in {"irrigation", "lat"}
     data = sample_with({
+        **DETAILED,
         **{f"{SITE}.{path}": None for path in NULLS},
         f"model.physics.{fault}" if option else f"{SITE}.{fault}": "none_such",
     })
@@ -806,6 +833,7 @@ def test_a_wrong_value_in_a_block_is_not_called_missing(block, wrong, others, ga
 def test_a_missing_value_is_one_error_however_its_site_is_labelled(label):
     data = sample_with({
         **label,
+        **DETAILED,
         METABOLISM: None,
         f"{COVER}.water.ohm_coef.summer_dry.a1": None,
         **_capacity("grass", 1, None, None),
@@ -901,6 +929,7 @@ def test_a_value_with_only_a_ref_does_not_hide_what_is_missing_elsewhere():
     given = {"g_max": {"value": "abc"}, "g_k": None, "kmax": {"ref": {"desc": "x"}}}
     errors = _errors(
         sample_with({
+            **DETAILED,
             f"{SITE}.conductance": given,
             f"{COVER}.bldgs.bldgh": ...,
             METABOLISM: ...,

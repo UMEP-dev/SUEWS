@@ -96,6 +96,7 @@ GRASS = "land_cover.grass"
 EVERGREEN = "land_cover.evetr"
 DECIDUOUS = "land_cover.dectr"
 HEAT = "anthropogenic_emissions.heat"
+CO2 = "anthropogenic_emissions.co2"
 WATER = "irrigation"
 LAYERS = "land_cover.bldgs.thermal_layers"
 NO_DRAINAGE = _set(f"{PAVED}.storage_drain_params", ...)
@@ -404,7 +405,11 @@ CASES: dict[
             ("active_scheme_nulls", f"{HEAT}.baset_cooling.working_day"),
             ("active_scheme_nulls", f"{WATER}.daywat.monday"),
         ],
-        _held("model.physics.storage_heat", "dyohm_storage_inputs"),
+        _held(
+            "model.physics.storage_heat",
+            "dyohm_storage_inputs",
+            "hourly_profile_complete",
+        ),
     ),
     "a storage heat scheme that is refused": (
         (
@@ -414,7 +419,10 @@ CASES: dict[
         ),
         [("active_scheme_nulls", f"{HEAT}.baset_cooling.working_day")],
         _held(
-            "model.physics.storage_heat", "active_scheme_nulls", "dyohm_storage_inputs"
+            "model.physics.storage_heat",
+            "active_scheme_nulls",
+            "dyohm_storage_inputs",
+            "hourly_profile_complete",
         ),
     ),
     "one day of one profile": (
@@ -526,6 +534,23 @@ CASES: dict[
             _set(f"{HEAT}.qf0_beu.working_day", None),
         ),
         [("active_scheme_nulls", f"{HEAT}.qf0_beu.working_day")],
+        # It decides whether the human activity profile must be complete.
+        _held(
+            "model.physics.storage_heat",
+            "dyohm_storage_inputs",
+            "hourly_profile_complete",
+        ),
+    ),
+    "a storage heat scheme beside detailed emissions": (
+        (
+            _set("model.physics.storage_heat", "estm"),
+            _set(
+                "model.physics.emissions",
+                {"heat": "J11", "co2": {"anthropogenic": "detailed"}},
+            ),
+            _set(f"{CO2}.profile_human_activity_24hr", None),
+        ),
+        [("hourly_profile_complete", f"{CO2}.profile_human_activity_24hr")],
         _held("model.physics.storage_heat", "dyohm_storage_inputs"),
     ),
     "a coefficient that evergreens with an area need alone": (

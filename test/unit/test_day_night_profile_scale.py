@@ -153,7 +153,8 @@ def test_the_model_takes_values_from_night_to_day(model: type, field: str) -> No
 
 
 def test_a_value_that_is_set_later_is_checked_too() -> None:
-    config = SUEWSConfig.from_dict(sample_with({}))
+    detailed = {"heat": "J11", "co2": {"anthropogenic": "detailed"}}
+    config = SUEWSConfig.from_dict(sample_with({"model.physics.emissions": detailed}))
     emissions = config.sites[0].properties.anthropogenic_emissions
     population = emissions.heat.popprof_24hr.working_day
     activity = emissions.co2.profile_human_activity_24hr.holiday

@@ -119,7 +119,7 @@
         "irrigation_and_dls"
       ],
       "path_patterns": [
-        "properties.anthropogenic_emissions.co2.(traffic_rate|profile_traffic_24hr).*"
+        "properties.anthropogenic_emissions.co2.traffic_rate.*"
       ],
       "mutations": {
         "bare_null": "dropped"

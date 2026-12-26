@@ -61,6 +61,7 @@ from .type import (
     is_anthropogenic_emissions_active,
     reject_null_value,
     resolve_emissions_code,
+    resolve_storage_heat_code,
     serialise_relaxed_ref_float,
 )
 from .unit_metadata import (
@@ -435,9 +436,10 @@ def _hourly_profile_to_df_state_cols(
     All-NaN columns encode ``profile=None`` and an all-NaN day encodes that
     day as ``None``, so a complete day whose 24 slots are all null is refused,
     and a ``None`` day is written as all-NaN. *unread_default* is given only
-    when the selected scheme does not read the profile: a ``None`` day, or a
-    day of exactly the 24 hour keys all null, is then exported as the
-    matching day of *unread_default*, which the kernel never sees (gh#2491).
+    when the selected scheme does not read the profile: a ``None`` day, a day
+    without hours, or a day of exactly the 24 hour keys all null, is then
+    exported as the matching day of *unread_default*, which no result shows
+    (gh#2491, gh#3369).
     An all-null day with missing or extra keys is refused as before (a
     populated day's extra keys are dropped, also as before). Without
     *unread_default* the export is unchanged.
@@ -465,7 +467,7 @@ def _hourly_profile_to_df_state_cols(
         (0, "working_day", wd_map),
         (1, "holiday", hol_map),
     ):
-        if day_map is None and unread_default is not None:
+        if not day_map and unread_default is not None:
             day_vals = _unread_default_day(unread_default, day_key)
             for hour, val in enumerate(day_vals):
                 cols[(param_name, f"({hour}, {day_idx})")] = val
@@ -1637,6 +1639,20 @@ class AnthropogenicHeat(
         )
 
 
+def _human_metabolism_read_when() -> dict:
+    """State when ``AnthropogenicEmissions`` uses the heat of human metabolism.
+
+    The detailed methods add it to the anthropogenic heat, and the CO2 methods
+    take it off the heat of traffic. Otherwise it only sets the heat of
+    buildings, which only the output of the storage heat method ``ehc`` shows.
+    The block says that observed heat and STEBBS read none of it.
+    """
+    return read_when(
+        is_in(EMISSIONS, *EMISSIONS_DETAILED, *EMISSIONS_CO2),
+        is_in(STORAGE_HEAT, "ehc"),
+    )
+
+
 class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the profiles here
     """CO2 emission parameters and profiles."""
 
@@ -1685,6 +1701,19 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
         if em_code is None or not is_anthropogenic_emissions_active(em_code):
             return False
         return not detailed_emissions(em_code)
+
+    def _is_human_activity_unread_while_active(self) -> bool:
+        """Return True when emissions are on but the run skips the human activity profile.
+
+        The same condition as :func:`_human_metabolism_read_when`. Without a
+        parent configuration, or with an unknown option, the profile is
+        treated as read.
+        """
+        if not self._is_traffic_profile_unread_while_active():
+            return False
+        physics = self._parent_config_ref.get().model.physics
+        em_code = resolve_emissions_code(physics)
+        return em_code < 10 and resolve_storage_heat_code(physics) not in {None, 5}
 
     @model_validator(mode="wrap")
     @classmethod
@@ -1884,6 +1913,7 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
         json_schema_extra={
             "unit": "W",
             "display_name": "Maximum Metabolic Heat Flux",
+            "read_when": _human_metabolism_read_when(),
             "default_description": "Sample value from benchmark/sample tables: 175.0 W cap^-1; calibrate by site.",
         },
     )
@@ -1903,6 +1933,7 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
         json_schema_extra={
             "unit": "W",
             "display_name": "Minimum Metabolic Heat Flux",
+            "read_when": _human_metabolism_read_when(),
             "default_description": "Sample value from benchmark/sample tables: 75.0 W cap^-1; calibrate by site.",
         },
     )
@@ -1991,7 +2022,7 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
         json_schema_extra={
             "unit": "1",
             "display_name": "Traffic Profile (24hr)",
-            "required_when": read_when(is_in(EMISSIONS, *EMISSIONS_DETAILED)),
+            "read_when": read_when(is_in(EMISSIONS, *EMISSIONS_DETAILED)),
         },
     )
     # Field is Optional[HourlyProfile] but has default_factory=HourlyProfile,
@@ -2008,6 +2039,7 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
         json_schema_extra={
             "unit": "1",
             "display_name": "Human Activity Profile (24hr)",
+            "read_when": _human_metabolism_read_when(),
         },
     )
     # Field is Optional[DayNightHourlyProfile] but has a default_factory,
@@ -2065,9 +2097,14 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
         # Under emissions units digit 1-3 the kernel never reads the traffic
         # profile (--science-fixes apply nulls it under emissions 1, 2 and 3);
         # a fully null day is exported as the default profile rather than
-        # refused (gh#2491).
+        # refused (gh#2491). So is one of an unused human activity profile.
         traffic_default = (
             HourlyProfile() if self._is_traffic_profile_unread_while_active() else None
+        )
+        human_default = (
+            default_day_night_hourly_profile()
+            if self._is_human_activity_unread_while_active()
+            else None
         )
         traffic_col = col_by_field.get("profile_traffic_24hr", "profile_traffic_24hr")
         human_col = col_by_field.get(
@@ -2086,7 +2123,10 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
         merge_df_state_cols(
             cols,
             _hourly_profile_to_df_state_cols(
-                self.profile_human_activity_24hr, grid_id, human_col
+                self.profile_human_activity_24hr or human_default,
+                grid_id,
+                human_col,
+                unread_default=human_default,
             ),
             fill_na=True,
         )

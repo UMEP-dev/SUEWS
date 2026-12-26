@@ -1575,7 +1575,7 @@ Rules on ``heat.popprof_24hr``: :ref:`Complete hourly profiles <validation-rule-
      - -
    * - ``co2.emission_heat_metabolism_max``
      - number
-     - emissions is not observed or stebbs
+     - emissions.co2.anthropogenic is detailed or qf_linked; or emissions is not observed or stebbs, and storage_heat is ehc
      - :ref:`Metabolism, vehicle and CO2 values <validation-rule-co2-parameters-present>`
      - -
    * - ``co2.emission_co2_metabolism_min``
@@ -1585,7 +1585,7 @@ Rules on ``heat.popprof_24hr``: :ref:`Complete hourly profiles <validation-rule-
      - -
    * - ``co2.emission_heat_metabolism_min``
      - number
-     - emissions is not observed or stebbs
+     - emissions.co2.anthropogenic is detailed or qf_linked; or emissions is not observed or stebbs, and storage_heat is ehc
      - :ref:`Metabolism, vehicle and CO2 values <validation-rule-co2-parameters-present>`
      - -
    * - ``co2.type_traffic_rate``
@@ -1595,12 +1595,12 @@ Rules on ``heat.popprof_24hr``: :ref:`Complete hourly profiles <validation-rule-
      - -
    * - ``co2.profile_human_activity_24hr.{working_day,holiday}``
      - one entry per time of day (number): each ``>= 1`` and ``<= 2``
-     - emissions is not observed or stebbs
+     - emissions.co2.anthropogenic is detailed or qf_linked; or emissions is not observed or stebbs, and storage_heat is ehc
      - :ref:`Anthropogenic emission inputs <validation-rule-anthropogenic-emission-inputs-present>`, :ref:`Complete hourly profiles <validation-rule-hourly-profile-complete>`
      - -
    * - ``co2.profile_traffic_24hr.{working_day,holiday}``
      - one entry per time of day (number)
-     - emissions is not observed or stebbs
+     - emissions.co2.anthropogenic is detailed
      - :ref:`Anthropogenic emission inputs <validation-rule-anthropogenic-emission-inputs-present>`, :ref:`Complete hourly profiles <validation-rule-hourly-profile-complete>`
      - -
    * - ``co2.{traffic_rate,emission_factor_co2_vehicle}.{working_day,holiday}``

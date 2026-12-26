@@ -1008,7 +1008,10 @@ def test_stebbs_heat_config_accepts_no_legacy_sources(
 
 @pytest.mark.parametrize(
     "emissions, rejected",
-    [({"heat": "stebbs"}, False), ({"heat": "J11"}, True)],
+    [
+        ({"heat": "stebbs"}, False),
+        ({"heat": "J11", "co2": {"anthropogenic": "detailed"}}, True),
+    ],
     ids=["stebbs-heat", "j11-control"],
 )
 def test_stebbs_heat_accepts_null_legacy_heat_values(
@@ -1017,8 +1020,8 @@ def test_stebbs_heat_accepts_null_legacy_heat_values(
     """Null SUEWS QF inputs are refused only where ``AnthropogenicEmissions`` reads them.
 
     The active-scheme null checks (gh#2309) read ``qf0_beu``,
-    ``popdensdaytime`` and the heat metabolism bounds under every modelled
-    method; method 7 takes QF from STEBBS and never reads them.
+    ``popdensdaytime`` and, with detailed heat, the heat metabolism bounds
+    under every modelled method; method 7 takes QF from STEBBS and never reads them.
     """
     stebbs_qf_config["model"]["physics"]["emissions"] = emissions
     anthro = stebbs_qf_config["sites"][0]["properties"]["anthropogenic_emissions"]

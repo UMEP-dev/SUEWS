@@ -69,6 +69,7 @@ CO2_ONLY = (
 VEHICLE = "emission_factor_energy_vehicle"
 HEAT_METAB = ("emission_heat_metabolism_max", "emission_heat_metabolism_min")
 CO2_SCALARS = (*CO2_ONLY, VEHICLE, *HEAT_METAB)
+DETAILED = {"emissions": {"heat": "L11", "co2": {"anthropogenic": "detailed"}}}
 OHM_CASES = (
     ("paved", "summer_dry", "a1"),
     ("bldgs", "summer_wet", "a2"),
@@ -296,14 +297,48 @@ def test_non_co2_method_accepts_missing_co2_scalar(anchors, field, value):
 
 
 @pytest.mark.parametrize("field", HEAT_METAB)
-def test_heat_method_reads_heat_metabolism(anchors, field):
-    """QF_metab uses the heat metabolism bounds under every method but 0."""
-    null = _edit(anchors, BASELINE, f"{CO2}.{field}", None)
+@pytest.mark.parametrize(
+    ("anchor", "physics"),
+    [
+        (CO2_ANCHOR, {}),
+        (BASELINE, DETAILED),
+        (EHC, {"emissions": {"heat": "L11"}}),
+    ],
+    ids=["co2", "detailed", "ehc"],
+)
+def test_heat_method_reads_heat_metabolism(anchors, field, anchor, physics):
+    """The bounds are part of QF, of the traffic CO2 or of the EHC output."""
+    null = _edit(anchors, anchor, f"{CO2}.{field}", None, physics)
     with pytest.raises(ValueError, match=_co2_label(field)):
         SUEWSConfig.from_dict(null)
-    config = SUEWSConfig.from_dict(_edit(anchors, BASELINE, f"{CO2}.{field}", OMIT))
+    omitted = _edit(anchors, anchor, f"{CO2}.{field}", OMIT, physics)
     with pytest.raises(ValueError, match=_co2_label(field)):
+        SUEWSConfig.from_dict(omitted).validate_for_engine()
+
+
+@pytest.mark.parametrize("field", (*HEAT_METAB, "profile_human_activity_24hr"))
+@pytest.mark.parametrize("heat", ["L11", "J11", "L11_updated"])
+def test_heat_method_without_co2_accepts_missing_metabolism(anchors, field, heat):
+    """Without CO2, detail and EHC no output shows the heat of metabolism (#3369)."""
+    for value in (BARE_NULL, OMIT):
+        data = _edit(
+            anchors, BASELINE, f"{CO2}.{field}", value, {"emissions": {"heat": heat}}
+        )
+        config = SUEWSConfig.from_dict(data)
         config.validate_for_engine()
+        again = SUEWSConfig.from_df_state(config.to_df_state())
+        again.validate_for_engine()
+
+
+@pytest.mark.parametrize("field", ["profile_human_activity_24hr", "profile_traffic_24hr"])
+@pytest.mark.parametrize("day", [{}, None, {str(h): None for h in range(1, 25)}])
+def test_an_unused_day_is_the_default_in_the_state_table(anchors, field, day):
+    default = _edit(anchors, BASELINE, f"{CO2}.{field}", OMIT)
+    data = copy.deepcopy(default)
+    _node(data, CO2)[field] = {"working_day": day, "holiday": day}
+    tables = [SUEWSConfig.from_dict(d).to_df_state() for d in (data, default)]
+    column = {"profile_traffic_24hr": "traffprof_24hr"}.get(field, "humactivity_24hr")
+    pd.testing.assert_frame_equal(tables[0][column], tables[1][column])
 
 
 @pytest.mark.parametrize("field", CO2_SCALARS)
@@ -445,6 +480,7 @@ def test_df_state_export_skips_undeclared_block(anchors):
     """
     data = copy.deepcopy(anchors[BASELINE])
     del data["sites"][0]["properties"]["anthropogenic_emissions"]
+    data["model"]["physics"].update(DETAILED)
     config = SUEWSConfig.from_dict(data)
     assert not config.to_df_state().empty
     with pytest.raises(ValueError, match=_co2_label("emission_heat_metabolism_max")):
@@ -484,7 +520,7 @@ def test_simulation_refuses_omission_from_any_input(anchors, tmp_path, form):
 )
 def test_partial_update_rejects_null_and_keeps_config(anchors, update, fragment):
     """A partial update that nulls a read value is refused; the simulation keeps its config."""
-    sim = SUEWSSimulation(copy.deepcopy(anchors[BASELINE]))
+    sim = SUEWSSimulation(copy.deepcopy(anchors[CO2_ANCHOR]))
     before = sim.config.model_dump(exclude_none=True, mode="json")
     with pytest.raises(ValueError, match=fragment):
         sim.update_config({"sites": [{"properties": update}]})
@@ -495,6 +531,7 @@ def test_partial_update_preserves_omission_until_handoff(anchors):
     """An unrelated partial update neither fills nor nulls an omitted value."""
     data = copy.deepcopy(anchors[BASELINE])
     del data["sites"][0]["properties"]["anthropogenic_emissions"]
+    data["model"]["physics"].update(DETAILED)
     sim = SUEWSSimulation(data)
     sim.update_config({"model": {"control": {"tstep": 300}}})
     co2 = sim.config.sites[0].properties.anthropogenic_emissions.co2

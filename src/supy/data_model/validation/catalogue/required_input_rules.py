@@ -393,7 +393,7 @@ _CAPACITY_READERS = {
         "the Rutter evaporation scheme (evapmethod 1) reads it"
     ),
     "model.physics.storage_heat": (
-        "EHC with SPARTACUS does not run without it"
+        "EHC runs with SPARTACUS"
     ),
 }
 

@@ -69,18 +69,15 @@ NEVER_WAIT = {
 }
 
 #: Others of this kind, with the only switches that they read without waiting for them.
+#: The values that a rule ``needs`` wait one by one, so it is not listed.
 WAIT_FOR_ALL_BUT = {
-    # Only the null values that a switch decides about wait for it.
-    "active_scheme_nulls": {"daywat", "emissions", "storage_heat", "water_use"},
     "forcing_height": {"roughness_sublayer"},
     "forcing_height_above_computed_roughness": {"frontal_area_index"},
     "hourly_profile_complete": {"daywat"},
-    "irrigation_engine_inputs_present": {"daywat", "water_use"},
     "irrigation_weekday_flags": {"daywat"},
     "macdonald_roughness_length": {"frontal_area_index"},
     "physics_scheme_fields_present": {"ehc_surface_coupling", "ohm_inc_qf"},
     # Each value waits for the switches that decide about it alone.
-    "site_required_scheme_fields": {"roughness_length_momentum", "roughness_sublayer"},
     "site_scheme_scalars_present": {
         "ehc_surface_coupling",
         "roughness_length_momentum",
@@ -91,8 +88,6 @@ WAIT_FOR_ALL_BUT = {
     "spartacus_geometry": {"stebbs.enabled"},
     "stebbs_required_parameters": {"stebbs.capacitance"},
     "stebbs_ten_minute_profiles_complete": {"stebbs.setpoint"},
-    # Only the buildings wait, unless drainage equation 1 reads the capacity.
-    "storage_capacity_present": {"net_radiation", "storage_heat"},
     "ten_minute_profile_keys": {"stebbs.enabled", "stebbs.setpoint"},
     "thermal_layers_positive": {"ehc_surface_coupling"},
 }
@@ -154,8 +149,9 @@ def test_a_rule_that_reads_a_switch_waits_for_it(value: Any) -> None:
         assert {*waits.values()} == {(switch,)}
         assert waits.keys().isdisjoint(NEVER_WAIT)
         name = "daywat" if DAYWAT in switch else switch.removeprefix("model.physics.")
+        assert not any(CATALOGUE[rule_id].needs for rule_id in waits)
         for rule_id, meta in CATALOGUE.items():
-            if pattern in meta.reads and rule_id not in waits:
+            if pattern in meta.reads and rule_id not in waits and not meta.needs:
                 do_not_wait[rule_id].add(name)
     assert do_not_wait.keys() >= NEVER_WAIT
     others = {rule: do_not_wait[rule] for rule in do_not_wait.keys() - NEVER_WAIT}
@@ -229,20 +225,6 @@ DECISIONS = [
         {STORAGE_HEAT: {"ohm": {"include_qf": {"value": 1, "ref": 3}}}},
         "unknown",
         (f"{STORAGE_HEAT}.ohm.include_qf",),
-    ),
-    # Either of two switches can ask for the inputs.
-    ("biogenic_co2_inputs_present", {LEAVES: 999}, "unknown", (LEAVES,)),
-    (
-        "biogenic_co2_inputs_present",
-        {
-            LEAVES: 999,
-            EMISSIONS: {
-                "heat": "J11",
-                "co2": {"anthropogenic": "qf_linked", "biogenic": "rectangular"},
-            },
-        },
-        "applies",
-        (),
     ),
 ]
 

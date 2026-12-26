@@ -19,7 +19,6 @@ from ..pipeline.document import unwrap_entry
 from ..read_conditions import absent_field_code
 from ..required_fields import (
     BIOGENIC_CO2_REQUIRED,
-    BIOGENIC_CO2_SURFACES,
     LAI_POWER_REQUIRED,
     WATER_USE_MODELLED,
 )
@@ -39,7 +38,7 @@ from ..rules.land_cover_kernels import NON_WATER_SURFACE_NAMES
 from ..rules.typed_view import model_block, model_number, surface_fraction, surface_properties
 from .field_paths import field_paths, property_paths
 from .rules_core import RulesRegistry, ValidationResult
-from .waiting import per_site, water_use_observed
+from .waiting import per_site, the_value, water_use_observed, what_decides
 
 _SWITCH = "model.physics.emissions"
 
@@ -403,10 +402,13 @@ def validate_traffic_rate_basis(context):
     return results
 
 
+_VEGETATED = ("dectr", "evetr", "grass")
+
+
 def _vegetation(site):
     return {
         name: sfr
-        for name in ("dectr", "evetr", "grass")
+        for name in _VEGETATED
         if (sfr := _fraction(site, name)) is not None and sfr > 0
     }
 
@@ -430,6 +432,15 @@ _BIOGENIC_INPUTS = (
 )
 
 
+#: The values that :func:`validate_biogenic_co2_inputs` asks for.
+_BIOGENIC_NEEDS = property_paths(
+    "land_cover.<vegetated>.lai.lai_power.{growth_gdd,growth_lai,senescence_lai,"
+    "senescence_sdd}",
+    "land_cover.<vegetated>.{alpha_bio_co2,beta_bio_co2,resp_a,resp_b,"
+    "theta_bio_co2}",
+)
+
+
 @RulesRegistry.add_rule(
     "biogenic_co2_inputs_present",
     title="Biogenic CO2 inputs",
@@ -439,30 +450,13 @@ _BIOGENIC_INPUTS = (
         *field_paths("sites.*.{name,gridiv}", "model.physics.{emissions,laimethod}"),
         *property_paths("land_cover.<vegetated>.sfr"),
     ),
-    needs=property_paths(
-        "land_cover.<vegetated>.lai.lai_power.{growth_gdd,growth_lai,senescence_lai,"
-        "senescence_sdd}",
-        "land_cover.<vegetated>.{alpha_bio_co2,beta_bio_co2,resp_a,resp_b,"
-        "theta_bio_co2}",
-    ),
-    waits_for=(
-        *field_paths("model.physics.{emissions,laimethod}"),
-        *property_paths(
-            *(
-                f"land_cover.{surface}.{name}"
-                for surface in BIOGENIC_CO2_SURFACES
-                for name in (
-                    "sfr",
-                    *BIOGENIC_CO2_REQUIRED,
-                    *(f"lai.lai_power.{name}" for name in LAI_POWER_REQUIRED),
-                )
-            )
-        ),
-    ),
-    switch_paths=(_SWITCH, "model.physics.laimethod"),
+    needs=_BIOGENIC_NEEDS,
+    waits_for=what_decides(_BIOGENIC_NEEDS, looks_at=the_value),
     # Some methods need values of a surface without an area too, which this rule
-    # does not judge.
-    when=lambda view: any(_vegetation(site) for site in view.sites),
+    # does not judge. A fraction that cannot be read leaves that open.
+    when=lambda view: any(
+        _fraction(site, name) != 0 for site in view.sites for name in _VEGETATED
+    ),
     when_description="Vegetation is present and biogenic CO2 or modelled LAI reads its parameters.",
     codes=(
         "field.missing",

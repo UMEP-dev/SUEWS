@@ -40,7 +40,7 @@ from .catalogue.rules_core import (
     field_label,
     normalise_field_path,
 )
-from .catalogue.waiting import parts_of, water_use_observed
+from .catalogue.waiting import Need, parts_of, water_use_observed
 from .pipeline.document import is_ref_wrapper, read_raw_tokens
 from .pipeline.report_schema import (
     Issue,
@@ -48,6 +48,7 @@ from .pipeline.report_schema import (
     finding_identity_key,
     is_invalid_field_finding,
 )
+from .read_conditions import compile_activation_graph
 from .rules.typed_view import (
     lax_integer,
     model_integer,
@@ -141,7 +142,10 @@ def plan_instances(
         *(normalise_field_path(p) for p in switches),
         *_unreadable_intervals(view),
     )
-    return [(rid, fn, _scope(metadata(rid), view, invalid)) for rid, fn in items]
+    source = inspection.src_view
+    return [
+        (rid, fn, _scope(metadata(rid), view, source, invalid)) for rid, fn in items
+    ]
 
 
 def _reports_itself(meta, path, view):
@@ -166,7 +170,7 @@ class _ShadowedField(tuple):
     written: str
 
 
-def _scope(meta, view, invalid):
+def _scope(meta, view, source, invalid):
     """Return blocked instances, the invalid fields and whether any can run."""
     if not invalid:
         return _Scope()
@@ -180,11 +184,22 @@ def _scope(meta, view, invalid):
     blocked = []
     paths = {}
     runnable = False
-    for key, reads in parts_of(meta, view):
-        held = (
+    graph = compile_activation_graph()
+
+    def wrong(*reads):
+        return (
             *blocking_field_paths(reads, plain),
             *(f.written for f in shadowed if blocking_field_paths(reads, (f,))),
         )
+
+    for key, reads in parts_of(meta, view):
+        if isinstance(reads, Need):
+            path, apart_from = reads.path, reads.apart_from
+            held = graph.left_open_by(source, path, wrong, apart_from=apart_from)
+            if not held and graph.is_required(source, path, apart_from=apart_from):
+                held = wrong(*reads.looks_at)
+        else:
+            held = wrong(*reads)
         if held:
             blocked.append(key)
             for path in held:

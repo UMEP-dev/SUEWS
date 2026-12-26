@@ -1365,7 +1365,18 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         code="field.missing",
         verdict="cannot_run",
         yaml_path="sites[0].properties.land_cover.paved.storage_drain_params.store_cap",
-        applies_quiet=_run_in_memory(_UNKNOWN_CONDUCTANCE_SCHEME),
+        applies_quiet=_run_in_memory(
+            _set(
+                ("land_cover", "paved", "storage_drain_params"),
+                {
+                    "drain_eq": 1,
+                    "drain_coef_1": 10,
+                    "drain_coef_2": 3,
+                    "store_cap": 0.48,
+                },
+                _props,
+            )
+        ).then(_UNKNOWN_CONDUCTANCE_SCHEME),
         off=(_shift_sfr_to("water", _NON_WATER_SURFACES),),
         not_applicable=_QUIET_DEFAULT,
     ),

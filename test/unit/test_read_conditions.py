@@ -237,46 +237,71 @@ def test_a_condition_that_contradicts_itself_waits_for_no_switch():
     graph = _compile(Root)
     assert graph.is_read(Root(), "x") is None
     assert graph.is_required(Root(), "x") is False
-    assert graph.needed_by("x") == {}
+    assert graph.ways("x") == ()
 
 
-def test_only_the_options_that_rule_a_way_out_decide_about_it():
-    class Root(BaseModel):
-        a: bool | None = None
-        b: bool | None = None
+def _left_open(graph, config, path, *wrong, **kwargs):
+    """Say which of the *wrong* values leave open whether *path* is needed."""
+    return set(
+        graph.left_open_by(config, path, lambda source: {source} & set(wrong), **kwargs)
+    )
+
+
+def test_a_wrong_value_leaves_open_only_what_the_others_do_not_settle():
+    class Tile(BaseModel):
+        share: float = 0.0
         x: float = Field(
             default=0.0,
             json_schema_extra={
-                "read_when": read_when([is_in("a", True), is_in("b", True)])
+                "read_when": read_when(
+                    [is_in("a", True), gt(".share", 0.0)],
+                    [is_in("b", True), gt(".share", 0.0)],
+                )
             },
         )
 
-    needed_by = _compile(Root).needed_by
-    assert [*needed_by("x", options=Root(a=False)).values()] == [("a",)]
-    assert [*needed_by("x", options=Root(a=True)).values()] == [("a", "b")]
-
-
-def test_where_one_way_is_met_only_its_values_decide():
     class Root(BaseModel):
-        a: bool | None = None
+        a: bool = False
+        b: bool = False
+        tiles: list[Tile] = Field(default_factory=list)
+
+    graph, share = _compile(Root), "tiles.0.share"
+
+    def left_open(wrong, *, tiles=(0.5,), path="tiles[0].x", **options):
+        config = Root(tiles=[Tile(share=value) for value in tiles], **options)
+        return _left_open(graph, config, path, *wrong)
+
+    assert left_open([]) == set()
+    # Either option can ask for the value, and so can a wrong share.
+    assert left_open(["a"]) == {"a"}
+    assert left_open(["a", "b", share]) == {"a", "b", share}
+    # A usable option asks for it already, or no usable one can.
+    assert left_open(["a"], b=True) == set()
+    assert left_open([share]) == set()
+    assert left_open([share, "a"], b=True) == {share}
+    # Without an area it is not needed, whatever the options say.
+    assert left_open(["a", "b"], tiles=(0.0,)) == set()
+    # A share decides about its own tile.
+    assert left_open([share], b=True, tiles=(0.5, 0.5), path="tiles[1].x") == set()
+
+
+def test_a_way_of_another_rule_is_left_out_of_what_is_open():
+    class Root(BaseModel):
+        a: bool = False
         b: float = 0.0
-        c: float = 0.0
         x: float = Field(
             default=0.0,
-            json_schema_extra={
-                "read_when": read_when(is_in("a", True), is_in("b", 1.0), gt("c", 0.0))
-            },
+            json_schema_extra={"read_when": read_when(is_in("a", True), gt("b", 0.0))},
         )
 
-    needed_by = _compile(Root).needed_by
-    assert needed_by("x", options=Root(b=1.0)) == {"b": ("b",)}
-    # A number above a limit can still be refused, and then another way may hold.
-    waits = {"a": ("a",), "b": ("b",), "c": ("c",)}
-    assert needed_by("x", options=Root(c=5.0)) == waits
-    assert needed_by("x", options=Root(b=1.0), apart_from=["b"]) == {
-        "a": ("a",),
-        "c": ("c",),
-    }
+    graph = _compile(Root)
+    assert _left_open(graph, Root(), "x", "a", "b") == {"a", "b"}
+    assert _left_open(graph, Root(a=True), "x", "b") == set()
+    apart = {"apart_from": ["a"]}
+    assert _left_open(graph, Root(a=True), "x", "a", "b", **apart) == {"b"}
+    # A value that is absent, not wrong, leaves nothing to wait for.
+    assert _left_open(graph, {}, "x", "a") == {"a"}
+    assert _left_open(graph, {}, "x") == set()
 
 
 def test_sum_and_bounds_are_compared_as_declared():

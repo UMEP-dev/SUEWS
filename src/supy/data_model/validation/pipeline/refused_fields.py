@@ -71,8 +71,16 @@ Trail = list[tuple[Any, Any, str]]
 
 @lru_cache(maxsize=1)
 def _deciding() -> frozenset[str]:
-    """Return the patterns of the fields that decide whether others are needed."""
-    return compile_activation_graph().sources | {*_DECIDING_BESIDE_SOURCES}
+    """Return the patterns of the fields that decide whether others are needed.
+
+    A drainage equation decides about the capacity beside it alone, which is
+    then left open (``_note_lost_capacity``).
+    """
+    return frozenset(
+        field
+        for field in (*compile_activation_graph().sources, *_DECIDING_BESIDE_SOURCES)
+        if field.rpartition(".")[2] not in _DECIDES_CAPACITY
+    )
 
 
 @lru_cache(maxsize=1)

@@ -694,10 +694,10 @@ SITE_VALUES: dict[str, tuple[list[Change], set[tuple[str, str]], dict[str, str]]
         # The number of buildings still waits.
         {UNUSABLE: "model.physics.roughness_sublayer"},
     ),
-    "one fraction of several": (
+    "one fraction beside others that need the value as well": (
         [LARGE_FRACTION, _set("pipecapacity", None)],
         {(MISSING, "pipecapacity")},
-        dict.fromkeys((MISSING, UNUSABLE), f"{PAVED}.sfr"),
+        {},
     ),
     "a number that the model refuses": (
         [_set("z0m_in", 0), _set("h_std", -1)],
@@ -729,6 +729,235 @@ def _found(report: Any, rule_ids: set[str]) -> set[tuple[str, str]]:
         for rule_id in (issue.rule_id, *issue.also_reported_by)
         if rule_id in rule_ids
     }
+
+
+CAPACITY = "storage_capacity_present"
+
+
+def _capacity(surface: str) -> str:
+    return f"land_cover.{surface}.storage_drain_params.store_cap"
+
+
+def _left_empty(*surfaces: str) -> list[Change]:
+    """Leave these surfaces without a storage capacity, under both of its names."""
+    return [
+        _set(path, None)
+        for surface in surfaces
+        for path in (_capacity(surface), _capacity(surface).replace("cap", "max"))
+    ]
+
+
+#: A rule, changes, the value it reports, and what it waits for with the others.
+INPUTS_OF_OPTIONS: dict[str, tuple[str, list[Change], str, str]] = {
+    "leaf growth waits for the leaf area option, respiration does not": (
+        "biogenic_co2_inputs_present",
+        [
+            BIOGENIC,
+            _set("model.physics.leaf_area_index", "bad"),
+            _set(f"{GRASS}.lai.lai_power.growth_lai", None),
+            _set(f"{GRASS}.resp_a", None),
+        ],
+        f"{GRASS}.resp_a",
+        "model.physics.leaf_area_index",
+    ),
+    "respiration waits for the emissions option, leaf growth does not": (
+        "biogenic_co2_inputs_present",
+        [
+            _set("model.physics.emissions", "bad"),
+            _set(f"{GRASS}.lai.lai_power.growth_lai", None),
+            _set(f"{GRASS}.resp_a", None),
+        ],
+        f"{GRASS}.lai.lai_power.growth_lai",
+        "model.physics.emissions",
+    ),
+    "snow coefficients wait for the storage heat option": (
+        "snow_engine_inputs_present",
+        [
+            _set("model.physics.snow", "enabled"),
+            _set("model.physics.storage_heat", "bad"),
+            _set("snow.temperature_rain_snow_threshold", None),
+            _set("snow.ohm_coef.winter_wet.a1", None),
+        ],
+        "snow.temperature_rain_snow_threshold",
+        "model.physics.storage_heat",
+    ),
+    "a capacity that the drainage equation needs waits for no option": (
+        CAPACITY,
+        [
+            _set("model.physics.evapmethod", "bad"),
+            _set("land_cover.bldgs.storage_drain_params.drain_eq", 1),
+            *_left_empty("bldgs", "grass"),
+        ],
+        _capacity("bldgs"),
+        "model.physics.evapmethod",
+    ),
+    "a drainage equation decides about its own surface": (
+        CAPACITY,
+        [
+            _set("land_cover.bldgs.storage_drain_params.drain_eq", 1),
+            _set(f"{PAVED}.storage_drain_params.drain_eq", "bad"),
+            *_left_empty("bldgs", "paved"),
+        ],
+        _capacity("bldgs"),
+        f"{PAVED}.storage_drain_params.drain_eq",
+    ),
+    "a building fraction decides about its own site": (
+        "rsl_building_frontal_area",
+        [
+            _second_site,
+            _set("model.physics.roughness_sublayer", "variable"),
+            _set("land_cover.bldgs.sfr", "bad"),
+            _set("sites[1].properties.land_cover.bldgs.faibldg", None),
+        ],
+        "sites[1].properties.land_cover.bldgs.faibldg",
+        "land_cover.bldgs.sfr",
+    ),
+    "the soil does not wait for the frontal area option": (
+        "surface_inputs_present",
+        [
+            _set("model.physics.frontal_area_index", "bad"),
+            _set(f"{PAVED}.soil_depth", None),
+        ],
+        f"{PAVED}.soil_depth",
+        "model.physics.frontal_area_index",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", INPUTS_OF_OPTIONS)
+def test_an_input_waits_only_for_what_can_ask_for_it(case: str) -> None:
+    rule_id, changes, reported, waits_for = INPUTS_OF_OPTIONS[case]
+    report = validate_config(_sample(*changes), forcing="off")
+
+    assert _found(report, {rule_id}) == {(rule_id, reported)}
+    (record,) = (r for r in report.rule_evaluations if r["rule_id"] == rule_id)
+    assert (record["status"], record["blocked_by"]) == ("blocked", [_at(waits_for)])
+
+
+RUTTER = _set("model.physics.evapmethod", 1)
+SNOW = _set("model.physics.snow", "enabled")
+#: A needed value that a rule cannot look at: the rule, the changes and the
+#: refused value or block. None: the rule has judged, and finds nothing.
+OUT_OF_SIGHT: dict[str, tuple[str, list[Change], str | None]] = {
+    "a null block": (
+        CAPACITY,
+        [RUTTER, _set(f"{PAVED}.storage_drain_params", None)],
+        f"{PAVED}.storage_drain_params",
+    ),
+    "a block that is text": (
+        CAPACITY,
+        [RUTTER, _set(f"{PAVED}.storage_drain_params", "bad")],
+        f"{PAVED}.storage_drain_params",
+    ),
+    "a refused value that would stand in": (
+        CAPACITY,
+        [
+            RUTTER,
+            _set(_capacity("paved"), None),
+            _set(f"{PAVED}.storage_drain_params.store_max", "bad"),
+        ],
+        f"{PAVED}.storage_drain_params.store_max",
+    ),
+    "a refused value that need not stand in": (
+        CAPACITY,
+        [RUTTER, _set(f"{PAVED}.storage_drain_params.store_max", "bad")],
+        None,
+    ),
+    "a refused capacity, which is there": (
+        CAPACITY,
+        [RUTTER, _set(_capacity("paved"), "bad")],
+        None,
+    ),
+    "a null block of growth powers": (
+        "biogenic_co2_inputs_present",
+        [_set(f"{GRASS}.lai.lai_power", None)],
+        f"{GRASS}.lai.lai_power",
+    ),
+    "a null option": (
+        "rsl_building_frontal_area",
+        [
+            _set("model.physics.roughness_sublayer", None),
+            _set("land_cover.bldgs.faibldg", None),
+        ],
+        "model.physics.roughness_sublayer",
+    ),
+    "a null season of snow coefficients": (
+        "snow_engine_inputs_present",
+        [SNOW, _set("snow.ohm_coef.winter_wet", None)],
+        "snow.ohm_coef.winter_wet",
+    ),
+    "a frontal area that is text": (
+        "rsl_building_frontal_area",
+        [_set("land_cover.bldgs.faibldg", "bad")],
+        "land_cover.bldgs.faibldg",
+    ),
+    "the fraction of the only vegetation": (
+        "biogenic_co2_inputs_present",
+        [
+            BIOGENIC,
+            _set(f"{EVERGREEN}.sfr", 0),
+            _set(f"{DECIDUOUS}.sfr", 0),
+            _set(f"{GRASS}.sfr", "bad"),
+            _set(f"{GRASS}.resp_a", None),
+        ],
+        f"{GRASS}.sfr",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", OUT_OF_SIGHT)
+def test_a_rule_that_cannot_look_at_a_value_says_so(case: str) -> None:
+    rule_id, changes, refused = OUT_OF_SIGHT[case]
+    report = validate_config(_sample(*changes), forcing="off")
+
+    (record,) = (r for r in report.rule_evaluations if r["rule_id"] == rule_id)
+    expected = ("completed", None) if refused is None else ("blocked", [_at(refused)])
+    assert (record["status"], record.get("blocked_by")) == expected
+
+
+NO_FRONTAL_AREA = _set("land_cover.bldgs.faibldg", None)
+MODELLED_INDEX = _set("model.physics.frontal_area_index", "modelled")
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        # An option that is left out asks for nothing, nor does an unusable one
+        # under an old name.
+        [MODELLED_INDEX, _set("model.physics.roughness_sublayer", ...)],
+        *(
+            [
+                MODELLED_INDEX,
+                _set("model.physics.roughness_sublayer", ...),
+                _set("model.physics.rslmethod", value),
+            ]
+            for value in (None, {"value": None}, 99)
+        ),
+        # Another rule asks for the frontal area of an observed index.
+        [_set("model.physics.roughness_sublayer", "most")],
+    ],
+    ids=["left out", "old name, null", "old name, no value", "old name, 99", "observed"],
+)
+def test_no_roughness_sublayer_option_asks_for_the_frontal_area(changes) -> None:
+    report = validate_config(_sample(*changes, NO_FRONTAL_AREA), forcing="off")
+    rule_id = "rsl_building_frontal_area"
+    assert not [i for i in report.errors if i.rule_id == rule_id]
+    (record,) = (r for r in report.rule_evaluations if r["rule_id"] == rule_id)
+    assert record["status"] == "not_applicable"
+
+
+def test_a_refused_drainage_equation_leaves_only_its_capacity_open() -> None:
+    """The other values that are left out are still named."""
+    drainage = f"{PAVED}.storage_drain_params"
+    changes = [
+        _set(f"{drainage}.drain_eq", "bad"),
+        _set(f"{drainage}.store_cap", ...),
+        _set(f"{drainage}.store_max", ...),
+        _set(f"{PAVED}.soil_depth", ...),
+    ]
+    report = validate_config(_sample(*changes), forcing="off")
+    paths = {issue.yaml_path for issue in report.errors}
+    assert paths == {_at(f"{drainage}.drain_eq"), _at(f"{PAVED}.soil_depth")}
 
 
 IRRIGATION = "irrigation_engine_inputs_present"
@@ -766,6 +995,17 @@ OLD_NAMES: dict[str, tuple[str, str, str, dict[str, Any], set[tuple[str, str]]]]
         {"temperature_air_annual_mean": None},
         {(UNUSABLE, "temperature_air_annual_mean")},
     ),
+    "EHC beside SPARTACUS": (
+        "storage_heat",
+        "storageheatmethod",
+        "ehc",
+        {
+            "model.physics.net_radiation": {"spartacus": {"ldown": "air"}},
+            _capacity("bldgs"): None,
+            _capacity("bldgs").replace("cap", "max"): None,
+        },
+        {(CAPACITY, _capacity("bldgs"))},
+    ),
     "an option that is not known": (
         "roughness_sublayer",
         "rslmethod",
@@ -788,7 +1028,7 @@ def test_an_option_under_its_old_name_still_says_what_is_needed(case: str) -> No
     )
     report = validate_config(config, forcing="off")
 
-    assert _found(report, {MISSING, UNUSABLE, IRRIGATION}) == missed
+    assert _found(report, {MISSING, UNUSABLE, IRRIGATION, CAPACITY}) == missed
     assert f"model.physics.{old}" in {issue.yaml_path for issue in report.errors}
 
 

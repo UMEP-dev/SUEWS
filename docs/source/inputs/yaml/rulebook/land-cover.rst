@@ -89,7 +89,7 @@ Scheduled checks covering ``sites[*].properties.land_cover`` and related surface
      - Check each surface's within-grid water routing (``waterdist``).
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Water storage capacity <validation-rule-storage-capacity-present>` :bdg-secondary-line:`run-ready; Also checks forcing data, run period, or backend availability.`
-     - Require the water storage capacity of a surface where the run reads it.
+     - Require the water storage capacity of a surface where the run needs it.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Building and layer water values agree <validation-rule-building-facet-water-agree>`
      - Warn when no roof or wall uses the water values given for the buildings.
@@ -325,7 +325,7 @@ layers and the building surface-to-plan-area ratio, so every site needs a
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].properties.lambda_c <siteproperties.lambda_c>`, :input:option:`sites[*].properties.land_cover.bldgs.thermal_layers.dz <thermallayers.dz>`, :input:option:`sites[*].properties.land_cover.bldgs.thermal_layers.k <thermallayers.k>`, :input:option:`sites[*].properties.land_cover.bldgs.thermal_layers.rho_cp <thermallayers.rho_cp>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].properties.land_cover.bldgs.thermal_layers.dz <thermallayers.dz>`, :input:option:`sites[*].properties.land_cover.bldgs.thermal_layers.k <thermallayers.k>`, :input:option:`sites[*].properties.land_cover.bldgs.thermal_layers.rho_cp <thermallayers.rho_cp>`, :input:option:`sites[*].properties.lambda_c <siteproperties.lambda_c>`
 
 .. _validation-rule-ehc-facet-inputs-present:
 
@@ -797,11 +797,11 @@ Water storage capacity
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.` :bdg-secondary-line:`run-ready; Also checks forcing data, run period, or backend availability.`  Rule ID: ``storage_capacity_present``
 
-*Applies when:* A surface other than water has an area (sfr > 0), or evapmethod is 1.
+*Applies when:* A surface has an area (sfr > 0), and its drain_eq is 1 (not water), evapmethod is 1, or, for buildings, EHC runs with SPARTACUS.
 
-Require the water storage capacity of a surface where the run reads it.
+Require the water storage capacity of a surface where the run needs it.
 
-``store_cap`` is read with drainage equation 1 (``drain_eq: 1``, not of
+``store_cap`` is needed with drainage equation 1 (``drain_eq: 1``, not of
 water), for buildings when EHC runs with SPARTACUS, and of every surface
 with an area under the Rutter evaporation scheme. Without it the model takes
 ``store_max``, so one of the two must be given. Otherwise neither is

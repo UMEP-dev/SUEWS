@@ -15,7 +15,7 @@ the compiler and the schema declarations against model source.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 from functools import cache, lru_cache
@@ -571,55 +571,78 @@ class ActivationGraph:
         segments, pattern = _parse_path(path)
         return _evaluate(self.nodes[pattern].authored_condition, config, list(segments))
 
+    def ways(self, path: str, *, apart_from: Collection[str] = ()) -> Condition:
+        """Return the ways in which the field at *path* can be needed.
+
+        A field that is needed with one option or with another has two ways.
+        Those that a value in *apart_from* has a part in are left out.
+        """
+        return tuple(
+            way
+            for way in self.nodes[pattern_of(path)].presence_condition
+            if _sources_of((way,)).isdisjoint(apart_from)
+        )
+
     def is_required(
-        self, config: Any, path: str, *, leaving_out: Collection[str] = ()
+        self, config: Any, path: str, *, apart_from: Collection[str] = ()
     ) -> bool | None:
         """Return whether a missing/null post-model-defaults value must be reported.
 
         Combines read activation with schema presence requirements. Unknown
         sources give None, never a claim that a value is required.
-        *leaving_out* names ways of :meth:`needed_by` that are not to count.
+        *apart_from* is as for :meth:`ways`.
         """
-        segments, pattern = _parse_path(path)
-        condition = self.nodes[pattern].presence_condition
-        if leaving_out:
-            condition = tuple(
-                way for way in condition if _way_label(way) not in leaving_out
+        segments, _ = _parse_path(path)
+        return _evaluate(self.ways(path, apart_from=apart_from), config, list(segments))
+
+    def left_open_by(
+        self,
+        config: Any,
+        path: str,
+        wrong: Callable[[str], Collection[str]],
+        *,
+        apart_from: Collection[str] = (),
+    ) -> tuple[str, ...]:
+        """Return the wrong values that leave open whether *path* is needed.
+
+        *config* is a configuration as for :meth:`is_read`, and *wrong* gives
+        the unusable values that a path rests on. Such a value counts as
+        unknown. It matters only where it can change the answer: not in a way
+        that a usable value rules out, nor where usable values alone ask for
+        the field, nor beside a way that is open for part of the same reasons.
+        Each way is judged alone. So a wrong value also counts where any usable
+        one would lead to the same answer, by different ways or within a sum.
+        *apart_from* is as for :meth:`ways`.
+        """
+        segments = list(_parse_path(path)[0])
+        reasons: dict[frozenset[Atom], list[str]] = {}
+        for way in self.ways(path, apart_from=apart_from):
+            by = {
+                atom: [
+                    value
+                    for source in atom.paths
+                    for value in wrong(".".join(_bind(source, segments)))
+                ]
+                for atom in way
+            }
+            unknown = frozenset(atom for atom in way if by[atom])
+            usable = [
+                _atom_holds(atom, config, segments) for atom in way if not by[atom]
+            ]
+            if False in usable:
+                continue
+            if unknown:
+                reasons[unknown] = [value for atom in way for value in by[atom]]
+            elif all(usable):
+                return ()
+        return tuple(
+            dict.fromkeys(
+                value
+                for reason, values in reasons.items()
+                if not any(other < reason for other in reasons)
+                for value in values
             )
-        return _evaluate(condition, config, list(segments))
-
-    def needed_by(
-        self, *paths: str, options: Any = None, apart_from: Collection[str] = ()
-    ) -> dict[str, tuple[str, ...]]:
-        """Return what decides each way in which the fields at *paths* are needed.
-
-        A field that is needed with one option or with another has two ways, and
-        a wrong value in the one does not leave the other open. A way is known by
-        its label, and holds the paths of the values that decide it. Fields with
-        the same label share a way, also where they name different options.
-        *options* is a configuration as for :meth:`is_read`. Where some of its
-        options rule a way out for a field, only they decide. Where the values
-        that a way names are all there, only this way is left, and it hangs on
-        those values. Ways that a value in *apart_from* has a part in are left
-        out.
-        """
-        found: dict[str, set[str]] = {}
-        for path in paths:
-            segments, pattern = _parse_path(path)
-            ways = [
-                way
-                for way in self.nodes[pattern].presence_condition
-                if _sources_of((way,)).isdisjoint(apart_from)
-            ]
-            met = options is not None and [
-                way for way in ways if _options_ask_for(way, options, segments)
-            ]
-            for way in met or ways:
-                by = _sources_of((way,))
-                if options is not None and not met:
-                    by = _options_that_exclude(way, options) or by
-                found.setdefault(_way_label(way), set()).update(by)
-        return {label: tuple(sorted(by)) for label, by in found.items()}
+        )
 
 
 def pattern_of(path: str) -> str:
@@ -776,30 +799,6 @@ def _walk(
 def _sources_of(condition: Condition) -> set[str]:
     """Return every path a condition reads."""
     return {path for conj in condition for atom in conj for path in atom.paths}
-
-
-def _way_label(way: tuple) -> str:
-    return " and ".join(sorted(_sources_of((way,)))) or "always"
-
-
-def _options_that_exclude(way: Conjunction, config: Any) -> set[str]:
-    """Return the options that *config* gives a value with which *way* fails."""
-    return {
-        path
-        for atom in way
-        if not any("*" in path for path in atom.paths)
-        and _atom_holds(atom, config, []) is False
-        for path in atom.paths
-    }
-
-
-def _options_ask_for(way: Conjunction, config: Any, segments: list[str]) -> bool:
-    """Return whether *way* asks for named values alone, and *config* has them all.
-
-    A number above a limit does not count: it can be too large for its field,
-    and then another way may be the one that holds.
-    """
-    return all(atom.op == "in" and _atom_holds(atom, config, segments) for atom in way)
 
 
 def _check_wildcards(nodes: dict[str, FieldNode]) -> None:

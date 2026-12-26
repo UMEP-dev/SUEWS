@@ -15,6 +15,7 @@ from typing import Any, ClassVar, Optional, Literal, List, Union
 import pandas as pd
 import warnings
 from .read_when import (
+    EVAPORATION,
     FRONTAL_AREA_INDEX,
     NET_RADIATION,
     ROUGHNESS_SUBLAYER,
@@ -646,6 +647,16 @@ class ThermalLayers(DataModelBase):
         )
 
 
+def _capacity_required(*more: list[dict[str, Any]]) -> dict[str, Any]:
+    """Say where the run needs the water storage capacity of a surface.
+
+    Drainage equation 1 and the Rutter evaporation scheme read it, and what
+    *more* adds. ``store_max`` stands in for ``store_cap``, so one is enough.
+    """
+    ways = read_when([is_in(".drain_eq", 1)], [is_in(EVAPORATION, 1)], *more)
+    return {"required_when_fields": {"store_cap": ways, "store_max": ways}}
+
+
 class SurfaceProperties(DataModelBase):
     """Base properties for all surface types"""
 
@@ -813,6 +824,7 @@ class SurfaceProperties(DataModelBase):
     storage_drain_params: StorageDrainParams = Field(
         default_factory=StorageDrainParams,
         description="Storage and drain parameters",
+        json_schema_extra=_capacity_required(),
     )
     snowpack_limit: Optional[FlexibleRefValue(float)] = Field(
         default=10.0,
@@ -1746,6 +1758,18 @@ class BldgsProperties(
         # the reverse of the other surfaces.
         json_schema_extra=_thermal_layers_block("dyohm_building", "stebbs"),
     )
+    storage_drain_params: StorageDrainParams = Field(
+        default_factory=StorageDrainParams,
+        description="Storage and drain parameters",
+        # The Rust bridge refuses such a run without the capacity, although roofs
+        # and walls read it only with drainage equation 1.
+        json_schema_extra=_capacity_required(
+            [
+                is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION),
+                is_in(STORAGE_HEAT, "ehc"),
+            ]
+        ),
+    )
 
     ref: Optional[Reference] = None
 
@@ -1854,7 +1878,12 @@ class WaterProperties(NonVegetatedSurfaceProperties):
         description="Storage and drain parameters",
         # Water has a capacity (see LandCover) and does not drain.
         json_schema_extra={
-            "required_when_fields": {"drain_coef_1": never(), "drain_coef_2": never()}
+            "required_when_fields": {
+                "drain_coef_1": never(),
+                "drain_coef_2": never(),
+                "store_cap": read_when(is_in(EVAPORATION, 1)),
+                "store_max": read_when(is_in(EVAPORATION, 1)),
+            }
         },
     )
     flowchange: FlexibleRefValue(float) = Field(

@@ -26,7 +26,6 @@ from ..required_fields import (
     CONDUCTANCE_REQUIRED,
     DECIDUOUS_REQUIRED,
     DECIDUOUS_REQUIRED_PROVIDED_FAI,
-    EHC_STORAGE_HEAT_METHOD,
     EVERGREEN_REQUIRED,
     EVERGREEN_REQUIRED_PROVIDED_FAI,
     HEAT_METABOLISM_SCALARS,
@@ -42,12 +41,11 @@ from ..rules.typed_view import (
     classify_entry,
     storage_method,
     surface_fraction,
-    surface_properties,
 )
 from .field_paths import field_paths, property_paths
 from .land_cover_rules import drain_equation
 from .rules_core import RulesRegistry, ValidationResult
-from .waiting import per_site, what_decides
+from .waiting import what_decides
 
 #: What the model asks these rules about: missing inputs of present surfaces,
 #: of the storage heat scheme and of the emissions scheme.
@@ -61,8 +59,6 @@ REQUIRED_INPUT_RULES = (
 )
 
 _ABSENT = object()
-#: ``model.physics.evapmethod``, an internal field that keeps its default of 2.
-RUTTER_EVAPORATION = 1
 _VEGETATED = ("dectr", "evetr", "grass")
 _CODES = ("field.missing", "field.needed_by_scheme")
 
@@ -175,30 +171,6 @@ def _block_findings(
     ]
 
 
-def _present_surfaces(context, site, names: Collection[str]):
-    """Yield ``(name, fields, fraction)`` of the surfaces with an area.
-
-    A surface with a wrong value that decides what it needs is left out; the
-    others are still judged.
-    """
-    for name in names:
-        if (site.index, name) in context.blocked_instances:
-            continue
-        surface = site.model_surface(name)
-        sfr = None if surface is None else surface_fraction(surface)
-        if sfr is not None and sfr > 0:
-            yield name, surface, sfr
-
-
-def _when_surface(view) -> bool:
-    return any(
-        (surface := site.model_surface(name)) is not None
-        and (surface_fraction(surface) or 0) > 0
-        for site in view.sites
-        for name in NON_WATER_SURFACES
-    )
-
-
 #: The fields directly under a surface that have no default.
 _SURFACE_TABLES = {
     name: {**own, **SOIL_REQUIRED}
@@ -239,7 +211,6 @@ _ROUGHNESS_SUBLAYER = ("model.physics.roughness_sublayer",)
     ),
     needs=_SURFACE_INPUTS,
     waits_for=what_decides(_SURFACE_INPUTS, apart_from=_ROUGHNESS_SUBLAYER),
-    switch_paths=("model.physics.frontal_area_index", "model.physics.laimethod"),
     when_description="A surface other than water has an area (sfr > 0).",
     codes=_CODES,
 )
@@ -343,7 +314,6 @@ def validate_conductance_parameters_present(context) -> list[ValidationResult]:
         "land_cover.<surface>.ohm_coef.{summer_dry,summer_wet,winter_dry,winter_wet}"
         ".{a1,a2,a3}",
     ),
-    switch_paths=("model.physics.storage_heat",),
     when_description=(
         "A surface has an area (sfr > 0) and storage_heat is ohm, dyohm, "
         "dyohm_building or stebbs (which does not read those of buildings)."
@@ -413,53 +383,46 @@ def validate_ohm_coefficients_present(context) -> list[ValidationResult]:
     return results
 
 
-def capacity_reader(view, name: str, drain_eq: Any) -> str | None:
-    """Return why the run reads ``store_cap`` of surface *name* with an area.
+#: What can ask for the storage capacity of a surface: the value that decides,
+#: and what to say. The first that does so is named.
+_CAPACITY_READERS = {
+    "sites.*.properties.land_cover.{surface}.storage_drain_params.drain_eq": (
+        "drainage equation 1 (drain_eq) reads it"
+    ),
+    "model.physics.evapmethod": (
+        "the Rutter evaporation scheme (evapmethod 1) reads it"
+    ),
+    "model.physics.storage_heat": (
+        "EHC runs with SPARTACUS"
+    ),
+}
 
-    One reason is enough, whatever the other options are, and an option that
-    cannot be read is none. None if there is no reason.
-    """
 
-    def holds(test) -> bool:
-        try:
-            return bool(test())
-        except (TypeError, ValueError):
-            return False
-
-    if name != "water" and drain_eq == 1:
-        return "drainage equation 1 (drain_eq) reads it"
-    if holds(lambda: view.physics.code("evapmethod", 2) == RUTTER_EVAPORATION):
-        return "the Rutter evaporation scheme (evapmethod 1) reads it"
-    if name == "bldgs" and holds(
-        lambda: (
-            view.physics.is_spartacus_enabled
-            and storage_method(view.physics.raw) == EHC_STORAGE_HEAT_METHOD
-        )
-    ):
-        return "the soil store of roofs and walls (EHC with SPARTACUS) reads it"
+def _capacity_reader(context, site, surface: str) -> str | None:
+    """Return why the run needs ``store_cap`` of *surface*, None if it does not."""
+    path = (
+        f"sites[{site.index}].properties.land_cover.{surface}"
+        ".storage_drain_params.store_cap"
+    )
+    readers = {
+        source.format(surface=surface): why for source, why in _CAPACITY_READERS.items()
+    }
+    for source, why in readers.items():
+        if context.needs(path, apart_from=readers.keys() - {source}):
+            return why
     return None
 
 
-def _when_capacity(view) -> bool:
-    return _when_surface(view) or (
-        view.physics.code("evapmethod", 2) == RUTTER_EVAPORATION
-    )
+_CAPACITY = property_paths("land_cover.<surface>.storage_drain_params.store_cap")
 
 
-def _capacity_parts(site, view):
-    """Hold the capacity back only while no value given already asks for it."""
-    for surface in LAND_COVER_SURFACES:
-        props = surface_properties(site, surface) or {}
-        equation = drain_equation(props.get("storage_drain_params"))
-        drain = f"land_cover.{surface}.storage_drain_params"
-        needs = property_paths(f"land_cover.{surface}.sfr", f"{drain}.store_max")
-        if capacity_reader(view, surface, equation and equation.value) is None:
-            needs += ("model.physics.evapmethod",)
-            if surface != "water":
-                needs += property_paths(f"{drain}.drain_eq")
-            if surface == "bldgs":
-                needs += field_paths("model.physics.{net_radiation,storage_heat}")
-        yield surface, needs
+def _stand_in(site, path: str) -> tuple[str, ...]:
+    """Give the ``store_max`` that stands in where ``store_cap`` is left out."""
+    surface = path.split(".")[-3]
+    block = _section(site.model_surface(surface) or {}, "storage_drain_params")
+    if block and "store_cap" not in _states(block, ("store_cap",)):
+        return ()
+    return (path.replace("store_cap", "store_max"),)
 
 
 @RulesRegistry.add_rule(
@@ -478,28 +441,31 @@ def _capacity_parts(site, view):
             "land_cover.<surface>.storage_drain_params.{drain_eq,store_max}",
         ),
     ),
-    judges_alone=property_paths("land_cover.<surface>.storage_drain_params.store_cap"),
-    waits_for=per_site(_capacity_parts),
-    when=_when_capacity,
+    needs=_CAPACITY,
+    waits_for=what_decides(_CAPACITY, looks_at=_stand_in),
     when_description=(
-        "A surface other than water has an area (sfr > 0), or evapmethod is 1."
+        "A surface has an area (sfr > 0), and its drain_eq is 1 (not water), "
+        "evapmethod is 1, or, for buildings, EHC runs with SPARTACUS."
     ),
     level="run_ready",
     codes=_CODES,
 )
 def validate_storage_capacity_present(context) -> list[ValidationResult]:
-    """Require the water storage capacity of a surface where the run reads it.
+    """Require the water storage capacity of a surface where the run needs it.
 
-    ``store_cap`` is read with drainage equation 1 (``drain_eq: 1``, not of
+    ``store_cap`` is needed with drainage equation 1 (``drain_eq: 1``, not of
     water), for buildings when EHC runs with SPARTACUS, and of every surface
     with an area under the Rutter evaporation scheme. Without it the model takes
     ``store_max``, so one of the two must be given. Otherwise neither is
     needed. A file without them can be loaded, but not run.
     """
-    view = context.view
     results = []
-    for site in view.sites:
-        for name, surface, _ in _present_surfaces(context, site, LAND_COVER_SURFACES):
+    for site in context.view.sites:
+        for name in LAND_COVER_SURFACES:
+            surface = site.model_surface(name)
+            reader = surface and _capacity_reader(context, site, name)
+            if not reader:
+                continue
             params = _section(surface, "storage_drain_params")
             states = _states(params or {}, ("store_cap", "store_max"))
             if params is None or len(states) < 2 or not _judged(context, states):
@@ -510,16 +476,14 @@ def validate_storage_capacity_present(context) -> list[ValidationResult]:
             equation = drain_equation(params)
             if name != "water" and (equation is None or equation.state == "null"):
                 continue
-            reader = capacity_reader(view, name, equation and equation.value)
-            if reader is not None:
-                results.append(
-                    _finding(
-                        site,
-                        f"land_cover.{name}.storage_drain_params.store_cap",
-                        reader,
-                        "Supply store_cap, or store_max for the model to take instead",
-                    )
+            results.append(
+                _finding(
+                    site,
+                    f"land_cover.{name}.storage_drain_params.store_cap",
+                    reader,
+                    "Supply store_cap, or store_max for the model to take instead",
                 )
+            )
     return results
 
 
@@ -554,7 +518,6 @@ _CO2_TABLE = {
         "fraction_fossil_fuel_heating,fraction_fossil_fuel_non_heating,"
         "type_traffic_rate}",
     ),
-    switch_paths=("model.physics.emissions",),
     when_description="Anthropogenic emissions are active.",
     level="run_ready",
     codes=_CODES,

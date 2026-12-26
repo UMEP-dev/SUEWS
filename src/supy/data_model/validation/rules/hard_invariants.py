@@ -27,8 +27,6 @@ from ....constants import C2K
 from ..read_conditions import absent_field_code, absent_fields_code
 from ..required_fields import (
     DYOHM_BUILDING_LAYERS_REQUIRED,
-    DYOHM_BUILDING_METHODS,
-    RSL_VARIABLE_BLDGS_REQUIRED,
     SPARTACUS_BUILDING_STORAGE_METHODS,
     SPARTACUS_OBSERVED_STORAGE_METHOD,
     STEBBS_PARAMETERISED_WALL_BULK_REQUIRED,
@@ -1310,80 +1308,8 @@ def check_output_daylight_timezone(
 # model.physics option dependencies and scheme-gated physics fields (gh#2622)
 # ---------------------------------------------------------------------------
 
-RSL_VARIABLE_METHOD: int = 2
 DYOHM_STEBBS_STORAGE_METHOD: int = 7
 _SPARTACUS_SURFACE_NET_RADIATION: frozenset[int] = frozenset({1001, 1002, 1003})
-
-
-def _coerce_float_or(raw: Any, fallback: float | None) -> float | None:
-    """Return ``float(raw)``, or *fallback* when it cannot be converted."""
-    try:
-        return float(raw)
-    except (TypeError, ValueError, OverflowError):
-        return fallback
-
-
-def check_rsl_building_frontal_area(
-    rsl_code: int | None,
-    bldgs_sfr: Any,
-    bldgs_values: Mapping[str, Any],
-    *,
-    site_name: str,
-    site_index: int | None = None,
-    required_fields: Sequence[str] = RSL_VARIABLE_BLDGS_REQUIRED,
-) -> list[InvariantViolation]:
-    """Require the building frontal area index under the variable RSL method.
-
-    With ``roughness_sublayer`` 2 (``variable``) the roughness sublayer reads
-    the building frontal area index, so a site whose buildings cover part of
-    the plan area (``bldgs.sfr > 0``) must give it.
-
-    Parameters
-    ----------
-    rsl_code : int or None
-        Resolved ``model.physics.roughness_sublayer`` code.
-    bldgs_sfr : Any
-        Unwrapped ``land_cover.bldgs.sfr``; ``None`` when the building block or
-        its fraction is absent. A value that cannot be read as a number counts
-        as no buildings.
-    bldgs_values : Mapping
-        Unwrapped ``land_cover.bldgs`` fields keyed by field name; a field
-        absent from the mapping or ``None`` is missing.
-    site_name : str
-        Site label for messages.
-    site_index : int, optional
-        Site index, used to give each finding its full YAML path.
-    required_fields : sequence of str
-        Building fields the variable RSL method needs.
-
-    Returns
-    -------
-    list of InvariantViolation
-        One violation per missing field (empty when nothing is missing).
-    """
-    if rsl_code != RSL_VARIABLE_METHOD or bldgs_sfr is None:
-        return []
-    sfr = _coerce_float_or(bldgs_sfr, 0.0)
-    if not sfr > 0:
-        return []
-    prefix = f"sites[{site_index}]." if site_index is not None else ""
-    return [
-        InvariantViolation(
-            code=absent_field_code(f"properties.land_cover.bldgs.{field_name}"),
-            category="PHYSICS",
-            parameter=f"{prefix}properties.land_cover.bldgs.{field_name}",
-            message=(
-                f"{site_name}: for rsl_method=2 and bldgs.sfr={sfr}, "
-                f"bldgs.{field_name} must be set"
-            ),
-            suggested_value=(
-                f"Set land_cover.bldgs.{field_name}, or choose another "
-                "model.physics.roughness_sublayer method"
-            ),
-        )
-        for field_name in required_fields
-        if bldgs_values.get(field_name) is None
-    ]
 
 
 def _is_finite_number_list(values: Any) -> bool:
@@ -1469,8 +1395,6 @@ def check_dyohm_storage_net_radiation(
 
 def check_dyohm_ratio(storage_heat_code, lambda_c, site_name, site_index):
     """Require a finite ratio even when the thermal arrays cannot be read."""
-    if storage_heat_code not in DYOHM_BUILDING_METHODS:
-        return []
     prefix = f"sites[{site_index}]." if site_index is not None else ""
     violations: list[InvariantViolation] = []
     if not _is_finite_real_number(lambda_c):
@@ -1494,8 +1418,6 @@ def check_dyohm_layers(
     required_arrays=DYOHM_BUILDING_LAYERS_REQUIRED,
 ):
     """Check the thermal arrays independently of the building area ratio."""
-    if storage_heat_code not in DYOHM_BUILDING_METHODS:
-        return []
     prefix = f"sites[{site_index}]." if site_index is not None else ""
     violations: list[InvariantViolation] = []
     if bldgs_present is False:
@@ -1552,8 +1474,6 @@ def check_dyohm_lambda_c_positive(
     ``lambda_c <= 0``. A missing or non-finite value is left to
     :func:`check_dyohm_ratio`.
     """
-    if storage_heat_code not in DYOHM_BUILDING_METHODS:
-        return []
     if not _is_finite_real_number(lambda_c) or float(lambda_c) > 0.0:
         return []
     prefix = f"sites[{site_index}]." if site_index is not None else ""

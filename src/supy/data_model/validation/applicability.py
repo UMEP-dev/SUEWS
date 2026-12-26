@@ -1027,18 +1027,6 @@ def _blocking_switches(meta, inspection, extra_errors):
         emissions = "model.physics.emissions"
         if emissions not in blocked_switches or blocked_switches == {emissions}:
             blocked.clear()
-    if blocked and meta.rule_id == "biogenic_co2_inputs_present":
-        lai = "model.physics.laimethod"
-        if blocked_switches == {lai}:
-            from ..core.type import resolve_emissions_code  # ruff: ignore[import-outside-top-level]
-            from .rules.emissions import biogenic_family  # ruff: ignore[import-outside-top-level]
-
-            model = inspection.src_view.get("model")
-            physics = model.get("physics", {}) if isinstance(model, Mapping) else {}
-            if isinstance(physics, Mapping) and biogenic_family(
-                resolve_emissions_code(physics)
-            ) is not None:
-                blocked.clear()
     if blocked and _any_valid_switch_on(meta.rule_id, blocked_switches, inspection):
         blocked.clear()
     return tuple(dict.fromkeys(blocked))
@@ -1074,21 +1062,30 @@ def _any_valid_switch_on(
     )
 
 
-def _none_needed(patterns: Sequence[str], inspection: SwitchInspection) -> bool:
-    """Return whether the run needs no value at any of *patterns*, at any site.
+def _none_needed(meta: RuleMetadata, inspection: SwitchInspection) -> bool:
+    """Return whether the run needs none of the values that *meta* asks for.
 
     False where that is open: what the rule waits for then says why. Sites that
-    are not written as a list leave every need open.
+    are not written as a list leave every need open. An option whose needs
+    another rule reports does not count, unless the rule also judges numbers
+    that the run does not need.
     """
+    waits_for = meta.waits_for
+    judges_more = getattr(waits_for, "usable", ())
+    apart_from = () if judges_more else getattr(waits_for, "apart_from", ())
     source = inspection.src_view
     if isinstance(source, Mapping) and isinstance(source.get("sites"), Mapping):
         return False
     graph = compile_activation_graph()
     return all(
-        graph.is_required(inspection.src_view, _concrete_source_path(pattern, site_idx))
+        graph.is_required(
+            inspection.src_view,
+            _concrete_source_path(pattern, site_idx),
+            apart_from=apart_from,
+        )
         is False
         for site_idx in range(inspection.site_count)
-        for pattern in patterns
+        for pattern in meta.needs
     )
 
 
@@ -1130,7 +1127,7 @@ def decide_rule_applicability(
         return RuleApplicability("unknown", blocked_by=blocked)
 
     # 4. The values that the rule asks for: none of them is needed at any site.
-    if meta.needs and _none_needed(meta.needs, inspection):
+    if meta.needs and _none_needed(meta, inspection):
         return RuleApplicability("does_not_apply")
 
     # 5. Declared rule-specific guard predicate.

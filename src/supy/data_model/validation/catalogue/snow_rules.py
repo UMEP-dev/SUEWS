@@ -1,7 +1,5 @@
 """Read active snow inputs from the current-schema document."""
 
-from collections.abc import Mapping
-
 from ...core.type import resolve_snow_use_code, site_non_water_active
 from ..pipeline.document import unwrap_entry
 from ..read_conditions import absent_field_code
@@ -13,13 +11,12 @@ from ..required_fields import (
     SNOW_OHM_SEASON,
 )
 from ..rules import snow_kernels as checks
-from ..rules.typed_view import model_block, model_number, surface_fraction, surface_properties
+from ..rules.typed_view import model_block, model_number, storage_method, surface_fraction
 from .field_paths import field_paths, property_paths
 from .rules_core import RulesRegistry, ValidationResult
-from .waiting import per_site
+from .waiting import the_value, what_decides
 
 _SWITCH = "model.physics.snow_use"
-_STORAGE = "model.physics.storage_heat"
 
 #: The model asks these rules instead of checking an active snow scheme again:
 #: the first tuple on every construction, the second wherever it looks for
@@ -212,30 +209,7 @@ def validate_snow_states(context):
     return results
 
 
-def _snow_parts(site, _view):
-    """Ask only for the coefficients and limits of blocks that are there."""
-    yield (
-        "site",
-        (
-            *field_paths("model.physics.{snow_use,storage_heat}"),
-            *(
-                property_paths("snow.ohm_coef.winter_wet.{a1,a2,a3}")
-                if isinstance(site.properties.get("snow"), Mapping)
-                else ()
-            ),
-            *property_paths(
-                *(
-                    f"land_cover.{surface}.{{sfr,snowpack_limit}}"
-                    for surface in NON_WATER_SURFACES
-                    if (props := surface_properties(site, surface)) is not None
-                    and surface_fraction(props) is not None
-                )
-            ),
-        ),
-    )
-
-
-def _empty_inputs(view, site):
+def _empty_inputs(site):
     """Yield each input that has no value, and why the snow scheme reads it."""
     snow = model_block(site.properties, "snow")
     if snow is not None:
@@ -246,12 +220,11 @@ def _empty_inputs(view, site):
         if "ohm_coef" in snow:
             ohm = model_block(snow, "ohm_coef")
             row = model_block(ohm, SNOW_OHM_SEASON) if ohm is not None else None
-            method = view.physics.code("storage_heat", 1)
             for term in SNOW_OHM_COEFFICIENTS:
                 if row is None or unwrap_entry(row.get(term)) is None:
                     yield (
                         f"snow.ohm_coef.{SNOW_OHM_SEASON}.{term}",
-                        f"snow_use is 1 and storage heat method {method} calls OHM",
+                        "snow_use is 1 and storage heat method {method} calls OHM",
                     )
     for name in NON_WATER_SURFACES:
         surface = model_block(site.land_cover, name)
@@ -266,6 +239,13 @@ def _empty_inputs(view, site):
             )
 
 
+_SNOW_INPUTS = property_paths(
+    "land_cover.<land>.snowpack_limit",
+    "snow.ohm_coef.winter_wet.{a1,a2,a3}",
+    "snow.{snow_density_max,snow_density_min,temperature_rain_snow_threshold}",
+)
+
+
 @RulesRegistry.add_rule(
     "snow_engine_inputs_present",
     title="Snow model inputs",
@@ -274,13 +254,8 @@ def _empty_inputs(view, site):
         *field_paths("sites.*.{name,gridiv}", "model.physics.{snow_use,storage_heat}"),
         *property_paths("land_cover.<land>.sfr"),
     ),
-    needs=property_paths(
-        "land_cover.<land>.snowpack_limit",
-        "snow.ohm_coef.winter_wet.{a1,a2,a3}",
-        "snow.{snow_density_max,snow_density_min,temperature_rain_snow_threshold}",
-    ),
-    waits_for=per_site(_snow_parts),
-    switch_paths=(_SWITCH, _STORAGE),
+    needs=_SNOW_INPUTS,
+    waits_for=what_decides(_SNOW_INPUTS, looks_at=the_value),
     when_description="snow_use is enabled",
     codes=(
         "field.missing",
@@ -294,10 +269,11 @@ def validate_snow_inputs(context):
     density, the snowpack limit of each non-water surface with an area, and the
     winter wet OHM coefficients when the storage heat method calls OHM.
     """
+    method = storage_method(context.view.physics.raw)
     return [
         finding
         for site in context.view.sites
-        for field, reason in _empty_inputs(context.view, site)
+        for field, reason in _empty_inputs(site)
         if context.needs(f"sites[{site.index}].properties.{field}")
         for finding in _findings(
             site,
@@ -306,7 +282,7 @@ def validate_snow_inputs(context):
                 (
                     absent_field_code(field),
                     f"sites[{site.index}] ({site.model_name}): {field} (None) must "
-                    f"be a finite number when {reason}",
+                    f"be a finite number when {reason.format(method=method)}",
                 )
             ],
         )

@@ -29,6 +29,7 @@ from validator_field_reads import (
     plain_context,
 )
 
+from supy import validate_config
 from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.core.physics_families import (
     canonical_physics_name,
@@ -98,7 +99,7 @@ DIFFERENT: dict[str, tuple[str, str]] = {
     ),
     "land_cover.<surface>.storage_drain_params.{store_cap,store_max}": (
         ONE_OF_TWO,
-        "observed",
+        "evaporation_1",
     ),
     "land_cover.<vegetated>.{alpha,beta,theta}_bio_co2": (
         "some methods refuse to run without those of an absent surface, unseen by a rule",
@@ -201,11 +202,17 @@ def _asked_for(config: dict[str, Any], fields: list[str]) -> set[str]:
 
 
 @cache
+def _source(name: str) -> Any:
+    """Return a configuration as the conditions of the fields read it."""
+    flat = deepcopy(_all_configurations()[name])
+    return source_view(flatten_physics_in_config(flat) or flat)
+
+
+@cache
 def _differences(name: str) -> tuple[frozenset[str], frozenset[str]]:
     """Return what the fields need and no rule asks for, and the reverse."""
     config = _all_configurations()[name]
-    flat = deepcopy(config)
-    view = source_view(flatten_physics_in_config(flat) or flat)
+    view = _source(name)
     fields: dict[bool, list[str]] = {True: [], False: []}
     for field, value in _values(config):
         pattern = pattern_of(field)
@@ -238,3 +245,74 @@ def test_fields_and_rules_ask_for_the_same_values(name):
 def test_a_known_difference_is_still_there(pattern):
     differences = frozenset().union(*_differences(DIFFERENT[pattern][1]))
     assert differences & set(field_paths(pattern)), "the two agree: remove the entry"
+
+
+#: How a value is written that the model refuses, and whether the whole block is.
+REFUSED = {
+    "text": ("abc", False),
+    "only a ref": ({"ref": {"desc": "to be measured"}}, False),
+    "a block that is text": ("abc", True),
+}
+#: The model check, too, calls a value of the site with only a ref missing.
+CALLED_MISSING = {("site_required_scheme_fields", "only a ref")}
+
+
+def _needed_somewhere(rule_id: str) -> dict[str, set[str]]:
+    """Return configurations that need the values *rule_id* asks for, and where."""
+    left = {
+        _short(path).replace("sites.*.properties.", "")
+        for path in RulesRegistry.get_metadata(rule_id).needs
+    }
+    chosen: dict[str, set[str]] = {}
+    for name in sorted(_all_configurations()):
+        view = _source(name)
+        fields = {
+            field
+            for field, value in _values(_all_configurations()[name])
+            if value is not None
+            and _short(field) in left
+            and GRAPH.is_required(view, field)
+        }
+        if fields:
+            chosen[name] = fields
+            left -= set(map(_short, fields))
+    return chosen
+
+
+@pytest.mark.parametrize(
+    ("rule_id", "written"),
+    [
+        (rule_id, written)
+        for rule_id in RulesRegistry.rules
+        if RulesRegistry.get_metadata(rule_id).needs
+        for written in REFUSED
+        if (rule_id, written) not in CALLED_MISSING
+    ],
+)
+def test_a_refused_value_is_not_called_missing(rule_id, written):
+    """Its own check names it. A rule that asks for it says no more, or waits."""
+    value, whole_block = REFUSED[written]
+    seen = 0
+    for name, fields in _needed_somewhere(rule_id).items():
+        config = deepcopy(_all_configurations()[name])
+        places = {
+            field.rpartition(".")[0] if whole_block else field for field in fields
+        }
+        # The block of a site or a surface holds what decides about the need.
+        places = {
+            p for p in places if not re.search(r"(properties|land_cover\.\w+)$", p)
+        }
+        for path in sorted(places):
+            block, key = place(config, path)
+            block[key] = deepcopy(value)
+        seen += len(places)
+        report = validate_config(config, forcing="off")
+        called_missing = {
+            issue.yaml_path
+            for issue in report.errors
+            if rule_id in (issue.rule_id, *issue.also_reported_by)
+            and issue.code in ABSENT
+            and any(str(issue.yaml_path).startswith(path) for path in places)
+        }
+        assert not called_missing
+    assert seen or whole_block

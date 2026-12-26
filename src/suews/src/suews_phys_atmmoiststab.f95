@@ -8,7 +8,7 @@ MODULE module_phys_atmmoiststab
    USE, INTRINSIC :: ieee_arithmetic, ONLY: ieee_is_finite, ieee_value, ieee_quiet_nan
    ! scheme codes, under the citation names used in the SELECT CASE blocks below
    USE module_ctrl_const_options, ONLY: &
-      W16 => STABILITY_HOEGSTROM, & ! Ward et al (2016) based on {unstable: Dyer (1974) modified Hogstrom (1988); and stable: Van Ulden & Holtslag (1985)}
+      W16 => STABILITY_HOEGSTROM, & ! momentum: Ward et al (2016) based on {unstable: Dyer (1974) modified Hogstrom (1988); and stable: Van Ulden & Holtslag (1985)}; heat: see psi_heat_W16
       K75 => STABILITY_CAMPBELL_NORMAN, & ! Kondo (1975) adopted by Campbell & Norman eqn 7.26 p 97
       B71 => STABILITY_BUSINGER_HOEGSTROM, & ! Businger et al (1971) modifed  Hogstrom (1988)
       J12 => STABILITY_CHENG_BRUTSAERT ! Cheng and Brutsaert (2005)
@@ -1194,7 +1194,8 @@ CONTAINS
       ! Note: Stable part corresponds to Dyer (1974) mod. Hogstrom (1988) (implicit else case)
       ! The neutral value is 1 and not the 0.95 of Hogstrom (1988), Table VII, because 0.95 would
       ! also multiply LOG(z/z0) in the heat profile, and the callers do not do that (GH#3353).
-      ! With a neutral value of 1, his rescaling gives back the coefficient of 16.
+      ! With a neutral value of 1, his rescaling gives back the coefficient of 16. It would also
+      ! give a stable slope of 5; the 4.5 is kept, as he keeps the slope of B71 on p 77.
 
       ! use mod_k ! Original dependency - removed as not needed in isolated function
       IMPLICIT NONE

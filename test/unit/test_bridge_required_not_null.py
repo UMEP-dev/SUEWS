@@ -63,5 +63,3 @@ def test_omitted_emits_default(sample_dict, path, field, default):
     del _block(data, path)[field]
     dump = SUEWSConfig.from_dict(data).model_dump(exclude_none=True, mode="json")
     assert _unwrap(_block(dump, path)[field]) == default
-
-

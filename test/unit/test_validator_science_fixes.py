@@ -340,7 +340,7 @@ WRITTEN = {
             CO2: {"traffic_rate": {"working_day": 0.5, "holiday": {"value": 0.4}}},
             f"{PLANTS}.dectr": {"alpha_bio_co2": {"value": 0.8}, "resp_a": [1.0, 2.0]},
             f"{PLANTS}.evetr": {"theta_bio_co2": 0.9, "sfr": {"value": 0.1}},
-            f"{PLANTS}.grass": {"resp_b": None},
+            f"{PLANTS}.grass": {"beta_bio_co2": 0.7, "resp_b": None},
         },
         {
             f"{CO2}.traffic_rate.working_day": None,
@@ -348,6 +348,7 @@ WRITTEN = {
             f"{PLANTS}.dectr.alpha_bio_co2.value": None,
             f"{PLANTS}.dectr.resp_a": [None, None],
             f"{PLANTS}.evetr.theta_bio_co2": None,
+            f"{PLANTS}.grass.beta_bio_co2": None,
         },
     ),
 }
@@ -356,21 +357,28 @@ WRITTEN = {
 @pytest.mark.parametrize("planner,settings,written", WRITTEN.values(), ids=WRITTEN)
 def test_what_a_fix_writes(planner, settings, written):
     config = sample_with(settings)
+    plan = planner(config)
 
-    fixed = planner(config).apply_to_dict(config)
+    fixed = plan.apply_to_dict(config)
 
     assert _changes(config, fixed) == written
     assert planner(fixed).patches == []
+    # A fix is named after what it writes; the values of the plants have one name.
+    for name in (
+        a.parameter.removesuffix(".biogenic_params") for a in plan.adjustments
+    ):
+        assert any(path.startswith(f"sites[0].properties.{name}") for path in written)
 
 
 @pytest.mark.parametrize(
-    "evergreen,emptied",
+    "others,emptied",
     [
         (
             {"theta_bio_co2": 0.9},
-            "on dectr, evetr (4 related parameters) - land_cover.dectr.alpha_bio_co2, "
-            "land_cover.dectr.resp_a[0], land_cover.dectr.resp_a[1], "
-            "land_cover.evetr.theta_bio_co2",
+            "on dectr, evetr, grass (5 related parameters) - "
+            "land_cover.dectr.alpha_bio_co2, land_cover.dectr.resp_a[0], "
+            "land_cover.dectr.resp_a[1], land_cover.evetr.theta_bio_co2, "
+            "land_cover.grass.theta_bio_co2",
         ),
         (
             {},
@@ -378,11 +386,15 @@ def test_what_a_fix_writes(planner, settings, written):
             "land_cover.dectr.resp_a[0], land_cover.dectr.resp_a[1]",
         ),
     ],
-    ids=["two plants", "one plant"],
+    ids=["three plants", "one plant"],
 )
-def test_a_fix_names_every_value_that_it_empties(evergreen, emptied):
+def test_a_fix_names_every_value_that_it_empties(others, emptied):
     _, settings, _ = WRITTEN["carbon dioxide that is not asked for"]
-    config = sample_with({**settings, f"{PLANTS}.evetr": evergreen})
+    config = sample_with({
+        **settings,
+        f"{PLANTS}.evetr": others,
+        f"{PLANTS}.grass": others,
+    })
 
     traffic, plant = plan_model_dependent_nullification_patches(config).adjustments
 
@@ -400,7 +412,12 @@ def test_a_fix_names_every_value_that_it_empties(evergreen, emptied):
 LEAVES = {
     "winter": (
         [(51.5, "11-30"), (51.5, "02-29"), (-35.0, "05-30"), (-35.0, "09-05")],
-        {"dectr.lai_id": 1.0, "dectr.alb_id": 0.12, "grass.alb_id": 0.21},
+        {
+            "dectr.lai_id": 1.0,
+            "dectr.alb_id": 0.12,
+            "evetr.alb_id": 0.08,
+            "grass.alb_id": 0.21,
+        },
     ),
     "between": (
         [
@@ -408,7 +425,12 @@ LEAVES = {
             for latitude in (51.5, -35.0)
             for day in ("03-01", "05-29", "09-06", "11-29")
         ],
-        {"dectr.lai_id": 3.25, "dectr.alb_id": 0.15, "grass.alb_id": 0.195},
+        {
+            "dectr.lai_id": 3.25,
+            "dectr.alb_id": 0.15,
+            "evetr.alb_id": 0.10,
+            "grass.alb_id": 0.195,
+        },
     ),
     "summer": (
         [
@@ -418,6 +440,7 @@ LEAVES = {
         {
             "dectr.lai_id": 5.5,
             "dectr.alb_id": 0.18,
+            "evetr.alb_id": 0.12,
             "grass.alb_id": 0.18,
             "snowalb": ...,
         },
@@ -434,11 +457,19 @@ LEAVES = {
             for start in starts
         ),
         # Nothing is given, not even the share of the grass.
-        (51.5, "01-15", None, {"dectr.lai_id": 1.0, "dectr.alb_id": 0.12}),
+        (
+            *(51.5, "01-15", None),
+            {"dectr.lai_id": 1.0, "dectr.alb_id": 0.12, "evetr.alb_id": 0.08},
+        ),
         (51.5, "04-15", None, {"dectr.lai_id": 3.25}),
         (
             *(51.5, "07-15", None),
-            {"dectr.lai_id": 5.5, "dectr.alb_id": 0.18, "snowalb": ...},
+            {
+                "dectr.lai_id": 5.5,
+                "dectr.alb_id": 0.18,
+                "evetr.alb_id": 0.12,
+                "snowalb": ...,
+            },
         ),
     ],
 )
@@ -449,6 +480,7 @@ def test_the_leaves_and_the_albedo_at_the_start_are_those_of_the_season(
     config = sample_with({
         "sites[0].properties.lat": latitude,
         f"{PLANTS}.grass.sfr": given,
+        f"{PLANTS}.evetr": {"sfr": 0.1, "alb_min": 0.08, "alb_max": 0.12},
         **{f"{start}.{name}": given for name in LEAVES["summer"][1]},
     })
 
@@ -559,11 +591,16 @@ def test_the_temperatures_at_the_start_are_those_of_the_month():
         "sites[0].properties.temperature_air_annual_mean": 10.7,
         "sites[0].properties.temperature_air_month_mean_diffmax": 12.9,
     }
-    assert {
-        fix.yaml_path: fix.suggested_value
+    fixes = {
+        fix.yaml_path: fix
         for fix in report.suggestions
         if fix.rule_id == "initial_state_temperatures"
-    } == pytest.approx(dict.fromkeys(of_the_month, 4.8) | of_the_year, abs=0.1)
+    }
+    assert {path: fix.suggested_value for path, fix in fixes.items()} == pytest.approx(
+        dict.fromkeys(of_the_month, 4.8) | of_the_year, abs=0.1
+    )
+    annual_mean = fixes["sites[0].properties.temperature_air_annual_mean"]
+    assert "CRU annual mean (1991-2020 normals)" in annual_mean.message
 
 
 @pytest.mark.parametrize(

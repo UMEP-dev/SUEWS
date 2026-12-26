@@ -1209,8 +1209,8 @@ def _build_parser() -> argparse.ArgumentParser:
     combine_p.add_argument(
         "--expected-shards",
         type=int,
-        default=6,
-        help="Number of shards required before publishing reports (default: 6)",
+        required=True,
+        help="Number of shards required before publishing reports",
     )
     combine_p.add_argument(
         "--work-dir",

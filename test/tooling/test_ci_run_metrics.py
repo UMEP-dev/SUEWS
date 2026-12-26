@@ -410,7 +410,9 @@ def test_the_coverage_shards_agree_with_each_other_and_with_the_test_lanes() -> 
     assert pins(combine) == {pin for pin in added if pin.startswith("coverage==")}
 
     run, stage = step(shard, "--suews-shard"), step(shard, "coverage_shards.py stage")
-    total = str(len(shard["strategy"]["matrix"]["shard"]))
+    parts = shard["strategy"]["matrix"]["shard"]
+    assert parts == list(range(1, len(parts) + 1))
+    total = str(len(parts))
     assert run["env"].items() <= stage["env"].items()
     assert run["env"]["SHARD_TOTAL"] == total
     assert shard["name"].endswith(f"-of-{total})")

@@ -10,6 +10,7 @@ import pytest
 
 from supy import validate_config
 from supy.data_model import SUEWSConfig
+from supy.data_model.core.building_envelope import BuildingEnvelope
 from supy.data_model.core.resolution import resolve_for_export
 from supy.data_model.validation.rules.envelope_kernels import Slab, five_sublayers
 
@@ -126,8 +127,8 @@ def _layer(slab: Slab) -> dict[str, float]:
     }
 
 
-def _used(config: SUEWSConfig, kind: str) -> list[list[list[float]]]:
-    facets = getattr(config.sites[0].properties.vertical_layers, kind)
+def _used(config: SUEWSConfig, kind: str, site: int = 0) -> list[list[list[float]]]:
+    facets = getattr(config.sites[site].properties.vertical_layers, kind)
     lists = [
         [getattr(f.thermal_layers, name) for name in ("dz", "k", "rho_cp")]
         for f in facets
@@ -164,6 +165,50 @@ def test_each_height_takes_its_own_layers_and_the_input_stays_as_it_is() -> None
     assert {path for path, user in given.items() if not user} == {
         f"{LAYERS}.walls[1].thermal_layers.{name}" for name in ("dz", "k", "rho_cp")
     }
+
+
+def test_roofs_and_walls_that_share_an_object_keep_their_own_layers() -> None:
+    """In Python one object can stand for all heights, and one block for two sites."""
+    b1, b2, b3 = ([_layer(s) for s in wall] for wall in PAPER_WALLS.values())
+    config = SUEWSConfig.from_dict(sample_with(SOLVED))
+    first = config.sites[0]
+    second = first.model_copy(deep=True)
+    second.gridiv = 2
+    config.sites.append(second)
+    layers = first.properties.vertical_layers
+    layers.walls = [layers.walls[0]] * 3
+    second.properties.vertical_layers = layers
+    first.properties.building_archetype.envelope = BuildingEnvelope(
+        wall_by_height=[b1, b2, b3]
+    )
+    second.properties.building_archetype.envelope = BuildingEnvelope(wall=b3)
+
+    resolved, _ = resolve_for_export(config)
+
+    walls = PAPER_WALLS
+    assert _used(resolved, "walls") == _expected(*walls.values())
+    assert _used(resolved, "walls", site=1) == _expected(*[walls["B3"]] * 3)
+
+
+@pytest.mark.parametrize("given", [("wall", "roof"), ("wall",)], ids=" and ".join)
+def test_layers_that_the_envelope_gives_are_not_called_missing(given) -> None:
+    """No finding of any kind names them; the others are errors as before."""
+    changes = {
+        **SOLVED,
+        PLACE: {element: [_layer(WOOL)] for element in given},
+        **{
+            f"{LAYERS}.{kind}[{number}].thermal_layers": ...
+            for kind in ("walls", "roofs")
+            for number in range(3)
+        },
+    }
+
+    report = validate_config(sample_with(changes), mode="public", forcing="off")
+
+    named = [str(i.yaml_path) for i in report.issues if "thermal_layers" in str(i)]
+    assert not [path for path in named if "walls" in path]
+    assert bool(named) is ("roof" not in given)
+    assert report.is_valid is ("roof" in given)
 
 
 @pytest.mark.parametrize(

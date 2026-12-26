@@ -56,8 +56,11 @@ def _apply(ctx: ResolutionContext) -> RelationOutcome:
     for site_view in view.sites:
         index, site = site_view.index, ctx.config.sites[site_view.index]
         inputs = layer_site(site_view)
+        # Written to copies: in a configuration built in Python one roof or wall,
+        # or one block of layers, can stand for several.
+        vertical = site.properties.vertical_layers.model_copy()
         for kind in ELEMENT_OF:
-            facets = getattr(site.properties.vertical_layers, kind) or []
+            facets = list(getattr(vertical, kind) or [])
             for number, facet in enumerate(facets):
                 layers = envelope_layers(inputs, kind, number)
                 if layers is None:
@@ -67,9 +70,9 @@ def _apply(ctx: ResolutionContext) -> RelationOutcome:
                     ".thermal_layers"
                 )
                 # A new block: the references of the old one do not describe it.
-                previous, facet.thermal_layers = (
-                    facet.thermal_layers,
-                    ThermalLayers(**layers),
+                previous = facet.thermal_layers
+                facets[number] = facet.model_copy(
+                    update={"thermal_layers": ThermalLayers(**layers)}
                 )
                 for field, values in layers.items():
                     replaced = getattr(previous, field, None)
@@ -85,6 +88,9 @@ def _apply(ctx: ResolutionContext) -> RelationOutcome:
                             was_user_set=ctx.is_user_set(f"{place}.{field}"),
                         )
                     )
+            if facets:
+                setattr(vertical, kind, facets)
+        site.properties.vertical_layers = vertical
     return RelationOutcome(derived=tuple(derived))
 
 

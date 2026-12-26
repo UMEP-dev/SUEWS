@@ -492,6 +492,9 @@ def _emit_full_result(
             _console_text(f"Validation evidence: {publication.evidence_dir}"),
             soft_wrap=True,
         )
+    if report.warnings:
+        place = " (listed in the report)" if publication.report_path else ""
+        console.print(_console_text(f"Warnings: {len(report.warnings)}{place}"))
     if publication.report_path:
         console.print(_console_text(f"Report: {publication.report_path}"), soft_wrap=True)
     if publication.yaml_path:

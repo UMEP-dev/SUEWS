@@ -479,6 +479,23 @@ def test_a_name_that_the_terminal_cannot_show_is_escaped(
     assert "1/2 files valid" in result.stdout
 
 
+@pytest.mark.parametrize("latitude", [51.5, 200])
+def test_the_terminal_says_how_many_warnings_the_report_lists(
+    source: Path, latitude: float
+) -> None:
+    """Whether the file passes or not; suggestions and notes do not count (gh#3366)."""
+    changed = sample_with({"sites[0].properties.lat.value": latitude})
+    source.write_text(yaml.safe_dump(changed), encoding="utf-8")
+    result = _validate(source)
+    assert result.exit_code == (latitude == 200)
+    report = source.with_name(TEXT).read_text(encoding="utf-8")
+    listed = report.split("## REVIEW ADVISED")[1].split("\n## ")[0].count("\n-- ")
+    assert listed
+    lines = result.stdout.splitlines()
+    place = lines.index(f"Warnings: {listed} (listed in the report)")
+    assert lines[place + 1].startswith("Report: ")
+
+
 #: Every option that changes what is checked -> what the engine is then asked for.
 ASKED: dict[str, dict[str, object]] = {
     "": {},

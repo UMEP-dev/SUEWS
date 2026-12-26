@@ -1076,13 +1076,6 @@ LEFT_TO_OTHERS: dict[str, tuple[list[Change], str]] = {
         ],
         UNUSABLE,
     ),
-    "an irrigated share under observed water use": (
-        [
-            _set("model.physics.water_use", "observed"),
-            _set(f"{GRASS}.irrigation_fraction", None),
-        ],
-        IRRIGATION,
-    ),
     "an irrigated share under its old name": (
         [
             _set(f"{WATER}.daywat.tuesday", 1),

@@ -786,11 +786,11 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
    * - ``water.snowpack_limit``
      - number
      - never
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
+     - -
      - -
    * - ``<surface>.irrigation_fraction``
      - number
-     - always
+     - water_use is modelled
      - :ref:`Usable irrigation inputs <validation-rule-irrigation-engine-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
      - -
    * - ``{paved,bldgs,bsoil,water}.alb``

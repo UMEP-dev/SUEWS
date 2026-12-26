@@ -135,15 +135,17 @@ _BIOGENIC_CO2_LEAF_FIELDS: frozenset[str] = frozenset({
 _BIOGENIC_SURFACE_TYPES: frozenset[str] = frozenset({"dectr", "evetr", "grass"})
 #: Paths whose absence another rule judges, by what the chosen schemes read:
 #: ``surface_inputs_present``, ``ohm_coefficients_present``,
-#: ``storage_capacity_present``, ``biogenic_co2_inputs_present`` and
-#: ``active_scheme_nulls``. Such a null is no finding of ``land_cover``, nor is one
-#: of ``store_min``, which loading and the structure check name. A block
-#: ``lai_power`` that is null itself stays with ``land_cover``.
+#: ``storage_capacity_present``, ``biogenic_co2_inputs_present``,
+#: ``irrigation_engine_inputs_present`` and ``active_scheme_nulls``. Such a null
+#: is no finding of ``land_cover``, nor is one of ``store_min``, which loading
+#: and the structure check name. A block ``lai_power`` that is null itself stays
+#: with ``land_cover``.
 _ABSENCE_JUDGED_ELSEWHERE: frozenset[str] = frozenset({
     *_OHM_SURFACE_FIELDS,
     *(f"ohm_coef.{season}" for season in OHM_COEF_SEASONS),
     *(f"ohm_coef.{s}.{term}" for s in OHM_COEF_SEASONS for term in OHM_COEF_TERMS),
     *_BIOGENIC_CO2_LEAF_FIELDS,
+    *spellings_of("SurfaceProperties", "irrigation_fraction"),
     *SOIL_REQUIRED,
     *BUILDING_REQUIRED,
     *BUILDING_REQUIRED_PROVIDED_FAI,
@@ -350,6 +352,7 @@ def scan_surface(surface_props, surface_type, *, physics=None, soil_included=Tru
                             "soil_store_capacity",
                             "saturated_hydraulic_conductivity",
                             "soil_field_capacity",
+                            "snowpack_limit",
                         }
                     )
                 )
@@ -470,7 +473,7 @@ def _specialist_errors(context, view):
             # Not judged for water: null passes, and only an empty text, which
             # the type check refuses as well, is reported as missing.
             "land_cover.water.{saturated_hydraulic_conductivity,soil_depth,"
-            "soil_store_capacity}",
+            "snowpack_limit,soil_store_capacity}",
             "soil_observation",
         ),
     ),
@@ -490,7 +493,6 @@ def _specialist_errors(context, view):
         "ohm_threshold_wet_dry,sfr,state_limit,wet_threshold}",
         "land_cover.<land>.{saturated_hydraulic_conductivity,soil_depth,"
         "soil_store_capacity}",
-        "land_cover.water.snowpack_limit",
         "land_cover.<vegetated>.lai.lai_power.{growth_gdd,growth_lai,senescence_lai,"
         "senescence_sdd}",
         "land_cover.<vegetated>.lai.{base_temperature,base_temperature_senescence,"
@@ -550,11 +552,12 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
 
     For each site, the surface fractions (``sfr``) of the seven land-cover
     types must sum to 1.0 within tolerance, and a surface with a nonzero
-    fraction must not set to null a parameter that has a default. A parameter
-    without a default has a rule of its own, which knows what the chosen
-    schemes read: ``surface_inputs_present``, ``ohm_coefficients_present``,
-    ``storage_capacity_present``, ``drainage_coefficients`` and
-    ``biogenic_co2_inputs_present``.
+    fraction must not set to null a parameter that has a default and that the
+    run reads. Some parameters have a rule of their own, which knows what the
+    chosen schemes read: ``surface_inputs_present``, ``ohm_coefficients_present``,
+    ``storage_capacity_present``, ``drainage_coefficients``,
+    ``biogenic_co2_inputs_present``, ``irrigation_engine_inputs_present`` and
+    ``snow_engine_inputs_present``.
 
     Parameters
     ----------

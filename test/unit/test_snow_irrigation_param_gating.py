@@ -25,6 +25,7 @@ import yaml
 
 from supy.data_model.core import SUEWSConfig
 from supy.data_model.core.physics_written import respell_options
+from supy.data_model.validation import validate_config
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
 
@@ -215,6 +216,25 @@ def test_active_scheme_rejects_null_but_keeps_default(anchors, anchor, path, fra
 def test_inactive_scheme_accepts_missing_value(anchors, anchor, physics, path, value):
     config = SUEWSConfig.from_dict(_build(anchors, anchor, path, value, physics))
     assert isinstance(config, SUEWSConfig)
+
+
+@pytest.mark.parametrize(
+    ("anchor", "surface", "field", "rules"),
+    [
+        (OBSERVED, "grass", "irrigation_fraction", []),
+        (BASELINE, "grass", "irrigation_fraction", ["irrigation_engine_inputs_present"]),
+        (SNOW, "water", "snowpack_limit", []),
+        (SNOW, "grass", "snowpack_limit", ["snow_engine_inputs_present"]),
+    ],
+)
+def test_the_report_asks_once_and_only_where_the_run_reads(
+    anchors, anchor, surface, field, rules
+):
+    """The validation report names the null once, or not at all if it is unread."""
+    data = _build(anchors, anchor, f"{LC}.{surface}.{field}", None)
+    issues = validate_config(data, forcing="off").errors
+    named = [i for i in issues if i.yaml_path.endswith(f".{surface}.{field}")]
+    assert [i.rule_id for i in named] == rules
 
 
 def test_snowpack_limit_on_zero_area_surface_accepts_null(anchors):

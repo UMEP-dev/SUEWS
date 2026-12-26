@@ -287,22 +287,6 @@
       "reason": "Read only where the water use is modelled; here it is observed."
     },
     {
-      "id": "irrigation-fraction-null-inactive",
-      "anchors": [
-        "observed_and_dyohm"
-      ],
-      "path_patterns": [
-        "properties.land_cover.*.irrigation_fraction"
-      ],
-      "mutations": {
-        "wrapped_null": "dropped",
-        "bare_null": "dropped"
-      },
-      "category": "inactive_optional",
-      "owner_issue": "#2363",
-      "reason": "Read only where the water use is modelled; here it is observed."
-    },
-    {
       "id": "snow-states-null-inactive",
       "anchors": [
         "all_surfaces_baseline",

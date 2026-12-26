@@ -362,6 +362,7 @@ SCHEMES: dict[str, dict[str, int]] = {
         "net_radiation": 1001,
         "emissions": 45,
         "snow_use": 1,
+        "evapmethod": 1,
     },
     "ehc_spartacus_no_snow": {
         "storage_heat": 5,

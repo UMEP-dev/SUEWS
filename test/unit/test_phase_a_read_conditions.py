@@ -653,9 +653,10 @@ def test_presence_null_daylight_saving_counterpart(sample):
 
 
 def test_presence_omitted_building_reports_null_default_leaves(sample):
-    """All 21 missing_bldgs additions are null leaves of its default model.
+    """What is named beside the missing buildings are null leaves of the default model.
 
-    The Rutter evaporation scheme reads the water storage capacity too.
+    The Rutter evaporation scheme reads the water storage capacity too. The drainage
+    coefficients wait for an equation.
     """
     mapping = copy.deepcopy(sample)
     mapping["model"]["physics"]["evapmethod"] = 1
@@ -664,7 +665,7 @@ def test_presence_omitted_building_reports_null_default_leaves(sample):
     expected = {
         "bldgh", "faibldg", "saturated_hydraulic_conductivity", "soil_depth",
         "soil_store_capacity",
-        *(f"storage_drain_params.{name}" for name in ("drain_coef_1", "drain_coef_2", "store_cap", "store_max")),
+        *(f"storage_drain_params.{name}" for name in ("store_cap", "store_max")),
         *(f"ohm_coef.{season}.{name}" for season in ("summer_dry", "summer_wet", "winter_dry", "winter_wet") for name in ("a1", "a2", "a3")),
     }
     missing = _missing(_report(mapping))
@@ -677,18 +678,15 @@ def test_presence_omitted_building_reports_null_default_leaves(sample):
 def test_presence_historical_reports_and_scientific_fix_boundary(case, tmp_path):
     """Every historical delta follows default-created submodels; criticals stay.
 
-    Evergreen trees and bare soil have no area in these files, and water does not
-    drain, so nothing is asked for them. No option of these files reads the water
-    storage capacity.
+    Evergreen trees and bare soil have no area in these files, so nothing is asked
+    for them. The files give no drainage equation under a name that is known today, and
+    no other option reads the storage capacity, so no drainage value is asked for.
     """
     path = write_case(case, tmp_path)
     report = validate_config(path, mode="public", science_fixes="apply")
     missing = _missing(report)
     prefix = "sites[0].properties.land_cover."
     expected = {
-        *(f"{prefix}{surface}.storage_drain_params.{name}"
-          for surface in ("paved", "bldgs", "dectr", "grass")
-          for name in ("drain_coef_1", "drain_coef_2")),
         *(f"{prefix}{surface}.lai.lai_power.{name}"
           for surface in ("dectr", "grass")
           for name in ("growth_gdd", "growth_lai", "senescence_lai", "senescence_sdd")),
@@ -725,7 +723,7 @@ def test_presence_legacy_spellings_keep_critical_errors_and_block_fixes(tmp_path
 
 
 @pytest.mark.parametrize("submodel, leaves", [
-    ("storage_drain_params", ("drain_coef_1", "drain_coef_2", "store_cap", "store_max")),
+    ("storage_drain_params", ("store_cap", "store_max")),
     ("lai.lai_power", ("growth_gdd", "growth_lai", "senescence_lai", "senescence_sdd")),
 ])
 def test_presence_omitted_submodel_checks_default_leaf_values(sample, submodel, leaves):

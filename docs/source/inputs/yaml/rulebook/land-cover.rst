@@ -782,21 +782,21 @@ Water storage capacity
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.` :bdg-secondary-line:`run-ready; Also checks forcing data, run period, or backend availability.`  Rule ID: ``storage_capacity_present``
 
-*Applies when:* A surface has an area (sfr > 0), and its drain_eq is 1 (not water), evapmethod is 1, or, for buildings, EHC runs with SPARTACUS.
+*Applies when:* A surface has an area (sfr > 0), and its drain_eq is 1 (not water) or evapmethod is 1.
 
 Require the water storage capacity of a surface where the run needs it.
 
 ``store_cap`` is needed with drainage equation 1 (``drain_eq: 1``, not of
-water), for buildings when EHC runs with SPARTACUS, and of every surface
-with an area under the Rutter evaporation scheme. Without it the model takes
-``store_max``, so one of the two must be given. Otherwise neither is
-needed. A file without them can be loaded, but not run.
+water), and of every surface with an area under the Rutter evaporation
+scheme. Without it the model takes ``store_max``, so one of the two must be
+given. Otherwise neither is needed. A file without them can be loaded, but
+not run.
 
 .. container:: rulebook-refs
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.evapmethod <modelphysics.evapmethod>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (28 settings)
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.evapmethod <modelphysics.evapmethod>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (28 settings)
 
 .. _validation-rule-building-facet-water-agree:
 

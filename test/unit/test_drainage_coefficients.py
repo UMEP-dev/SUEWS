@@ -16,7 +16,7 @@ from edited_sample import sample_with
 import pytest
 import yaml
 
-from supy import SUEWSSimulation
+from supy import SUEWSSimulation, validate_config
 from supy._run_rust import config_to_engine_yaml  # ruff: ignore[import-private-name]
 from supy.data_model.configuration import SchemaMigrator
 from supy.data_model.core.config import SUEWSConfig
@@ -149,6 +149,25 @@ def test_the_number_of_an_equation_is_a_number(equation):
     assert not params.is_placeholder()
     assert params.model_dump(mode="json")["drain_eq"] == equation
     assert params.to_df_state(1, 0).loc[1, ("storedrainprm", "(1, 0)")] == equation
+
+
+@pytest.mark.parametrize("given", [None, {"value": None}, -999.0, ...])
+def test_the_report_asks_for_the_two_numbers_only_where_the_surface_drains(given):
+    """With another equation than 1, 2 or 3 it says that and nothing of the numbers."""
+    numbers = {f"{PAVED}.{DRAIN}.drain_coef_{i}": given for i in (1, 2)}
+    findings = {}
+    for equation in (0, 1, 2, 3, 4):
+        data = sample_with({**numbers, f"{PAVED}.{DRAIN}.drain_eq": equation})
+        report = validate_config(data, forcing="off")
+        findings[equation] = {
+            (issue.severity, issue.yaml_path)
+            for issue in report.issues
+            if DRAIN in (issue.yaml_path or "")
+        }
+
+    asked = {("ERROR", path) for path in numbers}
+    warned = {("WARNING", f"{PAVED}.{DRAIN}.drain_eq")}
+    assert findings == {0: warned, 1: asked, 2: asked, 3: asked, 4: warned}
 
 
 def test_a_configuration_without_surfaces_can_be_worked_on():

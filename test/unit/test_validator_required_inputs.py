@@ -156,6 +156,7 @@ REFUSED = {
         {
             "model.physics.storage_heat": "ehc",
             "model.physics.net_radiation": {"spartacus": {"ldown": "air"}},
+            f"{SITE}.land_cover.bldgs.storage_drain_params.drain_eq.value": 1,
             f"{SITE}.land_cover.bldgs.storage_drain_params.store_cap": ...,
             f"{SITE}.land_cover.bldgs.storage_drain_params.store_max": ...,
         },
@@ -354,7 +355,7 @@ COUNTER_EXAMPLES = {
             **_capacity("paved", 3, None, None),
             f"{COVER}.water.ohm_coef": None,
         },
-        {"storage_capacity_present": [f"{COVER}.bldgs.storage_drain_params.store_cap"]},
+        {},
     ),
     **{
         f"SPARTACUS with {method}": (
@@ -408,6 +409,7 @@ VALID = {
     "a land cover without area needs no coefficients",
     "surfaces without an area, and water",
     "either capacity is enough",
+    "EHC with SPARTACUS",
     "EHC without SPARTACUS",
 }
 
@@ -767,18 +769,12 @@ def test_only_what_decides_whether_a_value_is_needed_can_hold_it_back(fault):
 
 @pytest.mark.parametrize("given", [{"value": 0}, ...], ids=["0", "left out"])
 @pytest.mark.parametrize("capacity", [None, ...], ids=["null", "left out"])
-@pytest.mark.parametrize(
-    ("schemes", "surface"),
-    [(EHC_SPARTACUS, "bldgs"), ({"model.physics.evapmethod": 1}, "grass")],
-    ids=["EHC with SPARTACUS", "Rutter"],
-)
-def test_the_capacity_is_needed_without_a_drainage_equation(
-    schemes, surface, capacity, given
-):
-    """Two schemes read it whatever the equation, so 0 or no equation is no excuse."""
+@pytest.mark.parametrize("surface", ["bldgs", "grass"])
+def test_the_capacity_is_needed_without_a_drainage_equation(surface, capacity, given):
+    """Rutter reads it whatever the equation, so 0 or no equation is no excuse."""
     block = f"{COVER}.{surface}.storage_drain_params"
     data = sample_with({
-        **schemes,
+        "model.physics.evapmethod": 1,
         f"{block}.drain_eq": given,
         f"{block}.store_cap": capacity,
         f"{block}.store_max": capacity,
@@ -866,7 +862,6 @@ def test_values_named_one_by_one_keep_the_name_of_their_site(name):
 @pytest.mark.parametrize(
     ("surface", "edits"),
     [
-        ("bldgs", {**EHC_SPARTACUS, "model.physics.evapmethod": "none_such"}),
         (
             "bldgs",
             {"model.physics.evapmethod": 1, "model.physics.storage_heat": "none_such"},

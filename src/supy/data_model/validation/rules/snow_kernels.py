@@ -12,12 +12,12 @@ STATE_FIELDS = ("snowfrac", "icefrac", "snowpack", "snowwater", "snowdens")
 
 
 def check_snow_block(
-    name: str, *, present: bool, profile: bool, non_water: bool
+    name: str, *, present: bool, profile: bool, needed: bool, profile_needed: bool
 ) -> list[str]:
-    """Require a profile only on sites with non-water area."""
-    if not present:
+    """Return what is missing: the block, or the profile in it."""
+    if needed and not present:
         return [f"{name}: Required field 'snow' is missing when snow_use is enabled"]
-    if non_water and not profile:
+    if present and profile_needed and not profile:
         return [f"{name}: snow.snow_profile_24hr is missing when snow_use is enabled"]
     return []
 

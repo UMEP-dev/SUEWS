@@ -56,8 +56,12 @@ python:
   # Pure Python source (glob catches new files automatically)
   - 'src/supy/*.py'
   # Sub-packages (pure Python)
-  - 'src/supy/data_model/**'
+  - 'src/supy/_model_registry/**'
   - 'src/supy/cmd/**'
+  - 'src/supy/data_model/**'
+  - 'src/supy/diagnostics/**'
+  - 'src/supy/knowledge/**'
+  - 'src/supy/metrics/**'
   # Bundled data and configs
   - 'src/supy/*.json'
   - 'src/supy/ext_data/**'

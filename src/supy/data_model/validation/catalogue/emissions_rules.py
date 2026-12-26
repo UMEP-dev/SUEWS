@@ -10,18 +10,10 @@ from ...core.profile import (
     DAY_NIGHT_HOURLY_PROFILE_NAMES,
     DAY_NIGHT_PROFILE_DEFAULT,
 )
-from ...core.type import (
-    is_anthropogenic_emissions_active,
-    resolve_emissions_code,
-    resolve_snow_use_code,
-)
+from ...core.type import resolve_emissions_code
 from ..pipeline.document import unwrap_entry
 from ..read_conditions import absent_field_code
-from ..required_fields import (
-    BIOGENIC_CO2_REQUIRED,
-    LAI_POWER_REQUIRED,
-    WATER_USE_MODELLED,
-)
+from ..required_fields import BIOGENIC_CO2_REQUIRED, LAI_POWER_REQUIRED
 from ..rules.emissions import (
     DAYS,
     FRACTIONS,
@@ -33,12 +25,10 @@ from ..rules.emissions import (
     profile_finiteness,
     traffic_basis_error,
 )
-from ..rules.hard_invariants import is_modelled_irrigation_active
-from ..rules.land_cover_kernels import NON_WATER_SURFACE_NAMES
-from ..rules.typed_view import model_block, model_number, surface_fraction, surface_properties
+from ..rules.typed_view import model_block, model_number, surface_fraction
 from .field_paths import field_paths, property_paths
 from .rules_core import RulesRegistry, ValidationResult
-from .waiting import per_site, the_value, water_use_observed, what_decides
+from .waiting import need_part, the_value, what_decides
 
 _SWITCH = "model.physics.emissions"
 
@@ -98,54 +88,48 @@ def _fraction(site, name):
     return surface_fraction(surface) if surface is not None else None
 
 
-def _profiles(view, site, *, emissions_only=False, blocked=(), as_typed=False):
-    method = resolve_emissions_code(view.physics.raw)
+_PROFILE_PATHS = tuple(
+    f"sites.*.properties.{owner}.{name}"
+    for owner, names in PROFILES.items()
+    for name in names
+)
+
+
+def _profiles(context, site, *, emissions_only=False):
+    """Yield the path, the days and whether the run needs them, of each profile."""
+    # A built model does not convert text, so text counts as malformed there.
+    as_typed = context.model is not None
     for owner, fields in PROFILES.items():
-        if (site.index, owner) in blocked:
-            continue
         if emissions_only and not owner.startswith("anthropogenic_emissions."):
             continue
         block = _section(site.properties, owner)
         if block is None:
             continue
-        if owner == "snow":
-            try:
-                raw_snow = view.physics.read("snow_use", 0)
-            except (TypeError, ValueError):
-                raw_snow = None
-            snow_code = resolve_snow_use_code(raw_snow)
-            active = snow_code not in {None, 0} and any(
-                (sfr := _fraction(site, name)) is not None and 0 < sfr <= 1.0
-                for name in NON_WATER_SURFACE_NAMES
-            )
-        elif owner == "irrigation":
-            try:
-                raw_water = view.physics.read("water_use", 0)
-            except (TypeError, ValueError):
-                raw_water = None
-            active = is_modelled_irrigation_active(raw_water, block)
-        else:
-            active = is_anthropogenic_emissions_active(method)
         for field in fields:
             path = f"{owner}.{field}"
+            if (
+                need_part(site.index, f"sites.*.properties.{path}")
+                in context.blocked_instances
+            ):
+                continue
             raw = model_block(block, field) if owner == "snow" else block.get(field, {})
             # Omitted and {} both construct complete, finite profiles.
             # snow_block_present owns the absent profile and its severity.
             if owner == "snow" and raw is None:
                 continue
-            if not active and not raw:
-                continue
-            yield path, _profile(raw, path, as_typed=as_typed), active
+            needed = context.needs(f"sites[{site.index}].properties.{path}")
+            if needed or raw:
+                yield path, _profile(raw, path, as_typed=as_typed), needed
 
 
-def _hourly_errors(view, site, path, days, active):
+def _hourly_errors(context, site, path, days, needed):
     """Return ``(code, message)`` pairs for one hourly profile."""
     errors, _ = check_hourly_profile(
         site.model_name,
         path,
         days,
-        active=active,
-        em_code=resolve_emissions_code(view.physics.raw),
+        active=needed,
+        read=context.reads(f"sites[{site.index}].properties.{path}"),
     )
     if not path.startswith("anthropogenic_emissions."):
         errors.extend(
@@ -155,56 +139,14 @@ def _hourly_errors(view, site, path, days, active):
     return errors
 
 
-def _when_hourly(view):
-    # Text counts as malformed here, because a built model does not convert it.
-    return any(
-        active or _hourly_errors(view, site, path, days, active)
-        for site in view.sites
-        for path, days, active in _profiles(view, site, as_typed=True)
-    )
-
-
-def _hourly_parts(site, view):
-    """Name each owner of hourly profiles, held back by its own switches alone."""
+def _judges_profile(site, path):
+    """Return whether *path* is not the snow profile, or that one is there."""
+    if ".snow." not in path:
+        return True
     snow = site.properties.get("snow")
-    irrigation = site.properties.get("irrigation")
-    irrigation = irrigation if isinstance(irrigation, Mapping) else None
-    observed = water_use_observed(view)
-    try:
-        water_use = view.physics.read("water_use", WATER_USE_MODELLED)
-    except (TypeError, ValueError):
-        water_use = None
-    irrigated = (
-        not observed
-        and irrigation is not None
-        and is_modelled_irrigation_active(water_use, irrigation)
+    return isinstance(snow, Mapping) and isinstance(
+        snow.get("snow_profile_24hr"), Mapping
     )
-    weekdays = (
-        () if observed or irrigated else property_paths("irrigation.daywat.<weekday>")
-    )
-    try:
-        snow_code = view.physics.code("snow_use", 0)
-    except (TypeError, ValueError):
-        snow_code = None
-    snow_surface_active = any(
-        (sfr := surface_fraction(props)) is not None and 0.0 < sfr <= 1.0
-        for surface in NON_WATER_SURFACE_NAMES
-        if (props := surface_properties(site, surface)) is not None
-    )
-    fractions = (
-        ()
-        if snow_code == 0 or snow_surface_active
-        else property_paths("land_cover.<land>.sfr")
-    )
-    for owner, names in PROFILES.items():
-        if owner == "irrigation":
-            yield owner, ("model.physics.water_use", *weekdays)
-        elif owner != "snow":
-            yield owner, ("model.physics.emissions",)
-        elif isinstance(snow, Mapping) and any(
-            isinstance(snow.get(name), Mapping) for name in names
-        ):
-            yield owner, ("model.physics.snow_use", *fractions)
 
 
 @RulesRegistry.add_rule(
@@ -232,10 +174,8 @@ def _hourly_parts(site, view):
         "irrigation.wuprofm_24hr.<day>",
         "snow.snow_profile_24hr.<day>",
     ),
-    waits_for=per_site(_hourly_parts),
-    switch_paths=(_SWITCH, "model.physics.snow_use", "model.physics.water_use"),
-    when=_when_hourly,
-    when_description="An hourly profile is active or a supplied inactive profile is malformed.",
+    # Not ``needs``: a malformed profile is reported where no run reads it.
+    waits_for=what_decides(_PROFILE_PATHS, reported=_judges_profile),
     codes=(
         "field.needed_by_scheme",
         "profile.bad_keys",
@@ -259,21 +199,12 @@ def validate_hourly_profile_complete(context):
     return [
         _result(site, path, error, code)
         for site in context.view.sites
-        for path, days, active in _profiles(
-            context.view,
-            site,
-            blocked=context.blocked_instances,
-            as_typed=context.model is not None,
-        )
-        for code, error in _hourly_errors(context.view, site, path, days, active)
+        for path, days, needed in _profiles(context, site)
+        for code, error in _hourly_errors(context, site, path, days, needed)
     ]
 
 
-def _emissions_active(view):
-    return is_anthropogenic_emissions_active(resolve_emissions_code(view.physics.raw))
-
-
-def _emission_errors(view, site):
+def _emission_errors(context, site):
     block = _section(site.properties, "anthropogenic_emissions")
     if block is None:
         return
@@ -290,23 +221,21 @@ def _emission_errors(view, site):
             key: model_number(unwrap_entry(co2.get(key)), allow_bool=True)
             for key in FRACTIONS
         }
+    place = f"sites[{site.index}].properties.anthropogenic_emissions"
     for key, message in emission_errors(
-        site.model_name, heat, co2, active=_emissions_active(view)
+        site.model_name,
+        heat,
+        co2,
+        read=lambda field: context.reads(f"{place}.{field}"),
     ).items():
         yield (
             f"anthropogenic_emissions.{key}",
             message,
             emission_error_code(key, heat, co2),
         )
-    for path, days, _ in _profiles(view, site, emissions_only=True):
+    for path, days, _ in _profiles(context, site, emissions_only=True):
         for message in profile_finiteness(days, f"{site.model_name}: {path}"):
             yield path, message, "value.not_finite"
-
-
-def _when_emissions(view):
-    return _emissions_active(view) or any(
-        any(_emission_errors(view, site)) for site in view.sites
-    )
 
 
 def _reports_density(_site, path):
@@ -336,8 +265,6 @@ def _reports_density(_site, path):
     ),
     reports_itself=_reports_density,
     switch_paths=(_SWITCH,),
-    when=_when_emissions,
-    when_description="Anthropogenic emissions are active or a supplied input is non-finite.",
     codes=(
         "field.missing",
         "field.needed_by_scheme",
@@ -351,7 +278,7 @@ def validate_anthropogenic_emission_inputs(context):
     return [
         _result(site, path, error, code)
         for site in context.view.sites
-        for path, error, code in _emission_errors(context.view, site)
+        for path, error, code in _emission_errors(context, site)
     ]
 
 

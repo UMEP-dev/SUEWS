@@ -80,7 +80,15 @@ def test_hourly_applies_reports_and_quiet(path):
         return _context(props, **physics)
 
     def check(value):
-        return _findings(HOURLY, context(value, snow="enabled", water_use="modelled"))
+        return _findings(
+            HOURLY,
+            context(
+                value,
+                snow="enabled",
+                water_use="modelled",
+                emissions={"heat": "L11", "co2": {"anthropogenic": "detailed"}},
+            ),
+        )
 
     assert not check({})
     assert not check(_days())
@@ -91,7 +99,7 @@ def test_hourly_applies_reports_and_quiet(path):
         ({"holiday": None}, "holiday is missing"),
     ]:
         unread = context(raw, emissions="observed", water_use="observed")
-        assert not RulesRegistry.get_metadata(HOURLY).applies(unread.view)
+        assert not _findings(HOURLY, unread)
         issues = check(raw)
         if path == "snow.snow_profile_24hr" and not isinstance(raw, dict):
             assert not issues  # snow_block_present owns these two.
@@ -114,7 +122,7 @@ def test_hourly_omitted_and_live_normalisation():
     assert list(profile.working_day) == [str(i) for i in range(1, 25)]
     profile.working_day.pop("3")
     raw = {"working_day": profile.working_day, "holiday": profile.holiday}
-    errors, _ = check_hourly_profile("test site", AH, raw, active=True, em_code=2)
+    errors, _ = check_hourly_profile("test site", AH, raw, active=True, read=True)
     with pytest.raises(ValueError, match="missing hours") as exc:
         cfg.validate_hourly_profile_hours()
     assert errors == [("profile.incomplete", str(exc.value))]
@@ -147,6 +155,9 @@ def test_not_applicable(rule, method):
         leaf_area_index="observed",
         water_use="observed",
     )
+    if rule in {HOURLY, HEAT}:  # They look for malformed values in any run.
+        assert not _findings(rule, ctx)
+        return
     assert (
         decide_rule_applicability(RulesRegistry.get_metadata(rule), ctx.view).value
         == "does_not_apply"
@@ -193,12 +204,37 @@ def test_heat_applies_reports(value):
     assert not _findings(HEAT, _context(_props(path, "0.5")))
 
 
+@pytest.mark.parametrize("profile", [
+        None,
+        {"working_day": None, "holiday": None},
+        _days(None),
+    ])
+def test_traffic_profile_is_asked_for_with_detailed_emissions_only(profile):
+    detailed = {"heat": "J11", "co2": {"anthropogenic": "detailed"}}
+    props = _props(TRAFFIC, profile)
+    assert _findings(HOURLY, _context(props, emissions=detailed))
+    site = {"properties": {**_SITE_SCALARS, **props}}
+    for unread in ({"heat": "J11"}, "observed"):
+        assert not _findings(HOURLY, _context(props, emissions=unread))
+        SUEWSConfig(model={"physics": {"emissions": unread}}, sites=[site])
+
+
+def test_traffic_day_without_hours_is_refused_as_the_run_refuses_it():
+    props = _props(TRAFFIC, {"working_day": {}, "holiday": {}})
+    for emissions in (
+        {"heat": "J11"},
+        {"heat": "J11", "co2": {"anthropogenic": "detailed"}},
+    ):
+        found = _findings(HOURLY, _context(props, emissions=emissions))
+        assert [issue.code for issue in found] == ["profile.incomplete"] * 2
+
+
 def test_scalar_model_parity():
     cfg = SUEWSConfig(sites=[_MINIMAL_SITE])
     anthro = cfg.sites[0].properties.anthropogenic_emissions
     anthro.heat.popdensnighttime = -1.0
     raw = {"popdensnighttime": -1.0}
-    expected = emission_errors("test site", raw, {}, active=True)
+    expected = emission_errors("test site", raw, {}, read=lambda field: True)
     with pytest.raises(ValueError, match="popdensnighttime") as exc:
         cfg.validate_scheme_gated_parameters()
     assert (

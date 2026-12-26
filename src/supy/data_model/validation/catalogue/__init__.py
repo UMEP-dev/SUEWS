@@ -4,7 +4,6 @@ Rules are imported explicitly for their registration side effects.
 """
 
 from .rules_core import (
-    _DEFAULT_RUN_VALIDATION,
     CANONICAL_BLOCKING_TABLE,
     STATIC_RULE_CATALOGUE,
     VALID_RULE_KINDS,
@@ -13,7 +12,6 @@ from .rules_core import (
     RuleMetadata,
     RulesRegistry,
     ValidationContext,
-    ValidationProfile,
     ValidationResult,
     blocking_for_profile,
     build_rule_dependency_graph,
@@ -130,7 +128,6 @@ __all__ = (
     "RulesRegistry",
     "SFR_FRACTION_TOL",
     "ValidationContext",
-    "ValidationProfile",
     "ValidationResult",
     "blocking_for_profile",
     "build_rule_dependency_graph",

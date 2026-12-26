@@ -1673,12 +1673,11 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
 
         ``suews_phys_anthro.f95`` reads ``TraffProf_24hr`` only under the
         detailed QF methods (units digit 4-6), which is also the condition
-        under which the data model refuses a null slot
-        (``HOURLY_PROFILE_NULL_SLOT_DIGITS``). Without a parent configuration
+        under which the field needs a value. Without a parent configuration
         the emissions code is unknown and the profile is treated as read.
         """
-        from ..validation.required_fields import (  # ruff: ignore[import-outside-top-level]
-            HOURLY_PROFILE_NULL_SLOT_DIGITS,
+        from ..validation.rules.emissions import (  # ruff: ignore[import-outside-top-level]
+            detailed_emissions,
         )
 
         has_parent, em_code = self._parent_emissions_code()
@@ -1686,10 +1685,7 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
             return False
         if em_code is None or not is_anthropogenic_emissions_active(em_code):
             return False
-        read_digits = HOURLY_PROFILE_NULL_SLOT_DIGITS[
-            "anthropogenic_emissions.co2.profile_traffic_24hr"
-        ]
-        return em_code % 10 not in read_digits
+        return not detailed_emissions(em_code)
 
     @model_validator(mode="wrap")
     @classmethod
@@ -1996,6 +1992,7 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
         json_schema_extra={
             "unit": "1",
             "display_name": "Traffic Profile (24hr)",
+            "required_when": read_when(is_in(EMISSIONS, *EMISSIONS_DETAILED)),
         },
     )
     # Field is Optional[HourlyProfile] but has default_factory=HourlyProfile,

@@ -28,10 +28,6 @@ from .engine import (
     validate_config,
 )
 
-# File-handling utilities
-from .pipeline.orchestrator import (
-    validate_input_file,
-)
 from .pipeline.patch_normaliser import (
     PatchConflict,
     PatchConflictError,
@@ -42,7 +38,6 @@ from .catalogue import (
     RuleEvaluationRecord,
     RuleMetadata,
     STATIC_RULE_CATALOGUE,
-    ValidationProfile,
     blocking_for_profile,
     build_rule_dependency_graph,
     compute_config_verdict,
@@ -77,7 +72,6 @@ __all__ = [
     "STATIC_RULE_CATALOGUE",
     "ValidationEngine",
     "ValidationOptions",
-    "ValidationProfile",
     "ValidationReport",
     "assess_simulation_readiness",
     "blocking_for_profile",
@@ -97,5 +91,4 @@ __all__ = [
     "summarise_readiness",
     "validate",
     "validate_config",
-    "validate_input_file",
 ]

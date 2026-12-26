@@ -51,7 +51,7 @@ from supy.data_model.core.model import (
 )
 from supy.data_model.core.physics_families import flatten_physics_in_config
 from supy.data_model.core.read_when import is_in, never, read_when
-from supy.data_model.validation.engine import ValidationEngine, validate_config
+from supy.data_model.validation.engine import validate_config
 from supy.data_model.validation.pipeline.report_schema import ValidationReport
 from supy.data_model.validation.pipeline.structure_checks import (
     find_missing_parameters_from_schema,
@@ -682,10 +682,7 @@ def test_presence_historical_reports_and_scientific_fix_boundary(case, tmp_path)
     storage capacity.
     """
     path = write_case(case, tmp_path)
-    pre_merge: list[tuple[str, dict]] = []
-    report = ValidationEngine().validate(
-        path, mode="public", science_fixes="apply", _pre_merge_findings=pre_merge
-    )
+    report = validate_config(path, mode="public", science_fixes="apply")
     missing = _missing(report)
     prefix = "sites[0].properties.land_cover."
     expected = {
@@ -699,29 +696,17 @@ def test_presence_historical_reports_and_scientific_fix_boundary(case, tmp_path)
     observed = {p for p in missing if ".storage_drain_params." in p or ".lai_power." in p}
     assert observed == expected
     assert "sites[0].properties.anthropogenic_emissions.co2.profile_traffic_24hr" not in missing
-    pre_critical = {
-        finding["yaml_path"]
-        for route, finding in pre_merge
-        if route == "phase_a"
-        and finding.get("rule_id") == "schema_completeness"
-        and finding.get("severity") == "ERROR"
-        and finding.get("yaml_path") is not None
-        and finding.get("code")
-        == absent_field_code(str(finding["yaml_path"]), unresolved=FIELD_MISSING)
-    }
     # storage_heat is itself missing, so whether ohm_inc_qf is needed is still
     # open and only storage_heat is asked for (gh#3159).
     expected_critical = {
         f"model.physics.{name}" for name in REQUIRED_PHYSICS_OPTIONS if name != "ohm_inc_qf"
     }
-    assert pre_critical == expected_critical
-    final_critical = {
+    critical = {
         i.yaml_path
         for i in report.errors
-        if "schema_completeness" in (i.rule_id, *i.also_reported_by)
-        and _absent_code(i)
+        if i.rule_id == "schema_completeness" and _absent_code(i)
     }
-    assert expected_critical <= final_critical
+    assert critical == expected_critical
     assert report.applied_fixes == []
 
 

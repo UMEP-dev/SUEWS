@@ -34,6 +34,7 @@ EXPONENTS = tuple(
 )
 Z0M = "z0m_in"
 VEG_TYPE = "lumps.veg_type"
+AREA = "surfacearea"
 
 
 def _sample(changes, *, site=0):
@@ -75,14 +76,16 @@ def _errors(data):
         pytest.param({Z0M: 0.000001}, id="roughness-at-limit"),
         pytest.param({VEG_TYPE: 1}, id="vegetated-area"),
         pytest.param({VEG_TYPE: 2}, id="irrigated-area"),
+        pytest.param({AREA: 1}, id="site-area-at-limit"),
+        pytest.param({AREA: 10000}, id="site-of-one-hectare"),
     ],
 )
 def test_values_within_the_limits_pass(changes):
-    limited = {*FAI, *EXPONENTS, Z0M, VEG_TYPE}
+    limited = {*FAI, *EXPONENTS, Z0M, VEG_TYPE, AREA}
     assert limited.isdisjoint(_errors(_sample(changes)))
 
 
-@pytest.mark.parametrize("path", [FAIBLDG, EXPONENTS[8], Z0M])
+@pytest.mark.parametrize("path", [FAIBLDG, EXPONENTS[8], Z0M, AREA])
 def test_a_missing_value_is_left_to_its_own_check(path):
     assert "Input should be" not in _errors(_sample({path: None}))[path]
 
@@ -111,6 +114,10 @@ def test_a_missing_value_is_left_to_its_own_check(path):
         (VEG_TYPE, 0, ("got 0", "1")),
         (VEG_TYPE, -1, ("got -1", "1")),
         (VEG_TYPE, 1.5, ("integer",)),
+        (AREA, 0.000001, ("1e-06", "equal to 1")),
+        (AREA, 0.999, ("0.999", "equal to 1")),
+        (AREA, 0, ("got 0", "equal to 1")),
+        (AREA, -1, ("got -1", "equal to 1")),
     ],
 )
 @pytest.mark.parametrize("wrapped", [False, True], ids=["bare", "refvalue"])
@@ -134,6 +141,19 @@ def test_limit_holds_on_every_site():
         SUEWSConfig.from_dict(data)
     assert "sites[gridiv=2].properties.land_cover.bldgs.faibldg" in str(refused.value)
     assert "got 11" in str(refused.value)
+
+
+def test_smallest_site_area_holds_very_tall_buildings():
+    data = _sample({AREA: 1, COVER + "bldgs.bldgh": 800, "z": 1300})
+    data["model"]["physics"]["frontal_area_index"] = "modelled"
+    assert _errors(data) == {}
+
+
+def test_site_area_is_named_on_the_site_that_is_too_small():
+    errors = validate_config(
+        _sample({AREA: 0.5}, site=1), mode="public", forcing="off"
+    ).errors
+    assert [i.yaml_path for i in errors] == ["sites[1].properties.surfacearea"]
 
 
 @pytest.mark.parametrize(

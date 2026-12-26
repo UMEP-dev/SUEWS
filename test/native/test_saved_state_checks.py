@@ -242,6 +242,66 @@ def test_saved_albedo_times_multiplier_above_one(tmp_path):
         assert fact in message
 
 
+def test_paved_surface_without_a_soil_store(tmp_path, sample_state):
+    """The examples of #3316, part 4: the run stops on water that nothing can hold."""
+    second = _config({
+        COVER + "paved.soil_store_capacity": 0.0,
+        START + "paved.soilstore": 0.0,
+    })
+    message = _errors(second, sample_state)[CAPACITY.format("paved")]
+    for fact in ("'paved'", "soil_store_capacity=0 mm", "saved state"):
+        assert fact in message
+    assert _errors(second, None) == {}
+
+    path = tmp_path / "first.yml"
+    path.write_text(yaml.safe_dump(second), encoding="utf-8")
+    simulation = SUEWSSimulation(str(path))
+    simulation.update_forcing(FORCING)
+    own = simulation.run(
+        start_date="2012-01-02 00:05", end_date="2012-01-02 01:00"
+    ).checkpoint
+    assert _errors(second, own) == {}
+    unknown = _config({COVER + "paved.soil_store_capacity": None})
+    assert "saved state" not in str(_errors(unknown, sample_state))
+    small = _config({
+        COVER + "paved.soil_store_capacity": 5.0,
+        START + "paved.soilstore": 0.0,
+    })
+    assert _errors(small, _state(sample_state, _stores(150.0))) == {}
+
+
+def test_building_without_a_soil_store_under_green_roofs(tmp_path):
+    """The roofs hold the water that the state records for the building (#3316)."""
+    config = _config({
+        **DIRECT,
+        "properties.spartacus.use_sw_direct_albedo": False,
+        COVER + "bldgs.soil_store_capacity": 0.0,
+        START + "bldgs.soilstore": 0.0,
+    })
+    site = config["sites"][0]
+    for roof in site["properties"]["vertical_layers"]["roofs"]:
+        roof["soil_store_capacity"] = {"value": 20.0}
+    for roof in site["initial_states"]["roofs"]:
+        roof["soilstore"] = {"value": 10.0}
+    path = tmp_path / "roofs.yml"
+    path.write_text(yaml.safe_dump(config), encoding="utf-8")
+
+    first = SUEWSSimulation(str(path))
+    first.update_forcing(FORCING)
+    saved = first.run(
+        start_date="2012-01-02 00:05", end_date="2012-01-02 01:00"
+    ).checkpoint
+    assert _errors(config, saved) == {}
+
+    second = SUEWSSimulation(str(path))
+    second.update_forcing(FORCING)
+    second.continue_from(saved)
+    # A stop would raise here.
+    assert second.run(
+        start_date="2012-01-02 01:05", end_date="2012-01-02 02:00"
+    ).checkpoint
+
+
 # --- independent counter-examples, and the edge cases ------------------------
 
 CAPACITY_100 = {**SNOW, **_all(COVER, "soil_store_capacity", 100.0)}
@@ -274,10 +334,25 @@ CAPACITY_100_START_90 = {**CAPACITY_100, **_all(START, "soilstore", 90.0)}
             _stores(120.0),
             id="snow-off-small-capacity",
         ),
+        # The model moves an excess to runoff here, but not on paved and buildings.
         pytest.param(
-            _all(COVER, "soil_store_capacity", 0.0, ("paved", "bldgs", "grass")),
+            _all(COVER, "soil_store_capacity", 0.0, ("grass",)),
             _stores(5.0),
             id="snow-off-no-capacity",
+        ),
+        pytest.param(
+            _all(COVER, "soil_store_capacity", 0.0, ("paved",)),
+            _stores(120.0, paved=0.0),
+            id="no-capacity-and-no-water",
+        ),
+        pytest.param(
+            {
+                **_all(COVER, "soil_store_capacity", 0.0, ("paved",)),
+                COVER + "paved.sfr": 0.0,
+                COVER + "grass.sfr": 0.46,
+            },
+            _stores(120.0),
+            id="no-capacity-without-area",
         ),
         pytest.param(
             _all(COVER, "soil_store_capacity", 5.0),
@@ -335,6 +410,26 @@ def test_saved_values_that_pass(sample_state, change, saved):
             _stores(50.0, paved=150.0),
             {CAPACITY.format("paved"): ("150", "100")},
             id="message-gives-the-saved-store",
+        ),
+        # Roofs and walls hold the water of the building, not that of paved.
+        pytest.param(
+            {
+                **DIRECT,
+                "properties.spartacus.use_sw_direct_albedo": False,
+                **_all(COVER, "soil_store_capacity", 0.0, ("paved", "bldgs")),
+            },
+            _stores(5.0),
+            {CAPACITY.format("paved"): ("'paved'", "5 mm")},
+            id="snow-off-no-capacity-water-on-roofs",
+        ),
+        pytest.param(
+            _all(COVER, "soil_store_capacity", 0.0, ("paved", "bldgs", "grass")),
+            _stores(5.0),
+            {
+                CAPACITY.format("paved"): ("'paved'", "5 mm", "soil_store_capacity=0"),
+                CAPACITY.format("bldgs"): ("'bldgs'", "5 mm", "soil_store_capacity=0"),
+            },
+            id="snow-off-no-capacity",
         ),
         pytest.param(
             _trees(0.1, 17.2),

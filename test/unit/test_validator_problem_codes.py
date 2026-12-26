@@ -48,6 +48,10 @@ _SITE = "sites[0].properties"
 _COVER = f"{_SITE}.land_cover"
 _STATES = "sites[0].initial_states"
 _HEAT = f"{_SITE}.anthropogenic_emissions.heat"
+_WAYS = [
+    f"to_{name}"
+    for name in ("bldgs", "evetr", "dectr", "grass", "bsoil", "water", "runoff")
+]
 
 
 #: What the values below need switched on, and for each path the rule that speaks for
@@ -83,6 +87,9 @@ _REFUSED: list[tuple[dict[str, Any], dict[tuple[str, str], list[tuple[Any, str]]
             (f"{_COVER}.paved.sfr", "schema_completeness"): [(None, "field.missing")],
             (f"{_COVER}.paved.ohm_threshold_summer_winter", "active_scheme_nulls"): [
                 (None, "field.needed_by_scheme")
+            ],
+            (f"{_COVER}.paved.waterdist", "water_distribution_routing"): [
+                (dict.fromkeys(_WAYS, 0.5), "land_cover.water_routing")
             ],
             (f"{_COVER}.bldgs.faibldg", "land_cover"): [
                 (NAN, "value.not_finite"),
@@ -147,6 +154,9 @@ _REFUSED: list[tuple[dict[str, Any], dict[tuple[str, str], list[tuple[Any, str]]
     (
         {},
         {
+            ("model.control.output.freq", "output_frequency_timestep"): [
+                (100, "output.frequency_timestep")
+            ],
             # The model does not read this block here, but NaN is refused all the same.
             (f"{_SITE}.snow", "pydantic_model"): [
                 ({"snow_albedo_max": NAN}, "value.not_finite"),

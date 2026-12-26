@@ -854,7 +854,6 @@ LIMITS: dict[tuple[str, str, str], dict[str, str]] = {
     },
     ("land_cover", "value.out_of_range", "overfull_under_snow"): {
         "initial_states.grass.snowfrac": "(-inf, 1)",
-        "initial_states.grass.snowpack": "(-inf, 0]",
     },
     ("land_cover", "value.out_of_range", "small_soil_store"): {
         "initial_states.<land>.soilstore": "(-inf, 5]",
@@ -982,7 +981,7 @@ LIMITS: dict[tuple[str, str, str], dict[str, str]] = {
         "land_cover.<land>.sfr": "(-inf, 0] or (1, inf)",
     },
     ("snow_block_present", "field.needed_by_scheme", "water_without_snow_profile"): {
-        "land_cover.<land>.sfr": "(-inf, 0]",
+        "land_cover.<land>.sfr": "(-inf, 0] or (1, inf)",
     },
     ("snow_initial_states_range", "value.out_of_range", "spartacus"): {
         "initial_states.snowalb": "[0, 1]",
@@ -1156,8 +1155,8 @@ LIMITS: dict[tuple[str, str, str], dict[str, str]] = {
         "land_cover.<vegetated>.lai.lai_power.{growth_lai,senescence_lai}": "[0, inf)",
     },
     ("vegetation_lai_min_positive", "value.out_of_range", "spartacus"): {
-        "land_cover.<vegetated>.lai.lai_min": "(0, inf)",
-        "initial_states.<vegetated>.lai_id": "(0, inf)",
+        "land_cover.<vegetated>.lai.lai_min": "[0.001, inf)",
+        "initial_states.<vegetated>.lai_id": "[0.001, inf)",
     },
     ("vertical_layer_dimensions", "value.not_allowed", "spartacus"): {
         "vertical_layers.ndepth": "5..5",

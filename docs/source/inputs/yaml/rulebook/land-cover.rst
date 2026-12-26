@@ -62,7 +62,7 @@ Scheduled checks covering ``sites[*].properties.land_cover`` and related surface
      - Require a positive ``dz``, ``k`` and ``rho_cp`` in every layer read.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Smallest leaf area with a negative exponent <validation-rule-vegetation-lai-min-positive>`
-     - Require some leaf area where an LAI growth or senescence exponent is negative.
+     - Require a leaf area of at least 0.001 where an LAI exponent is negative.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Snow model inputs <validation-rule-snow-engine-inputs-present>`
      - Require the inputs without a usable default that the snow scheme reads.
@@ -407,7 +407,9 @@ schemes read: ``surface_inputs_present``, ``ohm_coefficients_present``,
   10 mm.
 - When a run continues from a saved state, a paved or building surface with
   a ``soil_store_capacity`` of 0 must not have soil water in the saved
-  state, with snow on or off.
+  state, with snow on or off. This does not hold for a building whose
+  soil water the model keeps on its roofs and walls (storage heat ``ehc``
+  with SPARTACUS radiation and snow off).
 - With SPARTACUS on, the building and the tree cover are compared with the
   lowest entry of ``building_frac`` and ``veg_frac`` in
   ``vertical_layers``; a difference is a non-blocking warning. A
@@ -571,7 +573,7 @@ Smallest leaf area with a negative exponent
 
 *Applies when:* modelled LAI on active vegetated surfaces (sfr > 0) with a negative LAI growth or senescence exponent.
 
-Require some leaf area where an LAI growth or senescence exponent is negative.
+Require a leaf area of at least 0.001 where an LAI exponent is negative.
 
 A vegetated surface whose LAI growth or senescence exponent is negative
 must have a smallest and a starting leaf area (``lai_min`` and ``lai_id``)

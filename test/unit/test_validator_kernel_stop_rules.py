@@ -2311,6 +2311,17 @@ def test_starting_value_rules_follow_their_own_switch(
     assert {i.yaml_path for i in report.errors if i.rule_id in rules} == {path}
 
 
+def test_full_cover_counts_with_an_unknown_snowpack() -> None:
+    """The store is refused whether or not there is a snowpack (#3316)."""
+    report = supy.validate_config(
+        _edited({**_SNOW_ON, **_covered("grass", 250, snowpack=None)}),
+        mode="dev",
+        forcing="off",
+    )
+    paths = [i.yaml_path for i in report.errors if i.rule_id == "land_cover"]
+    assert _STORE.format("grass") in paths
+
+
 def test_almost_full_snow_cover_is_not_full_cover() -> None:
     """The model stops at snowfrac 1 only; an unknown fraction is not judged (#3114)."""
     for fraction in (0.9999999, None):

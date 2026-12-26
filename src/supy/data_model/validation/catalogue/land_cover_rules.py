@@ -664,7 +664,7 @@ def _when_modelled_lai(view: TypedConfigView) -> bool:
     codes=("value.out_of_range",),
 )
 def validate_vegetation_lai_min_positive(context) -> list[ValidationResult]:
-    """Require some leaf area where an LAI growth or senescence exponent is negative.
+    """Require a leaf area of at least 0.001 where an LAI exponent is negative.
 
     A vegetated surface whose LAI growth or senescence exponent is negative
     must have a smallest and a starting leaf area (``lai_min`` and ``lai_id``)

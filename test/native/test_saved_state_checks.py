@@ -270,6 +270,38 @@ def test_paved_surface_without_a_soil_store(tmp_path, sample_state):
     assert _errors(small, _state(sample_state, _stores(150.0))) == {}
 
 
+def test_building_without_a_soil_store_under_green_roofs(tmp_path):
+    """The roofs hold the water that the state records for the building (#3316)."""
+    config = _config({
+        **DIRECT,
+        "properties.spartacus.use_sw_direct_albedo": False,
+        COVER + "bldgs.soil_store_capacity": 0.0,
+        START + "bldgs.soilstore": 0.0,
+    })
+    site = config["sites"][0]
+    for roof in site["properties"]["vertical_layers"]["roofs"]:
+        roof["soil_store_capacity"] = {"value": 20.0}
+    for roof in site["initial_states"]["roofs"]:
+        roof["soilstore"] = {"value": 10.0}
+    path = tmp_path / "roofs.yml"
+    path.write_text(yaml.safe_dump(config), encoding="utf-8")
+
+    first = SUEWSSimulation(str(path))
+    first.update_forcing(FORCING)
+    saved = first.run(
+        start_date="2012-01-02 00:05", end_date="2012-01-02 01:00"
+    ).checkpoint
+    assert _errors(config, saved) == {}
+
+    second = SUEWSSimulation(str(path))
+    second.update_forcing(FORCING)
+    second.continue_from(saved)
+    # A stop would raise here.
+    assert second.run(
+        start_date="2012-01-02 01:05", end_date="2012-01-02 02:00"
+    ).checkpoint
+
+
 # --- independent counter-examples, and the edge cases ------------------------
 
 CAPACITY_100 = {**SNOW, **_all(COVER, "soil_store_capacity", 100.0)}

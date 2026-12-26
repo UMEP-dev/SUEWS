@@ -51,6 +51,11 @@ kernel:
       surfaces that start with a snow fraction of 1, and there the check refuses
       the excess. With snow off it does not on paved and building surfaces with
       a capacity of 0, and there the check refuses water in a saved state.
+    known_gap: >-
+      With snow off, the excess of a paved or building surface goes to runoff
+      only while soil water is exchanged with a second surface that has cover
+      and a capacity above 0. On a site without one, such as all paved, an
+      initial or saved store above the capacity stops the run.
   71:  # unknown conductance model
     stops: 1
     refused_by: [data_model]

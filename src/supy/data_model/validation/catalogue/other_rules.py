@@ -60,6 +60,7 @@ from ..rules.advisory import (
     check_output_provisional_groups,
     check_spartacus_lowest_layer_advisories,
 )
+from ..rules.facet_water_kernels import layers_carry_building_water
 from ..rules.hard_invariants import (
     LAND_COVER_SUM_AUTO_FIX_TOL,
     OutputSiteClock,
@@ -606,7 +607,9 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
       10 mm.
     - When a run continues from a saved state, a paved or building surface with
       a ``soil_store_capacity`` of 0 must not have soil water in the saved
-      state, with snow on or off.
+      state, with snow on or off. This does not hold for a building whose
+      soil water the model keeps on its roofs and walls (storage heat ``ehc``
+      with SPARTACUS radiation and snow off).
     - With SPARTACUS on, the building and the tree cover are compared with the
       lowest entry of ``building_frac`` and ``veg_frac`` in
       ``vertical_layers``; a difference is a non-blocking warning. A
@@ -618,7 +621,13 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
     )
     results = []
     spartacus_enabled = view.physics.is_spartacus_enabled
-    snow_on = resolve_snow_use_code(view.physics.read("snow_use", 0)) == 1
+    snow_use = resolve_snow_use_code(view.physics.read("snow_use", 0))
+    snow_on = snow_use == 1
+    water_on_layers = layers_carry_building_water(
+        view.physics.code("storage_heat", 1),
+        view.physics.code("net_radiation", 3),
+        snow_use,
+    )
     complete = not view.physics.rejected
     specialist_errors = _specialist_errors(context, view) if complete else set()
 
@@ -834,6 +843,8 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                             snow_on=snow_on,
                             fixes_applied=context.fixes_starting_values,
                             saved=context.judges_saved(site),
+                            water_on_layers=water_on_layers
+                            and surface_type == "bldgs",
                         )
                     )
 
@@ -1724,7 +1735,7 @@ SOILSTORE_OMITTED_DEFAULT_MM = float(
 #: Surfaces that keep an initial ``soilstore`` above the capacity with snow on,
 #: whatever their snow cover, and without snow where they have no soil store at all.
 #: The vegetated and bare soil surfaces keep it only where they start fully snow
-#: covered; otherwise the excess goes to runoff.
+#: covered.
 _KEEPS_EXCESS_SOILSTORE = frozenset({"paved", "bldgs"})
 
 
@@ -1755,6 +1766,7 @@ def _check_initial_soilstore(
     snow_on: bool,
     fixes_applied: bool,
     saved: bool,
+    water_on_layers: bool,
 ) -> list[ValidationResult]:
     """Check one active non-water surface's initial ``soilstore`` against capacity.
 
@@ -1774,7 +1786,8 @@ def _check_initial_soilstore(
 
     A *saved* store is no value to initialise or repair, so it is an error only
     with *snow_on*, as above, and on a paved or building surface whose capacity is
-    0. Elsewhere the model moves the excess to runoff.
+    0. With *water_on_layers* the model takes the store and the capacity of the
+    building from its roofs and walls, so its own capacity decides nothing there.
     """
     cap_entry = next(
         (
@@ -1874,7 +1887,7 @@ def _check_initial_soilstore(
     kept = (
         always_kept or _starts_fully_snow_covered(surf_state)
         if snow_on
-        else saved and always_kept and cap_val == 0.0
+        else saved and always_kept and cap_val == 0.0 and not water_on_layers
     )
     if kept and cur_val is not None and cur_val > cap_val:
         # ``soilstore_initialisation`` lowers the store on request. An error

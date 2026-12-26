@@ -492,6 +492,43 @@ CONTAINS
       air_dens = Pd /  (Rd * (Ta_indoor + C2K)) + e / (Rv * (Ta_indoor + C2K))
    END FUNCTION indoor_airdensity
 
+   !-------------------------------------------------------------------
+   ! Subroutine: solve_outdoor_air
+   ! Description: outdoor air temperature at two heights, solved together with
+   ! the storage heat flux it drives (gh#3230).
+   !
+   ! The air next to the building is warmer than the air at forcing height by
+   ! R*QH, and QH falls when the building stores more heat:
+   !   T(z) = Tair_ref + R(z)*QH
+   !   QH   = QH_prev - frac_bldg*(QS - QS_prev)
+   !   QS   = QS_ref + K_bh*(T(bh) - Tair_ref) + K_hbh*(T(hbh) - Tair_ref)
+   ! Net radiation, anthropogenic heat, latent heat and the storage of all other
+   ! surfaces are held at their values of the previous timestep.
+   ! These are linear in QH, so they are solved directly. Taking T(z) from the
+   ! QH of the previous timestep instead overshoots once
+   ! frac_bldg*(K_bh*R_bh + K_hbh*R_hbh) approaches 1 (dense buildings in light
+   ! wind), and QS and QH then swing with growing size.
+   !-------------------------------------------------------------------
+   PURE SUBROUTINE solve_outdoor_air( &
+      Tair_ref, R_bh, R_hbh, QH_prev, QS_prev, frac_bldg, K_bh, K_hbh, QS_ref, & ! input
+      Tair_bh, Tair_hbh) ! output
+      IMPLICIT NONE
+      REAL(KIND(1D0)), INTENT(IN) :: Tair_ref ! air temperature at forcing height [K]
+      REAL(KIND(1D0)), INTENT(IN) :: R_bh, R_hbh ! heat resistance from forcing height to full and half building height [K m2 W-1]
+      REAL(KIND(1D0)), INTENT(IN) :: QH_prev ! grid sensible heat flux of the previous timestep [W m-2]
+      REAL(KIND(1D0)), INTENT(IN) :: QS_prev ! building storage heat flux of the previous timestep, per footprint area [W m-2]
+      REAL(KIND(1D0)), INTENT(IN) :: frac_bldg ! plan area fraction of buildings [-]
+      REAL(KIND(1D0)), INTENT(IN) :: K_bh, K_hbh ! heat taken up from the air at each height, per footprint area [W m-2 K-1]
+      REAL(KIND(1D0)), INTENT(IN) :: QS_ref ! building storage heat flux with the air at Tair_ref, per footprint area [W m-2]
+      REAL(KIND(1D0)), INTENT(OUT) :: Tair_bh, Tair_hbh ! air temperature at full and half building height [K]
+      REAL(KIND(1D0)) :: QH ! grid sensible heat flux consistent with the building storage [W m-2]
+
+      QH = (QH_prev + frac_bldg*(QS_prev - QS_ref)) &
+           /(1.0D0 + frac_bldg*(K_bh*R_bh + K_hbh*R_hbh))
+      Tair_bh = Tair_ref + R_bh*QH
+      Tair_hbh = Tair_ref + R_hbh*QH
+   END SUBROUTINE solve_outdoor_air
+
    Function find_layer(h, layer_h, nlayer) RESULT(i_layer)
       IMPLICIT NONE
    !calculate the location (vertical layer)of wall and roof in spartacus
@@ -554,11 +591,26 @@ MODULE module_phys_stebbs_couple
       REAL(KIND(1D0)) :: Lwall_exch
       REAL(KIND(1D0)) :: pres_exch, RH_exch, cp_air_exch, density_air_exch
    END TYPE
+
+   ! What the building model needs to solve the outdoor air temperature together
+   ! with its own storage heat flux (see solve_outdoor_air).
+   TYPE :: outdoor_air_coupling
+      LOGICAL :: is_coupled = .FALSE. ! .FALSE.: the air temperatures are prescribed for the whole timestep
+      REAL(KIND(1D0)) :: Tair_ref = 0.0D0 ! air temperature at forcing height [K]
+      REAL(KIND(1D0)) :: R_bh = 0.0D0 ! heat resistance from forcing height to building height [K m2 W-1]
+      REAL(KIND(1D0)) :: R_hbh = 0.0D0 ! heat resistance from forcing height to half building height [K m2 W-1]
+      REAL(KIND(1D0)) :: QH_prev = 0.0D0 ! grid sensible heat flux of the previous timestep [W m-2]
+      REAL(KIND(1D0)) :: QS_prev = 0.0D0 ! building storage heat flux of the previous timestep, per footprint area [W m-2]
+      REAL(KIND(1D0)) :: frac_bldg = 0.0D0 ! plan area fraction of buildings [-]
+      REAL(KIND(1D0)) :: Tair_bh_mean = 0.0D0 ! output: mean air temperature at building height over the timestep [K]
+      REAL(KIND(1D0)) :: Tair_hbh_mean = 0.0D0 ! output: mean air temperature at half building height over the timestep [K]
+   END TYPE outdoor_air_coupling
 END MODULE module_phys_stebbs_couple
 MODULE module_phys_stebbs
    USE module_ctrl_const_options, ONLY: &
       SETPOINT_CONSTANT, SETPOINT_DEPENDENT, SETPOINT_SCHEDULED, &
-      STEBBS_DEFAULT, STEBBS_PROVIDED
+      SHM_STEBBS, STEBBS_DEFAULT, STEBBS_PROVIDED
+   USE module_ctrl_const_allocate, ONLY: BldgSurf
    USE module_ctrl_error_state, ONLY: supy_error_flag
 
    USE module_phys_stebbs_precision, ONLY: rprc
@@ -569,10 +621,10 @@ CONTAINS
    SUBROUTINE stebbsonlinecouple( &
       clock, config, forcing, siteInfo, &
       modState, & ! Input/Output
-      datetimeLine, nlayer, &
+      datetimeLine, nlayer, qh_stepstart, &
       dataOutLineSTEBBS) ! Output
       USE module_phys_stebbs_func, ONLY: find_layer, cal_mainsWaterTemperature
-      USE module_phys_stebbs_couple, ONLY: suewsprop
+      USE module_phys_stebbs_couple, ONLY: suewsprop, outdoor_air_coupling
       USE module_phys_stebbs_precision, ONLY: rprc ! Defines rprc as REAL64
       USE module_ctrl_const_allocate, ONLY: ncolumnsDataOutSTEBBS
       USE module_phys_rslprof, ONLY: interp_z
@@ -594,7 +646,10 @@ CONTAINS
       REAL(KIND(1D0)), INTENT(OUT), DIMENSION(ncolumnsDataOutSTEBBS - 5) :: dataOutLineSTEBBS
       REAL(KIND(1D0)), DIMENSION(5), INTENT(in) :: datetimeLine
       REAL(KIND(1D0)), DIMENSION(4) :: wallStatesK, wallStatesL
+      REAL(KIND(1D0)), INTENT(IN) :: qh_stepstart ! sensible heat flux at the start of the timestep, before any iteration [W m-2]
       TYPE(suewsprop) :: sout ! this grid's coupling inputs for suewsstebbscouple
+      TYPE(outdoor_air_coupling) :: air ! coupling between outdoor air temperature and building storage heat flux
+      REAL(KIND(1D0)) :: Tair_ref_prev ! air temperature at forcing height of the previous timestep [degC]
       INTEGER :: resolution ! STEBBS substep duration [s]
       ! Output variables
       REAL(KIND(1D0)) :: ws
@@ -875,6 +930,25 @@ CONTAINS
                   dataOutLineSTEBBS = -999.0D0
                   RETURN
                END IF
+
+               ! The profile belongs to the previous timestep. Where the STEBBS storage
+               ! heat flux enters QH, keep only its heat resistance and let the building
+               ! model solve the air temperature with this timestep's flux (gh#3230).
+               ! The top level of the profile is the forcing height, so it holds the
+               ! forcing air temperature of the previous timestep.
+               IF (config%StorageHeatMethod == SHM_STEBBS .AND. ABS(qh_stepstart) > 1.0D-9) THEN
+                  Tair_ref_prev = dataoutLineTRSL(SIZE(dataoutLineTRSL))
+                  air%is_coupled = .TRUE.
+                  air%Tair_ref = forcing%Temp_C + C2K
+                  air%R_bh = MAX(0.0D0, (Tair_bh - Tair_ref_prev)/qh_stepstart)
+                  air%R_hbh = MAX(0.0D0, (Tair_hbh - Tair_ref_prev)/qh_stepstart)
+                  air%QH_prev = qh_stepstart
+                  air%QS_prev = stebbsState%QS_stebbs
+                  air%frac_bldg = siteInfo%sfr_surf(BldgSurf)
+                  ! first estimate, used for the convection coefficients
+                  Tair_bh = forcing%Temp_C + air%R_bh*qh_stepstart
+                  Tair_hbh = forcing%Temp_C + air%R_hbh*qh_stepstart
+               END IF
             END IF
             sout%Tair_exch_bh = Tair_bh
             sout%Tair_exch_hbh = Tair_hbh
@@ -935,7 +1009,7 @@ CONTAINS
             END IF
 
             CALL suewsstebbscouple( &
-               buildings(1), sout, resolution, datetimeLine, &
+               buildings(1), sout, air, resolution, datetimeLine, &
                Tair_ind, Tindoormass, Tintwall, Tintroof, Textwall, Textroof, &
                Tintwindow, Textwindow, Tintgroundfloor, Textgroundfloor,&
                Qsw_transmitted_window_tstepFA, Qsw_absorbed_window_tstepFA, Qsw_absorbed_wall_tstepFA, &
@@ -965,6 +1039,10 @@ CONTAINS
             END DO
 
             stebbsState%QS_stebbs = QS_bldg_tstepFA 
+            IF (air%is_coupled) THEN ! report the air temperatures that the building model used
+               Tair_bh = air%Tair_bh_mean - C2K
+               Tair_hbh = air%Tair_hbh_mean - C2K
+            END IF
             dataOutLineSTEBBS = [ &
                                 ! Forcing
                                 ws, ws_bh, ws_hbh, Tair_sout, Tair_bh, Tair_hbh, T_watermains_K - C2K, &
@@ -1001,7 +1079,7 @@ CONTAINS
    END SUBROUTINE stebbsonlinecouple
 END MODULE module_phys_stebbs
 
-SUBROUTINE suewsstebbscouple(self, sout, resolution, datetimeLine, &
+SUBROUTINE suewsstebbscouple(self, sout, air, resolution, datetimeLine, &
                             Tair_ind, Tindoormass, Tintwall, Tintroof, Textwall, Textroof, &
                             Tintwindow, Textwindow, Tintgroundfloor, Textgroundfloor, &
                             Qsw_transmitted_window_tstepFA, Qsw_absorbed_window_tstepFA, Qsw_absorbed_wall_tstepFA, &
@@ -1026,13 +1104,14 @@ SUBROUTINE suewsstebbscouple(self, sout, resolution, datetimeLine, &
 
    USE module_phys_stebbs_precision
    USE module_phys_stebbs_func, ONLY: ext_conv_coeff, int_conv_coeff, indoor_airdensity
-   USE module_phys_stebbs_couple, ONLY: suewsprop
+   USE module_phys_stebbs_couple, ONLY: suewsprop, outdoor_air_coupling
    USE module_ctrl_type, ONLY: SUEWS_STATE, STEBBS_BLDG
    USE module_ctrl_const_physconst, ONLY: C2K
    IMPLICIT NONE
    TYPE(SUEWS_STATE) :: modState
    TYPE(STEBBS_BLDG) :: self
    TYPE(suewsprop), INTENT(IN) :: sout ! coupling inputs from SUEWS for this grid
+   TYPE(outdoor_air_coupling), INTENT(INOUT) :: air ! outdoor air temperature solved with the building storage
    INTEGER, INTENT(IN) :: resolution ! STEBBS substep duration [s]
    INTEGER :: tstep, i
    ! Outdoor forcing for this timestep, unpacked from sout (K, m s-1, kg m-3, J kg-1 K-1, W m-2)
@@ -1158,7 +1237,7 @@ SUBROUTINE suewsstebbscouple(self, sout, resolution, datetimeLine, &
       self%density_air_ind = indoor_airdensity(sout%Tair_exch_hbh, self%Tair_ind - C2K, sout%pres_exch, sout%RH_exch) 
       !Assume indoor/outdoor specific heat capacity are identical  
       self%cp_air_ind = cp_air_out
-      CALL timeStepCalculation(self, Tair_out, Tair_out_bh, Tair_out_hbh, Tground_deep, Tsurf, &
+      CALL timeStepCalculation(self, air, Tair_out, Tair_out_bh, Tair_out_hbh, Tground_deep, Tsurf, &
                                density_air_out, cp_air_out, &
                                Qsw_dn_extroof, Qsw_dn_extwall, &
                                Qlw_dn_extwall, Qlw_dn_extroof, sout%timestep, &
@@ -1296,7 +1375,7 @@ SUBROUTINE suewsstebbscouple(self, sout, resolution, datetimeLine, &
    ! self%flginit = 1
    RETURN
 END SUBROUTINE suewsstebbscouple
-SUBROUTINE timeStepCalculation(self, Tair_out, Tair_out_bh, Tair_out_hbh, Tground_deep, Tsurf, &
+SUBROUTINE timeStepCalculation(self, air, Tair_out, Tair_out_bh, Tair_out_hbh, Tground_deep, Tsurf, &
                                density_air_out, cp_air_out, &
                                Qsw_dn_extroof, Qsw_dn_extwall, &
                                Qlw_dn_extwall, Qlw_dn_extroof, &
@@ -1304,8 +1383,10 @@ SUBROUTINE timeStepCalculation(self, Tair_out, Tair_out_bh, Tair_out_hbh, Tgroun
                               !  flginit &
                                )
    USE module_phys_stebbs_precision
+   USE module_phys_stebbs_couple, ONLY: outdoor_air_coupling
    USE module_ctrl_type, ONLY: STEBBS_BLDG
    IMPLICIT NONE
+   TYPE(outdoor_air_coupling), INTENT(INOUT) :: air
    INTEGER :: timestep, resolution
    ! INTEGER, INTENT(in) :: flginit
    REAL(KIND(1D0)) :: Tair_out, Tair_out_bh, Tair_out_hbh, Tground_deep, Tsurf, density_air_out, &
@@ -1322,7 +1403,7 @@ SUBROUTINE timeStepCalculation(self, Tair_out, Tair_out_bh, Tair_out_hbh, Tgroun
    local_flowrate_drain = self%flowrate_water_supply * self%frac_hotwater
    CALL tstep( &
       ! flginit,
-      datetimeLine, Tair_out, Tair_out_bh, Tair_out_hbh, Tground_deep, Tsurf, &
+      datetimeLine, air, Tair_out, Tair_out_bh, Tair_out_hbh, Tground_deep, Tsurf, &
       density_air_out, cp_air_out, &
       Qsw_dn_extroof, Qsw_dn_extwall, &
       Qlw_dn_extwall, Qlw_dn_extroof, &
@@ -1440,7 +1521,7 @@ END SUBROUTINE timeStepCalculation
 
 SUBROUTINE tstep( &
    ! flginit,
-   datetimeLine, Tair_out, Tair_out_bh, Tair_out_hbh, Tground_deep, Tsurf, &
+   datetimeLine, air, Tair_out, Tair_out_bh, Tair_out_hbh, Tground_deep, Tsurf, &
    density_air_out, cp_air_out, &
    Qsw_dn_extroof, Qsw_dn_extwall, &
    Qlw_dn_extwall, Qlw_dn_extroof, &
@@ -1555,10 +1636,16 @@ SUBROUTINE tstep( &
    QEC_dhw_tstepFA) 
    USE module_phys_stebbs_precision
    USE module_phys_stebbs_func
+   USE module_phys_stebbs_couple, ONLY: outdoor_air_coupling
    USE module_ctrl_const_physconst, ONLY: C2K
    IMPLICIT NONE
    ! INTEGER, INTENT(in) :: flginit
    REAL(KIND(1D0)), DIMENSION(5), INTENT(in) :: datetimeLine
+   TYPE(outdoor_air_coupling), INTENT(INOUT) :: air ! outdoor air temperature solved with the building storage
+   REAL(KIND(1D0)) :: UA_bh, UA_hbh ! heat conductance between outdoor air at each height and the building [W K-1]
+   REAL(KIND(1D0)) :: QS_no_outair ! building storage heat flux without the exchange with outdoor air [W]
+   REAL(KIND(1D0)) :: QS_ref ! building storage heat flux with the outdoor air at forcing temperature [W]
+   REAL(KIND(1D0)) :: Tair_out_bh_tstepTotal, Tair_out_hbh_tstepTotal ! time integrals of the outdoor air temperature [K s]
    INTEGER :: i
    REAL(KIND(1D0)) :: Tair_out, Tair_out_bh, Tair_out_hbh, Tground_deep, Tsurf, &
                       density_air_out, cp_air_out, Qsw_dn_extroof, &
@@ -1848,6 +1935,8 @@ SUBROUTINE tstep( &
    QStotal_net_intwindow = 0.0; QStotal_net_extwindow = 0.0
    QStotal_net_intgroundfloor = 0.0; QStotal_net_extgroundfloor = 0.0
 
+   Tair_out_bh_tstepTotal = 0.0D0
+   Tair_out_hbh_tstepTotal = 0.0D0
    Qsw_transmitted_window_tstepTotal = 0.0
    Qsw_absorbed_window_tstepTotal = 0.0
    Qsw_absorbed_wall_tstepTotal = 0.0
@@ -1929,7 +2018,6 @@ SUBROUTINE tstep( &
             QHcond_window = &
                windowConduction(conductivity_window, Awindow, Tintwindow, Textwindow, thickness_window)
             Qlw_net_window = lwoutdoorRadiativeHeatTransfer(Awindow, emissivity_extwindow, Textwindow, Qlw_dn_extwall)
-            QHconv_extwindow_to_outair = outdoorConvectionHeatTransfer(conv_coeff_extwindow, Awindow, Textwindow, Tair_out_hbh)
          ELSE
             Qsw_transmitted_window = 0.0D0
             Qsw_absorbed_window = 0.0D0
@@ -1937,7 +2025,6 @@ SUBROUTINE tstep( &
             QHconv_indair_to_intwindow = 0.0D0
             QHcond_window = 0.0D0
             Qlw_net_window = 0.0D0
-            QHconv_extwindow_to_outair = 0.0D0
          END IF
 
          IF (wall_surface_active) THEN
@@ -1949,14 +2036,12 @@ SUBROUTINE tstep( &
                wallConduction(conductivity_wall, Awall, Tintwall, Textwall, thickness_wall)
             Qlw_net_wall = &
                lwoutdoorRadiativeHeatTransfer(Awall, emissivity_extwall, Textwall, Qlw_dn_extwall)
-            QHconv_extwall_to_outair = outdoorConvectionHeatTransfer(conv_coeff_extwall, Awall, Textwall, Tair_out_hbh)
          ELSE
             Qsw_absorbed_wall = 0.0D0
             Qlw_net_intwall_to_allotherindoorsurfaces = 0.0D0
             QHconv_indair_to_intwall = 0.0D0
             QHcond_wall = 0.0D0
             Qlw_net_wall = 0.0D0
-            QHconv_extwall_to_outair = 0.0D0
          END IF
 
          Qsw_absorbed_roof = wallInsolation(Qsw_dn_extroof, roofA, Aroof) !//roof
@@ -1964,8 +2049,6 @@ SUBROUTINE tstep( &
          Qlw_net_intgroundfloor_to_allotherindoorsurfaces = indoorRadiativeHeatTransfer() ! //  for ground floor internal radiative exchange - TODO: currently no distinction in internal radiative exchanges
          QH_appliance = appliance_power_rating
          QH_lighting = lighting_power_rating
-         QH_ventilation = &
-            ventilationHeatTransfer(density_air_ind, cp_air_ind, ventilation_rate, Tair_out_hbh, Tair_ind)
          QHconv_indair_to_introof = &
             indoorConvectionHeatTransfer(conv_coeff_introof, Aroof, Tintroof, Tair_ind)
          QHconv_indair_to_intgroundfloor = &
@@ -2009,7 +2092,6 @@ SUBROUTINE tstep( &
          ! // call outdoorRadiativeHeatTransfer with LW instead of temp
          Qlw_net_roof = &
             lwoutdoorRadiativeHeatTransfer(Aroof, emissivity_extroof, Textroof, Qlw_dn_extroof)
-         QHconv_extroof_to_outair = outdoorConvectionHeatTransfer(conv_coeff_extroof, Aroof, Textroof, Tair_out_bh)
 
          ifVwater_tank: IF (Vwater_tank > 0.0) THEN
             ! // convective heat flux to internal wall of hot water tank
@@ -2094,12 +2176,14 @@ SUBROUTINE tstep( &
             QHcond_vesselwall - QHconv_extvesselwall_to_indair - &
             Qlw_net_extvesselwall_to_wall - Qlw_net_extvesselwall_to_indoormass
 
+         ! Net heat flux into each part of the building; the exchange with outdoor
+         ! air is added below, once the outdoor air temperature is known.
          QStotal_net_indoormass = &
             QH_heating_to_indoormass + Qsw_transmitted_window + QHconv_indair_to_indoormass + &
             Qlw_net_intwall_to_allotherindoorsurfaces + Qlw_net_introof_to_allotherindoorsurfaces + &
             Qlw_net_exttankwall_to_indoormass + Qlw_net_extvesselwall_to_indoormass
          QStotal_net_indair = &
-            QH_appliance + QH_lighting + QH_metabolism + QH_ventilation + &
+            QH_appliance + QH_lighting + QH_metabolism + &
             QH_heating_to_indair - QHload_cooling_timestep - QHconv_indair_to_indoormass - &
             Qlw_net_intwall_to_allotherindoorsurfaces - Qlw_net_introof_to_allotherindoorsurfaces - &
             QHconv_indair_to_intwall - QHconv_indair_to_introof - &
@@ -2112,7 +2196,7 @@ SUBROUTINE tstep( &
                Qlw_net_intwall_to_allotherindoorsurfaces + Qlw_net_extvesselwall_to_wall
             QStotal_net_extwall = &
                QHcond_wall + Qsw_absorbed_wall - &
-               Qlw_net_wall - QHconv_extwall_to_outair
+               Qlw_net_wall
          ELSE
             QStotal_net_intwall = 0.0D0
             QStotal_net_extwall = 0.0D0
@@ -2122,14 +2206,14 @@ SUBROUTINE tstep( &
             Qlw_net_introof_to_allotherindoorsurfaces
          QStotal_net_extroof = &
             QHcond_roof + Qsw_absorbed_roof - &
-            Qlw_net_roof - QHconv_extroof_to_outair
+            Qlw_net_roof
          IF (window_surface_active) THEN
             QStotal_net_intwindow = &
                QHconv_indair_to_intwindow - QHcond_window - &
                Qlw_net_intwindow_to_allotherindoorsurfaces
             QStotal_net_extwindow = &
                QHcond_window + Qsw_absorbed_window - &
-               Qlw_net_window - QHconv_extwindow_to_outair
+               Qlw_net_window
          ELSE
             QStotal_net_intwindow = 0.0D0
             QStotal_net_extwindow = 0.0D0
@@ -2138,6 +2222,53 @@ SUBROUTINE tstep( &
             QHconv_indair_to_intgroundfloor - QHcond_groundfloor - &
             Qlw_net_intgroundfloor_to_allotherindoorsurfaces
          QStotal_net_extgroundfloor = QHcond_groundfloor - QHcond_ground
+
+         IF (air%is_coupled) THEN
+            UA_bh = conv_coeff_extroof*Aroof
+            UA_hbh = density_air_ind*cp_air_ind*ventilation_rate
+            QS_no_outair = &
+               QStotal_net_extwall + QStotal_net_intwall + &
+               QStotal_net_extroof + QStotal_net_introof + &
+               QStotal_net_extwindow + QStotal_net_intwindow + &
+               QStotal_net_extgroundfloor + QStotal_net_intgroundfloor + &
+               QStotal_net_indoormass + QStotal_net_indair
+            QS_ref = QS_no_outair &
+                     - outdoorConvectionHeatTransfer(conv_coeff_extroof, Aroof, Textroof, air%Tair_ref) &
+                     + ventilationHeatTransfer(density_air_ind, cp_air_ind, ventilation_rate, air%Tair_ref, Tair_ind)
+            IF (wall_surface_active) THEN
+               UA_hbh = UA_hbh + conv_coeff_extwall*Awall
+               QS_ref = QS_ref - outdoorConvectionHeatTransfer(conv_coeff_extwall, Awall, Textwall, air%Tair_ref)
+            END IF
+            IF (window_surface_active) THEN
+               UA_hbh = UA_hbh + conv_coeff_extwindow*Awindow
+               QS_ref = QS_ref - outdoorConvectionHeatTransfer(conv_coeff_extwindow, Awindow, Textwindow, air%Tair_ref)
+            END IF
+            CALL solve_outdoor_air( &
+               air%Tair_ref, air%R_bh, air%R_hbh, air%QH_prev, air%QS_prev, air%frac_bldg, &
+               UA_bh/Afootprint, UA_hbh/Afootprint, QS_ref/Afootprint, &
+               Tair_out_bh, Tair_out_hbh)
+         END IF
+         Tair_out_bh_tstepTotal = Tair_out_bh_tstepTotal + Tair_out_bh*resolution
+         Tair_out_hbh_tstepTotal = Tair_out_hbh_tstepTotal + Tair_out_hbh*resolution
+
+         ! Exchange with outdoor air
+         QHconv_extwall_to_outair = 0.0D0
+         QHconv_extwindow_to_outair = 0.0D0
+         IF (wall_surface_active) THEN
+            QHconv_extwall_to_outair = &
+               outdoorConvectionHeatTransfer(conv_coeff_extwall, Awall, Textwall, Tair_out_hbh)
+            QStotal_net_extwall = QStotal_net_extwall - QHconv_extwall_to_outair
+         END IF
+         IF (window_surface_active) THEN
+            QHconv_extwindow_to_outair = &
+               outdoorConvectionHeatTransfer(conv_coeff_extwindow, Awindow, Textwindow, Tair_out_hbh)
+            QStotal_net_extwindow = QStotal_net_extwindow - QHconv_extwindow_to_outair
+         END IF
+         QHconv_extroof_to_outair = outdoorConvectionHeatTransfer(conv_coeff_extroof, Aroof, Textroof, Tair_out_bh)
+         QStotal_net_extroof = QStotal_net_extroof - QHconv_extroof_to_outair
+         QH_ventilation = &
+            ventilationHeatTransfer(density_air_ind, cp_air_ind, ventilation_rate, Tair_out_hbh, Tair_ind)
+         QStotal_net_indair = QStotal_net_indair + QH_ventilation
 
          QS_wall = QStotal_net_extwall + QStotal_net_intwall 
          QS_roof =  QStotal_net_extroof + QStotal_net_introof
@@ -2354,6 +2485,8 @@ SUBROUTINE tstep( &
          Textgroundfloor = Textgroundfloor + dTextgroundfloor
 
       END DO looptime
+      air%Tair_bh_mean = Tair_out_bh_tstepTotal/timestep
+      air%Tair_hbh_mean = Tair_out_hbh_tstepTotal/timestep
       !normalise the heat flux by timestep and footprint area
       !Radiation （9）
       Qsw_transmitted_window_tstepFA = Qsw_transmitted_window_tstepTotal / timestep / Afootprint

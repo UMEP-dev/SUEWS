@@ -576,6 +576,7 @@ CONTAINS
                CALL SUEWS_cal_Qs( &
                   clock, config, forcing, siteInfo, datetimeLine, & !input
                   modState, ehcDiag, & ! input/output:
+                  modState_tstepstart%heatState%qh, & ! input
                   dataOutLineESTM, dataOutLineSTEBBS)
                IF (supy_error_flag()) THEN
                   CALL sync_error_to_state(modState, clock%timer)
@@ -2407,6 +2408,7 @@ CONTAINS
    SUBROUTINE SUEWS_cal_Qs( &
       clock, config, forcing, siteInfo, datetimeLine, & ! input
       modState, ehcDiag, & ! input/output:
+      qh_stepstart, & ! input
       dataOutLineESTM, dataOutLineSTEBBS)
 
       USE module_ctrl_type, ONLY: SUEWS_CONFIG, SUEWS_FORCING, SUEWS_SITE, SUEWS_CLOCK, &
@@ -2426,6 +2428,7 @@ CONTAINS
       REAL(KIND(1D0)), DIMENSION(5), INTENT(in) :: datetimeLine !date & time
       TYPE(SUEWS_STATE), INTENT(inout) :: modState
       TYPE(dts_ehc_diagnostics), INTENT(inout) :: ehcDiag
+      REAL(KIND(1D0)), INTENT(in) :: qh_stepstart ! sensible heat flux at the start of the timestep, before any iteration [W m-2]
 
       REAL(KIND(1D0)) :: OHM_coef(nsurf + 1, 4, 3) ! OHM coefficients [-]
       REAL(KIND(1D0)) :: OHM_threshSW(nsurf + 1) ! Temperature threshold determining whether summer/winter OHM coefficients are applied [degC]
@@ -2757,7 +2760,7 @@ CONTAINS
                   CALL stebbsonlinecouple( &
                      clock, config, forcing, siteInfo, & ! input
                      modState, & ! input/output:
-                     datetimeLine, nlayer, & ! input
+                     datetimeLine, nlayer, qh_stepstart, & ! input
                      dataOutLineSTEBBS) ! output
                   IF (supy_error_flag()) RETURN
                END IF

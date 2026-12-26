@@ -655,6 +655,24 @@ _SOURCE_WITNESSES = [
         {"model.physics.emissions": 41},
         True,
     ),
+    # The general family averages the plants with an area: the site has no
+    # evergreen trees here, whose enhanced pair it still reads.
+    (
+        "sites[0].properties.land_cover.evetr.alpha_bio_co2",
+        {
+            "model.physics.emissions": 31,
+            **_balanced(evetr=0.0),
+        },
+        False,
+    ),
+    (
+        "sites[0].properties.land_cover.evetr.alpha_enh_bioco2",
+        {
+            "model.physics.emissions": 31,
+            **_balanced(evetr=0.0),
+        },
+        True,
+    ),
     (
         "sites[0].properties.land_cover.grass.resp_a",
         {"model.physics.emissions": 11},

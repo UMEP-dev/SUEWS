@@ -1938,13 +1938,15 @@ fn apply_lai_overrides(
 ///   `alpha_bio_co2` on active surfaces (`sfr > 0.0`; `sfr == 0` hits `CYCLE`).
 /// - `21..=26` (local Bellucco 2017): requires `beta_bio_co2`, `alpha_bio_co2`,
 ///   and `theta_bio_co2` on active surfaces (`sfr > 0.0`; `sfr == 0` hits `CYCLE`).
-/// - `31..=36` (general Bellucco 2017): when total vegetation fraction
-///   `veg_frac_sum > 0.0`, requires `beta_bio_co2`, `alpha_bio_co2`, and
-///   `theta_bio_co2` on all three vegetated surfaces, plus `beta_enh_bioco2`
-///   and `alpha_enh_bioco2` on `evetr` (`ivConif`).
-/// - `41..=46` (conductance): `CO2_biogen` loops `ivConif..ivGrass` without an
-///   `sfr == 0` skip, so `beta_bio_co2` is required on all three vegetated
-///   surfaces.
+/// - `31..=36` (general Bellucco 2017): requires `beta_bio_co2`,
+///   `alpha_bio_co2`, and `theta_bio_co2` on active surfaces, because the kernel
+///   averages them by area. When total vegetation fraction `veg_frac_sum > 0.0`
+///   it also requires `beta_enh_bioco2` and `alpha_enh_bioco2` on `evetr`
+///   (`ivConif`), with or without an area. A value that an absent surface leaves
+///   out is passed on as the `-999` sentinel: the kernel then averages the
+///   surfaces that are present and takes the enhanced pair of the first of them.
+/// - `41..=46` (conductance): requires `beta_bio_co2` on active surfaces
+///   (`sfr == 0` hits `CYCLE`).
 /// - Respiration (`resp_a`, `resp_b`, `min_res_bioco2`): for all
 ///   `EmissionsMethod >= 11`, required when `veg_frac_sum > REAL(0.01)` and
 ///   `sfr > REAL(0.005)` (matching Fortran's promoted single-precision literals
@@ -1966,6 +1968,7 @@ fn apply_bioco2_overrides(
     // `0.005`) do not slip past validation while Fortran enters respiration.
     const BIO_CO2_VEG_SUM_THRESHOLD: f64 = 0.01_f32 as f64;
     const BIO_CO2_SURF_THRESHOLD: f64 = 0.005_f32 as f64;
+    const BIO_CO2_ABSENT: f64 = -999.0;
 
     let bioco2_on = emissions_has_co2(emissions_method);
     let family = emissions_biogenic(emissions_method);
@@ -1977,11 +1980,10 @@ fn apply_bioco2_overrides(
     let surface_active = sfr != 0.0;
     let any_veg_active = veg_frac_sum != 0.0;
 
-    let beta_required = bioco2_on
-        && ((rectangular_or_local && surface_active) || (general && any_veg_active) || conductance);
-    let alpha_required =
-        bioco2_on && ((rectangular_or_local && surface_active) || (general && any_veg_active));
-    let theta_required = bioco2_on && ((local && surface_active) || (general && any_veg_active));
+    let beta_required =
+        bioco2_on && surface_active && (rectangular_or_local || general || conductance);
+    let alpha_required = bioco2_on && surface_active && (rectangular_or_local || general);
+    let theta_required = bioco2_on && surface_active && (local || general);
     let enh_required = bioco2_on && general && any_veg_active && surface_name == "evetr";
     let resp_required = bioco2_on
         && veg_frac_sum.is_finite()
@@ -1989,13 +1991,17 @@ fn apply_bioco2_overrides(
         && sfr.is_finite()
         && sfr > BIO_CO2_SURF_THRESHOLD;
 
-    if let Some(v) = require_if_active_numeric(lc_root, &["beta_bioco2"], at, beta_required)? {
+    let light_response = |key: &str, required: bool| {
+        require_if_active_numeric(lc_root, &[key], at, required)
+            .map(|given| given.or((general && !required).then_some(BIO_CO2_ABSENT)))
+    };
+    if let Some(v) = light_response("beta_bioco2", beta_required)? {
         bioco2.beta_bio_co2 = v;
     }
     if let Some(v) = require_if_active_numeric(lc_root, &["beta_enh_bioco2"], at, enh_required)? {
         bioco2.beta_enh_bioco2 = v;
     }
-    if let Some(v) = require_if_active_numeric(lc_root, &["alpha_bioco2"], at, alpha_required)? {
+    if let Some(v) = light_response("alpha_bioco2", alpha_required)? {
         bioco2.alpha_bio_co2 = v;
     }
     if let Some(v) = require_if_active_numeric(lc_root, &["alpha_enh_bioco2"], at, enh_required)? {
@@ -2007,7 +2013,7 @@ fn apply_bioco2_overrides(
     if let Some(v) = require_if_active_numeric(lc_root, &["resp_b"], at, resp_required)? {
         bioco2.resp_b = v;
     }
-    if let Some(v) = require_if_active_numeric(lc_root, &["theta_bioco2"], at, theta_required)? {
+    if let Some(v) = light_response("theta_bioco2", theta_required)? {
         bioco2.theta_bio_co2 = v;
     }
     if let Some(v) = require_if_active_numeric(lc_root, &["min_res_bioco2"], at, resp_required)? {
@@ -12707,30 +12713,57 @@ mod tests {
             );
         }
 
-        // Family 3 (32): when veg_frac_sum > 0, requires beta/alpha/theta across all
-        // three veg slots (including evetr with sfr == 0) plus *_enh_bioco2 on evetr;
+        // Family 3 (32): requires beta/alpha/theta on active vegetation and, when
+        // veg_frac_sum > 0, *_enh_bioco2 on evetr (here with sfr == 0);
         // *_enh_bioco2 on grass/dectr are not read.
-        for key in [
-            "beta_bio_co2",
-            "alpha_bio_co2",
-            "theta_bio_co2",
-            "beta_enh_bioco2",
-            "alpha_enh_bioco2",
+        for (surface, key) in [
+            ("grass", "beta_bio_co2"),
+            ("grass", "alpha_bio_co2"),
+            ("grass", "theta_bio_co2"),
+            ("evetr", "beta_enh_bioco2"),
+            ("evetr", "alpha_enh_bioco2"),
         ] {
+            let mut root = with_emissions(32);
+            let cover = get_path_mut(
+                first_site_mut(&mut root).unwrap(),
+                &["properties", "land_cover", surface],
+            )
+            .unwrap();
+            remove_key(cover, key);
+            let err = read_run_config(&mut root)
+                .expect_err("family 3 must require the general-model keys it uses");
+            assert!(
+                err.contains(&format!(
+                    "`sites[gridiv=1].properties.land_cover.{surface}.{key}`"
+                )),
+                "em=32 missing {surface}.{key}: {err}"
+            );
+        }
+        // An absent surface may leave the three out: the kernel gets the sentinel,
+        // which tells it to use the surfaces that are present alone.
+        for given in ["null", "-999.0", "{value: -999.0}", "TBD"] {
             let mut root = with_emissions(32);
             let evetr = get_path_mut(
                 first_site_mut(&mut root).unwrap(),
                 &["properties", "land_cover", "evetr"],
             )
             .unwrap();
-            remove_key(evetr, key);
-            let err = read_run_config(&mut root)
-                .expect_err("family 3 with veg_frac_sum > 0 must require evetr general-model keys");
-            assert!(
-                err.contains(&format!(
-                    "`sites[gridiv=1].properties.land_cover.evetr.{key}`"
-                )),
-                "em=32 missing evetr.{key}: {err}"
+            for key in ["beta_bio_co2", "alpha_bio_co2", "theta_bio_co2"] {
+                *get_path_mut(evetr, &[key]).unwrap() = serde_yaml::from_str(given).unwrap();
+            }
+            let bioco2 = read_run_config(&mut root)
+                .expect("family 3 does not use the light response of absent vegetation")
+                .site
+                .lc_evetr
+                .bioco2;
+            assert_eq!(
+                (
+                    bioco2.beta_bio_co2,
+                    bioco2.alpha_bio_co2,
+                    bioco2.theta_bio_co2
+                ),
+                (-999.0, -999.0, -999.0),
+                "{given}"
             );
         }
         {
@@ -12745,9 +12778,8 @@ mod tests {
             read_run_config(&mut root).expect("family 3 reads *_enh_bioco2 from evetr only");
         }
 
-        // Family 4 (42): requires beta_bio_co2 across all three vegetation slots
-        // (including sfr == 0 because CO2_biogen loops ivConif..ivGrass without
-        // skipping zero-fraction slots); alpha/theta/*_enh remain optional.
+        // Family 4 (42): requires beta_bio_co2 on active vegetation;
+        // alpha/theta/*_enh remain optional.
         {
             let mut root = with_emissions(42);
             let grass = get_path_mut(
@@ -12774,12 +12806,8 @@ mod tests {
             .unwrap();
             *get_path_mut(evetr, &["sfr"]).unwrap() = serde_yaml::from_str("{value: 0.0}").unwrap();
             remove_key(evetr, "beta_bio_co2");
-            let err = read_run_config(&mut missing_evetr)
-                .expect_err("family 4 must require beta_bio_co2 even when sfr == 0");
-            assert!(
-                err.contains("`sites[gridiv=1].properties.land_cover.evetr.beta_bio_co2`"),
-                "{err}"
-            );
+            read_run_config(&mut missing_evetr)
+                .expect("family 4 does not use beta_bio_co2 where sfr == 0");
 
             remove_key(
                 get_path_mut(

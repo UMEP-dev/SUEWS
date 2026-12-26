@@ -128,6 +128,7 @@ MEMBERS = {
 SAVED_NAMES = {
     "porosity": ("phenology_state", "porosity_id"),
     "grass_albedo": ("phenology_state", "alb_grass_id"),
+    "grass_lai": ("phenology_state", "lai_id.grass"),
     **{
         f"{surface}_store": (
             "hydro_state",
@@ -190,6 +191,7 @@ def _errors(data, checkpoint, mode="public"):
 
 
 CAPACITY = "sites[0]." + COVER + "{}.soil_store_capacity"
+LAI_ID = "sites[0]." + START + "grass.lai_id"
 FACTOR = "sites[0].properties.spartacus.ground_albedo_dir_mult_fact"
 
 
@@ -445,6 +447,22 @@ def test_saved_values_that_pass(sample_state, change, saved):
                 id=f"snow-off-{surface}-alone",
             )
             for surface in ("paved", "bldgs")
+        ),
+        # The limits of the starting leaf area (#3342).
+        *(
+            pytest.param(
+                {COVER + "grass.lai.lai_power.senescence_lai": exponent},
+                {"grass_lai": lai},
+                {LAI_ID: (f"({lai:g})", "from 0 to 20")},
+                id=f"leaf-area-{lai:g}-exponent-{exponent:g}",
+            )
+            for lai, exponent in ((-1.0, 0.03), (-0.1, -1.5), (20.5, 0.03))
+        ),
+        pytest.param(
+            {COVER + "grass.lai.lai_power.senescence_lai": -1.5},
+            {"grass_lai": 0.0},
+            {"sites[0]." + COVER + "grass.lai.lai_power": ("(0)", "at least 0.001")},
+            id="no-leaf-area-with-a-negative-exponent",
         ),
         pytest.param(
             _trees(0.1, 17.2),

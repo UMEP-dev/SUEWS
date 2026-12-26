@@ -532,11 +532,10 @@ _LAI_CASES = _params(
         "lai-id-tiny-below-lai-min",
         {f"{_LAI_ID.format('grass')}.value": 0.001, **_exponents("grass", 0.02, -1.5)},
     ),
-    # The limits of the field refuse it since #3342 (test_field_limits.py).
     Case(
         "lai-id-negative",
         {f"{_LAI_ID.format('grass')}.value": -0.1, **_exponents("grass", 0.02, -1.5)},
-        status="blocked",
+        (_LAI_ID.format("grass"),),
     ),
     Case(
         "lai-id-zero-on-two-of-three-surfaces",
@@ -2131,9 +2130,8 @@ def test_soil_store_examples(case: Case) -> None:
 
 def _soil(*, frozen: bool = False, layers: bool = False, **surfaces: tuple) -> dict:
     """Edits that leave a site only *surfaces*: cover, capacity and store of each."""
-    edits = _fractions(
-        **dict.fromkeys(_sample()["sites"][0]["properties"]["land_cover"], 0.0)
-    )
+    covers = _sample()["sites"][0]["properties"]["land_cover"].keys() - {"ref"}
+    edits = _fractions(**dict.fromkeys(covers, 0.0))
     for name, (cover, *water) in surfaces.items():
         edits.update(_fractions(**{name: cover}))
         for path, value in zip((_CAPACITY, _STORE), water):
@@ -2237,10 +2235,9 @@ def test_soil_water_with_nowhere_to_go(case: Case) -> None:
     report = supy.validate_config(
         _edited(case.edits, case.remove), mode=case.mode, forcing="off"
     )
-    errors = [i for i in report.errors if "soil" in i.yaml_path]
 
-    assert {i.yaml_path for i in errors} == set(case.paths), errors
-    assert all(i.rule_id == "land_cover" for i in errors)
+    assert {i.yaml_path for i in report.errors} == set(case.paths), report.errors
+    assert all(i.rule_id == "land_cover" for i in report.errors)
 
 
 def test_lone_soil_store_can_be_lowered() -> None:

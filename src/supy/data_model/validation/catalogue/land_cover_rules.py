@@ -35,6 +35,7 @@ from ..rules.land_cover_kernels import (
 )
 from ..rules.typed_view import (
     WAVE1_FIELD_KINDS,
+    Kind,
     TypedConfigView,
     as_float,
     classify_entry,
@@ -632,6 +633,20 @@ def validate_vegetation_lai_max_positive(context) -> list[ValidationResult]:
     return results
 
 
+def _reports_lai_id(site, path):
+    """Return whether *path* is a starting leaf area that is given."""
+    return (
+        len(path) == 3
+        and path[0] == "initial_states"
+        and path[2] == "lai_id"
+        and _is_given(
+            read_section(site.raw, "initial_states", path[1]).mapping,
+            "lai_id",
+            Kind.FLOAT,
+        )
+    )
+
+
 def _when_modelled_lai(view: TypedConfigView) -> bool:
     """Guard: modelled LAI and some active (``sfr > 0``) vegetated surface."""
     return modelled_lai(view) and _when_active_vegetation(view)
@@ -654,6 +669,7 @@ def _when_modelled_lai(view: TypedConfigView) -> bool:
             "land_cover.<vegetated>.lai.lai_power.{growth_lai,senescence_lai}",
         ),
     ),
+    reports_itself=_reports_lai_id,
     switch_paths=("model.physics.laimethod",),
     when=_when_modelled_lai,
     when_description=(
@@ -668,7 +684,8 @@ def validate_vegetation_lai_min_positive(context) -> list[ValidationResult]:
 
     A vegetated surface whose LAI growth or senescence exponent is negative
     must have a smallest and a starting leaf area (``lai_min`` and ``lai_id``)
-    of at least 0.001 m2 m-2.
+    of at least 0.001 m2 m-2. Whatever the exponents are, a starting leaf area,
+    also one from a saved state, must be from 0 to 20 m2 m-2.
 
     Parameters
     ----------
@@ -694,7 +711,7 @@ def validate_vegetation_lai_min_positive(context) -> list[ValidationResult]:
     value is only announced then.
     """
     from ...core.site import LAIParams  # ruff: ignore[import-outside-top-level]
-    from ...core.state import InitialStateVeg  # ruff: ignore[import-outside-top-level]
+    from ...core.state import LAI_ID_LIMITS, InitialStateVeg  # ruff: ignore[import-outside-top-level]
 
     seasonal_values_set = (
         context.fixes_starting_values
@@ -722,16 +739,35 @@ def validate_vegetation_lai_min_positive(context) -> list[ValidationResult]:
         lai_min = read_field(
             lai, "lai_min", default=LAIParams.model_fields["lai_min"].default
         ).or_none()
+        lai_id = as_float(
+            state.get("lai_id", InitialStateVeg.model_fields["lai_id"].default),
+            allow_bool=True,
+        )
+        lowest, highest = LAI_ID_LIMITS
+        if lai_id is not None and not lowest <= lai_id <= highest:
+            parameter = f"initial_states.{surface}.lai_id"
+            results.append(
+                ValidationResult(
+                    status="ERROR",
+                    category="LAND_COVER",
+                    parameter=parameter,
+                    path=f"sites[{site.index}].{parameter}",
+                    site_index=site.index,
+                    site_gridid=site.model_gridiv,
+                    message=f"{_site_label(site)}, {parameter} ({lai_id:g}) must be "
+                    f"from {lowest:g} to {highest:g} m2 m-2",
+                    code="value.out_of_range",
+                    verdict="needs_input",
+                )
+            )
+            lai_id = None  # reported
         found = check_veg_lai_exponents(
             site_label=_site_label(site),
             surface=surface,
             growth_lai=as_float(power.get("growth_lai"), allow_bool=True),
             senescence_lai=as_float(power.get("senescence_lai"), allow_bool=True),
             lai_min=lai_min,
-            lai_id=as_float(
-                state.get("lai_id", InitialStateVeg.model_fields["lai_id"].default),
-                allow_bool=True,
-            ),
+            lai_id=lai_id,
         )
         for field_name, message in found:
             parameter = (

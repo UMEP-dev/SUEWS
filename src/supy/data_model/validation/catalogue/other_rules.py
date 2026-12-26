@@ -801,7 +801,10 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
             if sfr > 0
             and name != "water"
             and not (name == "bldgs" and water_on_layers)
-            and _soil_store_capacity(model_props[name]) != 0.0
+            and (
+                (capacity := _soil_store_capacity(model_props[name])) is None
+                or capacity > 0.0
+            )
         }
         for surface_type, sfr_value in surface_types:
             if sfr_value > 0:

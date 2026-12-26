@@ -13,8 +13,9 @@ import math
 import re
 from typing import TYPE_CHECKING, Any
 
+from ..core.state import LAI_ID_LIMITS
 from .pipeline.document import thaw_copy
-from .rules.typed_view import TypedConfigView, read_field
+from .rules.typed_view import Kind, TypedConfigView, read_field
 
 if TYPE_CHECKING:
     from .catalogue import ValidationContext, ValidationResult
@@ -150,6 +151,13 @@ def _field_to_change(surface: str, field: str, site: Any) -> str:
         alb_id = read_field(site.initial_states[surface], "alb_id").or_none()
         if None not in {alb_min, alb_id} and alb_id < alb_min:
             field = "alb_min"
+    if field == "lai_id":
+        lai_id = read_field(
+            site.initial_states[surface], "lai_id", Kind.FLOAT
+        ).or_none()
+        if lai_id is None or not LAI_ID_LIMITS[0] <= lai_id <= LAI_ID_LIMITS[1]:
+            # No field of the configuration allows such a value.
+            return f"sites[{site.index}].initial_states.{surface}.lai_id"
     return f"sites[{site.index}].{_COUNTERPART[field].format(surface=surface)}"
 
 

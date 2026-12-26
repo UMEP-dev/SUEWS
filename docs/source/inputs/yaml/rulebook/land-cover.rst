@@ -585,7 +585,8 @@ Require a leaf area of at least 0.001 where an LAI exponent is negative.
 
 A vegetated surface whose LAI growth or senescence exponent is negative
 must have a smallest and a starting leaf area (``lai_min`` and ``lai_id``)
-of at least 0.001 m2 m-2.
+of at least 0.001 m2 m-2. Whatever the exponents are, a starting leaf area,
+also one from a saved state, must be from 0 to 20 m2 m-2.
 
 Missing or null exponents, ``lai_min`` and ``lai_id`` are left to the
 missing-parameter checks. A tiny number to a negative power is too large to

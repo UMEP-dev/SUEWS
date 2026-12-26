@@ -396,6 +396,15 @@ def test_direct_albedo_of_one_runs_where_the_cover_mean_rounds_above_it(ground_r
     np.testing.assert_allclose(values, just_below_one, rtol=0, atol=FLUX_ATOL)
 
 
+def test_mean_direct_albedo_really_above_one_is_fatal(ground_radiation):
+    # Without ground surfaces only the mean over buildings and trees is checked.
+    fractions = np.array([0.0, 0.5, 0.2, 0.3, 0.0, 0.0, 0.0])
+    albedo = np.full(7, 0.2)
+    ground_radiation(fractions, albedo=albedo, direct_albedo=True, multiplier=5.0)
+    ground_radiation(fractions, albedo=albedo, direct_albedo=True,
+                     multiplier=5.0 * (1 + 1e-10), expected_error=109)
+
+
 @pytest.mark.parametrize("multiplier", [float("nan"), float("inf"), -1.0])
 def test_nonphysical_direct_albedo_is_fatal(ground_radiation, multiplier):
     ground_radiation(MIXED, direct_albedo=True, multiplier=multiplier, expected_error=109)

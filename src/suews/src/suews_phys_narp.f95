@@ -481,12 +481,13 @@ CONTAINS
 
             IF (NetRadiationMethod_use < 10 .OR. NetRadiationMethod_use == 3000) THEN
                ! NARP method (including NetRadiationMethod=0 + SnowUse=1 sentinel 3000)
-               TSURF_SNOW_K = ((NARP_EMIS_SNOW*SIGMATK4)/(NARP_EMIS_SNOW*SBConst))**0.25 !Snow surface temperature
+               ! Snow surface at air temperature: the snow emissivity cancels in the inverted emission
+               TSURF_SNOW_K = Temp_K
                !IF (TSURF_SNOW>273.15) TSURF_SNOW=min(273.15,Temp_K)!Set this to 2 degrees (melted water on top)
                !open(34,file='TestingSnowFrac.txt',position='append')
                !write(34,*) dectime,is,albedo_snow,albedo_snowfree,SnowFrac(is),IceFrac(is),KDOWN,KUP_snow
                !close(34)
-               LUP_SNOW = NARP_EMIS_SNOW*SBConst*TSURF_SNOW_K**4 + (1 - NARP_EMIS_SNOW)*LDOWN
+               LUP_SNOW = NARP_EMIS_SNOW*SIGMATK4 + (1 - NARP_EMIS_SNOW)*LDOWN
             ELSE
                ! use iteration-based approach to calculate LUP and also TSURF; cap snow emission at melting point
                TSURF_SNOW_K = MIN(tsfc_surf_K(is), C2K)

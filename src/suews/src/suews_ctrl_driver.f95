@@ -4387,7 +4387,7 @@ CONTAINS
                   ZZD, & ! input:
                   z0m, &
                   AVU1, &
-                  L_mod, &
+                  zL, &
                   UStar, &
                   w_f_pass, &
                   VegFraction, &
@@ -4413,7 +4413,7 @@ CONTAINS
                      ZZD, & ! input:
                      z0m, &
                      AVU1, &
-                     L_mod, &
+                     zL, &
                      UStar, &
                      w_f_pass, &
                      VegFraction, &

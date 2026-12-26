@@ -2,6 +2,7 @@
 MODULE module_phys_resist
    USE module_ctrl_error, ONLY: ErrorHint
    USE module_ctrl_error_state, ONLY: set_supy_error, supy_error_flag
+   USE module_ctrl_const_physconst, ONLY: eps_fp
    USE module_ctrl_const_mathconst, ONLY: pi
    USE module_ctrl_const_options, ONLY: FAI_MODELLED, FAI_OBSERVED, SMD_MODELLED, &
                                         Z0H_ADAPTIVE, Z0H_BRUTSAERT, Z0H_KANDA, Z0H_KAWAI, &
@@ -826,11 +827,11 @@ CONTAINS
             ELSEIF (Zh == 0) THEN !If zh calculated to be zero, set default roughness length and displacement height
                IF (PAI /= 0) CALL ErrorHint(15, 'In SUEWS_RoughnessParameters.f95, zh = 0 m but areaZh > 0', zh, PAI, notUsedI, modState)
                !Estimate z0 and zd using default values and surfaces that do not contribute to areaZh
-               IF (PAI /= 1) THEN
+               IF (1D0 - PAI > eps_fp) THEN
                   z0m = z0m_ground/(1D0 - PAI) ! mean over the non-roughness elements
                   zdm = zdm_zh0
                   CALL ErrorHint(15, 'Setting z0m and zdm using default values', z0m, zdm, notUsedI, modState)
-               ELSEIF (PAI == 1) THEN !If, for some reason, Zh = 0 and areaZh == 1, assume height of 10 m and use rule-of-thumb
+               ELSE !If, for some reason, Zh = 0 and areaZh == 1, assume height of 10 m and use rule-of-thumb
                   z0m = 1
                   zdm = 7
                   CALL ErrorHint(15, 'Assuming mean height = 10 m, Setting z0m and zdm to default value', z0m, zdm, notUsedI, modState)

@@ -156,6 +156,25 @@ def snow_narp_results(short_sample_sim):
 
 
 @pytest.mark.core
+def test_snow_without_emission_reflects_the_incoming_longwave(short_sample_sim):
+    """A snow emissivity of 0 leaves only the reflected longwave.
+
+    The emissivity was in the numerator and the denominator of the snow surface
+    temperature, which gave NaN at 0 (gh#3314).
+    """
+    _, suews, snow, _ = _run_snow_narp_day(
+        short_sample_sim,
+        net_radiation=3,
+        tair_c=-5.0,
+        storage_heat="ohm",
+        snow_emissivity=0.0,
+    )
+    np.testing.assert_allclose(
+        _implied_lup_snow(suews, snow), suews["Ldown"], rtol=0, atol=1e-9
+    )
+
+
+@pytest.mark.core
 @pytest.mark.parametrize("snowfrac", [1.0, 0.5], ids=["full-snow", "partial-snow"])
 def test_observed_qn_with_snow_routes_sentinel_3000_to_standard_narp(
     snow_narp_results, snowfrac

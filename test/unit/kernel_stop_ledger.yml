@@ -132,7 +132,7 @@ kernel:
     stops: 2
     refused_by: [data_model]
   114:  # non-finite canopy length scale in the RSL scheme
-    stops: 7
+    stops: 5
     refused_by: [forced_rsl_canopy]
     not_reachable: >-
       With roughness elements present, this needs a numerical failure in the

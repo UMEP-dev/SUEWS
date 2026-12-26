@@ -1520,21 +1520,22 @@ def _unwrap_ref(value):
     return value
 
 
-def _control_tstep(control: dict) -> int:
-    """Return ``model.control.tstep`` as the model reads it, or its default of 300 s.
+def _control_tstep(control: dict) -> int | None:
+    """Return ``model.control.tstep`` as the model reads it, or None.
 
-    A value that is no time step is refused on its own field. The checks that need a
-    step go on with the default.
+    None stands for a value that is no time step. It is refused on its own field, so
+    no other check may blame the forcing or a saved state for it.
     """
     tstep = model_integer(control.get("tstep", 300))
-    return tstep if tstep is not None and tstep > 0 else 300
+    return tstep if tstep is not None and tstep > 0 else None
 
 
-def _load_forcing_index(forcing_file_path, yaml_dir: Path, tstep: int):
+def _load_forcing_index(forcing_file_path, yaml_dir: Path, tstep: int | None):
     """Load the forcing as ``SUEWSSimulation`` does and return its time index.
 
     ``forcing_file_path`` is one path or a list of paths, already unwrapped
-    from any RefValue; relative paths resolve against ``yaml_dir``.
+    from any RefValue; relative paths resolve against ``yaml_dir``. Without a
+    ``tstep`` the rows stay as they are in the files.
     """
     from supy.suews_sim import SUEWSSimulation
 
@@ -1614,9 +1615,15 @@ def check_forcing_period(control: dict, forcing_file_path, yaml_dir: Path) -> li
     tstep = _control_tstep(control)
 
     try:
-        from supy._run_period import coverage_problem, resolve_run_period
+        from supy._run_period import (
+            _forcing_step,
+            coverage_problem,
+            resolve_run_period,
+        )
 
         index = _load_forcing_index(forcing_file_path, yaml_dir, tstep)
+        if tstep is None and _forcing_step(index) is None:
+            return []  # rows at different intervals need a time step
         period = resolve_run_period(start_time, end_time, index)
         problem = coverage_problem(period, index, tstep)
     except Exception as e:

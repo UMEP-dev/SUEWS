@@ -95,6 +95,35 @@ def test_the_model_names_every_surface_but_water(document):
     assert _named(str(error.value)) == list(NON_WATER_SURFACES)
 
 
+@pytest.mark.parametrize(
+    ("options", "judged"),
+    [
+        ({"snow": "enabled"}, []),
+        (
+            {
+                "storage_heat": "ehc",
+                "net_radiation": {"spartacus": {"ldown": "air"}},
+            },
+            [name for name in NON_WATER_SURFACES if name != "bldgs"],
+        ),
+    ],
+    ids=["snow on", "water in the roof and wall layers"],
+)
+def test_zero_is_accepted_where_the_run_does_not_use_the_depth(
+    document, options, judged
+):
+    document["model"]["physics"].update(options)
+    for surface in NON_WATER_SURFACES:
+        _surfaces(document)[surface]["soil_depth"] = 0.0
+    if judged:
+        with pytest.raises(ValueError, match="soil_depth") as error:
+            SUEWSConfig.from_dict(document)
+        assert _named(str(error.value)) == judged
+    for surface in judged:
+        _surfaces(document)[surface]["soil_depth"] = 350.0
+    SUEWSConfig.from_dict(document).validate_for_engine()
+
+
 def test_the_model_looks_again_when_it_is_built_by_hand_or_changed(admitted):
     cfg = SUEWSConfig.from_dict(admitted)
     assert _depths(cfg) == [0.0, 350.0, 0.0, 350.0, 350.0, 350.0, 0.0]

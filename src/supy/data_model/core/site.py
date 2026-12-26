@@ -2064,6 +2064,14 @@ class SnowParams(DataModelBase):
         return cls(snow_profile_24hr=snow_profile_24hr, **ohm_params, **scalar_params)
 
 
+# Where the water of the buildings is not in the roof and wall layers
+# (``use_building_facet_hydrology`` in the kernel, which also asks for snow off).
+_BUILDING_SOIL_READ = (
+    not_in(STORAGE_HEAT, "ehc"),
+    not_in(NET_RADIATION, *SPARTACUS_NET_RADIATION),
+)
+
+
 class LandCover(DataModelBase):
     """Surface properties for the seven SUEWS land cover types.
 
@@ -2092,6 +2100,20 @@ class LandCover(DataModelBase):
                 # Under DyOHM with STEBBS (7) STEBBS supplies the building
                 # storage heat, so OHM never reads the building row.
                 "ohm_coef": read_when(not_in(STORAGE_HEAT, "stebbs")),
+                # Where the roof and wall layers carry the water (EHC with
+                # SPARTACUS, snow off), their own capacities take the place of
+                # the one of the building surface, and buildings have no part
+                # in the exchange of water between soils. The observed
+                # soil-moisture conversion reads every land surface.
+                "soil_depth": read_when(
+                    *_BUILDING_SOIL_READ, is_in(SOIL_MOISTURE, "observed")
+                ),
+                "soil_store_capacity": read_when(
+                    *_BUILDING_SOIL_READ,
+                    is_in(SNOW_USE, "enabled"),
+                    is_in(SOIL_MOISTURE, "observed"),
+                ),
+                "saturated_hydraulic_conductivity": read_when(*_BUILDING_SOIL_READ),
                 "ohm_threshold_summer_winter": read_when(
                     not_in(STORAGE_HEAT, "stebbs")
                 ),
@@ -2122,16 +2144,17 @@ class LandCover(DataModelBase):
             "read_when_fields": {
                 "ohm_threshold_wet_dry": never(),
                 "snowpack_limit": never(),
-                "soil_field_capacity": never(),
-                "waterdist": never(),
-            },
-            # Water does not drain, and there is no soil below it. The Rutter
-            # evaporation scheme reads the capacity of every surface.
-            "required_when_fields": {
-                "storage_drain_params": read_when(is_in(EVAPORATION, 1)),
+                # There is no soil below water.
                 "soil_depth": never(),
+                "soil_field_capacity": never(),
                 "soil_store_capacity": never(),
                 "saturated_hydraulic_conductivity": never(),
+                "waterdist": never(),
+            },
+            # Water does not drain. The Rutter evaporation scheme reads the
+            # capacity of every surface.
+            "required_when_fields": {
+                "storage_drain_params": read_when(is_in(EVAPORATION, 1)),
             },
         },
     )

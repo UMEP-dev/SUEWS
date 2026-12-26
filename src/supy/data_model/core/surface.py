@@ -759,7 +759,17 @@ class SurfaceProperties(DataModelBase):
     soil_depth: Optional[FlexibleRefValue(float)] = Field(
         default=None,
         description="Depth of soil layer below surface for hydrological calculations, controlling sub-surface water storage and drainage processes. Site-specific value typically determined from soil surveys or borehole data",
-        json_schema_extra={"unit": "mm", "display_name": "Soil Depth"},
+        json_schema_extra={
+            "unit": "mm",
+            "display_name": "Soil Depth",
+            # The exchange of water between the soils of the surfaces, which the
+            # snow path does not calculate, and the observed soil-moisture
+            # conversion before the run.
+            "read_when": read_when(
+                [gt(".sfr", 0.0), is_in(SNOW_USE, "disabled")],
+                [gt(".sfr", 0.0), is_in(SOIL_MOISTURE, "observed")],
+            ),
+        },
     )
     soil_field_capacity: Optional[FlexibleRefValue(float)] = Field(
         default=None, gt=0, le=1,
@@ -799,6 +809,8 @@ class SurfaceProperties(DataModelBase):
         json_schema_extra={
             "unit": "mm s-1",
             "display_name": "Saturated Hydraulic Conductivity",
+            # Only the exchange of water between the soils; see soil_depth.
+            "read_when": read_when([gt(".sfr", 0.0), is_in(SNOW_USE, "disabled")]),
         },
     )
     soil_density: Optional[FlexibleRefValue(float)] = Field(

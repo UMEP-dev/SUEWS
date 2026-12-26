@@ -931,8 +931,7 @@ LIMITS: dict[tuple[str, str, str], dict[str, str]] = {
     ("numbers_not_negative", "value.out_of_range", "ehc_spartacus"): dict.fromkeys(
         (
             "conductance.{g_max,g_k,g_q_base,g_q_shape,g_sm,kmax}",
-            "land_cover.grass.{wet_threshold,soil_depth}",
-            "land_cover.grass.saturated_hydraulic_conductivity",
+            "land_cover.grass.wet_threshold",
             "land_cover.grass.storage_drain_params.drain_coef_{1,2}",
             "land_cover.grass.{max_conductance,beta_bio_co2,resp_a}",
             "land_cover.water.state_limit",
@@ -956,6 +955,7 @@ LIMITS: dict[tuple[str, str, str], dict[str, str]] = {
     ),
     ("numbers_not_negative", "value.out_of_range", "no_beta_on_evergreens"): {
         "land_cover.grass.{alpha,theta}_bio_co2": "[0, inf)",
+        "land_cover.grass.{soil_depth,saturated_hydraulic_conductivity}": "[0, inf)",
         "anthropogenic_emissions.heat.ah_min.working_day": "[0, inf)",
     },
     ("occupants_metabolism", "stebbs.metabolism_without_occupants", "ehc_spartacus"): {
@@ -1390,6 +1390,11 @@ NEEDED = {
     (
         "surface_inputs_present",
         "field.missing",
+        "observed",
+    ): "land_cover.paved.soil_store_capacity",
+    (
+        "surface_inputs_present",
+        "field.needed_by_scheme",
         "observed",
     ): "land_cover.paved.soil_depth",
     (

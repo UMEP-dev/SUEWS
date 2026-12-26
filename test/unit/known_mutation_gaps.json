@@ -75,7 +75,6 @@
         "irrigation_and_dls"
       ],
       "path_patterns": [
-        "properties.land_cover.water.(soil_depth|soil_store_capacity|saturated_hydraulic_conductivity)",
         "properties.land_cover.water.storage_drain_params.drain_coef_[12]"
       ],
       "mutations": {
@@ -85,7 +84,7 @@
       },
       "category": "inactive_optional",
       "owner_issue": "#2363",
-      "reason": "Water has neither a soil store below it nor drainage from its surface."
+      "reason": "Water does not drain from its surface."
     },
     {
       "id": "drainage-store-max-unread",

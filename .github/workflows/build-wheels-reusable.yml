@@ -577,14 +577,14 @@ jobs:
   # configuration in pyproject.toml ([tool.coverage.*]) so local runs can
   # reuse the same coverage settings alongside the explicit test selection and
   # `--include=src/supy/*,mcp/src/suews_mcp/*` report filter. The suite is
-  # split into six parallel SHA-256 node-id shards (`scripts.suews.pytest_shard`),
+  # split into eight parallel SHA-256 node-id shards (`scripts.suews.pytest_shard`),
   # each certifying its own session (`scripts.suews.pytest_ci_metrics` and
   # `scripts.suews.pytest_coverage_guard`) and staging its combined `.coverage`
   # SQLite database under a non-dot filename beside a completion marker;
-  # `python_coverage_combine` below fails closed unless all six shards
+  # `python_coverage_combine` below fails closed unless all eight shards
   # completed cleanly with distinct inventories before combining and uploading
   # `coverage.json` and `coverage.xml` as the `python-coverage` artefact.
-  # Nothing here checks that the six shards together ran the whole
+  # Nothing here checks that the eight shards together ran the whole
   # selection: each shard proves only its own session and membership, and
   # the hash split is deterministic. Both jobs carry `continue-on-error: true` and do not
   # feed `pr-gate`; a failing test is the test lanes' to
@@ -592,7 +592,7 @@ jobs:
   # `build`, so coverage starts when the Linux wheel exists rather than after
   # every platform's wheel lanes.
   python_coverage:
-    name: Python coverage (Linux cp312 shard ${{ matrix.shard }}-of-6)
+    name: Python coverage (Linux cp312 shard ${{ matrix.shard }}-of-8)
     needs: build
     if: inputs.run_python_coverage
     runs-on: ubuntu-latest
@@ -601,7 +601,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
@@ -632,13 +632,14 @@ jobs:
           python -m pip install wheelhouse/*.whl mcp-dist/*.whl
 
       # Four workers per shard, as measured for Linux wheel lanes (#1786), across
-      # six SHA-256 node-id shards (`scripts.suews.pytest_shard`), certified by
+      # eight SHA-256 node-id shards (`scripts.suews.pytest_shard`), certified by
       # `scripts.suews.pytest_ci_metrics` so xdist worker crashes and collection
       # errors (which also exit 1) cannot pass staging.
-      # With four shards, a dispatch finished one shard in 38.8 minutes and
-      # stopped the other three at the 60-minute cap with 92 to 97 per cent
-      # done. With six, two dispatches on 21 December 2026 took 26 to 49
-      # minutes of pytest per shard.
+      # With six shards, the four nights from 23 to 26 December 2026 took 23 to
+      # 60 minutes of pytest per shard, and the slowest was stopped at the
+      # 60-minute cap with 95 per cent done. Runners differ in speed by more
+      # than a factor of two; a runner as slow as that one would need about 55
+      # minutes for the largest of eight shards.
       # The step timeout sits under the job timeout so a timed-out or crashed
       # shard exits without setting `shard_completed=true`; staging and upload
       # run only after pytest exits with 0 or 1, so ordinary test failures
@@ -654,7 +655,7 @@ jobs:
         shell: bash
         env:
           SHARD_INDEX: ${{ matrix.shard }}
-          SHARD_TOTAL: '6'
+          SHARD_TOTAL: '8'
           SHARD_METRICS: coverage-shard-metrics/shard-${{ matrix.shard }}-metrics.json
           SHARD_GUARD: coverage-shard-metrics/shard-${{ matrix.shard }}-guard.json
         run: |
@@ -694,7 +695,7 @@ jobs:
         shell: bash
         env:
           SHARD_INDEX: ${{ matrix.shard }}
-          SHARD_TOTAL: '6'
+          SHARD_TOTAL: '8'
           PYTEST_EXIT_CODE: ${{ steps.run_coverage.outputs.pytest_exit_code }}
           SHARD_METRICS: coverage-shard-metrics/shard-${{ matrix.shard }}-metrics.json
           SHARD_GUARD: coverage-shard-metrics/shard-${{ matrix.shard }}-guard.json
@@ -712,14 +713,14 @@ jobs:
         if: ${{ !cancelled() && steps.stage_coverage.outcome == 'success' }}
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7
         with:
-          name: python-coverage-shard-${{ matrix.shard }}-of-6
+          name: python-coverage-shard-${{ matrix.shard }}-of-8
           path: coverage-shard/
           if-no-files-found: error
           retention-days: 3
 
-  # Combine the six shard coverage databases and publish the canonical
+  # Combine the eight shard coverage databases and publish the canonical
   # `python-coverage` artefact (`coverage.json`, `coverage.xml`) plus the
-  # per-package summary. Fails closed unless all six shards uploaded intact
+  # per-package summary. Fails closed unless all eight shards uploaded intact
   # databases and completion markers; `continue-on-error: true` keeps an
   # incomplete night from reddening the scheduled run without publishing
   # misleading partial coverage figures.
@@ -748,7 +749,7 @@ jobs:
       - name: Download shard coverage data
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
-          pattern: python-coverage-shard-*-of-6
+          pattern: python-coverage-shard-*-of-8
           path: downloaded-shards/
           merge-multiple: false
 
@@ -762,7 +763,7 @@ jobs:
         run: |
           python scripts/suews/coverage_shards.py combine \
             --shards-dir downloaded-shards \
-            --expected-shards 6 \
+            --expected-shards 8 \
             --json-out coverage/coverage.json \
             --xml-out coverage/coverage.xml \
             --markdown-error "$GITHUB_STEP_SUMMARY"

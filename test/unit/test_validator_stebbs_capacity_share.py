@@ -108,12 +108,16 @@ def test_share_that_the_run_does_not_calculate(option) -> None:
 
 
 def test_message_names_the_values_the_file_leaves_out() -> None:
-    """Without the outer thickness, the model's default of 20 m decides."""
+    """Without the outer layer of the wall, the defaults of the model decide."""
     config = sample_with(PARAMETERISE)
-    del config["sites"][0]["properties"]["building_archetype"]["thickness_wall_outer"]
+    archetype = config["sites"][0]["properties"]["building_archetype"]
+    for name in [name for name in archetype if name.endswith("_wall_outer")]:
+        del archetype[name]
     report = supy.validate_config(config, mode="dev", forcing="off")
     (message,) = [issue.message for issue in report.issues if issue.rule_id == RULE]
-    assert "leaves out thickness_wall_outer, so the default applies" in message
+    assert (
+        "The file leaves out thickness_wall_outer, conductivity_wall_outer" in message
+    )
 
 
 def test_each_site_on_its_own() -> None:

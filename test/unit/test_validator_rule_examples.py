@@ -3,7 +3,8 @@
 ``RULE_CASES`` in ``test_validator_rule_catalogue.py`` holds one site and one value for
 each rule. Here stand the examples of its issue and those that a reader wrote from the
 text of the issue alone: what is changed in the packaged sample, and what the rule says.
-Rules that are older than this table keep their examples in files of their own.
+The number at a rule is its issue; the pull request that closed it lists the reader's
+examples. Rules that are older than this table keep their examples in files of their own.
 """
 
 from __future__ import annotations
@@ -31,12 +32,14 @@ class Example(NamedTuple):
     """
 
     name: str
-    #: Field and new value; ``...`` removes the field. ``sites[1]`` is a copy of the
-    #: first site, called "KCL2", where an example names it.
+    #: Field and new value; ``...`` removes the field. A block that the sample lacks is
+    #: given whole. ``sites[1]``, where an example names it, is a copy of the first site
+    #: with the changes made there, called "KCL2".
     changes: dict[str, Any]
     #: For each finding of the rule: its field, then words that its message holds.
     says: tuple[tuple[str, ...], ...] = ()
     #: The field or block where other checks find errors; without it there are none.
+    #: This is written down as observed, since the issue does not speak of other checks.
     refused: str = ""
     #: Whether the rule applies to the run; None where the issue says that it does not
     #: apply to a site.
@@ -94,7 +97,7 @@ def _bare(site: str = "KCL") -> tuple[str, ...]:
 
 #: Rule, the severity of its findings, and its examples.
 EXAMPLES: dict[str, tuple[str, list[Example]]] = {
-    "building_layers_drain": (
+    "building_layers_drain": (  # gh#3280
         "WARNING",
         [
             Example("zero", {**CARRY, **_is(0)}, (_drains("is 0"),)),
@@ -206,7 +209,7 @@ EXAMPLES: dict[str, tuple[str, list[Example]]] = {
             ),
         ],
     ),
-    "heat_roughness_without_buildings": (
+    "heat_roughness_without_buildings": (  # gh#3251
         "WARNING",
         [
             Example("the sample", VG00),

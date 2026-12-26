@@ -154,6 +154,10 @@ kernel:
   117:  # LAI growth that is singular or non-finite
     stops: 7
     refused_by: [data_model, vegetation_lai_min_positive, macdonald_roughness_length]
+    not_reachable: >-
+      A leaf area from a saved state may be above the limit of the
+      configuration, and the model lowers it to lai_max. Only a damaged state
+      holds one so large (1e40) that the growth is non-finite.
   118:  # timestep changed inside a day
     stops: 1
     not_reachable: >-

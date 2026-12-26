@@ -458,6 +458,22 @@ def test_saved_values_that_pass(sample_state, change, saved):
             },
             id="snow-off-no-capacity",
         ),
+        # No limit of the data model holds back the rules that read these.
+        pytest.param(
+            _trees(0.2, 17.2),
+            {"porosity": -0.5},
+            {"sites[0].properties.z": ("porosity", "-0.5")},
+            id="porosity-below-zero",
+        ),
+        pytest.param(
+            DIRECT,
+            {"grass_albedo": 1.5},
+            {
+                "sites[0]." + COVER + "grass.alb_max": ("1.5",),
+                "sites[0].properties.spartacus.ground_albedo_dir_mult_fact": ("1.5",),
+            },
+            id="albedo-above-one-with-direct",
+        ),
         # No other surface can take the water (#3342).
         *(
             pytest.param(

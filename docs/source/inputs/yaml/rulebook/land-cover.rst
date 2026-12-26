@@ -62,7 +62,7 @@ Scheduled checks covering ``sites[*].properties.land_cover`` and related surface
      - Require a positive ``dz``, ``k`` and ``rho_cp`` in every layer read.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Smallest leaf area with a negative exponent <validation-rule-vegetation-lai-min-positive>`
-     - Require a leaf area of at least 0.001 where an LAI exponent is negative.
+     - Require a leaf area that the growth of the leaves can start from.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Snow model inputs <validation-rule-snow-engine-inputs-present>`
      - Require the inputs without a usable default that the snow scheme reads.
@@ -579,9 +579,9 @@ Smallest leaf area with a negative exponent
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``vegetation_lai_min_positive``
 
-*Applies when:* modelled LAI on active vegetated surfaces (sfr > 0) with a negative LAI growth or senescence exponent.
+*Applies when:* modelled LAI on active vegetated surfaces (sfr > 0) with a negative LAI growth or senescence exponent, or with a starting leaf area from a saved state.
 
-Require a leaf area of at least 0.001 where an LAI exponent is negative.
+Require a leaf area that the growth of the leaves can start from.
 
 A vegetated surface whose LAI growth or senescence exponent is negative
 must have a smallest and a starting leaf area (``lai_min`` and ``lai_id``)

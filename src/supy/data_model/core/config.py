@@ -66,7 +66,9 @@ from .human_activity import (
     AnthropogenicEmissions,
     AnthropogenicHeat,
     CO2Params,
+    HOURLY_PROFILES,
     IrrigationParams,
+    unread_profile_columns,
 )
 from .site import (
     ArchetypeProperties,
@@ -4934,6 +4936,19 @@ class SUEWSConfig(DataModelBase):
             logger_supy.info("Optional validation disabled; mandatory soil observation checks retained.")
             return cls.model_construct(**config_data)
 
+    def _unread_profiles(self, index: int) -> list[str]:
+        """Return the ``df_state`` columns of the hourly profiles site *index* leaves unread."""
+        from ..validation.read_conditions import (  # ruff: ignore[import-outside-top-level]
+            compile_activation_graph,
+        )
+
+        graph = compile_activation_graph()
+        return [
+            column
+            for path, column in HOURLY_PROFILES.items()
+            if graph.is_read(self, f"sites[{index}].properties.{path}") is False
+        ]
+
     def to_df_state(
         self, use_conditional_validation: bool = False, strict: bool = False
     ) -> pd.DataFrame:
@@ -4991,10 +5006,11 @@ class SUEWSConfig(DataModelBase):
             ):
                 grid_ids = []
                 site_col_dicts = []
-                for site in resolved.sites:
+                for index, site in enumerate(resolved.sites):
                     grid_id = site.gridiv
                     grid_ids.append(grid_id)
-                    site_cols = site._to_df_state_cols(grid_id)
+                    with unread_profile_columns(resolved._unread_profiles(index)):
+                        site_cols = site._to_df_state_cols(grid_id)
                     model_cols = resolved.model._to_df_state_cols(grid_id)
                     merge_df_state_cols(site_cols, model_cols)
                     site_cols[("config", "0")] = resolved.name

@@ -1,5 +1,6 @@
 from .field_names import bridge_columns
-from collections.abc import Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 import math
@@ -35,6 +36,7 @@ from .read_when import (
     read_when,
 )
 from .profile import (
+    CANONICAL_HOURLY_PROFILE_PATHS,
     CANONICAL_HOUR_KEYS,
     DAY_NIGHT_PROFILE_MAX,
     DAY_NIGHT_PROFILE_MIN,
@@ -424,6 +426,47 @@ def _unread_default_day(default: HourlyProfile, day_key: str) -> list[float]:
     return [float(day_map[str(h)]) for h in range(1, 25)]
 
 
+_PROFILE_OWNERS = {
+    "heat": "AnthropogenicHeat",
+    "co2": "CO2Params",
+    "irrigation": "IrrigationParams",
+    "snow": "SnowParams",
+}
+# The hourly profiles of a site, with their columns in ``df_state``.
+HOURLY_PROFILES = {
+    ".".join(path): bridge_columns(_PROFILE_OWNERS[path[-2]]).get(path[-1], path[-1])
+    for path in CANONICAL_HOURLY_PROFILE_PATHS
+}
+
+_UNREAD_PROFILE_COLUMNS: ContextVar[frozenset[str]] = ContextVar(
+    "_UNREAD_PROFILE_COLUMNS", default=frozenset()
+)
+
+
+@contextmanager
+def unread_profile_columns(columns: Iterable[str]) -> Iterator[None]:
+    """Export the profiles in *columns*, which the run does not use, without refusal.
+
+    ``df_state`` cannot tell a day without values from a null day, nor a
+    profile of two null days from a null profile. For a profile that no scheme
+    reads they mean the same, so each is written as the null one.
+    """
+    token = _UNREAD_PROFILE_COLUMNS.set(frozenset(columns))
+    try:
+        yield
+    finally:
+        _UNREAD_PROFILE_COLUMNS.reset(token)
+
+
+def _holds_no_hour(day: Any) -> bool:
+    """Return whether *day* is null, empty, or null in each of its 24 hours."""
+    if day is None:
+        return True
+    return isinstance(day, Mapping) and (
+        not day or (len(day) == 24 and all(value is None for value in day.values()))
+    )
+
+
 def _hourly_profile_to_df_state_cols(
     profile: HourlyProfile | None,
     grid_id: int,
@@ -442,7 +485,8 @@ def _hourly_profile_to_df_state_cols(
     (gh#2491, gh#3369).
     An all-null day with missing or extra keys is refused as before (a
     populated day's extra keys are dropped, also as before). Without
-    *unread_default* the export is unchanged.
+    *unread_default* a day without values is refused, unless
+    :func:`unread_profile_columns` names the profile.
     """
     cols = {("gridiv", "0"): grid_id}
     if profile is None:
@@ -457,6 +501,11 @@ def _hourly_profile_to_df_state_cols(
         )
     wd_map = getattr(profile, "working_day", None)
     hol_map = getattr(profile, "holiday", None)
+    if unread_default is None and param_name in _UNREAD_PROFILE_COLUMNS.get():
+        wd_map = None if _holds_no_hour(wd_map) else wd_map
+        hol_map = None if _holds_no_hour(hol_map) else hol_map
+        if wd_map is None and hol_map is None:
+            return _hourly_profile_to_df_state_cols(None, grid_id, param_name)
     if wd_map is None and hol_map is None and unread_default is None:
         raise ValueError(
             f"Cannot export {param_name} with both working_day=None and holiday=None "

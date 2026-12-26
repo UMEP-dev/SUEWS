@@ -43,7 +43,7 @@ DAY_NIGHT_HOURLY_PROFILE_NAMES: frozenset[str] = frozenset({
 CANONICAL_TEN_MINUTE_KEYS: tuple[str, ...] = tuple(str(step) for step in range(1, 145))
 _CANONICAL_TEN_MINUTE_KEY_SET: frozenset[str] = frozenset(CANONICAL_TEN_MINUTE_KEYS)
 
-_CANONICAL_HOURLY_PROFILE_PATHS: tuple[tuple[str, ...], ...] = (
+CANONICAL_HOURLY_PROFILE_PATHS: tuple[tuple[str, ...], ...] = (
     ("snow", "snow_profile_24hr"),
     ("irrigation", "wuprofa_24hr"),
     ("irrigation", "wuprofm_24hr"),
@@ -58,7 +58,7 @@ def _build_hourly_profile_paths() -> tuple[tuple[str, ...], ...]:
     """Derive canonical and legacy hourly profile paths from the field-name ledger."""
     renames = unguarded_renames(None)
     paths: list[tuple[str, ...]] = []
-    for path in _CANONICAL_HOURLY_PROFILE_PATHS:
+    for path in CANONICAL_HOURLY_PROFILE_PATHS:
         paths.append(path)
         prefix, canonical = path[:-1], path[-1]
         for old_name in sorted(

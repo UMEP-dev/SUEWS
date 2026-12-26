@@ -85,7 +85,7 @@ def test_values_within_the_limits_pass(changes):
     assert limited.isdisjoint(_errors(_sample(changes)))
 
 
-@pytest.mark.parametrize("path", [FAIBLDG, EXPONENTS[8], Z0M])
+@pytest.mark.parametrize("path", [FAIBLDG, EXPONENTS[8], Z0M, AREA])
 def test_a_missing_value_is_left_to_its_own_check(path):
     assert "Input should be" not in _errors(_sample({path: None}))[path]
 

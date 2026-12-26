@@ -479,6 +479,12 @@ _LAI_CASES = _params(
             ),
         )
     ),
+    # The missing minimum is reported first; the rule waits for it.
+    Case(
+        "tiny-lai-start-with-null-minimum",
+        {**_TINY_GRASS, f"{_LAI_MIN.format('grass')}.value": None},
+        status="blocked",
+    ),
     Case(
         "tiny-lai-without-cover",
         {

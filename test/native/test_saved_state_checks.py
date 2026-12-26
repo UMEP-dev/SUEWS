@@ -261,6 +261,8 @@ def test_paved_surface_without_a_soil_store(tmp_path, sample_state):
         start_date="2012-01-02 00:05", end_date="2012-01-02 01:00"
     ).checkpoint
     assert _errors(second, own) == {}
+    unknown = _config({COVER + "paved.soil_store_capacity": None})
+    assert "saved state" not in str(_errors(unknown, sample_state))
     small = _config({
         COVER + "paved.soil_store_capacity": 5.0,
         START + "paved.soilstore": 0.0,

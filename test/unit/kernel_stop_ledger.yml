@@ -58,7 +58,7 @@ kernel:
       With snow off, the excess of a paved or building surface goes to runoff
       only while soil water is exchanged with a second surface that has cover
       and a capacity above 0. On a site without one, such as all paved, an
-      initial or saved store above the capacity stops the run. A building whose
+      initial or saved store above the capacity can stop the run. A building whose
       water is kept on its roofs and walls does not count as a second surface.
   71:  # unknown conductance model
     stops: 1
@@ -163,8 +163,8 @@ kernel:
     refused_by: [data_model, vegetation_lai_min_positive, macdonald_roughness_length]
     known_gap: >-
       The starting leaf area (lai_id) has no limits of its own. Where both LAI
-      exponents are 0 or above, a negative one stops the run, and so does one as
-      large as 1e40.
+      exponents are 0 or above, a negative one stops the run. One as large as
+      1e40 stops it where the exponent in use is about 8 or more.
   118:  # timestep changed inside a day
     stops: 1
     not_reachable: >-

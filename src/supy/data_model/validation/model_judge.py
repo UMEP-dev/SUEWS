@@ -110,6 +110,12 @@ def _kinds(owner: type[BaseModel], name: str) -> frozenset[Any]:
     return frozenset(kinds)
 
 
+class _NullBlock(str):
+    """What is wrong with a null block: a fault only where the run needs the block."""
+
+    __slots__ = ()
+
+
 def _block_fault(value: Any, kinds: frozenset[Any]) -> str | None:
     """Return what is wrong with *value* where a block of settings belongs."""
     if (value is None and NoneType in kinds) or isinstance(value, list):
@@ -119,7 +125,8 @@ def _block_fault(value: Any, kinds: frozenset[Any]) -> str | None:
     wanted = (
         "list" if any(get_origin(k) is list for k in kinds) else "block of settings"
     )
-    return f"must be a {wanted}, got a {type(value).__name__}"
+    fault = f"must be a {wanted}, got a {type(value).__name__}"
+    return _NullBlock(fault) if value is None else fault
 
 
 def _value_fault(value: Any, kinds: frozenset[Any]) -> str | None:
@@ -245,6 +252,14 @@ def _is_read(config: "SUEWSConfig", path: str) -> bool:
         return True
 
 
+def _is_required(config: "SUEWSConfig", path: str) -> bool:
+    """Return whether the run cannot do without the block at *path*, if in doubt yes."""
+    try:
+        return compile_activation_graph().is_required(config, path) is not False
+    except (KeyError, ReadConditionError):  # a block has no condition of its own
+        return True
+
+
 def _unread_findings(
     config: "SUEWSConfig",
     records: Collection[Any],
@@ -259,10 +274,10 @@ def _unread_findings(
         faults = {
             path: what
             for path, what in unreadable.items()
-            if any(_within(read, re.sub(r"\[\d+\]", ".*", path)) for read in reads)
             # A removed field may be the one that decides whether a rule applies.
-            and (applies or what == _REMOVED)
-            and _is_read(config, path)
+            if (applies or what == _REMOVED)
+            and any(_is_read(config, place) for place in _reads_at(path, reads))
+            and (not isinstance(what, _NullBlock) or _is_required(config, path))
         }
         for path in record.blocked_by or ():
             if path in _INTERVALS:
@@ -286,6 +301,16 @@ def _unread_findings(
                 )
             )
     return findings
+
+
+def _reads_at(path: str, reads: Collection[str]) -> list[str]:
+    """Return the *reads* of a rule at the field, or in the block, at *path*."""
+    pattern = re.sub(r"\[\d+\]", ".*", path)
+    return [
+        path + read.removeprefix(pattern).replace(".*", "[0]")
+        for read in reads
+        if _within(read, pattern)
+    ]
 
 
 def _within(path: str, block: str) -> bool:

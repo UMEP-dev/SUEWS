@@ -104,6 +104,7 @@ from .read_when import (
     STEBBS_ENABLED,
     STEBBS_SETPOINT,
     STORAGE_HEAT,
+    always,
     emissions_family,
     f32,
     gt,
@@ -2229,7 +2230,11 @@ def _parameterised_capacitance() -> dict:
 class ArchetypeProperties(DataModelBase):
     """Urban morphology and archetype properties."""
 
-    model_config = ConfigDict(title="Archetype Properties")
+    # Read only when STEBBS is enabled, except the envelope (it declares its own).
+    model_config = ConfigDict(
+        title="Archetype Properties",
+        json_schema_extra={"read_when": read_when(is_in(STEBBS_ENABLED, True))},
+    )
 
     # Not used in STEBBS - DAVE only
     # BuildingCode='1'
@@ -2806,11 +2811,15 @@ class ArchetypeProperties(DataModelBase):
         default=None,
         description=(
             "Materials of the walls, roof, windows, ground floor and internal "
-            "mass, each given once. No scheme reads this block yet"
+            "mass, each given once"
         ),
-        # The rule ``building_envelope_unused`` warns as long as this holds. A scheme
-        # that starts to read an element changes it here and on that element.
-        json_schema_extra={"display_name": "Building Envelope", "read_when": never()},
+        # Each element states which schemes read it. A scheme that starts to read
+        # one also needs ``building_archetype`` to be read.
+        json_schema_extra={
+            "display_name": "Building Envelope",
+            "read_when": always(),
+            "required_when": never(),
+        },
     )
 
     # Occupancy descriptors carried by the kernel's building archetype type
@@ -5004,7 +5013,19 @@ class SiteProperties(DataModelBase):
     building_archetype: ArchetypeProperties = Field(
         default_factory=ArchetypeProperties,
         description="Parameters for building archetypes",
-        json_schema_extra={"read_when": read_when(is_in(STEBBS_ENABLED, True))},
+        # STEBBS on, or EHC with SPARTACUS, which takes the layers of the roofs and
+        # walls from the envelope.
+        json_schema_extra={
+            "read_when": read_when(
+                is_in(STEBBS_ENABLED, True),
+                [
+                    is_in(STORAGE_HEAT, "ehc"),
+                    is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION),
+                ],
+            ),
+            # EHC can do without the envelope.
+            "required_when": read_when(is_in(STEBBS_ENABLED, True)),
+        },
     )
     conductance: Conductance = Field(
         default_factory=Conductance,

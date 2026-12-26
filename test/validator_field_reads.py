@@ -379,7 +379,7 @@ SCHEMES: dict[str, dict[str, int]] = {
     "vg00_without_buildings": {"roughness_length_heat": 3},
     "stebbs_walls_only": {},
     "stebbs_windows_only": {},
-    "envelope": {},
+    "envelope": {"storage_heat": 5, "net_radiation": 1001},
 }
 
 #: One layer of a building element.

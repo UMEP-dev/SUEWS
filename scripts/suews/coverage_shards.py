@@ -1,7 +1,7 @@
 r"""Stage and fail-closed combine sharded Python coverage databases.
 
 The nightly `python_coverage` job in `.github/workflows/build-wheels-reusable.yml`
-runs the test suite across six parallel shards using `scripts.suews.pytest_shard`,
+runs the test suite across eight parallel shards using `scripts.suews.pytest_shard`,
 `scripts.suews.pytest_ci_metrics`, and `scripts.suews.pytest_coverage_guard`.
 Because `actions/upload-artifact` excludes dotfiles by default, each shard
 verifies session completeness through `pytest_ci_metrics.validate_lane_document()`,
@@ -35,13 +35,13 @@ unnoticed here.
 Usage::
 
     python scripts/suews/coverage_shards.py stage \
-        --shard 1 --total 6 --pytest-exit-code 0 \
+        --shard 1 --total 8 --pytest-exit-code 0 \
         --metrics-json coverage-shard-metrics/shard-1-metrics.json \
         --guard-json coverage-shard-metrics/shard-1-guard.json \
         --source-db .coverage --out-dir coverage-shard
 
     python scripts/suews/coverage_shards.py combine \
-        --shards-dir downloaded-shards --expected-shards 6 \
+        --shards-dir downloaded-shards --expected-shards 8 \
         --json-out coverage/coverage.json --xml-out coverage/coverage.xml \
         --markdown-error "$GITHUB_STEP_SUMMARY"
 """

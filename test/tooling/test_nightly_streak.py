@@ -68,7 +68,7 @@ def test_recording_job_failure_does_not_break_the_streak() -> None:
     "job_name",
     [
         "Python coverage (Linux cp312)",
-        "Build and test (manylinux x86_64) / Python coverage (Linux cp312 shard 1-of-6)",
+        "Build and test (manylinux x86_64) / Python coverage (Linux cp312 shard 1-of-8)",
         "Build and test (manylinux x86_64) / Python coverage combine (Linux cp312)",
     ],
 )
@@ -87,7 +87,7 @@ def test_python_coverage_failure_is_a_recording_failure(job_name: str) -> None:
 def test_cancelled_run_with_timed_out_coverage_shard_still_alerts() -> None:
     """A non-success workflow conclusion still expects the alert while classifying the leaf as recording."""
     shard_name = (
-        "Build and test (manylinux x86_64) / Python coverage (Linux cp312 shard 1-of-6)"
+        "Build and test (manylinux x86_64) / Python coverage (Linux cp312 shard 1-of-8)"
     )
     record = summarise_run(
         _run(6, "cancelled"),

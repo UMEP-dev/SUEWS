@@ -425,6 +425,9 @@ def test_the_coverage_shards_agree_with_each_other_and_with_the_test_lanes() -> 
     assert f"steps.{stage['id']}.outcome == 'success'" in upload["if"]
     assert f"--out-dir {upload['with']['path'].rstrip('/')}" in stage["run"]
     download = step(combine, "download-artifact")
+    name = upload["with"]["name"]
+    assert name == "python-coverage-shard-${{ matrix.shard }}-of-" + total
+    assert download["with"]["pattern"] == name.replace("${{ matrix.shard }}", "*")
     merge = step(combine, "coverage_shards.py combine")
     assert f"--shards-dir {download['with']['path'].rstrip('/')} " in merge["run"]
     publish = step(combine, "upload-artifact")

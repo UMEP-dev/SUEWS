@@ -296,8 +296,8 @@ Require every STEBBS and building archetype input that the selected options read
 A missing setpoint, shading input, outer layer, provided heat capacity
 fraction or lighting threshold is reported by the rule of that option.
 
-Whether an input of the walls or the windows is read depends on
-``ratio_window_to_wall``. Without a usable ratio only the others are asked for.
+Whether most inputs of the walls and the windows are read depends on
+``ratio_window_to_wall``. Without a usable ratio they are not asked for.
 
 .. container:: rulebook-refs
 

@@ -996,7 +996,7 @@ _EXAMPLES = {
             f"{_ARCH}.fraction_heat_capacity_{facet}_external.value": None
             for facet in ("roof", "wall")
         },
-        REQUIRED,
+        "rcmethod",
         None,
     ),
     "given_is_not_plausible": (

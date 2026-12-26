@@ -36,20 +36,8 @@ PHYSICS = "model.physics."
 WITHOUT_TEXT = {
     "store_cap": "either it or store_max will do",
     "store_max": "either it or store_cap will do",
+    "soil_observation": "a block; its description says when it is needed",
 }
-
-#: Each value that has a text, and those whose text lists surfaces by fraction.
-DOCUMENTED = [
-    pytest.param(model, field, id=f"{model}.{field}")
-    for model, fields in DOC_REQUIRED_WHEN.items()
-    for field in fields
-]
-BY_SURFACE = [
-    pytest.param(model, field, id=f"{model}.{field}")
-    for model, fields in DOC_REQUIRED_WHEN.items()
-    for field, text in fields.items()
-    if "sfr" in text and "each surface" not in text
-]
 
 
 def _positions(model: str, field: str) -> list[str]:
@@ -72,6 +60,25 @@ def _sources(paths: list[str]) -> set[str]:
         for atom in way
         for source in atom.paths
     }
+
+
+#: Each value that has a text, and those that the text or the field ties to areas.
+DOCUMENTED = [
+    pytest.param(model, field, id=f"{model}.{field}")
+    for model, fields in DOC_REQUIRED_WHEN.items()
+    for field in fields
+]
+BY_SURFACE = [
+    pytest.param(model, field, id=f"{model}.{field}")
+    for model, fields in DOC_REQUIRED_WHEN.items()
+    for field, text in fields.items()
+    # The text of these speaks of "each surface"; they have a test of their own.
+    if model != "OHMCoefficients"
+    and (
+        "sfr" in text
+        or any(s.endswith(".sfr") for s in _sources(_positions(model, field)))
+    )
+]
 
 
 def _words(form: Any) -> Iterator[str]:
@@ -140,7 +147,7 @@ def test_text_names_the_choices_of_the_field(model: str, field: str) -> None:
 
 @pytest.mark.parametrize(("model", "field"), BY_SURFACE)
 def test_text_names_the_surfaces_of_the_field(model: str, field: str) -> None:
-    """A text that lists surfaces lists those whose fraction decides."""
+    """The text lists the surfaces whose fraction decides, and no other."""
     # ARRANGE
     text = DOC_REQUIRED_WHEN[model][field]
     listed = {
@@ -214,7 +221,6 @@ def test_each_conditional_input_has_a_text() -> None:
         f"{node.owner.__name__}.{node.name}"
         for path, node in GRAPH.nodes.items()
         if GRAPH.ways(path) not in {ALWAYS, NEVER}
-        and not any(other.parent == path for other in GRAPH.nodes.values())
         and node.name != "ref"
         and node.owner.__name__ != "Reference"
         and node.name not in WITHOUT_TEXT

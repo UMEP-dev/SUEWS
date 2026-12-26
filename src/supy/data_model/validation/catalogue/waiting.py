@@ -169,7 +169,7 @@ def what_decides(
         Fields that say in the data model when the run needs them. Each way in
         which one can be needed is a part, so a wrong option holds back only the
         values that it decides about. Where some options rule a way out, only
-        they are waited for, and where they already ask for a value, nothing is.
+        they are waited for, and where some already ask for a value, only those.
     apart_from : Collection of str
         Options whose needs another rule reports.
     reported : Callable, optional

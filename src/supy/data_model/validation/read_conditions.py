@@ -599,8 +599,9 @@ class ActivationGraph:
         the same label share a way, also where they name different options.
         *options* is a configuration as for :meth:`is_read`. Where some of its
         options rule a way out for a field, only they decide. Where the values
-        that a way names are all there, nothing is left to decide for the field.
-        Ways that a value in *apart_from* has a part in are left out.
+        that a way names are all there, only this way is left, and it hangs on
+        those values. Ways that a value in *apart_from* has a part in are left
+        out.
         """
         found: dict[str, set[str]] = {}
         for path in paths:
@@ -615,9 +616,9 @@ class ActivationGraph:
             ]
             for way in met or ways:
                 by = _sources_of((way,))
-                if options is not None:
+                if options is not None and not met:
                     by = _options_that_exclude(way, options) or by
-                found.setdefault(_way_label(way), set()).update(() if met else by)
+                found.setdefault(_way_label(way), set()).update(by)
         return {label: tuple(sorted(by)) for label, by in found.items()}
 
 
@@ -795,8 +796,8 @@ def _options_that_exclude(way: Conjunction, config: Any) -> set[str]:
 def _options_ask_for(way: Conjunction, config: Any, segments: list[str]) -> bool:
     """Return whether *way* asks for named values alone, and *config* has them all.
 
-    A number can lie above a limit and still be refused; a value that a
-    condition names is one that its field takes.
+    A number above a limit does not count: it can be too large for its field,
+    and then another way may be the one that holds.
     """
     return all(atom.op == "in" and _atom_holds(atom, config, segments) for atom in way)
 

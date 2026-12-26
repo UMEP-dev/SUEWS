@@ -256,7 +256,7 @@ def test_only_the_options_that_rule_a_way_out_decide_about_it():
     assert [*needed_by("x", options=Root(a=True)).values()] == [("a", "b")]
 
 
-def test_where_one_way_is_met_nothing_is_left_to_decide():
+def test_where_one_way_is_met_only_its_values_decide():
     class Root(BaseModel):
         a: bool | None = None
         b: float = 0.0
@@ -269,8 +269,8 @@ def test_where_one_way_is_met_nothing_is_left_to_decide():
         )
 
     needed_by = _compile(Root).needed_by
-    assert needed_by("x", options=Root(b=1.0)) == {"b": ()}
-    # A number above a limit can still be refused, and then it decides nothing.
+    assert needed_by("x", options=Root(b=1.0)) == {"b": ("b",)}
+    # A number above a limit can still be refused, and then another way may hold.
     waits = {"a": ("a",), "b": ("b",), "c": ("c",)}
     assert needed_by("x", options=Root(c=5.0)) == waits
     assert needed_by("x", options=Root(b=1.0), apart_from=["b"]) == {

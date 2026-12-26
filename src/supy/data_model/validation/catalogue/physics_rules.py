@@ -765,7 +765,7 @@ def _when_rsl_chosen(view: TypedConfigView) -> bool:
     An unusable option under an old name of the field leaves the default.
     """
     option, physics = "roughness_sublayer", view.physics
-    return physics.code(option) is not None or option in physics.raw
+    return option in physics.raw or physics.code(option) is not None
 
 
 @RulesRegistry.add_rule(

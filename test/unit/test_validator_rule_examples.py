@@ -12,7 +12,7 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Any, NamedTuple
 
-from edited_sample import edit, sample_with
+from edited_sample import edit, place, sample_with
 import pytest
 
 from supy.data_model.validation import validate_config
@@ -27,8 +27,7 @@ pytestmark = [
 class Example(NamedTuple):
     """What is changed in the sample, and what the rule reports.
 
-    It runs with the default settings of ``validate_config``. The first example that
-    names others, or a value that the rule proposes, adds a field for them.
+    It runs with the default settings of ``validate_config`` unless stated otherwise.
     """
 
     name: str
@@ -44,12 +43,20 @@ class Example(NamedTuple):
     #: Whether the rule applies to the run; None where the issue says that it does not
     #: apply to a site.
     applies: bool | None = True
+    science_fixes: str = "suggest"
+    #: The finding gives advice but proposes no replacement value.
+    guidance: bool = False
 
 
 LAND = "sites[0].properties.land_cover"
 SECOND = "sites[1].properties.land_cover"
 SPARTACUS = {"model.physics.net_radiation": {"spartacus": {"ldown": "air"}}}
 EHC = {"model.physics.storage_heat": "ehc"}
+COUPLING = "model.physics.ehc_surface_coupling"
+EXPLICIT = {**EHC, COUPLING: "explicit"}
+PAVED_TIN = "sites[0].initial_states.paved.tin"
+ROOF_TIN = "sites[0].initial_states.roofs[0].tin"
+MISSING_TIN = ("KCL", "-999", "boundary temperature", "degC")
 
 
 def _cover(land: str = LAND, **fractions: Any) -> dict[str, Any]:
@@ -197,6 +204,63 @@ UNREAD = (ENVELOPE, "no scheme chosen for this run reads it")
 
 #: Rule, the severity of its findings, and its examples.
 EXAMPLES: dict[str, tuple[str, list[Example]]] = {
+    "ehc_facet_inputs_present": (  # gh#3458, the boundary temperature
+        "ERROR",
+        [
+            Example("below freezing", {**EXPLICIT, f"{PAVED_TIN}.value": -15}),
+            Example("zero", {**EXPLICIT, PAVED_TIN: 0}),
+            *(
+                Example(
+                    f"missing paving temperature, {fixes}",
+                    {**EXPLICIT, **SPARTACUS, f"{PAVED_TIN}.value": -999},
+                    ((PAVED_TIN, *MISSING_TIN),),
+                    science_fixes=fixes,
+                )
+                for fixes in ("suggest", "apply")
+            ),
+            Example(
+                "missing roof temperature",
+                {**EXPLICIT, **SPARTACUS, ROOF_TIN: -999},
+                ((ROOF_TIN, *MISSING_TIN),),
+            ),
+            # Implicit coupling still checks other inputs, but does not need tin.
+            Example("implicit", {**EHC, COUPLING: "implicit", PAVED_TIN: -999}),
+            # Independent examples.
+            Example("near the flag", {**EXPLICIT, f"{PAVED_TIN}.value": -999.01}),
+            Example(
+                "bare flag on paving",
+                {**EXPLICIT, PAVED_TIN: -999},
+                ((PAVED_TIN, *MISSING_TIN),),
+            ),
+            Example(
+                "wrapped flag on a roof",
+                {**EXPLICIT, **SPARTACUS, f"{ROOF_TIN}.value": -999},
+                ((ROOF_TIN, *MISSING_TIN),),
+            ),
+            Example(
+                "explicit null on paving",
+                {**EXPLICIT, PAVED_TIN: None},
+                ((PAVED_TIN, "KCL", "null"),),
+                guidance=True,
+            ),
+            # The next layer covers this roof. The lumped building and the
+            # sample's zero-area bare soil need no boundary temperature.
+            Example(
+                "covered roof and unused flags",
+                {
+                    **EXPLICIT,
+                    **SPARTACUS,
+                    f"{FACETS}.building_frac.value[1]": 0.38,
+                    ROOF_TIN: -999,
+                    "sites[0].initial_states.bldgs.tin": -999,
+                    "sites[0].initial_states.bsoil.tin": -999,
+                    "sites[0].initial_states.paved.tsfc": -999,
+                    "sites[0].initial_states.paved.temperature.value[0]": -999,
+                },
+                ((ROOF_TIN, *MISSING_TIN),),
+            ),
+        ],
+    ),
     "drainage_equation": (  # gh#3310, which widens gh#3280
         "WARNING",
         [
@@ -1022,12 +1086,18 @@ def test_a_rule_gives_each_example_its_outcome(rule, severity, example):
         site = {**deepcopy(config["sites"][0]), "name": "KCL2", "gridiv": 2}
         config["sites"].append(site)
     report = validate_config(
-        edit(config, second), mode="public", forcing="off", science_fixes="suggest"
+        edit(config, second),
+        mode="public",
+        forcing="off",
+        science_fixes=example.science_fixes,
     )
 
     found = [i for i in report.issues if rule in {i.rule_id, *i.also_reported_by}]
     assert {i.severity for i in found} <= {severity}
-    assert all(i.suggested_value is None and not i.changes for i in found)
+    if example.guidance:
+        assert all(i.action_kind == "guidance" for i in found)
+    else:
+        assert all(i.suggested_value is None and not i.changes for i in found)
     left = list(found)
     for path, *words in example.says:
         at_path = [i for i in left if i.yaml_path == path]
@@ -1044,3 +1114,21 @@ def test_a_rule_gives_each_example_its_outcome(rule, severity, example):
     assert example.refused or not held_back
     if example.applies is not None:
         assert (record["status"] != "not_applicable") == example.applies
+    if rule == "ehc_facet_inputs_present":
+        assert record["status"] == "completed"
+        assert record["blocks"] is bool(example.says)
+        assert record["verdict"] == ("needs_input" if example.says else None)
+        for issue in found:
+            assert issue.code == "field.needed_by_scheme"
+            assert issue.verdict == "needs_input"
+            assert not issue.applied_fix
+            # A separate rule can suggest or apply a monthly temperature.
+            assert not any(
+                change["yaml_path"] == issue.yaml_path
+                for finding in report.issues
+                for change in finding.changes
+            )
+        for path, value in example.changes.items():
+            if path.endswith((".tin", ".tin.value")):
+                block, key = place(config, path)
+                assert block[key] == value

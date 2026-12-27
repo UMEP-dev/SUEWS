@@ -533,6 +533,13 @@ _THERMAL_INPUTS = (
     title="EHC facet and layer inputs",
     category="PHYSICS",
     blocking_class="invariant",
+    when_description=(
+        "always. The boundary temperature (``tin``) check applies at each site with "
+        "``storage_heat: ehc`` and ``ehc_surface_coupling: explicit``. Check the land "
+        "covers with area. With SPARTACUS, check each roof and wall in place of "
+        "the lumped building, including roofs with no exposed area. A restart "
+        "still reads this boundary from the configuration"
+    ),
     reads=(
         *field_paths(
             "sites.*.{name,gridiv}",
@@ -571,10 +578,10 @@ def validate_thermal_inputs(context):
     or wall, and those of ``bldgs`` with ``ehc`` without SPARTACUS, can be left out
     where the run takes them from ``building_archetype.envelope``.
 
-    A null temperature is an error where its field needs a value. The ``tin`` is
-    needed with ``ehc`` and ``ehc_surface_coupling: explicit``: that of the surfaces
-    that have area, and with SPARTACUS that of the roofs and walls instead of
-    ``bldgs``.
+    A null temperature is an error where its field needs a value.
+
+    When explicit EHC needs a boundary temperature (`tin`), supply a temperature
+    in degrees Celsius. The missing value flag `-999` is an error, just like `null`.
     """
     return [
         _result(site, finding, "PHYSICS")

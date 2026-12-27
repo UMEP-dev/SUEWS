@@ -22,15 +22,17 @@ the stdout ``--format json`` envelope's ``data.validation_report``.
 
 from __future__ import annotations
 
-import difflib
-import json
-import re
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+import difflib
 from functools import lru_cache
+import json
 from pathlib import Path
+import re
 from typing import TYPE_CHECKING, Any, List, Literal, Optional, Union
 
+from ..catalogue.required_input_rules import REQUIRED_INPUT_RULES
 from ..problem_codes import (
     ABSENT_FIELD_CODES,
     HOW_TO_ADD_A_CODE,
@@ -523,6 +525,52 @@ class PhaseReport:
         }
 
 
+def _loader_issue_counts(phases: Sequence[PhaseReport]) -> dict[str, int]:
+    """Count surviving missing inputs against the rules that asked for them.
+
+    Leave the loader's count in place for any error whose rule has no
+    completed record.
+    """
+    errors = [
+        issue
+        for phase in phases
+        if phase.phase == "C"
+        for issue in phase.issues
+        if issue.severity == SEVERITY_ERROR
+    ]
+    missing = Counter(
+        issue.rule_id
+        for issue in errors
+        if issue.rule_id in REQUIRED_INPUT_RULES and issue.code in ABSENT_FIELD_CODES
+    )
+    if not missing:
+        return {}
+    completed = {
+        rec["rule_id"]: rec
+        for phase in phases
+        for rec in phase.rule_evaluations
+        if rec.get("status") == "completed"
+    }
+    model = completed.get("pydantic_model")
+    if not model or not model["blocks"]:
+        return {}
+    # Some rules count only explicit nulls. The engine contract already
+    # counts findings from every phase, so count each surviving finding once.
+    owners = missing.keys() & completed.keys()
+    counts = Counter(
+        issue.rule_id
+        for phase in phases
+        for issue in phase.issues
+        if issue.rule_id in owners and issue.severity != SEVERITY_PASS
+    )
+    # If the model has errors of its own, _append_engine_contract has
+    # already limited its count to those errors.
+    if counts and not any(i.rule_id == "pydantic_model" for i in errors):
+        moved = sum(missing[rule] for rule in counts)
+        counts["pydantic_model"] = max(0, model["issue_count"] - moved)
+    return counts
+
+
 @dataclass
 class ValidationReport:
     """Aggregate of every phase run for a single config."""
@@ -555,8 +603,12 @@ class ValidationReport:
     #: (a policy stop), ``"selection"`` (a suggestion to accept is not one of
     #: this file's) or ``"internal"`` (an error inside the validator).
     _stop: StopReason | None = field(default=None, repr=False, compare=False)
+    _loader_counts: dict[str, int] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
+        # Account after merging duplicates and typos. The earlier phase's
+        # own record still determines whether that phase failed.
+        self._loader_counts = _loader_issue_counts(self.phases)
         if (
             self._required_completed_rules is None
             or self._required_accounted_rules is None
@@ -572,8 +624,16 @@ class ValidationReport:
     @property
     def rule_evaluations(self) -> list[dict[str, Any]]:
         """Flat list of per-rule evaluation records across all phases."""
+        counts = self._loader_counts
         return [
-            rec
+            dict(
+                rec,
+                issue_count=counts[rec["rule_id"]],
+                blocks=True,
+                verdict="needs_input",
+            )
+            if rec.get("rule_id") in counts
+            else rec
             for phase in self.phases
             for rec in phase.rule_evaluations
         ]
@@ -1309,10 +1369,6 @@ def merge_phase_findings(
     a phase merge severity and metadata before being dropped, and pathless
     findings never collapse across rules or phases.
     """
-    from ..catalogue.required_input_rules import (  # ruff: ignore[import-outside-top-level]
-        REQUIRED_INPUT_RULES,
-    )
-
     _speak_of_a_refused_value_once(phases)
     dropped_ids_by_phase: dict[int, set[int]] = {}
     dropped_by_phase_rule: dict[int, dict[str, int]] = {}

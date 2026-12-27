@@ -7,10 +7,14 @@ stays a warning. The rule table holds one problem at a time and cannot show eith
 
 from __future__ import annotations
 
+from collections import Counter
+from pathlib import Path
+from shutil import copyfile
 from typing import Any
 
 from edited_sample import edit, sample_with
 import pytest
+import yaml
 
 from supy.data_model.validation import validate_config
 
@@ -23,6 +27,9 @@ pytestmark = [
 SITE = "sites[0].properties"
 COVER = f"{SITE}.land_cover"
 HEIGHT = f"{COVER}.bldgs.bldgh"
+OHM_SLOPE = f"{COVER}.paved.ohm_coef.summer_dry.a1"
+G_MAX = f"{SITE}.conductance.g_max"
+G_K = f"{SITE}.conductance.g_k"
 UNKNOWN_NAME = {"model.control.zzz_note": 1}
 OUTDATED_NAME = {
     f"{COVER}.paved.soildepth": 350.0,
@@ -65,6 +72,72 @@ def test_a_missing_height_is_an_error_beside_a_refused_field(refused: Edits) -> 
     assert _reported({HEIGHT: ..., **refused}, HEIGHT) == alone
 
 
+SURFACE = "surface_inputs_present"
+CONDUCTANCE = "conductance_parameters_present"
+MODEL = "pydantic_model"
+MISSING_HEIGHT = (SURFACE, "field.missing", HEIGHT)
+MISSING_MAX = (CONDUCTANCE, "field.missing", G_MAX)
+MISSING_SLOPE = ("ohm_coefficients_present", "field.needed_by_scheme", OHM_SLOPE)
+
+
+@pytest.mark.parametrize(
+    ("edits", "errors"),
+    [
+        pytest.param({HEIGHT: ...}, [MISSING_HEIGHT], id="omitted"),
+        pytest.param({HEIGHT: None}, [MISSING_HEIGHT], id="null"),
+        pytest.param(
+            {G_MAX: ..., G_K: None},
+            [MISSING_MAX, (CONDUCTANCE, "field.missing", G_K)],
+            id="one-owner",
+        ),
+        pytest.param(
+            {HEIGHT: ..., **UNKNOWN_NAME},
+            [MISSING_HEIGHT, (MODEL, "field.unknown", "model.control.zzz_note")],
+            id="model-error",
+        ),
+        pytest.param(
+            {HEIGHT: ..., G_MAX: ...}, [MISSING_HEIGHT, MISSING_MAX], id="two-owners"
+        ),
+        pytest.param(
+            {HEIGHT: ..., OHM_SLOPE: ...},
+            [MISSING_HEIGHT, MISSING_SLOPE],
+            id="load-and-run",
+        ),
+    ],
+)
+def test_each_rule_counts_its_missing_inputs(
+    tmp_path: Path,
+    sample_yaml_path: Path,
+    edits: Edits,
+    errors: list[tuple[str, str, str]],
+) -> None:
+    """A failed load still blocks even when all its errors belong to other rules."""
+    config = sample_with(edits)
+    weather = config["model"]["control"]["forcing"]["file"]["value"]
+    copyfile(sample_yaml_path.parent / weather, tmp_path / weather)
+    path = tmp_path / "config.yml"
+    path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+
+    report = validate_config(path, mode="public", forcing="on", science_fixes="suggest")
+    result = report.to_dict()
+
+    assert result["verdict"] == "cannot_run"
+    assert sorted(
+        (f["rule_id"], f["code"], f["yaml_path"])
+        for f in result["findings"]
+        if f["severity"] == "ERROR"
+    ) == sorted(errors)
+    counts = Counter(rule for rule, _, _ in errors)
+    counts.setdefault(MODEL, 0)
+    for rule, count in counts.items():
+        (record,) = [r for r in result["rule_evaluations"] if r["rule_id"] == rule]
+        assert record["status"] == "completed"
+        assert record["issue_count"] == count
+        assert record["blocks"] is True
+        assert record["verdict"] == "needs_input"
+    assert report.rule_evaluations == result["rule_evaluations"]
+
+
 def test_a_value_asked_for_only_before_a_run_is_an_error_too() -> None:
     season = f"{COVER}.dectr.ohm_coef.winter_wet"
     alone = _reported({season: ...}, season)
@@ -88,7 +161,6 @@ def test_a_height_without_buildings_is_not_missing() -> None:
 
 
 TREE_HEIGHT = f"{COVER}.dectr.height_deciduous_tree"
-OHM_SLOPE = f"{COVER}.paved.ohm_coef.summer_dry.a1"
 #: Examples written from the issue alone, by an agent that had not seen the code:
 #: the edits, then the severity expected at each path that is missing. Those with a
 #: refused fraction or option follow the rule as narrowed since.
@@ -176,6 +248,19 @@ def _renamed(block: str, name: str, new_name: str) -> Edits:
     for part in f"{block}.{name}".split(".")[1:]:
         node = node[part]
     return {f"{block}.{new_name}": node, f"{block}.{name}": ...}
+
+
+def test_a_misspelt_height_does_not_count_as_missing() -> None:
+    edits = _renamed(f"{COVER}.bldgs", "bldgh", "bldhg")
+    report = validate_config(
+        sample_with(edits), mode="public", forcing="off", science_fixes="suggest"
+    )
+
+    (error,) = report.errors
+    assert error.code == "field.unknown"
+    assert error.suggested_value == "Rename 'bldhg' to 'bldgh'"
+    (surface,) = [r for r in report.rule_evaluations if r["rule_id"] == SURFACE]
+    assert surface["issue_count"] == 0
 
 
 @pytest.mark.parametrize(

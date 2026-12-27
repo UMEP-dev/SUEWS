@@ -302,7 +302,8 @@ def _configure_forcing_and_output(
     def _resolve_output_dir(value: str) -> Path:
         if os.path.isabs(value):
             return Path(value).resolve()
-        return (path_runcontrol.parent / value).resolve()
+        # Staging preserves FileOutputPath but moves the control file.
+        return ((original_runcontrol or path_runcontrol).parent / value).resolve()
 
     resolved_output_dir = _resolve_output_dir(output_path_setting)
     try:

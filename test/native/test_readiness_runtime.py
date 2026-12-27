@@ -90,6 +90,29 @@ def test_suews_validate_command_reaches_run_ready_with_real_backend(
     assert envelope["data"]["verdict"] == "run_ready"
 
 
+@pytest.mark.parametrize("existing", [False, True])
+def test_dry_run_never_dumps_forcing(
+    short_sample_yaml_path, tmp_path, monkeypatch, caplog, existing
+):
+    """Turning on debug logging must leave the working directory alone."""
+    monkeypatch.chdir(tmp_path)
+    dump = tmp_path / "data_met_raw.pkl"
+    if existing:
+        dump.write_bytes(b"keep this file")
+
+    with caplog.at_level("DEBUG", logger="SuPy"):
+        result = CliRunner().invoke(
+            cli,
+            ["validate", "--dry-run", "--forcing", "on", str(short_sample_yaml_path)],
+        )
+
+    assert result.exit_code == 0, result.output
+    if existing:
+        assert dump.read_bytes() == b"keep this file"
+    else:
+        assert not dump.exists()
+
+
 def test_simulation_check_readiness_two_level_and_period_guards(
     tmp_path: Path,
 ) -> None:

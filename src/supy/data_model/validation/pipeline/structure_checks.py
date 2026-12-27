@@ -8,7 +8,7 @@ from copy import deepcopy
 import io
 from pathlib import Path
 import re
-from typing import Any
+from typing import Any, TypeGuard
 import pandas as pd
 from pydantic import BaseModel, ValidationError
 from pydantic_core import PydanticUndefined
@@ -685,187 +685,91 @@ def find_array_section_position(lines, array_name, array_index, start_pos=0):
     return None
 
 
-def find_insertion_point(lines, path_parts):
-    if len(path_parts) < 2:
+def _plain_block(node: yaml.Node | None) -> TypeGuard[yaml.MappingNode]:
+    """Only insert into a block whose keys belong to this location.
+
+    An alias has the marks of its anchor. On an anchored block the start
+    mark is the anchor, before the first key. Adding to it would also
+    change every other use of the block.
+    """
+    return (
+        isinstance(node, yaml.MappingNode)
+        and not node.flow_style
+        and bool(node.value)
+        and node.start_mark.index == node.value[0][0].start_mark.index
+    )
+
+
+def _block_field(
+    node: yaml.Node | None, part: str
+) -> tuple[yaml.ScalarNode, yaml.Node] | None:
+    """Find one step of a path, such as 'model' or 'sites[0]'."""
+    if not _plain_block(node):
         return None
+    name, _, index = part.partition("[")
+    for key, child in node.value:
+        if not isinstance(key, yaml.ScalarNode) or key.value != name:
+            continue
+        if index:
+            position = index.removesuffix("]")
+            if not position.isdecimal():
+                return None
+            number = int(position)
+            if not isinstance(child, yaml.SequenceNode) or number >= len(child.value):
+                return None
+            return key, child.value[number]
+        return key, child
+    return None
 
-    parent_section = path_parts[-2]
 
-    if "[" in parent_section and "]" in parent_section:
-        array_name = parent_section.split("[")[0]
-        array_index = int(parent_section.split("[")[1].split("]")[0])
-        return find_array_item_insertion_point(
-            lines, path_parts, array_name, array_index
-        )
-
-    # Find the correct parent section by following the full path
-    section_indent = None
-    section_start = None
-    current_position = 0
-
-    # Navigate through the path parts to find the exact section
-    for path_part in path_parts[:-2]:  # Exclude the parameter name and immediate parent
-        if "[" in path_part and "]" in path_part:
-            array_name = path_part.split("[")[0]
-            array_index = int(path_part.split("[")[1].split("]")[0])
-            current_position = find_array_section_position(
-                lines, array_name, array_index, current_position
-            )
-        else:
-            current_position = find_section_position(lines, path_part, current_position)
-
-        if current_position is None:
+def _insertion_site(
+    root: yaml.Node | None, path_parts: Sequence[str], lines: Sequence[str]
+) -> tuple[int, str] | None:
+    """Return the line after the parent's contents and the indent of its keys."""
+    node = root
+    key = None
+    for part in path_parts[:-1]:
+        entry = _block_field(node, part)
+        if entry is None:
             return None
+        key, node = entry
 
-    # Now find the immediate parent section from the current position
-    for i, line in enumerate(lines[current_position:], current_position):
-        stripped = line.strip()
-        if stripped == f"{parent_section}:" or stripped.endswith(f":{parent_section}:"):
-            section_indent = len(line) - len(line.lstrip())
-            section_start = i
-            break
-    if section_start is None:
+    if key is None:
         return None
-    child_indent = section_indent + 2
-    last_parameter_end = section_start
-
-    for i in range(section_start + 1, len(lines)):
-        line = lines[i]
-        if not line.strip():
-            continue
-        line_indent = len(line) - len(line.lstrip())
-
-        if line_indent <= section_indent and line.strip():
-            break
-
-        if line_indent == child_indent and not line.strip().startswith("#"):
-            last_parameter_end = i
-
-            for j in range(i + 1, len(lines)):
-                next_line = lines[j]
-                if not next_line.strip():
-                    continue
-                next_indent = len(next_line) - len(next_line.lstrip())
-
-                if next_indent <= child_indent and next_line.strip():
-                    if next_indent == child_indent and not next_line.strip().startswith(
-                        "#"
-                    ):
-                        break
-                    elif next_indent <= section_indent:
-                        break
-                else:
-                    last_parameter_end = j
-
-    return last_parameter_end + 1
-
-
-def find_array_item_insertion_point(lines, path_parts, array_name, array_index):
-    """Find insertion point for a parameter within a specific array item."""
-    array_section_start = None
-    for i, line in enumerate(lines):
-        stripped = line.strip()
-        if stripped == f"{array_name}:" or stripped.endswith(f":{array_name}:"):
-            array_section_start = i
-            array_indent = len(line) - len(line.lstrip())
-            break
-
-    if array_section_start is None:
-        return None
-
-    current_item = -1
-    item_start = None
-    item_indent = None
-
-    for i in range(array_section_start + 1, len(lines)):
-        line = lines[i]
-        if not line.strip():
-            continue
-        line_indent = len(line) - len(line.lstrip())
-
-        if line.strip().startswith("-") and line_indent == array_indent and ":" in line:
-            current_item += 1
-            if current_item == array_index:
-                item_start = i
-                item_indent = line_indent
+    if _plain_block(node):
+        # The parser skips comments before closing a block. Keep an
+        # outdented heading with the section it introduces.
+        column = node.start_mark.column
+        line = node.end_mark.line
+        if line < len(lines) and node.end_mark.column == len(lines[line]):
+            line += 1  # Last line of a file without a final newline.
+        for index in range(line - 1, node.start_mark.line, -1):
+            text = lines[index]
+            body = text.lstrip()
+            if not body:
+                continue
+            if not body.startswith("#"):
                 break
+            if len(text) - len(body) < column:
+                line = index
+        return line, " " * column
 
-        elif (
-            line_indent <= array_indent
-            and line.strip()
-            and not line.strip().startswith("-")
-        ):
-            break
-
-    if item_start is None:
-        return None
-
-    last_parameter_end = item_start
-    for i in range(item_start + 1, len(lines)):
-        line = lines[i]
-        if not line.strip():
-            continue
-        line_indent = len(line) - len(line.lstrip())
-
-        if line_indent <= item_indent and line.strip():
-            if line.strip().startswith("-") or line_indent <= array_indent:
-                break
-
-        if line_indent > item_indent:
-            last_parameter_end = i
-
-    return last_parameter_end + 1
+    # A bare 'physics:' has no sibling key to take the indentation from.
+    if (
+        isinstance(node, yaml.ScalarNode)
+        and node.start_mark.index == node.end_mark.index
+        and node.start_mark.line == key.end_mark.line
+    ):
+        return key.end_mark.line + 1, " " * (key.start_mark.column + 2)
+    return None
 
 
-def get_section_indent(lines, position, target_indent_level=None):
-    if target_indent_level is not None:
-        return " " * target_indent_level
-
-    for i in range(position - 1, -1, -1):
-        line = lines[i]
-        if line.strip() and not line.strip().startswith("#"):
-            return line[: len(line) - len(line.lstrip())]
-    return ""
-
-
-def calculate_array_item_indent(lines, insert_position, array_name):
-    """Calculate the correct indentation for a parameter within an array item."""
-    for i in range(insert_position - 1, -1, -1):
-        line = lines[i]
-        if "#wetthresh:" in line:
-            return line[: len(line) - len(line.lstrip())]
-
-    for i in range(insert_position - 1, -1, -1):
-        line = lines[i]
-        stripped = line.strip()
-
-        if not stripped or stripped.startswith("#"):
-            continue
-
-        if stripped.startswith("-"):
-            continue
-
-        line_indent = len(line) - len(line.lstrip())
-
-        if stripped.endswith(":") and not stripped.startswith("value:"):
-            for j in range(i + 1, min(len(lines), i + 5)):
-                if (
-                    j < len(lines)
-                    and lines[j].strip()
-                    and not lines[j].strip().startswith("#")
-                ):
-                    next_indent = len(lines[j]) - len(lines[j].lstrip())
-                    if next_indent > line_indent:
-                        return " " * line_indent
-                    break
-
-    for i, line in enumerate(lines):
-        stripped = line.strip()
-        if stripped == f"{array_name}:" or stripped.endswith(f":{array_name}:"):
-            array_indent = len(line) - len(line.lstrip())
-            return " " * (array_indent + 2)
-
-    return ""
+def find_insertion_point(lines, path_parts):
+    """Return the line after the block that would hold the given field."""
+    text = "\n".join(lines)
+    root = yaml.compose(text, Loader=yaml.SafeLoader)
+    site = _insertion_site(root, path_parts, text.splitlines(keepends=True))
+    return site[0] if site is not None else None
 
 
 def format_yaml_key(key):
@@ -1840,78 +1744,45 @@ def _is_hourly_profile_member_path(param_path: str) -> bool:
 def create_uptodate_yaml_with_missing_params(
     yaml_content, missing_params, extra_params=None, mode="public"
 ):
-    """Create clean YAML with missing parameters added but no inline comments."""
-    clean_yaml_content = yaml_content
-    # Note: Extra parameters are now preserved in both public and dev mode
-    # In public mode, they will be reported as ACTION NEEDED items in the report
-
-    if not missing_params:
-        header = create_uptodate_yaml_header()
-        return header + clean_yaml_content
-
-    lines = clean_yaml_content.split("\n")
-    missing_params.sort(key=lambda x: x[0].count("."), reverse=True)
-
-    for param_path, standard_value, is_physics in missing_params:
-        # Never pad omitted optional/defaulted fields with speculative `null`
-        # placeholders: Pydantic supplies their defaults, and padding pollutes
-        # updated YAMLs. Only critical missing physics options receive a null
-        # placeholder so the user sees where to declare an explicit choice.
-        if not is_physics:
-            continue
-        # Never pad missing 24-hour profile hour slots or day-type blocks with
-        # `null` placeholders: doing so would mask incomplete profiles from
-        # downstream strict completeness validation across Phase A -> C.
-        if _is_hourly_profile_member_path(param_path):
-            continue
-        path_parts = param_path.split(".")
-        param_name = path_parts[-1]
-        insert_position = find_insertion_point(lines, path_parts)
-        if insert_position is not None:
-            parent_section = path_parts[-2] if len(path_parts) >= 2 else None
-            if parent_section:
-                if "[" in parent_section and "]" in parent_section:
-                    array_name = parent_section.split("[")[0]
-                    indent = calculate_array_item_indent(
-                        lines, insert_position, array_name
-                    )
-                else:
-                    for i, line in enumerate(lines):
-                        stripped = line.strip()
-                        if stripped == f"{parent_section}:" or stripped.endswith(
-                            f":{parent_section}:"
-                        ):
-                            parent_indent = len(line) - len(line.lstrip())
-                            child_indent_level = parent_indent + 2
-                            indent = get_section_indent(
-                                lines, insert_position, child_indent_level
-                            )
-                            break
-                    else:
-                        indent = get_section_indent(lines, insert_position)
-            else:
-                indent = get_section_indent(lines, insert_position)
-
-            annotation_lines = create_clean_missing_param_annotation(
-                param_name,
-                standard_value,
-                skip_null_rejected=not is_physics,
-            )
-            indented_lines = []
-            for line in annotation_lines:
-                if line.strip():
-                    indented_lines.append(indent + line)
-                else:
-                    indented_lines.append(line)
-
-            for i, annotation_line in enumerate(reversed(indented_lines)):
-                lines.insert(insert_position, annotation_line)
-
+    """Add placeholders to their own block, leaving the user's text intact."""
     header = create_uptodate_yaml_header()
-    content_with_lines = "\n".join(lines)
+    # Leave optional fields to their defaults. Adding a null to an hourly
+    # profile would hide its incompleteness from the later checks.
+    options = [
+        (path.split("."), value)
+        for path, value, is_physics in missing_params
+        if is_physics and not _is_hourly_profile_member_path(path)
+    ]
+    if not options:
+        return header + yaml_content
 
-    clean_content = header + content_with_lines
-    return clean_content
+    root = yaml.compose(yaml_content, Loader=yaml.SafeLoader)
+    # Match the parser's line numbers, including Unicode line separators,
+    # without changing any of the user's line endings.
+    lines = yaml_content.splitlines(keepends=True)
+    additions: dict[int, list[str]] = {}
+    # Nested blocks can end on the same line. Finish the inner one first.
+    for parts, value in sorted(options, key=lambda item: -len(item[0])):
+        site = _insertion_site(root, parts, lines)
+        if site is None:
+            continue
+        position, indent = site
+        annotation = create_clean_missing_param_annotation(
+            parts[-1], value, skip_null_rejected=False
+        )
+        additions.setdefault(position, []).extend(
+            indent + line if line.strip() else line for line in annotation
+        )
+
+    for position in sorted(additions, reverse=True):
+        block = "\n".join(additions[position])
+        if position == len(lines) and not yaml_content.endswith(
+            ("\n", "\r", "\x85", "\u2028", "\u2029")
+        ):
+            lines.append("\n" + block)
+        else:
+            lines.insert(position, block + "\n")
+    return header + "".join(lines)
 
 
 def prepare_structure_document(

@@ -263,6 +263,107 @@ def test_updated_yaml_keeps_everything_the_user_wrote(tmp_path, edit, reported):
     assert _keeps(updated, data)
 
 
+@pytest.mark.parametrize(
+    "layout", ["four spaces", "mixed", "quoted", "in text", "two spaces"]
+)
+def test_placeholders_are_siblings_of_the_existing_choices(tmp_path, layout):
+    """Filling a blank must not move a choice or edit words in a description."""
+    data = yaml.safe_load(
+        (trv_supy_module / "sample_data" / "sample_config.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    missing = ("net_radiation", "stability")
+    for name in missing:
+        del data["model"]["physics"][name]
+    width = 4 if layout == "four spaces" else 2
+    text = yaml.safe_dump(data, indent=width, sort_keys=False)
+    if layout == "mixed":
+        head, block = text.split("  physics:\n", 1)
+        options, rest = block.split("\nsites:\n", 1)
+        options = "\n".join(" " + line for line in options.splitlines())
+        text = f"{head}  physics:\n# selected schemes\n{options}\nsites:\n{rest}"
+    if layout == "quoted":
+        text = text.replace("  physics:\n", '  "physics": # selected schemes\n')
+    if layout == "in text":
+        del data["description"]
+        text = (
+            "description: |\n  model:\n    physics:\n      example: any\n"
+            + yaml.safe_dump(data, sort_keys=False)
+        )
+    original = yaml.safe_load(text)
+    path = tmp_path / "choices.yml"
+    path.write_text(text, encoding="utf-8")
+
+    report = validate_config(path, forcing="off", write_outputs=True)
+
+    assert {i.yaml_path for i in report.errors} == {
+        f"model.physics.{n}" for n in missing
+    }
+    updated = (tmp_path / "updated_choices.yml").read_text(encoding="utf-8")
+    for name in missing:
+        original["model"]["physics"][name] = {"value": None}
+    assert yaml.safe_load(updated) == original
+    if "# selected schemes" in text:
+        assert "# selected schemes" in updated
+
+
+def test_a_placeholder_stays_above_the_heading_of_the_next_block():
+    text = (
+        "model:\n  physics:\n    snow: disabled\n"
+        "    # other choices\n\n# Sites\n# One per grid\nsites: []\n"
+    )
+    requested = [("model.physics.stability", {"value": 0}, True)]
+
+    result = create_uptodate_yaml_with_missing_params(text, requested)
+
+    assert result.endswith("# Sites\n# One per grid\nsites: []\n")
+    assert result.index("    # other choices") < result.index("    stability:")
+
+
+@pytest.mark.parametrize("separator", ["\x85", "\u2028", "\u2029"])
+def test_a_line_break_in_a_quoted_description_does_not_move_a_placeholder(separator):
+    text = (
+        f'description: "first{separator}  second"\n'
+        "model:\n  physics:\n    snow: disabled\nsites: []\n"
+    )
+    requested = [("model.physics.stability", {"value": 0}, True)]
+
+    result = create_uptodate_yaml_with_missing_params(text, requested)
+
+    expected = yaml.safe_load(text)
+    expected["model"]["physics"]["stability"] = {"value": None}
+    assert yaml.safe_load(result) == expected
+    assert f'"first{separator}  second"' in result
+
+
+def test_options_in_two_blocks_ending_on_the_last_line():
+    text = "model:\n    physics:\n        stebbs:\n            enabled: true"
+    requested = [
+        ("model.physics.stability", {"value": 0}, True),
+        ("model.physics.stebbs.setpoint", {"value": 1}, True),
+    ]
+    result = create_uptodate_yaml_with_missing_params(text, requested)
+    assert yaml.safe_load(result)["model"]["physics"] == {
+        "stebbs": {"enabled": True, "setpoint": {"value": None}},
+        "stability": {"value": None},
+    }
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "model:\n  physics: {snow: disabled}",
+        "model:\n  physics: &common\n    snow: disabled\ncopy: *common",
+        "other: &common\n  snow: disabled\nmodel:\n  physics: *common",
+    ],
+)
+def test_no_block_insertions_into_inline_or_shared_mappings(text):
+    requested = [("model.physics.stability", {"value": 0}, True)]
+    result = create_uptodate_yaml_with_missing_params(text, requested)
+    assert result.endswith(text)
+
+
 # ============================================================================
 # CRU Temperature and RefValue Tests
 # ============================================================================

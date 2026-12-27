@@ -107,7 +107,8 @@ def check_irrigation_season_advisory(
                 suggested_value="Check if ie_start should be less than ie_end",
             )
         )
-    elif lat <= -23.5 and ie_start < ie_end:
+    elif lat <= -23.5 and ie_start < ie_end and ie_end > 90 and ie_start < 305:
+        # January to March, or November and December, lie in the warm season as they are.
         findings.append(
             AdvisoryFinding(
                 status="WARNING",

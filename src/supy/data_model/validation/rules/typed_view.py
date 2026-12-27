@@ -54,6 +54,11 @@ from .land_cover_kernels import NON_WATER_SURFACE_NAMES
 _EMPTY_MAPPING: Mapping[str, Any] = MappingProxyType({})
 
 
+def _type_name(value: Any) -> str:
+    """Name the type of *value* as its author wrote it: a frozen list is a tuple."""
+    return "list" if isinstance(value, tuple) else type(value).__name__
+
+
 def _freeze_mapping(value: Any) -> Mapping[str, Any]:
     """Return a deeply frozen ``MappingProxyType`` for *value*, or an empty mapping."""
     if not isinstance(value, Mapping) or not value:
@@ -931,7 +936,7 @@ class TypedConfigView:
                         structure_errors.append((
                             idx,
                             f"sites.{site_key}",
-                            f"sites.{site_key} must be a mapping, got {type(site_data).__name__}.",
+                            f"sites.{site_key} must be a mapping, got {_type_name(site_data)}.",
                         ))
             elif isinstance(sites_raw, (list, tuple)):
                 for idx, site_data in enumerate(sites_raw):
@@ -943,13 +948,13 @@ class TypedConfigView:
                         structure_errors.append((
                             idx,
                             f"sites[{idx}]",
-                            f"sites[{idx}] must be a mapping, got {type(site_data).__name__}.",
+                            f"sites[{idx}] must be a mapping, got {_type_name(site_data)}.",
                         ))
             else:
                 structure_errors.append((
                     None,
                     "sites",
-                    f"sites must be a list or mapping of site definitions, got {type(sites_raw).__name__}.",
+                    f"sites must be a list or mapping of site definitions, got {_type_name(sites_raw)}.",
                 ))
 
         return cls(

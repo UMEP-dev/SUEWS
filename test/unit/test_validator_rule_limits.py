@@ -754,18 +754,20 @@ LIMITS: dict[tuple[str, str, str], dict[str, str]] = {
         "z": "(8, inf)",
     },
     ("forcing_height", "forcing.height_unusual", "dense_buildings"): {
-        "z": "[1.5 * land_cover.bldgs.bldgh, 5 * land_cover.bldgs.bldgh]",
+        # An error speaks of a height below the buildings, and no warning beside it.
+        "z": "(-inf, land_cover.bldgs.bldgh] or [1.5 * land_cover.bldgs.bldgh, 5 * land_cover.bldgs.bldgh]",
     },
     ("forcing_height", "forcing.height_unusual", "high_sensor"): {
         "building_archetype.archetype_height": "(-inf, 0.5 * z]",
     },
     ("forcing_height", "forcing.height_unusual", "observed"): {
-        "z": "[2 * land_cover.bldgs.bldgh, 5 * land_cover.bldgs.bldgh]",
+        "z": "(-inf, land_cover.bldgs.bldgh] or [2 * land_cover.bldgs.bldgh, 5 * land_cover.bldgs.bldgh]",
         "land_cover.bldgs.sfr": "(-inf, 0] or [0.35, inf)",
-        "land_cover.bldgs.bldgh": "[0.2 * z, 0.5 * z]",
+        "land_cover.bldgs.bldgh": "[0.2 * z, 0.5 * z] or [z, inf)",
     },
     ("forcing_height", "forcing.height_unusual", "sensor_among_trees"): {
-        "z": "[2 * land_cover.bldgs.bldgh, 5 * land_cover.bldgs.bldgh]",
+        # So with a height below the trees.
+        "z": "(-inf, 8.75]",
     },
     ("forcing_height", "forcing.height_unusual", "spartacus"): {
         "z": "[2 * vertical_layers.height[3], 5 * land_cover.bldgs.bldgh]",
@@ -844,8 +846,8 @@ LIMITS: dict[tuple[str, str, str], dict[str, str]] = {
         "stebbs.radiation_threshold_shading": "[0, inf)",
     },
     ("irrigation", "irrigation.season_unusual", "irrigation_before_new_year"): {
-        "lat": "(-inf, -90) or (-23.5, 23.5) or (90, inf)",
-        "irrigation.ie_start": "..0 or 340..",
+        "lat": "(-inf, 23.5) or (90, inf)",
+        "irrigation.ie_start": "..0 or 305..",
     },
     ("irrigation", "irrigation.season_unusual", "irrigation_over_winter"): {
         "lat": "(-inf, -90) or (-23.5, 23.5) or (90, inf)",
@@ -858,8 +860,8 @@ LIMITS: dict[tuple[str, str, str], dict[str, str]] = {
     },
     ("irrigation", "irrigation.season_unusual", "southern_summer"): {
         "lat": "(-inf, 23.5) or (90, inf)",
-        "irrigation.ie_start": "..0 or 60..90 or 305..",
-        "irrigation.ie_end": "..90 or 305..330 or 367..",
+        "irrigation.ie_start": "..90 or 305..",
+        "irrigation.ie_end": "..90 or 305..",
     },
     ("irrigation", "irrigation.window_incomplete", "no_irrigation_day"): {
         "irrigation.daywat.<weekday>": "..0 or 2..",

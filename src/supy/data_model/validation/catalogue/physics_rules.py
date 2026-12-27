@@ -10,6 +10,7 @@ from ...core.model import (
     REQUIRED_STEBBS_SWITCHES,
     ModelPhysics,
 )
+from ...core.physics_families import PHYSICS_PUBLIC_KEY_ALIASES
 from ...core.state import InitialStateDectr
 from ...core.type import (
     POROSITY_EVETR,
@@ -193,6 +194,8 @@ def validate_physics_parameters(context) -> List[ValidationResult]:
     from ..pipeline.consistency_checks import critical_physics_findings  # ruff: ignore[import-outside-top-level]
 
     findings = critical_physics_findings({"model": {"physics": physics}})
+    public = {field: name for name, field in PHYSICS_PUBLIC_KEY_ALIASES.items()}
+    spelt = {key: f"'{public.get(key, key)}'" for _, key, _ in findings}
     # Preserve the catalogue's ordering (missing before present but unusable).
     missing_params = [
         (path, key) for path, key, kind in findings if kind == CRITICAL_PHYSICS_MISSING
@@ -205,8 +208,8 @@ def validate_physics_parameters(context) -> List[ValidationResult]:
                     category="PHYSICS",
                     code=absent_field_code(path),
                     parameter=path,
-                    message=f"Physics parameter '{key}' is required but missing or null. This parameter controls critical model behaviour and must be specified for the simulation to run properly.",
-                    suggested_value=f"Set '{key}' to an appropriate value. Consult the SUEWS documentation for parameter descriptions and typical values: https://docs.suews.io/latest/",
+                    message=f"Physics parameter {spelt[key]} is required but missing or null. This parameter controls critical model behaviour and must be specified for the simulation to run properly.",
+                    suggested_value=f"Set {spelt[key]} to an appropriate value. Consult the SUEWS documentation for parameter descriptions and typical values: https://docs.suews.io/latest/",
                 )
             )
 
@@ -221,8 +224,8 @@ def validate_physics_parameters(context) -> List[ValidationResult]:
                     if kind == "malformed"
                     else absent_field_code(path),
                     parameter=path,
-                    message=f"Physics parameter '{key}' {problem}. This parameter controls critical model behaviour and must be set for proper simulation.",
-                    suggested_value=f"Set '{key}' to an appropriate non-null value. Check documentation for parameter details: https://docs.suews.io/stable",
+                    message=f"Physics parameter {spelt[key]} {problem}. This parameter controls critical model behaviour and must be set for proper simulation.",
+                    suggested_value=f"Set {spelt[key]} to an appropriate non-null value. Check documentation for parameter details: https://docs.suews.io/stable",
                 )
             )
 
@@ -1975,7 +1978,7 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
                     site_index=site_idx,
                     site_gridid=site_gridid,
                     message=(
-                        f"Site '{site_name}': forcing height z={z} is below the minimum allowed ({min_factor}* mean building height = {min_z_mean}) for sfr={sfr}."
+                        f"Site '{site_name}': forcing height z={z} is below the recommended minimum ({min_factor}* mean building height = {min_z_mean}) for sfr={sfr}."
                     ),
                     suggested_value=f"Increase z to >= {min_z_mean} (mean building height={h_mean}, sfr={sfr})",
                 )
@@ -1990,13 +1993,15 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
                     site_index=site_idx,
                     site_gridid=site_gridid,
                     message=(
-                        f"Site '{site_name}': forcing height z={z} is above the maximum allowed ({max_factor}* mean building height = {max_z_mean})."
+                        f"Site '{site_name}': forcing height z={z} is above the recommended maximum ({max_factor}* mean building height = {max_z_mean})."
                     ),
                     suggested_value=f"Reduce z to <= {max_z_mean} (mean building height={h_mean}).",
                 )
             )
 
-        # --- Check z against allowed range for max height (WARNING) ---
+        # --- Check z against the same range for a taller building (WARNING) ---
+        if h_max == h_mean:
+            continue
         if z < min_z_max:
             results.append(
                 ValidationResult(
@@ -2007,7 +2012,7 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
                     site_index=site_idx,
                     site_gridid=site_gridid,
                     message=(
-                        f"Site '{site_name}': forcing height z={z} is below the minimum allowed ({min_factor}* max building height = {min_z_max}) for sfr={sfr}."
+                        f"Site '{site_name}': forcing height z={z} is below the recommended minimum ({min_factor}* max building height = {min_z_max}) for sfr={sfr}."
                     ),
                     suggested_value=f"Increase z to >= {min_z_max} (max building height={h_max}, sfr={sfr}).",
                 )
@@ -2022,7 +2027,7 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
                     site_index=site_idx,
                     site_gridid=site_gridid,
                     message=(
-                        f"Site '{site_name}': forcing height z={z} is above the maximum allowed ({max_factor}* max building height = {max_z_max})."
+                        f"Site '{site_name}': forcing height z={z} is above the recommended maximum ({max_factor}* max building height = {max_z_max})."
                     ),
                     suggested_value=f"Reduce z to <= {max_z_max} (max building height={h_max}).",
                 )

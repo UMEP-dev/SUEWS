@@ -19,7 +19,9 @@ from ...core.model import (
     DEPRECATED_STEBBS_SWITCHES,
     REQUIRED_PHYSICS_OPTIONS,
     REQUIRED_STEBBS_SWITCHES,
+    ModelPhysics,
 )
+from ...core.physics_families import MODEL_PHYSICS_ENUM_FIELDS
 from ...core.type import NULL_REJECTED_FIELDS, RefValue
 from ..rules.envelope_kernels import describes_building_slab, facet_construction
 from ..rules.spartacus_ehc_kernels import LayerSite, layer_count_code, valid_count
@@ -267,7 +269,9 @@ def _undeclared_schema_paths(value, model, path: str) -> list:
 
     Walks a user subtree against the declared model rather than ``sample_config.yml``,
     so a valid optional block is accepted while a misspelt child in it is
-    still reported. Leaves and non-model fields are not descended into.
+    still reported. Leaves and non-model fields are not descended into, nor is
+    a physics option still in its written form (``storage_heat: {ohm: ...}``):
+    the model could not read it, and that refusal says what is wrong with it.
     """
     if isinstance(value, list):
         paths = []
@@ -278,11 +282,12 @@ def _undeclared_schema_paths(value, model, path: str) -> list:
     if not isinstance(value, dict) or fields is None:
         return []
     paths = []
+    options = MODEL_PHYSICS_ENUM_FIELDS if model is ModelPhysics else ()
     for key, child in value.items():
         child_path = f"{path}.{key}" if path else str(key)
         if key not in fields:
             paths.append(child_path)
-        else:
+        elif key not in options or not isinstance(child, dict) or "value" in child:
             paths.extend(
                 _undeclared_schema_paths(
                     child, _extract_nested_model_type(fields[key].annotation), child_path

@@ -533,11 +533,6 @@ def resample_forcing_met(
     data_met_raw = data_met_raw.copy()
     data_met_raw = to_nan(data_met_raw)
     data_met_raw.loc[:, wuh_columns] = data_wuh_raw
-    # this line is kept for occasional debugging:
-    if logger_supy.level < 20:
-        p_data_met_raw = "data_met_raw.pkl"
-        data_met_raw.to_pickle(p_data_met_raw)
-        logger_supy.debug(f"{p_data_met_raw} has been generated!")
 
     # Check if interpolation is needed
     # When tstep_in equals tstep_mod, no interpolation is required

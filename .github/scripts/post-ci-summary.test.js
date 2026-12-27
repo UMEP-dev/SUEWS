@@ -11,8 +11,8 @@ const path = require('node:path');
 const { buildBody, describeTier, describeMatrix } = require('./post-ci-summary.js');
 
 const MINIMAL = '[["ubuntu-latest", "manylinux", "x86_64"]]';
-const PR = '[["ubuntu-latest", "manylinux", "x86_64"], ["macos-15", "macosx", "arm64"], ["windows-2025", "win", "AMD64"]]';
-const FULL = '[["ubuntu-latest", "manylinux", "x86_64"], ["macos-15-intel", "macosx", "x86_64"], ["macos-15", "macosx", "arm64"], ["windows-2025", "win", "AMD64"]]';
+const FULL = '[["ubuntu-latest", "manylinux", "x86_64"], ["macos-15", "macosx", "arm64"], ["windows-2025", "win", "AMD64"]]';
+const QUEUE = '[["ubuntu-latest", "manylinux", "x86_64"], ["windows-2025", "win", "AMD64"]]';
 
 // What the workflow passes for a Fortran pull request, which builds on Linux only.
 function envFor(overrides) {
@@ -100,13 +100,13 @@ test('a draft Python pull request runs physics-core', () => {
 test('a physics label and the full-matrix label show in the plan', () => {
   const body = buildBody(envFor({
     PHYSICS_FULL_TRIGGER: 'classification_label',
-    BUILDPLAT_JSON: PR,
-    NATIVE_BUILDPLAT_JSON: PR,
+    BUILDPLAT_JSON: FULL,
+    NATIVE_BUILDPLAT_JSON: FULL,
     ABI3_SMOKE_BUILDPLAT_JSON: '[]',
     ABI3_SMOKE_PYTHON_JSON: '[]',
     OS_COMPAT_BUILDPLAT_JSON: '[["macos-15", "macosx", "arm64"], ["windows-2025", "win", "AMD64"]]',
   }), ctx);
-  assert.match(body, /\| \*\*Matrix\*\* \| reduced \(3 platforms\) \|/);
+  assert.match(body, /\| \*\*Matrix\*\* \| full \(3 platforms\) \|/);
   assert.match(body, /\| \*\*Native lane\*\* \| 3\.12 on Linux x86_64, macOS ARM64, Windows x64 \|/);
   assert.match(body, /\| \*\*abi3 smoke\*\* \| skipped \(none scheduled\) \|/);
   assert.match(body, /\| \*\*os_compat\*\* \| macOS ARM64, Windows x64 \|/);
@@ -115,8 +115,8 @@ test('a physics label and the full-matrix label show in the plan', () => {
 
 test('matrix descriptor follows buildplat', () => {
   assert.equal(describeMatrix(JSON.parse(MINIMAL)), 'minimal (1 platform)');
-  assert.equal(describeMatrix(JSON.parse(PR)), 'reduced (3 platforms)');
-  assert.equal(describeMatrix(JSON.parse(FULL)), 'full (4 platforms)');
+  assert.equal(describeMatrix(JSON.parse(QUEUE)), 'reduced (2 platforms)');
+  assert.equal(describeMatrix(JSON.parse(FULL)), 'full (3 platforms)');
   assert.equal(describeMatrix([]), 'none (0 platforms)');
 });
 

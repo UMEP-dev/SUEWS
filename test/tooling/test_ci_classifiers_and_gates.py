@@ -912,7 +912,7 @@ def test_a_wheel_lane_runs_on_the_platforms_that_were_chosen_for_it(lane: str) -
     switch = given["run_native_tests" if lane == "native" else f"run_{lane}"]
     assert switch.startswith("${{ needs.build_mcp.result == 'success' && ")
     assert f"contains(needs.determine_matrix.outputs.{lane}_buildplat" in switch
-    # Without the quotes, ``macos-15`` is also found in ``macos-15-intel``.
+    # Without the quotes, a label is also found as a part of another.
     assert "format('\"{0}\"', matrix.buildplat[0]))" in switch
 
     passed_on = job_of(f"{lane}_tests", WHEELS)["with"]

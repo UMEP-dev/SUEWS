@@ -77,9 +77,8 @@ Python line. Both use Python 3.12 on Windows; the runtime pin is
   queue runs Linux at `physics-full` with sharded `unit` and `native`, and in
   parallel builds the Windows wheel with `smoke` physics while keeping
   ready-tier `native` and `os_compat`; macOS is not in the queue (a tests-only
-  queue group stays Linux only). The nightly keeps the full matrix on master
-  (dropping `macos-15-intel` from `abi3_smoke` due to runner scarcity); its
-  tracking workflow (`scheduled-run-tracker.yml`) names the PRs merged since
+  queue group stays Linux only). The nightly keeps the full matrix on master;
+  its tracking workflow (`scheduled-run-tracker.yml`) names the PRs merged since
   the last green night (#2241). Tag releases build and test the full matrix,
   and every publish job requires `tooling`, `unit`, `build_wheels`, and
   `build_mcp` to succeed.
@@ -122,7 +121,7 @@ Python line. Both use Python 3.12 on Windows; the runtime pin is
   build (`needs-build` false and no physics or numerics label), in practice a
   documentation-only change: it builds no wheel and runs only the `tooling`
   tests, so there is no inventory to compare with and the guard does not run.
-- The `0-ci:full-matrix` label opts a pull request into every PR platform
+- The `0-ci:full-matrix` label opts a pull request into every platform
   (Linux, macOS arm64, Windows); use it for build-system, Fortran I/O and
   path-handling changes. It is read live when the run starts, so add it and
   then re-run the workflow (or push). The `pr_api_lane` dispatch input

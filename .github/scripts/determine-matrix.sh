@@ -30,7 +30,6 @@
 #                           and Windows build when CI or build tooling changed)
 #   INPUT_MATRIX_CONFIG  -- inputs.matrix_config (dispatch only)
 #   INPUT_PLAT_LINUX     -- inputs.plat_linux (dispatch/custom only)
-#   INPUT_PLAT_MACOS_INTEL -- inputs.plat_macos_intel
 #   INPUT_PLAT_MACOS_ARM -- inputs.plat_macos_arm
 #   INPUT_PLAT_WINDOWS   -- inputs.plat_windows
 #   INPUT_PY312..PY315   -- inputs.py312..py315
@@ -38,7 +37,7 @@
 #   INPUT_LOWEST_DIRECT_DEPS -- inputs.lowest_direct_deps (dispatch only;
 #                           custom matrix requires plat_linux=true when true)
 #   FULL_MATRIX          -- "true" if the PR carries the 0-ci:full-matrix label
-#                           (pull_request only). Opts a PR into PR_PLATFORMS
+#                           (pull_request only). Opts a PR into FULL_PLATFORMS
 #                           (Linux, macOS arm64, Windows); without it every PR
 #                           builds and tests on Linux only. Defaults to false.
 #   PHYSICS_CHANGE       -- "true" if the PR carries 0-physics:change or
@@ -63,8 +62,8 @@ PHYSICS_CHANGE="${PHYSICS_CHANGE:-false}"
 CI_CHANGED="${CI_CHANGED:-false}"
 
 # Platform presets
-FULL_PLATFORMS='[["ubuntu-latest", "manylinux", "x86_64"], ["macos-15-intel", "macosx", "x86_64"], ["macos-15", "macosx", "arm64"], ["windows-2025", "win", "AMD64"]]'
-PR_PLATFORMS='[["ubuntu-latest", "manylinux", "x86_64"], ["macos-15", "macosx", "arm64"], ["windows-2025", "win", "AMD64"]]'
+# macOS means Apple silicon: no wheel is built for Intel Macs (#3236).
+FULL_PLATFORMS='[["ubuntu-latest", "manylinux", "x86_64"], ["macos-15", "macosx", "arm64"], ["windows-2025", "win", "AMD64"]]'
 MINIMAL_PLATFORMS='[["ubuntu-latest", "manylinux", "x86_64"]]'
 # Merge queue: Linux runs the full queue tier; the build step on Windows runs
 # only the smoke tier (the caller sets that per platform), beside the native and
@@ -72,15 +71,6 @@ MINIMAL_PLATFORMS='[["ubuntu-latest", "manylinux", "x86_64"]]'
 # the full matrix, so platform-specific defects surface there; the nightly
 # tracking issue names the PRs merged since the last green night (#2241).
 MERGE_QUEUE_PLATFORMS='[["ubuntu-latest", "manylinux", "x86_64"], ["windows-2025", "win", "AMD64"]]'
-
-# FULL_PLATFORMS minus macos-15-intel, for the abi3_smoke lane of the nightly
-# schedule, the "full" manual dispatch and tag releases. Those runners are scarce
-# and slow: run 28990965739 (9 Jul 2026) waited ~3h54m for one while every other
-# job finished within minutes, and in run 43734399764 (15 Nov 2026) two of four
-# lanes hit the 45-minute job timeout there, which fails build_wheels and skips
-# every job that needs it, the publish jobs included. macOS Intel wheels are
-# still built and run their build-step, native and os_compat tests.
-ABI3_SMOKE_PLATFORMS='[["ubuntu-latest", "manylinux", "x86_64"], ["macos-15", "macosx", "arm64"], ["windows-2025", "win", "AMD64"]]'
 
 # Python version policy.
 #
@@ -160,14 +150,14 @@ SMOKE_PYTHON="$BOOKEND_PYTHON"
 PHYSICS_FULL_TRIGGER=none
 
 # Pull requests build and test on Linux only. The 0-ci:full-matrix label opts a
-# PR into PR_PLATFORMS (Linux, macOS arm64, Windows) whatever it changes; use it
-# for build-system, Fortran I/O and path-handling changes. The tier logic below
+# PR into FULL_PLATFORMS (Linux, macOS arm64, Windows) whatever it changes; use
+# it for build-system, Fortran I/O and path-handling changes. The tier logic below
 # does not depend on the label.
 PR_MATRIX_PLATFORMS="$MINIMAL_PLATFORMS"
-PR_MATRIX_NOTE="Linux only (add 0-ci:full-matrix for every PR platform)"
+PR_MATRIX_NOTE="Linux only (add 0-ci:full-matrix for every platform)"
 if [[ "${FULL_MATRIX}" == "true" ]]; then
-  PR_MATRIX_PLATFORMS="$PR_PLATFORMS"
-  PR_MATRIX_NOTE="0-ci:full-matrix label - reduced platforms"
+  PR_MATRIX_PLATFORMS="$FULL_PLATFORMS"
+  PR_MATRIX_NOTE="0-ci:full-matrix label - every platform"
 fi
 
 if [[ "${EVENT_NAME}" == "pull_request" ]]; then
@@ -233,13 +223,13 @@ elif [[ "${EVENT_NAME}" == "merge_group" ]]; then
   OS_COMPAT_BUILDPLAT="$MERGE_PLATFORMS"
 
 elif [[ "${EVENT_NAME}" == "schedule" ]]; then
-  echo "Nightly - full matrix, all tests (abi3_smoke skips macos-15-intel; see ABI3_SMOKE_PLATFORMS)"
+  echo "Nightly - full matrix, all tests"
   echo "buildplat=$FULL_PLATFORMS" >> "$GITHUB_OUTPUT"
   echo "python=$BUILD_PYTHON" >> "$GITHUB_OUTPUT"
   echo "test_tier=all" >> "$GITHUB_OUTPUT"
   SMOKE_PYTHON="$ALL_PYTHON"
   NATIVE_BUILDPLAT="$FULL_PLATFORMS"
-  ABI3_SMOKE_BUILDPLAT="$ABI3_SMOKE_PLATFORMS"
+  ABI3_SMOKE_BUILDPLAT="$FULL_PLATFORMS"
   OS_COMPAT_BUILDPLAT="$FULL_PLATFORMS"
   PHYSICS_FULL_TRIGGER=schedule
 
@@ -259,16 +249,16 @@ elif [[ "${EVENT_NAME}" == "workflow_dispatch" ]]; then
       echo "python=$BUILD_PYTHON" >> "$GITHUB_OUTPUT"
       SMOKE_PYTHON="$ALL_PYTHON"
       NATIVE_BUILDPLAT="$FULL_PLATFORMS"
-      ABI3_SMOKE_BUILDPLAT="$ABI3_SMOKE_PLATFORMS"
+      ABI3_SMOKE_BUILDPLAT="$FULL_PLATFORMS"
       OS_COMPAT_BUILDPLAT="$FULL_PLATFORMS"
       ;;
     pr)
       echo "Manual dispatch: PR-style reduced matrix"
-      echo "buildplat=$PR_PLATFORMS" >> "$GITHUB_OUTPUT"
+      echo "buildplat=$FULL_PLATFORMS" >> "$GITHUB_OUTPUT"
       echo "python=$BUILD_PYTHON" >> "$GITHUB_OUTPUT"
-      NATIVE_BUILDPLAT="$PR_PLATFORMS"
-      ABI3_SMOKE_BUILDPLAT="$PR_PLATFORMS"
-      OS_COMPAT_BUILDPLAT="$PR_PLATFORMS"
+      NATIVE_BUILDPLAT="$FULL_PLATFORMS"
+      ABI3_SMOKE_BUILDPLAT="$FULL_PLATFORMS"
+      OS_COMPAT_BUILDPLAT="$FULL_PLATFORMS"
       ;;
     minimal)
       echo "Manual dispatch: minimal matrix"
@@ -284,7 +274,6 @@ elif [[ "${EVENT_NAME}" == "workflow_dispatch" ]]; then
 
       PLATFORMS="["
       [[ "${INPUT_PLAT_LINUX}" == "true" ]] && PLATFORMS+='["ubuntu-latest", "manylinux", "x86_64"],'
-      [[ "${INPUT_PLAT_MACOS_INTEL}" == "true" ]] && PLATFORMS+='["macos-15-intel", "macosx", "x86_64"],'
       [[ "${INPUT_PLAT_MACOS_ARM}" == "true" ]] && PLATFORMS+='["macos-15", "macosx", "arm64"],'
       [[ "${INPUT_PLAT_WINDOWS}" == "true" ]] && PLATFORMS+='["windows-2025", "win", "AMD64"],'
       PLATFORMS="${PLATFORMS%,}]"
@@ -331,13 +320,13 @@ elif [[ "${EVENT_NAME}" == "workflow_dispatch" ]]; then
 
 else
   # Tag pushes - full build matrix for releases.
-  echo "Tag release - full matrix, all tests (abi3_smoke skips macos-15-intel; see ABI3_SMOKE_PLATFORMS)"
+  echo "Tag release - full matrix, all tests"
   echo "buildplat=$FULL_PLATFORMS" >> "$GITHUB_OUTPUT"
   echo "python=$BUILD_PYTHON" >> "$GITHUB_OUTPUT"
   echo "test_tier=all" >> "$GITHUB_OUTPUT"
   SMOKE_PYTHON="$ALL_PYTHON"
   NATIVE_BUILDPLAT="$FULL_PLATFORMS"
-  ABI3_SMOKE_BUILDPLAT="$ABI3_SMOKE_PLATFORMS"
+  ABI3_SMOKE_BUILDPLAT="$FULL_PLATFORMS"
   OS_COMPAT_BUILDPLAT="$FULL_PLATFORMS"
   PHYSICS_FULL_TRIGGER=tag_release
 fi

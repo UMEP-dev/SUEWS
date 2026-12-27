@@ -336,8 +336,7 @@ by `test/tooling/test_core_guard.py`. [fact: git grep -n '^AXES = ("tooling", "u
 - **`abi3_smoke` across non-floor CPythons.** An installed-wheel `abi3_smoke`
   lane (`-m "smoke_bridge and not (medium or slow) and not qgis"`) covers the
   other interpreters: `cp315` on pull requests, `cp313` to `cp315` on the
-  nightly, full manual dispatch, and tag releases (omitting `macos-15-intel` on
-  those triggers due to runner scarcity), and skipped on the merge queue
+  nightly, full manual dispatch, and tag releases, and skipped on the merge queue
   (`abi3_smoke_buildplat=[]`, since ready-PR CI already exercises the newest
   bookend). [decision: software maintainer, 2026-11-26] [fact: git grep -n "ABI3_SMOKE_EXPRESSION" scripts/suews/ci_tiers.py && git grep -n "abi3_smoke_python=" .github/scripts/determine-matrix.sh]
 - **`os_compat` on built non-Linux OSes.** The `os_compat` slice runs in a
@@ -425,8 +424,8 @@ Pull requests (both draft and ready) follow the
 same automatic trigger rules, with no draft exemption: [fact: git grep -n "PR_KIND=" .github/scripts/determine-matrix.sh]
 
 - **Platform matrix:** `MINIMAL_PLATFORMS` (1: Linux x86_64) by default; adding
-  the `0-ci:full-matrix` label opts the PR into `PR_PLATFORMS` (3: Linux
-  x86_64, macOS ARM64, Windows AMD64). [fact: git grep -n 'PR_MATRIX_PLATFORMS="$MINIMAL_PLATFORMS"' .github/scripts/determine-matrix.sh && git grep -n 'PR_MATRIX_PLATFORMS="$PR_PLATFORMS"' .github/scripts/determine-matrix.sh]
+  the `0-ci:full-matrix` label opts the PR into `FULL_PLATFORMS` (3: Linux
+  x86_64, macOS ARM64, Windows AMD64). [fact: git grep -n 'PR_MATRIX_PLATFORMS="$MINIMAL_PLATFORMS"' .github/scripts/determine-matrix.sh && git grep -n 'PR_MATRIX_PLATFORMS="$FULL_PLATFORMS"' .github/scripts/determine-matrix.sh]
 - `fortran`, `rust`, or `build`-system changes: test tier **physics-full**
   (`physics_full_trigger=compiled_or_build_change`). [fact: git grep -n "PHYSICS_FULL_TRIGGER=compiled_or_build_change" .github/scripts/determine-matrix.sh]
 - `python`, `util`, `tests`, or `ci` changes: test tier **physics-core**
@@ -471,19 +470,10 @@ same automatic trigger rules, with no draft exemption: [fact: git grep -n "PR_KI
 
 ### Nightly schedule / tag push
 
-Always: `FULL_PLATFORMS` (4), `ALL_PYTHON` (4, clamped to the `>=3.12` floor --
+Always: `FULL_PLATFORMS` (3), `ALL_PYTHON` (4, clamped to the `>=3.12` floor --
 `cp312`/`cp313`/`cp314`/`cp315`), test tier **all**. `tooling` and `unit` run
-on Linux `cp312`; `native` runs on all four `FULL_PLATFORMS` and `os_compat`
+on Linux `cp312`; `native` runs on all three `FULL_PLATFORMS` and `os_compat`
 on the same platforms less Linux (the `os_compat` entry above) (`cp312`); `abi3_smoke` runs on non-floor CPythons (`cp313`/`cp314`/`cp315`). [fact: git grep -n "test_tier=all" .github/scripts/determine-matrix.sh && git grep -n 'OS_COMPAT_BUILDPLAT="$FULL_PLATFORMS"' .github/scripts/determine-matrix.sh && git grep -n 'OS_COMPAT_BUILDPLAT="$(drop_linux_platform' .github/scripts/determine-matrix.sh]
-
-**`macos-15-intel` trim for `abi3_smoke` (runs 28990965739 and 43734399764):**
-on the nightly schedule, `full` manual dispatch, and tag releases,
-`abi3_smoke_buildplat` uses `ABI3_SMOKE_PLATFORMS` (`FULL_PLATFORMS` minus
-`macos-15-intel`). This avoids `macos-15-intel` runner scarcity and timeouts
-that previously stalled or cancelled runs before publish jobs could execute.
-Wheel builds, `physics` and `native` still run on all four `FULL_PLATFORMS`,
-and `os_compat` on the three non-Linux ones (both including macOS Intel), so Intel wheels keep shipping with
-full single-Python OS and physics coverage. [fact: git grep -n 'ABI3_SMOKE_BUILDPLAT="$ABI3_SMOKE_PLATFORMS"' .github/scripts/determine-matrix.sh && git grep -n 'NATIVE_BUILDPLAT="$FULL_PLATFORMS"' .github/scripts/determine-matrix.sh]
 
 ### Manual dispatch (`workflow_dispatch`)
 
@@ -496,10 +486,11 @@ independently of the `matrix_config` input (`full` / `pr` / `minimal` /
 
 Defined in `.github/scripts/determine-matrix.sh`: [fact: git grep -n "_PLATFORMS=" .github/scripts/determine-matrix.sh]
 
-- **FULL_PLATFORMS** (4): Linux x86_64, macOS Intel, macOS ARM, Windows
-- **PR_PLATFORMS** (3): Linux x86_64, macOS ARM, Windows (omits Intel Mac; used on PRs with `0-ci:full-matrix` or manual `pr` dispatch)
+- **FULL_PLATFORMS** (3): Linux x86_64, macOS ARM, Windows (nightly, tag releases, PRs with `0-ci:full-matrix`, and manual `full` or `pr` dispatch)
 - **MERGE_QUEUE_PLATFORMS** (2): Linux x86_64, Windows (used on merge queue for package/build/CI/physics-labelled changes)
 - **MINIMAL_PLATFORMS** (1): Linux x86_64 only (default PR matrix and tests-only merge queue)
+
+No wheel is built or tested for Intel Macs; their users build from source. The builds had become slow and unreliable (gh#3236), and few people downloaded the wheels. [decision: software maintainer, 2026-12-27]
 
 ### Python version presets
 
@@ -532,7 +523,7 @@ The merge queue deliberately uses a reduced platform/Python matrix rather than t
 
 **What merge queue omits:**
 
-- macOS ARM64 (available on PRs via `0-ci:full-matrix`, plus nightly and tag releases) and macOS Intel x86_64 (covered nightly, on tag releases, and on `full`/`custom` manual dispatch -- excluded from `PR_PLATFORMS`) [fact: git grep -n "PR_PLATFORMS=" .github/scripts/determine-matrix.sh && git grep -n "FULL_PLATFORMS=" .github/scripts/determine-matrix.sh]
+- macOS ARM64 (available on PRs via `0-ci:full-matrix`, plus nightly and tag releases) [fact: git grep -n "FULL_PLATFORMS=" .github/scripts/determine-matrix.sh]
 - Non-floor Python versions (`cp313`, `cp314`, and `cp315`; see "Pull requests (draft and ready)" and "Nightly schedule / tag push" above for where `abi3_smoke` covers them) [fact: git grep -n 'ABI3_SMOKE_BUILDPLAT=' .github/scripts/determine-matrix.sh]
 - Non-core `slow` tests on non-physics axes (`tooling`, `unit`, `native`, `os_compat`), `qgis` tests, and full physics on Windows (see "Merge queue (`merge_group`)" and "Nightly schedule / tag push" above for the tier expressions and Windows `smoke` split) [fact: git grep -n '"physics-full": f"{axis} and (core or not slow) and not qgis"' scripts/suews/ci_tiers.py && git grep -n "event_name == 'merge_group'.*'smoke'" .github/workflows/build-publish_to_pypi.yml]
 
@@ -540,20 +531,19 @@ The merge queue deliberately uses a reduced platform/Python matrix rather than t
 duplicates coverage already performed on ready PRs or the nightly while
 lengthening queue latency. The queue keeps Linux and Windows wheel builds plus
 full Linux physics on the combined tree; nightly and release CI retain full
-four-platform and cross-version coverage. [decision: software maintainer, 2026-11-17; updated for the four axes, 2026-11-26]
+three-platform and cross-version coverage. [decision: software maintainer, 2026-11-17; updated for the four axes, 2026-11-26]
 
 **Safety net:**
 
-- **Nightly builds** (2 AM UTC) and **tag releases** run the full four-platform
-  matrix at tier `all` (see "Nightly schedule / tag push" above, including the
-  `abi3_smoke` `macos-15-intel` trim), catching any platform-specific
-  regression that slips through the merge queue within 24 hours and before
+- **Nightly builds** (2 AM UTC) and **tag releases** run the full three-platform
+  matrix at tier `all` (see "Nightly schedule / tag push" above), catching any
+  platform-specific regression that slips through the merge queue within 24 hours and before
   publishing to PyPI. [fact: git grep -n -F "0 2 * * *" .github/workflows/build-publish_to_pypi.yml && git grep -n "test_tier=all" .github/scripts/determine-matrix.sh]
 - If a nightly fails, `scheduled-run-tracker.yml` opens a tracking issue naming
   the PRs merged since the last green nightly so it can be addressed before the
   next release. [fact: git grep -n "nightly-tracker.js" .github/workflows/scheduled-run-tracker.yml]
 
-**When to reconsider:** If a platform-specific bug reaches master via the merge queue and causes user impact before the nightly catches it, consider widening the merge-queue platform set (e.g. adding macOS ARM or macOS Intel) or running a fuller platform matrix on merge queue for `fortran`- or `rust`-touching changes only. [decision: software maintainer, 2026-11-17]
+**When to reconsider:** If a platform-specific bug reaches master via the merge queue and causes user impact before the nightly catches it, consider widening the merge-queue platform set (e.g. adding macOS ARM) or running a fuller platform matrix on merge queue for `fortran`- or `rust`-touching changes only. [decision: software maintainer, 2026-11-17]
 
 ---
 
@@ -585,9 +575,7 @@ there fails the run, so a broken nightly tag is an alert, not a silent skip.
 
 One further nightly-only behaviour is documented in its own section above:
 the build cache, which the nightly restores nothing from but still saves,
-under "Build Caches" (the `macos-15-intel` trim for `abi3_smoke` applies to
-nightly, full manual dispatch, and tag releases alike, under "Test Tier
-Assignment by Event"). [fact: git grep -n 'ABI3_SMOKE_BUILDPLAT="$ABI3_SMOKE_PLATFORMS"' .github/scripts/determine-matrix.sh]
+under "Build Caches".
 
 ### What may redden the nightly
 

@@ -62,10 +62,6 @@ on:
         description: '[custom] Linux (manylinux x86_64)'
         type: boolean
         default: true
-      plat_macos_intel:
-        description: '[custom] macOS Intel (x86_64)'
-        type: boolean
-        default: false
       plat_macos_arm:
         description: '[custom] macOS ARM (arm64)'
         type: boolean
@@ -425,7 +421,7 @@ jobs:
           echo "physics/numerics-change label present: $found (${matched:-none})"
 
       # A pull request builds and tests on Linux only unless it carries the
-      # 0-ci:full-matrix label, which opts it into every PR platform (use it for
+      # 0-ci:full-matrix label, which opts it into every platform (use it for
       # build-system, Fortran I/O and path-handling changes). Read live from
       # the API like the physics label, so after adding the label a re-run
       # (or the next push) picks it up; label events do not trigger a run.
@@ -465,7 +461,6 @@ jobs:
           CI_CHANGED: ${{ needs.detect-changes.outputs.ci-changed || 'false' }}
           INPUT_MATRIX_CONFIG: ${{ inputs.matrix_config }}
           INPUT_PLAT_LINUX: ${{ inputs.plat_linux }}
-          INPUT_PLAT_MACOS_INTEL: ${{ inputs.plat_macos_intel }}
           INPUT_PLAT_MACOS_ARM: ${{ inputs.plat_macos_arm }}
           INPUT_PLAT_WINDOWS: ${{ inputs.plat_windows }}
           INPUT_PY312: ${{ inputs.py312 }}
@@ -624,8 +619,8 @@ jobs:
       #   (on Linux each os_compat test already runs in its primary lane).
       # - abi3_smoke installs the cp312-abi3 wheel onto non-floor CPythons
       #   (cp315 on PRs, cp313..cp315 on nightly/tag, skipped on merge_group).
-      # The quoted runner label is the containment key so "macos-15" never
-      # matches "macos-15-intel".
+      # The quoted runner label is the containment key, so that one label never
+      # matches as a part of another.
       run_native_tests: ${{ needs.build_mcp.result == 'success' && contains(needs.determine_matrix.outputs.native_buildplat || needs.determine_matrix.outputs.buildplat, format('"{0}"', matrix.buildplat[0])) }}
       native_shards: ${{ (matrix.buildplat[1] == 'manylinux' && (github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'workflow_dispatch' && inputs.pr_api_lane == true))) && 2 || 1 }}
       run_os_compat: ${{ needs.build_mcp.result == 'success' && contains(needs.determine_matrix.outputs.os_compat_buildplat || needs.determine_matrix.outputs.buildplat, format('"{0}"', matrix.buildplat[0])) }}

@@ -68,7 +68,7 @@ Never push commits directly to `master`. Prepare every release on a `release/YYY
 ## 1. Single Wheel Architecture (PyPI vs TestPyPI)
 
 ### One `cp312-abi3` Wheel per `(OS, arch)`
-Each build produces **one `cp312-abi3` wheel per platform** (`manylinux` `x86_64`, `macosx` `x86_64`, `macosx` `arm64`, `win` `AMD64`):
+Each build produces **one `cp312-abi3` wheel per platform** (`manylinux` `x86_64`, `macosx` `arm64`, `win` `AMD64`):
 - `src/suews_bridge/` uses PyO3 `abi3-py312` with **zero NumPy C-ABI coupling**, so one wheel installs across CPython 3.12 through 3.15 and works with `numpy>=1.22` (both NumPy 1.26.4 in QGIS 3 LTR and NumPy 2.x in QGIS 4).
 - The pre-2026-04 `rc1` dual-tag UMEP wheel workflow (`BUILD_UMEP_VARIANT` / `retag_umep_wheel.py`) is **retired**. Never push `rc1` tags for UMEP or `umep-reqs`; `UMEP-dev/umep-reqs` pins the plain `YYYY.M.D` release on PyPI.
 
@@ -76,9 +76,9 @@ Each build produces **one `cp312-abi3` wheel per platform** (`manylinux` `x86_64
 
 | Trigger | Version Example | Test Matrix | Destination |
 |---------|-----------------|-------------|-------------|
-| **Nightly schedule** (`2 AM UTC`) | `2026.5.10.dev` (auto-tagged) | `FULL_PLATFORMS`, `all` tier; `abi3_smoke` on `cp313..cp315` without `macos-15-intel` | **TestPyPI** (`deploy_testpypi`) |
-| **Manual `.dev` tag push** | `2026.5.10.dev` | `FULL_PLATFORMS`, `all` tier; `abi3_smoke` on `cp313..cp315` without `macos-15-intel` | **TestPyPI** (`deploy_testpypi`) |
-| **Formal release tag push** (no `.dev`) | `2026.5.10` or `2026.5.10.1` | `FULL_PLATFORMS`, `all` tier; `abi3_smoke` on `cp313..cp315` without `macos-15-intel` | **PyPI** (`deploy_pypi`) + GitHub Release + Zenodo DOI |
+| **Nightly schedule** (`2 AM UTC`) | `2026.5.10.dev` (auto-tagged) | `FULL_PLATFORMS`, `all` tier; `abi3_smoke` on `cp313..cp315` | **TestPyPI** (`deploy_testpypi`) |
+| **Manual `.dev` tag push** | `2026.5.10.dev` | `FULL_PLATFORMS`, `all` tier; `abi3_smoke` on `cp313..cp315` | **TestPyPI** (`deploy_testpypi`) |
+| **Formal release tag push** (no `.dev`) | `2026.5.10` or `2026.5.10.1` | `FULL_PLATFORMS`, `all` tier; `abi3_smoke` on `cp313..cp315` | **PyPI** (`deploy_pypi`) + GitHub Release + Zenodo DOI |
 
 **All-Platform Gate**: Both `deploy_pypi` and `deploy_testpypi` require the `tooling` and `unit` lanes, `build_mcp`, and **every** platform's wheel build with the `native`, `os_compat` and `abi3_smoke` lanes chained to it (`needs.build_wheels.result == 'success'`) to succeed. Partial platform uploads do not occur. (`suews-mcp` wheels are excluded from PyPI/TestPyPI upload because the MCP server ships via the git agent plugin.)
 

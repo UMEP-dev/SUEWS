@@ -2894,10 +2894,13 @@ class ValidationEngine:
         conversion_issues = list(entry.notice)
         load_error = refusal if entry.document is None else None
         clashes = entry.clashes
-        if want_document and source_label is not None and entry_text:
-            entry_text[0] = render(
-                phase_a._dump_yaml_text, raw_data, source_text=entry_text[0]
-            )
+        if want_document and entry_text:
+            # A header would move the byte order mark into the first key.
+            entry_text[0] = entry_text[0].removeprefix("\ufeff")
+            if source_label is not None:
+                entry_text[0] = render(
+                    phase_a._dump_yaml_text, raw_data, source_text=entry_text[0]
+                )
         refused_document = (
             PublishedDocument(entry_text[0], (first_phase,))
             if want_document and clashes and entry_text and document_error is None

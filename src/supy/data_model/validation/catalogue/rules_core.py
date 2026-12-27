@@ -51,7 +51,12 @@ from ..problem_codes import (
     declare_problem_codes,
     is_known_problem_code,
 )
-from ..rules.typed_view import SiteView, TypedConfigView, stebbs_switch as _switch
+from ..rules.typed_view import (
+    Frozen,
+    SiteView,
+    TypedConfigView,
+    stebbs_switch as _switch,
+)
 from ..read_conditions import absent_field_code, compile_activation_graph
 from ..rules.site_kernels import switch_value_code
 from ..pipeline.document import ConfigPatch, deep_freeze, thaw_copy
@@ -2483,13 +2488,17 @@ class ValidationContext:
                 object.__setattr__(self, f.name, norm)
             elif f.name != "model":
                 object.__setattr__(self, f.name, self._deep_freeze(value))
-        view = TypedConfigView.from_mapping(self.yaml_data)
+        view = TypedConfigView.from_mapping(
+            Frozen(self.yaml_data), live=self.model is not None
+        )
         excluded = {i for i, branch in self.blocked_instances if branch == "site"}
         if excluded:
             # Retain the original document indices for diagnostics and graph reads.
-            view = replace(view, sites=tuple(s for s in view.sites if s.index not in excluded))
-        if self.model is not None:
-            view = replace(view, sites=tuple(replace(s, live=True) for s in view.sites))
+            view = replace(
+                view,
+                raw=Frozen(view.raw),
+                sites=tuple(s for s in view.sites if s.index not in excluded),
+            )
         object.__setattr__(self, "_cached_view", view)
 
     def _deep_freeze(self, value):

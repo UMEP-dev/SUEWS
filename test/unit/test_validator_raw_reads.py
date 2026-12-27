@@ -496,7 +496,6 @@ BAD = [
     (f"{_DRAIN}.drain_eq", "x", {}, None),
     # The equation decides who asks for the coefficients: nobody does without one.
     (f"{_DRAIN}.drain_eq", None, {f"{_DRAIN}.drain_coef_1": None}, None),
-    (f"{_DRAIN}.drain_coef_1", None, {f"{_DRAIN}.drain_eq": 4}, "land_cover"),
     (
         f"{_COVER}.bldgs.faibldg",
         None,

@@ -4718,10 +4718,9 @@ fn apply_site_overrides(
 //     non-water surfaces using drainage equations 1, 2 or 3.
 //   - `[5]` (`store_cap`): required whenever Fortran reads
 //     `StoreDrainPrm(6, is)` on a contributing surface — `drainage`
-//     (`active && drain_eq == 1`), Rutter evaporation
-//     (`sfr > 0 && evap_method == 1`), or EHC building soil-store
-//     scaling (`bldgs` with `sfr > 0 && storage_heat_method == 5 &&
-//     net_radiation_method > 1000`).
+//     (`active && drain_eq == 1`, also for the roofs and walls that carry
+//     the water of the buildings with EHC and SPARTACUS) or Rutter
+//     evaporation (`sfr > 0 && evap_method == 1`).
 fn apply_drainage_overrides(
     state: &mut SuewsState,
     site_root: &Value,
@@ -4776,9 +4775,8 @@ fn apply_drainage_overrides(
         //   [0] store_min, [1] drain_eq, [2] drain_coef_1,
         //   [3] drain_coef_2, [4] store_max, [5] store_cap
         // The kernel reads row 6 (store_cap) as the current storage
-        // capacity: the drainage threshold for drain_eq 1, the Rutter
-        // evaporation capacity and the building
-        // soil-store scaling. Row 6 is reassigned daily only for deciduous
+        // capacity: the drainage threshold for drain_eq 1 and the Rutter
+        // evaporation capacity. Row 6 is reassigned daily only for deciduous
         // trees.
         if let Some(sdp_root @ Value::Mapping(_)) = drainage {
             if let Some(v) = require_if_active_numeric(sdp_root, &["store_min"], &sdp_at, false)? {
@@ -4828,14 +4826,10 @@ fn apply_drainage_overrides(
                 state.phenology_state.store_drain_prm[surface_idx][4] = v;
             }
         }
-        let ehc_bldg_scaling = surface_name == "bldgs"
-            && fractions[surface_idx] > 0.0
-            && ehc_is_on(config.storage_heat_method)
-            && config.net_radiation_method > 1000;
         let store_cap_required = (active
             && state.phenology_state.store_drain_prm[surface_idx][1] == 1.0)
-            || (fractions[surface_idx] > 0.0 && config.evap_method == EvapMethod::Rutter.as_i32())
-            || ehc_bldg_scaling;
+            || (fractions[surface_idx] > 0.0
+                && config.evap_method == EvapMethod::Rutter.as_i32());
         let store_cap_path = [
             "properties",
             "land_cover",
@@ -7660,11 +7654,10 @@ mod tests {
                 "{err}"
             );
         }
-
-        // 3. EHC building soil-store scaling (storage_heat == 5 and
-        //    net_radiation > 1000 with bldgs.sfr > 0) consumes
-        //    StoreDrainPrm(6, BldgSurf) even when evapmethod == 2 and drain_eq == 2 or 3.
-        for equation in [2, 3] {
+        // 3. With EHC and SPARTACUS the roofs and walls carry the water of the
+        //    buildings. They drain with the equation of the building surface, so they
+        //    read its capacity with drain_eq 1 and not with 2 or 3.
+        for equation in [1, 2, 3] {
             for mutation in [None, Some("null"), Some("{value: null}")] {
                 let mut root = stebbs_fixture_root();
                 let physics = get_path_mut(&mut root, &["model", "physics"])
@@ -7699,7 +7692,13 @@ mod tests {
                 } else {
                     sdp.remove(Value::String("store_cap".into()));
                 }
-                let err = read_run_config(&mut root).unwrap_err();
+                let read = read_run_config(&mut root);
+                if equation != 1 {
+                    let cfg = read.unwrap();
+                    assert_eq!(cfg.state.phenology_state.store_drain_prm[1][5], 0.0);
+                    continue;
+                }
+                let err = read.unwrap_err();
                 assert!(
                     err.contains(
                         "`sites[gridiv=1].properties.land_cover.bldgs.storage_drain_params.store_cap`"
@@ -7708,7 +7707,7 @@ mod tests {
                 );
             }
         }
-        // Explicit zero and supplied values survive under active EHC building scaling.
+        // Explicit zero and supplied values survive there too.
         for expected in [0.0, 0.42] {
             let mut root = stebbs_fixture_root();
             let physics = get_path_mut(&mut root, &["model", "physics"])
@@ -7739,8 +7738,8 @@ mod tests {
             let cfg = read_run_config(&mut root).unwrap();
             assert!((cfg.state.phenology_state.store_drain_prm[1][5] - expected).abs() < 1.0e-12);
         }
-        // Negative controls for EHC building scaling: non-facet EHC (net_radiation <= 1000)
-        // and inactive building (bldgs.sfr == 0.0) do not require bldgs store_cap.
+        // Neither non-facet EHC (net_radiation <= 1000) with drain_eq 2
+        // nor an inactive building (bldgs.sfr == 0.0) requires bldgs store_cap.
         {
             let mut root = stebbs_fixture_root();
             let physics = get_path_mut(&mut root, &["model", "physics"])

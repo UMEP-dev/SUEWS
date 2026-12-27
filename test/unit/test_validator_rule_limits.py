@@ -879,9 +879,6 @@ LIMITS: dict[tuple[str, str, str], dict[str, str]] = {
     ("irrigation_weekday_flags", "value.not_allowed", "spartacus"): {
         "irrigation.daywat.<weekday>": "0..1",
     },
-    ("land_cover", "field.missing", "no_drainage_coefficients"): {
-        "land_cover.paved.storage_drain_params.drain_eq": "1..3",
-    },
     ("land_cover", "initial_state.soil_dry_start", "dry_grass"): {
         "land_cover.grass.soil_store_capacity": "(-inf, 0]",
     },

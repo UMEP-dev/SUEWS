@@ -1007,6 +1007,8 @@ def test_a_refused_drainage_equation_leaves_only_its_capacity_open() -> None:
 
 
 IRRIGATION = "irrigation_engine_inputs_present"
+FACETS = "ehc_facet_inputs_present"
+ROOF_SOIL = "vertical_layers.roofs[0].soil_store_capacity"
 #: An option under an old name, values to leave out, and those that are missed.
 OLD_NAMES: dict[str, tuple[str, str, str, dict[str, Any], set[tuple[str, str]]]] = {
     "water use observed": (
@@ -1047,10 +1049,9 @@ OLD_NAMES: dict[str, tuple[str, str, str, dict[str, Any], set[tuple[str, str]]]]
         "ehc",
         {
             "model.physics.net_radiation": {"spartacus": {"ldown": "air"}},
-            _capacity("bldgs"): None,
-            _capacity("bldgs").replace("cap", "max"): None,
+            ROOF_SOIL: None,
         },
-        {(CAPACITY, _capacity("bldgs"))},
+        {(FACETS, ROOF_SOIL)},
     ),
     "an option that is not known": (
         "roughness_sublayer",
@@ -1074,7 +1075,7 @@ def test_an_option_under_its_old_name_still_says_what_is_needed(case: str) -> No
     )
     report = validate_config(config, forcing="off")
 
-    assert _found(report, {MISSING, UNUSABLE, IRRIGATION, CAPACITY}) == missed
+    assert _found(report, {MISSING, UNUSABLE, IRRIGATION, FACETS}) == missed
     assert f"model.physics.{old}" in {issue.yaml_path for issue in report.errors}
 
 

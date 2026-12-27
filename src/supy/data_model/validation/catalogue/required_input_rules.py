@@ -396,9 +396,6 @@ _CAPACITY_READERS = {
     "model.physics.evapmethod": (
         "the Rutter evaporation scheme (evapmethod 1) reads it"
     ),
-    "model.physics.storage_heat": (
-        "EHC runs with SPARTACUS"
-    ),
 }
 
 
@@ -438,7 +435,7 @@ def _stand_in(site, path: str) -> tuple[str, ...]:
     reads=(
         *field_paths(
             "sites.*.{name,gridiv}",
-            "model.physics.{evapmethod,net_radiation,storage_heat}",
+            "model.physics.evapmethod",
         ),
         *property_paths(
             "land_cover.<surface>.sfr",
@@ -448,8 +445,8 @@ def _stand_in(site, path: str) -> tuple[str, ...]:
     needs=_CAPACITY,
     waits_for=what_decides(_CAPACITY, looks_at=_stand_in),
     when_description=(
-        "A surface has an area (sfr > 0), and its drain_eq is 1 (not water), "
-        "evapmethod is 1, or, for buildings, EHC runs with SPARTACUS."
+        "A surface has an area (sfr > 0), and its drain_eq is 1 (not water) or "
+        "evapmethod is 1."
     ),
     level="run_ready",
     codes=_CODES,
@@ -458,10 +455,10 @@ def validate_storage_capacity_present(context) -> list[ValidationResult]:
     """Require the water storage capacity of a surface where the run needs it.
 
     ``store_cap`` is needed with drainage equation 1 (``drain_eq: 1``, not of
-    water), for buildings when EHC runs with SPARTACUS, and of every surface
-    with an area under the Rutter evaporation scheme. Without it the model takes
-    ``store_max``, so one of the two must be given. Otherwise neither is
-    needed. A file without them can be loaded, but not run.
+    water), and of every surface with an area under the Rutter evaporation
+    scheme. Without it the model takes ``store_max``, so one of the two must be
+    given. Otherwise neither is needed. A file without them can be loaded, but
+    not run.
     """
     results = []
     for site in context.view.sites:

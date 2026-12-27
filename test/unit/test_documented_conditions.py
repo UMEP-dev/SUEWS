@@ -178,16 +178,18 @@ def test_text_names_the_surfaces_of_the_field(model: str, field: str) -> None:
 
 
 def _at_a_surface(path: str) -> tuple[str, frozenset] | None:
-    """Return the surface of *path* and its condition, which calls it "own"."""
+    """Return the surface of *path* and its condition, which calls its values "own"."""
     own = re.search(r"\.land_cover\.(\w+)\.", path)
     if own is None:
         return None
-    area = (f"sites.*.properties.land_cover.{own[1]}.sfr",)
+    prefix = f"sites.*.properties.land_cover.{own[1]}."
+
+    def renamed(paths: tuple[str, ...]) -> tuple[str, ...]:
+        # A sum over several surfaces names them all, at each of them.
+        return (paths[0].replace(prefix, "own "),) if len(paths) == 1 else paths
+
     return own[1], frozenset(
-        frozenset(
-            ("own" if atom.paths == area else atom.paths, atom.op, atom.operand)
-            for atom in way
-        )
+        frozenset((renamed(atom.paths), atom.op, atom.operand) for atom in way)
         for way in GRAPH.ways(path)
     )
 

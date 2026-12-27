@@ -42,7 +42,6 @@ from ..required_fields import (
     BUILDING_REQUIRED_PROVIDED_FAI,
     DECIDUOUS_REQUIRED,
     DECIDUOUS_REQUIRED_PROVIDED_FAI,
-    DRAINAGE_REQUIRED_EQUATIONS,
     DYOHM_BUILDING_METHODS,
     EVERGREEN_REQUIRED,
     EVERGREEN_REQUIRED_PROVIDED_FAI,
@@ -243,10 +242,8 @@ def _surface_owners(physics, surface, props, soil_included):
                 "storage_drain_params.drain_coef_1",
                 "storage_drain_params.drain_coef_2",
             )
-            if equation.value in DRAINAGE_REQUIRED_EQUATIONS:
-                owned.update(coefficients)
-            elif equation.value is None:
-                unknown.update(coefficients)
+            # drainage_coefficients knows which equations read the two.
+            (unknown if equation.value is None else owned).update(coefficients)
         if soil_included and read_selector(physics, "soil_moisture") == 1:
             owned.update(("soil_depth", "soil_store_capacity", "soil_field_capacity"))
         snow_use = read_selector(physics, "snow_use", 0)

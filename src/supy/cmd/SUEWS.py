@@ -236,15 +236,15 @@ def _run_with_yaml(config_path):
             )
             sys.exit(1)
 
-        # Display simulation info
-        click.echo(f"\nSimulation period:")
-        idx_dt = sim.forcing.index
-        start, end = idx_dt.min(), idx_dt.max()
-        click.echo(f"{start} - {end}")
-
         # Run simulation
         click.echo("\nRunning simulation ...")
         results = sim.run()
+
+        # Streamed runs also record the selected period, even without output rows.
+        actual = results.metadata["actual"]
+        start = actual["start"].replace("T", " ")
+        end = actual["end"].replace("T", " ")
+        click.echo(f"\nSimulation period:\n{start} - {end}")
 
         # Save results
         click.echo("\nSaving results ...")

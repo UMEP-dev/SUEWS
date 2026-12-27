@@ -22,6 +22,7 @@ from supy._provenance import (
     requested_bound_to_str,
 )
 from supy.cmd.diagnose_run import diagnose_run_cmd
+from supy.cmd.suews_cli import cli
 from supy.diagnostics import check_provenance_present
 from supy.suews_sim import SUEWSSimulation
 
@@ -256,27 +257,17 @@ def test_in_memory_forcing_is_reported_truthfully(tmp_path):
     assert prov["period"]["actual"]["n_timesteps"] == SHORT_STEPS
 
 
-def test_cli_run_records_command(tmp_path):
-    """``suews run`` records its command line in the sidecar."""
-    from supy.cmd.SUEWS import SUEWS as run_cmd
-
-    sim = SUEWSSimulation.from_sample_data()
-    src = sim._config_path.parent
-    # Copy the sample case into a scratch directory with a shortened forcing
-    # file so the CLI run stays quick.
-    cfg_text = (src / "sample_config.yml").read_text(encoding="utf-8")
-    forcing_name = sim.config.model.control.forcing.file.value
-    lines = (src / forcing_name).read_text(encoding="utf-8").splitlines(keepends=True)
-    (tmp_path / forcing_name).write_text(
-        "".join(lines[: SHORT_STEPS + 1]), encoding="utf-8"
-    )
-    # The shortened file covers one day, so request one day.
+def test_cli_run_records_command(write_cli_sample, cli_runner, tmp_path):
+    """The CLI records its command and reports the day selected from two days."""
+    cfg_path = write_cli_sample(forcing_days=2)
+    cfg_text = cfg_path.read_text(encoding="utf-8")
+    assert 'start_time: "2012-01-01"' in cfg_text
     assert 'end_time: "2012-12-31"' in cfg_text
-    cfg_text = cfg_text.replace('end_time: "2012-12-31"', 'end_time: "2012-01-01"')
-    cfg_path = tmp_path / "case.yml"
+    cfg_text = cfg_text.replace('start_time: "2012-01-01"', 'start_time: "2012-01-02"')
+    cfg_text = cfg_text.replace('end_time: "2012-12-31"', 'end_time: "2012-01-02"')
     cfg_path.write_text(cfg_text, encoding="utf-8")
 
-    result = CliRunner().invoke(run_cmd, [str(cfg_path)])
+    result = cli_runner.invoke(cli, ["run", str(cfg_path)])
     assert result.exit_code == 0, result.output
     # The sample config saves to ``./Output`` relative to the config file.
     prov = read_provenance(tmp_path / "Output")
@@ -288,3 +279,17 @@ def test_cli_run_records_command(tmp_path):
     }
     assert prov["run"]["command"] == "suews run case.yml"
     assert prov["config"]["name"] == "case.yml"
+    actual = prov["period"]["actual"]
+    start, end = pd.Timestamp(actual["start"]), pd.Timestamp(actual["end"])
+    assert result.stdout.count("Simulation period:") == 1
+    assert f"Simulation period:\n{start} - {end}\n" in result.stdout
+
+
+def test_cli_run_omits_period_when_forcing_is_too_short(write_cli_sample, cli_runner):
+    """The sample's full-year request exceeds the two days of forcing."""
+    cfg_path = write_cli_sample(forcing_days=2)
+    result = cli_runner.invoke(cli, ["run", str(cfg_path)])
+
+    assert result.exit_code == 1
+    assert "Forcing does not cover" in result.stderr
+    assert "Simulation period" not in result.stdout + result.stderr

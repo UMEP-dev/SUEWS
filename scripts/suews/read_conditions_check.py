@@ -227,7 +227,10 @@ def moved_columns(before: pd.DataFrame, after: pd.DataFrame) -> list[str]:
         and not (
             column[0] == "EHC"
             and FACET_STATE.match(column[1])
-            and after[column].nunique() <= 1
+            and all(
+                series.notna().all() and series.nunique() == 1
+                for series in (before[column], after[column])
+            )
         )
     ]
 

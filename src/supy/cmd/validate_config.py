@@ -12,6 +12,7 @@ from contextlib import nullcontext as _nullcontext, redirect_stdout
 import io
 import logging
 from pathlib import Path
+import shlex
 from typing import Optional, List
 from rich import box
 from rich.console import Console
@@ -207,6 +208,7 @@ def _validation_issues_text(errors: list[dict | str]) -> Text:
 def _emit_validation_envelope(
     results: List[dict],
     started_at: str,
+    command_str: str,
 ) -> bool:
     """Emit the canonical Envelope for the dry run's per-file results.
 
@@ -232,7 +234,6 @@ def _emit_validation_envelope(
         "verdict": combine_verdicts([record["verdict"] for record in records]),
     }
 
-    command_str = " ".join(sys.argv) if sys.argv else "suews validate"
     if all_valid:
         Envelope.success(
             data=data,
@@ -251,7 +252,17 @@ def _emit_validation_envelope(
     return all_valid
 
 
-@click.command(name="validate")
+class _ValidateCommand(click.Command):
+    """Keep the arguments of this invocation for the JSON report."""
+
+    def parse_args(self, ctx: click.Context, args: list[str]) -> list[str]:
+        # Click consumes the options and the '--' that can precede a file name.
+        # sys.argv may belong to another program calling the command.
+        ctx.meta["suews.validate.command"] = shlex.join(["suews", "validate", *args])
+        return super().parse_args(ctx, args)
+
+
+@click.command(name="validate", cls=_ValidateCommand)
 # Each file is admitted by the validator itself, so a file that is missing
 # or cannot be read is reported in its own entry and the others are still
 # checked (gh#2874).
@@ -335,6 +346,7 @@ def cli(
         raise click.UsageError(
             f"--accept cannot be combined with --science-fixes {science_fixes}."
         )
+    command_str = ctx.meta["suews.validate.command"]
     # Dry-run handler: the full run's entry and checks, without publishing
     # (gh#2680).
     if dry_run:
@@ -344,6 +356,7 @@ def cli(
             )
             ctx.exit(2)
 
+        started_at = _now_iso()
         forcing_source = ctx.get_parameter_source("forcing")
         dry_run_forcing = (
             forcing
@@ -371,7 +384,7 @@ def cli(
 
         all_valid = all(r["record"]["valid"] for r in results)
         if out_format == "json":
-            all_valid = _emit_validation_envelope(results, _now_iso())
+            all_valid = _emit_validation_envelope(results, started_at, command_str)
         else:
             from ..data_model.validation.readiness import combine_verdicts
 
@@ -403,6 +416,7 @@ def cli(
     code = _execute_pipeline(
         file=files[0],
         mode=mode,
+        command_str=command_str,
         forcing=forcing,
         science_fixes=science_fixes,
         accept=accept,
@@ -505,6 +519,7 @@ def _emit_full_result(
 def _execute_pipeline(
     file,
     mode,
+    command_str: str,
     forcing="on",
     science_fixes="suggest",
     out_format: str = "table",
@@ -528,7 +543,6 @@ def _execute_pipeline(
     as it is.
     """
     started_at = _now_iso()
-    command_str = f"suews validate {file} --format {out_format}"
     debug = os.environ.get("SUEWS_DEBUG", "").lower() in ("1", "true", "yes")
     if debug:
         print(f"[DEBUG] _execute_pipeline called", file=sys.stderr)

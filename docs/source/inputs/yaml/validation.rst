@@ -390,6 +390,11 @@ JSON Output
 ``0`` and ``1``; exit code ``2`` gives a plain-text message instead. Deprecation
 notices go to stderr, so stdout stays parseable.
 
+``meta.command`` records ``suews validate`` and the arguments you supplied, in
+order. It uses POSIX shell quoting to keep each file name and option value
+together. In Python, ``shlex.split`` recovers the arguments, including names
+with spaces. For a dry run, ``meta.started_at`` precedes the first file check.
+
 ``status`` is ``error`` when there is a blocking error, ``warning`` when there
 are only warnings and ``success`` otherwise. It does not show whether all checks
 ran, so use the verdict to decide whether a configuration has passed.

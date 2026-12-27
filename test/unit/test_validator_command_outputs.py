@@ -496,6 +496,46 @@ def test_the_terminal_says_how_many_warnings_the_report_lists(
     assert lines[place + 1].startswith("Report: ")
 
 
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["-m", "dev", "-f", "off", "--stop-on-error", "--", "-my case.yml"],
+        ["--science-fixes=apply", "O'Brien [2].yaml"],
+        ["--accept", "sites[0].*", "--accept", "sites[1].*", "case.yml"],
+        ["--dry-run", "--forcing", "on", "first file.yml", "second.yml"],
+    ],
+)
+def test_json_names_the_command_that_was_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, arguments: list[str]
+) -> None:
+    """Preserve the caller's arguments even in a process with a different command."""
+    monkeypatch.chdir(tmp_path)
+    words = ["validate", "--format", "json", *arguments]
+    result = CliRunner().invoke(cli, words)
+    assert result.exit_code == 1, result.output  # No such files.
+    command = json.loads(result.stdout)["meta"]["command"]
+    assert shlex.split(command) == ["suews", *words]
+
+
+def test_a_dry_run_records_when_it_started(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The time in the envelope must cover the checks of all files."""
+    started = "2026-01-01T12:00:00Z"
+    clock = [started]
+    check = validate_config._dry_run_file
+
+    def checked(*args: Any, **kwargs: Any) -> dict:
+        clock[0] = "2026-01-01T12:00:30Z"
+        return check(*args, **kwargs)
+
+    monkeypatch.setattr(validate_config, "_now_iso", lambda: clock[0])
+    monkeypatch.setattr(validate_config, "_dry_run_file", checked)
+    result = _validate("--dry-run", "--format", "json", tmp_path / "absent.yml")
+    assert result.exit_code == 1
+    assert json.loads(result.stdout)["meta"]["started_at"] == started
+
+
 #: Every option that changes what is checked -> what the engine is then asked for.
 ASKED: dict[str, dict[str, object]] = {
     "": {},

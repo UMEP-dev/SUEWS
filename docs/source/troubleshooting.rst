@@ -59,8 +59,8 @@ Checking system and Python requirements
 
 SuPy requires a 64-bit operating system, a 64-bit Python interpreter, and
 Python 3.12 or later. Pre-built wheels are published for Linux (``x86_64``),
-macOS (Apple Silicon and Intel), and Windows (``x86_64``); see
-:ref:`supported_platforms` for platform test coverage.
+macOS (Apple Silicon), and Windows (``x86_64``); on an Intel Mac, build from
+source as described in :ref:`intel_macs`.
 
 Check your operating system, architecture, Python bitness, and Python version:
 

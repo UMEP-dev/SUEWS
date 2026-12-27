@@ -105,15 +105,14 @@ describing the next step:
 Runs that continue from a saved state
 -------------------------------------
 
-When a run continues from a saved state, the checks on starting values judge
-the values in the saved state, because those are the ones the run starts
-from. The starting values in the configuration are not judged for that run.
+Only rules marked *Continued runs* check saved starting values. When the
+saved state fits the configuration, these rules use each grid's own saved
+values in place of the corresponding values in ``initial_states``. For
+example, the validator checks whether the saved amount of soil water
+beneath the paving exceeds the configured soil store capacity.
 
-This holds whenever a saved state is given and fits the configuration, for
-every rule marked *Continued runs*. Each grid is judged on its own
-saved state. A saved state that does not fit the grids, time step or number
-of layers is refused by the restart check instead, and no starting values are
-judged.
+If the grids, time step or number of layers do not match, the restart
+check refuses the saved state and these rules skip the starting values.
 
 These rules report only errors about a saved value. Their warnings and notes
 are left out, because an earlier run reached the value, and so are the fixes
@@ -122,6 +121,13 @@ that set starting values.
 The starting values in the configuration must still be ones a configuration
 can hold, or it cannot be loaded: an ``alb_id`` between ``alb_min`` and
 ``alb_max``, for example.
+
+Some fields under ``initial_states`` still supply inputs at every time step.
+With ``storage_heat: ehc`` and ``ehc_surface_coupling: explicit``, keep the
+configured boundary temperatures unchanged when continuing the same
+simulation. If the first site has paving, changing the temperature below
+it (``sites[0].initial_states.paved.tin``) can change the sensible heat
+flux even when the verdict is ``run_ready``.
 
 ``suews validate`` takes no saved state, so it judges the run as one that
 starts from the values in the configuration. To check the continued run, give

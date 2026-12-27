@@ -34,8 +34,8 @@ report covers them all:
 
 An unknown or outdated name is listed as a warning by the structural checks and
 refused as an error by the model checks. A value written under its outdated name
-may also be listed as missing: correct the name rather than adding the parameter
-again.
+may also be listed as missing. See `Older files and outdated names`_ before
+editing a file that already contains both names.
 
 A missing parameter that the run needs is an error too, even when the file has
 other errors. But while the model checks refuse something that can decide which
@@ -173,9 +173,15 @@ What ``suews validate`` does with an older file depends on the
 
 In a file for the current version, an outdated name such as ``soildepth`` for
 ``soil_depth`` is an error, with or without ``--dry-run`` and whatever
-``--science-fixes`` says. ``suews validate`` does not rename it: correct the name
-in your file, with the help of the current name in the message where the
-validator knows it, and validate again.
+``--science-fixes`` says. ``suews validate`` leaves the old name in place. If the
+validator recognises it, the message gives the current name.
+
+If only the old name is present, correct it and check that the value has the
+right form. In ``updated_config.yml`` you may also find a blank entry for the same
+option under its current name. For example, ``storageheatmethod`` may be followed
+by ``storage_heat`` with a null value. Fill in ``storage_heat`` in the current
+format and remove ``storageheatmethod``. If both entries already have values,
+check which one you want to keep. Give the option once and validate again.
 
 Site Longitude and Resolved Engine Input
 ----------------------------------------

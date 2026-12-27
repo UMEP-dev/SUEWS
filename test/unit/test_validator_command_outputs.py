@@ -293,6 +293,34 @@ def test_a_refused_file_keeps_the_old_and_the_new_name_of_an_option(
     )
 
 
+@pytest.mark.parametrize(
+    ("old", "current"),
+    [
+        ("storageheatmethod", "storage_heat"),
+        ("netradiationmethod", "net_radiation"),
+        ("diagmethod", "roughness_sublayer"),
+    ],
+)
+def test_fill_the_current_entry_once_when_the_value_has_an_old_name(
+    source: Path, old: str, current: str
+) -> None:
+    """Here the value already has the form the current option expects."""
+    data = sample_with({})
+    physics = data["model"]["physics"]
+    physics[old] = physics.pop(current)
+    source.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    assert _validate(source).exit_code == 1
+
+    updated = source.with_name(UPDATED)
+    result = yaml.load(updated.read_text(encoding="utf-8"), Loader=NoKeyTwice)
+    options = result["model"]["physics"]
+    assert options[current] == {"value": None}
+    options[current] = options.pop(old)
+    assert result == sample_with({})
+    updated.write_text(yaml.safe_dump(result, sort_keys=False), encoding="utf-8")
+    assert _validate(updated, "--dry-run").exit_code == 0
+
+
 def test_a_block_that_merges_itself_is_no_obstacle(source: Path) -> None:
     text = source.read_text(encoding="utf-8")
     assert text.count("\nmodel:\n") == 1

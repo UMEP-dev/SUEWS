@@ -1,4 +1,4 @@
-"""The once-per-process notice for platforms with reduced test coverage."""
+"""The once-per-process notice for a platform that is no longer tested."""
 
 from __future__ import annotations
 
@@ -38,6 +38,8 @@ def test_intel_mac_notice_asks_for_a_report(monkeypatch):
     _as_platform(monkeypatch, "darwin", "x86_64", rosetta=False)
     notice = env._platform_support_notice()
     assert notice.startswith("SuPy on macOS Intel")
+    assert "no longer tested" in notice
+    assert "no wheels are published" in notice
     assert env.ISSUES_URL in notice
     assert notice.isascii()
 
@@ -46,6 +48,7 @@ def test_rosetta_notice_points_at_the_arm64_build(monkeypatch):
     _as_platform(monkeypatch, "darwin", "x86_64", rosetta=True)
     notice = env._platform_support_notice()
     assert notice.startswith("SuPy on macOS Intel")
+    assert "no longer tested" in notice
     assert "arm64" in notice
     assert notice.isascii()
 

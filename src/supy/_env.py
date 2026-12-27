@@ -273,27 +273,25 @@ def _running_under_rosetta() -> bool:
 
 
 def _platform_support_notice():
-    """Return the reduced-support notice for this platform, or None.
+    """Return the notice for a platform that is no longer tested, or None.
 
-    The macOS x86_64 wheel is built, published and runs its build-step tests,
-    but the Python API tests do not run on that platform in nightly or release
-    CI. An x86_64 Python on an Apple Silicon Mac gets the same wheel, so it is
-    pointed at the arm64 build instead.
+    No wheel is built or tested for macOS x86_64, so SuPy runs there from a
+    build of the user's own. An x86_64 Python on an Apple Silicon Mac counts
+    as the same platform, so it is pointed at the arm64 build instead.
     """
     if sys.platform != "darwin" or platform.machine() != "x86_64":
         return None
     if _running_under_rosetta():
         return (
             "SuPy on macOS Intel (x86_64) is running here under Rosetta on an "
-            "Apple Silicon Mac. The Intel build is tested less than the native "
-            "one: install an arm64 Python and reinstall supy to use the arm64 "
-            "build, which runs the full test suite."
+            "Apple Silicon Mac. The Intel build is no longer tested: install an "
+            "arm64 Python and reinstall supy to use the arm64 build, which runs "
+            "the full test suite."
         )
     return (
-        "SuPy on macOS Intel (x86_64) is built and published, but tested less "
-        "than on other platforms: its Python API tests do not run in nightly or "
-        "release CI. If something goes wrong on this platform, please report it "
-        f"at {ISSUES_URL} and say that you are on an Intel Mac."
+        "SuPy on macOS Intel (x86_64) is no longer tested, and no wheels are "
+        "published for it. If something goes wrong on this platform, please "
+        f"report it at {ISSUES_URL} and say that you are on an Intel Mac."
     )
 
 
@@ -301,7 +299,7 @@ _platform_notice_shown = False
 
 
 def warn_platform_support() -> None:
-    """Warn once per process when this platform has reduced test coverage.
+    """Warn once per process when this platform is no longer tested.
 
     Called when a simulation is about to run, not on import, so the CLI and
     hosts such as QGIS do not show it on every start. Silence it with the

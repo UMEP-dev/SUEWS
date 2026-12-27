@@ -46,6 +46,7 @@ if ! [[ "${PHYSICS_CHANGE}" =~ ^(true|false)$ ]]; then
 fi
 
 # These run every time.
+check "tooling" "${TOOLING_RESULT}" "true"
 check "check_test_markers" "${CHECK_MARKERS_RESULT}" "true"
 check "check_physics_label" "${PHYSICS_LABEL_RESULT}" "true"
 check "schema_version_audit" "${SCHEMA_AUDIT_RESULT}" "true"
@@ -62,7 +63,6 @@ check "rust_capi_observer" "${RUST_CAPI_OBSERVER_RESULT}" "${RUST_CAPI_OBSERVER_
 
 # These run when code changed.
 check "build_mcp" "${BUILD_MCP_RESULT}" "${NEEDS_BUILD}"
-check "tooling" "${TOOLING_RESULT}" "${NEEDS_BUILD}"
 check "unit" "${UNIT_RESULT}" "${NEEDS_BUILD}"
 
 # The wheel and the tests that use it are needed for a physics or numerics label

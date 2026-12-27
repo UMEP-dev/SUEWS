@@ -541,14 +541,16 @@ jobs:
   # determine_matrix completes, without waiting for wheel or MCP builds.
   # SUEWS_SOURCE_LANE_ONLY=1 loads supy and suews_mcp directly from source and
   # blocks compiled extensions.
+  # Whatever has changed, these tests run: many of them read files that start no
+  # build (docs/, dev-ref/, plugins/, the instruction files), so a change of
+  # those files alone can break one of them on master (#3390).
   tooling:
     name: Source tests (tooling)
-    needs: [determine_matrix, create_nightly_tag, detect-changes, verify-release-tag]
+    needs: [determine_matrix, create_nightly_tag, verify-release-tag]
     if: |
       always() &&
       needs.determine_matrix.result == 'success' &&
       (needs.create_nightly_tag.result == 'success' || needs.create_nightly_tag.result == 'skipped') &&
-      (needs.detect-changes.result == 'skipped' || needs.detect-changes.outputs.needs-build == 'true' || needs.determine_matrix.outputs.physics_change == 'true') &&
       (needs.verify-release-tag.result == 'skipped' || needs.verify-release-tag.outputs.on-master == 'true')
     uses: $/.github/workflows/test-source-lane-reusable.yml
     with:
@@ -1213,9 +1215,9 @@ jobs:
   # reproduction test. It runs on the ready tiers only; the smaller ones, which
   # a manual run can ask for, leave core tests out on purpose. A run whose paths
   # need no build (needs-build false and no physics or numerics label, in
-  # practice documentation-only changes) builds nothing and runs no tests: that
-  # is the single exemption, and this job is skipped there. pr-gate requires it
-  # whenever a ready tier ran.
+  # practice documentation-only changes) builds nothing and runs only the
+  # tooling tests: that is the single exemption, and this job is skipped there.
+  # pr-gate requires it whenever a wheel was built.
   # The pr_api_lane dispatch runs it too, so the pull-request layout can be
   # checked on a branch.
   core_guard:

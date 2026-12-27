@@ -121,7 +121,6 @@
   ],
   "Source tests (tooling) / layout": [
     "Create nightly tag for scheduled builds",
-    "Detect code changes",
     "Determine build matrix",
     "Verify tag is on master"
   ],

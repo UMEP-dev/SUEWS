@@ -647,13 +647,16 @@ def test_what_a_manual_run_can_ask_for(inputs: dict[str, Any], jobs: set[str]) -
     assert asked - jobs_started("workflow_dispatch") == jobs
 
 
-def test_a_change_that_needs_no_build_starts_only_the_checks() -> None:
-    changed = jobs_started("pull_request", outputs=NOTHING_CHANGED)
-    assert changed == {
-        *("detect-changes", "determine_matrix", "post-ci-summary"),
+def test_a_change_that_needs_no_build_starts_the_tooling_tests_and_checks() -> None:
+    """Many tooling tests read files that start no build, such as ``docs/``."""
+    queued = jobs_started("merge_group", outputs=NOTHING_CHANGED)
+    assert queued == {
+        *("detect-changes", "determine_matrix", "tooling"),
         *("check_test_markers", "check_physics_label", "pr-gate", "ci_observability"),
         *("schema_version_audit", "data_interface_audit"),
     }
+    changed = jobs_started("pull_request", outputs=NOTHING_CHANGED)
+    assert changed == {*queued, "post-ci-summary"}
     # The label asks for all physics tests, whatever has changed.
     label = {**NOTHING_CHANGED, "physics_change": "true"}
     labelled = jobs_started("pull_request", outputs=label)

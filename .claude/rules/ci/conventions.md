@@ -285,6 +285,8 @@ The main build workflow responds to these events:
 
 The `needs-build` condition includes `fortran`, `rust`, `python`, `util`, `build`, `pyproject`, `ci`, and `tests` but NOT `docs` or `site`. [fact: git grep -n "RUST\" == \"true\"" .github/workflows/build-publish_to_pypi.yml] Changes that only affect documentation paths do not trigger wheel builds. Docs are validated by the separate `pages-deploy.yml` workflow.
 
+Such changes do start the `tooling` tests, many of which read the documentation. [decision: software maintainer, 2026-12-26] That job has no path filter, because these tests also read other files that start no build, such as `dev-ref/` and the instruction files: it runs for every pull request and merge-queue run, and `PR build validation` requires it. [fact: git grep -n -A 7 "name: Source tests (tooling)" .github/workflows/build-publish_to_pypi.yml && git grep -n 'check "tooling" "${TOOLING_RESULT}" "true"' .github/scripts/pr-gate.sh]
+
 ### Release notes are not documentation
 
 Files in `.github/releases/` are release metadata consumed by the GitHub Release creation step. They must NOT be included in the `docs` filter category. If release notes changes need to trigger builds, place them in `cfg` or a dedicated filter.

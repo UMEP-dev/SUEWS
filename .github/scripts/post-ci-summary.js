@@ -123,7 +123,7 @@ function buildBody(env, { isDraft, owner, repo }) {
 
   let configSection = '';
   if (!needsBuild) {
-    configSection = '**No code build required** -- changes are docs/site/non-code only.\n';
+    configSection = '**No code build required** -- changes are docs/site/non-code only. The tooling tests run all the same, because many of them read such files.\n';
   } else {
     configSection += `| | Configuration |\n`;
     configSection += `|---|---|\n`;
@@ -153,7 +153,7 @@ function buildBody(env, { isDraft, owner, repo }) {
     .filter(c => BUILD_CATEGORIES.includes(c.name) && c.changed === 'true')
     .map(c => `${c.label} changed -> build and tests`);
   if (!needsBuild) {
-    rationale.push('No build-triggering changes detected -> builds skipped');
+    rationale.push('No build-triggering changes detected -> builds skipped; only the tooling tests and the audits run');
   } else if (testTier === 'physics-core') {
     rationale.push('No Fortran/Rust/build or physics-label trigger -> physics-core (smoke + exact sample-output witness); full tooling/unit/native');
   } else if (env.PHYSICS_FULL_TRIGGER === 'compiled_or_build_change') {

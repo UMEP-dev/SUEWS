@@ -421,7 +421,7 @@ jobs:
           echo "physics/numerics-change label present: $found (${matched:-none})"
 
       # A pull request builds and tests on Linux only unless it carries the
-      # 0-ci:full-matrix label, which opts it into every PR platform (use it for
+      # 0-ci:full-matrix label, which opts it into every platform (use it for
       # build-system, Fortran I/O and path-handling changes). Read live from
       # the API like the physics label, so after adding the label a re-run
       # (or the next push) picks it up; label events do not trigger a run.

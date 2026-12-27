@@ -154,7 +154,7 @@ PHYSICS_FULL_TRIGGER=none
 # it for build-system, Fortran I/O and path-handling changes. The tier logic below
 # does not depend on the label.
 PR_MATRIX_PLATFORMS="$MINIMAL_PLATFORMS"
-PR_MATRIX_NOTE="Linux only (add 0-ci:full-matrix for every PR platform)"
+PR_MATRIX_NOTE="Linux only (add 0-ci:full-matrix for every platform)"
 if [[ "${FULL_MATRIX}" == "true" ]]; then
   PR_MATRIX_PLATFORMS="$FULL_PLATFORMS"
   PR_MATRIX_NOTE="0-ci:full-matrix label - every platform"

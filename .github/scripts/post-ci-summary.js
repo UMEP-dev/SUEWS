@@ -45,10 +45,9 @@ function describePhysicsLane(testTier, trigger) {
     : 'physics-core (smoke + exact sample-output witness)';
 }
 
-// Classify the buildplat matrix by its content, mirroring the presets in
-// determine-matrix.sh: MINIMAL (Linux only), FULL (Linux + macOS ARM +
-// Windows), and anything between them as reduced (the merge queue). Custom
-// dispatch matrices fall through to the same three buckets by size.
+// Classify the buildplat matrix by its size, mirroring the presets in
+// determine-matrix.sh: MINIMAL (Linux only) and FULL (Linux + macOS ARM +
+// Windows). Two platforms show as reduced.
 function describeMatrix(buildplat) {
   const n = buildplat.length;
   let preset;

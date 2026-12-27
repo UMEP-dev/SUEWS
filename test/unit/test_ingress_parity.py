@@ -664,6 +664,31 @@ def test_the_note_of_a_parameter_that_is_gone_goes_with_it(tmp_path):
     assert "chosen by the survey" not in published
 
 
+@pytest.mark.parametrize("first", ["name", "model", "sites", "schema_version"])
+def test_a_byte_order_mark_does_not_become_part_of_the_first_key(tmp_path, first):
+    """Adding a heading must leave a correctable file, including its first key."""
+    config = sample_with({"model.physics.stability": ...})
+    data = {first: config.pop(first), **config}
+    data["description"] = "An embedded mark: HERE"
+    body = yaml.safe_dump(data, sort_keys=False).replace("HERE", "\ufeff")
+    original = ("\ufeff" + body).encode("utf-8")
+    source = tmp_path / "input.yml"
+    source.write_bytes(original)
+
+    report = validate_config(source, forcing="off", write_outputs=True)
+
+    assert [issue.yaml_path for issue in report.errors] == ["model.physics.stability"]
+    assert source.read_bytes() == original
+    updated = tmp_path / "updated_input.yml"
+    text = updated.read_text(encoding="utf-8")
+    expected = load_user_yaml(body)
+    expected["model"]["physics"]["stability"] = {"value": None}
+    assert load_user_yaml(text) == expected
+    filled = text.replace("stability:\n      value: null", "stability: CN98")
+    updated.write_text(filled, encoding="utf-8")
+    assert validate_config(updated, forcing="off").is_valid
+
+
 def test_the_heading_of_the_validator_is_written_once():
     text = "# Updated YAML\n# Written by the site team\n\nsites: [] # inline\n"
     once = engine.restamp_yaml_header(text)

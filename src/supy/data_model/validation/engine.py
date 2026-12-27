@@ -1142,7 +1142,9 @@ def _load_source_in_memory(
                 first_phase, path, str(exc), "FILE_READ_ERROR"
             )
         if text_out is not None:
-            text_out.append(text)
+            # The YAML reader consumes a leading byte order mark. If we put
+            # the report heading before it, it becomes part of the first key.
+            text_out.append(text.removeprefix("\ufeff"))
         try:
             loaded = load_user_yaml(text)
         except (yaml.YAMLError, ValueError) as exc:

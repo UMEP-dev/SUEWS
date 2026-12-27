@@ -16,6 +16,7 @@ import shutil
 from conftest import run_cli_command
 import pandas as pd
 import pytest
+import yaml
 
 from supy.cmd.SUEWS import SUEWS
 
@@ -296,6 +297,27 @@ sites:
         combined = result.stderr + result.stdout
         assert "suews convert -i" in combined
         assert "config.yml" in combined
+
+
+def test_yaml_run_reports_only_the_simulated_period(
+    cli_runner, short_sample_yaml_path, tmp_path
+):
+    """A single day of model steps uses only part of the January forcing."""
+    config = yaml.safe_load(short_sample_yaml_path.read_text(encoding="utf-8"))
+    control = config["model"]["control"]
+    control.update(start_time="2012-01-02 00:05:00", end_time="2012-01-03 00:00:00")
+    forcing = control["forcing"]["file"]
+    forcing["value"] = str(short_sample_yaml_path.parent / forcing["value"])
+    path = tmp_path / "one_day.yml"
+    path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+
+    result = run_cli_command(cli_runner, SUEWS, [str(path)], check=True)
+
+    assert "Forcing period:\n2012-01-01 00:05:00 - 2012-02-01 00:00:00" in result.stdout
+    assert result.stdout.count("Simulation period:") == 1
+    assert (
+        "Simulation period:\n2012-01-02 00:05:00 - 2012-01-03 00:00:00" in result.stdout
+    )
 
 
 @pytest.mark.parametrize(

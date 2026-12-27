@@ -177,6 +177,15 @@ def _emit_cli_error(
         )
 
 
+def _show_simulation_period(results):
+    """Use the recorded period even when a streamed run returns no rows."""
+    actual = getattr(results, "metadata", {}).get("actual")
+    if actual:
+        start = actual["start"].replace("T", " ")
+        end = actual["end"].replace("T", " ")
+        click.echo(f"\nSimulation period:\n{start} - {end}")
+
+
 def _run_with_yaml(config_path):
     """Run SUEWS simulation using YAML configuration.
 
@@ -236,15 +245,14 @@ def _run_with_yaml(config_path):
             )
             sys.exit(1)
 
-        # Display simulation info
-        click.echo(f"\nSimulation period:")
+        # The loaded forcing can extend beyond the requested dates.
         idx_dt = sim.forcing.index
-        start, end = idx_dt.min(), idx_dt.max()
-        click.echo(f"{start} - {end}")
+        click.echo(f"\nForcing period:\n{idx_dt.min()} - {idx_dt.max()}")
 
         # Run simulation
         click.echo("\nRunning simulation ...")
         results = sim.run()
+        _show_simulation_period(results)
 
         # Save results
         click.echo("\nSaving results ...")

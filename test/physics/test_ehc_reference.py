@@ -81,7 +81,6 @@ def test_default_ehc_startup_matches_committed_reference(case):
 
 
 @pytest.mark.slow(reason="full-year evolution into compact summer and winter windows")
-@pytest.mark.timeout(600)
 @pytest.mark.parametrize(
     "case",
     [

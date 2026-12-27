@@ -38,7 +38,7 @@ pytestmark = [
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _HANDSHAKE_REQUEST_TIMEOUT = timedelta(seconds=30)
 # Ceiling on any single request in the concurrency tests below. It sits well
-# above the CLI cost on every CI host and well below pytest-timeout's 600 s,
+# above the CLI cost on every CI host and well below pytest-timeout's 900 s,
 # so a server that never answers fails here with an ``McpError`` naming the
 # request instead of running the lane into its job timeout, which is how the
 # scheduled Windows lane was lost for 20 nights (gh#1768).

@@ -69,12 +69,12 @@ def generate_json_schema(
         f"{SCHEMA_VERSIONS.get(version, '')}"
     )
 
-    # Add metadata
-    schema["$comment"] = {
+    # Draft 2020-12 requires $comment to be a string.
+    schema["$comment"] = json.dumps({
         "generator": "supy.util.schema_publisher",
         "suews_version": _get_suews_version(),
         "schema_version": version,
-    }
+    })
 
     if version in SCHEMA_VERSIONS and Version(version) < Version("2026.6.dev12"):
         _restore_historical_water_descriptions(schema["$defs"])

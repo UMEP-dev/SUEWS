@@ -313,9 +313,7 @@ many, do not use the run before you have found the cause:
   ``model.physics.ehc_surface_coupling: explicit``, try the default,
   ``implicit``. The results will differ somewhat, because implicit coupling
   also treats the indoor and deep-soil boundaries in another way (see
-  :ref:`outputs_ehc`). With explicit coupling and SPARTACUS-Surface radiation,
-  many of the warnings concern only ``Ts_Bldgs``, the temperature of the
-  building surface as a whole, on which no heat flux depends.
+  :ref:`outputs_ehc`).
 - **Starting temperatures.** With explicit coupling and SPARTACUS-Surface
   radiation, warnings in the first timesteps can come from roof and wall layers
   (``initial_states.roofs`` and ``initial_states.walls``) whose ``temperature``

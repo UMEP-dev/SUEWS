@@ -58,6 +58,8 @@ The step changes how the solution is reached, not the equations that are solved.
 The outer iteration stops when the surface temperature changes by no more than 0.05 K between passes and, over the same pass, :math:`(z-d)/L` has changed by less than 0.005 and the free-convection velocity (below) by less than 0.005 m |s^-1|.
 The temperature test uses the change before damping; with explicit EHC coupling it uses the change that a step of 30 % would give, so that a smaller step does not pass for a smaller error.
 EHC with its default implicit coupling uses a tighter temperature limit of 0.01 K and also requires the heat balance of each solved surface to close to within 1 W |m^-2|; explicit coupling requires 5 W |m^-2|.
+With SPARTACUS-Surface radiation, the roofs and walls stand for the building in this heat balance test; the temperature test covers the building surface as a whole as well.
+With explicit coupling, the heat balance of the building surface as a whole must also close where a heat flux depends on its temperature: with the snow module enabled, and where buildings cover the whole site.
 The temperature test alone can pass while the relaxed stability is still moving, which leaves :math:`r_a` alternating from one timestep to the next.
 The iteration also goes on while the solved :math:`\zeta^{*}_n` and the relaxed :math:`\zeta_n` have opposite signs and :math:`\zeta^{*}_n` differs from :math:`\zeta_{n-1}` by more than 0.01, because the resistance would then belong to the wrong side of neutral for the heat flux.
 A timestep that reaches the limit of 59 passes without meeting all tests carries the warning that its surface temperature iteration did not converge; see :ref:`troubleshooting_not_converged`.

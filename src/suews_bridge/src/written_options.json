@@ -26,7 +26,7 @@
     "1003": "{spartacus: {ldown: air}}"
    },
    "refused": {},
-   "valid_names": "['forcing', 'ldown_air', 'ldown_air_surface', 'ldown_air_zenith', 'ldown_cloud', 'ldown_cloud_surface', 'ldown_cloud_zenith', 'ldown_observed', 'ldown_ss_air', 'ldown_ss_cloud', 'ldown_ss_observed', 'ldown_surface', 'ldown_zenith', 'observed']",
+   "valid_names": "`observed`, `{narp: {ldown: observed}}`, `{narp: {ldown: cloud}}`, `{narp: {ldown: air}}`, `{narp: {ldown: observed, variant: surface}}`, `{narp: {ldown: cloud, variant: surface}}`, `{narp: {ldown: air, variant: surface}}`, `{narp: {ldown: observed, variant: zenith}}`, `{narp: {ldown: cloud, variant: zenith}}`, `{narp: {ldown: air, variant: zenith}}`, `{spartacus: {ldown: observed}}`, `{spartacus: {ldown: cloud}}`, `{spartacus: {ldown: air}}`",
    "families": {
     "forcing": [
      0

@@ -61,7 +61,7 @@ def _option(field: str, aliases: dict[str, str]) -> dict:
             str(code): _loader_message(field, code)
             for code in sorted({*refused, *UNNAMED_CODES.get(field, ())})
         },
-        "valid_names": str(families._valid_names(field)),
+        "valid_names": families._valid_names(field),
         "families": {
             family: sorted(codes)
             for family, codes in PHYSICS_FAMILIES.get(field, {}).items()

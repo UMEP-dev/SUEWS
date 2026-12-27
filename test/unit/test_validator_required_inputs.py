@@ -915,7 +915,7 @@ def test_the_message_for_a_null_season_says_what_reads_it():
     report = validate_config(sample_with({f"{SITE}.{path}": None}), forcing="off")
     assert [issue.message for issue in report.errors] == [
         f"sites[0] (KCL): {path} needs numbers for a1, a2, a3 "
-        "when storage heat method 1 reads it"
+        "when model.physics.storage_heat: ohm reads it"
     ]
 
 

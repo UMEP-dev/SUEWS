@@ -37,7 +37,7 @@ REFUSED = {
         {**SPARTACUS, **EHC},
         {f"{PHYSICS}.storage_heat": "observed"},
         "option_dependencies",
-        "StorageHeatMethod=0",
+        "storage_heat: observed",
     ),
     "STEBBS heat without STEBBS storage heat": (
         {f"{PHYSICS}.stebbs.enabled": True, **SPARTACUS, **EHC},
@@ -117,6 +117,28 @@ def test_report_loader_and_handoff_refuse_with_the_words_of_one_rule(name):
     with pytest.raises(ValueError) as refused:
         config.validate_for_engine()
     assert words in str(refused.value)
+
+
+@pytest.mark.parametrize(
+    ("schemes", "field", "value", "choice"),
+    [
+        (
+            {f"{PHYSICS}.storage_heat": "dyohm"},
+            "bldgs.thermal_layers.dz",
+            [0.1, None],
+            "dyohm",
+        ),
+        ({}, "paved.ohm_coef", None, "ohm"),
+        (EHC, "paved.thermal_layers", ..., "ehc"),
+    ],
+)
+def test_storage_input_errors_name_the_yaml_choice(schemes, field, value, choice):
+    data = sample_with({**schemes, f"{SITE}.land_cover.{field}": value})
+    report = validate_config(data, mode="public", forcing="off", science_fixes="suggest")
+    messages = "\n".join(e.message for e in report.errors if field in e.message)
+    assert f"model.physics.storage_heat: {choice} " in messages
+    assert "storage_heat_method" not in messages
+    assert "storage heat method" not in messages
 
 
 @pytest.mark.parametrize(

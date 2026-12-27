@@ -27,6 +27,7 @@ from .physics_families import (
     STEBBS_PUBLIC_KEY_ALIASES,
     UNNAMED_CODES,
     coerce_nested_to_flat,
+    public_model_physics_key,
 )
 from .physics_orthogonal import (
     _EMISSIONS_ANTHROPOGENIC_OFFSETS,
@@ -183,6 +184,12 @@ def _flow(value: Any) -> str:
 def option_text(field: str, code: int) -> str:
     """Return the written form of an option on one line, as YAML."""
     return _flow(WRITTEN_FORMS[field][code])
+
+
+def model_physics_setting(field: str, code: int) -> str:
+    """Pair the public field path with its YAML value or an unknown code."""
+    value = option_text(field, code) if code in WRITTEN_FORMS[field] else str(code)
+    return f"model.physics.{public_model_physics_key(field)}: {value}"
 
 
 def _fields_of(block: Mapping, names, aliases: Mapping[str, str]):

@@ -3,7 +3,8 @@
 import pytest
 import yaml
 
-from supy.data_model.core.model import ForcingControl, ModelControl
+from supy.data_model.core import forcing_validation
+from supy.data_model.core.model import ForcingControl, ModelControl, ModelPhysics
 from supy.data_model.validation.pipeline.structure_checks import validate_forcing_data
 
 pytestmark = [pytest.mark.unit, pytest.mark.contract("C-FORCING")]
@@ -96,7 +97,10 @@ def test_validate_forcing_columns_against_physics_raises_for_missing_ldown():
 
     physics = SimpleNamespace(net_radiation=SimpleNamespace(value=11))
     columns = {"iy", "id", "it", "imin", "Tair", "RH", "U", "pres", "kdown", "rain"}
-    with pytest.raises(ValueError, match=r"\bldown\b.*\bnet_radiation=11\b"):
+    with pytest.raises(
+        ValueError,
+        match=r"\bldown\b.*\bnet_radiation: {narp: {ldown: observed, variant: surface}}",
+    ):
         validate_forcing_columns_against_physics(columns, physics)
 
 
@@ -133,16 +137,13 @@ def test_validate_forcing_columns_against_physics_method_1_requires_ldown_not_fc
 
 def test_validate_forcing_columns_against_physics_unwraps_refvalue_enum():
     """YAML-shaped ModelPhysics values still trigger forcing requirements."""
-    from supy.data_model.core.forcing_validation import (
-        validate_forcing_columns_against_physics,
-    )
-    from supy.data_model.core.model import ModelPhysics
-
     physics = ModelPhysics(net_radiation={"value": 1})
     columns = {"iy", "id", "it", "imin", "Tair", "RH", "U", "pres", "kdown", "rain"}
 
-    with pytest.raises(ValueError, match=r"\bldown\b.*\bnet_radiation=1\b"):
-        validate_forcing_columns_against_physics(columns, physics)
+    with pytest.raises(
+        ValueError, match=r"\bldown\b.*\bnet_radiation: {narp: {ldown: observed}}"
+    ):
+        forcing_validation.validate_forcing_columns_against_physics(columns, physics)
 
 
 def test_validate_forcing_columns_against_physics_rejects_all_sentinel_data():
@@ -170,7 +171,9 @@ def test_validate_forcing_columns_against_physics_rejects_all_sentinel_data():
             "ldown": [-999.0],
         }
     )
-    with pytest.raises(ValueError, match=r"ldown.*valid data.*net_radiation=1"):
+    with pytest.raises(
+        ValueError, match=r"ldown.*valid data.*net_radiation: {narp: {ldown: observed}}"
+    ):
         validate_forcing_columns_against_physics(df, physics)
 
 
@@ -204,7 +207,7 @@ def test_partly_missing_observed_sm_names_rows_and_cause():
     with pytest.raises(ValueError) as caught:
         validate_forcing_columns_against_physics(df, SimpleNamespace(soil_moisture=1))
     message = str(caught.value)
-    assert "must contain valid data when soil_moisture=1" in message
+    assert "must contain valid data when model.physics.soil_moisture: observed" in message
     assert "11 of 14 row(s) missing, first 2012-01-01 00:05:00, last 2012-01-01 00:55:00" in message
     assert "never extrapolated" in message
     assert "at or after 2012-01-01 01:00:00" in message
@@ -242,7 +245,13 @@ def test_snow_requirement_uses_both_physics_selectors(
     forcing = pd.DataFrame({"snow": [-999.0], "qn": [100.0], "kdown": [100.0]})
 
     if must_fail:
-        with pytest.raises(ValueError, match=r"snow.*valid data"):
+        with pytest.raises(
+            ValueError,
+            match=(
+                r"snow.*valid data when model\.physics\.snow: enabled"
+                r" and model\.physics\.net_radiation: observed"
+            ),
+        ):
             validate_forcing_columns_against_physics(forcing, physics)
     else:
         validate_forcing_columns_against_physics(forcing, physics)
@@ -294,6 +303,16 @@ def test_validate_forcing_columns_accepts_full_per_vegetation_lai_with_bulk_miss
     validate_forcing_columns_against_physics(df, physics)
 
 
+def test_observed_lai_requires_a_forcing_source():
+    """The missing column error gives the public field path and its value."""
+    physics = ModelPhysics(leaf_area_index="observed")
+    with pytest.raises(
+        ValueError, match=r"'lai'.*required when model\.physics\.leaf_area_index: observed"
+    ) as error:
+        forcing_validation.validate_forcing_columns_against_physics({"kdown"}, physics)
+    assert "laimethod" not in str(error.value)
+
+
 def test_validate_forcing_columns_rejects_invalid_effective_per_vegetation_lai():
     """Any invalid effective LAI source must fail under laimethod=0."""
     import pandas as pd
@@ -313,7 +332,7 @@ def test_validate_forcing_columns_rejects_invalid_effective_per_vegetation_lai()
         }
     )
 
-    with pytest.raises(ValueError, match=r"lai.*valid data.*laimethod=0"):
+    with pytest.raises(ValueError, match=r"lai.*valid data.*leaf_area_index: observed"):
         validate_forcing_columns_against_physics(df, physics)
 
 
@@ -334,7 +353,7 @@ def test_validate_forcing_columns_rejects_partial_lai_with_invalid_fallback():
         }
     )
 
-    with pytest.raises(ValueError, match=r"lai.*valid data.*laimethod=0"):
+    with pytest.raises(ValueError, match=r"lai.*valid data.*leaf_area_index: observed"):
         validate_forcing_columns_against_physics(df, physics)
 
 
@@ -391,7 +410,7 @@ def test_validate_forcing_columns_rejects_missing_wuh():
     physics = SimpleNamespace(water_use=1)
     df = pd.DataFrame({"kdown": [100.0, 120.0]})
 
-    with pytest.raises(ValueError, match=r"wuh.*required.*water_use=1"):
+    with pytest.raises(ValueError, match=r"wuh.*required.*water_use: observed"):
         validate_forcing_columns_against_physics(df, physics)
 
 
@@ -407,7 +426,7 @@ def test_validate_forcing_columns_rejects_all_sentinel_wuh():
     physics = SimpleNamespace(water_use=1)
     df = pd.DataFrame({"wuh": [-999.0, -999.0]})
 
-    with pytest.raises(ValueError, match=r"wuh.*valid data.*water_use=1"):
+    with pytest.raises(ValueError, match=r"wuh.*valid data.*water_use: observed"):
         validate_forcing_columns_against_physics(df, physics)
 
 
@@ -434,7 +453,7 @@ def test_validate_forcing_columns_rejects_invalid_per_surface_wuh():
         }
     )
 
-    with pytest.raises(ValueError, match=r"wuh.*valid data.*water_use=1"):
+    with pytest.raises(ValueError, match=r"wuh.*valid data.*water_use: observed"):
         validate_forcing_columns_against_physics(df, physics)
 
 

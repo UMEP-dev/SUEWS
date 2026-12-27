@@ -14,6 +14,7 @@ from dataclasses import dataclass
 import math
 from typing import Any
 
+from ...core.physics_written import model_physics_setting
 from ...output.contract import PROVISIONAL_OUTPUT_GROUPS
 from .spartacus_ehc_kernels import LayerSite, defaults_note
 from .typed_view import SiteView
@@ -424,9 +425,10 @@ def check_observed_ldown_sample_forcing(
 ) -> str | None:
     """Flag sample filenames when the radiation method needs observed Ldown."""
     if net_radiation == 1 and "forcing.txt" in str(forcing_file).lower():
+        setting = model_physics_setting("net_radiation", net_radiation)
         return (
-            "NetRadiationMethod is set to 1 (using observed Ldown) with what "
-            f"appears to be a sample forcing file '{forcing_file}'. "
+            f"The setting {setting} requires observed Ldown, but "
+            f"'{forcing_file}' appears to be a sample forcing file. "
             "Sample forcing files typically lack observed Ldown data. "
             "If this is sample data, use net_radiation: {narp: {ldown: air}}. "
             "If this is real data with Ldown, consider renaming the file to avoid this warning."

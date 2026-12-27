@@ -499,7 +499,7 @@ def validate_storageheatmethod_dependencies(
                     parameter="storageheatmethod-stebbsmethod",
                     path="model.physics.stebbs.enabled",
                     message=(
-                        "StorageHeatMethod=7 uses STEBBS storage heat and "
+                        "model.physics.storage_heat: stebbs uses STEBBS storage heat and "
                         "requires STEBBS to be enabled."
                     ),
                     suggested_value="Set model.physics.stebbs.enabled=true.",

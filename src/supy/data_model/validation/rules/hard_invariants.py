@@ -171,11 +171,14 @@ def check_spartacus_storage_heat(
     if net_radiation_code not in SPARTACUS_METHODS or storage_heat_code is None:
         return []
 
+    from ...core.physics_written import model_physics_setting  # ruff: ignore[import-outside-top-level]
+
     violations: list[InvariantViolation] = []
+    setting = model_physics_setting("storage_heat", storage_heat_code)
 
     if storage_heat_code == SPARTACUS_OBSERVED_STORAGE_METHOD:
         msg = (
-            "Observed storage heat fluxes (StorageHeatMethod=0) are "
+            f"Observed storage heat fluxes ({setting}) are "
             "not supported with SPARTACUS."
         )
         violations.append(
@@ -198,7 +201,7 @@ def check_spartacus_storage_heat(
 
     if storage_heat_code not in SPARTACUS_BUILDING_STORAGE_METHODS:
         msg = (
-            f"StorageHeatMethod={storage_heat_code} is not supported "
+            f"{setting} is not supported "
             "with SPARTACUS when buildings are present "
             "(land_cover.bldgs.sfr > 0 at a site): SPARTACUS needs a "
             "storage heat method that resolves roof and wall facets."
@@ -1453,14 +1456,16 @@ def check_dyohm_ratio(storage_heat_code, lambda_c, site_name, site_index):
     prefix = f"sites[{site_index}]." if site_index is not None else ""
     violations: list[InvariantViolation] = []
     if not _is_finite_real_number(lambda_c):
+        from ...core.physics_written import model_physics_setting  # ruff: ignore[import-outside-top-level]
+
+        setting = model_physics_setting("storage_heat", storage_heat_code)
         violations.append(
             InvariantViolation(
                 code=scalar_value_code(lambda_c, "properties.lambda_c"),
                 category="PHYSICS",
                 parameter=f"{prefix}properties.lambda_c",
                 message=(
-                    f"{site_name}: storage_heat_method {storage_heat_code} "
-                    "(DyOHM building) selected -> "
+                    f"{site_name}: {setting} selected -> "
                     "properties.lambda_c must be set and non-null"
                 ),
             )
@@ -1473,6 +1478,9 @@ def check_dyohm_layers(
     required_arrays=DYOHM_BUILDING_LAYERS_REQUIRED,
 ):
     """Check the thermal arrays independently of the building area ratio."""
+    from ...core.physics_written import model_physics_setting  # ruff: ignore[import-outside-top-level]
+
+    setting = model_physics_setting("storage_heat", storage_heat_code)
     prefix = f"sites[{site_index}]." if site_index is not None else ""
     violations: list[InvariantViolation] = []
     if bldgs_present is False:
@@ -1482,8 +1490,7 @@ def check_dyohm_layers(
                 category="PHYSICS",
                 parameter=f"{prefix}properties.land_cover.bldgs",
                 message=(
-                    f"{site_name}: storage_heat_method {storage_heat_code} "
-                    "(building DyOHM) selected -> missing "
+                    f"{site_name}: {setting} selected -> missing "
                     "properties.land_cover.bldgs"
                 ),
             )
@@ -1504,8 +1511,7 @@ def check_dyohm_layers(
                         f"{prefix}properties.land_cover.bldgs.thermal_layers.{arr}"
                     ),
                     message=(
-                        f"{site_name}: storage_heat_method "
-                        f"{storage_heat_code} selected -> "
+                        f"{site_name}: {setting} selected -> "
                         "properties.land_cover.bldgs.thermal_layers."
                         f"{arr} must be a non-empty list of finite numeric "
                         "values (no nulls, NaN, or infinities)"
@@ -1531,6 +1537,9 @@ def check_dyohm_lambda_c_positive(
     """
     if not _is_finite_real_number(lambda_c) or float(lambda_c) > 0.0:
         return []
+    from ...core.physics_written import model_physics_setting  # ruff: ignore[import-outside-top-level]
+
+    setting = model_physics_setting("storage_heat", storage_heat_code)
     prefix = f"sites[{site_index}]." if site_index is not None else ""
     return [
         InvariantViolation(
@@ -1540,7 +1549,7 @@ def check_dyohm_lambda_c_positive(
             message=(
                 f"{site_label}: properties.lambda_c "
                 f"({lambda_c!r}) must be greater than 0 when DyOHM "
-                f"storage heat (storage_heat {storage_heat_code}) computes "
+                f"storage heat ({setting}) computes "
                 "building coefficients"
             ),
             suggested_value=(

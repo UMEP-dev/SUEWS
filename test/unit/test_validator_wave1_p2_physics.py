@@ -130,7 +130,7 @@ def test_dyohm_kernel_reports_missing_bldgs() -> None:
         6, bldgs_present=False, thermal_layers=None, site_name="S", site_index=None
     )
     assert [v.message for v in violations] == [
-        "S: storage_heat_method 6 (building DyOHM) selected -> missing "
+        "S: model.physics.storage_heat: dyohm selected -> missing "
         "properties.land_cover.bldgs"
     ]
 
@@ -151,7 +151,7 @@ def test_dyohm_kernel_reports_non_finite_layer(bad) -> None:
 def test_dyohm_kernel_reports_unset_lambda_c(lambda_c) -> None:
     violations = check_dyohm_ratio(6, lambda_c, "S", None)
     assert [v.message for v in violations] == [
-        "S: storage_heat_method 6 (DyOHM building) selected -> "
+        "S: model.physics.storage_heat: dyohm selected -> "
         "properties.lambda_c must be set and non-null"
     ]
 
@@ -162,8 +162,8 @@ def test_dyohm_kernel_lambda_c_positive() -> None:
     (violation,) = check_dyohm_lambda_c_positive(8, 0.0, site_label=label, site_index=0)
     assert violation.message == (
         "sites[0] (KCL, gridiv=1): properties.lambda_c (0.0) must be greater "
-        "than 0 when DyOHM storage heat (storage_heat 8) computes building "
-        "coefficients"
+        "than 0 when DyOHM storage heat (model.physics.storage_heat: "
+        "dyohm_building) computes building coefficients"
     )
     assert violation.parameter == "sites[0].properties.lambda_c"
     assert check_dyohm_lambda_c_positive(8, 1.1, site_label=label) == []
@@ -287,7 +287,7 @@ def test_dyohm_lambda_c_adapter_matches_rule_and_report_carries_it_once() -> Non
         SUEWSConfig(**data).validate_for_engine()
     expected = (
         "properties.lambda_c (0.0) must be greater than 0 when DyOHM storage heat "
-        "(storage_heat 6) computes building coefficients"
+        "(model.physics.storage_heat: dyohm) computes building coefficients"
     )
     assert expected in str(excinfo.value)
 
@@ -315,9 +315,9 @@ def test_dyohm_inputs_adapter_and_rule_agree_on_omitted_layer() -> None:
         i.message for i in report.issues if i.rule_id == "dyohm_storage_inputs"
     ]
     assert rule_hits == [
-        "KCL: storage_heat_method 6 selected -> properties.land_cover.bldgs."
-        "thermal_layers.dz must be a non-empty list of finite numeric values "
-        "(no nulls, NaN, or infinities)"
+        "KCL: model.physics.storage_heat: dyohm selected -> "
+        "properties.land_cover.bldgs.thermal_layers.dz must be a non-empty list "
+        "of finite numeric values (no nulls, NaN, or infinities)"
     ]
     assert any(line.startswith(rule_hits[0]) for line in model_lines), model_lines
 

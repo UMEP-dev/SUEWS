@@ -90,6 +90,29 @@ def test_suews_validate_command_reaches_run_ready_with_real_backend(
     assert envelope["data"]["verdict"] == "run_ready"
 
 
+@pytest.mark.parametrize("existing", [False, True], ids=["absent", "existing"])
+def test_validate_config_leaves_files_unchanged_with_debug_logging(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    existing: bool,
+) -> None:
+    """Resampling hourly forcing during validation must not create or overwrite files."""
+    monkeypatch.chdir(tmp_path)
+    cfg_path = _copy_sample_case(tmp_path)
+    if existing:
+        (tmp_path / "data_met_raw.pkl").write_bytes(b"keep")
+    before = {path: path.read_bytes() for path in tmp_path.iterdir()}
+
+    with caplog.at_level("DEBUG", logger="SuPy"):
+        report = supy.validate_config(cfg_path, forcing="on")
+
+    assert report.verdict == "run_ready", report.errors
+    assert set(tmp_path.iterdir()) == before.keys()
+    for path, contents in before.items():
+        assert path.read_bytes() == contents, path.name
+
+
 def test_simulation_check_readiness_two_level_and_period_guards(
     tmp_path: Path,
 ) -> None:

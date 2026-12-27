@@ -142,7 +142,8 @@ with the layers that they are built of. The number of layers is free. They run
 from outside to inside, as in ``thermal_layers``, but each layer is an entry of
 its own with its thickness [m], conductivity [W |m^-1| |K^-1|], density
 [kg |m^-3|] and specific heat capacity [J |kg^-1| |K^-1|]. ``insulation: true``
-marks the insulation layer, if there is one:
+marks the insulation layer. At most one layer of a wall or roof can have it, and
+EHC does not use the mark:
 
 .. code-block:: yaml
 
@@ -180,15 +181,19 @@ buildings from the block:
   ``vertical_layers`` takes its layers from ``roof`` and ``wall``. Where the
   construction differs with height, give ``roof_by_height`` and
   ``wall_by_height`` instead, with one list of layers for each vertical layer.
-  The ``thermal_layers`` of these roofs and walls can then be left out.
+  The ``thermal_layers`` of these roofs and walls can then be left out. If the
+  block describes only the walls or only the roof, the others keep their own
+  ``thermal_layers``.
   ``land_cover.bldgs.thermal_layers`` is still required, although the
   calculation does not use it.
-- **With any other radiation method**, the slab of the buildings is derived from
+- **With any other radiation method**, the five layers of ``land_cover.bldgs``,
+  which stand for the whole building in the plan-area slab, are derived from
   ``wall`` and ``roof`` together, and ``land_cover.bldgs.thermal_layers`` can be
   left out. The wall counts ``area_wall_external / area_footprint`` times, so
-  give both areas. If the block gives only one of ``wall`` and ``roof``, the slab
-  still comes from ``land_cover.bldgs.thermal_layers``, and the validator names
-  what is missing.
+  give both areas. If the block gives only one of ``wall`` and ``roof``,
+  ``land_cover.bldgs.thermal_layers`` is still used, and the validator names what
+  is missing. ``roof_by_height`` and ``wall_by_height`` are not used here. A site
+  without buildings still needs ``land_cover.bldgs.thermal_layers``.
 
 Values in ``thermal_layers`` that differ from the derived ones are not used, and
 the validator warns about them. The rulebook describes the checks and how the
@@ -198,14 +203,16 @@ five layers are derived: :ref:`validation-rule-building-envelope-layers`,
 
 .. note::
 
-   A building slab derived from the envelope includes the walls, so it stores
-   more heat than a slab without them. In a test with the sample configuration
-   (NARP radiation, 25 June to 20 July 2012) and a wall area about twice the
-   footprint, the peak of the mean daily cycle of storage heat rose from 73 to
-   148 W |m^-2|.
+   Using the block can change the results a lot. In a test with the sample
+   configuration (``storage_heat: ehc``, NARP radiation, 25 June to 20 July 2012),
+   the building layers of the sample were replaced by layers derived from an
+   envelope with a wall area about twice the footprint. The peak of the mean daily
+   cycle of storage heat rose from 73 to 148 W |m^-2|. Part of the rise comes from
+   the walls, which the layers of the sample do not include, and part from the
+   different construction and thickness of the layers.
 
 The other storage-heat methods do not read the block yet. The validator warns if
-no chosen method reads it.
+no chosen method reads it (:ref:`validation-rule-building-envelope-unused`).
 
 When thermal properties affect the calculation
 ----------------------------------------------

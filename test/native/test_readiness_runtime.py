@@ -659,6 +659,24 @@ def test_single_file_and_singleton_list_resampled_forcing_validated(
     assert rep_ok.verdict == "run_ready"
 
 
+@pytest.mark.parametrize("name", ["met[1].txt", "WESTMINSTER.txt"])
+def test_readiness_accepts_explicit_forcing_names(
+    tmp_path: Path, short_sample_yaml_path: Path, name: str
+) -> None:
+    """Neither file would be discovered by the wildcard reader."""
+    config = yaml.safe_load(short_sample_yaml_path.read_text(encoding="utf-8"))
+    entry = config["model"]["control"]["forcing"]["file"]
+    source = short_sample_yaml_path.with_name(entry["value"])
+    (tmp_path / name).write_bytes(source.read_bytes())
+    entry["value"] = name
+    path = tmp_path / "config.yml"
+    path.write_text(yaml.safe_dump(config), encoding="utf-8")
+
+    report = supy.validate_config(path, forcing="on")
+    assert report.verdict == "run_ready", report.errors
+    assert SUEWSSimulation(path).forcing is not None
+
+
 def test_forcing_txt_filename_consistent_across_validate_and_simulation(
     tmp_path: Path,
 ) -> None:

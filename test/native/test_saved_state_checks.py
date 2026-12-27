@@ -738,6 +738,42 @@ def test_configured_starting_values_are_not_judged_beside_an_unfit_state(
     assert list(_errors(_config(change), state, mode="dev")) == [None]
 
 
+def test_run_names_the_saved_value_that_held_back_two_checks(sample_state, tmp_path):
+    """The file has a valid porosity. It cannot replace the missing saved one."""
+    path = tmp_path / "second.yml"
+    path.write_text(yaml.safe_dump(_config(_trees(0.2, 25.0))), encoding="utf-8")
+    checkpoint = _state(sample_state, {"porosity": math.nan})
+    simulation = SUEWSSimulation.from_checkpoint(str(path), checkpoint)
+    simulation.update_forcing(FORCING)
+    field = "sites[0].initial_states.dectr.porosity_id"
+    clear_simulation_validation_cache()
+    messages = []
+    for _ in range(2):
+        with pytest.raises(ValueError) as exc:
+            simulation.run(
+                start_date="2012-01-02 01:05:00", end_date="2012-01-02 02:00:00"
+            )
+        messages.append(str(exc.value))
+    assert messages[0] == messages[1]
+    message = messages[0]
+    assert "saved state" in message
+    assert message.count(field) == 1
+    assert "forcing_height_above_computed_roughness" in message
+    assert "macdonald_roughness_length" in message
+
+
+def test_a_missing_saved_value_names_only_its_own_site(sample_state, tmp_path):
+    path = tmp_path / "two.yml"
+    site = _trees(0.2, 25.0)
+    path.write_text(yaml.safe_dump(_config(site, site)), encoding="utf-8")
+    config = SUEWSSimulation(str(path)).config
+    checkpoint = _state(sample_state, {"porosity": 0.2}, {"porosity": math.nan})
+    with pytest.raises(ValueError) as exc:
+        validate_simulation_config_catalogue(config, checkpoint=checkpoint)
+    assert "sites[1].initial_states.dectr.porosity_id" in str(exc.value)
+    assert "sites[0]" not in str(exc.value)
+
+
 def test_run_names_the_reason_an_unfit_state_is_refused(sample_state, tmp_path):
     path = tmp_path / "second.yml"
     path.write_text(yaml.safe_dump(_config(_trees(0.2, 17.2))), encoding="utf-8")

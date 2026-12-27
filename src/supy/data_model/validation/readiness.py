@@ -46,7 +46,7 @@ from .pipeline.report_schema import (
     ValidationReport,
 )
 from .problem_codes import FIELD_MISSING, PARSE_FAILURE_CODES
-from .saved_state import SavedStates, read_saved_states
+from .saved_state import SavedStates, read_saved_states, saved_field
 
 if TYPE_CHECKING:
     from ...suews_sim import SUEWSSimulation
@@ -1851,6 +1851,31 @@ def _format_blocking_issue(issue: Issue) -> str:
     return f"[{label}] {issue.message}"
 
 
+def _blocked_inputs(
+    report: ValidationReport, saved_states: SavedStates | None
+) -> list[str]:
+    """Name each input that held back checks when no finding explains the refusal."""
+    checks: dict[str, list[str]] = {}
+    for record in report.rule_evaluations:
+        if record["status"] == "blocked":
+            for path in record.get("blocked_by", ()):
+                checks.setdefault(path, []).append(record["rule_id"])
+
+    lines = []
+    for path, rules in checks.items():
+        source = ""
+        found = saved_field(path)
+        if saved_states and found:
+            surface, field = found
+            if all(
+                field in (state.get(surface, {}) if surface else state)
+                for state in saved_states.values()
+            ):
+                source = " (from the saved state)"
+        lines.append(f"{path}{source} held back {', '.join(rules)}")
+    return lines
+
+
 def _format_run_refusal(verdict: str, blocking_lines: Sequence[str]) -> str:
     count = len(blocking_lines)
     shown = list(blocking_lines[:10])
@@ -2133,7 +2158,9 @@ def validate_simulation_config_catalogue(
                     + ", ".join(report.incomplete_rules)
                 ]
             else:
-                lines = [f"validation verdict: {verdict}"]
+                lines = _blocked_inputs(report, saved_states) or [
+                    f"validation verdict: {verdict}"
+                ]
         blocking_lines = tuple(lines)
 
     if cache_key is not None and verdict != "incomplete":

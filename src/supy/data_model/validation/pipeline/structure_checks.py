@@ -3,7 +3,9 @@ from ...core.field_names import (
     legacy_soil_selectors as _legacy_soil_selectors,
 )
 from supy.data_model.core.field_names import fold_targets
-from collections.abc import Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from copy import deepcopy
 import io
 from pathlib import Path
@@ -1567,28 +1569,64 @@ def _control_tstep(control: dict) -> int | None:
     return tstep if tstep is not None and tstep > 0 else None
 
 
-def _load_forcing_index(forcing_file_path, yaml_dir: Path, tstep: int | None):
-    """Load the forcing as ``SUEWSSimulation`` does and return its time index.
+_ForcingKey = tuple[Path | tuple[Path, ...], int | None]
+_FORCING_FRAMES: ContextVar[dict[_ForcingKey, pd.DataFrame] | None] = ContextVar(
+    "supy_validation_forcing", default=None
+)
 
-    ``forcing_file_path`` is one path or a list of paths, already unwrapped
-    from any RefValue; relative paths resolve against ``yaml_dir``. Without a
-    ``tstep`` the rows stay as they are in the files.
+
+@contextmanager
+def _share_forcing_frames() -> Generator[None, None, None]:
+    """Give each validation, including a re-entrant call, its own frames."""
+    token = _FORCING_FRAMES.set({})
+    try:
+        yield
+    finally:
+        _FORCING_FRAMES.reset(token)
+
+
+def _load_forcing_frame(
+    forcing_file_path: str | Path | list[str | Path],
+    yaml_dir: Path,
+    tstep: int | None,
+) -> pd.DataFrame:
+    """Prepare forcing as ``SUEWSSimulation`` does. Treat the result as read-only.
+
+    Resolve unwrapped paths relative to the YAML file. A single path and
+    a list containing it use different loaders. Only successful preparations
+    are shared, and only within one validation. Without a ``tstep`` the rows
+    stay as in the files.
     """
     from supy.suews_sim import SUEWSSimulation
 
-    def _resolve(item) -> Path:
+    def _resolve(item: str | Path) -> Path:
         path = Path(item).expanduser()
         return path if path.is_absolute() else yaml_dir / path
 
-    if isinstance(forcing_file_path, list):
+    paths = (
+        tuple(_resolve(item) for item in forcing_file_path)
+        if isinstance(forcing_file_path, list)
+        else _resolve(forcing_file_path)
+    )
+    key = (paths, tstep)
+    frames = _FORCING_FRAMES.get()
+    if frames is not None and key in frames:
+        return frames[key]
+
+    if isinstance(paths, tuple):
         df_forcing = SUEWSSimulation._load_forcing_from_list(
-            [_resolve(item) for item in forcing_file_path], tstep_mod=tstep
+            list(paths), tstep_mod=tstep
         )
     else:
-        df_forcing = SUEWSSimulation._load_forcing_file(
-            _resolve(forcing_file_path), tstep_mod=tstep
-        )
-    return df_forcing.index
+        df_forcing = SUEWSSimulation._load_forcing_file(paths, tstep_mod=tstep)
+    if frames is not None:
+        frames[key] = df_forcing
+    return df_forcing
+
+
+def _load_forcing_index(forcing_file_path, yaml_dir: Path, tstep: int | None):
+    """Return the time index of the prepared forcing."""
+    return _load_forcing_frame(forcing_file_path, yaml_dir, tstep).index
 
 
 def forcing_date_bounds(

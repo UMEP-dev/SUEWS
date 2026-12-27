@@ -17,6 +17,7 @@ import yaml
 import supy
 from supy import SUEWSSimulation
 from supy.cmd.suews_cli import cli
+import supy.suews_sim
 
 pytestmark = [
     pytest.mark.native,
@@ -556,6 +557,107 @@ def test_check_readiness_matches_run_for_omitted_storage_heat_default(
     assert rep_null.verdict == "cannot_run"
     with pytest.raises(ValueError):
         sim_null.run(n_jobs=1)
+
+
+@pytest.fixture
+def two_day_forcing_case(write_cli_sample) -> tuple[Path, Path]:
+    """Match the sample's requested period to two days of hourly observations."""
+    path = write_cli_sample(forcing_days=2).resolve()
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    control = data["model"]["control"]
+    control["end_time"] = "2012-01-02"
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    return path, path.with_name(control["forcing"]["file"]["value"])
+
+
+@pytest.fixture
+def forcing_preparations(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Path, int]]:
+    """Record each named file and timestep while running the real preparation."""
+    prepared = []
+    read = supy.suews_sim._read_exact_forcing_file
+
+    def record(path, **kwargs):
+        prepared.append((path, kwargs["tstep_mod"]))
+        return read(path, **kwargs)
+
+    monkeypatch.setattr(supy.suews_sim, "_read_exact_forcing_file", record)
+    return prepared
+
+
+@pytest.mark.parametrize("split", [False, True], ids=["single", "ordered-list"])
+@pytest.mark.parametrize(
+    "omit",
+    [(), ("start_time",), ("start_time", "end_time")],
+    ids=["both-bounds", "end-only", "no-bounds"],
+)
+def test_validate_config_prepares_forcing_once(
+    two_day_forcing_case, forcing_preparations, split, omit
+) -> None:
+    """Period coverage, inferred dates and readiness use the same ordered files."""
+    path, first = two_day_forcing_case
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    control = data["model"]["control"]
+    expected = [(first, 300)]
+    if split:
+        second = first.with_name("A[2].txt")  # sorts before the first file
+        header, *rows = first.read_text(encoding="utf-8").splitlines(keepends=True)
+        first.write_text(header + "".join(rows[:24]), encoding="utf-8")
+        second.write_text(header + "".join(rows[24:]), encoding="utf-8")
+        control["forcing"]["file"] = [first.name, second.name]
+        expected.append((second, 300))
+    for name in omit:
+        del control[name]
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+
+    report = supy.validate_config(path, mode="public", forcing="on")
+
+    assert report.verdict == "run_ready", report.errors
+    assert forcing_preparations == expected
+
+
+def test_validate_config_reuses_forcing_for_accept_then_reads_edits(
+    two_day_forcing_case, forcing_preparations
+) -> None:
+    """Accepting a suggestion shares the preparation only until validation ends."""
+    path, weather = two_day_forcing_case
+    suggestion = "sites[0].initial_states.paved"
+
+    report = supy.validate_config(path, mode="public", forcing="on", accept=[suggestion])
+    assert report.verdict == "run_ready", report.errors
+    assert [fix.yaml_path for fix in report.applied_fixes] == [suggestion]
+    assert forcing_preparations == [(weather, 300)]
+
+    # Removing the last observation leaves the requested period uncovered.
+    lines = weather.read_text(encoding="utf-8").splitlines(keepends=True)
+    weather.write_text("".join(lines[:-1]), encoding="utf-8")
+    edited = supy.validate_config(path, mode="public", forcing="on")
+    assert forcing_preparations == [(weather, 300), (weather, 300)]
+    assert edited.verdict == "cannot_run"
+    assert any(
+        issue.code == "forcing.invalid" and "does not cover" in issue.message
+        for issue in edited.errors
+    )
+
+
+def test_validate_config_reports_missing_raw_temperature(two_day_forcing_case) -> None:
+    """Report the original missing observation even if interpolation fills the gap."""
+    path, weather = two_day_forcing_case
+    lines = weather.read_text(encoding="utf-8").splitlines()
+    row = lines[2].split()
+    row[lines[0].split().index("Tair")] = "-999"
+    lines[2] = " ".join(row)
+    weather.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    report = supy.validate_config(path, mode="public", forcing="on")
+
+    assert report.verdict == "cannot_run"
+    assert any(
+        issue.code == "forcing.invalid"
+        and weather.name in issue.message
+        and "tair" in issue.message.lower()
+        and "line(s): [3]" in issue.message
+        for issue in report.errors
+    )
 
 
 def test_validate_config_forcing_rejects_conflicting_multifile_with_unset_bounds(

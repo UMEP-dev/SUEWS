@@ -597,6 +597,8 @@ def test_updated_document_for_a_link_can_be_checked_again(tmp_path, name):
     assert updated.parent == folder.resolve()
     if target.suffix.lower() in {".yml", ".yaml"}:
         assert updated.name == f"updated_{name}"
+    else:
+        assert updated.name == f"updated-{name}.yml"
     again, result = _full_command_json(updated, "--dry-run")
 
     assert again == 0, result
@@ -632,10 +634,13 @@ def test_linked_document_refused_on_a_later_run_loses_only_its_updated_yaml(tmp_
     ("target_name", "output_name"),
     [("site.yml", "updated_site.yml"), ("stored", "updated-stored.yml")],
 )
+@pytest.mark.parametrize("refused", [False, True])
 def test_the_updated_document_must_not_replace_the_input_link(
-    tmp_path, target_name, output_name
+    tmp_path, target_name, output_name, refused
 ):
     target = _sample_source(tmp_path).rename(tmp_path / target_name)
+    if refused:
+        target.write_text("schema_version: '9999.1'\n", encoding="utf-8")
     original = target.read_bytes()
     link = tmp_path / output_name
     try:
@@ -649,6 +654,8 @@ def test_the_updated_document_must_not_replace_the_input_link(
     assert result["data"]["updated_yaml"] is None
     assert result["data"]["verdict"] == "incomplete"
     assert link.is_symlink() and target.read_bytes() == original
+    assert not list(tmp_path.glob(".suews-validate-*"))
+    assert not list(tmp_path.glob("report_*"))
 
 
 def _assert_one_report_holds_the_failure(envelope, failure):

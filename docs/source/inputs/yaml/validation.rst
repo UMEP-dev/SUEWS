@@ -294,11 +294,12 @@ beside the input file:
 The names follow the input: ``updated_<file name>`` and
 ``report_<file stem>.txt`` / ``.json``.
 
-For a symbolic link the outputs go beside the file it points to, so relative
-forcing paths still work. If ``config.yml`` points to ``stored.txt``, the
-updated file is ``updated-stored.txt.yml``. You can pass that file to
-``suews validate`` again. If the output name is itself a link to the input,
-the write fails and the link stays in place.
+For a symbolic link the outputs take their names and directory from the file
+it points to, so relative forcing paths still work. If ``config.yml`` points to
+``stored.txt``, you get ``report_stored.txt``, ``report_stored.json`` and
+``updated-stored.txt.yml``. The added extension lets you pass the updated
+file to ``suews validate`` again. If the updated file name is itself a link
+to the input, the link stays in place and no files are written.
 
 Some failures leave files out:
 

@@ -248,7 +248,7 @@ def _yaml_paths(user_path: Path) -> tuple[Path, Path]:
         if input_name_error(user_path)
         else f"updated_{user_path.name}"
     )
-    if updated.is_symlink() and Path(os.path.realpath(updated)) == source:
+    if updated.is_symlink() and updated.exists() and updated.samefile(source):
         raise OSError(f"The output {updated} links to the input file.")
     return source, updated
 
@@ -265,7 +265,7 @@ def _write_outputs(
     """Write the outputs of *validation_report* beside *user_path*, once.
 
     Publishes ``report_<stem>.txt``, its JSON sidecar and, when *document*
-    is given, ``updated_<name>.yml``; a stale ``updated_<name>.yml`` is
+    is given, the updated YAML named by :func:`_yaml_paths`. A stale copy is
     removed when there is no document. The three files are replaced as one
     set: if any replacement fails, earlier files are restored. The phases
     of *document_phases* name the published YAML. :func:`publish` is the
@@ -273,12 +273,15 @@ def _write_outputs(
 
     Raises
     ------
+    OSError
+        If the output links back to the input or staging cannot start.
     ABCOutputError
-        If writing or publishing a file fails; ``evidence_dir`` names the
+        If writing or publishing a file fails. ``evidence_dir`` names the
         kept workspace.
     """
     from .renderers import render_text_report
 
+    resolved_input, final_yaml = _yaml_paths(user_path)
     final_report = user_path.parent / f"report_{user_path.stem}.txt"
     phases = validation_report.phases
     workspace = Path(
@@ -292,7 +295,6 @@ def _write_outputs(
     ]
     replacing = False
     try:
-        resolved_input, final_yaml = _yaml_paths(user_path)
         staged_yaml = workspace / final_yaml.name
         staged_report = workspace / final_report.name
         if document is not None:
@@ -558,7 +560,7 @@ def publish(report: ValidationReport) -> PublicationResult:
     suggestion the file does not have or that failed inside the validator
     publishes nothing, which is not a failure. A document the entry read
     and refused (an unsupported schema version, an alias that refers to
-    itself) gets its two reports, and an earlier ``updated_<name>.yml`` is
+    itself) gets its two reports, and an earlier updated YAML file is
     removed, so no earlier output is left beside a file it no longer
     describes.
 

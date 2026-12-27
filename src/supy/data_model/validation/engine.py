@@ -2686,8 +2686,8 @@ class ValidationEngine:
 
     Runs structural, scientific, and Pydantic model validation in memory by
     default with zero disk writes. Pass ``write_outputs=True`` with a file
-    path to run the transactional staged writer that publishes
-    ``updated_<name>.yml``, ``report_<stem>.txt``, and ``report_<stem>.json``.
+    path to write the updated YAML and both reports as one set. See
+    :func:`validate_config` for the file names.
     """
 
     def validate(
@@ -3517,9 +3517,8 @@ def validate_config(
     ``config_runnable`` readiness level (``forcing="off"``). Pass
     ``forcing="on"`` with a YAML file path (and optional ``checkpoint``) to
     evaluate full ``run_ready`` readiness (forcing, period, restart, and
-    backend). Set ``write_outputs=True`` (with a file path) to publish
-    ``updated_<name>.yml``, ``report_<stem>.txt``, and ``report_<stem>.json``
-    next to the config.
+    backend). Set ``write_outputs=True`` (with a file path) to write the
+    updated YAML and both reports next to the configuration.
 
     Parameters
     ----------
@@ -3553,12 +3552,14 @@ def validate_config(
         model) has reported a blocking error; the rest of that group still
         runs.
     write_outputs : bool, default False
-        When ``True`` (with a file path), also write ``updated_<name>.yml``,
+        When ``True`` (with a file path), also write ``updated_<file name>``,
         ``report_<stem>.txt`` and ``report_<stem>.json`` beside the
-        configuration, replacing earlier ones as one set. A file that
-        cannot be read as YAML, a run stopped by a policy and an error inside
-        the validator write nothing; a document refused at entry gets its two
-        reports, and an earlier ``updated_<name>.yml`` is removed.
+        configuration, replacing earlier ones as one set. For a symbolic
+        link, the names and directory follow the target. If its name lacks
+        a YAML extension the updated file is ``updated-<file name>.yml``.
+        A file that cannot be read as YAML, a run stopped by a policy and
+        an error inside the validator write nothing. A document refused at
+        entry gets its two reports and an earlier updated YAML file is removed.
     checkpoint : str, pathlib.Path, or SUEWSCheckpoint, optional
         Optional checkpoint to validate for restart readiness.
 

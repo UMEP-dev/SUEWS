@@ -25,6 +25,12 @@ pytestmark = [
 DEV11 = "2026.6.dev11"
 DEV12 = "2026.6.dev12"
 
+# The commands of the section on water routing in transition_guide.rst.
+# test_user_journey_inventory.py compares the four routes there with them.
+MIGRATE = "suews schema migrate {}"
+CONVERT = "suews convert -i site.yml -o site.migrated.yml --from 2026.6.dev11"
+VALIDATE = "suews validate --dry-run {} --format json"
+
 
 def _read(path):
     return yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -42,10 +48,18 @@ def _envelope(result):
     return data
 
 
+def _run(journey, workspace, command, *options):
+    return journey.run_cli([*command.split()[1:], *options], cwd=workspace)
+
+
+def _migrate(journey, workspace, path, *options):
+    command = MIGRATE.format(path.name)
+    return _run(journey, workspace, command, "--format", "json", *options)
+
+
 def _validate(journey, workspace, path):
     before = journey.snapshot(workspace)
-    args = ["validate", "--dry-run", path.name, "--format", "json"]
-    envelope = _envelope(journey.run_cli(args, cwd=workspace))
+    envelope = _envelope(_run(journey, workspace, VALIDATE.format(path.name)))
     result = envelope["data"]
     assert result["is_valid"] is True, envelope
     assert len(result["files"]) == 1, envelope
@@ -147,7 +161,7 @@ Path('site.yml').write_bytes(resource.read_bytes())
     assert result.returncode == 0, result.stdout + result.stderr
     source = migration_workspace / "site.yml"
     document = _read(source)
-    # The session preflight pins the sample and schema to the reviewed manifest.
+    # The session preflight compared the sample and the schema with the checkout.
     assert document["schema_version"] == journey.schema_version
     return source, document
 
@@ -162,12 +176,7 @@ def normalised_current(journey, migration_workspace, installed_sample):
     source, document = installed_sample
     output = source.with_suffix(".migrated.yml")
     before = journey.snapshot(migration_workspace)
-    envelope = _envelope(
-        journey.run_cli(
-            ["schema", "migrate", source.name, "--format", "json"],
-            cwd=migration_workspace,
-        )
-    )
+    envelope = _envelope(_migrate(journey, migration_workspace, source))
     assert envelope["data"]["target_version"] == journey.schema_version
     assert envelope["data"]["results"][0]["status"] in {"success", "needs_review"}, (
         envelope
@@ -207,17 +216,15 @@ class TestYamlMigrationJourneys:
         output = migration_workspace / "site.migrated.yml"
         _write(source, dev11_document)
         before = journey.snapshot(migration_workspace)
-        args = ["schema", "migrate", source.name, "--format", "json"]
-        if target is not None:
-            args += ["--target-version", target]
+        options = [] if target is None else ["--target-version", target]
 
         preview = _envelope(
-            journey.run_cli([*args, "--dry-run"], cwd=migration_workspace)
+            _migrate(journey, migration_workspace, source, *options, "--dry-run")
         )
         assert preview["data"]["results"][0]["status"] == "would_migrate", preview
         assert journey.snapshot(migration_workspace) == before
 
-        migrated = _envelope(journey.run_cli(args, cwd=migration_workspace))
+        migrated = _envelope(_migrate(journey, migration_workspace, source, *options))
         _assert_fresh_copy(before, journey.snapshot(migration_workspace), output.name)
         row = migrated["data"]["results"][0]
         # The guide explicitly allows "Needs review" after writing. The next
@@ -249,10 +256,7 @@ class TestYamlMigrationJourneys:
         _write(source, document)
         before = journey.snapshot(migration_workspace)
 
-        result = journey.run_cli(
-            ["convert", "-i", source.name, "-o", output.name, "--from", DEV11],
-            cwd=migration_workspace,
-        )
+        result = _run(journey, migration_workspace, CONVERT)
         assert result.returncode == 0, result.stdout + result.stderr
         _assert_fresh_copy(before, journey.snapshot(migration_workspace), output.name)
         actual = _read(output)
@@ -305,10 +309,7 @@ else:
             assert "to_soilstore" not in _routing(document, surface)
         _validate(journey, migration_workspace, source)
 
-        refused = journey.run_cli(
-            ["schema", "migrate", source.name, "--format", "json"],
-            cwd=migration_workspace,
-        )
+        refused = _migrate(journey, migration_workspace, source)
         assert refused.returncode != 0, refused.stdout + refused.stderr
         envelope = json.loads(refused.stdout)
         assert envelope["status"] == "error", envelope
@@ -326,12 +327,7 @@ else:
         before = journey.snapshot(migration_workspace)
         _validate(journey, migration_workspace, source)
         for _ in range(2):
-            envelope = _envelope(
-                journey.run_cli(
-                    ["schema", "migrate", source.name, "--format", "json"],
-                    cwd=migration_workspace,
-                )
-            )
+            envelope = _envelope(_migrate(journey, migration_workspace, source))
             assert envelope["data"]["results"][0]["status"] == "skipped", envelope
             assert journey.snapshot(migration_workspace) == before
 
@@ -343,20 +339,8 @@ else:
         # relabelling today's sample as dev12. Its output was tested above.
         source = migration_workspace / "site.yml"
         _write(source, dev11_document)
-        first = _envelope(
-            journey.run_cli(
-                [
-                    "schema",
-                    "migrate",
-                    source.name,
-                    "--target-version",
-                    DEV12,
-                    "--format",
-                    "json",
-                ],
-                cwd=migration_workspace,
-            )
-        )
+        target = ["--target-version", DEV12]
+        first = _envelope(_migrate(journey, migration_workspace, source, *target))
         assert first["data"]["results"][0]["status"] in {"success", "needs_review"}, (
             first
         )
@@ -364,28 +348,10 @@ else:
         assert _read(archived)["schema_version"] == DEV12
         before = journey.snapshot(migration_workspace)
         _validate(journey, migration_workspace, archived)
-        same = _envelope(
-            journey.run_cli(
-                [
-                    "schema",
-                    "migrate",
-                    archived.name,
-                    "--target-version",
-                    DEV12,
-                    "--format",
-                    "json",
-                ],
-                cwd=migration_workspace,
-            )
-        )
+        same = _envelope(_migrate(journey, migration_workspace, archived, *target))
         assert same["data"]["results"][0]["status"] == "skipped", same
         assert journey.snapshot(migration_workspace) == before
-        upgraded = _envelope(
-            journey.run_cli(
-                ["schema", "migrate", archived.name, "--format", "json"],
-                cwd=migration_workspace,
-            )
-        )
+        upgraded = _envelope(_migrate(journey, migration_workspace, archived))
         output = migration_workspace / "site.migrated.migrated.yml"
         _assert_fresh_copy(before, journey.snapshot(migration_workspace), output.name)
         assert upgraded["data"]["results"][0]["status"] in {
@@ -421,12 +387,7 @@ def test_two_command_assumption_cannot_mistake_noop_for_new_migration(
         assert _read(output)["sites"][0]["name"] != document["sites"][0]["name"]
     before = journey.snapshot(migration_workspace)
 
-    envelope = _envelope(
-        journey.run_cli(
-            ["schema", "migrate", source.name, "--format", "json"],
-            cwd=migration_workspace,
-        )
-    )
+    envelope = _envelope(_migrate(journey, migration_workspace, source))
     assert envelope["data"]["results"][0]["status"] == "skipped", envelope
     after = journey.snapshot(migration_workspace)
     assert after == before
@@ -441,10 +402,7 @@ def test_two_command_assumption_cannot_mistake_noop_for_new_migration(
     if plant_stale:
         _validate(journey, migration_workspace, output)
     else:
-        missing = journey.run_cli(
-            ["validate", "--dry-run", output.name, "--format", "json"],
-            cwd=migration_workspace,
-        )
+        missing = _run(journey, migration_workspace, VALIDATE.format(output.name))
         assert missing.returncode != 0, missing.stdout + missing.stderr
         assert output.name in missing.stdout + missing.stderr
     assert journey.snapshot(migration_workspace) == before

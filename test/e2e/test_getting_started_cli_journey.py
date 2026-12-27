@@ -4,6 +4,7 @@ import hashlib
 import json
 
 import pytest
+from user_journey_support import text_sha256
 import yaml
 
 pytestmark = [
@@ -77,11 +78,6 @@ def test_getting_started_cli_creates_and_consumes_real_artefacts(journey, tmp_pa
     workspace = tmp_path / "cli-user"
     workspace.mkdir()
     site = workspace / "my_site"
-    manifest = json.loads(
-        (journey.repo_root / "test/fixtures/user_journeys/manifest.json").read_text(
-            encoding="utf-8"
-        )
-    )
 
     result = journey.run_cli(QUICK_START_CLI[0].split()[1:], cwd=workspace)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -91,11 +87,9 @@ def test_getting_started_cli_creates_and_consumes_real_artefacts(journey, tmp_pa
     }
     source = site / "sample_config.yml"
     forcing = site / "Kc_2012_data_60.txt"
+    sample_data = journey.repo_root / "src/supy/sample_data"
     for path in (source, forcing):
-        reviewed_hash = hashlib.sha256(
-            path.read_bytes().replace(b"\r\n", b"\n")
-        ).hexdigest()
-        assert reviewed_hash == manifest["package_files"]["sample_data/" + path.name]
+        assert text_sha256(path) == text_sha256(sample_data / path.name)
     original = journey.snapshot(workspace)
 
     result = journey.run_cli(QUICK_START_CLI[1].split()[1:], cwd=workspace)

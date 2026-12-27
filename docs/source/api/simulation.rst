@@ -181,6 +181,18 @@ starter configuration and forcing file (see :doc:`/workflow`).
     sim.reset()
     sim.run()
 
+When you reuse a simulation, :meth:`~supy.SUEWSSimulation.check_readiness`
+checks the forcing already loaded in memory. If
+:meth:`~supy.SUEWSSimulation.update_config` warns that it could not load
+the forcing from the new YAML file, the simulation can still run with
+the previous forcing. Setting ``forcing.file`` to ``null`` also leaves it in
+place. Check :attr:`~supy.SUEWSSimulation.forcing` and call
+:meth:`~supy.SUEWSSimulation.update_forcing` to replace the data before
+running. With a partial dictionary update, changing the filename alone
+does not reload the data. If you supply ``units`` and leave automatic
+loading enabled, the simulation tries to load the file even for a
+partial update and raises an exception if the load fails.
+
 A timestep update retains the prepared forcing. Reload the original file or
 in-memory data with :meth:`~supy.SUEWSSimulation.update_forcing` before running
 again. :meth:`~supy.SUEWSSimulation.reset` resets model state, but does not

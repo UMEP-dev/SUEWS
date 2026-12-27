@@ -217,6 +217,29 @@ class TestSimulation:
             sim.run()
         assert "forcing.file to null" in str(excinfo.value)
 
+    @staticmethod
+    @pytest.mark.parametrize(
+        ("change", "reason"),
+        [(_set_null, NULL_WARNING_TEXT), (_set_missing_path, "does_not_exist.txt")],
+    )
+    def test_yaml_warning_identifies_retained_forcing(
+        tmp_path, short_sample_yaml_path, change, reason
+    ):
+        path = _write_config(tmp_path, short_sample_yaml_path, change)
+        with pytest.warns(UserWarning, match=reason) as initial:
+            fresh = SUEWSSimulation(path)
+        assert fresh.forcing is None
+        assert not any("previous forcing" in str(w.message) for w in initial)
+
+        sim = SUEWSSimulation(short_sample_yaml_path)
+        before = sim.forcing.df.copy()
+        with pytest.warns(UserWarning, match=reason) as later:
+            sim.update_config(path)
+        assert sim.forcing.df.equals(before)
+        warning = next(str(w.message) for w in later if reason in str(w.message))
+        assert "previous forcing" in warning
+        assert "update_forcing()" in warning
+
     @pytest.mark.core
     def test_null_plus_update_forcing_runs(self, null_config_path, short_sample_sim):
         df_forcing = short_sample_sim().forcing.df.iloc[:SHORT_RUN_STEPS].copy()

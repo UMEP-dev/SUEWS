@@ -212,9 +212,15 @@ class SUEWSSimulation:
             input. Unknown keys raise ``ValueError``; list values replace the
             existing list.
         auto_load_forcing : bool, optional
-            If True (default), automatically load forcing data specified in the
-            config file. If False, forcing must be loaded explicitly using
-            ``update_forcing()``.
+            If True (default), try to load the forcing named in a YAML file
+            or an initial dictionary. If the file cannot be loaded or
+            ``forcing.file`` is null, the simulation keeps any previous forcing.
+            With ``units`` supplied, load failures raise an exception.
+            A partial dictionary or configuration object only triggers a
+            load if ``units`` is also supplied.
+            If False, skip the load and keep any existing forcing.
+            Call :meth:`~supy.SUEWSSimulation.update_forcing` to supply or
+            replace it.
 
             Set to False when:
             - You want explicit control over forcing data loading
@@ -827,6 +833,16 @@ class SUEWSSimulation:
             return
 
         self._forcing_load_failure = None
+        previous = self._df_forcing
+        retained = (
+            "The simulation still holds the previous forcing. "
+            "Use update_forcing() to replace it before run()."
+        )
+        advice = (
+            retained
+            if previous is not None
+            else "Supply forcing with update_forcing() before run()."
+        )
         try:
             if hasattr(self._config, "model") and hasattr(
                 self._config.model, "control"
@@ -837,8 +853,7 @@ class SUEWSSimulation:
                     # Explicit null: forcing is supplied at runtime (gh#1722).
                     warnings.warn(
                         "model.control.forcing.file is null, so no forcing was "
-                        "loaded from the configuration. Supply forcing with "
-                        "update_forcing() before run().",
+                        f"loaded from the configuration. {advice}",
                         UserWarning,
                         stacklevel=3,
                     )
@@ -876,6 +891,8 @@ class SUEWSSimulation:
                 raise
             message = f"Could not load forcing from config: {e}"
             self._forcing_load_failure = (self._forcing_load_settings(), message)
+            if previous is not None and self._df_forcing is previous:
+                message = f"{message}\n{retained}"
             warnings.warn(message, stacklevel=2)
 
     def _forcing_load_error(self) -> Optional[str]:

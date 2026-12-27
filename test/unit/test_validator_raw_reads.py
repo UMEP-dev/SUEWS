@@ -18,6 +18,7 @@ from types import MappingProxyType
 from typing import get_args
 
 from edited_sample import edit, sample_with
+import numpy as np
 from pydantic import TypeAdapter, ValidationError
 import pytest
 
@@ -28,6 +29,7 @@ from supy.data_model.core.physics_families import PHYSICS_FAMILIES
 from supy.data_model.core.type import Reference, RefValue
 from supy.data_model.validation.catalogue import RulesRegistry, ValidationContext
 from supy.data_model.validation.core.yaml_helpers import read_stebbs_master
+from supy.data_model.validation.pipeline.document import deep_freeze, thaw_copy
 from supy.data_model.validation.rules import typed_view
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
@@ -670,6 +672,42 @@ def test_no_rule_can_change_what_the_next_one_reads():
     assert kinds == {MappingProxyType, tuple}
     with pytest.raises(FrozenInstanceError):
         view.physics = typed_view.PhysicsView()
+
+
+def test_the_view_detaches_a_site_even_behind_a_read_only_mapping():
+    """The author retains both the dictionary and the list behind the proxy."""
+    original = 51.5
+    lat = {"value": original}
+    levels = [2, 3]
+    props = {"lat": MappingProxyType(lat), "levels": (levels,)}
+    context = ValidationContext(yaml_data={"sites": [{"properties": props}]})
+
+    lat["value"] = 60.0
+    levels.clear()
+    props.clear()
+    for root in (context.yaml_data, context.view.raw):
+        site = root["sites"][0]["properties"]
+        assert site["lat"]["value"] == original
+        assert site["levels"] == ((2, 3),)
+    assert context.view.sites[0].lat == original
+
+
+def test_editing_a_thawed_array_keeps_the_original_readings_frozen():
+    readings = np.array([1.0, 2.0])
+    frozen = deep_freeze({"sites": [{"readings": readings}]})
+    readings.fill(3)
+    edited = thaw_copy(frozen)
+    edited["sites"][0]["readings"].fill(4)
+    np.testing.assert_array_equal(frozen["sites"][0]["readings"], [1.0, 2.0])
+
+
+def test_shared_values_are_allowed_but_cycles_through_a_proxy_are_not():
+    levels = [1, 2]
+    proxy = MappingProxyType({"values": levels})
+    assert deep_freeze([proxy, proxy]) == ({"values": (1, 2)},) * 2
+    levels.append((proxy,))
+    with pytest.raises(TypeError, match="cyclic"):
+        deep_freeze(proxy)
 
 
 def test_the_view_is_built_once_and_not_for_every_rule(monkeypatch):

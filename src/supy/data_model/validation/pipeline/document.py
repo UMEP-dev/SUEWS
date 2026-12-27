@@ -102,6 +102,9 @@ def make_key_token(key: Any) -> str | MappingKey:
     return MappingKey(key)
 
 
+_FAST_SCALAR_TYPES = frozenset({type(None), bool, int, float, str, bytes})
+_FAST_CONTAINER_TYPES = frozenset({dict, list, tuple})
+
 _EXACT_IMMUTABLE_TYPES: frozenset[type[Any]] = frozenset({
     type(None),
     bool,
@@ -1013,9 +1016,14 @@ def _deep_freeze_internal(value: Any, active: set[int] | None = None) -> Any:
     """Recursively freeze values, keeping NumPy arrays and copy-on-read scalars lazy."""
     if active is None:
         active = set()
-    if isinstance(value, Enum):
+    # Most visits are to plain YAML values or to a second view of them.
+    # Even a mapping proxy needs its contents frozen.
+    kind = type(value)
+    if isinstance(value, Enum) or kind in _EXACT_IMMUTABLE_TYPES:
         return value
-    if type(value) is slice:
+    if kind in _FAST_CONTAINER_TYPES or kind is MappingProxyType:
+        return _freeze_container_value(value, active)
+    if kind is slice:
         return _freeze_slice_value(
             value, lambda bound: _deep_freeze_internal(bound, active)
         )
@@ -1087,10 +1095,6 @@ def is_ref_only(entry: Any) -> bool:
         and bool(entry)
         and all(key == "ref" for key in entry)
     )
-
-
-_FAST_SCALAR_TYPES = frozenset({type(None), bool, int, float, str, bytes})
-_FAST_CONTAINER_TYPES = frozenset({dict, list, tuple})
 
 
 def canonical_wrapper(entry: Any) -> Any:

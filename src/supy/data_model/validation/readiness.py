@@ -44,13 +44,15 @@ from .pipeline.report_schema import (
     Issue,
     PhaseReport,
     ValidationReport,
+    public_yaml_path,
 )
 from .problem_codes import FIELD_MISSING, PARSE_FAILURE_CODES
-from .saved_state import SavedStates, read_saved_states
+from .saved_state import SavedStates, read_saved_states, saved_field
 
 if TYPE_CHECKING:
     from ...suews_sim import SUEWSSimulation
     from ..core.config import SUEWSConfig
+    from ..core.site import Site
 
 RUN_READY_RULE_IDS: tuple[str, ...] = (
     "forcing_data",
@@ -1851,6 +1853,40 @@ def _format_blocking_issue(issue: Issue) -> str:
     return f"[{label}] {issue.message}"
 
 
+def _blocked_input_lines(
+    report: ValidationReport, sites: Sequence[Site], saved_states: SavedStates | None
+) -> list[str]:
+    """Name each input that blocked checks when there is no finding to explain it."""
+    paths = dict.fromkeys(
+        public_yaml_path(path, rooted=True)
+        for record in report.rule_evaluations
+        if record.get("status") == "blocked"
+        for path in record.get("blocked_by", ())
+    )
+    # Report paths use site positions, whereas checkpoints use grid IDs.
+    by_site = {
+        f"sites[{index}]": saved_states.get(site.gridiv)
+        for index, site in enumerate(sites)
+        if saved_states
+    }
+    lines = []
+    for path in paths:
+        if not path:
+            continue
+        state = by_site.get(path.partition(".")[0])
+        found = saved_field(path)
+        if state and found:
+            surface, field = found
+            values = state.get(surface, {}) if surface else state
+            if field in values and values[field] is None:
+                lines.append(
+                    f"The value for {path} is missing from the checkpoint's saved state."
+                )
+                continue
+        lines.append(f"The checks need a usable value for {path} in the configuration.")
+    return lines
+
+
 def _format_run_refusal(verdict: str, blocking_lines: Sequence[str]) -> str:
     count = len(blocking_lines)
     shown = list(blocking_lines[:10])
@@ -2133,7 +2169,9 @@ def validate_simulation_config_catalogue(
                     + ", ".join(report.incomplete_rules)
                 ]
             else:
-                lines = [f"validation verdict: {verdict}"]
+                lines = _blocked_input_lines(report, config.sites, saved_states) or [
+                    f"validation verdict: {verdict}"
+                ]
         blocking_lines = tuple(lines)
 
     if cache_key is not None and verdict != "incomplete":

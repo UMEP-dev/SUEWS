@@ -3,6 +3,7 @@
 import tempfile
 import unittest
 from copy import deepcopy
+from textwrap import indent
 
 import pytest
 import yaml
@@ -16,6 +17,7 @@ from supy.data_model.validation.pipeline.structure_checks import (
     PHYSICS_OPTIONS,
     _normalise_phase_a_compatibility,
     create_clean_missing_param_annotation,
+    create_uptodate_yaml_header,
     create_uptodate_yaml_with_missing_params,
     find_extra_parameters_from_schema,
     find_missing_parameters_from_schema,
@@ -261,6 +263,172 @@ def test_updated_yaml_keeps_everything_the_user_wrote(tmp_path, edit, reported):
         (tmp_path / "updated_user.yml").read_text(encoding="utf-8")
     )
     assert _keeps(updated, data)
+
+
+@pytest.mark.parametrize(
+    ("with_notes", "prefix"),
+    [
+        (False, ""),
+        (True, ""),
+        (False, "--- !!map\n"),
+        (False, "? name\n: sample_config\n"),
+    ],
+)
+def test_missing_physics_option_preserves_four_space_yaml(
+    sample_yaml_path, tmp_path, with_notes, prefix
+):
+    """Only the placeholder may change the sample, even with YAML in a description."""
+    data = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    del data["model"]["physics"]["stability"]
+    if prefix.startswith("?"):
+        del data["name"]
+    if with_notes:
+        del data["description"]
+    text = prefix + yaml.safe_dump(data, sort_keys=False, indent=4)
+    if with_notes:
+        text = text.replace("    physics:\n", "    physics:\n# Chosen schemes\n", 1)
+        text = text.replace("\nsites:\n", "\n\n# Sites\nsites:\n", 1)
+        example = "description: |\n    model:\n        physics:\n            example: text\n"
+        text = example + text
+    path = tmp_path / "config.yml"
+    path.write_text(text, encoding="utf-8")
+
+    report = validate_config(path, forcing="off", write_outputs=True)
+
+    assert [issue.yaml_path for issue in report.errors] == ["model.physics.stability"]
+    updated = (tmp_path / "updated_config.yml").read_text(encoding="utf-8")
+    expected = yaml.safe_load(text)
+    expected["model"]["physics"]["stability"] = {"value": None}
+    assert yaml.safe_load(updated) == expected
+    first = "        net_radiation:\n"
+    placeholder = "        stability:\n          value: null\n"
+    assert updated == create_uptodate_yaml_header() + text.replace(
+        first, placeholder + first, 1
+    )
+
+
+@pytest.mark.parametrize(
+    ("prefix", "model", "physics", "padding"),
+    [
+        ("--- &config\n", "model:", "  physics:", "    "),
+        ("", "model: &model", "  physics:", "    "),
+        ("", "model:", "  physics: &schemes", "    "),
+        ("", "model:", "  <<:\n    physics:", "      "),
+        ("", "model:", "  <<:\n    physics: {snow: enabled}\n  physics:", "    "),
+    ],
+    ids=["config-anchor", "model-anchor", "physics-anchor", "merge", "override"],
+)
+def test_missing_option_in_unshared_physics_block(
+    sample_yaml_path, tmp_path, prefix, model, physics, padding
+):
+    """Insert only in the effective block and preserve the original YAML."""
+    data = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    options = data["model"].pop("physics")
+    del options["stability"]
+    block = indent(yaml.safe_dump(options, sort_keys=False), padding)
+    text = prefix + yaml.safe_dump(data, sort_keys=False).replace(
+        "model:\n", f"{model}\n{physics}\n{block}", 1
+    )
+    path = tmp_path / "config.yml"
+    path.write_text(text, encoding="utf-8")
+
+    report = validate_config(path, forcing="off", write_outputs=True)
+
+    assert [issue.yaml_path for issue in report.errors] == ["model.physics.stability"]
+    updated = (tmp_path / "updated_config.yml").read_text(encoding="utf-8")
+    expected = yaml.safe_load(text)
+    expected["model"]["physics"]["stability"] = {"value": None}
+    assert yaml.safe_load(updated) == expected
+    placeholder = indent("stability:\n  value: null\n", padding)
+    assert updated == create_uptodate_yaml_header() + text.replace(
+        block, placeholder + block, 1
+    )
+
+
+def test_missing_switches_follow_the_indentation_of_each_block():
+    """Both blocks need additions, and each has a different indentation step."""
+    text = 'model:\n  "physics": # choices\n      stebbs:\n         enabled: true'
+    missing = [
+        ("model.physics.stability", {"value": None}, True),
+        ("model.physics.stebbs.setpoint", {"value": None}, True),
+        ("model.physics.stebbs.capacitance", {"value": None}, True),
+    ]
+
+    updated = create_uptodate_yaml_with_missing_params(text, missing)
+
+    expected = yaml.safe_load(text)
+    physics = expected["model"]["physics"]
+    physics["stability"] = {"value": None}
+    physics["stebbs"]["setpoint"] = {"value": None}
+    physics["stebbs"]["capacitance"] = {"value": None}
+    assert yaml.safe_load(updated) == expected
+    assert updated == create_uptodate_yaml_header() + (
+        'model:\n  "physics": # choices\n'
+        "      stability:\n        value: null\n"
+        "      stebbs:\n"
+        "         setpoint:\n           value: null\n"
+        "         capacitance:\n           value: null\n"
+        "         enabled: true"
+    )
+
+
+@pytest.mark.parametrize(
+    ("before", "entries"),
+    [
+        ("model:\n  ? control\n  : {tstep: 300}\n  physics:\n", "    snow: disabled"),
+        ("model:\n  physics:\n", "    ? snow\n    : disabled"),
+        ("model:\n  physics: !!map\n", "    snow: disabled"),
+        ("model:\n  control: {tstep: 300}\n  ? physics\n  : snow: disabled", ""),
+        ("model:\n  physics: {snow: disabled}", ""),
+        ("model:\n  physics: &common\n    snow: disabled\ncopy: *common", ""),
+        ("other: &common\n  snow: disabled\nmodel:\n  physics: *common", ""),
+        ("--- !!map &common\nmodel:\n  physics:\n    snow: disabled\n<<: *common", ""),
+        ("model: &common\n  physics:\n    snow: disabled\ncopy: *common", ""),
+        ("model:\n  <<: &common\n    physics:\n      snow: disabled\ncopy: *common", ""),
+        ("other: &common\n  physics:\n    snow: disabled\nmodel:\n  <<: *common", ""),
+        ("model:\n  physics: &schemes\n    stability: null", ""),
+    ],
+)
+def test_missing_option_precedes_only_unshared_block_entries(before, entries):
+    """Leave entries empty where there is no safe line for a placeholder."""
+    text = before + entries
+    missing = [("model.physics.stability", {"value": None}, True)]
+
+    updated = create_uptodate_yaml_with_missing_params(text, missing)
+
+    expected = yaml.safe_load(text)
+    placeholder = ""
+    if entries:
+        expected["model"]["physics"]["stability"] = {"value": None}
+        placeholder = "    stability:\n      value: null\n"
+    assert yaml.safe_load(updated) == expected
+    assert updated == create_uptodate_yaml_header() + before + placeholder + entries
+
+
+def test_missing_option_in_empty_physics_block():
+    missing = [("model.physics.stability", {"value": None}, True)]
+    updated = create_uptodate_yaml_with_missing_params("model:\n  physics:", missing)
+    assert yaml.safe_load(updated) == {
+        "model": {"physics": {"stability": {"value": None}}}
+    }
+    assert updated == create_uptodate_yaml_header() + (
+        "model:\n  physics:\n    stability:\n      value: null"
+    )
+
+
+def test_empty_merged_physics_block_uses_its_written_indentation():
+    text = "model:\n  <<:\n      physics:\n  control: {tstep: 300}\n"
+    missing = [("model.physics.stability", {"value": None}, True)]
+
+    updated = create_uptodate_yaml_with_missing_params(text, missing)
+
+    assert yaml.safe_load(updated)["model"] == {
+        "physics": {"stability": {"value": None}},
+        "control": {"tstep": 300},
+    }
+    assert updated == create_uptodate_yaml_header() + text.replace(
+        "      physics:\n", "      physics:\n        stability:\n          value: null\n"
+    )
 
 
 # ============================================================================
@@ -553,118 +721,6 @@ class TestProcessorFixtures:
 
 class TestPhaseAUptoDateYaml(TestProcessorFixtures):
     """Test suite for Phase A (parameter update) functionality."""
-
-    def test_path_resolution_insertion_point(self):
-        """Test that missing parameters are inserted in the correct path location."""
-        # Create a YAML with multiple summer_wet sections to test path resolution
-        yaml_content = """sites:
-- name: TestSite
-  properties:
-    land_cover:
-      paved:
-        ohm_coef:
-          summer_wet:
-            a1:
-              value: 0.722
-            a2:
-              value: 0.3
-            a3:
-              value: -36.14
-      bldgs:
-        ohm_coef:
-          summer_wet:
-            a1:
-              value: 0.51
-            a2:
-              value: 0.337
-            # a3 is missing here - should be inserted in this section"""
-
-        lines = yaml_content.strip().split("\n")
-
-        # Test path resolution for bldgs.ohm_coef.summer_wet.a3
-        # Path should match how it's split from "sites[0].properties.land_cover.bldgs.ohm_coef.summer_wet.a3"
-        path_parts = [
-            "sites[0]",
-            "properties",
-            "land_cover",
-            "bldgs",
-            "ohm_coef",
-            "summer_wet",
-            "a3",
-        ]
-        insertion_point = uptodate_yaml.find_insertion_point(lines, path_parts)
-
-        # Should find insertion point in bldgs section, not paved section
-        assert insertion_point is not None
-
-        # Verify it's in the correct section by checking nearby lines
-        # The insertion point should be after the bldgs.summer_wet.a2 parameter
-        # With the properties layer, bldgs section is around line 15 and insertion should be after line 19
-        assert insertion_point > 18  # Should be after the bldgs section content
-
-        found_in_bldgs_section = False
-        if insertion_point is not None:
-            # Look backwards to find context - should find bldgs section
-            for i in range(max(0, insertion_point - 15), insertion_point):
-                if "bldgs:" in lines[i]:
-                    found_in_bldgs_section = True
-                    break
-
-            assert found_in_bldgs_section, "Should insert in bldgs section"
-
-    def test_find_section_position_helper(self):
-        """Test the find_section_position helper function."""
-        yaml_lines = [
-            "root:",
-            "  section1:",
-            "    value: 1",
-            "  section2:",
-            "    value: 2",
-            "  section1:",  # Duplicate name - should find first by default
-            "    value: 3",
-        ]
-
-        # Test finding first occurrence
-        pos = uptodate_yaml.find_section_position(yaml_lines, "section1")
-        assert pos == 1  # First section1
-
-        # Test finding from specific start position
-        pos = uptodate_yaml.find_section_position(yaml_lines, "section1", start_pos=3)
-        assert pos == 5  # Second section1
-
-        # Test non-existent section
-        pos = uptodate_yaml.find_section_position(yaml_lines, "nonexistent")
-        assert pos is None
-
-    def test_find_array_section_position_helper(self):
-        """Test the find_array_section_position helper function."""
-        yaml_lines = [
-            "sites:",
-            "- name: Site1",
-            "  value: 1",
-            "- name: Site2",
-            "  value: 2",
-            "- name: Site3",
-            "  value: 3",
-        ]
-
-        # Test finding specific array items
-        pos = uptodate_yaml.find_array_section_position(yaml_lines, "sites", 0)
-        assert pos == 1  # First item
-
-        pos = uptodate_yaml.find_array_section_position(yaml_lines, "sites", 1)
-        assert pos == 3  # Second item
-
-        pos = uptodate_yaml.find_array_section_position(yaml_lines, "sites", 2)
-        assert pos == 5  # Third item
-
-        # Test non-existent array
-        pos = uptodate_yaml.find_array_section_position(yaml_lines, "nonexistent", 0)
-        assert pos is None
-
-        # Test out of bounds index
-        pos = uptodate_yaml.find_array_section_position(yaml_lines, "sites", 5)
-        assert pos is None
 
     def test_extract_nested_model_type(self):
         """Test extraction of nested BaseModel types from field annotations."""

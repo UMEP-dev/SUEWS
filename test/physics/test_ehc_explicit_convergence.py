@@ -55,7 +55,7 @@ def test_building_facets_converge_in_still_air():
     _assert_converges_in_still_air(net_radiation=1003)
 
 
-def _run_with_building_surface_at_its_limit(snow_use):
+def _run_with_building_surface_at_its_limit(snow_use, buildings_only=False):
     """Three January hours in which the building as a whole sits at its limit.
 
     Walls that start cold and are much larger than the ground they stand on
@@ -78,6 +78,14 @@ def _run_with_building_surface_at_its_limit(snow_use):
     site.properties.vertical_layers.building_scale.value = [10.0, 10.0, 10.0]
     for facet in site.initial_states.roofs + site.initial_states.walls:
         facet.tin.value = 20.0  # the layers themselves start at 5 degC
+    if buildings_only:
+        land_cover = site.properties.land_cover
+        for name in ("paved", "evetr", "dectr", "grass", "bsoil", "water"):
+            getattr(land_cover, name).sfr.value = 0.0
+        land_cover.bldgs.sfr.value = 1.0
+        # SPARTACUS still sees ground between the buildings
+        site.properties.vertical_layers.building_frac.value = [0.6, 0.6, 0.6]
+        site.properties.vertical_layers.veg_frac.value = [0.0, 0.0, 0.0]
     sim.update_config(config)
     forcing = sim.forcing.df.loc["2012-01-10 00:05":"2012-01-10 03:00"].copy()
     sim.update_forcing(forcing)
@@ -104,4 +112,12 @@ def test_building_surface_at_its_limit_is_not_reported():
 def test_building_surface_at_its_limit_is_reported_with_snow():
     """With snow NARP reads its temperature, so melt and evaporation depend on it."""
     n_steps, n_reported = _run_with_building_surface_at_its_limit("enabled")
+    assert n_reported == n_steps
+
+
+def test_building_surface_at_its_limit_is_reported_without_other_surfaces():
+    """Buildings on the whole site: SPARTACUS takes them for the ground."""
+    n_steps, n_reported = _run_with_building_surface_at_its_limit(
+        "disabled", buildings_only=True
+    )
     assert n_reported == n_steps

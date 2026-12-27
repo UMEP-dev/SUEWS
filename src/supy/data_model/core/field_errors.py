@@ -28,6 +28,79 @@ def pydantic_message(error: Mapping[str, Any]) -> str:
     return message
 
 
+#: Errors that pydantic raises for a value outside the options of a field.
+SELECTOR_ERRORS = frozenset({"enum", "literal_error"})
+#: Errors about a key, which ends their location where others may name a form.
+_KEY_ERRORS = frozenset({"missing", "extra_forbidden"})
+_WRAPPER = "RefValue["
+
+
+def one_error_for_each_value(
+    errors: Sequence[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Return the *errors* of pydantic without those of forms the user did not write.
+
+    A field takes several forms, such as a number or ``{value: ..., ref: ...}``.
+    Pydantic tries each and lists the errors of all, so one mistake gives two errors
+    or more. The form that the user wrote is the one that fits best: its errors lie
+    deepest. If the value itself fits no form, one error names what is allowed.
+    """
+    return _one_error_for_each_value(errors, 0)
+
+
+def _one_error_for_each_value(
+    errors: Sequence[Mapping[str, Any]], start: int
+) -> list[dict[str, Any]]:
+    values: dict[tuple, dict[str, list[Mapping[str, Any]]]] = {}
+    for number, error in enumerate(errors):
+        loc = tuple(error["loc"])
+        keys = len(loc) - (error["type"] in _KEY_ERRORS)
+        form = next((i for i in range(start, keys) if _is_form(loc[i])), None)
+        value, name = ((number,), "") if form is None else (loc[:form], loc[form])
+        values.setdefault(value, {}).setdefault(name, []).append(error)
+
+    kept: list[dict[str, Any]] = []
+    for value, forms in values.items():
+        if "" in forms:
+            kept.extend(map(dict, forms[""]))
+            continue
+        written = _written_forms(forms)
+        if len(written) == 1:
+            kept.extend(_one_error_for_each_value(written[0], len(value) + 1))
+        else:
+            kept.append(_joined([form[0] for form in written]))
+    return kept
+
+
+def _is_form(part: Any) -> bool:
+    """Say whether *part* of a location names a form of a field, not a key."""
+    return isinstance(part, str) and (
+        "[" in part or part in {"str", "int", "float", "bool"}
+    )
+
+
+def _written_forms(
+    forms: Mapping[str, list[Mapping[str, Any]]],
+) -> list[list[Mapping[str, Any]]]:
+    depths = {name: max(len(e["loc"]) for e in forms[name]) for name in forms}
+    deepest = [name for name in forms if depths[name] == max(depths.values())]
+    plain = [name for name in deepest if not name.startswith(_WRAPPER)]
+    names = plain or deepest
+    options = [name for name in names if forms[name][0]["type"] in SELECTOR_ERRORS]
+    return [forms[name] for name in options[:1] or names]
+
+
+def _joined(errors: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Return the first of *errors*, whose text names what the others allow too."""
+    texts = dict.fromkeys(error["msg"] for error in errors)
+    lead = "Input should be "
+    first, *others = texts
+    return {
+        **errors[0],
+        "msg": " or ".join([first, *(text.removeprefix(lead) for text in others)]),
+    }
+
+
 @dataclass(frozen=True, slots=True)
 class RuleFinding:
     """One discrete validator finding carried by :class:`StructuredRuleError`.

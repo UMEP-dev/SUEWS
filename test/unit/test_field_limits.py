@@ -67,7 +67,7 @@ def _errors(data):
     """Return the messages of the errors in *data* by path below the site."""
     report = validate_config(data, mode="public", forcing="off")
     return {
-        finding["yaml_path"].split("properties.")[-1]: finding["message"]
+        finding["yaml_path"].split("properties.")[-1].removesuffix(".value"): finding["message"]
         for finding in report.findings
         if finding["severity"] == "ERROR"
     }

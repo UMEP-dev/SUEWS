@@ -330,7 +330,9 @@ def stebbs_requires_switches(physics: Mapping) -> bool:
     if master.shape == "unreadable_nested_enabled":
         return validate_ref_tree(master.block.get("enabled"))
     if master.shape == "unreadable_legacy_scalar":
-        return validate_ref_tree(physics["stebbs"])
+        # The older form of the block; anything but a block is no block at all.
+        written = physics["stebbs"]
+        return isinstance(written, Mapping) and validate_ref_tree(written)
     return master.code in {1, 2}
 
 

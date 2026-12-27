@@ -1183,7 +1183,8 @@ def _should_replace_target(targets: Sequence[Issue], incoming: Issue) -> bool:
     Across distinct rules, a strictly higher-severity finding owns the fault.
     On equal severity a specific domain rule, which can say what needs the
     value, takes it over from the generic ``schema_completeness`` presence
-    check, and from ``pydantic_model`` where a value is missing.
+    check, and from ``pydantic_model`` where a value is missing. A null that
+    has the wrong type for the model check stays a missing value.
     """
     if len(targets) != 1:
         return False
@@ -1192,6 +1193,13 @@ def _should_replace_target(targets: Sequence[Issue], incoming: Issue) -> bool:
     incoming_rid = (incoming.rule_id or "").strip()
     if not incoming_rid or incoming_rid == target_rid:
         return False
+    if (
+        target_rid == "schema_completeness"
+        and incoming_rid == "pydantic_model"
+        and incoming._envelope_error == "TYPE_ERROR"
+        and target.code in ABSENT_FIELD_CODES
+    ):
+        return False  # Of a null the model check says only that it is no number.
     incoming_rank = _SEVERITY_RANK.get(incoming.severity, 0)
     target_rank = _SEVERITY_RANK.get(target.severity, 0)
     if incoming_rank > target_rank:
@@ -1241,6 +1249,50 @@ def _group_outranks(
     return _should_replace_target(current_issues, cand_issues[0])
 
 
+def _speak_of_a_refused_value_once(phases: Sequence[PhaseReport]) -> None:
+    """Give a value that the model check and a rule refuse one path and one code.
+
+    They then merge into one finding. A rule that refuses the value can say why, so
+    its code counts. A rule that calls the value absent could only not read it, unless
+    the value is empty: then the words of the model check count.
+    """
+    errors = [
+        (key[0], issue)
+        for phase in phases
+        for issue in phase.issues
+        if issue.severity == SEVERITY_ERROR and (key := finding_identity_key(issue))
+    ]
+    refused = {
+        path: issue
+        for path, issue in errors
+        if issue.rule_id == "pydantic_model" and issue.code.startswith("value.")
+    }
+    empty = {
+        issue.yaml_path
+        for phase in phases
+        for issue in phase.issues
+        if issue.rule_id == "schema_completeness" and issue.code in ABSENT_FIELD_CODES
+    }
+    for path, issue in errors:
+        if issue.rule_id == "pydantic_model":
+            continue
+        # The number and the reference of a value lie one level below it.
+        own = (path, f"{path}.value", f"{path}.ref")
+        model = next((refused[place] for place in own if place in refused), None)
+        if model is None:
+            continue
+        if issue.code.startswith("value.") or issue.rule_id == "invalid_field_value":
+            if model is not refused.get(own[2]):
+                model.yaml_path, model.code = issue.yaml_path, issue.code
+        elif (
+            issue.code in ABSENT_FIELD_CODES
+            and issue.yaml_path not in empty
+            and "schema_completeness" not in issue.also_reported_by
+        ):
+            for name in ("yaml_path", "code", "message", "suggested_value"):
+                setattr(issue, name, getattr(model, name))
+
+
 def merge_phase_findings(
     phases: Sequence[PhaseReport],
 ) -> None:
@@ -1261,6 +1313,7 @@ def merge_phase_findings(
         REQUIRED_INPUT_RULES,
     )
 
+    _speak_of_a_refused_value_once(phases)
     dropped_ids_by_phase: dict[int, set[int]] = {}
     dropped_by_phase_rule: dict[int, dict[str, int]] = {}
     promoted_rules: dict[int, set[str]] = {}

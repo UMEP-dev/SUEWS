@@ -2392,7 +2392,7 @@ def test_phase_b_rsl_stabilitymethod_validation(registry):
         "model": {
             "physics": {
                 "roughness_sublayer": {"value": 2},
-                "stability": {"value": 1},  # Should be 3 or 4
+                "stability": {"value": 2},  # Should be 3 or 4
             }
         }
     }
@@ -2443,7 +2443,7 @@ def test_phase_b_model_option_dependencies_comprehensive(registry):
                 "storage_heat": {"value": 1},  # OHM_WITHOUT_QF
                 "ohm_inc_qf": {"value": 0},  # EXCLUDE - compatible
                 "roughness_sublayer": {"value": 2},  # Requires stability 3 or 4
-                "stability": {"value": 1},  # Wrong value - incompatible
+                "stability": {"value": 2},  # Wrong value - incompatible
             }
         }
     }

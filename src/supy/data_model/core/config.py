@@ -144,7 +144,12 @@ from ..validation.required_fields import (
     SPARTACUS_BUILDING_STORAGE_METHODS,
     SPARTACUS_OBSERVED_STORAGE_METHOD,
 )
-from .field_errors import RuleFinding, StructuredRuleError, pydantic_message
+from .field_errors import (
+    RuleFinding,
+    StructuredRuleError,
+    one_error_for_each_value,
+    pydantic_message,
+)
 from .physics_written import refuse_numeric_option_codes, respell_options
 from ..validation.applicability import inspect_switches
 from ..validation.read_conditions import absent_field_code
@@ -4457,14 +4462,11 @@ class SUEWSConfig(DataModelBase):
                 site_gridid_map[idx] = idx  # Fallback to index
 
         # Process structured errors (not string manipulation!)
-        modified_errors = []
-        for err in error.errors():
-            err_copy = err.copy()
-            modified_errors.append(err_copy)
+        modified_errors = one_error_for_each_value(error.errors())
 
         # Format into readable message
         error_lines = [
-            f"{error.error_count()} validation error{'s' if error.error_count() > 1 else ''} for SUEWSConfig"
+            f"{len(modified_errors)} validation error{'s' if len(modified_errors) > 1 else ''} for SUEWSConfig"
         ]
 
         for err in modified_errors:

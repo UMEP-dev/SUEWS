@@ -152,6 +152,41 @@ def test_the_updated_file_is_the_same_configuration(source: Path) -> None:
     assert updated == given
 
 
+def test_a_byte_order_mark_stays_out_of_the_first_key(source: Path) -> None:
+    """A missing latitude leaves the original YAML under the validator's heading."""
+    latitude = "sites[0].properties.lat"
+    config = sample_with({latitude: ..., "description": ...})
+    body = yaml.safe_dump(config, sort_keys=False)
+    # Write a literal mark in the value so a YAML dumper cannot escape it.
+    description = "North\ufeffBank"
+    original = f"{body}description: {description}\n".encode("utf-8-sig")
+    source.write_bytes(original)
+
+    result = _validate(source, "--format", "json")
+
+    assert result.exit_code == 1
+    [error] = json.loads(result.stdout)["errors"]
+    assert (error["issue_code"], error["yaml_path"]) == ("field.missing", latitude)
+    assert source.read_bytes() == original
+    updated = yaml.safe_load(source.with_name(UPDATED).read_text(encoding="utf-8"))
+    assert next(iter(updated)) == "name"
+    assert updated["name"] == config["name"]
+    assert updated["description"] == description
+
+
+def test_a_leading_comment_survives_a_byte_order_mark(source: Path) -> None:
+    """A valid configuration keeps its leading comment when re-serialised."""
+    comment = "# Survey of 2024"
+    body = source.read_text(encoding="utf-8")
+    source.write_bytes(f"{comment}\n{body}".encode("utf-8-sig"))
+
+    result = _validate(source)
+
+    assert result.exit_code == 0
+    updated = source.with_name(UPDATED).read_text(encoding="utf-8")
+    assert comment in updated.splitlines()
+
+
 #: What the suggestions change in an exported configuration, and what is then there.
 SUGGESTED = {
     "no STEBBS": (

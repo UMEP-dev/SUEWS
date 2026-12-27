@@ -13,6 +13,7 @@ from collections.abc import Collection, Iterable, Mapping
 from typing import Any
 
 from ...core.physics_families import read_renamed_key
+from ...core.physics_written import model_physics_setting
 from ...core.type import resolve_emissions_code
 from ..core.yaml_helpers import read_section
 from ..read_conditions import absent_field_code
@@ -332,7 +333,7 @@ def validate_ohm_coefficients_present(context) -> list[ValidationResult]:
     on loading too. A land cover without an area does not need them.
     """
     method = storage_method(context.view.physics.raw)
-    user = f"storage heat method {method} reads it"
+    user = f"{model_physics_setting('storage_heat', method)} reads it"
     results = []
     for site in context.view.sites:
         for name in LAND_COVER_SURFACES:

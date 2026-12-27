@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from itertools import pairwise, zip_longest
 from typing import Any
 
+from ...core.physics_written import model_physics_setting
 from ...core.type import (
     is_finite_real_number,
     is_non_finite_value,
@@ -1230,6 +1231,7 @@ def thermal_issues(
             absent_field_code(label),
         )
 
+    setting = model_physics_setting("storage_heat", sh_code)
     for surf_name in LAND_COVER_SURFACES:
         layers = f"land_cover.{surf_name}.thermal_layers"
         _check_layers(
@@ -1247,7 +1249,7 @@ def thermal_issues(
                 and surf_name == "bldgs"
                 and sh_code in DYOHM_BUILDING_METHODS
             ),
-            user=f"storage heat method {sh_code} reads them",
+            user=f"{setting} reads them",
         )
     if isinstance(site.props.get("vertical_layers", {}), Mapping):
         for kind in FACETS:
@@ -1372,11 +1374,12 @@ def layer_signs(
             ]
             if refused:
                 name = f"{label}.thermal_layers.{field}"
+                setting = model_physics_setting("storage_heat", sh_code)
                 findings.append(
                     Finding(
                         f"properties.{name}",
                         f"{site.name}: {name} must be positive in every thermal "
-                        f"layer that storage heat method {sh_code} reads; refused: "
+                        f"layer that {setting} reads; refused: "
                         f"{', '.join(refused)}",
                         "value.out_of_range",
                     )
@@ -1432,12 +1435,12 @@ def soil_issues(site: LayerSite, needed: Asked) -> list[dict[str, str]]:
                     if value is None
                     else f"({value!r}) is not a finite number"
                 )
+                setting = model_physics_setting("storage_heat", EHC_STORAGE_HEAT_METHOD)
                 issues.append({
                     "error_text": (
                         f"sites[{i}] ({site_name}): {label} {state}; it "
                         "must be a finite number when EHC resolves the "
-                        "roof and wall facets (storage heat method 5 with "
-                        "SPARTACUS)"
+                        f"roof and wall facets ({setting} with SPARTACUS)"
                     ),
                     "code": scalar_value_code(value, label),
                     "path": (

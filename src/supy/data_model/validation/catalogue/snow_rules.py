@@ -1,5 +1,6 @@
 """Read active snow inputs from the current-schema document."""
 
+from ...core.physics_written import model_physics_setting
 from ...core.type import resolve_snow_use_code
 from ..pipeline.document import unwrap_entry
 from ..read_conditions import absent_field_code
@@ -215,7 +216,7 @@ def _empty_inputs(site):
                 if row is None or unwrap_entry(row.get(term)) is None:
                     yield (
                         f"snow.ohm_coef.{SNOW_OHM_SEASON}.{term}",
-                        "snow_use is 1 and storage heat method {method} calls OHM",
+                        "snow_use is 1 and {setting} calls OHM",
                     )
     for name in NON_WATER_SURFACES:
         surface = model_block(site.land_cover, name)
@@ -261,6 +262,7 @@ def validate_snow_inputs(context):
     winter wet OHM coefficients when the storage heat method calls OHM.
     """
     method = storage_method(context.view.physics.raw)
+    setting = model_physics_setting("storage_heat", method)
     return [
         finding
         for site in context.view.sites
@@ -273,7 +275,7 @@ def validate_snow_inputs(context):
                 (
                     absent_field_code(field),
                     f"sites[{site.index}] ({site.model_name}): {field} (None) must "
-                    f"be a finite number when {reason.format(method=method)}",
+                    f"be a finite number when {reason.format(setting=setting)}",
                 )
             ],
         )

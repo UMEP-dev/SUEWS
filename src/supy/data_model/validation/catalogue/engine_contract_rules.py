@@ -21,6 +21,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from ...core.field_names import spellings_of
+from ...core.physics_written import model_physics_setting
 from ...core.type import is_finite_real_number, resolve_emissions_code
 from ..core.yaml_helpers import get_ref_or_bare
 from ..pipeline.document import unwrap_entry
@@ -310,7 +311,8 @@ def _null_words(path: str, physics: Mapping[str, Any]) -> tuple[str, str]:
         )
     where = f": {path}"
     if name.startswith("ohm_"):
-        user = f"storage heat method {storage_method(physics)} (OHM) is active"
+        setting = model_physics_setting("storage_heat", storage_method(physics))
+        user = f"OHM is active under {setting}"
     else:
         user = f"emissions method {resolve_emissions_code(physics)} is active"
         if name in BIOGENIC_CO2_ENH_FIELDS:

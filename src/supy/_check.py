@@ -17,6 +17,7 @@ from ._load import (
 )
 from ._run_period import _forcing_step
 from .data_model.core.forcing_validation import matching_requirement_conditions
+from .data_model.core.physics_written import model_physics_setting
 from .data_model.forcing import FORCING_REGISTRY
 
 LAI_VEG_COLUMNS = FORCING_REGISTRY.per_landcover_columns["lai"]
@@ -323,8 +324,9 @@ def _check_observed_lai_nonneg(
     if n_invalid > len(sample_rows):
         sample_note += f", ... (+{n_invalid - len(sample_rows)} more)"
 
+    setting = model_physics_setting("laimethod", 0)
     str_issue = (
-        f"Physics option 'laimethod=0' requires every '{lai_col}' forcing value "
+        f"Physics option '{setting}' requires every '{lai_col}' forcing value "
         f"to be a non-missing, non-negative observation (>= 0); "
         f"NaN, -999 and other sentinels are not permitted on this path. "
         f"Found {n_invalid} invalid row(s): "
@@ -536,8 +538,9 @@ def check_forcing(
                         lai_source_invalid = False
                         if missing_lai:
                             str_issue = (
-                                "Physics option 'laimethod=0' requires an "
-                                "effective LAI source for every vegetation "
+                                "Physics option "
+                                f"'{model_physics_setting(option_name, option_value)}' "
+                                "requires an effective LAI source for every vegetation "
                                 "class (lai_evetr, lai_dectr, lai_grass), "
                                 "using a per-vegetation column when present "
                                 "and bulk 'lai' otherwise. Missing source(s): "

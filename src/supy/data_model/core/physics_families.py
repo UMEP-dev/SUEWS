@@ -506,7 +506,7 @@ def resolve_scalar_name(field_name: str, name: str) -> int:
             f" {name!r} is a scheme family for '{field_name}'; give it in the "
             f"nested form, e.g. {field_name}: {nested}."
         )
-    elif field_name in {"net_radiation", "emissions"}:
+    elif field_name == "emissions":
         hint = " Orthogonal decomposed mappings are also accepted for this field."
     raise InvalidFieldValue(
         _physics_field_path(field_name),
@@ -516,14 +516,25 @@ def resolve_scalar_name(field_name: str, name: str) -> int:
     )
 
 
-def _valid_names(field_name: str) -> list[str]:
-    """List the names of *field_name* the model accepts, for an error message."""
+def _valid_names(field_name: str) -> str:
+    """Format the accepted options for Python and the native reader."""
+    if field_name == "net_radiation":
+        from .physics_written import (  # ruff: ignore[import-outside-top-level]
+            option_text,
+            readable_forms,
+        )
+
+        return ", ".join(
+            f"`{option_text(field_name, code)}`" for code in readable_forms(field_name)
+        )
+
     refused = {*UNNAMED_CODES.get(field_name, ()), *REFUSED_CODES.get(field_name, ())}
-    return sorted(
+    names = sorted(
         name
         for name, code in _ALIAS_TO_CODE.get(field_name, {}).items()
         if code not in refused
     )
+    return str(names)
 
 
 def refuse_unknown_code(field_name: str, value: Any) -> None:

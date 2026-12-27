@@ -43,6 +43,12 @@ import pandas as pd
 from pydantic import BaseModel
 import random_configuration_check as sweep
 
+from supy.data_model.core.profile import (
+    DAY_NIGHT_PROFILE_MAX,
+    DAY_NIGHT_PROFILE_MIN,
+    DayNightHourlyProfile,
+)
+
 RUN_DAYS = 2  # one change of the day, and half the time of the other check
 MOST_RUNS = 50  # when looking for the fields that cause one thing
 OPEN = "in doubt: its condition cannot be judged"
@@ -146,6 +152,13 @@ def another_value(value: Any, leaf: Leaf, rng: random.Random) -> Any:
         if isinstance(value, int)
         else [value * 0.93, value * 1.07, value + 0.1, value - 0.1]
     )
+    # These limits apply to each hour, not to the field holding the whole day.
+    if isinstance(leaf.owner, DayNightHourlyProfile):
+        steps = [
+            step
+            for step in steps
+            if DAY_NIGHT_PROFILE_MIN <= step <= DAY_NIGHT_PROFILE_MAX
+        ]
     return rng.choice(
         [step for step in steps if step != value and allows(leaf.field, step)]
         or [value]

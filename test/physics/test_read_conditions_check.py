@@ -12,6 +12,7 @@ import sys
 import pandas as pd
 import pytest
 
+from supy.data_model.core.profile import DayNightHourlyProfile
 from supy.data_model.validation.read_conditions import (
     NEVER,
     ActivationGraph,
@@ -204,6 +205,30 @@ def test_every_value_changes_within_its_limits(site):
             unchanged.add(leaf.name)
     shares = {name for name in unchanged if name.startswith("to_")}
     assert unchanged - shares == CANNOT_CHANGE
+
+
+def test_changing_an_unread_day_night_profile_still_gives_a_valid_profile():
+    day = {str(hour): (1.0, 1.5, 2.0)[hour % 3] for hour in range(1, 25)}
+    profile = DayNightHourlyProfile(working_day=day, holiday=day)
+    changed = {}
+    for leaf in check.leaves(profile):
+        edited = check.another_value(leaf.value, leaf, random.Random(leaf.path))
+        assert all(edited[hour] != day[hour] for hour in day)
+        changed[leaf.name] = edited
+    DayNightHourlyProfile.model_validate(changed)
+
+
+def test_nightly_check_changes_the_unused_human_activity_profile_in_range():
+    """The change itself once stopped the run before the engine saw the data."""
+    drawn = check.shortened(sweep.draw_configuration(20261227006))
+    config = check.load(drawn)
+    profile = (
+        "sites[*].properties.anthropogenic_emissions.co2.profile_human_activity_24hr"
+    )
+    unread = check.unread_fields(config, compile_activation_graph())
+    assert {f"{profile}.working_day", f"{profile}.holiday"} <= set(unread)
+    before = check.run(config, drawn.forcing)
+    assert check.check_configuration(config, drawn.forcing, before) == {}
 
 
 @pytest.mark.parametrize(

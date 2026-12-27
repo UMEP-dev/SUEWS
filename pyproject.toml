@@ -199,15 +199,15 @@ filterwarnings = [
 # The thread method is the only one that works on every platform (the signal
 # method is Unix-only). On timeout it dumps all thread stacks and ends the
 # pytest process, so a serial lane stops at the culprit and an xdist lane
-# loses only that worker. The slowest measured test without its own budget took
-# 410 s on a slow runner (the mutation sweep, 27 December 2026); tests that
-# legitimately need more carry an explicit @pytest.mark.timeout.
+# loses only that worker. The longest tests took up to 518 s on slow runners
+# on 24 to 27 December 2026 (gh#3236); a test that legitimately needs more than 900 s
+# carries an explicit @pytest.mark.timeout.
 # faulthandler_timeout (pytest built-in) dumps the same stacks without ending
 # the test. It is for a test stuck in compiled code that holds the interpreter
 # lock, where the thread method cannot act. The dump reads the stacks without
 # that lock and can crash an interpreter that is still running Python code
-# (gh#3236), so keep it above the largest timeout of any test (900 s).
-timeout = 600
+# (gh#3236), so keep it above the largest timeout of any test.
+timeout = 900
 timeout_method = "thread"
 faulthandler_timeout = 960
 # Test markers.

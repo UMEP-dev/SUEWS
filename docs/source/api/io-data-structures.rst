@@ -215,8 +215,16 @@ The checkpoint does not contain the full YAML configuration or forcing data. To
 continue a run, load the same YAML configuration, attach the next forcing
 period, and run from ``SUEWSSimulation.from_checkpoint(...)``. This does not load
 the forcing file named in the configuration, so a run needs
-``update_forcing(...)`` first. State-only
-checkpoint schema version 1 lacks the elapsed timer metadata required for
+``update_forcing(...)`` first.
+
+With ``storage_heat: ehc`` and ``ehc_surface_coupling: explicit``, keep the
+boundary temperatures (``tin``) under ``initial_states`` unchanged when resuming
+the same simulation. For paving, SUEWS starts the next time step with the
+surface and layer temperatures from the checkpoint in place of the configured
+``paved.tsfc`` and ``paved.temperature``. It still uses ``paved.tin`` from the
+configuration as the lower boundary temperature beneath the paving.
+
+State-only checkpoint schema version 1 lacks the elapsed timer metadata required for
 correct continuation, schema version 2 used the legacy ``[D 00:00, D 23:55]``
 ``DailyState`` accumulation window, schema version 3 carried timer fields that
 DyOHM no longer uses, and schema version 4 carried state of the retired AnOHM

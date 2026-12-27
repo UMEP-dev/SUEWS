@@ -924,8 +924,6 @@ def describe_error(error: BaseException) -> str:
 
 def check_seed(seed: int) -> SeedResult:
     """Draw, run and check one seed; no error of one seed ends the sweep."""
-    warnings.filterwarnings("ignore")
-    logging.disable(logging.CRITICAL)
     options: dict = {}
     try:
         drawn = draw_configuration(seed, worker_sample())

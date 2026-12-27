@@ -5,9 +5,11 @@ once as it is and once with a wrong condition planted in the compiled schema.
 """
 
 from dataclasses import replace
+import logging
 from pathlib import Path
 import random
 import sys
+import warnings
 
 import pandas as pd
 import pytest
@@ -226,6 +228,35 @@ def test_every_value_changes_within_its_limits(site):
             unchanged.add(leaf.name)
     shares = {name for name in unchanged if name.startswith("to_")}
     assert unchanged - shares == CANNOT_CHANGE
+
+
+@pytest.mark.parametrize("audit", [sweep, check], ids=["random", "read"])
+def test_check_seed_preserves_caller_logging_and_warnings(audit, monkeypatch, caplog):
+    """A failed draw in the caller's process must not silence later messages."""
+
+    def refuse(seed, sample):
+        raise KeyError("example")
+
+    monkeypatch.setattr(sweep, "draw_configuration", refuse)
+    logger = logging.getLogger()
+    previous = logger.manager.disable
+    try:
+        caplog.set_level(logging.WARNING)
+        logging.disable(logging.INFO)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", UserWarning)
+            result = audit.check_seed(7)
+            threshold = logger.manager.disable
+            logger.warning("after the check")
+            warnings.warn("after the check", UserWarning, stacklevel=1)
+    finally:
+        logging.disable(previous)
+
+    assert result.seed == 7
+    assert result.failures == {"check stopped": "KeyError: 'example'"}
+    assert threshold == logging.INFO
+    assert "after the check" in caplog.messages
+    assert any(str(w.message) == "after the check" for w in caught)
 
 
 @pytest.mark.parametrize(

@@ -203,18 +203,25 @@ def _edited(
     return edited
 
 
+def _steady(values: np.ndarray) -> bool:
+    """Check that a facet holds the same finite value at every step."""
+    return bool(np.isfinite(values[0]) and (values == values[0]).all())
+
+
 def moved_columns(before: pd.DataFrame, after: pd.DataFrame) -> list[str]:
-    """Name the output columns that differ, unused facets aside."""
+    """Ignore a change of start value only if the facet stays still in both runs."""
     old, new = before.to_numpy(float), after.to_numpy(float)
     differs = ~((old == new) | (np.isnan(old) & np.isnan(new)))
+    changed = zip(before.columns, differs.any(axis=0), strict=True)
     return [
         ".".join(column)
-        for column, moved in zip(before.columns, differs.any(axis=0), strict=True)
+        for i, (column, moved) in enumerate(changed)
         if moved
         and not (
             column[0] == "EHC"
             and FACET_STATE.match(column[1])
-            and after[column].nunique() <= 1
+            and _steady(old[:, i])
+            and _steady(new[:, i])
         )
     ]
 
@@ -302,6 +309,10 @@ def check_configuration(
         after, stopped = attempt(_edited(config, fields, graph.is_read, edit))
         if stopped:
             return stopped
+        if not before.index.equals(after.index):
+            return "changes the output rows"
+        if not before.columns.equals(after.columns):
+            return "changes the output columns"
         moved = moved_columns(before, after)
         return f"moves {len(moved)} columns: {', '.join(moved[:5])}" if moved else ""
 

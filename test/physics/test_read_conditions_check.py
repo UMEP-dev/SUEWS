@@ -183,6 +183,44 @@ def test_only_an_unused_facet_may_show_its_start_state():
     assert check.moved_columns(before, after) == ["EHC.Ts_Roof_1"]
 
 
+@pytest.mark.parametrize(
+    ("column", "values"),
+    [
+        ("Ts_Roof_1", [1.0, 2.0, 1.0]),
+        ("St_Wall_2", [1.0, float("nan"), 1.0]),
+        ("SS_Roof_3", [float("nan")] * 3),
+        ("Ts_Wall_1", [float("inf")] * 3),
+    ],
+)
+def test_a_facet_must_keep_a_finite_start_value_in_both_runs(column, values):
+    times = pd.date_range("2012-01-01", periods=3, freq="5min")
+    other = pd.DataFrame({("EHC", column): values}, index=times)
+    steady = pd.DataFrame({("EHC", column): 1.0}, index=times)
+    assert check.moved_columns(other, steady) == [f"EHC.{column}"]
+    assert check.moved_columns(steady, other) == [f"EHC.{column}"]
+    assert check.moved_columns(other, other.copy()) == []
+    assert check.moved_columns(steady, steady + 1) == []
+
+
+@pytest.mark.parametrize("axis", ["rows", "columns"])
+def test_identical_values_under_different_labels_are_reported(site, monkeypatch, axis):
+    config, forcing, _ = site
+    field = "sites[*].properties.land_cover.bsoil.emis"
+    graph = _graph(**_never(f"{SOIL}.emis", "condition"))
+    before = pd.DataFrame({("SUEWS", "T2"): [1.0, 1.0]})
+    after = before.copy()
+    if axis == "rows":
+        after.index = [1, 2]
+    else:
+        after.columns = pd.MultiIndex.from_tuples([("SUEWS", "T1")])
+    monkeypatch.setattr(check, "unread_fields", lambda *_: [field])
+    monkeypatch.setattr(check, "unneeded_fields", lambda *_: [])
+    monkeypatch.setattr(check, "run", lambda *_: after)
+    assert check.check_configuration(config, forcing, before, graph) == {
+        f"{field} is {check.CHANGED}": f"changes the output {axis}"
+    }
+
+
 def _numbers(value):
     """Return the numbers that a value holds."""
     if isinstance(value, dict):

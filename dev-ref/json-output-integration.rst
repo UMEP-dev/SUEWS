@@ -71,9 +71,8 @@ The top-level structure shared by all commands (the values are illustrative):
 ``meta.schema_version`` is the YAML configuration schema version of the installed SuPy (``CURRENT_SCHEMA_VERSION``).
 ``meta.suews_version`` and ``meta.supy_version`` both carry the installed SuPy version.
 ``meta.git_commit`` is ``null`` when the commit cannot be determined.
-For a dry run, ``meta.command`` is built from the process arguments, so it may show the full path of the ``suews``
-entry-point script rather than the bare command name. For the full pipeline it is a summary
-(``suews validate <file> --format json``) that omits other options.
+For ``suews validate``, see the `Validation Tool Reference`_ for how ``meta.command``
+records the arguments in both modes and how to recover them in Python.
 
 Dry-run results
 ~~~~~~~~~~~~~~~
@@ -338,4 +337,5 @@ Best Practices
 3. **Match on** ``issue_code`` **or** ``rule_id``, **not on** ``message``: the wording of messages can change
 4. **Allow for missing keys**: some finding keys, such as ``changes`` and ``source``, are present only when they apply
 5. **Check metadata**: use ``meta.schema_version`` and ``meta.supy_version`` for compatibility checks
-6. **Use** ``meta.ended_at`` **to date a result**: in a dry run ``meta.started_at`` is also taken at the end
+6. **Use** ``meta.ended_at`` **to date a result**. For a dry run of ``suews validate``,
+   ``meta.started_at`` covers the checks from the first file onwards.

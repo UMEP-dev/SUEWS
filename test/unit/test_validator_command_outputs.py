@@ -517,6 +517,19 @@ def test_json_names_the_command_that_was_run(
     assert shlex.split(command) == ["suews", *words]
 
 
+@pytest.mark.parametrize("options", [[], ["--dry-run"]])
+def test_json_keeps_the_name_of_a_valid_file(
+    source: Path, options: list[str]
+) -> None:
+    """The command for a successful check keeps the path as a single argument."""
+    path = source.rename(source.with_name("my site.yml"))
+    result = _validate(*options, path, "--format", "json")
+    assert result.exit_code == 0, result.output
+    assert shlex.split(json.loads(result.stdout)["meta"]["command"]) == [
+        "suews", "validate", *options, str(path), "--format", "json", "--forcing", "off"
+    ]
+
+
 def test_a_dry_run_records_when_it_started(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

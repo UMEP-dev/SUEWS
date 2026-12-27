@@ -80,6 +80,8 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+mod hdd_id;
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 enum ForcingTimestampReference {
     #[default]
@@ -176,8 +178,8 @@ fn yaml_kind(value: &Value) -> &'static str {
 const ALL_ENTRIES: usize = usize::MAX;
 
 /// Parse a numeric list: bare (`[1.0, 2.0]`), wrapped in the RefValue form
-/// (`{value: [...]}`), a single number, or a mapping of named numbers (e.g.
-/// `hdd_id`).
+/// (`{value: [...]}`), a single number, or a mapping in iteration order.
+/// Where names designate specific slots, use a field reader (see `hdd_id`).
 ///
 /// `read` is how many leading entries the kernel reads under the selected
 /// options (`ALL_ENTRIES` for every entry). `Ok(None)` means the value is not
@@ -233,8 +235,7 @@ fn parse_numeric_sequence(value: &Value, read: usize) -> Result<Option<Vec<f64>>
             if map.contains_key("ref") {
                 return Ok(None);
             }
-            // Fallback: extract numeric values from named keys (e.g. Pydantic
-            // dict serialisation of hdd_id: {hdd_accum: 13.5, cdd_accum: 13.5, ...}).
+            // The generic reader has no knowledge of field names.
             let out = map
                 .iter()
                 .enumerate()
@@ -5153,12 +5154,7 @@ fn apply_state_overrides(
     state.phenology_state.len_day_id =
         require_numeric(initial_states_root, &["lenday_id"], &initial_at)?;
 
-    let hdd_values = require_sized_numeric_sequence(
-        initial_states_root,
-        &[&["hdd_id"]],
-        &initial_at,
-        state.anthroemis_state.hdd_id.len(),
-    )?;
+    let hdd_values = hdd_id::read(initial_states_root, &initial_at)?;
     assign_prefix(&mut state.anthroemis_state.hdd_id, hdd_values.as_slice());
     state.ohm_state.qn_av = require_numeric(initial_states_root, &["qn_av"], &initial_at)?;
     state.ohm_state.qn_s_av = require_numeric(initial_states_root, &["qn_s_av"], &initial_at)?;
@@ -9346,8 +9342,7 @@ mod tests {
             assert!(err.contains(expected), "{key}: {err}");
             assert!(err.contains("must be a list of 2 numbers"), "{err}");
         }
-        // A mapping of named entries is a list (as `hdd_id` is), read entry
-        // by entry.
+        // The generic reader checks each entry of a mapping.
         let err = require_sized_numeric_sequence(&root, &[&["m"]], at, 2).unwrap_err();
         assert!(err.contains("`s.m`: element `foo` is a string"), "{err}");
         // A RefValue without its value is not given, so the next spelling is

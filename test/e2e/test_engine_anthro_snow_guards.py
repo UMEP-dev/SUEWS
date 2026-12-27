@@ -151,6 +151,46 @@ def _read_arrow_df(arrow_path: Path) -> pd.DataFrame:
         return reader.read_all().to_pandas()
 
 
+@pytest.mark.contract("C-BIND", "C-RESPONSE")
+def test_named_hdd_order_preserves_heating_flux(
+    tmp_path: Path, suews_engine_bin: Path, _anthro_snow_base: dict
+) -> None:
+    """Swapping YAML entries preserves QF. Exchanging their values changes it."""
+    doc = deepcopy(_anthro_snow_base["resolved_base"])
+    named = doc["sites"][0]["initial_states"]["hdd_id"]
+    named.update(hdd_daily=12.0, cdd_daily=1.0)
+    values = SUEWSConfig.from_dict(doc).sites[0].initial_states.hdd_id.to_list()
+    assert values[6:8] == [12.0, 1.0]
+    keys = list(named)
+    heating, cooling = keys.index("hdd_daily"), keys.index("cdd_daily")
+    keys[heating], keys[cooling] = keys[cooling], keys[heating]
+    reordered = {key: named[key] for key in keys}
+    assert reordered == named and list(reordered) != list(named)
+
+    def run(label, hdd):
+        run_dir = tmp_path / label
+        run_dir.mkdir()
+
+        def set_state(config):
+            config["sites"][0]["initial_states"]["hdd_id"] = hdd
+
+        path, _ = _prepare_resolved_run(_anthro_snow_base, run_dir, mutator=set_state)
+        result = subprocess.run(
+            [str(suews_engine_bin), "run", str(path)],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        assert result.returncode == 0, f"{result.stdout}\n{result.stderr}"
+        return _read_arrow_df(run_dir / "suews_output.arrow")["QF"]
+
+    reference = run("list", values)
+    pd.testing.assert_series_equal(run("reordered", reordered), reference, check_exact=True)
+    values[6], values[7] = values[7], values[6]
+    assert not run("exchanged", values).equals(reference)
+
+
 def test_data_model_emits_required_snow_and_anthro_heat_defaults(
     tmp_path: Path, suews_engine_bin: Path, _anthro_snow_base: dict
 ):

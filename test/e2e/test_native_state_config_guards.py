@@ -100,6 +100,12 @@ _WITNESS_CASES = [
     ),
     # Initial states subsystem: missing, null, malformed, incorrectly sized
     pytest.param(
+        lambda d: d["sites"][0]["initial_states"]["hdd_id"].pop("hdd_daily"),
+        ("sites[gridiv=1].initial_states.hdd_id.hdd_daily",),
+        None,  # The data model can supply a default. Resolved input must include it.
+        id="state-missing-named-hdd",
+    ),
+    pytest.param(
         lambda d: d["sites"][0]["initial_states"]["paved"].pop("soilstore"),
         ("sites[gridiv=1].initial_states.paved.soilstore",),
         None,

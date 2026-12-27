@@ -1150,22 +1150,29 @@ def _decrement_phase_evaluations(
     unowned_dropped = sum(
         count for rid, count in dropped_by_rule.items() if rid not in owned_rule_ids
     )
+
+    def count_remaining(rule_id: str) -> int:
+        return sum(
+            1
+            for issue in phase_rep.issues
+            if issue.severity != SEVERITY_PASS
+            and (issue.rule_id or "").strip() == rule_id
+        )
+
     for rec in evals:
         if not isinstance(rec, dict):
             continue
         rid = rec.get("rule_id")
         if rid == "pydantic_model" and phase_rep.phase == "C":
             if unowned_dropped:
+                # The model count can include findings from rules without a
+                # record, but the engine may already have excluded those.
                 rec["issue_count"] = max(
-                    0, int(rec.get("issue_count", 0)) - unowned_dropped
+                    count_remaining(rid),
+                    int(rec.get("issue_count", 0)) - unowned_dropped,
                 )
         elif rid in dropped_by_rule:
-            rec["issue_count"] = sum(
-                1
-                for issue in phase_rep.issues
-                if issue.severity != SEVERITY_PASS
-                and (issue.rule_id or "").strip() == rid
-            )
+            rec["issue_count"] = count_remaining(rid)
 
 
 def _hashable_token(value: Any) -> Any:

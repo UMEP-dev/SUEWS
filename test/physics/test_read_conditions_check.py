@@ -12,6 +12,7 @@ import sys
 import pandas as pd
 import pytest
 
+from supy.data_model.core.profile import DayNightHourlyProfile
 from supy.data_model.validation.read_conditions import (
     NEVER,
     ActivationGraph,
@@ -200,6 +201,10 @@ def test_every_value_changes_within_its_limits(site):
         assert all(check.allows(leaf.field, item) for item in _numbers(other)), (
             leaf.path
         )
+        if isinstance(leaf.owner, DayNightHourlyProfile):
+            for hour, original in value.items():
+                assert 1.0 <= other[hour] <= 2.0, (leaf.path, hour)
+                assert other[hour] != original, (leaf.path, hour)
         if value is not None and other == value:
             unchanged.add(leaf.name)
     shares = {name for name in unchanged if name.startswith("to_")}

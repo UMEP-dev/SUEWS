@@ -1011,6 +1011,8 @@ def _freeze_container_value(value: Any, active: set[int]) -> Any:
 
 def _deep_freeze_internal(value: Any, active: set[int] | None = None) -> Any:
     """Recursively freeze values, keeping NumPy arrays and copy-on-read scalars lazy."""
+    if type(value) in _EXACT_IMMUTABLE_TYPES:  # most values, so asked first
+        return value
     if active is None:
         active = set()
     if isinstance(value, Enum):

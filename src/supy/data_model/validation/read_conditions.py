@@ -1018,6 +1018,11 @@ def _lookup(config: Any, segments: list[str]) -> Any:
             value = value.get(seg)
         else:
             value = getattr(value, seg, None)
+    if isinstance(value, RefValue) and value.ref is None:
+        # Most values of a built model; there is nothing in them to classify.
+        plain = value.value.value if isinstance(value.value, Enum) else value.value
+        if type(plain) in {bool, int, float, str}:
+            return plain
     if isinstance(value, RefValue) or (isinstance(value, Mapping) and "value" in value):
         from .rules.typed_view import classify_entry  # ruff: ignore[import-outside-top-level]
 

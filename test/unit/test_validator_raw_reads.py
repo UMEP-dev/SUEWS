@@ -672,14 +672,44 @@ def test_no_rule_can_change_what_the_next_one_reads():
         view.physics = typed_view.PhysicsView()
 
 
+@pytest.mark.parametrize(
+    ("built", "blocked"),
+    [(False, ()), (True, ()), (False, ((1, "site"),))],
+    ids=["document", "built-model", "one-site-blocked"],
+)
+def test_the_parts_of_a_view_are_no_copies_of_the_document(built, blocked):
+    """A copy for each part made loading a file several times slower."""
+    document = sample_with({})
+    document["sites"].append(deepcopy(document["sites"][0]))
+    context = ValidationContext(
+        yaml_data=document,
+        blocked_instances=blocked,
+        model=SUEWSConfig.from_dict(sample_with({})) if built else None,
+    )
+    view = context.view
+    assert all(site.live is built for site in view.sites)
+    assert view.raw is context.yaml_data
+    assert view.physics.raw is view.raw["model"]["physics"]
+    assert view.control.raw is view.raw["model"]["control"]
+    assert len(view.sites) == (1 if blocked else 2)
+    assert all(site.raw is view.raw["sites"][site.index] for site in view.sites)
+
+
+@pytest.mark.parametrize("root", [None, 5, "x", []], ids=repr)
+def test_a_document_that_is_no_mapping_is_refused_as_such(root):
+    view = ValidationContext(yaml_data=root).view
+    assert view.physics.rejected
+    assert view.control.rejected
+
+
 def test_the_view_is_built_once_and_not_for_every_rule(monkeypatch):
     context = ValidationContext(yaml_data=sample_with({}))
     built = []
     build = typed_view.TypedConfigView.from_mapping
 
-    def recorded(document):
+    def recorded(document, **options):
         built.append(document)
-        return build(document)
+        return build(document, **options)
 
     monkeypatch.setattr(typed_view.TypedConfigView, "from_mapping", recorded)
     findings, _ = RulesRegistry(context=context).run_validation_with_records()

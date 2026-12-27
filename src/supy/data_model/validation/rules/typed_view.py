@@ -59,8 +59,20 @@ def _type_name(value: Any) -> str:
     return "list" if isinstance(value, tuple) else type(value).__name__
 
 
+@dataclass(frozen=True, slots=True)
+class Frozen:
+    """A value that ``deep_freeze`` has returned, or a part of one.
+
+    The views take it as it is: freezing it again would copy all of it.
+    """
+
+    value: Any
+
+
 def _freeze_mapping(value: Any) -> Mapping[str, Any]:
     """Return a deeply frozen ``MappingProxyType`` for *value*, or an empty mapping."""
+    if type(value) is Frozen:
+        return value.value if isinstance(value.value, Mapping) else _EMPTY_MAPPING
     if not isinstance(value, Mapping) or not value:
         return _EMPTY_MAPPING
     return deep_freeze(value)
@@ -897,15 +909,18 @@ class TypedConfigView:
 
     def __post_init__(self) -> None:
         """Deep-freeze the backing root mapping and derive ``control`` from it."""
-        physics = read_section(self.raw, "model", "physics")
-        control = read_section(self.raw, "model", "control")
-        object.__setattr__(self, "raw", _freeze_mapping(self.raw))
+        root = self.raw.value if type(self.raw) is Frozen else self.raw
+        raw = _freeze_mapping(self.raw)
+        object.__setattr__(self, "raw", raw)
+        # A root that is no mapping is read as it is, and refused.
+        physics = read_section(raw or root, "model", "physics")
+        control = read_section(raw or root, "model", "control")
         if physics.state != "missing":
             object.__setattr__(
                 self,
                 "physics",
                 PhysicsView(
-                    physics.mapping if physics.mapping is not None else _EMPTY_MAPPING,
+                    Frozen(physics.mapping),
                     physics.rejected,
                 ),
             )
@@ -913,15 +928,20 @@ class TypedConfigView:
             self,
             "control",
             ControlView(
-                control.mapping if control.mapping is not None else _EMPTY_MAPPING,
+                Frozen(control.mapping),
                 control.rejected,
             ),
         )
 
     @classmethod
-    def from_mapping(cls, yaml_data: Any) -> TypedConfigView:
-        """Construct a deeply immutable ``TypedConfigView`` from any mapping."""
-        root = read_section(yaml_data).mapping
+    def from_mapping(cls, yaml_data: Any, *, live: bool = False) -> TypedConfigView:
+        """Construct a deeply immutable ``TypedConfigView`` from any mapping.
+
+        The parts of a :class:`Frozen` document are not copied. *live* says that
+        the values are those of a built model.
+        """
+        frozen = type(yaml_data) is Frozen
+        root = read_section(yaml_data.value if frozen else yaml_data).mapping
         site_views: list[SiteView] = []
         structure_errors: list[tuple[int | None, str, str]] = []
         if root is not None and "sites" in root:
@@ -930,7 +950,12 @@ class TypedConfigView:
                 for idx, (site_key, site_data) in enumerate(sites_raw.items()):
                     if model_mapping(site_data) is not None:
                         site_views.append(
-                            SiteView(index=idx, raw=site_data, name=str(site_key))
+                            SiteView(
+                                index=idx,
+                                raw=Frozen(site_data) if frozen else site_data,
+                                name=str(site_key),
+                                live=live,
+                            )
                         )
                     else:
                         structure_errors.append((
@@ -943,7 +968,14 @@ class TypedConfigView:
                     if model_mapping(site_data) is not None:
                         raw_name = site_data.get("name")
                         name = str(raw_name) if raw_name is not None else "Unknown"
-                        site_views.append(SiteView(index=idx, raw=site_data, name=name))
+                        site_views.append(
+                            SiteView(
+                                index=idx,
+                                raw=Frozen(site_data) if frozen else site_data,
+                                name=name,
+                                live=live,
+                            )
+                        )
                     else:
                         structure_errors.append((
                             idx,

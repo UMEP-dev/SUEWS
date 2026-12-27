@@ -984,6 +984,15 @@ def _resolved_engine_config(
     return resolve_for_export(config, contract="engine", relations=relations)
 
 
+def _engine_dump(model: Any) -> dict:
+    """Serialise *model* for the engine, with a null for each NaN and infinity.
+
+    A dump to Python objects does so for ``{value: .nan}`` only. It keeps a plain
+    one, which JSON then spells ``NaN`` and the engine reads as a text.
+    """
+    return json.loads(model.model_dump_json(exclude_none=True))
+
+
 def _engine_document(resolved: SUEWSConfig) -> dict:
     """Serialise a resolved model with its options by name.
 
@@ -992,7 +1001,7 @@ def _engine_document(resolved: SUEWSConfig) -> dict:
     """
     from .data_model.core.physics_written import respell_options  # ruff: ignore[import-outside-top-level]
 
-    document = resolved.model_dump(exclude_none=True, mode="json")
+    document = _engine_dump(resolved)
     respell_options(document)
     return document
 
@@ -1286,7 +1295,7 @@ def _grid_config_jsons(config: SUEWSConfig) -> tuple[list[int], list[str]]:
     native_ids = _native_grid_ids(list_grid_ids)
     list_config_jsons = []
     for grid_id, site in zip(list_grid_ids, resolved.sites, strict=True):
-        site_dict = site.model_dump(exclude_none=True, mode="json")
+        site_dict = _engine_dump(site)
         site_dict["gridiv"] = native_ids[grid_id]
         config_dict["sites"] = [site_dict]
         list_config_jsons.append(json.dumps(config_dict))

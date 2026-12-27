@@ -452,9 +452,6 @@ def _specialist_errors(context, view):
     title="Land cover fractions and parameters",
     category="LAND_COVER",
     blocking_class="invariant",
-    fix="none",
-    physics=False,
-    destructive=False,
     reads=(
         *field_paths(
             "sites.*.gridiv",
@@ -1079,7 +1076,6 @@ def _half_configured_dls_result(
     title="Site location",
     category="GEOGRAPHY",
     blocking_class="invariant",
-    fix="none",
     reads=("sites.*.gridiv",),
     judges_alone=property_paths(
         "{lat,lng,timezone}",
@@ -1481,7 +1477,6 @@ def validate_irrigation_doy(
     title="Water use weekdays",
     category="IRRIGATION",
     blocking_class="invariant",
-    fix="none",
     reads=field_paths("sites.*.{name,gridiv}", "model.physics.water_use"),
     judges_alone=property_paths("irrigation.daywat.<weekday>"),
     waits_for=("model.physics.water_use",),
@@ -1509,7 +1504,6 @@ def validate_irrigation_weekday_flags(context) -> list[ValidationResult]:
     title="Irrigation season window",
     category="IRRIGATION",
     blocking_class="invariant",
-    fix="none",
     reads=(
         *field_paths("sites.*.{name,gridiv}", "model.physics.water_use"),
         *property_paths("irrigation.daywat.<weekday>"),
@@ -1630,7 +1624,6 @@ def validate_irrigation_parameters(context) -> List[ValidationResult]:
     title="Initial vegetation albedo set",
     category="SEASONAL",
     blocking_class="advisory",
-    fix="none",
     reads=(
         *field_paths("sites.*.gridiv"),
         *property_paths("land_cover.<vegetated>.sfr"),

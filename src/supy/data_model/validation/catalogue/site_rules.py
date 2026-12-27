@@ -261,7 +261,6 @@ _REQUIRED_FIELDS = (
     title="Site fields needed by schemes",
     category="SITE",
     blocking_class="invariant",
-    fix="none",
     reads=(
         *field_paths(
             "sites.*.{name,gridiv}",
@@ -343,7 +342,6 @@ def validate_site_required_scheme_fields(
     title="Roughness length below displacement height",
     category="SITE",
     blocking_class="invariant",
-    fix="none",
     reads=field_paths(
         "model.physics.{roughness_length_momentum,roughness_sublayer}",
         "sites.*.{name,gridiv}",
@@ -407,7 +405,6 @@ def _fixed_roughness(view: TypedConfigView) -> bool:
     title="Forcing height above roughness",
     category="SITE",
     blocking_class="invariant",
-    fix="none",
     reads=field_paths(
         "model.physics.roughness_length_momentum",
         "sites.*.{name,gridiv}",
@@ -563,7 +560,6 @@ def _roughness_is_computed(view: TypedConfigView) -> bool:
     title="Forcing height above computed roughness",
     category="SITE",
     blocking_class="invariant",
-    fix="none",
     reads=field_paths(
         "sites.*.{name,gridiv}",
         "model.physics.{frontal_area_index,roughness_length_momentum}",
@@ -641,7 +637,6 @@ def validate_forcing_height_above_computed_roughness(
     title="Roughness length of the MacDonald method",
     category="MODEL_OPTIONS",
     blocking_class="invariant",
-    fix="none",
     reads=field_paths("sites.*.{name,gridiv}", "model.physics.frontal_area_index"),
     judges_together=(
         "model.physics.roughness_length_momentum",
@@ -731,7 +726,6 @@ def validate_macdonald_roughness_length(
     title="Tree frontal area for the MacDonald method",
     category="LAND_COVER",
     blocking_class="advisory",
-    fix="none",
     reads=field_paths(
         "sites.*.{name,gridiv}",
         "model.physics.{frontal_area_index,roughness_length_momentum}",
@@ -825,7 +819,6 @@ _K09_CODE = HeatRoughnessMethod.KAWAI.value
     title="Heat roughness option without buildings",
     category="MODEL_OPTIONS",
     blocking_class="advisory",
-    fix="none",
     reads=(
         *field_paths("sites.*.{name,gridiv}"),
         *property_paths("land_cover.bldgs.sfr"),
@@ -909,7 +902,6 @@ _SCHEME_SCALARS = (
     title="Usable scheme site values",
     category="SITE",
     blocking_class="invariant",
-    fix="none",
     reads=(
         *field_paths(
             "sites.*.{name,gridiv}",
@@ -1053,7 +1045,6 @@ def _has_valid_coordinates(lat: float | None, lng: float | None) -> bool:
     title="Daylight saving dates",
     category="GEOGRAPHY",
     blocking_class="advisory",
-    fix="none",
     reads=field_paths("sites.*.{name,gridiv}"),
     judges_together=(
         *field_paths("model.control.start_time"),
@@ -1218,7 +1209,6 @@ def _missing_irrigation_input(site: SiteView, field: str, reader: str):
     title="Usable irrigation inputs",
     category="IRRIGATION",
     blocking_class="invariant",
-    fix="none",
     reads=(
         *field_paths("sites.*.{name,gridiv}", "model.physics.water_use"),
         *property_paths("irrigation.daywat.<weekday>", "land_cover.<vegetated>.sfr"),

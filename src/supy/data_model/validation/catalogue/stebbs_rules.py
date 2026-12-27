@@ -138,7 +138,6 @@ def check_archetype_radiation_properties(archetype_data, facet, given=None):
     title="Building radiation properties",
     category="Archetype",
     blocking_class="invariant",
-    fix="none",
     reads=("sites.*.gridiv", "model.physics.stebbs.enabled"),
     judges_alone=property_paths(
         "building_archetype.{absorptivity_roof_external,absorptivity_wall_external,"
@@ -221,7 +220,6 @@ def check_archetype_properties(context):
     title="Occupancy and metabolism",
     category="MODEL_OPTIONS",
     blocking_class="invariant",
-    fix="none",
     reads=("sites.*.gridiv", "model.physics.stebbs.enabled"),
     judges_together=property_paths(
         "building_archetype.occupants",
@@ -313,7 +311,6 @@ def check_occupants_metabolism(context):
     title="Daylight control settings",
     category="MODEL_OPTIONS",
     blocking_class="invariant",
-    fix="none",
     reads=("sites.*.gridiv", "model.physics.stebbs.enabled"),
     judges_alone=property_paths(
         "stebbs.{daylight_control,threshold_lighting_illuminance}",
@@ -401,7 +398,6 @@ def check_daylight_control(context):
     title="Internal window shading",
     category="MODEL_OPTIONS",
     blocking_class="invariant",
-    fix="none",
     reads=("sites.*.gridiv", "model.physics.stebbs.enabled"),
     judges_alone=property_paths(
         "stebbs.{internal_shading,radiation_threshold_shading,"
@@ -484,7 +480,6 @@ def check_internal_shading(context):
     title="Hot water flow profile",
     category="MODEL_OPTIONS",
     blocking_class="invariant",
-    fix="none",
     reads=("sites.*.gridiv", "model.physics.stebbs.enabled"),
     judges_alone=property_paths("stebbs.profile_flow_hot_water.<day>"),
     waits_for=("model.physics.stebbs.enabled",),
@@ -619,7 +614,6 @@ def _unusual_message(key, found):
     title="Heating and cooling setpoints",
     category="MODEL_OPTIONS",
     blocking_class="invariant",
-    fix="none",
     reads=field_paths("sites.*.name", "model.physics.stebbs.{enabled,setpoint}"),
     judges_alone=property_paths(
         "building_archetype.{profile_setpoint_temperature_cooling_air,"
@@ -894,7 +888,6 @@ def _capacity_share(site, facet):
     title="Heat capacity outside the insulation",
     category="MODEL_OPTIONS",
     blocking_class="invariant",
-    fix="none",
     reads=field_paths("sites.*.gridiv", "model.physics.stebbs.{capacitance,enabled}"),
     judges_alone=property_paths(
         *(

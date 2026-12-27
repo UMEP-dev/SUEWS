@@ -26,6 +26,8 @@ except ImportError:
     ErrorCode = None
     ValidationError = None
 
+from ..util._forcing import LEGACY_SOIL_MESSAGE, SOIL_CONVERT_HINT
+
 # Canonical SUEWS CLI JSON envelope (gh#1360 / gh#1368).
 from .json_envelope import Envelope, _now_iso, silent_supy_logger
 from .validate_render import render
@@ -192,12 +194,70 @@ def _entry_line(error: dict | str) -> str:
     return f"{code} {line}" if code else line
 
 
+def _conversion_instruction(error: dict) -> tuple[str, str] | None:
+    """Return the command key and its complete advice from a known producer."""
+    rule = error.get("rule_id")
+    code = error.get("issue_code")
+    message = error.get("message", "")
+    if (
+        rule == "soil_observation_consistency"
+        and "suews convert --layer-depth" in message
+    ):
+        # The site, surface and target depth make each instruction distinct.
+        line = _entry_line(error)
+        return line, line
+    if (rule, code) == ("invalid_field_value", "scheme.unknown_name"):
+        _, _, remedy = message.rpartition(", or ")
+        if remedy.startswith("run `suews convert") and remedy.endswith(
+            "rewrite every code."
+        ):
+            return "numeric", remedy
+    if (
+        rule == "forcing_data"
+        and message.startswith("In '")
+        and message.endswith(LEGACY_SOIL_MESSAGE)
+    ):
+        message = SOIL_CONVERT_HINT
+    elif "pydantic_model" in {rule, *error.get("also_reported_by", ())}:
+        # The model's Try line survives a merge with a structure finding.
+        _, _, tail = message.rpartition("\n  Try: ")
+        message = tail.partition("\n")[0]
+        if message.startswith("suews-convert "):
+            return "suews-convert", f"Try: {message}"
+    elif (rule, code) != ("schema_completeness", "field.legacy_name"):
+        return None
+
+    if SOIL_CONVERT_HINT in message:
+        condition = "For legacy xsmd forcing,"
+        start = condition if condition in message else SOIL_CONVERT_HINT
+        return SOIL_CONVERT_HINT, message[message.index(start) :]
+    return None
+
+
 def _validation_issues_text(errors: list[dict | str]) -> Text:
     """Render issue paths and reasons literally, retaining the summary limit."""
-    lines = [_entry_line(error) for error in errors[:3]]
-    if len(errors) > 3:
+    limit = 3
+    lines = [_entry_line(error) for error in errors[:limit]]
+    if len(errors) > limit:
         lines.append(
-            f"... and {len(errors) - 3} more (--format json lists every finding)"
+            f"... and {len(errors) - limit} more (--format json lists every finding)"
+        )
+        visible = {}
+        hidden = {}
+        for index, error in enumerate(errors):
+            if not isinstance(error, dict):
+                continue
+            instruction = _conversion_instruction(error)
+            if instruction is None:
+                continue
+            command, advice = instruction
+            hints = visible if index < limit else hidden
+            # Conditions and the -f note extend the same command in place.
+            hints[command] = max(hints.get(command, ""), advice, key=len)
+        lines.extend(
+            advice
+            for command, advice in hidden.items()
+            if len(advice) > len(visible.get(command, ""))
         )
     # Field paths and validator messages can contain brackets. They are data,
     # not Rich markup (for example RefValue[int] or [type=int_parsing]).

@@ -1,9 +1,9 @@
 """Judge the starting values a continued run really starts from (gh#3113).
 
-A run that continues from a saved state ignores ``initial_states`` and starts
-from the saved values. The rule catalogue is therefore given the configuration
-with those values put in place of its own, and what it says about them names
-the saved state.
+The rule catalogue sees saved values in place of their counterparts in
+``initial_states`` and names the saved state when reporting them. Other
+fields keep their configured values. For example, explicit EHC still uses
+``paved.tin`` as a boundary temperature during the run.
 """
 
 from collections.abc import Iterable, Iterator, Mapping

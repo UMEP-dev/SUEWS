@@ -695,11 +695,26 @@ def test_no_advice_on_starting_values_that_are_not_used(sample_state, fixes):
     assert about(_state(sample_state, _stores(5.0))) == []
 
 
-def test_configured_value_in_a_message_is_not_called_saved(sample_state):
-    """A run does not take ``tin`` from the state for the check of the material."""
+def test_implicit_coupling_does_not_need_the_configured_boundary(sample_state):
     data = _config({"model.physics.storage_heat": "ehc"})
     data["sites"][0]["initial_states"]["paved"]["tin"] = None
-    assert not any("saved paved.tin" in m for m in _errors(data, sample_state).values())
+    assert _errors(data, sample_state) == {}
+
+
+def test_configured_value_in_a_message_is_not_called_saved(tmp_path):
+    """Explicit EHC still takes the lower boundary from the configuration."""
+    settings = {
+        "model.physics.storage_heat": "ehc",
+        "model.physics.ehc_surface_coupling": "explicit",
+    }
+    state = _first_run(tmp_path, settings)
+    data = _config(settings)
+    assert _errors(data, state) == {}
+
+    data["sites"][0]["initial_states"]["paved"]["tin"] = None
+    message = _errors(data, state)["sites[0].initial_states.paved.tin"]
+    assert "initial_states.paved.tin" in message
+    assert "saved" not in message
 
 
 def test_saved_albedo_below_the_range_names_the_lower_limit(sample_state):

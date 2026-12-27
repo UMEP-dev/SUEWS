@@ -618,7 +618,7 @@ short are padded with nulls for the user to fill in.
 ``initial_states``
 ------------------
 
-.. list-table:: initial_states (6 rules)
+.. list-table:: initial_states (7 rules)
    :header-rows: 1
    :widths: 28 58 14
    :class: rulebook-table
@@ -628,6 +628,9 @@ short are padded with nulls for the user to fill in.
      - Level
    * - :ref:`Initial snow state limits <validation-rule-snow-initial-states-range>`
      - Check the initial snow albedo and the snow state of every surface.
+     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
+   * - :ref:`Soil water and leaf area in a saved state <validation-rule-saved-state-values>`
+     - Refuse a saved state whose soil water or leaf area cannot be used.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Vegetation albedo limits <validation-rule-vegetation-albedo-range>`
      - Check the albedo range of evergreen trees, deciduous trees and grass.
@@ -670,6 +673,42 @@ values judged are :ref:`those of the saved state
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.snow_use <modelphysics.snow_use>`, :input:option:`sites[*].initial_states <site.initial_states>` (36 settings)
+
+.. _validation-rule-saved-state-values:
+
+Soil water and leaf area in a saved state
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``saved_state_values``
+
+*Applies when:* runs that continue from a saved state.
+
+Refuse a saved state whose soil water or leaf area cannot be used.
+
+A run that continues from a saved state starts from the soil store
+(``soilstore``) and leaf area (``lai_id``) in it. A soil store that is not a
+number is an error for every land cover except water, whatever its fraction:
+the soil moisture deficit of the whole site would not be a number either. A
+negative one is an error where the land cover has area. A leaf area that is
+not a number is an error for every vegetated land cover, whatever its
+fraction. This holds for observed leaf area too: the run starts from the
+saved one and takes the observation at the end of each day.
+
+A soil store of 0 mm is accepted. A negative leaf area is reported by
+``vegetation_lai_min_positive``, and a store above the capacity by
+``land_cover``.
+
+*Continued runs:* when a run continues from a saved state, the starting
+values judged are :ref:`those of the saved state
+<validation-rulebook-saved-states>`.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`value.not_finite`, :term:`value.out_of_range`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (6 settings), :input:option:`sites[*].initial_states <site.initial_states>` (9 settings)
 
 .. _validation-rule-vegetation-albedo-range:
 

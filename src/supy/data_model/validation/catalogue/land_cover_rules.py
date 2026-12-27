@@ -808,7 +808,7 @@ _SAVED_LAND_FIELDS = ("soilstore", "lai_id")
     blocking_class="invariant",
     fix="none",
     reads=(
-        *field_paths("sites.*.{name,gridiv}", "model.physics.laimethod"),
+        *field_paths("sites.*.{name,gridiv}"),
         *property_paths("land_cover.<land>.sfr"),
     ),
     judges_alone=field_paths(
@@ -819,7 +819,6 @@ _SAVED_LAND_FIELDS = ("soilstore", "lai_id")
     reports_itself=lambda _site, path: (
         path[0] == "initial_states" and path[-1] in _SAVED_LAND_FIELDS
     ),
-    switch_paths=("model.physics.laimethod",),
     when_description="runs that continue from a saved state",
     level="config_runnable",
     codes=("value.not_finite", "value.out_of_range"),
@@ -831,9 +830,10 @@ def validate_saved_state_values(context) -> list[ValidationResult]:
     (``soilstore``) and leaf area (``lai_id``) in it. A soil store that is not a
     number is an error for every land cover except water, whatever its fraction:
     the soil moisture deficit of the whole site would not be a number either. A
-    negative one is an error where the land cover has area. With modelled leaf
-    area, a leaf area that is not a number is an error for every vegetated land
-    cover, whatever its fraction.
+    negative one is an error where the land cover has area. A leaf area that is
+    not a number is an error for every vegetated land cover, whatever its
+    fraction. This holds for observed leaf area too: the run starts from the
+    saved one and takes the observation at the end of each day.
 
     Parameters
     ----------
@@ -852,7 +852,6 @@ def validate_saved_state_values(context) -> list[ValidationResult]:
     ``vegetation_lai_min_positive``, and a store above the capacity by
     ``land_cover``.
     """
-    leaf_area_used = modelled_lai(context.view)
     results: list[ValidationResult] = []
 
     def refuse(site, surface: str, field: str, code: str, problem: str) -> None:
@@ -893,11 +892,7 @@ def validate_saved_state_values(context) -> list[ValidationResult]:
                     "value.out_of_range",
                     f"is {store:g} mm; the smallest value is 0 mm",
                 )
-            if (
-                leaf_area_used
-                and surface in _VEGETATED_NAMES
-                and saved["lai_id"] is None
-            ):
+            if surface in _VEGETATED_NAMES and saved["lai_id"] is None:
                 refuse(
                     site,
                     surface,

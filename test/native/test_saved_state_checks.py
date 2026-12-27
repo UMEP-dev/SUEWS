@@ -386,20 +386,15 @@ CAPACITY_100_START_90 = {**CAPACITY_100, **_all(START, "soilstore", 90.0)}
             {"porosity": 0.2},
             id="roughness-not-computed",
         ),
-        # A negative store of a land cover without area reaches no result (#3385).
+        # Without area it does not reach the deficit of the site (#3385).
         pytest.param(
             _all(COVER, "sfr", 0.0, ("evetr", "bsoil")),
             {"evetr_store": -5.0, "bsoil_store": -5.0},
             id="negative-store-without-area",
         ),
-        pytest.param(
-            {"model.physics.leaf_area_index": "observed"},
-            {"grass_lai": math.nan},
-            id="observed-leaf-area-saved-nan",
-        ),
         # The limits of ``lai_id`` are for what a user writes (#3342). The model
-        # lowers a larger leaf area to ``lai_max``, and reads none at all where
-        # leaf area is observed or the surface has no cover.
+        # lowers a larger leaf area to ``lai_max``, and none of these stops a run
+        # where leaf area is observed or the surface has no cover.
         pytest.param({}, {"grass_lai": 25.0}, id="leaf-area-above-the-limit"),
         pytest.param(DIRECT, {"grass_lai": 25.0}, id="leaf-area-above-with-direct"),
         *(
@@ -519,8 +514,8 @@ def test_saved_values_that_pass(sample_state, change, saved):
             )
             for surface in ("paved", "bldgs")
         ),
-        # The model writes no such value: grass and deciduous trees stop the run with
-        # code 62, and the others give a wrong soil moisture deficit (#3385).
+        # The model writes no such value. On paved and buildings it gives a wrong soil
+        # moisture deficit, and on the others it stops the run with code 62 (#3385).
         pytest.param(
             {},
             _stores(-5.0),
@@ -547,14 +542,18 @@ def test_saved_values_that_pass(sample_state, change, saved):
             },
             id="stores-not-a-number",
         ),
-        pytest.param(
-            {},
-            {"evetr_lai": math.nan, "grass_lai": math.nan},
-            {
-                LAI_ID: ("saved grass.lai_id", "NaN"),
-                LAI_ID.replace("grass", "evetr"): ("saved evetr.lai_id", "NaN"),
-            },
-            id="leaf-areas-not-a-number",
+        # With observed leaf area the run uses the saved one until the first day ends.
+        *(
+            pytest.param(
+                {"model.physics.leaf_area_index": method},
+                {"evetr_lai": math.nan, "grass_lai": math.nan},
+                {
+                    LAI_ID: ("saved grass.lai_id", "NaN"),
+                    LAI_ID.replace("grass", "evetr"): ("saved evetr.lai_id", "NaN"),
+                },
+                id=f"leaf-areas-not-a-number-{method}",
+            )
+            for method in ("modelled", "observed")
         ),
         # A negative leaf area stops the run whatever the exponents are (#3342).
         *(

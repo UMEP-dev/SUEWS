@@ -80,7 +80,7 @@ MODULE module_ctrl_driver
                                        reset_supy_error, set_supy_error
    USE module_ctrl_error, ONLY: ErrorHint
    USE module_ctrl_const_mathconst, ONLY: pi
-   USE module_ctrl_const_physconst, ONLY: C2K, SBConst, sec_per_day
+   USE module_ctrl_const_physconst, ONLY: C2K, SBConst, eps_fp, sec_per_day
    USE module_ctrl_const_calendar, ONLY: &
       NDAYS_WEEK, DOW_SUNDAY, DOW_MONDAY, DOW_TUESDAY, DOW_WEDNESDAY, &
       DOW_THURSDAY, DOW_FRIDAY, DOW_SATURDAY
@@ -1129,6 +1129,7 @@ CONTAINS
       REAL(KIND(1D0)), PARAMETER :: tsfc_air_limit = 50.0D0
       REAL(KIND(1D0)), PARAMETER :: tsfc_iter_step_limit = 10.0D0
       LOGICAL :: use_building_facets_for_ehc
+      LOGICAL :: skip_bldg_surf
 
       ASSOCIATE ( &
          flagState => modState%flagState, &
@@ -1353,7 +1354,16 @@ CONTAINS
                END IF
 
                IF (RA_h /= 0.0D0 .AND. avdens > 0.0D0 .AND. avcp > 0.0D0) THEN
+                  ! With SPARTACUS the building surface is its roofs and walls,
+                  ! whose balances are tested below. Its own temperature can sit
+                  ! at the limit of 50 K from the air, where its balance cannot
+                  ! close. It counts only where a flux reads it (GH#3345): NARP
+                  ! does with snow, and SPARTACUS takes it for the ground where
+                  ! buildings cover the whole site.
+                  skip_bldg_surf = use_building_facets_for_ehc .AND. config%SnowUse == SNOW_DISABLED &
+                                   .AND. 1.0D0 - sfr_surf(BldgSurf) > eps_fp
                   DO i_surf = 1, nsurf
+                     IF (skip_bldg_surf .AND. i_surf == BldgSurf) CYCLE
                      IF (sfr_surf(i_surf) > 0.0D0) THEN
                         qh_resist_iter = avdens*avcp*(tsfc_surf(i_surf) - temp_c)/RA_h
                         dif_qh_iter = MAX(dif_qh_iter, ABS( &

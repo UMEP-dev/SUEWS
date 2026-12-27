@@ -757,9 +757,11 @@ def test_run_names_the_saved_value_that_held_back_two_checks(sample_state, tmp_p
     assert messages[0] == messages[1]
     message = messages[0]
     assert "saved state" in message
+    assert "no usable value" in message
+    assert "checkpoint" in message
     assert message.count(field) == 1
-    assert "forcing_height_above_computed_roughness" in message
-    assert "macdonald_roughness_length" in message
+    assert message.count("forcing_height_above_computed_roughness") == 1
+    assert message.count("macdonald_roughness_length") == 1
 
 
 def test_a_missing_saved_value_names_only_its_own_site(sample_state, tmp_path):

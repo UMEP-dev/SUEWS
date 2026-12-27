@@ -1859,20 +1859,24 @@ def _blocked_inputs(
     for record in report.rule_evaluations:
         if record["status"] == "blocked":
             for path in record.get("blocked_by", ()):
-                checks.setdefault(path, []).append(record["rule_id"])
+                rules = checks.setdefault(path, [])
+                if record["rule_id"] not in rules:
+                    rules.append(record["rule_id"])
 
     lines = []
     for path, rules in checks.items():
-        source = ""
+        reason = f"The checks need a usable value for {path}."
         found = saved_field(path)
         if saved_states and found:
             surface, field = found
-            if all(
-                field in (state.get(surface, {}) if surface else state)
-                for state in saved_states.values()
-            ):
-                source = " (from the saved state)"
-        lines.append(f"{path}{source} held back {', '.join(rules)}")
+            # The checkpoint reader extracts the same fields for every grid.
+            state = next(iter(saved_states.values()))
+            if field in (state.get(surface, {}) if surface else state):
+                reason = (
+                    f"The saved state has no usable value for {path}. "
+                    "A continued run takes this value from the checkpoint."
+                )
+        lines.append(f"{reason} This held back {', '.join(rules)}.")
     return lines
 
 

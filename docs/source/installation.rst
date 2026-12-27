@@ -35,11 +35,8 @@ Verify the installation:
 Supported platforms
 -------------------
 
-SuPy publishes wheels for Linux (x86_64), macOS (Apple Silicon and Intel) and Windows (x86_64).
-Each release is tested on every platform, though not to the same depth:
-
-- **Linux, macOS on Apple Silicon and Windows** run the full test suite, including Python API tests across all supported Python versions.
-- **macOS on Intel** is built and published and runs its build-step tests, but its Python API tests do not run in nightly or release testing. SuPy emits a one-time session warning when a simulation first runs on Intel macOS. If you hit an issue on an Intel Mac, `report it on GitHub <https://github.com/UMEP-dev/SUEWS/issues/new/choose>`_ and note your platform.
+SuPy publishes wheels for Linux (x86_64), macOS on Apple Silicon (arm64) and Windows (x86_64).
+Each release is tested on these three platforms and with every supported Python version.
 
 On Apple Silicon Macs, check that your Python interpreter is native ``arm64`` rather than x86_64 under Rosetta:
 
@@ -47,7 +44,37 @@ On Apple Silicon Macs, check that your Python interpreter is native ``arm64`` ra
 
    python3 -c "import platform; print(platform.machine())"
 
-To silence the Intel macOS session warning:
+If it prints ``x86_64``, install an ``arm64`` Python; otherwise ``pip`` treats the machine as an Intel Mac.
+
+.. _intel_macs:
+
+Intel Macs
+~~~~~~~~~~
+
+Version 2026.6.5 is the last one with a wheel for Intel Macs.
+On such a Mac, ``pip install supy`` installs that version, or 2025.11.20 on macOS 13 and 14.
+To use a newer version, build SuPy from source.
+
+`conda-forge <https://conda-forge.org/>`_ has ready-made compilers for Intel Macs.
+Install Apple's command line tools (``xcode-select --install``) and `Miniforge <https://conda-forge.org/download/>`_; answer ``yes`` when its installer offers to initialise conda.
+When both have finished, open a new terminal and run:
+
+.. code-block:: bash
+
+   conda create -y -n suews -c conda-forge python=3.12 gfortran rust git
+   conda activate suews
+   python -m pip install "git+https://github.com/UMEP-dev/SUEWS.git@<version>"
+
+Replace ``<version>`` with the newest `release <https://github.com/UMEP-dev/SUEWS/releases>`_.
+If that is still 2026.6.5, use ``master``, the development version.
+The three commands take 10 to 20 minutes.
+
+Avoid ``brew install gfortran`` on an Intel Mac: Homebrew has no ready-made package any more and compiles it for several hours.
+
+SUEWS is no longer tested on Intel Macs.
+If something goes wrong there, `report it on GitHub <https://github.com/UMEP-dev/SUEWS/issues/new/choose>`__ and name your platform.
+
+SuPy shows a warning when the first simulation of a session runs on Intel macOS. To silence it:
 
 .. code-block:: python
 

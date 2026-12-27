@@ -24,12 +24,9 @@ pytestmark = [
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 LINUX = ["ubuntu-latest", "manylinux", "x86_64"]
-MACOS_INTEL = ["macos-15-intel", "macosx", "x86_64"]
 MACOS_ARM = ["macos-15", "macosx", "arm64"]
 WINDOWS = ["windows-2025", "win", "AMD64"]
-EVERY_PLATFORM = [LINUX, MACOS_INTEL, MACOS_ARM, WINDOWS]
-# macOS Intel runners are too scarce for the lane that tries other Pythons.
-NOT_INTEL = [LINUX, MACOS_ARM, WINDOWS]
+EVERY_PLATFORM = [LINUX, MACOS_ARM, WINDOWS]
 
 NEWEST = ["cp315"]
 EVERY_LATER = ["cp313", "cp314", "cp315"]
@@ -106,19 +103,18 @@ def plan(
     full_physics_because: str,
     later: list[str],
     *,
-    later_on: list[list[str]] | None = None,
     floor: str = "cp312",
 ) -> dict[str, Any]:
     """Return every output of a run.
 
     ``later`` are the Pythons other than the wheel's own on which the installed
-    wheel is tried, on the platforms ``later_on`` (default: all that were built).
+    wheel is tried, on all platforms that were built.
     """
     return {
         "buildplat": built,
         "native_buildplat": built,
         "os_compat_buildplat": [platform for platform in built if platform != LINUX],
-        "abi3_smoke_buildplat": (later_on or built) if later else [],
+        "abi3_smoke_buildplat": built if later else [],
         "abi3_smoke_python": later,
         "source_lanes": ["tooling", "unit"],
         "python": [floor],
@@ -163,7 +159,7 @@ def plan(
         ),
         pytest.param(
             {"FULL_MATRIX": "true"},
-            plan(NOT_INTEL, "physics-core", "none", NEWEST),
+            plan(EVERY_PLATFORM, "physics-core", "none", NEWEST),
             id="pr-every-platform",
         ),
         # The merge queue: full physics always, Windows when the wheel may differ,
@@ -196,23 +192,23 @@ def plan(
         # The nightly and a release: everything.
         pytest.param(
             {"EVENT_NAME": "schedule"},
-            plan(EVERY_PLATFORM, "all", "schedule", EVERY_LATER, later_on=NOT_INTEL),
+            plan(EVERY_PLATFORM, "all", "schedule", EVERY_LATER),
             id="nightly",
         ),
         pytest.param(
             {"EVENT_NAME": "push"},
-            plan(EVERY_PLATFORM, "all", "tag_release", EVERY_LATER, later_on=NOT_INTEL),
+            plan(EVERY_PLATFORM, "all", "tag_release", EVERY_LATER),
             id="release-tag",
         ),
         # A manual run: what was asked for.
         pytest.param(
             {**DISPATCH, "INPUT_MATRIX_CONFIG": "full"},
-            plan(EVERY_PLATFORM, "standard", "none", EVERY_LATER, later_on=NOT_INTEL),
+            plan(EVERY_PLATFORM, "standard", "none", EVERY_LATER),
             id="manual-full",
         ),
         pytest.param(
             {**DISPATCH, "INPUT_MATRIX_CONFIG": "pr"},
-            plan(NOT_INTEL, "standard", "none", NEWEST),
+            plan(EVERY_PLATFORM, "standard", "none", NEWEST),
             id="manual-pr",
         ),
         pytest.param(
@@ -228,7 +224,6 @@ def plan(
             )
             for name, platform in (
                 ("LINUX", LINUX),
-                ("MACOS_INTEL", MACOS_INTEL),
                 ("MACOS_ARM", MACOS_ARM),
                 ("WINDOWS", WINDOWS),
             )

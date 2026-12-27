@@ -3,7 +3,7 @@ description: 'Build SUEWS wheels with cibuildwheel and cached Rust dependencies'
 
 inputs:
   buildplat:
-    description: 'Build platform (e.g., ubuntu-latest, macos-15-intel, windows-2025)'
+    description: 'Build platform (e.g., ubuntu-latest, macos-15, windows-2025)'
     required: true
   buildplat_name:
     description: 'Platform name for wheel (e.g., manylinux, macosx, win)'

@@ -46,18 +46,17 @@ function describePhysicsLane(testTier, trigger) {
 }
 
 // Classify the buildplat matrix by its content, mirroring the presets in
-// determine-matrix.sh: MINIMAL (Linux only), PR (Linux + macOS ARM + Windows)
-// and FULL (PR plus macOS Intel). Custom dispatch matrices fall through to the
-// same three buckets by shape.
+// determine-matrix.sh: MINIMAL (Linux only), FULL (Linux + macOS ARM +
+// Windows), and anything between them as reduced (the merge queue). Custom
+// dispatch matrices fall through to the same three buckets by size.
 function describeMatrix(buildplat) {
   const n = buildplat.length;
-  const hasMacIntel = buildplat.some(p => p[1] === 'macosx' && p[2] === 'x86_64');
   let preset;
   if (n === 0) {
     preset = 'none';
   } else if (n === 1) {
     preset = 'minimal';
-  } else if (hasMacIntel) {
+  } else if (n === 3) {
     preset = 'full';
   } else {
     preset = 'reduced';

@@ -53,10 +53,7 @@ jobs:
   wheel_lane:
     name: ${{ matrix.cell.lane }} | ${{ matrix.cell.python_version }} | ${{ matrix.buildplat[1] }} ${{ matrix.buildplat[2] }}${{ matrix.cell.shard && format(' shard {0}', matrix.cell.shard) || '' }}
     runs-on: ${{ matrix.buildplat[0] }}
-    # macos-15-intel is the slowest machine and its speed changes from night to
-    # night: the native lane would have needed about 67 minutes on 27 December
-    # 2026, and its cancellation helped to turn the nightly red (#3236).
-    timeout-minutes: ${{ matrix.buildplat[0] == 'macos-15-intel' && 90 || 60 }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:

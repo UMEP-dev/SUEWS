@@ -77,9 +77,8 @@ Python line. Both use Python 3.12 on Windows; the runtime pin is
   queue runs Linux at `physics-full` with sharded `unit` and `native`, and in
   parallel builds the Windows wheel with `smoke` physics while keeping
   ready-tier `native` and `os_compat`; macOS is not in the queue (a tests-only
-  queue group stays Linux only). The nightly keeps the full matrix on master
-  (dropping `macos-15-intel` from `abi3_smoke` due to runner scarcity); its
-  tracking workflow (`scheduled-run-tracker.yml`) names the PRs merged since
+  queue group stays Linux only). The nightly keeps the full matrix on master;
+  its tracking workflow (`scheduled-run-tracker.yml`) names the PRs merged since
   the last green night (#2241). Tag releases build and test the full matrix,
   and every publish job requires `tooling`, `unit`, `build_wheels`, and
   `build_mcp` to succeed.

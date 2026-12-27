@@ -166,7 +166,6 @@ def test_a_gate_the_jobs_api_does_not_show_as_finished(
 PLATFORMS = (
     ("manylinux", "x86_64"),
     ("macosx", "arm64"),
-    ("macosx", "x86_64"),
     ("win", "AMD64"),
 )
 

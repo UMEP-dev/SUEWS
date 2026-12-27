@@ -738,6 +738,46 @@ def test_configured_starting_values_are_not_judged_beside_an_unfit_state(
     assert list(_errors(_config(change), state, mode="dev")) == [None]
 
 
+def test_run_names_missing_checkpoint_porosity(tmp_path):
+    """A valid configured porosity cannot replace the missing saved value."""
+    change = {"model.physics.roughness_length_momentum": "macdonald"}
+    checkpoint = _first_run(tmp_path, change)
+    period = {"start_date": "2012-01-02 01:05:00", "end_date": "2012-01-02 02:00:00"}
+
+    def restart(state):
+        simulation = SUEWSSimulation.from_checkpoint(_config(change), state)
+        simulation.update_forcing(FORCING)
+        return simulation
+
+    assert len(restart(checkpoint).run(**period).df) == 12  # One hour at five minutes.
+    simulation = restart(_state(checkpoint, {"porosity": math.nan}))
+    field = "sites[0].initial_states.dectr.porosity_id"
+    report = simulation.check_readiness(**period)
+    assert any(field in rec.get("blocked_by", ()) for rec in report.rule_evaluations)
+
+    with pytest.raises(ValueError, match="partial") as exc:
+        simulation.run(**period)
+    message = str(exc.value)
+    assert message.count(field) == 1
+    assert "saved state" in message
+    assert "checkpoint" in message
+    assert "missing" in message
+
+
+def test_run_names_only_the_site_with_missing_porosity(sample_state):
+    site = _trees(0.6, 60.0)
+    data = _config(site, site)
+    data["sites"].reverse()  # Grid 2 is the first site.
+    checkpoint = _state(sample_state, {}, {"porosity": math.nan})
+    simulation = SUEWSSimulation.from_checkpoint(data, checkpoint)
+    simulation.update_forcing(FORCING)
+
+    with pytest.raises(ValueError, match="saved state") as exc:
+        simulation.run(start_date="2012-01-02 01:05:00", end_date="2012-01-02 02:00:00")
+    assert "sites[0].initial_states.dectr.porosity_id" in str(exc.value)
+    assert "sites[1]" not in str(exc.value)
+
+
 def test_run_names_the_reason_an_unfit_state_is_refused(sample_state, tmp_path):
     path = tmp_path / "second.yml"
     path.write_text(yaml.safe_dump(_config(_trees(0.2, 17.2))), encoding="utf-8")

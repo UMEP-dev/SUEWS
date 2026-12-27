@@ -10,6 +10,7 @@ from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
+from ...._env import _suppress_logs_below
 from ...core.field_errors import SELECTOR_ERRORS
 from ...core.field_names import folded_leaves
 from ...core.model import REQUIRED_PHYSICS_OPTIONS, REQUIRED_STEBBS_SWITCHES
@@ -578,9 +579,6 @@ def validate_phase_c(
         )
 
     gridid_map = site_gridid_map(loaded)
-    supy_logger = logging.getLogger("SuPy")
-    original_level = supy_logger.level
-    supy_logger.setLevel(logging.CRITICAL)
 
     prepared: dict[str, Any] | None = None
     had_signature = "schema_version" in loaded
@@ -590,10 +588,11 @@ def validate_phase_c(
         # input is copied, so the published document stays without the key.
         model_input = {**loaded, "_source_schema_version": source_label}
     try:
-        prepared, had_signature = SUEWSConfig._prepare_raw_input(
-            model_input, yaml_path=yaml_path, _entry_prepared=True
-        )
-        config = SUEWSConfig._validate_raw_mapping(prepared)
+        with _suppress_logs_below(logging.CRITICAL):
+            prepared, had_signature = SUEWSConfig._prepare_raw_input(
+                model_input, yaml_path=yaml_path, _entry_prepared=True
+            )
+            config = SUEWSConfig._validate_raw_mapping(prepared)
     except ValidationError as exc:
         from ...core.field_errors import (
             InvalidFieldValue,
@@ -914,8 +913,6 @@ def validate_phase_c(
                 ),
             ],
         )
-    finally:
-        supy_logger.setLevel(original_level)
 
     critical_physics_issues = collect_critical_physics_issues(loaded)
     issues.extend(critical_physics_issues)

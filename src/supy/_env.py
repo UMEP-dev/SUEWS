@@ -5,6 +5,9 @@ except ImportError:
     from importlib_resources import files
 
 
+from collections.abc import Generator
+from contextlib import contextmanager
+from contextvars import ContextVar
 import ctypes
 import ctypes.util
 import inspect
@@ -157,7 +160,26 @@ def get_logger(logger_name, level=logging.DEBUG):
     return logger
 
 
+# Collecting messages in a validation report must not silence another run.
+_log_floor = ContextVar("supy_log_floor", default=logging.NOTSET)
+
+
+def _in_log_range(record: logging.LogRecord) -> bool:
+    return record.levelno >= _log_floor.get()
+
+
+@contextmanager
+def _suppress_logs_below(level: int) -> Generator[None]:
+    """Restrict this call's messages without changing the shared logger."""
+    token = _log_floor.set(max(level, _log_floor.get()))
+    try:
+        yield
+    finally:
+        _log_floor.reset(token)
+
+
 logger_supy = get_logger("SuPy", logging.INFO)
+logger_supy.addFilter(_in_log_range)
 logger_supy.debug("a debug message from SuPy")
 
 # Reference to the active opt-in file handler (None until file logging is on).

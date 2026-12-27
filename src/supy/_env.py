@@ -5,6 +5,9 @@ except ImportError:
     from importlib_resources import files
 
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 import ctypes
 import ctypes.util
 import inspect
@@ -157,7 +160,21 @@ def get_logger(logger_name, level=logging.DEBUG):
     return logger
 
 
+_LOGS_MUTED = ContextVar("supy_logs_muted", default=False)
+
+
+@contextmanager
+def _mute_supy_logs() -> Iterator[None]:
+    """Keep diagnostics in the validation report without muting other callers."""
+    token = _LOGS_MUTED.set(True)
+    try:
+        yield
+    finally:
+        _LOGS_MUTED.reset(token)
+
+
 logger_supy = get_logger("SuPy", logging.INFO)
+logger_supy.addFilter(lambda _record: not _LOGS_MUTED.get())
 logger_supy.debug("a debug message from SuPy")
 
 # Reference to the active opt-in file handler (None until file logging is on).

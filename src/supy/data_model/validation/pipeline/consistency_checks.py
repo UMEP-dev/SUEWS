@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
-import logging
 import numbers
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
+from ...._env import _mute_supy_logs
 from ...core.field_errors import SELECTOR_ERRORS
 from ...core.field_names import folded_leaves
 from ...core.model import REQUIRED_PHYSICS_OPTIONS, REQUIRED_STEBBS_SWITCHES
@@ -603,10 +603,6 @@ def validate_phase_c(
         )
 
     gridid_map = site_gridid_map(loaded)
-    supy_logger = logging.getLogger("SuPy")
-    original_level = supy_logger.level
-    supy_logger.setLevel(logging.CRITICAL)
-
     prepared: dict[str, Any] | None = None
     had_signature = "schema_version" in loaded
     model_input = loaded
@@ -615,10 +611,11 @@ def validate_phase_c(
         # input is copied, so the published document stays without the key.
         model_input = {**loaded, "_source_schema_version": source_label}
     try:
-        prepared, had_signature = SUEWSConfig._prepare_raw_input(
-            model_input, yaml_path=yaml_path, _entry_prepared=True
-        )
-        config = SUEWSConfig._validate_raw_mapping(prepared)
+        with _mute_supy_logs():
+            prepared, had_signature = SUEWSConfig._prepare_raw_input(
+                model_input, yaml_path=yaml_path, _entry_prepared=True
+            )
+            config = SUEWSConfig._validate_raw_mapping(prepared)
     except ValidationError as exc:
         from ...core.field_errors import (
             InvalidFieldValue,
@@ -790,12 +787,12 @@ def validate_phase_c(
                 )
             )
         reported = {(issue.yaml_path, issue.rule_id) for issue in issues}
-        for issue in missing_values_behind(
-            model_input,
-            exc,
-            missing_paths,
-            yaml_path=yaml_path,
-        ):
+        # A refused field can require a second model build on a copy.
+        with _mute_supy_logs():
+            behind = missing_values_behind(
+                model_input, exc, missing_paths, yaml_path=yaml_path
+            )
+        for issue in behind:
             if (issue.yaml_path, issue.rule_id) not in reported:
                 issue.site_gridid = gridid_map.get(issue.site_index)
                 issues.append(issue)
@@ -939,8 +936,6 @@ def validate_phase_c(
                 ),
             ],
         )
-    finally:
-        supy_logger.setLevel(original_level)
 
     critical_physics_issues = collect_critical_physics_issues(loaded)
     issues.extend(critical_physics_issues)

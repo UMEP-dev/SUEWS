@@ -236,6 +236,7 @@ py.install_sources(
             'data_model/validation/pipeline/document.py',
             'data_model/validation/pipeline/orchestrator.py',
             'data_model/validation/pipeline/patch_normaliser.py',
+            'data_model/validation/pipeline/prepared_forcing.py',
             'data_model/validation/pipeline/patches.py',
             'data_model/validation/pipeline/structure_checks.py',
             'data_model/validation/pipeline/science_checks.py',

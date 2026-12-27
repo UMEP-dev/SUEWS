@@ -489,8 +489,8 @@ def _load_effective_config_forcing(
 
     Without a valid time step there is no such forcing: both are None.
     """
-    from ...suews_sim import SUEWSSimulation  # noqa: PLC0415
     from .pipeline import structure_checks as phase_a  # noqa: PLC0415
+    from .pipeline.prepared_forcing import prepared_forcing  # ruff: ignore[import-outside-top-level]
 
     if not isinstance(cfg_data, Mapping):
         raise ValueError("Configuration data is unavailable for forcing load.")
@@ -507,22 +507,7 @@ def _load_effective_config_forcing(
     tstep = phase_a._control_tstep(control)
     if tstep is None:
         return None, None
-    yaml_dir = source_path.parent
-
-    def _resolve(item: Any) -> Path:
-        path = Path(item).expanduser()
-        return path if path.is_absolute() else yaml_dir / path
-
-    if isinstance(forcing_file_path, list):
-        df_forcing = SUEWSSimulation._load_forcing_from_list(
-            [_resolve(item) for item in forcing_file_path], tstep_mod=tstep
-        )
-        return df_forcing, tstep
-
-    df_forcing = SUEWSSimulation._load_forcing_file(
-        _resolve(forcing_file_path), tstep_mod=tstep
-    )
-    return df_forcing, tstep
+    return prepared_forcing(forcing_file_path, source_path.parent, tstep), tstep
 
 
 def _resolve_forcing_physics_inputs(

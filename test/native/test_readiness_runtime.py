@@ -68,6 +68,59 @@ def test_validate_config_reaches_run_ready_with_real_backend(tmp_path: Path) -> 
     assert summary.missing_for_run_ready == ()
 
 
+@pytest.mark.parametrize("split", [False, True])
+@pytest.mark.parametrize("bounds", [False, True])
+def test_prepare_forcing_once_per_check(tmp_path, monkeypatch, split, bounds):
+    """Use the same weather for the dates and the run, then read again next time."""
+    path = _copy_sample_case(tmp_path)
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    control = data["model"]["control"]
+    weather = tmp_path / control["forcing"]["file"]["value"]
+    lines = weather.read_text(encoding="utf-8").splitlines()
+    weather.write_text("\n".join(lines[:13]) + "\n", encoding="utf-8")
+    expected = [(weather, 300)]
+    if split:
+        second = tmp_path / "afternoon.txt"
+        second.write_text(
+            "\n".join([lines[0], *lines[13:25]]) + "\n", encoding="utf-8"
+        )
+        control["forcing"]["file"] = [weather.name, second.name]
+        expected.append((second, 300))
+    if bounds:
+        control.update(start_time="2012-01-01 00:05:00", end_time="2012-01-01 12:00:00")
+    else:
+        control.pop("start_time")
+        control.pop("end_time")
+    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+    loaded = []
+    original = supy.suews_sim.read_forcing
+
+    def counted(source, **kwargs):
+        loaded.append((Path(source), kwargs["tstep_mod"]))
+        return original(source, **kwargs)
+
+    monkeypatch.setattr(supy.suews_sim, "read_forcing", counted)
+    first = supy.validate_config(path, forcing="on")
+    assert first.is_run_ready, first.errors
+    assert loaded == expected
+    loaded.clear()
+    assert supy.validate_config(path, forcing="on").is_run_ready
+    assert loaded == expected
+
+    # An hourly observation is missing. The raw check must still reject it
+    # even though resampling would fill the gap.
+    tokens = lines[6].split()
+    tokens[lines[0].split().index("Tair")] = "-999"
+    lines[6] = " ".join(tokens)
+    weather.write_text("\n".join(lines[:13]) + "\n", encoding="utf-8")
+    refused = supy.validate_config(path, forcing="on")
+    assert any(
+        i.rule_id == "forcing_data" and "tair" in i.message.lower()
+        for i in refused.errors
+    )
+
+
 def test_suews_validate_command_reaches_run_ready_with_real_backend(
     tmp_path: Path,
 ) -> None:

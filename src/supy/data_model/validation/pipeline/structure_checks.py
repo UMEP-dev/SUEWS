@@ -38,6 +38,7 @@ from ...core.surface import (
     normalise_vertical_layer_optical_keys_in_raw_config,
 )
 from ..applicability import flatten_valid_selectors
+from .prepared_forcing import prepared_forcing as _prepared_forcing
 from ...core.profile import (
     HOURLY_PROFILE_FIELD_NAMES,
     TEN_MINUTE_PROFILE_ALIAS_GROUPS,
@@ -1575,30 +1576,6 @@ def _control_tstep(control: dict) -> int | None:
     return tstep if tstep is not None and tstep > 0 else None
 
 
-def _load_forcing_index(forcing_file_path, yaml_dir: Path, tstep: int | None):
-    """Load the forcing as ``SUEWSSimulation`` does and return its time index.
-
-    ``forcing_file_path`` is one path or a list of paths, already unwrapped
-    from any RefValue; relative paths resolve against ``yaml_dir``. Without a
-    ``tstep`` the rows stay as they are in the files.
-    """
-    from supy.suews_sim import SUEWSSimulation
-
-    def _resolve(item) -> Path:
-        path = Path(item).expanduser()
-        return path if path.is_absolute() else yaml_dir / path
-
-    if isinstance(forcing_file_path, list):
-        df_forcing = SUEWSSimulation._load_forcing_from_list(
-            [_resolve(item) for item in forcing_file_path], tstep_mod=tstep
-        )
-    else:
-        df_forcing = SUEWSSimulation._load_forcing_file(
-            _resolve(forcing_file_path), tstep_mod=tstep
-        )
-    return df_forcing.index
-
-
 def forcing_date_bounds(
     config_data: object, yaml_dir: Path
 ) -> tuple[str | None, str | None]:
@@ -1618,9 +1595,9 @@ def forcing_date_bounds(
     if not present or forcing_file_path in (None, "", []):
         return None, None
     try:
-        index = _load_forcing_index(
+        index = _prepared_forcing(
             forcing_file_path, yaml_dir, _control_tstep(control)
-        )
+        ).index
     except Exception:  # any read failure means the bounds are unknown
         return None, None
     if len(index) == 0:
@@ -1666,7 +1643,7 @@ def check_forcing_period(control: dict, forcing_file_path, yaml_dir: Path) -> li
             resolve_run_period,
         )
 
-        index = _load_forcing_index(forcing_file_path, yaml_dir, tstep)
+        index = _prepared_forcing(forcing_file_path, yaml_dir, tstep).index
         period = resolve_run_period(start_time, end_time, index)
         if tstep is None and _forcing_step(index) is None:
             return []  # rows at different intervals need a time step

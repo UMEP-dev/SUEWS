@@ -85,6 +85,7 @@ from .pipeline import (
 )
 from .pipeline.document import deep_freeze, thaw_copy, unwrap_entry
 from .pipeline.patch_normaliser import _strict_equal
+from .pipeline.prepared_forcing import share_prepared_forcing
 from .pipeline.orchestrator import (
     input_name_error,
     publish,
@@ -2747,6 +2748,7 @@ class ValidationEngine:
     # One check builds each distinct document into a model once (gh#2867);
     # stages must not change a model the loader hands them (see shared_build).
     @shared_build.one_build_per_document()
+    @share_prepared_forcing()
     def _validate_in_memory(
         self,
         source: str | Path | Mapping[str, Any] | SUEWSConfig,

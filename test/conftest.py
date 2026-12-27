@@ -460,7 +460,7 @@ def _silence_platform_support_notice():
     """Keep the once-per-process platform notice out of the test suite.
 
     On macOS Intel the first simulation in each process warns that the
-    platform has reduced test coverage. Which test runs first in a worker is
+    platform is no longer tested. Which test runs first in a worker is
     arbitrary, so a test asserting on the warnings a run emits would fail on
     that platform alone. Marking the notice as shown keeps every platform
     alike; ``test/unit/test_platform_notice.py`` tests the notice itself.

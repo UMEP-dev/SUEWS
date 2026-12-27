@@ -327,9 +327,14 @@ def cli(
 ):
     """SUEWS Configuration Validator.
 
-    Default behaviour: run the complete validation pipeline on one FILE. Use
-    ``--dry-run FILES...`` for the same checks without writing files;
-    use ``suews schema`` for schema lifecycle operations.
+    Check one FILE and write the reports. Use --dry-run to check one or
+    more files without writing anything. Use --dry-run --forcing on to
+    include the forcing checks in a dry run.
+
+    Even with the forcing checks off, the validator can take missing dates
+    from the forcing file to work out the season.
+
+    Use ``suews schema`` for schema lifecycle operations.
     """
     if accept and science_fixes != "suggest":
         raise click.UsageError(

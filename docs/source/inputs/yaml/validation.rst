@@ -108,9 +108,14 @@ depends on how you validate:
 - ``suews validate config.yml`` checks the forcing data and can report
   ``run_ready``. With ``--forcing off`` the best verdict is
   ``config_runnable``.
-- ``suews validate --dry-run config.yml`` leaves the forcing data out, so the
+- ``suews validate --dry-run config.yml`` skips the forcing checks, so the
   best verdict is ``config_runnable``. With ``--forcing on`` it can report
   ``run_ready``.
+
+If you leave ``model.control.start_time`` or ``end_time`` unset, the validator
+can still read the forcing file to find the missing date, even with
+``--forcing off``. For example, the suggested initial temperatures depend
+on the month the run starts. Finding a date does not check the observations.
 
 A dry run accepts one or more files. A missing or unreadable file is reported
 as an error for that file, and the others are still checked. The overall
@@ -128,9 +133,9 @@ For complete usage options and advanced features, use:
 Python Equivalents
 ~~~~~~~~~~~~~~~~~~
 
-:func:`~supy.validate_config` runs the same validator in memory, writes no
-files by default and leaves the forcing data out (``forcing="off"``), so its
-verdict is at most ``config_runnable``; pass ``forcing="on"`` with a YAML file
+:func:`~supy.validate_config` runs the same validator in memory. It writes no
+files and skips the forcing checks by default (``forcing="off"``), so its
+verdict is at most ``config_runnable``. Pass ``forcing="on"`` with a YAML file
 path to evaluate ``run_ready``, and the saved state as ``checkpoint=`` if the run
 continues from one. ``accept=["sites[0].initial_states.grass.alb_id"]``
 applies the suggestions named in the list (see `Accepting chosen suggestions`_).
@@ -142,6 +147,12 @@ one; note that it defaults to ``mode="dev"``, whereas ``suews validate`` (see
 :ref:`api_command_line`) and :func:`~supy.validate_config` default to the public
 profile. Both return a :class:`~supy.ValidationReport`. See
 :doc:`/api/simulation` and :doc:`/auto_examples/index` for Python usage examples.
+
+When the validator needs a date from the forcing file, it resolves a
+relative path from the directory containing the YAML file. A dictionary
+has no such directory, so the validator uses the current working directory.
+If you pass a dictionary, give both run dates or an absolute forcing path
+to get the same seasonal suggestions when you change directories.
 
 Older files and outdated names
 ------------------------------

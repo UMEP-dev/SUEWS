@@ -250,8 +250,9 @@ def test_an_option_left_out_is_asked_for_until_it_is_set(mode, path):
 
 
 @pytest.mark.parametrize("way", ["file", "link", "link and files", "loaded"])
+@pytest.mark.parametrize("check_forcing", ["on", "off"])
 def test_the_forcing_file_is_looked_for_beside_the_real_file(
-    way, short_sample_yaml_path, tmp_path, monkeypatch
+    way, check_forcing, short_sample_yaml_path, tmp_path, monkeypatch
 ):
     """The period is left to the forcing file, so a run has to find the right one."""
     config = safe_load_yaml(short_sample_yaml_path.read_text(encoding="utf-8"))
@@ -271,10 +272,13 @@ def test_the_forcing_file_is_looked_for_beside_the_real_file(
     elif way == "loaded":
         source = SUEWSConfig.from_yaml(str(source))
 
-    report = validate_config(source, write_outputs="files" in way, forcing="on")
+    report = validate_config(source, write_outputs="files" in way, forcing=check_forcing)
 
     assert report.is_valid, report.errors
     assert "seasonal_bounds_unavailable" not in {i.rule_id for i in report.issues}
+    if check_forcing == "off":
+        assert not report.readiness.forcing_checked
+        assert report.verdict == "config_runnable"
 
 
 # What a file leaves open in its control block, how it is checked, the checks that

@@ -51,6 +51,9 @@ def test_validate_subcommand_help() -> None:
     result = runner.invoke(cli, ["validate", "--help"])
     assert result.exit_code == 0, result.output
     assert "validate" in result.output.lower()
+    help_text = " ".join(result.output.split())
+    assert "--dry-run --forcing on" in help_text
+    assert "missing dates" in help_text
 
 
 def test_schema_subcommand_help() -> None:

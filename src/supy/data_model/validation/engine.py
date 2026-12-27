@@ -3532,6 +3532,9 @@ def validate_config(
     forcing : str, default "off"
         Forcing and runtime-readiness switch (``"off"`` for ``config_runnable``
         or ``"on"`` for ``run_ready`` checks on a YAML file path).
+        Even with the checks off, the validator can read the forcing file
+        to supply missing run dates for seasonal checks. For a mapping
+        with a relative forcing path, it looks in the working directory.
     science_fixes : str, default "suggest"
         Scientific transformation policy: ``"suggest"``, ``"apply"``,
         or ``"off"``.

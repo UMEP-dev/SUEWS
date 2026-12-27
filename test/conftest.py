@@ -9,6 +9,7 @@ import importlib.metadata
 from importlib.resources import as_file
 import importlib.util
 from inspect import signature
+from itertools import islice
 import json
 import os
 from pathlib import Path
@@ -1402,6 +1403,21 @@ def sample_config_loaded(sample_yaml_path):
     from supy.data_model import SUEWSConfig
 
     return SUEWSConfig.from_yaml(str(sample_yaml_path))
+
+
+@pytest.fixture
+def write_cli_sample(tmp_path, sample_yaml_path, sample_config_loaded):
+    """Copy the sample YAML with a chosen number of days of hourly forcing."""
+    forcing_name = sample_config_loaded.model.control.forcing.file.value
+    rows_per_day = 24
+
+    def write(*, forcing_days: int) -> Path:
+        with (sample_yaml_path.parent / forcing_name).open("rb") as source:
+            lines = islice(source, 1 + forcing_days * rows_per_day)  # include header
+            (tmp_path / forcing_name).write_bytes(b"".join(lines))
+        return shutil.copyfile(sample_yaml_path, tmp_path / "case.yml")
+
+    return write
 
 
 @pytest.fixture(scope="session")

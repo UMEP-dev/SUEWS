@@ -388,11 +388,20 @@ def _turns(change: str) -> dict[str, list[Place]]:
     return turns
 
 
-@pytest.mark.slow(reason="Loads thousands of changed configurations, one by one")
+# One anchor can take over five minutes for a single change. Spread adjacent
+# inputs across test cases so each worker checks a mix of cheap and costly ones.
+_BATCHES = 6
+
+
+@pytest.mark.slow(reason="Nightly sweep of thousands of inputs, one change at a time")
+@pytest.mark.parametrize("batch", range(_BATCHES))
 @pytest.mark.parametrize("change", CHANGES)
 @pytest.mark.parametrize("configuration", ANCHOR_NAMES)
-def test_exhaustive_all_leaf_mutation_matrix(configuration: str, change: str) -> None:
+def test_exhaustive_all_leaf_mutation_matrix(
+    configuration: str, change: str, batch: int
+) -> None:
     document = _document(configuration, sites=1)
+    places = _turns(change)[configuration]
     objections = [
         _objection(
             configuration,
@@ -400,7 +409,7 @@ def test_exhaustive_all_leaf_mutation_matrix(configuration: str, change: str) ->
             change,
             _run(_changed(document, [place], CHANGES[change])),
         )
-        for place in _turns(change)[configuration]
+        for place in places[batch::_BATCHES]
     ]
     assert not list(filter(None, objections))[:9]
 

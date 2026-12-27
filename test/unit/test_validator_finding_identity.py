@@ -22,6 +22,7 @@ from supy.data_model.validation.catalogue.rules_core import RuleEvaluationRecord
 from supy.data_model.validation.pipeline.report_schema import (
     Issue,
     PhaseReport,
+    ValidationReport,
     merge_phase_findings,
     populate_blocked_rules,
     rewrite_written_paths,
@@ -301,6 +302,101 @@ def test_the_records_of_the_rules_follow_the_findings() -> None:
         _record(MODEL, 1, blocks=True),
     ]
     assert last.blocking_findings == []
+
+
+@pytest.mark.parametrize(
+    ("edits", "expected"),
+    [
+        ({"land_cover.bldgs.bldgh": ...}, {"surface_inputs_present": 1}),
+        ({"land_cover.bldgs.bldgh": None}, {"surface_inputs_present": 1}),
+        (
+            {
+                "land_cover.bldgs.bldgh": ...,
+                "land_cover.paved.soil_depth": None,
+                "conductance": ...,
+            },
+            {"surface_inputs_present": 2, "conductance_parameters_present": 1},
+        ),
+        (
+            {
+                "land_cover.bldgs.bldgh": ...,
+                "land_cover.paved.ohm_coef.summer_dry.a1": ...,
+            },
+            {"surface_inputs_present": 1, "ohm_coefficients_present": 1},
+        ),
+        ({"irrigation.daywat.monday": None}, {"active_scheme_nulls": 1}),
+    ],
+)
+def test_the_rule_counts_its_findings_even_when_the_model_reports_them(
+    edits: dict[str, Any], expected: dict[str, int]
+) -> None:
+    """A rule can see a null in the file and a missing value only on the model."""
+    data = sample_with({
+        f"sites[0].properties.{key}": value for key, value in edits.items()
+    })
+    report = validate_config(
+        data, mode="public", forcing="off", science_fixes="suggest"
+    )
+    assert report.verdict == "cannot_run"
+    assert sorted(i.rule_id for i in report.errors) == sorted(
+        rule for rule, count in expected.items() for _ in range(count)
+    )
+    records = {rec["rule_id"]: rec for rec in report.rule_evaluations}
+    for rule, count in {**expected, MODEL: 0}.items():
+        record = records[rule]
+        assert record["status"] == "completed"
+        assert record["issue_count"] == count
+        assert record["blocks"] and record["verdict"] == "needs_input"
+    assert report.blocking_findings == []
+    assert report.to_dict()["rule_evaluations"] == report.rule_evaluations
+
+
+def test_the_model_counts_its_own_and_an_error_without_a_record() -> None:
+    data = sample_with({
+        "model.physics.kdown_split_method": "unspecified",
+        "sites[0].name": 5,
+    })
+    report = validate_config(
+        data, mode="public", forcing="off", science_fixes="suggest"
+    )
+    records = {rec["rule_id"]: rec for rec in report.rule_evaluations}
+    assert sorted(i.rule_id for i in report.errors) == ["invalid_field_value", MODEL]
+    assert "invalid_field_value" not in records
+    assert records[MODEL]["issue_count"] == 2
+
+
+def test_a_model_error_cannot_make_a_skipped_check_run() -> None:
+    path = (
+        "sites[0].properties.building_archetype."
+        "profile_setpoint_temperature_heating_air"
+    )
+    report = validate_config(
+        sample_with({f"{path}.working_day": ...}),
+        mode="public",
+        forcing="off",
+        science_fixes="suggest",
+    )
+    records = {rec["rule_id"]: rec for rec in report.rule_evaluations}
+    rule = "stebbs_ten_minute_profiles_complete"
+    assert [i.yaml_path for i in report.errors] == [f"{path}.working_day"]
+    assert records[rule]["status"] == "not_applicable"
+    assert records[rule]["issue_count"] == 0 and not records[rule]["blocks"]
+    assert records[MODEL]["issue_count"] == 1 and records[MODEL]["blocks"]
+
+
+def test_a_model_error_does_not_turn_the_rules_earlier_warning_into_an_error() -> None:
+    first, _, last = _stages([[("a", W, "x")], [], [("a", E, "y", NO_FIELD)]])
+    first.extra["rule_evaluations"] = [_record("a", 1)]
+    last.extra["rule_evaluations"] = [_record(MODEL, 1, blocks=True)]
+    report = ValidationReport([first, last])
+
+    assert report.rule_evaluations == [
+        _record("a", 2, blocks=True),
+        _record(MODEL, 0, blocks=True),
+    ]
+    assert first.rule_evaluations == [_record("a", 1)]
+    assert report.partition_findings() == (last.issues, first.issues)
+    assert report.blocking_findings == []
 
 
 def test_the_finding_about_a_wrong_value_names_the_rules_that_wait() -> None:

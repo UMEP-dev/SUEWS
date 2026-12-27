@@ -462,9 +462,11 @@ run cannot be mistaken for one that passed. Each entry has ``rule_id``,
 ``status``, ``verdict``, ``blocks``, ``issue_count`` and ``error``. The
 ``status`` is one of:
 
-- ``completed``: the rule ran. ``issue_count`` says how many findings it
-  made. The number in ``findings`` can differ, because findings about the same
-  problem are merged.
+- ``completed``: the rule ran. When the model reports an error for a completed
+  rule, ``issue_count`` includes the findings listed under that rule across
+  the checks of the file and the model. The model counts its own errors and
+  those without a separate evaluation. A rule can still block with a count
+  of zero when another rule lists the same problem.
 - ``not_applicable``: the rule was not needed. ``reason`` is
   ``inapplicable_physics`` when the physics options in use do not call for it,
   or ``disabled`` when the check was switched off, for example the forcing check

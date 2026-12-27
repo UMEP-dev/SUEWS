@@ -320,8 +320,16 @@ def test_a_missing_file_publishes_nothing(tmp_path):
     assert sorted(os.listdir(tmp_path)) == []
 
 
-def test_a_failed_publication_is_a_finding_of_the_result_report(tmp_path, monkeypatch):
-    report = validate(_write(tmp_path / "cfg.yml"), _RENDER)
+@pytest.mark.parametrize("missing_height", [False, True])
+def test_a_failed_publication_is_a_finding_of_the_result_report(
+    tmp_path, monkeypatch, missing_height
+):
+    text = _SAMPLE
+    if missing_height:
+        data = yaml.safe_load(text)
+        del data["sites"][0]["properties"]["land_cover"]["bldgs"]["bldgh"]
+        text = yaml.safe_dump(data)
+    report = validate(_write(tmp_path / "cfg.yml", text), _RENDER)
     before = report.to_dict()
 
     def refuse(*_args, **_kwargs):

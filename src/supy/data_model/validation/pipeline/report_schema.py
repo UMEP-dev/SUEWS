@@ -25,6 +25,7 @@ from __future__ import annotations
 import difflib
 import json
 import re
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -571,12 +572,51 @@ class ValidationReport:
 
     @property
     def rule_evaluations(self) -> list[dict[str, Any]]:
-        """Flat list of per-rule evaluation records across all phases."""
-        return [
-            rec
+        """Include the model's findings under the rules that own them.
+
+        A rule that checks a null on the document may only see an omission
+        on the model. Count its surviving findings once across both checks.
+        Leave the phase records alone: a model error is no reason to make a
+        warning from the earlier check block the run.
+        """
+        records = [rec for phase in self.phases for rec in phase.rule_evaluations]
+        # A failed check or write is a fault in validation itself. It adds
+        # no error to any of the rules that completed.
+        errors = Counter(
+            issue.rule_id
             for phase in self.phases
-            for rec in phase.rule_evaluations
-        ]
+            if phase.phase == "C"
+            for issue in phase.issues
+            if issue.severity == SEVERITY_ERROR
+            and issue.verdict != "incomplete"
+            and issue.code != RULE_FAILED
+            and issue.rule_id
+        )
+        if not errors:
+            return records
+        # The model counts its own errors and those without an evaluation
+        # of their own. A rule that was not applicable did not run.
+        evaluated = {
+            rec.get("rule_id")
+            for rec in records
+            if rec.get("status") != "not_applicable"
+        }
+        unowned = sum(n for rule, n in errors.items() if rule not in evaluated)
+        counts = Counter(issue.rule_id for issue in self.issues)
+        for index, rec in enumerate(records):
+            if rec.get("status") != "completed":
+                continue
+            rule = rec.get("rule_id")
+            if rule == "pydantic_model" and rec.get("blocks"):
+                records[index] = {**rec, "issue_count": counts[rule] + unowned}
+            elif rule in errors:
+                records[index] = {
+                    **rec,
+                    "issue_count": counts[rule],
+                    "blocks": True,
+                    "verdict": "needs_input",
+                }
+        return records
 
     @property
     def incomplete_rules(self) -> list[str]:

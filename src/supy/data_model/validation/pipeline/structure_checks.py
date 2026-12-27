@@ -14,6 +14,7 @@ from pydantic import BaseModel, ValidationError
 from pydantic_core import PydanticUndefined
 import yaml
 
+from ...._env import _mute_supy_logs
 from ...core._yaml_io import load_user_yaml, safe_dump_yaml
 from ...core.model import (
     DEPRECATED_STEBBS_SWITCHES,
@@ -1429,7 +1430,6 @@ def _validate_single_forcing_file(
     - Error messages are cleaned and contextualized with file information.
     """
     import re
-    import logging
 
     forcing_errors = []
 
@@ -1461,12 +1461,7 @@ def _validate_single_forcing_file(
 
     # Run check_forcing validation (suppress logger output)
     try:
-        # Temporarily disable SuPy logger
-        logger_supy = logging.getLogger("SuPy")
-        original_level = logger_supy.level
-        logger_supy.setLevel(logging.CRITICAL + 1)  # Disable all logging
-
-        try:
+        with _mute_supy_logs():
             issues = check_forcing(df_forcing, fix=False, physics=physics)
             if issues:
                 # Clean up error messages: remove extra whitespace and newlines, clarify indices
@@ -1500,9 +1495,6 @@ def _validate_single_forcing_file(
                     cleaned_issues.append(cleaned_with_context)
 
                 forcing_errors.extend(cleaned_issues)
-        finally:
-            # Restore logger level
-            logger_supy.setLevel(original_level)
     except Exception as e:
         forcing_errors.append(
             f"In '{forcing_path.name}': Forcing validation failed: {str(e)}"

@@ -30,13 +30,11 @@ from collections.abc import Callable, Iterable, Iterator
 import copy
 from dataclasses import dataclass
 from enum import Enum
-import logging
 import operator
 import random
 import re
 import sys
 from typing import Any
-import warnings
 
 import numpy as np
 import pandas as pd
@@ -326,8 +324,6 @@ def check_configuration(
 
 def check_seed(seed: int) -> sweep.SeedResult:
     """Draw and check one seed; no error of one seed ends the check."""
-    warnings.filterwarnings("ignore")
-    logging.disable(logging.CRITICAL)
     options: dict = {}
     try:
         drawn = shortened(sweep.draw_configuration(seed, sweep.worker_sample()))

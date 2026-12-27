@@ -5,9 +5,11 @@ once as it is and once with a wrong condition planted in the compiled schema.
 """
 
 from dataclasses import replace
+import logging
 from pathlib import Path
 import random
 import sys
+import warnings
 
 import pandas as pd
 import pytest
@@ -73,6 +75,27 @@ def test_fields_are_right_for_this_site(site):
     assert "sites[*].properties.land_cover.grass.sfr" not in unread
     assert len(check.unneeded_fields(config, graph)) > 100
     assert check.check_configuration(*site) == {}
+
+
+@pytest.mark.parametrize("single", [sweep.check_seed, check.check_seed])
+def test_checking_one_seed_leaves_the_callers_messages_on(single, monkeypatch, caplog):
+    """Only a sweep worker may silence unrelated messages in its process."""
+
+    def refuse(seed, sample):
+        raise ValueError("cannot draw this site")
+
+    monkeypatch.setattr(sweep, "draw_configuration", refuse)
+    logger = logging.getLogger(__name__)
+    with (
+        caplog.at_level(logging.INFO, logger=logger.name),
+        pytest.warns(UserWarning, match="after the check"),
+    ):
+        result = single(SEED)
+        logger.info("after the check")
+        warnings.warn("after the check", UserWarning, stacklevel=1)
+
+    assert "check stopped" in result.failures
+    assert (logger.name, logging.INFO, "after the check") in caplog.record_tuples
 
 
 @pytest.mark.parametrize(

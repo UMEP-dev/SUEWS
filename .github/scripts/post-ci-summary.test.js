@@ -122,8 +122,8 @@ test('matrix descriptor follows buildplat', () => {
 
 test('no-build PRs skip the configuration table', () => {
   const body = buildBody(envFor({ NEEDS_BUILD: 'false', FORTRAN_CHANGED: 'false', FORTRAN_FILES: '[]', DOCS_CHANGED: 'true' }), ctx);
-  assert.match(body, /No code build required/);
-  assert.match(body, /### Rationale\n\n- No build-triggering changes detected -> builds skipped\n/);
+  assert.match(body, /No code build required.*The tooling tests run all the same/);
+  assert.match(body, /### Rationale\n\n- No build-triggering changes detected -> builds skipped; only the tooling tests and the audits run\n/);
   assert.doesNotMatch(body, /\*\*Matrix\*\*/);
 });
 

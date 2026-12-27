@@ -28,6 +28,7 @@ WINDOWS = ["windows-2025", "win", "AMD64"]
 
 # The gate's name for each job, and the variable that holds the job's result.
 EVERY_TIME = {
+    "tooling": "TOOLING_RESULT",
     "check_test_markers": "CHECK_MARKERS_RESULT",
     "check_physics_label": "PHYSICS_LABEL_RESULT",
     "schema_version_audit": "SCHEMA_AUDIT_RESULT",
@@ -41,11 +42,7 @@ FOR_THE_WHEEL = {
     "abi3_smoke": "ABI3_SMOKE_RESULT",
     "core_guard": "CORE_GUARD_RESULT",
 }
-FOR_CODE = {
-    "build_mcp": "BUILD_MCP_RESULT",
-    "tooling": "TOOLING_RESULT",
-    "unit": "UNIT_RESULT",
-}
+FOR_CODE = {"build_mcp": "BUILD_MCP_RESULT", "unit": "UNIT_RESULT"}
 WATCHED_PATHS = (
     "rust_test",
     "rust_clippy",

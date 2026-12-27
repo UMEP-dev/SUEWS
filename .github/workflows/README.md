@@ -41,7 +41,10 @@ Python line. Both use Python 3.12 on Windows; the runtime pin is
 - **Source-checkout lanes (`tooling`, `unit`)** start at `t=0` via
   `test-source-lane-reusable.yml` on Linux with `SUEWS_SOURCE_LANE_ONLY=1`
   without waiting for a wheel or MCP build (`unit` runs in 4 shards on every
-  event except the smoke, core and cfg tiers). Each source-lane job runs its selection in two passes:
+  event except the smoke, core and cfg tiers). `tooling` runs for every pull
+  request and merge-queue run, whatever has changed, because many of its tests
+  read files that start no build (`docs/`, `dev-ref/`, `plugins/`, the
+  instruction files). Each source-lane job runs its selection in two passes:
   everything but `serial` modules on four xdist workers, then the `serial`
   modules without workers. Each pass writes its metrics under `$RUNNER_TEMP`;
   the merge (`scripts/suews/pytest_ci_metrics_merge.py`, given both raw pass
@@ -117,8 +120,8 @@ Python line. Both use Python 3.12 on Windows; the runtime pin is
   while it is collected (`pytest.importorskip`), which contributes no node ids
   at all, by module path. **The single exemption** is a run whose paths need no
   build (`needs-build` false and no physics or numerics label), in practice a
-  documentation-only change: it builds no wheel and runs no tests, so neither
-  the lanes nor the guard run.
+  documentation-only change: it builds no wheel and runs only the `tooling`
+  tests, so there is no inventory to compare with and the guard does not run.
 - The `0-ci:full-matrix` label opts a pull request into every PR platform
   (Linux, macOS arm64, Windows); use it for build-system, Fortran I/O and
   path-handling changes. It is read live when the run starts, so add it and

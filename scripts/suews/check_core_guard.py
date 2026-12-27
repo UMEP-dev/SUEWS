@@ -26,7 +26,7 @@ stale.
 
 The guard judges the ready tiers only, because the smaller ones, which a manual
 run can ask for, leave core tests out on purpose. A pull request whose paths need
-no build runs no tests, and the guard job is skipped there.
+no build runs only the ``tooling`` tests, and the guard job is skipped there.
 """
 
 from __future__ import annotations

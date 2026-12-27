@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import importlib
+import json
 import logging
 from pathlib import Path
 import subprocess
 import sys
 
+from jsonschema import Draft202012Validator
 import pytest
+import yaml
 
 pytestmark = [pytest.mark.unit, pytest.mark.contract("C-API", "C-PARITY")]
 
@@ -136,6 +139,54 @@ def test_legacy_updater_preserves_unsuccessful_exit_code(tmp_path: Path) -> None
 
     assert result.returncode == 1, result.stderr
     assert "No files to update" in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("pr_number", "url_prefix", "title_suffix"),
+    [(None, "", ""), (1, "/preview/pr-1", " (PR #1 Preview)")],
+    ids=["normal", "preview"],
+)
+def test_export_schema_named_physics_options(
+    tmp_path: Path,
+    sample_yaml_path: Path,
+    pr_number: int | None,
+    url_prefix: str,
+    title_suffix: str,
+) -> None:
+    """Both exported files accept the sample's physics options and reject codes."""
+    from supy.data_model.configuration import CURRENT_SCHEMA_VERSION, export_schema
+
+    sample = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    export_schema(
+        output_dir=tmp_path, is_preview=pr_number is not None, pr_number=pr_number
+    )
+
+    filename = f"{CURRENT_SCHEMA_VERSION}.json"
+    versioned = (tmp_path / filename).read_bytes()
+    assert (tmp_path / "latest.json").read_bytes() == versioned
+    schema = json.loads(versioned)
+    assert schema["$id"] == (
+        f"https://suews.io{url_prefix}/schemas/suews-config/{filename}"
+    )
+    assert schema["title"] == (
+        f"SUEWS Configuration Schema v{CURRENT_SCHEMA_VERSION}{title_suffix}"
+    )
+    physics = schema["$defs"]["ModelPhysics"]["properties"]
+    assert physics["evapmethod"]["internal_only"] is True
+
+    validator = Draft202012Validator(schema)
+    physics_errors = [
+        error
+        for error in validator.iter_errors(sample)
+        if list(error.path)[:2] == ["model", "physics"]
+    ]
+    assert not physics_errors
+
+    sample["model"]["physics"]["stability"] = {"value": 3}
+    assert any(
+        list(error.path) == ["model", "physics", "stability"]
+        for error in validator.iter_errors(sample)
+    )
 
 
 def test_export_schema_without_template_logs_no_warning(

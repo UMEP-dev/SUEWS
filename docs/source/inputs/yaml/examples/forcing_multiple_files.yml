@@ -32,8 +32,8 @@ sites:
 
 # Notes:
 # - Use consistent units and check each file for required observations.
-# - The merge compares the prepared values. Identical overlapping records are
-#   deduplicated, a value missing in one file is filled from another,
-#   and values that disagree at the same timestamp are rejected with
+# - Interpolation can fill a gap before the merge compares the files.
+#   Equal prepared values are deduplicated, values still missing in one
+#   file can come from another, and conflicting values are rejected with
 #   ForcingConflictError (the YAML path never resolves conflicts by order)
 # - Ensure there are no gaps in time between files

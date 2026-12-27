@@ -686,8 +686,8 @@ class SUEWSSimulation:
             Applies when several files are merged. The simulation resamples
             each file separately if the model timestep is finer. Values at
             a join can differ from those in a single continuous series.
-            Overlapping values that agree after preparation are deduplicated.
-            Values that disagree for the same
+            Interpolation can fill gaps before the merge. Prepared values
+            that agree are deduplicated. Values that disagree for the same
             timestamp and variable raise
             :class:`~supy.suews_forcing.ForcingConflictError` by default.
             ``"first"`` / ``"last"`` resolve them by list order (earlier /

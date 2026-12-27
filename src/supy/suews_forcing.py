@@ -193,23 +193,22 @@ class SUEWSForcing:
         Parameters
         ----------
         path : str, Path, or list of str/Path
-            Path to forcing file, or list of paths to merge
+            Path to a forcing file or list of paths to merge.
+            If the requested timestep is finer, each file is resampled
+            separately. Values near a join can differ from those in a
+            single continuous series. Interpolation can fill a gap in
+            one file and conflict with an observation in another.
         tstep_mod : int, optional
             Model timestep in seconds (default 300s = 5 min)
         on_conflict : {"error", "first", "last"}, optional
-            Each file in a list is resampled separately when the requested
-            timestep is finer. Values near a join can differ from those in
-            a single continuous series. Even identical observations in a
-            partial overlap can give different interpolated values.
-            This policy compares the resulting values for the same
-            timestamp and variable. ``"error"`` (default) raises
+            How to resolve different prepared values for the same timestamp
+            and variable. ``"error"`` (default) raises
             :class:`ForcingConflictError` naming the files, timestamps and
             variables. ``"first"`` / ``"last"`` keep the value from the
             earlier / later file in ``path`` order and log a warning.
-            Overlapping records that agree are deduplicated silently under
-            every policy, and a value missing in one file (``NaN`` or
-            ``-999``) is filled from the other rather than treated as a
-            conflict.
+            All policies deduplicate equal values silently. If a value is
+            still missing after preparation, the merge takes the available
+            value from the other file.
 
         units : mapping of str to str, optional
             File column names (or file aliases) mapped to their declared units.

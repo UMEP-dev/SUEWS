@@ -303,7 +303,7 @@ Examples:
 
 **Annual Files**
 
-- Provide separate files for each year
+- Before splitting a series by year, see :ref:`forcing_overlapping_files`
 - Files can span partial years but must contain complete days
 - For a complete year of hourly data: 8760 rows (8784 for leap years)
 
@@ -383,23 +383,24 @@ forcing validation for a configuration that does name a file, use
 ``suews validate --forcing off`` instead.
 
 .. _forcing_overlapping_files:
+.. _overlapping-files:
 
-Overlapping files
-~~~~~~~~~~~~~~~~~
+Joining forcing files
+~~~~~~~~~~~~~~~~~~~~~
 
-The simulation and ``SUEWSForcing.from_file`` prepare each file
-in a list at the requested timestep **before** merging the results by
-timestamp. This matters even when the files cover consecutive days with
-no gaps or overlaps.
+With a list of files, the simulation prepares each file at the requested
+timestep **before** merging the results by timestamp. This applies to
+lists in YAML and to both Python examples below. It matters even when
+the files cover consecutive days with no gaps or overlaps.
 
 For example, suppose the observations are hourly and the model runs every
 five minutes. A file starting with the observation at 01:00 cannot use
 the preceding file's midnight temperature to interpolate the value at
-00:05. At the other end of each file, the current reader uses the 23:00
+00:05. When a file ends at midnight, the current reader uses the 23:00
 temperature through midnight even when the midnight observation is
 present. Splitting the series can therefore change the temperature
-supplied to the model. If two files share a day of identical observations, their
-interpolated values can even disagree and raise ``ForcingConflictError``.
+supplied to the model. Even if the files share just one identical
+midnight record, their interpolated values can disagree.
 
 For a continuous series at one observation interval, check the units,
 resolve gaps and overlaps in the observations and, where possible, read
@@ -411,20 +412,27 @@ The merge applies three rules to each variable at each timestamp in
 the prepared data:
 
 * Values that **agree** are deduplicated silently.
-* A value that is **missing** in one file (``NaN`` or the ``-999``
-  sentinel) and available in another is taken from the latter. This
-  also covers optional and per-land-cover extension columns that appear
-  in only one of the files.
+* If a value is **still missing** after preparation, the merge takes
+  the value from another file where it is available. This also covers
+  optional and per-land-cover columns that appear in only one file.
 * Records that **disagree** on a non-missing value are rejected with a
   ``ForcingConflictError`` that lists the files, timestamps and
   variables involved. The default never resolves a conflict by file
   order.
 
+For example, if a file gives ``-999`` for the noon temperature, interpolation
+can fill that gap from the temperatures at 11:00 and 13:00. The result
+can then conflict with a noon observation in another file.
+
 With forcing checks enabled, ``suews validate`` examines each file separately.
 It can report a required value missing even if a second file supplies it.
-The simulation handles a directory like a list, but directory input is deprecated.
-The wildcard reader ``supy.util.read_forcing`` merges matching files
-before resampling, so it can give different results from a list.
+The check of the run period also needs the merged data, so it can report
+a conflict even when the files have each passed their own checks.
+
+Passing a directory to :meth:`~supy.SUEWSSimulation.update_forcing` works
+like a list but is deprecated. Passing a wildcard pattern to the
+:ref:`file reader in the validation example <forcing_validation_example>`
+merges matching files before resampling and can give a different result.
 
 To resolve genuine conflicts by precedence, opt in explicitly from
 Python. ``on_conflict="first"`` keeps the earlier file in the list and
@@ -681,6 +689,8 @@ Check your data for:
 - **"Missing data"**: Gap-fill baseline and active conditional inputs. Use
   ``-999`` only for optional or inactive conditional fields, never blanks or
   ``NaN``
+
+.. _forcing_validation_example:
 
 Validating Forcing Data
 -----------------------

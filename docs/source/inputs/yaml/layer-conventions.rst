@@ -100,7 +100,9 @@ represent the physical construction chosen for that surface.
    - ``ehc`` uses all five material layers of its conducting facets:
      roof, wall, and non-building land covers with SPARTACUS-Surface
      radiation (for water see the table below), or every land cover's
-     ``thermal_layers`` (lumped into one plan-area slab) otherwise.
+     ``thermal_layers`` (lumped into one plan-area slab) otherwise. The layers
+     of buildings can come from the building envelope instead (see
+     :ref:`layer_conventions_envelope`).
    - ``dyohm`` uses material layer ``0`` of every SUEWS land-cover surface.
    - ``stebbs`` uses material layer ``0`` only for non-building DyOHM
      surfaces. STEBBS represents the building, so
@@ -129,6 +131,89 @@ complete site configuration.
            k:      {value: [0.80, 0.04, 1.20, 0.16, 0.50]}
            rho_cp: {value: [1800000, 30000, 2000000, 800000, 1200000]}
          wall_specular_frac: {value: 0.0}
+
+.. _layer_conventions_envelope:
+
+Building construction as real layers
+------------------------------------
+
+``building_archetype.envelope`` describes the walls and the roof of a site once,
+with the layers that they are built of. The number of layers is free. They run
+from outside to inside, as in ``thermal_layers``, but each layer is an entry of
+its own with its thickness [m], conductivity [W |m^-1| |K^-1|], density
+[kg |m^-3|] and specific heat capacity [J |kg^-1| |K^-1|]. ``insulation: true``
+marks the insulation layer. At most one layer of a wall or roof can have it, and
+EHC does not use the mark. A wall of three layers and a roof of one, for example:
+
+.. code-block:: yaml
+
+   building_archetype:
+     # Other building properties are omitted here.
+     area_footprint: {value: 100.0}
+     area_wall_external: {value: 200.0}
+     envelope:
+       wall:
+         # outside -> inside
+         - thickness: {value: 0.10}
+           conductivity: {value: 0.77}
+           density: {value: 1750.0}
+           specific_heat_capacity: {value: 1000.0}
+         - thickness: {value: 0.08}
+           conductivity: {value: 0.035}
+           density: {value: 30.0}
+           specific_heat_capacity: {value: 1400.0}
+           insulation: true
+         - thickness: {value: 0.10}
+           conductivity: {value: 0.51}
+           density: {value: 1400.0}
+           specific_heat_capacity: {value: 1000.0}
+       roof:
+         - thickness: {value: 0.20}
+           conductivity: {value: 1.40}
+           density: {value: 2100.0}
+           specific_heat_capacity: {value: 840.0}
+
+The block is optional. A site without it uses ``thermal_layers`` as described
+above. With ``storage_heat: ehc``, SUEWS derives the five material layers of the
+buildings from the block:
+
+- **With SPARTACUS-Surface radiation**, every roof and wall of
+  ``vertical_layers`` takes its layers from ``roof`` and ``wall``. Where the
+  construction differs with height, give ``roof_by_height`` and
+  ``wall_by_height`` instead, with one list of layers for each vertical layer.
+  The ``thermal_layers`` of these roofs and walls can then be left out. If the
+  block describes only the walls or only the roof, the others keep their own
+  ``thermal_layers``.
+  ``land_cover.bldgs.thermal_layers`` is still required, although the
+  calculation does not use it.
+- **With any other radiation method**, the five layers of ``land_cover.bldgs``,
+  which stand for the whole building in the plan-area slab, are derived from
+  ``wall`` and ``roof`` together, and ``land_cover.bldgs.thermal_layers`` can be
+  left out. The wall counts ``area_wall_external / area_footprint`` times, so
+  give both areas. If the block gives only one of ``wall`` and ``roof``,
+  ``land_cover.bldgs.thermal_layers`` is still used, and the validator names what
+  is missing. ``roof_by_height`` and ``wall_by_height`` are not used here. A site
+  without buildings still needs ``land_cover.bldgs.thermal_layers``.
+
+Values in ``thermal_layers`` that differ from the derived ones are not used, and
+the validator warns about them. The rulebook describes the checks and how the
+five layers are derived: :ref:`validation-rule-building-envelope-layers`,
+:ref:`validation-rule-envelope-facet-layers-agree` and
+:ref:`validation-rule-envelope-building-slab`.
+
+.. note::
+
+   Using the block can change the results a lot. In a test with the sample
+   configuration (``storage_heat: ehc``, NARP radiation, 25 June to 20 July 2012),
+   the building layers of the sample were replaced by layers derived from an
+   envelope with the wall and roof that the sample gives for STEBBS, and a wall
+   area about twice the footprint. The peak of the mean daily
+   cycle of storage heat rose from 73 to 148 W |m^-2|. Part of the rise comes from
+   the walls, which the layers of the sample do not include, and part from the
+   different construction and thickness of the layers.
+
+The other storage-heat methods do not read the block yet. The validator warns if
+no chosen method reads it (:ref:`validation-rule-building-envelope-unused`).
 
 When thermal properties affect the calculation
 ----------------------------------------------
@@ -171,11 +256,15 @@ not use them.
        with a positive fraction, buildings and water included, is lumped into
        one plan-area slab from its own ``thermal_layers``; roof and wall
        layers are not used.
+       The layers of buildings can come from ``building_archetype.envelope``
+       instead (see :ref:`layer_conventions_envelope`).
      - Provide complete five-entry ``dz``, ``k``, and ``rho_cp`` arrays in
        ``thermal_layers`` for every land cover. Validation requires them for
        buildings under SPARTACUS and for covers with zero fraction too, although
        the calculation does not use those. With SPARTACUS, also provide them
-       for all roof and wall facets, and give the depth of open water in mm as
+       for all roof and wall facets. What the building envelope gives can be
+       left out, as described in :ref:`layer_conventions_envelope`. With
+       SPARTACUS, also give the depth of open water in mm as
        ``initial_states.water.state``, with ``land_cover.water.state_limit``
        (10 mm by default) at least as large, because water above that limit
        runs off. With implicit coupling and water present, the first entry of

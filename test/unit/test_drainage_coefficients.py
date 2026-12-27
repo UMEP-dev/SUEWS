@@ -295,3 +295,17 @@ def test_each_version_brings_its_own_change_only():
     for stage in stages:
         with pytest.raises(YamlUpgradeError, match=r"2026\.6\.dev15.*drain_coef_1"):
             _migrated(stage, "2026.6.dev15")
+
+
+@pytest.mark.parametrize("surface", ["grass", "water"])
+def test_a_block_set_to_null_is_refused_by_name(surface, tmp_path):
+    """Writing the configuration out ended in an ``AttributeError`` before (gh#3385)."""
+    config = SUEWSConfig.from_dict(sample_with({}))
+    setattr(getattr(config.sites[0].properties.land_cover, surface), DRAIN, None)
+    for way_out in (
+        config.validate_for_engine,
+        config.to_df_state,
+        lambda: config.to_yaml(tmp_path / "config.yml"),
+    ):
+        with pytest.raises(ValueError, match=rf"land_cover\.{surface}\.{DRAIN}\b"):
+            way_out()

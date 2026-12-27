@@ -196,6 +196,7 @@ def _errors(data, checkpoint, mode="public"):
 
 
 CAPACITY = "sites[0]." + COVER + "{}.soil_store_capacity"
+STORE = "sites[0]." + START + "{}.soilstore"
 LAI_ID = "sites[0]." + START + "grass.lai_id"
 FACTOR = "sites[0].properties.spartacus.ground_albedo_dir_mult_fact"
 
@@ -360,8 +361,8 @@ CAPACITY_100_START_90 = {**CAPACITY_100, **_all(START, "soilstore", 90.0)}
         ),
         pytest.param(
             _all(COVER, "soil_store_capacity", 5.0),
-            _stores(math.nan),
-            id="saved-value-not-given",
+            _stores(0.0),
+            id="empty-stores",
         ),
         pytest.param(_trees(0.2, 17.2), {"porosity": 0.6}, id="porosity-reversed"),
         pytest.param(
@@ -385,9 +386,15 @@ CAPACITY_100_START_90 = {**CAPACITY_100, **_all(START, "soilstore", 90.0)}
             {"porosity": 0.2},
             id="roughness-not-computed",
         ),
+        # Without area it does not reach the deficit of the site (#3385).
+        pytest.param(
+            _all(COVER, "sfr", 0.0, ("evetr", "bsoil")),
+            {"evetr_store": -5.0, "bsoil_store": -5.0},
+            id="negative-store-without-area",
+        ),
         # The limits of ``lai_id`` are for what a user writes (#3342). The model
-        # lowers a larger leaf area to ``lai_max``, and reads none at all where
-        # leaf area is observed or the surface has no cover.
+        # lowers a larger leaf area to ``lai_max``, and none of these stops a run
+        # where leaf area is observed or the surface has no cover.
         pytest.param({}, {"grass_lai": 25.0}, id="leaf-area-above-the-limit"),
         pytest.param(DIRECT, {"grass_lai": 25.0}, id="leaf-area-above-with-direct"),
         *(
@@ -506,6 +513,47 @@ def test_saved_values_that_pass(sample_state, change, saved):
                 id=f"snow-off-{surface}-alone",
             )
             for surface in ("paved", "bldgs")
+        ),
+        # The model writes no such value. On paved and buildings it gives a wrong soil
+        # moisture deficit, and on the others it stops the run with code 62 (#3385).
+        pytest.param(
+            {},
+            _stores(-5.0),
+            {
+                STORE.format(surface): (f"saved {surface}.soilstore", "-5 mm")
+                for surface in SURFACES
+                if surface not in {"evetr", "bsoil"}  # no area in the sample
+            },
+            id="negative-stores",
+        ),
+        pytest.param(
+            {COVER + "paved.soil_store_capacity": 0.0},
+            {"paved_store": -5.0},
+            {STORE.format("paved"): ("-5 mm", "the smallest value is 0 mm")},
+            id="negative-store-without-capacity",
+        ),
+        # The deficit of the site is NaN, also for a land cover without area.
+        pytest.param(
+            _all(COVER, "soil_store_capacity", 5.0),
+            _stores(math.nan),
+            {
+                STORE.format(surface): (f"saved {surface}.soilstore", "NaN")
+                for surface in SURFACES
+            },
+            id="stores-not-a-number",
+        ),
+        # With observed leaf area the run uses the saved one until the first day ends.
+        *(
+            pytest.param(
+                {"model.physics.leaf_area_index": method},
+                {"evetr_lai": math.nan, "grass_lai": math.nan},
+                {
+                    LAI_ID: ("saved grass.lai_id", "NaN"),
+                    LAI_ID.replace("grass", "evetr"): ("saved evetr.lai_id", "NaN"),
+                },
+                id=f"leaf-areas-not-a-number-{method}",
+            )
+            for method in ("modelled", "observed")
         ),
         # A negative leaf area stops the run whatever the exponents are (#3342).
         *(

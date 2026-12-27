@@ -797,6 +797,113 @@ def validate_vegetation_lai_min_positive(context) -> list[ValidationResult]:
     return results
 
 
+#: Fields of ``initial_states.<surface>`` whose saved numbers this rule reports.
+_SAVED_LAND_FIELDS = ("soilstore", "lai_id")
+
+
+@RulesRegistry.add_rule(
+    "saved_state_values",
+    title="Soil water and leaf area in a saved state",
+    category="INITIAL_STATES",
+    blocking_class="invariant",
+    fix="none",
+    reads=(
+        *field_paths("sites.*.{name,gridiv}"),
+        *property_paths("land_cover.<land>.sfr"),
+    ),
+    judges_alone=field_paths(
+        "sites.*.initial_states.<land>.soilstore",
+        "sites.*.initial_states.<vegetated>.lai_id",
+    ),
+    # The field takes no null, but a saved NaN is what this rule is for.
+    reports_itself=lambda _site, path: (
+        path[0] == "initial_states" and path[-1] in _SAVED_LAND_FIELDS
+    ),
+    when_description="runs that continue from a saved state",
+    level="config_runnable",
+    codes=("value.not_finite", "value.out_of_range"),
+)
+def validate_saved_state_values(context) -> list[ValidationResult]:
+    """Refuse a saved state whose soil water or leaf area cannot be used.
+
+    A run that continues from a saved state starts from the soil store
+    (``soilstore``) and leaf area (``lai_id``) in it. A soil store that is not a
+    number is an error for every land cover except water, whatever its fraction:
+    the soil moisture deficit of the whole site would not be a number either. A
+    negative one is an error where the land cover has area. A leaf area that is
+    not a number is an error for every vegetated land cover, whatever its
+    fraction. This holds for observed leaf area too: the run starts from the
+    saved one and takes the observation at the end of each day.
+
+    Parameters
+    ----------
+    context : ValidationContext
+        Immutable validation context; rules read the configuration through
+        ``context.view``.
+
+    Returns
+    -------
+    list of ValidationResult
+        One result per finding (empty when nothing is reported).
+
+    Notes
+    -----
+    A soil store of 0 mm is accepted. With modelled leaf area, a negative leaf
+    area is reported by ``vegetation_lai_min_positive``. A store above the
+    capacity is reported by ``land_cover`` where the model does not move the
+    excess to runoff. The soil stores of roofs and walls are not judged.
+    """
+    results: list[ValidationResult] = []
+
+    def refuse(site, surface: str, field: str, code: str, problem: str) -> None:
+        parameter = f"initial_states.{surface}.{field}"
+        results.append(
+            ValidationResult(
+                status="ERROR",
+                category="INITIAL_STATES",
+                parameter=parameter,
+                path=f"sites[{site.index}].{parameter}",
+                site_index=site.index,
+                site_gridid=site.model_gridiv,
+                message=f"{_site_label(site)}: {parameter} {problem}",
+                code=code,
+                verdict="needs_input",
+            )
+        )
+
+    for site in context.view.sites:
+        if not context.judges_saved(site):
+            continue
+        for surface in NON_WATER_SURFACE_NAMES:
+            saved = site.initial_states[surface]
+            store = saved["soilstore"]
+            if store is None:
+                refuse(
+                    site,
+                    surface,
+                    "soilstore",
+                    "value.not_finite",
+                    "is not a number (NaN)",
+                )
+            elif store < 0.0 and (site.surface_sfr(surface) or 0.0) > 0.0:
+                refuse(
+                    site,
+                    surface,
+                    "soilstore",
+                    "value.out_of_range",
+                    f"is {store:g} mm; the smallest value is 0 mm",
+                )
+            if surface in _VEGETATED_NAMES and saved["lai_id"] is None:
+                refuse(
+                    site,
+                    surface,
+                    "lai_id",
+                    "value.not_finite",
+                    "is not a number (NaN)",
+                )
+    return results
+
+
 def drain_equation(params: Any):
     """Return the equation read for populated blocks only."""
     if not isinstance(params, Mapping) or all(

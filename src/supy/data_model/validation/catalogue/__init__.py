@@ -59,6 +59,7 @@ DEFAULT_RULE_ORDER = (
     "soil_depth_capacity",
     "vegetation_lai_max_positive",
     "vegetation_lai_min_positive",
+    "saved_state_values",
     "drainage_coefficients",
     "drainage_blocks_present",
     "active_scheme_nulls",

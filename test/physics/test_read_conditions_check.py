@@ -101,6 +101,37 @@ def test_wrong_condition_is_found(site, monkeypatch, field, kind, expected):
     assert effect in found[f"{path} is {what}"]
 
 
+@pytest.mark.parametrize(
+    ("field", "kind", "action", "effect"),
+    [
+        ("emis", "condition", "Changing", "moves"),
+        ("soil_store_capacity", "presence_condition", "Omitting", "stops"),
+    ],
+)
+def test_a_group_does_not_implicate_every_member(
+    site, monkeypatch, field, kind, action, effect
+):
+    """Only one field has a planted fault, but there is no budget to isolate it."""
+    graph = _graph(**_never(f"{SOIL}.{field}", kind))
+    path = f"sites[*].properties.land_cover.bsoil.{field}"
+    other = "sites[*].properties.anthropogenic_emissions.co2.emission_co2_point_source"
+    assert other in check.unread_fields(site[0], graph)
+    assert other in check.unneeded_fields(site[0], graph)
+    monkeypatch.setattr(check, "MOST_RUNS", 0)
+    changed = [path, other] if kind == "condition" else []
+    omitted = [path, other] if kind == "presence_condition" else []
+    monkeypatch.setattr(check, "unread_fields", lambda *_: changed)
+    monkeypatch.setattr(check, "unneeded_fields", lambda *_: omitted)
+
+    found = check.check_configuration(*site, graph)
+
+    assert len(found) == 1
+    label, detail = next(iter(found.items()))
+    assert label.startswith(action) and path in label and other in label
+    assert "together" in label and "search limit" in detail
+    assert effect in detail
+
+
 def test_only_the_members_that_are_not_read_change(site):
     config, _, _ = site
     roofs = "sites[0].properties.vertical_layers.roofs"
@@ -152,9 +183,9 @@ def test_causes_are_found_by_halving():
         return "alone" if alone else "both" if {"g", "h"} <= set(group) else ""
 
     assert check.causes(list("abcdefgh"), effect) == {
-        "c": "alone",
-        "f": "alone",
-        "g + h": "both",
+        ("c",): "alone",
+        ("f",): "alone",
+        ("g", "h"): "both (neither half failed the check on its own)",
     }
     assert check.causes(["a", "b"], effect) == {}
     assert check.causes([], effect) == {}
@@ -164,7 +195,8 @@ def test_search_ends_when_its_runs_are_used_up(monkeypatch):
     monkeypatch.setattr(check, "MOST_RUNS", 2)
     fields = list("abcdefgh")
     assert check.causes(fields, "".join) == {
-        " + ".join(half): "".join(half) for half in (fields[:4], fields[4:])
+        tuple(half): "".join(half) + " (search limit reached)"
+        for half in (fields[:4], fields[4:])
     }
 
 

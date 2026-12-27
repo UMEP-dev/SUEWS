@@ -10,9 +10,11 @@ the random configurations of ``random_configuration_check.py`` and tries, for ea
 2. to leave out every value that is said not to be needed and has no default: the
    run must not stop.
 
-All values are changed at once, so a configuration takes three runs. Only when
-something happens is the group halved until the fields that cause it are found. If
-an edit ends the whole process, the report names the seed but no field.
+All values are changed at once, so a configuration normally takes three runs.
+When something happens, the check halves the group to isolate a field. If the
+search runs out of trials or neither half reproduces an effect, the report
+names the group and says why the search stopped. If an edit ends the whole
+process, the report names the seed but no field.
 
 A wrong "not read" is only found if the value acts within the two days of the run.
 The reverse is not checked: a value that moves nothing here may still be read in
@@ -219,19 +221,24 @@ def moved_columns(before: pd.DataFrame, after: pd.DataFrame) -> list[str]:
     ]
 
 
-def causes(fields: list[str], effect: Callable[[list[str]], str]) -> dict[str, str]:
+def causes(
+    fields: list[str], effect: Callable[[list[str]], str]
+) -> dict[tuple[str, ...], str]:
     """Find the fields that have an effect, by halving the group.
 
     ``effect`` describes what a group of fields does, or returns an empty text.
-    Fields that act only together are named together, and so are those that are
-    left when the runs are used up.
+    A key with several fields describes one joint test. It does not identify
+    which members mattered.
     """
-    found: dict[str, str] = {}
+    found: dict[tuple[str, ...], str] = {}
     runs = 0
 
     def look(group: list[str], what: str) -> None:
         nonlocal runs
-        if len(group) > 1 and runs < MOST_RUNS:
+        if len(group) == 1:
+            found[tuple(group)] = what
+            return
+        if runs < MOST_RUNS:
             middle = len(group) // 2
             halves = [group[:middle], group[middle:]]
             effects = [effect(half) for half in halves]
@@ -241,11 +248,22 @@ def causes(fields: list[str], effect: Callable[[list[str]], str]) -> dict[str, s
                     if seen:
                         look(half, seen)
                 return
-        found[" + ".join(group)] = what
+            reason = "neither half failed the check on its own"
+        else:
+            reason = "search limit reached"
+        found[tuple(group)] = f"{what} ({reason})"
 
     if fields and (what := effect(fields)):
         look(fields, what)
     return found
+
+
+def _finding_name(group: tuple[str, ...], kind: str) -> str:
+    """Name the observation without assigning a joint result to each member."""
+    if len(group) == 1:
+        return f"{group[0]} is {kind}"
+    action = "Changing" if kind == CHANGED else "Omitting"
+    return f"{action} {' + '.join(group)} together"
 
 
 def shortened(drawn: sweep.Configuration) -> sweep.Configuration:
@@ -315,12 +333,12 @@ def check_configuration(
         in {graph.is_read(config, leaf.path), graph.is_required(config, leaf.path)}
     }
     return in_doubt | {
-        f"{field} is {kind}": what
+        _finding_name(group, kind): what
         for kind, fields, effect in (
             (CHANGED, unread_fields(config, graph), effect_of_change),
             (LEFT_OUT, unneeded_fields(config, graph), effect_of_leaving_out),
         )
-        for field, what in causes(fields, effect).items()
+        for group, what in causes(fields, effect).items()
     }
 
 

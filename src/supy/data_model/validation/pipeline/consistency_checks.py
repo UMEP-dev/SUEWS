@@ -764,12 +764,12 @@ def validate_phase_c(
                 )
             )
         reported = {(issue.yaml_path, issue.rule_id) for issue in issues}
-        for issue in missing_values_behind(
-            model_input,
-            exc,
-            missing_paths,
-            yaml_path=yaml_path,
-        ):
+        # This second build is on a copy with refused fields set aside.
+        with _suppress_logs_below(logging.CRITICAL):
+            behind = missing_values_behind(
+                model_input, exc, missing_paths, yaml_path=yaml_path
+            )
+        for issue in behind:
             if (issue.yaml_path, issue.rule_id) not in reported:
                 issue.site_gridid = gridid_map.get(issue.site_index)
                 issues.append(issue)

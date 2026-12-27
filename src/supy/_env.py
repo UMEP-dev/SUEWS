@@ -275,10 +275,9 @@ def _running_under_rosetta() -> bool:
 def _platform_support_notice():
     """Return the notice for a platform that is no longer tested, or None.
 
-    No wheel is built or tested for macOS x86_64: SuPy runs there from an old
-    wheel or from a build of the user's own. An x86_64 Python on an Apple
-    Silicon Mac counts as the same platform, so it is pointed at the arm64
-    build instead.
+    No wheel is built or tested for macOS x86_64, so SuPy runs there from a
+    build of the user's own. An x86_64 Python on an Apple Silicon Mac counts
+    as the same platform, so it is pointed at the arm64 build instead.
     """
     if sys.platform != "darwin" or platform.machine() != "x86_64":
         return None

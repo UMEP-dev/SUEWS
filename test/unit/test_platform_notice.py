@@ -48,6 +48,7 @@ def test_rosetta_notice_points_at_the_arm64_build(monkeypatch):
     _as_platform(monkeypatch, "darwin", "x86_64", rosetta=True)
     notice = env._platform_support_notice()
     assert notice.startswith("SuPy on macOS Intel")
+    assert "no longer tested" in notice
     assert "arm64" in notice
     assert notice.isascii()
 

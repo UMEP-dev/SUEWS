@@ -143,7 +143,7 @@ from outside to inside, as in ``thermal_layers``, but each layer is an entry of
 its own with its thickness [m], conductivity [W |m^-1| |K^-1|], density
 [kg |m^-3|] and specific heat capacity [J |kg^-1| |K^-1|]. ``insulation: true``
 marks the insulation layer. At most one layer of a wall or roof can have it, and
-EHC does not use the mark:
+EHC does not use the mark. A wall of three layers and a roof of one, for example:
 
 .. code-block:: yaml
 
@@ -206,7 +206,8 @@ five layers are derived: :ref:`validation-rule-building-envelope-layers`,
    Using the block can change the results a lot. In a test with the sample
    configuration (``storage_heat: ehc``, NARP radiation, 25 June to 20 July 2012),
    the building layers of the sample were replaced by layers derived from an
-   envelope with a wall area about twice the footprint. The peak of the mean daily
+   envelope with the wall and roof that the sample gives for STEBBS, and a wall
+   area about twice the footprint. The peak of the mean daily
    cycle of storage heat rose from 73 to 148 W |m^-2|. Part of the rise comes from
    the walls, which the layers of the sample do not include, and part from the
    different construction and thickness of the layers.

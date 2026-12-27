@@ -73,8 +73,10 @@ def _member(bridge_class: Any, payload: Mapping[str, Any]) -> dict[str, float | 
 def read_saved_states(checkpoint: Any) -> SavedStates:
     """Return the starting values in *checkpoint* that a rule may judge.
 
-    Temperatures and the values of roof and wall layers are left out: the
-    bridge checks them itself when it reads the state.
+    The bridge checks EHC temperatures and the number of layers separately.
+    The soil stores below belong to land covers. Neither this selection nor
+    the bridge checks the saved surface wetness or the soil stores of
+    individual roofs and walls (see the kernel stop ledger, codes 62 and 110).
     """
     from ... import suews_bridge  # ruff: ignore[import-outside-top-level]
 

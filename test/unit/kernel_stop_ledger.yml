@@ -105,14 +105,17 @@ kernel:
   110:  # non-finite input to the stability solve
     stops: 1
     refused_by: [data_model, macdonald_roughness_length, spartacus_geometry]
-    not_reachable: >-
-      Inputs are finite, so this needs a numerical failure in the run.
     known_gap: >-
-      Such failures have been seen with EHC storage heat, and with a roughness
-      length computed from buildings of nearly zero height (1e-300 m) that cover
-      the whole site and heat roughness 3. The MacDonald method can also give a
-      length of zero between the porosities the rule judges, on a site that
-      buildings and trees cover almost completely.
+      In the sample, continue after the first hour of 2 January 2012 with
+      state_surf.paved (surface wetness, distinct from soilstore_surf.paved)
+      set to NaN in the saved hydro_state. The check passes and the run
+      stops. The same happens with a missing qn_av in the saved ohm_state.
+      With finite inputs, numerical failures have been seen with EHC storage
+      heat, and with a roughness length computed from buildings of nearly
+      zero height (1e-300 m) that cover the whole site and heat roughness 3.
+      The MacDonald method can also give a length of zero between the
+      porosities the rule judges, on a site that buildings and trees cover
+      almost completely.
   111:  # SPARTACUS geometry, stream or region counts, or a failure in its solver
     stops: 19
     refused_by: [spartacus_geometry, vertical_layer_dimensions, spartacus_inputs_present]
@@ -153,6 +156,12 @@ kernel:
     not_reachable: >-
       The array-size stops need a mismatch inside the kernel, and a temperature
       that turns non-finite later needs a numerical failure in the run.
+    known_gap: >-
+      In the sample with implicit EHC, SPARTACUS net radiation, longwave
+      radiation from air temperature and snow off, save the state after the
+      first hour of 2 January 2012. Setting state_surf.paved to -999 mm in
+      the saved hydro_state passes the check and stops the heat solver on
+      continuation.
   117:  # LAI growth that is singular or non-finite
     stops: 7
     refused_by: [data_model, vegetation_lai_min_positive, macdonald_roughness_length]

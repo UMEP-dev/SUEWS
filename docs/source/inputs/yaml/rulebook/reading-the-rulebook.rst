@@ -115,6 +115,13 @@ saved state. A saved state that does not fit the grids, time step or number
 of layers is refused by the restart check instead, and no starting values are
 judged.
 
+Keep the checkpoint as the earlier run wrote it. The checks cover only
+some of its values. For example, the checks report a missing value (NaN)
+for water stored in the soil beneath paving. A missing value for water on
+the paved surface can pass the checks and stop the run. A dry surface
+has a valid reading of zero. If the checkpoint has been damaged, repeat
+the earlier run to make a new one.
+
 These rules report only errors about a saved value. Their warnings and notes
 are left out, because an earlier run reached the value, and so are the fixes
 that set starting values.

@@ -126,7 +126,9 @@ A valid SUEWS configuration requires many parameters beyond this minimal example
    **To explore all parameters:**
 
    1. Start from the sample written by ``suews init``, which sets the full parameter set
-   2. Run ``suews validate`` and read the report: it lists missing parameters, while omitted parameters with a default are not written into ``updated_*.yml``
+   2. Run ``suews validate`` and read the report for missing parameters.
+      In ``updated_*.yml``, omitted optional parameters stay absent, but a
+      missing required physics choice can appear as a ``null`` placeholder.
    3. Consult the :doc:`config-reference/index` for comprehensive parameter documentation
 
 Parameter Documentation
@@ -210,6 +212,8 @@ continuity and the timestamp convention, which defaults to local standard
 time) is specified in :doc:`/inputs/forcing-data`; every column is listed in
 the generated :ref:`df_forcing_var`.
 
+.. _yaml_file_validation:
+
 Validation
 ----------
 
@@ -223,12 +227,20 @@ Always validate a YAML configuration before running a simulation:
    # Check in memory without writing files
    suews validate --dry-run my_site/sample_config.yml
 
-Omitted parameters with defaults take them at load time, whereas mandatory
-active-surface routing fields inside a supplied ``waterdist`` block and
-physics-required site parameters are not silently filled and must be supplied
-explicitly (see :ref:`waterdist_yaml_rules`). For full CLI options, readiness
-verdicts, ``--science-fixes`` policy, report sections, and exit codes, see
-:doc:`validation` and the generated :ref:`validation_rulebook`.
+Write the required physics choices in the YAML even when SuPy supplies
+defaults at load time. In the **Fields of model.physics** section of
+:doc:`rulebook/field-coverage`,
+look for :ref:`validation-rule-physics-params` under **Judged alone** and
+check **Read when** for conditions. One exception is ``stebbs.enabled``.
+You can omit it to leave STEBBS off. If you enable STEBBS, you must
+specify ``stebbs.capacitance`` and ``stebbs.setpoint``.
+
+Mandatory active-surface routing fields inside a supplied ``waterdist``
+block and physics-required site parameters are not silently filled and
+must be supplied explicitly (see :ref:`waterdist_yaml_rules`).
+For full CLI options, readiness verdicts, ``--science-fixes`` policy, report
+sections, and exit codes, see :doc:`validation` and the generated
+:ref:`validation_rulebook`.
 
 Examples
 --------

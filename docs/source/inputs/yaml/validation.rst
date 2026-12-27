@@ -43,6 +43,13 @@ parameters are needed, such as the name or the value of a physics option, a
 land-cover fraction or a whole block, any missing parameter may be listed only as
 a warning. So correct the errors first and validate again.
 
+If you omit ``model.physics.net_radiation`` or remove ``stability: CN98`` from
+``model.physics`` in the packaged sample, ``suews validate`` reports an error.
+The :ref:`required physics options <yaml_file_validation>` must
+appear in the YAML even when SuPy supplies defaults on loading the file.
+:meth:`~supy.SUEWSSimulation.check_readiness` checks the loaded simulation,
+including those defaults, so it can pass even when the file fails validation.
+
 The per-surface ``waterdist`` rules are set out in :ref:`waterdist_yaml_rules`:
 when a ``waterdist`` block is present, an active surface (``sfr > 0``) must supply
 all its applicable destinations summing to ``1.0``, and an explicit ``0.0`` in an
@@ -108,9 +115,19 @@ depends on how you validate:
 - ``suews validate config.yml`` checks the forcing data and can report
   ``run_ready``. With ``--forcing off`` the best verdict is
   ``config_runnable``.
-- ``suews validate --dry-run config.yml`` leaves the forcing data out, so the
+- ``suews validate --dry-run config.yml`` skips the forcing checks, so the
   best verdict is ``config_runnable``. With ``--forcing on`` it can report
   ``run_ready``.
+
+For seasonal checks, the validator keeps the dates you supply in
+``model.control.start_time`` and ``model.control.end_time``. If either is
+omitted or ``null``, it can read the files named in ``model.control.forcing.file``
+even with ``--forcing off``. It takes a missing start date from the first
+timestamp in the loaded forcing series and a missing end date from the
+last. If the start date is still unknown, the validator warns and skips
+season-dependent checks and suggestions. Even with the full forcing
+checks off, the loader can reject an invalid soil moisture value (``sm``)
+and leave missing dates unknown.
 
 A dry run accepts one or more files. A missing or unreadable file is reported
 as an error for that file, and the others are still checked. The overall
@@ -128,11 +145,26 @@ For complete usage options and advanced features, use:
 Python Equivalents
 ~~~~~~~~~~~~~~~~~~
 
-:func:`~supy.validate_config` runs the same validator in memory, writes no
-files by default and leaves the forcing data out (``forcing="off"``), so its
-verdict is at most ``config_runnable``; pass ``forcing="on"`` with a YAML file
+:func:`~supy.validate_config` runs the same validator in memory. By default it
+writes no files and skips the forcing checks (``forcing="off"``), so its
+verdict is at most ``config_runnable``. Pass ``forcing="on"`` with a YAML file
 path to evaluate ``run_ready``, and the saved state as ``checkpoint=`` if the run
-continues from one. ``accept=["sites[0].initial_states.grass.alb_id"]``
+continues from one.
+
+With ``forcing="off"``, the validator can still read the forcing file for
+missing dates. For a YAML path, it resolves relative forcing filenames
+from the YAML file's directory after following symbolic links. For a
+plain mapping, such as a Python dictionary, it uses the current working
+directory.
+
+The start month determines which monthly mean air temperature the
+validator uses from the site's climatology. In one example with
+``model.control.start_time`` omitted, the January file beside the YAML
+gave a suggested temperature of 4.79 degrees C for the first paved layer.
+Passing the same configuration as a mapping picked up a July file of
+the same name in the working directory and gave 17.74 degrees C.
+
+``accept=["sites[0].initial_states.grass.alb_id"]``
 applies the suggestions named in the list (see `Accepting chosen suggestions`_).
 The changes are only in the report, unless you add ``write_outputs=True`` with a
 YAML file path to write them to ``updated_config.yml``. For a loaded simulation,

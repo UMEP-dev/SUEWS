@@ -264,7 +264,8 @@ def test_updated_yaml_keeps_everything_the_user_wrote(tmp_path, edit, reported):
 
 
 @pytest.mark.parametrize(
-    "layout", ["four spaces", "mixed", "quoted", "in text", "two spaces"]
+    "layout",
+    ["four spaces", "mixed", "quoted", "in text", "two spaces", "heading"],
 )
 def test_placeholders_are_siblings_of_the_existing_choices(tmp_path, layout):
     """Filling a blank must not move a choice or edit words in a description."""
@@ -285,6 +286,8 @@ def test_placeholders_are_siblings_of_the_existing_choices(tmp_path, layout):
         text = f"{head}  physics:\n# selected schemes\n{options}\nsites:\n{rest}"
     if layout == "quoted":
         text = text.replace("  physics:\n", '  "physics": # selected schemes\n')
+    if layout == "heading":
+        text = text.replace("\nsites:\n", "\n\n# Sites\nsites:\n")
     if layout == "in text":
         del data["description"]
         text = (
@@ -306,6 +309,33 @@ def test_placeholders_are_siblings_of_the_existing_choices(tmp_path, layout):
     assert yaml.safe_load(updated) == original
     if "# selected schemes" in text:
         assert "# selected schemes" in updated
+    if layout == "heading":
+        assert "\n\n# Sites\nsites:\n" in updated
+
+
+@pytest.mark.parametrize(
+    "description", ['"first\n# second"', "'first\n  # second'", "|+\n          text\n"]
+)
+def test_a_line_in_a_description_is_not_a_heading(tmp_path, description):
+    """Neither a hash inside quotes nor a final blank line ends the field."""
+    data = yaml.safe_load(
+        (trv_supy_module / "sample_data" / "sample_config.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    physics = data["model"]["physics"]
+    del physics["stability"]
+    del physics["snow"]
+    physics["snow"] = {"value": "disabled", "ref": {"desc": "last_line"}}
+    text = yaml.safe_dump(data, sort_keys=False).replace("last_line", description)
+    source = tmp_path / "choices.yml"
+    source.write_text(text, encoding="utf-8")
+    report = validate_config(source, forcing="off", write_outputs=True)
+    assert [issue.yaml_path for issue in report.errors] == ["model.physics.stability"]
+    expected = yaml.safe_load(text)
+    expected["model"]["physics"]["stability"] = {"value": None}
+    updated = (tmp_path / "updated_choices.yml").read_text(encoding="utf-8")
+    assert yaml.safe_load(updated) == expected
 
 
 def test_a_placeholder_stays_above_the_heading_of_the_next_block():

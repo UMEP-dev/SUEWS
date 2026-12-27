@@ -722,6 +722,22 @@ def _block_field(
     return None
 
 
+def _last_content_line(node: yaml.Node) -> int:
+    """Find the last value, including lines inside quotes or a block scalar."""
+    while (
+        isinstance(node, (yaml.MappingNode, yaml.SequenceNode))
+        and not node.flow_style
+        and node.value
+    ):
+        last = node.value[-1]
+        child = last[1] if isinstance(node, yaml.MappingNode) else last
+        # An alias can point back to an ancestor. Never follow it backwards.
+        if child.start_mark.index <= node.start_mark.index:
+            break
+        node = child
+    return node.end_mark.line - int(node.end_mark.column == 0)
+
+
 def _insertion_site(
     root: yaml.Node | None, path_parts: Sequence[str], lines: Sequence[str]
 ) -> tuple[int, str] | None:
@@ -743,10 +759,12 @@ def _insertion_site(
         line = node.end_mark.line
         if line < len(lines) and node.end_mark.column == len(lines[line]):
             line += 1  # Last line of a file without a final newline.
-        for index in range(line - 1, node.start_mark.line, -1):
+        for index in range(line - 1, _last_content_line(node), -1):
             text = lines[index]
             body = text.lstrip()
             if not body:
+                if index + 1 == line:
+                    line = index
                 continue
             if not body.startswith("#"):
                 break

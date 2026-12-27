@@ -20,12 +20,15 @@ def _published(page, start, language):
     text = (ROOT / "docs/source" / page).read_text(encoding="utf-8")
     _, found, rest = text.partition(f"\n{start}\n")
     assert found, f"{page} has no line {start!r}: find the section and change this test"
-    # The next label or title ends the section.
+    # The next label, or the next title underlined with dashes, ends the section.
     section = re.split(r"\n\.\. _|\n\S.*\n-{4,}\n", rest, maxsplit=1)[0]
-    blocks = re.findall(
-        rf"^\.\. code-block:: {language}\n((?:[ \t].*\n|\n)+)", section, re.MULTILINE
+    # A block may stand in a list; its code is indented further than its first line.
+    blocks = re.finditer(
+        rf"^([ \t]*)\.\. code-block:: {language}\n((?:\1[ \t]+\S.*\n|[ \t]*\n)+)",
+        section,
+        re.MULTILINE,
     )
-    return [textwrap.dedent(block).strip() + "\n" for block in blocks]
+    return [textwrap.dedent(block[2]).strip() + "\n" for block in blocks]
 
 
 def _published_commands(page, start):
@@ -52,11 +55,11 @@ def _literal(journey, name):
 
 
 def test_journey_interpreter_preserves_venv_paths_and_bare_commands(tmp_path):
-    executable = tmp_path / "venv/bin/python"
-    executable.parent.mkdir(parents=True)
-    executable.write_text("", encoding="utf-8")
-    assert journey_interpreter("venv/bin/python", tmp_path) == str(executable)
-    assert journey_interpreter(str(executable), Path("/unused")) == str(executable)
+    relative = Path(".venv/bin/python")
+    absolute = tmp_path / relative
+    assert journey_interpreter(str(relative), tmp_path) == str(absolute)
+    assert journey_interpreter(str(absolute), tmp_path) == str(absolute)
+    assert journey_interpreter("./python", tmp_path) == str(tmp_path / "python")
     assert journey_interpreter("python", tmp_path) == "python"
 
 

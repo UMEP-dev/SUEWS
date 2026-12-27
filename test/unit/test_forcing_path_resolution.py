@@ -1,18 +1,22 @@
 """Test forcing path resolution (issue #573) - simplified version."""
 
-import os
-import tempfile
-from pathlib import Path
-import pandas as pd
-import pytest
 from contextlib import contextmanager
+import os
+from pathlib import Path
+import tempfile
 
 try:
     from importlib.resources import files
 except ImportError:
     from importlib_resources import files
 
-from supy.suews_sim import SUEWSSimulation
+from edited_sample import sample_with
+import pandas as pd
+import pytest
+import yaml
+
+from supy import SUEWSForcing, SUEWSSimulation
+from supy.util import read_forcing
 
 pytestmark = [
     pytest.mark.unit,
@@ -98,6 +102,73 @@ sites:
       pipecapacity: {{value: 100.0}}
       runofftowater: {{value: 0.1}}
 """
+
+
+@pytest.fixture
+def hourly_weather(sample_yaml_path):
+    source = sample_yaml_path.with_name("Kc_2012_data_60.txt")
+    return pd.read_csv(source, sep=r"\s+", nrows=6, encoding="utf-8")
+
+
+@pytest.fixture
+def weather_file(tmp_path, hourly_weather):
+    path = tmp_path / "weather.txt"
+    hourly_weather.to_csv(path, sep="\t", index=False, encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("as_list", [False, True], ids=["single", "list"])
+def test_explicit_file_ignores_warmer_neighbour(
+    tmp_path, weather_file, hourly_weather, as_list
+):
+    """A pattern match must not displace the named file, even when both are valid."""
+    named = tmp_path / "met[1].txt"
+    named.write_bytes(weather_file.read_bytes())
+    warmer = hourly_weather.assign(Tair=hourly_weather["Tair"] + 7)
+    warmer.to_csv(tmp_path / "met1.txt", sep="\t", index=False, encoding="utf-8")
+
+    config = sample_with(
+        {
+            "model.control.forcing.file.value": [named.name] if as_list else named.name,
+            "model.control.start_time": "2012-01-01 00:05:00",
+            "model.control.end_time": "2012-01-01 06:00:00",
+        }
+    )
+    path = tmp_path / "config.yml"
+    path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    paths = [named] if as_list else named
+    expected = read_forcing(str(weather_file))["Tair"]
+
+    configured = SUEWSSimulation(path).forcing
+    updated = SUEWSSimulation().update_forcing(paths).forcing
+    loaded = SUEWSForcing.from_file(paths)
+    for forcing in (configured, updated, loaded):
+        assert forcing is not None
+        pd.testing.assert_series_equal(forcing.df["Tair"], expected)
+
+
+@pytest.mark.parametrize("as_list", [False, True], ids=["single", "list"])
+def test_from_file_forwards_positional_contract(tmp_path, hourly_weather, as_list):
+    path = tmp_path / "met[1].txt"
+    hourly_weather.to_csv(path, sep="\t", index=False, header=False, encoding="utf-8")
+    forcing = SUEWSForcing.from_file(
+        [path] if as_list else path, source_contract="2.0.0", tstep_mod=None
+    )
+    assert forcing.df["Tair"].tolist() == pytest.approx(hourly_weather["Tair"].tolist())
+
+
+def test_wildcard_still_skips_estm_names(weather_file, hourly_weather):
+    warmer = hourly_weather.assign(Tair=hourly_weather["Tair"] + 7)
+    skipped = weather_file.with_name("WESTMINSTER.txt")
+    warmer.to_csv(skipped, sep="\t", index=False, encoding="utf-8")
+
+    matched = read_forcing(str(weather_file.parent / "*.txt"), tstep_mod=None)
+    assert matched["Tair"].tolist() == pytest.approx(hourly_weather["Tair"].tolist())
+
+
+def test_from_file_does_not_expand_a_directory(weather_file):
+    with pytest.raises((IsADirectoryError, PermissionError)):
+        SUEWSForcing.from_file(weather_file.parent)
 
 
 def test_relative_path_next_to_config():

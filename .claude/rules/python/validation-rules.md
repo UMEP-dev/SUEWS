@@ -18,6 +18,12 @@ This rule is a contract between the issue and the pull request. It does not desc
 
 ---
 
+## Which configuration the Validator checks
+
+The Validator must use the fields and rules currently defined on `master`. These rules determine which values are allowed. Use the [packaged sample](#what-an-example-states) as the reference example. [decision: software maintainer, 2026-12-27]
+
+Keep support for earlier formats in the converter alone. For a configuration in another format, run the converter first, then validate the result against the current rules. Report each conversion problem to the software maintainer with a reproducible example before choosing a remedy. Evidence that a supported input cannot be converted without changing its meaning would call this decision into question. [decision: software maintainer, 2026-12-27]
+
 ## Where a rule starts
 
 - A check's behaviour is what it applies to, what it reports and how severely, whether it blocks the run, and what correction it proposes or applies. A new check, or a change to any of these for an existing check, starts from an issue that carries the sections of `.github/ISSUE_TEMPLATE/validation-rule.md`. [decision: software maintainer, 2026-12-04]

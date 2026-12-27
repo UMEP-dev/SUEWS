@@ -237,6 +237,22 @@ class ABCOutputError(OSError):
         self.evidence_dir = evidence_dir
 
 
+def _yaml_paths(user_path: Path) -> tuple[Path, Path]:
+    """Return the resolved input and a name that validation will accept again."""
+    # A .yml link can point to a file with any name. Keep the updated file
+    # beside the target for relative forcing paths. Simply appending .yml
+    # would let 'site' overwrite the updated file for 'site.yml'.
+    source = user_path.resolve()
+    updated = user_path.with_name(
+        f"updated-{user_path.name}.yml"
+        if input_name_error(user_path)
+        else f"updated_{user_path.name}"
+    )
+    if updated.is_symlink() and Path(os.path.realpath(updated)) == source:
+        raise OSError(f"The output {updated} links to the input file.")
+    return source, updated
+
+
 def _write_outputs(
     user_path: Path,
     validation_report: ValidationReport,
@@ -263,7 +279,6 @@ def _write_outputs(
     """
     from .renderers import render_text_report
 
-    final_yaml = user_path.parent / f"updated_{user_path.name}"
     final_report = user_path.parent / f"report_{user_path.stem}.txt"
     phases = validation_report.phases
     workspace = Path(
@@ -277,6 +292,7 @@ def _write_outputs(
     ]
     replacing = False
     try:
+        resolved_input, final_yaml = _yaml_paths(user_path)
         staged_yaml = workspace / final_yaml.name
         staged_report = workspace / final_report.name
         if document is not None:
@@ -288,7 +304,6 @@ def _write_outputs(
                 validation_report, mode=mode, science_fixes=science_fixes
             ),
         )
-        resolved_input = user_path.resolve()
         for index, report in enumerate(phases):
             report.text_report_path = str(final_report)
             report.json_report_path = str(report_json_sidecar(final_report))

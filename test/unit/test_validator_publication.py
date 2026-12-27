@@ -575,6 +575,82 @@ def _full_command_json(source, *options):
     return result.exit_code, json.loads(result.stdout)
 
 
+@pytest.mark.parametrize("name", ["stored", "stored.txt", "stored.yml", "stored.YAML"])
+def test_updated_document_for_a_link_can_be_checked_again(tmp_path, name):
+    """The link supplies the accepted name and the target supplies the directory."""
+    folder = tmp_path / "real"
+    folder.mkdir()
+    target = _sample_source(folder).rename(folder / name)
+    original = target.read_bytes()
+    link = tmp_path / "my site.yml"
+    try:
+        link.symlink_to(target)
+    except OSError as exc:
+        pytest.skip(f"Symlinks unavailable on this platform: {exc}")
+    # A different input called stored.txt.yml would already own this name.
+    other = folder / f"updated_{name}.yml"
+    other.write_text("other site\n", encoding="utf-8")
+
+    code, envelope = _full_command_json(link)
+    assert code == 0, envelope
+    updated = Path(envelope["data"]["updated_yaml"])
+    assert updated.parent == folder.resolve()
+    if target.suffix.lower() in {".yml", ".yaml"}:
+        assert updated.name == f"updated_{name}"
+    again, result = _full_command_json(updated, "--dry-run")
+
+    assert again == 0, result
+    assert other.read_text(encoding="utf-8") == "other site\n"
+    assert link.is_symlink() and target.read_bytes() == original
+
+
+def test_linked_document_refused_on_a_later_run_loses_only_its_updated_yaml(tmp_path):
+    target = _sample_source(tmp_path).rename(tmp_path / "stored.txt")
+    link = tmp_path / "my site.yaml"
+    try:
+        link.symlink_to(target)
+    except OSError as exc:
+        pytest.skip(f"Symlinks unavailable on this platform: {exc}")
+    notes = tmp_path / "updated_stored.txt"
+    notes.write_text("notes\n", encoding="utf-8")
+    code, first = _full_command_json(link)
+    assert code == 0, first
+    updated = Path(first["data"]["updated_yaml"])
+    assert updated.is_file()
+
+    target.write_text("schema_version: '9999.1'\n", encoding="utf-8")
+    code, second = _full_command_json(link)
+
+    assert code == 1, second
+    assert second["data"]["updated_yaml"] is None
+    assert not updated.exists()
+    assert notes.read_text(encoding="utf-8") == "notes\n"
+    assert link.is_symlink()
+
+
+@pytest.mark.parametrize(
+    ("target_name", "output_name"),
+    [("site.yml", "updated_site.yml"), ("stored", "updated-stored.yml")],
+)
+def test_the_updated_document_must_not_replace_the_input_link(
+    tmp_path, target_name, output_name
+):
+    target = _sample_source(tmp_path).rename(tmp_path / target_name)
+    original = target.read_bytes()
+    link = tmp_path / output_name
+    try:
+        link.symlink_to(target)
+    except OSError as exc:
+        pytest.skip(f"Symlinks unavailable on this platform: {exc}")
+
+    code, result = _full_command_json(link)
+
+    assert code != 0
+    assert result["data"]["updated_yaml"] is None
+    assert result["data"]["verdict"] == "incomplete"
+    assert link.is_symlink() and target.read_bytes() == original
+
+
 def _assert_one_report_holds_the_failure(envelope, failure):
     """The envelope's report is the run after publishing, *failure* included once.
 

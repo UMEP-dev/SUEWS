@@ -124,6 +124,11 @@ def readable_forms(field: str) -> dict[int, Any]:
     }
 
 
+def boolean_states(field: str) -> tuple[bool, ...]:
+    """Return the boolean switch states accepted for a named physics option."""
+    return _BOOLEAN_STATES.get(field, ())
+
+
 def _settings(form: Any, path: str) -> dict[str, Any]:
     """Return each setting in the nested *form* by its dotted path."""
     if not isinstance(form, Mapping):

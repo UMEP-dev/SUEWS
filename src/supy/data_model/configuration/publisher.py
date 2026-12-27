@@ -32,7 +32,7 @@ from ..core.physics_families import (
     STEBBS_PHYSICS_ENUM_FIELDS,
     STEBBS_PUBLIC_KEY_ALIASES,
 )
-from ..core.physics_written import option_text, readable_forms
+from ..core.physics_written import boolean_states, option_text, readable_forms
 from .version import CURRENT_SCHEMA_VERSION, SCHEMA_VERSIONS
 
 
@@ -201,16 +201,28 @@ def _name_options_in_text(field: str, text: str) -> str:
     return f"{lead}{marker}{'; '.join(named)}"
 
 
+def _add_selector_types(properties: dict[str, Any], form: dict[str, Any]) -> None:
+    """Merge the nested method names in one written form into the schema."""
+    for key, value in form.items():
+        if isinstance(value, dict):
+            # Keep the family guards and settings seen in other written forms.
+            entry = properties.setdefault(key, {})
+            entry["type"] = "object"
+            _add_selector_types(entry.setdefault("properties", {}), value)
+        elif isinstance(value, str):
+            properties[key] = {"type": "string"}
+
+
 def _describe_named_physics_options(definitions: Dict[str, Any]) -> None:
     """Describe each physics option by its written forms instead of its codes.
 
     The models hold an option as an integer code, so their own schema lists
     integers, which a configuration may no longer give. ``enum`` lists the
-    written forms for editors to offer; any other name or mapping is left to
-    the loader, which also reads aliases. A number is refused, alone, as
-    ``value`` or under a family tag, which only ever took a code. An option
-    with a public spelling (``snow``) is described under both keys. The code
-    definitions nothing refers to any more are dropped.
+    written forms and switch states for editors to offer. Nested method names
+    must be strings. The loader checks spellings, aliases and combinations.
+    Numeric codes are refused whether given alone, as ``value`` or under a
+    family tag. An option with a public spelling (``snow``) is described
+    under both keys. Unreferenced code definitions are dropped.
     """
     replaced = set()
     for model, fields, aliases in (
@@ -223,34 +235,33 @@ def _describe_named_physics_options(definitions: Dict[str, Any]) -> None:
             if entry is None:
                 continue
             forms = readable_forms(field)
+            states = boolean_states(field)
             for option in entry["anyOf"]:
                 name = option.get("$ref", "").rpartition("/")[2]
                 replaced |= {name, name.removeprefix("RefValue_").removesuffix("_")}
-            entry["anyOf"] = [
-                {"enum": deepcopy(list(forms.values()))},
-                {"type": ["string", "boolean"]},
-                {
-                    "type": "object",
+            # A wrapper admits the same boolean states as the bare option.
+            wrapped_value: dict[str, Any] = {"not": {"type": ["number", "boolean"]}}
+            if states:
+                wrapped_value = {"anyOf": [wrapped_value, {"enum": list(states)}]}
+            option_properties = {"value": wrapped_value}
+            for family in PHYSICS_FAMILIES.get(field, ()):
+                option_properties[family] = {
+                    "not": {"required": ["value"]},
                     "properties": {
-                        "value": {"not": {"type": "number"}},
-                        **{
-                            family: {
-                                "not": {"required": ["value"]},
-                                "properties": {
-                                    "include_qf": {
-                                        "not": {
-                                            "anyOf": [
-                                                {"type": "number"},
-                                                {"enum": ["0", "1"]},
-                                            ]
-                                        }
-                                    }
-                                },
+                        "include_qf": {
+                            "not": {
+                                "anyOf": [{"type": "number"}, {"enum": ["0", "1"]}]
                             }
-                            for family in PHYSICS_FAMILIES.get(field, ())
-                        },
+                        }
                     },
-                },
+                }
+            for form in forms.values():
+                if isinstance(form, dict):
+                    _add_selector_types(option_properties, form)
+            entry["anyOf"] = [
+                {"enum": deepcopy([*forms.values(), *states])},
+                {"type": "string"},
+                {"type": "object", "properties": option_properties},
                 *(option for option in entry["anyOf"] if option == {"type": "null"}),
             ]
             entry["description"] = _name_options_in_text(field, entry["description"])

@@ -322,9 +322,10 @@ In your YAML configuration, specify the forcing file(s) under the
        forcing:
          file: "forcing/Kc_2020_data_60.txt"
 
-Or, for continuous multi-year runs, supply a list under the same
-``forcing.file`` key (the loader concatenates them in chronological
-order):
+For a continuous multi-year run, you can supply a list under the same
+``forcing.file`` key. If your observations are less frequent than the
+model timestep, see :ref:`forcing_overlapping_files` before splitting
+the data into files.
 
 .. code-block:: yaml
 
@@ -386,15 +387,32 @@ forcing validation for a configuration that does name a file, use
 Overlapping files
 ~~~~~~~~~~~~~~~~~
 
-Files in a list (and files matched by a wildcard pattern or found in a
-directory) are merged by timestamp, so their periods may touch or
-overlap. The merge follows three rules, applied per timestamp and per
-variable:
+The simulation and ``SUEWSForcing.from_file`` prepare each file
+in a list at the requested timestep **before** merging the results by
+timestamp. This matters even when the files cover consecutive days with
+no gaps or overlaps.
 
-* Records that **agree** are deduplicated silently, so a boundary hour
-  present in two adjacent yearly files is harmless.
+For example, suppose the observations are hourly and the model runs every
+five minutes. A file starting with the observation at 01:00 cannot use
+the preceding file's midnight temperature to interpolate the value at
+00:05. At the other end of each file, the current reader uses the 23:00
+temperature through midnight even when the midnight observation is
+present. Splitting the series can therefore change the temperature
+supplied to the model. If two files share a day of identical observations, their
+interpolated values can even disagree and raise ``ForcingConflictError``.
+
+For a continuous series at one observation interval, check the units,
+resolve gaps and overlaps in the observations and, where possible, read
+the series as one file. Inspect the forcing around each join when using
+a list. A successful validation does not guarantee that interpolation
+across a file boundary matches interpolation within a single file.
+
+The merge applies three rules to each variable at each timestamp in
+the prepared data:
+
+* Values that **agree** are deduplicated silently.
 * A value that is **missing** in one file (``NaN`` or the ``-999``
-  sentinel) and observed in another is taken from the observation. This
+  sentinel) and available in another is taken from the latter. This
   also covers optional and per-land-cover extension columns that appear
   in only one of the files.
 * Records that **disagree** on a non-missing value are rejected with a
@@ -402,10 +420,17 @@ variable:
   variables involved. The default never resolves a conflict by file
   order.
 
+With forcing checks enabled, ``suews validate`` examines each file separately.
+It can report a required value missing even if a second file supplies it.
+The simulation handles a directory like a list, but directory input is deprecated.
+The wildcard reader ``supy.util.read_forcing`` merges matching files
+before resampling, so it can give different results from a list.
+
 To resolve genuine conflicts by precedence, opt in explicitly from
 Python. ``on_conflict="first"`` keeps the earlier file in the list and
-``on_conflict="last"`` the later one; either choice logs a warning that
-counts the overridden values:
+``on_conflict="last"`` the later one. Both choices log a warning with a
+count of overridden values. Neither distinguishes an observation from
+an interpolated value.
 
 .. code-block:: python
 
@@ -417,7 +442,7 @@ counts the overridden values:
    sim.update_forcing(["a.txt", "b.txt"], on_conflict="last")
 
 Forcing loaded through the YAML ``forcing.file`` list always uses the
-strict default; reconcile overlapping files before listing them there.
+strict default. Resolve any conflicts before listing the files there.
 
 Choosing Conditional and Additional Variables
 ---------------------------------------------

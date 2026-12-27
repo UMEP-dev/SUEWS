@@ -1,6 +1,7 @@
 # Example: YAML configuration with multiple forcing files
 # This example shows how to specify a list of forcing files
-# The files will be automatically concatenated in chronological order
+# The simulation prepares each file separately before merging by timestamp.
+# If it interpolates the data, check the resulting values at the joins.
 
 model:
   control:
@@ -30,9 +31,9 @@ sites:
       # ... other site parameters (land cover, etc.)
 
 # Notes:
-# - Files must have consistent column structure
-# - Files are merged by timestamp: identical overlapping records are
+# - Use consistent units and check each file for required observations.
+# - The merge compares the prepared values. Identical overlapping records are
 #   deduplicated, a value missing in one file is filled from another,
-#   and records that disagree at the same timestamp are rejected with
+#   and values that disagree at the same timestamp are rejected with
 #   ForcingConflictError (the YAML path never resolves conflicts by order)
 # - Ensure there are no gaps in time between files

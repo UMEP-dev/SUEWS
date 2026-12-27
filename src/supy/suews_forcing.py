@@ -197,8 +197,12 @@ class SUEWSForcing:
         tstep_mod : int, optional
             Model timestep in seconds (default 300s = 5 min)
         on_conflict : {"error", "first", "last"}, optional
-            What to do when two files carry *different* observations for
-            the same timestamp and variable. ``"error"`` (default) raises
+            Each file in a list is resampled separately when the requested
+            timestep is finer. Values near a join can differ from those in
+            a single continuous series. Even identical observations in a
+            partial overlap can give different interpolated values.
+            This policy compares the resulting values for the same
+            timestamp and variable. ``"error"`` (default) raises
             :class:`ForcingConflictError` naming the files, timestamps and
             variables. ``"first"`` / ``"last"`` keep the value from the
             earlier / later file in ``path`` order and log a warning.

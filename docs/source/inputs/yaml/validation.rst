@@ -43,6 +43,17 @@ parameters are needed, such as the name or the value of a physics option, a
 land-cover fraction or a whole block, any missing parameter may be listed only as
 a warning. So correct the errors first and validate again.
 
+Check the original YAML to see whether you have specified each required
+physics option. For example, if you remove ``stability: CN98`` from
+``model.physics`` in the packaged sample, ``suews validate`` reports the
+missing choice. Loading the file supplies the default ``CN98``, so
+``suews run`` can still complete. On a loaded simulation,
+:meth:`~supy.SUEWSSimulation.check_readiness` checks the choices in memory,
+including those defaults. Writing the loaded model
+back to YAML can make the defaults look like choices you made. Write the
+scheme you intend to use in the original file. An explicit
+``stability: null`` prevents the file from loading.
+
 The per-surface ``waterdist`` rules are set out in :ref:`waterdist_yaml_rules`:
 when a ``waterdist`` block is present, an active surface (``sfr > 0``) must supply
 all its applicable destinations summing to ``1.0``, and an explicit ``0.0`` in an

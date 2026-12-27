@@ -237,11 +237,18 @@ runs:
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain "$SUEWS_RUST_TOOLCHAIN" &&
           pip install --upgrade pip setuptools wheel &&
           python "{package}/scripts/suews/ci_phase_metrics.py" stop toolchain_setup
+        # Homebrew has had no ready gcc package for Intel macOS since December
+        # 2026: `brew install gfortran` compiles gcc there for 2 to 5 hours, and
+        # the job limit or a failed download then ended some nights (#3236). The
+        # runner image brings gfortran-15, so Intel uses that one.
         CIBW_BEFORE_ALL_MACOS: >
           python "{package}/scripts/suews/ci_phase_metrics.py" start toolchain_setup &&
-          brew install gfortran &&
-          brew unlink gfortran &&
-          brew link gfortran &&
+          if [ "$(uname -m)" = x86_64 ]; then
+          gfortran-15 --version && ln -sf "$(command -v gfortran-15)" /usr/local/bin/gfortran;
+          else
+          brew install gfortran && brew unlink gfortran && brew link gfortran;
+          fi &&
+          gfortran --version &&
           python "{package}/scripts/suews/ci_phase_metrics.py" stop toolchain_setup
         # Windows MSYS2/pacman setup with two workarounds:
         # 1. Core package updates (pacman, msys2-runtime) terminate bash.exe via taskkill - use Windows-level

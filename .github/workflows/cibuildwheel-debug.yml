@@ -122,11 +122,15 @@ jobs:
           pip install numpy;
         fi
 
-      # macOS-specific settings
+      # macOS-specific settings (Intel uses the compiler of the runner image; see
+      # .github/actions/build-suews/action.yml)
       CIBW_BEFORE_ALL_MACOS: >
-        brew install gfortran &&
-        brew unlink gfortran &&
-        brew link gfortran
+        if [ "$(uname -m)" = x86_64 ]; then
+        gfortran-15 --version && ln -sf "$(command -v gfortran-15)" /usr/local/bin/gfortran;
+        else
+        brew install gfortran && brew unlink gfortran && brew link gfortran;
+        fi &&
+        gfortran --version
 
       # Windows-specific settings
       CIBW_BEFORE_ALL_WINDOWS: >

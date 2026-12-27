@@ -696,9 +696,10 @@ not a number is an error for every vegetated land cover, whatever its
 fraction. This holds for observed leaf area too: the run starts from the
 saved one and takes the observation at the end of each day.
 
-A soil store of 0 mm is accepted. A negative leaf area is reported by
-``vegetation_lai_min_positive``, and a store above the capacity by
-``land_cover``.
+A soil store of 0 mm is accepted. With modelled leaf area, a negative leaf
+area is reported by ``vegetation_lai_min_positive``. A store above the
+capacity is reported by ``land_cover`` where the model does not move the
+excess to runoff. The soil stores of roofs and walls are not judged.
 
 *Continued runs:* when a run continues from a saved state, the starting
 values judged are :ref:`those of the saved state

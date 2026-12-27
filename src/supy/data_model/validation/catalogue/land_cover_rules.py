@@ -848,9 +848,10 @@ def validate_saved_state_values(context) -> list[ValidationResult]:
 
     Notes
     -----
-    A soil store of 0 mm is accepted. A negative leaf area is reported by
-    ``vegetation_lai_min_positive``, and a store above the capacity by
-    ``land_cover``.
+    A soil store of 0 mm is accepted. With modelled leaf area, a negative leaf
+    area is reported by ``vegetation_lai_min_positive``. A store above the
+    capacity is reported by ``land_cover`` where the model does not move the
+    excess to runoff. The soil stores of roofs and walls are not judged.
     """
     results: list[ValidationResult] = []
 

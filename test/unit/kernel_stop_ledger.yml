@@ -45,14 +45,18 @@ kernel:
     stops: 3
     refused_by: [data_model, land_cover, saved_state_values, spartacus_geometry]
     not_reachable: >-
-      The initial soil store cannot be negative, nor can one from a saved state,
-      and the water balance moves any excess over the capacity to runoff before
-      the total is checked. It does
-      not on paved and building surfaces, nor, with snow on, on the other
-      surfaces that start with a snow fraction of 1, and there the check refuses
-      the excess. The exception is a building whose water the model keeps on its
-      roofs and walls (EHC with SPARTACUS, snow off), where the building's own
-      capacity is not used.
+      The initial soil store of a land cover cannot be negative, nor can one
+      from a saved state, and the water balance moves any excess over the
+      capacity to runoff before the total is checked. It does not on paved and
+      building surfaces, nor, with snow on, on the other surfaces that start
+      with a snow fraction of 1, and there the check refuses the excess. The
+      exception is a building whose water the model keeps on its roofs and walls
+      (EHC with SPARTACUS, snow off), where the building's own capacity is not
+      used.
+    known_gap: >-
+      With EHC, SPARTACUS and snow off, a strongly negative soil store (-500 mm)
+      of the roofs or walls in a saved state passes the check. The model does
+      not write such a value.
   71:  # unknown conductance model
     stops: 1
     refused_by: [data_model]

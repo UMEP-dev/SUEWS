@@ -39,6 +39,7 @@ import yaml
 from supy._env import logger_supy  # ruff: ignore[import-private-name]
 from supy.cmd import validate_config
 from supy.cmd.suews_cli import cli
+from supy.data_model.core._yaml_io import load_user_yaml  # ruff: ignore[import-private-name]
 from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.validation import engine
 from supy.data_model.validation.pipeline import orchestrator, science_checks
@@ -205,6 +206,67 @@ class NoKeyTwice(yaml.SafeLoader):
         keys = [key.value for key, _ in node.value]
         assert len(keys) == len(set(keys)), keys
         return super().construct_mapping(node, deep=deep)
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "stability: null",
+        "stability: {value: null, ref: {desc: observed}}",
+        "<<: {stability: null}",
+        "",
+    ],
+    ids=["null", "with reference", "merged in", "absent"],
+)
+def test_the_updated_file_leaves_one_place_to_fill_in(source: Path, entry: str) -> None:
+    """A second run still asks for the value and keeps the same entry."""
+    text = source.read_text(encoding="utf-8").replace(" stability: CN98", f" {entry}")
+    source.write_text(text, encoding="utf-8")
+    expected = load_user_yaml(text)["model"]["physics"]
+    if not entry:
+        expected["stability"] = {"value": None}
+
+    for _ in range(2):
+        result = _validate(source, "--format", "json")
+        assert result.exit_code == 1
+        findings = json.loads(result.stdout)["data"]["validation_report"]["findings"]
+        assert any(
+            f["yaml_path"] == "model.physics.stability" and f["code"] == "field.missing"
+            for f in findings
+        )
+        source = source.with_name(f"updated_{source.name}")
+        updated = load_user_yaml(source.read_text(encoding="utf-8"))
+        assert updated["model"]["physics"] == expected
+
+
+def test_the_suggested_rename_works_in_the_updated_file(source: Path) -> None:
+    """Correcting the spelling alone must leave a valid configuration."""
+    text = source.read_text(encoding="utf-8").replace(" stability:", " stabilty:")
+    source.write_text(text, encoding="utf-8")
+    result = _validate(source, "--format", "json")
+    assert result.exit_code == 1
+    findings = json.loads(result.stdout)["data"]["validation_report"]["findings"]
+    assert any(
+        f["suggested_value"] == "Rename 'stabilty' to 'stability'" for f in findings
+    )
+
+    updated = source.with_name(UPDATED)
+    written = updated.read_text(encoding="utf-8")
+    assert load_user_yaml(written) == load_user_yaml(text)
+    repaired = written.replace(" stabilty:", " stability:")
+    updated.write_text(repaired, encoding="utf-8")
+    assert load_user_yaml(repaired) == sample_with({})
+    assert _validate(updated, "--dry-run").exit_code == 0
+
+
+def test_an_old_option_name_still_gets_a_placeholder(source: Path) -> None:
+    text = source.read_text(encoding="utf-8").replace(" stability:", " stability_method:")
+    source.write_text(text, encoding="utf-8")
+    assert _validate(source).exit_code == 1
+    updated = source.with_name(UPDATED).read_text(encoding="utf-8")
+    physics = load_user_yaml(updated)["model"]["physics"]
+    assert physics["stability_method"] == "CN98"
+    assert physics["stability"] == {"value": None}
 
 
 @pytest.mark.parametrize(

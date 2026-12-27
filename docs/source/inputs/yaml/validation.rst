@@ -281,9 +281,11 @@ When you run ``suews validate config.yml`` (without ``--dry-run``), it writes
 beside the input file:
 
 - ``updated_config.yml`` - the configuration that was checked, with any changes
-  made by ``--science-fixes apply`` or ``--accept``. A required option that is
-  missing from the ``physics`` block is added with the value ``null`` for you to
-  fill in. The file is also written when blocking errors remain, so it does not
+  made by ``--science-fixes apply`` or ``--accept``. For a missing required option in
+  ``model.physics``, correct a misspelling in place if the report suggests one,
+  or fill in the ``null`` placeholder. If you used an old name, move its value
+  into the new option's placeholder and delete the old key.
+  The file is also written when blocking errors remain, so it does not
   show that the configuration is valid
 - ``report_config.txt`` - the consolidated validation report
 - ``report_config.json`` - the same findings in machine-readable form, with the

@@ -2070,7 +2070,7 @@ def _run_phase_a_in_memory(
                 or gridiv_issues
             ),
             dimension_errors=dimension_errors,
-            missing_params=missing_params,
+            missing_physics=[item for item in missing_params if item[2]],
             extra_params=extra_params,
         )
     return (
@@ -2119,6 +2119,7 @@ def _render_structure_document(
     findings: Mapping[str, Any],
     *,
     mode: str,
+    phases: Sequence[PhaseReport],
 ) -> str | None:
     """Render the updated YAML the structure check (Phase A) publishes.
 
@@ -2134,12 +2135,22 @@ def _render_structure_document(
         )
     except (yaml.YAMLError, ValueError):
         return None
+    missing = findings["missing_physics"]
+    if missing:
+        # A rename can fill the gap. Any rule can own a remaining omission.
+        absent = {
+            issue.yaml_path
+            for phase in phases
+            for issue in phase.issues
+            if issue.code in ABSENT_FIELD_CODES
+        }
+        missing = [item for item in missing if item[0] in absent]
     return phase_a.render_structure_document(
         text,
         findings["data"],
         has_findings=findings["has_findings"],
         dimension_errors=findings["dimension_errors"],
-        missing_params=findings["missing_params"],
+        missing_params=missing,
         extra_params=findings["extra_params"],
         mode=mode,
         publication_data=publication_data,
@@ -3047,16 +3058,25 @@ class ValidationEngine:
         if not isinstance(checked_data, Mapping):
             # The later checks have nothing to read and would each report it again.
             continue_on_error = False
-        if want_document:
+
+        def render_structure() -> None:
+            nonlocal document
             document = render(
                 _render_structure_document,
                 entry_text[0] if entry_text else None,
                 raw_data,
                 findings,
                 mode=mode_norm,
+                phases=phases,
             )
             if document is not None:
                 document_phases.append("A")
+
+        # A missing physics option blocks later documents. Wait for the
+        # report to pair misspellings with omissions before adding placeholders.
+        defer_structure = want_document and bool(findings.get("missing_physics"))
+        if want_document and not defer_structure:
+            render_structure()
         if not phase_a_report.has_errors:
             working_data = phase_a_out
         has_errors = has_errors or phase_a_report.has_errors
@@ -3153,12 +3173,6 @@ class ValidationEngine:
             yaml_in=str(source_path) if source_path else None,
         )
 
-        if want_document and clashes and "A" not in document_phases:
-            document = (
-                entry_text[0] if entry_text else render(phase_a._dump_yaml_text, raw_data)
-            )
-            document_phases = [first_phase]
-
         checks_failed = any(p.has_errors for p in phases)
         if phases and (not checks_failed or checkpoint is not None):
             rt_issues, rt_records = evaluate_runtime_readiness_for_config(
@@ -3219,6 +3233,14 @@ class ValidationEngine:
             raw_data=raw_data if isinstance(raw_data, Mapping) else None,
         )
         populate_blocked_rules(phases)
+
+        if defer_structure:
+            render_structure()
+        if want_document and clashes and "A" not in document_phases:
+            document = (
+                entry_text[0] if entry_text else render(phase_a._dump_yaml_text, raw_data)
+            )
+            document_phases = [first_phase]
 
         return (
             ValidationReport(

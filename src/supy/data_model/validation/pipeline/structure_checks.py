@@ -45,6 +45,7 @@ from ...core.profile import (
     normalise_ten_minute_profile_keys_in_raw_config,
     normalise_ten_minute_profile_mapping,
 )
+from .document import read_raw_tokens as _read_raw_tokens
 
 PHYSICS_OPTIONS = {
     *REQUIRED_PHYSICS_OPTIONS,
@@ -1838,7 +1839,12 @@ def _is_hourly_profile_member_path(param_path: str) -> bool:
 
 
 def create_uptodate_yaml_with_missing_params(
-    yaml_content, missing_params, extra_params=None, mode="public"
+    yaml_content,
+    missing_params,
+    extra_params=None,
+    mode="public",
+    *,
+    publication_data=None,
 ):
     """Create clean YAML with missing parameters added but no inline comments."""
     clean_yaml_content = yaml_content
@@ -1865,6 +1871,11 @@ def create_uptodate_yaml_with_missing_params(
         if _is_hourly_profile_member_path(param_path):
             continue
         path_parts = param_path.split(".")
+        # A null value still has a key, possibly inherited through a YAML merge.
+        if publication_data is None:
+            publication_data = load_user_yaml(yaml_content)
+        if _read_raw_tokens(publication_data, path_parts, _MISSING) is not _MISSING:
+            continue
         param_name = path_parts[-1]
         insert_position = find_insertion_point(lines, path_parts)
         if insert_position is not None:
@@ -2079,7 +2090,7 @@ def render_structure_document(
         )
         text = _dump_yaml_text(dump_target, source_text=text)
     return create_uptodate_yaml_with_missing_params(
-        text, missing_params, extra_params, mode
+        text, missing_params, extra_params, mode, publication_data=publication_data
     )
 
 

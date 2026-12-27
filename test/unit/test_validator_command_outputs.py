@@ -208,6 +208,65 @@ class NoKeyTwice(yaml.SafeLoader):
 
 
 @pytest.mark.parametrize(
+    ("option", "choice"),
+    [
+        ("stability", None),
+        ("stability", {"value": None, "ref": {"desc": "observed"}}),
+        ("snow", None),
+    ],
+)
+def test_the_updated_file_keeps_an_explicit_null_once(
+    source: Path, option: str, choice: dict | None
+) -> None:
+    """Only the absent option needs a new place to enter a value."""
+    data = sample_with(
+        {f"model.physics.{option}": choice, "model.physics.net_radiation": ...}
+    )
+    source.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    assert _validate(source).exit_code == 1
+
+    updated = source.with_name(UPDATED)
+    text = updated.read_text(encoding="utf-8")
+    data["model"]["physics"]["net_radiation"] = {"value": None}
+    assert yaml.load(text, Loader=NoKeyTwice) == data
+
+    assert _validate(updated).exit_code == 1
+    again = updated.with_name(f"updated_{UPDATED}").read_text(encoding="utf-8")
+    assert yaml.load(again, Loader=NoKeyTwice) == data
+
+
+def test_the_suggested_rename_works_in_the_updated_file(source: Path) -> None:
+    """Correcting a spelling as advised must leave just one copy of that key."""
+    text = source.read_text(encoding="utf-8")
+    source.write_text(text.replace(" stability:", " stabilty:"), encoding="utf-8")
+    result = _validate(source, "--format", "json")
+    assert result.exit_code == 1
+    findings = json.loads(result.stdout)["data"]["validation_report"]["findings"]
+    assert any(
+        f["suggested_value"] == "Rename 'stabilty' to 'stability'" for f in findings
+    )
+
+    updated = source.with_name(UPDATED)
+    text = updated.read_text(encoding="utf-8")
+    repaired = text.replace(" stabilty:", " stability:")
+    assert yaml.load(repaired, Loader=NoKeyTwice) == sample_with({})
+    updated.write_text(repaired, encoding="utf-8")
+    assert _validate(updated, "--dry-run").exit_code == 0
+
+
+def test_the_updated_file_still_marks_what_to_fill_in_under_a_bare_key(
+    source: Path,
+) -> None:
+    data = sample_with({"model.physics": None})
+    text = yaml.safe_dump(data, sort_keys=False).replace("  physics: null", "  physics:")
+    source.write_text(text, encoding="utf-8")
+    assert _validate(source).exit_code == 1
+    updated = source.with_name(UPDATED).read_text(encoding="utf-8")
+    physics = yaml.load(updated, Loader=NoKeyTwice)["model"]["physics"]
+    assert physics["stability"] == {"value": None}
+
+
+@pytest.mark.parametrize(
     ("old", "new"),
     [
         ("    net_radiation:", "    netradiationmethod: 1\n    net_radiation:"),

@@ -83,7 +83,7 @@ from .pipeline import (
     science_checks as phase_b,
     structure_checks as phase_a,
 )
-from .pipeline.document import deep_freeze, thaw_copy, unwrap_entry
+from .pipeline.document import deep_freeze, read_raw_tokens, thaw_copy, unwrap_entry
 from .pipeline.patch_normaliser import _strict_equal
 from .pipeline.orchestrator import (
     input_name_error,
@@ -2083,12 +2083,41 @@ def _restore_publication_physics(data: Any, publication_input: Any) -> Any:
     return out
 
 
+def _physics_placeholders(
+    data: Any,
+    missing: Sequence[tuple[str, Any, bool]],
+    phases: Sequence[PhaseReport],
+) -> list[tuple[str, Any, bool]]:
+    """Pad only absent options that the report still asks the user to add.
+
+    Keep an explicit null in place, including any reference. Where the
+    report paired a typo with an omission, renaming the key fills the gap.
+    """
+    if not missing:
+        return []
+    requested = {
+        issue.yaml_path
+        for phase in phases
+        for issue in phase.issues
+        if issue.code in ABSENT_FIELD_CODES
+    }
+    absent = object()
+    return [
+        (path, value, is_physics)
+        for path, value, is_physics in missing
+        if is_physics
+        and path in requested
+        and read_raw_tokens(data, path.split("."), absent) is absent
+    ]
+
+
 def _render_structure_document(
     source_text: str | None,
     raw_data: Any,
     findings: Mapping[str, Any],
     *,
     mode: str,
+    phases: Sequence[PhaseReport],
 ) -> str | None:
     """Render the updated YAML the structure check (Phase A) publishes.
 
@@ -2109,7 +2138,9 @@ def _render_structure_document(
         findings["data"],
         has_findings=findings["has_findings"],
         dimension_errors=findings["dimension_errors"],
-        missing_params=findings["missing_params"],
+        missing_params=_physics_placeholders(
+            publication_data, findings["missing_params"], phases
+        ),
         extra_params=findings["extra_params"],
         mode=mode,
         publication_data=publication_data,
@@ -3017,16 +3048,25 @@ class ValidationEngine:
         if not isinstance(checked_data, Mapping):
             # The later checks have nothing to read and would each report it again.
             continue_on_error = False
-        if want_document:
+
+        def render_structure() -> None:
+            nonlocal document
             document = render(
                 _render_structure_document,
                 entry_text[0] if entry_text else None,
                 raw_data,
                 findings,
                 mode=mode_norm,
+                phases=phases,
             )
             if document is not None:
                 document_phases.append("A")
+
+        # After a structural error no later check writes a document. Wait
+        # for the report to pair misspelt and missing names before padding it.
+        defer_structure = want_document and phase_a_report.has_errors
+        if want_document and not defer_structure:
+            render_structure()
         if not phase_a_report.has_errors:
             working_data = phase_a_out
         has_errors = has_errors or phase_a_report.has_errors
@@ -3123,12 +3163,6 @@ class ValidationEngine:
             yaml_in=str(source_path) if source_path else None,
         )
 
-        if want_document and clashes and "A" not in document_phases:
-            document = (
-                entry_text[0] if entry_text else render(phase_a._dump_yaml_text, raw_data)
-            )
-            document_phases = [first_phase]
-
         checks_failed = any(p.has_errors for p in phases)
         if phases and (not checks_failed or checkpoint is not None):
             rt_issues, rt_records = evaluate_runtime_readiness_for_config(
@@ -3189,6 +3223,14 @@ class ValidationEngine:
             raw_data=raw_data if isinstance(raw_data, Mapping) else None,
         )
         populate_blocked_rules(phases)
+
+        if defer_structure:
+            render_structure()
+        if want_document and clashes and "A" not in document_phases:
+            document = (
+                entry_text[0] if entry_text else render(phase_a._dump_yaml_text, raw_data)
+            )
+            document_phases = [first_phase]
 
         return (
             ValidationReport(

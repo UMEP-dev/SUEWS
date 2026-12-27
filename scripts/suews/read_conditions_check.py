@@ -127,6 +127,12 @@ def allows(field: Any, number: float) -> bool:
 
 def another_value(value: Any, leaf: Leaf, rng: random.Random) -> Any:
     """Return a different value that the field allows, or the same if there is none."""
+    from supy.data_model.core.profile import (
+        DAY_NIGHT_PROFILE_MAX,
+        DAY_NIGHT_PROFILE_MIN,
+        DayNightHourlyProfile,
+    )
+
     if isinstance(value, bool):
         return not value
     if isinstance(value, Enum):
@@ -146,6 +152,13 @@ def another_value(value: Any, leaf: Leaf, rng: random.Random) -> Any:
         if isinstance(value, int)
         else [value * 0.93, value * 1.07, value + 0.1, value - 0.1]
     )
+    # The bounds apply to each hour, so the day's field metadata omits them.
+    if isinstance(leaf.owner, DayNightHourlyProfile):
+        steps = [
+            step
+            for step in steps
+            if DAY_NIGHT_PROFILE_MIN <= step <= DAY_NIGHT_PROFILE_MAX
+        ]
     return rng.choice(
         [step for step in steps if step != value and allows(leaf.field, step)]
         or [value]
@@ -214,7 +227,10 @@ def moved_columns(before: pd.DataFrame, after: pd.DataFrame) -> list[str]:
         and not (
             column[0] == "EHC"
             and FACET_STATE.match(column[1])
-            and after[column].nunique() <= 1
+            and all(
+                series.notna().all() and series.nunique() == 1
+                for series in (before[column], after[column])
+            )
         )
     ]
 

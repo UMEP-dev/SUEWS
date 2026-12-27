@@ -12,6 +12,7 @@ import sys
 import pandas as pd
 import pytest
 
+from supy.data_model.core.profile import DayNightHourlyProfile
 from supy.data_model.validation.read_conditions import (
     NEVER,
     ActivationGraph,
@@ -183,6 +184,23 @@ def test_only_an_unused_facet_may_show_its_start_state():
     assert check.moved_columns(before, after) == ["EHC.Ts_Roof_1"]
 
 
+@pytest.mark.parametrize(
+    ("column", "values"),
+    [
+        ("Ts_Roof_1", [1.0, 2.0, 1.0]),
+        ("Ts_Roof_1", [float("nan")] * 3),
+        ("St_Wall_2", [1.0, float("nan"), 1.0]),
+    ],
+)
+def test_a_facet_must_stay_constant_and_complete_in_both_runs(column, values):
+    steady = pd.DataFrame({("EHC", column): [1.0] * 3})
+    other = pd.DataFrame({("EHC", column): values})
+    assert check.moved_columns(steady, other) == [f"EHC.{column}"]
+    assert check.moved_columns(other, steady) == [f"EHC.{column}"]
+    assert check.moved_columns(other, other.copy()) == []
+    assert check.moved_columns(steady, steady + 1) == []
+
+
 def _numbers(value):
     """Return the numbers that a value holds."""
     if isinstance(value, dict):
@@ -200,6 +218,10 @@ def test_every_value_changes_within_its_limits(site):
         assert all(check.allows(leaf.field, item) for item in _numbers(other)), (
             leaf.path
         )
+        if isinstance(leaf.owner, DayNightHourlyProfile):
+            for hour, original in value.items():
+                assert 1.0 <= other[hour] <= 2.0, (leaf.path, hour)
+                assert other[hour] != original, (leaf.path, hour)
         if value is not None and other == value:
             unchanged.add(leaf.name)
     shares = {name for name in unchanged if name.startswith("to_")}

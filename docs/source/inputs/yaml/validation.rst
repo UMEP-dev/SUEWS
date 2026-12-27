@@ -462,11 +462,7 @@ run cannot be mistaken for one that passed. Each entry has ``rule_id``,
 ``status``, ``verdict``, ``blocks``, ``issue_count`` and ``error``. The
 ``status`` is one of:
 
-- ``completed``: the rule ran. When the model reports an error for a completed
-  rule, ``issue_count`` includes the findings listed under that rule across
-  the checks of the file and the model. The model counts its own errors and
-  those without a separate evaluation. A rule can still block with a count
-  of zero when another rule lists the same problem.
+- ``completed``: the rule ran.
 - ``not_applicable``: the rule was not needed. ``reason`` is
   ``inapplicable_physics`` when the physics options in use do not call for it,
   or ``disabled`` when the check was switched off, for example the forcing check
@@ -479,6 +475,13 @@ run cannot be mistaken for one that passed. Each entry has ``rule_id``,
   the reason).
 - ``incomplete``: the rule failed while running. ``error`` holds the reason, and
   the verdict of the whole run is ``incomplete``.
+
+``issue_count`` gives the number of findings the rule made. When the model
+reports an error for a rule, the count includes the findings listed under
+that rule across the file and model checks. A rule may have checked one
+site before being blocked at another. The model (``pydantic_model``) counts
+its own findings and errors without a separate evaluation. A rule can still
+block with a count of zero when another rule lists the same problem.
 
 A rule that never started may have no entry. This happens after
 ``--stop-on-error``, when the file could not be read or was refused, and in a

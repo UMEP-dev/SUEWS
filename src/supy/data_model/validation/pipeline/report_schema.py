@@ -572,7 +572,7 @@ class ValidationReport:
 
     @property
     def rule_evaluations(self) -> list[dict[str, Any]]:
-        """Include the model's findings under the rules that own them.
+        """List evaluations across phases, counting model findings with their rules.
 
         A rule that checks a null on the document may only see an omission
         on the model. Count its surviving findings once across both checks.
@@ -604,17 +604,20 @@ class ValidationReport:
         unowned = sum(n for rule, n in errors.items() if rule not in evaluated)
         counts = Counter(issue.rule_id for issue in self.issues)
         for index, rec in enumerate(records):
-            if rec.get("status") != "completed":
+            status = rec.get("status")
+            if status == "not_applicable":
                 continue
             rule = rec.get("rule_id")
-            if rule == "pydantic_model" and rec.get("blocks"):
+            if rule == "pydantic_model" and status == "completed" and rec.get("blocks"):
                 records[index] = {**rec, "issue_count": counts[rule] + unowned}
             elif rule in errors:
+                # A blocked rule may have checked other sites. Keep the
+                # reason it stopped, including the verdict of a failed rule.
                 records[index] = {
                     **rec,
                     "issue_count": counts[rule],
                     "blocks": True,
-                    "verdict": "needs_input",
+                    "verdict": "incomplete" if status == "incomplete" else "needs_input",
                 }
         return records
 

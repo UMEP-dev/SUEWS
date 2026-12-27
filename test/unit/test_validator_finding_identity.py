@@ -384,6 +384,30 @@ def test_a_model_error_cannot_make_a_skipped_check_run() -> None:
     assert records[MODEL]["issue_count"] == 1 and records[MODEL]["blocks"]
 
 
+@pytest.mark.parametrize("status", ["blocked", "incomplete"])
+def test_counting_an_error_preserves_the_reason_a_check_stopped(status: str) -> None:
+    """A model finding can belong to a rule that did not finish every check."""
+    first, _, last = _stages([[], [], [("a", E, "y", NO_FIELD)]])
+    if status == "blocked":
+        record = _record(
+            "a", 0, status=status, reason="invalid_input", blocked_by=[FIELD]
+        )
+    else:
+        record = _record(
+            "a", 0, status=status, error="check failed", verdict="incomplete", blocks=True
+        )
+    first.extra["rule_evaluations"] = [record]
+    last.extra["rule_evaluations"] = [_record(MODEL, 1, blocks=True)]
+    report = ValidationReport([first, last])
+
+    expected = "incomplete" if status == "incomplete" else "needs_input"
+    assert report.rule_evaluations == [
+        {**record, "issue_count": 1, "blocks": True, "verdict": expected},
+        _record(MODEL, 0, blocks=True),
+    ]
+    assert first.rule_evaluations == [record]
+
+
 def test_a_model_error_does_not_turn_the_rules_earlier_warning_into_an_error() -> None:
     first, _, last = _stages([[("a", W, "x")], [], [("a", E, "y", NO_FIELD)]])
     first.extra["rule_evaluations"] = [_record("a", 1)]

@@ -18,7 +18,6 @@ from pydantic import BaseModel
 from ._check import check_forcing, validate_forcing_cadence
 from ._env import logger_supy
 from ._filename import safe_filename_component
-from ._load import merge_forcing_frames
 from ._output_metadata import with_daily_coverage
 from ._provenance import (
     PROVENANCE_FILENAME,
@@ -75,7 +74,12 @@ from .suews_output import (
     _variable_groups,
     streamed_output_error,
 )
-from .util._io import _read_exact_forcing_file, prepare_dataframe_forcing, read_forcing
+from .util._io import (
+    _combine_forcing_files,
+    _read_exact_forcing_file,
+    prepare_dataframe_forcing,
+    read_forcing,
+)
 
 if TYPE_CHECKING:  # pragma: no cover - annotation-only import (lazy at runtime)
     from .data_model.validation.pipeline.report_schema import ValidationReport
@@ -1007,12 +1011,14 @@ class SUEWSSimulation:
                 )
 
             df = _read_exact_forcing_file(
-                path, tstep_mod=tstep_mod, on_conflict=on_conflict, units=units
+                path, tstep_mod=None, on_conflict=on_conflict, units=units
             )
             dfs.append(df)
             sources.append(str(path))
 
-        return merge_forcing_frames(dfs, sources, on_conflict=on_conflict)
+        return _combine_forcing_files(
+            dfs, sources, tstep_mod=tstep_mod, on_conflict=on_conflict
+        )
 
     @staticmethod
     def _load_forcing_file(
@@ -1041,11 +1047,16 @@ class SUEWSSimulation:
 
             # Merge all files, reconciling overlapping timestamps
             dfs = [
-                read_forcing(str(file), tstep_mod=tstep_mod, on_conflict=on_conflict, units=units)
+                read_forcing(
+                    str(file), tstep_mod=None, on_conflict=on_conflict, units=units
+                )
                 for file in forcing_files
             ]
-            return merge_forcing_frames(
-                dfs, [str(f) for f in forcing_files], on_conflict=on_conflict
+            return _combine_forcing_files(
+                dfs,
+                [str(f) for f in forcing_files],
+                tstep_mod=tstep_mod,
+                on_conflict=on_conflict,
             )
         else:
             return _read_exact_forcing_file(

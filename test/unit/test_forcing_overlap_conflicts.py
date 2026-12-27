@@ -306,3 +306,211 @@ class TestSimulationUpdateForcing:
         sim = SUEWSSimulation()
         with pytest.warns(DeprecationWarning), pytest.raises(ForcingConflictError):
             sim.update_forcing(conflicting_files[0].parent)
+
+
+@pytest.fixture
+def hourly():
+    """One day of changing observations, with noon at row 11."""
+    with SAMPLE.open(encoding="utf-8") as source:
+        return pd.read_csv(source, sep=r"\s+", nrows=24)
+
+
+def _write(path, frame):
+    frame.to_csv(path, sep=" ", index=False, na_rep="NaN", encoding="utf-8")
+    return path
+
+
+def _per_file(paths, *, tstep_mod=300, on_conflict="error"):
+    """Reference for groups that must keep the original order of operations."""
+    frames = [
+        SUEWSForcing.from_file(path, tstep_mod=tstep_mod).to_dataframe(
+            include_extras=True
+        )
+        for path in paths
+    ]
+    return merge_forcing_frames(frames, paths, on_conflict=on_conflict)
+
+
+@pytest.mark.parametrize("start", [12, 11], ids=["touching", "shared-noon"])
+def test_split_matches_one_file_through_last_interval(tmp_path, hourly, start):
+    """A file boundary must not become an endpoint of the interpolation."""
+    hourly = hourly.drop(columns="wdir")
+    whole = _write(tmp_path / "whole.txt", hourly)
+    folder = tmp_path / "parts"
+    folder.mkdir()
+    paths = [
+        _write(folder / "a.txt", hourly.iloc[:12]),
+        _write(folder / "b.txt", hourly.iloc[start:]),
+    ]
+    expected = SUEWSForcing.from_file(whole).df
+    # Keep the existing hold over the final hour of the entire series.
+    assert expected["Tair"].iloc[-1] == pytest.approx(hourly["Tair"].iloc[-2])
+    listed = SUEWSForcing.from_file(paths)
+    assert listed.validate().is_valid
+    simulation = SUEWSSimulation().update_forcing(paths)
+    with pytest.warns(DeprecationWarning):
+        directory = SUEWSSimulation().update_forcing(folder)
+    for forcing in (listed, simulation.forcing, directory.forcing):
+        pd.testing.assert_frame_equal(forcing.df, expected, check_exact=True)
+
+
+def test_supplement_supplies_observations_before_interpolation(tmp_path, hourly):
+    """Fill eleven hours from real readings, including scaled and surface data."""
+    hourly["pres"] *= 10  # declare the file pressure in hPa
+    hourly["wuh"] = 24.0
+    hourly["wuh_grass"] = 48.0
+    hourly["sm"] = 50.0 + hourly.index
+    hourly["lai_evetr"] = 2.0
+    units = {"pres": "hPa", "wuh": "mm d-1", "wuh_grass": "mm d-1"}
+    whole = _write(tmp_path / "whole.txt", hourly)
+    later = hourly.iloc[11:].copy()
+    later.loc[12:22, "Tair"] = -999
+    later.loc[12:14, ["rain", "pres", "wuh", "wuh_grass", "sm"]] = -999
+    later.loc[12:14, "lai_evetr"] = np.nan
+    paths = [
+        _write(tmp_path / "A[2].txt", hourly.iloc[:12]),
+        _write(tmp_path / "later.txt", later),
+        _write(tmp_path / "supplement.txt", hourly.iloc[12:23]),
+    ]
+    expected = SUEWSForcing.from_file(whole, units=units).to_dataframe(
+        include_extras=True
+    )
+    for forcing in (
+        SUEWSForcing.from_file(paths, units=units),
+        SUEWSSimulation().update_forcing(paths, units=units).forcing,
+    ):
+        actual = forcing.to_dataframe(include_extras=True)
+        pd.testing.assert_frame_equal(actual, expected, check_exact=True)
+        assert actual["Wuh"].sum() == pytest.approx(24.0)
+        assert actual["wuh_grass"].sum() == pytest.approx(48.0)
+        assert actual["pres"].iloc[-1] == pytest.approx(hourly["pres"].iloc[-2])
+
+
+@pytest.mark.parametrize("column", ["wuh", "wuh_grass", "sm"])
+def test_invalid_water_data_cannot_be_hidden_by_another_file(tmp_path, hourly, column):
+    """The exact water sentinels are checked before generic missing values."""
+    hourly[column] = 1.0
+    valid = _write(tmp_path / "valid.txt", hourly)
+    hourly.loc[11, column] = -950
+    invalid = _write(tmp_path / "invalid.txt", hourly)
+    with pytest.raises(ValueError, match=rf"(?i){column}.*finite"):
+        SUEWSForcing.from_file([valid, invalid], on_conflict="first")
+
+
+@pytest.mark.parametrize("missing", [-999, -950, np.inf])
+def test_rain_gap_keeps_whole_group_conflicts(tmp_path, hourly, missing):
+    """A gap after noon must not suppress conflicts in other variables."""
+    hourly.loc[11, "rain"] = 1.2
+    hourly.loc[12:14, "rain"] = missing
+    paths = [
+        _write(tmp_path / "a.txt", hourly.iloc[:12]),
+        _write(tmp_path / "b.txt", hourly.iloc[11:]),
+    ]
+    with pytest.raises(ForcingConflictError, match="Tair"):
+        SUEWSForcing.from_file(paths)
+    for policy in ("first", "last"):
+        expected = _per_file(paths, on_conflict=policy)
+        actual = SUEWSForcing.from_file(paths, on_conflict=policy)
+        pd.testing.assert_frame_equal(actual.df, expected, check_exact=True)
+
+
+def test_infinite_overlap_keeps_per_file_precedence(tmp_path, hourly):
+    """A finite second source cannot guarantee a finite first-policy result."""
+    later = _write(tmp_path / "b.txt", hourly.iloc[11:])
+    hourly.loc[11, "rain"] = np.inf
+    paths = [_write(tmp_path / "a.txt", hourly.iloc[:12]), later]
+    actual = SUEWSForcing.from_file(paths, on_conflict="first")
+    expected = _per_file(paths, on_conflict="first")
+    pd.testing.assert_frame_equal(actual.df, expected, check_exact=True)
+
+
+@pytest.mark.parametrize(
+    ("column", "value"),
+    [("wdir", 180), ("ldown", 320), ("lai_evetr", 1.5), ("wuh_grass", 1), ("sm", 50)],
+)
+def test_partial_column_keeps_per_file_values(tmp_path, hourly, column, value):
+    """Do not invent observations for the first file from the second."""
+    hourly["lai"] = 2.0
+    paths = [
+        _write(tmp_path / "a.txt", hourly.iloc[:12]),
+        _write(tmp_path / "b.txt", hourly.iloc[12:].assign(**{column: value})),
+    ]
+    forcing = SUEWSForcing.from_file(paths)
+    actual = forcing.to_dataframe(include_extras=True)
+    pd.testing.assert_frame_equal(actual, _per_file(paths), check_exact=True)
+    if column == "wdir":
+        assert forcing.validate().is_valid
+    if column == "lai_evetr":
+        result = forcing.validate(physics={"laimethod": 0})
+        assert not result.is_valid
+        assert any(
+            "model.physics.leaf_area_index: observed" in error
+            and "lai_evetr" in error
+            and "non-negative" in error
+            for error in result.errors
+        )
+
+
+@pytest.mark.parametrize("column", ["wdir", "rain"])
+def test_gap_elsewhere_keeps_shared_noon_conflict(tmp_path, hourly, column):
+    """Wind direction may be absent throughout, but a baseline driver may not."""
+    if column == "wdir":
+        hourly["wdir"] = 180
+        hourly.loc[20, "wdir"] = -999
+    else:
+        hourly["rain"] = -999
+    paths = [
+        _write(tmp_path / "a.txt", hourly.iloc[:12]),
+        _write(tmp_path / "b.txt", hourly.iloc[11:18]),
+        _write(tmp_path / "c.txt", hourly.iloc[18:]),
+    ]
+    with pytest.raises(ForcingConflictError, match="Tair"):
+        SUEWSForcing.from_file(paths)
+
+
+@pytest.mark.parametrize("case", ["gap", "mixed", "offset"])
+def test_separate_time_grids_keep_per_file_values(tmp_path, hourly, case):
+    """Do not insert a missing hour, drop shifted stamps or change cadence."""
+    later = {
+        "gap": hourly.iloc[13:],
+        "mixed": hourly.iloc[13::2],
+        "offset": hourly.iloc[12:].assign(imin=30),
+    }[case]
+    paths = [
+        _write(tmp_path / "a.txt", hourly.iloc[:12]),
+        _write(tmp_path / "b.txt", later),
+    ]
+    actual = SUEWSForcing.from_file(paths)
+    pd.testing.assert_frame_equal(actual.df, _per_file(paths), check_exact=True)
+
+
+@pytest.mark.parametrize("tstep_mod", [None, 3600, 7200])
+def test_no_interpolation_preserves_raw_merge(tmp_path, hourly, tstep_mod):
+    """Keep raw pressure sentinels and the existing precedence when not refining."""
+    later = _write(tmp_path / "b.txt", hourly.iloc[11:])
+    hourly.loc[11, "pres"] = -999
+    paths = [_write(tmp_path / "a.txt", hourly.iloc[:12]), later]
+    expected = _per_file(paths, tstep_mod=tstep_mod, on_conflict="first")
+    actual = SUEWSForcing.from_file(paths, tstep_mod=tstep_mod, on_conflict="first")
+    pd.testing.assert_frame_equal(actual.df, expected, check_exact=True)
+
+
+def test_conflicting_noon_uses_source_order_before_interpolation(tmp_path, hourly):
+    """Resolve the disputed observation itself, including in reverse list order."""
+    first = _write(tmp_path / "z.txt", hourly.iloc[:12])
+    original = _write(tmp_path / "original.txt", hourly)
+    hourly.loc[11, "Tair"] += 5
+    second = _write(tmp_path / "a.txt", hourly.iloc[11:])
+    changed = _write(tmp_path / "changed.txt", hourly)
+    with pytest.raises(ForcingConflictError) as error:
+        SUEWSForcing.from_file([first, second])
+    for detail in ("z.txt", "a.txt", "12:00:00", "Tair"):
+        assert detail in str(error.value)
+    for paths, policy, whole in (
+        ([first, second], "first", original),
+        ([first, second], "last", changed),
+        ([second, first], "last", original),
+    ):
+        actual = SUEWSForcing.from_file(paths, on_conflict=policy)
+        expected = SUEWSForcing.from_file(whole)
+        pd.testing.assert_frame_equal(actual.df, expected.df, check_exact=True)

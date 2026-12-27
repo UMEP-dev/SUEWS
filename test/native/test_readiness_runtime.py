@@ -571,7 +571,9 @@ def two_day_forcing_case(write_cli_sample) -> tuple[Path, Path]:
 
 
 @pytest.fixture
-def forcing_preparations(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Path, int]]:
+def forcing_preparations(
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[tuple[Path, int | None]]:
     """Record each named file and timestep while running the real preparation."""
     prepared = []
     read = supy.suews_sim._read_exact_forcing_file
@@ -604,7 +606,9 @@ def test_validate_config_prepares_forcing_once(
         first.write_text(header + "".join(rows[:24]), encoding="utf-8")
         second.write_text(header + "".join(rows[24:]), encoding="utf-8")
         control["forcing"]["file"] = [first.name, second.name]
-        expected.append((second, 300))
+        # Each file is read once at its own cadence. The group is then
+        # prepared at the configured 300 s timestep for the readiness check.
+        expected = [(first, None), (second, None)]
     for name in omit:
         del control[name]
     path.write_text(yaml.safe_dump(data), encoding="utf-8")
@@ -613,6 +617,88 @@ def test_validate_config_prepares_forcing_once(
 
     assert report.verdict == "run_ready", report.errors
     assert forcing_preparations == expected
+
+
+def _write_split_case(path, morning, later, *, observed_lai=False):
+    first = path.with_name("morning.txt")
+    second = path.with_name("A[2].txt")
+    morning.to_csv(first, sep=" ", index=False, encoding="utf-8")
+    later.to_csv(second, sep=" ", index=False, encoding="utf-8")
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data["model"]["control"]["forcing"]["file"] = [first.name, second.name]
+    if observed_lai:
+        data["model"]["physics"]["leaf_area_index"] = "observed"
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+
+
+def _shared_noon_case(two_day_forcing_case, *, missing_rain=None):
+    path, weather = two_day_forcing_case
+    hourly = pd.read_csv(weather, sep=r"\s+")
+    if missing_rain is not None:
+        hourly.loc[11, "rain"] = 1.2
+        hourly.loc[12:14, "rain"] = missing_rain
+    _write_split_case(path, hourly.iloc[:12], hourly.iloc[11:])
+    return path
+
+
+def test_shared_noon_matches_single_file_and_runs(two_day_forcing_case):
+    """The validator, simulation and YAML compatibility reader share the join."""
+    path, weather = two_day_forcing_case
+    expected = supy.SUEWSForcing.from_file(weather).df
+    _shared_noon_case(two_day_forcing_case)
+    report = supy.validate_config(path, mode="public", forcing="on")
+    assert report.verdict == "run_ready", report.errors
+    sim = SUEWSSimulation(path)
+    pd.testing.assert_frame_equal(sim.forcing.df, expected, check_exact=True)
+    with pytest.warns(FutureWarning, match="load_forcing_grid"):
+        grid = supy.load_forcing_grid(str(path), 1)
+    pd.testing.assert_frame_equal(grid, expected, check_exact=True)
+    readiness = sim.check_readiness()
+    assert readiness.verdict == "run_ready", readiness.errors
+    end = pd.Timestamp("2012-01-01 13:00:00")
+    output = sim.run(n_jobs=1, end_date=end)
+    assert pd.Timestamp(output.checkpoint.last_timestamp) == end
+
+
+def test_uncovered_rain_stops_run_with_join_conflict(two_day_forcing_case):
+    """Do not run with a repeated noon rain total across the three missing hours."""
+    for missing in (-999, -950, float("inf")):
+        path = _shared_noon_case(two_day_forcing_case, missing_rain=missing)
+        report = supy.validate_config(path, mode="public", forcing="on")
+        assert report.verdict == "cannot_run"
+        assert any(
+            "A[2].txt" in issue.message and "rain" in issue.message.lower()
+            for issue in report.errors
+        ), report.errors
+        with pytest.warns(UserWarning, match="Conflicting forcing observations"):
+            sim = SUEWSSimulation(path)
+        assert sim.forcing is None
+        with pytest.raises(RuntimeError, match="Conflicting forcing observations") as error:
+            sim.run(n_jobs=1)
+        for detail in ("morning.txt", "A[2].txt", "Tair"):
+            assert detail in str(error.value)
+
+
+def test_partial_observed_lai_still_blocks_readiness_and_run(two_day_forcing_case):
+    """A later surface observation must not backfill the first file."""
+    path, weather = two_day_forcing_case
+    hourly = pd.read_csv(weather, sep=r"\s+").assign(lai=2.0)
+    _write_split_case(
+        path, hourly.iloc[:12], hourly.iloc[12:].assign(lai_evetr=1.5), observed_lai=True
+    )
+    sim = SUEWSSimulation(path)
+    for report in (supy.validate_config(path, forcing="on"), sim.check_readiness()):
+        assert report.verdict == "cannot_run"
+        assert any(
+            "'lai'" in issue.message
+            and "valid data" in issue.message
+            and "model.physics.leaf_area_index: observed" in issue.message
+            for issue in report.errors
+        ), report.errors
+    with pytest.raises(
+        ValueError, match=r"'lai'.*valid data.*model\.physics\.leaf_area_index: observed"
+    ):
+        sim.run(n_jobs=1)
 
 
 def test_validate_config_reuses_forcing_for_accept_then_reads_edits(

@@ -334,11 +334,12 @@ Upgrading to Schema 2026.6.dev35
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 For files labelled ``2026.6.dev33`` or later, SUEWS now refuses ``true`` or
-``false`` where a physics option selects a method. Under
-``model.physics.stebbs``, for example, keep ``enabled: true`` to run STEBBS
-and replace ``setpoint: true`` with the method you intend (``constant``,
-``dependent`` or ``scheduled``). For earlier schemas, check the conversion
-notice for the method selected by a legacy boolean.
+``false`` where a physics option selects a method. If you have
+``roughness_length_heat: true`` under ``model.physics``, replace ``true`` with
+the name of the method you intend to use, such as ``K09`` or ``B82``.
+Leave ``control_ehc_initial_profile: true`` as it is. This option is an
+on/off switch. For earlier schemas, check the conversion notice for the
+method selected by a legacy boolean.
 
 When you load a ``2026.6.dev34`` file, SUEWS converts recognised numeric codes
 in memory. Neither the loader nor ``suews convert`` will choose a method for

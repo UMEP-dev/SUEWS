@@ -69,16 +69,16 @@
   },
   {
    "release": "source",
-   "lineage_point": "2026.6.dev34",
-   "commit": "e3d59dd5364a4bfdcaa63417eae15e35312b962b",
-   "label": "2026.6.dev34",
-   "supy": "2026.12.24.dev20",
+   "lineage_point": "2026.6.dev35",
+   "commit": "ec0879dca0a27fed0abbb4276e2bdf29d89afe61",
+   "label": "2026.6.dev35",
+   "supy": "2026.12.27.dev33",
    "pydantic": "2.14.4",
    "pypi_cutoff": null,
    "schema_from": "export",
-   "schema_sha256": "8e238be1adabf72f550932fac3be94e194275900d0a9a9f65f5af8d8d1c94da3",
-   "models": 56,
-   "fields": 742
+   "schema_sha256": "81d097419845f210a41442c5d9681bd9487104ddb3e4ca5b126fc2e1ed93ec5a",
+   "models": 59,
+   "fields": 760
   }
  ],
  "verdict_counts": {
@@ -4664,7 +4664,7 @@
    "from": "2026.6.5",
    "to": "source",
    "counts": {
-    "added": 66,
+    "added": 84,
     "default": 16,
     "enum": 2,
     "removed": 62,
@@ -4964,6 +4964,12 @@
     ],
     [
      "ArchetypeProperties",
+     "envelope",
+     "added",
+     "object:BuildingEnvelope"
+    ],
+    [
+     "ArchetypeProperties",
      "fraction_heat_capacity_roof_external",
      "unit notation",
      "dimensionless -> 1"
@@ -5255,6 +5261,54 @@
      "wet_threshold",
      "unit",
      "dimensionless -> kg m-2"
+    ],
+    [
+     "BuildingEnvelope",
+     "ground_floor",
+     "added",
+     "array[object:EnvelopeLayer]"
+    ],
+    [
+     "BuildingEnvelope",
+     "internal_mass",
+     "added",
+     "object:EnvelopeMaterial"
+    ],
+    [
+     "BuildingEnvelope",
+     "ref",
+     "added",
+     "object:Reference"
+    ],
+    [
+     "BuildingEnvelope",
+     "roof",
+     "added",
+     "array[object:EnvelopeLayer]"
+    ],
+    [
+     "BuildingEnvelope",
+     "roof_by_height",
+     "added",
+     "array[array[object:EnvelopeLayer]]"
+    ],
+    [
+     "BuildingEnvelope",
+     "wall",
+     "added",
+     "array[object:EnvelopeLayer]"
+    ],
+    [
+     "BuildingEnvelope",
+     "wall_by_height",
+     "added",
+     "array[array[object:EnvelopeLayer]]"
+    ],
+    [
+     "BuildingEnvelope",
+     "window",
+     "added",
+     "array[object:EnvelopeLayer]"
     ],
     [
      "CO2Params",
@@ -5687,6 +5741,60 @@
      "wet_threshold",
      "unit",
      "dimensionless -> kg m-2"
+    ],
+    [
+     "EnvelopeLayer",
+     "conductivity",
+     "added",
+     "number"
+    ],
+    [
+     "EnvelopeLayer",
+     "density",
+     "added",
+     "number"
+    ],
+    [
+     "EnvelopeLayer",
+     "insulation",
+     "added",
+     "boolean"
+    ],
+    [
+     "EnvelopeLayer",
+     "ref",
+     "added",
+     "object:Reference"
+    ],
+    [
+     "EnvelopeLayer",
+     "specific_heat_capacity",
+     "added",
+     "number"
+    ],
+    [
+     "EnvelopeLayer",
+     "thickness",
+     "added",
+     "number"
+    ],
+    [
+     "EnvelopeMaterial",
+     "density",
+     "added",
+     "number"
+    ],
+    [
+     "EnvelopeMaterial",
+     "ref",
+     "added",
+     "object:Reference"
+    ],
+    [
+     "EnvelopeMaterial",
+     "specific_heat_capacity",
+     "added",
+     "number"
     ],
     [
      "EvetrProperties",

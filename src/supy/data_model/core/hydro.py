@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from typing import Optional
 
 import numpy as np
@@ -18,6 +19,7 @@ from .type import (
     Reference,
     RefValue,
     SurfaceType,
+    reject_bool_input,
 )
 from .unit_metadata import (
     ConditionalUnitCase,
@@ -702,6 +704,30 @@ class StorageDrainParams(DataModelBase):
     )
 
     ref: Optional[Reference] = None
+
+    @field_validator("drain_eq", mode="before")
+    @classmethod
+    def _reject_bool_drain_eq(cls, value: object) -> object:
+        """Refuse booleans before the integer conversion, even on unused surfaces."""
+        raw = value
+        if isinstance(value, Mapping) and not isinstance(value, dict):
+            raw = dict(value)
+        reject_bool_input(raw, "drain_eq", expected_kind="a whole number")
+        return value
+
+    @field_validator("drain_eq")
+    @classmethod
+    def _bind_drain_eq_bool_guard(cls, value: object) -> object:
+        if isinstance(value, RefValue):
+            value._bind_reject_bool("drain_eq", expected_kind="a whole number")
+        return value
+
+    def __setattr__(self, name: str, value: object) -> None:
+        """Guard both a replacement equation and later edits to its value."""
+        if name == "drain_eq":
+            self._reject_bool_drain_eq(value)
+            self._bind_drain_eq_bool_guard(value)
+        super().__setattr__(name, value)
 
     def is_placeholder(self) -> bool:
         """Return whether the block provides no physical input beyond factory defaults."""

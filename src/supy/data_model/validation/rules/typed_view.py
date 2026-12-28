@@ -236,7 +236,7 @@ WAVE1_FIELD_KINDS = {
         ("sfr", "lambda_c", "dz", "k", "rho_cp", "setpoint_temperature", "to_*"),
         Kind.FLOAT_NO_BOOL,
     ),
-    "drain_eq": Kind.INT,
+    "drain_eq": Kind.INT_NO_BOOL,
     "tstep": Kind.INT,
     "freq": Kind.INT,
     "strict_initial_state_bounds": Kind.BOOL,

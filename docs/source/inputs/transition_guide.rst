@@ -328,6 +328,21 @@ once the forcing it names is in place and covers the run period.
 If your file carries an unambiguous ``schema_version`` line,
 ``suews schema migrate`` upgrades it directly, as shown in the sections below.
 
+.. _schema_dev36_drainage_equation:
+
+Upgrading to schema 2026.6.dev36
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The converter cannot infer a drainage equation from a boolean. Before
+converting, replace ``true`` or ``false`` in ``storage_drain_params.drain_eq``
+with the intended whole number, even on water or a surface with zero area.
+Existing drainage equation numbers stay unchanged.
+
+.. code-block:: bash
+
+   suews convert -i site.yml -o site.migrated.yml
+   suews validate --dry-run site.migrated.yml
+
 .. _schema_dev35_boolean_methods:
 
 Upgrading to Schema 2026.6.dev35

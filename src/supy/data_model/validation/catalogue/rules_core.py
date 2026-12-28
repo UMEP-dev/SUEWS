@@ -1322,7 +1322,9 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         title="Field types and value limits",
         description=(
             "Builds a ``SUEWSConfig`` from the configuration and reports each "
-            "data-model validation error as a blocking error. An unknown key that "
+            "data-model validation error as a blocking error. The drainage equation "
+            "number (``drain_eq``) must be a whole number. Neither ``true`` nor "
+            "``false`` selects an equation. An unknown key that "
             "is a renamed legacy field is reported with its new name; an unknown key "
             "that uniquely matches a strictly absent sibling typo (excluding explicit "
             "nulls, legacy renames, moved paths, and unknown keys strictly closer to "
@@ -1338,7 +1340,11 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         blocking_class="invariant",
         fix="none",
         reads=("model", "sites"),
-        when_description="always",
+        when_description=(
+            "always. At every site, check each supplied "
+            "``storage_drain_params.drain_eq``, including on water and surfaces "
+            "with zero area."
+        ),
         level="config_runnable",
         codes=(
             "config.unavailable",

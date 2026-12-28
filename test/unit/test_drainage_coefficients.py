@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 
 from edited_sample import sample_with
+import numpy as np
 import pytest
 import yaml
 
@@ -21,6 +22,7 @@ from supy._run_rust import config_to_engine_yaml  # ruff: ignore[import-private-
 from supy.data_model.configuration import SchemaMigrator
 from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.core.hydro import StorageDrainParams
+from supy.data_model.core.type import RefValue
 from supy.util.converter.yaml_upgrade import YamlUpgradeError, upgrade_yaml
 
 pytestmark = [
@@ -149,6 +151,64 @@ def test_the_number_of_an_equation_is_a_number(equation):
     assert not params.is_placeholder()
     assert params.model_dump(mode="json")["drain_eq"] == equation
     assert params.to_df_state(1, 0).loc[1, ("storedrainprm", "(1, 0)")] == equation
+
+
+def test_the_loader_refuses_a_boolean_equation_even_on_water(tmp_path):
+    path = tmp_path / "config.yml"
+    data = sample_with({f"{COVER}.water.{DRAIN}.drain_eq.value": False})
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    field = r"water\.storage_drain_params\.drain_eq"
+    with pytest.raises(ValueError, match=field) as error:
+        SUEWSConfig.from_yaml(path)
+    assert "whole number" in str(error.value)
+    assert "boolean False" in str(error.value)
+
+
+def test_a_boolean_cannot_replace_an_equation_after_loading():
+    data = sample_with({f"{PAVED}.{DRAIN}.drain_eq.value": "3"})
+    config = SUEWSConfig.from_dict(data)
+    params = _drainage(config)
+    assert params.drain_eq.value == 3
+    params.drain_eq.value = 3.0
+    for switch in (True, False, np.bool_(True)):
+        with pytest.raises(ValueError, match=r"drain_eq.*whole number.*boolean"):
+            params.drain_eq.value = switch
+        with pytest.raises(ValueError, match=r"drain_eq.*whole number.*boolean"):
+            params.drain_eq = switch
+        assert params.drain_eq.value == 3
+    params.drain_eq = RefValue(2)
+    with pytest.raises(ValueError, match=r"drain_eq.*whole number.*boolean"):
+        params.drain_eq.value = False
+    assert params.drain_eq.value == 2
+
+
+def test_boolean_equations_neither_disable_drainage_nor_require_coefficients():
+    """False must not warn about equation 0, nor True trigger equation 1 checks."""
+    first = f"{PAVED}.{DRAIN}"
+    second = first.replace("sites[0]", "sites[1]")
+    data = sample_with({f"{first}.drain_eq": False})
+    other = copy.deepcopy(data["sites"][0])
+    other.update(name="KCL2", gridiv=2)
+    params = other["properties"]["land_cover"]["paved"][DRAIN]
+    params["drain_eq"] = {"value": True}
+    params["drain_coef_1"] = -999
+    del params["drain_coef_2"]
+    data["sites"].append(other)
+    report = validate_config(data, mode="public", forcing="off", science_fixes="suggest")
+    # Completeness can still warn about an absent value whose need is unknown.
+    findings = [
+        (i.yaml_path, i.rule_id, i.severity)
+        for i in report.issues
+        if DRAIN in (i.yaml_path or "")
+    ]
+    assert sorted(findings) == [
+        (f"{first}.drain_eq", "pydantic_model", "ERROR"),
+        (f"{second}.drain_coef_2", "schema_completeness", "WARNING"),
+        (f"{second}.drain_eq", "pydantic_model", "ERROR"),
+    ]
+    assert all(
+        i.code == "value.wrong_type" for i in report.errors if DRAIN in (i.yaml_path or "")
+    )
 
 
 @pytest.mark.parametrize("given", [None, {"value": None}, -999.0, ...])

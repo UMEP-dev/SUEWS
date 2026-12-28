@@ -110,6 +110,7 @@ class RefValue(BaseModel, Generic[T]):
     _non_null_expected_kind: str = PrivateAttr(default="value")
     _non_null_guard: Optional[Callable[[], bool]] = PrivateAttr(default=None)
     _reject_bool_field_name: Optional[str] = PrivateAttr(default=None)
+    _reject_bool_expected_kind: str = PrivateAttr(default="numeric")
     _value_validator: Optional[Callable[[Any], Any]] = PrivateAttr(default=None)
 
     model_config = ConfigDict(
@@ -187,9 +188,12 @@ class RefValue(BaseModel, Generic[T]):
         self._non_null_expected_kind = expected_kind
         self._non_null_guard = guard
 
-    def _bind_reject_bool(self, field_name: str) -> None:
+    def _bind_reject_bool(
+        self, field_name: str, *, expected_kind: str = "numeric"
+    ) -> None:
         """Bind this wrapper so ``.value = True`` / ``np.bool_`` fails before coercion."""
         self._reject_bool_field_name = field_name
+        self._reject_bool_expected_kind = expected_kind
 
     def _bind_value_validator(self, validator: Callable[[Any], Any]) -> None:
         """Bind a scalar validator enforced before assignment to ``.value``."""
@@ -212,7 +216,13 @@ class RefValue(BaseModel, Generic[T]):
             else:
                 bool_field = getattr(self, "_reject_bool_field_name", None)
                 if bool_field is not None:
-                    reject_bool_input(value, bool_field)
+                    reject_bool_input(
+                        value,
+                        bool_field,
+                        expected_kind=getattr(
+                            self, "_reject_bool_expected_kind", "numeric"
+                        ),
+                    )
                 validator = getattr(self, "_value_validator", None)
                 if validator is not None:
                     value = validator(value)
@@ -371,14 +381,15 @@ def reject_null_value(value, field_name: str, *, expected_kind: str = "number"):
 NULL_REJECTED_FIELDS: set[str] = set()
 
 
-def reject_bool_input(value, field_name: str):
+def reject_bool_input(value, field_name: str, *, expected_kind: str = "numeric"):
     """Reject booleans in a numeric field before Pydantic coerces them.
 
     In lax mode Pydantic turns ``True``/``False`` into ``1.0``/``0.0`` for a
     ``float`` field, so a check that runs after validation can no longer see
     that the input was a boolean. Used as a ``mode="before"`` validator on
-    numeric inputs that have no boolean meaning; accepts a bare scalar, a list,
-    a ``{value: ...}`` mapping or a ``RefValue``.
+    numeric inputs that have no boolean meaning. Accepts a bare scalar, a list,
+    a ``{value: ...}`` mapping or a ``RefValue``. The message states what the
+    field needs (``expected_kind``) without changing how numbers are read.
 
     Raises
     ------
@@ -395,7 +406,7 @@ def reject_bool_input(value, field_name: str):
     for item in items:
         if isinstance(item, (bool, np.bool_)):
             raise WrongTypeError(
-                f"{field_name} must be numeric; boolean {item!r} is not accepted"
+                f"{field_name} must be {expected_kind}; boolean {item!r} is not accepted"
             )
     return value
 

@@ -2115,7 +2115,14 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         code="value.wrong_type",
         verdict="cannot_run",
         yaml_path="sites[0].properties.lat",
-        applies_quiet=_QUIET_DEFAULT,
+        applies_quiet=_run_in_memory(
+            _set(
+                ("land_cover", "water", "storage_drain_params", "drain_eq", "value"),
+                1,
+                _props,
+            ),
+            kwargs=_EXAMPLE_SETTINGS,
+        ),
     ),
     "critical_physics_nulls": RuleCaseSpec(
         reports=_null_physics_option_reports,

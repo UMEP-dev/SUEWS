@@ -2833,6 +2833,28 @@ def test_current_label_refuses_a_site_air_temperature_under_stebbs(
     assert not target.exists()
 
 
+@pytest.mark.parametrize("switch", [True, False])
+def test_dev35_upgrade_never_guesses_a_drainage_equation(sample_yaml_path, switch):
+    """An older target preserves the input. Current validation needs a number."""
+    document = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    document["schema_version"] = "2026.6.dev34"
+    water = document["sites"][0]["properties"]["land_cover"]["water"]
+    water["storage_drain_params"]["drain_eq"]["value"] = switch
+
+    migrator = SchemaMigrator()
+    with pytest.warns(UserWarning, match=r"2026\.6\.dev35.*older"):
+        previous = migrator.migrate(document, to_version="2026.6.dev35")
+    assert previous["schema_version"] == "2026.6.dev35"
+    converted = to_current_schema(previous).document
+    assert converted["schema_version"] == CURRENT_SCHEMA_VERSION
+    water = converted["sites"][0]["properties"]["land_cover"]["water"]
+    assert water["storage_drain_params"]["drain_eq"]["value"] is switch
+    field = r"water\.storage_drain_params\.drain_eq"
+    with pytest.raises(ValueError, match=field) as error:
+        migrator.migrate(previous)
+    assert f"boolean {switch}" in str(error.value)
+
+
 def _null_wall_specular(properties):
     properties["vertical_layers"]["walls"][0]["wall_specular_frac"] = None
 

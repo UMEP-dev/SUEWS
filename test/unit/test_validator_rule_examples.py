@@ -97,6 +97,10 @@ def _drains(what: str, path: str = PAVED) -> tuple[str, ...]:
     return (path, f"Site '{site}': {field} {what}, and only 1, 2 and 3")
 
 
+def _boolean_equation(path: str, value: bool) -> tuple[str, ...]:
+    return (path, "drain_eq", "whole number", f"boolean {value}")
+
+
 ROUGHNESS = "model.physics.roughness_length_heat"
 EMISSIONS = "model.physics.emissions"
 EHC_STABILITY = "model.physics.control_ehc_stability"
@@ -310,6 +314,38 @@ EXAMPLES: dict[str, tuple[str, list[Example]]] = {
                 {"schema_version": "2026.6.dev32", ROUGHNESS: True},
                 ((ROUGHNESS, "true", "B82"),),
                 applies=False,
+            ),
+        ],
+    ),
+    "pydantic_model": (  # gh#3427
+        "ERROR",
+        [
+            Example("the sample with -999 on water", {}),
+            Example("paved one", {f"{PAVED}.value": 1}),
+            Example("paved zero", {f"{PAVED}.value": 0}),
+            Example("paved left out", {PAVED: ...}),
+            Example(
+                "paved true",
+                {f"{PAVED}.value": True},
+                (_boolean_equation(PAVED, True),),
+            ),
+            Example("paved false", {PAVED: False}, (_boolean_equation(PAVED, False),)),
+            Example(
+                "bare soil without area",
+                {BSOIL: {"value": True}},
+                (_boolean_equation(BSOIL, True),),
+            ),
+            Example(
+                "water false",
+                {f"{WATER}.value": False},
+                (_boolean_equation(WATER, False),),
+            ),
+            # Written by a reader of the issue who had not seen the code.
+            Example("water one", {f"{WATER}.value": 1}),
+            Example(
+                "water true",
+                {f"{WATER}.value": True},
+                (_boolean_equation(WATER, True),),
             ),
         ],
     ),
@@ -1197,6 +1233,10 @@ def test_a_rule_gives_each_example_its_outcome(rule, severity, example):
     assert bool(elsewhere) == bool(example.refused), elsewhere
     assert all(path.startswith(example.refused) for path in elsewhere), elsewhere
     (record,) = [r for r in report.rule_evaluations if r["rule_id"] == rule]
+    if rule == "pydantic_model":
+        assert record["status"] == "completed"
+        assert record["blocks"] is bool(found)
+        assert all(i.verdict == "needs_input" and not i.applied_fix for i in found)
     held_back = record["status"] == "blocked"
     assert example.refused or not held_back
     if example.applies is not None:

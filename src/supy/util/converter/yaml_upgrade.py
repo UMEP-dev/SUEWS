@@ -4905,25 +4905,17 @@ _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION] = _with_named_options_
     _prev_same_version, legacy=False
 )
 
-# dev34 changes what an omitted roof or wall value means (gh#2933), not the
-# shape of a file: every source converts as it did to dev33.
-for (_source, _target), _handler in list(_HANDLERS.items()):
-    if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
-        _HANDLERS[_source, "2026.6.dev33"] = _handler
-for _target in ("2026.6.dev33", CURRENT_SCHEMA_VERSION):
-    _HANDLERS["2026.6.dev33", _target] = _HANDLERS[
-        CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION
-    ]
-
-# dev35 refuses boolean method choices before conversion, based on the
-# source label (dev33 onwards). Keep the dev34 routes for numeric codes.
-for (_source, _target), _handler in list(_HANDLERS.items()):
-    if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
-        _HANDLERS[_source, "2026.6.dev34"] = _handler
-for _target in ("2026.6.dev34", CURRENT_SCHEMA_VERSION):
-    _HANDLERS["2026.6.dev34", _target] = _HANDLERS[
-        CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION
-    ]
+# dev34 changed roof and wall defaults. dev35 checks boolean method choices
+# at entry (sources from dev33 onwards). dev36 checks drain_eq on validation.
+# All three keep the same conversions, including numeric option codes.
+for _previous in ("2026.6.dev33", "2026.6.dev34", "2026.6.dev35"):
+    for (_source, _target), _handler in list(_HANDLERS.items()):
+        if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
+            _HANDLERS[_source, _previous] = _handler
+    for _target in (_previous, CURRENT_SCHEMA_VERSION):
+        _HANDLERS[_previous, _target] = _HANDLERS[
+            CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION
+        ]
 
 
 def _propagate_2025_10_wallx1_to_roof(cfg: dict) -> dict:

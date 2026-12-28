@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Annotated, ClassVar
 
 from annotated_types import Interval as NumericInterval
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, create_model
 import pytest
 
 from supy.data_model.core.constraints import Compare
@@ -240,6 +240,72 @@ def test_binding_refuses_ambiguous_repeated_limits():
 
     with pytest.raises(ValueError, match=r"Conflicting gt bounds.*start"):
         bind_comparisons(compile_activation_graph(Repeated), "", kind=Kind.INT_NO_BOOL)
+
+
+@pytest.mark.parametrize(
+    ("declaration", "sample", "before", "after"),
+    [
+        ({"ge": 4}, {"start": 1, "pivot": 3, "end": 9}, [], [(3, "below")]),
+        ({"le": 8}, {"start": 1, "pivot": 9, "end": 11}, [], [(9, "above")]),
+        ({"default": 9}, {"start": 1, "end": 7}, [], [(9, 7)]),
+        (
+            {"default": ..., "default_factory": lambda: 9},
+            {"start": 1, "end": 7},
+            [],
+            [(9, 7)],
+        ),
+        ({"default": ...}, {"start": 5, "end": 9}, [(5, 5)], []),
+    ],
+    ids=["lower", "upper", "default", "factory", "required"],
+)
+def test_changing_one_declaration_changes_only_its_own_outcome(
+    declaration, sample, before, after
+):
+    def outcome(**changed):
+        settings = {"default": 5, "ge": 0, "le": 10} | changed
+        if settings["default"] is ...:
+            del settings["default"]
+        model = create_model("One", __base__=Interval, pivot=(int, Field(**settings)))
+        plan = bind_comparisons(
+            compile_activation_graph(model), "", kind=Kind.INT_NO_BOOL
+        )
+        return [
+            (problem.value, problem.reason)
+            if isinstance(problem, FieldProblem)
+            else (problem.left_value, problem.right_value)
+            for problem in plan.evaluate(sample)
+        ]
+
+    assert outcome() == before
+    assert outcome(**declaration) == after
+
+
+def test_declared_order_is_the_order_that_is_checked():
+    class Flipped(Interval):
+        _comparisons: ClassVar[tuple[Compare[str], ...]] = (
+            Compare("end", "<", "start"),
+        )
+
+    plan = bind_comparisons(
+        compile_activation_graph(Flipped), "", kind=Kind.INT_NO_BOOL
+    )
+    (problem,) = plan.evaluate({"start": 3, "end": 9})
+    assert_comparison(problem, plan.comparisons[0], 9, 3)
+    assert plan.evaluate({"start": 9, "end": 3}) == ()
+
+
+def test_declaration_adds_nothing_to_the_graph_or_the_schema():
+    class Undeclared(Interval):
+        _comparisons: ClassVar[tuple[Compare[str], ...]] = ()
+
+    graph = compile_activation_graph(Interval)
+    assert graph.sources == frozenset()
+    assert graph.gated == graph.edges == {}
+    assert graph.nodes.keys() == compile_activation_graph(Undeclared).nodes.keys()
+    declared, undeclared = (
+        model.model_json_schema() | {"title": ""} for model in (Interval, Undeclared)
+    )
+    assert declared == undeclared
 
 
 def test_operand_can_be_a_value_that_is_not_a_field(plan):

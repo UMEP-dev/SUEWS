@@ -1000,7 +1000,10 @@ def _enhanced_bioco2_fallback(*absent_before: str, surface: str) -> dict:
     ]
     return {
         "read_when_fields": dict.fromkeys(_ENHANCED_BIOCO2, condition),
-        "provides_to_fields": dict.fromkeys(_ENHANCED_BIOCO2, taken),
+        "provides_to_fields": {
+            **dict.fromkeys(_ENHANCED_BIOCO2, taken),
+            **land_cover_entries(surface),
+        },
     }
 
 
@@ -2402,18 +2405,12 @@ class LandCover(DataModelBase):
     dectr: DectrProperties = Field(
         default_factory=DectrProperties,
         description="Properties for deciduous trees and vegetation",
-        json_schema_extra={
-            **_enhanced_bioco2_fallback("evetr", surface="dectr"),
-            "provides_to_fields": land_cover_entries("dectr"),
-        },
+        json_schema_extra=_enhanced_bioco2_fallback("evetr", surface="dectr"),
     )
     grass: GrassProperties = Field(
         default_factory=GrassProperties,
         description="Properties for grass surfaces",
-        json_schema_extra={
-            **_enhanced_bioco2_fallback("evetr", "dectr", surface="grass"),
-            "provides_to_fields": land_cover_entries("grass"),
-        },
+        json_schema_extra=_enhanced_bioco2_fallback("evetr", "dectr", surface="grass"),
     )
     bsoil: BsoilProperties = Field(
         default_factory=BsoilProperties,

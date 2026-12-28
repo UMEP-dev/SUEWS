@@ -817,7 +817,7 @@ def _surface_heat_provides_to(surface: str) -> dict[str, list[dict]]:
                 "energy_balance.surface_temperature",
                 when=read_when(
                     not_in(STORAGE_HEAT, "ehc"),
-                    is_in(EHC_SURFACE_COUPLING, "explicit"),
+                    [is_in(STORAGE_HEAT, "ehc"), explicit],
                     present,
                 ),
             ),

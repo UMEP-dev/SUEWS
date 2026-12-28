@@ -1926,7 +1926,17 @@ class ModelPhysics(DataModelBase):
     soil_moisture: FlexibleRefValue(SMDMethod) = Field(
         default=SMDMethod.MODELLED,
         description=_enum_description(SMDMethod),
-        json_schema_extra={"authored_when": always(), "unit": None},
+        json_schema_extra={
+            "authored_when": always(),
+            "unit": None,
+            "provides_to": ["surface_conductance"],
+            "note": (
+                "Both ``J11`` and ``W16`` use the soil moisture deficit. "
+                "SUEWS derives it from soil water stores under vegetation "
+                "(``modelled``) or from the moisture content in the ``sm`` column "
+                "of the forcing file (``observed``)."
+            ),
+        },
     )
     water_use: FlexibleRefValue(WaterUseMethod) = Field(
         default=WaterUseMethod.MODELLED,
@@ -1985,7 +1995,7 @@ class ModelPhysics(DataModelBase):
         description=_enum_description(GSModel),
         json_schema_extra={"authored_when": always(),
             "unit": None,
-            "depends_on": ["roughness_sublayer_level", "snow_use"],
+            "depends_on": ["roughness_sublayer_level", "snow_use", "soil_moisture"],
             "note": (
                 "``roughness_sublayer_level`` selects the air temperature. "
                 "Both ``J11`` and ``W16`` weight each vegetation type's contribution "

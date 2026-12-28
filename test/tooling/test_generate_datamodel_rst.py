@@ -608,8 +608,8 @@ def _option_blocks(page: str) -> dict[str, str]:
     }
 
 
-def test_snow_cover_links_directly_to_surface_conductance(generated_reference) -> None:
-    """Show snow cover and air temperature as separate inputs to conductance."""
+def test_surface_conductance_links_to_its_inputs(generated_reference) -> None:
+    """Show the separate temperature, snow and soil moisture inputs to conductance."""
     output_dir, _ = generated_reference
     page = (output_dir / "modelphysics.rst").read_text(encoding="utf-8")
     blocks = _option_blocks(page)
@@ -629,6 +629,12 @@ def test_snow_cover_links_directly_to_surface_conductance(generated_reference) -
     assert ":ref:`snow_use <snow_use>`" in providers
     assert ":ref:`roughness_sublayer_level <roughness_sublayer_level>`" in providers
     assert "snow_use" not in links("roughness_sublayer_level", "Depends on")
+
+    assert ".. _soil_moisture:" in page
+    assert ":ref:`soil_moisture <soil_moisture>`" in providers
+    assert ":ref:`surface_conductance <surface_conductance>`" in links(
+        "soil_moisture", "Provides to"
+    )
 
 
 def test_every_parameter_entry_states_its_status(generated_reference) -> None:

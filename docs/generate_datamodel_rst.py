@@ -181,22 +181,21 @@ class RSTGenerator:
         }
     )
 
-    RELATIONSHIP_REF_TARGETS = frozenset(
-        {
-            "net_radiation",
-            "emissions",
-            "storage_heat",
-            "ohm_inc_qf",
-            "roughness_length_momentum",
-            "roughness_length_heat",
-            "stability",
-            "roughness_sublayer",
-            "roughness_sublayer_level",
-            "surface_conductance",
-            "snow_use",
-            "stebbs",
-        }
-    )
+    RELATIONSHIP_REF_TARGETS = frozenset({
+        "net_radiation",
+        "emissions",
+        "storage_heat",
+        "ohm_inc_qf",
+        "roughness_length_momentum",
+        "roughness_length_heat",
+        "stability",
+        "soil_moisture",
+        "roughness_sublayer",
+        "roughness_sublayer_level",
+        "surface_conductance",
+        "snow_use",
+        "stebbs",
+    })
 
     # Public YAML aliases whose name differs from the backing Pydantic field.
     # Registered via `:aliases:` on `.. input:option::` so Sphinx search and

@@ -1165,7 +1165,11 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         code="vertical_layers.dimension_mismatch",
         yaml_path="sites[0].initial_states.paved.temperature",
         verdict="cannot_run",
-        applies_quiet=_run_in_memory(_enable_ehc, cacheable=True),
+        applies_quiet=(
+            _run_in_memory(_enable_ehc, kwargs=_EXAMPLE_SETTINGS)
+            .then(_set(("ehc_surface_coupling",), "explicit", _physics))
+            .then(_set(("paved", "tin", "value"), -15, _states))
+        ),
     ),
     # --- Core configuration checks ------------------------------------------
     "physics_params": RuleCaseSpec(

@@ -702,6 +702,22 @@ def test_configured_value_in_a_message_is_not_called_saved(sample_state):
     assert not any("saved paved.tin" in m for m in _errors(data, sample_state).values())
 
 
+def test_explicit_ehc_still_needs_the_configured_boundary_on_restart(sample_state):
+    data = _config({
+        "model.physics.storage_heat": "ehc",
+        "model.physics.ehc_surface_coupling": "explicit",
+        START + "paved.tin": -999,
+    })
+    (issue,) = [
+        error
+        for error in _report(data, sample_state).errors
+        if error.rule_id == "ehc_facet_inputs_present"
+    ]
+    assert issue.yaml_path == "sites[0].initial_states.paved.tin"
+    assert "-999" in issue.message
+    assert "saved" not in issue.message
+
+
 def test_saved_albedo_below_the_range_names_the_lower_limit(sample_state):
     state = _state(sample_state, {"grass_albedo": 0.1})
     assert list(_errors(_config({}), state)) == ["sites[0]." + COVER + "grass.alb_min"]

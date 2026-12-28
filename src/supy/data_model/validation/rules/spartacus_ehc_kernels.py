@@ -1103,13 +1103,35 @@ def _material_arrays(owner, *, dyohm):
             yield field, values
 
 
+def _temperature_problem(
+    site: LayerSite, owner: Any, field: str, user: str
+) -> tuple[str, str | None] | None:
+    """Omission keeps the default. Only tin has a missing temperature flag."""
+    block = _block(owner)
+    if field not in block:
+        return None
+    value = _value(block[field])
+    if value is None:
+        return (
+            f"needs a number when {user}; null is not accepted (omit the "
+            "field to use its default)",
+            f"Supply a finite value or omit {field} to use its default",
+        )
+    if field == "tin" and site.number(value) == -999:
+        return (
+            "has the missing value flag -999. Supply a boundary temperature in degC.",
+            None,
+        )
+    return None
+
+
 def thermal_issues(
     site: LayerSite,
     sh_code: int | None,
     needed: Asked,
     read: Asked,
     from_envelope: Callable[..., bool],
-) -> list[dict[str, str]]:
+) -> list[dict[str, str | None]]:
     """Keep the model's remediation details for material layers, tin and tsfc.
 
     *needed* and *read* say whether the run needs, or reads, the field at a path
@@ -1121,7 +1143,7 @@ def thermal_issues(
     ehc_on = sh_code == EHC_STORAGE_HEAT_METHOD
     n_layers = THERMAL_LAYER_COUNT
 
-    issues: list[dict[str, str]] = []
+    issues: list[dict[str, str | None]] = []
 
     def _add(
         i: int,
@@ -1129,7 +1151,7 @@ def thermal_issues(
         label: str,
         path: str,
         detail: str,
-        fix: str,
+        fix: str | None,
         code: str,
     ) -> None:
         issues.append({
@@ -1210,26 +1232,12 @@ def thermal_issues(
                         scalar_value_code(val, label),
                     )
 
-    def _check_null(
+    def _check_temperature(
         i: int, site_name: str, owner: Any, label: str, path: str, user: str
     ) -> None:
-        field_name = label.rsplit(".", 1)[-1]
-        if (
-            owner is None
-            or field_name not in _block(owner)
-            or _value(_block(owner)[field_name]) is not None
-        ):
-            return
-        _add(
-            i,
-            site_name,
-            label,
-            path,
-            f"needs a number when {user}; null is not accepted (omit the "
-            "field to use its default)",
-            f"Supply a finite value or omit {field_name} to use its default",
-            absent_field_code(label),
-        )
+        problem = _temperature_problem(site, owner, label.rsplit(".", 1)[-1], user)
+        if problem is not None:
+            _add(i, site_name, label, path, *problem, absent_field_code(label))
 
     setting = model_physics_setting("storage_heat", sh_code)
     for surf_name in LAND_COVER_SURFACES:
@@ -1279,7 +1287,7 @@ def thermal_issues(
         ):
             label = f"initial_states.{surf_name}.{field_name}"
             if needed(label):
-                _check_null(
+                _check_temperature(
                     i,
                     site_name,
                     surf_state,
@@ -1301,7 +1309,7 @@ def thermal_issues(
         ]
         for f_idx, f_state in enumerate(facet_states):
             for field_name, user in fields:
-                _check_null(
+                _check_temperature(
                     i,
                     site_name,
                     f_state,

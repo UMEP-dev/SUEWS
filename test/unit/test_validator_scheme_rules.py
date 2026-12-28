@@ -87,6 +87,12 @@ REFUSED = {
         "ehc_facet_inputs_present",
         "roofs[0].thermal_layers.k",
     ),
+    "missing boundary temperature of a wall": (
+        {**SPARTACUS, **EHC, f"{PHYSICS}.ehc_surface_coupling": "explicit"},
+        {"sites[0].initial_states.walls[0].tin": -999},
+        "ehc_facet_inputs_present",
+        "walls[0].tin",
+    ),
 }
 
 

@@ -247,6 +247,8 @@ EHC facet and layer inputs
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``ehc_facet_inputs_present``
 
+*Applies when:* always. The boundary temperature (``tin``) check applies at each site with ``storage_heat: ehc`` and ``ehc_surface_coupling: explicit``. Check the land covers with area. With SPARTACUS, check each roof and wall in place of the lumped building, including roofs with no exposed area. A restart still reads this boundary from the configuration.
+
 Check material layers, exposed facet soil stores and initial temperatures.
 
 A surface whose thermal layers are read by the chosen storage heat scheme must
@@ -258,10 +260,10 @@ surface except ``bldgs``. Under ``dyohm`` and ``dyohm_building``,
 or wall, and those of ``bldgs`` with ``ehc`` without SPARTACUS, can be left out
 where the run takes them from ``building_archetype.envelope``.
 
-A null temperature is an error where its field needs a value. The ``tin`` is
-needed with ``ehc`` and ``ehc_surface_coupling: explicit``: that of the surfaces
-that have area, and with SPARTACUS that of the roofs and walls instead of
-``bldgs``.
+A null temperature is an error where its field needs a value.
+
+When explicit EHC needs a boundary temperature (``tin``), supply a temperature
+in degrees Celsius. The missing value flag ``-999`` is an error, just like ``null``.
 
 .. container:: rulebook-refs
 

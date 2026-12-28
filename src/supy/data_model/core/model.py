@@ -1985,8 +1985,12 @@ class ModelPhysics(DataModelBase):
         description=_enum_description(GSModel),
         json_schema_extra={"authored_when": always(),
             "unit": None,
-            "depends_on": ["roughness_sublayer_level"],
-            "note": "Stomatal conductance model influenced by roughness_sublayer_level adjustments",
+            "depends_on": ["roughness_sublayer_level", "snow_use"],
+            "note": (
+                "``roughness_sublayer_level`` selects the air temperature. "
+                "Both ``J11`` and ``W16`` weight each vegetation type's contribution "
+                "to surface conductance by its snow-free fraction."
+            ),
         },
     )
     snow_use: FlexibleRefValue(SnowUse) = Field(
@@ -1997,9 +2001,13 @@ class ModelPhysics(DataModelBase):
             "provides_to": [
                 "net_radiation",
                 "storage_heat",
-                "roughness_sublayer_level",
+                "surface_conductance",
             ],
-            "note": "Controls snow processes that affect radiation dispatch, storage heat, and near-surface conductance adjustments.",
+            "note": (
+                "Snow processes can affect net radiation and storage heat. "
+                "Snow cover reduces the vegetated area that contributes to "
+                "surface conductance."
+            ),
         },
     )
     stebbs: StebbsPhysics = Field(

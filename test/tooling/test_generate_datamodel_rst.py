@@ -608,6 +608,29 @@ def _option_blocks(page: str) -> dict[str, str]:
     }
 
 
+def test_snow_cover_links_directly_to_surface_conductance(generated_reference) -> None:
+    """Show snow cover and air temperature as separate inputs to conductance."""
+    output_dir, _ = generated_reference
+    page = (output_dir / "modelphysics.rst").read_text(encoding="utf-8")
+    blocks = _option_blocks(page)
+
+    def links(field: str, direction: str) -> str:
+        section = blocks[field].partition(".. admonition:: Method Interactions")[2]
+        _, label, targets = section.partition(f"**{direction}:**")
+        assert label, (field, direction)
+        return targets.splitlines()[0]
+
+    consumers = links("snow_use", "Provides to")
+    providers = links("surface_conductance", "Depends on")
+
+    for field in ("net_radiation", "storage_heat", "surface_conductance"):
+        assert f":ref:`{field} <{field}>`" in consumers
+    assert "roughness_sublayer_level" not in consumers
+    assert ":ref:`snow_use <snow_use>`" in providers
+    assert ":ref:`roughness_sublayer_level <roughness_sublayer_level>`" in providers
+    assert "snow_use" not in links("roughness_sublayer_level", "Depends on")
+
+
 def test_every_parameter_entry_states_its_status(generated_reference) -> None:
     """Each parameter carries exactly one status; nested groups link instead."""
     # ARRANGE

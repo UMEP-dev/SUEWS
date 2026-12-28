@@ -129,6 +129,7 @@ from .surface import (
     _OPEN_GROUND,
     _water_distribution_fields,
     building_radiation_provides_to,
+    crowns_as_given,
     ohm_provides_to,
     paved_radiation_provides_to,
     SurfaceType,
@@ -1295,13 +1296,7 @@ class EvetrProperties(VegetatedSurfaceProperties):  # TODO: Move waterdist VWD h
                 is_in(FRONTAL_AREA_INDEX, "observed"),
             ]),
             "provides_to": [
-                goes_into(
-                    "frontal_area_index",
-                    when=read_when([
-                        is_in(FRONTAL_AREA_INDEX, "observed"),
-                        gt(".sfr", 0.0),
-                    ]),
-                )
+                goes_into("frontal_area_index", when=read_when(crowns_as_given()))
             ],
         },
     )
@@ -1414,13 +1409,7 @@ class DectrProperties(VegetatedSurfaceProperties):
                 is_in(FRONTAL_AREA_INDEX, "observed"),
             ]),
             "provides_to": [
-                goes_into(
-                    "frontal_area_index",
-                    when=read_when([
-                        is_in(FRONTAL_AREA_INDEX, "observed"),
-                        gt(".sfr", 0.0),
-                    ]),
-                )
+                goes_into("frontal_area_index", when=read_when(crowns_as_given()))
             ],
         },
     )

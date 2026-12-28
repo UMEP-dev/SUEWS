@@ -336,6 +336,18 @@ _OPEN_GROUND = ("paved", "grass", "bsoil", "water")
 _COVERED_GROUND = ("bldgs", "evetr", "dectr")
 
 
+def crowns_as_given() -> list[dict]:
+    """Atoms: the kernel takes the frontal area index given for the trees.
+
+    It does if anything stands on the site, and takes the porosity of the crowns off,
+    for trees without area too. The sum over the site leaves those out.
+    """
+    return [
+        is_in(FRONTAL_AREA_INDEX, "observed"),
+        gt([land_cover_sfr(surface) for surface in _COVERED_GROUND], 0.0),
+    ]
+
+
 def covered_ground(surface: str) -> dict:
     """Condition: *surface* counts in the mean that SPARTACUS takes for the ground.
 
@@ -1914,7 +1926,8 @@ class BldgsProperties(
                         gt(".sfr", 0.0),
                     ]),
                 ),
-                goes_into("net_radiation.spartacus", when=surface_present()),
+                # For the air temperature of the canopy, without a look at the area.
+                goes_into("net_radiation.spartacus"),
             ],
         },
     )  # We need to check if there is a building - and then this has to be greather than 0, accordingly.

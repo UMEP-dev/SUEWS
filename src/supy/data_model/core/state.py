@@ -52,7 +52,12 @@ from .read_when import (
     own_surface_present,
     read_when,
 )
-from .surface import _NO_AREA, LUP_NOT_FROM_TSFC, covered_ground
+from .surface import (
+    _NO_AREA,
+    LUP_NOT_FROM_TSFC,
+    covered_ground,
+    crowns_as_given,
+)
 from .value_use import ValueUse, at_least, filled, started
 from ..._env import logger_supy
 from ...constants import C2K
@@ -774,7 +779,8 @@ def _surface_heat_provides_to(surface: str) -> dict[str, list[dict]]:
     Without SPARTACUS, EHC joins the surfaces that have an area into one slab. With
     it, EHC solves every surface but the buildings, for which the layers of the roofs
     and walls stand. The implicit coupling finds the lower boundary itself. The
-    energy balance is closed for a surface without area too.
+    energy balance is closed for a surface without area too, except by the implicit
+    coupling, which leaves its temperature as it was.
     """
     present = gt(land_cover_sfr(surface), 0.0)
     explicit = is_in(EHC_SURFACE_COUPLING, "explicit")
@@ -806,7 +812,14 @@ def _surface_heat_provides_to(surface: str) -> dict[str, list[dict]]:
         ],
         "tin": [goes_into("storage_heat.ehc", when=read_when(*slab_explicit))],
         "tsfc": [
-            goes_into("energy_balance.surface_temperature"),
+            goes_into(
+                "energy_balance.surface_temperature",
+                when=read_when(
+                    not_in(STORAGE_HEAT, "ehc"),
+                    is_in(EHC_SURFACE_COUPLING, "explicit"),
+                    present,
+                ),
+            ),
             goes_into(
                 "net_radiation.narp",
                 when=read_when([
@@ -820,6 +833,11 @@ def _surface_heat_provides_to(surface: str) -> dict[str, list[dict]]:
             ),
             goes_into("storage_heat.ehc", when=read_when(*slab_explicit)),
             goes_into("storage_heat.ehc.implicit", when=read_when(*linearised)),
+            # The bridge also asks for it for the radiation; without EHC the first
+            # entry holds anyway.
+            demanded_for(
+                "input.starting_values", when=read_when(is_in(STORAGE_HEAT, "ehc"))
+            ),
         ],
     }
 
@@ -1199,7 +1217,12 @@ class InitialStateDectr(InitialStateVeg):
             "provides_to": [
                 goes_into("vegetation_state"),
                 goes_into("roughness_length_momentum", when=own_surface_present()),
-                goes_into("frontal_area_index", when=own_surface_present()),
+                goes_into(
+                    "frontal_area_index",
+                    when=read_when(
+                        gt(land_cover_sfr("{surface}"), 0.0), crowns_as_given()
+                    ),
+                ),
             ],
         },
         default=0.2,

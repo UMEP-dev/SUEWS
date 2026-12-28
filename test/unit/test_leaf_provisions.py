@@ -293,6 +293,16 @@ def test_the_derived_conditions_differ_from_the_shipped_ones_only_where_known():
         # The frontal area index is given or modelled.
         ("bldgs.faibldg", {FRONTAL_AREA_INDEX: "observed", "bldgs": 0.4}, True),
         ("bldgs.faibldg", {FRONTAL_AREA_INDEX: "modelled", "bldgs": 0.4}, False),
+        # The value given for trees loses the porosity of the crowns, absent or not.
+        ("evetr.fai_evergreen_tree", {FRONTAL_AREA_INDEX: "observed"}, False),
+        (
+            "evetr.fai_evergreen_tree",
+            {FRONTAL_AREA_INDEX: "observed", "bldgs": 0.4},
+            True,
+        ),
+        # SPARTACUS takes the air temperature at half the building height.
+        ("bldgs.bldgh", {NET_RADIATION: "ldown_air"}, False),
+        ("bldgs.bldgh", {NET_RADIATION: "ldown_ss_air"}, True),
         # Absent plants decide whose enhanced pair the general Bellucco method takes.
         ("dectr.alpha_bio_co2", {EMISSIONS: GENERAL, "grass": 0.2}, True),
         ("dectr.alpha_bio_co2", {EMISSIONS: GENERAL, "evetr": 0.2}, False),

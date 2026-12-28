@@ -190,6 +190,7 @@ class RSTGenerator:
             "roughness_length_momentum",
             "roughness_length_heat",
             "stability",
+            "soil_moisture",
             "roughness_sublayer",
             "roughness_sublayer_level",
             "surface_conductance",

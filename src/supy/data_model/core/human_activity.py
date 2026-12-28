@@ -616,11 +616,11 @@ def _hourly_profile_from_df_state_inactive_aware(
     )
 
 
-def _modelled_irrigation_read_when() -> dict:
+def _modelled_irrigation_read_when(*, daywat: str = ".daywat") -> dict:
     """Read condition of the irrigation settings: modelled water use, some day on."""
     return read_when(
         *(
-            [is_in(WATER_USE, "modelled"), is_in(f".daywat.{day}", 1.0)]
+            [is_in(WATER_USE, "modelled"), is_in(f"{daywat}.{day}", 1.0)]
             for day in IRRIGATION_WEEKDAYS
         )
     )

@@ -851,6 +851,29 @@ def test_declarations_give_the_answer_the_source_gives(path, edits, read):
     assert graph.is_read(config, path) is read
 
 
+@pytest.mark.parametrize(
+    ("water_use", "sunday", "expected"),
+    [("modelled", 1.0, True), ("observed", 1.0, False), ("modelled", None, None)],
+)
+def test_irrigation_coefficients_follow_their_own_site(water_use, sunday, expected):
+    config = _baseline()
+    config["model"]["physics"]["water_use"] = water_use
+    other = deepcopy(config["sites"][0])
+    other.update(name="other", gridiv=2)
+    config["sites"].append(other)
+    for path, value in _balanced(evetr=0.0, dectr=0.0, grass=0.0).items():
+        _set(config, path, value)
+    _set(config, "sites.0.properties.irrigation.daywat.sunday", sunday)
+
+    graph = compile_activation_graph()
+    for index, needed in enumerate((expected, False)):
+        for surface in ("evetr", "dectr", "grass"):
+            for field in ("ie_a", "ie_m"):
+                path = f"sites[{index}].properties.land_cover.{surface}.{field}"
+                assert graph.is_read(config, path) is needed, path
+                assert graph.is_required(config, path) is needed, path
+
+
 # Declared over-inclusions: settings the model accepts where the declaration
 # says read but the model source does not read the field, because the source
 # decides on a value the condition vocabulary (switches and site data) cannot

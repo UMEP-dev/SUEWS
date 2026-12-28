@@ -136,6 +136,7 @@ from .human_activity import (
     _IRRIGATION_MODELLED_CONTEXT,
     _hourly_profile_from_df_state_inactive_aware,
     _hourly_profile_to_df_state_cols,
+    _modelled_irrigation_read_when,
 )
 from .hydro import (
     WaterDistribution,
@@ -928,6 +929,18 @@ def _bioco2_extra(unit: str, display_name: str, *alternatives: str) -> dict:
     }
 
 
+def _irrigation_coefficient_extra(display_name: str) -> dict:
+    # Each surface supplies a term of a site-wide polynomial even at zero area.
+    return {
+        "unit": "1",
+        "display_name": display_name,
+        "read_when": _modelled_irrigation_read_when(
+            daywat="sites.*.properties.irrigation.daywat"
+        ),
+        "required_when": always(),
+    }
+
+
 class VegetatedSurfaceProperties(SurfaceProperties):
     alb_min: FlexibleRefValue(float) = Field(
         ge=0,
@@ -1010,18 +1023,12 @@ class VegetatedSurfaceProperties(SurfaceProperties):
     ie_a: FlexibleRefValue(float) = Field(
         default=0.5,
         description="Irrigation efficiency coefficient-automatic",
-        json_schema_extra={
-            "unit": "1",
-            "display_name": "Automatic Irrigation Coefficient",
-        },
+        json_schema_extra=_irrigation_coefficient_extra("Automatic Irrigation Coefficient"),
     )
     ie_m: FlexibleRefValue(float) = Field(
         default=0.6,
         description="Irrigation efficiency coefficient-manual",
-        json_schema_extra={
-            "unit": "1",
-            "display_name": "Manual Irrigation Coefficient",
-        },
+        json_schema_extra=_irrigation_coefficient_extra("Manual Irrigation Coefficient"),
     )
 
     ref: Optional[Reference] = None

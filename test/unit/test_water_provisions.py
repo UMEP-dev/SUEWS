@@ -350,6 +350,26 @@ def test_the_deficit_is_printed_also_without_an_area(surface, options, taken):
     assert _takes("soil_moisture", surface, "soil_store_capacity", **options) is taken
 
 
+def test_what_the_snow_output_prints_needs_no_area():
+    """The kernel prints these for all seven surfaces (``SUEWS_cal_snow``)."""
+    graph = compile_activation_graph()
+    printed = {
+        "state": "snow.water_balance",
+        "snowwater": "snow.water_balance",
+        "snowfrac": "net_radiation.narp",
+        "icefrac": "net_radiation.narp",
+    }
+    for surface in SURFACES:
+        for name, process in printed.items():
+            [edge] = [
+                edge
+                for edge in graph.provides_to(f"{STATES}{surface}.{name}")
+                if edge.target == process and edge.kind == "value"
+            ]
+            tested = {p for way in edge.condition for atom in way for p in atom.paths}
+            assert not any(path.endswith(".sfr") for path in tested), edge
+
+
 def test_a_missing_entry_is_noticed(changed):
     entries = SurfaceProperties.model_fields["wet_threshold"].json_schema_extra[
         "provides_to"

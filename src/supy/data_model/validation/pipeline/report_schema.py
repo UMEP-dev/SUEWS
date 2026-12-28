@@ -991,15 +991,37 @@ def drop_findings_within(phases: Sequence[PhaseReport], places: Iterable[str]) -
         path = path.encode("ascii", "backslashreplace").decode("ascii")
         return _BRACKET_INDEX_RE.sub(r".\1", canonical_switch_path(path)).split(".")
 
-    reported = [steps(place) for place in places]
+    reported = {place: steps(place) for place in places}
     if not reported:
         return
+    # For a refused selector the entry error names the authored leaf, e.g.
+    # emissions.heat.value. Later checks see the whole switch as unavailable.
+    owners = {
+        switch: issue
+        for phase in phases
+        for issue in phase.issues
+        if is_invalid_field_finding(issue)
+        for switch in issue._covered_switches
+        if switch in reported
+    }
 
     def is_reported(issue: Issue) -> bool:
         path = public_yaml_path(issue.yaml_path, site_index=issue.site_index, rooted=issue._rooted)
         if not path or issue.rule_id in _WRITTEN_PATH_RULES:
             return False
-        return any(steps(path)[: len(place)] == place for place in reported)
+        parts = steps(path)
+        for switch, place in reported.items():
+            if parts[: len(place)] != place:
+                continue
+            owner = owners.get(switch)
+            if owner is issue:
+                return False
+            if owner and issue.severity == SEVERITY_ERROR:
+                # Keep the attribution without inheriting advice for a null.
+                rules = {issue.rule_id, *issue.also_reported_by, *owner.also_reported_by}
+                owner.also_reported_by = tuple(sorted(rules - {None, owner.rule_id}))
+            return True
+        return False
 
     for phase_rep in phases:
         kept: list[Issue] = []

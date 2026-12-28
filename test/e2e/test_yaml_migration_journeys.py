@@ -166,6 +166,90 @@ Path('site.yml').write_bytes(resource.read_bytes())
     return source, document
 
 
+@pytest.mark.parametrize(
+    "command,refused",
+    [
+        ("suews inspect site.yml", False),
+        ("suews inspect site.yml", True),
+        ("suews convert -i site.yml -o new.yml", True),
+        (
+            "suews convert -i site.yml -o new.yml --forcing old.txt "
+            "--forcing-output new.txt --manifest manifest.json",
+            True,
+        ),
+    ],
+    ids=["inspect", "inspect-refused", "convert-refused", "forcing-refused"],
+)
+def test_json_keeps_a_legacy_choice_once(
+    journey, migration_workspace, installed_sample, command, refused
+):
+    source, document = installed_sample
+    document["schema_version"] = "2026.6.dev32"
+    document["model"]["physics"]["emissions"] = True
+    if refused:
+        document["sites"][0]["name"] = 5  # Refused by the model after migration.
+    _write(source, document)
+    if "--forcing" in command:
+        (migration_workspace / "old.txt").write_text(
+            "iy id it imin sm\n2012 1 0 5 -999\n", encoding="utf-8"
+        )
+    before = journey.snapshot(migration_workspace)
+
+    result = _run(journey, migration_workspace, command, "--format", "json")
+
+    assert result.returncode == (1 if refused else 0), result.stdout + result.stderr
+    envelope = json.loads(result.stdout)
+    assert envelope["status"] == ("error" if refused else "warning")
+    choice = "model.physics.emissions: true became {heat: L11}"
+    (notice,) = [message for message in envelope["warnings"] if choice in message]
+    if "inspect" in command:
+        assert "2026.6.dev32" in notice and "converted in memory" in notice
+    assert result.stdout.count(choice) == 1
+    assert choice not in result.stderr
+    if refused:
+        assert ".name" in envelope["errors"][0]["message"]
+    else:
+        assert envelope["data"]["physics"]["emissions"]["selected"] == "L11"
+    assert journey.snapshot(migration_workspace) == before
+
+
+def test_inspect_older_sample_without_a_choice_keeps_success(
+    journey, migration_workspace, installed_sample
+):
+    source, document = installed_sample
+    document["schema_version"] = "2026.6.dev32"
+    _write(source, document)
+    result = _run(journey, migration_workspace, "suews inspect site.yml --format json")
+    assert _envelope(result)["status"] == "success"
+
+
+def test_validation_explains_skipped_checks_separately(
+    journey, migration_workspace, installed_sample
+):
+    source, document = installed_sample
+    document["schema_version"] = "2026.6.dev33"
+    document["model"]["physics"]["emissions"] = True
+    document["model"]["control"] = []
+    _write(source, document)
+
+    result = _run(
+        journey, migration_workspace, VALIDATE.format(source.name),
+        "--mode", "public", "--forcing", "off", "--science-fixes", "suggest",
+    )
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    envelope = json.loads(result.stdout)
+    assert envelope["status"] == "error"
+    flag, stopped = sorted(envelope["errors"], key=lambda error: error["rule_id"])
+    assert flag["issue_code"] == "scheme.unknown_name"
+    assert flag["yaml_path"] == "model.physics.emissions"
+    assert "true" in flag["message"] and "not run" not in flag["message"]
+    assert stopped["issue_code"] == "document.normalisation_failed"
+    assert "not run" in stopped["message"]
+    assert "model.control must be a mapping" in stopped["message"]
+    assert "convert" not in flag["message"] + stopped["message"]
+
+
 @pytest.fixture
 def normalised_current(journey, migration_workspace, installed_sample):
     """Obtain a true no-op input through the first public, same-schema migration.

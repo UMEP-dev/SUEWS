@@ -363,6 +363,58 @@ def _legacy_copy(tmp_path, method=1, edit=None):
     return [source, FIXTURES / f"legacy_method{method}.txt", *outputs]
 
 
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_boolean_soil_selector_records_the_volumetric_choice(tmp_path, wrapped):
+    ref = {"desc": "sensor survey"}
+
+    def select(raw):
+        raw["model"]["physics"]["soil_moisture_deficit"] = (
+            {"value": True, "ref": ref} if wrapped else True
+        )
+
+    args = _legacy_copy(tmp_path, edit=select)
+    with pytest.raises(YamlUpgradeError, match="converted together"):
+        upgrade_yaml(args[0], args[2])
+    assert not args[2].exists()
+    report = upgrade_soil_observation(*args, layer_top=0, layer_depth=0.2)
+
+    manifest = json.loads(args[4].read_text(encoding="utf-8"))
+    assert manifest["original_method"] is True
+    assert type(manifest["resolved_method"]) is int
+    assert manifest["resolved_method"] == 1
+    assert manifest["source_unit"] == "m3 m-3"
+    (notice,) = [
+        m for m in report["warnings"] if "model.physics.soil_moisture_deficit" in m
+    ]
+    assert all(word in notice for word in ("true", "observed", "volumetric", "m3 m-3"))
+    assert notice in manifest["warnings"]
+    physics = yaml.safe_load(args[2].read_text(encoding="utf-8"))["model"]["physics"]
+    expected = {"value": "observed", "ref": ref} if wrapped else "observed"
+    assert physics["soil_moisture"] == expected
+
+
+@pytest.mark.parametrize("out_format", ["text", "json"])
+def test_modelled_boolean_needs_no_forcing_and_reports_the_choice(
+    tmp_path, cli_runner, out_format
+):
+    def select(raw):
+        raw["model"]["physics"]["soil_moisture_deficit"] = False
+
+    source, *_ = _legacy_copy(tmp_path, edit=select)
+    result = cli_runner.invoke(cli, ["migrate", str(source), "--format", out_format])
+    assert result.exit_code == 0, result.output
+    messages = (
+        json.loads(result.stdout)["warnings"]
+        if out_format == "json"
+        else result.stderr.splitlines()
+    )
+    (notice,) = [m for m in messages if "model.physics.soil_moisture_deficit" in m]
+    assert "false" in notice and "modelled" in notice
+    target = source.with_suffix(".migrated.yml")
+    physics = yaml.safe_load(target.read_text(encoding="utf-8"))["model"]["physics"]
+    assert physics["soil_moisture"] == "modelled"
+
+
 def test_missing_field_capacity_is_a_plain_message(tmp_path):
     def drop(raw):
         for name in ("paved", "grass"):

@@ -398,8 +398,8 @@ def test_native_python_callers_reject_invalid_selectors_before_output(
     )
     invalid_payload = _dump_yaml(invalid)
     if bad_value is True:
-        # Read as code 1, which is refused with the name to write (gh#2914).
-        pattern = rf"[\s\S]*model\.physics\.{selector}: true -> "
+        # A boolean cannot select code 1 (gh#3094).
+        pattern = rf"[\s\S]*model\.physics\.{selector}: .*boolean.*true.*Allowed forms"
     else:
         pattern = rf"`model\.physics\.{selector}`"
 
@@ -498,8 +498,9 @@ def test_standalone_engine_rejects_invalid_selectors_without_writing_output(
 
     assert result.returncode != 0
     if raw_snippet == "true":
-        # Read as code 1, which is refused with the name to write (gh#2914).
-        assert f"model.physics.{selector}: true -> " in result.stderr
+        assert f"model.physics.{selector}:" in result.stderr
+        assert "boolean" in result.stderr and "true" in result.stderr
+        assert "Allowed forms" in result.stderr and "suews convert" not in result.stderr
     else:
         assert f"`model.physics.{selector}`" in result.stderr
     assert "suews run" in result.stderr

@@ -426,7 +426,7 @@ SAME = (
         ("constant", ()),
         (3.25, ()),
         (True, OPTIONS),
-        ({"value": True}, OPTIONS),
+        ({"value": True}, ("capacitance.value", "setpoint.value")),
         (1, OPTIONS + SAME),
         ([], OPTIONS + SAME),
         (float("nan"), OPTIONS + SAME),

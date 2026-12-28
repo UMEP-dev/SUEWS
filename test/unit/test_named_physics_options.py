@@ -9,13 +9,17 @@ construction still hold the codes.
 
 import copy
 from importlib.resources import files
+import json
+import logging
 from pathlib import Path
 import re
 
+from click.testing import CliRunner
 import jsonschema
 import pytest
 import yaml
 
+from supy.cmd.suews_cli import cli
 from supy.data_model.configuration.migration import SchemaMigrator
 from supy.data_model.configuration.publisher import generate_json_schema
 from supy.data_model.configuration.version import (
@@ -32,6 +36,7 @@ import supy.data_model.core.physics_written as written
 from supy.data_model.validation import validate_config
 from supy.suews_sim import SUEWSSimulation
 from supy.util.converter.yaml_upgrade import (
+    YamlUpgradeError,
     to_current_schema,
     upgrade_yaml,
 )
@@ -211,6 +216,25 @@ def test_schema_migrate_names_the_codes_of_a_current_file(sample):
     _set(sample, "stability", 4)
     migrated = SchemaMigrator().migrate(sample, to_version=CURRENT_SCHEMA_VERSION)
     assert migrated["model"]["physics"]["stability"] == "BH71"
+
+
+@pytest.mark.parametrize("source", ["2026.6.dev33", "2026.6.dev34"])
+def test_dev34_remains_a_migration_target(source):
+    document = _document("stability", {"value": 4, "ref": REF}, source)
+    with pytest.warns(UserWarning, match=r"2026\.6\.dev34.*older"):
+        migrated = SchemaMigrator().migrate(document, to_version="2026.6.dev34")
+    assert migrated["schema_version"] == "2026.6.dev34"
+    assert migrated["model"]["physics"]["stability"] == {"value": "BH71", "ref": REF}
+
+
+def test_dev34_numeric_setpoint_converts_on_load(sample):
+    sample["schema_version"] = "2026.6.dev34"
+    sample["model"]["physics"]["stebbs"].update(enabled=True, setpoint=1)
+
+    migrated = SchemaMigrator().migrate(sample)
+    assert migrated["schema_version"] == CURRENT_SCHEMA_VERSION
+    assert migrated["model"]["physics"]["stebbs"]["setpoint"] == "dependent"
+    assert _code(SUEWSConfig.from_dict(sample).model.physics, "setpoint") == 1
 
 
 @pytest.mark.parametrize(
@@ -408,8 +432,14 @@ def test_validate_reports_each_code(sample):
         ("snow", True, False),
         ("snow", False, False),
         ("same_albedo_wall", False, False),
+        ("same_albedo_roof", True, False),
+        ("same_emissivity_wall", True, False),
+        ("same_emissivity_roof", False, False),
         ("control_ehc_stability", False, False),
         ("control_ehc_stability", True, True),
+        ("capacitance", False, True),
+        ("setpoint", True, True),
+        ("roughness_length_heat", False, True),
         ("water_use", True, True),
         ("soil_moisture", False, True),
     ],
@@ -417,12 +447,405 @@ def test_validate_reports_each_code(sample):
 def test_boolean_is_read_only_where_it_is_the_options_own_state(
     field, value, refused
 ):
-    """YAML reads an unquoted ``off`` as false; elsewhere it stands for a code."""
+    """A method choice is refused even if its number would have no name."""
     block = {field: value}
     if field in STEBBS_PHYSICS_ENUM_FIELDS:
         block = {"stebbs": block}
-    found = written.find_numeric_option_codes({"model": {"physics": block}})
-    assert bool(found) is refused
+    document = {"model": {"physics": block}}
+    assert not written.find_numeric_option_codes(document)
+    if refused:
+        with pytest.raises(ValueError, match="boolean") as exc:
+            written.refuse_boolean_options(document)
+        assert field in str(exc.value) and str(value).lower() in str(exc.value)
+        assert "convert" not in str(exc.value)
+    else:
+        written.refuse_boolean_options(document)
+
+
+@pytest.mark.parametrize("label", ["2026.6.dev34", CURRENT_SCHEMA_VERSION])
+@pytest.mark.parametrize(("field", "flag"), [("setpoint", True), ("capacitance", False)])
+def test_active_stebbs_refuses_boolean_methods(sample, label, field, flag):
+    sample["schema_version"] = label
+    sample["model"]["physics"]["stebbs"]["enabled"] = True
+    _set(sample, field, flag)
+
+    path = rf"model\.physics\.stebbs\.{field}.*boolean"
+    with pytest.raises(ValueError, match=path):
+        SUEWSConfig.from_dict(sample)
+    with pytest.raises(YamlUpgradeError, match=path):
+        SchemaMigrator().migrate(sample)
+
+
+def test_boolean_is_refused_before_conversion_or_a_partial_update(sample, tmp_path):
+    patch = _document("emissions", {"value": True, "ref": REF}, "2026.6.dev33")
+    sample["schema_version"] = patch["schema_version"]
+    sample["model"]["physics"].update(patch["model"]["physics"])
+    before = copy.deepcopy(sample)
+    source = tmp_path / "boolean.yml"
+    source.write_text(yaml.safe_dump(sample), encoding="utf-8")
+    sim = SUEWSSimulation.from_sample_data()
+    original = sim.config
+    for load in (
+        lambda: SUEWSConfig.from_yaml(str(source)),
+        lambda: SUEWSConfig.from_dict(sample, use_conditional_validation=False),
+        lambda: sim.update_config(patch),
+        lambda: sim.update_config({"model": patch["model"]}),
+    ):
+        with pytest.raises(ValueError, match=r"model\.physics\.emissions\.value") as exc:
+            load()
+        message = str(exc.value)
+        assert all(word in message for word in ("true", "heat: L11", "heat: J11"))
+        assert "convert" not in message and "->" not in message
+    assert sim.config is original and _code(sim.config.model.physics, "emissions") == 2
+    assert sample == before
+
+
+def test_validator_checks_the_retained_option_once(sample):
+    physics = sample["model"]["physics"]
+    physics.update(leaf_area_index=True, laimethod=False)
+    report = validate_config(sample, mode="dev", forcing="off", science_fixes="suggest")
+    (issue,) = [i for i in report.errors if i.code == "scheme.unknown_name"]
+    assert issue.yaml_path == "model.physics.leaf_area_index"
+    assert all(word in issue.message for word in ("true", "modelled", "observed"))
+    assert "convert" not in issue.message and issue.suggested_value is None
+    assert any("laimethod" in i.message for i in report.errors if i is not issue)
+
+
+@pytest.mark.parametrize("label", [CURRENT_SCHEMA_VERSION, "2026.6.dev33"])
+def test_only_current_numeric_codes_need_a_correction_beside_a_boolean(sample, label):
+    sample["schema_version"] = label
+    _set(sample, "storage_heat", {"ohm": {"value": True}})
+    _set(sample, "roughness_length_heat", 1)
+    report = validate_config(sample, mode="dev", forcing="off", science_fixes="suggest")
+    (flag,) = [i for i in report.errors if "boolean" in i.message]
+    assert flag.yaml_path == "model.physics.storage_heat.ohm.value"
+    assert "true" in flag.message and "convert" not in flag.message
+    codes = [i for i in report.errors if i.yaml_path == "model.physics.roughness_length_heat"]
+    if label == CURRENT_SCHEMA_VERSION:
+        (number,) = codes
+        assert "B82" in number.message and "suews convert" in number.message
+    else:
+        assert not codes
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("emissions", {"heat": {"value": False, "ref": {"desc": "survey"}}}),
+        ("kdown_split_method", False),
+    ],
+)
+def test_an_unresolved_legacy_method_keeps_its_original_error(sample, field, value):
+    sample["schema_version"] = "2026.6.dev32"
+    _set(sample, field, value)
+
+    report = validate_config(sample, mode="public", forcing="off", science_fixes="suggest")
+
+    path = f"model.physics.{field}"
+    (error,) = [i for i in report.errors if (i.yaml_path or "").startswith(path)]
+    assert error.yaml_path == path
+    if field == "emissions":
+        assert "emissions.heat" in error.message and "string token" in error.message
+    assert "cannot be a boolean here" not in error.message
+    assert not any(path in i.message and "false became" in i.message for i in report.issues)
+
+
+@pytest.mark.parametrize("source", ["2026.6.dev9", "2026.6.5"])
+def test_boolean_threshold_uses_schema_order_and_release_lineage(source):
+    converted = to_current_schema(_document("roughness_length_heat", True), from_ver=source)
+    assert converted.document["model"]["physics"]["roughness_length_heat"] == "B82"
+    (notice,) = [m for m in converted.advisories if "model.physics.roughness_length_heat" in m]
+    assert "true" in notice and "B82" in notice
+
+
+def test_legacy_flat_stebbs_choice_is_named_after_the_switch_is_folded():
+    source = _document("stebbsmethod", 2, "2026.4")
+    source["model"]["physics"]["setpointmethod"] = {"value": True, "ref": REF}
+    converted = to_current_schema(source)
+    stebbs = converted.document["model"]["physics"]["stebbs"]
+    assert stebbs["setpoint"] == {"value": "dependent", "ref": REF}
+    (notice,) = [m for m in converted.advisories if "model.physics.stebbs.setpoint" in m]
+    assert "true" in notice and "dependent" in notice
+    assert to_current_schema(converted.document).document == converted.document
+
+
+def test_old_boolean_choice_is_disclosed_on_load_and_update(sample, caplog):
+    choices = {"emissions": "{heat: L11}", "roughness_length_heat": "B82"}
+    options = dict.fromkeys(choices, True)
+    patch = {"schema_version": "2026.6.dev32", "model": {"physics": options}}
+    sample["schema_version"] = patch["schema_version"]
+    sample["model"]["physics"].update(options)
+    sim = SUEWSSimulation.from_sample_data()
+    for load in (
+        lambda: SUEWSConfig.from_dict(sample),
+        lambda: sim.update_config(patch).config,
+    ):
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger="SuPy"):
+            config = load()
+        for field, name in choices.items():
+            assert _code(config.model.physics, field) == 1
+            notices = [
+                line
+                for record in caplog.records
+                for line in record.getMessage().splitlines()
+                if f"model.physics.{field}" in line
+            ]
+            (notice,) = notices
+            assert "true" in notice and name in notice
+
+
+def _with_invalid_sites(sample, label, sites):
+    if label is None:
+        sample.pop("schema_version", None)
+    else:
+        sample["schema_version"] = label
+    sample["model"]["physics"].update(emissions=True, roughness_length_heat=True, snow=True)
+    sample["sites"] = sites
+    return sample
+
+
+def _check_choices(notice, label):
+    assert label in notice and "original file" in notice and "sites" in notice
+    assert "suews convert" not in notice
+    assert notice.count("model.physics.emissions: true became {heat: L11}") == 1
+    assert notice.count("model.physics.roughness_length_heat: true became B82") == 1
+    assert "model.physics.snow: true became" not in notice
+
+
+@pytest.mark.parametrize("label", ["2026.6.dev24", "2026.6.dev32"])
+@pytest.mark.parametrize("sites", [17, "invalid", {"gridiv": 1}])
+def test_invalid_sites_do_not_change_legacy_choices(sample, label, sites, tmp_path, caplog):
+    old = _with_invalid_sites(sample, label, sites)
+    before = copy.deepcopy(old)
+    source = tmp_path / "old.yml"
+    text = yaml.safe_dump(old)
+    source.write_text(text, encoding="utf-8")
+
+    converted = to_current_schema(old)
+    assert converted.source_label is None
+    assert converted.document == before
+    assert converted.document["model"] is not old["model"]
+
+    for load, given in ((SUEWSConfig.from_yaml, source), (SUEWSConfig.from_dict, old)):
+        caplog.clear()
+        with (
+            caplog.at_level(logging.WARNING, logger="SuPy"),
+            pytest.raises(ValueError, match=r"sites\s+Input should be a valid list") as caught,
+        ):
+            load(given)
+        assert "boolean" not in str(caught.value)
+        _check_choices(caplog.text, label)
+
+    report = validate_config(source, mode="public", forcing="off", science_fixes="suggest")
+    [issue] = [i for i in report.errors if i.yaml_path == "sites"]
+    assert issue.code == "value.wrong_type"
+    assert not any("boolean" in i.message for i in report.errors)
+    [notice] = [i for i in report.issues if i.rule_id == "schema_converted"]
+    _check_choices(notice.message, label)
+
+    result = CliRunner().invoke(cli, ["inspect", str(source), "--format", "json"])
+    assert result.exit_code == 1, result.output
+    envelope = json.loads(result.stdout)
+    [error] = envelope["errors"]
+    assert "sites" in error["message"] and "valid list" in error["message"]
+    [warning] = envelope["warnings"]
+    _check_choices(warning, label)
+    assert old == before and source.read_text(encoding="utf-8") == text
+
+
+@pytest.mark.parametrize("label", ["2026.6.dev33", "2026.6.dev34", CURRENT_SCHEMA_VERSION, None])
+@pytest.mark.parametrize(
+    ("sites", "site_path"),
+    [(17, "sites"), ("invalid", "sites"), ({"gridiv": 1}, "sites.gridiv")],
+)
+def test_invalid_sites_do_not_hide_boolean_refusals(
+    sample, label, sites, site_path, tmp_path
+):
+    document = _with_invalid_sites(sample, label, sites)
+    source, target = tmp_path / "input.yml", tmp_path / "converted.yml"
+    text = yaml.safe_dump(document)
+    source.write_text(text, encoding="utf-8")
+    methods = {"model.physics.emissions", "model.physics.roughness_length_heat"}
+    for load, given in ((SUEWSConfig.from_yaml, source), (SUEWSConfig.from_dict, document)):
+        with pytest.raises(ValueError, match="boolean") as caught:
+            load(given)
+        assert all(path in str(caught.value) for path in methods)
+    if label is not None:
+        with pytest.raises(YamlUpgradeError, match="boolean"):
+            upgrade_yaml(source, target)
+        assert not target.exists()
+
+    report = validate_config(source, mode="public", forcing="off", science_fixes="suggest")
+    [issue] = [i for i in report.errors if i.yaml_path == site_path]
+    assert issue.rule_id == "site_structure"
+    assert issue.code == "value.wrong_type"
+    flags = [i for i in report.errors if "boolean" in i.message]
+    assert sorted(i.yaml_path for i in flags) == sorted(methods)
+    assert all(i.code == "scheme.unknown_name" and "convert" not in i.message for i in flags)
+    assert not any(i.rule_id == "schema_converted" for i in report.issues)
+    assert source.read_text(encoding="utf-8") == text
+
+
+def test_invalid_sites_update_leaves_the_simulation_unchanged(tmp_path, sample, caplog):
+    simulation = SUEWSSimulation.from_sample_data()
+    original = simulation.config
+    before = original.model_dump()
+    source = tmp_path / "old.yml"
+    old = _with_invalid_sites(sample, "2026.6.dev32", {"gridiv": 1})
+    source.write_text(yaml.safe_dump(old), encoding="utf-8")
+    caplog.clear()
+    with (
+        caplog.at_level(logging.WARNING, logger="SuPy"),
+        pytest.raises(ValueError, match=r"sites\s+Input should be a valid list"),
+    ):
+        simulation.update_config(source)
+    _check_choices(caplog.text, "2026.6.dev32")
+    for label in ("2026.6.dev33", "2026.6.dev34", CURRENT_SCHEMA_VERSION, None):
+        patch = _with_invalid_sites({"model": {"physics": {}}}, label, 17)
+        with pytest.raises(ValueError, match=r"model\.physics\.emissions.*boolean"):
+            simulation.update_config(patch)
+    assert simulation.config is original and simulation.config.model_dump() == before
+
+
+@pytest.mark.parametrize(
+    "flag,setpoint,capacitance",
+    [(True, "dependent", "provided"), (False, "constant", "default")],
+)
+def test_active_legacy_stebbs_choices_reload(
+    sample, tmp_path, cli_runner, flag, setpoint, capacitance
+):
+    sample["schema_version"] = "2026.6.dev32"
+    sample["model"]["physics"]["stebbs"].update(
+        enabled=True, setpoint=flag, capacitance={"value": flag, "ref": REF}
+    )
+    source, target = tmp_path / "old.yml", tmp_path / "new.yml"
+    source.write_text(yaml.safe_dump(sample), encoding="utf-8")
+    result = cli_runner.invoke(
+        cli, ["convert", "-i", str(source), "-o", str(target), "--format", "json"]
+    )
+
+    assert result.exit_code == 0, result.output
+    notices = json.loads(result.stdout)["warnings"]
+    converted = yaml.safe_load(target.read_text(encoding="utf-8"))
+    assert converted["schema_version"] == CURRENT_SCHEMA_VERSION
+    stebbs = converted["model"]["physics"]["stebbs"]
+    assert stebbs["setpoint"] == setpoint
+    assert stebbs["capacitance"] == {"value": capacitance, "ref": REF}
+    loaded = SUEWSConfig.from_yaml(str(target))
+    for field, name in (("setpoint", setpoint), ("capacitance", capacitance)):
+        (notice,) = [m for m in notices if f"model.physics.stebbs.{field}" in m]
+        assert str(flag).lower() in notice and name in notice
+        assert _code(loaded.model.physics, field) == int(flag)
+
+
+def test_legacy_stebbs_update_uses_the_merged_switch(sample, caplog):
+    patch = _document("setpoint", True, "2026.6.dev32")
+    sim = SUEWSSimulation().update_config(sample, auto_load_forcing=False)
+    with pytest.raises(ValueError, match=r"StebbsPhysics\.setpoint cannot be a boolean"):
+        sim.update_config(patch)
+
+    sim.update_config({"model": {"physics": {"stebbs": {"enabled": True}}}})
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="SuPy"):
+        sim.update_config(patch)
+    assert _code(sim.config.model.physics, "setpoint") == 1
+    (notice,) = [
+        line for line in caplog.text.splitlines() if "model.physics.stebbs.setpoint" in line
+    ]
+    assert "true" in notice and "dependent" in notice
+
+
+@pytest.mark.parametrize("command", ["convert", "schema"])
+def test_conversion_uses_the_resolved_source_and_reports_the_choice(
+    command, sample, tmp_path
+):
+    _set(sample, "emissions", True)
+    _set(sample, "roughness_length_heat", True)
+    source = tmp_path / "boolean.yml"
+    source.write_text(yaml.safe_dump(sample), encoding="utf-8")
+    target = source.with_suffix(".migrated.yml")
+    args = (
+        ["convert", "-i", str(source), "-o", str(target)]
+        if command == "convert"
+        else ["schema", "migrate", str(source)]
+    )
+    runner = CliRunner()
+    for override in ([], ["--from", "2026.6.dev33"]):
+        result = runner.invoke(cli, [*args, "--format", "json", *override])
+        assert result.exit_code != 0 and not target.exists()
+        (error,) = json.loads(result.stdout)["errors"]
+        assert all(
+            word in error["message"]
+            for word in (
+                "model.physics.emissions", "true", "heat: L11", "heat: J11",
+                "model.physics.roughness_length_heat", "B82", "K09",
+            )
+        )
+        assert "suews convert" not in error["message"]
+
+    result = runner.invoke(cli, [*args, "--format", "json", "--from", "2026.6.dev32"])
+    assert result.exit_code == 0, result.output
+    warnings = json.loads(result.stdout)["warnings"]
+    (notice,) = [m for m in warnings if "model.physics.emissions" in m]
+    assert "true" in notice and "{heat: L11}" in notice
+    (notice,) = [m for m in warnings if "model.physics.roughness_length_heat" in m]
+    assert "true" in notice and "B82" in notice
+    physics = yaml.safe_load(target.read_text(encoding="utf-8"))["model"]["physics"]
+    assert physics["emissions"] == {"heat": "L11"}
+    assert physics["roughness_length_heat"] == "B82"
+
+
+@pytest.mark.parametrize(
+    ("out_format", "flags"), [("json", []), ("text", []), ("text", ["--quiet"])]
+)
+def test_schema_migrate_identifies_the_source_of_a_legacy_choice(
+    cli_runner, tmp_path, monkeypatch, out_format, flags
+):
+    monkeypatch.chdir(tmp_path)
+    named, legacy = "a/site.yml", "./b/site.yml"
+    for name, value in ((named, {"heat": "J11"}), (legacy, True)):
+        Path(name).parent.mkdir()
+        document = _document("emissions", value, "2026.6.dev32")
+        Path(name).write_text(yaml.safe_dump(document), encoding="utf-8")
+
+    result = cli_runner.invoke(
+        cli, ["schema", *flags, "migrate", "--dry-run", "--format", out_format, named, legacy]
+    )
+
+    assert result.exit_code == 0, result.output
+    if out_format == "json":
+        messages = json.loads(result.stdout)["warnings"]
+        assert "model.physics.emissions" not in result.stderr
+    else:
+        messages = result.stderr.splitlines()
+    (notice,) = [line for line in messages if "model.physics.emissions" in line]
+    assert legacy in notice and named not in notice
+    assert "true" in notice and "{heat: L11}" in notice
+    assert not list(tmp_path.glob("*/*.migrated.yml"))
+
+
+def test_schema_migrate_keeps_earlier_choices_on_refusal(cli_runner, tmp_path, sample):
+    legacy, refused = tmp_path / "old.yml", tmp_path / "current.yml"
+    _set(sample, "emissions", True)
+    for source, label in ((legacy, "2026.6.dev32"), (refused, CURRENT_SCHEMA_VERSION)):
+        sample["schema_version"] = label
+        source.write_text(yaml.safe_dump(sample), encoding="utf-8")
+
+    result = cli_runner.invoke(
+        cli, ["schema", "migrate", "--format", "json", str(legacy), str(refused)]
+    )
+
+    assert result.exit_code == 1
+    envelope = json.loads(result.stdout)
+    (row,) = envelope["data"]["results"]
+    assert row["source_path"] == str(legacy)
+    (notice,) = [m for m in envelope["warnings"] if "model.physics.emissions" in m]
+    assert str(legacy) in notice and "{heat: L11}" in notice
+    (error,) = envelope["errors"]
+    assert error["source_path"] == str(refused) and "boolean" in error["message"]
+    assert legacy.with_suffix(".migrated.yml").exists()
+    assert not refused.with_suffix(".migrated.yml").exists()
 
 
 def test_older_file_with_codes_still_loads(sample):

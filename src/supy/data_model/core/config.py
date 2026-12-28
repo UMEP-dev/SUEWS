@@ -42,6 +42,7 @@ import warnings
 
 from ..configuration import CURRENT_SCHEMA_VERSION
 from ..configuration.frozen_schema import plain_mapping_data
+from ._entry import has_non_list_sites
 from ._yaml_io import (
     GraphError, check_renderable_int_values, copy_admitted_data, detached_copy, load_user_yaml,
 )
@@ -394,6 +395,7 @@ def _conversion_refusal(where: str, config_data: dict, exc: Exception) -> str:
     the coordinated command, instead of the converter's file-oriented wording.
     """
     from ...util.converter.yaml_upgrade import (
+        FIX_SITES_FIRST,
         SOIL_MIGRATION_MESSAGE,
         YamlSpellingClashError,
     )
@@ -410,10 +412,11 @@ def _conversion_refusal(where: str, config_data: dict, exc: Exception) -> str:
     if str(exc) == SOIL_MIGRATION_MESSAGE:
         from ...util._forcing import SOIL_CONVERT_HINT
 
+        advice = FIX_SITES_FIRST if has_non_list_sites(config_data) else SOIL_CONVERT_HINT
         return (
             f"{where} is labelled schema {label} and uses legacy observed soil "
             "moisture, which is converted together with its xsmd forcing, not on "
-            f"load. {SOIL_CONVERT_HINT}"
+            f"load. {advice}"
         )
     return f"{where}: {exc}"
 
@@ -447,8 +450,24 @@ def _convert_ranked_to_current(config_data, where):
     return _convert_mapping(config_data, where, _to_current_schema_unchecked)
 
 
-def _convert_mapping(config_data, where, convert):
-    from ...util.converter.yaml_upgrade import YamlUpgradeError  # ruff: ignore[import-outside-top-level]
+_CHOICE_NOTICES: ContextVar[list[str] | None] = ContextVar("_CHOICE_NOTICES", default=None)
+
+
+@contextmanager
+def _capture_choice_notices(notices: list[str]):
+    """Keep legacy choices for a JSON command even if a later check fails."""
+    token = _CHOICE_NOTICES.set(notices)
+    try:
+        yield
+    finally:
+        _CHOICE_NOTICES.reset(token)
+
+
+def _convert_mapping(config_data, where, convert, *, choice_notices=None):
+    from ...util.converter.yaml_upgrade import (  # ruff: ignore[import-outside-top-level]
+        FIX_SITES_FIRST,
+        YamlUpgradeError,
+    )
 
     if not isinstance(config_data, Mapping):
         return config_data, None, None
@@ -463,12 +482,19 @@ def _convert_mapping(config_data, where, convert):
     if result.source_label is None:
         return result.document, None, None
 
+    advice = (
+        FIX_SITES_FIRST
+        if has_non_list_sites(result.document)
+        else "Run `suews convert` to save the converted file."
+    )
     notice = (
         f"{where} is labelled schema {result.source_label}; converted in memory "
-        f"to {CURRENT_SCHEMA_VERSION}. Run `suews convert` to save the converted file."
+        f"to {CURRENT_SCHEMA_VERSION}. {advice}"
     )
     if result.advisories:
         notice += "\n  " + "\n  ".join(result.advisories)
+    if choice_notices is not None and result.has_choices:
+        choice_notices.append(notice)
     return result.document, result.source_label, notice
 
 
@@ -479,11 +505,15 @@ def _mapping_to_current_schema(config_data: Any, yaml_path: Optional[str]) -> An
     converted mapping keeps the label it had in a private key, so a later
     refusal can name it.
     """
-    from ...util.converter.yaml_upgrade import to_current_schema  # ruff: ignore[import-outside-top-level]
+    from ...util.converter.yaml_upgrade import _convert_with_original  # ruff: ignore[import-outside-top-level]
 
     check_renderable_int_values(config_data)
+    # Keep converted choices for diagnostics even when sites could not migrate.
     converted, source_label, notice = _convert_mapping(
-        config_data, yaml_path or "configuration", to_current_schema
+        config_data,
+        yaml_path or "configuration",
+        lambda data: _convert_with_original(data)[1],
+        choice_notices=_CHOICE_NOTICES.get(),
     )
     if source_label is None:
         return converted
@@ -4750,11 +4780,7 @@ class SUEWSConfig(DataModelBase):
         # label is converted first, whichever route the mapping came by.
         config_data = detached_copy(config_data)
         if _entry_prepared:
-            # Conversion deliberately leaves an older label on malformed sites.
-            # Let Pydantic report the original list_type error in that case.
-            sites = config_data.get("sites")
-            if sites is None or isinstance(sites, list):
-                _check_snapshot_label(config_data.get("schema_version"))
+            _check_snapshot_label(config_data.get("schema_version"))
         else:
             config_data = _mapping_to_current_schema(
                 config_data,
@@ -4916,7 +4942,16 @@ class SUEWSConfig(DataModelBase):
             soil_physics = ModelPhysics.model_validate({
                 key: raw_physics[key] for key in soil_keys if key in raw_physics
             })
-            if int(_unwrap_value(soil_physics.soil_moisture)) == 1:
+            observed_soil = int(_unwrap_value(soil_physics.soil_moisture)) == 1
+            # Neither the soil checks nor site migrations can visit a non-list.
+            if has_non_list_sites(config_data) and (
+                observed_soil or "_source_schema_version" in config_data
+            ):
+                raise ValueError(
+                    "sites\n  Input should be a valid list "
+                    f"(got {type(config_data['sites']).__name__})"
+                )
+            if observed_soil:
                 soil_sites = []
                 for raw_site in config_data.get("sites", []):
                     props = raw_site.get("properties", {})

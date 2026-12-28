@@ -1,4 +1,4 @@
-//! Refusal of numeric physics option codes (gh#2914).
+//! Refusal of numeric physics codes and boolean method choices (gh#2914, gh#3094).
 //!
 //! A configuration names its physics options. The Python loader refuses a
 //! numeric code and says which name to write; this module does the same for a
@@ -37,9 +37,9 @@ struct PhysicsOption {
     valid_names: String,
     /// Family tags whose wrapped `{value: N}` is read, with their codes.
     families: BTreeMap<String, Vec<i64>>,
-    /// Booleans that are not codes for this option.
-    booleans: Vec<bool>,
-    /// Those of them that are its own off or on state.
+    /// The loader's list of choices when a boolean cannot select a method.
+    boolean_alternatives: String,
+    /// The option's own off or on states.
     own_states: Vec<bool>,
 }
 
@@ -130,6 +130,12 @@ pub(crate) fn own_state_code(field: &str, flag: bool) -> Option<i32> {
         .then(|| i32::from(flag))
 }
 
+#[derive(Default)]
+struct Refusals {
+    booleans: Vec<String>,
+    numbers: Vec<NumericCode>,
+}
+
 struct NumericCode {
     path: String,
     key: String,
@@ -159,22 +165,39 @@ fn find_in_option(
     key: &str,
     entry: &Value,
     option: &PhysicsOption,
-    found: &mut Vec<NumericCode>,
+    found: &mut Refusals,
 ) {
     let family = option.families.iter().find_map(|(tag, codes)| {
         let inner = entry.get(tag.as_str())?;
         inner.get("value").map(|value| (tag, codes, value))
     });
+    // A wrapped heat choice is a method even though heat is not a family tag.
+    // Leave bare {heat: true} to the existing token check.
+    let heat = entry.get("heat").and_then(|v| v.get("value"));
     let (place, value) = match (family, entry) {
+        _ if option.field == "emissions" && heat.is_some_and(Value::is_bool) => {
+            (".heat".to_string(), heat)
+        }
         (Some((tag, _, value)), _) => (format!(".{tag}"), Some(value)),
         (None, Value::Mapping(map)) => (String::new(), map.get("value")),
         (None, scalar) => (String::new(), Some(scalar)),
     };
-    let own_state = matches!(value, Some(Value::Bool(flag)) if option.booleans.contains(flag));
-    if let Some((code, shown)) = value.filter(|_| !own_state).and_then(as_code) {
+    if let Some(Value::Bool(flag)) = value {
+        if !option.own_states.contains(flag) {
+            let suffix = if matches!(entry, Value::Mapping(_)) {
+                ".value"
+            } else {
+                ""
+            };
+            found.booleans.push(format!(
+                "{path}.{key}{place}{suffix}: {key} cannot be a boolean here (got {flag}). {}.",
+                option.boolean_alternatives
+            ));
+        }
+    } else if let Some((code, shown)) = value.and_then(as_code) {
         let in_family = family.is_none_or(|(_, codes, _)| codes.contains(&code));
         if let Some(form) = option.forms.get(&code).filter(|_| in_family) {
-            found.push(NumericCode {
+            found.numbers.push(NumericCode {
                 path: format!("{path}.{key}{place}"),
                 key: key.to_string(),
                 shown,
@@ -218,7 +241,7 @@ fn find_in_option(
             None => as_code(choice),
         };
         if let Some((code @ (0 | 1), shown)) = code {
-            found.push(NumericCode {
+            found.numbers.push(NumericCode {
                 path: format!("{path}.{key}{place}.{qf_key}"),
                 key: "include_qf".to_string(),
                 shown,
@@ -228,12 +251,7 @@ fn find_in_option(
     }
 }
 
-fn find_in_block(
-    path: &str,
-    block: &Mapping,
-    options: &[PhysicsOption],
-    found: &mut Vec<NumericCode>,
-) {
+fn find_in_block(path: &str, block: &Mapping, options: &[PhysicsOption], found: &mut Refusals) {
     for option in options {
         // The engine still reads older key spellings, so it refuses a code
         // under those as well.
@@ -278,10 +296,9 @@ fn names_a_schema(root: &Value) -> bool {
     }
 }
 
-/// Refuse a document that gives any physics option as a numeric code.
+/// Refuse boolean method choices before offering to convert numeric codes.
 ///
-/// The message lists every such option with the form to write, as the Python
-/// loader does.
+/// This reader runs the supplied document directly, without schema migration.
 pub(crate) fn refuse_numeric_option_codes(root: &Value) -> Result<(), String> {
     let Some(physics) = root
         .get("model")
@@ -291,11 +308,11 @@ pub(crate) fn refuse_numeric_option_codes(root: &Value) -> Result<(), String> {
         return Ok(());
     };
     let path = "model.physics";
-    let mut found = Vec::new();
+    let mut found = Refusals::default();
     find_in_block(path, physics, &table().physics, &mut found);
     // Older files keep the STEBBS switches directly under `model.physics`.
     find_in_block(path, physics, &table().stebbs, &mut found);
-    find_stebbs_switch(path, physics, &mut found);
+    find_stebbs_switch(path, physics, &mut found.numbers);
     if let Some(stebbs) = physics.get("stebbs").and_then(Value::as_mapping) {
         find_in_block(
             &format!("{path}.stebbs"),
@@ -304,7 +321,10 @@ pub(crate) fn refuse_numeric_option_codes(root: &Value) -> Result<(), String> {
             &mut found,
         );
     }
-    if found.is_empty() {
+    if !found.booleans.is_empty() {
+        return Err(found.booleans.join("\n"));
+    }
+    if found.numbers.is_empty() {
         return Ok(());
     }
 
@@ -314,6 +334,7 @@ pub(crate) fn refuse_numeric_option_codes(root: &Value) -> Result<(), String> {
         "`suews convert --from VERSION` (the file has no schema_version)"
     };
     let lines: Vec<String> = found
+        .numbers
         .iter()
         .map(|code| {
             format!(

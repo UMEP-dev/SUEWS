@@ -24,7 +24,11 @@ import yaml
 from supy.data_model.core.field_names import spellings_of
 
 from ...data_model.core._yaml_io import is_graph_refusal
-from ...data_model.core.config import SUEWSConfig, _predates_observed_soil_layers
+from ...data_model.core.config import (
+    _CHOICE_NOTICES,
+    SUEWSConfig,
+    _predates_observed_soil_layers,
+)
 from .._forcing import (
     SOIL_CONTRACT_CONFLICT,
     convert_observed_soil_moisture,
@@ -39,6 +43,8 @@ from .yaml_upgrade import (
     _same_file,
     _soil_method,
     _soil_raw,
+    _uses_named_options,
+    capture_upgrade_log,
     is_invalid_yaml_error,
     resolve_document_schema,
 )
@@ -267,6 +273,8 @@ def _prepare(  # ruff: ignore[too-many-statements]
         legacy = "xsmd" in header
         changes, context, parameters = [], None, []
         original_method = method
+        if isinstance(method, bool) and not _uses_named_options(source_schema):
+            method = int(method)
         if drop_legacy and (method != 0 or not legacy):
             raise YamlUpgradeError(
                 "--drop-legacy is only available for legacy xsmd forcing paired with "
@@ -372,10 +380,11 @@ def _prepare(  # ruff: ignore[too-many-statements]
 
     # Validate the paired result below so dry runs and writes both get
     # the soil converter's field-specific ValidationError diagnostics.
-    result = _migrate_resolved_document(
-        cfg, source_schema, CURRENT_SCHEMA_VERSION, migration_context=plan,
-        validate_output=False,
-    )
+    with capture_upgrade_log(choices_only=True, choices=_CHOICE_NOTICES.get()) as advisories:
+        result = _migrate_resolved_document(
+            cfg, source_schema, CURRENT_SCHEMA_VERSION, migration_context=plan,
+            validate_output=False,
+        )
     if context is not None:
         changes.extend(context.notes)
     result["schema_version"] = CURRENT_SCHEMA_VERSION
@@ -407,7 +416,7 @@ def _prepare(  # ruff: ignore[too-many-statements]
             if legacy
             else [],
             "changes": changes,
-            "warnings": [str(w.message) for w in caught],
+            "warnings": [*advisories, *(str(w.message) for w in caught)],
             "layer_bounds": {
                 str(i): [layer_top, layer_depth] for i in range(len(parameters))
             },

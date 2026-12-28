@@ -328,6 +328,27 @@ once the forcing it names is in place and covers the run period.
 If your file carries an unambiguous ``schema_version`` line,
 ``suews schema migrate`` upgrades it directly, as shown in the sections below.
 
+.. _schema_dev35_boolean_methods:
+
+Upgrading to Schema 2026.6.dev35
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+For files labelled ``2026.6.dev33`` or later, SUEWS now refuses ``true`` or
+``false`` where a physics option selects a method. Under
+``model.physics.stebbs``, for example, keep ``enabled: true`` to run STEBBS
+and replace ``setpoint: true`` with the method you intend (``constant``,
+``dependent`` or ``scheduled``). For earlier schemas, check the conversion
+notice for the method selected by a legacy boolean.
+
+When you load a ``2026.6.dev34`` file, SUEWS converts recognised numeric codes
+in memory. Neither the loader nor ``suews convert`` will choose a method for
+a boolean. Write the intended names, then convert the file and check the result.
+
+.. code-block:: bash
+
+   suews convert -i site.yml -o site.migrated.yml
+   suews validate --dry-run site.migrated.yml
+
 .. _schema_dev34_building_water:
 
 Upgrading to Schema 2026.6.dev34
@@ -438,9 +459,11 @@ for a wrong name lists the valid ones.
 - **Files that already have the installed schema version**: a code is refused,
   both bare (``stability: 3``) and as ``stability: {value: 3}``. The message
   on loading lists every code that has a name, with the name to write instead.
-  The same two commands rewrite all of them at once. ``suews schema migrate``
-  writes a copy of such a file only if there is something to rewrite, such as a
-  code or a day of year given as ``86.0``; otherwise validate the original.
+  The same two commands rewrite numeric codes. For a boolean that selects a
+  method, :ref:`write the name yourself <schema_dev35_boolean_methods>`.
+  ``suews schema migrate`` writes a copy only if there is something to rewrite,
+  such as a code or a day of year given as ``86.0``. Otherwise validate the
+  original.
 - **Files with no** ``schema_version``: codes are refused as well. Name the
   release or schema that wrote the file with ``--from`` (see
   :ref:`yaml_unsigned_release_configs`):

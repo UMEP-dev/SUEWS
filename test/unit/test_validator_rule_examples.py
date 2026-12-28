@@ -98,6 +98,8 @@ def _drains(what: str, path: str = PAVED) -> tuple[str, ...]:
 
 
 ROUGHNESS = "model.physics.roughness_length_heat"
+EMISSIONS = "model.physics.emissions"
+EHC_STABILITY = "model.physics.control_ehc_stability"
 VG00 = {ROUGHNESS: "VG00"}
 SFR, SFR_2 = f"{LAND}.bldgs.sfr", f"{SECOND}.bldgs.sfr"
 
@@ -258,6 +260,56 @@ EXAMPLES: dict[str, tuple[str, list[Example]]] = {
                     "sites[0].initial_states.paved.temperature.value[0]": -999,
                 },
                 ((ROOF_TIN, *MISSING_TIN),),
+            ),
+        ],
+    ),
+    "boolean_options": (  # gh#3094, checked before the catalogue runs
+        "ERROR",
+        [
+            Example(
+                "switches and named heat",
+                {
+                    "model.physics.snow": False,
+                    EHC_STABILITY: False,
+                    "model.physics.storage_heat": {"ohm": {"include_qf": True}},
+                    EMISSIONS: {"heat": "J11"},
+                },
+            ),
+            Example("roughness", {ROUGHNESS: True}, ((ROUGHNESS, "true", "B82", "K09"),)),
+            Example(
+                "wrapped emissions",
+                {
+                    "schema_version": "2026.6.dev33",
+                    EMISSIONS: {"value": True, "ref": {"desc": "survey"}},
+                },
+                ((f"{EMISSIONS}.value", "true", "heat: L11", "heat: J11"),),
+            ),
+            Example(
+                "unlabelled stability",
+                {"schema_version": ..., EHC_STABILITY: True},
+                ((EHC_STABILITY, "true", "false", "off", "relax", "secant"),),
+            ),
+            Example(
+                "earlier emissions",
+                {"schema_version": "2026.6.dev32", EMISSIONS: True},
+                ((EMISSIONS, "true", "{heat: L11}"),),
+                applies=False,
+            ),
+            # Independent reader's examples.
+            Example(
+                "unlabelled initial profile",
+                {"schema_version": ..., "model.physics.control_ehc_initial_profile": True},
+            ),
+            Example(
+                "wrapped heat",
+                {"schema_version": "2026.6.dev33", EMISSIONS: {"heat": {"value": True}}},
+                ((f"{EMISSIONS}.heat.value", "true", "heat: L11", "heat: J11"),),
+            ),
+            Example(
+                "earlier roughness",
+                {"schema_version": "2026.6.dev32", ROUGHNESS: True},
+                ((ROUGHNESS, "true", "B82"),),
+                applies=False,
             ),
         ],
     ),
@@ -1071,6 +1123,37 @@ EXAMPLES: dict[str, tuple[str, list[Example]]] = {
 }
 
 
+def _check_boolean_options(report, example):
+    """These raw-input errors have no catalogue evaluation or unique rule ID."""
+    fields = tuple(key for key in example.changes if key.startswith("model.physics."))
+    found = [
+        i
+        for i in report.issues
+        if (i.yaml_path or "").startswith(fields) and i.code == "scheme.unknown_name"
+    ]
+    if not example.applies:
+        assert not found
+        ((path, *words),) = example.says
+        (notice,) = [
+            item
+            for item in report.to_dict()["findings"]
+            if item["code"] == "document.schema_older" and path in item["message"]
+        ]
+        assert notice["severity"] == "WARNING" and notice["verdict"] == "notice"
+        assert notice["message"].count(path) == 1
+        assert all(word in notice["message"] for word in words)
+        assert notice["suggested_value"] is None and not notice.get("changes")
+        return
+    assert len(found) == len(example.says), found
+    for issue, (path, *words) in zip(found, example.says, strict=True):
+        assert issue.yaml_path == path and path in issue.message
+        assert issue.severity == "ERROR" and issue.verdict == "needs_input"
+        assert issue in report.errors
+        assert all(word in issue.message for word in ("boolean", *words))
+        assert "convert" not in issue.message and "->" not in issue.message
+        assert issue.suggested_value is None and not issue.changes and not issue.applied_fix
+
+
 @pytest.mark.parametrize(
     ("rule", "severity", "example"),
     [
@@ -1091,6 +1174,10 @@ def test_a_rule_gives_each_example_its_outcome(rule, severity, example):
         forcing="off",
         science_fixes=example.science_fixes,
     )
+
+    if rule == "boolean_options":
+        _check_boolean_options(report, example)
+        return
 
     found = [i for i in report.issues if rule in {i.rule_id, *i.also_reported_by}]
     assert {i.severity for i in found} <= {severity}

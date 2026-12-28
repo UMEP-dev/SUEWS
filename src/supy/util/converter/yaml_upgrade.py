@@ -49,6 +49,7 @@ from ...data_model.core import field_names as ledger
 from ...data_model.core._entry import (
     SIGNATURE_KEYS,
     check_entry_label,
+    has_non_list_sites,
     scan_entry_clashes,
     signature_text,
 )
@@ -64,8 +65,17 @@ from ...data_model.core._yaml_io import (
 from ...data_model.core.field_names import (
     SpellingClashError,
 )
-from ...data_model.core.physics_families import STEBBS_PUBLIC_KEY_ALIASES, coerce_nested_to_flat
+from ...data_model.core.physics_families import (
+    STEBBS_PUBLIC_KEY_ALIASES,
+    coerce_nested_to_flat,
+    find_spelling_clashes,
+)
 from ...data_model.core.physics_written import (
+    BooleanOptionError,
+    legacy_boolean_choices,
+    name_legacy_stebbs_options,
+    refuse_boolean_options,
+    refuse_numeric_option_codes,
     reserved_option_codes,
     respell_options,
     surplus_option_refs,
@@ -230,38 +240,51 @@ def _signature_agrees(signature: str, source_schema: str) -> bool:
 # An in-memory conversion (``to_current_schema``) collects the converter's
 # messages here instead of printing them; a context variable keeps
 # concurrent loads in other threads or tasks apart.
-_LOG_SINK: ContextVar[tuple[list[str], bool] | None] = ContextVar(
+@dataclass
+class _UpgradeLog:
+    messages: list[str]
+    warnings_only: bool
+    choices_only: bool
+    choices: list[str] | None
+
+
+_LOG_SINK: ContextVar[_UpgradeLog | None] = ContextVar(
     "_yaml_upgrade_log_sink", default=None
 )
 
 
 @contextmanager
-def capture_upgrade_log(*, warnings_only: bool = False):
-    """Capture one conversion and restore the outer sink even on failure."""
+def capture_upgrade_log(
+    *,
+    warnings_only: bool = False,
+    choices_only: bool = False,
+    choices: list[str] | None = None,
+):
+    """Collect messages and optionally retain this migration's choices separately."""
     messages: list[str] = []
-    token = _LOG_SINK.set((messages, warnings_only))
+    token = _LOG_SINK.set(_UpgradeLog(messages, warnings_only, choices_only, choices))
     try:
         yield messages
     finally:
         _LOG_SINK.reset(token)
 
 
-def _advise(message: str) -> None:
+def _advise(message: str, *, choice: bool = False) -> None:
     """Keep advisories even when the caller suppresses progress messages."""
     sink = _LOG_SINK.get()
-    if sink is None:
+    if sink is None or (sink.choices_only and not choice):
         _log(message)
     else:
-        messages, _ = sink
-        messages.append(message)
+        sink.messages.append(message)
+        if choice and sink.choices is not None:
+            sink.choices.append(message)
 
 
 def _log(message: str) -> None:
     sink = _LOG_SINK.get()
-    if sink is not None:
-        messages, warnings_only = sink
-        if not warnings_only or message.lower().startswith("warning:"):
-            messages.append(message)
+    if sink is not None and not sink.choices_only:
+        if not sink.warnings_only or message.lower().startswith("warning:"):
+            sink.messages.append(message)
         return
     # Dereference sys.stderr at call time so pytest capsys / CliRunner can
     # intercept. Binding it in the signature would cache the original
@@ -1826,10 +1849,18 @@ def _migrate_2026_6_dev8_to_2026_6_dev9(cfg: dict, *, migration_context=None) ->
         props["soil_observation"] = new
     if key:
         entry = physics.pop(key)
+        name = "observed" if active else "modelled"
+        if isinstance(method, bool):
+            path = f"model.physics.{key}" + (".value" if isinstance(entry, dict) else "")
+            choice = f"{name}, volumetric ({expected_unit})" if active else name
+            _advise(
+                f"[yaml-upgrade]   WARNING: {path}: {str(method).lower()} became {choice}",
+                choice=True,
+            )
         if isinstance(entry, dict):
-            entry["value"] = "observed" if active else "modelled"
+            entry["value"] = name
         else:
-            entry = "observed" if active else "modelled"
+            entry = name
         physics["soil_moisture"] = entry
         logs.append(f"{key} -> soil_moisture; original method {method}")
     if active:
@@ -4651,11 +4682,8 @@ def _drop_anohm_parameters(cfg: dict) -> dict:
 
 def _clear_anohm_parameters_for_candidate(candidate: dict) -> None:
     """Silently drop the retired AnOHM parameters from a throwaway candidate."""
-    token = _LOG_SINK.set(([], False))
-    try:
+    with capture_upgrade_log():
         _apply_ledger_drops(candidate, "2026.6.dev29", "2026.6.dev30", _LAND_COVER)
-    finally:
-        _LOG_SINK.reset(token)
 
 
 def _with_anohm_drop_delta(handler):
@@ -4836,18 +4864,26 @@ def _name_option_codes(cfg: dict) -> None:
     """
     for surplus in surplus_option_refs(cfg):
         _log(f"[yaml-upgrade]   WARNING: {surplus}")
+    choices = legacy_boolean_choices(cfg)
     for path in respell_options(cfg):
-        _log(f"[yaml-upgrade]   wrote the option {path!r} by name")
+        if path in choices:
+            _advise(f"[yaml-upgrade]   WARNING: {choices[path]}", choice=True)
+        else:
+            _log(f"[yaml-upgrade]   wrote the option {path!r} by name")
     for reserved in reserved_option_codes(cfg):
         _log(f"[yaml-upgrade]   WARNING: {reserved}")
 
 
-def _with_named_options_delta(handler):
+def _with_named_options_delta(handler, *, legacy: bool):
     @wraps(handler)
     def migrate(cfg, *, migration_context=None):
         cfg = apply_migration_handler(
             handler, _detached(cfg), migration_context=migration_context
         )
+        if legacy:
+            physics = cfg.get("model", {}).get("physics", {})
+            for notice in name_legacy_stebbs_options(physics):
+                _advise(f"[yaml-upgrade]   WARNING: {notice}", choice=True)
         _name_option_codes(cfg)
         return cfg
 
@@ -4859,14 +4895,14 @@ def _with_named_options_delta(handler):
 for (_source, _target), _handler in list(_HANDLERS.items()):
     if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
         _HANDLERS[_source, "2026.6.dev32"] = _handler
-        _HANDLERS[_source, _target] = _with_named_options_delta(_handler)
+        _HANDLERS[_source, _target] = _with_named_options_delta(_handler, legacy=True)
 _prev_same_version = _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION]
 _HANDLERS["2026.6.dev32", "2026.6.dev32"] = _prev_same_version
 _HANDLERS["2026.6.dev32", CURRENT_SCHEMA_VERSION] = _with_named_options_delta(
-    _prev_same_version
+    _prev_same_version, legacy=True
 )
 _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION] = _with_named_options_delta(
-    _prev_same_version
+    _prev_same_version, legacy=False
 )
 
 # dev34 changes what an omitted roof or wall value means (gh#2933), not the
@@ -4876,6 +4912,16 @@ for (_source, _target), _handler in list(_HANDLERS.items()):
         _HANDLERS[_source, "2026.6.dev33"] = _handler
 for _target in ("2026.6.dev33", CURRENT_SCHEMA_VERSION):
     _HANDLERS["2026.6.dev33", _target] = _HANDLERS[
+        CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION
+    ]
+
+# dev35 refuses boolean method choices before conversion, based on the
+# source label (dev33 onwards). Keep the dev34 routes for numeric codes.
+for (_source, _target), _handler in list(_HANDLERS.items()):
+    if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
+        _HANDLERS[_source, "2026.6.dev34"] = _handler
+for _target in ("2026.6.dev34", CURRENT_SCHEMA_VERSION):
+    _HANDLERS["2026.6.dev34", _target] = _HANDLERS[
         CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION
     ]
 
@@ -5022,6 +5068,36 @@ def _document_schema(cfg):
     if signature == "0.1":
         return _PACKAGE_TO_SCHEMA.get(_LABEL_0_1_RELEASES[0], "2025.10")
     return _resolve_package_to_schema(signature) if signature else ""
+
+
+def _uses_named_options(source: str) -> bool:
+    """Compare schema lineages, after resolving any package release tag."""
+    return _schema_sort_key(source) >= _schema_sort_key("2026.6.dev33")
+
+
+def check_patch_options(patch: dict) -> list[str]:
+    """Check only supplied options and return any legacy choices to report."""
+    label = patch.get("schema_version")
+    current = label is None or label == CURRENT_SCHEMA_VERSION
+    if not current:
+        try:
+            source = _document_schema(patch)
+        except YamlUpgradeError:
+            # Leave a malformed label to the normal loader.
+            return []
+        if not _uses_named_options(source):
+            return list(legacy_boolean_choices(patch).values())
+    try:
+        refuse_boolean_options(patch)
+    except BooleanOptionError:
+        # As in the loader, a clash takes precedence over either spelling.
+        clashes = find_spelling_clashes(patch)
+        if clashes:
+            raise clashes[0][1] from None
+        raise
+    if current:
+        refuse_numeric_option_codes(patch, is_patch=True)
+    return []
 
 
 def _fold_messages(folds):
@@ -5326,6 +5402,9 @@ def _matches_detected_lineage(cfg, signature, lineage, writers):
     return signature != lineage and _identifies_lineage(cfg, signature, lineage)
 
 
+FIX_SITES_FIRST = "Correct `sites` in the original file before converting it."
+
+
 def resolve_document_schema(
     cfg: dict, from_version: str | None = None, *, _migrator: SchemaMigrator | None = None
 ) -> str:
@@ -5383,15 +5462,17 @@ def resolve_document_schema(
         description = "no label" if label is None else f"label {label!r}"
         outcome = "no release fits" if not matches else f"several releases fit: {', '.join(matches)}"
         reason = f"Cannot resolve configuration with {description}: {outcome}."
-    reason = (
-        f"{reason} Candidates: {', '.join(candidates)}. "
-        "Select the source with 'suews convert -f <release tag>' or "
-        "'suews schema migrate --from <release tag>'. In the "
-        "library, pass "
-        "the release tag as from_ver= to upgrade_yaml() or "
-        "convert_soil_observation_files(), or as from_version= to "
-        "SchemaMigrator.migrate()."
-    )
+    reason = f"{reason} Candidates: {', '.join(candidates)}. "
+    if has_non_list_sites(cfg):
+        reason += FIX_SITES_FIRST
+    else:
+        reason += (
+            "Select the source with 'suews convert -f <release tag>' or "
+            "'suews schema migrate --from <release tag>'. In the library, pass "
+            "the release tag as from_ver= to upgrade_yaml() or "
+            "convert_soil_observation_files(), or as from_version= to "
+            "SchemaMigrator.migrate()."
+        )
     if matches:
         raise YamlUpgradeError(reason)
     try:
@@ -5408,12 +5489,14 @@ class CurrentSchemaDocument:
     ``source_label`` is the label converted from, or None when no
     conversion took place. ``advisories`` are the
     converter's messages that need the user's attention; routine renames are
-    left out.
+    left out. ``has_choices`` distinguishes a legacy boolean choice from
+    an ordinary conversion without parsing the advisory text.
     """
 
     document: object
     source_label: Optional[str] = None
     advisories: list = field(default_factory=list)
+    has_choices: bool = field(default=False, repr=False, compare=False)
 
 
 def _is_routine_message(message: str) -> bool:
@@ -5428,21 +5511,36 @@ def _is_routine_message(message: str) -> bool:
 def to_current_schema(document, *, from_ver: str | None = None) -> CurrentSchemaDocument:
     """Bring a loaded YAML mapping to the current schema, in memory.
 
-    The one place that decides what an older document means for loading:
-    every mapping route of ``SUEWSConfig`` and ``suews validate`` read labels
-    through it. It runs the same conversion routes as ``suews convert``. An
-    explicit from_ver release tag selects the source regardless of the file label.
-    Otherwise an unlabelled document is loaded strictly as current; an explicit reused
+    An explicit ``from_ver`` release tag selects the source regardless of the file label.
+    Otherwise an unlabelled document is loaded strictly as current. A reused
     label requires exactly one frozen release fit. A current label is returned
-    unchanged. A document labelled
-    with an older schema is converted by that schema's route and stamped
-    current. A label with no route, newer or unknown, raises
-    ``YamlUpgradeError``: its fields cannot be assumed to mean what today's
-    fields mean.
+    unchanged. An older schema is converted by that schema's route and stamped
+    current. A newer or unknown label with no route raises ``YamlUpgradeError``.
+
+    If conversion could not visit ``sites`` because it was not a list, return
+    a detached copy of the original with ``source_label=None`` and any numeric
+    schema label written as text. Repair the list and retry to migrate both
+    the model and the sites together.
     """
+    original, result = _convert_with_original(document, from_ver=from_ver)
+    if result.source_label is not None and has_non_list_sites(result.document):
+        if _is_unquoted_number(original.get("schema_version")):
+            original["schema_version"] = result.source_label
+        return CurrentSchemaDocument(original)
+    return result
+
+
+def _convert_with_original(
+    document, *, from_ver: str | None = None
+) -> tuple[object, CurrentSchemaDocument]:
+    """Return the detached input and its conversion from a single read."""
     document = _detached(document)
     _refuse_spelling_clashes(_scan_view(document, from_ver))
-    return _to_current_schema_unchecked(document, from_ver=from_ver)
+    if from_ver is None and isinstance(document, dict):
+        label = document.get("schema_version")
+        if label is None or label == CURRENT_SCHEMA_VERSION:
+            refuse_boolean_options(document)
+    return document, _to_current_schema_unchecked(document, from_ver=from_ver)
 
 
 def _to_current_schema_unchecked(
@@ -5456,27 +5554,21 @@ def _to_current_schema_unchecked(
         # Not a version at all: left for the loader to refuse (it is not
         # converted, and no conversion route is guessed from it).
         return CurrentSchemaDocument(document)
-    raw_label = document.get("schema_version")
     label = _detect_signature(document)
     if from_ver is None and label == CURRENT_SCHEMA_VERSION:
         if _is_unquoted_number(raw_label):
             document = {**document, "schema_version": label}
         return CurrentSchemaDocument(document)
-    # A ``sites`` value that is not a list is not converted: validation
-    # reports it as on any other route (the conversion steps assume a list),
-    # so the label's lineage is read without matching the content.
-    sites = document.get("sites")
-    unconverted = from_ver is None and sites is not None and not isinstance(sites, list)
-    source = _document_schema(document) if unconverted else resolve_document_schema(document, from_ver)
+    source = resolve_document_schema(document, from_ver)
     label = label or source
     legacy_override = from_ver is not None and not _LEGACY_VERSION_FIELDS.isdisjoint(document)
     if not legacy_override:
-        if source == CURRENT_SCHEMA_VERSION and not unconverted:
+        if source == CURRENT_SCHEMA_VERSION:
             return CurrentSchemaDocument(
                 _migrate_resolved_document(_detached(document), source, _scan=False)
             )
         handler = _HANDLERS.get((source, CURRENT_SCHEMA_VERSION))
-        if handler is None and source != CURRENT_SCHEMA_VERSION:
+        if handler is None:
             newer = _schema_sort_key(source) > _schema_sort_key(CURRENT_SCHEMA_VERSION)
             reason = (
                 "it was written by a newer SUEWS; upgrade SUEWS to read it"
@@ -5487,15 +5579,10 @@ def _to_current_schema_unchecked(
                 f"schema_version {label!r} is not one this SUEWS can read ({reason}). "
                 f"The current schema is {CURRENT_SCHEMA_VERSION}."
             )
-        # A list whose items are not mappings cannot be converted either.
-        if sites is not None and not isinstance(sites, list):
-            _check_migration_shape(document)
-            if raw_label is not None and not isinstance(raw_label, str):
-                document = {**document, "schema_version": label}
-            return CurrentSchemaDocument(document)
-        if isinstance(sites, list) and not all(isinstance(s, dict) for s in sites):
-            _check_migration_shape(document)
-    with capture_upgrade_log() as messages:
+        if _uses_named_options(source):
+            refuse_boolean_options(document)
+    choices = []
+    with capture_upgrade_log(choices=choices) as messages:
         if legacy_override:
             # Even identity overrides must strip metadata and reload strictly.
             converted = _migrate_resolved_document(_detached(document), source, _scan=False)
@@ -5510,6 +5597,7 @@ def _to_current_schema_unchecked(
         converted,
         source_label=label,
         advisories=[m.strip() for m in messages if not _is_routine_message(m)],
+        has_choices=bool(choices),
     )
 
 
@@ -5654,6 +5742,11 @@ def _migrate_resolved_document(
         document.pop(key, None)
     if _scan:
         _refuse_spelling_clashes(_scan_view(document, from_schema))
+    if _uses_named_options(from_schema):
+        try:
+            refuse_boolean_options(document)
+        except BooleanOptionError as exc:
+            raise YamlUpgradeError(str(exc)) from exc
     if steps is None:
         edge = from_schema, to_schema
         if _migrator is not None and edge in _migrator.migration_handlers:
@@ -5714,7 +5807,7 @@ def _run_migration(document, steps, *, migration_context=None, log=None):
     # Legacy handlers iterate sites. Preserve malformed non-list values for
     # public list_type diagnostics without exposing them to those handlers.
     invalid_sites = None
-    if "sites" in document and not isinstance(document["sites"], list):
+    if has_non_list_sites(document):
         invalid_sites = document["sites"]
         document = {**document, "sites": []}
     if callable(migration_context):

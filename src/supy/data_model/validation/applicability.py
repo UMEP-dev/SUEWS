@@ -53,8 +53,9 @@ from ..core.physics_orthogonal import (
     fold_storage_heat_ohm_inc_qf,
     storage_heat_qf_paths,
 )
+from ..core.physics_written import find_boolean_options
 from ..core.read_when import IRRIGATION_WEEKDAYS
-from ..core.type import Reference
+from ..core.type import Reference, is_bool_scalar_or_wrapped
 from .core.yaml_helpers import (
     _parse_stebbs_enabled_value,
     _unwrap_enum_scalar,
@@ -186,6 +187,7 @@ __all__ = [
     "decide_rule_applicability",
     "display_switch_path",
     "extract_source_slice",
+    "hold_boolean_options",
     "inspect_switches",
     "thaw_for_source_view",
 ]
@@ -353,6 +355,33 @@ def canonical_switch_path(path: str) -> str:
     return _PUBLIC_TO_CANONICAL_SWITCH_PATHS.get(path, path)
 
 
+def hold_boolean_options(
+    document: Any, choices: Mapping[str, InvalidFieldValue] | None = None
+) -> tuple[Any, dict[str, InvalidFieldValue]]:
+    """Leave ambiguous switches unset in a private copy before folding names.
+
+    Omitting a switch would select its default, and leaving the boolean in
+    place would let a dependent check read it as 0 or 1. Keep the error at
+    the authored leaf, keyed by the switch the checks depend on.
+    """
+    if choices is None:
+        choices = find_boolean_options(document)
+    if not choices:
+        return document, {}
+    # Copy just the mappings on the way to a rejected switch, never the sites.
+    working = dict(document)
+    errors = {}
+    for path, error in choices.items():
+        block = working
+        *parents, key = path.split(".")
+        for parent in parents:
+            block[parent] = dict(block[parent])
+            block = block[parent]
+        block[key] = None
+        errors[canonical_switch_path(path)] = error
+    return working, errors
+
+
 def display_switch_path(path: str, written_paths: Mapping[str, str]) -> str:
     """Return the user-written display path for *path* given *written_paths*."""
     return _display_switch_path(canonical_switch_path(path), written_paths)
@@ -476,6 +505,12 @@ def _check_physics_enum_entry(
 
     if not selector_tree_valid(raw_entry):
         return _describe_refused_source(pattern, raw_entry, written_path)
+    if leaf in REQUIRED_STEBBS_SWITCHES and is_bool_scalar_or_wrapped(raw_entry):
+        return InvalidFieldValue(
+            written_path,
+            f"{leaf} cannot be a boolean, got {_unwrap_entry(raw_entry)!r}.",
+            code=_switch_code(raw_entry, written_path),
+        )
     candidate = raw_entry
     if leaf in PHYSICS_ENUM_FIELDS:
         try:
@@ -807,6 +842,8 @@ def inspect_switches(
     if written_paths:
         effective_written.update(written_paths)
 
+    # Entry has already checked the original schema. A migrated document
+    # can still contain a legacy value that did not name any method.
     working = extract_source_slice(data)
     if not pre_normalised and not read_section(working, "model", "physics").rejected:
         with suppress(SpellingClashError, TypeError, ValueError):

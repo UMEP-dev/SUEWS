@@ -11,6 +11,7 @@ import click
 import yaml
 
 from ..data_model.core._yaml_io import is_graph_refusal
+from ..data_model.core.config import _capture_choice_notices
 from ..util.converter import (
     convert_to_yaml,
     detect_input_type,
@@ -225,7 +226,12 @@ def convert_table_cmd(  # noqa: PLR0912, PLR0915
         if not forcing_output or not manifest:
             raise click.UsageError("Coordinated conversion requires --forcing-output and --manifest.")
         try:
-            with silent_supy_logger(), redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+            with (
+                silent_supy_logger(),
+                redirect_stdout(StringIO()),
+                redirect_stderr(StringIO()),
+                _capture_choice_notices(list_warnings) if json_mode else nullcontext(),
+            ):
                 report = upgrade_soil_observation(
                     input_path, Path(forcing), output_path, Path(forcing_output), Path(manifest),
                     from_ver=fromVer, source_contract=source_contract, source_unit=source_unit,
@@ -237,13 +243,14 @@ def convert_table_cmd(  # noqa: PLR0912, PLR0915
             if json_mode:
                 _emit_error(
                     str(exc), command=command, started_at=started_at, data={},
-                    fields=yaml_error_fields(exc),
+                    warnings=list_warnings, fields=yaml_error_fields(exc),
                 )
             raise click.ClickException(str(exc)) from exc
         if json_mode:
             if report["errors"]:
                 _emit_error(
                     "; ".join(report["errors"]), command=command, started_at=started_at,
+                    warnings=list_warnings,
                     data=report, fields=_error_fields(report.get("error_code"), report.get("issue_code")),
                 )
             _emit_success(command=command, started_at=started_at, data=report, warnings=report.get("warnings", []))
@@ -285,11 +292,17 @@ def convert_table_cmd(  # noqa: PLR0912, PLR0915
         # accidental print would corrupt the envelope; silence the logger
         # AND capture stray stdout writes so the only thing that reaches
         # stdout is the envelope emitted by `_emit_success` / `_emit_error`.
+        # On refusal keep only choices already made. Other advisories may
+        # describe a file that the converter never finished writing.
+        choices: list[str] = []
         try:
             with (
                 silent_supy_logger() if json_mode else nullcontext(),
                 redirect_stdout(StringIO()) if json_mode else nullcontext(),
-                (capture_upgrade_log(warnings_only=True) if json_mode else nullcontext([])) as advisories,
+                (
+                    capture_upgrade_log(warnings_only=True, choices=choices)
+                    if json_mode else nullcontext([])
+                ) as advisories,
             ):
                 upgrade_yaml(
                     input_path=input_path,
@@ -311,7 +324,7 @@ def convert_table_cmd(  # noqa: PLR0912, PLR0915
                         debug_dir,
                         no_validate_profiles,
                     ),
-                    warnings=list_warnings,
+                    warnings=[*list_warnings, *choices],
                     fields=yaml_error_fields(e),
                 )
             click.secho(f"[ERROR] {e}", fg="red", err=True)
@@ -330,7 +343,7 @@ def convert_table_cmd(  # noqa: PLR0912, PLR0915
                         debug_dir,
                         no_validate_profiles,
                     ),
-                    warnings=list_warnings,
+                    warnings=[*list_warnings, *choices],
                     fields=yaml_error_fields(e),
                 )
             click.secho(f"[ERROR] YAML upgrade failed: {e}", fg="red", err=True)

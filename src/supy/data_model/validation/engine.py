@@ -47,7 +47,12 @@ from ..core.resolution import (
     resolve_config_parameters,
 )
 from ..core.field_errors import InvalidFieldValue
-from ..core._entry import EntryClash, check_entry_label, scan_entry_clashes as find_spelling_clashes
+from ..core._entry import (
+    EntryClash,
+    check_entry_label,
+    has_non_list_sites,
+    scan_entry_clashes as find_spelling_clashes,
+)
 from ..core.field_names import spellings_of
 from ..core.physics_families import (
     coerce_nested_to_flat,
@@ -58,7 +63,11 @@ from ..core.physics_orthogonal import (
     include_qf_token,
     storage_heat_qf_paths,
 )
-from ..core.physics_written import find_numeric_option_codes, respell_options
+from ..core.physics_written import (
+    BooleanOptionError,
+    find_numeric_option_codes,
+    respell_options,
+)
 from ..core.profile import (
     normalise_hourly_profile_keys_in_raw_config,
     normalise_ten_minute_profile_keys_in_raw_config,
@@ -69,6 +78,7 @@ from .applicability import (
     capture_written_paths,
     capture_written_switch_paths,
     decide_rule_applicability,
+    hold_boolean_options,
     thaw_for_source_view,
 )
 from .closest_release import read_as_closest_release
@@ -1270,33 +1280,53 @@ def _unresolved_after_refusal(refusal: PhaseReport) -> ResolutionReport:
     return ResolutionReport(status="unavailable", error=message)
 
 
-def _with_closest_release_copy(entry: PreparedEntry) -> PreparedEntry | None:
-    """Give a refused *entry* a copy that the other checks can read (gh#3116).
+def _with_readable_copy(entry: PreparedEntry) -> PreparedEntry | None:
+    """Give a refused entry a private copy for the independent checks."""
+    if isinstance(entry.cause, BooleanOptionError):
+        from ...util.converter.yaml_upgrade import (  # ruff: ignore[import-outside-top-level]
+            _to_current_schema_unchecked,
+        )
 
-    The copy is the file read as the release it is closest to. Returns
-    ``None`` when the file cannot be read as that release.
-    """
-    copy = read_as_closest_release(entry.ranked, entry.unfit)
+        # The spelling scan already chose the winners. Migrate just those,
+        # with the refused switches unset and no conversion notice.
+        working, held = hold_boolean_options(entry.ranked, entry.cause.errors)
+        document = _to_current_schema_unchecked(working).document
+        return replace(entry, document=document, held=tuple(held))
+
+    copy = read_as_closest_release(entry.ranked, entry.cause)
     if copy is None:
         return None
     entry = _with_first_finding_adding(
         entry,
-        f"The other checks read a copy of the file converted as release {entry.unfit.release}; "
+        f"The other checks read a copy of the file converted as release {entry.cause.release}; "
         "those that need a place named here were held back.",
     )
     return replace(entry, document=copy.document, written_paths=copy.written, held=copy.held)
 
 
-def _not_run_sentence(stopped_by: Exception | None) -> str:
-    """Say that the other checks did not run, and what else stops the conversion."""
+def _explain_unreadable_copy(entry: PreparedEntry, stopped_by: Exception | None) -> PreparedEntry:
+    """Explain the skipped checks without changing a boolean refusal's advice."""
     from ...util.converter.yaml_upgrade import (  # ruff: ignore[import-outside-top-level]
         YamlUpgradeError,
     )
 
     told = "The other checks were not run on this file."
-    if isinstance(stopped_by, YamlUpgradeError):
-        told += f" The rest of it cannot be converted either: {stopped_by}"
-    return told
+    if not isinstance(entry.cause, BooleanOptionError):
+        if isinstance(stopped_by, YamlUpgradeError):
+            told += f" The rest of it cannot be converted either: {stopped_by}"
+        return _with_first_finding_adding(entry, told)
+
+    refusal = entry.refusal
+    issue = Issue(
+        phase=refusal.phase,
+        severity=SEVERITY_ERROR,
+        code="document.normalisation_failed",
+        message=f"{told} {stopped_by}" if isinstance(stopped_by, YamlUpgradeError) else told,
+        category="STRUCTURE",
+        verdict="needs_input",
+        rule_id="normalisation_error",
+    )
+    return replace(entry, refusal=replace(refusal, issues=[*refusal.issues, issue]))
 
 
 def _with_first_finding_adding(entry: PreparedEntry, sentence: str) -> PreparedEntry:
@@ -1306,6 +1336,18 @@ def _with_first_finding_adding(entry: PreparedEntry, sentence: str) -> PreparedE
     return replace(entry, refusal=replace(entry.refusal, issues=issues))
 
 
+def _boolean_issues(errors: Mapping[str, InvalidFieldValue], phase: str) -> list[Issue]:
+    """Keep the authored leaf as the owner of each unavailable switch."""
+    return [
+        replace(
+            invalid_field_result(error).to_issue(),
+            phase=phase,
+            _covered_switches=(canonical_switch_path(path),),
+        )
+        for path, error in errors.items()
+    ]
+
+
 def _convert_source_to_current(
     raw_data: Any,
     source: Any,
@@ -1313,16 +1355,18 @@ def _convert_source_to_current(
     *,
     first_phase: str,
     live_error: PhaseReport | None = None,
-) -> tuple[Any, str | None, list[Issue], PhaseReport | None, NoReleaseFitsError | None]:
+) -> tuple[
+    Any, str | None, list[Issue], PhaseReport | None, NoReleaseFitsError | BooleanOptionError | None
+]:
     """Bring a loaded file or mapping to the current schema, as the loader does.
 
     Every check then reads the current-schema document, so an older label is
     converted once, by the converter, and nothing later renames a field or
     moves an older form (gh#2671). Returns ``(document, source_label,
-    notices, error, unfit)``: a conversion names the label it converted from
+    notices, error, cause)``: a conversion names the label it converted from
     and adds one warning naming it; a label the converter cannot read is an
-    error report, with the cause when the file fits no release. Typed
-    snapshots must declare the current schema or omit it.
+    error report, with the cause when a private copy may be readable.
+    Typed snapshots must declare the current schema or omit it.
     """
     from ..core.config import (  # noqa: PLC0415
         SUEWSConfig,
@@ -1336,9 +1380,13 @@ def _convert_source_to_current(
     where = str(source_path) if source_path is not None else "configuration"
     yaml_in = str(source_path) if source_path is not None else None
     try:
-        if isinstance(source, SUEWSConfig):
-            return raw_data, None, [], None, None
         document, source_label, notice = _convert_ranked_to_current(raw_data, where)
+    except BooleanOptionError as exc:
+        # A migration would choose a method. Its numeric codes would have
+        # been converted, so only the booleans need the author's attention.
+        issues = _boolean_issues(exc.errors, first_phase)
+        refusal = PhaseReport(phase=first_phase, issues=issues, yaml_in=yaml_in)
+        return None, None, [], refusal, exc
     except ValueError as exc:
         return None, None, [], _schema_refusal(first_phase, exc, yaml_in), _unfit_cause(exc)
     if source_label is None:
@@ -1376,20 +1424,18 @@ class PreparedEntry:
     refusal: PhaseReport | None = None
     written_switch_paths: Mapping[str, str] = field(default_factory=dict)
     written_paths: Mapping[str, str] = field(default_factory=dict)
-    invalid: tuple[InvalidFieldValue, ...] = ()
+    invalid: tuple[Issue, ...] = ()
     provenance: UserProvenance | None = None
-    #: The refusal of a file that fits no release, which names the closest.
-    unfit: NoReleaseFitsError | None = None
-    #: The fields that the refusal has named, where *document* is a copy
-    #: made for the other checks after it.
+    #: A refusal for which independent checks may still read a private copy.
+    cause: NoReleaseFitsError | BooleanOptionError | None = None
+    #: Fields already reported at entry that dependent checks cannot read.
     held: tuple[str, ...] = ()
 
     def entry_issues(self, first_phase: str) -> list[Issue]:
         """Report clashes and rejected winners at their original paths."""
         return [
             *_spelling_clash_issues(self.clashes, first_phase=first_phase),
-            *(replace(invalid_field_result(exc).to_issue(), phase=first_phase)
-              for exc in self.invalid),
+            *(replace(issue, phase=first_phase) for issue in self.invalid),
         ]
 
     @property
@@ -1476,7 +1522,7 @@ def _prepare_validation_entry(
     except GraphError as exc:
         entry = PreparedEntry(captured=raw_data, clashes=clashes)
         return replace(entry, refusal=_graph_refusal(first_phase, exc, entry))
-    document, label, notices, error, unfit = _convert_source_to_current(
+    document, label, notices, error, cause = _convert_source_to_current(
         ranked.document,
         source,
         source_path,
@@ -1484,30 +1530,30 @@ def _prepare_validation_entry(
         live_error=live_error,
     )
     written_switch = {**capture_written_switch_paths(ranked.document), **ranked.written}
-    written_all = (
-        {**capture_written_paths(ranked.document), **written_switch}
-        if label is None
-        else dict(written_switch)
-    )
-    doc_provenance = (
-        capture_provenance_from_document(document)
-        if error is None and not isinstance(source, BaseModel)
-        else None
-    )
+    invalid = [invalid_field_result(exc).to_issue() for exc in ranked.invalid]
+    ambiguous = {}
+    doc_provenance = None
     # A live configuration dumps codes that no user wrote.
-    numeric_codes = (
-        find_numeric_option_codes(document)
-        if error is None and not isinstance(source, BaseModel)
-        else ()
-    )
+    if error is None and not isinstance(source, BaseModel):
+        doc_provenance = capture_provenance_from_document(document)
+        invalid.extend(
+            invalid_field_result(exc).to_issue() for exc in find_numeric_option_codes(document)
+        )
+        if label is None:
+            document, ambiguous = hold_boolean_options(document)
+            invalid.extend(_boolean_issues(ambiguous, first_phase))
     entry = PreparedEntry(
         captured=raw_data, ranked=ranked.document, document=document, source_label=label,
         notice=tuple(notices), clashes=clashes, refusal=error,
-        invalid=(*ranked.invalid, *numeric_codes),
+        invalid=tuple(invalid), held=tuple(ambiguous),
         written_switch_paths=written_switch,
-        written_paths=written_all,
+        written_paths=(
+            {**capture_written_paths(ranked.document), **written_switch}
+            if label is None
+            else dict(written_switch)
+        ),
         provenance=doc_provenance,
-        unfit=unfit,
+        cause=cause,
     )
     if error is not None:
         error.issues.extend(entry.entry_issues(first_phase))
@@ -2119,6 +2165,7 @@ def _render_structure_document(
     findings: Mapping[str, Any],
     *,
     mode: str,
+    held_paths: Sequence[str],
 ) -> str | None:
     """Render the updated YAML the structure check (Phase A) publishes.
 
@@ -2134,12 +2181,15 @@ def _render_structure_document(
         )
     except (yaml.YAMLError, ValueError):
         return None
+    # A held switch is null only in the checks' copy. Adding a missing-key
+    # placeholder would shadow the authored value in the published YAML.
+    missing = [item for item in findings["missing_params"] if item[0] not in held_paths]
     return phase_a.render_structure_document(
         text,
         findings["data"],
         has_findings=findings["has_findings"],
         dimension_errors=findings["dimension_errors"],
-        missing_params=findings["missing_params"],
+        missing_params=missing,
         extra_params=findings["extra_params"],
         mode=mode,
         publication_data=publication_data,
@@ -2804,8 +2854,8 @@ class ValidationEngine:
         annotated copy of the user's text, the scientific check's
         serialisation, or the consistency check's restamped copy), with the
         stages that produced a document. It is ``None`` when no check
-        produced one, except that a failed conversion with spelling clashes
-        retains the captured input for publication.
+        produced one. A failed conversion with spelling clashes retains the
+        captured input for publication unless a boolean would choose a method.
 
         An exception while rendering that document ends the rendering, not
         the checks: the report keeps it in ``_document_error`` and the
@@ -2860,10 +2910,13 @@ class ValidationEngine:
                     live_error=error,
                 )
             )
-        if entry.unfit is not None and entry.document is None and continue_on_error:
+        if isinstance(entry.cause, BooleanOptionError):
+            # Even a spelling clash must not publish a refused boolean migration.
+            want_document = False
+        if entry.cause is not None and entry.document is None and continue_on_error:
             stopped_by = None
             try:
-                readable = _with_closest_release_copy(entry)
+                readable = _with_readable_copy(entry)
                 if readable is not None:
                     return self._validate_in_memory(
                         source,
@@ -2886,7 +2939,7 @@ class ValidationEngine:
                 # The refusal stands whatever becomes of the copy.
                 logger_supy.debug("The checks of the copy did not finish", exc_info=True)
                 stopped_by = exc
-            entry = _with_first_finding_adding(entry, _not_run_sentence(stopped_by))
+            entry = _explain_unreadable_copy(entry, stopped_by)
         refusal = entry.refusal
         raw_data = entry.publication_input
         checked_data = entry.document
@@ -2894,18 +2947,23 @@ class ValidationEngine:
         conversion_issues = list(entry.notice)
         load_error = refusal if entry.document is None else None
         clashes = entry.clashes
+        original_document = None
         if want_document and entry_text:
             # A header would move the byte order mark into the first key.
             entry_text[0] = entry_text[0].removeprefix("\ufeff")
-            if source_label is not None:
+            if source_label is not None and has_non_list_sites(checked_data):
+                # The converter could not visit these sites. Keep their old label
+                # and all original fields together, even for structural repairs.
+                original_document = PublishedDocument(
+                    restamp_yaml_header(entry_text[0]), (first_phase,)
+                )
+                want_document = False
+            elif source_label is not None:
                 entry_text[0] = render(
                     phase_a._dump_yaml_text, raw_data, source_text=entry_text[0]
                 )
-        refused_document = (
-            PublishedDocument(entry_text[0], (first_phase,))
-            if want_document and clashes and entry_text and document_error is None
-            else None
-        )
+            if want_document and clashes and document_error is None:
+                original_document = PublishedDocument(entry_text[0], (first_phase,))
         if load_error is not None:
             missing_rt = missing_run_ready_records(
                 [load_error],
@@ -2942,7 +3000,7 @@ class ValidationEngine:
                         else "refused"
                     ),
                 ),
-                refused_document,
+                original_document,
             )
         if refusal is not None:
             # The checks read a converted copy; no updated YAML is made from it.
@@ -3057,6 +3115,7 @@ class ValidationEngine:
                 raw_data,
                 findings,
                 mode=mode_norm,
+                held_paths=entry.held,
             )
             if document is not None:
                 document_phases.append("A")
@@ -3234,7 +3293,7 @@ class ValidationEngine:
             ),
             PublishedDocument(document, tuple(document_phases))
             if document is not None and document_error is None
-            else refused_document,
+            else original_document,
         )
 
 

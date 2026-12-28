@@ -54,14 +54,10 @@ from ._save import (
 from ._supy_module import _save_supy
 from .constants import SEC_PER_HOUR
 from .data_model import RefValue
-from .data_model.configuration.version import CURRENT_SCHEMA_VERSION
 from .data_model.core import SUEWSConfig
 from .data_model.core.df_column_renames import ANOHM_COLUMNS
 from .data_model.core.model import OutputControl, check_stream_chunk
-from .data_model.core.physics_written import (
-    refuse_numeric_option_codes,
-    respell_options,
-)
+from .data_model.core.physics_written import respell_options
 from .data_model.output.former_names import former_name_hint
 
 # Import new OOP classes
@@ -299,12 +295,14 @@ class SUEWSSimulation:
                 # explicitly-set fields plus this update), so from_dict's
                 # default raw snapshot of it is the correct record for
                 # raw-gated completeness checks.
+                from .util.converter.yaml_upgrade import (  # ruff: ignore[import-outside-top-level]
+                    check_patch_options,
+                )
+
                 patched_paths: set[str] = set()
                 seeded_containers: set[str] = set()
                 derived_alb_refs: dict[str, bool] = {}
-                # A patch with an older label is converted below, codes included.
-                if config.get("schema_version") in (None, CURRENT_SCHEMA_VERSION):
-                    refuse_numeric_option_codes(config, is_patch=True)
+                choices = check_patch_options(config)
                 merged = self._merge_config_updates(
                     self._config,
                     config,
@@ -332,6 +330,8 @@ class SUEWSSimulation:
                 candidate_state = candidate._to_run_df_state()
                 self._config = candidate
                 self._df_state_init = candidate_state
+                for choice in choices:
+                    logger_supy.warning(choice)
 
                 if auto_load_forcing and units is not None:
                     self._try_load_forcing_from_config(units=units)

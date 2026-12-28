@@ -41,6 +41,7 @@ from .physics_orthogonal import (
     fold_kdown_split_constant_direct_fraction,
     fold_storage_heat_ohm_inc_qf,
 )
+from .type import resolve_stebbs_method_code
 
 _UNKNOWN_NAME = "scheme.unknown_name"
 
@@ -65,7 +66,8 @@ _BOOLEAN_STATES: dict[str, tuple[bool, ...]] = {
     "control_ehc_stability": (False,),
 }
 
-# Options for which the model refuses a boolean outright.
+# The legacy reader accepts these booleans only when STEBBS is active.
+# A single option, including one in a partial update, lacks that context.
 _NO_BOOLEAN = frozenset({"capacitance", "setpoint"})
 
 
@@ -381,17 +383,17 @@ def respell_options(document: Any) -> list[str]:
     return changed
 
 
-# -- Finding numeric codes -----------------------------------------------------
+# -- Finding boolean choices and numeric codes ---------------------------------
 
 
 def _written_number(field: str, value: Any) -> tuple[str, Any]:
-    """Return the place inside the entry of *field* and the number written there.
-
-    A boolean counts as the number it would be read as, except where it is
-    the option's own off or on state (YAML reads an unquoted ``off`` as one).
-    """
+    """Return the family suffix and the raw number or non-switch boolean."""
     place = ""
     if isinstance(value, Mapping):
+        if field == "emissions" and isinstance(value.get("heat"), Mapping):
+            heat = value["heat"].get("value")
+            if isinstance(heat, bool):
+                return ".heat", heat
         family = next(
             (key for key in PHYSICS_FAMILIES.get(field, ())
              if isinstance(value.get(key), Mapping) and "value" in value[key]),
@@ -401,9 +403,112 @@ def _written_number(field: str, value: Any) -> tuple[str, Any]:
             place, value = f".{family}", value[family]
         value = value.get("value")
     if isinstance(value, bool):
-        states = (False, True) if field in _NO_BOOLEAN else _BOOLEAN_STATES.get(field, ())
-        return place, None if value in states else value
+        return place, None if value in _BOOLEAN_STATES.get(field, ()) else value
     return place, value if isinstance(value, Real) else None
+
+
+def boolean_alternatives(field: str) -> str:
+    """List the written choices without expanding every combination of axes."""
+    if field == "control_ehc_stability":
+        return "Here false means off. The methods are " + " and ".join(
+            name for code, name in readable_forms(field).items() if code
+        )
+    forms = readable_forms(field).values()
+    # Show the heat choices without optional CO2 settings, and the radiation
+    # families without the optional NARP variants.
+    return "Allowed forms are " + ", ".join(
+        _flow(form)
+        for form in forms
+        if not isinstance(form, dict)
+        or ("co2" not in form and "variant" not in form.get("narp", {}))
+    )
+
+
+def _boolean_options(document: Any):
+    """Yield the option path, authored leaf, field, flag and original entry."""
+    for path, block, fields, aliases in _option_blocks(document):
+        for field, key in _fields_of(block, fields, aliases):
+            entry = block[key]
+            place, flag = _written_number(field, entry)
+            if isinstance(flag, bool):
+                option = f"{path}.{key}"
+                leaf = option + place + (".value" if isinstance(entry, Mapping) else "")
+                yield option, leaf, field, flag, entry
+
+
+class BooleanOptionError(ValueError):
+    """Carry each rejected choice separately into the validation report."""
+
+    def __init__(self, errors: dict[str, InvalidFieldValue]) -> None:
+        self.errors = errors
+        super().__init__("\n".join(f"{error.path}: {error}" for error in errors.values()))
+
+
+def find_boolean_options(document: Any) -> dict[str, InvalidFieldValue]:
+    """Check the raw options before migration or model construction (gh#3094).
+
+    What the rule says: A boolean can turn a switch on or off. It cannot
+    choose a method by its number.
+
+    When it applies: Check physics options supplied in schema ``2026.6.dev33``
+    or later, even when the method is inactive. Loading and validation use
+    the file's schema. A partial update uses its own label and only the
+    options it supplies. In both cases an unlabelled input counts as current.
+    Conversion uses the source schema it resolves, including ``--from``.
+
+    The catalogue sees the converted document, after a boolean could already
+    have become a method name.
+    """
+    return {
+        option: InvalidFieldValue(
+            leaf,
+            f"{option.rsplit('.', 1)[-1]} cannot be a boolean here (got {_shown(flag)}). "
+            f"{boolean_alternatives(field)}.",
+            code=_UNKNOWN_NAME,
+        )
+        for option, leaf, field, flag, _ in _boolean_options(document)
+    }
+
+
+def refuse_boolean_options(document: Any) -> None:
+    """Refuse every ambiguous method before it could be converted to a name."""
+    errors = find_boolean_options(document)
+    if errors:
+        raise BooleanOptionError(errors)
+
+
+def legacy_boolean_choices(document: Any) -> dict[str, str]:
+    """Describe only choices the old reader can actually resolve by name."""
+    choices = {}
+    for option, leaf, field, flag, entry in _boolean_options(document):
+        code, _ = _read(field, entry)
+        if code in readable_forms(field):
+            choices[option] = f"{leaf}: {_shown(flag)} became {option_text(field, code)}"
+    return choices
+
+
+def name_legacy_stebbs_options(physics: dict) -> list[str]:
+    """Name boolean methods accepted by active STEBBS and return their notices."""
+    stebbs = physics.get("stebbs")
+    if not isinstance(stebbs, dict) or resolve_stebbs_method_code(physics) not in {1, 2}:
+        return []
+    notices = []
+    for field in sorted(_NO_BOOLEAN):
+        entry = stebbs.get(field)
+        flag = entry.get("value") if isinstance(entry, dict) else entry
+        if not isinstance(flag, bool):
+            continue
+        path = f"model.physics.stebbs.{field}"
+        name = WRITTEN_FORMS[field][int(flag)]
+        if isinstance(entry, dict):
+            if not entry.keys() <= {"value", "ref"}:
+                continue
+            path += ".value"
+            entry["value"] = name
+        else:
+            stebbs[field] = name
+        notices.append(f"{path}: {_shown(flag)} became {name}")
+    return notices
 
 
 def _qf_codes(field: str, entry: Any):
@@ -438,7 +543,7 @@ def _numeric_codes(document: Any):
         for field, key in _fields_of(block, fields, aliases):
             entry = block[key]
             place, number = _written_number(field, entry)
-            code = _as_code(number)
+            code = None if isinstance(number, bool) else _as_code(number)
             form = readable_forms(field).get(code)
             family = PHYSICS_FAMILIES.get(field, {}).get(place.removeprefix("."))
             if form is not None and (family is None or code in family):

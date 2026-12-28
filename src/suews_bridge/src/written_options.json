@@ -48,7 +48,7 @@
      1003
     ]
    },
-   "booleans": [],
+   "boolean_alternatives": "Allowed forms are observed, {narp: {ldown: observed}}, {narp: {ldown: cloud}}, {narp: {ldown: air}}, {spartacus: {ldown: observed}}, {spartacus: {ldown: cloud}}, {spartacus: {ldown: air}}",
    "own_states": []
   },
   {
@@ -65,7 +65,7 @@
    "refused": {},
    "valid_names": "['constant', 'forcing', 'perez', 'reindl']",
    "families": {},
-   "booleans": [],
+   "boolean_alternatives": "Allowed forms are forcing, constant, perez, reindl",
    "own_states": []
   },
   {
@@ -157,7 +157,7 @@
      46
     ]
    },
-   "booleans": [],
+   "boolean_alternatives": "Allowed forms are observed, stebbs, {heat: L11}, {heat: J11}, {heat: L11_UPDATED}",
    "own_states": []
   },
   {
@@ -204,7 +204,7 @@
      8
     ]
    },
-   "booleans": [],
+   "boolean_alternatives": "Allowed forms are observed, ohm, ehc, dyohm, stebbs, dyohm_building",
    "own_states": []
   },
   {
@@ -219,7 +219,7 @@
    "refused": {},
    "valid_names": "['exclude', 'include']",
    "families": {},
-   "booleans": [],
+   "boolean_alternatives": "Allowed forms are exclude, include",
    "own_states": []
   },
   {
@@ -234,7 +234,7 @@
    "refused": {},
    "valid_names": "['explicit', 'implicit']",
    "families": {},
-   "booleans": [],
+   "boolean_alternatives": "Allowed forms are explicit, implicit",
    "own_states": []
   },
   {
@@ -250,9 +250,7 @@
    "refused": {},
    "valid_names": "['off', 'relax', 'secant']",
    "families": {},
-   "booleans": [
-    false
-   ],
+   "boolean_alternatives": "Here false means off. The methods are relax and secant",
    "own_states": [
     false
    ]
@@ -273,7 +271,7 @@
    },
    "valid_names": "['fixed', 'go99', 'lambdap_dependent', 'm98', 'macdonald', 'variable']",
    "families": {},
-   "booleans": [],
+   "boolean_alternatives": "Allowed forms are fixed, variable, macdonald, lambdap_dependent",
    "own_states": []
   },
   {
@@ -291,7 +289,7 @@
    "refused": {},
    "valid_names": "['adaptive', 'b82', 'brutsaert', 'k07', 'k09', 'kanda', 'kawai', 'vg00', 'voogt_grimmond']",
    "families": {},
-   "booleans": [],
+   "boolean_alternatives": "Allowed forms are B82, K09, VG00, K07, adaptive",
    "own_states": []
   },
   {
@@ -310,7 +308,7 @@
    },
    "valid_names": "['bh71', 'businger_hoegstrom', 'campbell_norman', 'cn98', 'hoegstrom']",
    "families": {},
-   "booleans": [],
+   "boolean_alternatives": "Allowed forms are hoegstrom, CN98, BH71",
    "own_states": []
   },
   {
@@ -325,7 +323,7 @@
    "refused": {},
    "valid_names": "['modelled', 'observed']",
    "families": {},
-   "booleans": [],
+   "boolean_alternatives": "Allowed forms are modelled, observed",
    "own_states": []
   },
   {
@@ -340,7 +338,7 @@
    "refused": {},
    "valid_names": "['modelled', 'observed']",
    "families": {},
-   "booleans": [],
+   "boolean_alternatives": "Allowed forms are modelled, observed",
    "own_states": []
   },
   {
@@ -356,7 +354,7 @@
    "refused": {},
    "valid_names": "['modelled', 'observed']",
    "families": {},
-   "booleans": [],
+   "boolean_alternatives": "Allowed forms are observed, modelled",
    "own_states": []
   },
   {
@@ -372,7 +370,7 @@
    "refused": {},
    "valid_names": "['hf08', 'most', 'variable']",
    "families": {},
-   "booleans": [],
+   "boolean_alternatives": "Allowed forms are most, HF08, variable",
    "own_states": []
   },
   {
@@ -387,7 +385,7 @@
    "refused": {},
    "valid_names": "['modelled', 'observed']",
    "families": {},
-   "booleans": [],
+   "boolean_alternatives": "Allowed forms are observed, modelled",
    "own_states": []
   },
   {
@@ -403,7 +401,7 @@
    "refused": {},
    "valid_names": "['basic', 'detailed', 'none']",
    "families": {},
-   "booleans": [],
+   "boolean_alternatives": "Allowed forms are none, basic, detailed",
    "own_states": []
   },
   {
@@ -418,7 +416,7 @@
    "refused": {},
    "valid_names": "['j11', 'jarvi', 'w16', 'ward']",
    "families": {},
-   "booleans": [],
+   "boolean_alternatives": "Allowed forms are J11, W16",
    "own_states": []
   },
   {
@@ -434,10 +432,7 @@
    "refused": {},
    "valid_names": "['disabled', 'enabled']",
    "families": {},
-   "booleans": [
-    false,
-    true
-   ],
+   "boolean_alternatives": "Allowed forms are disabled, enabled",
    "own_states": [
     false,
     true
@@ -458,10 +453,7 @@
    "refused": {},
    "valid_names": "['default', 'parameterise', 'parameterize', 'provided']",
    "families": {},
-   "booleans": [
-    false,
-    true
-   ],
+   "boolean_alternatives": "Allowed forms are default, provided, parameterise",
    "own_states": []
   },
   {
@@ -477,10 +469,7 @@
    "refused": {},
    "valid_names": "['constant', 'dependent', 'scheduled']",
    "families": {},
-   "booleans": [
-    false,
-    true
-   ],
+   "boolean_alternatives": "Allowed forms are constant, dependent, scheduled",
    "own_states": []
   },
   {
@@ -495,10 +484,7 @@
    "refused": {},
    "valid_names": "['disabled', 'enabled']",
    "families": {},
-   "booleans": [
-    false,
-    true
-   ],
+   "boolean_alternatives": "Allowed forms are disabled, enabled",
    "own_states": [
     false,
     true
@@ -516,10 +502,7 @@
    "refused": {},
    "valid_names": "['disabled', 'enabled']",
    "families": {},
-   "booleans": [
-    false,
-    true
-   ],
+   "boolean_alternatives": "Allowed forms are disabled, enabled",
    "own_states": [
     false,
     true
@@ -537,10 +520,7 @@
    "refused": {},
    "valid_names": "['disabled', 'enabled']",
    "families": {},
-   "booleans": [
-    false,
-    true
-   ],
+   "boolean_alternatives": "Allowed forms are disabled, enabled",
    "own_states": [
     false,
     true
@@ -558,10 +538,7 @@
    "refused": {},
    "valid_names": "['disabled', 'enabled']",
    "families": {},
-   "booleans": [
-    false,
-    true
-   ],
+   "boolean_alternatives": "Allowed forms are disabled, enabled",
    "own_states": [
     false,
     true

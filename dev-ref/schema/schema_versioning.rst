@@ -6,8 +6,8 @@ YAML Configuration Schema Versioning
 ====================================
 
 .. note::
-   Schema versioning tracks changes to the YAML configuration
-   *structure* independently of model code releases. The first released
+   Schema versions track the YAML format and accepted values
+   independently of model code releases. The first released
    schema, ``2025.10``, shipped with SUEWS 2025.10.15 (a label added
    retrospectively; the release itself carried ``CURRENT_SCHEMA_VERSION``
    ``0.1``). The concrete version labels use SUEWS' CalVer convention
@@ -20,9 +20,8 @@ Schema Versioning Overview
 SUEWS YAML configurations carry a ``schema_version`` field that tracks
 the structure and format of the configuration file:
 
-- **Tracks structure only**: schema versions change when public fields
-  are added, removed, renamed, restructured, or have their type
-  changed.
+- **Tracks the input format**: schema versions record changes to public
+  fields, the values they accept and how SUEWS interprets them.
 - **Independent of model versions**: SUEWS can ship many model updates
   without disturbing the schema; conversely one schema version usually
   spans several model releases.
@@ -32,7 +31,7 @@ the structure and format of the configuration file:
   compatibility matrix.
 
 Schema version is distinct from the SUEWS model version. A line such as
-``schema_version: "2026.6.dev34"`` describes the shape of the configuration
+``schema_version: "2026.6.dev35"`` describes the format of the configuration
 file, while the SUEWS version you installed (for example
 ``2026.4.3``) describes the model code. One schema may validate many
 model releases.
@@ -45,7 +44,7 @@ Add the ``schema_version`` field to the top level of your configuration:
 .. code-block:: yaml
 
    name: my_urban_config
-   schema_version: "2026.6.dev34"
+   schema_version: "2026.6.dev35"
    description: Urban climate simulation for central London
    model:
      # ... model configuration ...
@@ -169,7 +168,16 @@ the schema that shipped with it in the model-version registry,
 ``src/supy/_model_registry/registry.yaml`` (queryable with
 ``supy.schema_for``; see :ref:`benchmark_drift`).
 
-**Schema 2026.6.dev34** (current development version)
+**Schema 2026.6.dev35** (current development version)
+
+   Loading and conversion now refuse a boolean that selects a physics method
+   when the source schema is ``2026.6.dev33`` or later. This includes
+   ``setpoint`` and ``capacitance`` even when STEBBS is enabled. Write the
+   intended method by name. The ``2026.6.dev34 -> 2026.6.dev35`` migration
+   changes no fields. It still converts recognised numeric codes to names
+   and accepts boolean switches such as ``stebbs.enabled``.
+
+**Schema 2026.6.dev34**
 
    A roof or wall layer without its own ``state_limit`` or ``wet_threshold``
    takes the value of ``land_cover.bldgs`` (#2933). Before, it took a fixed

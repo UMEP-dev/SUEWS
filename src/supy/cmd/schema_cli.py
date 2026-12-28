@@ -9,6 +9,7 @@ This module addresses GitHub issues #612 and #613, providing a single entry poin
 for all schema-related operations that will integrate with the future suews-wizard (#544).
 """
 
+from contextlib import contextmanager
 from copy import copy as _copy
 from datetime import datetime
 import json
@@ -48,6 +49,7 @@ try:
         _protect_input,
         _same_file,
         _yaml_values_identical,
+        capture_upgrade_log,
         resolve_document_schema,
     )
 except ImportError:
@@ -76,6 +78,7 @@ except ImportError:
         _protect_input,
         _same_file,
         _yaml_values_identical,
+        capture_upgrade_log,
         resolve_document_schema,
     )
 
@@ -530,13 +533,28 @@ def migrate(ctx, files, from_version, target_version, output_dir, backup, dry_ru
     """
     json_mode = out_format.lower() == "json"
     quiet = json_mode or ctx.obj.get("quiet", False)
+    multiple_inputs = len(files) > 1
+    advisories = []
     if json_mode:
         started_at = _now_iso()
         ctx.with_resource(silent_supy_logger())
 
     migrator = SchemaMigrator()
     target = CURRENT_SCHEMA_VERSION if target_version is None else target_version
-    surfaced_older_target_warning: str | None = None
+
+    @contextmanager
+    def report_choices(file_path):
+        """Keep choices even if a later migration step fails."""
+        with capture_upgrade_log(choices_only=True) as choices:
+            try:
+                yield
+            finally:
+                for choice in choices:
+                    message = f"{file_path}: {choice}" if multiple_inputs else choice
+                    if json_mode:
+                        advisories.append(message)
+                    else:
+                        click.echo(message, err=True)
 
     def refuse(errors, *, rows=None):
         if not json_mode:
@@ -546,7 +564,7 @@ def migrate(ctx, files, from_version, target_version, output_dir, backup, dry_ru
             data={"target_version": target, "dry_run": dry_run, "results": rows or []},
             command=" ".join(sys.argv),
             started_at=started_at,
-            warnings=[surfaced_older_target_warning] if surfaced_older_target_warning else [],
+            warnings=advisories,
         ).emit()
         ctx.exit(1)
 
@@ -593,15 +611,16 @@ def migrate(ctx, files, from_version, target_version, output_dir, backup, dry_ru
             # Check the current contract even for an already-stamped file.
             # The migrator preserves the rules of explicitly requested old targets.
             # Preserve an authoritative tag when its lineage doubles as a writer label.
-            migrated, saw_older_warning = _migrate_capturing_older_target_warning(
-                migrator,
-                config,
-                from_version=from_version if from_version is not None else current_version,
-                to_version=target,
-                expected_warning=older_target_warning,
-            )
-            if saw_older_warning:
-                surfaced_older_target_warning = older_target_warning
+            with report_choices(file_path):
+                migrated, saw_older_warning = _migrate_capturing_older_target_warning(
+                    migrator,
+                    config,
+                    from_version=from_version if from_version is not None else current_version,
+                    to_version=target,
+                    expected_warning=older_target_warning,
+                )
+            if saw_older_warning and older_target_warning and older_target_warning not in advisories:
+                advisories.append(older_target_warning)
             same_version = current_version == target
             if (
                 same_version
@@ -678,7 +697,7 @@ def migrate(ctx, files, from_version, target_version, output_dir, backup, dry_ru
         options = {
             "command": " ".join(sys.argv),
             "started_at": started_at,
-            "warnings": [surfaced_older_target_warning] if surfaced_older_target_warning else [],
+            "warnings": advisories,
         }
         Envelope.success(data=data, **options).emit()
         ctx.exit(0)
@@ -700,9 +719,8 @@ def migrate(ctx, files, from_version, target_version, output_dir, backup, dry_ru
             table.add_row(source["file"], migration, labels[status])
 
         console.print(table)
-
-    if surfaced_older_target_warning and not quiet:
-        click.echo(f"Warning: {surfaced_older_target_warning}", err=True)
+        for advisory in advisories:
+            click.echo(f"Warning: {advisory}", err=True)
 
     if failures:
         # Below the table, whose cells would fold a long field path.

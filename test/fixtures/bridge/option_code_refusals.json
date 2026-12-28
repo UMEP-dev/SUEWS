@@ -784,7 +784,7 @@
     }
    }
   },
-  "message": "Option codes are no longer read. Write each option by name as shown, or run `suews convert` on the file to rewrite every code:\n  model.physics.control_ehc_stability: true -> `control_ehc_stability: relax`"
+  "message": "model.physics.control_ehc_stability: control_ehc_stability cannot be a boolean here (got true). Here false means off. The methods are relax and secant.\nmodel.physics.stability: stability cannot be a boolean here (got true). Allowed forms are hoegstrom, CN98, BH71."
  },
  {
   "case": "other booleans",
@@ -797,7 +797,159 @@
     }
    }
   },
-  "message": "Option codes are no longer read. Write each option by name as shown, or run `suews convert --from VERSION` (the file has no schema_version) on the file to rewrite every code:\n  model.physics.control_ehc_stability: true -> `control_ehc_stability: relax`"
+  "message": "model.physics.control_ehc_stability: control_ehc_stability cannot be a boolean here (got true). Here false means off. The methods are relax and secant.\nmodel.physics.stability: stability cannot be a boolean here (got true). Allowed forms are hoegstrom, CN98, BH71."
+ },
+ {
+  "case": "wrapped boolean",
+  "document": {
+   "schema_version": "2026.6.dev33",
+   "model": {
+    "physics": {
+     "emissions": {
+      "value": true,
+      "ref": {
+       "desc": "site survey"
+      }
+     }
+    }
+   }
+  },
+  "message": "model.physics.emissions.value: emissions cannot be a boolean here (got true). Allowed forms are observed, stebbs, {heat: L11}, {heat: J11}, {heat: L11_UPDATED}."
+ },
+ {
+  "case": "wrapped boolean",
+  "document": {
+   "schema_version": null,
+   "model": {
+    "physics": {
+     "emissions": {
+      "value": true,
+      "ref": {
+       "desc": "site survey"
+      }
+     }
+    }
+   }
+  },
+  "message": "model.physics.emissions.value: emissions cannot be a boolean here (got true). Allowed forms are observed, stebbs, {heat: L11}, {heat: J11}, {heat: L11_UPDATED}."
+ },
+ {
+  "case": "wrapped heat",
+  "document": {
+   "schema_version": "2026.6.dev33",
+   "model": {
+    "physics": {
+     "emissions": {
+      "heat": {
+       "value": true
+      }
+     }
+    }
+   }
+  },
+  "message": "model.physics.emissions.heat.value: emissions cannot be a boolean here (got true). Allowed forms are observed, stebbs, {heat: L11}, {heat: J11}, {heat: L11_UPDATED}."
+ },
+ {
+  "case": "wrapped heat",
+  "document": {
+   "schema_version": null,
+   "model": {
+    "physics": {
+     "emissions": {
+      "heat": {
+       "value": true
+      }
+     }
+    }
+   }
+  },
+  "message": "model.physics.emissions.heat.value: emissions cannot be a boolean here (got true). Allowed forms are observed, stebbs, {heat: L11}, {heat: J11}, {heat: L11_UPDATED}."
+ },
+ {
+  "case": "family boolean",
+  "document": {
+   "schema_version": "2026.6.dev33",
+   "model": {
+    "physics": {
+     "storage_heat": {
+      "ohm": {
+       "value": true
+      }
+     }
+    }
+   }
+  },
+  "message": "model.physics.storage_heat.ohm.value: storage_heat cannot be a boolean here (got true). Allowed forms are observed, ohm, ehc, dyohm, stebbs, dyohm_building."
+ },
+ {
+  "case": "family boolean",
+  "document": {
+   "schema_version": null,
+   "model": {
+    "physics": {
+     "storage_heat": {
+      "ohm": {
+       "value": true
+      }
+     }
+    }
+   }
+  },
+  "message": "model.physics.storage_heat.ohm.value: storage_heat cannot be a boolean here (got true). Allowed forms are observed, ohm, ehc, dyohm, stebbs, dyohm_building."
+ },
+ {
+  "case": "no code zero",
+  "document": {
+   "schema_version": "2026.6.dev33",
+   "model": {
+    "physics": {
+     "roughness_length_heat": false
+    }
+   }
+  },
+  "message": "model.physics.roughness_length_heat: roughness_length_heat cannot be a boolean here (got false). Allowed forms are B82, K09, VG00, K07, adaptive."
+ },
+ {
+  "case": "no code zero",
+  "document": {
+   "schema_version": null,
+   "model": {
+    "physics": {
+     "roughness_length_heat": false
+    }
+   }
+  },
+  "message": "model.physics.roughness_length_heat: roughness_length_heat cannot be a boolean here (got false). Allowed forms are B82, K09, VG00, K07, adaptive."
+ },
+ {
+  "case": "inactive selector",
+  "document": {
+   "schema_version": "2026.6.dev33",
+   "model": {
+    "physics": {
+     "stebbs": {
+      "enabled": false,
+      "setpoint": true
+     }
+    }
+   }
+  },
+  "message": "model.physics.stebbs.setpoint: setpoint cannot be a boolean here (got true). Allowed forms are constant, dependent, scheduled."
+ },
+ {
+  "case": "inactive selector",
+  "document": {
+   "schema_version": null,
+   "model": {
+    "physics": {
+     "stebbs": {
+      "enabled": false,
+      "setpoint": true
+     }
+    }
+   }
+  },
+  "message": "model.physics.stebbs.setpoint: setpoint cannot be a boolean here (got true). Allowed forms are constant, dependent, scheduled."
  },
  {
   "case": "reserved and retired codes",

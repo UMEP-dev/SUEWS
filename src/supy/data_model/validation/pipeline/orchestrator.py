@@ -40,16 +40,14 @@ def input_name_error(user_yaml_file: str | Path) -> str | None:
 def report_json_sidecar(report_file: str | Path) -> Path:
     """Return the structured JSON sidecar path for a text report.
 
-    Assumes the caller's report path uses a single trailing suffix (the
-    convention in this pipeline is `report_<config>.txt`); any path is
-    coerced via ``Path.with_suffix(".json")``.
+    Replace only the final suffix so any suffix in the target name survives.
     """
     return Path(report_file).with_suffix(".json")
 
 
 @contextmanager
 def _abc_publication_lock(report_path: Path) -> Iterator[None]:
-    """Serialise publishers of the same canonical report on this host.
+    """Serialise publishers sharing a report or a fallback directory on this host.
 
     Keep a stable lock inode in the system temporary directory: unlinking a
     lock file lets existing waiters and new arrivals lock different inodes.
@@ -87,21 +85,33 @@ def _abc_publication_lock(report_path: Path) -> Iterator[None]:
                 fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
 
+class _OutputNamesTaken(Exception):
+    """A fallback output already exists. Try the next number for the whole set."""
+
+
 def _publish_abc_outputs(
     outputs: dict[Path, Path | None], workspace: Path, report_path: Path
 ) -> None:
-    """Replace the canonical set, restoring previous files on failure.
+    """Publish a fresh fallback set or replace the canonical YAML target's set.
 
     Staged source files stay in the invocation directory on failure while
     backups are restored over any partially published destinations. The lock
     covers backups through rollback, so a failed invocation cannot restore
     its backups over a later successful publisher's files.
     """
+    # The second set for dataset is also the first for dataset-2. All
+    # fallback publishers in this directory must agree on the lock key.
+    fallback = report_path.name.startswith("report-")
+    lock_key = report_path.with_name("report-") if fallback else report_path
     left = "unchanged"
     try:
-        with _abc_publication_lock(report_path):
+        with _abc_publication_lock(lock_key):
             backups = {}
             for index, destination in enumerate(outputs):
+                if fallback:
+                    if os.path.lexists(destination):
+                        raise _OutputNamesTaken
+                    continue
                 if destination.is_dir() and not destination.is_symlink():
                     raise IsADirectoryError(destination)
                 if os.path.lexists(destination):
@@ -237,6 +247,58 @@ class ABCOutputError(OSError):
         self.evidence_dir = evidence_dir
 
 
+def _output_paths(user_path: Path, number: int) -> tuple[Path, Path]:
+    """Return the updated YAML and text report paths beside the resolved input."""
+    if input_name_error(user_path) is None:
+        return (
+            user_path.with_name(f"updated_{user_path.name}"),
+            user_path.with_name(f"report_{user_path.stem}.txt"),
+        )
+    # Keep all three names distinct from the outputs of a sibling <target>.yml.
+    name = user_path.name if number == 1 else f"{user_path.name}-{number}"
+    return (
+        user_path.with_name(f"updated-{name}.yml"),
+        user_path.with_name(f"report-{name}.txt"),
+    )
+
+
+def _name_phase_outputs(
+    phases: Sequence[PhaseReport],
+    document_phases: Sequence[str],
+    user_path: Path,
+    report_path: Path,
+    yaml_path: Path | None,
+) -> None:
+    """Use the selected set of paths, never the unpublished intermediate files."""
+    resolved_input = user_path.resolve()
+    json_path = report_json_sidecar(report_path)
+    for index, report in enumerate(phases):
+        # Only the first check reads the input. Later checks read a staged copy.
+        if index > 0 or (
+            report.yaml_in and Path(report.yaml_in).resolve() != resolved_input
+        ):
+            report.yaml_in = None
+        report.text_report_path = str(report_path)
+        report.json_report_path = str(json_path)
+        report.yaml_out = (
+            str(yaml_path)
+            if yaml_path is not None and report.phase in document_phases
+            else None
+        )
+
+
+def _stage_reports(
+    path: Path, report: ValidationReport, *, mode: str, science_fixes: str
+) -> None:
+    """Neither report includes phase paths, so render each only once."""
+    from .renderers import render_text_report
+
+    REPORT_WRITER.write(
+        path, render_text_report(report, mode=mode, science_fixes=science_fixes)
+    )
+    JSON_REPORT_WRITER.write(report_json_sidecar(path), report)
+
+
 def _write_outputs(
     user_path: Path,
     validation_report: ValidationReport,
@@ -248,12 +310,11 @@ def _write_outputs(
 ) -> ABCPipelineResult:
     """Write the outputs of *validation_report* beside *user_path*, once.
 
-    Publishes ``report_<stem>.txt``, its JSON sidecar and, when *document*
-    is given, ``updated_<name>.yml``; a stale ``updated_<name>.yml`` is
-    removed when there is no document. The three files are replaced as one
-    set: if any replacement fails, earlier files are restored. The phases
-    of *document_phases* name the published YAML. :func:`publish` is the
-    caller.
+    Publish a text report, its JSON sidecar and, when *document* is given,
+    an updated YAML copy. The phases in *document_phases* record its path.
+    For a YAML target, replace the previous set and remove a stale copy
+    when there is no document. For other targets, take the first free set
+    of three names, even when writing only reports. Roll back on failure.
 
     Raises
     ------
@@ -261,10 +322,8 @@ def _write_outputs(
         If writing or publishing a file fails; ``evidence_dir`` names the
         kept workspace.
     """
-    from .renderers import render_text_report
-
-    final_yaml = user_path.parent / f"updated_{user_path.name}"
-    final_report = user_path.parent / f"report_{user_path.stem}.txt"
+    number = 1
+    final_yaml, final_report = _output_paths(user_path, number)
     phases = validation_report.phases
     workspace = Path(
         tempfile.mkdtemp(prefix=".suews-validate-", dir=user_path.parent)
@@ -282,35 +341,30 @@ def _write_outputs(
         if document is not None:
             with open(staged_yaml, "w", encoding="utf-8", newline="\n") as f:
                 f.write(document)
-        REPORT_WRITER.write(
-            staged_report,
-            render_text_report(
-                validation_report, mode=mode, science_fixes=science_fixes
-            ),
+        _stage_reports(
+            staged_report, validation_report, mode=mode, science_fixes=science_fixes
         )
-        resolved_input = user_path.resolve()
-        for index, report in enumerate(phases):
-            report.text_report_path = str(final_report)
-            report.json_report_path = str(report_json_sidecar(final_report))
-            # Only the first check reads the user's file; later checks read
-            # the previous check's document, which is not published.
-            if index > 0 or (
-                report.yaml_in and Path(report.yaml_in).resolve() != resolved_input
-            ):
-                report.yaml_in = None
-            report.yaml_out = (
-                str(final_yaml)
-                if document is not None and report.phase in document_phases
-                else None
+        while True:
+            _name_phase_outputs(
+                phases,
+                document_phases,
+                user_path,
+                final_report,
+                final_yaml if document is not None else None,
             )
-        JSON_REPORT_WRITER.write(report_json_sidecar(staged_report), validation_report)
-        publish_map: dict[Path, Path | None] = {
-            final_yaml: staged_yaml if document is not None else None,
-            final_report: staged_report,
-            report_json_sidecar(final_report): report_json_sidecar(staged_report),
-        }
-        replacing = True
-        _publish_abc_outputs(publish_map, workspace, final_report)
+            publish_map: dict[Path, Path | None] = {
+                final_yaml: staged_yaml if document is not None else None,
+                final_report: staged_report,
+                report_json_sidecar(final_report): report_json_sidecar(staged_report),
+            }
+            replacing = True
+            try:
+                _publish_abc_outputs(publish_map, workspace, final_report)
+                break
+            except _OutputNamesTaken:
+                replacing = False
+                number += 1
+                final_yaml, final_report = _output_paths(user_path, number)
     except BaseException as exc:
         if getattr(exc, "outputs_left", None) == "replaced":
             # Interrupted while releasing the lock: the new files are in place.
@@ -543,9 +597,9 @@ def publish(report: ValidationReport) -> PublicationResult:
     suggestion the file does not have or that failed inside the validator
     publishes nothing, which is not a failure. A document the entry read
     and refused (an unsupported schema version, an alias that refers to
-    itself) gets its two reports, and an earlier ``updated_<name>.yml`` is
-    removed, so no earlier output is left beside a file it no longer
-    describes.
+    itself) gets its two reports. Publishing reports alone removes the
+    stale updated copy for a YAML target. For a link to a target without
+    a YAML extension, publication uses fresh names and keeps earlier sets.
 
     Raises
     ------

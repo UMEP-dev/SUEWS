@@ -570,6 +570,32 @@ def two_day_forcing_case(write_cli_sample) -> tuple[Path, Path]:
     return path, path.with_name(control["forcing"]["file"]["value"])
 
 
+@pytest.mark.os_compat
+def test_run_updated_yaml_from_a_link(two_day_forcing_case, monkeypatch) -> None:
+    """Both commands can use the returned path and find the target's weather."""
+    source, _ = two_day_forcing_case
+    target = source.rename(source.with_name("dataset"))
+    caller = target.parent / "caller"
+    caller.mkdir()
+    monkeypatch.chdir(caller)
+    link = caller / "site.yml"
+    try:
+        link.symlink_to(Path("..") / target.name)
+    except OSError as exc:
+        pytest.skip(f"Cannot create a symbolic link on this platform: {exc}")
+
+    runner = CliRunner()
+    validate = ["validate", "--format", "json"]
+    result = runner.invoke(cli, [*validate, link.name])
+    assert result.exit_code == 0, result.output
+    updated = json.loads(result.stdout)["data"]["updated_yaml"]
+    reopened = runner.invoke(cli, [*validate, updated])
+    assert reopened.exit_code == 0, reopened.output
+    assert json.loads(reopened.stdout)["data"]["verdict"] == "run_ready"
+    run = runner.invoke(cli, ["run", updated])
+    assert run.exit_code == 0, run.output
+
+
 @pytest.fixture
 def forcing_preparations(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Path, int]]:
     """Record each named file and timestep while running the real preparation."""

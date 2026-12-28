@@ -361,6 +361,19 @@ class SurfaceInitialState(DataModelBase):
             return list(value)
         return handler(value)
 
+    def model_copy(
+        self, *, update: Mapping[str, Any] | None = None, deep: bool = False
+    ) -> "SurfaceInitialState":
+        """Copy the state; an ``alb_id`` in *update* counts as written by the user.
+
+        Pydantic puts the update in place without assigning it, so the copy would
+        keep the record of a filled-in value (gh#3509).
+        """
+        copied = super().model_copy(update=update, deep=deep)
+        if update and "alb_id" in update:
+            copied._derived_alb_id = None
+        return copied
+
     def __setattr__(self, name: str, value: Any) -> None:
         if name == "alb_id" and getattr(self, "__pydantic_private__", None) is not None:
             self.__pydantic_private__["_derived_alb_id"] = None
@@ -829,8 +842,9 @@ class InitialStateVeg(SurfaceInitialState):
     def _filled_alb_id(self) -> tuple[float, bool] | None:
         """Return the record of a filled-in ``alb_id``, or None if the user wrote it.
 
-        Assigning ``alb_id`` drops the record. A value written into its
-        ``RefValue`` wrapper does not reach this object, so the wrapper is asked.
+        Assigning ``alb_id``, or giving it to ``model_copy``, drops the record. A
+        value written into its ``RefValue`` wrapper does not reach this object, so
+        the wrapper is asked.
         """
         record = self._derived_alb_id
         if record is None:

@@ -230,6 +230,47 @@ def test_shallow_copy_and_original_are_filled_in_separately():
     assert _sent_albedo(config) == _state(_load(lai_id=2.0)).alb_id
 
 
+@pytest.mark.parametrize("deep", [False, True], ids=["shallow", "deep"])
+@pytest.mark.parametrize(
+    ("null", "own_entry"),
+    [
+        (OMITTED, False),
+        (None, False),
+        ({"value": None, "ref": {"desc": "a note"}}, False),
+        ({"value": None, "ref": {"desc": "a note"}}, True),
+    ],
+    ids=["omitted", "null", "note", "note, its own wrapper"],
+)
+def test_value_written_in_a_copy_is_kept(null, own_entry, deep):
+    """``model_copy(update=...)`` writes without assigning; the original still follows."""
+    config, other = _load(alb_id=null), _load()
+    entry = _state(config).alb_id
+    written = _value(entry)
+    other.sites[0].initial_states.dectr = _state(config).model_copy(
+        update={"lai_id": 4.5, "alb_id": entry if own_entry else written}, deep=deep
+    )
+    assert _sent_albedo(other) == written
+    path = "sites[0].initial_states.dectr.alb_id"
+    assert path in capture_provenance_from_model(other).user_set_paths
+    _state(config).lai_id = 4.5
+    assert _sent_albedo(config) == _value(_state(_load(lai_id=4.5)).alb_id) != written
+
+
+def test_value_written_in_nested_copies_is_kept():
+    config = _load()
+    written = _state(config).alb_id
+    site = config.sites[0]
+    states = site.initial_states
+    states = states.model_copy(
+        update={"dectr": states.dectr.model_copy(update={"alb_id": written})}
+    )
+    copied = config.model_copy(
+        update={"sites": [site.model_copy(update={"initial_states": states})]}
+    )
+    _state(copied).lai_id = 4.5
+    assert _sent_albedo(copied) == written
+
+
 def test_value_taken_away_after_loading_is_filled_in():
     config = _load(alb_id=0.15)
     _state(config).alb_id = None

@@ -832,11 +832,20 @@ def _sources_of(condition: Condition) -> set[str]:
     return {path for conj in condition for atom in conj for path in atom.paths}
 
 
+def _node_sources(node: FieldNode) -> set[str]:
+    """Return the paths used by read, presence and authored-input conditions."""
+    return (
+        _sources_of(node.condition)
+        | _sources_of(node.presence_condition)
+        | _sources_of(node.authored_condition)
+    )
+
+
 def _check_wildcards(nodes: dict[str, FieldNode]) -> None:
     """Each ``*`` in a source path must stand for an index the node path also has."""
     for node in nodes.values():
         node_segments = node.path.split(".")
-        for source in _sources_of(node.condition) | _sources_of(node.presence_condition) | _sources_of(node.authored_condition):
+        for source in _node_sources(node):
             source_segments = source.split(".")
             for i, seg in enumerate(source_segments):
                 if seg == "*" and node_segments[: i + 1] != source_segments[: i + 1]:
@@ -852,7 +861,7 @@ def _check_cycles(nodes: dict[str, FieldNode], sources: frozenset[str]) -> None:
     for source in sources:
         node = nodes.get(source)
         if node is not None:
-            depends[source] = _sources_of(node.condition) | _sources_of(node.presence_condition) | _sources_of(node.authored_condition)
+            depends[source] = _node_sources(node)
     state: dict[str, int] = {}
 
     def visit(path: str, trail: list[str]) -> None:
@@ -892,7 +901,7 @@ def compile_activation_graph(root: type[BaseModel] | None = None) -> ActivationG
     _check_wildcards(nodes)
     edges: dict[str, set[str]] = {}
     for node in nodes.values():
-        for source in _sources_of(node.condition) | _sources_of(node.presence_condition) | _sources_of(node.authored_condition):
+        for source in _node_sources(node):
             edges.setdefault(source, set()).add(node.path)
     sources = frozenset(edges)
     _check_cycles(nodes, sources)

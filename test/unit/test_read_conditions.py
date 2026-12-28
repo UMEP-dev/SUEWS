@@ -130,6 +130,28 @@ def _compile(root: type[BaseModel]) -> rc.ActivationGraph:
     return compile_activation_graph.__wrapped__(root)
 
 
+def test_graph_sources_and_edges_include_all_three_conditions():
+    class Root(BaseModel):
+        read_switch: bool
+        required_switch: bool
+        authored_switch: bool
+        x: float = Field(
+            json_schema_extra={
+                "read_when": read_when(is_in("read_switch", True)),
+                "required_when": read_when(is_in("required_switch", True)),
+                "authored_when": read_when(is_in("authored_switch", True)),
+            }
+        )
+
+    graph = _compile(Root)
+    assert graph.sources == {"read_switch", "required_switch", "authored_switch"}
+    assert graph.edges == {
+        "read_switch": {"x"},
+        "required_switch": {"x"},
+        "authored_switch": {"x"},
+    }
+
+
 def test_unknown_switch_is_refused_naming_the_field():
     class Root(BaseModel):
         x: float = Field(
@@ -191,6 +213,53 @@ def test_cycle_among_gates_is_refused_naming_a_field():
 
     with pytest.raises(
         ReadConditionError, match=r"Root\.[ab]: read conditions form a cycle"
+    ):
+        _compile(Root)
+
+
+@pytest.mark.parametrize(
+    "first, second",
+    [
+        ("read_when", "required_when"),
+        ("read_when", "authored_when"),
+        ("required_when", "authored_when"),
+    ],
+)
+def test_cycle_across_condition_kinds_is_refused(first, second):
+    declared = {first: read_when(is_in("b", True))}
+    if first == "read_when":
+        # Keep the read dependency out of the presence condition.
+        declared["required_when"] = never()
+
+    class Root(BaseModel):
+        a: bool = Field(json_schema_extra=declared)
+        b: bool = Field(json_schema_extra={second: read_when(is_in("a", True))})
+
+    with pytest.raises(
+        ReadConditionError, match=r"Root\.[ab]: read conditions form a cycle"
+    ):
+        _compile(Root)
+
+
+@pytest.mark.parametrize("key", ["read_when", "required_when", "authored_when"])
+def test_foreign_wildcard_is_refused_for_each_condition(key):
+    declared = {key: read_when(is_in("switches.*.on", True))}
+    if key == "read_when":
+        declared["required_when"] = never()
+
+    class Switch(BaseModel):
+        on: bool
+
+    class Tile(BaseModel):
+        x: float = Field(json_schema_extra=declared)
+
+    class Root(BaseModel):
+        switches: list[Switch]
+        tiles: list[Tile]
+
+    with pytest.raises(
+        ReadConditionError,
+        match=r"Tile\.x: 'switches\.\*\.on' has a list index the field does not share",
     ):
         _compile(Root)
 

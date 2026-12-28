@@ -122,6 +122,36 @@ def test_public_physics_options_show_experimental_spartacus(tmp_path: Path) -> N
     assert "``ldown``" not in interactions and "``fcld``" not in interactions
 
 
+def test_roughness_interactions_show_direct_inputs_and_reciprocal_links() -> None:
+    """Each method can use an output of every earlier method in this sequence."""
+    module = _load_generator_module()
+    data = module.ModelDocExtractor().extract_all_models()
+    page = module.RSTGenerator(data)._format_model(
+        "ModelPhysics", data["models"]["ModelPhysics"]
+    )
+    methods = (
+        "roughness_length_momentum",
+        "stability",
+        "roughness_length_heat",
+        "roughness_sublayer",
+    )
+
+    for index, method in enumerate(methods):
+        section = page.split(f".. input:option:: {method}\n", 1)[1].split(
+            ".. input:option::", 1
+        )[0]
+        interactions = section.split(".. admonition:: Method Interactions", 1)[1]
+        links = dict(
+            re.findall(r"\*\*(Depends on|Provides to):\*\* (.+)", interactions)
+        )
+        for label, expected in (
+            ("Depends on", methods[:index]),
+            ("Provides to", methods[index + 1 :]),
+        ):
+            targets = re.findall(r"<(\w+)>", links.get(label, ""))
+            assert set(targets).intersection(methods) == set(expected), (method, label)
+
+
 @pytest.mark.parametrize("model", ["modelphysics", "stebbsphysics"])
 def test_physics_options_are_listed_by_name(tmp_path: Path, model: str) -> None:
     """No physics option or default is shown by its integer code."""

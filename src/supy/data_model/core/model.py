@@ -438,7 +438,7 @@ class HeatRoughnessMethod(Enum):
     2: KAWAI - Kawai et al. (2009) formulation
     3: VOOGT_GRIMMOND - Voogt and Grimmond (2000) formulation
     4: KANDA - Kanda et al. (2007) formulation
-    5: ADAPTIVE - Adaptively using z0m based on pervious coverage: if fully pervious, use B82; otherwise, use K09
+    5: ADAPTIVE - Use B82 for full vegetation cover and K09 otherwise
     """
 
     BRUTSAERT = 1  # z0h = z0m/10
@@ -1896,8 +1896,16 @@ class ModelPhysics(DataModelBase):
         description=_enum_description(MomentumRoughnessMethod),
         json_schema_extra={"authored_when": always(),
             "unit": None,
-            "provides_to": ["roughness_length_heat", "stability"],
-            "note": "Calculates momentum roughness length (z0m), which feeds heat roughness length and stability corrections.",
+            "provides_to": [
+                "stability",
+                "roughness_length_heat",
+                "roughness_sublayer",
+            ],
+            "note": (
+                "The stability calculation and the ``MOST`` profile use the momentum "
+                "roughness length (z0m) and displacement height. All heat roughness "
+                "methods use z0m."
+            ),
         },
     )
     roughness_length_heat: FlexibleRefValue(HeatRoughnessMethod) = Field(
@@ -1905,9 +1913,16 @@ class ModelPhysics(DataModelBase):
         description=_enum_description(HeatRoughnessMethod),
         json_schema_extra={"authored_when": always(),
             "unit": None,
-            "depends_on": ["roughness_length_momentum"],
-            "provides_to": ["stability"],
-            "note": "Calculates heat roughness length (z0h) from z0m for stability corrections.",
+            "depends_on": ["roughness_length_momentum", "stability"],
+            "provides_to": ["roughness_sublayer"],
+            "note": (
+                "``B82`` and ``VG00`` each use a fixed fraction of the momentum "
+                "roughness length. ``K09`` and ``K07`` also use friction velocity "
+                "from the stability calculation. The ``adaptive`` method uses ``B82`` "
+                "for sites classed as fully vegetated (combined tree and grass "
+                "fraction above 0.999) and ``K09`` elsewhere. The ``MOST`` profile "
+                "uses the resulting heat roughness length."
+            ),
         },
     )
     stability: FlexibleRefValue(StabilityMethod) = Field(
@@ -1915,12 +1930,14 @@ class ModelPhysics(DataModelBase):
         description=_enum_description(StabilityMethod),
         json_schema_extra={"authored_when": always(),
             "unit": None,
-            "provides_to": [
-                "roughness_length_momentum",
-                "roughness_length_heat",
-                "roughness_sublayer",
-            ],
-            "note": "Provides stability correction functions used by roughness-length and roughness_sublayer calculations.",
+            "depends_on": ["roughness_length_momentum"],
+            "provides_to": ["roughness_length_heat", "roughness_sublayer"],
+            "note": (
+                "The stability calculation uses the momentum roughness length and "
+                "the measurement height above the displacement plane to determine "
+                "friction velocity and Obukhov length. Heat roughness can affect "
+                "a later iteration indirectly through the sensible heat flux."
+            ),
         },
     )
     soil_moisture: FlexibleRefValue(SMDMethod) = Field(
@@ -1960,9 +1977,19 @@ class ModelPhysics(DataModelBase):
         description=_enum_description(RSLMethod),
         json_schema_extra={"authored_when": always(),
             "unit": None,
-            "depends_on": ["stability"],
+            "depends_on": [
+                "roughness_length_momentum",
+                "stability",
+                "roughness_length_heat",
+            ],
             "provides_to": ["roughness_sublayer_level"],
-            "note": "Determines how near-surface values (2m temp, 10m wind) are calculated from forcing data",
+            "note": (
+                "Both profiles use the Obukhov length and stability functions. "
+                "Only ``MOST`` uses the model's momentum and heat roughness "
+                "lengths directly. "
+                "``HF08`` calculates its own momentum roughness length and displacement "
+                "height. With ``variable``, site geometry determines which profile applies."
+            ),
         },
     )
     frontal_area_index: FlexibleRefValue(FAIMethod) = Field(

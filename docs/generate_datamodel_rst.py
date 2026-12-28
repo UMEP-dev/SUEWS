@@ -375,7 +375,12 @@ class RSTGenerator:
             "- :input:option:`snow_use` -> :input:option:`net_radiation` -> :input:option:`storage_heat` -> ``energy_balance``",
             "- :input:option:`emissions` -> :input:option:`ohm_inc_qf` -> :input:option:`storage_heat`",
             "- :input:option:`storage_heat` -> :input:option:`stebbs <modelphysics.stebbs>` -> :input:option:`stebbs.capacitance <stebbsphysics.capacitance>`",
-            "- :input:option:`roughness_length_momentum` -> :input:option:`roughness_length_heat` -> :input:option:`stability` -> :input:option:`roughness_sublayer` -> :input:option:`roughness_sublayer_level` -> :input:option:`surface_conductance`",
+            "- :input:option:`roughness_sublayer` -> :input:option:`roughness_sublayer_level` -> :input:option:`surface_conductance`",
+            "",
+            "The inputs to a profile depend on the methods selected. See Method "
+            "Interactions under :input:option:`roughness_length_momentum`, "
+            ":input:option:`stability`, :input:option:`roughness_length_heat` "
+            "and :input:option:`roughness_sublayer` for the quantities each uses.",
             "",
             "Conditional compatibility checks enforce the critical branches: EHC "
             "and STEBBS storage heat require SPARTACUS net radiation, STEBBS "

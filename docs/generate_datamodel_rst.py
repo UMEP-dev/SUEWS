@@ -198,6 +198,13 @@ class RSTGenerator:
         }
     )
 
+    # Keep the existing page fragments. Qualify these links because stebbs
+    # occurs on both the site and physics pages and is also a page title.
+    RELATIONSHIP_OPTION_TARGETS: ClassVar[dict[str, str]] = {
+        "stebbs": "modelphysics.stebbs",
+        "stebbs.capacitance": "stebbsphysics.capacitance",
+    }
+
     # Public YAML aliases whose name differs from the backing Pydantic field.
     # Registered via `:aliases:` on `.. input:option::` so Sphinx search and
     # `:input:option:` cross-references resolve directly to the backing field.
@@ -651,10 +658,13 @@ class RSTGenerator:
 
     @classmethod
     def _format_relationship_targets(cls, targets: list[str]) -> str:
-        """Format relationship targets as RST refs only when labels exist."""
+        """Link documented options and labels, leaving other targets as literals."""
         refs = []
         for target in targets:
-            if target in cls.RELATIONSHIP_REF_TARGETS:
+            if target in cls.RELATIONSHIP_OPTION_TARGETS:
+                option = cls.RELATIONSHIP_OPTION_TARGETS[target]
+                refs.append(f":input:option:`{target} <{option}>`")
+            elif target in cls.RELATIONSHIP_REF_TARGETS:
                 refs.append(f":ref:`{target} <{target}>`")
             else:
                 refs.append(f"``{target}``")

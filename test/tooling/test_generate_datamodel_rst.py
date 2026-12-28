@@ -311,18 +311,36 @@ def test_model_page_does_not_add_redundant_parameters_label() -> None:
     assert ".. input:option:: example_field" in rendered
 
 
+_STEBBS_LINK = ":input:option:`stebbs <modelphysics.stebbs>`"
+_CAPACITANCE_LINK = ":input:option:`stebbs.capacitance <stebbsphysics.capacitance>`"
+
+
 def test_relationship_targets_ref_only_documented_fields() -> None:
     module = _load_generator_module()
 
     rendered = module.RSTGenerator._format_relationship_targets([
         "storage_heat",
         "energy_balance",
+        "stebbs",
         "stebbs.capacitance",
     ])
 
     assert ":ref:`storage_heat <storage_heat>`" in rendered
     assert "``energy_balance``" in rendered
-    assert "``stebbs.capacitance``" in rendered
+    assert _STEBBS_LINK in rendered
+    assert _CAPACITANCE_LINK in rendered
+
+
+def test_stebbs_relationships_link_from_their_fields(generated_reference) -> None:
+    """Check the field links independently of the method overview."""
+    output_dir, _ = generated_reference
+    model = (output_dir / "modelphysics.rst").read_text(encoding="utf-8")
+    stebbs = (output_dir / "stebbsphysics.rst").read_text(encoding="utf-8")
+    physics = _option_blocks(model)
+
+    assert _STEBBS_LINK in physics["storage_heat"]
+    for block in (physics["stebbs"], _option_blocks(stebbs)["enabled"]):
+        assert f"**Provides to:** {_CAPACITANCE_LINK}" in block
 
 
 def _documented_choice_rows(lines: list[str]) -> list[tuple[str, str]]:

@@ -35,6 +35,7 @@ from .physics_families import (
     refuse_unknown_code,
 )
 from .physics_orthogonal import coerce_orthogonal_to_flat
+from .provides_to import goes_into
 from .read_when import (
     EHC_SURFACE_COUPLING,
     STEBBS_ENABLED,
@@ -1688,7 +1689,14 @@ class ModelPhysics(DataModelBase):
             "unit": None,
             "read_when": read_when(is_in(STORAGE_HEAT, *OHM_INC_QF_STORAGE_HEAT)),
             "depends_on": ["emissions"],
-            "provides_to": ["storage_heat"],
+            "provides_to": [
+                goes_into(
+                    "storage_heat",
+                    when=read_when(is_in(STORAGE_HEAT, *OHM_INC_QF_STORAGE_HEAT)),
+                    documented=True,
+                ),
+                goes_into("ohm_inc_qf"),
+            ],
             "note": "Controls whether QF from emissions is added to Q* in OHM-based storage heat calculations.",
         },
     )

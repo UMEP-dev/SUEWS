@@ -39,6 +39,7 @@ from supy.data_model.core.field_names import (
     latest_legacy_names,
     spellings_of,
 )
+from supy.data_model.core.provides_to import without_graph_entries
 
 _REF_VALUE_UNSET = object()
 
@@ -487,12 +488,17 @@ class DataModelBase(BaseModel):
 
     @classmethod
     def __get_pydantic_json_schema__(cls, core_schema, handler):  # ruff: ignore[bad-dunder-method-name]
-        """Keep the block open in the JSON schema unless the class declares it closed."""
+        """Keep the block open in the JSON schema unless the class declares it closed.
+
+        What the fields provide to is left out, apart from the names that the
+        documentation prints (``core.provides_to``).
+        """
         json_schema = handler(core_schema)
-        if not cls._json_schema_closed:
-            target = handler.resolve_ref_schema(json_schema)
-            if target.get("additionalProperties") is False:
-                del target["additionalProperties"]
+        target = handler.resolve_ref_schema(json_schema)
+        if not cls._json_schema_closed and target.get("additionalProperties") is False:
+            del target["additionalProperties"]
+        for schema in (target, *target.get("properties", {}).values()):
+            without_graph_entries(schema)
         return json_schema
 
     _non_optional_ref_fields: ClassVar[dict[str, str]] = {}

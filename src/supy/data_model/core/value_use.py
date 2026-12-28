@@ -90,6 +90,9 @@ class ValueUse:
         Arguments the calculation can do without; it then gets ``None``.
     needed : bool
         The run cannot do without the result. Otherwise it only serves other uses.
+    provides_to : tuple
+        The processes that take the result, as names or entries of
+        ``core.provides_to``. What the uses read from each other is known.
     at : str
         Where the model does this, as ``path:symbol``.
     """
@@ -104,6 +107,7 @@ class ValueUse:
     fixed: Mapping[str, str] = field(default_factory=dict)
     optional: tuple[str, ...] = ()
     needed: bool = False
+    provides_to: tuple[str | Mapping[str, Any], ...] = ()
     at: str = ""
 
 
@@ -122,13 +126,14 @@ def filled(
     )
 
 
-def started(path: str, *, at: str) -> ValueUse:
+def started(path: str, *, at: str, provides_to: tuple[str, ...]) -> ValueUse:
     """Give ``path@start``: the saved value where a run continues, else the configured."""
     return ValueUse(
         f"{path}@start",
         {"saved": f"{path}@{SAVED}", "fresh": f"{path}@configured"},
         select="continued",
         needed=True,
+        provides_to=provides_to,
         at=at,
     )
 

@@ -1,0 +1,506 @@
+"""Compile what each field provides to (``provides_to``) into the activation graph.
+
+``ActivationGraph.provisions`` holds the result: the edges from the fields to the
+processes and calculations that take them, and from those to what they feed. The
+declarations are described in ``core.provides_to``, the processes in
+``core.processes``. The inputs of the calculations come from the declared uses
+(``core.value_use``), so nobody writes those a second time.
+
+The compiler refuses a declaration that names a process that does not exist, that
+can never apply, or that says a thing which another declaration says already.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Iterator, Mapping
+from dataclasses import dataclass
+from functools import cached_property
+from itertools import pairwise
+from typing import TYPE_CHECKING, Any, Literal
+
+from pydantic import BaseModel
+
+from ..core.processes import OUTPUT_PREFIX, PROCESSES, Process
+from ..core.provides_to import (
+    PROVIDES_TO_FIELDS_KEY,
+    PROVIDES_TO_KEY,
+    goes_into,
+)
+from ..core.type import SurfaceType
+from .read_conditions import (
+    NEVER,
+    Condition,
+    ReadConditionError,
+    _and,
+    _extra,
+    _leaf_kind,
+    _parse,
+    _positions,
+    _resolve,
+    _sources_of,
+    _where,
+    describes_source,
+)
+from .value_uses import _filled_in
+
+if TYPE_CHECKING:
+    from .read_conditions import ActivationGraph
+    from .value_uses import BoundUse
+
+__all__ = ["Edge", "Provisions", "compile_provisions", "derived_condition"]
+
+
+@dataclass(frozen=True)
+class Edge:
+    """One thing that provides to another.
+
+    ``source`` and ``target`` are addresses: a field (``sites.*.properties.lat``),
+    a result of a declared use (``...alb_id@start``), a process (``snow.melt``) or
+    an output variable (``output.QH``). ``kind`` says how:
+
+    ``value``   the value goes into the target;
+    ``demand``  the target stops without the value but does not use it;
+    ``choice``  the value decides whether the target takes place, or what it takes;
+    ``feeds``   the result of a process goes into the target.
+
+    ``condition`` is where this holds, ``declared`` where it is written.
+    """
+
+    source: str
+    target: str
+    kind: Literal["value", "demand", "choice", "feeds"]
+    condition: Condition
+    declared: str
+
+
+@dataclass(frozen=True)
+class Provisions:
+    """All edges, where each process runs, and why nothing takes certain fields."""
+
+    edges: tuple[Edge, ...]
+    runs: Mapping[str, Condition]
+    unused: Mapping[str, str]
+
+    @cached_property
+    def by_source(self) -> Mapping[str, tuple[Edge, ...]]:
+        """The edges that start at each address."""
+        return _grouped(self.edges, "source")
+
+    @cached_property
+    def by_target(self) -> Mapping[str, tuple[Edge, ...]]:
+        """The edges that end at each address."""
+        return _grouped(self.edges, "target")
+
+
+def _grouped(edges: Iterable[Edge], end: str) -> dict[str, tuple[Edge, ...]]:
+    found: dict[str, list[Edge]] = {}
+    for edge in edges:
+        found.setdefault(getattr(edge, end), []).append(edge)
+    return {address: tuple(group) for address, group in found.items()}
+
+
+# --- conditions -----------------------------------------------------------
+
+
+def _or(ways: Iterable[tuple]) -> Condition:
+    """Join ways, without those that ask for more than another one."""
+    distinct = {frozenset(way): way for way in ways}
+    return tuple(
+        way for tests, way in distinct.items() if not any(o < tests for o in distinct)
+    )
+
+
+def _apart_from(condition: Condition, path: str) -> Condition:
+    """Return where *condition* can hold, whatever the value at *path* is."""
+    return _or(tuple(a for a in way if path not in a.paths) for way in condition)
+
+
+def _decided_by(condition: Condition, path: str) -> Condition:
+    """Return where the value at *path* has a part in whether *condition* holds."""
+    return _apart_from(
+        tuple(way for way in condition if path in _sources_of((way,))), path
+    )
+
+
+def derived_condition(edges: Iterable[Edge], path: str) -> Condition:
+    """Return where the field at *path* is read, given the *edges* that start there.
+
+    What the condition of an edge asks of the field itself does not count: the
+    field has to be read to answer it.
+    """
+    return _or(w for edge in edges for w in _apart_from(edge.condition, path))
+
+
+# --- declarations ---------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Declaration:
+    """The entries written at one place, and where their paths start from."""
+
+    entries: tuple[Mapping[str, Any], ...]
+    owner_path: str
+    where: str
+
+    def names(self) -> set[tuple]:
+        """Return what the entries name, their conditions left out."""
+        return {
+            (e.get("process"), e.get("kind"), e.get("nothing")) for e in self.entries
+        }
+
+    def handed_down(self) -> _Declaration | None:
+        """Return the part that also holds for the fields below, if there is any."""
+        kept = tuple(e for e in self.entries if not e.get("documented"))
+        return _Declaration(kept, self.owner_path, self.where) if kept else None
+
+
+_ENTRY_KEYS = {"process", "kind", "when", "directly", "documented"}
+
+
+def _declaration(raw: Any, owner_path: str, where: str) -> _Declaration:
+    if not isinstance(raw, list) or not raw:
+        raise ReadConditionError(f"{where}: needs a list of entries, got {raw!r}")
+    entries = tuple(
+        goes_into(entry, documented=True) if isinstance(entry, str) else entry
+        for entry in raw
+    )
+    for entry in entries:
+        if isinstance(entry, Mapping) and set(entry) == {"nothing"}:
+            if len(entries) > 1:
+                raise ReadConditionError(f"{where}: 'nothing' beside other entries")
+            if not isinstance(entry["nothing"], str) or not entry["nothing"].strip():
+                raise ReadConditionError(f"{where}: 'nothing' needs its reason")
+        elif (
+            not isinstance(entry, Mapping)
+            or not {"process", "kind"} <= set(entry) <= _ENTRY_KEYS
+            or entry["kind"] not in {"value", "demand"}
+        ):
+            raise ReadConditionError(f"{where}: malformed entry {entry!r}")
+    return _Declaration(entries, owner_path, where)
+
+
+def _class_extra(cls: type[BaseModel]) -> Mapping[str, Any]:
+    extra = cls.model_config.get("json_schema_extra")
+    return extra if isinstance(extra, Mapping) else {}
+
+
+def _check_kept(cls: type[BaseModel], name: str) -> None:
+    """Refuse a class that loses what a base class declares, by redefining it."""
+    for base in cls.__mro__[1:]:
+        if not (issubclass(base, BaseModel) and base is not BaseModel):
+            continue
+        pairs = [(None, _class_extra(base), _class_extra(cls))]
+        if name in base.model_fields:
+            pairs.append((
+                name,
+                _extra(base.model_fields[name]),
+                _extra(cls.model_fields[name]),
+            ))
+        for field, declared, kept in pairs:
+            for key in (PROVIDES_TO_KEY, PROVIDES_TO_FIELDS_KEY):
+                if key in declared and key not in kept:
+                    raise ReadConditionError(
+                        f"{_where(cls, field)}: redefined without the {key} of "
+                        f"{_where(base, field)}; declare it here too"
+                    )
+
+
+class _Compiler:
+    def __init__(self, graph: ActivationGraph, processes: Mapping[str, Process]):
+        self.graph, self.processes = graph, processes
+        self.unused: dict[str, str] = {}
+        self.found: dict[tuple[str, str, str], Edge] = {}
+        self.runs = {
+            name: self.condition(process.runs_when, "", {}, f"process {name!r}")
+            for name, process in processes.items()
+        }
+
+    def condition(
+        self, raw: Any, owner_path: str, names: Mapping[str, str], where: str
+    ) -> Condition:
+        parsed = _parse(_filled_in(raw, names), where)
+        return _resolve(self.graph.root, parsed, owner_path, where)
+
+    def add(
+        self, source: str, target: str, kind: str, condition: Condition, declared: str
+    ) -> None:
+        """Add an edge; the same one found in another way widens its condition."""
+        known = self.found.get((source, target, kind))
+        if known is not None:
+            condition = _or((*known.condition, *condition))
+            declared = known.declared
+        self.found[source, target, kind] = Edge(
+            source, target, kind, condition, declared
+        )
+
+    # --- the entries of the fields
+
+    def entries(self, declaration: _Declaration) -> Iterator[tuple[Mapping, Condition]]:
+        """Yield each entry of a declaration with the condition it holds under."""
+        where, seen = declaration.where, set()
+        for entry in declaration.entries:
+            process = entry["process"]
+            if process not in self.processes:
+                hint = (
+                    "; the calculation names its own inputs in value_uses"
+                    if "@" in process
+                    else "; core.processes lists them"
+                )
+                raise ReadConditionError(f"{where}: no process {process!r}{hint}")
+            if (process, entry["kind"]) in seen:
+                raise ReadConditionError(f"{where}: names {process!r} twice")
+            seen.add((process, entry["kind"]))
+            yield entry, self.applies(process, entry, declaration)
+
+    def applies(
+        self, process: str, entry: Mapping[str, Any], declaration: _Declaration
+    ) -> Condition:
+        condition = self.runs[process]
+        if "when" in entry:
+            owner, where = declaration.owner_path, declaration.where
+            when = self.condition(entry["when"], owner, _names(owner), where)
+            for source in sorted(_sources_of(when)):
+                if not _shares_indices(owner, source):
+                    raise ReadConditionError(
+                        f"{where}: {source!r} has a list index the field does not share"
+                    )
+            condition = _and(condition, when)
+        if condition == NEVER:
+            raise ReadConditionError(
+                f"{declaration.where}: can never hold while {process!r} runs"
+            )
+        return condition
+
+    def says(self, declaration: _Declaration) -> set[tuple]:
+        """Return what a declaration states, to compare it with another."""
+        if "nothing" in declaration.entries[0]:
+            return declaration.names()
+        return {
+            (entry["process"], entry["kind"], frozenset(map(frozenset, condition)))
+            for entry, condition in self.entries(declaration)
+        }
+
+    def fields(self) -> None:
+        """Compile the declaration that holds at each position of the schema."""
+        at_position: dict[tuple[str, str], _Declaration] = {}
+        handed: dict[str, _Declaration | None] = {"": None}
+        for owner_path, cls, name, info, held, lists in _positions(self.graph.root):
+            _check_kept(cls, name)
+            path = f"{owner_path}{'.' if owner_path else ''}{name}"
+            if describes_source(path):
+                continue
+            extra, where = _extra(info), _where(cls, name)
+            nearest = [at_position.get((owner_path, name))]
+            for raw, place in (
+                (extra, where),
+                (_class_extra(cls), _where(cls, None)),
+            ):
+                if PROVIDES_TO_KEY in raw:
+                    nearest.append(
+                        _declaration(raw[PROVIDES_TO_KEY], owner_path, place)
+                    )
+            nearest.append(handed[owner_path])
+            nearest = [declaration for declaration in nearest if declaration]
+            self.check_new(nearest, path)
+            if nearest:
+                self.field(path, nearest[0], held is not None)
+            if held is None:
+                if PROVIDES_TO_FIELDS_KEY in extra:
+                    raise ReadConditionError(
+                        f"{where}: {PROVIDES_TO_FIELDS_KEY} needs a field holding a model"
+                    )
+                continue
+            below = path + ".*" * lists
+            handed[below] = next(filter(None, (d.handed_down() for d in nearest)), None)
+            for child, raw in extra.get(PROVIDES_TO_FIELDS_KEY, {}).items():
+                place = f"{where}.{PROVIDES_TO_FIELDS_KEY}[{child}]"
+                if child not in held.model_fields:
+                    raise ReadConditionError(
+                        f"{place}: {held.__name__} has no such field"
+                    )
+                at_position[below, child] = _declaration(raw, below, place)
+
+    def check_new(self, nearest: list[_Declaration], path: str) -> None:
+        """Refuse a declaration that repeats the one it stands in front of."""
+        for near, far in pairwise(nearest):
+            if near.names() == far.names() and self.says(near) == self.says(far):
+                raise ReadConditionError(
+                    f"{near.where}: says of {path!r} what {far.where} says already"
+                )
+
+    def field(self, path: str, declaration: _Declaration, holds_model: bool) -> None:
+        if "nothing" in declaration.entries[0]:
+            if not holds_model:
+                self.unused[path] = declaration.entries[0]["nothing"]
+            return
+        for entry, condition in self.entries(declaration):
+            # Of a block itself only the printed names speak; the rest is about
+            # the fields in it.
+            if holds_model and not entry.get("documented"):
+                continue
+            process, declared = entry["process"], declaration.where
+            through = self.reached.get(path, frozenset())
+            if (process in through) != bool(entry.get("directly")):
+                raise ReadConditionError(
+                    f"{declared}: {path!r} already reaches {process!r} through a "
+                    "declared use; leave the entry out, or say directly=True if the "
+                    "process also takes the value itself"
+                    if process in through
+                    else f"{declared}: no declared use takes {path!r} to {process!r}, "
+                    "so directly=True says nothing"
+                )
+            self.add(path, process, entry["kind"], condition, declared)
+            self.choices(condition, process, declared)
+
+    def choices(self, condition: Condition, target: str, declared: str) -> None:
+        """Add an edge from each option and number that *condition* asks about."""
+        for path in sorted(_sources_of(condition)):
+            self.add(path, target, "choice", _decided_by(condition, path), declared)
+
+    # --- the declared uses
+
+    def uses(self) -> None:
+        """Take the edges of the declared uses, as far as something needs them."""
+        uses = self.graph.uses
+        results: dict[str, list[tuple[Mapping, Condition, str]]] = {}
+        for address, use in uses.items():
+            declared = f"value_uses of {address}"
+            if use.declared.provides_to:
+                raw = [
+                    goes_into(e) if isinstance(e, str) else e
+                    for e in use.declared.provides_to
+                ]
+                declaration = _declaration(raw, use.owner, declared)
+                results[address] = [
+                    (entry, _and(use.condition, condition), declared)
+                    for entry, condition in self.entries(declaration)
+                ]
+        taken: dict[str, list[tuple[BoundUse, Condition]]] = {}
+        for use in uses.values():
+            for read in use.reads:
+                taken.setdefault(read.address, []).append((
+                    use,
+                    _and(use.condition, read.condition),
+                ))
+        needed: dict[str, Condition] = {}
+        ends: dict[str, frozenset[str]] = {}
+
+        def follow(address: str) -> None:
+            """Work out where a result is needed, and by which processes."""
+            if address in needed:
+                return
+            use = uses.get(address)
+            ways = use.condition if use and use.declared.needed else NEVER
+            into = {entry["process"] for entry, *_ in results.get(address, ())}
+            for _, condition, _ in results.get(address, ()):
+                ways += condition
+            for consumer, condition in taken.get(address, ()):
+                follow(consumer.address)
+                ways += _and(condition, needed[consumer.address])
+                into |= ends[consumer.address]
+            needed[address], ends[address] = _or(ways), frozenset(into)
+
+        for address in (*uses, *taken):
+            follow(address)
+        self.reached = ends
+        for address, entries in results.items():
+            for entry, condition, declared in entries:
+                self.add(address, entry["process"], entry["kind"], condition, declared)
+                self.choices(condition, entry["process"], declared)
+        for address, consumers in taken.items():
+            for use, condition in consumers:
+                wanted = _and(condition, needed[use.address])
+                declared = f"value_uses of {use.address}"
+                self.add(address, use.address, "value", wanted, declared)
+                for path in sorted(use.asks & _sources_of(wanted)):
+                    decided = _decided_by(wanted, path)
+                    self.add(path, use.address, "choice", decided, declared)
+
+    # --- the processes
+
+    def feeds(self) -> None:
+        """Add what the processes feed, and what decides whether they run."""
+        for name, process in self.processes.items():
+            where = f"process {name!r}"
+            self.choices(self.runs[name], name, where)
+            if len(set(process.feeds)) != len(process.feeds):
+                raise ReadConditionError(f"{where}: feeds a thing twice")
+            for target in process.feeds:
+                condition = self.runs[name]
+                if not target.startswith(OUTPUT_PREFIX):
+                    if target not in self.processes:
+                        raise ReadConditionError(
+                            f"{where}: feeds no process {target!r}"
+                        )
+                    condition = _and(condition, self.runs[target])
+                if condition == NEVER:
+                    raise ReadConditionError(f"{where}: never runs with {target!r}")
+                self.add(name, target, "feeds", condition, where)
+
+
+def _shares_indices(owner_path: str, source: str) -> bool:
+    """Return whether each ``*`` in *source* stands for an index of the owner.
+
+    For a field outside ``sites``, a path below ``sites`` means one of the sites.
+    """
+    owner, named = owner_path.split("."), source.split(".")
+    first = 0 if owner[0] == "sites" else 2
+    return all(
+        owner[: i + 1] == named[: i + 1]
+        for i, segment in enumerate(named)
+        if segment == "*" and i >= first
+    )
+
+
+def _names(owner_path: str) -> dict[str, str]:
+    """Return what the names in braces stand for at *owner_path*."""
+    surfaces = {surface.value for surface in SurfaceType}
+    here = [segment for segment in owner_path.split(".") if segment in surfaces]
+    return {"surface": here[0]} if here else {}
+
+
+def compile_provisions(
+    graph: ActivationGraph, processes: Mapping[str, Process] = PROCESSES
+) -> Provisions:
+    """Return what every field, calculation and process of *graph* provides to.
+
+    Raises
+    ------
+    ReadConditionError
+        For a declaration that is malformed, names a process that does not exist,
+        can never hold, or repeats another; the message names the place.
+    """
+    compiler = _Compiler(graph, processes)
+    compiler.uses()
+    compiler.fields()
+    compiler.feeds()
+    provisions = Provisions(
+        tuple(compiler.found.values()), compiler.runs, compiler.unused
+    )
+    for path in provisions.unused:
+        for edge in provisions.by_source.get(path, ()):
+            raise ReadConditionError(
+                f"{path!r}: declared as used by nothing, but {edge.declared} takes it "
+                f"to {edge.target!r}"
+            )
+    return provisions
+
+
+def undeclared(graph: ActivationGraph, provisions: Provisions) -> tuple[str, ...]:
+    """Return the value fields that say nothing about what takes them.
+
+    An option is accounted for by the conditions that name it. A number that a
+    condition names, such as an area, also goes somewhere itself, so it is not.
+    """
+    found = []
+    for path in graph.value_fields:
+        node = graph.nodes[path]
+        kind, _ = _leaf_kind(node.owner.model_fields[node.name].annotation)
+        counted = {"value", "demand"} | (
+            {"choice"} if kind in {"enum", "bool"} else set()
+        )
+        if path not in provisions.unused and not any(
+            edge.kind in counted for edge in provisions.by_source.get(path, ())
+        ):
+            found.append(path)
+    return tuple(found)

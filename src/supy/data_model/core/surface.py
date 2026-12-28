@@ -14,6 +14,7 @@ from pydantic import (
 from typing import Any, ClassVar, Optional, Literal, List, Union
 import pandas as pd
 import warnings
+from .provides_to import goes_into
 from .read_when import (
     EVAPORATION,
     FRONTAL_AREA_INDEX,
@@ -862,6 +863,7 @@ class SurfaceProperties(DataModelBase):
             "display_name": "Snow Depletion Threshold",
             # Never read for water; see LandCover.
             "read_when": read_when([is_in(SNOW_USE, "enabled"), gt(".sfr", 0.0)]),
+            "provides_to": [goes_into("snow.cover", when=surface_present())],
         },
     )
     thermal_layers: ThermalLayers = Field(

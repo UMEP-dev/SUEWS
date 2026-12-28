@@ -88,6 +88,7 @@ from .profile import (
 )
 from .building_envelope import BuildingEnvelope
 from .timezone_enum import TimezoneOffset
+from .provides_to import demanded_for, goes_into, nothing
 from .read_when import (
     EHC_SURFACE_COUPLING,
     EMISSIONS,
@@ -1588,6 +1589,7 @@ class SnowParams(DataModelBase):
         json_schema_extra={
             "unit": "kg m-2",
             "display_name": "Maximum Water Retention Capacity",
+            "provides_to": [goes_into("snow.water_balance")],
         },
     )
     water_holding_capacity_min: FlexibleRefValue(float) = Field(
@@ -1596,6 +1598,7 @@ class SnowParams(DataModelBase):
         json_schema_extra={
             "unit": "kg m-2",
             "display_name": "Minimum Water Retention Capacity",
+            "provides_to": [goes_into("snow.water_balance")],
         },
     )
     narp_emissivity_snow: FlexibleRefValue(float) = Field(
@@ -1606,6 +1609,11 @@ class SnowParams(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "NARP Snow Emissivity",
+            "provides_to": [
+                goes_into(
+                    "net_radiation.narp", when=read_when(is_in(SNOW_USE, "enabled"))
+                )
+            ],
         },
     )
     temperature_rain_snow_threshold: Optional[FlexibleRefValue(float)] = Field(
@@ -1614,6 +1622,7 @@ class SnowParams(DataModelBase):
         json_schema_extra={
             "unit": "degC",
             "display_name": "Rain-Snow Temperature Threshold",
+            "provides_to": [goes_into("snow.melt")],
         },
     )
     precipitation_threshold_albedo_reset: FlexibleRefValue(float) = Field(
@@ -1622,6 +1631,7 @@ class SnowParams(DataModelBase):
         json_schema_extra={
             "unit": "mm",
             "display_name": "Precipitation Threshold for Albedo Reset",
+            "provides_to": [goes_into("snow.albedo")],
         },
         ge=0.0,
     )
@@ -1631,6 +1641,7 @@ class SnowParams(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Maximum Snow Albedo",
+            "provides_to": [goes_into("snow.albedo")],
         },
     )
     snow_albedo_min: FlexibleRefValue(float) = Field(
@@ -1639,17 +1650,26 @@ class SnowParams(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Minimum Snow Albedo",
+            "provides_to": [goes_into("snow.albedo")],
         },
     )
     snow_density_min: Optional[FlexibleRefValue(float)] = Field(
         default=None,
         description="Minimum snow density",
-        json_schema_extra={"unit": "kg m-3", "display_name": "Minimum Snow Density"},
+        json_schema_extra={
+            "unit": "kg m-3",
+            "display_name": "Minimum Snow Density",
+            "provides_to": [goes_into("snow.density")],
+        },
     )
     snow_density_max: Optional[FlexibleRefValue(float)] = Field(
         default=None,
         description="Maximum snow density",
-        json_schema_extra={"unit": "kg m-3", "display_name": "Maximum Snow Density"},
+        json_schema_extra={
+            "unit": "kg m-3",
+            "display_name": "Maximum Snow Density",
+            "provides_to": [goes_into("snow.density")],
+        },
     )
     snow_depth_limit_building: FlexibleRefValue(float) = Field(
         default=0.1,
@@ -1660,6 +1680,11 @@ class SnowParams(DataModelBase):
         json_schema_extra={
             "unit": "mm",
             "display_name": "Snow Water Equivalent Removal Limit (Buildings)",
+            "provides_to": [
+                goes_into(
+                    "snow.removal", when=read_when(gt(land_cover_sfr("bldgs"), 0.0))
+                )
+            ],
         },
     )
     snow_depth_limit_paved: FlexibleRefValue(float) = Field(
@@ -1671,6 +1696,11 @@ class SnowParams(DataModelBase):
         json_schema_extra={
             "unit": "mm",
             "display_name": "Snow Water Equivalent Removal Limit (Paved)",
+            "provides_to": [
+                goes_into(
+                    "snow.removal", when=read_when(gt(land_cover_sfr("paved"), 0.0))
+                )
+            ],
         },
     )
     snow_profile_24hr: HourlyProfile = Field(
@@ -1680,7 +1710,21 @@ class SnowParams(DataModelBase):
         json_schema_extra={
             "read_when": read_when(
                 *(gt(land_cover_sfr(s), 0.0) for s in NON_WATER_SURFACES)
-            )
+            ),
+            # Only paved surfaces and buildings are cleared, but the model asks
+            # for the profile wherever there is a land surface.
+            "provides_to": [
+                goes_into("snow.removal"),
+                demanded_for(
+                    "input.site",
+                    when=read_when(
+                        *(
+                            [is_in(SNOW_USE, "enabled"), gt(land_cover_sfr(s), 0.0)]
+                            for s in NON_WATER_SURFACES
+                        )
+                    ),
+                ),
+            ],
         },
     )
     tau_cold_snow: FlexibleRefValue(float) = Field(
@@ -1689,6 +1733,7 @@ class SnowParams(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Snow Albedo Ageing Time (Cold)",
+            "provides_to": [goes_into("snow.albedo")],
         },
     )
     tau_melting_snow: FlexibleRefValue(float) = Field(
@@ -1697,6 +1742,7 @@ class SnowParams(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Snow Albedo Ageing Time (Melting)",
+            "provides_to": [goes_into("snow.albedo")],
         },
     )
     tau_refreezing_snow: FlexibleRefValue(float) = Field(
@@ -1705,6 +1751,7 @@ class SnowParams(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Snow Albedo Ageing Time (Refreezing)",
+            "provides_to": [goes_into("snow.density")],
         },
     )
     temperature_melt_factor: FlexibleRefValue(float) = Field(
@@ -1713,6 +1760,7 @@ class SnowParams(DataModelBase):
         json_schema_extra={
             "unit": "mm K-1 h-1",
             "display_name": "Temperature Melt Factor",
+            "provides_to": [goes_into("snow.melt")],
         },
     )
     radiation_melt_factor: FlexibleRefValue(float) = Field(
@@ -1721,6 +1769,7 @@ class SnowParams(DataModelBase):
         json_schema_extra={
             "unit": "mm W-1 m2 h-1",
             "display_name": "Radiation Melt Factor",
+            "provides_to": [goes_into("snow.melt")],
         },
     )
     ohm_threshold_summer_winter: Optional[FlexibleRefValue(float)] = Field(
@@ -1730,6 +1779,7 @@ class SnowParams(DataModelBase):
             "unit": "degC",
             "display_name": "OHM Summer/Winter Threshold (Snow)",
             "required_when": never(),  # snow keeps to one season
+            "provides_to": nothing("snow keeps to one season"),
         },
     )
     ohm_threshold_wet_dry: Optional[FlexibleRefValue(float)] = Field(
@@ -1739,6 +1789,7 @@ class SnowParams(DataModelBase):
             "unit": "1",
             "display_name": "OHM Wet/Dry Threshold (Snow)",
             "required_when": never(),  # snow keeps to one season
+            "provides_to": nothing("snow keeps to one season"),
         },
     )
     ohm_coef: Optional[OHM_Coefficient_season_wetness] = Field(
@@ -1752,6 +1803,13 @@ class SnowParams(DataModelBase):
                 "winter_wet": read_when(
                     is_in(STORAGE_HEAT, "ohm", "dyohm", "stebbs", "dyohm_building")
                 ),
+            },
+            "provides_to_fields": {
+                **dict.fromkeys(
+                    ("summer_dry", "summer_wet", "winter_dry"),
+                    nothing("snow keeps to the coefficients of a wet winter"),
+                ),
+                "winter_wet": [goes_into("storage_heat.ohm.snow")],
             },
         },
     )
@@ -2187,6 +2245,11 @@ class LandCover(DataModelBase):
                 "soil_store_capacity": never(),
                 "saturated_hydraulic_conductivity": never(),
                 "waterdist": never(),
+            },
+            "provides_to_fields": {
+                "snowpack_limit": nothing(
+                    "snow covers water either whole or not at all"
+                ),
             },
             # Water does not drain. The Rutter evaporation scheme reads the
             # capacity of every surface.
@@ -4242,7 +4305,7 @@ _COVERED_GROUND = ("bldgs", "evetr", "dectr")
 #: The bridge switches direct albedo on from 0.5.
 _DIRECT_ALBEDO = at_least(".use_sw_direct_albedo", 0.5)
 _HIGHEST_ALBEDO = "sites.*.properties.land_cover.{each}@highest_albedo"
-_SPARTACUS_KERNEL = "src/suews/src/suews_phys_spartacus.f95:{}"
+_SPARTACUS_KERNEL = "src/suews/src/suews_phys_spartacus.f95:SPARTACUS"
 
 
 class SPARTACUSParams(DataModelBase):
@@ -4262,7 +4325,8 @@ class SPARTACUSParams(DataModelBase):
             each=_OPEN_GROUND,
             when=read_when([_DIRECT_ALBEDO, gt(land_cover_sfr("{each}"), _NO_AREA)]),
             needed=True,
-            at=_SPARTACUS_KERNEL.format("albedo_direct"),
+            provides_to=("net_radiation.spartacus",),
+            at=_SPARTACUS_KERNEL,
         ),
         # One way for each covering surface: it is there, and no ground is open.
         ValueUse(
@@ -4288,14 +4352,15 @@ class SPARTACUSParams(DataModelBase):
                 ]
                 for covering in _COVERED_GROUND
             )),
-            at=_SPARTACUS_KERNEL.format("alb_no_tree_bldg"),
+            at=_SPARTACUS_KERNEL,
         ),
         ValueUse(
             "@direct_albedo.mean",
             {"albedo": "@mean_albedo", "factor": ".ground_albedo_dir_mult_fact"},
             by="land_cover_kernels:scaled_albedo",
             needed=True,
-            at=_SPARTACUS_KERNEL.format("albedo_direct"),
+            provides_to=("net_radiation.spartacus",),
+            at=_SPARTACUS_KERNEL,
         ),
     )
 

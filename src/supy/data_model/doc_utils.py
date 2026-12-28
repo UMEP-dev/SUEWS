@@ -16,6 +16,7 @@ from pydantic import BaseModel
 from pydantic.fields import FieldInfo
 
 from .core.field_names import latest_legacy_names, owners as _ledger_owners
+from .core.provides_to import without_graph_entries
 from .core.read_when import READ_WHEN_KEY, describe_read_when
 
 from .parameter_examples import get_parameter_examples
@@ -252,10 +253,13 @@ class ModelDocExtractor:
                 field_doc["range_description"] = range_description
 
             # Extract relationship metadata
-            relationships = {}
-            for key in ["depends_on", "provides_to", "note"]:
-                if key in field_info.json_schema_extra:
-                    relationships[key] = field_info.json_schema_extra[key]
+            printed = dict(field_info.json_schema_extra)
+            without_graph_entries(printed)
+            relationships = {
+                key: printed[key]
+                for key in ("depends_on", "provides_to", "note")
+                if key in printed
+            }
             if relationships:
                 field_doc["relationships"] = relationships
 

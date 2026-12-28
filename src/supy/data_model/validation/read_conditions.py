@@ -38,6 +38,8 @@ from ..core.type import RefValue
 from .problem_codes import FIELD_MISSING, FIELD_NEEDED_BY_SCHEME
 
 if TYPE_CHECKING:
+    from .condition_logic import Comparison
+    from .provisions import Edge, Provisions
     from .value_uses import BoundUse
 
 __all__ = [
@@ -79,6 +81,11 @@ class Atom:
     operand: Any
     domain: frozenset | None = None
     boolean: bool = False
+
+
+def describes_source(path: str) -> bool:
+    """Return whether *path* tells where a value comes from (``ref``), not a value."""
+    return "ref" in path.split(".")
 
 
 def _choices(atom: Atom) -> frozenset[Any]:
@@ -588,6 +595,94 @@ class ActivationGraph:
                     ways += _and(use.condition, read.condition)
         return tuple(
             w for w in dict.fromkeys(ways) if not any(set(o) < set(w) for o in ways)
+        )
+
+    # --- what the fields provide to (``core.provides_to``)
+    #
+    # Compiled when first asked for, so that a mistake there stops only those
+    # who ask. The conditions above do not depend on it.
+
+    @cached_property
+    def provisions(self) -> Provisions:
+        """Every edge from the fields to the processes and results, and on from there."""
+        from .provisions import (  # ruff: ignore[import-outside-top-level]
+            compile_provisions,
+        )
+
+        return compile_provisions(self)
+
+    def provides_to(self, address: str) -> tuple[Edge, ...]:
+        """Return what takes the field, result or process at *address*."""
+        return self.provisions.by_source.get(self._known(address), ())
+
+    def comes_from(self, address: str) -> tuple[Edge, ...]:
+        """Return what the process, result or output variable at *address* takes."""
+        return self.provisions.by_target.get(self._known(address), ())
+
+    def _known(self, address: str) -> str:
+        """Return the pattern of *address*; raise KeyError if the graph has none."""
+        path, at, result = address.partition("@")
+        address = pattern_of(path) + at + result
+        if not (
+            address in self.nodes
+            or address in self.provisions.by_source
+            or address in self.provisions.by_target
+        ):
+            raise KeyError(address)
+        return address
+
+    @cached_property
+    def value_fields(self) -> tuple[str, ...]:
+        """The positions that hold a value: no block, and not the source of a value."""
+        holders = {node.parent for node in self.nodes.values()}
+        return tuple(
+            path
+            for path in self.nodes
+            if path not in holders and not describes_source(path)
+        )
+
+    @cached_property
+    def undeclared(self) -> tuple[str, ...]:
+        """The value fields that do not say what takes them."""
+        from .provisions import undeclared  # ruff: ignore[import-outside-top-level]
+
+        return undeclared(self, self.provisions)
+
+    def derived_condition(self, path: str) -> Condition:
+        """Return when the field at *path* is read, going by what takes it.
+
+        It stands beside :meth:`condition`, the shipped ``read_when``, which stays
+        in charge. For a field that does not say what takes it, it means nothing.
+        """
+        from .provisions import (  # ruff: ignore[import-outside-top-level]
+            derived_condition,
+        )
+
+        return derived_condition(self.provides_to(path), pattern_of(path))
+
+    def compare_with_derived(self, path: str) -> Comparison:
+        """Compare the derived condition (the first) with the shipped one, exactly."""
+        from .condition_logic import (  # ruff: ignore[import-outside-top-level]
+            allowed_values,
+            compare_conditions,
+        )
+
+        return compare_conditions(
+            self.derived_condition(path),
+            self.condition(path),
+            lambda source, atom: allowed_values(self, source, atom),
+        )
+
+    def checks_of(self, path: str) -> tuple[str, ...]:
+        """Return the IDs of the validation rules that judge the field at *path*."""
+        from .catalogue import RulesRegistry  # ruff: ignore[import-outside-top-level]
+
+        path = self.nodes[pattern_of(path)].path
+        return tuple(
+            rule_id
+            for rule_id, rule in sorted(RulesRegistry.catalogue().items())
+            if path
+            in {*rule.judges_alone, *rule.judges_together, *rule.judges_on_load}
         )
 
     @property

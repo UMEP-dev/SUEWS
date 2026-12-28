@@ -36,6 +36,7 @@ from .type import (
     SurfaceType,
     unusable_layers_left_out,
 )
+from .provides_to import demanded_for, goes_into, nothing
 from .read_when import (
     EHC_SURFACE_COUPLING,
     NET_RADIATION,
@@ -47,6 +48,7 @@ from .read_when import (
     land_cover_sfr,
     never,
     not_in,
+    own_surface_present,
     read_when,
 )
 from .value_use import ValueUse, filled, started
@@ -93,6 +95,20 @@ def validate_sdd_id(value: object, path: str = "sdd_id") -> None:
         )
 
 
+def _snow_state_provides_to(*processes: str) -> list[dict]:
+    """Return the entries of a starting snow state that *processes* take.
+
+    They take it where the surface has an area. With snow switched on, the model
+    asks for it on every surface.
+    """
+    return [
+        *(goes_into(process, when=own_surface_present()) for process in processes),
+        demanded_for(
+            "input.starting_values", when=read_when(is_in(SNOW_USE, "enabled"))
+        ),
+    ]
+
+
 class SurfaceInitialState(DataModelBase):
     """Generic initial state parameters for all surface types"""
 
@@ -112,6 +128,7 @@ class SurfaceInitialState(DataModelBase):
     )  # Default 150.0 (wet soil). Any value in [0, soil_store_capacity] is accepted; SUEWSConfig warns when a positive-capacity surface starts below 10 mm (gh#2697).
     snowfrac: Optional[Union[FlexibleRefValue(float), None]] = Field(
         description="Snow fraction",
+        # What takes it depends on the surface; see _surface_state.
         json_schema_extra={"unit": "1", "display_name": "Snow Fraction"},
         default=0.0,
         ge=0,
@@ -119,26 +136,59 @@ class SurfaceInitialState(DataModelBase):
     )  # Default set to 0.0 means no snow on the ground.
     snowpack: Optional[Union[FlexibleRefValue(float), None]] = Field(
         description="Snow pack",
-        json_schema_extra={"unit": "kg m-2", "display_name": "Snow Pack"},
+        json_schema_extra={
+            "unit": "kg m-2",
+            "display_name": "Snow Pack",
+            "provides_to": [
+                # The first albedo counts the snow of all surfaces, whatever their area.
+                goes_into("snow.albedo"),
+                *_snow_state_provides_to(
+                    "snow.density", "snow.melt", "snow.water_balance"
+                ),
+            ],
+        },
         default=0.0,
         ge=0,
     )
     icefrac: Optional[Union[FlexibleRefValue(float), None]] = Field(
         description="Ice fraction",
-        json_schema_extra={"unit": "1", "display_name": "Ice Fraction"},
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "Ice Fraction",
+            "provides_to": [
+                goes_into(
+                    "net_radiation.narp",
+                    when=read_when([
+                        is_in(SNOW_USE, "enabled"),
+                        gt(land_cover_sfr("{surface}"), 0.0),
+                    ]),
+                ),
+                *_snow_state_provides_to(),
+            ],
+        },
         default=0.0,
         ge=0,
         le=1,
     )
     snowwater: Optional[Union[FlexibleRefValue(float), None]] = Field(
         description="Snow water",
-        json_schema_extra={"unit": "kg m-2", "display_name": "Snow Water"},
+        json_schema_extra={
+            "unit": "kg m-2",
+            "display_name": "Snow Water",
+            "provides_to": _snow_state_provides_to(
+                "snow.melt", "snow.water_balance"
+            ),
+        },
         default=0.0,
         ge=0,
     )
     snowdens: Optional[Union[FlexibleRefValue(float), None]] = Field(
         description="Snow density",
-        json_schema_extra={"unit": "kg m-3", "display_name": "Snow Density"},
+        json_schema_extra={
+            "unit": "kg m-3",
+            "display_name": "Snow Density",
+            "provides_to": _snow_state_provides_to("snow.density"),
+        },
         default=0.0,
         ge=0,
     )
@@ -760,6 +810,7 @@ class InitialStateVeg(SurfaceInitialState):
         started(
             ".alb_id",
             at="src/suews_bridge/src/sim.rs:apply_and_validate_checkpoint",
+            provides_to=("vegetation_state",),
         ),
     )
 
@@ -1383,6 +1434,27 @@ def _facet_state_fields() -> dict:
 _SNOW_STATES = ("snowfrac", "snowpack", "icefrac", "snowwater", "snowdens")
 
 
+def _snow_cover_provides_to(surface: str) -> list[dict]:
+    """Return what takes the part of *surface* that snow covers at the start.
+
+    OHM weights the land surfaces by it, but not the buildings. Under snow the
+    plants give off no water and take up no carbon dioxide.
+    """
+    covered = read_when([
+        is_in(SNOW_USE, "enabled"),
+        gt(land_cover_sfr(surface), 0.0),
+    ])
+    takers = ["net_radiation.narp"]
+    if surface not in {"bldgs", "water"}:
+        takers.append("storage_heat.ohm")
+    if surface in {"evetr", "dectr", "grass"}:
+        takers += ["surface_conductance", "biogenic_co2"]
+    return [
+        *(goes_into(process, when=covered) for process in takers),
+        *_snow_state_provides_to("snow.density", "snow.melt", "snow.water_balance"),
+    ]
+
+
 def _surface_state(display_name: str, surface: str) -> dict:
     """Describe the starting state of one surface.
 
@@ -1401,6 +1473,7 @@ def _surface_state(display_name: str, surface: str) -> dict:
     return {
         "display_name": display_name,
         "read_when_fields": {"tin": read_when(tin)},
+        "provides_to_fields": {"snowfrac": _snow_cover_provides_to(surface)},
         "required_when_fields": {
             "soilstore": present,
             "tin": present,
@@ -1452,6 +1525,7 @@ class InitialStates(DataModelBase):
             "unit": "1",
             "display_name": "Snow Albedo",
             "required_when": read_when(is_in(SNOW_USE, "enabled")),
+            "provides_to": [goes_into("snow.albedo")],
         },
         default=0.5,
         ge=0,
@@ -1513,6 +1587,9 @@ class InitialStates(DataModelBase):
             "display_name": "Roofs",
             "read_when": _facet_states_read_when(),
             "read_when_fields": _facet_state_fields(),
+            "provides_to_fields": dict.fromkeys(
+                _SNOW_STATES, nothing("roofs and walls hold no snow of their own")
+            ),
         },
     )
     walls: Optional[List[SurfaceInitialState]] = Field(
@@ -1535,6 +1612,9 @@ class InitialStates(DataModelBase):
             "display_name": "Walls",
             "read_when": _facet_states_read_when(),
             "read_when_fields": _facet_state_fields(),
+            "provides_to_fields": dict.fromkeys(
+                _SNOW_STATES, nothing("roofs and walls hold no snow of their own")
+            ),
         },
     )
 
@@ -1650,6 +1730,7 @@ class InitialStates(DataModelBase):
         json_schema_extra={
             "display_name": "Cumulative Snowfall",
             "internal_only": True,
+            "provides_to": [goes_into("snow.albedo")],
         },
     )
     hdd_id: HDD_ID = Field(

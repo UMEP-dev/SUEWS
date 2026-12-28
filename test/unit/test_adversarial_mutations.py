@@ -3,8 +3,8 @@
 Any number, word or switch of a configuration can be left out, or written without a
 value (``null``, or ``value: null``). Then one of three things must happen:
 
-- the configuration is refused, because a chosen scheme reads the field, and what is
-  reported names the field and the site;
+- the configuration is refused because a chosen scheme needs the field or its
+  type forbids null, and what is reported names the field and the site;
 - the engine gets the default that the data model declares for the field;
 - the engine gets nothing, and no chosen scheme reads the field.
 
@@ -49,7 +49,11 @@ from supy._run_rust import (  # ruff: ignore[import-private-name]
 )
 from supy.data_model.core import SUEWSConfig
 from supy.data_model.core.field_errors import RuleFinding, StructuredRuleError
-from supy.data_model.validation.read_conditions import compile_activation_graph
+from supy.data_model.core.type import DataModelBase
+from supy.data_model.validation.read_conditions import (
+    compile_activation_graph,
+    pattern_of,
+)
 
 pytestmark = [
     pytest.mark.unit,
@@ -265,6 +269,18 @@ def _may_be_empty(
     return listed or not _is_declared_as_read(config, name)
 
 
+def _refuses_inactive_null(name: str) -> bool:
+    """Some owners relax the base non-null check for inactive schemes."""
+    node = compile_activation_graph().nodes.get(pattern_of(name))
+    if node is None or not issubclass(node.owner, DataModelBase):
+        return False
+    check = node.owner.validate_non_null_ref_values
+    return (
+        check is DataModelBase.validate_non_null_ref_values
+        and node.name in node.owner._non_optional_ref_fields
+    )
+
+
 def _run(document: dict[str, Any]) -> Answer:
     """Return the configuration and what the engine gets from it, or the refusal."""
     try:
@@ -438,14 +454,22 @@ def test_all_inputs_changed_at_once(configuration: str, change: str) -> None:
 def test_what_a_run_does_without_is_not_demanded(
     configuration: str, change: str
 ) -> None:
-    """Change all inputs at once that no chosen scheme reads, or that are listed."""
+    """Omit unread or listed inputs and check which accept an explicit null."""
     document = _document(configuration, sites=1)
     config = SUEWSConfig.from_dict(document)
-    places = [
+    places = {
         place
         for place in _inputs(document)
         if _may_be_empty(configuration, config, _name(place), change)
-    ]
+    }
+    if change != "omit":
+        refused = {p for p in places if _refuses_inactive_null(_name(p))}
+        if refused:
+            refusal = _run(_changed(document, refused, CHANGES[change]))
+            assert isinstance(refusal, ValueError), refused
+            assert _named(refused, refusal) == refused, refusal
+            places -= refused
+
     answer = _run(_changed(document, places, CHANGES[change]))
     assert isinstance(answer, tuple), answer
 

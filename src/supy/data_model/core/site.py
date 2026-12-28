@@ -118,11 +118,16 @@ from .read_when import (
     read_when,
     surface_present,
 )
-from .value_use import Each, ValueUse, at_least, at_most
+from .value_use import Each, ValueUse, at_most
 from ..._env import logger_supy
 from ...constants import C2K
 from .surface import (
     FRONTAL_AREA_INDEX_MAX,
+    _DIRECT_ALBEDO,
+    _NO_AREA,
+    _WITH_BUILDINGS,
+    _WITH_TREES,
+    _spartacus_provides_to,
     _water_distribution_fields,
     SurfaceType,
     SurfaceProperties,
@@ -4670,16 +4675,34 @@ class StebbsProperties(DataModelBase):
         return cls(**params)
 
 
-#: Area below which SPARTACUS takes a surface as absent (eps_fp in the kernel).
-_NO_AREA = 1e-12
 #: Surfaces whose own albedo SPARTACUS gives to the ground.
 _OPEN_GROUND = ("paved", "grass", "bsoil", "water")
 #: Surfaces that leave no ground open; their mean albedo then serves for it.
 _COVERED_GROUND = ("bldgs", "evetr", "dectr")
-#: The bridge switches direct albedo on from 0.5.
-_DIRECT_ALBEDO = at_least(".use_sw_direct_albedo", 0.5)
 _HIGHEST_ALBEDO = "sites.*.properties.land_cover.{each}@highest_albedo"
 _SPARTACUS_KERNEL = "src/suews/src/suews_phys_spartacus.f95:SPARTACUS"
+#: SPARTACUS has one solver for trees alone and one for columns with buildings.
+_WITHOUT_BUILDINGS = at_most(land_cover_sfr("bldgs"), _NO_AREA)
+#: Ways in which each solver takes a value of the trees.
+_FOREST = [_WITH_TREES, _WITHOUT_BUILDINGS]
+_URBAN_TREES = [_WITH_TREES, _WITH_BUILDINGS]
+
+
+def _tree_regions_provide_to(solver: list[dict]) -> list[dict]:
+    """Return the entries of a number of tree regions that one *solver* takes.
+
+    With trees, the bridge asks for the numbers of both solvers.
+    """
+    return [
+        goes_into("net_radiation.spartacus", when=read_when(solver)),
+        demanded_for(
+            "input.site",
+            when=read_when([
+                is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION),
+                _WITH_TREES,
+            ]),
+        ),
+    ]
 
 
 class SPARTACUSParams(DataModelBase):
@@ -4892,24 +4915,48 @@ class SPARTACUSParams(DataModelBase):
     air_ext_lw: FlexibleRefValue(float) = Field(
         default=0.0,
         description="Air extinction coefficient for longwave radiation",
-        json_schema_extra={"unit": "m-1", "display_name": "Air Ext Lw"},
+        json_schema_extra={
+            "unit": "m-1",
+            "display_name": "Air Ext Lw",
+            "provides_to": _spartacus_provides_to(_WITH_BUILDINGS, _WITH_TREES),
+        },
     )
     air_ext_sw: FlexibleRefValue(float) = Field(
         default=0.0,
         description="Air extinction coefficient for shortwave radiation",
-        json_schema_extra={"unit": "m-1", "display_name": "Air Ext Sw"},
+        json_schema_extra={
+            "unit": "m-1",
+            "display_name": "Air Ext Sw",
+            "provides_to": _spartacus_provides_to(_WITH_BUILDINGS, _WITH_TREES),
+        },
     )
     air_ssa_lw: FlexibleRefValue(float) = Field(
         default=0.5,
         description="Air single scattering albedo for longwave radiation",
-        json_schema_extra={"unit": "1", "display_name": "Air Ssa Lw"},
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "Air Ssa Lw",
+            # Only air that takes up radiation scatters part of it.
+            "provides_to": _spartacus_provides_to(
+                [_WITH_BUILDINGS, gt(".air_ext_lw", 0.0)],
+                [_WITH_TREES, gt(".air_ext_lw", 0.0)],
+            ),
+        },
         ge=0.0,
         le=1.0,
     )
     air_ssa_sw: FlexibleRefValue(float) = Field(
         default=0.5,
         description="Air single scattering albedo for shortwave radiation",
-        json_schema_extra={"unit": "1", "display_name": "Air Ssa Sw"},
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "Air Ssa Sw",
+            # Only air that takes up radiation scatters part of it.
+            "provides_to": _spartacus_provides_to(
+                [_WITH_BUILDINGS, gt(".air_ext_sw", 0.0)],
+                [_WITH_TREES, gt(".air_ext_sw", 0.0)],
+            ),
+        },
         ge=0.0,
         le=1.0,
     )
@@ -4920,6 +4967,16 @@ class SPARTACUSParams(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Ground Albedo Dir Mult Fact",
+            # The calculations above take it; the bridge asks for it on any ground.
+            "provides_to": [
+                demanded_for(
+                    "input.site",
+                    when=read_when([
+                        is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION),
+                        _DIRECT_ALBEDO,
+                    ]),
+                )
+            ],
         },
     )
     n_stream_lw_urban: FlexibleRefValue(int) = Field(
@@ -4928,6 +4985,7 @@ class SPARTACUSParams(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "N Stream Lw Urban",
+            "provides_to": _spartacus_provides_to(_WITH_BUILDINGS),
         },
     )
     n_stream_sw_urban: FlexibleRefValue(int) = Field(
@@ -4936,6 +4994,7 @@ class SPARTACUSParams(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "N Stream Sw Urban",
+            "provides_to": _spartacus_provides_to(_WITH_BUILDINGS),
         },
     )
     n_stream_lw_forest: FlexibleRefValue(int) = Field(
@@ -4944,6 +5003,7 @@ class SPARTACUSParams(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "N Stream Lw Forest",
+            "provides_to": _spartacus_provides_to(_FOREST),
         },
     )
     n_stream_sw_forest: FlexibleRefValue(int) = Field(
@@ -4952,6 +5012,7 @@ class SPARTACUSParams(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "N Stream Sw Forest",
+            "provides_to": _spartacus_provides_to(_FOREST),
         },
     )
     n_vegetation_region_urban: FlexibleRefValue(int) = Field(
@@ -4960,6 +5021,7 @@ class SPARTACUSParams(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "N Vegetation Region Urban",
+            "provides_to": _tree_regions_provide_to(_URBAN_TREES),
         },
     )
     n_vegetation_region_forest: FlexibleRefValue(int) = Field(
@@ -4968,6 +5030,7 @@ class SPARTACUSParams(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "N Vegetation Region Forest",
+            "provides_to": _tree_regions_provide_to(_FOREST),
         },
     )
     use_sw_direct_albedo: FlexibleRefValue(float) = Field(
@@ -4976,6 +5039,7 @@ class SPARTACUSParams(DataModelBase):
         json_schema_extra={
             "unit": None,
             "display_name": "Use Sw Direct Albedo",
+            "provides_to": _spartacus_provides_to(),
         },
     )
     veg_contact_fraction_const: FlexibleRefValue(float) = Field(
@@ -4984,24 +5048,41 @@ class SPARTACUSParams(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Veg Contact Fraction Const",
+            "provides_to": _spartacus_provides_to(_URBAN_TREES),
         },
     )
     veg_fsd_const: FlexibleRefValue(float) = Field(
         default=0.5,
         description="Constant vegetation fractional standard deviation",
-        json_schema_extra={"unit": "1", "display_name": "Veg Fsd Const"},
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "Veg Fsd Const",
+            # It separates the dense from the thin region of the trees.
+            "provides_to": _spartacus_provides_to(
+                [*_URBAN_TREES, is_in(".n_vegetation_region_urban", 2)],
+                [*_FOREST, is_in(".n_vegetation_region_forest", 2)],
+            ),
+        },
     )
     veg_ssa_lw: FlexibleRefValue(float) = Field(
         default=0.5,
         description="Vegetation single scattering albedo for longwave radiation",
-        json_schema_extra={"unit": "1", "display_name": "Veg Ssa Lw"},
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "Veg Ssa Lw",
+            "provides_to": _spartacus_provides_to(_WITH_TREES),
+        },
         ge=0.0,
         le=1.0,
     )
     veg_ssa_sw: FlexibleRefValue(float) = Field(
         default=0.5,
         description="Vegetation single scattering albedo for shortwave radiation",
-        json_schema_extra={"unit": "1", "display_name": "Veg Ssa Sw"},
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "Veg Ssa Sw",
+            "provides_to": _spartacus_provides_to(_WITH_TREES),
+        },
         ge=0.0,
         le=1.0,
     )

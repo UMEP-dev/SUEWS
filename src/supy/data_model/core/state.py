@@ -51,6 +51,7 @@ from .read_when import (
     own_surface_present,
     read_when,
 )
+from .surface import _WITH_BUILDINGS
 from .value_use import ValueUse, filled, started
 from ..._env import logger_supy
 from ...constants import C2K
@@ -1434,6 +1435,50 @@ def _facet_state_fields() -> dict:
 _SNOW_STATES = ("snowfrac", "snowpack", "icefrac", "snowwater", "snowdens")
 
 
+def _facet_temperatures_provide_to() -> dict:
+    """Return what takes the starting temperatures of the roofs and walls.
+
+    EHC solves them only with SPARTACUS. The implicit solution replaces the inner
+    temperature with the indoor one, and can replace the layer temperatures with a
+    steady profile. With STEBBS storage heat, SPARTACUS takes the outer temperature
+    from STEBBS.
+    """
+    spartacus = is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION)
+    explicit = is_in(EHC_SURFACE_COUPLING, "explicit")
+    return {
+        "temperature": [
+            goes_into(
+                "storage_heat.ehc",
+                when=read_when(
+                    [spartacus, explicit],
+                    [
+                        spartacus,
+                        is_in(EHC_SURFACE_COUPLING, "implicit"),
+                        is_in("model.physics.control_ehc_initial_profile", False),
+                    ],
+                ),
+            ),
+            demanded_for(
+                "input.starting_values",
+                when=read_when([is_in(STORAGE_HEAT, "ehc"), spartacus]),
+            ),
+        ],
+        "tsfc": [
+            goes_into(
+                "net_radiation.spartacus",
+                when=read_when([
+                    not_in(STORAGE_HEAT, "stebbs"),
+                    _WITH_BUILDINGS,
+                ]),
+            ),
+            goes_into("storage_heat.ehc", when=read_when([spartacus, explicit])),
+            goes_into("storage_heat.ehc.implicit", when=read_when(spartacus)),
+            demanded_for("input.starting_values", when=read_when(spartacus)),
+        ],
+        "tin": [goes_into("storage_heat.ehc", when=read_when([spartacus, explicit]))],
+    }
+
+
 def _snow_cover_provides_to(surface: str) -> list[dict]:
     """Return what takes the part of *surface* that snow covers at the start.
 
@@ -1589,7 +1634,8 @@ class InitialStates(DataModelBase):
             "read_when_fields": _facet_state_fields(),
             "provides_to_fields": dict.fromkeys(
                 _SNOW_STATES, nothing("roofs and walls hold no snow of their own")
-            ),
+            )
+            | _facet_temperatures_provide_to(),
         },
     )
     walls: Optional[List[SurfaceInitialState]] = Field(
@@ -1614,7 +1660,8 @@ class InitialStates(DataModelBase):
             "read_when_fields": _facet_state_fields(),
             "provides_to_fields": dict.fromkeys(
                 _SNOW_STATES, nothing("roofs and walls hold no snow of their own")
-            ),
+            )
+            | _facet_temperatures_provide_to(),
         },
     )
 

@@ -109,7 +109,10 @@ _READING = (
     Process(
         "input.configuration",
         "Reading, naming and checking the configuration file",
-        ("src/supy/data_model/core/config.py:SUEWSConfig",),
+        (
+            "src/supy/data_model/core/config.py:SUEWSConfig",
+            "src/suews_bridge/src/yaml_config.rs:apply_config_overrides",
+        ),
         (),
     ),
     Process(
@@ -160,7 +163,10 @@ _SKY_AND_RADIATION = (
     Process(
         "local_time",
         "Local time, daylight saving and the type of day",
-        ("src/suews/src/suews_util_time.f95:SUEWS_cal_DLS",),
+        (
+            "src/suews/src/suews_util_time.f95:SUEWS_cal_DLS",
+            "src/suews/src/suews_util_time.f95:SUEWS_cal_local_standard_timer",
+        ),
         ("sun_position", "anthropogenic_heat", "water_use.modelled", "stebbs"),
     ),
     Process(
@@ -259,7 +265,10 @@ _HEAT = (
     Process(
         "storage_heat.ehc",
         "Heat conduction through the layers of each surface (EHC)",
-        ("src/suews/src/suews_phys_ehc.f95:EHC",),
+        (
+            "src/suews/src/suews_phys_ehc.f95:EHC",
+            "src/suews/src/suews_ctrl_type.f95:SUEWS_cal_surf",
+        ),
         ("storage_heat", "net_radiation", *_outputs("Ts")),
         read_when(_EHC),
     ),
@@ -271,6 +280,7 @@ _HEAT = (
             "src/suews/src/suews_ctrl_driver.f95:ehc_seb_linearisation",
             "src/suews/src/suews_ctrl_driver.f95:ehc_apply_implicit_tsfc",
             "src/suews/src/suews_ctrl_driver.f95:ehc_init_envelope",
+            "src/suews/src/suews_ctrl_driver.f95:SUEWS_cal_Main",
         ),
         ("storage_heat.ehc", "energy_balance"),
         read_when([_EHC, is_in(EHC_SURFACE_COUPLING, "implicit")]),
@@ -397,6 +407,7 @@ _WATER = (
         (
             "src/suews/src/suews_phys_evap.f95:cal_evap_multi",
             "src/suews/src/suews_phys_evap.f95:cal_evap",
+            "src/suews/src/suews_ctrl_driver.f95:SUEWS_cal_QE",
         ),
         ("surface_water", "energy_balance", *_outputs("QE", "Evap")),
     ),
@@ -420,6 +431,7 @@ _WATER = (
         (
             "src/suews/src/suews_phys_waterdist.f95:cal_water_storage_building",
             "src/suews/src/suews_phys_waterdist.f95:use_building_facet_hydrology",
+            "src/suews/src/suews_ctrl_type.f95:SUEWS_cal_surf",
         ),
         ("surface_water", "evaporation", "storage_heat.ehc"),
         _any_present("bldgs", also=(_EHC, _SPARTACUS, is_in(SNOW_USE, "disabled"))),
@@ -615,6 +627,7 @@ _WIND = (
         (
             "src/suews/src/suews_phys_resist.f95:AerodynamicResistance",
             "src/suews/src/suews_phys_resist.f95:BoundaryLayerResistance",
+            "src/suews/src/suews_ctrl_driver.f95:SUEWS_cal_Resistance",
         ),
         ("evaporation", "storage_heat.ehc.implicit", *_outputs("RA")),
     ),
@@ -703,6 +716,7 @@ _BUILDINGS = (
             "src/suews/src/suews_phys_stebbs.f95:windowInsolation",
             "src/suews/src/suews_phys_stebbs.f95:wallInsolation",
             "src/suews/src/suews_phys_stebbs.f95:lwoutdoorRadiativeHeatTransfer",
+            "src/suews/src/suews_phys_stebbs.f95:find_layer",
         ),
         ("stebbs",),
         _STEBBS,

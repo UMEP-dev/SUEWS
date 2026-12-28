@@ -35,13 +35,18 @@ from .physics_families import (
     refuse_unknown_code,
 )
 from .physics_orthogonal import coerce_orthogonal_to_flat
-from .provides_to import goes_into
+from .provides_to import demanded_for, goes_into, nothing
 from .read_when import (
     EHC_SURFACE_COUPLING,
+    NET_RADIATION,
+    SNOW_USE,
+    SPARTACUS_NET_RADIATION,
     STEBBS_ENABLED,
     STORAGE_HEAT,
     always,
+    gt,
     is_in,
+    land_cover_sfr,
     never,
     not_in,
     read_when,
@@ -849,6 +854,19 @@ def _implicit_ehc_read_when() -> dict:
     )
 
 
+_SPARTACUS = is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION)
+#: Tests: open water evaporates by the snow-free calculation.
+_OPEN_WATER = (is_in(SNOW_USE, "disabled"), gt(land_cover_sfr("water"), 0.0))
+#: The bridge asks for the settings of the implicit solution wherever it runs.
+_DEMANDED_WITH_IMPLICIT_EHC = demanded_for(
+    "input.configuration",
+    when=read_when([
+        is_in(STORAGE_HEAT, "ehc"),
+        is_in(EHC_SURFACE_COUPLING, "implicit"),
+    ]),
+)
+
+
 DEPRECATED_STEBBS_SWITCHES: tuple[str, ...] = (
     "same_albedo_wall",
     "same_albedo_roof",
@@ -905,7 +923,11 @@ class StebbsPhysics(DataModelBase):
         json_schema_extra={
             "unit": None,
             "read_when": always(),
-            "provides_to": ["stebbs.capacitance"],
+            "provides_to": [
+                "stebbs.capacitance",
+                # Whose indoor temperature lies behind the envelope.
+                goes_into("storage_heat.ehc.implicit"),
+            ],
             "note": "Enables the STEBBS branch; capacitance/RC options are only meaningful when STEBBS is enabled.",
         },
     )
@@ -914,13 +936,18 @@ class StebbsPhysics(DataModelBase):
         description=_enum_description(RCMethod),
         json_schema_extra={"authored_when": read_when(is_in(STEBBS_ENABLED, True)),
             "unit": None,
+            "provides_to": [goes_into("stebbs.capacitance")],
             "note": "Only meaningful when STEBBS is enabled; controls building-envelope heat-capacity splitting.",
         },
     )
     setpoint: FlexibleRefValue(SetpointMethod) = Field(
         default=SetpointMethod.CONSTANT,
         description=_enum_description(SetpointMethod),
-        json_schema_extra={"authored_when": read_when(is_in(STEBBS_ENABLED, True)), "unit": None},
+        json_schema_extra={
+            "authored_when": read_when(is_in(STEBBS_ENABLED, True)),
+            "unit": None,
+            "provides_to": [goes_into("stebbs.services.heating_cooling")],
+        },
     )
     same_albedo_wall: Optional[FlexibleRefValue(SameAlbedoWall)] = Field(
         default=SameAlbedoWall.DISABLED,
@@ -932,7 +959,11 @@ class StebbsPhysics(DataModelBase):
             + _enum_description(SameAlbedoWall)
         ),
         # Not read: the model has no consumer for it.
-        json_schema_extra={"unit": None, "read_when": never()},
+        json_schema_extra={
+            "unit": None,
+            "read_when": never(),
+            "provides_to": nothing("only a check of the configuration looks at it"),
+        },
     )
     same_albedo_roof: Optional[FlexibleRefValue(SameAlbedoRoof)] = Field(
         default=SameAlbedoRoof.DISABLED,
@@ -944,7 +975,11 @@ class StebbsPhysics(DataModelBase):
             + _enum_description(SameAlbedoRoof)
         ),
         # Not read: the model has no consumer for it.
-        json_schema_extra={"unit": None, "read_when": never()},
+        json_schema_extra={
+            "unit": None,
+            "read_when": never(),
+            "provides_to": nothing("only a check of the configuration looks at it"),
+        },
     )
     same_emissivity_wall: Optional[FlexibleRefValue(SameEmissivityWall)] = Field(
         default=SameEmissivityWall.DISABLED,
@@ -956,7 +991,11 @@ class StebbsPhysics(DataModelBase):
             + _enum_description(SameEmissivityWall)
         ),
         # Not read: the model has no consumer for it.
-        json_schema_extra={"unit": None, "read_when": never()},
+        json_schema_extra={
+            "unit": None,
+            "read_when": never(),
+            "provides_to": nothing("only a check of the configuration looks at it"),
+        },
     )
     same_emissivity_roof: Optional[FlexibleRefValue(SameEmissivityRoof)] = Field(
         default=SameEmissivityRoof.DISABLED,
@@ -968,7 +1007,11 @@ class StebbsPhysics(DataModelBase):
             + _enum_description(SameEmissivityRoof)
         ),
         # Not read: the model has no consumer for it.
-        json_schema_extra={"unit": None, "read_when": never()},
+        json_schema_extra={
+            "unit": None,
+            "read_when": never(),
+            "provides_to": nothing("only a check of the configuration looks at it"),
+        },
     )
 
     ref: Optional[Reference] = None
@@ -1624,7 +1667,7 @@ class ModelPhysics(DataModelBase):
         json_schema_extra={"authored_when": always(),
             "unit": None,
             "depends_on": ["snow_use"],
-            "provides_to": ["storage_heat"],
+            "provides_to": ["storage_heat", goes_into("net_radiation")],
             "note": "The ``spartacus`` options activate SPARTACUS-Surface and provide facet radiation required by ``storage_heat: stebbs``; ``storage_heat: ehc`` uses it to resolve roof and wall facets and otherwise lumps all land covers into one plan-area slab.",
         },
     )
@@ -1634,6 +1677,10 @@ class ModelPhysics(DataModelBase):
         json_schema_extra={
             "unit": None,
             "depends_on": ["net_radiation"],
+            "provides_to": [
+                goes_into("net_radiation.shortwave_split"),
+                demanded_for("input.configuration"),
+            ],
             "note": "Use kdown_split_method.constant.sw_dn_direct_frac when selecting the constant split.",
         },
     )
@@ -1650,6 +1697,21 @@ class ModelPhysics(DataModelBase):
             "depends_on": ["kdown_split_method"],
             "display_name": "Sw Dn Direct Frac",
             "internal_only": True,
+            # The other methods never fall back on it, though the bridge asks for
+            # it under all but Reindl.
+            "provides_to": [
+                goes_into(
+                    "net_radiation.shortwave_split",
+                    when=read_when(is_in(".kdown_split_method", "constant")),
+                ),
+                demanded_for(
+                    "input.site",
+                    when=read_when([
+                        _SPARTACUS,
+                        not_in(".kdown_split_method", "reindl"),
+                    ]),
+                ),
+            ],
         },
     )
     emissions: FlexibleRefValue(EmissionsMethod) = Field(
@@ -1657,7 +1719,11 @@ class ModelPhysics(DataModelBase):
         description=_enum_description(EmissionsMethod),
         json_schema_extra={"authored_when": always(),
             "unit": None,
-            "provides_to": ["ohm_inc_qf", "energy_balance"],
+            "provides_to": [
+                "ohm_inc_qf",
+                "energy_balance",
+                goes_into("anthropogenic_heat"),
+            ],
             "note": "Determines anthropogenic heat flux (QF) used by the energy balance and OHM QF-inclusion switch.",
         },
     )
@@ -1667,7 +1733,14 @@ class ModelPhysics(DataModelBase):
         json_schema_extra={"authored_when": always(),
             "unit": None,
             "depends_on": ["net_radiation", "ohm_inc_qf", "snow_use", "stebbs"],
-            "provides_to": ["energy_balance"],
+            # Beside the scheme itself: which surface temperature radiates, and how
+            # open water evaporates and the resistance settles with implicit EHC.
+            "provides_to": [
+                "energy_balance",
+                goes_into("net_radiation"),
+                goes_into("evaporation", when=read_when([*_OPEN_WATER])),
+                goes_into("aerodynamic_resistance"),
+            ],
             "note": (
                 "``ehc`` uses all five material layers for its conducting roof, "
                 "wall, and solid non-building land-cover facets. ``dyohm`` "
@@ -1706,6 +1779,17 @@ class ModelPhysics(DataModelBase):
         json_schema_extra={
             "unit": None,
             "read_when": read_when(is_in(STORAGE_HEAT, "ehc")),
+            "provides_to": [
+                goes_into("storage_heat.ehc"),
+                goes_into(
+                    "evaporation",
+                    when=read_when([is_in(STORAGE_HEAT, "ehc"), *_OPEN_WATER]),
+                ),
+                goes_into(
+                    "aerodynamic_resistance",
+                    when=read_when(is_in(STORAGE_HEAT, "ehc")),
+                ),
+            ],
             "note": "Only used with ``storage_heat: ehc``. ``implicit`` is the default; "
             "select ``explicit`` to retain the legacy surface coupling and boundary treatment.",
         },
@@ -1716,6 +1800,7 @@ class ModelPhysics(DataModelBase):
         json_schema_extra={
             "unit": None,
             "read_when": _implicit_ehc_read_when(),
+            "provides_to": [goes_into("storage_heat.ehc.implicit")],
             "note": "Implicit EHC only. A repaired solution must pass an undamped verification pass. "
             "The heat ledger, stability functions and convergence tolerances are unchanged.",
         },
@@ -1730,7 +1815,14 @@ class ModelPhysics(DataModelBase):
             "saved model states are preserved. Ignored by explicit coupling and "
             "by the shared plan-area slab, which has no separate envelope columns."
         ),
-        json_schema_extra={"unit": None, "read_when": _implicit_ehc_read_when()},
+        json_schema_extra={
+            "unit": None,
+            "read_when": _implicit_ehc_read_when(),
+            "provides_to": [
+                goes_into("storage_heat.ehc.implicit", when=read_when(_SPARTACUS)),
+                _DEMANDED_WITH_IMPLICIT_EHC,
+            ],
+        },
     )
     resistance_ehc_indoor_roof: FlexibleRefValue(float) = Field(
         default=0.10,
@@ -1745,6 +1837,14 @@ class ModelPhysics(DataModelBase):
         json_schema_extra={
             "unit": "m2 K W-1",
             "read_when": _implicit_ehc_read_when(),
+            "provides_to": [
+                # The roof layers, or the building part of the shared slab.
+                goes_into(
+                    "storage_heat.ehc.implicit",
+                    when=read_when(_SPARTACUS, gt(land_cover_sfr("bldgs"), 0.0)),
+                ),
+                _DEMANDED_WITH_IMPLICIT_EHC,
+            ],
         },
     )
     resistance_ehc_indoor_wall: FlexibleRefValue(float) = Field(
@@ -1760,6 +1860,10 @@ class ModelPhysics(DataModelBase):
         json_schema_extra={
             "unit": "m2 K W-1",
             "read_when": _implicit_ehc_read_when(),
+            "provides_to": [
+                goes_into("storage_heat.ehc.implicit", when=read_when(_SPARTACUS)),
+                _DEMANDED_WITH_IMPLICIT_EHC,
+            ],
         },
     )
 
@@ -1904,7 +2008,11 @@ class ModelPhysics(DataModelBase):
         description=_enum_description(MomentumRoughnessMethod),
         json_schema_extra={"authored_when": always(),
             "unit": None,
-            "provides_to": ["roughness_length_heat", "stability"],
+            "provides_to": [
+                "roughness_length_heat",
+                "stability",
+                goes_into("roughness_length_momentum"),
+            ],
             "note": "Calculates momentum roughness length (z0m), which feeds heat roughness length and stability corrections.",
         },
     )
@@ -1914,7 +2022,7 @@ class ModelPhysics(DataModelBase):
         json_schema_extra={"authored_when": always(),
             "unit": None,
             "depends_on": ["roughness_length_momentum"],
-            "provides_to": ["stability"],
+            "provides_to": ["stability", goes_into("roughness_length_heat")],
             "note": "Calculates heat roughness length (z0h) from z0m for stability corrections.",
         },
     )
@@ -1927,6 +2035,8 @@ class ModelPhysics(DataModelBase):
                 "roughness_length_momentum",
                 "roughness_length_heat",
                 "roughness_sublayer",
+                goes_into("stability"),
+                goes_into("aerodynamic_resistance"),
             ],
             "note": "Provides stability correction functions used by roughness-length and roughness_sublayer calculations.",
         },
@@ -1934,18 +2044,30 @@ class ModelPhysics(DataModelBase):
     soil_moisture: FlexibleRefValue(SMDMethod) = Field(
         default=SMDMethod.MODELLED,
         description=_enum_description(SMDMethod),
-        json_schema_extra={"authored_when": always(), "unit": None},
+        json_schema_extra={
+            "authored_when": always(),
+            "unit": None,
+            "provides_to": [
+                goes_into("soil_moisture"),
+                goes_into("surface_conductance"),
+            ],
+        },
     )
     water_use: FlexibleRefValue(WaterUseMethod) = Field(
         default=WaterUseMethod.MODELLED,
         description=_enum_description(WaterUseMethod),
-        json_schema_extra={"authored_when": always(), "unit": None},
+        json_schema_extra={
+            "authored_when": always(),
+            "unit": None,
+            "provides_to": [goes_into("water_use")],
+        },
     )
     laimethod: FlexibleRefValue(LAIMethod) = Field(
         default=LAIMethod.MODELLED,
         description=_enum_description(LAIMethod),
         json_schema_extra={
             "unit": None,
+            "provides_to": [goes_into("leaf_area")],
             "note": "Select observed to prescribe LAI from the lai column of the meteorological forcing.",
         },
     )
@@ -1961,7 +2083,18 @@ class ModelPhysics(DataModelBase):
         ),
         ge=1,
         le=2,
-        json_schema_extra={"unit": None, "internal_only": True},
+        json_schema_extra={
+            "unit": None,
+            "internal_only": True,
+            "provides_to": [
+                goes_into("evaporation"),
+                # The open water surface evaporates as its temperature is solved.
+                goes_into(
+                    "storage_heat.ehc.implicit",
+                    when=read_when([_SPARTACUS, *_OPEN_WATER]),
+                ),
+            ],
+        },
     )
     roughness_sublayer: FlexibleRefValue(RSLMethod) = Field(
         default=RSLMethod.VARIABLE,
@@ -1969,14 +2102,21 @@ class ModelPhysics(DataModelBase):
         json_schema_extra={"authored_when": always(),
             "unit": None,
             "depends_on": ["stability"],
-            "provides_to": ["roughness_sublayer_level"],
+            "provides_to": [
+                "roughness_sublayer_level",
+                goes_into("roughness_sublayer"),
+            ],
             "note": "Determines how near-surface values (2m temp, 10m wind) are calculated from forcing data",
         },
     )
     frontal_area_index: FlexibleRefValue(FAIMethod) = Field(
         default=FAIMethod.OBSERVED,
         description=_enum_description(FAIMethod),
-        json_schema_extra={"authored_when": always(), "unit": None},
+        json_schema_extra={
+            "authored_when": always(),
+            "unit": None,
+            "provides_to": [goes_into("frontal_area_index")],
+        },
     )
     roughness_sublayer_level: FlexibleRefValue(RSLLevel) = Field(
         default=RSLLevel.NONE,
@@ -1984,7 +2124,10 @@ class ModelPhysics(DataModelBase):
         json_schema_extra={"authored_when": always(),
             "unit": None,
             "depends_on": ["roughness_sublayer"],
-            "provides_to": ["surface_conductance"],
+            "provides_to": [
+                "surface_conductance",
+                goes_into("roughness_sublayer_level"),
+            ],
             "note": "Selects the air temperature (forcing, diagnosed T2, or level-10 profile temperature) passed to the daily state, anthropogenic heat, surface conductance and biogenic CO2 calculations",
         },
     )
@@ -1994,6 +2137,7 @@ class ModelPhysics(DataModelBase):
         json_schema_extra={"authored_when": always(),
             "unit": None,
             "depends_on": ["roughness_sublayer_level"],
+            "provides_to": [goes_into("surface_conductance")],
             "note": "Stomatal conductance model influenced by roughness_sublayer_level adjustments",
         },
     )
@@ -2006,6 +2150,11 @@ class ModelPhysics(DataModelBase):
                 "net_radiation",
                 "storage_heat",
                 "roughness_sublayer_level",
+                goes_into("lumps"),
+                goes_into("water_routing"),
+                goes_into("aerodynamic_resistance"),
+                # Text files leave the snow results out without snow.
+                goes_into("output_files"),
             ],
             "note": "Controls snow processes that affect radiation dispatch, storage heat, and near-surface conductance adjustments.",
         },
@@ -2464,7 +2613,12 @@ class OutputControl(DataModelBase):
     The legacy string form (silently ignored since 2025.10.15) is dropped.
     """
 
-    model_config = ConfigDict(title="Output Control")
+    # The conditions cannot name an option in text, so they do not say that
+    # Parquet saved after the run ignores the choice of groups.
+    model_config = ConfigDict(
+        title="Output Control",
+        json_schema_extra={"provides_to": [goes_into("output_files")]},
+    )
 
     format: OutputFormat = Field(
         default=OutputFormat.TXT,
@@ -2678,7 +2832,10 @@ class ForcingControl(DataModelBase):
             "key is not the same as ``null`` and is still reported as an "
             "error. For details, see :ref:`met_forcing`."
         ),
-        json_schema_extra={"required_when": never()},
+        json_schema_extra={
+            "required_when": never(),
+            "provides_to": [goes_into("input.forcing")],
+        },
     )
 
     @field_validator("file", mode="before")
@@ -2707,6 +2864,13 @@ class ForcingControl(DataModelBase):
             "fixed-offset standard time. Daylight-saving civil time is not "
             "supported."
         ),
+        json_schema_extra={
+            "provides_to": [
+                goes_into("local_time"),
+                # Where the files are written on another clock.
+                goes_into("output_files"),
+            ]
+        },
     )
 
 
@@ -2714,7 +2878,13 @@ class ModelControl(DataModelBase):
     model_config = ConfigDict(title="Model Control", validate_assignment=True)
 
     tstep: FlexibleRefValue(int) = Field(
-        default=300, description="Time step in seconds for model calculations", gt=0
+        default=300,
+        description="Time step in seconds for model calculations",
+        gt=0,
+        json_schema_extra={
+            # The forcing files are brought to the time step as they are read.
+            "provides_to": [goes_into("input.time_settings"), goes_into("input.forcing")]
+        },
     )
     forcing: ForcingControl = Field(
         default_factory=ForcingControl,
@@ -2723,7 +2893,11 @@ class ModelControl(DataModelBase):
     kdownzen: Optional[FlexibleRefValue(int)] = Field(
         default=None,
         description="Use zenithal correction for downward shortwave radiation",
-        json_schema_extra={"internal_only": True, "read_when": never()},
+        json_schema_extra={
+            "internal_only": True,
+            "read_when": never(),
+            "provides_to": nothing("only the older table input took it"),
+        },
     )
     output: OutputControl = Field(
         default_factory=OutputControl,
@@ -2739,7 +2913,10 @@ class ModelControl(DataModelBase):
     diagnose: FlexibleRefValue(int) = Field(
         default=0,
         description="Level of diagnostic output (0=none, 1=basic, 2=detailed)",
-        json_schema_extra={"internal_only": True},
+        json_schema_extra={
+            "internal_only": True,
+            "provides_to": [goes_into("diagnostics")],
+        },
     )
     # Run-only debugging switches the Rust bridge reads from
     # ``model.control`` (gh#1991). They are emitted so the bridge never has
@@ -2754,7 +2931,14 @@ class ModelControl(DataModelBase):
         ),
         ge=0,
         le=1,
-        json_schema_extra={"internal_only": True},
+        json_schema_extra={
+            "internal_only": True,
+            # One message of OHM with fixed coefficients prints on it.
+            "provides_to": [
+                goes_into("diagnostics", when=read_when(is_in(STORAGE_HEAT, "ohm"))),
+                demanded_for("input.configuration"),
+            ],
+        },
     )
     flag_test: FlexibleRefValue(int) = Field(
         default=0,
@@ -2764,7 +2948,10 @@ class ModelControl(DataModelBase):
         ),
         ge=0,
         le=1,
-        json_schema_extra={"internal_only": True},
+        json_schema_extra={
+            "internal_only": True,
+            "provides_to": [goes_into("diagnostics")],
+        },
     )
     start_time: Optional[str] = Field(
         default=None,
@@ -2777,7 +2964,10 @@ class ModelControl(DataModelBase):
             "at t1 - dt. See :ref:`timestamp_convention`. The forcing must "
             "cover the requested period. If None use forcing data bounds."
         ),
-        json_schema_extra={"required_when": never()},
+        json_schema_extra={
+            "required_when": never(),
+            "provides_to": [goes_into("input.time_settings")],
+        },
     )
     end_time: Optional[str] = Field(
         default=None,
@@ -2791,7 +2981,10 @@ class ModelControl(DataModelBase):
             "forcing must cover the requested period. If None use forcing "
             "data bounds."
         ),
-        json_schema_extra={"required_when": never()},
+        json_schema_extra={
+            "required_when": never(),
+            "provides_to": [goes_into("input.time_settings")],
+        },
     )
 
     ref: Optional[Reference] = None

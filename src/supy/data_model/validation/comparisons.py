@@ -1,10 +1,10 @@
 """Bind model-local comparisons to graph positions and evaluate one block."""
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from operator import lt
 from types import MappingProxyType
-from typing import Literal
+from typing import Literal, Protocol
 
 from ..core.constraints import Compare, _declared_bounds
 from .read_conditions import ActivationGraph, FieldNode
@@ -12,6 +12,14 @@ from .rules import typed_view
 from .source_values import _default
 
 _OPERATORS = MappingProxyType({"<": lt})
+
+
+class Operand(Protocol):
+    """One side of a bound comparison, named by its address in the field graph."""
+
+    @property
+    def address(self) -> str:
+        """Return the address under which the operand's value is supplied."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,6 +31,11 @@ class BoundField:
     upper: float | None
     lower_strict: bool = False
     upper_strict: bool = False
+
+    @property
+    def address(self) -> str:
+        """Return the field's position in the graph."""
+        return self.node.path
 
 
 def _bind_field(node: FieldNode) -> BoundField:
@@ -62,7 +75,7 @@ class FieldProblem:
 class ComparisonProblem:
     """A declared relation that failed for two readable numbers."""
 
-    comparison: Compare[BoundField]
+    comparison: Compare[Operand]
     left_value: int | float
     right_value: int | float
 
@@ -80,6 +93,25 @@ def _read(
     return typed_view.read_field(None, node.name, kind, default=default, renames=False)
 
 
+def compare_values(
+    comparisons: Iterable[Compare[Operand]], values: Mapping[str, int | float]
+) -> tuple[ComparisonProblem, ...]:
+    """Judge the comparisons of one instance whose operands both have a value.
+
+    *values* is keyed by operand address, so a field and a value derived from
+    it stay apart. An operand without an entry leaves its comparisons unjudged.
+    """
+    problems = []
+    for comparison in comparisons:
+        left = values.get(comparison.left.address)
+        right = values.get(comparison.right.address)
+        if left is None or right is None:
+            continue
+        if not _OPERATORS[comparison.op](left, right):
+            problems.append(ComparisonProblem(comparison, left, right))
+    return tuple(problems)
+
+
 @dataclass(frozen=True, slots=True)
 class ComparisonPlan:
     """Comparisons at one owner path, in declaration order."""
@@ -92,7 +124,7 @@ class ComparisonPlan:
         self, mapping: Mapping[str, object]
     ) -> tuple[FieldProblem | ComparisonProblem, ...]:
         """Read each operand once and return field problems before comparisons."""
-        problems: list[FieldProblem | ComparisonProblem] = []
+        problems: list[FieldProblem] = []
         values: dict[str, int | float] = {}
         for field in self.fields:
             entry = _read(mapping, field.node, self.kind)
@@ -101,7 +133,7 @@ class ComparisonPlan:
             elif entry.state == "value":
                 value = entry.value
                 # An out-of-range number still participates in comparisons.
-                values[field.node.name] = value
+                values[field.address] = value
                 if field.lower is not None and (
                     value < field.lower or (field.lower_strict and value == field.lower)
                 ):
@@ -110,15 +142,7 @@ class ComparisonPlan:
                     value > field.upper or (field.upper_strict and value == field.upper)
                 ):
                     problems.append(FieldProblem(field, value, "above"))
-
-        for comparison in self.comparisons:
-            left = values.get(comparison.left.node.name)
-            right = values.get(comparison.right.node.name)
-            if left is None or right is None:
-                continue
-            if not _OPERATORS[comparison.op](left, right):
-                problems.append(ComparisonProblem(comparison, left, right))
-        return tuple(problems)
+        return (*problems, *compare_values(self.comparisons, values))
 
 
 def bind_comparisons(

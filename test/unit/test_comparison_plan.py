@@ -1,6 +1,7 @@
 """Exercise local comparison plans independently of any validator rule."""
 
 from collections import Counter, UserDict
+from dataclasses import dataclass
 from typing import Annotated, ClassVar
 
 from annotated_types import Interval as NumericInterval
@@ -12,6 +13,7 @@ from supy.data_model.validation.comparisons import (
     ComparisonProblem,
     FieldProblem,
     bind_comparisons,
+    compare_values,
 )
 from supy.data_model.validation.read_conditions import compile_activation_graph
 from supy.data_model.validation.rules.typed_view import Kind
@@ -238,3 +240,21 @@ def test_binding_refuses_ambiguous_repeated_limits():
 
     with pytest.raises(ValueError, match=r"Conflicting gt bounds.*start"):
         bind_comparisons(compile_activation_graph(Repeated), "", kind=Kind.INT_NO_BOOL)
+
+
+def test_operand_can_be_a_value_that_is_not_a_field(plan):
+    @dataclass(frozen=True)
+    class Result:
+        address: str
+
+    pivot, _, start = plan.fields
+    first = Result(f"{start.address}@first")
+    relation = Compare(first, "<", pivot)
+    # The field that the result comes from has a value of its own.
+    values = {start.address: 1, first.address: 7, pivot.address: 5}
+
+    (problem,) = compare_values((relation, plan.comparisons[1]), values)
+
+    assert_comparison(problem, relation, 7, 5)
+    # Without its value the relation is not judged, not even against zero.
+    assert compare_values((relation,), {start.address: 1, pivot.address: -1}) == ()

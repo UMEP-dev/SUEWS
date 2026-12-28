@@ -43,6 +43,7 @@ from .read_when import (
     SPARTACUS_NET_RADIATION,
     SNOW_USE,
     STORAGE_HEAT,
+    WATER_USE,
     gt,
     is_in,
     land_cover_sfr,
@@ -51,8 +52,14 @@ from .read_when import (
     own_surface_present,
     read_when,
 )
-from .surface import _WITH_BUILDINGS
-from .value_use import ValueUse, filled, started
+from .surface import (
+    _NO_AREA,
+    _WITH_BUILDINGS,
+    LUP_NOT_FROM_TSFC,
+    covered_ground,
+    crowns_as_given,
+)
+from .value_use import ValueUse, at_least, filled, started
 from .water_provides_to import starting_water_entries
 from ..._env import logger_supy
 from ...constants import C2K
@@ -758,11 +765,93 @@ def _reject_dfstate_irrigation_memory(
             )
 
 
+#: The radiation takes the surface temperature that the energy balance finds, but
+#: under DyOHM and STEBBS the one from the upper layer (``radiates_at_tsfc_dyohm``).
+_RADIATES_AT_TSFC = not_in(STORAGE_HEAT, "dyohm", "stebbs")
+_SPARTACUS = is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION)
+#: NARP gets the codes of these methods (100, 200, 300) as 1, 2 and 3 and so finds the
+#: upward longwave without the surface temperature (``RadMethod``).
+_ZENITH_ALBEDO = ("ldown_zenith", "ldown_cloud_zenith", "ldown_air_zenith")
+
+
+def _surface_heat_provides_to(surface: str) -> dict[str, list[dict]]:
+    """Return what takes the starting temperatures of *surface*, by field.
+
+    Without SPARTACUS, EHC joins the surfaces that have an area into one slab. With
+    it, EHC solves every surface but the buildings, for which the layers of the roofs
+    and walls stand. The implicit coupling finds the lower boundary itself. The
+    energy balance is closed for a surface without area too, except by the implicit
+    coupling, which leaves its temperature as it was.
+    """
+    present = gt(land_cover_sfr(surface), 0.0)
+    explicit = is_in(EHC_SURFACE_COUPLING, "explicit")
+    if surface == "bldgs":
+        flat = not_in(NET_RADIATION, *SPARTACUS_NET_RADIATION)
+        slab, slab_explicit = [[present, flat]], [[explicit, present, flat]]
+        linearised = [
+            [
+                not_in(NET_RADIATION, *LUP_NOT_FROM_TSFC, *SPARTACUS_NET_RADIATION),
+                present,
+            ]
+        ]
+        # The kernel takes the building tile for the ground if there is nothing else.
+        spartacus = [at_least(land_cover_sfr("bldgs"), 1.0 - _NO_AREA)]
+    else:
+        slab = [[present], [_SPARTACUS]]
+        slab_explicit = [[explicit, present], [explicit, _SPARTACUS]]
+        linearised = [
+            [not_in(NET_RADIATION, *LUP_NOT_FROM_TSFC), present],
+            [_SPARTACUS],
+        ]
+        spartacus = []
+    return {
+        "temperature": [
+            goes_into("storage_heat.ehc", when=read_when(*slab)),
+            demanded_for(
+                "input.starting_values", when=read_when(is_in(STORAGE_HEAT, "ehc"))
+            ),
+        ],
+        "tin": [goes_into("storage_heat.ehc", when=read_when(*slab_explicit))],
+        "tsfc": [
+            goes_into(
+                "energy_balance.surface_temperature",
+                when=read_when(
+                    not_in(STORAGE_HEAT, "ehc"),
+                    is_in(EHC_SURFACE_COUPLING, "explicit"),
+                    present,
+                ),
+            ),
+            goes_into(
+                "net_radiation.narp",
+                when=read_when([
+                    _RADIATES_AT_TSFC,
+                    not_in(NET_RADIATION, *LUP_NOT_FROM_TSFC, *_ZENITH_ALBEDO),
+                ]),
+            ),
+            goes_into(
+                "net_radiation.spartacus",
+                when=read_when([_RADIATES_AT_TSFC, *spartacus]),
+            ),
+            goes_into("storage_heat.ehc", when=read_when(*slab_explicit)),
+            goes_into("storage_heat.ehc.implicit", when=read_when(*linearised)),
+            # The bridge also asks for it for the radiation; without EHC the first
+            # entry holds anyway.
+            demanded_for(
+                "input.starting_values", when=read_when(is_in(STORAGE_HEAT, "ehc"))
+            ),
+        ],
+    }
+
+
 def _land_cover_tsfc_field() -> Any:
     """Return a non-Optional ``tsfc`` Field shared across land-cover initial states."""
     return Field(
         description="Initial exterior surface temperature",
-        json_schema_extra={"unit": "degC", "display_name": "Surface Temperature"},
+        json_schema_extra={
+            "unit": "degC",
+            "display_name": "Surface Temperature",
+            "provides_to": _surface_heat_provides_to("{surface}")["tsfc"],
+        },
         default=15.0,
     )
 
@@ -777,6 +866,45 @@ class InitialStateBldgs(SurfaceInitialState):
     model_config = ConfigDict(title="Buildings Surface Initial State")
     tsfc: FlexibleRefValue(float) = _land_cover_tsfc_field()
     _surface_type: Literal[SurfaceType.BLDGS] = SurfaceType.BLDGS
+
+
+def _leaf_area_provides_to() -> list[dict]:
+    """Return what takes the leaf area of a plant at the start.
+
+    The daily update of the plants takes it for a plant without area too, whether the
+    leaf area is modelled or observed.
+    """
+    present = own_surface_present()
+    return [
+        goes_into("leaf_area.growth"),
+        goes_into("vegetation_state", directly=True),
+        goes_into("surface_conductance", when=present),
+        goes_into("lumps", when=present),
+        goes_into("biogenic_co2", when=present),
+    ]
+
+
+def _tree_provides_to(surface: str) -> dict[str, list[dict]]:
+    """Return what takes the starting state of *surface* where it is trees.
+
+    SPARTACUS takes their leaves for the canopy, and their albedo for the ground only
+    where no ground is open.
+    """
+    return {
+        "alb_id": [
+            goes_into("net_radiation.narp"),
+            goes_into(
+                "net_radiation.spartacus", when=covered_ground(surface), directly=True
+            ),
+            goes_into("bulk_albedo", when=own_surface_present()),
+        ],
+        "lai_id": [
+            *_leaf_area_provides_to(),
+            goes_into(
+                "net_radiation.spartacus", when=own_surface_present(), directly=True
+            ),
+        ],
+    }
 
 
 class InitialStateVeg(SurfaceInitialState):
@@ -826,7 +954,16 @@ class InitialStateVeg(SurfaceInitialState):
             "than bark), while grass follows a reversed relationship (denser grass "
             "-> lower albedo as soil is more reflective than grass blades)."
         ),
-        json_schema_extra={"unit": "1", "display_name": "Initial Albedo"},
+        # The daily update takes it as well: ``value_uses`` above.
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "Initial Albedo",
+            "provides_to": [
+                goes_into("net_radiation.narp"),
+                goes_into("net_radiation.spartacus", directly=True),
+                goes_into("bulk_albedo", when=own_surface_present()),
+            ],
+        },
         default=None,
         ge=0.0,
         le=1.0,
@@ -836,6 +973,7 @@ class InitialStateVeg(SurfaceInitialState):
         json_schema_extra={
             "unit": "m2 m-2",
             "display_name": "Initial Leaf Area Index",
+            "provides_to": _leaf_area_provides_to(),
         },
         default=1.0,
         ge=0.0,
@@ -846,6 +984,10 @@ class InitialStateVeg(SurfaceInitialState):
         json_schema_extra={
             "unit": "K d",
             "display_name": "Initial Growing Degree Days",
+            "provides_to": [
+                goes_into("leaf_area.growth"),
+                demanded_for("input.starting_values"),
+            ],
         },
         default=0,
     )  # We need to check this and give info for setting values.
@@ -858,6 +1000,10 @@ class InitialStateVeg(SurfaceInitialState):
         json_schema_extra={
             "unit": "K d",
             "display_name": "Initial Senescence Degree Days",
+            "provides_to": [
+                goes_into("leaf_area.growth"),
+                demanded_for("input.starting_values"),
+            ],
         },
         default=0,
     )  # This need to be consistent with GDD.
@@ -1066,14 +1212,33 @@ class InitialStateDectr(InitialStateVeg):
 
     porosity_id: FlexibleRefValue(float) = Field(
         description="Porosity for deciduous trees at the start of the model run",
-        json_schema_extra={"unit": "1", "display_name": "Initial Porosity"},
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "Initial Porosity",
+            "provides_to": [
+                goes_into("vegetation_state"),
+                goes_into("roughness_length_momentum", when=own_surface_present()),
+                goes_into(
+                    "frontal_area_index",
+                    when=read_when(
+                        gt(land_cover_sfr("{surface}"), 0.0), crowns_as_given()
+                    ),
+                ),
+            ],
+        },
         default=0.2,
         ge=0,
         le=1,
     )
     decidcap_id: FlexibleRefValue(float) = Field(
         description="Deciduous capacity for deciduous trees at the start of the model run",
-        json_schema_extra={"unit": "kg m-2", "display_name": "Initial Deciduous Capacity"},
+        # Until the first daily update has changed it, the model takes the capacity that
+        # the land cover gives.
+        json_schema_extra={
+            "unit": "kg m-2",
+            "display_name": "Initial Deciduous Capacity",
+            "provides_to": [goes_into("vegetation_state")],
+        },
         default=0.3,
         ge=0,
     )
@@ -1215,6 +1380,14 @@ class InitialStateWater(SurfaceInitialState):
     )
 
 
+def _weather_provides_to(*processes: str) -> list[dict]:
+    """Return the entries of a value of the day before that *processes* take."""
+    return [
+        *(goes_into(process) for process in processes),
+        demanded_for("input.starting_values"),
+    ]
+
+
 class HDD_ID(DataModelBase):
     """Temperature departures and related meteorological tracking parameters.
 
@@ -1225,7 +1398,14 @@ class HDD_ID(DataModelBase):
     all represented steps at day close. The saved means used by QF are in K.
     """
 
-    model_config = ConfigDict(title="Heating Degree Days")
+    # The bridge asks for all twelve numbers. The first step sets the sums of the day
+    # back to zero, but keeps the count of the dry days and the running mean
+    # (``update_DailyState_Start``); that mean has no weight at the end of the first
+    # day (``update_HDD``). The fields that a calculation takes say so themselves.
+    model_config = ConfigDict(
+        title="Heating Degree Days",
+        json_schema_extra={"provides_to": [demanded_for("input.starting_values")]},
+    )
 
     # Current day accumulations (updated throughout the day)
     hdd_accum: float = Field(
@@ -1279,6 +1459,7 @@ class HDD_ID(DataModelBase):
         json_schema_extra={
             "unit": "d",
             "display_name": "Days Since Rain (Accumulator)",
+            "provides_to": [goes_into("daily_weather")],
             "internal_only": True,
         },
     )
@@ -1290,6 +1471,7 @@ class HDD_ID(DataModelBase):
         json_schema_extra={
             "unit": "degC",
             "display_name": "Daily Mean Heating Departure",
+            "provides_to": _weather_provides_to("anthropogenic_heat.j11"),
             "internal_only": True,
         },
     )
@@ -1299,6 +1481,7 @@ class HDD_ID(DataModelBase):
         json_schema_extra={
             "unit": "degC",
             "display_name": "Daily Mean Cooling Departure",
+            "provides_to": _weather_provides_to("anthropogenic_heat.j11"),
             "internal_only": True,
         },
     )
@@ -1308,6 +1491,7 @@ class HDD_ID(DataModelBase):
         json_schema_extra={
             "unit": "degC",
             "display_name": "Daily Mean Temperature",
+            "provides_to": _weather_provides_to("water_use.modelled"),
             "internal_only": True,
         },
     )
@@ -1317,6 +1501,9 @@ class HDD_ID(DataModelBase):
         json_schema_extra={
             "unit": "degC",
             "display_name": "5-Day Mean Temperature",
+            "provides_to": _weather_provides_to(
+                "anthropogenic_heat.l11_updated", "storage_heat.ohm"
+            ),
             "internal_only": True,
         },
     )
@@ -1326,6 +1513,10 @@ class HDD_ID(DataModelBase):
         json_schema_extra={
             "unit": "mm",
             "display_name": "Daily Precipitation Total",
+            "provides_to": [
+                goes_into("water_use", when=read_when(is_in(WATER_USE, "modelled"))),
+                demanded_for("input.starting_values"),
+            ],
             "internal_only": True,
         },
     )
@@ -1335,6 +1526,7 @@ class HDD_ID(DataModelBase):
         json_schema_extra={
             "unit": "d",
             "display_name": "Days Since Rain",
+            "provides_to": _weather_provides_to("water_use.modelled"),
             "internal_only": True,
         },
     )
@@ -1545,6 +1737,11 @@ def _surface_state(display_name: str, surface: str) -> dict:
     for the buildings (``suews_phys_ehc.f95``).
     """
     present = read_when(gt(land_cover_sfr(surface), 0.0))
+    provides_to = _surface_heat_provides_to(surface)
+    if surface != "bldgs":
+        del provides_to["tsfc"]  # as declared on the field
+    if surface in {"evetr", "dectr"}:
+        provides_to |= _tree_provides_to(surface)
     tin = [is_in(STORAGE_HEAT, "ehc"), is_in(EHC_SURFACE_COUPLING, "explicit")]
     if surface == "bldgs":
         tin.append(not_in(NET_RADIATION, *SPARTACUS_NET_RADIATION))
@@ -1554,6 +1751,7 @@ def _surface_state(display_name: str, surface: str) -> dict:
         "provides_to_fields": {
             "snowfrac": _snow_cover_provides_to(surface),
             **starting_water_entries(surface),
+            **provides_to,
         },
         "required_when_fields": {
             "soilstore": present,
@@ -1561,6 +1759,10 @@ def _surface_state(display_name: str, surface: str) -> dict:
             **dict.fromkeys(_SNOW_STATES, read_when(is_in(SNOW_USE, "enabled"))),
         },
     }
+
+
+#: The bridge asks for the value, and the first step replaces it.
+_REPLACED_AT_ONCE = [demanded_for("input.starting_values")]
 
 
 class InitialStates(DataModelBase):
@@ -1755,6 +1957,7 @@ class InitialStates(DataModelBase):
         description="Change in net radiation",
         json_schema_extra={
             "display_name": "Net Radiation change rate",
+            "provides_to": _REPLACED_AT_ONCE,
             "internal_only": True,
         },
     )
@@ -1763,19 +1966,25 @@ class InitialStates(DataModelBase):
         description="Change in net radiation over snow surface",
         json_schema_extra={
             "display_name": "Net Radiation change rate over Snow Surface",
+            "provides_to": _REPLACED_AT_ONCE,
             "internal_only": True,
         },
     )
     lenday_id: int = Field(
         default=0,
         description="Length of the day ID",
-        json_schema_extra={"display_name": "Day Length ID", "internal_only": True},
+        json_schema_extra={
+            "display_name": "Day Length ID",
+            "internal_only": True,
+            "provides_to": _REPLACED_AT_ONCE,
+        },
     )
     qn_av: float = Field(
         default=0,
         description="Average net radiation",
         json_schema_extra={
             "display_name": "Average Net Radiation",
+            "provides_to": _REPLACED_AT_ONCE,
             "internal_only": True,
         },
     )
@@ -1784,6 +1993,7 @@ class InitialStates(DataModelBase):
         description="Average net shortwave radiation",
         json_schema_extra={
             "display_name": "Average Net Shortwave Radiation",
+            "provides_to": _REPLACED_AT_ONCE,
             "internal_only": True,
         },
     )
@@ -1792,6 +2002,7 @@ class InitialStates(DataModelBase):
         description="Maximum temperature ID (cold-start default assumes midnight start)",
         json_schema_extra={
             "display_name": "Maximum Temperature ID",
+            "provides_to": _REPLACED_AT_ONCE,
             "internal_only": True,
         },
     )
@@ -1800,6 +2011,7 @@ class InitialStates(DataModelBase):
         description="Minimum temperature ID (cold-start default assumes midnight start)",
         json_schema_extra={
             "display_name": "Minimum Temperature ID",
+            "provides_to": _REPLACED_AT_ONCE,
             "internal_only": True,
         },
     )

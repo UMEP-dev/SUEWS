@@ -35,7 +35,7 @@ from .read_when import (
     read_when,
     surface_present,
 )
-from .value_use import ValueUse, at_least
+from .value_use import ValueUse, at_least, at_most
 from .water_provides_to import (
     drainage_entries,
     field_capacity_entries,
@@ -332,6 +332,136 @@ def normalise_vertical_layer_optical_keys_in_raw_config(
 # Storage heat methods that run OHM: OHM, DyOHM, STEBBS and DyOHM-building. All of them read the static OHM coefficients: DyOHM and
 # STEBBS until their running means cover a full day (gh#2810).
 OHM_STORAGE_HEAT = ("ohm", "dyohm", "stebbs", "dyohm_building")
+
+#: Net radiation methods whose upward longwave does not depend on the surface
+#: temperature: the codes below 10 (``ehc_seb_linearisation`` in the driver).
+LUP_NOT_FROM_TSFC = ("observed", "ldown_observed", "ldown_cloud", "ldown_air")
+
+#: Area below which SPARTACUS takes a surface as absent (eps_fp in the kernel).
+_NO_AREA = 1e-12
+#: Surfaces whose own albedo SPARTACUS gives to the ground.
+_OPEN_GROUND = ("paved", "grass", "bsoil", "water")
+#: Surfaces that leave no ground open; their mean albedo then serves for it.
+_COVERED_GROUND = ("bldgs", "evetr", "dectr")
+
+
+def crowns_as_given() -> list[dict]:
+    """Atoms: the kernel takes the frontal area index given for the trees.
+
+    It does if anything stands on the site, and takes the porosity of the crowns off,
+    for trees without area too. The sum over the site leaves those out.
+    """
+    return [
+        is_in(FRONTAL_AREA_INDEX, "observed"),
+        gt([land_cover_sfr(surface) for surface in _COVERED_GROUND], 0.0),
+    ]
+
+
+def covered_ground(surface: str) -> dict:
+    """Condition: *surface* counts in the mean that SPARTACUS takes for the ground.
+
+    It takes that mean of the albedo and the emissivity where no ground is open.
+    """
+    return read_when([
+        *(at_most(land_cover_sfr(s), _NO_AREA) for s in _OPEN_GROUND),
+        gt(land_cover_sfr(surface), _NO_AREA),
+    ])
+
+
+# The kernel works out the radiation of a surface without area too, and writes it
+# to the output line of that surface. So the area is asked for below only where the
+# kernel asks for it.
+def _emissivity_provides_to() -> list[dict]:
+    """Return what takes the emissivity of a surface other than the buildings."""
+    return [
+        goes_into("net_radiation.narp"),
+        goes_into("net_radiation.spartacus"),
+        goes_into(
+            "storage_heat.ehc.implicit",
+            when=read_when(
+                [not_in(NET_RADIATION, *LUP_NOT_FROM_TSFC), gt(".sfr", 0.0)],
+                is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION),
+            ),
+        ),
+    ]
+
+
+def _albedo_provides_to() -> list[dict]:
+    """Return what takes the albedo of a surface without plants or buildings."""
+    return [
+        goes_into("net_radiation.narp"),
+        goes_into("net_radiation.spartacus", directly=True),
+        goes_into("bulk_albedo", when=surface_present()),
+        demanded_for("input.starting_values"),
+    ]
+
+
+def paved_radiation_provides_to() -> dict[str, list[dict]]:
+    """Return what takes the radiative properties of the paved surface.
+
+    BEERS takes it for the ground between the buildings.
+    """
+    return {
+        "alb": [*_albedo_provides_to(), goes_into("beers")],
+        "emis": [*_emissivity_provides_to(), goes_into("beers")],
+    }
+
+
+def building_radiation_provides_to() -> dict[str, list[dict]]:
+    """Return what takes the radiative properties of the building surface.
+
+    BEERS takes them for the walls and roofs. With SPARTACUS the layers of the
+    roofs and walls stand for the buildings, unless no ground is open.
+    """
+    return {
+        "alb": [
+            goes_into("net_radiation.narp"),
+            goes_into(
+                "net_radiation.spartacus", when=covered_ground("bldgs"), directly=True
+            ),
+            goes_into("beers"),
+            goes_into("bulk_albedo", when=surface_present()),
+            demanded_for("input.starting_values"),
+        ],
+        "emis": [
+            goes_into("net_radiation.narp"),
+            goes_into("net_radiation.spartacus", when=covered_ground("bldgs")),
+            goes_into("beers"),
+            goes_into(
+                "storage_heat.ehc.implicit",
+                when=read_when([
+                    not_in(NET_RADIATION, *LUP_NOT_FROM_TSFC, *SPARTACUS_NET_RADIATION),
+                    gt(".sfr", 0.0),
+                ]),
+            ),
+            demanded_for(
+                "input.site",
+                when=read_when(
+                    not_in(NET_RADIATION, "observed"), is_in(SNOW_USE, "enabled")
+                ),
+            ),
+        ],
+    }
+
+
+def ohm_provides_to(
+    *also: dict, any_area: tuple[str, ...] = ("dyohm", "stebbs")
+) -> list[dict]:
+    """Return the entry of an OHM coefficient or threshold of a surface.
+
+    OHM weights each surface by its area, and DyOHM-building skips the surfaces
+    without one. DyOHM and STEBBS (*any_area*) start with the ordinary coefficients
+    on every surface. All tests in *also* hold as well.
+    """
+    return [
+        goes_into(
+            "storage_heat.ohm",
+            when=read_when(
+                [is_in(STORAGE_HEAT, "ohm", "dyohm_building"), gt(".sfr", 0.0), *also],
+                [is_in(STORAGE_HEAT, *any_area), *also],
+            ),
+        )
+    ]
 
 
 def _water_distribution_fields(surface: str) -> dict:
@@ -809,7 +939,11 @@ class SurfaceProperties(DataModelBase):
         ge=0,
         le=1,
         description="Surface emissivity for longwave radiation",
-        json_schema_extra={"unit": "1", "display_name": "Emissivity"},
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "Emissivity",
+            "provides_to": _emissivity_provides_to(),
+        },
         default=0.95,
     )
     ohm_threshold_summer_winter: Optional[FlexibleRefValue(float)] = Field(
@@ -819,6 +953,7 @@ class SurfaceProperties(DataModelBase):
             "unit": "degC",
             "display_name": "OHM Summer Wet Threshold",
             "read_when": read_when(is_in(STORAGE_HEAT, *OHM_STORAGE_HEAT)),
+            "provides_to": ohm_provides_to(),
         },
     )
     ohm_threshold_wet_dry: Optional[FlexibleRefValue(float)] = Field(
@@ -835,12 +970,14 @@ class SurfaceProperties(DataModelBase):
                     gt(".soil_store_capacity", 0.0),
                 ]
             ),
+            "provides_to": ohm_provides_to(gt(".soil_store_capacity", 0.0)),
         },
     )
     ohm_coef: Optional[OHM_Coefficient_season_wetness] = Field(
         default_factory=OHM_Coefficient_season_wetness,
         json_schema_extra={
             "read_when": read_when(is_in(STORAGE_HEAT, *OHM_STORAGE_HEAT)),
+            "provides_to": ohm_provides_to(),
         },
     )
     soil_depth: Optional[FlexibleRefValue(float)] = Field(
@@ -1296,7 +1433,11 @@ class NonVegetatedSurfaceProperties(SurfaceProperties):
         ge=0,
         le=1,
         description="Surface albedo",
-        json_schema_extra={"unit": "1", "display_name": "Albedo"},
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "Albedo",
+            "provides_to": _albedo_provides_to(),
+        },
         default=0.1,
     )
     value_uses: ClassVar[tuple[ValueUse, ...]] = (
@@ -1402,8 +1543,6 @@ class PavedProperties(
         return instance
 
 
-#: Area below which SPARTACUS takes a surface as absent (eps_fp in the kernel).
-_NO_AREA = 1e-12
 #: Tests for what SPARTACUS solves: buildings, trees, or neither (flat ground).
 _WITH_BUILDINGS = gt(land_cover_sfr("bldgs"), _NO_AREA)
 _WITH_TREES = gt([land_cover_sfr("evetr"), land_cover_sfr("dectr")], _NO_AREA)
@@ -1945,6 +2084,15 @@ class BldgsProperties(
                 [gt(".sfr", 0.0), is_in(FRONTAL_AREA_INDEX, "observed")],
                 [gt(".sfr", 0.0), is_in(ROUGHNESS_SUBLAYER, "variable")],
             ),
+            "provides_to": [
+                goes_into(
+                    "frontal_area_index",
+                    when=read_when([
+                        is_in(FRONTAL_AREA_INDEX, "observed"),
+                        gt(".sfr", 0.0),
+                    ]),
+                )
+            ],
         },
     )
     bldgh: Optional[FlexibleRefValue(float)] = Field(
@@ -1952,7 +2100,22 @@ class BldgsProperties(
         le=1000,  # above any building; catches typing errors (gh#3342)
         default=None,
         description="Building height",
-        json_schema_extra={"unit": "m", "display_name": "Building Height"},
+        json_schema_extra={
+            "unit": "m",
+            "display_name": "Building Height",
+            "provides_to": [
+                goes_into("roughness_length_momentum", when=surface_present()),
+                goes_into(
+                    "frontal_area_index",
+                    when=read_when([
+                        is_in(FRONTAL_AREA_INDEX, "modelled"),
+                        gt(".sfr", 0.0),
+                    ]),
+                ),
+                # For the air temperature of the canopy, without a look at the area.
+                goes_into("net_radiation.spartacus"),
+            ],
+        },
     )  # We need to check if there is a building - and then this has to be greather than 0, accordingly.
     waterdist: WaterDistribution = Field(
         default_factory=lambda: WaterDistribution(SurfaceType.BLDGS),

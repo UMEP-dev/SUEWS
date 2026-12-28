@@ -115,6 +115,7 @@ from .read_when import (
     lt,
     never,
     not_in,
+    own_surface_present,
     read_when,
     surface_present,
 )
@@ -124,13 +125,19 @@ from ..._env import logger_supy
 from ...constants import C2K
 from .surface import (
     FRONTAL_AREA_INDEX_MAX,
+    _COVERED_GROUND,
     _DIRECT_ALBEDO,
     _NO_AREA,
+    _OPEN_GROUND,
     _WITH_BUILDINGS,
     _WITH_TREES,
     _spartacus_provides_to,
     _water_distribution_fields,
     _water_distribution_provides_to,
+    building_radiation_provides_to,
+    crowns_as_given,
+    ohm_provides_to,
+    paved_radiation_provides_to,
     SurfaceType,
     SurfaceProperties,
     PavedProperties,
@@ -458,7 +465,10 @@ class LAIPowerCoefficients(DataModelBase):
     # Only the leaf area that the model works out itself follows these curves.
     model_config = ConfigDict(
         title="LAI Power Coefficients",
-        json_schema_extra={"required_when": read_when(is_in(LAI_METHOD, "modelled"))},
+        json_schema_extra={
+            "required_when": read_when(is_in(LAI_METHOD, "modelled")),
+            "provides_to": [goes_into("leaf_area.growth")],
+        },
     )
 
     # The sample's exponents lie between -1 and 0.04. Far outside that range the
@@ -589,6 +599,9 @@ class LAIPowerCoefficients(DataModelBase):
         )
 
 
+_LEGACY_PHENOLOGY = "kept for old files; the leaf area takes the daily degree days"
+
+
 class LAIParams(DataModelBase):
     model_config = ConfigDict(title="LAI")
 
@@ -614,6 +627,7 @@ class LAIParams(DataModelBase):
             "unit": "degC",
             "display_name": "Base Temperature for Growing Degree Days",
             "required_when": read_when(is_in(LAI_METHOD, "modelled")),
+            "provides_to": [goes_into("leaf_area.growth")],
         },
     )
     gdd_full: Optional[FlexibleRefValue(float)] = Field(
@@ -626,6 +640,7 @@ class LAIParams(DataModelBase):
             "unit": "K d",
             "display_name": "Growing Degree Days for Full LAI",
             "read_when": never(),
+            "provides_to": nothing(_LEGACY_PHENOLOGY),
         },
     )
     base_temperature_senescence: Optional[FlexibleRefValue(float)] = Field(
@@ -635,6 +650,7 @@ class LAIParams(DataModelBase):
             "unit": "degC",
             "display_name": "Base Temperature for Senescence Degree Days",
             "required_when": read_when(is_in(LAI_METHOD, "modelled")),
+            "provides_to": [goes_into("leaf_area.growth")],
         },
     )
     sdd_full: Optional[FlexibleRefValue(float)] = Field(
@@ -647,6 +663,7 @@ class LAIParams(DataModelBase):
             "unit": "K d",
             "display_name": "Senescence Degree Days for Leaf Off",
             "read_when": never(),
+            "provides_to": nothing(_LEGACY_PHENOLOGY),
         },
     )
     lai_min: FlexibleRefValue(float) = Field(
@@ -659,7 +676,14 @@ class LAIParams(DataModelBase):
             "the largest field-measured LAI in a global synthesis of about "
             "1000 published estimates (18; Asner et al., 2003)."
         ),
-        json_schema_extra={"unit": "m2 m-2", "display_name": "Minimum LAI"},
+        json_schema_extra={
+            "unit": "m2 m-2",
+            "display_name": "Minimum LAI",
+            "provides_to": [
+                goes_into("leaf_area.growth"),
+                goes_into("vegetation_state", directly=True),
+            ],
+        },
     )
     lai_max: Optional[FlexibleRefValue(float)] = Field(
         default=None,
@@ -671,7 +695,24 @@ class LAIParams(DataModelBase):
             "field-measured LAI in a global synthesis of about 1000 published "
             "estimates (18; Asner et al., 2003)."
         ),
-        json_schema_extra={"unit": "m2 m-2", "display_name": "Maximum LAI"},
+        json_schema_extra={
+            "unit": "m2 m-2",
+            "display_name": "Maximum LAI",
+            "provides_to": [
+                goes_into("leaf_area.growth"),
+                goes_into("vegetation_state", directly=True),
+                goes_into("surface_conductance", when=own_surface_present()),
+                goes_into("lumps", when=own_surface_present()),
+                # The fourth way of the carbon dioxide takes the leaf area alone.
+                goes_into(
+                    "biogenic_co2",
+                    when=read_when([
+                        is_in(EMISSIONS, *emissions_family(1, 2, 3)),
+                        gt(land_cover_sfr("{surface}"), 0.0),
+                    ]),
+                ),
+            ],
+        },
     )
     lai_power: LAIPowerCoefficients = Field(
         default_factory=LAIPowerCoefficients,
@@ -686,6 +727,15 @@ class LAIParams(DataModelBase):
         json_schema_extra={
             "unit": None,
             "display_name": "LAI Calculation Method",
+            "provides_to": [
+                demanded_for(
+                    "input.site",
+                    when=read_when([
+                        is_in(LAI_METHOD, "modelled"),
+                        gt(land_cover_sfr("{surface}"), 0.0),
+                    ]),
+                )
+            ],
         },
     )
     gdd_base: FlexibleRefValue(float) = Field(
@@ -699,6 +749,7 @@ class LAIParams(DataModelBase):
         json_schema_extra={
             "unit": "K d",
             "display_name": "Growing Degree Days to Start Leaf Growth",
+            "provides_to": [goes_into("leaf_area.growth")],
         },
     )
     sdd_base: FlexibleRefValue(float) = Field(
@@ -713,6 +764,7 @@ class LAIParams(DataModelBase):
         json_schema_extra={
             "unit": "K d",
             "display_name": "Senescence Degree Days to Start Leaf Off",
+            "provides_to": [goes_into("leaf_area.growth")],
         },
     )
 
@@ -936,10 +988,45 @@ def _enhanced_bioco2_fallback(*absent_before: str, surface: str) -> dict:
         *(is_in(land_cover_sfr(s), 0.0) for s in absent_before),
         gt(land_cover_sfr(surface), 0.0),
     ])
-    return {"read_when_fields": dict.fromkeys(_ENHANCED_BIOCO2, condition)}
+    taken = [
+        goes_into(
+            "biogenic_co2",
+            when=read_when([
+                is_in(EMISSIONS, *emissions_family(3)),
+                *(is_in(land_cover_sfr(s), 0.0) for s in absent_before),
+                gt(land_cover_sfr(surface), 0.0),
+            ]),
+        )
+    ]
+    return {
+        "read_when_fields": dict.fromkeys(_ENHANCED_BIOCO2, condition),
+        "provides_to_fields": dict.fromkeys(_ENHANCED_BIOCO2, taken),
+    }
 
 
-def _bioco2_extra(unit: str, display_name: str, *alternatives: str) -> dict:
+def _bioco2_provides_to(*alternatives: str, else_picks_pair: bool = False) -> list:
+    """Return the entry of a biogenic CO2 parameter, as ``_bioco2_read_when``.
+
+    With *else_picks_pair* the value of a plant without area counts too: where the
+    general method has no evergreen trees, it depends on whether the coefficients of
+    the absent plants are valid numbers whose enhanced pair it takes.
+    """
+    terms = _bioco2_read_when(*alternatives)["any_of"]
+    if else_picks_pair:
+        terms = [
+            *terms,
+            [
+                is_in(EMISSIONS, *emissions_family(3)),
+                is_in(land_cover_sfr("evetr"), 0.0),
+                gt(_VEG_SFR_SUM, 0.0),
+            ],
+        ]
+    return [goes_into("biogenic_co2", when=read_when(*terms))]
+
+
+def _bioco2_extra(
+    unit: str, display_name: str, *alternatives: str, else_picks_pair: bool = False
+) -> dict:
     condition = _bioco2_read_when(*alternatives)
     # Needed wherever it is read. The general method averages the plants with an
     # area. Whether those without one have values decides only whose enhanced pair
@@ -949,6 +1036,9 @@ def _bioco2_extra(unit: str, display_name: str, *alternatives: str) -> dict:
         "display_name": display_name,
         "read_when": condition,
         "required_when": condition,
+        "provides_to": _bioco2_provides_to(
+            *alternatives, else_picks_pair=else_picks_pair
+        ),
     }
 
 
@@ -988,21 +1078,32 @@ class VegetatedSurfaceProperties(SurfaceProperties):
         ge=0,
         le=1,
         description="Minimum albedo (trees: leaf-off; grass: full-leaf)",
-        json_schema_extra={"unit": "1", "display_name": "Minimum Albedo"},
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "Minimum Albedo",
+            "provides_to": [goes_into("vegetation_state", directly=True)],
+        },
         default=0.2,
     )
     alb_max: FlexibleRefValue(float) = Field(
         ge=0,
         le=1,
         description="Maximum albedo (trees: leaf-on; grass: sparse or senesced)",
-        json_schema_extra={"unit": "1", "display_name": "Maximum Albedo"},
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "Maximum Albedo",
+            "provides_to": [goes_into("vegetation_state", directly=True)],
+        },
         default=0.3,
     )
     beta_bio_co2: Optional[FlexibleRefValue(float)] = Field(
         default=None,
         description="Light-saturated gross photosynthesis rate of the canopy",
         json_schema_extra=_bioco2_extra(
-            "umol m-2 s-1", "Biogenic CO2 Beta Coefficient", "any_method"
+            "umol m-2 s-1",
+            "Biogenic CO2 Beta Coefficient",
+            "any_method",
+            else_picks_pair=True,
         ),
     )
     beta_enh_bioco2: Optional[FlexibleRefValue(float)] = Field(
@@ -1016,7 +1117,10 @@ class VegetatedSurfaceProperties(SurfaceProperties):
         default=None,
         description="Mean apparent ecosystem quantum yield (CO2 per photon; initial slope of light-response curve)",
         json_schema_extra=_bioco2_extra(
-            "umol umol-1", "Biogenic CO2 Alpha Coefficient", "light_response"
+            "umol umol-1",
+            "Biogenic CO2 Alpha Coefficient",
+            "light_response",
+            else_picks_pair=True,
         ),
     )
     alpha_enh_bioco2: Optional[FlexibleRefValue(float)] = Field(
@@ -1044,13 +1148,17 @@ class VegetatedSurfaceProperties(SurfaceProperties):
         default=None,
         description="Curvature parameter for non-rectangular hyperbola at light saturation",
         json_schema_extra=_bioco2_extra(
-            "1", "Biogenic CO2 Theta Parameter", "bellucco"
+            "1", "Biogenic CO2 Theta Parameter", "bellucco", else_picks_pair=True
         ),
     )
     max_conductance: FlexibleRefValue(float) = Field(
         default=0.5,
         description="Maximum surface conductance",
-        json_schema_extra={"unit": "mm s-1", "display_name": "Maximum Conductance"},
+        json_schema_extra={
+            "unit": "mm s-1",
+            "display_name": "Maximum Conductance",
+            "provides_to": [goes_into("surface_conductance", when=surface_present())],
+        },
     )
     min_res_bioco2: Optional[FlexibleRefValue(float)] = Field(
         default=0.1,
@@ -1211,12 +1319,22 @@ class EvetrProperties(VegetatedSurfaceProperties):  # TODO: Move waterdist VWD h
                 gt(".sfr", 0.0),
                 is_in(FRONTAL_AREA_INDEX, "observed"),
             ]),
+            "provides_to": [
+                goes_into("frontal_area_index", when=read_when(crowns_as_given()))
+            ],
         },
     )
     height_evergreen_tree: Optional[FlexibleRefValue(float)] = Field(
         default=None,
         description="Evergreen tree height",
-        json_schema_extra={"unit": "m", "display_name": "Evergreen Tree Height"},
+        json_schema_extra={
+            "unit": "m",
+            "display_name": "Evergreen Tree Height",
+            "provides_to": [
+                goes_into("roughness_length_momentum", when=surface_present()),
+                goes_into("net_radiation.spartacus", when=surface_present()),
+            ],
+        },
     )
     _surface_type: Literal[SurfaceType.EVETR] = SurfaceType.EVETR
     waterdist: WaterDistribution = Field(
@@ -1315,12 +1433,22 @@ class DectrProperties(VegetatedSurfaceProperties):
                 gt(".sfr", 0.0),
                 is_in(FRONTAL_AREA_INDEX, "observed"),
             ]),
+            "provides_to": [
+                goes_into("frontal_area_index", when=read_when(crowns_as_given()))
+            ],
         },
     )
     height_deciduous_tree: Optional[FlexibleRefValue(float)] = Field(
         default=None,
         description="Deciduous tree height",
-        json_schema_extra={"unit": "m", "display_name": "Deciduous Tree Height"},
+        json_schema_extra={
+            "unit": "m",
+            "display_name": "Deciduous Tree Height",
+            "provides_to": [
+                goes_into("roughness_length_momentum", when=surface_present()),
+                goes_into("net_radiation.spartacus", when=surface_present()),
+            ],
+        },
     )
     porosity_min_deciduous: FlexibleRefValue(float) = Field(
         ge=0.1,
@@ -1330,6 +1458,7 @@ class DectrProperties(VegetatedSurfaceProperties):
         json_schema_extra={
             "unit": "1",
             "display_name": "Deciduous Minimum Porosity",
+            "provides_to": [goes_into("vegetation_state")],
         },
     )  # porosity_min_deciduous cannot be less than 0.1 and greater than 0.9
     porosity_max_deciduous: FlexibleRefValue(float) = Field(
@@ -1340,17 +1469,26 @@ class DectrProperties(VegetatedSurfaceProperties):
         json_schema_extra={
             "unit": "1",
             "display_name": "Deciduous Maximum Porosity",
+            "provides_to": [goes_into("vegetation_state")],
         },
     )  # porosity_max_deciduous cannot be less than 0.1 and greater than 0.9
     capacity_max_deciduous: FlexibleRefValue(float) = Field(
         default=100.0,
         description="Maximum water capacity",
-        json_schema_extra={"unit": "kg m-2", "display_name": "Deciduous Maximum Capacity"},
+        json_schema_extra={
+            "unit": "kg m-2",
+            "display_name": "Deciduous Maximum Capacity",
+            "provides_to": [goes_into("vegetation_state")],
+        },
     )
     capacity_min_deciduous: FlexibleRefValue(float) = Field(
         default=10.0,
         description="Minimum water capacity",
-        json_schema_extra={"unit": "kg m-2", "display_name": "Deciduous Minimum Capacity"},
+        json_schema_extra={
+            "unit": "kg m-2",
+            "display_name": "Deciduous Minimum Capacity",
+            "provides_to": [goes_into("vegetation_state")],
+        },
     )
     _surface_type: Literal[SurfaceType.DECTR] = SurfaceType.DECTR
     waterdist: WaterDistribution = Field(
@@ -2188,6 +2326,10 @@ _BUILDING_SOIL_READ = (
 )
 
 
+#: Whether these surfaces are wet, OHM takes from the water on them.
+_NO_SOIL_IN_OHM = "OHM asks for the soil moisture of the other surfaces only"
+
+
 class LandCover(DataModelBase):
     """Surface properties for the seven SUEWS land cover types.
 
@@ -2208,7 +2350,11 @@ class LandCover(DataModelBase):
                 "ohm_threshold_wet_dry": never(),
                 "irrigation_fraction": never(),  # only vegetation is irrigated
             },
-            "provides_to_fields": land_cover_entries("paved"),
+            "provides_to_fields": {
+                "ohm_threshold_wet_dry": nothing(_NO_SOIL_IN_OHM),
+                **paved_radiation_provides_to(),
+                **land_cover_entries("paved"),
+            },
         },
     )
     bldgs: BldgsProperties = Field(
@@ -2239,7 +2385,13 @@ class LandCover(DataModelBase):
                     not_in(STORAGE_HEAT, "stebbs")
                 ),
             },
-            "provides_to_fields": land_cover_entries("bldgs"),
+            "provides_to_fields": {
+                "ohm_threshold_wet_dry": nothing(_NO_SOIL_IN_OHM),
+                "ohm_threshold_summer_winter": ohm_provides_to(any_area=("dyohm",)),
+                "ohm_coef": ohm_provides_to(any_area=("dyohm",)),
+                **building_radiation_provides_to(),
+                **land_cover_entries("bldgs"),
+            },
         },
     )
     evetr: EvetrProperties = Field(
@@ -2291,6 +2443,7 @@ class LandCover(DataModelBase):
                 "snowpack_limit": nothing(
                     "snow covers water either whole or not at all"
                 ),
+                "ohm_threshold_wet_dry": nothing(_NO_SOIL_IN_OHM),
             },
             # Water does not drain. The Rutter evaporation scheme reads the
             # capacity of every surface.
@@ -4711,10 +4864,6 @@ class StebbsProperties(DataModelBase):
         return cls(**params)
 
 
-#: Surfaces whose own albedo SPARTACUS gives to the ground.
-_OPEN_GROUND = ("paved", "grass", "bsoil", "water")
-#: Surfaces that leave no ground open; their mean albedo then serves for it.
-_COVERED_GROUND = ("bldgs", "evetr", "dectr")
 _HIGHEST_ALBEDO = "sites.*.properties.land_cover.{each}@highest_albedo"
 _SPARTACUS_KERNEL = "src/suews/src/suews_phys_spartacus.f95:SPARTACUS"
 #: SPARTACUS has one solver for trees alone and one for columns with buildings.

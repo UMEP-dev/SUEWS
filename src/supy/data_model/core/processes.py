@@ -228,6 +228,12 @@ _SKY_AND_RADIATION = (
         ),
         _any_present("bldgs"),
     ),
+    Process(
+        "bulk_albedo",
+        "Albedo of the whole site, for the output",
+        ("src/suews/src/suews_ctrl_driver.f95:SUEWS_update_outputLine",),
+        _outputs("AlbBulk"),
+    ),
 )
 
 _HEAT = (
@@ -318,6 +324,18 @@ _HEAT = (
         ),
         ("storage_heat.ehc",),
         read_when(_EHC),
+    ),
+    # Repeats the step until the temperature of each surface fits the heat it gives
+    # off, starting from the temperature before.
+    Process(
+        "energy_balance.surface_temperature",
+        "Temperature of each surface that closes its energy balance",
+        ("src/suews/src/suews_ctrl_driver.f95:suews_update_tsurf",),
+        (
+            "net_radiation",
+            "storage_heat.ehc",
+            *_outputs("Ts_Paved", "Ts_Bldgs"),
+        ),
     ),
 )
 

@@ -112,7 +112,10 @@ def test_the_bridge_needs_the_configured_value_also_when_a_run_continues(
             _steps(forcing, exported, config, text)
 
 
-def _direct_run(forcing, factor, switch, state=None):
+NOON = "2012-07-02 12:00"
+
+
+def _direct_run(forcing, factor, switch, state=None, begin="2012-01-02 01:05"):
     document = _config({**DIRECT, SWITCH: switch})
     exported, config = _exported(document)
     spartacus = exported["sites"][0]["properties"]["spartacus"]
@@ -120,15 +123,22 @@ def _direct_run(forcing, factor, switch, state=None):
     spartacus["ground_albedo_dir_mult_fact"] = (
         {**held, "value": factor} if isinstance(held, dict) else factor
     )
-    return _steps(forcing, exported, config, state)
+    return _steps(forcing, exported, config, state, begin=begin)
 
 
 def test_the_multiplier_is_read_only_with_direct_albedo_on(forcing):
-    plain, _ = _direct_run(forcing, 1.0, False)
-    large, _ = _direct_run(forcing, 50.0, False)
-    pd.testing.assert_frame_equal(pd.DataFrame(plain), pd.DataFrame(large))
+    """Compared in daylight: at night no multiplier could change the output."""
+    assert forcing.loc[NOON, "kdown"] > 100.0
+
+    def output(factor, switch):
+        frame, _ = _direct_run(forcing, factor, switch, begin=NOON)
+        return pd.DataFrame(frame)
+
+    pd.testing.assert_frame_equal(output(1.0, False), output(1.5, False))
+    assert not output(1.0, True).equals(output(1.5, True))
     with pytest.raises((ValueError, RuntimeError), match="direct ground albedo"):
-        _direct_run(forcing, 50.0, True)
+        _direct_run(forcing, 50.0, True, begin=NOON)
+    _direct_run(forcing, 50.0, False, begin=NOON)
     for switch, used in ((False, ()), (True, ("grass", "paved", "water"))):
         values = _values(_config({**DIRECT, SWITCH: switch}))
         assert {a.rpartition(".")[2] for a in values.used_by(SITE + FACTOR)} == set(

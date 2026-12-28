@@ -16,6 +16,7 @@ from ...core.type import (
     POROSITY_EVETR,
     RSL_PAI_LOWER,
     RSL_PAI_UPPER,
+    is_bool_scalar_or_wrapped,
     is_non_finite_value,
     is_ohm_inc_qf_read,
 )
@@ -1556,6 +1557,11 @@ def _rsl_plan_areas(site, porosity_dectr: float) -> tuple[float, float, float]:
     )
 
 
+def _morphology_number(value: object) -> float | None:
+    """Leave boolean heights and frontal area indices to the model's type check."""
+    return None if is_bool_scalar_or_wrapped(value) else _as_float(value)
+
+
 def _effective_rsl_canopy_height(
     site, rslmethod_val: int | None, porosity_dectr: float
 ) -> float | None:
@@ -1575,14 +1581,16 @@ def _effective_rsl_canopy_height(
     evetr = site.model_surface("evetr")
     dectr = site.model_surface("dectr")
 
-    bldgh = _as_float(bldgs.get("bldgh")) if isinstance(bldgs, Mapping) else None
+    bldgh = (
+        _morphology_number(bldgs.get("bldgh")) if isinstance(bldgs, Mapping) else None
+    )
     evetrh = (
-        _as_float(get_value_safe(evetr, "height_evergreen_tree"))
+        _morphology_number(get_value_safe(evetr, "height_evergreen_tree"))
         if isinstance(evetr, Mapping)
         else None
     )
     dectrh = (
-        _as_float(get_value_safe(dectr, "height_deciduous_tree"))
+        _morphology_number(get_value_safe(dectr, "height_deciduous_tree"))
         if isinstance(dectr, Mapping)
         else None
     )
@@ -1844,7 +1852,8 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
         )
 
         bldgs = site.model_surface("bldgs")
-        bldgh = _as_float(bldgs.get("bldgh")) if isinstance(bldgs, Mapping) else None
+        raw_height = bldgs.get("bldgh") if isinstance(bldgs, Mapping) else None
+        bldgh = _morphology_number(raw_height)
         sfr = site.surface_sfr("bldgs")
 
         # A site without buildings (bldgs.sfr == 0) has no building height to
@@ -1882,10 +1891,13 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
         # --- Check for missing bldgh or sfr ---
         if bldgh is None or sfr is None:
             missing = []
-            if bldgh is None:
+            # A supplied boolean already has a type error. It is not missing.
+            if bldgh is None and not is_bool_scalar_or_wrapped(raw_height):
                 missing.append("land_cover.bldgs.bldgh")
             if sfr is None:
                 missing.append("land_cover.bldgs.sfr")
+            if not missing:
+                continue
             results.append(
                 ValidationResult(
                     status="WARNING",
@@ -2109,8 +2121,8 @@ def validate_roughness_element_morphology(context) -> list[ValidationResult]:
             violations = check_roughness_element_morphology(
                 surface,
                 sfr=_as_float(surface_props.get("sfr")),
-                height=_as_float(get_value_safe(surface_props, height_field)),
-                fai=_as_float(get_value_safe(surface_props, fai_field)),
+                height=_morphology_number(get_value_safe(surface_props, height_field)),
+                fai=_morphology_number(get_value_safe(surface_props, fai_field)),
                 fai_is_read=fai_is_read,
                 height_field=height_field,
                 fai_field=fai_field,
@@ -2134,8 +2146,8 @@ def validate_roughness_element_morphology(context) -> list[ValidationResult]:
         results.extend(
             ValidationResult.from_advisory(finding)
             for finding in check_building_fai_geometry_advisory(
-                fai=_as_float(get_value_safe(bldgs, "faibldg")),
-                height=_as_float(get_value_safe(bldgs, "bldgh")),
+                fai=_morphology_number(get_value_safe(bldgs, "faibldg")),
+                height=_morphology_number(get_value_safe(bldgs, "bldgh")),
                 sfr=_as_float(bldgs.get("sfr")),
                 surface_area=_as_float(site.scalar(site.properties, "surfacearea")),
                 n_buildings=_as_float(site.scalar(site.properties, "n_buildings")),

@@ -328,6 +328,29 @@ once the forcing it names is in place and covers the run period.
 If your file carries an unambiguous ``schema_version`` line,
 ``suews schema migrate`` upgrades it directly, as shown in the sections below.
 
+.. _schema_dev37_heights_and_frontal_area_indices:
+
+Upgrading to schema 2026.6.dev37
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Before converting, replace ``true`` or ``false`` with the intended height
+in metres or dimensionless frontal area index. Check all six fields under
+``sites[].properties.land_cover``, including values nested under ``value``.
+
+- Buildings use ``bldgs.bldgh`` and ``bldgs.faibldg``.
+- Evergreen trees use ``evetr.height_evergreen_tree`` and ``evetr.fai_evergreen_tree``.
+- Deciduous trees use ``dectr.height_deciduous_tree`` and ``dectr.fai_deciduous_tree``.
+
+SUEWS rejects booleans in these fields even when the surface has zero
+area or ``model.physics.frontal_area_index`` is ``modelled``. Conversion
+preserves the numbers you supply and cannot infer a measurement from a
+boolean.
+
+.. code-block:: bash
+
+   suews convert -i site.yml -o site.migrated.yml
+   suews validate --dry-run site.migrated.yml
+
 .. _schema_dev36_drainage_equation:
 
 Upgrading to schema 2026.6.dev36

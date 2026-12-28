@@ -213,7 +213,6 @@ WAVE1_FIELD_KINDS = {
             "layer_top",
             "bulk_density",
             "soil_not_rocks",
-            "faibldg",
             "timezone",
             "soilstore",
             "ratio_window_to_wall",
@@ -233,7 +232,7 @@ WAVE1_FIELD_KINDS = {
         Kind.FLOAT,
     ),
     **dict.fromkeys(
-        ("sfr", "lambda_c", "dz", "k", "rho_cp", "setpoint_temperature", "to_*"),
+        ("sfr", "faibldg", "lambda_c", "dz", "k", "rho_cp", "setpoint_temperature", "to_*"),
         Kind.FLOAT_NO_BOOL,
     ),
     "drain_eq": Kind.INT_NO_BOOL,

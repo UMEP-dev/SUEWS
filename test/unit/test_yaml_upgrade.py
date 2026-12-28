@@ -2855,6 +2855,46 @@ def test_dev35_upgrade_never_guesses_a_drainage_equation(sample_yaml_path, switc
     assert f"boolean {switch}" in str(error.value)
 
 
+def test_dev36_upgrade_preserves_measurements_and_names_options(sample_yaml_path):
+    document = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    document["schema_version"] = "2026.6.dev36"
+    document["model"]["physics"]["stability"] = 4
+    cover = deepcopy(document["sites"][0]["properties"]["land_cover"])
+
+    migrated = SchemaMigrator().migrate(document)
+
+    assert migrated["schema_version"] == CURRENT_SCHEMA_VERSION
+    assert migrated["model"]["physics"]["stability"] == "BH71"
+    assert migrated["sites"][0]["properties"]["land_cover"] == cover
+
+
+@pytest.mark.parametrize(
+    ("surface", "field", "switch"),
+    [("bldgs", "bldgh", True), ("evetr", "fai_evergreen_tree", False)],
+)
+def test_dev36_upgrade_never_guesses_a_measurement(
+    sample_yaml_path, surface, field, switch
+):
+    """Keep the boolean for diagnosis even when the model ignores the index."""
+    document = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    document["schema_version"] = "2026.6.dev35"
+    document["model"]["physics"]["frontal_area_index"] = "modelled"
+    cover = document["sites"][0]["properties"]["land_cover"]
+    cover[surface][field]["value"] = switch
+
+    migrator = SchemaMigrator()
+    with pytest.warns(UserWarning, match=r"2026\.6\.dev36.*older"):
+        previous = migrator.migrate(document, to_version="2026.6.dev36")
+    assert previous["schema_version"] == "2026.6.dev36"
+    converted = to_current_schema(previous).document
+    assert converted["schema_version"] == CURRENT_SCHEMA_VERSION
+    cover = converted["sites"][0]["properties"]["land_cover"]
+    assert cover[surface][field]["value"] is switch
+    with pytest.raises(ValueError, match=rf"{surface}\.{field}\.value") as error:
+        migrator.migrate(previous)
+    assert f"boolean {switch}" in str(error.value)
+
+
 def _null_wall_specular(properties):
     properties["vertical_layers"]["walls"][0]["wall_specular_frac"] = None
 

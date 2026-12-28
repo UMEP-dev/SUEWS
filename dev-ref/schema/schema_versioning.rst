@@ -31,7 +31,7 @@ the structure and format of the configuration file:
   compatibility matrix.
 
 Schema version is distinct from the SUEWS model version. A line such as
-``schema_version: "2026.6.dev36"`` describes the format of the configuration
+``schema_version: "2026.6.dev37"`` describes the format of the configuration
 file, while the SUEWS version you installed (for example
 ``2026.4.3``) describes the model code. One schema may validate many
 model releases.
@@ -44,7 +44,7 @@ Add the ``schema_version`` field to the top level of your configuration:
 .. code-block:: yaml
 
    name: my_urban_config
-   schema_version: "2026.6.dev36"
+   schema_version: "2026.6.dev37"
    description: Urban climate simulation for central London
    model:
      # ... model configuration ...
@@ -168,7 +168,15 @@ the schema that shipped with it in the model-version registry,
 ``src/supy/_model_registry/registry.yaml`` (queryable with
 ``supy.schema_for``; see :ref:`benchmark_drift`).
 
-**Schema 2026.6.dev36** (current development version)
+**Schema 2026.6.dev37** (current development version)
+
+   Validation rejects booleans in all six height and frontal area index
+   fields for buildings, evergreen trees and deciduous trees. This applies
+   even if the surface has zero area or the selected method ignores the
+   field. The ``2026.6.dev36 -> 2026.6.dev37`` migration preserves the
+   supplied values so the author can correct any booleans.
+
+**Schema 2026.6.dev36**
 
    Validation rejects a boolean in ``storage_drain_params.drain_eq`` on every
    surface, including water and surfaces with zero area. The

@@ -15,12 +15,14 @@ from importlib.resources import files
 import math
 
 from click.testing import CliRunner
+import numpy as np
 import pytest
 import yaml
 
 import supy
 from supy.cmd.suews_cli import cli as suews_cli
 from supy.data_model.core.config import SUEWSConfig
+from supy.data_model.core.type import RefValue
 from supy.data_model.validation.rules.advisory import (
     BUILDING_FAI_GEOMETRY_FACTOR,
     check_building_fai_geometry_advisory,
@@ -68,6 +70,92 @@ def _with_active_evergreen_trees(data: dict) -> dict:
 def _rule_issues(data: dict) -> list:
     report = supy.validate_config(data, mode="dev", science_fixes="suggest")
     return report, [i for i in report.issues if i.rule_id == RULE_ID]
+
+
+def test_measurements_refuse_switches_before_assignment() -> None:
+    """Check loaded wrappers, direct replacements and their subsequent edits."""
+    data = _sample()
+    data["model"]["physics"]["frontal_area_index"] = "modelled"
+    cover = SUEWSConfig.from_dict(data).sites[0].properties.land_cover
+    for surface, height, index, _ in ROUGHNESS_ELEMENT_FIELDS:
+        block = getattr(cover, surface)
+        for name in (height, index):
+            measurement = getattr(block, name)
+            original = measurement.value
+            for switch in (True, False, np.bool_(True)):
+                with pytest.raises(ValueError, match=rf"{name}.*boolean"):
+                    measurement.value = switch
+                assert measurement.value == pytest.approx(original)
+            with pytest.raises(ValueError, match=name):
+                setattr(block, name, True)
+            assert getattr(block, name) is measurement
+            setattr(block, name, RefValue(1.0))
+            with pytest.raises(ValueError, match=name):
+                getattr(block, name).value = False
+            assert getattr(block, name).value == pytest.approx(1.0)
+
+
+def test_numeric_text_and_unused_tree_values_keep_their_meaning() -> None:
+    data = _sample()
+    cover = _land_cover(data)
+    cover["bldgs"]["bldgh"]["value"] = "22.0"
+    cover["evetr"]["height_evergreen_tree"]["value"] = -999
+    cover["evetr"]["fai_evergreen_tree"] = None
+
+    loaded = SUEWSConfig.from_dict(data).sites[0].properties.land_cover
+
+    assert loaded.bldgs.bldgh.value == pytest.approx(22.0)
+    assert loaded.evetr.height_evergreen_tree.value == pytest.approx(-999)
+    assert loaded.evetr.fai_evergreen_tree is None
+    loaded.evetr.height_evergreen_tree.value = math.nan
+    assert math.isnan(loaded.evetr.height_evergreen_tree.value)
+    loaded.evetr.height_evergreen_tree.value = None
+    assert loaded.evetr.height_evergreen_tree.value is None
+
+
+def test_modelled_frontal_area_still_refuses_a_boolean_on_a_later_site() -> None:
+    data = _sample()
+    data["model"]["physics"]["frontal_area_index"] = "modelled"
+    second = {**copy.deepcopy(data["sites"][0]), "gridiv": 2, "name": "KCL2"}
+    second["properties"]["land_cover"]["dectr"]["fai_deciduous_tree"] = True
+    data["sites"].append(second)
+
+    with pytest.raises(ValueError, match=r"fai_deciduous_tree.*boolean"):
+        SUEWSConfig.from_dict(data)
+    report = supy.validate_config(
+        data, mode="public", forcing="off", science_fixes="suggest"
+    )
+    (error,) = report.errors
+    assert error.rule_id == "pydantic_model"
+    assert error.yaml_path == "sites[1].properties.land_cover.dectr.fai_deciduous_tree"
+
+
+def test_boolean_height_is_neither_missing_nor_a_one_metre_building(tmp_path) -> None:
+    data = _sample()
+    data["model"]["physics"].update(
+        net_radiation={"spartacus": {"ldown": "air"}}, storage_heat="ehc"
+    )
+    _land_cover(data)["bldgs"]["bldgh"]["value"] = True
+    path = tmp_path / "height.yml"
+    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+    with pytest.raises(ValueError, match=r"bldgs\.bldgh\.value"):
+        SUEWSConfig.from_yaml(path)
+    result = CliRunner().invoke(
+        suews_cli, ["validate", "--dry-run", "--format", "json", str(path)]
+    )
+    assert result.exit_code != 0, result.output
+    assert _LC + "bldgs.bldgh.value" in result.output
+    report = supy.validate_config(
+        path, mode="public", forcing="off", science_fixes="suggest"
+    )
+
+    (error,) = report.errors
+    assert error.yaml_path == _LC + "bldgs.bldgh.value"
+    assert not any(
+        issue.rule_id in {"forcing_height", "building_tree_heights_agree", "morphology"}
+        for issue in report.issues
+    )
 
 
 def _morphology(surface: str, **kwargs) -> list:

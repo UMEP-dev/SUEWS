@@ -4907,8 +4907,9 @@ _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION] = _with_named_options_
 
 # dev34 changed roof and wall defaults. dev35 checks boolean method choices
 # at entry (sources from dev33 onwards). dev36 checks drain_eq on validation.
-# All three keep the same conversions, including numeric option codes.
-for _previous in ("2026.6.dev33", "2026.6.dev34", "2026.6.dev35"):
+# dev37 checks building and tree heights and frontal area indices on validation.
+# All four keep the same conversions, including numeric option codes.
+for _previous in ("2026.6.dev33", "2026.6.dev34", "2026.6.dev35", "2026.6.dev36"):
     for (_source, _target), _handler in list(_HANDLERS.items()):
         if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
             _HANDLERS[_source, _previous] = _handler

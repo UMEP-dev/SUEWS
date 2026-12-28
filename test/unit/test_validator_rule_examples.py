@@ -13,6 +13,7 @@ from copy import deepcopy
 from typing import Any, NamedTuple
 
 from edited_sample import edit, place, sample_with
+import numpy as np
 import pytest
 
 from supy.data_model.validation import validate_config
@@ -208,6 +209,23 @@ NO_ROOF = (f"{ENVELOPE}.roof", "gives the wall but not the roof", "Give the roof
 NO_WALL = (f"{ENVELOPE}.wall", "gives the roof but not the wall", "Give the wall too")
 UNREAD = (ENVELOPE, "no scheme chosen for this run reads it")
 
+
+def _boolean_measurement(
+    path: str, value: bool | np.bool_, **fractions: float
+) -> Example:
+    field = path.removesuffix(".value").split(".")[-1]
+    if field.startswith("fai"):
+        quantity = ("frontal area index",)
+    else:
+        quantity = ("building height" if field == "bldgh" else "height", "metres")
+    source = "NumPy " if isinstance(value, np.bool_) else ""
+    return Example(
+        f"{path} is {source}{value}",
+        {**_cover(**fractions), path: value},
+        ((path, field, "boolean", str(value), "numeric", *quantity),),
+    )
+
+
 #: Rule, the severity of its findings, and its examples.
 EXAMPLES: dict[str, tuple[str, list[Example]]] = {
     "ehc_facet_inputs_present": (  # gh#3458, the boundary temperature
@@ -317,7 +335,7 @@ EXAMPLES: dict[str, tuple[str, list[Example]]] = {
             ),
         ],
     ),
-    "pydantic_model": (  # gh#3427
+    "pydantic_model": (  # gh#3427 and gh#3428
         "ERROR",
         [
             Example("the sample with -999 on water", {}),
@@ -347,6 +365,40 @@ EXAMPLES: dict[str, tuple[str, list[Example]]] = {
                 {f"{WATER}.value": True},
                 (_boolean_equation(WATER, True),),
             ),
+            Example("the sample", {}),
+            Example("numeric building index", {f"{LAND}.bldgs.faibldg.value": 1.0}),
+            Example("omitted height", {f"{LAND}.evetr.height_evergreen_tree": ...}),
+            _boolean_measurement(f"{LAND}.bldgs.bldgh.value", False),
+            _boolean_measurement(f"{LAND}.bldgs.faibldg", True),
+            _boolean_measurement(f"{LAND}.evetr.height_evergreen_tree", False),
+            _boolean_measurement(f"{LAND}.evetr.fai_evergreen_tree.value", True),
+            _boolean_measurement(f"{LAND}.dectr.height_deciduous_tree.value", True),
+            _boolean_measurement(f"{LAND}.dectr.fai_deciduous_tree", False),
+            # Independent examples distinguish one metre from a switch.
+            Example("one metre", {f"{LAND}.bldgs.bldgh.value": 1.0}),
+            _boolean_measurement(f"{LAND}.bldgs.bldgh.value", True),
+            # In-memory mappings can carry NumPy booleans on active surfaces.
+            _boolean_measurement(f"{LAND}.bldgs.bldgh", np.bool_(False)),
+            _boolean_measurement(f"{LAND}.bldgs.bldgh.value", np.bool_(False)),
+            _boolean_measurement(f"{LAND}.bldgs.bldgh", np.bool_(True)),
+            _boolean_measurement(f"{LAND}.bldgs.bldgh.value", np.bool_(True)),
+            _boolean_measurement(f"{LAND}.bldgs.faibldg.value", np.bool_(True)),
+            _boolean_measurement(
+                f"{LAND}.evetr.height_evergreen_tree",
+                np.bool_(False),
+                evetr=0.02,
+                dectr=0,
+            ),
+            _boolean_measurement(
+                f"{LAND}.evetr.fai_evergreen_tree.value",
+                np.bool_(True),
+                evetr=0.02,
+                dectr=0,
+            ),
+            _boolean_measurement(
+                f"{LAND}.dectr.height_deciduous_tree.value", np.bool_(True)
+            ),
+            _boolean_measurement(f"{LAND}.dectr.fai_deciduous_tree", np.bool_(False)),
         ],
     ),
     "drainage_equation": (  # gh#3310, which widens gh#3280
@@ -1237,6 +1289,13 @@ def test_a_rule_gives_each_example_its_outcome(rule, severity, example):
         assert record["status"] == "completed"
         assert record["blocks"] is bool(found)
         assert all(i.verdict == "needs_input" and not i.applied_fix for i in found)
+        assert all(i.rule_id == rule and i.code == "value.wrong_type" for i in found)
+        if any(".drain_eq" not in i.yaml_path for i in found):
+            # Tree errors still allow the sample's building geometry warning.
+            advice = {"forcing_height", "building_tree_heights_agree"}
+            if any(i.yaml_path.startswith(f"{LAND}.bldgs.") for i in found):
+                advice.add("morphology")
+            assert not any(i.rule_id in advice for i in report.issues)
     held_back = record["status"] == "blocked"
     assert example.refused or not held_back
     if example.applies is not None:

@@ -2109,12 +2109,13 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     # --- Consistency and model checks ---------------------------------------
     "pydantic_model": RuleCaseSpec(
         reports=_run_in_memory(
-            lambda data: data["sites"][0]["properties"].__setitem__("lat", "not_a_float")
+            _set(("bldgh", "value"), False, _bldgs),
+            kwargs={"mode": "public", "forcing": "off", "science_fixes": "suggest"},
         ),
         severity="ERROR",
         code="value.wrong_type",
         verdict="cannot_run",
-        yaml_path="sites[0].properties.lat",
+        yaml_path="sites[0].properties.land_cover.bldgs.bldgh.value",
         applies_quiet=_run_in_memory(
             _set(
                 ("land_cover", "water", "storage_drain_params", "drain_eq", "value"),
@@ -3385,6 +3386,21 @@ def _assert_rule_reporting_contract(
     else:
         assert record["issue_count"] == 0, (rule_id, record)
     assert record["blocks"] is blocking, (rule_id, record)
+
+
+def test_model_reports_unreadable_latitude_on_each_affected_site(tmp_path, monkeypatch):
+    """Keep the original case for a float rejected by Pydantic itself."""
+    invalid = _run_in_memory(_set(("lat",), "not_a_float", _props))
+    reports = invalid.then(_each_site_twice(in_text=True)).then(_behind_the_sample_site)
+    _assert_rule_reporting_contract(
+        reports(tmp_path, monkeypatch),
+        "pydantic_model",
+        severity="ERROR",
+        code="value.wrong_type",
+        verdict="cannot_run",
+        yaml_path="sites[0].properties.lat",
+        sites=(1, 2),
+    )
 
 
 @pytest.mark.parametrize(

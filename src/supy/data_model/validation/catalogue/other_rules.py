@@ -6,6 +6,7 @@ from ...core.model import check_stream_chunk
 from ...core.state import SOILSTORE_DRY_START_MM, SurfaceInitialState
 from ...core.type import (
     is_biogenic_co2_active,
+    is_bool_scalar_or_wrapped,
     is_ohm_active_for_storage_heat,
     resolve_snow_use_code,
 )
@@ -62,6 +63,7 @@ from ..rules.advisory import (
 from ..rules.facet_water_kernels import layers_carry_building_water
 from ..rules.hard_invariants import (
     LAND_COVER_SUM_AUTO_FIX_TOL,
+    ROUGHNESS_ELEMENT_FIELDS,
     OutputSiteClock,
     check_dls_doy_pair,
     check_irrigation_doy_pair,
@@ -132,6 +134,9 @@ _BIOGENIC_CO2_LEAF_FIELDS: frozenset[str] = frozenset({
     "resp_b",
 })
 _BIOGENIC_SURFACE_TYPES: frozenset[str] = frozenset({"dectr", "evetr", "grass"})
+_MORPHOLOGY_FIELDS = {
+    surface: (height, fai) for surface, height, fai, _ in ROUGHNESS_ELEMENT_FIELDS
+}
 #: Paths whose absence another rule judges, by what the chosen schemes read:
 #: ``surface_inputs_present``, ``ohm_coefficients_present``,
 #: ``storage_capacity_present``, ``biogenic_co2_inputs_present``,
@@ -319,6 +324,7 @@ def scan_surface(surface_props, surface_type, *, physics=None, soil_included=Tru
     """Collect incomplete paths in traversal order, grouped by diagnostic owner."""
     reported, deferred, unreadable = [], [], []
     skip = _inactive_surface_skip_keys(physics, surface_type)
+    measurements = _MORPHOLOGY_FIELDS.get(surface_type, ())
     owned, unknown = _surface_owners(
         physics, surface_type, surface_props, soil_included
     )
@@ -356,6 +362,10 @@ def scan_surface(surface_props, surface_type, *, physics=None, soil_included=Tru
             ):
                 continue
             path = f"{prefix}.{key}" if prefix else key
+            # A boolean is supplied, even when validate_ref_tree rejects a
+            # NumPy scalar. Leave the type error to the model.
+            if path in measurements and is_bool_scalar_or_wrapped(value):
+                continue
             if optional and (
                 path == "thermal_layers.dz"
                 or (

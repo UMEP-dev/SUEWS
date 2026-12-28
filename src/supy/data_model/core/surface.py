@@ -1,3 +1,4 @@
+from .field_errors import WrongTypeError
 from .field_names import bridge_columns, unguarded_renames
 from collections.abc import Callable, Mapping
 from contextvars import ContextVar
@@ -7,6 +8,8 @@ from pydantic import (
     Field,
     PrivateAttr,
     SerializationInfo,
+    ValidationError,
+    ValidationInfo,
     field_serializer,
     field_validator,
     model_validator,
@@ -666,6 +669,18 @@ def _drainage_required() -> dict[str, Any]:
     }
 
 
+# Declared on the building and tree subclasses. The type of a supplied
+# measurement is independent of surface cover and the chosen scheme.
+_MORPHOLOGY_FIELDS = (
+    "bldgh",
+    "faibldg",
+    "height_evergreen_tree",
+    "fai_evergreen_tree",
+    "height_deciduous_tree",
+    "fai_deciduous_tree",
+)
+
+
 class SurfaceProperties(DataModelBase):
     """Base properties for all surface types"""
 
@@ -703,18 +718,52 @@ class SurfaceProperties(DataModelBase):
     def _reject_bool_sfr(cls, value):
         return reject_bool_input(value, "sfr")
 
-    @field_validator("sfr")
     @classmethod
-    def _bind_sfr_bool_guard(cls, value):
+    def _measurement_label(cls, name: str) -> str:
+        if name == "sfr":
+            return name
+        metadata = cls.model_fields[name].json_schema_extra
+        unit = " in metres" if metadata["unit"] == "m" else ""
+        return f"{name} ({metadata['display_name'].lower()}{unit})"
+
+    @field_validator(*_MORPHOLOGY_FIELDS, mode="before", check_fields=False)
+    @classmethod
+    def _reject_bool_measurement(cls, value: Any, info: ValidationInfo) -> Any:
+        label = cls._measurement_label(info.field_name)
+        if not isinstance(value, Mapping) or "value" not in value:
+            return reject_bool_input(value, label)
+        # Point to the number inside the wrapper in both loading and preflight.
+        try:
+            reject_bool_input(value["value"], label)
+        except WrongTypeError as error:
+            raise ValidationError.from_exception_data(
+                cls.__name__,
+                [
+                    {
+                        "type": "value_error",
+                        "loc": ("value",),
+                        "input": value["value"],
+                        "ctx": {"error": error},
+                    }
+                ],
+            ) from error
+        return value
+
+    @field_validator("sfr", *_MORPHOLOGY_FIELDS, check_fields=False)
+    @classmethod
+    def _bind_measurement_bool_guard(cls, value: Any, info: ValidationInfo) -> Any:
         if isinstance(value, RefValue):
-            value._bind_reject_bool("sfr")
+            value._bind_reject_bool(cls._measurement_label(info.field_name))
         return value
 
     def __setattr__(self, name: str, value) -> None:
-        if name == "sfr":
-            reject_bool_input(value, "sfr")
+        if name == "sfr" or (
+            name in _MORPHOLOGY_FIELDS and name in type(self).model_fields
+        ):
+            label = self._measurement_label(name)
+            reject_bool_input(value, label)
             if isinstance(value, RefValue):
-                value._bind_reject_bool("sfr")
+                value._bind_reject_bool(label)
         super().__setattr__(name, value)
 
     sfr: FlexibleRefValue(float) = Field(

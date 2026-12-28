@@ -75,21 +75,22 @@ Field types and value limits
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``pydantic_model``
 
-*Applies when:* always. At every site, check each supplied ``storage_drain_params.drain_eq``, including on water and surfaces with zero area.
+*Applies when:* always. At every site, check each supplied ``storage_drain_params.drain_eq``, including on water and surfaces with zero area. Check each supplied ``bldgh``, ``faibldg``, ``height_evergreen_tree``, ``fai_evergreen_tree``, ``height_deciduous_tree`` or ``fai_deciduous_tree``, including for a surface with zero area or an inactive method.
 
 Builds a ``SUEWSConfig`` from the configuration and reports each data-model
 validation error as a blocking error. The drainage equation number
 (``drain_eq``) must be a whole number. Neither ``true`` nor ``false`` selects
-an equation. An unknown key that is a renamed legacy field is reported with its
-new name; an unknown key that uniquely matches a strictly absent sibling typo
-(excluding explicit nulls, legacy renames, moved paths, and unknown keys
-strictly closer to an already-present valid sibling) is merged with the
-missing-field finding into one ``field.unknown`` error carrying a rename
-suggestion, omitting the schema-version drift note (which stays attached to
-unmatched unknown keys). ``vertical_layers.nlayer`` values above 15 are
-reported as ``vertical_layers.too_many``. Input rejected while preparing the
-model, and failures of the final engine-contract check, are blocking errors
-too.
+an equation. Building and tree heights and frontal area indices must be
+numbers. A boolean cannot specify a height or an area index. An unknown key
+that is a renamed legacy field is reported with its new name; an unknown key
+that uniquely matches a strictly absent sibling typo (excluding explicit nulls,
+legacy renames, moved paths, and unknown keys strictly closer to an already-
+present valid sibling) is merged with the missing-field finding into one
+``field.unknown`` error carrying a rename suggestion, omitting the schema-
+version drift note (which stays attached to unmatched unknown keys).
+``vertical_layers.nlayer`` values above 15 are reported as
+``vertical_layers.too_many``. Input rejected while preparing the model, and
+failures of the final engine-contract check, are blocking errors too.
 
 .. container:: rulebook-refs
 

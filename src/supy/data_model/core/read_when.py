@@ -286,11 +286,11 @@ def _describe_atom(atom: dict[str, Any]) -> str:
             )
             return f"{subject} {word} {values}"
     key = "gt" if "gt" in atom else "lt"
-    return f"{subject} {'>' if key == 'gt' else '<'} {_exact_number(atom[key])}"
+    return f"{subject} {'>' if key == 'gt' else '<'} {format_threshold(atom[key])}"
 
 
-def _exact_number(value: float) -> str:
-    """Return *value* as written, or to every digit it needs to round-trip.
+def format_threshold(value: float) -> str:
+    """Print the comparison threshold for the configuration reference and rulebook.
 
     A threshold held in single precision (``f32(0.005)``) is printed as the
     number actually compared, so a boundary value reads the way it behaves.

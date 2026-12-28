@@ -545,17 +545,17 @@ Rules on the block itself: :ref:`Site fields needed by schemes <validation-rule-
      - -
    * - ``runofftowater``
      - number: ``>= 0`` and ``<= 1``
-     - land_cover.water.sfr > 1e-07, and any of land_cover.paved.sfr, land_cover.bldgs.sfr, land_cover.evetr.sfr, land_cover.dectr.sfr, land_cover.grass.sfr, land_cover.bsoil.sfr > 0
+     - land_cover.water.sfr > 1.0000000116860974e-07, and any of land_cover.paved.sfr, land_cover.bldgs.sfr, land_cover.evetr.sfr, land_cover.dectr.sfr, land_cover.grass.sfr, land_cover.bsoil.sfr > 0
      - :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`, :ref:`Usable scheme site values <validation-rule-site-scheme-scalars-present>`
      - -
    * - ``n_buildings``
      - whole number
-     - roughness_sublayer is HF08; or roughness_sublayer is variable, and land_cover.bldgs.sfr < 0.68, and land_cover.bldgs.sfr + land_cover.evetr.sfr + land_cover.dectr.sfr > 0.1
+     - roughness_sublayer is HF08; or roughness_sublayer is variable, and land_cover.bldgs.sfr < 0.6800000071525574, and land_cover.bldgs.sfr + land_cover.evetr.sfr + land_cover.dectr.sfr > 0.10000000149011612
      - :ref:`Usable scheme site values <validation-rule-site-scheme-scalars-present>`
      - :ref:`Building and tree morphology <validation-rule-morphology>`
    * - ``h_std``
      - number
-     - roughness_sublayer is HF08; or roughness_sublayer is variable, and land_cover.bldgs.sfr < 0.68, and land_cover.bldgs.sfr + land_cover.evetr.sfr + land_cover.dectr.sfr > 0.1
+     - roughness_sublayer is HF08; or roughness_sublayer is variable, and land_cover.bldgs.sfr < 0.6800000071525574, and land_cover.bldgs.sfr + land_cover.evetr.sfr + land_cover.dectr.sfr > 0.10000000149011612
      - :ref:`Usable scheme site values <validation-rule-site-scheme-scalars-present>`
      - -
    * - ``temperature_air_annual_mean``
@@ -1040,12 +1040,12 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - -
    * - ``grass.resp_a``
      - number
-     - emissions.co2.biogenic is rectangular, bellucco_local, bellucco_general or conductance, and land_cover.evetr.sfr + land_cover.dectr.sfr + own sfr > 0.01, and own sfr > 0.005
+     - emissions.co2.biogenic is rectangular, bellucco_local, bellucco_general or conductance, and land_cover.evetr.sfr + land_cover.dectr.sfr + own sfr > 0.009999999776482582, and own sfr > 0.004999999888241291
      - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``grass.resp_b``
      - number
-     - emissions.co2.biogenic is rectangular, bellucco_local, bellucco_general or conductance, and land_cover.evetr.sfr + land_cover.dectr.sfr + own sfr > 0.01, and own sfr > 0.005
+     - emissions.co2.biogenic is rectangular, bellucco_local, bellucco_general or conductance, and land_cover.evetr.sfr + land_cover.dectr.sfr + own sfr > 0.009999999776482582, and own sfr > 0.004999999888241291
      - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
      - -
    * - ``{evetr,dectr,grass}.theta_bio_co2``
@@ -1060,7 +1060,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - -
    * - ``grass.min_res_bioco2``
      - number
-     - emissions.co2.biogenic is rectangular, bellucco_local, bellucco_general or conductance, and land_cover.evetr.sfr + land_cover.dectr.sfr + own sfr > 0.01, and own sfr > 0.005
+     - emissions.co2.biogenic is rectangular, bellucco_local, bellucco_general or conductance, and land_cover.evetr.sfr + land_cover.dectr.sfr + own sfr > 0.009999999776482582, and own sfr > 0.004999999888241291
      - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
      - -
    * - ``{evetr,dectr,grass}.ie_a``
@@ -1165,17 +1165,17 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - -
    * - ``dectr.resp_a``
      - number
-     - emissions.co2.biogenic is rectangular, bellucco_local, bellucco_general or conductance, and own sfr > 0.005, and land_cover.evetr.sfr + own sfr + land_cover.grass.sfr > 0.01
+     - emissions.co2.biogenic is rectangular, bellucco_local, bellucco_general or conductance, and own sfr > 0.004999999888241291, and land_cover.evetr.sfr + own sfr + land_cover.grass.sfr > 0.009999999776482582
      - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``dectr.resp_b``
      - number
-     - emissions.co2.biogenic is rectangular, bellucco_local, bellucco_general or conductance, and own sfr > 0.005, and land_cover.evetr.sfr + own sfr + land_cover.grass.sfr > 0.01
+     - emissions.co2.biogenic is rectangular, bellucco_local, bellucco_general or conductance, and own sfr > 0.004999999888241291, and land_cover.evetr.sfr + own sfr + land_cover.grass.sfr > 0.009999999776482582
      - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
      - -
    * - ``dectr.min_res_bioco2``
      - number
-     - emissions.co2.biogenic is rectangular, bellucco_local, bellucco_general or conductance, and own sfr > 0.005, and land_cover.evetr.sfr + own sfr + land_cover.grass.sfr > 0.01
+     - emissions.co2.biogenic is rectangular, bellucco_local, bellucco_general or conductance, and own sfr > 0.004999999888241291, and land_cover.evetr.sfr + own sfr + land_cover.grass.sfr > 0.009999999776482582
      - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
      - -
    * - ``dectr.fai_deciduous_tree``
@@ -1235,17 +1235,17 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - -
    * - ``evetr.resp_a``
      - number
-     - emissions.co2.biogenic is rectangular, bellucco_local, bellucco_general or conductance, and own sfr > 0.005, and own sfr + land_cover.dectr.sfr + land_cover.grass.sfr > 0.01
+     - emissions.co2.biogenic is rectangular, bellucco_local, bellucco_general or conductance, and own sfr > 0.004999999888241291, and own sfr + land_cover.dectr.sfr + land_cover.grass.sfr > 0.009999999776482582
      - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``evetr.resp_b``
      - number
-     - emissions.co2.biogenic is rectangular, bellucco_local, bellucco_general or conductance, and own sfr > 0.005, and own sfr + land_cover.dectr.sfr + land_cover.grass.sfr > 0.01
+     - emissions.co2.biogenic is rectangular, bellucco_local, bellucco_general or conductance, and own sfr > 0.004999999888241291, and own sfr + land_cover.dectr.sfr + land_cover.grass.sfr > 0.009999999776482582
      - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
      - -
    * - ``evetr.min_res_bioco2``
      - number
-     - emissions.co2.biogenic is rectangular, bellucco_local, bellucco_general or conductance, and own sfr > 0.005, and own sfr + land_cover.dectr.sfr + land_cover.grass.sfr > 0.01
+     - emissions.co2.biogenic is rectangular, bellucco_local, bellucco_general or conductance, and own sfr > 0.004999999888241291, and own sfr + land_cover.dectr.sfr + land_cover.grass.sfr > 0.009999999776482582
      - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
      - -
    * - ``evetr.fai_evergreen_tree``

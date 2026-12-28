@@ -52,6 +52,7 @@ from .read_when import (
     read_when,
 )
 from .value_use import ValueUse, filled, started
+from .water_provides_to import starting_water_entries
 from ..._env import logger_supy
 from ...constants import C2K
 
@@ -1473,7 +1474,10 @@ def _surface_state(display_name: str, surface: str) -> dict:
     return {
         "display_name": display_name,
         "read_when_fields": {"tin": read_when(tin)},
-        "provides_to_fields": {"snowfrac": _snow_cover_provides_to(surface)},
+        "provides_to_fields": {
+            "snowfrac": _snow_cover_provides_to(surface),
+            **starting_water_entries(surface),
+        },
         "required_when_fields": {
             "soilstore": present,
             "tin": present,

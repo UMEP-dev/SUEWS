@@ -14,7 +14,7 @@ from pydantic import (
 from typing import Any, ClassVar, Optional, Literal, List, Union
 import pandas as pd
 import warnings
-from .provides_to import goes_into
+from .provides_to import goes_into, nothing
 from .read_when import (
     EVAPORATION,
     FRONTAL_AREA_INDEX,
@@ -34,6 +34,14 @@ from .read_when import (
     surface_present,
 )
 from .value_use import ValueUse
+from .water_provides_to import (
+    drainage_entries,
+    field_capacity_entries,
+    irrigated_part_entries,
+    water_body_entries,
+    water_distribution_entries,
+    wet_threshold_entries,
+)
 
 
 from .type import (
@@ -332,6 +340,14 @@ def _water_distribution_fields(surface: str) -> dict:
         for name in WaterDistribution.model_fields
         if name != "ref" and name not in required
     }
+
+
+def _water_distribution_provides_to(surface: str) -> dict:
+    """Return what the shares of the water that leaves *surface* provide to."""
+    destinations = [name for name in WaterDistribution.model_fields if name != "ref"]
+    return water_distribution_entries(
+        surface, destinations, WATER_DISTRIBUTION_REQUIRED[surface]
+    )
 
 
 def _thermal_layer_fields(material_scheme: str, no_layers: str) -> dict:
@@ -793,6 +809,7 @@ class SurfaceProperties(DataModelBase):
             # Read by the observed soil-moisture conversion before the run
             # (never for water; see LandCover).
             "read_when": read_when([is_in(SOIL_MOISTURE, "observed"), gt(".sfr", 0.0)]),
+            "provides_to": field_capacity_entries(),
         },
     )
     soil_store_capacity: Optional[FlexibleRefValue(float)] = Field(
@@ -803,7 +820,12 @@ class SurfaceProperties(DataModelBase):
     state_limit: FlexibleRefValue(float) = Field(
         default=10.0,  # TODO: Check if this is an appropriate default
         description="Upper limit to the surface water state",
-        json_schema_extra={"unit": "kg m-2", "display_name": "State Limit"},
+        json_schema_extra={
+            "unit": "kg m-2",
+            "display_name": "State Limit",
+            # Buildings hand theirs to their layers; see LandCover.
+            "provides_to": nothing("only the depth of a water body has a limit"),
+        },
     )
     wet_threshold: FlexibleRefValue(float) = Field(
         default=0.5,
@@ -814,6 +836,7 @@ class SurfaceProperties(DataModelBase):
         json_schema_extra={
             "unit": "kg m-2",
             "display_name": "Wetness Threshold",
+            "provides_to": wet_threshold_entries(),
         },
     )
     saturated_hydraulic_conductivity: Optional[FlexibleRefValue(float)] = Field(
@@ -833,6 +856,7 @@ class SurfaceProperties(DataModelBase):
             "unit": "g cm-3",
             "display_name": "Soil Density",
             "read_when": never(),
+            "provides_to": nothing("no calculation has a use for it"),
         },
     )
     waterdist: Optional[WaterDistribution] = Field(
@@ -885,6 +909,7 @@ class SurfaceProperties(DataModelBase):
             # for the other surfaces. It is read without a day of irrigation
             # too: a run that continues in the middle of a day still has a budget.
             "read_when": read_when([gt(".sfr", 0.0), is_in(WATER_USE, "modelled")]),
+            "provides_to": irrigated_part_entries(),
         },
     )
     _surface_type: Optional[SurfaceType] = PrivateAttr(default=None)
@@ -1273,6 +1298,7 @@ class PavedProperties(
             "display_name": "Water Distribution",
             "read_when": surface_present(),
             "read_when_fields": _water_distribution_fields("paved"),
+            **_water_distribution_provides_to("paved"),
         },
     )
 
@@ -1777,6 +1803,7 @@ class BldgsProperties(
             "display_name": "Water Distribution",
             "read_when": surface_present(),
             "read_when_fields": _water_distribution_fields("bldgs"),
+            **_water_distribution_provides_to("bldgs"),
         },
     )
     thermal_layers: ThermalLayers = Field(
@@ -1792,7 +1819,10 @@ class BldgsProperties(
     storage_drain_params: StorageDrainParams = Field(
         default_factory=StorageDrainParams,
         description="Storage and drain parameters",
-        json_schema_extra=_drainage_required(),
+        json_schema_extra={
+            **_drainage_required(),
+            "provides_to_fields": drainage_entries("bldgs"),
+        },
     )
 
     ref: Optional[Reference] = None
@@ -1861,6 +1891,7 @@ class BsoilProperties(
             "display_name": "Water Distribution",
             "read_when": surface_present(),
             "read_when_fields": _water_distribution_fields("bsoil"),
+            **_water_distribution_provides_to("bsoil"),
         },
     )
 
@@ -1895,7 +1926,11 @@ class WaterProperties(NonVegetatedSurfaceProperties):
             "(1 kg m-2 of water equals 1 mm of depth). Water above this limit "
             "contributes to runoff."
         ),
-        json_schema_extra={"unit": "kg m-2", "display_name": "State Limit"},
+        json_schema_extra={
+            "unit": "kg m-2",
+            "display_name": "State Limit",
+            "provides_to": water_body_entries(),
+        },
     )
     storage_drain_params: StorageDrainParams = Field(
         default_factory=StorageDrainParams,
@@ -1907,13 +1942,18 @@ class WaterProperties(NonVegetatedSurfaceProperties):
                 "drain_coef_2": never(),
                 "store_cap": read_when(is_in(EVAPORATION, 1)),
                 "store_max": read_when(is_in(EVAPORATION, 1)),
-            }
+            },
+            "provides_to_fields": drainage_entries("water"),
         },
     )
     flowchange: FlexibleRefValue(float) = Field(
         default=0.0,
         description="Change in water flow for water bodies",
-        json_schema_extra={"unit": "mm h-1", "display_name": "Flow Change"},
+        json_schema_extra={
+            "unit": "mm h-1",
+            "display_name": "Flow Change",
+            "provides_to": water_body_entries(printed=True),
+        },
     )
 
     def _to_df_state_items(self, grid_id: int) -> list[tuple[tuple[str, str], object]]:

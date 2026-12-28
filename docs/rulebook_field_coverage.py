@@ -3,7 +3,7 @@
 The page is the configuration side of the validator: for each field the schema
 declares, its type and limits, when the model reads it, and the rules that
 judge it, and how its value is worked out where it can come from elsewhere.
-Everything on it comes from what the code already declares: the data model, its
+The tables come from what the code already declares: the data model, its
 ``read_when`` conditions, the ``judges_alone``, ``judges_together`` and
 ``judges_on_load`` declarations of the rule catalogue (gh#3062), the register
 of defaults worked out when a field is omitted, and the parameter relations
@@ -25,6 +25,7 @@ from typing import Annotated, Any, Literal, Union, get_args, get_origin
 from pydantic import BaseModel
 from pydantic.fields import FieldInfo
 
+from supy.data_model.core.physics_families import public_model_physics_key
 from supy.data_model.core.physics_written import (
     WRITTEN_FORMS,
     describe_options,
@@ -576,6 +577,27 @@ def _type_cell(field: FieldCoverage) -> str:
     return f"{text} ({', '.join(notes)})" if notes else text
 
 
+def _physics_sample_guide() -> list[str]:
+    """Show where the sample sets fields whose table names can be misleading."""
+    lai = public_model_physics_key("laimethod")
+    snow = public_model_physics_key("snow_use")
+    return [
+        "In ``sample_config.yml``, look under ``model.physics``. The dots below",
+        "show nested YAML mappings. Give each setting in only one place,",
+        "even if the values agree.",
+        "",
+        f"- For ``laimethod``, edit ``{lai}: modelled``.",
+        f"- For ``snow_use``, edit ``{snow}: disabled``.",
+        "- For ``ohm_inc_qf``, edit ``storage_heat.ohm.include_qf: false``.",
+        "- For ``sw_dn_direct_frac`` (marked *internal* in the table), edit",
+        "  ``kdown_split_method.constant.sw_dn_direct_frac: 0.45``.",
+        "",
+        "With ``storage_heat: dyohm_building``, set ``ohm_inc_qf`` directly under",
+        "``model.physics``. It applies to the non-building surfaces.",
+        "",
+    ]
+
+
 def render_field_coverage_page(
     catalogue: Mapping[str, RuleMetadata], rule_link: Callable[[str], str]
 ) -> list[str]:
@@ -721,6 +743,8 @@ def render_field_coverage_page(
             for shape in _merged(blocks):
                 shown = _below(".".join(map(_segment, shape)), section)
                 lines += [f"Rules on {shown}: {links(rules)}.", ""]
+        if section == "model.physics":
+            lines += _physics_sample_guide()
         lines += _table(
             f"{title.replace('``', '')} ({len(members)} fields)",
             (

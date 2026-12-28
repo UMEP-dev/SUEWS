@@ -2626,6 +2626,19 @@ Fields of ``model.physics``
 
 Rules on the block itself: :ref:`Required physics options <validation-rule-physics-params>`.
 
+In ``sample_config.yml``, look under ``model.physics``. The dots below
+show nested YAML mappings. Give each setting in only one place,
+even if the values agree.
+
+- For ``laimethod``, edit ``leaf_area_index: modelled``.
+- For ``snow_use``, edit ``snow: disabled``.
+- For ``ohm_inc_qf``, edit ``storage_heat.ohm.include_qf: false``.
+- For ``sw_dn_direct_frac`` (marked *internal* in the table), edit
+  ``kdown_split_method.constant.sw_dn_direct_frac: 0.45``.
+
+With ``storage_heat: dyohm_building``, set ``ohm_inc_qf`` directly under
+``model.physics``. It applies to the non-building surfaces.
+
 .. list-table:: Fields of model.physics (30 fields)
    :header-rows: 1
    :widths: 24 16 22 19 19

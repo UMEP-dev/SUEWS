@@ -35,6 +35,7 @@ from .read_when import (
     not_in,
     read_when,
 )
+from .provides_to import demanded_for, goes_into
 from .profile import (
     CANONICAL_HOURLY_PROFILE_PATHS,
     CANONICAL_HOUR_KEYS,
@@ -639,6 +640,19 @@ def _weekday_fields(*, on: bool = False) -> dict:
     }
 
 
+# What takes the values below (``provides_to``). Paths are written in full, since
+# a profile hands its declaration down to its days and hours.
+_DAYWAT = "sites.*.properties.irrigation.daywat"
+_SOME_DAY_ON = read_when(
+    *(is_in(f"{_DAYWAT}.{day}", 1.0) for day in IRRIGATION_WEEKDAYS)
+)
+# The same, with the method that uses the days: for what also runs without it.
+_IRRIGATED_DAYS = tuple(
+    [is_in(WATER_USE, "modelled"), is_in(f"{_DAYWAT}.{day}", 1.0)]
+    for day in IRRIGATION_WEEKDAYS
+)
+
+
 class IrrigationParams(
     DataModelBase
 ):  # TODO: May need to add RefValue to the profiles here
@@ -715,6 +729,7 @@ class IrrigationParams(
             "unit": "kg m-2",
             "display_name": "Maintain Height",
             "required_when": _modelled_irrigation_read_when(),
+            "provides_to": [goes_into("water_use.modelled", when=_SOME_DAY_ON)],
         },
     )
     faut: FlexibleRefValue(float) = Field(
@@ -724,6 +739,7 @@ class IrrigationParams(
             "unit": "1",
             "display_name": "Automatic Fraction",
             "read_when": _modelled_irrigation_read_when(),
+            "provides_to": [goes_into("water_use.modelled", when=_SOME_DAY_ON)],
         },
         ge=0.0,
         le=1.0,
@@ -737,6 +753,7 @@ class IrrigationParams(
             "unit": "1",
             "display_name": "Irrigation Start Day",
             "read_when": _modelled_irrigation_read_when(),
+            "provides_to": [goes_into("water_use.modelled", when=_SOME_DAY_ON)],
         },
     )
     ie_end: Optional[FlexibleRefValue(int)] = Field(
@@ -748,6 +765,7 @@ class IrrigationParams(
             "unit": "1",
             "display_name": "Irrigation End Day",
             "read_when": _modelled_irrigation_read_when(),
+            "provides_to": [goes_into("water_use.modelled", when=_SOME_DAY_ON)],
         },
     )
 
@@ -992,6 +1010,12 @@ class IrrigationParams(
                     for day in IRRIGATION_WEEKDAYS
                 ),
             ),
+            "provides_to": [
+                goes_into(
+                    "water_use",
+                    when=read_when(is_in(WATER_USE, "observed"), *_IRRIGATED_DAYS),
+                )
+            ],
         },
     )
     daywatper: WeeklyProfile = Field(
@@ -1000,6 +1024,15 @@ class IrrigationParams(
             "unit": "1",
             "display_name": "Weekly Water Use Fraction",
             "required_when_fields": _weekday_fields(on=True),
+            "provides_to_fields": {
+                day: [
+                    goes_into(
+                        "water_use.modelled",
+                        when=read_when(is_in(f"{_DAYWAT}.{day}", 1.0)),
+                    )
+                ]
+                for day in IRRIGATION_WEEKDAYS
+            },
         },
     )
     daywat: WeeklyProfile = Field(
@@ -1008,6 +1041,7 @@ class IrrigationParams(
             "unit": None,
             "display_name": "Weekly Water Use",
             "required_when_fields": _weekday_fields(),
+            "provides_to": [goes_into("water_use.modelled")],
         },
     )
     wuprofa_24hr: HourlyProfile = Field(
@@ -1017,6 +1051,7 @@ class IrrigationParams(
             "unit": "1",
             "display_name": "Water Use Profile Automatic (24hr)",
             "read_when": _modelled_irrigation_read_when(),
+            "provides_to": [goes_into("water_use", when=read_when(*_IRRIGATED_DAYS))],
         },
     )
     wuprofm_24hr: HourlyProfile = Field(
@@ -1026,6 +1061,7 @@ class IrrigationParams(
             "unit": "1",
             "display_name": "Water Use Profile Manual (24hr)",
             "read_when": _modelled_irrigation_read_when(),
+            "provides_to": [goes_into("water_use", when=read_when(*_IRRIGATED_DAYS))],
         },
     )
 
@@ -1162,6 +1198,41 @@ class IrrigationParams(
             wuprofa_24hr=wuprofa_24hr,
             wuprofm_24hr=wuprofm_24hr,
         )
+
+
+# What takes the values below (``provides_to``).
+_HEAT_MODELLED = read_when(not_in(EMISSIONS, "observed", "stebbs"))
+_NOT_DETAILED = read_when(not_in(EMISSIONS, *EMISSIONS_DETAILED))
+# The detailed methods put their own total in the place of the profiled one. Then
+# only the CO2 of the buildings still takes the profiled heat.
+_HEAT_PROFILED = read_when(
+    not_in(EMISSIONS, *(m for m in EMISSIONS_DETAILED if m not in EMISSIONS_CO2))
+)
+# The other methods also split their total into people, buildings and traffic. Apart
+# from the CO2, only an output of EHC (``QF_build``) shows that.
+_BUILDING_HEAT_WRITTEN = goes_into(
+    "anthropogenic_heat",
+    when=read_when([
+        not_in(EMISSIONS, "observed", "stebbs", *EMISSIONS_DETAILED),
+        is_in(STORAGE_HEAT, "ehc"),
+    ]),
+)
+_PEOPLE = [
+    goes_into("anthropogenic_heat.detailed"),
+    goes_into("anthropogenic_co2"),
+    _BUILDING_HEAT_WRITTEN,
+]
+_TRAFFIC = [
+    goes_into("anthropogenic_heat.detailed"),
+    goes_into("anthropogenic_co2", when=read_when(is_in(EMISSIONS, *EMISSIONS_DETAILED))),
+]
+_DAYLIGHT_SAVING = [
+    goes_into("local_time"),
+    goes_into(
+        "output_files",
+        when=read_when(is_in("model.control.output.timestamp_reference", "daylight")),
+    ),
+]
 
 
 class AnthropogenicHeat(
@@ -1330,6 +1401,19 @@ class AnthropogenicHeat(
                 [is_in(EMISSIONS, "observed"), is_in(STORAGE_HEAT, "ehc")],
             ),
             "required_when": read_when(not_in(EMISSIONS, "observed", "stebbs")),
+            "provides_to": [
+                goes_into("anthropogenic_heat.detailed"),
+                goes_into("anthropogenic_co2"),
+                # Also with observed heat, which it splits.
+                goes_into(
+                    "anthropogenic_heat",
+                    when=read_when([
+                        not_in(EMISSIONS, "stebbs", *EMISSIONS_DETAILED),
+                        is_in(STORAGE_HEAT, "ehc"),
+                    ]),
+                ),
+                demanded_for("input.site", when=_HEAT_MODELLED),
+            ],
         },
     )
     qf_a: DayProfile = Field(
@@ -1348,6 +1432,7 @@ class AnthropogenicHeat(
             ),
             "range_description": "Sample range from benchmark/sample tables: 0.10-0.37 (working day); calibrate by site.",
             "required_when": read_when(is_in(EMISSIONS, *emissions_heat(2, 5))),
+            "provides_to": [goes_into("anthropogenic_heat.j11")],
         },
     )
     qf_b: DayProfile = Field(
@@ -1366,6 +1451,7 @@ class AnthropogenicHeat(
             ),
             "range_description": "Sample range from benchmark/sample tables: 0.0-0.01; calibrate by site.",
             "required_when": read_when(is_in(EMISSIONS, *emissions_heat(2, 5))),
+            "provides_to": [goes_into("anthropogenic_heat.j11")],
         },
     )
     qf_c: DayProfile = Field(
@@ -1384,6 +1470,7 @@ class AnthropogenicHeat(
             ),
             "range_description": "Sample range from benchmark/sample tables: 0.0037-0.0400 (benchmark1 is ~0.007); calibrate by site.",
             "required_when": read_when(is_in(EMISSIONS, *emissions_heat(2, 5))),
+            "provides_to": [goes_into("anthropogenic_heat.j11")],
         },
     )
     baset_cooling: DayProfile = Field(
@@ -1402,6 +1489,14 @@ class AnthropogenicHeat(
                 "Sample benchmark value: 18.2 degC (Ward et al. 2016, central London); calibrate by site."
             ),
             "read_when": always(),
+            "provides_to": [
+                goes_into(
+                    "daily_weather",
+                    when=read_when(is_in(EMISSIONS, *emissions_heat(2, 3, 5, 6))),
+                ),
+                goes_into("anthropogenic_heat.l11_updated"),
+                demanded_for("input.site"),
+            ],
         },
     )
     baset_heating: DayProfile = Field(
@@ -1419,6 +1514,12 @@ class AnthropogenicHeat(
                 "Sample benchmark value: 18.2 degC (Ward et al. 2016, central London); calibrate by site."
             ),
             "read_when": always(),
+            "provides_to": [
+                goes_into("daily_weather", when=_HEAT_MODELLED),
+                goes_into("anthropogenic_heat.l11"),
+                goes_into("anthropogenic_heat.l11_updated"),
+                demanded_for("input.site"),
+            ],
         },
     )
     ah_min: DayProfile = Field(
@@ -1441,6 +1542,10 @@ class AnthropogenicHeat(
                 "Sample benchmark value: 15.0 W m^-2 (Ward et al. 2016, central London); calibrate by site."
             ),
             "required_when": read_when(is_in(EMISSIONS, *emissions_heat(1, 3, 4, 6))),
+            "provides_to": [
+                goes_into("anthropogenic_heat.l11"),
+                goes_into("anthropogenic_heat.l11_updated"),
+            ],
         },
     )
     ah_slope_cooling: DayProfile = Field(
@@ -1458,6 +1563,7 @@ class AnthropogenicHeat(
                 "Sample benchmark value: 2.7 W m^-2 K^-1 (Ward et al. 2016, central London); calibrate by site."
             ),
             "required_when": read_when(is_in(EMISSIONS, *emissions_heat(3, 6))),
+            "provides_to": [goes_into("anthropogenic_heat.l11_updated")],
         },
     )
     ah_slope_heating: DayProfile = Field(
@@ -1477,6 +1583,10 @@ class AnthropogenicHeat(
                 "Sample benchmark value: 2.7 W m^-2 K^-1 (Ward et al. 2016, central London); calibrate by site."
             ),
             "required_when": read_when(is_in(EMISSIONS, *emissions_heat(1, 3, 4, 6))),
+            "provides_to": [
+                goes_into("anthropogenic_heat.l11"),
+                goes_into("anthropogenic_heat.l11_updated"),
+            ],
         },
     )
     ahprof_24hr: HourlyProfile = Field(
@@ -1485,6 +1595,12 @@ class AnthropogenicHeat(
         json_schema_extra={
             "unit": "1",
             "display_name": "Anthropogenic Heat Profile (24hr)",
+            "provides_to": [
+                goes_into("anthropogenic_heat.l11", when=_HEAT_PROFILED),
+                goes_into("anthropogenic_heat.j11", when=_HEAT_PROFILED),
+                goes_into("anthropogenic_heat.l11_updated", when=_HEAT_PROFILED),
+                demanded_for("input.site", when=_HEAT_MODELLED),
+            ],
         },
     )
     popdensdaytime: DayProfile = Field(
@@ -1506,6 +1622,11 @@ class AnthropogenicHeat(
                 "Non-negative (>= 0.0 ha^-1); sample benchmark value is 204.58 ha^-1 "
                 "for central London (Ward et al. 2016); calibrate by site."
             ),
+            "provides_to": [
+                goes_into("anthropogenic_heat.j11", when=_HEAT_PROFILED),
+                *_PEOPLE,
+                demanded_for("input.site", when=_HEAT_MODELLED),
+            ],
         },
     )
     popdensnighttime: float = Field(
@@ -1529,6 +1650,11 @@ class AnthropogenicHeat(
                 "Non-negative (>= 0.0 ha^-1); sample benchmark value is 204.58 ha^-1 "
                 "for central London (Ward et al. 2016); calibrate by site."
             ),
+            "provides_to": [
+                goes_into("anthropogenic_heat.j11", when=_HEAT_PROFILED),
+                *_PEOPLE,
+                demanded_for("input.site", when=_HEAT_MODELLED),
+            ],
         },
         ge=0.0,
     )
@@ -1542,6 +1668,10 @@ class AnthropogenicHeat(
         json_schema_extra={
             "unit": "1",
             "display_name": "Population Profile (24hr)",
+            "provides_to": [
+                *_PEOPLE,
+                demanded_for("input.site", when=_HEAT_MODELLED),
+            ],
         },
     )
 
@@ -1884,6 +2014,7 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
             "unit": "kg d-1",
             "display_name": "CO2 Point Source",
             "required_when": read_when(is_in(EMISSIONS, *EMISSIONS_CO2)),
+            "provides_to": [goes_into("anthropogenic_co2")],
         },
     )
     emission_factor_co2_fuel: Optional[FlexibleRefValue(float)] = Field(
@@ -1894,6 +2025,7 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
             "display_name": "Emission Factor (umol CO2/J)",
             "default_description": "Sample benchmark value: 1.159 umol J^-1 (Ward et al. 2016, central London); calibrate by site.",
             "required_when": read_when(is_in(EMISSIONS, *EMISSIONS_CO2)),
+            "provides_to": [goes_into("anthropogenic_co2")],
         },
     )
     emission_factor_energy_vehicle: Optional[FlexibleRefValue(float)] = Field(
@@ -1906,6 +2038,11 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
             "required_when": read_when(
                 is_in(EMISSIONS, *EMISSIONS_CO2), is_in(EMISSIONS, *EMISSIONS_DETAILED)
             ),
+            "provides_to": [
+                goes_into("anthropogenic_heat.detailed"),
+                # Turns the heat of the traffic back into its distance.
+                goes_into("anthropogenic_co2", when=_NOT_DETAILED),
+            ],
         },
     )
     emission_factor_co2_vehicle: Optional[DayProfile] = Field(
@@ -1916,6 +2053,7 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
             "display_name": "Fuel Carbon Emission Factor Vehicles",
             "default_description": "Sample benchmark value: 0.285 kg CO2 km^-1 (Ward et al. 2016, central London); calibrate by site.",
             "required_when": read_when(is_in(EMISSIONS, *EMISSIONS_CO2)),
+            "provides_to": [goes_into("anthropogenic_co2")],
         },
     )
     # Field is Optional[DayProfile] but has default_factory=DayProfile,
@@ -1930,6 +2068,7 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
             "display_name": "Fossil Fuel Fraction Heating",
             "range_description": "Sample range from benchmark/sample tables: 0.05-0.7 (depends on local energy mix).",
             "required_when": read_when(is_in(EMISSIONS, *EMISSIONS_CO2)),
+            "provides_to": [goes_into("anthropogenic_co2")],
         },
         ge=0.0,
         le=1.0,
@@ -1942,6 +2081,7 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
             "display_name": "Fossil Fuel Fraction Non-Heating",
             "range_description": "Sample range from benchmark/sample tables: 0.0-0.7 (depends on local energy mix).",
             "required_when": read_when(is_in(EMISSIONS, *EMISSIONS_CO2)),
+            "provides_to": [goes_into("anthropogenic_co2")],
         },
         ge=0.0,
         le=1.0,
@@ -1954,6 +2094,7 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
             "display_name": "Maximum Metabolic CO2 Flux",
             "default_description": "Sample value from benchmark/sample tables: 280.0 umol cap^-1 s^-1; calibrate by site.",
             "required_when": read_when(is_in(EMISSIONS, *EMISSIONS_CO2)),
+            "provides_to": [goes_into("anthropogenic_co2")],
         },
     )
     emission_heat_metabolism_max: Optional[FlexibleRefValue(float)] = Field(
@@ -1964,6 +2105,12 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
             "display_name": "Maximum Metabolic Heat Flux",
             "read_when": _human_metabolism_read_when(),
             "default_description": "Sample value from benchmark/sample tables: 175.0 W cap^-1; calibrate by site.",
+            "provides_to": [
+                goes_into("anthropogenic_heat.detailed"),
+                # Taken off the total before the rest is split.
+                goes_into("anthropogenic_co2", when=_NOT_DETAILED),
+                _BUILDING_HEAT_WRITTEN,
+            ],
         },
     )
     emission_co2_metabolism_min: Optional[FlexibleRefValue(float)] = Field(
@@ -1974,6 +2121,7 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
             "display_name": "Minimum Metabolic CO2 Flux",
             "default_description": "Sample value from benchmark/sample tables: 120.0 umol cap^-1 s^-1; calibrate by site.",
             "required_when": read_when(is_in(EMISSIONS, *EMISSIONS_CO2)),
+            "provides_to": [goes_into("anthropogenic_co2")],
         },
     )
     emission_heat_metabolism_min: Optional[FlexibleRefValue(float)] = Field(
@@ -1984,6 +2132,12 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
             "display_name": "Minimum Metabolic Heat Flux",
             "read_when": _human_metabolism_read_when(),
             "default_description": "Sample value from benchmark/sample tables: 75.0 W cap^-1; calibrate by site.",
+            "provides_to": [
+                goes_into("anthropogenic_heat.detailed"),
+                # Taken off the total before the rest is split.
+                goes_into("anthropogenic_co2", when=_NOT_DETAILED),
+                _BUILDING_HEAT_WRITTEN,
+            ],
         },
     )
     traffic_rate: Optional[DayProfile] = Field(
@@ -2050,6 +2204,7 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
             ),
             "display_name": "Traffic Rate",
             "required_when": read_when(is_in(EMISSIONS, *EMISSIONS_DETAILED)),
+            "provides_to": _TRAFFIC,
         },
     )
     # Field is Optional[DayProfile] but has default_factory=DayProfile,
@@ -2063,6 +2218,7 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
             "unit": None,
             "display_name": "Traffic Rate Type",
             "required_when": read_when(is_in(EMISSIONS, *EMISSIONS_DETAILED)),
+            "provides_to": _TRAFFIC,
         },
     )
     profile_traffic_24hr: Optional[HourlyProfile] = Field(
@@ -2072,6 +2228,7 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
             "unit": "1",
             "display_name": "Traffic Profile (24hr)",
             "read_when": read_when(is_in(EMISSIONS, *EMISSIONS_DETAILED)),
+            "provides_to": _TRAFFIC,
         },
     )
     # Field is Optional[HourlyProfile] but has default_factory=HourlyProfile,
@@ -2089,6 +2246,7 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
             "unit": "1",
             "display_name": "Human Activity Profile (24hr)",
             "read_when": _human_metabolism_read_when(),
+            "provides_to": _PEOPLE,
         },
     )
     # Field is Optional[DayNightHourlyProfile] but has a default_factory,
@@ -2366,14 +2524,22 @@ class AnthropogenicEmissions(DataModelBase):
         ge=1,
         le=366,
         description="Start of daylight savings time in integer day of year (1-366)",
-        json_schema_extra={"unit": "1", "display_name": "Daylight Saving Start"},
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "Daylight Saving Start",
+            "provides_to": _DAYLIGHT_SAVING,
+        },
     )
     enddls: Optional[FlexibleRefValue(int)] = Field(
         default=None,
         ge=1,
         le=366,
         description="End of daylight savings time in integer day of year (1-366)",
-        json_schema_extra={"unit": "1", "display_name": "Daylight Saving End"},
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "Daylight Saving End",
+            "provides_to": _DAYLIGHT_SAVING,
+        },
     )
 
     @field_validator("startdls", "enddls", mode="before")

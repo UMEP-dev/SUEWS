@@ -423,7 +423,12 @@ def _resolve_values(
                     f"{where}: switch '{leaf}' values are written by name, got {value!r}"
                 )
             try:
-                code = resolve_scalar_name(leaf, value)
+                # A physics option has a code; one that is a text (``utc``) has none.
+                code = (
+                    value
+                    if issubclass(enum_cls, str)
+                    else resolve_scalar_name(leaf, value)
+                )
             except ValueError as exc:
                 raise ReadConditionError(f"{where}: {exc}") from None
             if code not in {m.value for m in enum_cls}:

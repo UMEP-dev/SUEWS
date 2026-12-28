@@ -392,6 +392,8 @@ def _or(names: list[str]) -> str:
 def _switch_parts(atom: Atom) -> tuple[str, str]:
     """Name the options a switch test accepts, or those it leaves out if shorter."""
     block, _, name = atom.paths[0].removeprefix("model.physics.").rpartition(".")
+    if name not in WRITTEN_FORMS:  # a text that names itself, such as ``utc``
+        return atom.paths[0], f"is {_or(sorted(atom.operand))}"
     # An option no file can name cannot be the reader's, so it is not listed.
     left_out = atom.domain & set(readable_forms(name)) - atom.operand
     wordings = []

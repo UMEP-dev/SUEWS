@@ -90,6 +90,19 @@ def test_unknown_operator_is_never_interpreted_as_less_than():
         bind_comparisons(graph, "", kind=Kind.INT_NO_BOOL)
 
 
+@pytest.mark.parametrize(
+    ("path", "kind", "message"),
+    [
+        ("samples.*", Kind.BOOL, "Expected a numeric field kind"),
+        ("samples", Kind.INT_NO_BOOL, "Unknown comparison owner path"),
+    ],
+)
+def test_binding_refuses_a_boolean_kind_and_an_unknown_block(path, kind, message):
+    graph = compile_activation_graph(Batch)
+    with pytest.raises(ValueError, match=message):
+        bind_comparisons(graph, path, kind=kind)
+
+
 def assert_field(problem, field, value, reason):
     assert isinstance(problem, FieldProblem)
     assert problem.field is field
@@ -220,6 +233,21 @@ def test_mixed_limits_apply_the_tighter_bound_on_each_side():
     assert_field(above, pivot, 9, "above")
     assert_field(below, end, 4, "below")
     assert_comparison(order, plan.comparisons[0], 9, 4)
+
+
+def test_a_strict_limit_wins_over_an_equal_inclusive_one():
+    class Tied(Interval):
+        pivot: int = Field(default=5, ge=0, gt=0, le=10, lt=10)
+
+    plan = bind_comparisons(compile_activation_graph(Tied), "", kind=Kind.INT_NO_BOOL)
+    pivot = plan.fields[0]
+
+    assert (pivot.lower, pivot.upper) == (0, 10)
+    assert pivot.lower_strict and pivot.upper_strict
+    (below,) = plan.evaluate({"start": -1, "pivot": 0, "end": 20})
+    assert_field(below, pivot, 0, "below")
+    (above,) = plan.evaluate({"start": -1, "pivot": 10, "end": 20})
+    assert_field(above, pivot, 10, "above")
 
 
 def test_grouped_limit_keeps_an_earlier_bound_on_the_other_side():

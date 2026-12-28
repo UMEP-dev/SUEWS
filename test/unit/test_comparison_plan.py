@@ -1,8 +1,9 @@
 """Exercise local comparison plans independently of any validator rule."""
 
 from collections import Counter, UserDict
-from typing import ClassVar
+from typing import Annotated, ClassVar
 
+from annotated_types import Interval as NumericInterval
 from pydantic import BaseModel, Field
 import pytest
 
@@ -176,3 +177,64 @@ def test_each_sample_supplies_fresh_values_at_inclusive_limits(plan):
     assert_comparison(pivot_end, plan.comparisons[0], 10, 8)
     assert_comparison(start_end, plan.comparisons[2], 9, 8)
     assert plan.evaluate({"start": 9, "pivot": 10, "end": 11}) == ()
+
+
+def test_one_sided_strict_limits_keep_all_readable_relations():
+    class OpenInterval(Interval):
+        start: int = Field(lt=5)
+        end: int = Field(gt=5)
+
+    plan = bind_comparisons(
+        compile_activation_graph(OpenInterval), "", kind=Kind.INT_NO_BOOL
+    )
+    _, end, start = plan.fields
+    assert plan.evaluate({"start": -1, "end": 11}) == ()
+
+    # Both endpoints equal the omitted pivot's default.
+    below, above, *relations = plan.evaluate({"start": 5, "end": 5})
+    assert_field(below, end, 5, "below")
+    assert_field(above, start, 5, "above")
+    for problem, comparison in zip(relations, plan.comparisons, strict=True):
+        assert_comparison(problem, comparison, 5, 5)
+
+
+def test_mixed_limits_apply_the_tighter_bound_on_each_side():
+    class MixedInterval(Interval):
+        pivot: int = Field(default=5, ge=0, gt=2, le=8, lt=10)
+        end: int = Field(ge=5, gt=3, le=12, lt=10)
+
+    plan = bind_comparisons(
+        compile_activation_graph(MixedInterval), "", kind=Kind.INT_NO_BOOL
+    )
+    pivot, end, _ = plan.fields
+    # Effective intervals are (2, 8] and [5, 10).
+    assert plan.evaluate({"pivot": 3, "end": 5}) == ()
+    assert plan.evaluate({"pivot": 8, "end": 9}) == ()
+    for low, high in ((2, 10), (1, 11)):
+        below, above = plan.evaluate({"pivot": low, "end": high})
+        assert_field(below, pivot, low, "below")
+        assert_field(above, end, high, "above")
+    above, below, order = plan.evaluate({"pivot": 9, "end": 4})
+    assert_field(above, pivot, 9, "above")
+    assert_field(below, end, 4, "below")
+    assert_comparison(order, plan.comparisons[0], 9, 4)
+
+
+def test_grouped_limit_keeps_an_earlier_bound_on_the_other_side():
+    class Grouped(Interval):
+        start: Annotated[int, Field(ge=0), NumericInterval(lt=5)]
+
+    plan = bind_comparisons(
+        compile_activation_graph(Grouped), "", kind=Kind.INT_NO_BOOL
+    )
+    (below,) = plan.evaluate({"start": -1})
+    assert_field(below, plan.fields[2], -1, "below")
+    assert plan.evaluate({"start": 0}) == ()
+
+
+def test_binding_refuses_ambiguous_repeated_limits():
+    class Repeated(Interval):
+        start: Annotated[int, Field(gt=-1)] = Field(gt=0)
+
+    with pytest.raises(ValueError, match=r"Conflicting gt bounds.*start"):
+        bind_comparisons(compile_activation_graph(Repeated), "", kind=Kind.INT_NO_BOOL)

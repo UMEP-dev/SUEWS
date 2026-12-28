@@ -6,7 +6,7 @@ from operator import lt
 from types import MappingProxyType
 from typing import Literal
 
-from ..core.constraints import Compare, _field_bounds
+from ..core.constraints import Compare, _declared_bounds
 from .read_conditions import ActivationGraph, FieldNode
 from .rules import typed_view
 from .source_values import _default
@@ -16,11 +16,37 @@ _OPERATORS = MappingProxyType({"<": lt})
 
 @dataclass(frozen=True, slots=True)
 class BoundField:
-    """One operand at its graph position, with inclusive model bounds."""
+    """One operand at its graph position, with its tightest model bounds."""
 
     node: FieldNode
     lower: float | None
     upper: float | None
+    lower_strict: bool = False
+    upper_strict: bool = False
+
+
+def _bind_field(node: FieldNode) -> BoundField:
+    limits: dict[str, float] = {}
+    for key, value in _declared_bounds(node.owner, node.name):
+        if value is None:
+            continue
+        # Repeated constraints can resolve differently on a scalar and a union.
+        if key in limits and limits[key] != value:
+            raise ValueError(f"Conflicting {key} bounds for {node.path}")
+        limits[key] = value
+
+    ge, le = limits.get("ge"), limits.get("le")
+    gt, lt = limits.get("gt"), limits.get("lt")
+    # Both limits apply on a mixed side, so a strict limit wins a tie.
+    lower_strict = gt is not None and (ge is None or gt >= ge)
+    upper_strict = lt is not None and (le is None or lt <= le)
+    return BoundField(
+        node,
+        gt if lower_strict else ge,
+        lt if upper_strict else le,
+        lower_strict,
+        upper_strict,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,9 +102,13 @@ class ComparisonPlan:
                 value = entry.value
                 # An out-of-range number still participates in comparisons.
                 values[field.node.name] = value
-                if field.lower is not None and value < field.lower:
+                if field.lower is not None and (
+                    value < field.lower or (field.lower_strict and value == field.lower)
+                ):
                     problems.append(FieldProblem(field, value, "below"))
-                if field.upper is not None and value > field.upper:
+                if field.upper is not None and (
+                    value > field.upper or (field.upper_strict and value == field.upper)
+                ):
                     problems.append(FieldProblem(field, value, "above"))
 
         for comparison in self.comparisons:
@@ -115,7 +145,7 @@ def bind_comparisons(
         if name not in nodes:
             raise ValueError(f"Unknown local field {name!r} at {owner_path!r}")
         if name not in fields:
-            fields[name] = BoundField(nodes[name], *_field_bounds(owner, name))
+            fields[name] = _bind_field(nodes[name])
         return fields[name]
 
     declarations: tuple[Compare[str], ...] = getattr(owner, "_comparisons", ())

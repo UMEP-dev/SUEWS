@@ -1,5 +1,6 @@
-"""Declare comparisons between local fields and read their inclusive bounds."""
+"""Declare comparisons between local fields and read their numeric bounds."""
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Literal
 
@@ -13,10 +14,15 @@ class Compare[T]:
     right: T
 
 
-def _field_bounds(model, field_name: str) -> tuple[float | None, float | None]:
-    """Return the ``ge``/``le`` bounds declared on a data-model field."""
-    lower = upper = None
+def _declared_bounds(model, field_name: str) -> Iterator[tuple[str, float | None]]:
+    """Yield the model's numeric limits in metadata order, including repeats."""
     for item in model.model_fields[field_name].metadata:
-        lower = getattr(item, "ge", lower)
-        upper = getattr(item, "le", upper)
-    return lower, upper
+        for key in ("ge", "le", "gt", "lt"):
+            if hasattr(item, key):
+                yield key, getattr(item, key)
+
+
+def _field_bounds(model, field_name: str) -> tuple[float | None, float | None]:
+    """Keep the last inclusive limits for the converter's existing clipping policy."""
+    limits = dict(_declared_bounds(model, field_name))
+    return limits.get("ge"), limits.get("le")

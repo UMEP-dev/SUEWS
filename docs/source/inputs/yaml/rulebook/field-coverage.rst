@@ -1065,12 +1065,12 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - -
    * - ``{evetr,dectr,grass}.ie_a``
      - number
-     - always
+     - water_use is modelled, and any of irrigation.daywat.monday, irrigation.daywat.tuesday, irrigation.daywat.wednesday, irrigation.daywat.thursday, irrigation.daywat.friday, irrigation.daywat.saturday, irrigation.daywat.sunday is 1
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
      - -
    * - ``{evetr,dectr,grass}.ie_m``
      - number
-     - always
+     - water_use is modelled, and any of irrigation.daywat.monday, irrigation.daywat.tuesday, irrigation.daywat.wednesday, irrigation.daywat.thursday, irrigation.daywat.friday, irrigation.daywat.saturday, irrigation.daywat.sunday is 1
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
      - -
    * - ``{evetr,dectr,grass}.lai.base_temperature``

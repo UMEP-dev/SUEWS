@@ -16,6 +16,7 @@ from edited_sample import edit, place, sample_with
 import pytest
 
 from supy.data_model.validation import validate_config
+from supy.data_model.validation.read_conditions import compile_activation_graph
 
 pytestmark = [
     pytest.mark.unit,
@@ -202,8 +203,55 @@ NO_ROOF = (f"{ENVELOPE}.roof", "gives the wall but not the roof", "Give the roof
 NO_WALL = (f"{ENVELOPE}.wall", "gives the roof but not the wall", "Give the wall too")
 UNREAD = (ENVELOPE, "no scheme chosen for this run reads it")
 
+DAYWAT = "sites[0].properties.irrigation.daywat"
+MONDAY = f"{DAYWAT}.monday"
+
 #: Rule, the severity of its findings, and its examples.
 EXAMPLES: dict[str, tuple[str, list[Example]]] = {
+    "invalid_field_value": (  # gh#3492, non-finite irrigation coefficients
+        "ERROR",
+        [
+            Example(
+                "default automatic coefficient",
+                {MONDAY: 1, f"{LAND}.grass.ie_m": -1.0, f"{LAND}.evetr.ie_a": ...},
+            ),
+            Example(
+                "evergreen coefficient with no evergreen area",
+                {MONDAY: 1, f"{LAND}.evetr.ie_a.value": float("nan")},
+                ((f"{LAND}.evetr.ie_a", "finite number", "nan"),),
+            ),
+            Example("no watering days", {f"{LAND}.grass.ie_a.value": float("nan")}, applies=False),
+            Example(
+                "observed water use",
+                {"model.physics.water_use": "observed", MONDAY: 1, f"{LAND}.dectr.ie_m.value": float("inf")},
+                applies=False,
+            ),
+            # Independent examples.
+            Example(
+                "default manual coefficient and a negative fitted term",
+                {f"{DAYWAT}.tuesday": 1, f"{LAND}.grass.ie_a.value": -999, f"{LAND}.evetr.ie_m": ...},
+            ),
+            Example(
+                "one non-finite term per vegetation type",
+                {
+                    f"{DAYWAT}.friday": 1,
+                    f"{LAND}.evetr.ie_m.value": float("-inf"),
+                    f"{LAND}.dectr.ie_a.value": float("inf"),
+                    f"{LAND}.grass.ie_m.value": float("nan"),
+                },
+                (
+                    (f"{LAND}.evetr.ie_m", "finite number", "-inf"),
+                    (f"{LAND}.dectr.ie_a", "finite number", "inf"),
+                    (f"{LAND}.grass.ie_m", "finite number", "nan"),
+                ),
+            ),
+            Example(
+                "two unused infinities",
+                {f"{LAND}.evetr.ie_m.value": float("inf"), f"{LAND}.dectr.ie_a.value": float("-inf")},
+                applies=False,
+            ),
+        ],
+    ),
     "ehc_facet_inputs_present": (  # gh#3458, the boundary temperature
         "ERROR",
         [
@@ -1109,6 +1157,18 @@ def test_a_rule_gives_each_example_its_outcome(rule, severity, example):
     elsewhere = [i.yaml_path or "" for i in report.errors if i not in found]
     assert bool(elsewhere) == bool(example.refused), elsewhere
     assert all(path.startswith(example.refused) for path in elsewhere), elsewhere
+    if rule == "invalid_field_value":
+        # This diagnostic has no rule evaluation record. Its scope is the
+        # read condition of the individual coefficient.
+        graph = compile_activation_graph()
+        for path in example.changes:
+            if path.startswith(LAND):
+                assert graph.is_read(config, path.removesuffix(".value")) is example.applies
+        for issue in found:
+            assert issue.code == "value.not_finite"
+            assert issue.verdict == "needs_input"
+            assert not issue.applied_fix
+        return
     (record,) = [r for r in report.rule_evaluations if r["rule_id"] == rule]
     held_back = record["status"] == "blocked"
     assert example.refused or not held_back

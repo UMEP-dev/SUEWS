@@ -1961,12 +1961,20 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
             "example an unknown physics scheme name, wrong type, non-finite "
             "number, or disallowed null). Reported once per field while rules "
             "that depend on that field are marked as ``blocked`` and listed in "
-            "``blocked_rules`` on this finding."
+            "``blocked_rules`` on this finding.\n\n"
+            "For example, all six irrigation coefficients (``ie_a`` and ``ie_m`` "
+            "on evergreen trees, deciduous trees and grass) must be finite when "
+            "used. Each vegetation type supplies a term of the same equation, "
+            "even when its area is zero."
         ),
         category="VALIDATOR",
         blocking_class="invariant",
         fix="none",
-        when_description="a read or gating field has an invalid value",
+        when_description=(
+            "a read or gating field has an invalid value. The finite number "
+            "check for irrigation coefficients applies at a site when "
+            "``water_use`` is ``modelled`` and at least one ``daywat`` flag is 1"
+        ),
         level="config_runnable",
         kind="diagnostic",
         codes=(

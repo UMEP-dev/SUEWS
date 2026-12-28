@@ -59,6 +59,30 @@ def test_each_such_number_is_reported():
     ]
 
 
+@pytest.mark.parametrize("value", [NAN, INFINITY, -INFINITY])
+def test_irrigation_coefficients_need_finite_numbers_only_when_read(value):
+    paths = [
+        f"{COVER}.{surface}.{field}"
+        for surface in ("evetr", "dectr", "grass")
+        for field in ("ie_a", "ie_m")
+    ]
+    changes = dict.fromkeys(paths, value)
+    assert _errors(changes) == []
+    changes[f"{SITE}.irrigation.daywat.monday"] = 1.0
+    assert sorted(_errors(changes)) == sorted(
+        (path, "value.not_finite") for path in paths
+    )
+    changes["model.physics.water_use"] = "observed"
+    assert _errors(changes) == []
+
+
+@pytest.mark.parametrize("null", [None, {"value": None}])
+def test_irrigation_coefficient_refuses_explicit_null(null):
+    path = f"{COVER}.evetr.ie_a"
+    for schedule in ({}, {f"{SITE}.irrigation.daywat.monday": 1}):
+        assert (path, "field.needed_by_scheme") in _errors({**schedule, path: null})
+
+
 @pytest.mark.parametrize(
     "path",
     [

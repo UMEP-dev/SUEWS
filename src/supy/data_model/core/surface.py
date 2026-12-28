@@ -669,7 +669,8 @@ def _drainage_required() -> dict[str, Any]:
 class SurfaceProperties(DataModelBase):
     """Base properties for all surface types"""
 
-    # A surface without an area needs none of its values but the area itself.
+    # Area sets the default requirement. Shared inputs such as the irrigation
+    # coefficients declare their own condition even on a zero-area surface.
     model_config = ConfigDict(
         title="Surface Properties",
         json_schema_extra={"required_when": surface_present()},

@@ -231,6 +231,7 @@ py.install_sources(
             'data_model/validation/catalogue/field_paths.py',
             'data_model/validation/catalogue/waiting.py',
             'data_model/validation/catalogue/land_cover_rules.py',
+            'data_model/validation/catalogue/surface_constraints.py',
             'data_model/validation/catalogue/engine_contract_rules.py',
             'data_model/validation/catalogue/snow_rules.py',
             'data_model/validation/catalogue/site_rules.py',

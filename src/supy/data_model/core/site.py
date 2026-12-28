@@ -1,3 +1,4 @@
+from .constraints import Compare
 from .field_errors import RuleFinding, StructuredRuleError
 from .field_names import bridge_renames
 from .field_names import bridge_columns
@@ -1272,6 +1273,9 @@ class DectrProperties(VegetatedSurfaceProperties):
     """
 
     model_config = ConfigDict(title="Deciduous Trees")
+    _comparisons: ClassVar[tuple[Compare[str], ...]] = (
+        Compare("porosity_min_deciduous", "<", "porosity_max_deciduous"),
+    )
     fai_deciduous_tree: Optional[FlexibleRefValue(float)] = Field(
         ge=0,
         le=FRONTAL_AREA_INDEX_MAX,

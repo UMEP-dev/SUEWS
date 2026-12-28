@@ -308,6 +308,22 @@ def test_declaration_adds_nothing_to_the_graph_or_the_schema():
     assert declared == undeclared
 
 
+def test_operands_are_kept_apart_by_their_graph_position(plan):
+    reference = bind_comparisons(
+        compile_activation_graph(Batch), "reference", kind=Kind.INT_NO_BOOL
+    )
+    _, _, sample_start = plan.fields
+    _, _, reference_start = reference.fields
+    assert reference_start.address == "reference.start"
+    assert sample_start.address == "samples.*.start"
+
+    # The same field of the same class, at two positions.
+    relation = Compare(reference_start, "<", sample_start)
+    values = {reference_start.address: 9, sample_start.address: 1}
+    (problem,) = compare_values((relation,), values)
+    assert_comparison(problem, relation, 9, 1)
+
+
 def test_operand_can_be_a_value_that_is_not_a_field(plan):
     @dataclass(frozen=True)
     class Result:

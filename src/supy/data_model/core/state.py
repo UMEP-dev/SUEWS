@@ -34,6 +34,7 @@ from .type import (
     resolve_net_radiation_code,
     resolve_storage_heat_code,
     SurfaceType,
+    unusable_layers_left_out,
 )
 from .read_when import (
     EHC_SURFACE_COUPLING,
@@ -482,7 +483,10 @@ class SurfaceInitialState(DataModelBase):
                     f"to fixed 5-layer df_state (temp_{str_type}[{surf_idx}]); "
                     f"df_state supports only None or 5-element temperature profiles."
                 )
-            if all(t is None for t in temp_values):
+            # Only the run table can treat an unread profile as scalar None.
+            if all(t is None for t in temp_values) and not (
+                unusable_layers_left_out() and _EHC_ACTIVE_CONTEXT.get() is False
+            ):
                 raise ValueError(
                     f"Cannot export all-null initial_states temperature list to df_state "
                     f"(temp_{str_type}[{surf_idx}]) because all-NaN encodes scalar None; "

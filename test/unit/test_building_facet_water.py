@@ -22,6 +22,7 @@ import yaml
 
 import supy
 from supy.data_model import SUEWSConfig
+from supy.data_model.core.building_facet_water import BUILDING_FACET_WATER
 from supy.data_model.core.resolution import resolve_for_export
 
 pytestmark = [
@@ -409,6 +410,27 @@ def test_each_derived_value_names_its_sources() -> None:
     assert len(building.source_paths) == 6
     assert building.previous_value == pytest.approx(0.6)
     assert building.was_user_set
+
+
+@pytest.mark.parametrize("field", [_LIMIT, _WET])
+@pytest.mark.parametrize("kind", ["bldgs", *_KINDS])
+def test_water_reads_each_source_that_changes_a_value(kind: str, field: str) -> None:
+    """A building supplies an omitted roof value. A given layer alters the mean."""
+    if kind == "bldgs":
+        source, target = _bldgs(field), f"{_ROOF}.{field}"
+    else:
+        source = f"sites[0].properties.vertical_layers.{kind}[0].{field}"
+        target = _bldgs(field)
+
+    def derived(value: float) -> float:
+        config = SUEWSConfig.from_dict(_edited({**_ACTIVE, source: {"value": value}}))
+        _, report = resolve_for_export(config)
+        item = next(d for d in report.derived if d.target_path == target)
+        assert source in item.source_paths
+        return item.resolved_value
+
+    assert derived(2.0) > derived(1.0)
+    assert source.replace("[0]", ".*") in BUILDING_FACET_WATER.reads
 
 
 def test_a_layer_without_area_has_no_weight_and_is_filled() -> None:

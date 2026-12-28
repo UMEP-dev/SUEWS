@@ -250,6 +250,7 @@ ENVELOPE_BUILDING_SLAB = ParameterRelation(
         *(f"sites.*.{_ENVELOPE}.{element}" for element in ELEMENT_OF.values()),
         *(f"sites.*.{area}" for area in _AREAS),
         *_SWITCHES,
+        "sites.*.properties.land_cover.bldgs.sfr",
     ),
     writes=tuple(
         f"sites.*.properties.land_cover.bldgs.thermal_layers.{field}"

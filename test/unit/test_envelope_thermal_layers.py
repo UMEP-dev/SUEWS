@@ -18,6 +18,7 @@ import yaml
 from supy import validate_config
 from supy.data_model import SUEWSConfig
 from supy.data_model.core.building_envelope import BuildingEnvelope
+from supy.data_model.core.envelope_thermal_layers import ENVELOPE_BUILDING_SLAB
 from supy.data_model.core.resolution import resolve_for_export
 from supy.data_model.validation.rules.envelope_kernels import Slab, five_sublayers
 
@@ -477,6 +478,22 @@ def test_the_slab_leaves_the_input_as_it_is() -> None:
         f"{SLAB}.{name}": True for name in ("dz", "k", "rho_cp")
     }
     assert {d.source_paths for d in derived} == {(PLACE, *AREAS)}
+
+
+def test_slab_reads_the_building_fraction() -> None:
+    """Moving the building cover to paving stops derivation from the envelope."""
+    changes = {**EHC, **AREAS, PLACE: _building([WOOL], [WOOL])}
+
+    def derives_slab(fractions: dict) -> bool:
+        config = SUEWSConfig.from_dict(sample_with({**changes, **fractions}))
+        _, report = resolve_for_export(config)
+        return any(
+            d.relation_id == ENVELOPE_BUILDING_SLAB.relation_id for d in report.derived
+        )
+
+    assert derives_slab({})
+    assert not derives_slab(NO_BUILDINGS)
+    assert "sites.*.properties.land_cover.bldgs.sfr" in ENVELOPE_BUILDING_SLAB.reads
 
 
 @pytest.mark.parametrize(

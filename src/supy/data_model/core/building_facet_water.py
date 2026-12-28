@@ -40,6 +40,15 @@ if TYPE_CHECKING:
 RELATION_ID = "building_facet_water"
 _FACET_VALUE = "sites.*.properties.vertical_layers.{}.*.{}"
 _BUILDING_VALUE = "sites.*.properties.land_cover.bldgs.{}"
+_WATER_PATHS = tuple(
+    path
+    for field in FACET_WATER_FIELDS
+    for path in (
+        _BUILDING_VALUE.format(field),
+        _FACET_VALUE.format("roofs", field),
+        _FACET_VALUE.format("walls", field),
+    )
+)
 
 
 def _applies(config: SUEWSConfig) -> bool:
@@ -120,16 +129,9 @@ BUILDING_FACET_WATER = ParameterRelation(
         "model.physics.net_radiation",
         "model.physics.snow_use",
         "model.physics.storage_heat",
+        *_WATER_PATHS,
     ),
-    writes=tuple(
-        path
-        for field in FACET_WATER_FIELDS
-        for path in (
-            _BUILDING_VALUE.format(field),
-            _FACET_VALUE.format("roofs", field),
-            _FACET_VALUE.format("walls", field),
-        )
-    ),
+    writes=_WATER_PATHS,
     depends_on=(),
     apply=_apply,
     applies=_applies,

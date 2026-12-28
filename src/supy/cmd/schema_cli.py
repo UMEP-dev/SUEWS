@@ -9,6 +9,7 @@ This module addresses GitHub issues #612 and #613, providing a single entry poin
 for all schema-related operations that will integrate with the future suews-wizard (#544).
 """
 
+from contextlib import nullcontext
 from copy import copy as _copy
 from datetime import datetime
 import json
@@ -48,6 +49,7 @@ try:
         _protect_input,
         _same_file,
         _yaml_values_identical,
+        collect_profile_advisories,
         resolve_document_schema,
     )
 except ImportError:
@@ -76,6 +78,7 @@ except ImportError:
         _protect_input,
         _same_file,
         _yaml_values_identical,
+        collect_profile_advisories,
         resolve_document_schema,
     )
 
@@ -537,6 +540,12 @@ def migrate(ctx, files, from_version, target_version, output_dir, backup, dry_ru
     migrator = SchemaMigrator()
     target = CURRENT_SCHEMA_VERSION if target_version is None else target_version
     surfaced_older_target_warning: str | None = None
+    profile_advisories: list[str] = []
+
+    def migration_warnings() -> list[str]:
+        if surfaced_older_target_warning:
+            return [surfaced_older_target_warning, *profile_advisories]
+        return profile_advisories
 
     def refuse(errors, *, rows=None):
         if not json_mode:
@@ -546,7 +555,7 @@ def migrate(ctx, files, from_version, target_version, output_dir, backup, dry_ru
             data={"target_version": target, "dry_run": dry_run, "results": rows or []},
             command=" ".join(sys.argv),
             started_at=started_at,
-            warnings=[surfaced_older_target_warning] if surfaced_older_target_warning else [],
+            warnings=migration_warnings(),
         ).emit()
         ctx.exit(1)
 
@@ -556,6 +565,7 @@ def migrate(ctx, files, from_version, target_version, output_dir, backup, dry_ru
         refuse([{"file": Path(raw).name or str(raw), "source_path": str(raw), "message": str(exc)} for raw in files] or [{"message": str(exc)}])
     older_target_warning = get_older_target_warning(target)
     output_path = Path(output_dir) if output_dir else None
+    multiple_inputs = len(files) > 1
     files, destinations, failures = _migration_paths(files, output_path)
     # A JSON dry run can still report the plan for other, valid inputs.
     if failures and not (json_mode and dry_run and files):
@@ -593,13 +603,14 @@ def migrate(ctx, files, from_version, target_version, output_dir, backup, dry_ru
             # Check the current contract even for an already-stamped file.
             # The migrator preserves the rules of explicitly requested old targets.
             # Preserve an authoritative tag when its lineage doubles as a writer label.
-            migrated, saw_older_warning = _migrate_capturing_older_target_warning(
-                migrator,
-                config,
-                from_version=from_version if from_version is not None else current_version,
-                to_version=target,
-                expected_warning=older_target_warning,
-            )
+            with (collect_profile_advisories() if json_mode else nullcontext([])) as notices:
+                migrated, saw_older_warning = _migrate_capturing_older_target_warning(
+                    migrator,
+                    config,
+                    from_version=from_version if from_version is not None else current_version,
+                    to_version=target,
+                    expected_warning=older_target_warning,
+                )
             if saw_older_warning:
                 surfaced_older_target_warning = older_target_warning
             same_version = current_version == target
@@ -650,6 +661,9 @@ def migrate(ctx, files, from_version, target_version, output_dir, backup, dry_ru
                 status = "success" if is_valid else "needs_review"
             else:
                 status = "would_migrate"
+            # Only report rewrites that reached a file or a dry-run result.
+            prefix = f"{source['source_path']}: " if multiple_inputs else ""
+            profile_advisories.extend(prefix + notice for notice in notices)
             results.append((source, migration_label, status))
 
         except Exception as e:
@@ -678,7 +692,7 @@ def migrate(ctx, files, from_version, target_version, output_dir, backup, dry_ru
         options = {
             "command": " ".join(sys.argv),
             "started_at": started_at,
-            "warnings": [surfaced_older_target_warning] if surfaced_older_target_warning else [],
+            "warnings": migration_warnings(),
         }
         Envelope.success(data=data, **options).emit()
         ctx.exit(0)

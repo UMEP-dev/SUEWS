@@ -9,6 +9,7 @@ what becomes of these profiles in older files, state tables and legacy tables.
 
 from __future__ import annotations
 
+import json
 from math import inf, isnan, nan
 from pathlib import Path
 import re
@@ -30,6 +31,7 @@ from supy._load import (  # ruff: ignore[import-private-name]
 )
 from supy._run_rust import config_to_engine_yaml  # ruff: ignore[import-private-name]
 from supy.cmd.schema_cli import cli
+from supy.cmd.suews_cli import cli as suews
 from supy.data_model import SUEWSConfig
 from supy.data_model.configuration import CURRENT_SCHEMA_VERSION, SchemaMigrator
 from supy.data_model.configuration.publisher import generate_json_schema
@@ -316,6 +318,114 @@ def test_the_commands_check_the_scale_too(tmp_path: Path) -> None:
     result = CliRunner().invoke(cli, ["--quiet", "migrate", str(old), *options])
     assert result.exit_code != 0
     assert "outside the kernel's [1.0, 2.0]" in result.output
+
+
+@pytest.mark.parametrize("command", ["convert", "migrate"])
+@pytest.mark.parametrize(
+    "case", ["on the scale", "the old default", "the profiles of the old sample"]
+)
+def test_json_reports_each_hourly_profile_rewrite(
+    cli_runner: CliRunner, tmp_path: Path, command: str, case: str
+) -> None:
+    """Even unused profiles change in the saved YAML when emissions are observed."""
+    profile, upgraded, said = UPGRADED[case]
+    raw = sample_with(
+        {"model.physics.emissions": "observed", POPULATION: profile, ACTIVITY: profile}
+    )
+    source = tmp_path / "site.yml"
+    source.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+    before = source.read_bytes()
+    output = source.with_suffix(".migrated.yml")
+    args = (
+        ["convert", "-i", str(source), "-o", str(output)]
+        if command == "convert"
+        else ["schema", "migrate", str(source)]
+    )
+    result = cli_runner.invoke(suews, [*args, "--format", "json"])
+    assert result.exit_code == 0, result.output
+    report = json.loads(result.stdout)
+    assert report["status"] == ("warning" if said else "success")
+    assert source.read_bytes() == before
+    if not said:
+        assert report["warnings"] == []
+        return
+
+    saved = yaml.safe_load(output.read_text(encoding="utf-8"))
+    assert (_get(saved, POPULATION), _get(saved, ACTIVITY)) == upgraded
+    text = cli_runner.invoke(suews, args)
+    assert text.exit_code == 0, text.output
+    stderr_count = 1 if command == "migrate" else 0
+    for notice, expected in zip(report["warnings"], said, strict=True):
+        assert "sites[0]" in notice and expected in notice
+        assert "night" in notice and "[1.0, 2.0]" in notice
+        assert text.stderr.splitlines().count(notice) == 1
+        assert result.stderr.splitlines().count(notice) == stderr_count
+
+
+def test_mixed_batch_only_reports_profiles_written(
+    cli_runner: CliRunner, tmp_path: Path
+) -> None:
+    """Two identical sites need distinct paths. The middle file fails after a rewrite."""
+    first, bad, last = [tmp_path / folder / "site.yml" for folder in ("a", "bad", "b")]
+    for source in (first, bad, last):
+        source.parent.mkdir()
+        raw = sample_with({f"{POPULATION}.working_day": _hours([1 / 24] * 24)})
+        if source == bad:
+            _get(raw, ACTIVITY)["holiday"]["1"] = 0.5
+        source.write_text(yaml.safe_dump(raw), encoding="utf-8")
+
+    args = ["schema", "migrate", "--format", "json", str(first), str(bad), str(last)]
+    result = cli_runner.invoke(suews, args)
+    report = json.loads(result.stdout)
+    assert (result.exit_code, report["status"]) == (1, "error")
+    [error] = report["errors"]
+    assert error["source_path"] == str(bad) and DAYS[-1] in error["message"]
+    assert not bad.with_suffix(".migrated.yml").exists()
+    for source, notice in zip((first, last), report["warnings"], strict=True):
+        assert source.with_suffix(".migrated.yml").is_file()
+        assert notice.startswith(f"{source}: ") and DAYS[0] in notice
+
+
+def test_refused_overwrite_reports_no_profile_change(
+    cli_runner: CliRunner, tmp_path: Path
+) -> None:
+    """The single-file overwrite check comes after migration in memory."""
+    source = tmp_path / "site.yml"
+    raw = sample_with({f"{POPULATION}.working_day": _hours([1 / 24] * 24)})
+    source.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    before = source.read_bytes()
+    args = ["schema", "migrate", str(source), "-o", str(tmp_path), "--format", "json"]
+    result = cli_runner.invoke(suews, args)
+    report = json.loads(result.stdout)
+    assert (result.exit_code, report["status"], report["warnings"]) == (1, "error", [])
+    assert "overwrite" in report["errors"][0]["message"]
+    assert source.read_bytes() == before
+
+
+@pytest.mark.parametrize("target", [OLD, NEW])
+def test_dry_run_reports_only_profile_changes_at_the_target(
+    cli_runner: CliRunner, tmp_path: Path, target: str
+) -> None:
+    """Keep the historical target warning and leave the LAI advice on stderr."""
+    raw = sample_with(
+        {"schema_version": "2026.6.dev22", f"{ACTIVITY}.holiday": CODE["662"]}
+    )
+    source = tmp_path / "site.yml"
+    source.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    args = ["schema", "migrate", str(source), "--dry-run", "--target-version", target]
+    result = cli_runner.invoke(suews, [*args, "--format", "json"])
+    report = json.loads(result.stdout)
+    assert (result.exit_code, report["status"]) == (0, "warning")
+    assert report["data"]["results"][0]["status"] == "would_migrate"
+    assert not source.with_suffix(".migrated.yml").exists()
+    assert "modelled LAI" in result.stderr
+    older, *notices = report["warnings"]
+    assert target in older and "older" in older
+    if target == OLD:
+        assert notices == []
+    else:
+        [notice] = notices
+        assert DAYS[-1] in notice and "662" in notice and "55664" in notice
 
 
 def test_a_file_with_observed_soil_moisture_keeps_its_profiles_until_then() -> None:

@@ -131,6 +131,22 @@ def test_canonical_observations_across_storage_schema_bump(tmp_path, schema):
         )
 
 
+def test_manifest_keeps_profile_and_soil_warnings(tmp_path):
+    cfg = yaml.safe_load((FIXTURES / "legacy_method2.yml").read_text(encoding="utf-8"))
+    heat = cfg["sites"][0]["properties"]["anthropogenic_emissions"]["heat"]
+    heat["popprof_24hr"]["working_day"] = {str(h): 1 / 24 for h in range(1, 25)}
+    source = tmp_path / "old.yml"
+    source.write_text(yaml.safe_dump(cfg), encoding="utf-8")
+    outputs = [tmp_path / n for n in ("new.yml", "new.txt", "manifest.json")]
+    report = upgrade_soil_observation(
+        source, FIXTURES / "legacy_method2.txt", *outputs, layer_top=0, layer_depth=0.2
+    )
+    assert json.loads(outputs[2].read_text(encoding="utf-8")) == report
+    (notice,) = [m for m in report["warnings"] if "_24hr" in m]
+    assert all(s in notice for s in ("sites[0]", "popprof_24hr.working_day", "1/24"))
+    assert any("wilting" in m for m in report["warnings"])
+
+
 def test_dry_run_never_stamps_or_writes(tmp_path):
     report, paths = convert(tmp_path, dry_run=True, layer_depth=None, layer_top=None)
     assert "--layer-top and --layer-depth not given" in report["errors"][0]

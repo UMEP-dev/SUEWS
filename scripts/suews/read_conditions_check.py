@@ -234,11 +234,11 @@ def moved_columns(before: pd.DataFrame, after: pd.DataFrame) -> list[str]:
 
 
 def causes(fields: list[str], effect: Callable[[list[str]], str]) -> dict[str, str]:
-    """Find the fields that have an effect, by halving the group.
+    """Narrow down the fields that have an effect by halving the group.
 
     ``effect`` describes what a group of fields does, or returns an empty text.
-    Fields that act only together are named together, and so are those that are
-    left when the runs are used up.
+    A group finding says why the search stopped. It does not establish that
+    every field in the group was necessary.
     """
     found: dict[str, str] = {}
     runs = 0
@@ -255,6 +255,15 @@ def causes(fields: list[str], effect: Callable[[list[str]], str]) -> dict[str, s
                     if seen:
                         look(half, seen)
                 return
+            what += (
+                f" (group of {len(group)} fields). Neither half showed this effect"
+                " when tested separately."
+            )
+        elif len(group) > 1:
+            what += (
+                f" (group of {len(group)} fields). The search reached the run limit"
+                " before testing either half. One field could suffice."
+            )
         found[" + ".join(group)] = what
 
     if fields and (what := effect(fields)):

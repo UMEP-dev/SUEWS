@@ -150,25 +150,63 @@ def test_causes_are_found_by_halving():
     asked = []
 
     def effect(group):
-        asked.append(group)
+        asked.append("".join(group))
         alone = {"c", "f"} & set(group)
         return "alone" if alone else "both" if {"g", "h"} <= set(group) else ""
 
-    assert check.causes(list("abcdefgh"), effect) == {
-        "c": "alone",
-        "f": "alone",
-        "g + h": "both",
-    }
+    found = check.causes(list("abcdefgh"), effect)
+    assert list(found.items()) == [
+        ("c", "alone"),
+        ("f", "alone"),
+        (
+            "g + h",
+            "both (group of 2 fields). Neither half showed this effect"
+            " when tested separately.",
+        ),
+    ]
+    assert " ".join(asked) == "abcdefgh abcd efgh ab cd c d ef gh e f g h"
+    asked.clear()
     assert check.causes(["a", "b"], effect) == {}
     assert check.causes([], effect) == {}
+    assert asked == ["ab"]
 
 
 def test_search_ends_when_its_runs_are_used_up(monkeypatch):
     monkeypatch.setattr(check, "MOST_RUNS", 2)
     fields = list("abcdefgh")
-    assert check.causes(fields, "".join) == {
-        " + ".join(half): "".join(half) for half in (fields[:4], fields[4:])
+    asked = []
+
+    def effect(group):
+        asked.append(group)
+        return "".join(group)
+
+    found = check.causes(fields, effect)
+    detail = (
+        " (group of 4 fields). The search reached the run limit"
+        " before testing either half. One field could suffice."
+    )
+    assert list(found.items()) == [
+        ("a + b + c + d", "abcd" + detail),
+        ("e + f + g + h", "efgh" + detail),
+    ]
+    assert asked == [fields, fields[:4], fields[4:]]
+
+
+def test_neither_half_shows_the_effect_on_the_last_two_runs(monkeypatch):
+    monkeypatch.setattr(check, "MOST_RUNS", 2)
+    asked = []
+
+    def effect(group):
+        asked.append("".join(group))
+        return "the run stops: example" if {"a", "d"} <= set(group) else ""
+
+    assert check.causes(list("abcd"), effect) == {
+        "a + b + c + d": (
+            "the run stops: example (group of 4 fields). Neither half showed"
+            " this effect when tested separately."
+        )
     }
+    assert asked == ["abcd", "ab", "cd"]
 
 
 def test_only_an_unused_facet_may_show_its_start_state():

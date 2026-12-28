@@ -11,6 +11,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from typing import Any
 
+from ...core.type import resolve_roughness_mom_code, resolve_snow_use_code
 from ..core.yaml_helpers import read_section
 from ..required_fields import DRAINAGE_REQUIRED_EQUATIONS
 from ..rules.hard_invariants import InvariantViolation
@@ -792,42 +793,102 @@ def validate_vegetation_lai_min_positive(context) -> list[ValidationResult]:
 
 
 #: Fields of ``initial_states.<surface>`` whose saved numbers this rule reports.
-_SAVED_LAND_FIELDS = ("soilstore", "lai_id")
+_SAVED_LAND_FIELDS = ("soilstore", "lai_id", "alb_id", "porosity_id")
+
+
+def _saved_value_parts(_site, _view):
+    """Let the albedo and the porosity alone wait for the schemes that read them."""
+    yield (
+        "site",
+        (
+            *property_paths("land_cover.<land>.sfr"),
+            *field_paths(
+                "sites.*.initial_states.<land>.soilstore",
+                "sites.*.initial_states.<vegetated>.lai_id",
+            ),
+        ),
+    )
+    yield "albedo", field_paths("model.physics.{net_radiation,snow_use}")
+    yield (
+        "porosity",
+        field_paths("model.physics.{roughness_length_momentum,roughness_sublayer}"),
+    )
+
+
+def _reads_saved_albedo(view: TypedConfigView) -> bool:
+    """Return whether a run uses the starting albedo of the vegetation.
+
+    ``SUEWS_cal_Qn`` takes it for modelled net radiation, and with snow on for
+    observed net radiation too, because the snow scheme needs the model's own.
+    """
+    return (
+        view.physics.code("net_radiation", 3) != 0
+        or resolve_snow_use_code(view.physics.read("snow_use", 0)) == 1
+    )
+
+
+def _others_wait_for_porosity(view: TypedConfigView) -> bool:
+    """Return whether the checks of the canopy need the deciduous porosity.
+
+    They are held back without it, and a run then refuses to start and names it.
+    """
+    return (
+        resolve_roughness_mom_code(view.physics.raw) != 1
+        or view.physics.code("roughness_sublayer", 2) == 1
+    )
 
 
 @RulesRegistry.add_rule(
     "saved_state_values",
-    title="Soil water and leaf area in a saved state",
+    title="Soil water and vegetation in a saved state",
     category="INITIAL_STATES",
     blocking_class="invariant",
     fix="none",
     reads=(
-        *field_paths("sites.*.{name,gridiv}"),
+        *field_paths(
+            "sites.*.{name,gridiv}",
+            "model.physics.{net_radiation,snow_use}",
+            "model.physics.{roughness_length_momentum,roughness_sublayer}",
+        ),
         *property_paths("land_cover.<land>.sfr"),
     ),
     judges_alone=field_paths(
         "sites.*.initial_states.<land>.soilstore",
-        "sites.*.initial_states.<vegetated>.lai_id",
+        "sites.*.initial_states.<vegetated>.{lai_id,alb_id}",
+        "sites.*.initial_states.dectr.porosity_id",
     ),
-    # The field takes no null, but a saved NaN is what this rule is for.
+    waits_for=per_site(_saved_value_parts),
+    # Most of these fields take no null, but a saved NaN is what this rule is for.
+    # Where it leaves the porosity to other checks, it need not wait for it either.
     reports_itself=lambda _site, path: (
         path[0] == "initial_states" and path[-1] in _SAVED_LAND_FIELDS
     ),
-    when_description="runs that continue from a saved state",
+    when_description=(
+        "runs that continue from a saved state; the albedo not with observed net "
+        "radiation and snow off, the porosity only with a fixed roughness length "
+        "and a roughness_sublayer other than HF08"
+    ),
     level="config_runnable",
     codes=("value.not_finite", "value.out_of_range"),
 )
 def validate_saved_state_values(context) -> list[ValidationResult]:
-    """Refuse a saved state whose soil water or leaf area cannot be used.
+    """Refuse a saved state whose soil water or vegetation cannot be used.
 
     A run that continues from a saved state starts from the soil store
-    (``soilstore``) and leaf area (``lai_id``) in it. A soil store that is not a
-    number is an error for every land cover except water, whatever its fraction:
-    the soil moisture deficit of the whole site would not be a number either. A
-    negative one is an error where the land cover has area. A leaf area that is
-    not a number is an error for every vegetated land cover, whatever its
-    fraction. This holds for observed leaf area too: the run starts from the
-    saved one and takes the observation at the end of each day.
+    (``soilstore``), leaf area (``lai_id``), albedo (``alb_id``) and deciduous
+    porosity (``porosity_id``) in it. A soil store that is not a number is an
+    error for every land cover except water, whatever its fraction: the soil
+    moisture deficit of the whole site would not be a number either. A negative
+    one is an error where the land cover has area. A leaf area that is not a
+    number is an error for every vegetated land cover, whatever its fraction.
+    This holds for observed leaf area too: the run starts from the saved one and
+    takes the observation at the end of each day.
+
+    An albedo that is not a number is an error for every vegetated land cover,
+    whatever its fraction, except where net radiation is observed and snow is
+    off: such a run does not use it. A porosity of deciduous trees that is not a
+    number is an error whatever their fraction, also with a fixed roughness
+    length, because the plan area of buildings and trees depends on it.
 
     Parameters
     ----------
@@ -846,8 +907,16 @@ def validate_saved_state_values(context) -> list[ValidationResult]:
     area is reported by ``vegetation_lai_min_positive``. A store above the
     capacity is reported by ``land_cover`` where the model does not move the
     excess to runoff. The soil stores of roofs and walls are not judged.
+
+    This rule leaves the porosity out where ``roughness_length_momentum`` is not
+    fixed or ``roughness_sublayer`` is ``HF08``. The checks of the forcing height
+    and of the canopy then wait for it, and the run names it and does not start.
     """
     results: list[ValidationResult] = []
+    view = context.view
+    held_back = context.blocked_instances
+    albedo_used = _reads_saved_albedo(view)
+    porosity_named_elsewhere = _others_wait_for_porosity(view)
 
     def refuse(site, surface: str, field: str, code: str, problem: str) -> None:
         parameter = f"initial_states.{surface}.{field}"
@@ -865,9 +934,13 @@ def validate_saved_state_values(context) -> list[ValidationResult]:
             )
         )
 
-    for site in context.view.sites:
+    for site in view.sites:
         if not context.judges_saved(site):
             continue
+        judge_albedo = albedo_used and (site.index, "albedo") not in held_back
+        judge_porosity = not (
+            porosity_named_elsewhere or (site.index, "porosity") in held_back
+        )
         for surface in NON_WATER_SURFACE_NAMES:
             saved = site.initial_states[surface]
             store = saved["soilstore"]
@@ -887,14 +960,20 @@ def validate_saved_state_values(context) -> list[ValidationResult]:
                     "value.out_of_range",
                     f"is {store:g} mm; the smallest value is 0 mm",
                 )
-            if surface in _VEGETATED_NAMES and saved["lai_id"] is None:
-                refuse(
-                    site,
-                    surface,
-                    "lai_id",
-                    "value.not_finite",
-                    "is not a number (NaN)",
-                )
+            needed = []
+            if surface in _VEGETATED_NAMES:
+                needed += ["lai_id", *(["alb_id"] if judge_albedo else [])]
+            if surface == "dectr" and judge_porosity:
+                needed.append("porosity_id")
+            for field in needed:
+                if saved[field] is None:
+                    refuse(
+                        site,
+                        surface,
+                        field,
+                        "value.not_finite",
+                        "is not a number (NaN)",
+                    )
     return results
 
 

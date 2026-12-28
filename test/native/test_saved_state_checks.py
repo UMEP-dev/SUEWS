@@ -127,7 +127,10 @@ MEMBERS = {
 }
 SAVED_NAMES = {
     "porosity": ("phenology_state", "porosity_id"),
-    "grass_albedo": ("phenology_state", "alb_grass_id"),
+    **{
+        f"{surface}_albedo": ("phenology_state", f"alb_{surface}_id")
+        for surface in ("evetr", "dectr", "grass")
+    },
     "evetr_lai": ("phenology_state", "lai_id.evetr"),
     "grass_lai": ("phenology_state", "lai_id.grass"),
     **{
@@ -752,6 +755,151 @@ def test_configured_starting_values_are_not_judged_beside_an_unfit_state(
 ):
     state = _state(sample_state, {}, {})
     assert list(_errors(_config(change), state, mode="dev")) == [None]
+
+
+# --- saved albedo and porosity that are not a number -------------------------
+
+VEGETATED = ("evetr", "dectr", "grass")
+ALBEDOS = {f"{surface}_albedo": math.nan for surface in VEGETATED}
+NO_POROSITY = {"porosity": math.nan}
+OBSERVED = {"model.physics.net_radiation": "observed"}
+
+
+def _of_the_rule(data, checkpoint, mode="public"):
+    """Return what ``saved_state_values`` reports, by path."""
+    return {
+        finding["yaml_path"]: finding
+        for finding in _report(data, checkpoint, mode).findings
+        if finding["rule_id"] == "saved_state_values"
+    }
+
+
+@pytest.mark.parametrize(
+    ("change", "saved", "named", "mode"),
+    [
+        *(
+            pytest.param(
+                {},
+                {f"{surface}_albedo": math.nan},
+                [f"{surface}.alb_id"],
+                "public",
+                id=f"{surface}-albedo",
+            )
+            for surface in VEGETATED  # evergreen trees have no area in the sample
+        ),
+        pytest.param(
+            {},
+            {**ALBEDOS, **NO_POROSITY},
+            [*(f"{surface}.alb_id" for surface in VEGETATED), "dectr.porosity_id"],
+            "public",
+            id="all-named",
+        ),
+        pytest.param(
+            DIRECT, {"grass_albedo": math.nan}, ["grass.alb_id"], "dev", id="direct"
+        ),
+        # With snow on, the model works out the reflected radiation as well.
+        pytest.param(
+            {**OBSERVED, **SNOW},
+            {"grass_albedo": math.nan},
+            ["grass.alb_id"],
+            "dev",
+            id="observed-radiation-with-snow",
+        ),
+        pytest.param({}, NO_POROSITY, ["dectr.porosity_id"], "public", id="porosity"),
+        pytest.param(
+            {"model.physics.roughness_sublayer": "most"},
+            NO_POROSITY,
+            ["dectr.porosity_id"],
+            "public",
+            id="porosity-with-most",
+        ),
+        pytest.param(
+            {COVER + "dectr.sfr": 0.0, COVER + "paved.sfr": 0.45},
+            NO_POROSITY,
+            ["dectr.porosity_id"],
+            "public",
+            id="porosity-without-trees",
+        ),
+    ],
+)
+def test_saved_albedo_or_porosity_not_a_number_is_named(
+    sample_state, change, saved, named, mode
+):
+    found = _of_the_rule(_config(change), _state(sample_state, saved), mode)
+    assert set(found) == {f"sites[0].{START}{name}" for name in named}
+    for name in named:
+        finding = found[f"sites[0].{START}{name}"]
+        assert finding["severity"] == "ERROR"
+        for fact in (f"saved {name}", "not a number", "saved state"):
+            assert fact in finding["message"]
+
+
+@pytest.mark.parametrize(
+    ("change", "saved"),
+    [
+        pytest.param(OBSERVED, ALBEDOS, id="albedo-with-observed-radiation"),
+        pytest.param(
+            {},
+            {**dict.fromkeys(ALBEDOS, 0.12), "grass_albedo": 0.19, "porosity": 0.2},
+            id="numbers",
+        ),
+        # Other checks wait for the porosity here, and the run names it (#3414).
+        *(
+            pytest.param({f"model.physics.{key}": value}, NO_POROSITY, id=value)
+            for key, value in (
+                ("roughness_length_momentum", "variable"),
+                ("roughness_length_momentum", "macdonald"),
+                ("roughness_length_momentum", "lambdap_dependent"),
+                ("roughness_sublayer", "HF08"),
+            )
+        ),
+    ],
+)
+def test_saved_albedo_or_porosity_that_the_rule_leaves_alone(
+    sample_state, change, saved
+):
+    report = _report(_config(change), _state(sample_state, saved))
+    (record,) = [
+        r for r in report.rule_evaluations if r["rule_id"] == "saved_state_values"
+    ]
+    assert record["status"] == "completed"
+    assert not [f for f in report.findings if f["rule_id"] == "saved_state_values"]
+    # Nothing is let through: the run refuses a "partial" configuration.
+    held_back = saved is NO_POROSITY
+    assert report.verdict == ("partial" if held_back else "config_runnable")
+
+
+def test_configured_albedo_without_a_number_is_not_the_rules_business():
+    """Without a saved state, the model works out the starting albedo itself."""
+    data = _config({})
+    data["sites"][0]["initial_states"]["grass"]["alb_id"] = None
+    assert _of_the_rule(data, None) == {}
+
+
+def test_each_site_is_judged_on_its_own_saved_albedo_and_porosity(sample_state):
+    state = _state(sample_state, NO_POROSITY, {"grass_albedo": math.nan})
+    assert set(_of_the_rule(_config({}, {}), state)) == {
+        f"sites[0].{START}dectr.porosity_id",
+        f"sites[1].{START}grass.alb_id",
+    }
+
+
+def test_misspelt_scheme_does_not_hide_a_damaged_soil_store(sample_state):
+    """Only the albedo waits for the radiation scheme."""
+    data = _config({"model.physics.net_radiation": "no_such_scheme"})
+    state = _state(sample_state, {"paved_store": math.nan, "grass_albedo": math.nan})
+    assert list(_of_the_rule(data, state)) == [STORE.format("paved")]
+
+
+def test_run_refuses_a_saved_albedo_before_the_kernel_does(tmp_path):
+    """The run stopped inside the model, with code 109, before this was checked."""
+    checkpoint = _first_run(tmp_path, DIRECT)
+    simulation = SUEWSSimulation.from_checkpoint(
+        _config(DIRECT), _state(checkpoint, {"grass_albedo": math.nan})
+    )
+    simulation.update_forcing(FORCING)
+    with pytest.raises(ValueError, match=r"saved grass\.alb_id is not a number"):
+        simulation.run(start_date="2012-01-02 01:05:00", end_date="2012-01-02 02:00:00")
 
 
 def test_run_names_missing_checkpoint_porosity(tmp_path):

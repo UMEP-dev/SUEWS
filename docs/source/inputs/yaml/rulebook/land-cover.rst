@@ -8,7 +8,7 @@ Land cover checks
 
 Scheduled checks covering ``sites[*].properties.land_cover`` and related surface-level inputs.
 
-.. list-table:: Land cover checks (29 rules)
+.. list-table:: Land cover checks (30 rules)
    :header-rows: 1
    :widths: 28 58 14
    :class: rulebook-table
@@ -66,6 +66,9 @@ Scheduled checks covering ``sites[*].properties.land_cover`` and related surface
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Snow settings present <validation-rule-snow-block-present>`
      - Require a snow block on every site, and a snow profile where land has an area.
+     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
+   * - :ref:`Soil water and vegetation in a saved state <validation-rule-saved-state-values>`
+     - Refuse a saved state whose soil water or vegetation cannot be used.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
      - Require the soil, height and leaf area values that a present surface reads.
@@ -616,6 +619,54 @@ Require a snow block on every site, and a snow profile where land has an area.
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.snow_use <modelphysics.snow_use>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (7 settings), :input:option:`sites[*].properties.snow.snow_profile_24hr <snowparams.snow_profile_24hr>`
+
+.. _validation-rule-saved-state-values:
+
+Soil water and vegetation in a saved state
+------------------------------------------
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``saved_state_values``
+
+*Applies when:* runs that continue from a saved state; the albedo not with observed net radiation and snow off, the porosity only with a fixed roughness length and a roughness_sublayer other than HF08.
+
+Refuse a saved state whose soil water or vegetation cannot be used.
+
+A run that continues from a saved state starts from the soil store
+(``soilstore``), leaf area (``lai_id``), albedo (``alb_id``) and deciduous
+porosity (``porosity_id``) in it. A soil store that is not a number is an
+error for every land cover except water, whatever its fraction: the soil
+moisture deficit of the whole site would not be a number either. A negative
+one is an error where the land cover has area. A leaf area that is not a
+number is an error for every vegetated land cover, whatever its fraction.
+This holds for observed leaf area too: the run starts from the saved one and
+takes the observation at the end of each day.
+
+An albedo that is not a number is an error for every vegetated land cover,
+whatever its fraction, except where net radiation is observed and snow is
+off: such a run does not use it. A porosity of deciduous trees that is not a
+number is an error whatever their fraction, also with a fixed roughness
+length, because the plan area of buildings and trees depends on it.
+
+A soil store of 0 mm is accepted. With modelled leaf area, a negative leaf
+area is reported by ``vegetation_lai_min_positive``. A store above the
+capacity is reported by ``land_cover`` where the model does not move the
+excess to runoff. The soil stores of roofs and walls are not judged.
+
+This rule leaves the porosity out where ``roughness_length_momentum`` is not
+fixed or ``roughness_sublayer`` is ``HF08``. The checks of the forcing height
+and of the canopy then wait for it, and the run names it and does not start.
+
+*Continued runs:* when a run continues from a saved state, the starting
+values judged are :ref:`those of the saved state
+<validation-rulebook-saved-states>`.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`value.not_finite`, :term:`value.out_of_range`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.snow_use <modelphysics.snow_use>`, :input:option:`model.physics.roughness_length_momentum <modelphysics.roughness_length_momentum>`, :input:option:`model.physics.roughness_sublayer <modelphysics.roughness_sublayer>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (6 settings), :input:option:`sites[*].initial_states <site.initial_states>` (13 settings)
 
 .. _validation-rule-surface-inputs-present:
 

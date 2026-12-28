@@ -86,6 +86,13 @@ WAIT_FOR_ALL_BUT = {
         "storage_heat",
         "water_use",
     },
+    # A saved albedo and porosity wait for these; the soil water and leaf area do not.
+    "saved_state_values": {
+        "net_radiation",
+        "roughness_length_momentum",
+        "roughness_sublayer",
+        "snow_use",
+    },
     "site_scheme_scalars_present": {
         "ehc_surface_coupling",
         "roughness_length_momentum",

@@ -440,17 +440,17 @@ Rules on ``water``: :ref:`Initial snow state limits <validation-rule-snow-initia
    * - ``{paved,bldgs,evetr,dectr,grass,bsoil}.soilstore``
      - number: ``>= 0``
      - always
-     - :ref:`Soil water and leaf area in a saved state <validation-rule-saved-state-values>`, :ref:`Initial soil water store <validation-rule-soilstore-initialisation>`
+     - :ref:`Soil water and vegetation in a saved state <validation-rule-saved-state-values>`, :ref:`Initial soil water store <validation-rule-soilstore-initialisation>`
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Initial soil water store <validation-rule-soilstore-initialisation>`
    * - ``{evetr,dectr,grass}.alb_id``
      - number: ``>= 0`` and ``<= 1`` (worked out)
      - always
-     - :ref:`Initial vegetation albedo set <validation-rule-veg-albedo>`
+     - :ref:`Soil water and vegetation in a saved state <validation-rule-saved-state-values>`, :ref:`Initial vegetation albedo set <validation-rule-veg-albedo>`
      - :ref:`Seasonal initial LAI and albedo <validation-rule-seasonal-lai-albedo>`, :ref:`Direct-beam albedo multipliers <validation-rule-spartacus-direct-albedo>`, :ref:`Vegetation albedo limits <validation-rule-vegetation-albedo-range>`
    * - ``{evetr,grass}.lai_id``
      - number: ``>= 0`` and ``<= 20``
      - always
-     - :ref:`Soil water and leaf area in a saved state <validation-rule-saved-state-values>`
+     - :ref:`Soil water and vegetation in a saved state <validation-rule-saved-state-values>`
      - :ref:`Direct-beam albedo multipliers <validation-rule-spartacus-direct-albedo>`, :ref:`Smallest leaf area with a negative exponent <validation-rule-vegetation-lai-min-positive>`
    * - ``{evetr,dectr,grass}.gdd_id``
      - number
@@ -465,12 +465,12 @@ Rules on ``water``: :ref:`Initial snow state limits <validation-rule-snow-initia
    * - ``dectr.lai_id``
      - number: ``>= 0`` and ``<= 20``
      - always
-     - :ref:`Soil water and leaf area in a saved state <validation-rule-saved-state-values>`
+     - :ref:`Soil water and vegetation in a saved state <validation-rule-saved-state-values>`
      - :ref:`Seasonal initial LAI and albedo <validation-rule-seasonal-lai-albedo>`, :ref:`Direct-beam albedo multipliers <validation-rule-spartacus-direct-albedo>`, :ref:`Smallest leaf area with a negative exponent <validation-rule-vegetation-lai-min-positive>`
    * - ``dectr.porosity_id``
      - number: ``>= 0`` and ``<= 1``
      - always
-     - -
+     - :ref:`Soil water and vegetation in a saved state <validation-rule-saved-state-values>`
      - :ref:`Canopy for the forced RSL profile <validation-rule-forced-rsl-canopy>`, :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`
    * - ``dectr.decidcap_id``
      - number: ``>= 0``

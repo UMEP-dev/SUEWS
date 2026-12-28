@@ -10,10 +10,12 @@ from dataclasses import FrozenInstanceError
 import sys
 
 from edited_sample import edit, sample_with
+from pydantic import Field
 import pytest
 
 from supy import validate_config
 from supy.data_model.core.config import SUEWSConfig
+from supy.data_model.core.site import DectrProperties
 from supy.data_model.validation.catalogue import RulesRegistry, ValidationContext
 from supy.data_model.validation.catalogue.land_cover_rules import (
     validate_deciduous_porosity_range,
@@ -59,6 +61,79 @@ def test_plan_binds_the_strict_order_at_the_deciduous_surface(adapter):
     assert meta.waits_for == per_surface(
         order.left.node.name, order.right.node.name, surfaces=("dectr",)
     )
+
+
+def _bind_porosity(monkeypatch, minimum, maximum):
+    fields = DectrProperties.model_fields
+    for path, limits in ((MINIMUM, minimum), (MAXIMUM, maximum)):
+        name = path.rsplit(".", 1)[-1]
+        field = deepcopy(fields[name])
+        field.metadata = limits.metadata
+        monkeypatch.setitem(fields, name, field)
+    return bind_surface_range(RulesRegistry.get_metadata(RULE))
+
+
+def _assert_remedy(result, *inequalities):
+    assert "None" not in result.message
+    remedy = "".join(result.suggested_value.split())
+    assert "None" not in remedy
+    for inequality in inequalities:
+        assert inequality.replace(" ", "") in remedy
+    assert "porosity_min_deciduous<porosity_max_deciduous" in remedy
+
+
+def test_remedy_excludes_ordered_pair_above_minimum_field_limit(monkeypatch):
+    check = _bind_porosity(monkeypatch, Field(ge=0.1, le=0.5), Field(ge=0.1, le=0.9))
+    (result,) = check(ValidationContext(sample_with({MINIMUM: 0.6, MAXIMUM: 0.7})))
+
+    assert result.code == RANGE
+    assert "[0.1,0.5]" in result.message.replace(" ", "")
+    _assert_remedy(
+        result,
+        "0.1 <= porosity_min_deciduous <= 0.5",
+        "0.1 <= porosity_max_deciduous <= 0.9",
+    )
+
+
+def test_equal_numeric_limits_with_different_open_ends(monkeypatch):
+    check = _bind_porosity(monkeypatch, Field(ge=0.1, lt=0.9), Field(gt=0.1, le=0.9))
+    results = check(ValidationContext(sample_with({MINIMUM: 0.9, MAXIMUM: 0.1})))
+
+    assert [result.code for result in results] == [RANGE, RANGE, ORDER]
+    assert "[0.1,0.9)" in results[0].message.replace(" ", "")
+    assert "(0.1,0.9]" in results[1].message.replace(" ", "")
+    for result in results:
+        _assert_remedy(
+            result,
+            "0.1 <= porosity_min_deciduous",
+            "porosity_min_deciduous < 0.9",
+            "0.1 < porosity_max_deciduous",
+            "porosity_max_deciduous <= 0.9",
+        )
+
+
+def test_equal_strict_limits_keep_the_short_correction(monkeypatch):
+    limits = Field(gt=0.1, lt=0.9)
+    check = _bind_porosity(monkeypatch, limits, limits)
+    (result,) = check(ValidationContext(sample_with({MINIMUM: 0.1, MAXIMUM: 0.8})))
+    assert result.code == RANGE
+    assert "(0.1, 0.9)" in result.message
+    assert result.suggested_value == (
+        "Set 0.1 < porosity_min_deciduous < porosity_max_deciduous < 0.9"
+    )
+
+
+def test_one_sided_limits_are_strict_when_bounds_tie(monkeypatch):
+    check = _bind_porosity(monkeypatch, Field(le=0.5, lt=0.5), Field(ge=0.4, gt=0.4))
+    results = check(ValidationContext(sample_with({MINIMUM: 0.5, MAXIMUM: 0.4})))
+
+    assert [result.code for result in results] == [RANGE, RANGE, ORDER]
+    assert "0.5]" not in results[0].message.replace(" ", "")
+    assert "[0.4" not in results[1].message.replace(" ", "")
+    for result in results:
+        _assert_remedy(
+            result, "porosity_min_deciduous < 0.5", "0.4 < porosity_max_deciduous"
+        )
 
 
 def _compare(adapter, context, *, invalid_paths=()):

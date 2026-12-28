@@ -69,14 +69,14 @@
   },
   {
    "release": "source",
-   "lineage_point": "2026.6.dev35",
-   "commit": "ec0879dca0a27fed0abbb4276e2bdf29d89afe61",
-   "label": "2026.6.dev35",
-   "supy": "2026.12.27.dev33",
+   "lineage_point": "2026.6.dev36",
+   "commit": "73b1835e3882b9cc19cff3551502f9f08e5cfeb8",
+   "label": "2026.6.dev36",
+   "supy": "2026.12.28.dev4",
    "pydantic": "2.14.4",
    "pypi_cutoff": null,
    "schema_from": "export",
-   "schema_sha256": "81d097419845f210a41442c5d9681bd9487104ddb3e4ca5b126fc2e1ed93ec5a",
+   "schema_sha256": "164ffaca3be966e70fda99890d1a9d1075b0ea242d7d6e460f437cf9ed69248f",
    "models": 59,
    "fields": 760
   }

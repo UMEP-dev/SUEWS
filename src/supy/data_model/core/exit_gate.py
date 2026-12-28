@@ -24,9 +24,9 @@ not re-validated: ``model_construct`` (including
 
 The gate validates; it does not replace the live object. Exporters serialise
 the live object as before, once it has passed. What loading fills in on the
-live object, ``SUEWSConfig.revalidate`` fills in again before it asks the gate. Validation and serialisation are
-not one atomic step, so code that changes a configuration from another thread
-while it is exported must hold its own lock.
+live object, ``SUEWSConfig.revalidate`` fills in again before it asks the gate.
+Validation and serialisation are not one atomic step, so code that changes a
+configuration from another thread while it is exported must hold its own lock.
 """
 
 from collections.abc import Callable, Iterator

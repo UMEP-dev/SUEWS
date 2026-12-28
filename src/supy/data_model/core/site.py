@@ -118,7 +118,8 @@ from .read_when import (
     read_when,
     surface_present,
 )
-from .value_use import Each, ValueUse, at_most
+from .value_use import Each, ValueUse, at_least, at_most
+from .water_provides_to import irrigation_coefficient_entries, land_cover_entries
 from ..._env import logger_supy
 from ...constants import C2K
 from .surface import (
@@ -129,6 +130,7 @@ from .surface import (
     _WITH_TREES,
     _spartacus_provides_to,
     _water_distribution_fields,
+    _water_distribution_provides_to,
     SurfaceType,
     SurfaceProperties,
     PavedProperties,
@@ -950,7 +952,7 @@ def _bioco2_extra(unit: str, display_name: str, *alternatives: str) -> dict:
     }
 
 
-def _irrigation_coefficient_extra(display_name: str) -> dict:
+def _irrigation_coefficient_extra(display_name: str, *, automatic: bool) -> dict:
     # Each surface supplies a term of a site-wide polynomial even at zero area.
     return {
         "unit": "1",
@@ -959,6 +961,7 @@ def _irrigation_coefficient_extra(display_name: str) -> dict:
             daywat="sites.*.properties.irrigation.daywat"
         ),
         "required_when": always(),
+        "provides_to": irrigation_coefficient_entries(automatic=automatic),
     }
 
 
@@ -1062,12 +1065,16 @@ class VegetatedSurfaceProperties(SurfaceProperties):
     ie_a: FlexibleRefValue(float) = Field(
         default=0.5,
         description="Irrigation efficiency coefficient-automatic",
-        json_schema_extra=_irrigation_coefficient_extra("Automatic Irrigation Coefficient"),
+        json_schema_extra=_irrigation_coefficient_extra(
+            "Automatic Irrigation Coefficient", automatic=True
+        ),
     )
     ie_m: FlexibleRefValue(float) = Field(
         default=0.6,
         description="Irrigation efficiency coefficient-manual",
-        json_schema_extra=_irrigation_coefficient_extra("Manual Irrigation Coefficient"),
+        json_schema_extra=_irrigation_coefficient_extra(
+            "Manual Irrigation Coefficient", automatic=False
+        ),
     )
 
     ref: Optional[Reference] = None
@@ -1224,6 +1231,7 @@ class EvetrProperties(VegetatedSurfaceProperties):  # TODO: Move waterdist VWD h
             "display_name": "Water Distribution",
             "read_when": surface_present(),
             "read_when_fields": _water_distribution_fields("evetr"),
+            **_water_distribution_provides_to("evetr"),
         },
     )
 
@@ -1357,6 +1365,7 @@ class DectrProperties(VegetatedSurfaceProperties):
             "display_name": "Water Distribution",
             "read_when": surface_present(),
             "read_when_fields": _water_distribution_fields("dectr"),
+            **_water_distribution_provides_to("dectr"),
         },
     )
 
@@ -1454,6 +1463,7 @@ class GrassProperties(VegetatedSurfaceProperties):
             "display_name": "Water Distribution",
             "read_when": surface_present(),
             "read_when_fields": _water_distribution_fields("grass"),
+            **_water_distribution_provides_to("grass"),
         },
     )
 
@@ -2198,6 +2208,7 @@ class LandCover(DataModelBase):
                 "ohm_threshold_wet_dry": never(),
                 "irrigation_fraction": never(),  # only vegetation is irrigated
             },
+            "provides_to_fields": land_cover_entries("paved"),
         },
     )
     bldgs: BldgsProperties = Field(
@@ -2228,26 +2239,37 @@ class LandCover(DataModelBase):
                     not_in(STORAGE_HEAT, "stebbs")
                 ),
             },
+            "provides_to_fields": land_cover_entries("bldgs"),
         },
     )
     evetr: EvetrProperties = Field(
         default_factory=EvetrProperties,
         description="Properties for evergreen trees and vegetation",
+        json_schema_extra={"provides_to_fields": land_cover_entries("evetr")},
     )
     dectr: DectrProperties = Field(
         default_factory=DectrProperties,
         description="Properties for deciduous trees and vegetation",
-        json_schema_extra=_enhanced_bioco2_fallback("evetr", surface="dectr"),
+        json_schema_extra={
+            **_enhanced_bioco2_fallback("evetr", surface="dectr"),
+            "provides_to_fields": land_cover_entries("dectr"),
+        },
     )
     grass: GrassProperties = Field(
         default_factory=GrassProperties,
         description="Properties for grass surfaces",
-        json_schema_extra=_enhanced_bioco2_fallback("evetr", "dectr", surface="grass"),
+        json_schema_extra={
+            **_enhanced_bioco2_fallback("evetr", "dectr", surface="grass"),
+            "provides_to_fields": land_cover_entries("grass"),
+        },
     )
     bsoil: BsoilProperties = Field(
         default_factory=BsoilProperties,
         description="Properties for bare soil surfaces",
-        json_schema_extra={"read_when_fields": {"irrigation_fraction": never()}},
+        json_schema_extra={
+            "read_when_fields": {"irrigation_fraction": never()},
+            "provides_to_fields": land_cover_entries("bsoil"),
+        },
     )
     water: WaterProperties = Field(
         default_factory=WaterProperties,
@@ -2265,6 +2287,7 @@ class LandCover(DataModelBase):
                 "waterdist": never(),
             },
             "provides_to_fields": {
+                **land_cover_entries("water"),
                 "snowpack_limit": nothing(
                     "snow covers water either whole or not at all"
                 ),

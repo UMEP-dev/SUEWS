@@ -53,6 +53,7 @@ from .read_when import (
 )
 from .surface import _WITH_BUILDINGS
 from .value_use import ValueUse, filled, started
+from .water_provides_to import starting_water_entries
 from ..._env import logger_supy
 from ...constants import C2K
 
@@ -157,12 +158,9 @@ class SurfaceInitialState(DataModelBase):
             "unit": "1",
             "display_name": "Ice Fraction",
             "provides_to": [
+                # The radiation of the snow is printed also for a surface without an area.
                 goes_into(
-                    "net_radiation.narp",
-                    when=read_when([
-                        is_in(SNOW_USE, "enabled"),
-                        gt(land_cover_sfr("{surface}"), 0.0),
-                    ]),
+                    "net_radiation.narp", when=read_when(is_in(SNOW_USE, "enabled"))
                 ),
                 *_snow_state_provides_to(),
             ],
@@ -176,9 +174,11 @@ class SurfaceInitialState(DataModelBase):
         json_schema_extra={
             "unit": "kg m-2",
             "display_name": "Snow Water",
-            "provides_to": _snow_state_provides_to(
-                "snow.melt", "snow.water_balance"
-            ),
+            "provides_to": [
+                # On a surface without an area it stays as it is and is printed.
+                goes_into("snow.water_balance"),
+                *_snow_state_provides_to("snow.melt"),
+            ],
         },
         default=0.0,
         ge=0,
@@ -1514,18 +1514,20 @@ def _snow_cover_provides_to(surface: str) -> list[dict]:
     """Return what takes the part of *surface* that snow covers at the start.
 
     OHM weights the land surfaces by it, but not the buildings. Under snow the
-    plants give off no water and take up no carbon dioxide.
+    plants give off no water and take up no carbon dioxide. The model prints the
+    radiation of the snow on each surface, also of one without an area.
     """
     covered = read_when([
         is_in(SNOW_USE, "enabled"),
         gt(land_cover_sfr(surface), 0.0),
     ])
-    takers = ["net_radiation.narp"]
+    takers = []
     if surface not in {"bldgs", "water"}:
         takers.append("storage_heat.ohm")
     if surface in {"evetr", "dectr", "grass"}:
         takers += ["surface_conductance", "biogenic_co2"]
     return [
+        goes_into("net_radiation.narp", when=read_when(is_in(SNOW_USE, "enabled"))),
         *(goes_into(process, when=covered) for process in takers),
         *_snow_state_provides_to("snow.density", "snow.melt", "snow.water_balance"),
     ]
@@ -1549,7 +1551,10 @@ def _surface_state(display_name: str, surface: str) -> dict:
     return {
         "display_name": display_name,
         "read_when_fields": {"tin": read_when(tin)},
-        "provides_to_fields": {"snowfrac": _snow_cover_provides_to(surface)},
+        "provides_to_fields": {
+            "snowfrac": _snow_cover_provides_to(surface),
+            **starting_water_entries(surface),
+        },
         "required_when_fields": {
             "soilstore": present,
             "tin": present,

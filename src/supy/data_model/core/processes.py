@@ -328,6 +328,7 @@ _PEOPLE = (
         (
             "src/suews/src/suews_phys_anthro.f95:AnthropogenicEmissions",
             "src/suews/src/suews_ctrl_driver.f95:SUEWS_cal_AnthropogenicEmission",
+            "src/suews/src/suews_ctrl_driver.f95:SUEWS_cal_Qs",
         ),
         ("ohm_inc_qf", "energy_balance", *_outputs("QF")),
     ),
@@ -434,6 +435,7 @@ _WATER = (
         "Water on the layers of the roofs and walls",
         (
             "src/suews/src/suews_phys_waterdist.f95:cal_water_storage_building",
+            "src/suews/src/suews_phys_waterdist.f95:cal_facet_water_balance",
             "src/suews/src/suews_phys_waterdist.f95:use_building_facet_hydrology",
             "src/suews/src/suews_ctrl_type.f95:SUEWS_cal_surf",
         ),

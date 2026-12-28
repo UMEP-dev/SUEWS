@@ -12,6 +12,7 @@ from pydantic import (
 )
 
 from .field_names import bridge_columns
+from .provides_to import nothing
 from .type import (
     DataModelBase,
     FlexibleRefValue,
@@ -24,6 +25,7 @@ from .unit_metadata import (
     ConditionalUnitSpec,
     conditional_unit_extra,
 )
+from .water_provides_to import drainage_entries
 
 # Water-distribution destinations each active surface (sfr > 0) must give when
 # its waterdist block is supplied; an omitted block takes surface-specific
@@ -504,6 +506,10 @@ DRAINAGE_COEFFICIENT_REQUIREMENT = (
 )
 
 
+# The buildings and water differ; see BldgsProperties and WaterProperties.
+_DRAINAGE = drainage_entries()
+
+
 class StorageDrainParams(DataModelBase):
     """Parameters for surface water storage drainage."""
 
@@ -516,7 +522,11 @@ class StorageDrainParams(DataModelBase):
             "Minimum storage capacity, kept for compatibility with the legacy "
             "tables. The model does not read it."
         ),
-        json_schema_extra={"unit": "kg m-2", "display_name": "Minimum Storage"},
+        json_schema_extra={
+            "unit": "kg m-2",
+            "display_name": "Minimum Storage",
+            "provides_to": nothing("only the legacy tables had a use for it"),
+        },
     )
     store_max: Optional[FlexibleRefValue(float)] = Field(
         ge=0,
@@ -526,7 +536,12 @@ class StorageDrainParams(DataModelBase):
             "the surface can hold. It is the default for store_cap. The model "
             "does not read this value directly."
         ),
-        json_schema_extra={"unit": "kg m-2", "display_name": "Maximum Storage"},
+        json_schema_extra={
+            "unit": "kg m-2",
+            "display_name": "Maximum Storage",
+            # It stands in for a capacity that is not given.
+            "provides_to": _DRAINAGE["store_max"],
+        },
     )
     store_cap: Optional[FlexibleRefValue(float)] = Field(
         ge=0,
@@ -546,6 +561,7 @@ class StorageDrainParams(DataModelBase):
         json_schema_extra={
             "unit": "kg m-2",
             "display_name": "Storage Capacity",
+            "provides_to": _DRAINAGE["store_cap"],
         },
     )
     drain_eq: FlexibleRefValue(int) = Field(
@@ -558,6 +574,7 @@ class StorageDrainParams(DataModelBase):
         json_schema_extra={
             "unit": None,
             "display_name": "Drainage Equation",
+            "provides_to": _DRAINAGE["drain_eq"],
         },
     )
     drain_coef_1: Optional[FlexibleRefValue(float)] = Field(
@@ -635,6 +652,7 @@ class StorageDrainParams(DataModelBase):
                 )
             ),
             "display_name": "Drainage Coefficient 1",
+            "provides_to": _DRAINAGE["drain_coef_1"],
         },
     )
     drain_coef_2: Optional[FlexibleRefValue(float)] = Field(
@@ -698,6 +716,7 @@ class StorageDrainParams(DataModelBase):
                 )
             ),
             "display_name": "Drainage Coefficient 2",
+            "provides_to": _DRAINAGE["drain_coef_2"],
         },
     )
 

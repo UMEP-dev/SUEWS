@@ -14,7 +14,7 @@ from pydantic import (
 from typing import Any, ClassVar, Optional, Literal, List, Union
 import pandas as pd
 import warnings
-from .provides_to import goes_into
+from .provides_to import demanded_for, goes_into
 from .read_when import (
     EVAPORATION,
     FRONTAL_AREA_INDEX,
@@ -28,12 +28,14 @@ from .read_when import (
     always,
     gt,
     is_in,
+    land_cover_sfr,
     never,
     not_in,
+    own_surface_present,
     read_when,
     surface_present,
 )
-from .value_use import ValueUse
+from .value_use import ValueUse, at_least
 
 
 from .type import (
@@ -372,6 +374,62 @@ def _thermal_layers_block(material_scheme: str, no_layers: str) -> dict:
             for name in ("k", "rho_cp")
         },
     }
+
+
+def _ground_layers_provide_to() -> dict:
+    """Return what takes the material layers of a land cover other than buildings.
+
+    EHC conducts through all five layers, and its implicit solution takes the
+    temperature of the deep soil from them. DyOHM takes the first layer; so does
+    the surface temperature that every other storage heat method reports, but at
+    fixed depths. The bridge asks for the layers without looking at the area.
+    """
+    thickness = [
+        goes_into("storage_heat.ehc", when=own_surface_present()),
+        goes_into("storage_heat.ehc.implicit", when=own_surface_present()),
+        goes_into(
+            "storage_heat.ohm.dynamic",
+            when=read_when([
+                is_in(STORAGE_HEAT, "dyohm", "stebbs"),
+                gt(land_cover_sfr("{surface}"), 0.0),
+            ]),
+        ),
+        demanded_for(
+            "input.site", when=read_when(is_in(STORAGE_HEAT, "ehc", "dyohm", "stebbs"))
+        ),
+    ]
+    material = [*thickness, goes_into("surface_temperature")]
+    return {"dz": thickness, "k": material, "rho_cp": material}
+
+
+def _building_layers_provide_to() -> dict:
+    """Return what takes the material layers of the building surface.
+
+    With SPARTACUS, the roofs and walls stand for it in EHC. Its lower boundary
+    is the indoor temperature, not the deep soil. STEBBS has layers of its own.
+    """
+    present = gt(land_cover_sfr("bldgs"), 0.0)
+    thickness = [
+        goes_into(
+            "storage_heat.ehc",
+            when=read_when([not_in(NET_RADIATION, *SPARTACUS_NET_RADIATION), present]),
+        ),
+        goes_into(
+            "storage_heat.ohm.dynamic",
+            when=read_when([is_in(STORAGE_HEAT, "dyohm", "dyohm_building"), present]),
+        ),
+        demanded_for(
+            "input.site",
+            when=read_when(is_in(STORAGE_HEAT, "ehc", "dyohm", "dyohm_building")),
+        ),
+    ]
+    material = [
+        *thickness,
+        goes_into(
+            "surface_temperature", when=read_when(not_in(STORAGE_HEAT, "stebbs"))
+        ),
+    ]
+    return {"dz": thickness, "k": material, "rho_cp": material}
 
 
 class ThermalLayers(DataModelBase):
@@ -873,7 +931,8 @@ class SurfaceProperties(DataModelBase):
             "surface inward"
         ),
         # Every surface but the buildings; BldgsProperties redefines it.
-        json_schema_extra=_thermal_layers_block("stebbs", "dyohm_building"),
+        json_schema_extra=_thermal_layers_block("stebbs", "dyohm_building")
+        | {"provides_to_fields": _ground_layers_provide_to()},
     )
     irrigation_fraction: Optional[FlexibleRefValue(float)] = Field(
         default=0.0,
@@ -1317,6 +1376,86 @@ class PavedProperties(
         return instance
 
 
+#: Area below which SPARTACUS takes a surface as absent (eps_fp in the kernel).
+_NO_AREA = 1e-12
+#: Tests for what SPARTACUS solves: buildings, trees, or neither (flat ground).
+_WITH_BUILDINGS = gt(land_cover_sfr("bldgs"), _NO_AREA)
+_WITH_TREES = gt([land_cover_sfr("evetr"), land_cover_sfr("dectr")], _NO_AREA)
+
+_SPARTACUS = is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION)
+_EHC = is_in(STORAGE_HEAT, "ehc")
+_BUILDINGS = gt(land_cover_sfr("bldgs"), 0.0)
+#: Condition: EHC solves the roofs and walls. It does so without buildings too, and
+#: their temperatures decide with the others when the iteration ends.
+_FACETS_CONDUCT = read_when(_SPARTACUS)
+#: The soil under the buildings is what the roofs and walls hold.
+_IN_SOIL_MOISTURE = goes_into(
+    "soil_moisture",
+    when=read_when([_EHC, _SPARTACUS, is_in(SNOW_USE, "disabled"), _BUILDINGS]),
+)
+#: The bridge asks for the water and the layers of roofs and walls in EHC.
+_DEMANDED_FOR_FACETS = demanded_for("input.site", when=read_when([_EHC, _SPARTACUS]))
+#: The bridge asks for the shape of the buildings in EHC and in SPARTACUS.
+_DEMANDED_FOR_LAYERS = demanded_for("input.site", when=read_when(_EHC, _SPARTACUS))
+#: The bridge switches direct albedo on from 0.5.
+_DIRECT_ALBEDO = at_least("sites.*.properties.spartacus.use_sw_direct_albedo", 0.5)
+
+
+def _spartacus_provides_to(*ways: dict | list[dict]) -> list[dict]:
+    """Return the entries of a value that SPARTACUS takes in one of these *ways*.
+
+    Without a way it takes the value whenever it runs. The bridge asks for the
+    value under SPARTACUS in any case.
+    """
+    if not ways:
+        return [goes_into("net_radiation.spartacus")]
+    return [
+        goes_into("net_radiation.spartacus", when=read_when(*ways)),
+        demanded_for("input.site", when=read_when(_SPARTACUS)),
+    ]
+
+
+def _facet_water_provides_to(evaporation_scheme: int) -> list[dict]:
+    """Return the entries of a water limit of a roof or wall.
+
+    Only its evaporation takes the limit, by one of the two schemes: Rutter (1) or
+    Shuttleworth (2).
+    """
+    return [
+        goes_into(
+            "evaporation",
+            when=read_when([
+                _EHC,
+                _SPARTACUS,
+                is_in(SNOW_USE, "disabled"),
+                _BUILDINGS,
+                is_in(EVAPORATION, evaporation_scheme),
+            ]),
+        ),
+        _DEMANDED_FOR_FACETS,
+    ]
+
+
+def _facet_layers_provide_to() -> dict:
+    """Return what takes the material layers of a roof or wall."""
+    capacity = [
+        goes_into("storage_heat.ehc", when=_FACETS_CONDUCT),
+        _DEMANDED_FOR_FACETS,
+    ]
+    # The starting profile is steady, so it does not depend on the heat capacity.
+    resistance = [
+        *capacity,
+        goes_into(
+            "storage_heat.ehc.implicit",
+            when=read_when([
+                _SPARTACUS,
+                is_in("model.physics.control_ehc_initial_profile", True),
+            ]),
+        ),
+    ]
+    return {"dz": resistance, "k": resistance, "rho_cp": capacity}
+
+
 class BuildingLayer(
     DataModelBase
 ):  # May need to move VWD for material layers here for referencing
@@ -1503,14 +1642,25 @@ class BuildingLayer(
         ge=0,
         le=1,
         description="Surface albedo",
-        json_schema_extra={"unit": "1", "display_name": "Albedo"},
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "Albedo",
+            "provides_to": _spartacus_provides_to(_WITH_BUILDINGS),
+        },
         default=0.1,
     )
     emis: FlexibleRefValue(float) = Field(
         ge=0,
         le=1,
         description="Surface emissivity",
-        json_schema_extra={"unit": "1", "display_name": "Emissivity"},
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "Emissivity",
+            "provides_to": [
+                *_spartacus_provides_to(_WITH_BUILDINGS),
+                goes_into("storage_heat.ehc.implicit", when=_FACETS_CONDUCT),
+            ],
+        },
         default=0.95,
     )
     thermal_layers: ThermalLayers = Field(
@@ -1520,7 +1670,10 @@ class BuildingLayer(
             "surface inward"
         ),
         # Facet conduction runs only under EHC (the facet itself needs SPARTACUS).
-        json_schema_extra={"read_when": read_when(is_in(STORAGE_HEAT, "ehc"))},
+        json_schema_extra={
+            "read_when": read_when(is_in(STORAGE_HEAT, "ehc")),
+            "provides_to_fields": _facet_layers_provide_to(),
+        },
     )
     state_limit: FlexibleRefValue(float) = Field(
         default=10.0,
@@ -1532,7 +1685,11 @@ class BuildingLayer(
             "value takes that of land_cover.bldgs, and the default applies only if "
             "the building has none either"
         ),
-        json_schema_extra={"unit": "kg m-2", "display_name": "State Limit"},
+        json_schema_extra={
+            "unit": "kg m-2",
+            "display_name": "State Limit",
+            "provides_to": _facet_water_provides_to(evaporation_scheme=1),
+        },
     )
     soil_store_capacity: Optional[FlexibleRefValue(float)] = Field(
         default=None,
@@ -1541,6 +1698,11 @@ class BuildingLayer(
             "unit": "kg m-2",
             "display_name": "Soil Store Capacity",
             "required_when": read_when(is_in(STORAGE_HEAT, "ehc")),
+            "provides_to": [
+                goes_into("surface_water.facets"),
+                _IN_SOIL_MOISTURE,
+                _DEMANDED_FOR_FACETS,
+            ],
         },
     )
     wet_threshold: FlexibleRefValue(float) = Field(
@@ -1555,6 +1717,7 @@ class BuildingLayer(
         json_schema_extra={
             "unit": "kg m-2",
             "display_name": "Wetness Threshold",
+            "provides_to": _facet_water_provides_to(evaporation_scheme=2),
         },
     )
     _facet_type: Literal["roof", "wall"] = PrivateAttr(default="roof")
@@ -1787,7 +1950,8 @@ class BldgsProperties(
         ),
         # The buildings' layers are read by DyOHM-building and not by STEBBS,
         # the reverse of the other surfaces.
-        json_schema_extra=_thermal_layers_block("dyohm_building", "stebbs"),
+        json_schema_extra=_thermal_layers_block("dyohm_building", "stebbs")
+        | {"provides_to_fields": _building_layers_provide_to()},
     )
     storage_drain_params: StorageDrainParams = Field(
         default_factory=StorageDrainParams,
@@ -1963,6 +2127,15 @@ class RoofLayer(BuildingLayer):
         json_schema_extra={
             "unit": "1",
             "display_name": "Roof Albedo Direct Multiplier",
+            "provides_to": [
+                goes_into(
+                    "net_radiation.spartacus",
+                    when=read_when([_DIRECT_ALBEDO, _WITH_BUILDINGS]),
+                ),
+                demanded_for(
+                    "input.site", when=read_when([_SPARTACUS, _DIRECT_ALBEDO])
+                ),
+            ],
         },
     )
 
@@ -1989,6 +2162,7 @@ class WallLayer(BuildingLayer):
         json_schema_extra={
             "unit": "1",
             "display_name": "Wall Specular Fraction",
+            "provides_to": _spartacus_provides_to(_WITH_BUILDINGS),
         },
     )
 
@@ -2001,6 +2175,31 @@ class WallLayer(BuildingLayer):
 DEFAULT_FACET_LAYER_COUNT = 3
 #: ``veg_ext`` value that takes the extinction coefficient from the leaf area index.
 VEG_EXT_FROM_LAI = -999.0
+
+
+def _building_shape_provides_to(*ways: dict | list[dict]) -> list[dict]:
+    """Return the entries of a value that gives the size of the roofs and walls.
+
+    SPARTACUS takes it in these *ways*, or whenever it runs. The areas that follow
+    from it weight the heat and the water of the roofs and walls.
+    """
+    return [
+        goes_into("net_radiation.spartacus", when=read_when(*ways) if ways else None),
+        goes_into("storage_heat.ehc", when=read_when([_SPARTACUS, _BUILDINGS])),
+        goes_into(
+            "storage_heat.ehc.implicit", when=read_when([_SPARTACUS, _BUILDINGS])
+        ),
+        goes_into("energy_balance", when=read_when([_EHC, _SPARTACUS, _BUILDINGS])),
+        goes_into("surface_water.facets"),
+        _IN_SOIL_MOISTURE,
+        _DEMANDED_FOR_LAYERS,
+    ]
+
+
+#: STEBBS finds the layers of its wall and roof in SPARTACUS by their height.
+_LAYERS_FOR_STEBBS = goes_into(
+    "stebbs.envelope.radiation", when=read_when(_SPARTACUS)
+)
 
 
 class VerticalLayers(DataModelBase):
@@ -2395,6 +2594,10 @@ class VerticalLayers(DataModelBase):
             "unit": "1",
             "display_name": "Number of Layers",
             "read_when": always(),
+            "provides_to": [
+                *_building_shape_provides_to(_WITH_BUILDINGS, _WITH_TREES),
+                _LAYERS_FOR_STEBBS,
+            ],
         },
         ge=1,
         le=15,  # SPARTACUS-Surface supports at most 15 vertical layers.
@@ -2412,7 +2615,13 @@ class VerticalLayers(DataModelBase):
         ),
         ge=5,
         le=5,
-        json_schema_extra={"unit": "1", "internal_only": True, "read_when": always()},
+        json_schema_extra={
+            "unit": "1",
+            "internal_only": True,
+            "read_when": always(),
+            # The kernel has its own constant and refuses another number.
+            "provides_to": [_DEMANDED_FOR_LAYERS],
+        },
     )
     height: FlexibleRefValue(List[float]) = Field(
         default=[0.0, 10.0, 20.0, 30.0],
@@ -2424,6 +2633,10 @@ class VerticalLayers(DataModelBase):
             "unit": "m",
             "display_name": "Layer Heights",
             "read_when": always(),
+            "provides_to": [
+                *_building_shape_provides_to(_WITH_BUILDINGS, _WITH_TREES),
+                _LAYERS_FOR_STEBBS,
+            ],
         },
     )
     veg_frac: FlexibleRefValue(List[float]) = Field(
@@ -2436,6 +2649,7 @@ class VerticalLayers(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Vegetation Fraction",
+            "provides_to": _spartacus_provides_to(_WITH_TREES),
         },
     )
     veg_scale: FlexibleRefValue(List[float]) = Field(
@@ -2444,7 +2658,11 @@ class VerticalLayers(DataModelBase):
             "Scaling factor for vegetation in each SPARTACUS vertical layer; "
             "length must be nlayer"
         ),
-        json_schema_extra={"unit": "1", "display_name": "Vegetation Scale"},
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "Vegetation Scale",
+            "provides_to": _spartacus_provides_to(_WITH_TREES),
+        },
     )
     veg_ext: FlexibleRefValue(List[float]) = Field(
         default=[VEG_EXT_FROM_LAI] * 3,
@@ -2455,6 +2673,7 @@ class VerticalLayers(DataModelBase):
         json_schema_extra={
             "unit": "m-1",
             "display_name": "Vegetation Extinction",
+            "provides_to": _spartacus_provides_to(_WITH_TREES),
         },
     )
     building_frac: FlexibleRefValue(List[float]) = Field(
@@ -2467,6 +2686,9 @@ class VerticalLayers(DataModelBase):
             "unit": "1",
             "display_name": "Building Fraction",
             "read_when": always(),
+            # Without buildings too: the radiation of the open ground is divided
+            # by what the lowest layer leaves open.
+            "provides_to": _building_shape_provides_to(),
         },
     )
     building_scale: FlexibleRefValue(List[float]) = Field(
@@ -2479,6 +2701,7 @@ class VerticalLayers(DataModelBase):
             "unit": "m",
             "display_name": "Building Scale",
             "read_when": always(),
+            "provides_to": _building_shape_provides_to(_WITH_BUILDINGS),
         },
     )
     roofs: List[RoofLayer] = Field(

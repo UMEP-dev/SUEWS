@@ -13,6 +13,7 @@ from ..._load import load_InitialCond_grid_df, load_SUEWS_nml_simple
 from ..._misc import path_insensitive
 from ...constants import SEC_PER_HOUR
 from ...data_model.core import SUEWSConfig
+from ...data_model.core.constraints import _field_bounds
 from ...data_model.core.field_names import bridge_columns
 from ...data_model.core.model import OutputControl
 from ...data_model.core.site import DectrProperties
@@ -322,15 +323,6 @@ def _configure_forcing_and_output(
     click.echo(
         f"  - Set output configuration: format={output_control.format}, freq={output_control.freq}s"
     )
-
-
-def _field_bounds(model, field_name: str) -> tuple[float | None, float | None]:
-    """Return the ``ge``/``le`` bounds declared on a data-model field."""
-    lower = upper = None
-    for item in model.model_fields[field_name].metadata:
-        lower = getattr(item, "ge", lower)
-        upper = getattr(item, "le", upper)
-    return lower, upper
 
 
 def _clamp_porosity_to_model_bounds(df_state) -> list[str]:

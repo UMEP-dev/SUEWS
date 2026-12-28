@@ -49,6 +49,7 @@ from .read_when import (
     not_in,
     read_when,
 )
+from .value_use import ValueUse, filled, started
 from ..._env import logger_supy
 from ...constants import C2K
 
@@ -733,6 +734,33 @@ class InitialStateVeg(SurfaceInitialState):
     model_config = ConfigDict(
         title="Vegetation Initial State",
         json_schema_extra={"not": {"required": ["wu"]}},
+    )
+
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (
+        *filled(
+            ".alb_id",
+            by="land_cover_kernels:initial_vegetation_albedo",
+            reads={
+                "lai_id": ".lai_id",
+                "lai_min": "sites.*.properties.land_cover.{name}.lai.lai_min",
+                "lai_max": "sites.*.properties.land_cover.{name}.lai.lai_max",
+                "alb_min": "sites.*.properties.land_cover.{name}.alb_min",
+                "alb_max": "sites.*.properties.land_cover.{name}.alb_max",
+            },
+            surface="{name}",
+            at="src/supy/data_model/core/config.py:set_default_vegetation_albedo",
+        ),
+        # The bridge reads the configuration before it takes the saved state.
+        ValueUse(
+            ".alb_id@parsed",
+            {"alb_id": ".alb_id@configured"},
+            needed=True,
+            at="src/suews_bridge/src/yaml_config.rs:require_numeric",
+        ),
+        started(
+            ".alb_id",
+            at="src/suews_bridge/src/sim.rs:apply_and_validate_checkpoint",
+        ),
     )
 
     tsfc: FlexibleRefValue(float) = _land_cover_tsfc_field()

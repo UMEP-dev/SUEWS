@@ -32,6 +32,7 @@ from .read_when import (
     read_when,
     surface_present,
 )
+from .value_use import ValueUse
 
 
 from .type import (
@@ -1211,6 +1212,9 @@ class NonVegetatedSurfaceProperties(SurfaceProperties):
         description="Surface albedo",
         json_schema_extra={"unit": "1", "display_name": "Albedo"},
         default=0.1,
+    )
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (
+        ValueUse("@highest_albedo", {"alb": ".alb"}),
     )
 
     def _to_df_state_items(self, grid_id: int) -> list[tuple[tuple[str, str], object]]:

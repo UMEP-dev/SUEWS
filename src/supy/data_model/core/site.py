@@ -116,6 +116,7 @@ from .read_when import (
     read_when,
     surface_present,
 )
+from .value_use import Each, ValueUse, at_least, at_most
 from ..._env import logger_supy
 from ...constants import C2K
 from .surface import (
@@ -942,6 +943,24 @@ def _irrigation_coefficient_extra(display_name: str) -> dict:
 
 
 class VegetatedSurfaceProperties(SurfaceProperties):
+    # The daily update moves the albedo with the leaf area, between these limits.
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (
+        ValueUse(
+            "@highest_albedo",
+            {
+                "start": "sites.*.initial_states.{name}.alb_id@start",
+                "lai_min": ".lai.lai_min",
+                "lai_max": ".lai.lai_max",
+                "alb_min": ".alb_min",
+                "alb_max": ".alb_max",
+            },
+            by="land_cover_kernels:highest_vegetation_albedo",
+            picks=True,
+            optional=("lai_min", "lai_max", "alb_min", "alb_max"),
+            at="src/suews/src/suews_phys_dailystate.f95:update_Veg",
+        ),
+    )
+
     alb_min: FlexibleRefValue(float) = Field(
         ge=0,
         le=1,
@@ -4210,6 +4229,18 @@ class StebbsProperties(DataModelBase):
         return cls(**params)
 
 
+#: Area below which SPARTACUS takes a surface as absent (eps_fp in the kernel).
+_NO_AREA = 1e-12
+#: Surfaces whose own albedo SPARTACUS gives to the ground.
+_OPEN_GROUND = ("paved", "grass", "bsoil", "water")
+#: Surfaces that leave no ground open; their mean albedo then serves for it.
+_COVERED_GROUND = ("bldgs", "evetr", "dectr")
+#: The bridge switches direct albedo on from 0.5.
+_DIRECT_ALBEDO = at_least(".use_sw_direct_albedo", 0.5)
+_HIGHEST_ALBEDO = "sites.*.properties.land_cover.{each}@highest_albedo"
+_SPARTACUS_KERNEL = "src/suews/src/suews_phys_spartacus.f95:{}"
+
+
 class SPARTACUSParams(DataModelBase):
     """SPARTACUS radiation model parameters.
 
@@ -4218,6 +4249,51 @@ class SPARTACUSParams(DataModelBase):
     """
 
     model_config = ConfigDict(title="SPARTACUS")
+
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (
+        ValueUse(
+            "@direct_albedo.{each}",
+            {"albedo": _HIGHEST_ALBEDO, "factor": ".ground_albedo_dir_mult_fact"},
+            by="land_cover_kernels:scaled_albedo",
+            each=_OPEN_GROUND,
+            when=read_when([_DIRECT_ALBEDO, gt(land_cover_sfr("{each}"), _NO_AREA)]),
+            needed=True,
+            at=_SPARTACUS_KERNEL.format("albedo_direct"),
+        ),
+        # One way for each covering surface: it is there, and no ground is open.
+        ValueUse(
+            "@mean_albedo",
+            {
+                "fractions": Each(
+                    land_cover_sfr("{each}"),
+                    _COVERED_GROUND,
+                    read_when(gt(land_cover_sfr("{each}"), _NO_AREA)),
+                ),
+                "values": Each(
+                    _HIGHEST_ALBEDO,
+                    _COVERED_GROUND,
+                    read_when(gt(land_cover_sfr("{each}"), _NO_AREA)),
+                ),
+            },
+            by="land_cover_kernels:area_mean",
+            when=read_when(*(
+                [
+                    _DIRECT_ALBEDO,
+                    *(at_most(land_cover_sfr(s), _NO_AREA) for s in _OPEN_GROUND),
+                    gt(land_cover_sfr(covering), _NO_AREA),
+                ]
+                for covering in _COVERED_GROUND
+            )),
+            at=_SPARTACUS_KERNEL.format("alb_no_tree_bldg"),
+        ),
+        ValueUse(
+            "@direct_albedo.mean",
+            {"albedo": "@mean_albedo", "factor": ".ground_albedo_dir_mult_fact"},
+            by="land_cover_kernels:scaled_albedo",
+            needed=True,
+            at=_SPARTACUS_KERNEL.format("albedo_direct"),
+        ),
+    )
 
     _SPARTACUS_INT_FIELDS: ClassVar[frozenset[str]] = frozenset({
         "n_stream_lw_urban",

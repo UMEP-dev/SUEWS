@@ -138,6 +138,36 @@ def initial_vegetation_albedo(
     return min(max(albedo, alb_min), alb_max)
 
 
+def highest_vegetation_albedo(
+    start: float,
+    lai_min: float | None,
+    lai_max: float | None,
+    alb_min: float | None,
+    alb_max: float | None,
+) -> str:
+    """Name the value that is the highest albedo a vegetated surface reaches.
+
+    The model changes the albedo with the leaf area, only where ``lai_max`` is
+    greater than ``lai_min``, and keeps it between ``alb_min`` and ``alb_max``.
+    Without usable limits the start counts.
+    """
+    if None in {lai_min, lai_max, alb_min, alb_max}:
+        return "start"
+    limit, value = ("alb_max", alb_max) if lai_max > lai_min else ("alb_min", alb_min)
+    return limit if value > start else "start"
+
+
+def area_mean(fractions: Mapping[str, float], values: Mapping[str, float]) -> float:
+    """Return the mean of *values*, each weighted with the area fraction it covers."""
+    total = sum(fractions.values())
+    return sum(fraction * values[name] for name, fraction in fractions.items()) / total
+
+
+def scaled_albedo(albedo: float, factor: float) -> float:
+    """Return the albedo for direct radiation."""
+    return albedo * factor
+
+
 def check_vegetation_albedo_range(
     *,
     site_name: str,

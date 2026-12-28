@@ -112,6 +112,37 @@ def test_scan_surface_handles_bare_and_ref_nulls():
     assert set(missing) == {"alb", "emis", "thermal_layers.dz", "thermal_layers.k"}
 
 
+_INCOMPLETE_K = [None, 1.1, 1.1, 1.1, 1.1]
+_THERMAL_PATHS = ["thermal_layers.dz", "thermal_layers.k", "thermal_layers.rho_cp"]
+
+
+@pytest.mark.parametrize(
+    ("storage_heat", "surface", "k", "reported", "deferred"),
+    [
+        ("observed", "paved", _INCOMPLETE_K, ["thermal_layers.k"], []),
+        ("ohm", "paved", _INCOMPLETE_K, ["thermal_layers.k"], []),
+        ("ohm", "paved", None, [], []),
+        ("ehc", "bldgs", _INCOMPLETE_K, _THERMAL_PATHS, []),
+        ("dyohm", "bldgs", _INCOMPLETE_K, [], _THERMAL_PATHS),
+        ("stebbs", "bldgs", _INCOMPLETE_K, [], []),
+        ("stebbs", "paved", _INCOMPLETE_K, _THERMAL_PATHS, []),
+        ("dyohm_building", "bldgs", _INCOMPLETE_K, [], _THERMAL_PATHS),
+        ("dyohm_building", "paved", _INCOMPLETE_K, [], []),
+        ("unknown", "bldgs", None, _THERMAL_PATHS, []),
+    ],
+)
+def test_scan_surface_thermal_layer_routing(
+    storage_heat, surface, k, reported, deferred
+):
+    """Preserve which check handles incomplete layers for each scheme and surface."""
+    layers = {"dz": [None, 0.15, 0.01, 0.01, 0.01], "k": {"value": k}, "rho_cp": None}
+    props = {"sfr": 1.0, "thermal_layers": layers}
+
+    result = scan_surface(props, surface, physics={"storage_heat": storage_heat})
+
+    assert result == (reported, deferred, [])
+
+
 def test_stebbs_radiation_sum_handles_null_refvalue():
     """RefValue dicts with None payloads return None cleanly instead of raising TypeError."""
     result = check_archetype_radiation_properties(

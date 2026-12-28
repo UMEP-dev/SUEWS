@@ -8,6 +8,7 @@ from ...core.type import (
     is_biogenic_co2_active,
     is_ohm_active_for_storage_heat,
     resolve_snow_use_code,
+    surface_thermal_layer_contract,
 )
 from ..applicability import (
     decide_rule_applicability,
@@ -159,34 +160,6 @@ _ABSENCE_JUDGED_ELSEWHERE: frozenset[str] = frozenset({
 })
 
 
-def _surface_thermal_layer_contract(
-    sh_code: int | None, surface_type: str
-) -> tuple[bool, bool]:
-    """Mirror ``SUEWSConfig._surface_thermal_layer_contract(sh_code, surface_type)``.
-
-    Returns ``(require_all, check_supplied_k_cp)``:
-    - ``(True, True)``: ``dz``, ``k``, and ``rho_cp`` are all required (EHC=5,
-      DyOHM=6, method 7 non-bldgs, method 8 bldgs, or unresolved).
-    - ``(False, False)``: ``thermal_layers`` is unused (method 7 bldgs,
-      method 8 non-bldgs).
-    - ``(False, True)``: ``dz`` is unused and ``k``/``rho_cp`` are optional
-      when absent/null, but explicitly supplied ``k``/``rho_cp`` arrays are
-      still consumed by diagnostic ``suews_update_tsurf_dyohm`` and validated.
-    """
-    if (
-        sh_code is None
-        or sh_code in (5, 6)
-        or (sh_code == 7 and surface_type != "bldgs")
-        or (sh_code == 8 and surface_type == "bldgs")
-    ):
-        return (True, True)
-    if (sh_code == 7 and surface_type == "bldgs") or (
-        sh_code == 8 and surface_type != "bldgs"
-    ):
-        return (False, False)
-    return (False, True)
-
-
 def _inactive_surface_skip_keys(
     physics: Mapping | None, surface_type: str
 ) -> frozenset[str]:
@@ -200,7 +173,7 @@ def _inactive_surface_skip_keys(
     sh_code = read_selector(physics, "storage_heat", 1)
     if not is_ohm_active_for_storage_heat(sh_code):
         skip.update(_OHM_SURFACE_FIELDS)
-    require_all_thermal, check_supplied_k_cp = _surface_thermal_layer_contract(
+    require_all_thermal, check_supplied_k_cp = surface_thermal_layer_contract(
         sh_code, surface_type
     )
     if not require_all_thermal and not check_supplied_k_cp:
@@ -322,7 +295,7 @@ def scan_surface(surface_props, surface_type, *, physics=None, soil_included=Tru
     owned, unknown = _surface_owners(
         physics, surface_type, surface_props, soil_included
     )
-    optional = physics is not None and _surface_thermal_layer_contract(
+    optional = physics is not None and surface_thermal_layer_contract(
         read_selector(physics, "storage_heat", 1), surface_type
     ) == (False, True)
 

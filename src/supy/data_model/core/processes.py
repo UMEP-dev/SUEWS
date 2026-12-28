@@ -294,6 +294,18 @@ _HEAT = (
         ("src/suews/src/suews_phys_lumps.f95:LUMPS_cal_QHQE",),
         ("stability", *_outputs("QHlumps", "QElumps")),
     ),
+    Process(
+        "storage_heat.ehc.envelope_layers",
+        "Layers of the roofs, the walls and the building slab from the envelope",
+        (
+            "src/supy/data_model/core/envelope_thermal_layers.py:_derive_facets",
+            "src/supy/data_model/core/envelope_thermal_layers.py:_derive_slab",
+            "src/supy/data_model/validation/rules/envelope_kernels.py:five_sublayers",
+            "src/supy/data_model/validation/rules/envelope_kernels.py:building_slab",
+        ),
+        ("storage_heat.ehc",),
+        read_when(_EHC),
+    ),
 )
 
 _PEOPLE = (
@@ -655,6 +667,7 @@ _BUILDINGS = (
         (
             "src/suews/src/suews_phys_stebbs.f95:stebbsonlinecouple",
             "src/suews/src/suews_phys_stebbs.f95:suewsstebbscouple",
+            "src/suews/src/suews_phys_stebbs.f95:tstep",
         ),
         ("storage_heat", "anthropogenic_heat", "net_radiation"),
         _STEBBS,
@@ -667,6 +680,8 @@ _BUILDINGS = (
             "stebbs.envelope.radiation",
             "stebbs.envelope.conduction",
             "stebbs.envelope.convection",
+            "stebbs.services.ventilation",
+            "stebbs",
         ),
         _STEBBS,
     ),
@@ -753,6 +768,7 @@ _BUILDINGS = (
         (
             "src/suews/src/suews_phys_stebbs.f95:tstep",
             "src/suews/src/suews_phys_stebbs.f95:ventilationHeatTransfer",
+            "src/suews/src/suews_phys_stebbs.f95:gen_building",
         ),
         ("stebbs",),
         _STEBBS,
@@ -764,8 +780,28 @@ _BUILDINGS = (
             "src/suews/src/suews_phys_stebbs.f95:tstep",
             "src/suews/src/suews_phys_stebbs.f95:waterUseEnergyLossToDrains",
             "src/suews/src/suews_phys_stebbs.f95:cal_mainsWaterTemperature",
+            "src/suews/src/suews_phys_stebbs.f95:timeStepCalculation",
+            "src/suews/src/suews_phys_stebbs.f95:gen_building",
         ),
         ("stebbs",),
+        _STEBBS,
+    ),
+    Process(
+        "stebbs.start.temperatures",
+        "Temperatures of the building and of its hot water at the start",
+        (
+            "src/suews/src/suews_phys_stebbs.f95:gen_building",
+            "src/suews/src/suews_phys_stebbs.f95:stebbsonlinecouple",
+            "src/suews_bridge/src/yaml_config.rs:apply_state_overrides",
+        ),
+        (
+            "stebbs.envelope.radiation",
+            "stebbs.envelope.conduction",
+            "stebbs.envelope.convection",
+            "stebbs.services.heating_cooling",
+            "stebbs.services.ventilation",
+            "stebbs.services.hot_water",
+        ),
         _STEBBS,
     ),
 )

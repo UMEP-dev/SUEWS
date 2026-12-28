@@ -12,11 +12,14 @@ from typing import Annotated, Any, Optional
 
 from pydantic import ConfigDict, Field, field_validator
 
+from .provides_to import goes_into, nothing
 from .read_when import (
     NET_RADIATION,
     SPARTACUS_NET_RADIATION,
     STORAGE_HEAT,
+    gt,
     is_in,
+    land_cover_sfr,
     never,
     read_when,
 )
@@ -104,6 +107,7 @@ class EnvelopeLayer(EnvelopeMaterial):
             "unit": None,
             "display_name": "Insulation Layer",
             "read_when": never(),
+            "provides_to": nothing("only checked: at most one layer of an element"),
         },
     )
 
@@ -114,6 +118,38 @@ def _by_height_read() -> dict[str, Any]:
         is_in(STORAGE_HEAT, "ehc"),
         is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION),
     ])
+
+
+#: Why nothing takes the elements that only stand in the block.
+_NO_SCHEME_YET = "no scheme reads this element of the envelope yet"
+
+
+def _whole_element() -> list[dict[str, Any]]:
+    """Return what takes the layers of the wall and of the roof.
+
+    With SPARTACUS each roof and wall gets them, unless the list by height gives
+    others. Without it they make up the slab of the building, if there is one and
+    both elements are given; a read condition cannot ask what a list holds.
+    """
+    return [
+        goes_into(
+            "storage_heat.ehc.envelope_layers",
+            when=read_when(
+                is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION),
+                gt(land_cover_sfr("bldgs"), 0.0),
+            ),
+        )
+    ]
+
+
+def _element_by_height() -> list[dict[str, Any]]:
+    """Return what takes a list by height: roofs and walls that SPARTACUS tells apart."""
+    return [
+        goes_into(
+            "storage_heat.ehc.envelope_layers",
+            when=read_when(is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION)),
+        )
+    ]
 
 
 #: The layers of one element, from outside to inside.
@@ -140,6 +176,7 @@ class BuildingEnvelope(DataModelBase):
             "display_name": "Wall Layers",
             "read_when": read_when(is_in(STORAGE_HEAT, "ehc")),
             "required_when": never(),  # other blocks can give the layers
+            "provides_to": _whole_element(),
         },
     )
     roof: Optional[ElementLayers] = Field(
@@ -149,22 +186,32 @@ class BuildingEnvelope(DataModelBase):
             "display_name": "Roof Layers",
             "read_when": read_when(is_in(STORAGE_HEAT, "ehc")),
             "required_when": never(),  # other blocks can give the layers
+            "provides_to": _whole_element(),
         },
     )
     window: Optional[ElementLayers] = Field(
         default=None,
         description="Layers of the windows, from outside to inside",
-        json_schema_extra={"display_name": "Window Layers"},
+        json_schema_extra={
+            "display_name": "Window Layers",
+            "provides_to": nothing(_NO_SCHEME_YET),
+        },
     )
     ground_floor: Optional[ElementLayers] = Field(
         default=None,
         description="Layers of the ground floor, from the ground to the room above",
-        json_schema_extra={"display_name": "Ground Floor Layers"},
+        json_schema_extra={
+            "display_name": "Ground Floor Layers",
+            "provides_to": nothing(_NO_SCHEME_YET),
+        },
     )
     internal_mass: Optional[EnvelopeMaterial] = Field(
         default=None,
         description="Material of the internal mass",
-        json_schema_extra={"display_name": "Internal Mass Material"},
+        json_schema_extra={
+            "display_name": "Internal Mass Material",
+            "provides_to": nothing(_NO_SCHEME_YET),
+        },
     )
     wall_by_height: Optional[list[ElementLayers]] = Field(
         default=None,
@@ -176,6 +223,7 @@ class BuildingEnvelope(DataModelBase):
             "display_name": "Wall Layers by Height",
             "read_when": _by_height_read(),
             "required_when": never(),  # vertical_layers can give the layers
+            "provides_to": _element_by_height(),
         },
     )
     roof_by_height: Optional[list[ElementLayers]] = Field(
@@ -188,6 +236,7 @@ class BuildingEnvelope(DataModelBase):
             "display_name": "Roof Layers by Height",
             "read_when": _by_height_read(),
             "required_when": never(),  # vertical_layers can give the layers
+            "provides_to": _element_by_height(),
         },
     )
 

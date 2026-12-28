@@ -1079,12 +1079,8 @@ def _walk_model_node(
             # cleared on load; exclude consistently on both capture routes.
             continue
         if name == "alb_id":
-            derived = getattr(node, "_derived_alb_id", None)
-            if (
-                isinstance(derived, tuple)
-                and len(derived) == 2
-                and _same_physical_value(child, derived[0])
-            ):
+            derived = node._filled_alb_id()
+            if derived is not None:
                 if (
                     isinstance(child, RefValue)
                     and child.ref is not None

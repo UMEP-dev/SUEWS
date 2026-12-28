@@ -166,6 +166,8 @@ class SurfaceInitialState(DataModelBase):
     _ehc_validation_active: bool = PrivateAttr(default=True)
     _ehc_requires_spartacus: bool = PrivateAttr(default=False)
     _parent_config_ref: _WeakConfigRef | None = PrivateAttr(default=None)
+    #: The starting albedo that was filled in, and whether the file gave a null
+    #: for it. Read it through ``_filled_alb_id``.
     _derived_alb_id: tuple[float, bool] | None = PrivateAttr(default=None)
 
     ref: Optional[Reference] = None
@@ -823,6 +825,42 @@ class InitialStateVeg(SurfaceInitialState):
         if name == "sdd_id" and isinstance(value, RefValue):
             value._bind_reject_bool("sdd_id")
         super().__setattr__(name, value)
+
+    def _filled_alb_id(self) -> tuple[float, bool] | None:
+        """Return the record of a filled-in ``alb_id``, or None if the user wrote it.
+
+        Assigning ``alb_id`` drops the record. A value written into its
+        ``RefValue`` wrapper does not reach this object, so the wrapper is asked.
+        """
+        record = self._derived_alb_id
+        if record is None:
+            return None
+        current = self.alb_id
+        if isinstance(current, RefValue):
+            if not current._filled_in:
+                return None
+            current = current.value
+        # The identity covers a NaN, which equals nothing.
+        return record if current is record[0] or current == record[0] else None
+
+    def _fill_alb_id(self, value: float | None) -> None:
+        """Fill in ``alb_id`` and record that the user did not write it.
+
+        Which fields were given, and the ``ref`` of the entry, stay as they are.
+        With None the entry goes back to having no value.
+        """
+        was_set = "alb_id" in self.__pydantic_fields_set__
+        previous = self.alb_id
+        filled = value
+        if isinstance(previous, RefValue) and previous.ref is not None:
+            # A new wrapper: a shallow copy of the model may share this one.
+            filled = RefValue(value=value, ref=previous.ref)
+            filled._filled_in = True
+        self.alb_id = filled
+        if not was_set:
+            self.__pydantic_fields_set__.discard("alb_id")
+        if value is not None:
+            self._derived_alb_id = (value, was_set)
 
     def _get_alb_id_value(self) -> float:
         """Return a usable albedo value, falling back to a legacy default."""

@@ -1434,6 +1434,37 @@ def _facet_state_fields() -> dict:
 _SNOW_STATES = ("snowfrac", "snowpack", "icefrac", "snowwater", "snowdens")
 
 
+def _facet_provides_to() -> dict:
+    """Return what takes a roof or wall initial state, by field, within the list.
+
+    The water balance of the roofs and walls runs only for buildings, and not with
+    snow. The bridge asks for both stores wherever EHC and SPARTACUS run together.
+    """
+    asked = demanded_for(
+        "input.starting_values",
+        when=read_when([
+            is_in(STORAGE_HEAT, "ehc"),
+            is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION),
+        ]),
+    )
+    wetness = goes_into(
+        "evaporation",
+        when=read_when([
+            is_in(STORAGE_HEAT, "ehc"),
+            is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION),
+            is_in(SNOW_USE, "disabled"),
+            gt(land_cover_sfr("bldgs"), 0.0),
+        ]),
+    )
+    return {
+        "soilstore": [goes_into("surface_water.facets"), asked],
+        "state": [goes_into("surface_water.facets"), wetness, asked],
+        **dict.fromkeys(
+            _SNOW_STATES, nothing("roofs and walls hold no snow of their own")
+        ),
+    }
+
+
 def _snow_cover_provides_to(surface: str) -> list[dict]:
     """Return what takes the part of *surface* that snow covers at the start.
 
@@ -1587,9 +1618,7 @@ class InitialStates(DataModelBase):
             "display_name": "Roofs",
             "read_when": _facet_states_read_when(),
             "read_when_fields": _facet_state_fields(),
-            "provides_to_fields": dict.fromkeys(
-                _SNOW_STATES, nothing("roofs and walls hold no snow of their own")
-            ),
+            "provides_to_fields": _facet_provides_to(),
         },
     )
     walls: Optional[List[SurfaceInitialState]] = Field(
@@ -1612,9 +1641,7 @@ class InitialStates(DataModelBase):
             "display_name": "Walls",
             "read_when": _facet_states_read_when(),
             "read_when_fields": _facet_state_fields(),
-            "provides_to_fields": dict.fromkeys(
-                _SNOW_STATES, nothing("roofs and walls hold no snow of their own")
-            ),
+            "provides_to_fields": _facet_provides_to(),
         },
     )
 

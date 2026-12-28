@@ -62,6 +62,7 @@ from .profile import (
     normalise_hourly_profile_mapping,
     normalise_ten_minute_profile_mapping,
 )
+from .provides_to import goes_into
 from .human_activity import (
     AnthropogenicEmissions,
     AnthropogenicHeat,
@@ -1360,17 +1361,26 @@ class SUEWSConfig(DataModelBase):
     name: str = Field(
         default="sample config",
         description="Name of the SUEWS configuration",
-        json_schema_extra={"display_name": "Configuration Name"},
+        json_schema_extra={
+            "display_name": "Configuration Name",
+            "provides_to": [goes_into("input.configuration")],
+        },
     )
     schema_version: Optional[str] = Field(
         default=None,
         description="Configuration schema version (for example, '2025.12'). Only changes when configuration structure changes.",
-        json_schema_extra={"display_name": "Schema Version"},
+        json_schema_extra={
+            "display_name": "Schema Version",
+            "provides_to": [goes_into("input.configuration")],
+        },
     )
     description: str = Field(
         default="this is a sample config for testing purposes ONLY - values are not realistic",
         description="Description of this SUEWS configuration",
-        json_schema_extra={"display_name": "Configuration Description"},
+        json_schema_extra={
+            "display_name": "Configuration Description",
+            "provides_to": [goes_into("input.configuration")],
+        },
     )
     strict_initial_state_bounds: bool = Field(
         default=True,
@@ -1381,7 +1391,10 @@ class SUEWSConfig(DataModelBase):
             "initial conditions the legacy Fortran never enforced; relaxing the "
             "check then logs a warning instead of failing validation."
         ),
-        json_schema_extra={"display_name": "Strict Initial-State Bounds"},
+        json_schema_extra={
+            "display_name": "Strict Initial-State Bounds",
+            "provides_to": [goes_into("input.configuration")],
+        },
     )
     model: Model = Field(
         default_factory=Model,

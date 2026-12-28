@@ -145,7 +145,10 @@ _READING = (
     Process(
         "output_files",
         "Choosing and writing the output files",
-        ("src/supy/_save.py:save_df_output",),
+        (
+            "src/supy/_save.py:save_df_output",
+            "src/supy/_save.py:relabel_output_timestamps",
+        ),
         (),
     ),
     Process(
@@ -160,7 +163,10 @@ _SKY_AND_RADIATION = (
     Process(
         "local_time",
         "Local time, daylight saving and the type of day",
-        ("src/suews/src/suews_util_time.f95:SUEWS_cal_DLS",),
+        (
+            "src/suews/src/suews_util_time.f95:SUEWS_cal_DLS",
+            "src/suews/src/suews_util_time.f95:SUEWS_cal_local_standard_timer",
+        ),
         ("sun_position", "anthropogenic_heat", "water_use.modelled", "stebbs"),
     ),
     Process(
@@ -310,21 +316,21 @@ _PEOPLE = (
         "anthropogenic_heat.l11",
         "Heat that rises as the air gets colder (L11)",
         ("src/suews/src/suews_phys_anthro.f95:AnthropogenicEmissions",),
-        ("anthropogenic_heat",),
+        ("anthropogenic_heat", "anthropogenic_co2"),
         read_when(is_in(EMISSIONS, *emissions_heat(1, 4))),
     ),
     Process(
         "anthropogenic_heat.j11",
         "Heat from the population and the degree days (J11)",
         ("src/suews/src/suews_phys_anthro.f95:AnthropogenicEmissions",),
-        ("anthropogenic_heat",),
+        ("anthropogenic_heat", "anthropogenic_co2"),
         read_when(is_in(EMISSIONS, *emissions_heat(2, 5))),
     ),
     Process(
         "anthropogenic_heat.l11_updated",
         "Heat that rises as the air gets colder or warmer (updated L11)",
         ("src/suews/src/suews_phys_anthro.f95:AnthropogenicEmissions",),
-        ("anthropogenic_heat",),
+        ("anthropogenic_heat", "anthropogenic_co2"),
         read_when(is_in(EMISSIONS, *emissions_heat(3, 6))),
     ),
     Process(
@@ -376,6 +382,7 @@ _WATER = (
         (
             "src/suews/src/suews_phys_waterdist.f95:ReDistributeWater",
             "src/suews/src/suews_phys_waterdist.f95:cal_waterdist_infiltration_first",
+            "src/suews/src/suews_phys_waterdist.f95:updateFlood",
         ),
         ("surface_water", "soil_moisture", *_outputs("RO")),
     ),

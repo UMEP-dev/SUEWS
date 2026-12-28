@@ -137,6 +137,7 @@ from .human_activity import (
     AnthropogenicEmissions,
     IrrigationParams,
     _IRRIGATION_MODELLED_CONTEXT,
+    _SOME_DAY_ON,
     _hourly_profile_from_df_state_inactive_aware,
     _hourly_profile_to_df_state_cols,
     _modelled_irrigation_read_when,
@@ -170,7 +171,19 @@ class Conductance(DataModelBase):
         json_schema_extra={
             "required_when": read_when(
                 *(gt(land_cover_sfr(name), 0.0) for name in ("evetr", "dectr", "grass"))
-            )
+            ),
+            # Without vegetation the conductance keeps its least value, whatever these are.
+            "provides_to": [
+                goes_into(
+                    "surface_conductance",
+                    when=read_when(
+                        *(
+                            gt(land_cover_sfr(name), 0.0)
+                            for name in ("evetr", "dectr", "grass")
+                        )
+                    ),
+                )
+            ],
         },
     )
 
@@ -4752,22 +4765,44 @@ class SoilObservationConfig(DataModelBase):
     layer_depth: FlexibleRefValue(float) = Field(
         gt=0,
         description="Thickness of the represented soil layer",
-        json_schema_extra={"unit": "m"},
+        json_schema_extra={
+            "unit": "m",
+            "provides_to": [goes_into("soil_moisture.observed")],
+        },
     )
     layer_top: FlexibleRefValue(float) = Field(
         default=0.0, ge=0,
         description="Upper layer boundary below local ground, positive downwards",
-        json_schema_extra={"unit": "m"},
+        json_schema_extra={
+            "unit": "m",
+            "provides_to": [goes_into("soil_moisture.observed")],
+        },
     )
     bulk_density: Optional[FlexibleRefValue(float)] = Field(
         default=None, gt=0,
         description="Dry fine-earth bulk density, used only for source conversion",
-        json_schema_extra={"unit": "kg m-3", "required_when": never()},
+        json_schema_extra={
+            "unit": "kg m-3",
+            "required_when": never(),
+            "provides_to": nothing(
+                "a record of how the observation was converted; only the function "
+                "that converts one takes it, as an argument"
+            ),
+        },
     )
     soil_not_rocks: FlexibleRefValue(float) = Field(
         default=1.0, gt=0, le=1,
         description="Fine-earth volume divided by total layer volume",
-        json_schema_extra={"unit": "1"},
+        json_schema_extra={
+            "unit": "1",
+            # A record like the density, but the check of the observation wants it.
+            "provides_to": [
+                demanded_for(
+                    "input.configuration",
+                    when=read_when(is_in(SOIL_MOISTURE, "observed")),
+                )
+            ],
+        },
     )
     ref: Optional[Reference] = None
 
@@ -4979,6 +5014,11 @@ class SoilObservationConfig(DataModelBase):
         return cls(**params) if params else None
 
 
+# LUMPS keeps a store of rain with these, but starts it anew in each step and uses it
+# in none of its results (``suews_phys_lumps.f95``).
+_LUMPS_RAIN = [demanded_for("input.site")]
+
+
 class LUMPSParams(DataModelBase):
     """LUMPS model parameters for surface moisture."""
 
@@ -4989,28 +5029,44 @@ class LUMPSParams(DataModelBase):
         le=1,
         default=0.25,
         description="Rain water coverage fraction",
-        json_schema_extra={"unit": "1", "display_name": "Raincover"},
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "Raincover",
+            "provides_to": _LUMPS_RAIN,
+        },
     )
     rainmaxres: FlexibleRefValue(float) = Field(
         ge=0,
         le=20,
         default=0.25,
         description="Maximum rain water storage",
-        json_schema_extra={"unit": "kg m-2", "display_name": "Rainmaxres"},
+        json_schema_extra={
+            "unit": "kg m-2",
+            "display_name": "Rainmaxres",
+            "provides_to": _LUMPS_RAIN,
+        },
     )
     drainrt: FlexibleRefValue(float) = Field(
         ge=0,
         le=1,
         default=0.25,
         description="Drainage rate coefficient",
-        json_schema_extra={"unit": "1", "display_name": "Drainrt"},
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "Drainrt",
+            "provides_to": _LUMPS_RAIN,
+        },
     )
     veg_type: FlexibleRefValue(int) = Field(
         ge=1,
         le=2,
         default=1,
         description="Vegetation type selection",
-        json_schema_extra={"unit": None, "display_name": "Veg Type"},
+        json_schema_extra={
+            "unit": None,
+            "display_name": "Veg Type",
+            "provides_to": [goes_into("lumps")],
+        },
     )
 
     ref: Optional[Reference] = None
@@ -5082,6 +5138,37 @@ def _rsl_may_run_read_when() -> dict:
     )
 
 
+def _land_present_read_when(*also: dict) -> dict:
+    """Condition: some surface other than water is there, and all tests in *also* hold."""
+    return read_when(
+        *([gt(land_cover_sfr(s), 0.0), *also] for s in NON_WATER_SURFACES)
+    )
+
+
+def _timezone_provides_to() -> list[dict]:
+    """Return what takes the time zone, by the clocks of the forcing and the output.
+
+    With forcing in UTC the local clock is set from it, and the position of the sun
+    then needs no offset; with forcing in local time it is the other way round. BEERS
+    takes the offset itself in both cases. The output takes it to change clocks.
+    """
+    forcing = "model.control.forcing.timestamp_reference"
+    output = "model.control.output.timestamp_reference"
+    utc, local = is_in(forcing, "utc"), is_in(forcing, "local_standard_time")
+    return [
+        goes_into("local_time", when=read_when(utc)),
+        goes_into("sun_position", when=read_when(local)),
+        goes_into("beers"),
+        goes_into(
+            "output_files",
+            when=read_when(
+                [utc, is_in(output, "local_standard_time", "daylight")],
+                [local, is_in(output, "utc")],
+            ),
+        ),
+    ]
+
+
 # The site air temperatures left ``stebbs`` at 2026.6.dev32 (#2932); their
 # df_state columns keep the names they had there.
 _SITE_BRIDGE_COLUMNS: dict[str, str] = {
@@ -5109,31 +5196,70 @@ class SiteProperties(DataModelBase):
         ge=-90,
         le=90,
         description="Latitude of the site in degrees",
-        json_schema_extra={"unit": "degree", "display_name": "Latitude"},
+        json_schema_extra={
+            "unit": "degree",
+            "display_name": "Latitude",
+            "provides_to": [
+                goes_into("sun_position"),
+                goes_into("beers"),
+                goes_into("leaf_area.growth"),
+                # The hemisphere of the irrigation season and of the coldest day.
+                goes_into("water_use.modelled", when=_SOME_DAY_ON),
+                goes_into("storage_heat.ehc.implicit"),
+            ],
+        },
         default=None,
     )
     lng: Optional[FlexibleRefValue(float)] = Field(
         ge=-180,
         le=180,
         description="Longitude of the site in degrees",
-        json_schema_extra={"unit": "degree", "display_name": "Longitude"},
+        json_schema_extra={
+            "unit": "degree",
+            "display_name": "Longitude",
+            "provides_to": [goes_into("sun_position"), goes_into("beers")],
+        },
         default=None,
     )
     alt: Optional[FlexibleRefValue(float)] = Field(
         ge=0,
         description="Altitude of the site above sea level",
-        json_schema_extra={"unit": "m", "display_name": "Altitude"},
+        json_schema_extra={
+            "unit": "m",
+            "display_name": "Altitude",
+            "provides_to": [goes_into("sun_position"), goes_into("beers")],
+        },
         default=None,
     )
     timezone: Optional[FlexibleRefValue(Union[TimezoneOffset, float])] = Field(
         description="Fixed time zone offset from UTC in hours (e.g. 0 for UK/GMT, 1 for France/CET). This is a standard-time offset that does not change with daylight saving. Forcing data timestamps must use this same fixed offset year-round.",
-        json_schema_extra={"unit": "h", "display_name": "Time zone (UTC offset)"},
+        json_schema_extra={
+            "unit": "h",
+            "display_name": "Time zone (UTC offset)",
+            "provides_to": _timezone_provides_to(),
+        },
         default=None,
     )
     surfacearea: Optional[FlexibleRefValue(float)] = Field(
         ge=1,
         description="Total surface area of the site, at least 1 m2",
-        json_schema_extra={"unit": "m2", "display_name": "Surface area"},
+        json_schema_extra={
+            "unit": "m2",
+            "display_name": "Surface area",
+            "provides_to": [
+                goes_into("soil_moisture.exchange"),
+                goes_into(
+                    "frontal_area_index",
+                    when=read_when([
+                        is_in(FRONTAL_AREA_INDEX, "modelled"),
+                        gt(land_cover_sfr("bldgs"), 0.0),
+                    ]),
+                ),
+                goes_into("roughness_sublayer.canopy"),
+                goes_into("anthropogenic_co2"),
+                demanded_for("input.site"),
+            ],
+        },
         default=None,
     )
     z: Optional[FlexibleRefValue(float)] = Field(
@@ -5142,6 +5268,14 @@ class SiteProperties(DataModelBase):
         json_schema_extra={
             "unit": "m",
             "display_name": "Forcing height",
+            "provides_to": [
+                goes_into("stability"),
+                goes_into("aerodynamic_resistance"),
+                goes_into("roughness_sublayer"),
+                goes_into("roughness_sublayer.canopy"),
+                # The wind at the buildings in the first step.
+                goes_into("stebbs.envelope.convection"),
+            ],
         },
         default=None,
     )
@@ -5152,6 +5286,24 @@ class SiteProperties(DataModelBase):
             "unit": "m",
             "display_name": "Z0M In - Momentum roughness length",
             "read_when": _roughness_in_read_when(),
+            "provides_to": [
+                goes_into(
+                    "roughness_length_momentum",
+                    when=read_when(is_in(ROUGHNESS_LENGTH_MOMENTUM, "fixed")),
+                ),
+                # Stands in for a calculated length of zero, which only MacDonald gives,
+                # where buildings and trees cover the whole site.
+                goes_into(
+                    "roughness_sublayer",
+                    when=read_when([
+                        is_in(ROUGHNESS_LENGTH_MOMENTUM, "macdonald"),
+                        not_in(ROUGHNESS_SUBLAYER, "hf08"),
+                    ]),
+                ),
+                demanded_for(
+                    "input.site", when=read_when(not_in(ROUGHNESS_SUBLAYER, "hf08"))
+                ),
+            ],
         },
         default=None,
     )
@@ -5162,6 +5314,16 @@ class SiteProperties(DataModelBase):
             "unit": "m",
             "display_name": "Zdm In - Zero-plane displacement height",
             "read_when": _roughness_in_read_when(),
+            "provides_to": [
+                goes_into(
+                    "roughness_length_momentum",
+                    when=read_when(is_in(ROUGHNESS_LENGTH_MOMENTUM, "fixed")),
+                ),
+                # Would stand in for a calculated height below zero, which no method gives.
+                demanded_for(
+                    "input.site", when=read_when(not_in(ROUGHNESS_SUBLAYER, "hf08"))
+                ),
+            ],
         },
         default=None,
     )
@@ -5175,6 +5337,7 @@ class SiteProperties(DataModelBase):
             "read_when": read_when(
                 *(gt(land_cover_sfr(s), 0.0) for s in NON_WATER_SURFACES)
             ),
+            "provides_to": [goes_into("water_routing", when=_land_present_read_when())],
         },
         default=None,
     )
@@ -5192,6 +5355,14 @@ class SiteProperties(DataModelBase):
                     for s in NON_WATER_SURFACES
                 )
             ),
+            "provides_to": [
+                goes_into(
+                    "water_routing",
+                    when=_land_present_read_when(
+                        gt(land_cover_sfr("water"), f32(1e-7))
+                    ),
+                ),
+            ],
         },
         default=None,
     )
@@ -5270,6 +5441,7 @@ class SiteProperties(DataModelBase):
             "unit": "1",
             "display_name": "N Buildings",
             "read_when": _rsl_may_run_read_when(),
+            "provides_to": [goes_into("roughness_sublayer.canopy")],
         },
     )
 
@@ -5280,6 +5452,7 @@ class SiteProperties(DataModelBase):
             "unit": "m",
             "display_name": "H Std",
             "read_when": _rsl_may_run_read_when(),
+            "provides_to": [goes_into("roughness_sublayer.canopy")],
         },
     )
 
@@ -5295,6 +5468,13 @@ class SiteProperties(DataModelBase):
                 is_in(STEBBS_ENABLED, True),
                 not_in(STORAGE_HEAT, "ohm", "dyohm_building"),
             ),
+            "provides_to": [
+                # The temperature deep in the ground and of the mains water.
+                goes_into("surface_temperature"),
+                goes_into("stebbs.envelope.conduction"),
+                goes_into("stebbs.services.hot_water"),
+                goes_into("storage_heat.ehc.implicit"),
+            ],
         },
     )
     temperature_air_month_mean_diffmax: Optional[FlexibleRefValue(float)] = Field(
@@ -5304,6 +5484,10 @@ class SiteProperties(DataModelBase):
             "unit": "degC",
             "display_name": "Maximum difference in monthly outdoor air temperature",
             "read_when": _stebbs_or_implicit_ehc_read_when(),
+            "provides_to": [
+                goes_into("stebbs.services.hot_water"),
+                goes_into("storage_heat.ehc.implicit"),
+            ],
         },
         gt=0.0,
     )
@@ -5317,6 +5501,12 @@ class SiteProperties(DataModelBase):
             "read_when": read_when(
                 is_in(STORAGE_HEAT, "dyohm", "dyohm_building")
             ),
+            "provides_to": [
+                goes_into(
+                    "storage_heat.ohm.dynamic",
+                    when=read_when(is_in(STORAGE_HEAT, "dyohm", "dyohm_building")),
+                ),
+            ],
         },
         ge=0,
     )
@@ -6275,10 +6465,22 @@ class Site(DataModelBase):
 
     model_config = ConfigDict(title="Site Configuration", validate_assignment=True)
 
-    name: str = Field(description="Name of the site", default="test site")
+    name: str = Field(
+        description="Name of the site",
+        default="test site",
+        json_schema_extra={
+            "provides_to": [goes_into("output_files")],
+        },
+    )
     gridiv: int = Field(
         description="Grid ID for identifying this site in multi-site simulations",
         default=1,
+        json_schema_extra={
+            "provides_to": [
+                goes_into("output_files"),
+                demanded_for("input.site"),
+            ],
+        },
     )
     properties: SiteProperties = Field(
         default_factory=SiteProperties,

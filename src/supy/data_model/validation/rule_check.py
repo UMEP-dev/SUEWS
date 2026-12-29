@@ -30,7 +30,12 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import yaml
 
-from ..core.physics_written import WRITTEN_FORMS, describe_options, option_text
+from ..core.physics_written import (
+    PHYSICS_FAMILIES,
+    WRITTEN_FORMS,
+    describe_options,
+    option_text,
+)
 from ..core.read_when import NON_WATER_SURFACES, is_in, read_when
 from .catalogue.graph_findings import _of_field, _short
 from .expectations import _needed, _rests_on, _UsableValues
@@ -45,14 +50,13 @@ from .read_conditions import (
     _atom_holds,
     _parse_path,
     _positions,
-    _sources_of,
     compile_activation_graph,
 )
 from .rules.typed_view import as_float
 from .value_uses import _OMITTED, _at, _Compiler, _label, _leaf_kind
 
 if TYPE_CHECKING:
-    from ..core.rule import Rule
+    from ..core.rule import Choice, Rule
     from .read_conditions import ActivationGraph, Atom
 
 __all__ = [
@@ -85,26 +89,16 @@ _BOUNDS = {"ge": "at least", "gt": "above", "le": "at most", "lt": "below"}
 class BoundRule:
     """A rule at one place of the schema, list indices still ``*``.
 
-    ``reads`` holds the address of each value that the condition names, and
-    ``condition`` when a run uses all of them and the rule is meant for it.
-    ``asks`` holds the options and fields that the rule itself asks for, and
-    ``chosen`` the test of a rule that is a choice of methods.
+    ``reads`` holds the address of each value and method that the rule names, and
+    ``condition`` when a run uses all of them and has the methods that ``when``
+    names. ``chosen`` is the test of a rule that is a choice of methods.
     """
 
     owner: str
     stated: Rule
     reads: Mapping[str, str]
     condition: Condition
-    asks: tuple[str, ...] = ()
     chosen: Condition | None = None
-
-    def holds(
-        self, values: _UsableValues, segments: list[str], numbers: Mapping[str, Any]
-    ) -> tuple[bool | None, tuple[str, ...]]:
-        """Return whether the rule is met, and what leaves it open if unknown."""
-        if self.chosen is not None:
-            return values._holds(self.chosen, segments)
-        return self.stated.comparison.holds(numbers), ()
 
 
 def _address(graph: ActivationGraph, owner: str, name: str, where: str) -> str:
@@ -121,13 +115,30 @@ def _address(graph: ActivationGraph, owner: str, name: str, where: str) -> str:
     raise ReadConditionError(f"{where}: there is no value {name!r}")
 
 
+def _chosen(compiler: _Compiler, choice: Choice, where: str) -> Condition:
+    """Return the test of a choice, a scheme standing for all options it has."""
+    path = f"{_PHYSICS}{choice.method}"
+    node = compile_activation_graph().nodes.get(path)
+    if node is None:
+        raise ReadConditionError(f"{where}: there is no method {choice.method!r}")
+    schemes = PHYSICS_FAMILIES.get(choice.method, {})
+    options = _leaf_kind(node.owner.model_fields[node.name].annotation)[1] or ()
+    wanted: list[Any] = []
+    for given in choice.options:
+        codes = schemes.get(given, ())
+        wanted += [option.name.lower() for option in options if option.value in codes]
+        if not codes:
+            wanted.append({"true": True, "false": False}.get(given, given))
+    return compiler.condition(read_when(is_in(path, *wanted)), "", {}, where)
+
+
 def _check_brackets(
     graph: ActivationGraph, stated: Rule, reads: Mapping[str, str], where: str
 ) -> None:
     """Refuse a list without brackets, and brackets after a single number."""
-    lists = {name for name, *_ in stated.comparison.entries}
+    lists = {name for part in stated.compared for name, *_ in part.entries}
     for name, address in reads.items():
-        if "@" in address:
+        if "@" in address or address.startswith(_PHYSICS):
             continue
         node = graph.nodes[address]
         annotation = node.owner.model_fields[node.name].annotation
@@ -155,25 +166,24 @@ def compile_rules() -> tuple[BoundRule, ...]:
     for owner, cls in {path: cls for path, cls, *_ in _positions(graph.root)}.items():
         for stated in _rules_of(cls):
             where = f"{owner}: rule {stated.condition!r}"
-            chosen = None
-            if choice := stated.choice:
-                reads = {choice.method: f"{_PHYSICS}{choice.method}"}
-                test = is_in(reads[choice.method], *choice.options)
-                chosen = compiler.condition(read_when(test), owner, {}, where)
-            else:
-                reads = {n: _address(graph, owner, n, where) for n in stated.names}
-                _check_brackets(graph, stated, reads, where)
-            condition = (
-                ALWAYS
-                if stated.when is None
-                else compiler.condition(stated.when, owner, {}, where)
-            )
-            asks = tuple(sorted(_sources_of(condition)))
+            chosen = stated.choice and _chosen(compiler, stated.choice, where)
+            methods = {part.method for part in stated.when_chosen}
+            methods |= {stated.choice.method} if stated.choice else set()
+            reads = {
+                name: f"{_PHYSICS}{name}"
+                if name in methods
+                else _address(graph, owner, name, where)
+                for name in stated.names
+            }
+            _check_brackets(graph, stated, reads, where)
+            condition = ALWAYS
+            for part in stated.when_chosen:
+                condition = _and(condition, _chosen(compiler, part, where))
             for address in reads.values():
                 condition = _and(condition, _needed(graph, address))
             if condition == NEVER:
                 raise ReadConditionError(f"{where}: no run uses all of its values")
-            found.append(BoundRule(owner, stated, reads, condition, asks, chosen))
+            found.append(BoundRule(owner, stated, reads, condition, chosen))
     return tuple(found)
 
 
@@ -358,7 +368,8 @@ def _covered(graph: ActivationGraph, rules: tuple[BoundRule, ...]) -> tuple[str,
     """
     found: dict[str, None] = {}
     for rule in rules:
-        for address in rule.reads.values():
+        named = (rule.stated.choice or rule.stated.comparison).names
+        for address in (rule.reads[name] for name in named):
             fields = sorted(a for a in _rests_on(graph, address) if "@" not in a)
             if "@" not in address:
                 found[address] = None
@@ -436,28 +447,31 @@ def _judge(
     found = {name: values.outcome(at(a)) for name, a in rule.reads.items()}
     if any(outcome.state == "off" for outcome in found.values()):
         return None
+    known = {name: o.value for name, o in found.items() if not o.blocked_by}
+    for part in rule.stated.when_compared:
+        known_all = all(name in known for name in part.names)
+        if known_all and not part.for_each and not part.met(known):
+            return None
     needs = (*open_, *(path for o in found.values() for path in o.blocked_by))
+    holds = False
+    if rule.chosen is not None and not needs:
+        holds, needs = values._holds(rule.chosen, segments)
     if needs:
         return NotChecked(rule.stated.condition, tuple(dict.fromkeys(needs)))
-    numbers = {name: outcome.value for name, outcome in found.items()}
-    holds, open_ = rule.holds(values, segments, numbers)
-    if holds is None:
-        return NotChecked(rule.stated.condition, open_)
-    if holds:
+    failing = () if rule.chosen is not None else rule.stated.failing(known)
+    if holds or (rule.chosen is None and not failing):
         return None
-    entries = {} if rule.chosen is not None else _entries_shown(rule, at, numbers)
+    entries = _entries_shown(rule, at, known, failing)
     lists = {path.rpartition("[")[0] for path in entries}
     fields = [at(a) for a in rule.reads.values() if "@" not in a and at(a) not in lists]
     for address in (a for a in rule.reads.values() if "@" in a):
         fields += _made_from(values, at(address))
-    fields += [at(address) for address in rule.asks]
     shown = entries | {p: _written(values.outcome(p).value, p) for p in fields}
-    if rule.stated.choice:
-        numbers = {name: shown[at(a)] for name, a in rule.reads.items()}
+    methods = {n: shown[a] for n, a in rule.reads.items() if a.startswith(_PHYSICS)}
     return Finding(
         rule.stated.gives,
         tuple(shown),
-        rule.stated.tell(numbers),
+        rule.stated.tell(known | methods),
         rule.stated.condition,
         tuple(shown.values()),
     )
@@ -489,9 +503,7 @@ def _one_part_missing(
         return None
     added = sum(others.values())
     said = f"The other {len(others)} add up to {_written(added)}"
-    if added > target and not rule.stated.comparison.holds(
-        dict.fromkeys(rule.reads, added)
-    ):
+    if added > target and rule.stated.failing(dict.fromkeys(rule.reads, added)):
         name = absent[0].rpartition(".")[2]
         return Finding(
             "cannot run",
@@ -510,16 +522,19 @@ def _one_part_missing(
 
 
 def _entries_shown(
-    rule: BoundRule, at: Callable[[str], str], numbers: Mapping[str, Any]
+    rule: BoundRule,
+    at: Callable[[str], str],
+    known: Mapping[str, Any],
+    failing: tuple[int, ...],
 ) -> dict[str, str]:
     """Return the entries of lists that a rule fails for, and what they are."""
-    comparison = rule.stated.comparison
+    entries = [e for part in rule.stated.compared for e in part.entries]
     return {
         f"{at(rule.reads[name])}[{offset + index * moves}]": _written(
-            numbers[name][offset + index * moves]
+            known[name][offset + index * moves]
         )
-        for index in comparison.failing(numbers)
-        for name, moves, offset in sorted(comparison.entries, key=lambda e: e[1:])
+        for index in failing
+        for name, moves, offset in sorted(entries, key=lambda entry: entry[1:])
     }
 
 

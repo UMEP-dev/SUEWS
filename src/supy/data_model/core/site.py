@@ -2752,7 +2752,7 @@ class LandCover(DataModelBase):
         ),
         Rule(
             "canopy_plan_area > 0",
-            when=read_when(is_in(ROUGHNESS_SUBLAYER, "HF08")),
+            when="roughness_sublayer is HF08",
             message="roughness_sublayer HF08 needs buildings or trees, and this site "
             "has none. Choose another roughness_sublayer, or correct the fractions.",
             gives="cannot run",
@@ -2761,7 +2761,7 @@ class LandCover(DataModelBase):
         ),
         Rule(
             "bldgs.sfr > 0",
-            when=read_when(is_in(ROUGHNESS_LENGTH_HEAT, "VG00")),
+            when="roughness_length_heat is VG00",
             message="roughness_length_heat VG00 was worked out for built-up areas, and "
             "this site has no buildings. Another method suits it better.",
             gives="doubt",
@@ -2770,10 +2770,7 @@ class LandCover(DataModelBase):
         ),
         Rule(
             "storage_heat is one of ehc, stebbs",
-            when=read_when([
-                is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION),
-                gt(".bldgs.sfr", 0.0),
-            ]),
+            when="net_radiation is spartacus and bldgs.sfr > 0",
             message="SPARTACUS radiation at a site with buildings needs the "
             "temperatures of roofs and walls, which storage_heat {storage_heat} does "
             "not work out. Choose ehc or stebbs, or another net_radiation.",

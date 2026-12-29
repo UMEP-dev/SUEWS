@@ -10,7 +10,7 @@ import pytest
 import yaml
 
 from supy.data_model.core.rule import Comparison, Rule
-from supy.data_model.core.site import SiteProperties
+from supy.data_model.core.site import LandCover, SiteProperties
 from supy.data_model.core.surface import VerticalLayers
 from supy.data_model.validation import rule_check
 from supy.data_model.validation.rule_check import check_config, compile_rules, main
@@ -191,8 +191,8 @@ def test_rule_has_to_say_something_and_rest_on_something(changed):
 def test_sum_and_product_are_worked_out():
     condition = Comparison.read("z > zdm + 2 * z0m")
     assert condition.names == ("z", "zdm", "z0m")
-    assert condition.holds({"z": 5.1, "zdm": 1, "z0m": 2})
-    assert not condition.holds({"z": 5.0, "zdm": 1, "z0m": 2})
+    assert condition.met({"z": 5.1, "zdm": 1, "z0m": 2})
+    assert not condition.met({"z": 5.0, "zdm": 1, "z0m": 2})
 
 
 def test_rounding_keeps_the_order_of_the_numbers():
@@ -459,3 +459,75 @@ def test_wrong_use_of_brackets_is_refused_with_a_reason(monkeypatch, condition, 
     monkeypatch.setattr(VerticalLayers, "rules", (rule,))
     with pytest.raises(rule_check.ReadConditionError, match=said):
         compile_rules.__wrapped__()
+
+
+# --- ``when``, written like the condition ---
+
+
+def _only(monkeypatch, cls, *rules):
+    """Let *rules* be the only ones, and return them bound."""
+    for other in (SiteProperties, LandCover, VerticalLayers):
+        monkeypatch.setattr(other, "rules", rules if other is cls else ())
+    bound = compile_rules.__wrapped__()
+    monkeypatch.setattr(rule_check, "compile_rules", lambda: bound)
+
+
+def _trial(condition, when=None):
+    return Rule(condition, when=when, message="No.", gives="doubt", source="none")
+
+
+def test_when_on_an_entry_picks_the_layers(monkeypatch):
+    _only(monkeypatch, VerticalLayers, _trial("height[i] > 20", "veg_frac[i] > 0"))
+    (finding,) = check_config(_layered(veg_frac=[0.02, 0, 0])).findings
+    assert [path.rpartition(".")[2] for path in finding.paths] == [
+        "height[0]",
+        "veg_frac[0]",
+    ]
+    assert not check_config(_layered(veg_frac=[0, 0, 0.02])).findings
+
+
+@pytest.mark.parametrize(
+    ("when", "judged"),
+    [
+        ("net_radiation is spartacus", True),
+        ("net_radiation is narp", False),
+        ("net_radiation is one of narp, spartacus and h_std > 1", True),
+        ("net_radiation is spartacus and h_std > 100", False),
+        ("stebbs.enabled is true", False),
+        ("snow_use is disabled", True),
+    ],
+)
+def test_when_decides_where_a_rule_is_judged(monkeypatch, when, judged):
+    _only(monkeypatch, SiteProperties, _trial("lat > 90", when))
+    assert bool(check_config(_layered()).findings) == judged
+
+
+def test_false_part_of_when_decides_although_another_is_unusable(monkeypatch):
+    _only(monkeypatch, SiteProperties, _trial("lat > 90", "z > 100 and h_std > 1"))
+    document = _layered()
+    document["sites"][0]["properties"]["h_std"] = {"value": "abc"}
+    assert check_config(document).not_checked == ()
+    document["sites"][0]["properties"]["z"] = {"value": 200}
+    assert len(check_config(document).not_checked) == 1
+
+
+@pytest.mark.parametrize(
+    ("condition", "when", "said"),
+    [
+        ("lat > 90", "net_radiation is spartakus", "unknown scheme name"),
+        ("lat > 90", "net_radation is spartacus", "there is no method"),
+        ("lat > 90", "nothing > 1", "there is no value"),
+    ],
+)
+def test_when_with_a_wrong_name_is_refused(monkeypatch, condition, when, said):
+    with pytest.raises(rule_check.ReadConditionError, match=said):
+        _only(monkeypatch, SiteProperties, _trial(condition, when))
+
+
+@pytest.mark.parametrize(
+    ("condition", "when"),
+    [("a > 1", "b[i] > 0"), ("a > 1", "b > 1 or c > 1"), ("a > 1", "b is one of")],
+)
+def test_when_that_cannot_be_read_is_refused(condition, when):
+    with pytest.raises(ValueError):
+        _trial(condition, when)

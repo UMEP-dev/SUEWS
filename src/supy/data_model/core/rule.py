@@ -190,23 +190,30 @@ class Comparison:
         lengths = [
             len(values[name]) - offset for name, moves, offset in self.entries if moves
         ]
-        if any(
-            offset >= len(values[name])
-            for name, moves, offset in self.entries
-            if not moves
-        ):
-            return ()  # How long a list has to be is for another rule to say.
         return tuple(
             at
             for at in range(min(lengths) if lengths else 1)
-            if not _COMPARE[self.kind](
-                _worked_out(self.left, values, at), _worked_out(self.right, values, at)
-            )
+            if self.met(values, at) is False
         )
 
-    def holds(self, values: Mapping[str, Any]) -> bool:
-        """Return whether the condition is met, for each ``i`` where it has one."""
-        return not self.failing(values)
+    def met(self, values: Mapping[str, Any], at: int = 0) -> bool | None:
+        """Return whether the condition is met for one ``i``.
+
+        None where a list has no such entry: how long it is, is for another rule.
+        """
+        if any(
+            offset + at * moves >= len(values[name])
+            for name, moves, offset in self.entries
+        ):
+            return None
+        return _COMPARE[self.kind](
+            _worked_out(self.left, values, at), _worked_out(self.right, values, at)
+        )
+
+    @property
+    def for_each(self) -> bool:
+        """Whether the condition is one for every entry of a list."""
+        return any(moves for _, moves, _ in self.entries)
 
 
 @dataclass(frozen=True)
@@ -218,9 +225,20 @@ class Choice:
 
     @classmethod
     def read(cls, text: str) -> Choice | None:
-        """Read ``storage_heat is one of ehc, stebbs``; None for another form."""
-        found = re.fullmatch(r"(\w+) is one of (\w+(?:, \w+)*)", text)
-        return found and cls(found[1], tuple(found[2].split(", ")))
+        """Read ``x is a`` or ``x is one of a, b``; None for another form."""
+        found = re.fullmatch(
+            r"([\w.]+) is (?:(?!one )(\w+)|one of (\w+(?:, \w+)*))", text
+        )
+        return found and cls(found[1], tuple((found[2] or found[3]).split(", ")))
+
+    @property
+    def names(self) -> tuple[str, ...]:
+        """The method, as the one name in it."""
+        return (self.method,)
+
+
+def _read(text: str) -> Comparison | Choice:
+    return Choice.read(text) or Comparison.read(text)
 
 
 @dataclass(frozen=True)
@@ -230,13 +248,16 @@ class Rule:
     Attributes
     ----------
     condition : str
-        A comparison, or a choice of methods. In a comparison ``==`` allows for
-        rounding. It names fields of the class
-        (``zdm_in``), fields of the blocks in it (``land_cover.bldgs.bldgh``) and
-        calculated values (``canopy_height`` for the result ``@canopy_height`` of
-        ``value_uses``). ``height[i]`` is an entry of a list, and the condition then
-        holds for every ``i``, counted from 0: ``height[i + 1] > height[i]``. A choice reads ``storage_heat is one of ehc, stebbs`` and
-        names an option of ``model.physics``.
+        A comparison, or a choice of methods.
+
+        A comparison names fields of the class (``zdm_in``), fields of the blocks in
+        it (``land_cover.bldgs.bldgh``) and calculated values (``canopy_height`` for
+        the result ``@canopy_height`` of ``value_uses``). ``==`` allows for rounding.
+        ``height[i]`` is an entry of a list, counted from 0, and the condition then
+        has to hold for every ``i``: ``height[i + 1] > height[i]``.
+
+        A choice names an option of ``model.physics`` and what a file may give for
+        it: ``storage_heat is one of ehc, stebbs``, or ``net_radiation is spartacus``.
     message : str
         What is wrong and what to do about it, in a sentence or two. A value that
         the condition names can be shown: ``{zdm_in}`` stands for its number, and
@@ -248,17 +269,19 @@ class Rule:
     source : str
         The line of the model or the page of the paper that the rule rests on. It
         says so where there is none.
-    when : mapping, optional
-        A further condition, as for ``read_when``: only for a rule about a method,
-        such as one that suits no site without buildings. That a value is used at all
-        is known from the value.
+    when : str, optional
+        Judge the rule only where this holds. It is written like the condition, and
+        several parts are joined by ``and``: ``net_radiation is spartacus and
+        bldgs.sfr > 0``. With ``building_frac[i] > 0`` the rule is judged for the
+        layers that have buildings. Leave it out where it would only say that the run
+        uses the values of the condition: that is known from the fields.
     """
 
     condition: str
     message: str = field(kw_only=True)
     gives: Literal["cannot run", "doubt"] = field(kw_only=True)
     source: str = field(kw_only=True)
-    when: Mapping[str, Any] | None = field(default=None, kw_only=True)
+    when: str | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         """Refuse a rule that cannot be read or that leaves the user without a word."""
@@ -267,48 +290,80 @@ class Rule:
                 raise ValueError(f"rule {self.condition!r} has no {name}")
         if self.gives not in {"cannot run", "doubt"}:
             raise ValueError(f"rule {self.condition!r} gives {self.gives!r}")
+        if any(part.for_each for part in self.when_compared) and not (
+            self.comparison and self.comparison.for_each
+        ):
+            raise ValueError(f"rule {self.condition!r} has no [i], but its when has")
         shown = {name for _, name, *_ in Formatter().parse(self.message) if name}
         if unknown := sorted(shown - set(self.names) | (shown & self._lists)):
             raise ValueError(
                 f"rule {self.condition!r} shows {', '.join(unknown)}, "
-                "which its condition does not name as one number"
+                "which it does not name as one number or method"
             )
 
     @cached_property
-    def choice(self) -> Choice | None:
-        """The condition as a choice of methods; None where it is a comparison."""
-        return Choice.read(self.condition)
+    def _test(self) -> Comparison | Choice:
+        return _read(self.condition)
 
     @cached_property
+    def _when(self) -> tuple[Comparison | Choice, ...]:
+        return tuple(map(_read, self.when.split(" and "))) if self.when else ()
+
+    @property
+    def choice(self) -> Choice | None:
+        """The condition as a choice of methods; None where it is a comparison."""
+        return self._test if isinstance(self._test, Choice) else None
+
+    @property
     def comparison(self) -> Comparison | None:
         """The condition as a comparison; None where it is a choice of methods."""
-        return None if self.choice else Comparison.read(self.condition)
+        return self._test if isinstance(self._test, Comparison) else None
+
+    @property
+    def when_chosen(self) -> tuple[Choice, ...]:
+        """The parts of ``when`` that are choices of methods."""
+        return tuple(part for part in self._when if isinstance(part, Choice))
+
+    @property
+    def when_compared(self) -> tuple[Comparison, ...]:
+        """The parts of ``when`` that are comparisons."""
+        return tuple(part for part in self._when if isinstance(part, Comparison))
 
     @property
     def names(self) -> tuple[str, ...]:
-        """The values that the condition names."""
-        return (self.choice.method,) if self.choice else self.comparison.names
+        """The values and methods that the rule names, those of the condition first."""
+        parts = (self._test, *self._when)
+        return tuple(dict.fromkeys(name for part in parts for name in part.names))
+
+    @property
+    def compared(self) -> tuple[Comparison, ...]:
+        """All comparisons in the rule."""
+        return (*filter(None, (self.comparison,)), *self.when_compared)
 
     @property
     def _lists(self) -> set[str]:
         """The values that are lists; the report shows the entries concerned."""
-        return (
-            {name for name, *_ in self.comparison.entries} if self.comparison else set()
+        return {name for part in self.compared for name, *_ in part.entries}
+
+    def failing(self, values: Mapping[str, Any]) -> tuple[int, ...]:
+        """Return each ``i`` where ``when`` holds and the comparison does not."""
+        return tuple(
+            at
+            for at in self.comparison.failing(values)
+            if all(part.met(values, at) for part in self.when_compared)
         )
 
     def tell(self, values: Mapping[str, Any]) -> str:
         """Return the message with the numbers of a configuration in it.
 
         A long number is rounded, but never so far that it looks equal to another
-        number of the condition or changes places with it. For a choice *values*
-        holds the chosen method as text.
+        number of the rule or changes places with it. A method is given as text.
         """
-        if self.choice:
-            return self.message.format(**values)
-        numbers = {name: values[name] for name in self.names if name not in self._lists}
-        numbers |= {str(number): number for number in self.comparison.numbers}
+        texts = {name: v for name, v in values.items() if isinstance(v, str)}
+        numbers = {n: v for n, v in values.items() if n not in {*texts, *self._lists}}
+        numbers |= {str(n): n for part in self.compared for n in part.numbers}
         for digits in range(4, 18):
-            texts = {name: _shown(number, digits) for name, number in numbers.items()}
+            texts |= {name: _shown(number, digits) for name, number in numbers.items()}
             if all(
                 (numbers[a] < numbers[b]) == (float(texts[a]) < float(texts[b]))
                 for a, b in permutations(numbers, 2)

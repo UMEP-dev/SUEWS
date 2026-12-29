@@ -11,7 +11,7 @@ import pytest
 from supy.data_model.core.provides_to import goes_into
 from supy.data_model.core.read_when import SNOW_USE, is_in, read_when
 from supy.data_model.core.site import SnowParams
-from supy.data_model.core.state import SurfaceInitialState
+from supy.data_model.core.state import InitialStates
 from supy.data_model.validation.read_conditions import (
     ReadConditionError,
     compile_activation_graph,
@@ -176,13 +176,16 @@ def test_a_removed_declaration_is_reported(changed):
     assert BLOCK + "tau_cold_snow" in graph.undeclared
 
 
-def test_one_removed_entry_among_several_is_noticed(changed):
-    entries = SurfaceInitialState.model_fields["icefrac"].json_schema_extra[
-        "provides_to"
-    ]
-    kept = [entry for entry in entries if entry["process"] != "net_radiation.narp"]
-    assert len(kept) == len(entries) - 1
-    graph = changed(SurfaceInitialState, "icefrac", kept)
+def test_one_removed_entry_among_several_is_noticed(monkeypatch):
+    for surface in SURFACES:
+        extra = InitialStates.model_fields[surface].json_schema_extra
+        fields = extra["provides_to_fields"]
+        entries = fields["icefrac"]
+        kept = [entry for entry in entries if entry["process"] != "net_radiation.narp"]
+        assert len(kept) == len(entries) - 1
+        monkeypatch.setitem(fields, "icefrac", kept)
+    graph = compile_activation_graph.__wrapped__()
+    assert not _start("icefrac") & _taken(graph)["net_radiation.narp"]
     assert graph.undeclared == compile_activation_graph().undeclared
     assert _taken(graph) != TAKEN
 

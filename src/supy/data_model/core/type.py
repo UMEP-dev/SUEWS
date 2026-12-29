@@ -497,8 +497,9 @@ class DataModelBase(BaseModel):
         target = handler.resolve_ref_schema(json_schema)
         if not cls._json_schema_closed and target.get("additionalProperties") is False:
             del target["additionalProperties"]
-        for schema in (target, *target.get("properties", {}).values()):
-            without_graph_entries(schema)
+        without_graph_entries(target, cls, "")
+        for name, schema in target.get("properties", {}).items():
+            without_graph_entries(schema, cls, name)
         return json_schema
 
     _non_optional_ref_fields: ClassVar[dict[str, str]] = {}

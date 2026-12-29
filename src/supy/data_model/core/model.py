@@ -192,7 +192,7 @@ _HEAT_STARTS = {
         "anthropogenic_co2",
         "Carbon dioxide from people, buildings and traffic",
         at=("src/suews/src/suews_phys_anthro.f95:AnthropogenicEmissions",),
-        feeds=outputs("Fc", "FcMetab", "FcTraff", "FcBuild", "FcPoint"),
+        feeds=outputs("SUEWS", "Fc", "FcMetab", "FcTraff", "FcBuild", "FcPoint"),
     ),
     Process(
         "biogenic_co2",
@@ -201,7 +201,7 @@ _HEAT_STARTS = {
             "src/suews/src/suews_phys_biogenco2.f95:CO2_biogen",
             "src/suews/src/suews_ctrl_driver.f95:SUEWS_cal_BiogenCO2",
         ),
-        feeds=outputs("Fc", "FcPhoto", "FcRespi"),
+        feeds=outputs("SUEWS", "Fc", "FcPhoto", "FcRespi"),
     ),
 )
 @starts(
@@ -409,6 +409,8 @@ class NetRadiationMethod(Enum):
         return str(self.value)
 
 
+@owns()
+@starts(FORCING=[], CONSTANT=[], PEREZ=[], REINDL=[])
 class KdownSplitMethod(Enum):
     """
     Method for partitioning global horizontal irradiance into direct and diffuse components.
@@ -457,7 +459,7 @@ class KdownSplitMethod(Enum):
             "src/suews/src/suews_phys_ehc.f95:EHC",
             "src/suews/src/suews_ctrl_type.f95:SUEWS_cal_surf",
         ),
-        feeds=("storage_heat", "net_radiation", *outputs("Ts")),
+        feeds=("storage_heat", "net_radiation", *outputs("SUEWS", "Ts")),
     ),
     Process(
         "storage_heat.ehc.envelope_layers",
@@ -474,7 +476,7 @@ class KdownSplitMethod(Enum):
         "surface_temperature",
         "Temperature of each surface from its upper layer and the deep soil",
         at=("src/suews/src/suews_phys_dyohm.f95:suews_update_tsurf_dyohm",),
-        feeds=("net_radiation", *outputs("Ts_Paved_dyohm", "Ts_Bldgs_dyohm")),
+        feeds=("net_radiation", *outputs("SUEWS", "Ts_Paved_dyohm", "Ts_Bldgs_dyohm")),
     ),
     Process(
         "surface_water.facets",
@@ -586,6 +588,8 @@ class EHCSurfaceCoupling(Enum):
         return str(self.value)
 
 
+@owns()
+@starts(OFF=[], RELAX=[], SECANT=[])
 class EHCStabilityControl(Enum):
     """Late-pass acceleration of implicit EHC stability coupling.
 
@@ -605,6 +609,8 @@ class EHCStabilityControl(Enum):
         return str(self.value)
 
 
+@owns()
+@starts(EXCLUDE=[], INCLUDE=[])
 class OhmIncQf(Enum):
     """
     Controls inclusion of anthropogenic heat flux in OHM storage heat calculations.
@@ -623,6 +629,8 @@ class OhmIncQf(Enum):
         return str(self.value)
 
 
+@owns()
+@starts(FIXED=[], VARIABLE=[], MACDONALD=[], LAMBDAP_DEPENDENT=[], ALTERNATIVE=[])
 class MomentumRoughnessMethod(Enum):
     """
     Method for calculating momentum roughness length (z0m).
@@ -657,6 +665,8 @@ class MomentumRoughnessMethod(Enum):
         return str(self.value)
 
 
+@owns()
+@starts(BRUTSAERT=[], KAWAI=[], VOOGT_GRIMMOND=[], KANDA=[], ADAPTIVE=[])
 class HeatRoughnessMethod(Enum):
     """
     Method for calculating thermal roughness length (z0h).
@@ -681,6 +691,10 @@ class HeatRoughnessMethod(Enum):
         return str(self.value)
 
 
+@owns()
+@starts(
+    NOT_USED=[], NOT_USED2=[], HOEGSTROM=[], CAMPBELL_NORMAN=[], BUSINGER_HOEGSTROM=[]
+)
 class StabilityMethod(Enum):
     """
     Atmospheric stability correction functions for momentum and heat fluxes.
@@ -769,7 +783,7 @@ class WaterUseMethod(Enum):
         "leaf_area.growth",
         "Growth and fall of the leaves with the degree days",
         at=("src/suews/src/suews_phys_lai.f95:update_gddlai",),
-        feeds=("leaf_area", *outputs("GDD_DecTr", "SDD_DecTr")),
+        feeds=("leaf_area", *outputs("DailyState", "GDD_DecTr", "SDD_DecTr")),
     ),
 )
 @starts(OBSERVED=[], MODELLED=["leaf_area.growth"])
@@ -830,6 +844,8 @@ class RSLMethod(Enum):
         return str(self.value)
 
 
+@owns()
+@starts(OBSERVED=[], MODELLED=[])
 class FAIMethod(Enum):
     """
     Method for calculating frontal area index (FAI) - the ratio of frontal area to plan area.
@@ -858,6 +874,8 @@ class FAIMethod(Enum):
         return str(self.value)
 
 
+@owns()
+@starts(NONE=[], BASIC=[], DETAILED=[])
 class RSLLevel(Enum):
     """
     Air temperature passed to the calculations that respond to near-surface conditions: the daily state (daily temperature statistics and degree days, which drive leaf area index phenology, modelled irrigation and degree-day anthropogenic heat), the modelled anthropogenic heat flux (QF), the surface conductance that controls the latent heat flux (QE), and biogenic CO2 when it is modelled.
@@ -879,6 +897,8 @@ class RSLLevel(Enum):
         return str(self.value)
 
 
+@owns()
+@starts(JARVI=[], WARD=[])
 class GSModel(Enum):
     """
     Stomatal conductance parameterisation method for vegetation surfaces.
@@ -926,6 +946,8 @@ class StebbsMethod(Enum):
         return str(self.value)
 
 
+@owns()
+@starts(DEFAULT=[], PROVIDED=[], PARAMETERISE=[])
 class RCMethod(Enum):
     """
     Method to determine the two weighting factors (wall_outer_heat_capacity_fraction and roof_outer_heat_capacity_fraction) splitting heat capacity of building envelope into two nodes in STEBBS.
@@ -950,6 +972,8 @@ class RCMethod(Enum):
         return str(self.value)
 
 
+@owns()
+@starts(CONSTANT=[], DEPENDENT=[], SCHEDULED=[])
 class SetpointMethod(Enum):
     """
     Method to determine the approach of space heating/cooling setpoints in STEBBS.
@@ -979,7 +1003,7 @@ class SetpointMethod(Enum):
             "src/suews/src/suews_phys_snow.f95:update_snow_albedo",
             "src/suews/src/suews_phys_snow.f95:MeltHeat",
         ),
-        feeds=("net_radiation.narp", *outputs("AlbSnow")),
+        feeds=("net_radiation.narp", *outputs("SUEWS", "AlbSnow")),
     ),
     Process(
         "snow.density",
@@ -989,7 +1013,7 @@ class SetpointMethod(Enum):
             "src/suews/src/suews_phys_snow.f95:MeltHeat",
             "src/suews/src/suews_phys_snow.f95:SnowCalc",
         ),
-        feeds=("snow.water_balance", *outputs("DensSnow_Paved", "Sd_Paved")),
+        feeds=("snow.water_balance", *outputs("snow", "DensSnow_Paved", "Sd_Paved")),
     ),
     Process(
         "snow.melt",
@@ -999,7 +1023,7 @@ class SetpointMethod(Enum):
             "snow.water_balance",
             "evaporation",
             "energy_balance",
-            *outputs("QM", "QMFreeze", "QMRain", "MeltWater"),
+            *outputs("SUEWS", "QM", "QMFreeze", "QMRain", "MeltWater"),
         ),
     ),
     Process(
@@ -1012,7 +1036,7 @@ class SetpointMethod(Enum):
             "snow.albedo",
             "surface_water",
             "water_routing",
-            *outputs("SWE", "SnowCh", "MeltWStore"),
+            *outputs("SUEWS", "SWE", "SnowCh", "MeltWStore"),
         ),
     ),
     Process(
@@ -1034,7 +1058,7 @@ class SetpointMethod(Enum):
             "src/suews/src/suews_phys_snow.f95:snow_removal",
             "src/suews/src/suews_phys_snow.f95:SnowCalc",
         ),
-        feeds=("snow.water_balance", *outputs("SnowRPaved", "SnowRBldgs")),
+        feeds=("snow.water_balance", *outputs("SUEWS", "SnowRPaved", "SnowRBldgs")),
     ),
     Process(
         "storage_heat.ohm.snow",
@@ -1046,7 +1070,7 @@ class SetpointMethod(Enum):
         "soil_moisture.exchange",
         "Water that moves sideways between the soils of the surfaces",
         at=("src/suews/src/suews_phys_waterdist.f95:SUEWS_cal_HorizontalSoilWater",),
-        feeds=("soil_moisture", *outputs("ROSoil")),
+        feeds=("soil_moisture", *outputs("SUEWS", "ROSoil")),
     ),
 )
 @starts(
@@ -1080,6 +1104,8 @@ class SnowUse(Enum):
         return str(self.value)
 
 
+@owns()
+@starts(DISABLED=[], ENABLED=[])
 class SameAlbedoWall(Enum):
     """
     Controls assumption of same albedoes for walls.
@@ -1098,6 +1124,8 @@ class SameAlbedoWall(Enum):
         return str(self.value)
 
 
+@owns()
+@starts(DISABLED=[], ENABLED=[])
 class SameAlbedoRoof(Enum):
     """
     Controls assumption of same albedoes for roofs.
@@ -1116,6 +1144,8 @@ class SameAlbedoRoof(Enum):
         return str(self.value)
 
 
+@owns()
+@starts(DISABLED=[], ENABLED=[])
 class SameEmissivityWall(Enum):
     """
     Controls assumption of same emissivities for walls.
@@ -1134,6 +1164,8 @@ class SameEmissivityWall(Enum):
         return str(self.value)
 
 
+@owns()
+@starts(DISABLED=[], ENABLED=[])
 class SameEmissivityRoof(Enum):
     """
     Controls assumption of same emissivities for roofs.
@@ -1900,7 +1932,7 @@ _MODEL_PHYSICS_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
         "sun_position",
         "Position of the sun",
         at=("src/suews/src/suews_phys_narp.f95:NARP_update_SunPosition",),
-        feeds=("net_radiation", "beers", *outputs("Zenith", "Azimuth")),
+        feeds=("net_radiation", "beers", *outputs("SUEWS", "Zenith", "Azimuth")),
     ),
     # The driver calls it in every run. Without buildings it writes missing values only.
     Process(
@@ -1909,7 +1941,7 @@ _MODEL_PHYSICS_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
         at=("src/suews/src/suews_phys_beers.f95:BEERS_cal_main",),
         feeds=(
             "stebbs.envelope.radiation",
-            *outputs("Tmrt", "Kdown2d", "Kup2d", "Ldown2d", "Lup2d"),
+            *outputs("BEERS", "Tmrt", "Kdown2d", "Kup2d", "Ldown2d", "Lup2d"),
         ),
     ),
     Process(
@@ -1922,31 +1954,35 @@ _MODEL_PHYSICS_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
         "net_radiation",
         "Net all-wave radiation",
         at=("src/suews/src/suews_ctrl_driver.f95:SUEWS_cal_Qn",),
-        feeds=("storage_heat", "energy_balance", *outputs("QN", "Kup", "Lup", "Ldown")),
+        feeds=(
+            "storage_heat",
+            "energy_balance",
+            *outputs("SUEWS", "QN", "Kup", "Lup", "Ldown"),
+        ),
     ),
     Process(
         "bulk_albedo",
         "Albedo of the whole site, for the output",
         at=("src/suews/src/suews_ctrl_driver.f95:SUEWS_update_outputLine",),
-        feeds=outputs("AlbBulk"),
+        feeds=outputs("SUEWS", "AlbBulk"),
     ),
     Process(
         "storage_heat",
         "Heat stored in the ground, the buildings and the trees",
         at=("src/suews/src/suews_ctrl_driver.f95:SUEWS_cal_Qs",),
-        feeds=("energy_balance", "lumps", *outputs("QS")),
+        feeds=("energy_balance", "lumps", *outputs("SUEWS", "QS")),
     ),
     Process(
         "energy_balance",
         "Sensible heat as what the energy balance leaves",
         at=("src/suews/src/suews_ctrl_driver.f95:SUEWS_cal_QH",),
-        feeds=("stability", "roughness_sublayer", *outputs("QH")),
+        feeds=("stability", "roughness_sublayer", *outputs("SUEWS", "QH")),
     ),
     Process(
         "lumps",
         "First estimate of the sensible and the latent heat (LUMPS)",
         at=("src/suews/src/suews_phys_lumps.f95:LUMPS_cal_QHQE",),
-        feeds=("stability", *outputs("QHlumps", "QElumps")),
+        feeds=("stability", *outputs("SUEWS", "QHlumps", "QElumps")),
     ),
     # Repeats the step until the temperature of each surface fits the heat it gives
     # off, starting from the temperature before.
@@ -1957,7 +1993,7 @@ _MODEL_PHYSICS_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
         feeds=(
             "net_radiation",
             "storage_heat.ehc",
-            *outputs("Ts_Paved", "Ts_Bldgs"),
+            *outputs("SUEWS", "Ts_Paved", "Ts_Bldgs"),
         ),
     ),
     Process(
@@ -1968,7 +2004,7 @@ _MODEL_PHYSICS_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
             "src/suews/src/suews_ctrl_driver.f95:SUEWS_cal_AnthropogenicEmission",
             "src/suews/src/suews_ctrl_driver.f95:SUEWS_cal_Qs",
         ),
-        feeds=("ohm_inc_qf", "energy_balance", *outputs("QF")),
+        feeds=("ohm_inc_qf", "energy_balance", *outputs("SUEWS", "QF")),
     ),
     Process(
         "daily_weather",
@@ -1982,14 +2018,14 @@ _MODEL_PHYSICS_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
         at=("src/suews/src/suews_phys_waterdist.f95:SUEWS_cal_WaterUse",),
         feeds=(
             "surface_water",
-            *outputs("Irr", "WUInt", "WUEveTr", "WUDecTr", "WUGrass"),
+            *outputs("SUEWS", "Irr", "WUInt", "WUEveTr", "WUDecTr", "WUGrass"),
         ),
     ),
     Process(
         "drainage",
         "Water that drains from each surface",
         at=("src/suews/src/suews_phys_waterdist.f95:drainage",),
-        feeds=("water_routing", *outputs("Drainage")),
+        feeds=("water_routing", *outputs("SUEWS", "Drainage")),
     ),
     Process(
         "water_routing",
@@ -1999,7 +2035,7 @@ _MODEL_PHYSICS_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
             "src/suews/src/suews_phys_waterdist.f95:cal_waterdist_infiltration_first",
             "src/suews/src/suews_phys_waterdist.f95:updateFlood",
         ),
-        feeds=("surface_water", "soil_moisture", *outputs("RO")),
+        feeds=("surface_water", "soil_moisture", *outputs("SUEWS", "RO")),
     ),
     Process(
         "evaporation",
@@ -2009,7 +2045,7 @@ _MODEL_PHYSICS_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
             "src/suews/src/suews_phys_evap.f95:cal_evap",
             "src/suews/src/suews_ctrl_driver.f95:SUEWS_cal_QE",
         ),
-        feeds=("surface_water", "energy_balance", *outputs("QE", "Evap")),
+        feeds=("surface_water", "energy_balance", *outputs("SUEWS", "QE", "Evap")),
     ),
     Process(
         "surface_water",
@@ -2022,7 +2058,7 @@ _MODEL_PHYSICS_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
             "evaporation",
             "drainage",
             "soil_moisture",
-            *outputs("State", "RO", "SurfCh"),
+            *outputs("SUEWS", "State", "RO", "SurfCh"),
         ),
     ),
     Process(
@@ -2032,7 +2068,7 @@ _MODEL_PHYSICS_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
             "src/suews/src/suews_phys_waterdist.f95:SUEWS_update_SoilMoist",
             "src/suews/src/suews_phys_waterdist.f95:SUEWS_cal_SoilState",
         ),
-        feeds=("surface_conductance", "surface_water", *outputs("SMD")),
+        feeds=("surface_conductance", "surface_water", *outputs("SUEWS", "SMD")),
     ),
     Process(
         "leaf_area",
@@ -2043,7 +2079,8 @@ _MODEL_PHYSICS_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
             "surface_conductance",
             "lumps",
             "biogenic_co2",
-            *outputs("LAI", "LAI_EveTr", "LAI_DecTr", "LAI_Grass"),
+            *outputs("SUEWS", "LAI"),
+            *outputs("DailyState", "LAI_EveTr", "LAI_DecTr", "LAI_Grass"),
         ),
     ),
     Process(
@@ -2054,20 +2091,26 @@ _MODEL_PHYSICS_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
             "net_radiation",
             "roughness_length_momentum",
             "drainage",
-            *outputs("AlbEveTr", "AlbDecTr", "AlbGrass", "Porosity", "DecidCap"),
+            *outputs(
+                "DailyState", "AlbEveTr", "AlbDecTr", "AlbGrass", "Porosity", "DecidCap"
+            ),
         ),
     ),
     Process(
         "surface_conductance",
         "How easily water leaves the plants and the soil",
         at=("src/suews/src/suews_phys_resist.f95:SurfaceResistance",),
-        feeds=("evaporation", "biogenic_co2", *outputs("RS")),
+        feeds=("evaporation", "biogenic_co2", *outputs("SUEWS", "RS")),
     ),
     Process(
         "frontal_area_index",
         "Frontal area of the buildings and trees",
         at=("src/suews/src/suews_phys_resist.f95:SUEWS_cal_RoughnessParameters",),
-        feeds=("roughness_length_momentum", "roughness_sublayer", *outputs("FAI")),
+        feeds=(
+            "roughness_length_momentum",
+            "roughness_sublayer",
+            *outputs("RSL", "FAI"),
+        ),
     ),
     Process(
         "roughness_length_momentum",
@@ -2078,7 +2121,7 @@ _MODEL_PHYSICS_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
             "stability",
             "aerodynamic_resistance",
             "roughness_sublayer",
-            *outputs("z0m", "zdm"),
+            *outputs("SUEWS", "z0m", "zdm"),
         ),
     ),
     Process(
@@ -2096,7 +2139,7 @@ _MODEL_PHYSICS_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
             "roughness_length_heat",
             "aerodynamic_resistance",
             "roughness_sublayer",
-            *outputs("Lob", "UStar", "TStar", "zL"),
+            *outputs("SUEWS", "Lob", "UStar", "TStar", "zL"),
         ),
     ),
     Process(
@@ -2107,7 +2150,7 @@ _MODEL_PHYSICS_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
             "src/suews/src/suews_phys_resist.f95:BoundaryLayerResistance",
             "src/suews/src/suews_ctrl_driver.f95:SUEWS_cal_Resistance",
         ),
-        feeds=("evaporation", "storage_heat.ehc.implicit", *outputs("RA")),
+        feeds=("evaporation", "storage_heat.ehc.implicit", *outputs("SUEWS", "RA")),
     ),
     Process(
         "roughness_sublayer",
@@ -2117,7 +2160,7 @@ _MODEL_PHYSICS_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
             "roughness_sublayer_level",
             "beers",
             "stebbs.envelope.convection",
-            *outputs("T2", "RH2", "Q2", "U10"),
+            *outputs("SUEWS", "T2", "RH2", "Q2", "U10"),
         ),
     ),
     Process(
@@ -2138,6 +2181,7 @@ _MODEL_PHYSICS_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
         ),
     ),
 )
+@starts(control_ehc_initial_profile=[])
 class ModelPhysics(DataModelBase):
     """
     Model physics configuration options.
@@ -2579,7 +2623,6 @@ class ModelPhysics(DataModelBase):
                 goes_into(
                     "storage_heat",
                     when=read_when(is_in(STORAGE_HEAT, *OHM_INC_QF_STORAGE_HEAT)),
-                    documented=True,
                 ),
                 goes_into("ohm_inc_qf"),
             ],

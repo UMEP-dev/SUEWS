@@ -88,7 +88,7 @@ from .profile import (
 )
 from .building_envelope import BuildingEnvelope
 from .timezone_enum import TimezoneOffset
-from .provides_to import demanded_for, goes_into, nothing
+from .provides_to import demanded_for, goes_into, nothing, replacing
 from .read_when import (
     EHC_SURFACE_COUPLING,
     EMISSIONS,
@@ -132,6 +132,7 @@ from .surface import (
     FRONTAL_AREA_INDEX_MAX,
     _COVERED_GROUND,
     _DIRECT_ALBEDO,
+    _SPARTACUS,
     _NO_AREA,
     _OPEN_GROUND,
     _WITH_BUILDINGS,
@@ -686,7 +687,7 @@ class LAIParams(DataModelBase):
             "display_name": "Minimum LAI",
             "provides_to": [
                 goes_into("leaf_area.growth"),
-                goes_into("vegetation_state", directly=True),
+                goes_into("vegetation_state"),
             ],
         },
     )
@@ -705,7 +706,7 @@ class LAIParams(DataModelBase):
             "display_name": "Maximum LAI",
             "provides_to": [
                 goes_into("leaf_area.growth"),
-                goes_into("vegetation_state", directly=True),
+                goes_into("vegetation_state"),
                 goes_into("surface_conductance", when=own_surface_present()),
                 goes_into("lumps", when=own_surface_present()),
                 # The fourth way of the carbon dioxide takes the leaf area alone.
@@ -1063,6 +1064,9 @@ def _irrigation_coefficient_extra(display_name: str, *, automatic: bool) -> dict
     }
 
 
+_ALBEDO_CHECK = "src/supy/data_model/validation/rules/spartacus_ehc_kernels.py:"
+
+
 class VegetatedSurfaceProperties(SurfaceProperties):
     # The daily update moves the albedo with the leaf area, between these limits.
     value_uses: ClassVar[tuple[ValueUse, ...]] = (
@@ -1078,7 +1082,7 @@ class VegetatedSurfaceProperties(SurfaceProperties):
             by="land_cover_kernels:highest_vegetation_albedo",
             picks=True,
             optional=("lai_min", "lai_max", "alb_min", "alb_max"),
-            at="src/suews/src/suews_phys_dailystate.f95:update_Veg",
+            at=_ALBEDO_CHECK + "_highest_vegetation_albedo",
         ),
     )
 
@@ -1089,7 +1093,7 @@ class VegetatedSurfaceProperties(SurfaceProperties):
         json_schema_extra={
             "unit": "1",
             "display_name": "Minimum Albedo",
-            "provides_to": [goes_into("vegetation_state", directly=True)],
+            "provides_to": [goes_into("vegetation_state")],
         },
         default=0.2,
     )
@@ -1100,7 +1104,7 @@ class VegetatedSurfaceProperties(SurfaceProperties):
         json_schema_extra={
             "unit": "1",
             "display_name": "Maximum Albedo",
-            "provides_to": [goes_into("vegetation_state", directly=True)],
+            "provides_to": [goes_into("vegetation_state")],
         },
         default=0.3,
     )
@@ -2359,7 +2363,9 @@ class LandCover(DataModelBase):
                 "irrigation_fraction": never(),  # only vegetation is irrigated
             },
             "provides_to_fields": {
-                "ohm_threshold_wet_dry": nothing(_NO_SOIL_IN_OHM),
+                "ohm_threshold_wet_dry": replacing(
+                    nothing(_NO_SOIL_IN_OHM), goes_into("storage_heat.ohm")
+                ),
                 **paved_radiation_provides_to(),
                 **land_cover_entries("paved"),
             },
@@ -2394,7 +2400,9 @@ class LandCover(DataModelBase):
                 ),
             },
             "provides_to_fields": {
-                "ohm_threshold_wet_dry": nothing(_NO_SOIL_IN_OHM),
+                "ohm_threshold_wet_dry": replacing(
+                    nothing(_NO_SOIL_IN_OHM), goes_into("storage_heat.ohm")
+                ),
                 "ohm_threshold_summer_winter": ohm_provides_to(any_area=("dyohm",)),
                 "ohm_coef": ohm_provides_to(any_area=("dyohm",)),
                 **building_radiation_provides_to(),
@@ -2442,10 +2450,13 @@ class LandCover(DataModelBase):
             },
             "provides_to_fields": {
                 **land_cover_entries("water"),
-                "snowpack_limit": nothing(
-                    "snow covers water either whole or not at all"
+                "snowpack_limit": replacing(
+                    nothing("snow covers water either whole or not at all"),
+                    goes_into("snow.cover"),
                 ),
-                "ohm_threshold_wet_dry": nothing(_NO_SOIL_IN_OHM),
+                "ohm_threshold_wet_dry": replacing(
+                    nothing(_NO_SOIL_IN_OHM), goes_into("storage_heat.ohm")
+                ),
             },
             # Water does not drain. The Rutter evaporation scheme reads the
             # capacity of every surface.
@@ -4867,7 +4878,6 @@ class StebbsProperties(DataModelBase):
 
 
 _HIGHEST_ALBEDO = "sites.*.properties.land_cover.{each}@highest_albedo"
-_SPARTACUS_KERNEL = "src/suews/src/suews_phys_spartacus.f95:SPARTACUS"
 #: SPARTACUS has one solver for trees alone and one for columns with buildings.
 _WITHOUT_BUILDINGS = at_most(land_cover_sfr("bldgs"), _NO_AREA)
 #: Ways in which each solver takes a value of the trees.
@@ -4907,10 +4917,14 @@ class SPARTACUSParams(DataModelBase):
             {"albedo": _HIGHEST_ALBEDO, "factor": ".ground_albedo_dir_mult_fact"},
             by="land_cover_kernels:scaled_albedo",
             each=_OPEN_GROUND,
-            when=read_when([_DIRECT_ALBEDO, gt(land_cover_sfr("{each}"), _NO_AREA)]),
+            when=read_when([
+                _DIRECT_ALBEDO,
+                gt(land_cover_sfr("{each}"), _NO_AREA),
+                _SPARTACUS,
+            ]),
             needed=True,
-            provides_to=("net_radiation.spartacus",),
-            at=_SPARTACUS_KERNEL,
+            validator="spartacus_direct_albedo",
+            at=_ALBEDO_CHECK + "direct_albedo",
         ),
         # One way for each covering surface: it is there, and no ground is open.
         ValueUse(
@@ -4928,23 +4942,26 @@ class SPARTACUSParams(DataModelBase):
                 ),
             },
             by="land_cover_kernels:area_mean",
-            when=read_when(*(
-                [
-                    _DIRECT_ALBEDO,
-                    *(at_most(land_cover_sfr(s), _NO_AREA) for s in _OPEN_GROUND),
-                    gt(land_cover_sfr(covering), _NO_AREA),
-                ]
-                for covering in _COVERED_GROUND
-            )),
-            at=_SPARTACUS_KERNEL,
+            when=read_when(
+                *(
+                    [
+                        _DIRECT_ALBEDO,
+                        _SPARTACUS,
+                        *(at_most(land_cover_sfr(s), _NO_AREA) for s in _OPEN_GROUND),
+                        gt(land_cover_sfr(covering), _NO_AREA),
+                    ]
+                    for covering in _COVERED_GROUND
+                )
+            ),
+            at=_ALBEDO_CHECK + "_direct_ground_albedos",
         ),
         ValueUse(
             "@direct_albedo.mean",
             {"albedo": "@mean_albedo", "factor": ".ground_albedo_dir_mult_fact"},
             by="land_cover_kernels:scaled_albedo",
             needed=True,
-            provides_to=("net_radiation.spartacus",),
-            at=_SPARTACUS_KERNEL,
+            validator="spartacus_direct_albedo",
+            at=_ALBEDO_CHECK + "direct_albedo",
         ),
     )
 
@@ -5154,8 +5171,9 @@ class SPARTACUSParams(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Ground Albedo Dir Mult Fact",
-            # The calculations above take it; the bridge asks for it on any ground.
+            # SPARTACUS scales the current ground albedo, the check an upper bound.
             "provides_to": [
+                goes_into("net_radiation.spartacus", when=read_when(_DIRECT_ALBEDO)),
                 demanded_for(
                     "input.site",
                     when=read_when([

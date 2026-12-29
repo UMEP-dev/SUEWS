@@ -12,7 +12,7 @@ from typing import Annotated, Any, Optional
 
 from pydantic import ConfigDict, Field, field_validator
 
-from .provides_to import goes_into, nothing
+from .provides_to import goes_into, nothing, replacing
 from .read_when import (
     NET_RADIATION,
     SPARTACUS_NET_RADIATION,
@@ -107,7 +107,10 @@ class EnvelopeLayer(EnvelopeMaterial):
             "unit": None,
             "display_name": "Insulation Layer",
             "read_when": never(),
-            "provides_to": nothing("only checked: at most one layer of an element"),
+            "provides_to": replacing(
+                nothing("only checked: at most one layer of an element"),
+                goes_into("storage_heat.ehc.envelope_layers"),
+            ),
         },
     )
 

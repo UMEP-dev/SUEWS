@@ -9,11 +9,12 @@ import pytest
 
 from supy.data_model.core import SUEWSConfig
 from supy.data_model.core.provides_to import (
+    PUBLISHED_NAMES,
     Process,
     demanded_for,
-    documented_names,
     goes_into,
     nothing,
+    replacing,
 )
 from supy.data_model.core.read_when import gt, is_in, read_when
 from supy.data_model.core.site import LandCover, SnowParams
@@ -35,7 +36,7 @@ PLANTED = read_when(gt(".share", 0.0))
 PROCESSES = {
     process.name: process
     for process in (
-        Process("growth", "Growing", ("farm:grow",), ("output.Yield",)),
+        Process("growth", "Growing", ("farm:grow",), ("output.Farm.Yield",)),
         Process("growth.night", "Growing", ("farm:grow",), ("growth",)),
         Process("frost", "Freezing", ("farm:freeze",), ("growth",), read_when(FROST)),
         Process("reading", "Reading", ("farm:read",), ()),
@@ -66,6 +67,10 @@ def _provisions(*, field=None, others=None, whole=None, holder=None, top=None):
 
 def _says(*entries: Any) -> dict:
     return {"provides_to": list(entries)}
+
+
+def _instead(target, old):
+    return replacing([goes_into(target)], goes_into(old))
 
 
 def _targets(provisions, path):
@@ -105,22 +110,31 @@ def test_a_condition_on_the_field_itself_does_not_narrow_its_own_reading():
     ("declared", "target"),
     [
         ({}, "growth"),
-        ({"holder": _says(goes_into("frost"))}, "frost"),
+        ({"holder": _says(*_instead("frost", "growth"))}, "frost"),
         (
-            {"holder": _says(goes_into("frost")), "whole": _says(goes_into("reading"))},
+            {
+                "holder": _says(*_instead("frost", "growth")),
+                "whole": _says(
+                    *replacing(
+                        [goes_into("reading")], goes_into("frost"), goes_into("growth")
+                    )
+                ),
+            },
             "reading",
         ),
         (
             {
-                "whole": _says(goes_into("reading")),
-                "field": _says(goes_into("growth.night")),
+                "whole": _says(*_instead("reading", "growth")),
+                "field": _says(*_instead("growth.night", "reading")),
             },
             "growth.night",
         ),
         (
             {
-                "field": _says(goes_into("growth.night")),
-                "holder": {"provides_to_fields": {"depth": [goes_into("frost")]}},
+                "field": _says(*_instead("growth.night", "growth")),
+                "holder": {
+                    "provides_to_fields": {"depth": _instead("frost", "growth.night")}
+                },
             },
             "frost",
         ),
@@ -131,8 +145,11 @@ def test_the_nearest_declaration_holds_alone(declared, target):
     assert _targets(found, "plots.*.depth") == {target}
 
 
-def test_a_printed_name_is_not_handed_down():
-    found = _provisions(holder=_says("reading"), top=_says(goes_into("growth")))
+def test_a_plain_name_is_not_handed_down():
+    found = _provisions(
+        holder=_says(*replacing(["reading"], goes_into("growth"))),
+        top=_says(goes_into("growth")),
+    )
     assert _targets(found, "plots") == {"reading"}
     assert _targets(found, "plots.*.depth") == {"growth"}
 
@@ -188,7 +205,7 @@ def test_a_field_that_nothing_takes_gives_its_reason():
             "no such field",
         ),
         ({"field": {"provides_to_fields": {}}}, "needs a field holding a model"),
-        ({"field": _says(goes_into("growth", directly=True))}, "says nothing"),
+        ({"field": _says(goes_into("growth") | {"directly": True})}, "malformed entry"),
     ],
 )
 def test_a_wrong_declaration_is_refused(declared, message):
@@ -227,9 +244,9 @@ def with_declaration(monkeypatch):
 
 
 def test_the_input_of_a_declared_calculation_is_not_declared_again(with_declaration):
-    with pytest.raises(ReadConditionError, match="through a declared use"):
+    with pytest.raises(ReadConditionError, match="names its own inputs"):
         with_declaration(
-            NonVegetatedSurfaceProperties, "alb", [goes_into("net_radiation.spartacus")]
+            NonVegetatedSurfaceProperties, "alb", [goes_into("@highest_albedo")]
         )
 
 
@@ -243,7 +260,7 @@ def test_the_same_process_may_also_take_the_value_itself(with_declaration):
     provisions = with_declaration(
         NonVegetatedSurfaceProperties,
         "alb",
-        [goes_into("net_radiation.spartacus", directly=True)],
+        [goes_into("net_radiation.spartacus")],
     )
     path = "sites.*.properties.land_cover.paved.alb"
     assert "net_radiation.spartacus" in _targets(provisions, path)
@@ -288,12 +305,7 @@ def _printed(document, key):
 
 
 def test_the_documentation_and_the_schema_print_the_names_alone():
-    names = documented_names([
-        "one",
-        goes_into("two"),
-        goes_into("three", documented=True),
-    ])
-    assert names == ["one", "three"]
+    assert PUBLISHED_NAMES["ModelPhysics.ohm_inc_qf"] == ["storage_heat"]
     schema = SUEWSConfig.model_json_schema()
     pages = ModelDocExtractor().extract_all_models()
     for document in (schema, pages):

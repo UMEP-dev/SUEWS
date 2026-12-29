@@ -35,6 +35,7 @@ from ..core.provides_to import (
 )
 from ..core.read_when import always, is_in, read_when
 from ..core.type import SurfaceType
+from .catalogue import RulesRegistry
 from .read_conditions import (
     NEVER,
     Condition,
@@ -72,7 +73,7 @@ class Edge:
 
     ``source`` and ``target`` are addresses: a field (``sites.*.properties.lat``),
     a result of a declared use (``...alb_id@start``), a process (``snow.melt``) or
-    an output variable (``output.QH``). ``kind`` says how:
+    an output variable (``output.SUEWS.QH``). ``kind`` says how:
 
     ``value``   the value goes into the target;
     ``demand``  the target stops without the value but does not use it;
@@ -157,6 +158,7 @@ class _Declaration:
     entries: tuple[Mapping[str, Any], ...]
     owner_path: str
     where: str
+    removed: frozenset[tuple[str, str]] = frozenset()
 
     def names(self) -> set[tuple]:
         """Return what the entries name, their conditions left out."""
@@ -166,20 +168,26 @@ class _Declaration:
 
     def handed_down(self) -> _Declaration | None:
         """Return the part that also holds for the fields below, if there is any."""
-        kept = tuple(e for e in self.entries if not e.get("documented"))
+        kept = tuple(e for e in self.entries if not e.get("block"))
         return _Declaration(kept, self.owner_path, self.where) if kept else None
 
 
-_ENTRY_KEYS = {"process", "kind", "when", "directly", "documented"}
+_ENTRY_KEYS = {"process", "kind", "when"}
 
 
 def _declaration(raw: Any, owner_path: str, where: str) -> _Declaration:
     if not isinstance(raw, list) or not raw:
         raise ReadConditionError(f"{where}: needs a list of entries, got {raw!r}")
-    entries = tuple(
-        goes_into(entry, documented=True) if isinstance(entry, str) else entry
-        for entry in raw
-    )
+    removed = set()
+    if isinstance(raw[0], Mapping) and set(raw[0]) == {"replaces"}:
+        for item in raw[0]["replaces"]:
+            if set(item) != {"process", "kind"}:
+                raise ReadConditionError(f"{where}: expected a process and kind")
+            removed.add((item["process"], item["kind"]))
+        raw = raw[1:]
+        if not raw:
+            raise ReadConditionError(f"{where}: missing replacement")
+    entries = tuple(goes_into(e) if isinstance(e, str) else e for e in raw)
     for entry in entries:
         if isinstance(entry, Mapping) and set(entry) == {"nothing"}:
             if len(entries) > 1:
@@ -192,7 +200,11 @@ def _declaration(raw: Any, owner_path: str, where: str) -> _Declaration:
             or entry["kind"] not in {"value", "demand"}
         ):
             raise ReadConditionError(f"{where}: malformed entry {entry!r}")
-    return _Declaration(entries, owner_path, where)
+    entries = tuple(
+        entry | {"block": True} if isinstance(original, str) else entry
+        for original, entry in zip(raw, entries, strict=True)
+    )
+    return _Declaration(entries, owner_path, where, frozenset(removed))
 
 
 def _class_extra(cls: type[BaseModel]) -> Mapping[str, Any]:
@@ -200,25 +212,30 @@ def _class_extra(cls: type[BaseModel]) -> Mapping[str, Any]:
     return extra if isinstance(extra, Mapping) else {}
 
 
-def _check_kept(cls: type[BaseModel], name: str) -> None:
-    """Refuse a class that loses what a base class declares, by redefining it."""
-    for base in cls.__mro__[1:]:
-        if not (issubclass(base, BaseModel) and base is not BaseModel):
+def _layers(
+    cls: type[BaseModel], name: str | None, key: str
+) -> Iterator[tuple[Any, str]]:
+    """Yield distinct declarations along the class hierarchy, nearest first."""
+    current = previous = None
+    for base in cls.__mro__:
+        if not issubclass(base, BaseModel) or base is BaseModel:
             continue
-        pairs = [(None, _class_extra(base), _class_extra(cls))]
-        if name in base.model_fields:
-            pairs.append((
-                name,
-                _extra(base.model_fields[name]),
-                _extra(cls.model_fields[name]),
-            ))
-        for field, declared, kept in pairs:
-            for key in (PROVIDES_TO_KEY, PROVIDES_TO_FIELDS_KEY):
-                if key in declared and key not in kept:
-                    raise ReadConditionError(
-                        f"{_where(cls, field)}: redefined without the {key} of "
-                        f"{_where(base, field)}; declare it here too"
-                    )
+        if name is not None and name not in base.model_fields:
+            continue
+        extra = _class_extra(base) if name is None else _extra(base.model_fields[name])
+        raw = extra.get(key)
+        if base is cls:
+            current = raw
+        if key not in extra:
+            continue
+        if current is None:
+            raise ReadConditionError(
+                f"{_where(cls, name)}: redefined without the {key} of "
+                f"{_where(base, name)}; declare it here too"
+            )
+        if raw != previous:
+            yield raw, _where(base, name)
+            previous = raw
 
 
 # --- the processes and where they run
@@ -301,6 +318,8 @@ class _Processes:
             self.declared(owned, scheme.__name__)
             self.owned |= {process.name for process in owned}
             self.check_options(scheme)
+        for name, process in self.found.items():
+            self.found[name] = replace(process, parent=_whole(name, self.found))
         #: The choices that start each process, by switch.
         self.started: dict[str, dict[str, frozenset[Any]]] = {}
         for switch in self.switches.values():
@@ -309,7 +328,7 @@ class _Processes:
                     self.start(name, switch, option)
         self.ways: dict[str, list[_Way]] = {p.name: [{}] for p in always_run}
         for name in self.ways:
-            whole = _whole(name, self.found)
+            whole = self.found[name].parent
             if whole is not None and whole not in self.ways:
                 raise ReadConditionError(
                     f"process {name!r} is among the processes that always run, but it "
@@ -339,9 +358,7 @@ class _Processes:
 
     def check_options(self, scheme: type) -> None:
         """Check that *scheme* says for each of its options what it starts."""
-        if "_starts" not in vars(scheme):
-            return
-        declared = scheme._starts
+        declared = vars(scheme).get("_starts", {})
         options = [
             name
             for switch in self.switches.values()
@@ -362,7 +379,7 @@ class _Processes:
                     f"{processes!r}"
                 )
         for name in options:
-            if name not in declared and not issubclass(scheme, BaseModel):
+            if name not in declared:
                 raise ReadConditionError(
                     f"{scheme.__name__}.{name}: @starts does not say what it starts; "
                     f"add {name}=[...], or {name}=[] if no process of its own runs "
@@ -400,7 +417,7 @@ class _Processes:
                 f"process {name!r} is declared beside {self.places[name]}, but no "
                 "option starts it. Name it in @starts, or move it to @always_runs"
             )
-        whole = _whole(name, self.found)
+        whole = self.found[name].parent
         around = [{}] if whole is None else self.runs(whole)
         ways = []
         for path, choices in self.started[name].items():
@@ -492,6 +509,8 @@ class _Compiler:
     def __init__(self, graph: ActivationGraph, processes: Mapping[str, Process]):
         self.graph, self.processes = graph, processes
         self.unused: dict[str, str] = {}
+        self.replacements: set[tuple[str, str, str]] = set()
+        self.displaced: set[tuple[str, str, str]] = set()
         self.found: dict[tuple[str, str, str], Edge] = {}
         self.runs = {
             name: self.condition(process.runs_when, "", {}, f"process {name!r}")
@@ -565,23 +584,19 @@ class _Compiler:
 
     def fields(self) -> None:
         """Compile the declaration that holds at each position of the schema."""
-        at_position: dict[tuple[str, str], _Declaration] = {}
+        at_position: dict[tuple[str, str], list[_Declaration]] = {}
         handed: dict[str, _Declaration | None] = {"": None}
         for owner_path, cls, name, info, held, lists in _positions(self.graph.root):
-            _check_kept(cls, name)
             path = f"{owner_path}{'.' if owner_path else ''}{name}"
             if describes_source(path):
                 continue
             extra, where = _extra(info), _where(cls, name)
-            nearest = [at_position.get((owner_path, name))]
-            for raw, place in (
-                (extra, where),
-                (_class_extra(cls), _where(cls, None)),
-            ):
-                if PROVIDES_TO_KEY in raw:
-                    nearest.append(
-                        _declaration(raw[PROVIDES_TO_KEY], owner_path, place)
-                    )
+            nearest = at_position.get((owner_path, name), [])
+            for field in (name, None):
+                nearest.extend(
+                    _declaration(raw, owner_path, place)
+                    for raw, place in _layers(cls, field, PROVIDES_TO_KEY)
+                )
             nearest.append(handed[owner_path])
             nearest = [declaration for declaration in nearest if declaration]
             self.check_new(nearest, path)
@@ -595,20 +610,45 @@ class _Compiler:
                 continue
             below = path + ".*" * lists
             handed[below] = next(filter(None, (d.handed_down() for d in nearest)), None)
-            for child, raw in extra.get(PROVIDES_TO_FIELDS_KEY, {}).items():
-                place = f"{where}.{PROVIDES_TO_FIELDS_KEY}[{child}]"
-                if child not in held.model_fields:
-                    raise ReadConditionError(
-                        f"{place}: {held.__name__} has no such field"
-                    )
-                at_position[below, child] = _declaration(raw, below, place)
+            for children, holder in _layers(cls, name, PROVIDES_TO_FIELDS_KEY):
+                for child, raw in children.items():
+                    place = f"{holder}.{PROVIDES_TO_FIELDS_KEY}[{child}]"
+                    if child not in held.model_fields:
+                        raise ReadConditionError(
+                            f"{place}: {held.__name__} has no such field"
+                        )
+                    if child not in extra[PROVIDES_TO_FIELDS_KEY]:
+                        raise ReadConditionError(f"{where}: redefined without {place}")
+                    group = at_position.setdefault((below, child), [])
+                    declaration = _declaration(raw, below, place)
+                    if not group or group[-1].entries != declaration.entries:
+                        group.append(declaration)
+
+        # One class can stand under different holders. Each named removal
+        # must occur at least once, and every loss must be named where it occurs.
+        stale = self.replacements - self.displaced
+        if stale:
+            raise ReadConditionError(f"No such consumer to replace: {sorted(stale)}")
 
     def check_new(self, nearest: list[_Declaration], path: str) -> None:
-        """Refuse a declaration that repeats the one it stands in front of."""
-        for near, far in pairwise(nearest):
-            if near.names() == far.names() and self.says(near) == self.says(far):
+        """Resolve every layer and reject repeated or silently lost consumers."""
+        resolved = [self.says(d) for d in nearest]
+        for declaration in nearest:
+            self.replacements.update(
+                (declaration.where, p, k) for p, k in declaration.removed
+            )
+        for i, (near, far) in enumerate(pairwise(nearest)):
+            if resolved[i] == resolved[i + 1]:
                 raise ReadConditionError(
                     f"{near.where}: says of {path!r} what {far.where} says already"
+                )
+
+            dropped = {(p, k) for p, k, _ in far.names() - near.names() if p}
+            self.displaced.update((near.where, p, k) for p, k in dropped)
+            if not dropped <= near.removed:
+                raise ReadConditionError(
+                    f"{near.where}: replacing {far.where} at {path!r} drops "
+                    f"{sorted(dropped)}; declared {sorted(near.removed)}"
                 )
 
     def field(self, path: str, declaration: _Declaration, holds_model: bool) -> None:
@@ -617,21 +657,9 @@ class _Compiler:
                 self.unused[path] = declaration.entries[0]["nothing"]
             return
         for entry, condition in self.entries(declaration):
-            # Of a block itself only the printed names speak; the rest is about
-            # the fields in it.
-            if holds_model and not entry.get("documented"):
+            if holds_model and not entry.get("block"):
                 continue
             process, declared = entry["process"], declaration.where
-            through = self.reached.get(path, frozenset())
-            if (process in through) != bool(entry.get("directly")):
-                raise ReadConditionError(
-                    f"{declared}: {path!r} already reaches {process!r} through a "
-                    "declared use; leave the entry out, or say directly=True if the "
-                    "process also takes the value itself"
-                    if process in through
-                    else f"{declared}: no declared use takes {path!r} to {process!r}, "
-                    "so directly=True says nothing"
-                )
             self.add(path, process, entry["kind"], condition, declared)
             self.choices(condition, process, declared)
 
@@ -648,6 +676,13 @@ class _Compiler:
         results: dict[str, list[tuple[Mapping, Condition, str]]] = {}
         for address, use in uses.items():
             declared = f"value_uses of {address}"
+            if use.declared.validator:
+                rule = use.declared.validator
+                if rule not in RulesRegistry.catalogue():
+                    raise ReadConditionError(f"{declared}: unknown validator {rule!r}")
+                target = f"validator.{rule}"
+                self.add(address, target, "value", use.condition, declared)
+                self.choices(use.condition, target, declared)
             if use.declared.provides_to:
                 raw = [
                     goes_into(e) if isinstance(e, str) else e
@@ -666,26 +701,26 @@ class _Compiler:
                     _and(use.condition, read.condition),
                 ))
         needed: dict[str, Condition] = {}
-        ends: dict[str, frozenset[str]] = {}
 
         def follow(address: str) -> None:
-            """Work out where a result is needed, and by which processes."""
+            """Work out where a result is needed, through all its consumers."""
             if address in needed:
                 return
             use = uses.get(address)
-            ways = use.condition if use and use.declared.needed else NEVER
-            into = {entry["process"] for entry, *_ in results.get(address, ())}
+            ways = (
+                use.condition
+                if use and (use.declared.needed or use.declared.validator)
+                else NEVER
+            )
             for _, condition, _ in results.get(address, ()):
                 ways += condition
             for consumer, condition in taken.get(address, ()):
                 follow(consumer.address)
                 ways += _and(condition, needed[consumer.address])
-                into |= ends[consumer.address]
-            needed[address], ends[address] = _or(ways), frozenset(into)
+            needed[address] = _or(ways)
 
         for address in (*uses, *taken):
             follow(address)
-        self.reached = ends
         for address, entries in results.items():
             for entry, condition, declared in entries:
                 self.add(address, entry["process"], entry["kind"], condition, declared)
@@ -710,7 +745,14 @@ class _Compiler:
                 raise ReadConditionError(f"{where}: feeds a thing twice")
             for target in process.feeds:
                 condition = self.runs[name]
-                if not target.startswith(OUTPUT_PREFIX):
+                if target.startswith(OUTPUT_PREFIX):
+                    output = target.removeprefix(OUTPUT_PREFIX)
+                    group, _, variable = output.partition(".")
+                    if not group or not variable:
+                        raise ReadConditionError(
+                            f"{where}: {target!r} needs an output group and name"
+                        )
+                else:
                     if target not in self.processes:
                         raise ReadConditionError(
                             f"{where}: feeds no process {target!r}"

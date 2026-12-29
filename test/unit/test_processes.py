@@ -64,7 +64,9 @@ def test_a_wrong_place_is_noticed(pointer):
 
 
 def test_every_output_that_a_process_feeds_is_written():
-    written = {variable.name for variable in OUTPUT_REGISTRY.variables}
+    written = {
+        f"{variable.group}.{variable.name}" for variable in OUTPUT_REGISTRY.variables
+    }
     fed = {
         target.removeprefix(OUTPUT_PREFIX)
         for process in PROCESSES.values()

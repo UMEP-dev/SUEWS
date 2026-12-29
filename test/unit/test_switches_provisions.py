@@ -89,6 +89,7 @@ TAKEN = {
         "n_vegetation_region_forest",
         "n_vegetation_region_urban",
         "use_sw_direct_albedo",
+        "ground_albedo_dir_mult_fact",
         "veg_contact_fraction_const",
         "veg_fsd_const",
         "veg_ssa_lw",
@@ -260,13 +261,13 @@ def test_each_process_takes_the_values_it_uses():
     assert _fields(graph) & set(graph.provisions.unused) == UNUSED
 
 
-def test_the_ground_multiplier_goes_into_the_direct_albedo_calculations_alone():
+def test_the_ground_multiplier_goes_into_the_engine_and_direct_albedo_checks():
     graph = compile_activation_graph()
     taken = _taken(graph)
     multiplier = SPARTACUS + "ground_albedo_dir_mult_fact"
     assert {p for p, sources in taken.items() if multiplier in sources} == {
-        p for p in _taken_by_the_albedo_calculations(graph) if "direct_albedo" in p
-    }
+        "net_radiation.spartacus"
+    } | {p for p in _taken_by_the_albedo_calculations(graph) if "direct_albedo" in p}
 
 
 def test_a_value_that_is_only_demanded_goes_into_no_calculation():

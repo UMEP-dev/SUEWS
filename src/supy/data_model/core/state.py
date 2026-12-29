@@ -36,7 +36,7 @@ from .type import (
     SurfaceType,
     unusable_layers_left_out,
 )
-from .provides_to import demanded_for, goes_into, nothing
+from .provides_to import demanded_for, goes_into, nothing, replacing
 from .read_when import (
     EHC_SURFACE_COUPLING,
     NET_RADIATION,
@@ -148,13 +148,6 @@ class SurfaceInitialState(DataModelBase):
         json_schema_extra={
             "unit": "kg m-2",
             "display_name": "Snow Pack",
-            "provides_to": [
-                # The first albedo counts the snow of all surfaces, whatever their area.
-                goes_into("snow.albedo"),
-                *_snow_state_provides_to(
-                    "snow.density", "snow.melt", "snow.water_balance"
-                ),
-            ],
         },
         default=0.0,
         ge=0,
@@ -164,13 +157,6 @@ class SurfaceInitialState(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Ice Fraction",
-            "provides_to": [
-                # The radiation of the snow is printed also for a surface without an area.
-                goes_into(
-                    "net_radiation.narp", when=read_when(is_in(SNOW_USE, "enabled"))
-                ),
-                *_snow_state_provides_to(),
-            ],
         },
         default=0.0,
         ge=0,
@@ -181,11 +167,6 @@ class SurfaceInitialState(DataModelBase):
         json_schema_extra={
             "unit": "kg m-2",
             "display_name": "Snow Water",
-            "provides_to": [
-                # On a surface without an area it stays as it is and is printed.
-                goes_into("snow.water_balance"),
-                *_snow_state_provides_to("snow.melt"),
-            ],
         },
         default=0.0,
         ge=0,
@@ -195,7 +176,6 @@ class SurfaceInitialState(DataModelBase):
         json_schema_extra={
             "unit": "kg m-3",
             "display_name": "Snow Density",
-            "provides_to": _snow_state_provides_to("snow.density"),
         },
         default=0.0,
         ge=0,
@@ -877,7 +857,7 @@ def _leaf_area_provides_to() -> list[dict]:
     present = own_surface_present()
     return [
         goes_into("leaf_area.growth"),
-        goes_into("vegetation_state", directly=True),
+        goes_into("vegetation_state"),
         goes_into("surface_conductance", when=present),
         goes_into("lumps", when=present),
         goes_into("biogenic_co2", when=present),
@@ -893,16 +873,12 @@ def _tree_provides_to(surface: str) -> dict[str, list[dict]]:
     return {
         "alb_id": [
             goes_into("net_radiation.narp"),
-            goes_into(
-                "net_radiation.spartacus", when=covered_ground(surface), directly=True
-            ),
+            goes_into("net_radiation.spartacus", when=covered_ground(surface)),
             goes_into("bulk_albedo", when=own_surface_present()),
         ],
         "lai_id": [
             *_leaf_area_provides_to(),
-            goes_into(
-                "net_radiation.spartacus", when=own_surface_present(), directly=True
-            ),
+            goes_into("net_radiation.spartacus", when=own_surface_present()),
         ],
     }
 
@@ -960,7 +936,7 @@ class InitialStateVeg(SurfaceInitialState):
             "display_name": "Initial Albedo",
             "provides_to": [
                 goes_into("net_radiation.narp"),
-                goes_into("net_radiation.spartacus", directly=True),
+                goes_into("net_radiation.spartacus"),
                 goes_into("bulk_albedo", when=own_surface_present()),
             ],
         },
@@ -1459,7 +1435,9 @@ class HDD_ID(DataModelBase):
         json_schema_extra={
             "unit": "d",
             "display_name": "Days Since Rain (Accumulator)",
-            "provides_to": [goes_into("daily_weather")],
+            "provides_to": replacing(
+                [goes_into("daily_weather")], demanded_for("input.starting_values")
+            ),
             "internal_only": True,
         },
     )
@@ -1753,6 +1731,26 @@ def _surface_state(display_name: str, surface: str) -> dict:
         "read_when_fields": {"tin": read_when(tin)},
         "provides_to_fields": {
             "snowfrac": _snow_cover_provides_to(surface),
+            "snowpack": [
+                # The first albedo counts the snow of all surfaces, whatever their area.
+                goes_into("snow.albedo"),
+                *_snow_state_provides_to(
+                    "snow.density", "snow.melt", "snow.water_balance"
+                ),
+            ],
+            "icefrac": [
+                # The radiation of the snow is printed also for a surface without an area.
+                goes_into(
+                    "net_radiation.narp", when=read_when(is_in(SNOW_USE, "enabled"))
+                ),
+                *_snow_state_provides_to(),
+            ],
+            "snowwater": [
+                # On a surface without an area it stays as it is and is printed.
+                goes_into("snow.water_balance"),
+                *_snow_state_provides_to("snow.melt"),
+            ],
+            "snowdens": _snow_state_provides_to("snow.density"),
             **starting_water_entries(surface),
             **provides_to,
         },

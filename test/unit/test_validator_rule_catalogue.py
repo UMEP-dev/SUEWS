@@ -1781,8 +1781,11 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     ),
     # --- Scientific fix planners (suggest mode) -----------------------------
     "land_cover_fraction_fix": RuleCaseSpec(
-        reports=_run_in_memory(_bump_paved_sfr(5e-5)),
-        severity="SUGGESTION",
+        # In suggest mode the error of ``land_cover`` carries the proposal.
+        reports=_run_in_memory(
+            _bump_paved_sfr(5e-5), kwargs={"science_fixes": "apply"}
+        ),
+        severity="APPLIED_FIX",
         code="land_cover.fraction_drift",
         verdict="config_runnable",
         yaml_path="sites[0].properties.land_cover.paved.sfr",

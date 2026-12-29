@@ -8,6 +8,7 @@ import copy
 from importlib.resources import files
 import json
 from pathlib import Path
+import warnings
 
 from click.testing import CliRunner
 import pytest
@@ -105,7 +106,7 @@ def test_public_phase_a_preserves_five_route_engine_values(
 def test_model_load_allows_land_cover_sum_drift_exceeding_tolerance(
     sample_yaml_bytes, tmp_path
 ) -> None:
-    """Model load keeps accepting configs with land-cover sums off by > 1e-4."""
+    """Model load keeps accepting configs with land-cover sums other than 1."""
     payload = yaml.load(sample_yaml_bytes, Loader=_SAFE_LOADER)
     payload["sites"][0]["properties"]["land_cover"]["paved"]["sfr"]["value"] = 0.6
     yaml_path = tmp_path / "drifted_load.yml"
@@ -119,29 +120,21 @@ def test_model_load_allows_land_cover_sum_drift_exceeding_tolerance(
 
 
 def test_validate_for_engine_and_sim_run_land_cover_sum_policy(short_sample_sim) -> None:
-    """Engine handoff and ``sim.run()`` allow <= 1e-4 drift and reject > 1e-4."""
-    # Small drift within 1e-4 warns without silently mutating the config, and still runs.
+    """Engine handoff and ``sim.run()`` accept a sum that is off by rounding only."""
     sim_small = short_sample_sim()
-    original_paved = sim_small.config.sites[0].properties.land_cover.paved.sfr.value
-    sim_small.config.sites[0].properties.land_cover.paved.sfr.value = original_paved + 5e-5
-    with pytest.warns(UserWarning, match="Surface fractions sum to"):
+    paved = sim_small.config.sites[0].properties.land_cover.paved.sfr
+    paved.value += 5e-7
+    written = paved.value
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message="Surface fractions sum to")
         sim_small.config.validate_for_engine()
-    assert sim_small.config.sites[0].properties.land_cover.paved.sfr.value == pytest.approx(
-        original_paved + 5e-5
-    )
-    with pytest.warns(UserWarning, match="Surface fractions sum to"):
         assert config_to_engine_yaml(sim_small.config)
-    with pytest.warns(UserWarning, match="Surface fractions sum to"):
-        SUEWSSimulation().update_config(copy.deepcopy(sim_small.config), auto_load_forcing=False)
-    with pytest.warns(UserWarning, match="Surface fractions sum to"):
         df_out = sim_small.run(end_date=sim_small._df_forcing.index[11])
     assert len(df_out) == 12
-    assert sim_small.config.sites[0].properties.land_cover.paved.sfr.value == pytest.approx(
-        original_paved + 5e-5
-    )
+    assert paved.value == written
 
-    # Drift > 1e-4 (both positive and negative) and all-zero fail at all boundaries.
-    for delta in (2e-4, -2e-4):
+    # Any larger difference and all-zero fail at all boundaries.
+    for delta in (2e-4, -2e-4, 1e-4, -1e-4, 1e-5):
         sim_bad = short_sample_sim()
         sim_bad.config.sites[0].properties.land_cover.paved.sfr.value += delta
         with pytest.raises(ValueError, match="Surface fractions sum to"):
@@ -221,7 +214,7 @@ def test_update_config_rejected_land_cover_drift_leaves_simulation_unchanged(
 def test_public_phase_c_and_dry_run_reject_land_cover_sum_drift(
     sample_yaml_bytes, tmp_path
 ) -> None:
-    """Public Phase C API, CLI, and --dry-run reject sum(sfr) off by > 1e-4 while raw load stays permissive."""
+    """Public Phase C API, CLI, and --dry-run reject a sum(sfr) other than 1 while raw load stays permissive."""
     import supy
 
     payload = yaml.load(sample_yaml_bytes, Loader=_SAFE_LOADER)

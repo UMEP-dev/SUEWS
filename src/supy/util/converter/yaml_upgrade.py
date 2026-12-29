@@ -3295,18 +3295,11 @@ def _advise_land_cover_and_dst_policy(cfg: dict) -> dict:
                     fractions[str(surface_name)] = sfr_val
             if fractions:
                 sum_check = check_land_cover_fraction_sum(fractions)
-                if sum_check.band == "error" and sum_check.violation is not None:
+                if sum_check.violation is not None:
                     _advise(
                         f"[yaml-upgrade] sites[{index}].properties.land_cover: "
-                        f"{sum_check.violation.message}. Schema 2026.6.dev21 rejects "
-                        "land-cover surface fraction sum deviations exceeding 1e-4 "
-                        "in the validator, SUEWSConfig.validate_for_engine(), "
-                        "and SUEWSSimulation.run()."
-                    )
-                elif sum_check.band == "auto_fix" and sum_check.violation is not None:
-                    _advise(
-                        f"[yaml-upgrade] sites[{index}].properties.land_cover: "
-                        f"{sum_check.violation.message}"
+                        f"{sum_check.violation.message.rstrip('.')}. The validator "
+                        "and the engine refuse these fractions."
                     )
 
         anthro = props.get("anthropogenic_emissions")

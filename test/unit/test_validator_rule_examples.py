@@ -1192,3 +1192,41 @@ def test_a_rule_gives_each_example_its_outcome(rule, severity, example):
             if path.endswith((".tin", ".tin.value")):
                 block, key = place(config, path)
                 assert block[key] == value
+
+
+# The examples of #3524: the fraction of paved surfaces, the mode of
+# ``--science-fixes``, the sum that the error states and the value it proposes. The
+# other fractions are those of the sample, which sum to 0.57.
+FRACTION_SUMS = [
+    pytest.param(0.4300005, "suggest", None, None, id="1 rounding"),
+    pytest.param(0.4301, "apply", None, 0.43, id="2 corrected"),
+    pytest.param(0.4301, "suggest", "1.000100", 0.43, id="3 sum 1.0001"),
+    pytest.param(0.4299, "suggest", "0.999900", 0.43, id="4 sum 0.9999"),
+    pytest.param(0.43001, "suggest", "1.000010", 0.43, id="5 sum 1.00001"),
+    pytest.param(0.431, "suggest", "1.001000", None, id="6 sum 1.001"),
+]
+
+
+@pytest.mark.parametrize("paved,mode,stated,proposed", FRACTION_SUMS)
+def test_surface_fractions_must_sum_to_one(paved, mode, stated, proposed):
+    path = f"{LAND}.paved.sfr"
+    config = sample_with({path: {"value": paved}})
+
+    report = validate_config(config, forcing="off", science_fixes=mode)
+
+    assert report.verdict == ("cannot_run" if stated else "config_runnable")
+    codes = {"land_cover.fraction_drift", "land_cover.fraction_sum"}
+    found = [i for i in report.issues if i.code in codes]
+    if stated is None and proposed is None:
+        assert not found
+        return
+    (issue,) = found
+    assert issue.yaml_path == path
+    assert issue.severity == ("ERROR" if stated else "APPLIED_FIX")
+    if stated:
+        assert f"sum to {stated}," in issue.message
+        assert ("Set paved.sfr to 0.43." in issue.message) is (proposed is not None)
+    if proposed is None:
+        assert not issue.changes
+    else:
+        assert issue.suggested_value == pytest.approx(proposed, abs=1e-12)

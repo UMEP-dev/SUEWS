@@ -40,7 +40,7 @@ from .document import (
     unwrap_entry,
 )
 from .refused_fields import missing_values_behind
-from .report_schema import SEVERITY_ERROR, SEVERITY_INFO, SEVERITY_WARNING, Issue
+from .report_schema import SEVERITY_ERROR, SEVERITY_INFO, Issue
 
 # Use unified report title for all validation phases
 REPORT_TITLE = "SUEWS Validation Report"
@@ -477,13 +477,11 @@ def _collect_land_cover_sum_issues(
     config: Any,
     gridid_map: Mapping[int, Any],
 ) -> list[Issue]:
-    """Validate per-site land-cover fraction sums using the shared three-band kernel.
+    """Validate per-site land-cover fraction sums using the shared kernel.
 
     Raw ``SUEWSConfig`` loading intentionally admits off-sum ``sfr`` values so
-    callers can inspect or normalise configurations before engine handoff.
-    Phase C enforces the shared kernel here so C-only CLI/API validation and
-    Phase C ``--dry-run`` reject ``|sum(sfr) - 1.0| > 1e-4`` consistently with
-    Phase B and ``SUEWSConfig.validate_for_engine()``.
+    callers can inspect or repair configurations before engine handoff. The
+    check here refuses them as ``SUEWSConfig.validate_for_engine()`` does.
     """
     issues: list[Issue] = []
     sites = getattr(config, "sites", None) or ()
@@ -501,11 +499,10 @@ def _collect_land_cover_sum_issues(
         # ``Issue`` places it under ``sites[site_idx]`` as the catalogue route
         # does, so the two reports of one fault share a key (gh#2871).
         yaml_path = sum_check.violation.finding_path
-        severity = SEVERITY_ERROR if sum_check.band == "error" else SEVERITY_WARNING
         issues.append(
             Issue(
                 phase="C",
-                severity=severity,
+                severity=SEVERITY_ERROR,
                 code=sum_check.violation.code,
                 message=sum_check.violation.message,
                 yaml_path=yaml_path,
@@ -513,7 +510,7 @@ def _collect_land_cover_sum_issues(
                 site_index=site_idx,
                 site_gridid=site_gridid,
                 suggested_value=sum_check.violation.suggested_value,
-                verdict="needs_input" if severity == SEVERITY_ERROR else "notice",
+                verdict="needs_input",
                 rule_id="land_cover_sum_kernel",
             )
         )

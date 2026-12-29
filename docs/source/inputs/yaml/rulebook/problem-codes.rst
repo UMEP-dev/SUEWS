@@ -518,12 +518,12 @@ Site and surface codes
       *Reported by:* :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`
 
    land_cover.fraction_drift
-      Land-cover surface fractions deviate slightly from 1.0 within the normalisable drift tolerance.
+      Land-cover surface fractions do not sum to 1.0, by so little that a corrected value for one surface is proposed.
 
       *Reported by:* :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Surface fraction rounding fix <validation-rule-land-cover-fraction-fix>`, :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`
 
    land_cover.fraction_sum
-      Land-cover surface fractions do not sum to 1.0 within tolerance.
+      Land-cover surface fractions do not sum to 1.0.
 
       *Reported by:* :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`
 

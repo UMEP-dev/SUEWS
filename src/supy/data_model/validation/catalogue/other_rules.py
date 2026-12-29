@@ -61,7 +61,6 @@ from ..rules.advisory import (
 )
 from ..rules.facet_water_kernels import layers_carry_building_water
 from ..rules.hard_invariants import (
-    LAND_COVER_SUM_AUTO_FIX_TOL,
     OutputSiteClock,
     check_dls_doy_pair,
     check_irrigation_doy_pair,
@@ -105,8 +104,8 @@ from .rules_core import (
 )
 from pydantic import TypeAdapter, ValidationError
 
-# Alias retained for callers importing SFR_FRACTION_TOL from validation.catalogue.
-SFR_FRACTION_TOL = LAND_COVER_SUM_AUTO_FIX_TOL
+# How far the lowest SPARTACUS layer may differ from the surface fractions.
+SFR_FRACTION_TOL = 1e-4
 
 
 _OHM_SURFACE_FIELDS: frozenset[str] = frozenset({
@@ -570,9 +569,11 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
       empty ``{}`` surface or a surface without ``sfr`` contributes the
       model default 1/7, while an explicit ``null`` surface or ``sfr: null``
       contributes nothing.
-    - A fraction sum within 1e-6 of 1.0 passes; a deviation up to 1e-4 is
-      a non-blocking warning that ``--science-fixes apply`` can normalise;
-      a larger deviation, or all fractions zero or missing, is an error.
+    - The fractions must sum to 1.0. Only a difference that computer rounding
+      can cause (up to 1e-6) is accepted. When the difference is no more than
+      1e-4, the error gives the corrected value for one surface, and
+      ``--science-fixes apply`` writes it. All fractions zero or missing is
+      also an error.
     - A null or empty parameter of a surface with ``sfr > 0`` is an error,
       unless no scheme reads it or another rule judges it.
     - When a surface has ``sfr == 0`` and carries parameters beyond ``sfr``,
@@ -712,59 +713,46 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
 
         if not has_invalid_sfr:
             sum_check = check_land_cover_fraction_sum(dict(surface_types))
-            if sum_check.band == "auto_fix" and sum_check.violation is not None:
+            if sum_check.violation is not None:
                 effective_fixes = str(
                     getattr(context, "effective_fixes", "suggest") or "suggest"
                 ).lower()
-                if effective_fixes == "apply":
-                    results.append(
-                        ValidationResult(
-                            status="INFO",
-                            category="LAND_COVER",
-                            parameter=sum_check.violation.parameter,
-                            path=sum_check.violation.path,
-                            site_index=site_idx,
-                            site_gridid=site_gridid,
-                            message=(
-                                f"Surface fractions sum to {sum_check.total:.6f}; "
-                                f"small drift within "
-                                f"{LAND_COVER_SUM_AUTO_FIX_TOL:.1e} will be "
-                                f"auto-normalised on {sum_check.max_surface}.sfr"
-                            ),
-                            code=sum_check.violation.code,
-                            verdict="auto_fix",
-                        )
-                    )
+                violation = sum_check.violation
+                drift_patch = land_cover_drift_patch(site_idx, fractions, sum_check)
+                if drift_patch is None:
+                    outcome = {
+                        "status": sum_check.severity,
+                        "message": violation.message,
+                        "suggested_value": violation.suggested_value,
+                    }
+                elif effective_fixes == "apply":
+                    # The planner that runs next makes the correction.
+                    outcome = {
+                        "status": "INFO",
+                        "message": (
+                            f"Surface fractions sum to {sum_check.total:.6f}; "
+                            f"{violation.parameter} will be set to "
+                            f"{drift_patch.new_value:.9g} so that they sum to 1.0"
+                        ),
+                        "verdict": "auto_fix",
+                    }
                 else:
-                    drift_patch = land_cover_drift_patch(site_idx, fractions, sum_check)
-                    results.append(
-                        ValidationResult(
-                            status=sum_check.severity,
-                            category=sum_check.violation.category,
-                            parameter=sum_check.violation.parameter,
-                            path=sum_check.violation.path,
-                            site_index=site_idx,
-                            site_gridid=site_gridid,
-                            message=sum_check.violation.message,
-                            suggested_value=sum_check.violation.suggested_value,
-                            code=sum_check.violation.code,
-                            verdict="auto_fix",
-                            source=LAND_COVER_SOURCE,
-                            patches=(drift_patch,) if drift_patch else (),
-                        )
-                    )
-            elif sum_check.band == "error" and sum_check.violation is not None:
+                    outcome = {
+                        "status": sum_check.severity,
+                        "message": violation.message,
+                        "suggested_value": violation.suggested_value,
+                        "source": LAND_COVER_SOURCE,
+                        "patches": (drift_patch,),
+                    }
                 results.append(
                     ValidationResult(
-                        status=sum_check.severity,
-                        category=sum_check.violation.category,
-                        parameter=sum_check.violation.parameter,
-                        path=sum_check.violation.path,
+                        category=violation.category,
+                        parameter=violation.parameter,
+                        path=violation.path,
                         site_index=site_idx,
                         site_gridid=site_gridid,
-                        message=sum_check.violation.message,
-                        suggested_value=sum_check.violation.suggested_value,
-                        code=sum_check.violation.code,
+                        code=violation.code,
+                        **outcome,
                     )
                 )
 

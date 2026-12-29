@@ -80,7 +80,7 @@ Scheduled checks covering ``sites[*].properties.land_cover`` and related surface
      - Require the surface conductance parameters of a site with vegetation.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`
-     - For each site, sums the surface fractions (``sfr``) under ``properties.land_cover``.
+     - The seven surface fractions (``sfr``) of a site must sum to 1.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Usable scheme site values <validation-rule-site-scheme-scalars-present>`
      - Refuse scheme-gated site scalars the engine cannot use.
@@ -101,7 +101,7 @@ Scheduled checks covering ``sites[*].properties.land_cover`` and related surface
      - Warn when a land surface has no drainage equation.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
    * - :ref:`Surface fraction rounding fix <validation-rule-land-cover-fraction-fix>` :bdg-success-line:`auto-fix; Can apply a unique non-physics fix automatically. Check applied_fix.`
-     - When a site's surface fractions sum to within 1e-4 of 1.0 but not within 1e-6, proposes adding the remainder to the ``sfr`` of the largest surface whose adjustment does not cross a building- or canopy-fraction threshold, so that the fractions sum to exactly 1.0.
+     - When a site's surface fractions do not sum to 1.0 but the difference is no more than 1e-4, proposes adding the remainder to the ``sfr`` of the largest surface whose adjustment does not cross a building- or canopy-fraction threshold, so that the fractions sum to exactly 1.0.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
    * - :ref:`Tree frontal area for the MacDonald method <validation-rule-macdonald-tree-frontal-area>`
      - Warn where the frontal area index of trees is too large for their cover.
@@ -353,9 +353,11 @@ chosen schemes read: ``surface_inputs_present``, ``ohm_coefficients_present``,
   empty ``{}`` surface or a surface without ``sfr`` contributes the
   model default 1/7, while an explicit ``null`` surface or ``sfr: null``
   contributes nothing.
-- A fraction sum within 1e-6 of 1.0 passes; a deviation up to 1e-4 is
-  a non-blocking warning that ``--science-fixes apply`` can normalise;
-  a larger deviation, or all fractions zero or missing, is an error.
+- The fractions must sum to 1.0. Only a difference that computer rounding
+  can cause (up to 1e-6) is accepted. When the difference is no more than
+  1e-4, the error gives the corrected value for one surface, and
+  ``--science-fixes apply`` writes it. All fractions zero or missing is
+  also an error.
 - A null or empty parameter of a surface with ``sfr > 0`` is an error,
   unless no scheme reads it or another rule judges it.
 - When a surface has ``sfr == 0`` and carries parameters beyond ``sfr``,
@@ -749,10 +751,11 @@ Surface fractions sum to one
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``land_cover_sum_kernel``
 
-For each site, sums the surface fractions (``sfr``) under
-``properties.land_cover``. A total within 1e-6 of 1.0 passes, a total within
-1e-4 is a non-blocking warning, and a larger difference is a blocking error.
-All-zero, non-finite or out-of-range fractions are also blocking errors.
+The seven surface fractions (``sfr``) of a site must sum to 1. Only a
+difference that computer rounding can cause (up to 0.000001) is accepted. When
+the difference is no more than 0.0001, the message gives the corrected value
+for one surface. All-zero, non-finite or out-of-range fractions are also
+blocking errors.
 
 .. container:: rulebook-refs
 
@@ -956,12 +959,12 @@ Surface fraction rounding fix
 
    :bdg-info:`Advisory; Guidance only. Errors do not block either mode.` :bdg-success-line:`auto-fix; Can apply a unique non-physics fix automatically. Check applied_fix.`  Rule ID: ``land_cover_fraction_fix``
 
-*Applies when:* land-cover sum drift within 1e-4.
+*Applies when:* surface fractions off by no more than 1e-4.
 
-When a site's surface fractions sum to within 1e-4 of 1.0 but not within 1e-6,
-proposes adding the remainder to the ``sfr`` of the largest surface whose
-adjustment does not cross a building- or canopy-fraction threshold, so that the
-fractions sum to exactly 1.0.
+When a site's surface fractions do not sum to 1.0 but the difference is no more
+than 1e-4, proposes adding the remainder to the ``sfr`` of the largest surface
+whose adjustment does not cross a building- or canopy-fraction threshold, so
+that the fractions sum to exactly 1.0.
 
 .. container:: rulebook-refs
 

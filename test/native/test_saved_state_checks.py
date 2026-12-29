@@ -17,6 +17,7 @@ import yaml
 
 from supy import SUEWSSimulation, validate_config
 from supy.data_model import SUEWSConfig
+from supy.data_model.validation.rules import hard_invariants
 from supy.data_model.validation.readiness import (
     clear_simulation_validation_cache,
     validate_simulation_config_catalogue,
@@ -1342,9 +1343,15 @@ def test_run_preserves_native_config_refusal(sample_state):
     )
 
 
+@pytest.fixture
+def only_the_engine_adds_fractions(monkeypatch):
+    """Make the sum of the fractions a fault that no Python check reports."""
+    monkeypatch.setattr(hard_invariants, "LAND_COVER_SUM_PASS_TOL", 1.0)
+
+
+@pytest.mark.usefixtures("only_the_engine_adds_fractions")
 @pytest.mark.parametrize("other_error", [False, True])
 def test_native_fraction_refusal_preserves_message(sample_state, other_error):
-    # Rounding places this sum on opposite sides of the two tolerance checks.
     second = {COVER + "paved.soil_depth": math.nan} if other_error else {}
     data = _config({COVER + "paved.sfr": 0.4301}, second)
     report = _report(data, _state(sample_state, {}, BOTH))
@@ -1382,6 +1389,7 @@ def test_dyohm_layer_error_keeps_saved_values(sample_state, tmp_path, name, live
     assert _config_errors(report) == [("thermal_layers_positive", f"sites[1].{field}")]
 
 
+@pytest.mark.usefixtures("only_the_engine_adds_fractions")
 @pytest.mark.parametrize("bad_first", [False, True])
 def test_unfit_state_beside_a_refused_configuration(sample_state, bad_first):
     # Only the engine finds either fault, each at a site of its own.
@@ -1402,6 +1410,7 @@ def test_unfit_state_beside_a_refused_configuration(sample_state, bad_first):
     assert "nlayer" in messages["restart_readiness"]
 
 
+@pytest.mark.usefixtures("only_the_engine_adds_fractions")
 def test_every_site_the_engine_refuses_is_reported(sample_state):
     change = {COVER + "paved.sfr": 0.4301}
     report = _report(_config(change, change), _state(sample_state, {}, BOTH))
@@ -1413,6 +1422,7 @@ def test_every_site_the_engine_refuses_is_reported(sample_state):
         assert "sum to 1.000100" in message
 
 
+@pytest.mark.usefixtures("only_the_engine_adds_fractions")
 def test_native_layer_check_waits_for_accepted_configuration(sample_state):
     data = _config({
         "properties.vertical_layers.nlayer": 2,

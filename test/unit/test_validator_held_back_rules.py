@@ -1205,7 +1205,7 @@ def test_a_configuration_without_a_part_is_refused(name: str) -> None:
 
 def test_the_check_before_a_run_stops_at_the_first_problem() -> None:
     config = SUEWSConfig.from_dict(_sample(WRONG_SUM, NO_DRAINAGE))
-    with pytest.raises(ValueError, match=r"Surface fractions sum to 1\.1000") as error:
+    with pytest.raises(ValueError, match=r"Surface fractions sum to 1\.1, should") as error:
         config.validate_for_engine()
     assert "drainage" not in str(error.value)
 

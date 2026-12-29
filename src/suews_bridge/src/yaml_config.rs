@@ -118,9 +118,11 @@ const SURFACE_YAML_ORDER: [(&str, usize); 7] = [
 
 const VEG_SURFACE_YAML_ORDER: [(&str, usize); 3] = [("evetr", 0), ("dectr", 1), ("grass", 2)];
 
-/// Hard-invariant tolerance for the sum of the seven land-cover area fractions,
-/// matching `LAND_COVER_SUM_AUTO_FIX_TOL` in `hard_invariants.py`.
-const LAND_COVER_SUM_AUTO_FIX_TOL: f64 = 1.0e-4;
+/// How far the seven land-cover area fractions may be from a sum of 1.0: room for
+/// computer rounding only, as `LAND_COVER_SUM_PASS_TOL` in `hard_invariants.py`.
+const LAND_COVER_SUM_PASS_TOL: f64 = 1.0e-6;
+/// Keeps the last bit of a sum such as 1.000001 from deciding, as in `hard_invariants.py`.
+const LAND_COVER_SUM_MARGIN: f64 = 1.0e-9;
 
 const OHM_SEASONS: [&str; 4] = ["summer_dry", "summer_wet", "winter_dry", "winter_wet"];
 
@@ -1639,14 +1641,14 @@ fn validate_water_surface_has_no_waterdist(lc_root: &Value, at: &str) -> Result<
     Ok(())
 }
 
-/// Reproduce CPython 3.12-3.15 `sum` for validated water fractions.
+/// Reproduce CPython 3.12-3.15 `sum` for validated land-cover or water fractions.
 ///
 /// The owning Python validator converts each value to float and sums in its
-/// canonical destination order. Neumaier compensation preserves that rounding
+/// canonical surface or destination order. Neumaier compensation preserves that rounding
 /// policy; exact summation (`math.fsum`) can change acceptance at the tolerance.
 /// The caller supplies at most seven finite values in [0, 1], so neither
 /// overflow nor general-purpose non-finite summation needs handling here.
-fn sum_water_fractions(values: &[f64]) -> f64 {
+fn sum_fractions(values: &[f64]) -> f64 {
     let mut hi = 0.0_f64;
     let mut lo = 0.0_f64;
     for &value in values {
@@ -1769,7 +1771,7 @@ fn apply_waterdist_overrides(
         }
     }
 
-    let total = sum_water_fractions(&values[..count]);
+    let total = sum_fractions(&values[..count]);
     if active {
         if (total - 1.0).abs() > WATERDIST_SUM_TOL * total.abs().max(1.0) {
             return Err(format!(
@@ -4712,7 +4714,7 @@ fn apply_site_overrides(
 //   `drainage` in `suews_phys_waterdist.f95` deterministically initialising
 //   `drain_is = 0.0D0`). Any explicitly supplied non-null value on a non-water
 //   surface while `(1.0 - water.sfr) != 0.0` (including zero-area non-water
-//   surfaces and `water.sfr` drift within the sum tolerance, e.g. `0.99995`)
+//   surfaces and `water.sfr` drift within the sum tolerance, e.g. `0.9999995`)
 //   is still validated conservatively (`parse_optional_i32` for `drain_eq`,
 //   `parse_optional_numeric` for coefficients and `store_cap`), while omitted
 //   or `null` leaves on zero-area surfaces remain permitted. Non-numeric
@@ -5438,10 +5440,12 @@ fn apply_site_scalar_overrides(
         require_mapping(site_root, &["properties", "land_cover", surface_name], &at)?;
         site_scalars.sfr_surf[idx] = require_surface_sfr(site_root, surface_name, &at)?;
     }
-    let sfr_total: f64 = site_scalars.sfr_surf.iter().sum();
-    if !sfr_total.is_finite() || (sfr_total - 1.0).abs() > LAND_COVER_SUM_AUTO_FIX_TOL {
+    let sfr_total = sum_fractions(&site_scalars.sfr_surf);
+    if !sfr_total.is_finite()
+        || (sfr_total - 1.0).abs() > LAND_COVER_SUM_PASS_TOL + LAND_COVER_SUM_MARGIN
+    {
         return Err(format!(
-            "`{at}.properties.land_cover.*.sfr` sum to {sfr_total:.6}, which differs from 1.0 by more than {LAND_COVER_SUM_AUTO_FIX_TOL:.1e}; adjust surface fractions to sum to 1.0"
+            "`{at}.properties.land_cover.*.sfr` sum to {sfr_total:.9}, which differs from 1.0 by more than {LAND_COVER_SUM_PASS_TOL:.1e}; adjust surface fractions to sum to 1.0"
         ));
     }
 
@@ -8008,8 +8012,8 @@ mod tests {
         }
 
         // Fraction-sum drift regression: all six non-water fractions 0.0 with
-        // `water.sfr = 0.99995` passes the 1e-4 sum check without normalising,
-        // so `NonWaterFraction = 1 - 0.99995 != 0` remains active and malformed
+        // `water.sfr = 0.9999995` passes the 1e-6 sum check without normalising,
+        // so `NonWaterFraction = 1 - 0.9999995 != 0` remains active and malformed
         // supplied selectors/coefficients on zero-area non-water surfaces are
         // still rejected.
         for (block_yaml, expected_field) in [
@@ -8027,7 +8031,7 @@ mod tests {
                     .as_mapping_mut()
                     .unwrap();
                 let sfr = if surface_name == "water" {
-                    "0.99995"
+                    "0.9999995"
                 } else {
                     "0.0"
                 };
@@ -8044,7 +8048,7 @@ mod tests {
             *get_path_mut(site, &["initial_states", "evetr", "state"]).unwrap() =
                 serde_yaml::from_str("{value: 1.0}").unwrap();
             let err = load_run_config_from_value(&mut drift_water).expect_err(&format!(
-                "drifted water.sfr=0.99995 with wet zero-area evetr {block_yaml} must fail"
+                "drifted water.sfr=0.9999995 with wet zero-area evetr {block_yaml} must fail"
             ));
             assert!(
                 err.contains(&format!(
@@ -12400,7 +12404,7 @@ mod tests {
 
             let site = first_site_mut(&mut root).expect("fixture has site");
             *get_path_mut(site, &["properties", "land_cover", "evetr", "sfr"]).unwrap() =
-                serde_yaml::from_str("{value: 0.00005}").unwrap();
+                serde_yaml::from_str("{value: 0.0000005}").unwrap();
             let err = read_run_config(&mut root)
                 .expect_err("StorageHeatMethod=1 must require OHM fields of a present surface");
             assert!(
@@ -14223,14 +14227,14 @@ mod tests {
                 .unwrap();
         for (values, expected_bits) in &cases {
             assert_eq!(
-                sum_water_fractions(values).to_bits(),
+                sum_fractions(values).to_bits(),
                 *expected_bits,
                 "{values:?}"
             );
         }
         fn permutations(values: &mut [f64], offset: usize, expected: u64) -> usize {
             if offset == values.len() {
-                assert_eq!(sum_water_fractions(values).to_bits(), expected);
+                assert_eq!(sum_fractions(values).to_bits(), expected);
                 return 1;
             }
             let mut count = 0;
@@ -14869,13 +14873,13 @@ mod tests {
         )
         .expect("paved.sfr");
 
-        // 1. Drift outside 1e-4 (+0.0002) is rejected across value, str, and file entry points.
+        // 1. A difference of 1e-5 is rejected across value, str, and file entry points.
         let mut drift_bad = base_root.clone();
         *get_path_mut(
             first_site_mut(&mut drift_bad).unwrap(),
             &["properties", "land_cover", "paved", "sfr"],
         )
-        .unwrap() = Value::from(paved_sfr + 0.0002);
+        .unwrap() = Value::from(paved_sfr + 1.0e-5);
         let bad_yaml = serde_yaml::to_string(&drift_bad).expect("serialise bad YAML");
         let tmp_dir = std::env::temp_dir().join(format!(
             "suews_sfr_sum_contract_{}",
@@ -14890,7 +14894,7 @@ mod tests {
             ("str", load_run_config_from_str(&bad_yaml)),
             ("file", load_run_config(&bad_file)),
         ] {
-            let err = res.expect_err(&format!("{label}: drift > 1e-4 must be rejected"));
+            let err = res.expect_err(&format!("{label}: a difference of 1e-5 must be rejected"));
             assert!(
                 err.contains("land_cover") && err.contains("sfr") && err.contains("1.0"),
                 "{label}: unexpected error: {err}"
@@ -14914,15 +14918,40 @@ mod tests {
             "unexpected all-zero error: {err_zero}"
         );
 
-        // 3. Small drift within 1e-4 (+5e-5) remains accepted.
+        // 3. A difference of rounding size is accepted.
         let mut drift_ok = base_root.clone();
         *get_path_mut(
             first_site_mut(&mut drift_ok).unwrap(),
             &["properties", "land_cover", "paved", "sfr"],
         )
-        .unwrap() = Value::from(paved_sfr + 5.0e-5);
+        .unwrap() = Value::from(paved_sfr + 5.0e-7);
         load_run_config_from_value(&mut drift_ok)
-            .expect("drift within 1e-4 should remain accepted at native boundary");
+            .expect("a difference of rounding size should be accepted at the native boundary");
+
+        // 4. A sum of 1.000001 or 0.999999 is accepted whichever way its last bit falls, and
+        // the next step is not. The same cases are in `test_the_limit_of_the_sum`
+        // (test/unit/test_land_cover_fraction_fix_thresholds.py).
+        for (fractions, accepted) in [
+            ([0.083571, 0.022433, 0.157951, 0.016259, 0.141259, 0.247856, 0.330672], true),
+            ([0.083571, 0.022433, 0.157951, 0.016259, 0.141259, 0.247856, 0.33067], true),
+            ([0.283629, 0.250188, 0.032174, 0.184466, 0.115764, 0.103459, 0.030321], true),
+            ([0.283629, 0.250188, 0.032174, 0.184466, 0.115764, 0.103459, 0.030319], true),
+            ([0.283629, 0.250188, 0.032174, 0.184466, 0.115764, 0.103459, 0.0303211], false),
+            ([0.283629, 0.250188, 0.032174, 0.184466, 0.115764, 0.103459, 0.0303189], false),
+        ] {
+            let mut at_limit = base_root.clone();
+            for ((surf, _), sfr) in SURFACE_YAML_ORDER.iter().zip(fractions) {
+                *get_path_mut(
+                    first_site_mut(&mut at_limit).unwrap(),
+                    &["properties", "land_cover", surf, "sfr"],
+                )
+                .unwrap() = Value::from(sfr);
+            }
+            let sum_error = load_run_config_from_value(&mut at_limit)
+                .err()
+                .filter(|err| err.contains("land_cover.*.sfr` sum to"));
+            assert_eq!(sum_error.is_none(), accepted, "{fractions:?}: {sum_error:?}");
+        }
     }
 
     #[test]

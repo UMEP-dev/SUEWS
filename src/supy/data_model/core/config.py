@@ -3304,11 +3304,10 @@ class SUEWSConfig(DataModelBase):
         return fractions
 
     def validate_land_cover_fractions(self) -> None:
-        """Enforce the three-band land-cover fraction sum policy before engine handoff.
+        """Raise ``ValueError`` unless the surface fractions of each site sum to 1.0.
 
-        Raises ``ValueError`` when ``|sum(sfr) - 1.0| > 1e-4`` (or all zero /
-        invalid), and emits a site-specific ``UserWarning`` without mutating
-        the configuration when ``1e-6 < |sum(sfr) - 1.0| <= 1e-4``.
+        The limit is ``LAND_COVER_SUM_PASS_TOL``, room for computer rounding only.
+        The configuration is not changed.
         """
         findings: list[RuleFinding] = []
         for idx, site in enumerate(getattr(self, "sites", None) or []):
@@ -3318,7 +3317,7 @@ class SUEWSConfig(DataModelBase):
                 continue
             fractions = self._extract_land_cover_fractions(land_cover)
             sum_check = check_land_cover_fraction_sum(fractions)
-            if sum_check.band == "error" and sum_check.violation is not None:
+            if sum_check.violation is not None:
                 site_label = self._format_site_label(site, idx)
                 findings.append(
                     RuleFinding(
@@ -3328,13 +3327,6 @@ class SUEWSConfig(DataModelBase):
                         path=sum_check.violation.finding_path,
                         site_index=idx,
                     )
-                )
-            elif sum_check.band == "auto_fix" and sum_check.violation is not None:
-                site_label = self._format_site_label(site, idx)
-                warnings.warn(
-                    f"{site_label}: {sum_check.violation.message}",
-                    UserWarning,
-                    stacklevel=2,
                 )
         if findings:
             raise StructuredRuleError(findings, separator="\n")

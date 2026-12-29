@@ -1313,7 +1313,7 @@ _MACDONALD_CASES = _params(
     # Within the tolerance of the cover sum, but no ground is left to add roughness.
     Case(
         "buildings-and-a-sliver-of-paved",
-        {_MOMENTUM: "macdonald", **_cover(bldgs=1.0, paved=5e-5)},
+        {_MOMENTUM: "macdonald", **_cover(bldgs=1.0, paved=5e-7)},
         (_MOMENTUM,),
     ),
     # Trees add no roughness of their own: the computed length is 2.6e-131 m,

@@ -119,8 +119,8 @@ the branch must end up with:
   copy at the end of the timestep.
 - In `suews_ctrl_const.f95`: `ncolsESTMdata` and the `cTs_*` constants if the
   legacy text input is kept; otherwise leave them out.
-- `src/supy/data_model/core/model.py`: remove `_reject_estm` and reword the
-  option-4 line of the `storage_heat` docstring.
+- Remove `_reject_estm` in `src/supy/data_model/core/model.py` and reword the
+  option-4 line of `StorageHeatMethod` in `src/supy/data_model/core/physics_storage_heat.py`.
 - Tests that assert the refusal, to be flipped to assert a run:
   `test/native/test_storage_heat_kernel_guard.py` (method 4; keep 14 as the
   refused control), `TestEstmRejected` in

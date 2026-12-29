@@ -152,19 +152,36 @@ class Comparison:
 
 
 @dataclass(frozen=True)
+class Choice:
+    """The other form of a condition: a method is one of some."""
+
+    method: str
+    options: tuple[str, ...]
+
+    @classmethod
+    def read(cls, text: str) -> Choice | None:
+        """Read ``storage_heat is one of ehc, stebbs``; None for another form."""
+        found = re.fullmatch(r"(\w+) is one of (\w+(?:, \w+)*)", text)
+        return found and cls(found[1], tuple(found[2].split(", ")))
+
+
+@dataclass(frozen=True)
 class Rule:
     """One condition, and what to tell the user where it is not met.
 
     Attributes
     ----------
     condition : str
-        One comparison; ``==`` allows for rounding. It names fields of the class
+        A comparison, or a choice of methods. In a comparison ``==`` allows for
+        rounding. It names fields of the class
         (``zdm_in``), fields of the blocks in it (``land_cover.bldgs.bldgh``) and
         calculated values (``canopy_height`` for the result ``@canopy_height`` of
-        ``value_uses``).
+        ``value_uses``). A choice reads ``storage_heat is one of ehc, stebbs`` and
+        names an option of ``model.physics``.
     message : str
         What is wrong and what to do about it, in a sentence or two. A value that
-        the condition names can be shown: ``{zdm_in}`` stands for its number.
+        the condition names can be shown: ``{zdm_in}`` stands for its number, and
+        ``{storage_heat}`` for the chosen method.
     gives : {"cannot run", "doubt"}
         ``cannot run`` where the model stops, a result is invalid or a value is
         physically impossible; ``doubt`` where the model can calculate, but the
@@ -192,23 +209,36 @@ class Rule:
         if self.gives not in {"cannot run", "doubt"}:
             raise ValueError(f"rule {self.condition!r} gives {self.gives!r}")
         shown = {name for _, name, *_ in Formatter().parse(self.message) if name}
-        if unknown := sorted(shown - set(self.comparison.names)):
+        if unknown := sorted(shown - set(self.names)):
             raise ValueError(
                 f"rule {self.condition!r} shows {', '.join(unknown)}, "
                 "which its condition does not name"
             )
 
     @cached_property
-    def comparison(self) -> Comparison:
-        """The condition, read once."""
-        return Comparison.read(self.condition)
+    def choice(self) -> Choice | None:
+        """The condition as a choice of methods; None where it is a comparison."""
+        return Choice.read(self.condition)
 
-    def tell(self, values: Mapping[str, float]) -> str:
+    @cached_property
+    def comparison(self) -> Comparison | None:
+        """The condition as a comparison; None where it is a choice of methods."""
+        return None if self.choice else Comparison.read(self.condition)
+
+    @property
+    def names(self) -> tuple[str, ...]:
+        """The values that the condition names."""
+        return (self.choice.method,) if self.choice else self.comparison.names
+
+    def tell(self, values: Mapping[str, Any]) -> str:
         """Return the message with the numbers of a configuration in it.
 
         A long number is rounded, but never so far that it looks equal to another
-        number of the condition or changes places with it.
+        number of the condition or changes places with it. For a choice *values*
+        holds the chosen method as text.
         """
+        if self.choice:
+            return self.message.format(**values)
         numbers = {name: values[name] for name in self.comparison.names}
         numbers |= {str(number): number for number in self.comparison.numbers}
         for digits in range(4, 18):

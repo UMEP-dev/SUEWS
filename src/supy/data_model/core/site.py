@@ -2768,6 +2768,19 @@ class LandCover(DataModelBase):
             source="Voogt and Grimmond (2000), named in suews_phys_resist.f95 at z0V; "
             "taken over from heat_roughness_without_buildings, original not read here",
         ),
+        Rule(
+            "storage_heat is one of ehc, stebbs",
+            when=read_when([
+                is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION),
+                gt(".bldgs.sfr", 0.0),
+            ]),
+            message="SPARTACUS radiation at a site with buildings needs the "
+            "temperatures of roofs and walls, which storage_heat {storage_heat} does "
+            "not work out. Choose ehc or stebbs, or another net_radiation.",
+            gives="cannot run",
+            source="suews_ctrl_driver.f95 takes these temperatures from STEBBS or the "
+            "EHC facets; taken over from check_spartacus_storage_heat (gh#1834)",
+        ),
     )
 
     # Inputs a surface class carries but the model never reads for that

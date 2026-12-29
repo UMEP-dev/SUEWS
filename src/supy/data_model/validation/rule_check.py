@@ -19,6 +19,7 @@ fractions of a site. The other checks do not call it. To try it on a file::
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from functools import cache
@@ -29,7 +30,7 @@ from typing import TYPE_CHECKING, Any, Literal
 import yaml
 
 from ..core.physics_written import WRITTEN_FORMS, describe_options, option_text
-from ..core.read_when import NON_WATER_SURFACES
+from ..core.read_when import NON_WATER_SURFACES, is_in, read_when
 from .catalogue.graph_findings import _of_field, _short
 from .expectations import _needed, _rests_on, _UsableValues
 from .field_verdicts import FieldVerdict, judge_fields
@@ -70,6 +71,8 @@ _TO_BE_GIVEN = tuple(
 )
 #: How many values a finding lists. A calculated height rests on a dozen.
 _SHOWN = 7
+#: How many values a line about waiting rules names.
+_NAMED = 2
 _BOUNDS = {"ge": "at least", "gt": "above", "le": "at most", "lt": "below"}
 
 
@@ -82,14 +85,24 @@ class BoundRule:
 
     ``reads`` holds the address of each value that the condition names, and
     ``condition`` when a run uses all of them and the rule is meant for it.
-    ``methods`` holds the options that the rule itself asks for.
+    ``asks`` holds the options and fields that the rule itself asks for, and
+    ``chosen`` the test of a rule that is a choice of methods.
     """
 
     owner: str
     stated: Rule
     reads: Mapping[str, str]
     condition: Condition
-    methods: tuple[str, ...] = ()
+    asks: tuple[str, ...] = ()
+    chosen: Condition | None = None
+
+    def holds(
+        self, values: _UsableValues, segments: list[str], numbers: Mapping[str, Any]
+    ) -> tuple[bool | None, tuple[str, ...]]:
+        """Return whether the rule is met, and what leaves it open if unknown."""
+        if self.chosen is not None:
+            return values._holds(self.chosen, segments)
+        return self.stated.comparison.holds(numbers), ()
 
 
 def _address(graph: ActivationGraph, owner: str, name: str, where: str) -> str:
@@ -122,21 +135,24 @@ def compile_rules() -> tuple[BoundRule, ...]:
     for owner, cls in {path: cls for path, cls, *_ in _positions(graph.root)}.items():
         for stated in _rules_of(cls):
             where = f"{owner}: rule {stated.condition!r}"
-            reads = {
-                name: _address(graph, owner, name, where)
-                for name in stated.comparison.names
-            }
+            chosen = None
+            if choice := stated.choice:
+                reads = {choice.method: f"{_PHYSICS}{choice.method}"}
+                test = is_in(reads[choice.method], *choice.options)
+                chosen = compiler.condition(read_when(test), owner, {}, where)
+            else:
+                reads = {n: _address(graph, owner, n, where) for n in stated.names}
             condition = (
                 ALWAYS
                 if stated.when is None
                 else compiler.condition(stated.when, owner, {}, where)
             )
-            methods = tuple(sorted(_sources_of(condition)))
+            asks = tuple(sorted(_sources_of(condition)))
             for address in reads.values():
                 condition = _and(condition, _needed(graph, address))
             if condition == NEVER:
                 raise ReadConditionError(f"{where}: no run uses all of its values")
-            found.append(BoundRule(owner, stated, reads, condition, methods))
+            found.append(BoundRule(owner, stated, reads, condition, asks, chosen))
     return tuple(found)
 
 
@@ -236,15 +252,27 @@ class Report:
                 lines.append(f"  {number}. {found.message}")
                 lines += [f"     {place}" for place in found.places()]
         if self.not_checked:
-            lines += ["", "Not checked yet, because a value is missing or unusable:"]
-            lines += [
-                f"  - {n.rule}   (needs {', '.join(n.needs)})" for n in self.not_checked
-            ]
+            lines += ["", *self._waiting()]
         lines += [
             "",
             f"This check covers {', '.join(self.checked)} only.",
         ]
         return "\n".join(lines)
+
+    def _waiting(self) -> Iterator[str]:
+        """Yield how many rules wait for the same values to be put in order."""
+        waiting = Counter(frozenset(n.needs) for n in self.not_checked)
+        for needs, count in waiting.items():
+            names = sorted(_short(path) for path in needs)
+            said = (
+                f"the {len(names)} values above"
+                if len(names) > _NAMED
+                else " and ".join(names)
+            )
+            yield (
+                f"{count} more check{'s run' if count > 1 else ' runs'} once {said} "
+                f"{'are' if len(names) > 1 else 'is'} corrected."
+            )
 
 
 # --- judging -------------------------------------------------------------
@@ -380,7 +408,8 @@ def _judge(
     def at(address: str) -> str:
         return _label(_at(address, indices).split("."))
 
-    applies, open_ = values._holds(rule.condition, _at(rule.owner, indices).split("."))
+    segments = _at(rule.owner, indices).split(".")
+    applies, open_ = values._holds(rule.condition, segments)
     if applies is False:
         return None
     found = {name: values.outcome(at(a)) for name, a in rule.reads.items()}
@@ -390,15 +419,18 @@ def _judge(
     if needs:
         return NotChecked(rule.stated.condition, tuple(dict.fromkeys(needs)))
     numbers = {name: outcome.value for name, outcome in found.items()}
-    if rule.stated.comparison.holds(numbers):
+    holds, open_ = rule.holds(values, segments, numbers)
+    if holds is None:
+        return NotChecked(rule.stated.condition, open_)
+    if holds:
         return None
     fields = [at(a) for a in rule.reads.values() if "@" not in a]
     for address in (a for a in rule.reads.values() if "@" in a):
         fields += _made_from(values, at(address))
-    shown = {path: _written(values.outcome(path).value) for path in fields}
-    for path in rule.methods:
-        code = values.outcome(at(path)).value
-        shown[at(path)] = option_text(path.removeprefix(_PHYSICS), int(code))
+    fields += [at(address) for address in rule.asks]
+    shown = {path: _written(values.outcome(path).value, path) for path in fields}
+    if rule.stated.choice:
+        numbers = {name: shown[at(a)] for name, a in rule.reads.items()}
     return Finding(
         rule.stated.gives,
         tuple(shown),
@@ -420,6 +452,8 @@ def _one_part_missing(
     It goes into the finding on the missing value, as a hint: the user decides. Where
     the other parts are too large already, that is a finding of its own.
     """
+    if rule.chosen is not None:
+        return None
     target = rule.stated.comparison.target
     use = values.graph.uses.get(next(iter(rule.reads.values())))
     if target is None or use is None or use.declared.by != "sums:total":
@@ -452,7 +486,9 @@ def _one_part_missing(
     return None
 
 
-def _written(value: Any) -> str:
+def _written(value: Any, path: str = "") -> str:
+    if path.startswith(_PHYSICS):
+        return option_text(path.removeprefix(_PHYSICS), int(value))
     return f"{value:.10g}" if isinstance(value, float) else str(value)
 
 

@@ -319,3 +319,39 @@ def test_no_hint_unless_only_one_fraction_is_missing(document):
     report = check_config(document)
     assert "left for this one" not in str(report)
     assert [n.rule for n in report.not_checked] == [_SUM]
+
+
+_SPARTACUS = {"net_radiation": {"spartacus": {"ldown": "air"}}}
+_PAIR = "storage_heat is one of ehc, stebbs"
+
+
+@pytest.mark.parametrize(
+    ("storage_heat", "fractions", "expected"),
+    [
+        ("ohm", {}, {"cannot run": {_PAIR}}),
+        ("ehc", {}, {}),
+        ("ohm", _FLAT, {}),
+    ],
+)
+def test_methods_that_do_not_go_together(storage_heat, fractions, expected):
+    physics = {**_SPARTACUS, "storage_heat": storage_heat}
+    document = _covered(physics=physics, **fractions)
+    # The top layer of the sample is 35 m high, for which z 40 m is a doubt.
+    document["sites"][0]["properties"]["z"] = {"value": 60}
+    report = check_config(document)
+    assert _found(report) == expected
+    if expected:
+        assert "which storage_heat ohm does not work out" in str(report)
+        assert "storage_heat ohm" in str(report).partition("model.physics:")[2]
+
+
+def test_choice_waits_for_a_method_that_is_not_known():
+    report = check_config(_covered(physics={**_SPARTACUS, "storage_heat": "omh"}))
+    assert [n.rule for n in report.not_checked] == [_PAIR]
+    assert "1 more check runs once" in str(report)
+
+
+def test_waiting_checks_are_counted_by_what_they_wait_for():
+    report = check_config(_config("z0m_in"))
+    assert "2 more checks run once z0m_in is corrected." in str(report)
+    assert _ORDER not in str(report)

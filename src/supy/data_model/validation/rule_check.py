@@ -20,7 +20,7 @@ fractions of a site. The other checks do not call it. To try it on a file::
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cache
 from pathlib import Path
 import sys
@@ -276,8 +276,6 @@ def check_config(document: Mapping[str, Any]) -> Report:
         values.refuse(fault.path)
     faults = [f for f in (*left_out, *judged_fields) if f.state != "held"]
     findings += _alike([_of_value(values, fault) for fault in faults], values)
-    reported = {path for found in findings for path in found.paths}
-
     holding_back: dict[str, None] = {}
     for rule in rules:
         places = list(values.places(rule.owner))
@@ -288,9 +286,14 @@ def check_config(document: Mapping[str, Any]) -> Report:
             if isinstance(judged, Finding):
                 findings.append(judged)
             elif judged is not None:
+                too_large = _one_part_missing(values, rule, indices, faults, findings)
+                if too_large is not None:
+                    findings.append(too_large)
+                    continue
                 not_checked.append(judged)
                 holding_back.update(dict.fromkeys(judged.needs))
     # What holds a rule back is always a finding: "no problem found" would be wrong.
+    reported = {path for found in findings for path in found.paths}
     for path in holding_back:
         if path not in reported:
             message = f"{path.rpartition('.')[2]} is missing or cannot be used."
@@ -403,6 +406,50 @@ def _judge(
         rule.stated.condition,
         tuple(shown.values()),
     )
+
+
+def _one_part_missing(
+    values: _UsableValues,
+    rule: BoundRule,
+    indices: list[str],
+    faults: list[FieldVerdict],
+    findings: list[Finding],
+) -> Finding | None:
+    """Say what is left for the one missing part of a sum that has to be a number.
+
+    It goes into the finding on the missing value, as a hint: the user decides. Where
+    the other parts are too large already, that is a finding of its own.
+    """
+    target = rule.stated.comparison.target
+    use = values.graph.uses.get(next(iter(rule.reads.values())))
+    if target is None or use is None or use.declared.by != "sums:total":
+        return None
+    missing = {fault.path for fault in faults if fault.state == "missing"}
+    parts = [_label(_at(read.address, indices).split(".")) for read in use.reads]
+    absent = [path for path in parts if path in missing]
+    others = {p: values.outcome(p).value for p in parts if p not in missing}
+    if len(absent) != 1 or any(value is None for value in others.values()):
+        return None
+    added = sum(others.values())
+    said = f"The other {len(others)} add up to {_written(added)}"
+    if added > target and not rule.stated.comparison.holds(
+        dict.fromkeys(rule.reads, added)
+    ):
+        name = absent[0].rpartition(".")[2]
+        return Finding(
+            "cannot run",
+            tuple(others),
+            f"The {len(others)} values of {name} that are given already add up to "
+            f"{_written(added)}, more than {target:g}. Some of them are too large.",
+            rule.stated.condition,
+            tuple(_written(value) for value in others.values()),
+        )
+    for place, found in enumerate(findings):
+        if found.paths == (absent[0],):
+            left = _written(max(target - added, 0.0))
+            hint = f"{found.message} {said}, so {left} is left for this one."
+            findings[place] = replace(found, message=hint)
+    return None
 
 
 def _written(value: Any) -> str:

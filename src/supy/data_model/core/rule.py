@@ -139,6 +139,12 @@ class Comparison:
         """The values that are named, each once."""
         return tuple(dict.fromkeys((*_names(self.left), *_names(self.right))))
 
+    @property
+    def target(self) -> float | None:
+        """The number that one value has to equal; None for any other condition."""
+        alone = isinstance(self.left, ast.Name) and isinstance(self.right, ast.Constant)
+        return self.right.value if alone and self.kind is ast.Eq else None
+
     def holds(self, values: Mapping[str, float]) -> bool:
         """Return whether the condition is met."""
         sides = (_worked_out(self.left, values), _worked_out(self.right, values))
@@ -152,9 +158,10 @@ class Rule:
     Attributes
     ----------
     condition : str
-        One comparison; ``==`` allows for rounding. It names fields of the class (``zdm_in``), fields of the
-        blocks in it (``land_cover.bldgs.bldgh``) and calculated values
-        (``canopy_height`` for the result ``@canopy_height`` of ``value_uses``).
+        One comparison; ``==`` allows for rounding. It names fields of the class
+        (``zdm_in``), fields of the blocks in it (``land_cover.bldgs.bldgh``) and
+        calculated values (``canopy_height`` for the result ``@canopy_height`` of
+        ``value_uses``).
     message : str
         What is wrong and what to do about it, in a sentence or two. A value that
         the condition names can be shown: ``{zdm_in}`` stands for its number.

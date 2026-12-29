@@ -290,3 +290,32 @@ def test_faults_of_both_groups_come_at_once():
     document["sites"][0]["properties"] |= {"z0m_in": 9, "zdm_in": 8}
     report = check_config(document)
     assert _found(report) == {"cannot run": {_SUM}, "doubt": {_ORDER}}
+
+
+def test_one_missing_fraction_gets_a_hint_of_what_is_left():
+    report = check_config(_covered("paved"))
+    hint = "The other 6 add up to 0.57, so 0.43 is left for this one."
+    assert report.findings[0].message.endswith(hint)
+    # Nothing is left where the others are 1 already, rounding included.
+    report = check_config(_covered("paved", bldgs=0.81 + 1e-7))
+    assert report.findings[0].message.endswith("so 0 is left for this one.")
+
+
+def test_no_hint_where_the_others_are_too_large():
+    report = check_config(_covered("paved", bldgs=0.91))
+    missing, too_large = report.findings
+    assert "left for this one" not in missing.message
+    assert too_large.rule == _SUM
+    assert "already add up to 1.1, more than 1." in too_large.message
+    assert "bldgs.sfr 0.91" in str(report)
+    assert report.not_checked == ()
+
+
+@pytest.mark.parametrize(
+    "document",
+    [_covered("paved", "water"), _covered("paved", water=3), _covered(paved="abc")],
+)
+def test_no_hint_unless_only_one_fraction_is_missing(document):
+    report = check_config(document)
+    assert "left for this one" not in str(report)
+    assert [n.rule for n in report.not_checked] == [_SUM]

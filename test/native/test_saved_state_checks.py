@@ -1319,10 +1319,19 @@ def test_live_export_error_keeps_saved_values(sample_state, field, rule):
     _assert_export_block(report, 0)
     surface = "grass" if field == "alb_max" else "paved"
     assert _config_errors(report) == [(rule, f"sites[0].{COVER}{surface}.{field}")]
+
+
+def test_run_names_the_export_error_of_an_edited_configuration(sample_state):
+    sim = SUEWSSimulation.from_checkpoint(_config({}), _state(sample_state, BOTH))
+    sim.update_forcing(FORCING)
+    cover = sim.config.sites[0].properties.land_cover
+    cover.paved.soil_depth.value = 0.0
+    cover.grass.alb_max.value = 2.0
+    cover.paved.sfr.value = 0.8
     with pytest.raises(ValueError) as refusal:
         sim.config.validate_for_engine()
     with pytest.raises(ValueError) as run:
-        sim.run(**period)
+        sim.run(start_date="2012-01-02 01:05:00", end_date="2012-01-02 02:00:00")
     assert str(run.value) == str(refusal.value)
 
 

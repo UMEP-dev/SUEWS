@@ -292,6 +292,8 @@ def _run_native_checkpoint_preflight(
     except CheckpointExportError as exc:
         if export_errors is not None:
             export_errors.append(exc)
+        if exc.misfit is not None:
+            raise exc.misfit from None
         return True
     return False
 
@@ -299,7 +301,11 @@ def _run_native_checkpoint_preflight(
 def _export_issues(
     error: CheckpointExportError, phases: Sequence[PhaseReport]
 ) -> list[Issue]:
-    """Keep each native diagnostic unless the same input already has an error."""
+    """Keep each native diagnostic unless the same input already has an error.
+
+    The issue carries no ``yaml_path``: at the path of a damaged saved value the
+    report would merge the two and show the saved one only. The message names it.
+    """
     reported = {
         issue.yaml_path
         for phase in phases

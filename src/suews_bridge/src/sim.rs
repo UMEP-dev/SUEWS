@@ -757,9 +757,9 @@ fn simulation_error(message: impl Into<String>) -> BridgeError {
 
 /// An error about the configuration alone, so that a checkpoint preflight does
 /// not take it for a saved state that does not fit.
-fn config_refused(message: impl Into<String>, field: Option<String>) -> BridgeError {
+fn config_refused(source: BridgeError, field: Option<String>) -> BridgeError {
     BridgeError::ConfigRefused {
-        source: Box::new(simulation_error(message)),
+        source: Box::new(source),
         field,
     }
 }
@@ -931,10 +931,10 @@ fn validate_dyohm_material_inputs(run_cfg: &RunConfig) -> Result<(), BridgeError
         && !matches!(run_cfg.config.net_radiation_method, 1001..=1003)
     {
         return Err(config_refused(
-            format!(
+            simulation_error(format!(
                 "STEBBS storage heat (method 7) requires SPARTACUS-Surface net radiation (1001, 1002, or 1003); got {}",
                 run_cfg.config.net_radiation_method
-            ),
+            )),
             None,
         ));
     }
@@ -942,7 +942,12 @@ fn validate_dyohm_material_inputs(run_cfg: &RunConfig) -> Result<(), BridgeError
     let ndepth = usize::try_from(run_cfg.ndepth)
         .ok()
         .filter(|&value| value > 0)
-        .ok_or_else(|| config_refused("DyOHM requires a positive material-layer count", None))?;
+        .ok_or_else(|| {
+            config_refused(
+                simulation_error("DyOHM requires a positive material-layer count"),
+                None,
+            )
+        })?;
 
     // Methods 6 and 8 calculate building DyOHM coefficients, whose
     // parameterisation uses the building surface-to-plan-area ratio.
@@ -953,7 +958,9 @@ fn validate_dyohm_material_inputs(run_cfg: &RunConfig) -> Result<(), BridgeError
         let lambda_c = run_cfg.site_scalars.lambda_c;
         if !lambda_c.is_finite() || lambda_c <= 0.0 {
             return Err(config_refused(
-                format!("invalid site scalar for building DyOHM: lambda_c={lambda_c}"),
+                simulation_error(format!(
+                    "invalid site scalar for building DyOHM: lambda_c={lambda_c}"
+                )),
                 Some("sites[0].properties.lambda_c".into()),
             ));
         }
@@ -973,9 +980,12 @@ fn validate_dyohm_material_inputs(run_cfg: &RunConfig) -> Result<(), BridgeError
             continue;
         }
 
-        let offset = surf_idx
-            .checked_mul(ndepth)
-            .ok_or_else(|| simulation_error("DyOHM material-layer offset overflow"))?;
+        let offset = surf_idx.checked_mul(ndepth).ok_or_else(|| {
+            config_refused(
+                simulation_error("DyOHM material-layer offset overflow"),
+                None,
+            )
+        })?;
         let dz = run_cfg.site.ehc.dz_surf.get(offset).copied().unwrap_or(0.0);
         let cp = run_cfg.site.ehc.cp_surf.get(offset).copied().unwrap_or(0.0);
         let k = run_cfg.site.ehc.k_surf.get(offset).copied().unwrap_or(0.0);
@@ -989,9 +999,9 @@ fn validate_dyohm_material_inputs(run_cfg: &RunConfig) -> Result<(), BridgeError
                 surface_name
             };
             return Err(config_refused(
-                format!(
+                simulation_error(format!(
                     "invalid outermost material layer for DyOHM surface `{surface_name}`: dz={dz}, rho_cp={cp}, k={k}"
-                ),
+                )),
                 Some(format!(
                     "sites[0].properties.land_cover.{surface_name}.thermal_layers.{name}"
                 )),
@@ -1184,7 +1194,7 @@ pub fn validate_checkpoint_for_config(
 ) -> Result<(), BridgeError> {
     let mut run_cfg = load_run_config_from_str(config_yaml).map_err(|message| {
         let field = field_named_in(&message).map(str::to_string);
-        config_refused(message, field)
+        config_refused(simulation_error(message), field)
     })?;
     apply_and_validate_checkpoint(&mut run_cfg, state_json)?;
     Ok(())

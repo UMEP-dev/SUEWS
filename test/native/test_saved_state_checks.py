@@ -1383,18 +1383,23 @@ def test_dyohm_layer_error_keeps_saved_values(sample_state, tmp_path, name, live
 
 
 @pytest.mark.parametrize("bad_first", [False, True])
-def test_unfit_state_wins_over_a_refused_configuration(sample_state, bad_first):
-    # The native check of layers fails for one site, the configuration of the other.
-    changes = [{COVER + "paved.soil_depth": math.nan}, {}]
-    changes[1]["properties.vertical_layers.nlayer"] = 2
+def test_unfit_state_beside_a_refused_configuration(sample_state, bad_first):
+    # Only the engine finds either fault, each at a site of its own.
+    changes = [
+        {COVER + "paved.sfr": 0.4301},
+        {"properties.vertical_layers.nlayer": 2},
+    ]
     if not bad_first:
         changes.reverse()
     report = _report(_config(*changes), _state(sample_state, BOTH, BOTH))
     _assert_upstream_block(report, "saved_state_values")
-    assert any(
-        i.rule_id == "restart_readiness" and "nlayer" in i.message
-        for i in report.errors
-    )
+    messages = {i.rule_id: i.message for i in report.errors}
+    assert sorted(i.rule_id for i in report.errors) == [
+        "pydantic_model",
+        "restart_readiness",
+    ]
+    assert "sum to 1.000100" in messages["pydantic_model"]
+    assert "nlayer" in messages["restart_readiness"]
 
 
 def test_every_site_the_engine_refuses_is_reported(sample_state):

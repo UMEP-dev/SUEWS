@@ -1,0 +1,77 @@
+# The questions for a new check of a configuration. This file is the one place that
+# holds their wording. An answer cannot be marked as required below question 1,
+# because GitHub would then ask for it on a withdrawal too.
+name: "Suggest a check for SUEWS"
+description: "Tell us in your own words what should be true of a configuration. No code, no YAML."
+title: "Check: "
+labels: ["1-feature", "2-infra:input"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Ordinary words and symbols are welcome. You do not need to know the names used in the YAML file. If you are unsure about something, say so. You will see the check in action before it is published.
+  - type: dropdown
+    id: about
+    attributes:
+      label: This is about
+      options:
+        - a new check
+        - a change to an existing check
+        - withdrawing an existing check
+    validations:
+      required: true
+  - type: textarea
+    id: existing
+    attributes:
+      label: Which existing check?
+      description: Only for a change or a withdrawal. For a withdrawal, also say why, and skip the questions below.
+  - type: textarea
+    id: rule
+    attributes:
+      label: 1. What should be true?
+      description: Describe one check in a sentence. If you have several, please use one form for each.
+  - type: dropdown
+    id: when
+    attributes:
+      label: 2. When should we make this check?
+      options:
+        - Whenever the quantities concerned are used
+        - Only for these methods, sites or circumstances (say which below)
+        - I am not sure (say why below)
+  - type: textarea
+    id: when_which
+    attributes:
+      label: Which methods, sites or circumstances?
+  - type: textarea
+    id: otherwise
+    attributes:
+      label: 3. What happens if the rule is not met?
+      description: What could go wrong with the calculation or the results? What should the user look at? If you would suggest a value, mention it here.
+  - type: dropdown
+    id: gives
+    attributes:
+      label: How serious is it?
+      options:
+        - "Cannot be used: stop the run"
+        - "Doubt: warn the user, but allow the run"
+        - I am not sure
+  - type: textarea
+    id: source
+    attributes:
+      label: 4. What is this based on?
+      description: A paper (page or equation if you know it), something the model does, physical reasoning or experience. If it comes from a study or from experience, what sites or conditions did that cover?
+  - type: textarea
+    id: flag
+    attributes:
+      label: 5. Can you give two examples where the check applies? One that the checker should flag
+      description: Only the values or choices that matter, with units where needed.
+  - type: textarea
+    id: let_pass
+    attributes:
+      label: One that it should let pass
+  - type: checkboxes
+    id: give_me
+    attributes:
+      label: "Or:"
+      options:
+        - label: give me some examples to judge instead

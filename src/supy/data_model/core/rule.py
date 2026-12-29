@@ -7,18 +7,8 @@ checks a configuration before a run:
 - a calculation: a value worked out from others (``value_uses``);
 - a rule: one line of condition and one sentence for the user.
 
-The rules stand in ``supy.data_model.rules``, one file for each subject::
-
-    Rule(
-        "z0m_in < zdm_in",
-        message="z0m_in ({z0m_in} m) is usually smaller than zdm_in ({zdm_in} m). "
-        "Check that the two were not swapped.",
-        gives="doubt",
-        source="Grimmond and Oke (1999), Fig. 1a",
-        passes=[{"z0m_in": 1.9, "zdm_in": 14.2}],
-        fails=[{"z0m_in": 9, "zdm_in": 8}],
-        name="roughness_length_below_displacement",
-    )
+The rules stand in ``supy.data_model.rules`` as data, one file for each subject
+(``core.rule_file``). This module says what a rule is and how it is judged.
 
 Whoever adds a rule states nothing about order or about other rules. A rule is
 judged in the runs that use all its values, and every rule is judged, whatever
@@ -278,7 +268,9 @@ class Rule:
         A comparison names fields of the site (``zdm_in``), fields of the blocks in
         it (``land_cover.bldgs.bldgh``) and calculated values (``canopy_height`` for
         the result ``@canopy_height`` of ``value_uses``, ``land_cover.area_total`` for
-        one of a block). ``==`` allows for rounding.
+        one of a block). ``==`` allows for rounding. ``land_cover.surface.sfr`` stands
+        for each surface that has the value in turn, and so does
+        ``initial_states.surface.soilstore``.
         ``height[i]`` is an entry of a list, counted from 0, and the condition then
         has to hold for every ``i``: ``height[i + 1] > height[i]``. Where only some
         numbers will do, they are listed: ``type_traffic_rate is one of 1, 2``.
@@ -302,6 +294,12 @@ class Rule:
         in the rules; ``{}`` is the sample itself. ``snow`` alone is the method, and
         ``snow.snow_albedo_max`` a value in the block of that name. They are run as tests, and the rule
         has to be judged in both.
+    skips : list of dict, optional
+        Examples in which ``when`` does not hold, so that the rule is not judged. A
+        rule that has a ``when`` and was confirmed on an issue needs one.
+    issue, sheet : int, optional
+        The issue on which the rule was asked for, and the number of the review
+        sheet that was confirmed there. The oldest rules have neither.
     name : str
         A permanent name for programs and for the list of rules. The user's report
         does not show it.
@@ -321,6 +319,9 @@ class Rule:
     fails: Sequence[Mapping[str, Any]] = field(kw_only=True)
     name: str = field(kw_only=True)
     when: str | None = field(default=None, kw_only=True)
+    skips: Sequence[Mapping[str, Any]] = field(default=(), kw_only=True)
+    issue: int | None = field(default=None, kw_only=True)
+    sheet: int | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         """Refuse a rule that cannot be read or that leaves the user without a word."""
@@ -334,6 +335,14 @@ class Rule:
         if not (self.passes and self.fails):
             raise ValueError(
                 f"rule {self.condition!r} needs an example that passes and one that fails"
+            )
+        if (self.issue is None) != (self.sheet is None):
+            raise ValueError(f"rule {self.condition!r} needs both issue and sheet")
+        if self.issue and bool(self.when) != bool(self.skips):
+            raise ValueError(
+                f"rule {self.condition!r} needs an example outside its when"
+                if self.when
+                else f"rule {self.condition!r} has no when, so it skips nothing"
             )
         if self.gives not in {"cannot run", "doubt"}:
             raise ValueError(f"rule {self.condition!r} gives {self.gives!r}")

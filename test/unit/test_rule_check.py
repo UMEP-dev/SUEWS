@@ -10,7 +10,6 @@ import pytest
 import yaml
 
 from supy.data_model.core.rule import Comparison, Rule
-from supy.data_model.core.site import SiteProperties
 from supy.data_model.rules import RULES
 from supy.data_model.validation import rule_check
 from supy.data_model.validation.rule_check import (
@@ -225,7 +224,7 @@ def test_rounding_keeps_the_order_of_the_numbers():
 
 @pytest.mark.parametrize("condition", ["z > nothing", "z > land_cover.bldgs"])
 def test_rule_on_an_unknown_value_is_refused(monkeypatch, condition):
-    monkeypatch.setattr(SiteProperties, "rules", (_trial(condition),))
+    monkeypatch.setattr(rule_check, "RULES", (_trial(condition),))
     with pytest.raises(rule_check.ReadConditionError, match="there is no value"):
         compile_rules.__wrapped__()
 
@@ -477,7 +476,7 @@ def test_message_cannot_show_a_whole_list():
 )
 def test_wrong_use_of_brackets_is_refused_with_a_reason(monkeypatch, condition, said):
     rule = _trial(f"vertical_layers.{condition}")
-    monkeypatch.setattr(SiteProperties, "rules", (rule,))
+    monkeypatch.setattr(rule_check, "RULES", (rule,))
     with pytest.raises(rule_check.ReadConditionError, match=said):
         compile_rules.__wrapped__()
 
@@ -487,7 +486,7 @@ def test_wrong_use_of_brackets_is_refused_with_a_reason(monkeypatch, condition, 
 
 def _only(monkeypatch, *rules):
     """Let *rules* be the only ones."""
-    monkeypatch.setattr(SiteProperties, "rules", rules)
+    monkeypatch.setattr(rule_check, "RULES", rules)
     bound = compile_rules.__wrapped__()
     monkeypatch.setattr(rule_check, "compile_rules", lambda: bound)
 

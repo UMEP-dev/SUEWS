@@ -93,8 +93,6 @@ from .timezone_enum import TimezoneOffset
 from . import links_outputs as o
 from .links_vegetation import leaf_changes
 from .expectation import Expect
-from .rule import Rule
-from ..rules import RULES
 from .provides_to import NONE, demanded_for, goes_into, nothing, only, replacing
 from .read_when import (
     EHC_SURFACE_COUPLING,
@@ -6444,8 +6442,6 @@ class SiteProperties(DataModelBase):
 
     # What must hold, for the check in ``validation.rule_check``. ``expects`` below
     # states the same for the older checks, until those ask this one.
-    rules: ClassVar[tuple[Rule, ...]] = RULES
-
     expects: ClassVar[tuple[Expect, ...]] = (
         Expect(".z0m_in", "<", ".zdm_in", check="roughness_length_order"),
         *(

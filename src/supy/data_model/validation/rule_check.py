@@ -47,6 +47,7 @@ from ..core.physics_written import (
     option_text,
 )
 from ..core.read_when import NON_WATER_SURFACES, is_in, read_when
+from ..rules import RULES
 from .catalogue.graph_findings import _of_field, _short
 from .expectations import _needed, _rests_on, _UsableValues
 from .field_verdicts import FieldVerdict, judge_fields
@@ -59,7 +60,6 @@ from .read_conditions import (
     _and,
     _atom_holds,
     _parse_path,
-    _positions,
     compile_activation_graph,
 )
 from .rules.typed_view import as_float
@@ -74,6 +74,7 @@ __all__ = [
     "Finding",
     "NotChecked",
     "Report",
+    "bind_rules",
     "check_config",
     "compile_rules",
     "example",
@@ -81,6 +82,10 @@ __all__ = [
 ]
 
 _PHYSICS = "model.physics."
+#: Where the names in a rule count from.
+_OWNER = "sites.*.properties"
+#: Stands for each surface in turn, as in ``land_cover.surface.sfr``.
+_SURFACE = "surface"
 #: The values at the start of the run, which a rule names with this in front.
 _STARTING = "initial_states"
 #: Values that the user has to give although the field still has a default here. The
@@ -115,9 +120,10 @@ class BoundRule:
     chosen: Condition | None = None
 
 
-def _address(graph: ActivationGraph, owner: str, name: str, where: str) -> str:
+def _address(graph: ActivationGraph, name: str, where: str) -> str:
     """Return the field, or else the calculated value, that *name* stands for."""
     words = name.split(".")
+    owner = _OWNER
     if words[0] == _STARTING:  # Beside ``properties`` in the file, not in it.
         owner = owner.removesuffix(".properties")
     path = f"{owner}.{name}"
@@ -197,41 +203,65 @@ def _check_brackets(
 
 @cache
 def compile_rules() -> tuple[BoundRule, ...]:
-    """Return every rule of the data model, bound to the values that it names.
+    """Return every rule in the rule files, bound to the values that it names."""
+    return bind_rules(RULES)
+
+
+def bind_rules(rules: Iterable[Rule]) -> tuple[BoundRule, ...]:
+    """Bind rules to the values that they name.
 
     Raises
     ------
     ReadConditionError
-        For a name that is no value of the class, and for a rule that no run can
-        ever use.
+        For a name that is no value of a site, for a rule that no run can ever use,
+        and for two rules of one name.
     """
-    graph = compile_activation_graph()
-    compiler = _Compiler(graph.root)
-    found = []
-    for owner, cls in {path: cls for path, cls, *_ in _positions(graph.root)}.items():
-        for stated in _rules_of(cls):
-            where = f"{owner}: rule {stated.condition!r}"
-            chosen = stated.choice and _chosen(compiler, stated.choice, where)
-            methods = {part.method for part in stated.when_chosen}
-            methods |= {stated.choice.method} if stated.choice else set()
-            reads = {
-                name: _method(name, where)
-                if name in methods
-                else _address(graph, owner, name, where)
-                for name in stated.names
-            }
-            _check_brackets(graph, stated, reads, where)
-            condition = ALWAYS
-            for part in stated.when_chosen:
-                condition = _and(condition, _chosen(compiler, part, where))
-            for address in reads.values():
-                condition = _and(condition, _needed(graph, address))
-            if condition == NEVER:
-                raise ReadConditionError(f"{where}: no run uses all of its values")
-            found.append(BoundRule(owner, stated, reads, condition, chosen))
+    found = [bound for stated in rules for bound in _bind(stated)]
     if twice := _named_twice(found):
         raise ReadConditionError(f"two rules have the name {twice!r}")
     return tuple(found)
+
+
+def _bind(stated: Rule) -> Iterator[BoundRule]:
+    """Yield a rule at its place, or for each surface where it is about each."""
+    where = f"rule {stated.name!r}"
+    if not any(_SURFACE in name.split(".") for name in stated.names):
+        yield _bind_one(stated, "", where)
+        return
+    refused = None
+    found = []
+    for surface in (*NON_WATER_SURFACES, "water"):
+        try:
+            found.append(_bind_one(stated, surface, where))
+        except ReadConditionError as error:  # This surface has no such value.
+            refused = refused or error
+    if refused and not found:
+        raise refused
+    yield from found
+
+
+def _bind_one(stated: Rule, surface: str, where: str) -> BoundRule:
+    graph = compile_activation_graph()
+    compiler = _Compiler(graph.root)
+    chosen = stated.choice and _chosen(compiler, stated.choice, where)
+    methods = {part.method for part in stated.when_chosen}
+    methods |= {stated.choice.method} if stated.choice else set()
+    reads = {}
+    for name in stated.names:
+        words = (surface if word == _SURFACE else word for word in name.split("."))
+        meant = ".".join(words)
+        reads[name] = (
+            _method(name, where) if name in methods else _address(graph, meant, where)
+        )
+    _check_brackets(graph, stated, reads, where)
+    condition = ALWAYS
+    for part in stated.when_chosen:
+        condition = _and(condition, _chosen(compiler, part, where))
+    for address in reads.values():
+        condition = _and(condition, _needed(graph, address))
+    if condition == NEVER:
+        raise ReadConditionError(f"{where}: no run uses all of its values")
+    return BoundRule(_OWNER, stated, reads, condition, chosen)
 
 
 def _named_twice(rules: Iterable[BoundRule]) -> str | None:
@@ -241,12 +271,6 @@ def _named_twice(rules: Iterable[BoundRule]) -> str | None:
         if seen.setdefault(rule.stated.name, rule.stated) is not rule.stated:
             return rule.stated.name
     return None
-
-
-def _rules_of(cls: type) -> Iterator[Rule]:
-    """Yield the rules of *cls*, those of its base classes first."""
-    for base in reversed(cls.__mro__):
-        yield from vars(base).get("rules", ())
 
 
 # --- what the user gets --------------------------------------------------
@@ -371,20 +395,24 @@ class Report:
 # --- judging -------------------------------------------------------------
 
 
-def check_config(document: Mapping[str, Any]) -> Report:
+def check_config(
+    document: Mapping[str, Any], rules: tuple[BoundRule, ...] | None = None
+) -> Report:
     """Check a configuration as it stands in its YAML file.
 
     Parameters
     ----------
     document : mapping
         The content of the file, at the current schema version.
+    rules : tuple of BoundRule, optional
+        The rules to check by, in place of those in the rule files.
 
     Returns
     -------
     Report
         The findings, and the rules that could not be judged.
     """
-    graph, rules = compile_activation_graph(), compile_rules()
+    graph, rules = compile_activation_graph(), rules or compile_rules()
     values = _UsableValues(normalise_config(document).data, graph=graph)
     findings: list[Finding] = []
     not_checked: list[NotChecked] = []
@@ -754,8 +782,17 @@ def example(changes: Mapping[str, Any]) -> dict[str, Any]:
     return document
 
 
-def try_examples(rule: Rule) -> tuple[list[str], list[Report]]:
+def try_examples(
+    rule: Rule, rules: tuple[BoundRule, ...] | None = None
+) -> tuple[list[str], list[Report]]:
     """Run the examples of a rule.
+
+    Parameters
+    ----------
+    rule : Rule
+        The rule to try.
+    rules : tuple of BoundRule, optional
+        The rules to check by, this one included, in place of the rule files.
 
     Returns
     -------
@@ -766,12 +803,16 @@ def try_examples(rule: Rule) -> tuple[list[str], list[Report]]:
     """
     problems = []
     for changes in rule.passes:
-        report = check_config(example(changes))
+        report = check_config(example(changes), rules)
         if rule.name in {found.rule for found in report.findings}:
             problems.append(f"{changes} should pass, but the rule is not met")
         elif rule.name not in report.judged:
             problems.append(f"{changes} should pass, but the rule is not judged there")
-    reports = [check_config(example(changes)) for changes in rule.fails]
+    for changes in rule.skips:
+        report = check_config(example(changes), rules)
+        if rule.name in {*report.judged, *(n.rule for n in report.not_checked)}:
+            problems.append(f"{changes} should be skipped, but the rule applies there")
+    reports = [check_config(example(changes), rules) for changes in rule.fails]
     for changes, report in zip(rule.fails, reports, strict=True):
         if rule.name not in {found.rule for found in report.findings}:
             why = "met" if rule.name in report.judged else "not judged there"

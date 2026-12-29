@@ -41,7 +41,7 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 from pydantic_core import PydanticUndefined
 
 from ..core.type import _STEBBS_ACTIVE_CONTEXT, RefValue
-from .read_conditions import compile_activation_graph
+from .read_conditions import _held_model, compile_activation_graph
 
 __all__ = ["NLAYER", "REFUSED", "read_source", "source_view"]
 
@@ -128,11 +128,17 @@ def _read_source_uncached(pattern: str, raw: Any) -> Any:
         held = owner.__pydantic_validator__.validate_assignment(
             owner.model_construct(), name, raw
         )
+        placed: Any = held
+        for _ in range(_held_model(parent.model_fields[block].annotation)[1]):
+            placed = [placed]  # one block of a list, such as a wall
         parent.__pydantic_validator__.validate_assignment(
-            parent.model_construct(), block, held
+            parent.model_construct(), block, placed
         )
     except ValidationError:
         return REFUSED
+    except AttributeError:
+        # A check of the block reads the values beside this one.
+        return _read_alone(node.owner, node.name, raw)
     finally:
         _STEBBS_ACTIVE_CONTEXT.reset(alone)
     value = getattr(held, name)

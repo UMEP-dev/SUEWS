@@ -135,14 +135,21 @@ def filled(
 
 
 def started(
-    path: str, *, at: str, provides_to: tuple[str | Mapping[str, Any], ...]
+    path: str,
+    *,
+    at: str,
+    provides_to: tuple[str | Mapping[str, Any], ...],
+    fresh: str | None = None,
 ) -> ValueUse:
-    """Give ``path@start``: the saved value where a run continues, else the configured."""
+    """Give ``path@start``: the saved value where a run continues, else the configured.
+
+    *fresh* names the configured value of a field without a fallback.
+    """
     return ValueUse(
         f"{path}@start",
-        {"saved": f"{path}@{SAVED}", "fresh": f"{path}@configured"},
+        {"saved": f"{path}@{SAVED}", "fresh": fresh or f"{path}@configured"},
         select="continued",
-        needed=True,
+        needed=bool(provides_to),
         provides_to=provides_to,
         at=at,
     )

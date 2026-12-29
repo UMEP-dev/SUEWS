@@ -1231,10 +1231,15 @@ def _lookup(config: Any, segments: list[str]) -> Any:
     return value
 
 
-def _plain(value: Any, leaf: str) -> Any:
-    """Return a comparable value: an enum code, a bool, a float, or None."""
+def _plain(value: Any, leaf: str, domain: frozenset[Any] | None = None) -> Any:
+    """Return a comparable value: an enum code, a bool, a float, or None.
+
+    *domain* holds the names of an option that has no codes.
+    """
     if isinstance(value, Enum):
         value = value.value
+    if domain and isinstance(value, str) and value in domain:
+        return value
     if isinstance(value, bool):
         return value
     if isinstance(value, str):
@@ -1264,7 +1269,7 @@ def _atom_holds(
     look: Callable[[Any, list[str]], Any] = _lookup,
 ) -> bool | None:
     values = [
-        _plain(look(config, _bind(p, node_segments)), p.rsplit(".", 1)[-1])
+        _plain(look(config, _bind(p, node_segments)), p.rsplit(".", 1)[-1], atom.domain)
         for p in atom.paths
     ]
     if any(v is None for v in values):

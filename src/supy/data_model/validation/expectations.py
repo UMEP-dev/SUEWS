@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from pydantic import BaseModel
 
 from ..core.expectation import Expect
+from ..core.read_when import is_in, read_when
 from ..core.type import RefValue
 from .read_conditions import (
     NEVER,
@@ -58,10 +59,16 @@ _HOLDS: Mapping[str, Callable[..., bool]] = MappingProxyType({
     "<=": operator.le,
     ">": operator.gt,
     ">=": operator.ge,
+    "=": operator.eq,
     "!=": operator.ne,
     "within": lambda value, low, high: low <= value <= high,
     "multiple of": _is_multiple,
+    "given": bool,
+    "given with": operator.eq,
 })
+
+#: How many limits an operator takes, where that is not one.
+_LIMITS: Mapping[str, int] = MappingProxyType({"within": 2, "given": 0})
 
 
 @dataclass(frozen=True)
@@ -70,6 +77,7 @@ class BoundExpectation:
 
     ``owner`` is the place, ``judged`` the address of the value judged,
     ``limits`` holds what it is held against, and ``condition`` when it applies.
+    ``met_by`` is the condition that ``one of`` states.
     """
 
     address: str
@@ -79,10 +87,13 @@ class BoundExpectation:
     limits: tuple[str | float, ...]
     names: str
     condition: Condition
+    met_by: Condition | None = None
 
     @property
     def reads(self) -> tuple[str, ...]:
         """The addresses of the values that are compared."""
+        if self.met_by is not None:
+            return (self.judged,)
         return (self.judged, *(a for a in self.limits if isinstance(a, str)))
 
     @property
@@ -94,10 +105,15 @@ class BoundExpectation:
     def refuses(self) -> bool:
         """Whether a failure makes the value judged unusable.
 
-        Not for a warning, nor where an option does not suit the site: then
-        each value is sound by itself.
+        Not for a warning, nor where an option does not suit the site or
+        another option, nor for a value left out: what is there is sound by
+        itself.
         """
-        return not (self.declared.warns or self.declared.names)
+        return not (
+            self.declared.warns
+            or self.declared.names
+            or self.declared.op in {"one of", "given", "given with"}
+        )
 
 
 # --- compiling -----------------------------------------------------------
@@ -143,19 +159,28 @@ def _bind(
         return address
 
     limits = stated.than if isinstance(stated.than, tuple) else (stated.than,)
-    if stated.op not in _HOLDS or len(limits) != (2 if stated.op == "within" else 1):
-        raise ReadConditionError(f"{where}: {stated.op!r} {stated.than!r}")
     judged = absolute(stated.value)
-    limits = tuple(absolute(value) for value in limits)
     condition = compiler.condition(stated.when, owner, {"name": name}, where)
-    for address in (judged, *limits):
-        if isinstance(address, str):
-            condition = _and(condition, _needed(graph, address))
+    met_by = None
+    if stated.op == "one of":
+        choice = read_when(is_in(judged, *limits))
+        met_by = compiler.condition(choice, owner, {"name": name}, where)
+        condition = _and(condition, _needed(graph, judged))
+    else:
+        if stated.op not in _HOLDS or len(limits) != _LIMITS.get(stated.op, 1):
+            raise ReadConditionError(f"{where}: {stated.op!r} {stated.than!r}")
+        limits = tuple(absolute(value) for value in limits)
+        for address in (judged, *limits):
+            if isinstance(address, str):
+                condition = _and(condition, _needed(graph, address))
     names = absolute(stated.names) if stated.names else judged.partition("@")[0]
-    address = f"{judged} {stated.op} {' and '.join(map(str, limits))}"
+    joined = (", " if met_by is not None else " and ").join(map(str, limits))
+    address = f"{judged} {stated.op} {joined}".rstrip()
     if stated.warns:
         address += " (warning)"
-    return BoundExpectation(address, owner, stated, judged, limits, names, condition)
+    return BoundExpectation(
+        address, owner, stated, judged, limits, names, condition, met_by
+    )
 
 
 def compile_expectations(graph: ActivationGraph) -> dict[str, BoundExpectation]:
@@ -248,8 +273,8 @@ class Verdict:
     expected: BoundExpectation
     path: str
     state: Literal["holds", "fails", "held", "off"]
-    value: float | None = None
-    limits: tuple[float, ...] = ()
+    value: Any = None
+    limits: tuple[Any, ...] = ()
     held_by: tuple[str, ...] = ()
     source: str | None = None
 
@@ -366,6 +391,10 @@ def _verdict(
     applies, open_ = values._holds(node.condition, _at(node.owner, indices).split("."))
     if applies is False:
         return Verdict(node, path, "off")
+    if node.declared.op in {"given", "given with"}:
+        return _presence(values, node, path, open_, [(at(a), a) for a in node.reads])
+    if node.met_by is not None:
+        return _option(values, node, path, open_, at)
     if any(values.left_out(at(a), a) for a in node.reads if "@" not in a):
         return Verdict(node, path, "off")
     found = {a: values.outcome(at(a)) for a in node.reads}
@@ -376,10 +405,51 @@ def _verdict(
         return Verdict(node, path, "held", held_by=tuple(dict.fromkeys(held_by)))
     value = found[node.judged].value
     limits = tuple(found[a].value if isinstance(a, str) else a for a in node.limits)
-    if _HOLDS[node.declared.op](value, *limits):
+    if node.declared.op == "=":
+        holds = abs(value - limits[0]) <= node.declared.tolerance
+    else:
+        holds = _HOLDS[node.declared.op](value, *limits)
+    if holds:
         return Verdict(node, path, "holds", value, limits)
     origin = values.origin(at(node.judged))
     source = origin if origin != path else None
     if node.refuses:
         values.refuse(at(node.judged))
     return Verdict(node, path, "fails", value, limits, source=source)
+
+
+def _presence(
+    values: _UsableValues,
+    node: BoundExpectation,
+    path: str,
+    open_: tuple[str, ...],
+    fields: list[tuple[str, str]],
+) -> Verdict:
+    """Judge whether fields are given; a value that is refused counts as given."""
+    if open_:
+        return Verdict(node, path, "held", held_by=open_)
+    there = [
+        values._written(_parse_path(address)[0], pattern) is not None
+        for address, pattern in fields
+    ]
+    holds = _HOLDS[node.declared.op](*there)
+    if not holds:
+        # The field to name is the one that is missing.
+        path = next(a for (a, _), given in zip(fields, there, strict=True) if not given)
+    return Verdict(node, path, "holds" if holds else "fails", there[0])
+
+
+def _option(
+    values: _UsableValues,
+    node: BoundExpectation,
+    path: str,
+    open_: tuple[str, ...],
+    at: Callable[[str], str],
+) -> Verdict:
+    """Judge an option by the choices it may take."""
+    met, unknown = values._holds(node.met_by, _parse_path(at(node.owner))[0])
+    held_by = tuple(dict.fromkeys((*open_, *unknown)))
+    if held_by:
+        return Verdict(node, path, "held", held_by=held_by)
+    value = values.outcome(at(node.judged)).value
+    return Verdict(node, path, "holds" if met else "fails", value, node.limits)

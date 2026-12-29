@@ -100,6 +100,7 @@ from .read_when import (
     LAI_METHOD,
     NET_RADIATION,
     NON_WATER_SURFACES,
+    OUTPUT_TIMESTAMP,
     ROUGHNESS_LENGTH_HEAT,
     ROUGHNESS_LENGTH_MOMENTUM,
     ROUGHNESS_SUBLAYER,
@@ -175,6 +176,8 @@ from .human_activity import (
 from .hydro import (
     StorageDrainParams,
     WaterDistribution,
+    expected_water,
+    water_uses,
 )
 from .model import FAIMethod
 from .state import InitialStates
@@ -218,6 +221,13 @@ class Conductance(DataModelBase):
                 *(gt(land_cover_sfr(name), 0.0) for name in ("evetr", "dectr", "grass"))
             ),
         },
+    )
+
+    expects: ClassVar[tuple[Expect, ...]] = (
+        *(
+            Expect(f".{name}", ">=", 0.0, check="numbers_not_negative")
+            for name in ("g_max", "g_k", "g_q_base", "g_q_shape", "g_sm", "kmax")
+        ),
     )
 
     g_max: Optional[FlexibleRefValue(float)] = Field(
@@ -662,6 +672,17 @@ class LAIParams(DataModelBase):
             ".lai_max",
             warns=True,
             check="land_cover_parameters_present",
+        ),
+        # A leaf area of zero cannot be raised to a negative power.
+        Expect(
+            ".lai_min",
+            ">=",
+            0.001,
+            when=read_when(
+                lt(".lai_power.growth_lai", 0.0),
+                lt(".lai_power.senescence_lai", 0.0),
+            ),
+            check="vegetation_lai_min_positive",
         ),
     )
 
@@ -1135,6 +1156,16 @@ class VegetatedSurfaceProperties(SurfaceProperties):
     )
     expects: ClassVar[tuple[Expect, ...]] = (
         Expect(".alb_min", "<=", ".alb_max", check="vegetation_albedo_range"),
+        *(
+            Expect(f".{name}", ">=", 0.0, check="numbers_not_negative")
+            for name in (
+                "max_conductance",
+                "alpha_bio_co2",
+                "beta_bio_co2",
+                "theta_bio_co2",
+                "resp_a",
+            )
+        ),
     )
 
     alb_min: FlexibleRefValue(float) = Field(
@@ -1449,9 +1480,13 @@ class EvetrProperties(VegetatedSurfaceProperties):  # TODO: Move waterdist VWD h
     storage_drain_params: StorageDrainParams = land_drainage("evetr")
 
     model_config = ConfigDict(title="Evergreen Trees")
-    value_uses: ClassVar[tuple[ValueUse, ...]] = (_LARGEST_CROWN_AREA,)
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (
+        _LARGEST_CROWN_AREA,
+        *water_uses("evetr"),
+    )
     expects: ClassVar[tuple[Expect, ...]] = (
         _expected_crown_area(".fai_evergreen_tree"),
+        *expected_water(),
     )
     fai_evergreen_tree: Optional[FlexibleRefValue(float)] = Field(
         ge=0,
@@ -1579,7 +1614,10 @@ class DectrProperties(VegetatedSurfaceProperties):
     _comparisons: ClassVar[tuple[Compare[str], ...]] = (
         Compare("porosity_min_deciduous", "<", "porosity_max_deciduous"),
     )
-    value_uses: ClassVar[tuple[ValueUse, ...]] = (_LARGEST_CROWN_AREA,)
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (
+        _LARGEST_CROWN_AREA,
+        *water_uses("dectr"),
+    )
     expects: ClassVar[tuple[Expect, ...]] = (
         Expect(
             ".porosity_min_deciduous",
@@ -1588,6 +1626,7 @@ class DectrProperties(VegetatedSurfaceProperties):
             check="deciduous_porosity_range",
         ),
         _expected_crown_area(".fai_deciduous_tree"),
+        *expected_water(),
     )
     fai_deciduous_tree: Optional[FlexibleRefValue(float)] = Field(
         ge=0,
@@ -1788,6 +1827,8 @@ class GrassProperties(VegetatedSurfaceProperties):
     and maintenance significantly affect their water use and energy balance.
     """
 
+    expects: ClassVar[tuple[Expect, ...]] = expected_water()
+    value_uses: ClassVar[tuple[ValueUse, ...]] = water_uses("grass")
     lai: LAIParams = _leaf_area_limits("grass")
     thermal_layers: ThermalLayers = ground_layers("grass")
     storage_drain_params: StorageDrainParams = land_drainage("grass")
@@ -1876,6 +1917,18 @@ class SnowParams(DataModelBase):
         *(
             Expect(f".{name}_min", "<", f".{name}_max", check="snow_parameter_order")
             for name in ("water_holding_capacity", "snow_albedo")
+        ),
+        *(
+            Expect(f".{name}", ">=", 0.0, check="numbers_not_negative")
+            for name in (
+                "snow_density_min",
+                "snow_density_max",
+                "tau_cold_snow",
+                "tau_melting_snow",
+                "tau_refreezing_snow",
+                "temperature_melt_factor",
+                "radiation_melt_factor",
+            )
         ),
     )
 
@@ -2596,6 +2649,12 @@ class LandCover(DataModelBase):
             by="site_kernels:canopy_plan_area",
             at="src/suews/src/suews_phys_resist.f95:PAI",
         ),
+        ValueUse(
+            "@area_total",
+            {name: f".{name}.sfr" for name in (*NON_WATER_SURFACES, "water")},
+            by="sums:total",
+            at="src/supy/data_model/core/config.py:SUEWSConfig",
+        ),
     )
     expects: ClassVar[tuple[Expect, ...]] = (
         # The canopy drag length divides by the plan area of buildings and trees.
@@ -2616,6 +2675,28 @@ class LandCover(DataModelBase):
             names=ROUGHNESS_LENGTH_HEAT,
             warns=True,
             check="heat_roughness_without_buildings",
+        ),
+        # SPARTACUS wants the storage heat of roofs and walls.
+        Expect(
+            STORAGE_HEAT,
+            "one of",
+            ("ehc", "stebbs"),
+            when=read_when([
+                is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION),
+                gt(".bldgs.sfr", 0.0),
+            ]),
+            check="option_dependencies",
+        ),
+        # The model scales a sum that is off by rounding only.
+        *(
+            Expect(
+                "@area_total",
+                "within",
+                (1.0 - off, 1.0 + off),
+                warns=warns,
+                check="land_cover",
+            )
+            for off, warns in ((1e-4, False), (1e-6, True))
         ),
     )
 
@@ -2882,6 +2963,35 @@ class ArchetypeProperties(DataModelBase):
 
     # building_type dropped (gh#1392 / D. Hertwig col D, 2026-05): unused by the
     # STEBBS kernel (hardcoded to 'None'); removed as an explicit migration drop.
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (
+        # What arrives is reflected, taken up or let through.
+        *(
+            ValueUse(
+                f"@{facet}_radiation_total",
+                {
+                    part: f".{part}_{facet}_external"
+                    for part in ("reflectivity", "absorptivity", "transmissivity")
+                },
+                by="sums:total",
+                when=read_when(is_in(STEBBS_ENABLED, True)),
+                at="src/suews/src/suews_phys_stebbs.f95:gen_building",
+            )
+            for facet in ("wall", "roof")
+        ),
+    )
+    expects: ClassVar[tuple[Expect, ...]] = (
+        *(
+            Expect(
+                f"@{facet}_radiation_total",
+                "within",
+                (1.0 - 1e-6, 1.0 + 1e-6),
+                when=read_when(is_in(STEBBS_ENABLED, True)),
+                check="archetype_properties",
+            )
+            for facet in ("wall", "roof")
+        ),
+    )
+
     archetype_name: Optional[str] = Field(
         default="SampleBuilding",
         description="Building archetype name [-]",
@@ -5132,6 +5242,13 @@ class SPARTACUSParams(DataModelBase):
 
     model_config = ConfigDict(title="SPARTACUS")
 
+    expects: ClassVar[tuple[Expect, ...]] = (
+        *(
+            Expect(f".{name}", ">=", 0.0, check="numbers_not_negative")
+            for name in ("air_ext_lw", "air_ext_sw")
+        ),
+    )
+
     value_uses: ClassVar[tuple[ValueUse, ...]] = (
         ValueUse(
             "@direct_albedo.{each}",
@@ -5638,6 +5755,13 @@ class SoilObservationConfig(DataModelBase):
     """
 
     model_config = ConfigDict(title="Soil Observation Configuration", extra="forbid")
+    expects: ClassVar[tuple[Expect, ...]] = (
+        # Observations have to start at the surface.
+        Expect(
+            ".layer_top", "within", (0.0, 1e-6), check="soil_observation_consistency"
+        ),
+    )
+
     _json_schema_closed: ClassVar[bool] = True
 
     layer_depth: FlexibleRefValue(float) = Field(
@@ -6079,10 +6203,40 @@ class SiteProperties(DataModelBase):
         validate_assignment=True,  # This will validate fields on assignment
         validate_default=True,  # This will validate default values
     )
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (
+        ValueUse(
+            "@forcing_height_limit",
+            {"zdm": ".zdm_in", "z0m": ".z0m_in"},
+            by="sums:lowest_forcing_height",
+            when=_roughness_in_read_when(),
+            at="src/suews/src/suews_phys_resist.f95:SUEWS_cal_RoughnessParameters",
+        ),
+    )
     _json_schema_closed: ClassVar[bool] = True
 
     expects: ClassVar[tuple[Expect, ...]] = (
         Expect(".z0m_in", "<", ".zdm_in", check="roughness_length_order"),
+        *(
+            Expect(f".{name}", ">=", 0.0, check="site_scheme_scalars_present")
+            for name in ("h_std", "n_buildings")
+        ),
+        # An offset of zero is right near Greenwich only, and easily left as it is.
+        Expect(
+            ".timezone",
+            "!=",
+            0.0,
+            when=read_when(
+                is_in(OUTPUT_TIMESTAMP, "local_standard_time", "daylight")
+            ),
+            warns=True,
+            check="output_daylight_timezone",
+        ),
+        Expect(
+            ".z",
+            ">",
+            "@forcing_height_limit",
+            check="forcing_height_above_roughness",
+        ),
     )
 
     lat: Optional[FlexibleRefValue(float)] = Field(

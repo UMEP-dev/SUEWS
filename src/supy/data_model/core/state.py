@@ -51,6 +51,7 @@ from .read_when import (
     gt,
     is_in,
     land_cover_sfr,
+    lt,
     never,
     not_in,
     own_surface_present,
@@ -846,14 +847,68 @@ def _land_cover_tsfc_field() -> Any:
     )
 
 
+#: The model moves water above the capacity to runoff before the surfaces exchange
+#: soil water. It does not below paved surfaces, nor below buildings unless the
+#: layers carry the water, nor on other surfaces that start fully covered by snow.
+_EXCESS_STAYS_BELOW_BUILDINGS = (
+    [is_in(SNOW_USE, "enabled")],
+    [not_in(STORAGE_HEAT, "ehc")],
+    [not_in(NET_RADIATION, *SPARTACUS_NET_RADIATION)],
+)
+_EXCESS_STAYS_BELOW_SNOW = ([is_in(SNOW_USE, "enabled"), gt(".snowfrac", 1.0 - 1e-9)],)
+#: Below this store in mm a soil starts dry.
+_DRY_START = 10.0
+
+
+def _started_soil_store() -> ValueUse:
+    return started(
+        ".soilstore",
+        fresh=".soilstore",
+        at="src/suews_bridge/src/sim.rs:apply_and_validate_checkpoint",
+        provides_to=(),
+    )
+
+
+def _expected_soil_store(*excess_stays: list[Any]) -> tuple[Expect, ...]:
+    """Expect a soil store within its capacity, where the model does not see to that."""
+    capacity = "sites.*.properties.land_cover.{name}.soil_store_capacity"
+    here = land_cover_sfr("{name}")
+    return (
+        Expect(
+            ".soilstore@start",
+            "<=",
+            capacity,
+            when=read_when(*(
+                [gt(here, 0.0), *way]
+                for way in ([lt(capacity, _DRY_START)], *excess_stays)
+            )),
+            check="land_cover",
+        ),
+        Expect(
+            ".soilstore@start",
+            ">=",
+            _DRY_START,
+            when=read_when([gt(here, 0.0), gt(capacity, 0.0)]),
+            warns=True,
+            check="land_cover",
+        ),
+    )
+
+
 class InitialStatePaved(SurfaceInitialState):
     model_config = ConfigDict(title="Paved Surface Initial State")
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (_started_soil_store(),)
+    expects: ClassVar[tuple[Expect, ...]] = _expected_soil_store([])
     tsfc: FlexibleRefValue(float) = _land_cover_tsfc_field()
     _surface_type: Literal[SurfaceType.PAVED] = SurfaceType.PAVED
 
 
 class InitialStateBldgs(SurfaceInitialState):
     model_config = ConfigDict(title="Buildings Surface Initial State")
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (_started_soil_store(),)
+    expects: ClassVar[tuple[Expect, ...]] = _expected_soil_store(
+        *_EXCESS_STAYS_BELOW_BUILDINGS
+    )
     tsfc: FlexibleRefValue(float) = _land_cover_tsfc_field()
     _surface_type: Literal[SurfaceType.BLDGS] = SurfaceType.BLDGS
 
@@ -952,6 +1007,13 @@ class InitialStateVeg(SurfaceInitialState):
             needed=True,
             at="src/suews_bridge/src/yaml_config.rs:require_numeric",
         ),
+        _started_soil_store(),
+        started(
+            ".lai_id",
+            fresh=".lai_id",
+            at="src/suews_bridge/src/sim.rs:apply_and_validate_checkpoint",
+            provides_to=(),
+        ),
     )
 
     # Files converted from the old tables may start outside the limits.
@@ -968,6 +1030,20 @@ class InitialStateVeg(SurfaceInitialState):
             check="vegetation_albedo_range",
         )
         for strict in (True, False)
+    ) + (
+        *_expected_soil_store(*_EXCESS_STAYS_BELOW_SNOW),
+        Expect(".lai_id@start", ">=", 0.0, check="vegetation_lai_min_positive"),
+        # A leaf area of zero cannot be raised to a negative power.
+        Expect(
+            ".lai_id@start",
+            ">=",
+            0.001,
+            when=read_when(*(
+                lt(f"sites.*.properties.land_cover.{{name}}.lai.lai_power.{name}", 0.0)
+                for name in ("growth_lai", "senescence_lai")
+            )),
+            check="vegetation_lai_min_positive",
+        ),
     )
 
     tsfc: FlexibleRefValue(float) = _land_cover_tsfc_field()
@@ -1410,6 +1486,10 @@ class InitialStateGrass(InitialStateVeg):
 
 class InitialStateBsoil(SurfaceInitialState):
     model_config = ConfigDict(title="Bare Soil Surface Initial State")
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (_started_soil_store(),)
+    expects: ClassVar[tuple[Expect, ...]] = _expected_soil_store(
+        *_EXCESS_STAYS_BELOW_SNOW
+    )
     tsfc: FlexibleRefValue(float) = _land_cover_tsfc_field()
     _surface_type: Literal[SurfaceType.BSOIL] = SurfaceType.BSOIL
 

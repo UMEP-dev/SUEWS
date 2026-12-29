@@ -119,6 +119,7 @@ REQUIRED_WHEN_FIELDS_KEY = "required_when_fields"
 
 # Switch paths, in the rule-footprint vocabulary.
 STORAGE_HEAT = "model.physics.storage_heat"
+OHM_INC_QF = "model.physics.ohm_inc_qf"
 NET_RADIATION = "model.physics.net_radiation"
 EHC_SURFACE_COUPLING = "model.physics.ehc_surface_coupling"
 STEBBS_ENABLED = "model.physics.stebbs.enabled"
@@ -134,6 +135,8 @@ ROUGHNESS_LENGTH_HEAT = "model.physics.roughness_length_heat"
 ROUGHNESS_LENGTH_MOMENTUM = "model.physics.roughness_length_momentum"
 FRONTAL_AREA_INDEX = "model.physics.frontal_area_index"
 ROUGHNESS_SUBLAYER = "model.physics.roughness_sublayer"
+STABILITY = "model.physics.stability"
+OUTPUT_TIMESTAMP = "model.control.output.timestamp_reference"
 STRICT_START = "strict_initial_state_bounds"
 
 # Net radiation methods that run SPARTACUS (codes above 1000).

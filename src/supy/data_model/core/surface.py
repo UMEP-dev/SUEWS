@@ -25,6 +25,7 @@ from .read_when import (
     SNOW_USE,
     SOIL_MOISTURE,
     SPARTACUS_NET_RADIATION,
+    STEBBS_ENABLED,
     STORAGE_HEAT,
     WATER_USE,
     always,
@@ -106,7 +107,13 @@ def _land_cover_thermal_strict_fields(surface_type: str) -> frozenset[str]:
 
 from .type import SurfaceType
 
-from .hydro import WATER_DISTRIBUTION_REQUIRED, WaterDistribution, StorageDrainParams
+from .hydro import (
+    WATER_DISTRIBUTION_REQUIRED,
+    StorageDrainParams,
+    WaterDistribution,
+    expected_water,
+    water_uses,
+)
 
 #: Largest frontal area index [-] of buildings or trees, far above any real site.
 #: At 1e6 the roughness sublayer schemes stop the run with code 112 (gh#3115).
@@ -1545,6 +1552,8 @@ class PavedProperties(
     significantly to the urban heat island effect.
     """
 
+    value_uses: ClassVar[tuple[ValueUse, ...]] = water_uses("paved")
+    expects: ClassVar[tuple[Expect, ...]] = expected_water()
     thermal_layers: ThermalLayers = ground_layers("paved")
     storage_drain_params: StorageDrainParams = land_drainage("paved")
 
@@ -1701,6 +1710,10 @@ def _facet_layers_provide_to() -> dict:
 class BuildingLayer(
     DataModelBase
 ):  # May need to move VWD for material layers here for referencing
+    expects: ClassVar[tuple[Expect, ...]] = (
+        Expect(".soil_store_capacity", ">=", 0.0, check="numbers_not_negative"),
+    )
+
     _deprecated_cross_facet_keys: ClassVar[dict[str, str]] = {}
     _optical_df_state_spec: ClassVar[tuple[str, str] | None] = None
     _FACET_SPARTACUS_SCALAR_FIELDS: ClassVar[tuple[str, ...]] = (
@@ -2148,6 +2161,8 @@ class BldgsProperties(
     """
 
     model_config = ConfigDict(title="Buildings")
+    value_uses: ClassVar[tuple[ValueUse, ...]] = water_uses("bldgs")
+    expects: ClassVar[tuple[Expect, ...]] = expected_water()
     _surface_type: Literal[SurfaceType.BLDGS] = SurfaceType.BLDGS
     faibldg: Optional[FlexibleRefValue(float)] = Field(
         ge=0,
@@ -2281,6 +2296,8 @@ class BsoilProperties(
     regions. They can absorb water and have moderate albedo values.
     """
 
+    value_uses: ClassVar[tuple[ValueUse, ...]] = water_uses("bsoil")
+    expects: ClassVar[tuple[Expect, ...]] = expected_water()
     thermal_layers: ThermalLayers = ground_layers("bsoil")
     storage_drain_params: StorageDrainParams = land_drainage("bsoil")
 
@@ -2323,6 +2340,10 @@ class WaterProperties(NonVegetatedSurfaceProperties):
     and evaporative cooling effects. They moderate local temperatures but
     have very low albedo values.
     """
+
+    expects: ClassVar[tuple[Expect, ...]] = (
+        Expect(".state_limit", ">=", 0.0, check="numbers_not_negative"),
+    )
 
     thermal_layers: ThermalLayers = ground_layers("water")
 
@@ -2393,8 +2414,40 @@ class WaterProperties(NonVegetatedSurfaceProperties):
         return instance
 
 
+def _same_as_archetype(facet: str) -> tuple[Expect, ...]:
+    """Expect a layer to have the albedo and emissivity of the STEBBS building.
+
+    Both stand for the same surface. The option insists on one value; without it a
+    difference is worth a warning.
+    """
+    return tuple(
+        Expect(
+            own,
+            "=",
+            f"sites.*.properties.building_archetype.{archetype}_{facet}_external",
+            when=read_when([
+                is_in(STEBBS_ENABLED, True),
+                is_in(f"model.physics.stebbs.same_{option}_{facet}", state),
+            ]),
+            tolerance=1e-9,
+            warns=state == "disabled",
+            check=check,
+        )
+        for own, option, archetype in (
+            (".alb", "albedo", "reflectivity"),
+            (".emis", "emissivity", "emissivity"),
+        )
+        for state, check in (
+            ("enabled", "same_surface_property_uniform"),
+            ("disabled", f"same_{option}"),
+        )
+    )
+
+
 class RoofLayer(BuildingLayer):
     """Properties of a horizontal roof facet in a SPARTACUS vertical layer."""
+
+    expects: ClassVar[tuple[Expect, ...]] = _same_as_archetype("roof")
 
     _facet_type: Literal["roof"] = "roof"
     _deprecated_cross_facet_keys: ClassVar[dict[str, str]] = (
@@ -2432,6 +2485,11 @@ class RoofLayer(BuildingLayer):
 
 class WallLayer(BuildingLayer):
     """Properties of a vertical wall facet in a SPARTACUS vertical layer."""
+
+    expects: ClassVar[tuple[Expect, ...]] = (
+        *_same_as_archetype("wall"),
+        Expect(".wall_specular_frac", ">=", 0.0, check="numbers_not_negative"),
+    )
 
     _facet_type: Literal["wall"] = "wall"
     _deprecated_cross_facet_keys: ClassVar[dict[str, str]] = (

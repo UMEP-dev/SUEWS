@@ -26,7 +26,16 @@ PHYSICS = "model.physics."
 COVER = "sites[0].properties.land_cover."
 STATE = "sites[0].initial_states."
 SITE = "sites[0].properties."
-NO_CANOPY = {COVER + f"{name}.sfr": 0.0 for name in ("bldgs", "evetr", "dectr")}
+
+
+def _without(*names):
+    """Leave surfaces of the sample out, and pave their area."""
+    cover = sample_with({})["sites"][0]["properties"]["land_cover"]
+    area = sum(cover[name]["sfr"]["value"] for name in ("paved", *names))
+    return {COVER + "paved.sfr": area} | {COVER + f"{name}.sfr": 0.0 for name in names}
+
+
+NO_CANOPY = _without("bldgs", "evetr", "dectr")
 FORCED_RSL = {PHYSICS + "roughness_sublayer": "HF08"}
 SNOW = {PHYSICS + "snow": "enabled"}
 
@@ -80,7 +89,14 @@ BROKEN = {
     ),
     "leaf area": (
         "vegetation_lai_max_positive",
-        {COVER + "grass.lai.lai_max": 0.0, COVER + "grass.lai.lai_min": 0.0},
+        {
+            COVER + "grass.lai.lai_max": 0.0,
+            COVER + "grass.lai.lai_min": 0.0,
+            **{
+                COVER + f"grass.lai.lai_power.{season}_lai": 0.0
+                for season in ("growth", "senescence")
+            },
+        },
         COVER + "grass.lai.lai_max",
         False,
     ),
@@ -120,7 +136,7 @@ BROKEN = {
     ),
     "heat roughness": (
         "heat_roughness_without_buildings",
-        {PHYSICS + "roughness_length_heat": "VG00", COVER + "bldgs.sfr": 0.0},
+        {PHYSICS + "roughness_length_heat": "VG00", **_without("bldgs")},
         PHYSICS + "roughness_length_heat",
         True,
     ),
@@ -134,7 +150,11 @@ BROKEN = {
         "forced_rsl_canopy",
         FORCED_RSL
         | NO_CANOPY
-        | {COVER + "dectr.sfr": 0.1, STATE + "dectr.porosity_id": 1.0},
+        | {
+            COVER + "dectr.sfr": 0.1,
+            COVER + "paved.sfr": NO_CANOPY[COVER + "paved.sfr"] - 0.1,
+            STATE + "dectr.porosity_id": 1.0,
+        },
         PHYSICS + "roughness_sublayer",
         False,
     ),
@@ -162,6 +182,185 @@ BROKEN = {
     ),
 }
 
+ARCHETYPE = SITE + "building_archetype."
+SPARTACUS = {PHYSICS + "net_radiation": {"spartacus": {"ldown": "air"}}}
+STEBBS_ON = {"enabled": True, "capacitance": "provided", "setpoint": "constant"}
+STEBBS = {
+    PHYSICS + "storage_heat": "stebbs",
+    PHYSICS + "stebbs": STEBBS_ON,
+    **SPARTACUS,
+}
+DAYLIGHT = {"model.control.output": {"timestamp_reference": "daylight"}}
+LAND = ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil")
+OBSERVED_SOIL = {
+    PHYSICS + "soil_moisture": "observed",
+    SITE + "soil_observation": {"layer_depth": 0.35, "layer_top": 0.0},
+    **{COVER + f"{name}.soil_depth": 350.0 for name in LAND},
+    **{COVER + f"{name}.soil_field_capacity": 0.5 for name in LAND},
+}
+SOIL = SITE + "soil_observation."
+DAYS = SITE + "anthropogenic_emissions."
+#: The same for relations that can fail beside others, or that their check
+#: reports for the option or the block and not for the field.
+BROKEN_AMONG_OTHERS = {
+    "an option without its partner": (
+        "option_dependencies",
+        {PHYSICS + "stability": "hoegstrom", PHYSICS + "roughness_sublayer": "HF08"},
+        PHYSICS + "stability",
+        False,
+    ),
+    "coefficients fitted without the heat from people": (
+        "option_dependencies",
+        {PHYSICS + "storage_heat": {"ohm": {"include_qf": True}}},
+        PHYSICS + "ohm_inc_qf",
+        True,
+    ),
+    "fractions that do not add up": (
+        "land_cover",
+        {COVER + "paved.sfr": 0.44},
+        SITE + "land_cover",
+        False,
+    ),
+    "fractions off by rounding": (
+        "land_cover",
+        {COVER + "paved.sfr": 0.43005},
+        SITE + "land_cover",
+        True,
+    ),
+    "a soil store above its capacity": (
+        "land_cover",
+        {STATE + "paved.soilstore": 500.0},
+        STATE + "paved.soilstore",
+        False,
+    ),
+    "a dry start": (
+        "land_cover",
+        {STATE + "grass.soilstore": 5.0},
+        STATE + "grass.soilstore",
+        True,
+    ),
+    "a soil store below zero": (
+        "land_cover",
+        {COVER + "grass.soil_store_capacity": -1.0},
+        COVER + "grass.soil_store_capacity",
+        False,
+    ),
+    "radiation of a wall": (
+        "archetype_properties",
+        {**STEBBS, ARCHETYPE + "reflectivity_wall_external": 0.9},
+        SITE + "building_archetype",
+        False,
+    ),
+    "one albedo for all layers": (
+        "same_surface_property_uniform",
+        {**STEBBS, PHYSICS + "stebbs": {**STEBBS_ON, "same_albedo_wall": "enabled"}},
+        SITE + "vertical_layers.walls[0].alb",
+        False,
+    ),
+    "layers of another albedo": (
+        "same_albedo",
+        STEBBS,
+        SITE + "vertical_layers.walls[0].alb",
+        True,
+    ),
+    "layers of another emissivity": (
+        "same_emissivity",
+        STEBBS,
+        SITE + "vertical_layers.roofs[0].emis",
+        True,
+    ),
+    "no leaves to a negative power": (
+        "vegetation_lai_min_positive",
+        {
+            COVER + "grass.lai.lai_power.growth_lai": -0.5,
+            COVER + "grass.lai.lai_min": 0.0,
+        },
+        COVER + "grass.lai.lai_min",
+        False,
+    ),
+    "forcing from inside the canopy": (
+        "forcing_height_above_roughness",
+        {SITE + "z": 14.5, SITE + "zdm_in": 14.0, SITE + "z0m_in": 1.0},
+        SITE + "z",
+        False,
+    ),
+    "a building height below zero": (
+        "site_scheme_scalars_present",
+        {SITE + "h_std": -1.0},
+        SITE + "h_std",
+        False,
+    ),
+    "a negative depth": (
+        "numbers_not_negative",
+        {COVER + "dectr.soil_depth": -1.0},
+        COVER + "dectr.soil_depth",
+        False,
+    ),
+    "water that is lost": (
+        "water_distribution_routing",
+        {COVER + "paved.waterdist.to_grass": 0.0},
+        COVER + "paved",
+        False,
+    ),
+    "an observed layer below the surface": (
+        "soil_observation_consistency",
+        {**OBSERVED_SOIL, SOIL + "layer_top": 0.1},
+        SOIL + "layer_top",
+        False,
+    ),
+    "observed soil without a store": (
+        "soil_observation_consistency",
+        {**OBSERVED_SOIL, COVER + "grass.soil_store_capacity": 0.0},
+        COVER + "grass.soil_store_capacity",
+        False,
+    ),
+    "a soil of another depth": (
+        "soil_observation_consistency",
+        {**OBSERVED_SOIL, COVER + "grass.soil_depth": 400.0},
+        COVER + "grass",
+        False,
+    ),
+    "a store that the soil cannot hold": (
+        "soil_observation_consistency",
+        {**OBSERVED_SOIL, COVER + "grass.soil_field_capacity": 0.1},
+        COVER + "grass",
+        False,
+    ),
+    "half an irrigation season": (
+        "irrigation",
+        {
+            PHYSICS + "water_use": "modelled",
+            SITE + "irrigation.daywat.monday": 1.0,
+            SITE + "irrigation.ie_end": None,
+        },
+        SITE + "irrigation.ie_end",
+        False,
+    ),
+    "half a summer time": (
+        "geographic",
+        {DAYS + "startdls": 100, DAYS + "enddls": None},
+        DAYS + "enddls",
+        False,
+    ),
+    "daylight saving time without its days": (
+        "output_daylight_timezone",
+        {**DAYLIGHT, DAYS + "startdls": None, DAYS + "enddls": None},
+        DAYS + "enddls",
+        False,
+    ),
+    "a local time without an offset": (
+        "output_daylight_timezone",
+        {
+            **DAYLIGHT,
+            SITE + "timezone": 0.0,
+            DAYS + "startdls": 87,
+            DAYS + "enddls": 304,
+        },
+        SITE + "timezone",
+        True,
+    ),
+}
+
 
 @pytest.mark.parametrize("name", BROKEN)
 def test_a_broken_relation_is_found_as_by_the_check_it_restates(name):
@@ -180,6 +379,19 @@ def test_a_broken_relation_is_found_as_by_the_check_it_restates(name):
     assert reported.parameter in field
 
 
+@pytest.mark.parametrize("name", BROKEN_AMONG_OTHERS)
+def test_a_relation_and_its_check_agree_that_it_is_broken(name):
+    check, edits, field, warns = BROKEN_AMONG_OTHERS[name]
+    failures = _judged(edits).failures
+    assert (check, field, warns) in {
+        (f.expected.declared.check, f.path, f.expected.declared.warns) for f in failures
+    }
+    found, _ = RulesRegistry(rule_ids=[check]).run_validation_with_records(
+        ValidationContext(_document(edits))
+    )
+    assert ("WARNING" if warns else "ERROR") in {r.status for r in found}
+
+
 def test_every_expectation_is_broken_by_an_example():
     """Relations that several surfaces share are broken at one of them."""
 
@@ -188,7 +400,9 @@ def test_every_expectation_is_broken_by_an_example():
         return stated.check, stated.op, stated.warns
 
     broken = {
-        kind(_judged(edits).failures[0].expected) for _, edits, _, _ in BROKEN.values()
+        kind(failure.expected)
+        for _, edits, _, _ in (*BROKEN.values(), *BROKEN_AMONG_OTHERS.values())
+        for failure in _judged(edits).failures
     }
     assert {kind(e) for e in compile_activation_graph().expectations.values()} == broken
 
@@ -208,7 +422,7 @@ def test_the_sample_meets_every_expectation():
 def test_a_relation_does_not_apply_to_a_surface_without_area(name):
     _, edits, field, _ = BROKEN[name]
     surface = field.removeprefix(COVER).partition(".")[0]
-    without_area = {COVER + f"{surface}.sfr": 0.0}
+    without_area = _without(surface)
     assert _judged(edits | without_area).failures == ()
 
 

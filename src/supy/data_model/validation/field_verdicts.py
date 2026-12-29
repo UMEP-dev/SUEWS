@@ -1,0 +1,279 @@
+"""Judge every field of a configuration by what the field itself says.
+
+A field declares its type and limits, ``read_when`` and ``required_when``. That
+is enough to say, for any field and without a check of its own, whether a value
+has to be given here and whether the one given can be used:
+
+- ``missing``: the run needs a value and gets none. A field that is left out
+  takes the default of the model; one that is set to null has no value.
+- ``refused``: the model does not take the value (type, limits, checks on the
+  block), or the run would read a number that is not finite.
+- ``held``: there is no value, and whether the run needs one depends on a value
+  that cannot be used.
+
+A block that holds nothing is one gap, not one for every field in it: the
+verdict names the outermost such block and lists the fields that the run needs.
+
+Relations between fields are judged by ``expectations``. The entries of a list
+or profile are not looked at here: a list is one value.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Iterator, Mapping
+from dataclasses import dataclass
+from functools import cache, lru_cache
+import re
+from typing import TYPE_CHECKING, Any, Literal
+
+from pydantic import BaseModel
+
+from ..core.model import REQUIRED_PHYSICS_OPTIONS
+from ..core.physics_stebbs import REQUIRED_STEBBS_SWITCHES
+from ..core.type import RefValue
+from .read_conditions import _leaf_kind, holds_model_list
+from .source_values import REFUSED, _default, _read_alone
+from .value_uses import _OMITTED, _at, _label
+
+if TYPE_CHECKING:
+    from .expectations import _UsableValues
+    from .read_conditions import FieldNode
+
+__all__ = ["FieldVerdict", "judge_fields"]
+
+
+@dataclass(frozen=True)
+class FieldVerdict:
+    """A field or block that is not in order at one place of a configuration.
+
+    ``fields`` lists what the run needs from a missing block, and ``held_by``
+    the values that leave open whether it needs a missing field.
+    """
+
+    path: str
+    pattern: str
+    state: Literal["missing", "refused", "held"]
+    fields: tuple[str, ...] = ()
+    held_by: tuple[str, ...] = ()
+
+
+@cache
+def _takes_null(owner: type[BaseModel], name: str) -> bool:
+    return _read_alone(owner, name, None) is not REFUSED
+
+
+#: The choice of a scheme has to be made in the file, not by a default.
+_WRITTEN = frozenset({
+    *(f"model.physics.{option}" for option in REQUIRED_PHYSICS_OPTIONS),
+    *(f"model.physics.stebbs.{o}" for o in ("enabled", *REQUIRED_STEBBS_SWITCHES)),
+})
+
+
+@cache
+def _is_list(owner: type[BaseModel], name: str) -> bool:
+    return _leaf_kind(owner.model_fields[name].annotation)[0] == "other"
+
+
+def _is_empty(entry: Any) -> bool:
+    """Return whether *entry* holds no value at any depth."""
+    if isinstance(entry, RefValue):
+        return entry.value is None
+    if isinstance(entry, BaseModel):
+        entry = dict(entry)
+    if isinstance(entry, Mapping):
+        return all(_is_empty(held) for key, held in entry.items() if key != "ref")
+    return entry is None or entry is _OMITTED
+
+
+class _Fields:
+    """The verdicts on the fields of one configuration."""
+
+    def __init__(self, values: _UsableValues):
+        self.values, self.nodes = values, values.graph.nodes
+        self.found: dict[str, FieldVerdict] = {}
+        #: Fields that may be left out together: a relation says when.
+        self.related = frozenset(
+            field
+            for relation in values.graph.expectations.values()
+            if relation.declared.op in {"given", "given with"}
+            for field in relation.reads
+        )
+
+    def _block_fault(self, pattern: str, indices: list[str]) -> str | None:
+        """Return the block around *pattern* that is no block, if there is one.
+
+        Empty for one in a form that the model turns into a block, such as the
+        degree days as a list: then the model judges it as a whole.
+        """
+        parts = pattern.split(".")
+        for depth in range(1, len(parts)):
+            block = ".".join(parts[:depth])
+            if block not in self.nodes:
+                continue  # an entry of a list
+            held = self.values._walk(_at(block, indices).split("."))
+            wanted = (
+                (list, tuple)
+                if holds_model_list(
+                    self
+                    .nodes[block]
+                    .owner.model_fields[self.nodes[block].name]
+                    .annotation
+                )
+                else (Mapping, BaseModel)
+            )
+            if held is _OMITTED or held is None:
+                return None
+            if not isinstance(held, wanted):
+                holder = self.nodes[block]
+                fault = _read_alone(holder.owner, holder.name, held) is REFUSED
+                return block if fault else ""
+        return None
+
+    def _entry(self, node: FieldNode, indices: list[str]) -> Any:
+        """Return what the model holds for the field, before it is judged."""
+        entry = self.values._walk(_at(node.path, indices).split("."))
+        if entry is not _OMITTED:
+            return entry
+        block = node.parent
+        while block:
+            held = self.values._walk(_at(block, indices).split("."))
+            holder = self.nodes[block]
+            if held is _OMITTED and _default(holder.owner, holder.name) is None:
+                return None  # The model leaves the whole block out.
+            block = holder.parent
+        return _default(node.owner, node.name)
+
+    def _needed(
+        self, node: FieldNode, indices: list[str]
+    ) -> tuple[bool | None, tuple[str, ...]]:
+        segments = _at(node.path, indices).split(".")
+        needed, open_ = self.values._holds(node.presence_condition, segments)
+        info = node.owner.model_fields[node.name]
+        if (
+            needed is not False
+            or not info.is_required()
+            or _takes_null(node.owner, node.name)
+        ):
+            return needed, open_
+        # The type wants a value; that matters where the run reads it.
+        return self.values._holds(node.condition, segments)
+
+    def judge(self, pattern: str, indices: list[str]) -> None:
+        """Judge the field, or the list of blocks, at one place."""
+        node = self.nodes[pattern]
+        path = _label(_at(pattern, indices).split("."))
+        if (block := self._block_fault(pattern, indices)) is not None:
+            if not block:
+                return
+            path = _label(_at(block, indices).split("."))
+            self.found[path] = FieldVerdict(path, block, "refused")
+            return
+        entry = self._entry(node, indices)
+        if _is_empty(entry) or self._to_be_written(node, indices):
+            needed, open_ = self._needed(node, indices)
+            if (
+                f"{pattern}@configured" in self.values.graph.uses  # is worked out
+                or pattern in self.related
+            ):
+                needed = False
+            if needed:
+                self.found[path] = FieldVerdict(path, pattern, "missing")
+            elif self._null_refused(node, indices):
+                self.found[path] = FieldVerdict(path, pattern, "refused")
+            elif needed is None:
+                self.found[path] = FieldVerdict(path, pattern, "held", held_by=open_)
+            return
+        if pattern not in self.values.graph.value_fields:
+            return
+        raw = entry.value if isinstance(entry, RefValue) else entry
+        if _is_list(node.owner, node.name):
+            # The block may check its lists together; this looks at one alone.
+            refused = _read_alone(node.owner, node.name, raw) is REFUSED
+        else:
+            self.values._written(_at(pattern, indices).split("."), pattern)
+            refused = path in self.values.refused
+        # A value that the run does not read does no harm.
+        segments = _at(pattern, indices).split(".")
+        if refused and self.values._holds(node.condition, segments)[0] is not False:
+            self.found[path] = FieldVerdict(path, pattern, "refused")
+
+    def _to_be_written(self, node: FieldNode, indices: list[str]) -> bool:
+        """Return whether a physics option is left out: its default is not taken."""
+        return node.path in _WRITTEN and (
+            self.values._walk(_at(node.path, indices).split(".")) is _OMITTED
+        )
+
+    def _null_refused(self, node: FieldNode, indices: list[str]) -> bool:
+        """Return whether null is written for a value that is read and never null."""
+        entry = self.values._walk(_at(node.path, indices).split("."))
+        if entry is _OMITTED or (
+            node.parent
+            and self.values._walk(_at(node.parent, indices).split(".")) is None
+        ):
+            return False
+        segments = _at(node.path, indices).split(".")
+        return (
+            not _takes_null(node.owner, node.name)
+            and self.values._holds(node.condition, segments)[0] is not False
+        )
+
+    def _outermost(self, verdict: FieldVerdict) -> tuple[str, str]:
+        """Return the outermost empty block around a missing field, or the field."""
+        indices = re.findall(r"\[(\d+)\]", verdict.path)
+        parts = verdict.pattern.split(".")
+        for depth in range(1, len(parts)):
+            block = ".".join(parts[:depth])
+            place = _at(block, indices).split(".")
+            if block in self.nodes and _is_empty(self.values._walk(place)):
+                return _label(place), block
+        return verdict.path, verdict.pattern
+
+    def gathered(self) -> Iterator[FieldVerdict]:
+        """Yield the verdicts, those on the fields of an empty block as one."""
+        blocks: dict[str, tuple[str, list[str]]] = {}
+        for found in self.found.values():
+            if found.state == "missing":
+                path, pattern = self._outermost(found)
+                blocks.setdefault(path, (pattern, []))[1].append(found.path)
+            else:
+                yield found
+        for path, (pattern, fields) in blocks.items():
+            inside = () if fields == [path] else tuple(fields)
+            yield FieldVerdict(path, pattern, "missing", inside)
+
+
+def judge_fields(values: _UsableValues) -> tuple[FieldVerdict, ...]:
+    """Return a verdict for every field or block that is not in order."""
+    graph = values.graph
+    fields = _Fields(values)
+    lists = _lists(graph)
+    for pattern in (*lists, *graph.value_fields):
+        for indices in values.places(pattern):
+            if pattern in lists and values._count(_at(pattern, indices)):
+                continue  # Its entries are judged one by one.
+            fields.judge(pattern, indices)
+    return tuple(fields.gathered())
+
+
+@lru_cache(maxsize=2)
+def _lists_of(patterns: tuple[str, ...], nodes: frozenset[str]) -> tuple[str, ...]:
+    return tuple(
+        dict.fromkeys(
+            pattern[:cut]
+            for pattern in patterns
+            for cut in _cuts(pattern)
+            if pattern[:cut] in nodes
+        )
+    )
+
+
+def _cuts(pattern: str) -> Iterable[int]:
+    start = pattern.find(".*")
+    while start != -1:
+        yield start
+        start = pattern.find(".*", start + 1)
+
+
+def _lists(graph: Any) -> tuple[str, ...]:
+    """Return the lists of blocks, outer ones first."""
+    return _lists_of(graph.value_fields, frozenset(graph.nodes))

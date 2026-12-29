@@ -120,9 +120,13 @@ def test_the_graph_holds_what_the_classes_declare_and_nothing_else():
             for name in ("evetr", "dectr")
         ),
     }
-    assert set(compile_activation_graph().uses) == (
-        states | highest | beam | canopy | {block + "mean_albedo"}
-    )
+    graph = compile_activation_graph()
+    related = {e.judged for e in graph.expectations.values()}
+    related |= {limit for e in graph.expectations.values() for limit in e.limits}
+    for_the_run = states | highest | beam | canopy | {block + "mean_albedo"}
+    assert for_the_run <= set(graph.uses)
+    # The others are totals and limits that a relation between values asks for.
+    assert set(graph.uses) - for_the_run <= related
 
 
 def test_every_pointer_to_the_source_names_something_there():

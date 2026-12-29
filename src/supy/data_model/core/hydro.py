@@ -11,8 +11,10 @@ from pydantic import (
     model_serializer,
 )
 
+from .expectation import Expect
 from .field_names import bridge_columns
 from .provides_to import nothing
+from .read_when import SOIL_MOISTURE, gt, is_in, read_when
 from .type import (
     DataModelBase,
     FlexibleRefValue,
@@ -25,6 +27,7 @@ from .unit_metadata import (
     ConditionalUnitSpec,
     conditional_unit_extra,
 )
+from .value_use import ValueUse
 from .water_provides_to import drainage_entries
 
 # Water-distribution destinations each active surface (sfr > 0) must give when
@@ -61,6 +64,83 @@ WATER_DISTRIBUTION_REQUIRED: dict[str, tuple[str, ...]] = {
         "to_soilstore",
     ),
 }
+
+
+def water_uses(surface: str) -> tuple[ValueUse, ...]:
+    """Give what the water of *surface* and of its soil is held to."""
+    return (
+        ValueUse(
+            "@water_routed",
+            {to: f".waterdist.{to}" for to in WATER_DISTRIBUTION_REQUIRED[surface]},
+            by="sums:total",
+            when=read_when(gt(".sfr", 0.0)),
+            at="src/suews/src/suews_phys_waterdist.f95:ReDistributeWater",
+        ),
+        ValueUse(
+            "@soil_depth_metres",
+            {"millimetres": ".soil_depth"},
+            by="sums:metres",
+            when=read_when([is_in(SOIL_MOISTURE, "observed"), gt(".sfr", 0.0)]),
+            at="src/supy/util/_forcing.py:_extract_soil_obs_metadata",
+        ),
+        ValueUse(
+            "@water_at_field_capacity",
+            {"share": ".soil_field_capacity", "depth": ".soil_depth"},
+            by="sums:water_in_soil",
+            when=read_when([is_in(SOIL_MOISTURE, "observed"), gt(".sfr", 0.0)]),
+            at="src/supy/util/_forcing.py:_extract_soil_obs_metadata",
+        ),
+    )
+
+
+def expected_water() -> tuple[Expect, ...]:
+    """Expect the water of a surface to drain, and all of it to go somewhere.
+
+    A destination that the surface does not have is not read, so it is not judged.
+    """
+    return (
+        Expect(
+            "@water_routed",
+            "within",
+            (1.0 - 1e-5, 1.0 + 1e-5),
+            when=read_when(gt(".sfr", 0.0)),
+            check="water_distribution_routing",
+        ),
+        *(
+            Expect(f".{name}", ">=", 0.0, check="numbers_not_negative")
+            for name in (
+                "wet_threshold",
+                "soil_depth",
+                "saturated_hydraulic_conductivity",
+                "storage_drain_params.drain_coef_1",
+                "storage_drain_params.drain_coef_2",
+            )
+        ),
+        Expect(".soil_store_capacity", ">=", 0.0, check="land_cover"),
+        # An observed soil moisture is one value for the whole depth of the soil, and
+        # the store has to fit into what the soil holds at field capacity.
+        *(
+            Expect(
+                value,
+                op,
+                than,
+                when=read_when([is_in(SOIL_MOISTURE, "observed"), gt(".sfr", 0.0)]),
+                tolerance=tolerance,
+                check="soil_observation_consistency",
+            )
+            for value, op, than, tolerance in (
+                (".soil_depth", ">", 0.0, 0.0),
+                (".soil_store_capacity", ">", 0.0, 0.0),
+                (
+                    "@soil_depth_metres",
+                    "=",
+                    "sites.*.properties.soil_observation.layer_depth",
+                    1e-6,
+                ),
+                ("@water_at_field_capacity", ">=", ".soil_store_capacity", 0.0),
+            )
+        ),
+    )
 
 
 class WaterDistribution(DataModelBase):

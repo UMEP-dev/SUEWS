@@ -1154,6 +1154,8 @@ class _Compiler:
         for address, consumers in taken.items():
             for use, condition in consumers:
                 wanted = _and(condition, needed[use.address])
+                if not wanted:
+                    continue  # Worked out for a relation only; the run takes nothing.
                 declared = f"value_uses of {use.address}"
                 self.add(address, use.address, "value", wanted, declared)
                 for path in sorted(use.asks & _sources_of(wanted)):

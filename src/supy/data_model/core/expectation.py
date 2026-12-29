@@ -32,7 +32,19 @@ from .read_when import always
 
 __all__ = ["Expect"]
 
-Operator = Literal["<", "<=", ">", ">=", "!=", "within", "multiple of"]
+Operator = Literal[
+    "<",
+    "<=",
+    ">",
+    ">=",
+    "=",
+    "!=",
+    "within",
+    "multiple of",
+    "one of",
+    "given",
+    "given with",
+]
 
 
 @dataclass(frozen=True)
@@ -45,10 +57,12 @@ class Expect:
         Address of the value judged.
     op : str
         ``within`` takes two limits, both allowed. ``a "multiple of" b`` allows
-        whole multiples only.
-    than : str, float, or tuple of two of them
+        whole multiples only. ``one of`` judges an option, by the names of
+        ``read_when``. ``given`` wants a field that may be left out not to be,
+        ``a "given with" b`` wants both or neither.
+    than : str, float, or tuple of them
         What the value is held against: an address, or a number where the
-        relation itself has one.
+        relation itself has one; for ``one of`` the choices.
     check : str
         Catalogue identifier of the check that states the same in code.
     when : mapping
@@ -58,12 +72,15 @@ class Expect:
     names : str, optional
         Address of the field that a finding names, where that is not the value
         judged: an option that does not suit the site.
+    tolerance : float
+        For ``=``, the largest difference that still counts as equal.
     """
 
     value: str
     op: Operator
-    than: str | float | tuple[str | float, str | float]
+    than: str | float | tuple[str | float | bool, ...] = ()
     check: str = field(kw_only=True)
     when: Mapping[str, Any] = field(default_factory=always, kw_only=True)
     warns: bool = field(default=False, kw_only=True)
     names: str | None = field(default=None, kw_only=True)
+    tolerance: float = field(default=0.0, kw_only=True)

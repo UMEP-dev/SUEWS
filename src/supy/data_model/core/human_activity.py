@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 import math
-from typing import Any, Optional, Union
+from typing import Any, ClassVar, Optional, Union
 import warnings
 
 import numpy as np
@@ -22,11 +22,13 @@ from pydantic import (
 )
 from pydantic_core import PydanticUndefined
 
+from .expectation import Expect
 from .read_when import (
     EMISSIONS,
     EMISSIONS_CO2,
     EMISSIONS_DETAILED,
     IRRIGATION_WEEKDAYS,
+    OUTPUT_TIMESTAMP,
     STORAGE_HEAT,
     WATER_USE,
     always,
@@ -662,6 +664,16 @@ class IrrigationParams(
 
     model_config = ConfigDict(title="Irrigation")
 
+    expects: ClassVar[tuple[Expect, ...]] = (
+        Expect(".internalwateruse_h", ">=", 0.0, check="numbers_not_negative"),
+        *(
+            Expect(f".daywatper.{day}", ">=", 0.0, check="numbers_not_negative")
+            for day in IRRIGATION_WEEKDAYS
+        ),
+        # A season has a first and a last day.
+        Expect(".ie_start", "given with", ".ie_end", check="irrigation"),
+    )
+
     _doy_validation_active: bool = PrivateAttr(default=True)
     _water_use_modelled: bool | None = PrivateAttr(default=None)
     _parent_config_ref: _WeakConfigRef | None = PrivateAttr(default=None)
@@ -1274,6 +1286,14 @@ class AnthropogenicHeat(
         },
     )
 
+    expects: ClassVar[tuple[Expect, ...]] = (
+        *(
+            Expect(f".{name}.{day}", ">=", 0.0, check="numbers_not_negative")
+            for name in ("qf_a", "ah_min", "popdensdaytime")
+            for day in ("working_day", "holiday")
+        ),
+    )
+
     _emissions_validation_active: bool = PrivateAttr(default=True)
     _parent_config_ref: _WeakConfigRef | None = PrivateAttr(default=None)
 
@@ -1861,6 +1881,23 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
     """CO2 emission parameters and profiles."""
 
     model_config = ConfigDict(title="CO2 Emissions")
+
+    expects: ClassVar[tuple[Expect, ...]] = (
+        *(
+            Expect(f".{name}", ">=", 0.0, check="numbers_not_negative")
+            for name in (
+                "emission_factor_co2_fuel",
+                "emission_factor_energy_vehicle",
+                "emission_co2_metabolism_max",
+                "emission_co2_metabolism_min",
+            )
+        ),
+        *(
+            Expect(f".{name}.{day}", ">=", 0.0, check="numbers_not_negative")
+            for name in ("emission_factor_co2_vehicle", "traffic_rate")
+            for day in ("working_day", "holiday")
+        ),
+    )
 
     _emissions_validation_active: bool = PrivateAttr(default=True)
     _parent_config_ref: _WeakConfigRef | None = PrivateAttr(default=None)
@@ -2495,6 +2532,20 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
 
 class AnthropogenicEmissions(DataModelBase):
     model_config = ConfigDict(title="Anthropogenic Emissions")
+
+    expects: ClassVar[tuple[Expect, ...]] = (
+        Expect(".startdls", "given with", ".enddls", check="geographic"),
+        # Without these days there is no daylight saving time to write.
+        *(
+            Expect(
+                f".{day}",
+                "given",
+                when=read_when(is_in(OUTPUT_TIMESTAMP, "daylight")),
+                check="output_daylight_timezone",
+            )
+            for day in ("startdls", "enddls")
+        ),
+    )
 
     _emissions_validation_active: bool = PrivateAttr(default=True)
     _parent_config_ref: _WeakConfigRef | None = PrivateAttr(default=None)

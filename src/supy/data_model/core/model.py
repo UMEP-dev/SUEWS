@@ -100,7 +100,13 @@ from .provides_to import (
 from .read_when import (
     any_surface_present,
     EHC_SURFACE_COUPLING,
+    EMISSIONS,
+    NET_RADIATION,
+    OHM_INC_QF,
+    ROUGHNESS_SUBLAYER,
     SNOW_USE,
+    SPARTACUS_NET_RADIATION,
+    STABILITY,
     STEBBS_ENABLED as STEBBS_ENABLED,
     STORAGE_HEAT,
     always,
@@ -282,6 +288,57 @@ class ModelPhysics(DataModelBase):
     """
 
     model_config = ConfigDict(title="Physics Methods", validate_assignment=True)
+
+    expects: ClassVar[tuple[Expect, ...]] = (
+        # The roughness sublayer profile exists for two stability functions.
+        Expect(
+            STABILITY,
+            "one of",
+            ("CN98", "BH71"),
+            when=read_when(is_in(ROUGHNESS_SUBLAYER, "HF08", "variable")),
+            check="option_dependencies",
+        ),
+        # STEBBS calculates roofs and walls apart: only SPARTACUS does that too.
+        *(
+            Expect(
+                option,
+                "one of",
+                choices,
+                when=read_when(
+                    is_in(STORAGE_HEAT, "stebbs"), is_in(EMISSIONS, "stebbs")
+                ),
+                check="option_dependencies",
+            )
+            for option, choices in (
+                (NET_RADIATION, SPARTACUS_NET_RADIATION),
+                (STEBBS_ENABLED, (True,)),
+            )
+        ),
+        Expect(
+            STORAGE_HEAT,
+            "one of",
+            ("stebbs",),
+            when=read_when(is_in(EMISSIONS, "stebbs")),
+            check="option_dependencies",
+        ),
+        # An observed storage heat flux says nothing about roofs and walls.
+        Expect(
+            STORAGE_HEAT,
+            "one of",
+            ("ohm", "ehc", "dyohm", "stebbs", "dyohm_building"),
+            when=read_when(is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION)),
+            check="option_dependencies",
+        ),
+        # Most published coefficients were fitted to the net radiation alone.
+        Expect(
+            OHM_INC_QF,
+            "one of",
+            ("exclude",),
+            when=read_when(is_in(STORAGE_HEAT, "ohm", "dyohm_building")),
+            warns=True,
+            check="option_dependencies",
+        ),
+    )
 
     _EHC_IMPLICIT_FIELDS: ClassVar[tuple[str, ...]] = (
         "control_ehc_stability",

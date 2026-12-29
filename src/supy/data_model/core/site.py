@@ -4835,31 +4835,10 @@ class SoilObservationConfig(DataModelBase):
 
 
 class LUMPSParams(DataModelBase):
-    """LUMPS model parameters for surface moisture."""
+    """LUMPS model parameters."""
 
     model_config = ConfigDict(title="LUMPS Parameters")
 
-    raincover: FlexibleRefValue(float) = Field(
-        ge=0,
-        le=1,
-        default=0.25,
-        description="Rain water coverage fraction",
-        json_schema_extra={"unit": "1", "display_name": "Raincover"},
-    )
-    rainmaxres: FlexibleRefValue(float) = Field(
-        ge=0,
-        le=20,
-        default=0.25,
-        description="Maximum rain water storage",
-        json_schema_extra={"unit": "kg m-2", "display_name": "Rainmaxres"},
-    )
-    drainrt: FlexibleRefValue(float) = Field(
-        ge=0,
-        le=1,
-        default=0.25,
-        description="Drainage rate coefficient",
-        json_schema_extra={"unit": "1", "display_name": "Drainrt"},
-    )
     veg_type: FlexibleRefValue(int) = Field(
         ge=1,
         le=2,
@@ -4872,7 +4851,7 @@ class LUMPSParams(DataModelBase):
 
     def _to_df_state_cols(self, grid_id: int) -> dict:
         cols = {("gridiv", "0"): grid_id}
-        for attr in ("raincover", "rainmaxres", "drainrt", "veg_type"):
+        for attr in ("veg_type",):
             field_val = getattr(self, attr)
             val = field_val.value if isinstance(field_val, RefValue) else field_val
             cols[(attr, "0")] = val
@@ -4904,7 +4883,7 @@ class LUMPSParams(DataModelBase):
         """
         # Extract attributes from DataFrame
         params = {}
-        for attr in ["raincover", "rainmaxres", "drainrt", "veg_type"]:
+        for attr in ("veg_type",):
             params[attr] = df.loc[grid_id, (attr, "0")]
 
         # Convert attributes to RefValue

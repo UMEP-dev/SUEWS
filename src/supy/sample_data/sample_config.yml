@@ -1,5 +1,5 @@
 name: sample_config
-schema_version: '2026.6.dev34'
+schema_version: '2026.6.dev35'
 description: Sample configuration built from benchmark 1a (Ward et al. 2016) model configuration
 model:
   control:
@@ -124,18 +124,6 @@ sites:
     #   soil_not_rocks: 0.9 # fraction - soil volume (not rocks)
     #   bulk_density: 1.3   # g/cm³ - required for gravimetric (smdmethod: 2)
     lumps:
-      raincover:
-        value: 1.0
-        ref:
-          desc: "Unreferenced: legacy LUMPS configuration default; not in SUEWS-database"
-      rainmaxres:
-        value: 10.0
-        ref:
-          desc: "Unreferenced: legacy LUMPS configuration default; not in SUEWS-database"
-      drainrt:
-        value: 0.25
-        ref:
-          desc: "Unreferenced: legacy LUMPS configuration default; not in SUEWS-database"
       veg_type:
         value: 1
         ref:

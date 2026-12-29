@@ -2522,9 +2522,6 @@ fn apply_vertical_layers_overrides(
 fn read_lumps(site_root: &Value) -> Result<crate::lumps::LumpsPrm, String> {
     let at = site_yaml_at(site_root);
     Ok(crate::lumps::LumpsPrm {
-        raincover: require_numeric(site_root, &["properties", "lumps", "raincover"], &at)?,
-        rainmaxres: require_numeric(site_root, &["properties", "lumps", "rainmaxres"], &at)?,
-        drainrt: require_numeric(site_root, &["properties", "lumps", "drainrt"], &at)?,
         veg_type: require_i32(site_root, &["properties", "lumps", "veg_type"], &at)?,
     })
 }
@@ -5915,26 +5912,18 @@ mod tests {
         let site = &mut root["sites"][0];
         site["gridiv"] = Value::from(43);
         site["properties"]["lumps"] = serde_yaml::from_str(
-            "{raincover: 0.75, rainmaxres: {value: 3.5}, drainrt: 0.125, veg_type: {value: 2}}",
+            "{veg_type: {value: 2}}",
         )
         .unwrap();
         let parsed = load_run_config_from_value(&mut root.clone())
             .unwrap()
             .site
             .lumps;
-        assert_eq!(
-            (
-                parsed.raincover,
-                parsed.rainmaxres,
-                parsed.drainrt,
-                parsed.veg_type
-            ),
-            (0.75, 3.5, 0.125, 2)
-        );
+        assert_eq!(parsed.veg_type, 2);
         for (field, bad, reason) in [
-            ("raincover", "null", "is null"),
-            ("rainmaxres", "{value: .nan}", "is non-finite"),
-            ("drainrt", "off", "is a string"),
+            ("veg_type", "null", "is null"),
+            ("veg_type", "{value: .nan}", "is non-finite"),
+            ("veg_type", "off", "is a string"),
             ("veg_type", "{value: 1.5}", "must be an integer"),
         ] {
             let mut bad_input = root.clone();

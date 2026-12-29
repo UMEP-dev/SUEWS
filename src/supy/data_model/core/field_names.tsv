@@ -576,3 +576,6 @@ EnvelopeMaterial	2026.6.dev34	add		density			#3318	schema 2026.6.dev34
 EnvelopeLayer	2026.6.dev34	add		insulation			#3318	schema 2026.6.dev34	
 EnvelopeMaterial	2026.6.dev34	add		specific_heat_capacity			#3318	schema 2026.6.dev34	
 EnvelopeLayer	2026.6.dev34	add		thickness			#3318	schema 2026.6.dev34	
+LUMPSParams	2026.6.dev35	retire	raincover			no result used the LUMPS rain store it belonged to (#3517)	#3517	schema 2026.6.dev35	
+LUMPSParams	2026.6.dev35	retire	rainmaxres			no result used the LUMPS rain store it belonged to (#3517)	#3517	schema 2026.6.dev35	
+LUMPSParams	2026.6.dev35	retire	drainrt			no result used the LUMPS rain store it belonged to (#3517)	#3517	schema 2026.6.dev35	

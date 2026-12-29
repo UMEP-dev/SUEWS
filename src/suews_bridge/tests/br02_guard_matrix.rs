@@ -51,7 +51,7 @@ fn lumps_missing_fields_are_rejected_across_all_public_readers() {
     base["model"]["control"]["output"]["dir"] = Value::String(dir.path().display().to_string());
     first_site_mut(&mut base)["gridiv"] = Value::from(27);
 
-    for field in ["raincover", "rainmaxres", "drainrt", "veg_type"] {
+    for field in ["veg_type"] {
         let mut mutated = base.clone();
         let lumps = get_path_mut(first_site_mut(&mut mutated), &["properties", "lumps"]);
         remove_key(lumps, field);

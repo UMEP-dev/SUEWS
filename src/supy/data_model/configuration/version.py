@@ -23,7 +23,7 @@ import warnings
 # between releases bumps the dev counter instead of consuming a new
 # CalVer label. The 2026.5 cycle (dev1..dev14) was collapsed to the
 # plain `2026.5` label in the 2026.6.5 release PR.
-CURRENT_SCHEMA_VERSION = "2026.6.dev34"
+CURRENT_SCHEMA_VERSION = "2026.6.dev35"
 
 # Schema version history and descriptions.
 #
@@ -470,6 +470,12 @@ SCHEMA_VERSIONS: dict[str, str] = {
         "(#2933), where the layers carry the building's water: EHC storage "
         "heat with SPARTACUS radiation and snow off. No field changes. The "
         "2026.6.dev33 -> 2026.6.dev34 migration changes no value."
+    ),
+    "2026.6.dev35": (
+        "Remove raincover, rainmaxres and drainrt from properties.lumps "
+        "(#3517). They fed a rain store that no result used, so removing them "
+        "changes no output. The 2026.6.dev34 -> 2026.6.dev35 migration drops "
+        "them and logs each one. veg_type stays."
     ),
 }
 

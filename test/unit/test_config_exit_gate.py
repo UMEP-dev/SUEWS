@@ -72,7 +72,7 @@ def _count_snapshot_validations(monkeypatch) -> list:
 _HOLES = (
     pytest.param(("land_cover", "paved", "alb"), 5.0, id="albedo-above-one"),
     pytest.param(("land_cover", "bldgs", "bldgh"), -5.0, id="negative-height"),
-    pytest.param(("lumps", "raincover"), 1e9, id="lumps-raincover"),
+    pytest.param(("lumps", "veg_type"), 9, id="lumps-veg-type"),
     pytest.param(("timezone",), -999.0, id="timezone-sentinel"),
 )
 

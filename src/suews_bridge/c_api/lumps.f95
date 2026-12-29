@@ -15,13 +15,10 @@ public :: SUEWS_CAPI_OK
 public :: SUEWS_CAPI_BAD_BUFFER
 public :: SUEWS_CAPI_BAD_STATE
 
-integer(c_int), parameter, public :: SUEWS_CAPI_LUMPS_PRM_LEN = 4_c_int
-integer(c_int), parameter, public :: SUEWS_CAPI_LUMPS_PRM_SCHEMA_VERSION = 1_c_int
+integer(c_int), parameter, public :: SUEWS_CAPI_LUMPS_PRM_LEN = 1_c_int
+integer(c_int), parameter, public :: SUEWS_CAPI_LUMPS_PRM_SCHEMA_VERSION = 2_c_int
 
 type :: lumps_prm_shadow
-   real(c_double) :: rain_cover = 0.0_c_double
-   real(c_double) :: rain_max_res = 0.0_c_double
-   real(c_double) :: drain_rate = 0.0_c_double
    integer(c_int) :: veg_type = 0_c_int
 end type lumps_prm_shadow
 
@@ -80,10 +77,7 @@ subroutine lumps_prm_pack(state, flat, n_flat, err)
       return
    end if
 
-   flat(1) = state%rain_cover
-   flat(2) = state%rain_max_res
-   flat(3) = state%drain_rate
-   flat(4) = real(state%veg_type, c_double)
+   flat(1) = real(state%veg_type, c_double)
 
    err = SUEWS_CAPI_OK
 
@@ -102,10 +96,7 @@ subroutine lumps_prm_unpack(flat, n_flat, state, err)
       return
    end if
 
-   state%rain_cover = flat(1)
-   state%rain_max_res = flat(2)
-   state%drain_rate = flat(3)
-   state%veg_type = int(nint(flat(4)))
+   state%veg_type = int(nint(flat(1)))
 
    err = SUEWS_CAPI_OK
 

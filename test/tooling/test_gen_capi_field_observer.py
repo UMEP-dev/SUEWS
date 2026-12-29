@@ -338,7 +338,7 @@ def test_coverage_audit_rejects_stale_unbridged_exclusion(tmp_path: Path) -> Non
     )
 
     bogus_unbridged = dict(gen.REVIEWED_UNBRIDGED_COMPONENTS)
-    bogus_unbridged["lumps_prm", "rain_cover"] = "stale test entry"
+    bogus_unbridged["lumps_prm", "veg_type"] = "stale test entry"
     leaves = gen.expand_type_leaves("LUMPS_PRM", types_by_lower, bogus_unbridged)
     with pytest.raises(gen.CoverageInventoryError, match="remove stale exclusion"):
         gen.audit_direct_unpack_coverage("LUMPS_PRM", spec, leaves, tmp_path)

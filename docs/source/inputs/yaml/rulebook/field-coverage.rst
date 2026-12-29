@@ -6,7 +6,7 @@
 Checks by configuration field
 =============================
 
-Every setting of a configuration file (903 fields), with the
+Every setting of a configuration file (900 fields), with the
 limits it declares, when the model may read it, and the rules that judge it.
 Use it to see which checks a setting has, which settings have none, and
 where two rules judge the same one.
@@ -2590,7 +2590,7 @@ Fields of ``sites[*].properties.lumps``
 
 Rules on the block itself: :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`.
 
-.. list-table:: Fields of sites[*].properties.lumps (4 fields)
+.. list-table:: Fields of sites[*].properties.lumps (1 fields)
    :header-rows: 1
    :widths: 24 16 22 19 19
    :class: rulebook-table
@@ -2600,21 +2600,6 @@ Rules on the block itself: :ref:`Site fields needed by schemes <validation-rule-
      - Read when
      - Judged alone
      - Judged with others
-   * - ``raincover``
-     - number: ``>= 0`` and ``<= 1``
-     - always
-     - -
-     - -
-   * - ``rainmaxres``
-     - number: ``>= 0`` and ``<= 20``
-     - always
-     - -
-     - -
-   * - ``drainrt``
-     - number: ``>= 0`` and ``<= 1``
-     - always
-     - -
-     - -
    * - ``veg_type``
      - whole number: ``>= 1`` and ``<= 2``
      - always

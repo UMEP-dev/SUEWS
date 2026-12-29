@@ -4,9 +4,6 @@ module module_type_surface
    implicit none
 
    TYPE, PUBLIC :: LUMPS_PRM
-      REAL(KIND(1D0)) :: rain_cover = 0.0D0 ! limit when surface totally covered with water for LUMPS [mm]
-      REAL(KIND(1D0)) :: rain_max_res = 0.0D0 ! maximum water bucket reservoir. Used for LUMPS surface wetness control. [mm]
-      REAL(KIND(1D0)) :: drain_rate = 0.0D0 ! Drainage rate of the water bucket [mm hr-1]
       INTEGER :: veg_type ! Defines how vegetation is calculated for LUMPS [-]
    END TYPE LUMPS_PRM
 

@@ -56,7 +56,7 @@ from .constants import SEC_PER_HOUR
 from .data_model import RefValue
 from .data_model.configuration.version import CURRENT_SCHEMA_VERSION
 from .data_model.core import SUEWSConfig
-from .data_model.core.df_column_renames import ANOHM_COLUMNS
+from .data_model.core.df_column_renames import RETIRED_COLUMNS
 from .data_model.core.model import OutputControl, check_stream_chunk
 from .data_model.core.physics_written import (
     refuse_numeric_option_codes,
@@ -1801,11 +1801,12 @@ class SUEWSSimulation:
             else:
                 grid_vals = df_state_for_cfg.index.get_level_values(0)
             df_state_for_cfg.index = pd.Index(grid_vals, name="grid")
-            # The first attempt already warned about any retired AnOHM
-            # columns (gh#2907); drop them so the retry does not warn again.
+            # The first attempt already warned about any retired
+            # columns; drop them so the retry does not warn again.
             retired = [
                 col
-                for col in ANOHM_COLUMNS.values()
+                for columns, _ in RETIRED_COLUMNS
+                for col in columns
                 if col in df_state_for_cfg.columns.get_level_values(0)
             ]
             if retired:

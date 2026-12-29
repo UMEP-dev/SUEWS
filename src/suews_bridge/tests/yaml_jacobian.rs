@@ -1676,9 +1676,6 @@ fn build_expected_receivers(
         ("n_buildings", "scalars.n_buildings"),
         ("h_std", "scalars.h_std"),
         ("lambda_c", "scalars.lambda_c"),
-        ("lumps.raincover", "site.lumps.raincover"),
-        ("lumps.rainmaxres", "site.lumps.rainmaxres"),
-        ("lumps.drainrt", "site.lumps.drainrt"),
         ("lumps.veg_type", "site.lumps.veg_type"),
     ] {
         b.expect_one(
@@ -4255,7 +4252,7 @@ fn longitude_alias_checks_are_scoped_to_site_properties() {
 }
 
 #[test]
-fn strict_lumps_inputs_and_decoded_receiver_observer() {
+fn strict_lumps_inputs() {
     for (label, input, _) in build_option_anchors() {
         let root = strip_inert_yaml_raw(&input);
         let paths = leaf_path_index(&root);
@@ -4264,7 +4261,7 @@ fn strict_lumps_inputs_and_decoded_receiver_observer() {
             non_finite_slots(&intact).is_empty(),
             "{label}: valid receivers"
         );
-        for field in ["raincover", "rainmaxres", "drainrt", "veg_type"] {
+        for field in ["veg_type"] {
             let key = format!("sites[0].properties.lumps.{field}");
             let error = assert_nan_rejected(label, &root, &paths, &key);
             let location = format!(
@@ -4275,23 +4272,6 @@ fn strict_lumps_inputs_and_decoded_receiver_observer() {
                 error.contains(&format!("`{location}` is non-finite")),
                 "{label}: {error}"
             );
-        }
-
-        // The receiver observer must still see a non-finite float introduced
-        // after parsing, even when no valid YAML can inject it.
-        for field in ["raincover", "rainmaxres", "drainrt"] {
-            let mut damaged = intact.clone();
-            let slot = match field {
-                "raincover" => &mut damaged.site.lumps.raincover,
-                "rainmaxres" => &mut damaged.site.lumps.rainmaxres,
-                "drainrt" => &mut damaged.site.lumps.drainrt,
-                _ => unreachable!(),
-            };
-            *slot = f64::NAN;
-            let bad = non_finite_slots(&damaged);
-            assert_eq!(bad.len(), 1, "{label}: {bad:?}");
-            assert_eq!(bad[0].0, format!("site.lumps.{field}"), "{label}");
-            assert!(bad[0].1.is_nan(), "{label}");
         }
     }
 }
@@ -4880,7 +4860,7 @@ fn jacobian_negative_controls_and_batch_equivalence() {
     // 1. Negative control: dropping a read makes a wired leaf dead and fails
     //    both the dead-key ratchet and named-receiver identity.
     let mut dropped_read = clean.clone();
-    let dropped_key = "sites[0].properties.lumps.raincover".to_string();
+    let dropped_key = "sites[0].properties.surfacearea".to_string();
     if let Some(slots) = dropped_read.key_targets.remove(&dropped_key) {
         for slot in slots {
             dropped_read.slot_owners.remove(&slot);
@@ -4896,7 +4876,7 @@ fn jacobian_negative_controls_and_batch_equivalence() {
 
     // 2. Negative control: fixing a known dead key without removing its
     //    allowlist entry fails the bidirectional stale-allowlist ratchet.
-    let fixed_key = "sites[0].properties.lumps.raincover";
+    let fixed_key = "sites[0].properties.surfacearea";
     let stale_dead_allowlist = BaselineAllowlist {
         dead_keys: &[fixed_key],
         ..MASTER_ALLOWLIST
@@ -4914,14 +4894,14 @@ fn jacobian_negative_controls_and_batch_equivalence() {
     let mut cross_overwrite = clean.clone();
     cross_overwrite
         .slot_owners
-        .entry("site.lumps.raincover".to_string())
+        .entry("scalars.surfacearea".to_string())
         .or_default()
-        .push("sites[0].properties.lumps.drainrt".to_string());
+        .push("sites[0].properties.pipecapacity".to_string());
     let err = validate_sweep_report("neg_cross_overwrite", &cross_overwrite, &MASTER_ALLOWLIST)
         .expect_err("cross-key overwrite must fail immediately");
     assert!(
         err.iter()
-            .any(|m| m.contains("perturbed by multiple YAML keys") && m.contains("raincover")),
+            .any(|m| m.contains("perturbed by multiple YAML keys") && m.contains("surfacearea")),
         "cross-overwrite error must flag multi-owner slot, got: {err:#?}"
     );
 
@@ -5048,16 +5028,16 @@ fn jacobian_negative_controls_and_batch_equivalence() {
     let mut leaked_nan = clean.clone();
     leaked_nan
         .base_non_finite
-        .push(("site.lumps.raincover".to_string(), f64::NAN));
+        .push(("scalars.surfacearea".to_string(), f64::NAN));
     let err = validate_sweep_report("neg_baseline_nan", &leaked_nan, &MASTER_ALLOWLIST)
         .expect_err("surviving baseline NaN must fail immediately");
     assert!(
         err.iter()
-            .any(|m| m.contains("non-finite slots outside allowlist") && m.contains("raincover")),
+            .any(|m| m.contains("non-finite slots outside allowlist") && m.contains("surfacearea")),
         "baseline-NaN error missing, got: {err:#?}"
     );
     let stale_nan_allowlist = BaselineAllowlist {
-        baseline_nan_slots: &["site.lumps.raincover"],
+        baseline_nan_slots: &["scalars.surfacearea"],
         ..MASTER_ALLOWLIST
     };
     let err = validate_sweep_report("neg_stale_nan_allowlist", &clean, &stale_nan_allowlist)
@@ -5364,8 +5344,8 @@ fn jacobian_negative_controls_and_batch_equivalence() {
         .expect("unread_probe leaf present");
     let live_leaf = all_leaves
         .iter()
-        .find(|l| l.display == "sites[0].properties.lumps.raincover")
-        .expect("raincover leaf present");
+        .find(|l| l.display == "sites[0].properties.surfacearea")
+        .expect("surfacearea leaf present");
     let (mixed_outcomes, mixed_fell_back) =
         probe_dead_batch(&dead_root, &layout, &base_map, &[dead_leaf, live_leaf]);
     assert!(
@@ -5383,6 +5363,6 @@ fn jacobian_negative_controls_and_batch_equivalence() {
             .iter()
             .map(|(s, _, _)| s.as_str())
             .collect::<Vec<_>>(),
-        vec!["site.lumps.raincover"]
+        vec!["scalars.surfacearea"]
     );
 }

@@ -1,5 +1,5 @@
 name: test
-schema_version: 2026.6.dev34
+schema_version: 2026.6.dev35
 description: grid 21_25_00_00
 strict_initial_state_bounds: true
 model:
@@ -83,12 +83,6 @@ sites:
     runofftowater:
       value: 0.0
     lumps:
-      raincover:
-        value: 1.0
-      rainmaxres:
-        value: 10.0
-      drainrt:
-        value: 0.25
       veg_type:
         value: 1
     spartacus:
@@ -3876,12 +3870,6 @@ _yaml_raw:
       runofftowater:
         value: 0.0
       lumps:
-        raincover:
-          value: 1.0
-        rainmaxres:
-          value: 10.0
-        drainrt:
-          value: 0.25
         veg_type:
           value: 1
       spartacus:

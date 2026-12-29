@@ -349,7 +349,7 @@ def _model_and_site_scalar_mappings() -> list[dict[str, Any]]:
         ),
         (
             "sites[0].properties.lumps",
-            ("raincover", "rainmaxres", "drainrt", "veg_type"),
+            ("veg_type",),
         ),
         (
             "sites[0].properties.spartacus",
@@ -1095,8 +1095,8 @@ class TestFiveWayEntryPointPositiveParity:
             is None
         )
         assert _get_yaml_path(
-            ref_engine, "sites[0].properties.lumps.raincover"
-        ) == pytest.approx(0.25)
+            ref_engine, "sites[0].properties.lumps.veg_type"
+        ) == 1
 
         for label, cfg in (
             ("from_dict", cfg_dict),
@@ -1832,27 +1832,27 @@ class TestDfStateEngineYamlParityRatchet:
         df = cfg.to_df_state()
         engine = _engine_dict_with_codes(config_to_engine_yaml(cfg))
 
-        # ACT / ASSERT 1: inject a brand-new shadow default in df_state (raincover)
+        # ACT / ASSERT 1: inject a brand-new shadow default in df_state (surfacearea)
         df_mutated = df.copy()
-        df_mutated.iloc[0, df_mutated.columns.get_loc(("raincover", "0"))] = 0.77
+        df_mutated.iloc[0, df_mutated.columns.get_loc(("surfacearea", "0"))] = 0.77
         observed_new = _collect_df_yaml_divergences(df_mutated, engine, nlayer=1)
         with pytest.raises(AssertionError, match="unpinned new df_state/YAML"):
             _assert_matches_shrinking_ratchet(observed_new, baseline)
 
         # ACT / ASSERT 2: simulate an engine-YAML omission with a non-zero df_state default
         engine_omitted = copy.deepcopy(engine)
-        del engine_omitted["sites"][0]["properties"]["lumps"]["drainrt"]
+        del engine_omitted["sites"][0]["properties"]["lumps"]["veg_type"]
         observed_omitted = _collect_df_yaml_divergences(df, engine_omitted, nlayer=1)
-        with pytest.raises(AssertionError, match=r"lumps\.drainrt"):
+        with pytest.raises(AssertionError, match=r"lumps\.veg_type"):
             _assert_matches_shrinking_ratchet(observed_omitted, baseline)
 
         # ACT / ASSERT 3: simulate fixing one gap while leaving a stale baseline entry
         stale_baseline = [
             *baseline,
             {
-                "df_col": ["raincover", "0"],
-                "yaml_path": "sites[0].properties.lumps.raincover",
-                "df_value": 0.25,
+                "df_col": ["veg_type", "0"],
+                "yaml_path": "sites[0].properties.lumps.veg_type",
+                "df_value": 1,
                 "yaml_value": None,
                 "owner_issue": "#2309",
             },

@@ -14,8 +14,10 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import ROUND_FLOOR, Decimal
 from functools import cached_property
+from itertools import pairwise
 import math
 import re
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal
 
 from ..core.rule import Between, Comparison, NotBetween
@@ -48,6 +50,9 @@ __all__ = ["MOST_CASES", "Case", "Tried", "try_cases"]
 MOST_CASES = 6
 #: For how many values of one rule the cases next to a limit are asked for.
 _MOST_PARTS = 2
+#: To how many digits a value that a case does not give is shown at least.
+_DIGITS = 5
+_NONE: Mapping[str, str] = MappingProxyType({})
 
 Kind = Literal["fails", "passes", "skips"]
 
@@ -64,13 +69,15 @@ class Case:
     """One configuration, given by what differs from the sample, and what came of it.
 
     ``wanted`` says under which entry of which rule it stands in the draft; it is
-    empty for a case that the program made. ``covers`` holds what it shows.
+    empty for a case that the program made. ``about`` names the rules that it is made
+    for, and ``covers`` holds what it shows.
     """
 
     changes: Mapping[str, Any]
     bounds: Mapping[str, list[BoundRule]]
     rules: tuple[BoundRule, ...]
     wanted: dict[str, Kind] = field(default_factory=dict)
+    about: set[str] = field(default_factory=set)
     covers: set[tuple[Any, ...]] = field(default_factory=set)
 
     @cached_property
@@ -122,15 +129,19 @@ class Case:
 
     def reason(self, *bounds: BoundRule) -> str:
         """Say why the case, or some parts of a rule, are not checked."""
-        bound, *more = bounds or self.parts(next(iter(self.bounds)))[:1]
+        if not bounds:  # Each rule can have a reason of its own.
+            said = [self.reason(self.parts(name)[0]) for name in self.bounds]
+            return "; ".join(dict.fromkeys(said))
+        bound, *more = bounds
         for held in self.report.not_checked:
-            if held.rule in self.bounds:
+            if held.rule == bound.stated.name:
                 names = [name_of(re.sub(r"\[\d+\]", ".*", need)) for need in held.needs]
                 return f"{listed(names)} {'are' if names[1:] else 'is'} missing or cannot be used"
         why = why_not(self.document, bound)
         if why.atoms:
             alike = [why_not(self.document, other).atoms for other in more]
-            return listed(fails_condition([why.atoms, *alike]))
+            said = listed(fails_condition([why.atoms, *alike]))
+            return f"{said}{_not_used(bound, why.unused)}"
         if why.part is not None:
             return part_phrase(why.part, bound, met=False)
         names = [name_of(bound.reads[name]) for name in why.missing]
@@ -142,10 +153,15 @@ class Case:
         """Return what is given in the case, in words, by the name in the example."""
         return {name: _given(name, value) for name, value in self.changes.items()}
 
-    def others(self) -> dict[str, str]:
-        """Return the values that the conditions used and that the case does not give."""
+    def others(self) -> dict[str, float]:
+        """Return the values that the conditions used and that the case does not give.
+
+        By their addresses, and only for the rules that the case is about.
+        """
         found = {}
         for name in self.bounds:
+            if name not in self.about and self.came_out(name) != "flagged":
+                continue
             for bound in applied_to(self.parts(name), self.report):
                 test = bound.stated.comparison
                 if test is None:
@@ -160,11 +176,54 @@ class Case:
                     ):
                         continue
                     if isinstance(known.get(own), (int, float)):
-                        shown = float(f"{known[own]:.5g}")
-                        found[address] = (
-                            f"{name_of(address)} {value_text(address, shown)}"
-                        )
+                        found[address] = known[own]
         return found
+
+    def compared(self) -> set[float]:
+        """Return all numbers that the conditions held against each other."""
+        numbers = {
+            number
+            for held in self.bounds.values()
+            for test in held[0].stated.compared
+            for number in test.numbers
+        }
+        given = (v for v in self.changes.values() if type(v) in {int, float})
+        return numbers.union(given, self.others().values())
+
+    def text(self, digits: int = _DIGITS, without: Mapping[str, str] = _NONE) -> str:
+        """Say what is in the case, but for the names in *without*."""
+        said = [text for name, text in self.values().items() if name not in without]
+        said += [
+            f"{name_of(address)} = {value_text(address, float(f'{number:.{digits}g}'))}"
+            for address, number in self.others().items()
+        ]
+        return ", ".join(dict.fromkeys(said)) or "an ordinary site"
+
+
+def _not_used(bound: BoundRule, unused: Sequence[str]) -> str:
+    """Say that the model does not use what a rule judges, where that is so."""
+    test = bound.stated.comparison
+    judged = test.names if test else bound.stated.asked_for
+    found = [name for name in judged if name in unused]
+    if not found:
+        return ""
+    what = f"the value{'s' if judged[1:] else ''}"
+    if len(found) < len(judged):
+        names = listed(name_of(bound.reads[name]) for name in found)
+        what = f"{'these values' if found[1:] else 'this value'}: {names}"
+    return f", so the model does not use {what}"
+
+
+def _digits(cases: Sequence[Case]) -> int:
+    """Return how many digits show every two different numbers as different."""
+    numbers = sorted(set().union(*(case.compared() for case in cases)))
+    pairs = [
+        (a, b) for a, b in pairwise(numbers) if not math.isclose(a, b, rel_tol=1e-9)
+    ]
+    for digits in range(_DIGITS, 10):
+        if all(f"{a:.{digits}g}" != f"{b:.{digits}g}" for a, b in pairs):
+            return digits
+    return 10
 
 
 def _surface(bound: BoundRule) -> str:
@@ -181,19 +240,19 @@ def _given(name: str, value: Any) -> str:
         path = name
     last = name.rpartition(".")[2]
     if ".daywat." in path and value in {0, 1}:
-        return f"{'' if value else 'no '}{name_of(path)}"
+        return f"{name_of(path)} = {'yes' if value else 'no'}"
     # A method such as ``snow`` can have the name of a block of values.
     if path in nodes and (path in graph.value_fields or not isinstance(value, str)):
-        return f"{name_of(path)} {value_text(path, value)}"
+        return f"{name_of(path)} = {value_text(path, value)}"
     if "[i]." in name:
         layer = path.replace("[i].", ".*.")
         kind = "wall" if ".walls" in path else "roof" if ".roofs" in path else "layer"
-        return f"{name_of(layer)} of the {kind} layers {value_text(layer, value)}"
+        return f"{name_of(layer)} of the {kind} layers = {value_text(layer, value)}"
     if last.isdigit():  # one step of a day
         day = path.rpartition(".")[0]
-        return f"{name_of(day)}, step {last}: {value_text(day, value)}"
+        return f"{name_of(day)}, step {last} = {value_text(day, value)}"
     if f"{path}.holiday" in nodes:
-        return f"{name_of(path)} {value_text(path, value)}"
+        return f"{name_of(path)} = {value_text(path, value)}"
     return _given_method(name, value)
 
 
@@ -203,12 +262,16 @@ def _given_method(name: str, value: Any) -> str:
     if isinstance(value, str):
         return option_text(name, value)
     if isinstance(value, Mapping):
-        return listed([_given_method(f"{name}.{key}", value[key]) for key in value])
+        if name == "net_radiation":  # The scheme is the block that holds its options.
+            (scheme, held), *_ = value.items()
+            inner = _given_method(f"{name}.{scheme}", held)
+            return f"{option_text(name, scheme)}, {inner}"
+        return ", ".join(_given_method(f"{name}.{key}", value[key]) for key in value)
     if isinstance(value, bool):
         said = "on" if value else "off"
         block = name.removesuffix(".enabled")
-        return f"{block.upper() if block != name else name_of(method)} switched {said}"
-    return f"{name_of(method)}: {value_text(method, value)}"
+        return f"{block.upper() if block != name else name_of(method)} = {said}"
+    return f"{name_of(method)} = {value_text(method, value)}"
 
 
 # --- values next to a limit ----------------------------------------------
@@ -286,12 +349,14 @@ class Tried:
     """The cases of rules with the same words.
 
     ``shown`` stand on the sheet and ``others`` below it; ``lacking`` says what the
-    examples of the draft have to add or change.
+    examples of the draft have to add or change, and ``digits`` how exactly the values
+    have to be shown for two different ones never to look the same.
     """
 
     shown: list[Case]
     others: list[Case]
     lacking: list[str]
+    digits: int = _DIGITS
 
 
 def try_cases(
@@ -341,7 +406,8 @@ def try_cases(
             case.covers.add(("example", side))
     order = [*needs, ("off for another reason",), ("off",), *edges, *examples, *more]
     shown = _fewest(cases, order)
-    return Tried(shown, [case for case in drafted if case not in shown], lacking)
+    others = [case for case in drafted if case not in shown]
+    return Tried(shown, others, lacking, _digits([*shown, *others]))
 
 
 def _fewest(cases: Sequence[Case], order: Sequence[tuple[Any, ...]]) -> list[Case]:
@@ -371,6 +437,7 @@ def _of_draft(
                 if not same:
                     cases.append(Case(changes, bounds, rules))
                 (same or cases[-1:])[0].wanted[name] = kind
+                (same or cases[-1:])[0].about.add(name)
     return cases
 
 
@@ -419,8 +486,10 @@ def _next_to_limits(
     cases: list[Case],
 ) -> list[tuple[Any, ...]]:
     """Add the cases on both sides of each limit of one part; return what they show."""
-    # The examples in which this part is judged, those that are fine first.
+    # The examples in which this part is judged, those that are fine first; of the
+    # rule itself, unless it has none.
     usable = [case for case in drafted if applied_to([bound], case.report)]
+    usable = [case for case in usable if name in case.about] or usable
     usable.sort(key=lambda case: case.came_out(name) == "flagged")
     needs = []
     for limit in _limits(bound):
@@ -429,6 +498,8 @@ def _next_to_limits(
         for base in usable:
             around = _around(limit, known_values(base.document, bound))
             tried = [_with(cases, base, own, value, bounds, rules) for value in around]
+            for case in tried:
+                case.about.add(name)
             sides = [case.came_out(name) for case in tried]
             if len(set(sides)) < 2:
                 continue

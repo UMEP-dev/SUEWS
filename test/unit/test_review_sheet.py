@@ -27,8 +27,12 @@ BLOCK = {
     "name": "heating_below_cooling",
     "issue": 9001,
     "sheet": 1,
-    "words": "Heating stops at a lower temperature than the one where cooling starts.",
+    "words": "The heating limit is below the cooling limit.",
+    "differs": [
+        "days with no heating are not left out, because there is no such value"
+    ],
     "not_when": ["buildings are not modelled", "one of the two is not used"],
+    "called": {_HEATING: "heating limit", _COOLING: "cooling limit"},
     "condition": f"{_HEATING} < {_COOLING}",
     "when": "stebbs.enabled is true",
     "message": f"Heating at {{{_HEATING}}} degC works against cooling.",
@@ -38,15 +42,20 @@ BLOCK = {
     "fails": [{"stebbs.enabled": True, **_CLASH}],
     "skips": [{"stebbs.enabled": False, **_CLASH}],
 }
+_SHARES = (0.98, 0.980009, 0.980011)
 _FORM = """### 1. What should be true?
 
 Heating must stay below cooling. This holds for:
 - offices: day and night
 - homes: at night, as @somebody said
 
-### 2. When does it apply?
+### 2. When should we make this check?
 
-Always.
+Only for these methods, sites or circumstances (say which below)
+
+### Which methods, sites or circumstances?
+
+With STEBBS.
 
 ### 3. What happens if the rule is not met?
 
@@ -62,7 +71,7 @@ def _draft(condition, fails=None, **changed):
         "issue": 1,
         "sheet": 1,
         "words": "The values fit together.",
-        "not_when": [f"reason {number}" for number in range(9)],
+        "not_when": [f"reason {n}, because it is so" for n in "abcdefghi"],
         "condition": condition,
         "message": "No.",
         "gives": "doubt",
@@ -89,21 +98,28 @@ def test_top_has_what_is_needed_to_confirm_and_nothing_from_the_file():
     parts = (
         HEADING.format(sheet=1),
         "## Please check: heating and cooling",
-        "> Heating must stay below cooling.",
-        "> They work against each other.",
+        "> *What should be true:* Heating must stay below cooling.",
+        "> *When to check:* With STEBBS.",
+        "> *If not:* They work against each other.",
         f"(written by the assistant)\n\n{BLOCK['words']}",
+        "**If not:** the user is warned, and the run goes on.",
+        f"**Different from your form:**\n\n- {BLOCK['differs'][0]}",
         "> Heating at 26 degC works against cooling.",
-        "| fine |",
-        "| **warned** |",
-        "| not checked: STEBBS is switched off |",
-        "**Not checked when:** buildings are not modelled; one of the two is not used.",
+        "> In the file, under sites[0].properties.building_archetype: setpoint",
+        "_heating_air 26, ",
+        "heating limit = 26 degC, cooling limit = 25 degC | **warned** |",
+        "| not checked: STEBBS is switched off, so the model does not use the values |",
+        "**Not checked when:**",
+        "- buildings are not modelled: the model does not use the value then",
         "**Based on:** Physical reasoning; no paper",
         f"reply with this line alone: `{CONFIRMS.format(sheet=1)}`",
     )
     places = [top.find(part) for part in parts]
     assert -1 not in places, parts[places.index(-1)]
     assert places == sorted(places)
-    assert not re.search(r"\w_\w|stebbs\.|Always", top)
+    named = [line for line in top.splitlines() if not line.startswith("> In the file")]
+    assert not re.search(r"\w_\w|stebbs\.|Only for these", "\n".join(named))
+    assert "365 days" not in sheet
 
 
 def test_words_of_the_form_call_nobody():
@@ -149,7 +165,8 @@ def test_a_day_is_moved_by_one_and_has_its_date():
     results = {re.search(r"day (\d+)", c)[1]: r for c, r in _cases(sheet).items()}
     assert results["121"] == "fine"
     assert results["120"] == "**warned**"
-    assert "first day of irrigation 30 April (day 120)" in sheet
+    assert "first day of irrigation = 30 April (day 120)" in sheet
+    assert sheet.count("a year of 365 days") == 1
 
 
 def test_both_ends_of_a_range_are_shown():
@@ -193,9 +210,76 @@ def test_an_example_of_a_run_that_is_not_checked_is_asked_for():
     )
 
 
-def test_fewer_reasons_than_the_program_finds_are_refused():
-    with pytest.raises(RuleFileError, match="gives 0 of 1 reasons"):
-        _draft("snow.snow_density_min >= 0", not_when=[])
+@pytest.mark.parametrize(
+    ("not_when", "said"),
+    [
+        ([], "gives 0 of 1 reasons"),
+        (["no snow", "no winter"], "2 entries without a reason"),
+        (["-"], "says nothing"),
+        (["no snow, because -"], "says nothing"),
+    ],
+)
+def test_fewer_reasons_than_the_program_finds_are_refused(not_when, said):
+    with pytest.raises(RuleFileError, match=said):
+        _draft("snow.snow_density_min >= 0", not_when=not_when)
+
+
+def test_a_departure_from_the_form_needs_a_reason():
+    with pytest.raises(RuleFileError, match="gives no reason"):
+        _draft("z >= 10", differs=["the height of trees is left out"])
+
+
+def test_numbers_that_come_out_differently_look_different():
+    paved = "land_cover.paved.waterdist"
+    shares = [{f"{paved}.to_grass": 0.02, f"{paved}.to_runoff": n} for n in _SHARES]
+    sheet, lacking = _draft(
+        "land_cover.surface.water_routed <= 1.00001",
+        shares[2:],
+        passes=shares[:2],
+    )
+    sums = re.findall(
+        r"water shares of paved ground = ([\d.]+).*?(fine|stopped|warn)", sheet
+    )
+    assert {*sums} >= {("1.000009", "fine"), ("1.000011", "warn")}
+    assert not any("come out differently" in line for line in lacking)
+
+
+def test_rules_with_the_same_words_keep_their_own_reasons_and_values():
+    used = {"irrigation.daywat.monday": 1, "irrigation.ie_start": 200}
+    base = {
+        **{"issue": 1, "sheet": 1, "words": "The first day of irrigation is well."},
+        **{"message": "No.", "gives": "doubt", "source": "none"},
+        "not_when": [f"reason {n}, because it is so" for n in "abcdefghi"],
+        "condition": "irrigation.ie_start <= 150",
+    }
+    blocks = [
+        base
+        | {"name": name, "when": f"lat {sign} {lat}"}
+        | {
+            "fails": [used | {"lat": lat}],
+            "passes": [used | {"lat": lat, "irrigation.ie_start": 100}],
+            "skips": [used | {"lat": 0}],
+        }
+        for name, sign, lat in (("north", ">=", 23.5), ("south", "<=", -23.5))
+    ]
+    said = " ".join(_cases(review_sheet(blocks)[0]).values())
+    assert "latitude is below 23.5; latitude is above -23.5" in said
+    other = BLOCK | {
+        **{"name": "other", "condition": "z > 5", "called": {}, "message": "Low."},
+        **{"passes": [{"z": 40}], "fails": [{"z": 3}]},
+    }
+    del other["when"], other["skips"]
+    for case in _cases(review_sheet([BLOCK, other], ISSUE)[0]):
+        assert ("height" in case) is not ("heating limit" in case), case
+
+
+def test_an_empty_block_can_be_an_example():
+    name = "land_cover.water.waterdist"
+    sheet, _ = _draft(
+        f"{name} is not given", {f"{name}.to_grass": 1}, passes=[{name: {}}]
+    )
+    (said,) = [case for case, r in _cases(sheet).items() if r == "fine"]
+    assert said == "distribution of the draining water of open water = empty"
 
 
 # --- several rules, and a change -----------------------------------------
@@ -394,3 +478,23 @@ def test_command_prints_the_sheet_and_what_is_lacking(tmp_path, capsys):
     )
     assert main([str(draft)]) == 1
     assert "a draft names its issue" in capsys.readouterr().out
+
+
+def test_table_and_plain_words_have_one_name_for_a_value():
+    used = {"irrigation.daywat.monday": 1, "irrigation.ie_end": 243}
+    late, fine = ({"irrigation.ie_start": day} | used for day in (200, 100))
+    asked = "irrigation.ie_start <= 150"
+    said = "On the first day the season of irrigation begins."
+    assert not _named_otherwise(_draft(asked, late, passes=[fine], words=said)[1])
+    said = "The season starts early."
+    assert _named_otherwise(_draft(asked, late, passes=[fine], words=said)[1])
+    called = {"irrigation.ie_start": "season start"}
+    said = "The season start is early."
+    sheet, lacking = _draft(asked, late, passes=[fine], words=said, called=called)
+    assert not _named_otherwise(lacking)
+    assert "season start = 30 May (day 150)" in sheet
+    assert "first day of irrigation" not in sheet.partition("#### The names")[0]
+
+
+def _named_otherwise(lacking):
+    return any("use one name" in line for line in lacking)

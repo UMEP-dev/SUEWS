@@ -29,7 +29,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from datetime import datetime
-from functools import cache
+from functools import cache, reduce
 from importlib.resources import files
 from inspect import signature
 import math
@@ -117,6 +117,7 @@ __all__ = [
     "rests_on",
     "stopped_before",
     "try_examples",
+    "used_where",
     "ways_of",
     "why_not",
     "without_value",
@@ -147,6 +148,8 @@ _TO_BE_GIVEN = tuple(
 _SHOWN = 7
 #: How many values a line about waiting rules names.
 _NAMED = 2
+#: How many numbers of a list a message shows.
+_TOLD = 3
 _BOUNDS = {"ge": "at least", "gt": "above", "le": "at most", "lt": "below"}
 
 
@@ -1199,10 +1202,27 @@ def _failure(
     return Finding(
         rule.stated.gives,
         tuple(shown),
-        rule.stated.tell(known | methods),
+        rule.stated.tell(known | methods, _own_texts(rule, known, failing)),
         rule.stated.name,
         tuple(shown.values()),
     )
+
+
+def _own_texts(
+    rule: BoundRule, known: Mapping[str, Any], failing: tuple[int, ...]
+) -> dict[str, str]:
+    """Return the ``{name}`` of a rule on one value, and the ``{value}`` in a list."""
+    if (name := rule.stated.subject) is None:
+        return {}
+    words = [rule.surface if w == _SURFACE else w for w in name.split(".")]
+    told = {"name": ".".join(words)}
+    entries = rule.stated.comparison.entries if rule.stated.comparison else ()
+    if len(entries) == 1:
+        ((_, moves, offset),) = entries
+        held = [_written(known[name][offset + at * moves]) for at in failing]
+        first, more = [*dict.fromkeys(held)][:_TOLD], len({*held}) > _TOLD
+        told["value"] = f"{', '.join(first)}{' and others' if more else ''}"
+    return told
 
 
 def _as_given(values: _UsableValues, entry: Any) -> str:
@@ -1468,6 +1488,7 @@ def example(changes: Mapping[str, Any]) -> dict[str, Any]:
     ------
     ReadConditionError
         For an unknown name, and for a whole block: its values are given one by one.
+        Only an empty block, ``{}``, or none, ``null``, can stand for a block.
     """
     document = deepcopy(dict(_sample()))
     nodes = compile_activation_graph().nodes
@@ -1500,6 +1521,17 @@ def example(changes: Mapping[str, Any]) -> dict[str, Any]:
                 continue
             if path not in nodes:
                 raise ReadConditionError(f"example: there is no value {name!r}")
+            if path not in compile_activation_graph().value_fields and (
+                value is None or value == {}
+            ):
+                if any(other.startswith(f"{name}.") for other in changes):
+                    raise ReadConditionError(
+                        f"example: {name!r} is empty, but has values in it too"
+                    )
+                for block in blocks:
+                    here = here.setdefault(block, {})
+                here[last] = value
+                continue
             if path not in compile_activation_graph().value_fields:
                 raise ReadConditionError(
                     f"example: {name!r} is a block; give its values one by one, "
@@ -1650,9 +1682,11 @@ class WhyNot:
 
     ``atoms`` are the tests on the run that do not hold, ``part`` the part of ``when``
     that does not, ``missing`` the names of what is left out or cannot be used.
+    ``unused`` are the values of the rule that the model does not use in this run.
     """
 
     atoms: tuple[Atom, ...] = ()
+    unused: tuple[str, ...] = ()
     part: Comparison | Given | None = None
     missing: tuple[str, ...] = ()
 
@@ -1669,7 +1703,12 @@ def why_not(document: Mapping[str, Any], rule: BoundRule) -> WhyNot:
         nearest = min(ways, key=len)
         if len(nearest) == 1:  # Any one of these would do, such as each plant type.
             nearest = tuple(dict.fromkeys(way[0] for way in ways if len(way) == 1))
-        return WhyNot(atoms=nearest)
+        unused = tuple(
+            name
+            for name, needed in _used_where(rule).items()
+            if values._holds(needed, segments)[0] is False
+        )
+        return WhyNot(atoms=nearest, unused=unused)
     given = {
         name: _is_given(values, values._walk(_parse_path(_place(a, ["0"]))[0]))
         for name, a in rule.given.items()
@@ -1824,6 +1863,21 @@ def _how(use: ValueUse) -> str:
     }[use.select]
 
 
+def _used_where(rule: BoundRule) -> dict[str, Condition]:
+    """Return when a run uses each value of a rule, whatever ``when`` asks for."""
+    graph = compile_activation_graph()
+    return {
+        name: _needed(graph, address)
+        for name, address in rule.reads.items()
+        if not _is_method(rule, name) and name not in rule.stated.yardstick
+    }
+
+
+def used_where(rule: BoundRule) -> Condition:
+    """Return when a run uses all values of a rule, whatever ``when`` asks for."""
+    return reduce(_and, _used_where(rule).values(), ALWAYS)
+
+
 def needed_where(rule: BoundRule) -> str:
     """Say which runs use all values of a rule; empty where every run does."""
     return _ways_in_words(rule.condition)
@@ -1860,11 +1914,9 @@ def narrowed_by(rule: BoundRule) -> list[str]:
     What ``when`` asks for is left out: that was meant. A calculated value may also
     have no value in some runs, and then says itself in which.
     """
-    graph = compile_activation_graph()
     needed: dict[Condition, list[str]] = {}
-    for name, address in rule.reads.items():
-        if not _is_method(rule, name) and name not in rule.stated.yardstick:
-            needed.setdefault(_needed(graph, address), []).append(name)
+    for name, condition in _used_where(rule).items():
+        needed.setdefault(condition, []).append(name)
     lines = []
     for here, names in needed.items():
         others = [other for other in needed if not implies(other, here)]

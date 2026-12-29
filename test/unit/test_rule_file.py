@@ -85,6 +85,9 @@ _ASKED = {"issue": 1, "sheet": 1, "words": "The height is above 10 m."}
         ({"words": "Low, i.e. below z[i]."}, "is no plain word"),
         ({"not_when": "no trees"}, "not_when has to be a list of texts"),
         ({"not_when": ["evetr is 0"]}, "'evetr' is no plain word"),
+        ({"differs": ["left out, because - "]}, "says nothing"),
+        ({"called": ["a"]}, "called has to be names"),
+        ({"called": {"lat": "place"}}, "does not name 'lat'"),
     ],
 )
 def test_a_block_with_wrong_entries_is_refused(changed, said):

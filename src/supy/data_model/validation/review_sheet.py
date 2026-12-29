@@ -33,11 +33,13 @@ import yaml
 
 from ..core.profile import _DAYS
 from ..core.read_when import IRRIGATION_WEEKDAYS
-from ..core.rule import Rule
+from ..core.rule import Rule, gives_reason
 from ..core.rule_file import RuleFileError, read_blocks, rule_of, write_block
 from ..rules import RULES
 from .plain_words import (
+    DATED,
     SURFACES,
+    calling,
     condition_phrases,
     fails_condition,
     listed,
@@ -53,6 +55,7 @@ from .rule_check import (
     describe_name,
     in_short,
     own_limits,
+    used_where,
     ways_of,
     without_value,
 )
@@ -74,12 +77,30 @@ _MOST_VALUES = 15
 _QUOTED = 90
 #: Up to how many values of one rule are named in a sentence, not in a list.
 _LISTED = 3
+_IF_NOT = {
+    "cannot run": "the run is stopped",
+    "doubt": "the user is warned, and the run goes on",
+}
+_DATES = (
+    "The dates are those of a year of 365 days. In a leap year, each day number from "
+    "60 on falls one day earlier."
+)
 _GIVES = {
     "cannot run": "the model run is refused.",
     "doubt": "the user is warned and can still run the model.",
 }
-#: The answers on the form that are repeated: what should be true, and what if not.
-_ANSWERS = (r"1\.", r"3\.", r"How serious")
+#: The answers on the form that are repeated: by the start of the question, and what
+#: stands in front of them. ``Which methods`` explains the answer before it.
+_ANSWERS = {
+    r"1\.": "What should be true",
+    r"2\.": "When to check",
+    r"Which methods": "When to check",
+    r"3\.": "If not",
+    r"How serious": "How serious",
+}
+#: What a name can be said without; see ``_words_in``.
+_SMALL = {"a", "an", "and", "at", "by", "for", "in", "it", "of", "on", "that", "the"}
+_CUT = "[The rest of this answer is in the details below.]"
 
 
 # --- the words of the form -----------------------------------------------
@@ -95,17 +116,17 @@ def _quoted(text: str) -> list[str]:
     return [f"> {line}".rstrip() for line in text.splitlines()]
 
 
-def _answers(body: str) -> list[str]:
+def _answers(body: str) -> dict[str, str]:
     """Return the answers of a form that the sheet repeats, word for word."""
     body = body.replace("\r\n", "\n")
-    found = []
-    for question in _ANSWERS:
+    found = {}
+    for question, label in _ANSWERS.items():
         held = re.search(
             rf"^### {question}.*\n([\s\S]*?)(?=^### |\Z)", body, re.MULTILINE
         )
         answer = held[1].strip() if held else ""
         if answer and answer != "_No response_":
-            found.append(answer)
+            found[label] = answer
     return found
 
 
@@ -131,14 +152,14 @@ def _asked(issue: Mapping[str, Any], part: str) -> tuple[list[str], list[str]]:
     """Return the words of the form for the top of the sheet, and in full below."""
     answers = _answers(issue.get("body") or "")
     if part:
-        answers = [_of_part(answer, part.lower()) for answer in answers]
+        answers = {k: _of_part(answer, part.lower()) for k, answer in answers.items()}
     top, below = [], []
-    for answer in answers:
+    for label, answer in answers.items():
         first = answer.split("\n\n")[0]
         long = len(answer.split()) > _QUOTED and first != answer
-        cut = first if first.endswith("[...]") else f"{first}\n[...]"
-        top.append(cut if long else answer)
-        below += [answer] if long else []
+        before = f"*{label}:*{chr(10) if answer.startswith(('-', '*')) else ' '}"
+        top.append(before + (f"{first}\n\n{_CUT}" if long else answer))
+        below += [before + answer] if long else []
     return [*map(_plain, top)], [*map(_plain, below)]
 
 
@@ -356,28 +377,49 @@ def _table(tried: Tried) -> Iterator[str]:
         yield from (f"In all of them: {listed(alike.values())}.", "")
     yield from (_row(("", "Case", "Result")), "|---|---|---|")
     for number, case in enumerate(tried.shown, start=1):
-        yield _row((str(number), _said(case, alike), case.result))
+        yield _row((str(number), case.text(tried.digits, alike), case.result))
 
 
-def _said(case: Case, alike: Mapping[str, str]) -> str:
-    """Say what is in a case, but for what is the same in all."""
-    given = [said for name, said in case.values().items() if name not in alike]
-    text = ", ".join([*given, *case.others().values()])
-    return text or "an ordinary site"
+def _look_alike(tried: Tried) -> Iterator[str]:
+    """Yield where two cases look the same and come out differently."""
+    found: dict[str, str] = {}
+    for case in (*tried.shown, *tried.others):
+        text = case.text(tried.digits)
+        if found.setdefault(text, case.result) != case.result:
+            yield (
+                f"two cases read {text!r} and come out differently: name in the "
+                "examples what they differ in"
+            )
 
 
-def _messages(tried: Tried) -> dict[str, str]:
+def _messages(tried: Tried) -> dict[str, list[str]]:
     """Return what a user sees where a rule is not met, by the name of the rule.
 
-    From an example of the form where one is on the sheet.
+    That is the message, and the lines on where to look and what stands there. From the
+    first example of the draft that is on the sheet.
     """
-    found: dict[str, str] = {}
-    own = sorted(tried.shown, key=lambda case: "fails" not in case.wanted.values())
-    for case in (*own, *tried.others):
+    found: dict[str, list[str]] = {}
+    wanted = [
+        changes
+        for held in (tried.shown[0].bounds.values() if tried.shown else ())
+        for changes in held[0].written.fails
+    ]
+    own = [case for case in tried.shown if case.changes in wanted]
+    own.sort(key=lambda case: wanted.index(case.changes))
+    for case in (*own, *tried.shown, *tried.others):
         for finding in case.report.findings:
             if finding.rule in case.bounds:
-                found.setdefault(finding.rule, finding.message)
+                found.setdefault(finding.rule, [finding.message, *finding.places()])
     return found
+
+
+def _each_once(messages: Iterable[Sequence[str]]) -> Iterator[str]:
+    """Yield the messages of several rules, each with its places, but none twice."""
+    seen: set[str] = set()
+    for message, *places in messages:
+        if message not in seen:
+            yield from (message, *places)
+        seen.add(message)
 
 
 def _once(texts: Iterable[Sequence[str]]) -> list[str]:
@@ -492,14 +534,76 @@ def _checked_draft(blocks: Sequence[Mapping[str, Any]]) -> tuple[Rule, ...]:
 
 
 def _check_not_when(rules: Sequence[Rule], bounds: Sequence[BoundRule]) -> list[str]:
-    """Return the plain reasons of a draft; refuse fewer than the program finds."""
+    """Return when a draft is not checked, and why; refuse less than the program finds.
+
+    An entry without a reason is one where the model does not use the value. There
+    cannot be more of these than the program finds.
+    """
     said = _once(rule.not_when for rule in rules)
     if len(said) < len(found := _reasons(bounds)):
         raise RuleFileError(
             f"rule {rules[0].name!r}: not_when gives {len(said)} of {len(found)} "
             f"reasons for not checking. The program finds: {'; '.join(found)}"
         )
-    return said
+    judged = [bound for bound in bounds if not bound.stated.on_what_is_written]
+    ways = [way for bound in judged for way in ways_of(used_where(bound))]
+    unused = fails_condition(ways)
+    bare = [text for text in said if not gives_reason(text)]
+    if len(bare) > len(unused):
+        raise RuleFileError(
+            f"rule {rules[0].name!r}: not_when has {len(bare)} entries without a reason. "
+            "Leave it out only where the model does not use the value "
+            f"({'; '.join(unused) or 'here it always does'}), and say 'because ...' in "
+            "the others"
+        )
+    return [
+        text if text not in bare else f"{text}: the model does not use the value then"
+        for text in said
+    ]
+
+
+def _other_names(rules: Sequence[Rule], bounds: Iterable[BoundRule]) -> Iterator[str]:
+    """Yield which values the plain words call something else than the table does.
+
+    The same words are enough, in any order: "the first and the last day of irrigation".
+    """
+    words = _words_in(rules[0].words)
+    found: dict[str, str] = {}
+    for bound in bounds:
+        test = bound.stated.comparison
+        judged = (
+            test.names if test else bound.stated.given and bound.stated.given.values
+        )
+        for name in judged or ():
+            address = bound.names[name]
+            found[name_of(address, _day_or_member(address)[0])] = name
+    if len(found) > _LISTED:  # Too many to be named one by one.
+        return
+    for said, name in found.items():
+        if not _words_in(said) <= words:
+            yield (
+                f"{rules[0].name}: the table says {said!r}, and the plain words do not: "
+                f"use one name, in the words or for {name} under called"
+            )
+
+
+def _words_in(text: str) -> set[str]:
+    """Return the words that make a name, each without the ``s`` of several."""
+    text = re.sub(r"\([^)]*\)", "", text.lower())
+    return {word.removesuffix("s") for word in re.findall(r"\w+", text)} - _SMALL
+
+
+def _called(bounds: Mapping[str, Sequence[BoundRule]]) -> dict[str, str]:
+    """Return what the draft calls some values, by their addresses."""
+    found: dict[str, str] = {}
+    for bound in (bound for held in bounds.values() for bound in held):
+        for name, words in bound.stated.called.items():
+            address = bound.names[name]
+            if found.setdefault(address, words) != words:
+                raise RuleFileError(
+                    f"{name} is called {found[address]!r} and {words!r} on one sheet"
+                )
+    return found
 
 
 def review_sheet(
@@ -530,7 +634,7 @@ def review_sheet(
     ------
     RuleFileError, ReadConditionError
         For a block that is no rule, or that names something unknown, and for a draft
-        that leaves out when it is not checked.
+        that leaves out when it is not checked, or why.
     """
     blocks = [blocks] if isinstance(blocks, Mapping) else [*blocks]
     issue = issue or {}
@@ -544,6 +648,19 @@ def review_sheet(
     names = {rule.name for rule in stated}
     rules = bind_rules((*(r for r in RULES if r.name not in names), *stated))
     bounds = {r.name: [b for b in rules if b.written is r] for r in stated}
+    with calling(_called(bounds)):
+        return _sheet(blocks, issue, part, bounds, rules)
+
+
+def _sheet(
+    blocks: Sequence[Mapping[str, Any]],
+    issue: Mapping[str, Any],
+    part: str,
+    bounds: Mapping[str, list[BoundRule]],
+    rules: tuple[BoundRule, ...],
+) -> tuple[str, list[str]]:
+    """Return the sheet, and what is lacking, for rules that can be read."""
+    stated = [held[0].written for held in bounds.values()]
     top, in_full, lacking = _start(stated[0].sheet, issue, part)
     lacking += _too_much(stated)
     together: dict[str, list[Rule]] = {}
@@ -569,6 +686,8 @@ def review_sheet(
         lines += section.top
         lines += _spaced(line for line in section.end if line not in shared)
     lines += ["### For all of them", "", *_spaced(shared)] if shared else []
+    if any(map(DATED.search, lines)):
+        lines += [_DATES, ""]
     lines += _confirm(stated[0].sheet)
     lines += _folded(_details(blocks, bounds, sections, in_full))
     return "\n".join(lines) + "\n", lacking
@@ -593,7 +712,14 @@ def _section(
     reasons = _check_not_when(stated, [b for held in bounds.values() for b in held])
     tried = try_cases(bounds, rules)
     messages = _messages(tried)
-    lacking += tried.lacking
+    lacking += [*tried.lacking, *_look_alike(tried)]
+    lacking += _other_names(stated, [b for held in bounds.values() for b in held])
+    if len(gives := _once([rule.gives] for rule in stated)) > 1:
+        lacking.append(
+            f"{stated[0].name}: one of the rules with these words stops the run and "
+            "another warns; give each words of its own"
+        )
+    differs = _once(rule.differs for rule in stated)
     written = all(rule.on_what_is_written for rule in stated)
     if (
         reasons
@@ -613,16 +739,22 @@ def _section(
         "",
         stated[0].words,
         "",
+        f"**If not:** {' or '.join(_IF_NOT[g] for g in gives)}.",
+        "",
+        *(["**Different from your form:**", ""] if differs else []),
+        *(f"- {text}" for text in differs),
+        *([""] if differs else []),
         "**What the user will see**",
         "",
-        *_quoted("\n\n".join(dict.fromkeys(messages.values()))),
+        *_quoted("\n\n".join(_each_once(messages.values()))),
         "",
         "**What the program did with these cases**",
         "",
         *_table(tried),
         "",
     ]
-    end = [f"**Not checked when:** {'; '.join(reasons)}."] if reasons else []
+    end = ["\n".join(["**Not checked when:**", "", *(f"- {r}" for r in reasons)])]
+    end = end if reasons else []
     sources = " ".join(_once([rule.source] for rule in stated))
     return _Section(top, [*end, f"**Based on:** {sources}"], tried)
 
@@ -659,9 +791,11 @@ def _details(
     ]
     if changed:
         yield from ("", "#### What changes", "", *changed)
-    if others := [case for section in sections for case in section.tried.others]:
+    if any(section.tried.others for section in sections):
         yield from ("", "#### The other cases", "")
-        yield from (f"- {_said(case, {})}: {case.result}" for case in others)
+        for section in sections:
+            for case in section.tried.others:
+                yield f"- {case.text(section.tried.digits)}: {case.result}"
     yield from ("", "#### What a case leaves out", "")
     yield (
         "Everything that is not listed in a case is an ordinary value and does not "

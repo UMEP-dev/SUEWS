@@ -31,7 +31,7 @@ from string import Formatter
 from types import MappingProxyType
 from typing import Any, Literal
 
-__all__ = ["Between", "Comparison", "NotBetween", "Rule"]
+__all__ = ["Between", "Comparison", "NotBetween", "Rule", "gives_reason"]
 
 #: How far apart two equal numbers may be. Fractions typed with a few digits do not
 #: add up to exactly 1; the engine allows the same difference (gh#3524), and the
@@ -61,6 +61,7 @@ _COMPARE: Mapping[type, Callable[[float, float], bool]] = MappingProxyType({
     Between: lambda value, ends: ends[0] <= value <= ends[1],
     NotBetween: lambda value, ends: not ends[0] <= value <= ends[1],
 })
+_NONE: Mapping[str, Any] = MappingProxyType({})
 #: ``x is one of 1, 2``, or ``x is 1``. Names of methods are read by ``Choice``.
 _NUMBER = r"-?\d+(?:\.\d+)?"
 _ONE_OF = re.compile(rf"(.+?) is (?:one of )?({_NUMBER}(?:, {_NUMBER})*)")
@@ -428,6 +429,25 @@ _NO_WORD = re.compile(
 )
 
 
+#: What says why, in ``not_when`` and ``differs``.
+_WHY = re.compile(r"\bbecause\b(.*)", re.DOTALL)
+
+
+def gives_reason(text: str) -> bool:
+    """Whether an entry of ``not_when`` says itself why the rule is not judged."""
+    return bool(_WHY.search(text))
+
+
+def _check_said(entry: str, text: str) -> None:
+    """Refuse an entry that says nothing, such as ``-``, or that gives no reason."""
+    why = _WHY.search(text)
+    said = [text, why[1]] if why else [text]
+    if any(len(re.findall(r"[^\W\d_]{2,}", part)) < 2 for part in said):
+        raise ValueError(f"{entry} has the entry {text!r}, which says nothing")
+    if entry == "differs" and not why:
+        raise ValueError(f"{entry}: {text!r} gives no reason; add 'because ...'")
+
+
 def _check_plain(text: str) -> None:
     """Refuse a name from the file, or a sign, where plain words belong."""
     if found := _NO_WORD.search(text):
@@ -477,8 +497,9 @@ class Rule:
     message : str
         What is wrong and what to do about it, in a sentence or two. A value that
         the condition names can be shown: ``{zdm_in}`` stands for its number, and
-        ``{storage_heat}`` for the chosen method. In a rule on ``each of`` several
-        values, ``{name}`` is the one that fails and ``{value}`` its number.
+        ``{storage_heat}`` for the chosen method. In a rule on one value, or on
+        ``each of`` several, ``{name}`` is the one that fails and ``{value}`` its
+        number. For a list these are the numbers that fail, up to three of them.
     gives : {"cannot run", "doubt"}
         ``cannot run`` where the model stops, a result is invalid or a value is
         physically impossible; ``doubt`` where the model can calculate, but the
@@ -504,7 +525,15 @@ class Rule:
         together have the same words, and stand together on the review sheet. A rule
         that was confirmed on an issue needs them.
     not_when : list of str, optional
-        When the rule is not judged, in plain words, one entry for each reason.
+        When the rule is not judged, in plain words, one entry for each reason. Each
+        says why, after ``because``. Only where the model does not use the value then
+        is that left out: the review sheet adds it.
+    differs : list of str, optional
+        Where the rule does something else than the form asked for, in plain words,
+        one entry for each departure, each with its reason after ``because``.
+    called : dict, optional
+        What the review sheet calls a value, by its name in the rule. For a value that
+        ``words`` calls something else than the data model does.
     issue, sheet : int, optional
         The issue on which the rule was asked for, and the number of the review
         sheet that was confirmed there. The oldest rules have neither.
@@ -538,6 +567,8 @@ class Rule:
     skips: Sequence[Mapping[str, Any]] = field(default=(), kw_only=True)
     words: str | None = field(default=None, kw_only=True)
     not_when: Sequence[str] = field(default=(), kw_only=True)
+    differs: Sequence[str] = field(default=(), kw_only=True)
+    called: Mapping[str, str] = field(default_factory=dict, kw_only=True)
     issue: int | None = field(default=None, kw_only=True)
     sheet: int | None = field(default=None, kw_only=True)
 
@@ -562,10 +593,7 @@ class Rule:
             )
         if self.issue and not self.words:
             raise ValueError(f"rule {self.condition!r} needs its words")
-        for text in (self.words or "", *self.not_when):
-            _check_plain(text)
-        if len(re.findall(r"[.!?](?=\s+[A-Z]|\s*$)", self.words or "")) > _SENTENCES:
-            raise ValueError(f"the words have more than {_SENTENCES} sentences")
+        self._check_words()
         if unknown := [name for name in self.yardstick if name not in self.names]:
             raise ValueError(
                 f"rule {self.condition!r} does not name its yardstick {unknown[0]!r}"
@@ -580,11 +608,36 @@ class Rule:
             self.parts or (self.comparison and self.comparison.for_each)
         ):
             raise ValueError(f"rule {self.condition!r} has no [i], but its when has")
+        self._check_shown()
+
+    def _check_words(self) -> None:
+        """Refuse words for people that hold a name from the file or say nothing."""
+        for text in (
+            *(self.words or "", *self.not_when, *self.differs),
+            *self.called.values(),
+        ):
+            _check_plain(text)
+        for entry in ("not_when", "differs"):
+            for text in getattr(self, entry):
+                _check_said(entry, text)
+        if len(re.findall(r"[.!?](?=\s+[A-Z]|\s*$)", self.words or "")) > _SENTENCES:
+            raise ValueError(f"the words have more than {_SENTENCES} sentences")
+
+    def _check_shown(self) -> None:
+        """Refuse a message that shows what the rule has no single number or text for."""
+        if unknown := sorted({*self.called} - {*self.names, *self.asked_for}):
+            raise ValueError(
+                f"rule {self.condition!r} does not name {unknown[0]!r}, which called has"
+            )
         shown = {name for _, name, *_ in Formatter().parse(self.message) if name}
         known = set(self.names)
         if self.parts:  # Which of the values fails is not known before.
             known.intersection_update(*(one.names for one in self.parts.values()))
             known |= {"name", "value"}
+        elif self.subject:
+            known.add("name")
+            if self.comparison and len(self.comparison.entries) <= 1:
+                known.add("value")
         if unknown := sorted(shown - known | (shown & self.lists)):
             raise ValueError(
                 f"rule {self.condition!r} shows {', '.join(unknown)}, "
@@ -597,16 +650,24 @@ class Rule:
         if not self.each_of:
             return {}
         found = {}
-        for value, condition in self.each_of.conditions().items():
-            named = set(Comparison.read(condition).names).union(
-                *(part.names for part in self._when)
+        for own, condition in self.each_of.conditions().items():
+            named = {*Comparison.read(condition).names}
+            named.update(
+                *(
+                    (*part.names, *part.values)
+                    if isinstance(part, Given)
+                    else part.names
+                    for part in self._when
+                )
             )
-            found[value] = replace(
+            message = self.message.replace("{name}", re.sub(r"\[.*?\]", "", own))
+            if "[" not in own:  # Of a list, the entries that fail are shown.
+                message = message.replace("{value}", f"{{{own}}}")
+            found[own] = replace(
                 self,
                 condition=condition,
-                message=self.message.replace("{value}", f"{{{value}}}").replace(
-                    "{name}", value
-                ),
+                message=message,
+                called={k: v for k, v in self.called.items() if k in named},
                 yardstick=[name for name in self.yardstick if name in named],
             )
         return found
@@ -623,6 +684,7 @@ class Rule:
             message=named(self.message),
             when=self.when and named(self.when),
             yardstick=[*map(named, self.yardstick)],
+            called={named(name): words for name, words in self.called.items()},
         )
 
     @cached_property
@@ -652,6 +714,13 @@ class Rule:
     def given(self) -> Given | None:
         """The condition where it asks whether a value is given."""
         return self._test if isinstance(self._test, Given) else None
+
+    @property
+    def subject(self) -> str | None:
+        """The one value that the condition is about; None where it names several."""
+        test = self.comparison or self.given
+        held = test.names or getattr(test, "values", ()) if test else ()
+        return held[0] if len(held) == 1 else None
 
     @property
     def when_given(self) -> tuple[Given, ...]:
@@ -706,8 +775,11 @@ class Rule:
             if all(part.met(values, at) for part in self.when_compared)
         }
 
-    def tell(self, values: Mapping[str, Any]) -> str:
+    def tell(self, values: Mapping[str, Any], own: Mapping[str, str] = _NONE) -> str:
         """Return the message with the numbers of a configuration in it.
+
+        *own* holds the texts for ``{name}`` and, for the entries of a list,
+        ``{value}`` in a rule on one value.
 
         A long number is rounded, but never so far that it looks equal to another
         number of the rule or changes places with it. A value that is a highest one for
@@ -728,4 +800,5 @@ class Rule:
                 for a, b in permutations(numbers, 2)
             ):
                 break
+        texts |= {"name": self.subject, "value": texts.get(self.subject), **own}
         return re.sub(r"\{([\w.]+)\}", lambda name: texts[name[1]], self.message)

@@ -10,7 +10,9 @@ these would not be understood does this module have its own (``_NAMES``).
 from __future__ import annotations
 
 import ast
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import date, timedelta
 from functools import cache
 import json
@@ -32,7 +34,9 @@ if TYPE_CHECKING:
     from .rule_check import BoundRule
 
 __all__ = [
+    "DATED",
     "SURFACES",
+    "calling",
     "condition_phrases",
     "fails_condition",
     "is_day",
@@ -67,6 +71,7 @@ _NAMES = {
     "waterdist": "distribution of the draining water",
     "water_routed": "sum of the water shares",
     "area_total": "sum of the area fractions",
+    "alb_id": "albedo at the start of the run",
     "alb_id.start": "albedo at the start of the run",
     "ie_start": "first day of irrigation",
     "ie_end": "last day of irrigation",
@@ -95,8 +100,48 @@ _METHODS = {
     "emissions.heat": "the method for heat from people, traffic and buildings",
     "emissions.co2.biogenic": "the method for the CO2 uptake of plants",
     "emissions.co2.anthropogenic": "the method for CO2 from people and traffic",
+    "net_radiation": "the method for net radiation",
+    "net_radiation.narp.ldown": "incoming longwave radiation",
+    "net_radiation.spartacus.ldown": "incoming longwave radiation",
+    "storage_heat": "the method for the storage heat",
+    "stebbs.enabled": "STEBBS",
+    "stebbs.setpoint": "the method for the heating and cooling setpoint",
 }
-_TO = {"runoff": "runoff", "soilstore": "the soil", **SURFACES}
+#: Options that a reader would not understand as the file has them, by the last part of
+#: the method where the same option means different things.
+_OPTIONS = {
+    **{name: name.upper() for name in ("narp", "spartacus", "ohm", "ehc", "stebbs")},
+    "dyohm": "DyOHM",
+    "dyohm_building": "DyOHM for buildings",
+    "most": "MOST (Monin-Obukhov similarity)",
+    "HF08": "Harman and Finnigan (2008)",
+    "B82": "Brutsaert (1982)",
+    "K09": "Kawai et al. (2009)",
+    "VG00": "Voogt and Grimmond (2000)",
+    "K07": "Kanda et al. (2007)",
+    "CN98": "Campbell and Norman (1998)",
+    "BH71": "Businger et al. (1971)",
+    "W16": "Ward et al. (2016)",
+    "J11": "Jarvi et al. (2011)",
+    "L11": "Loridan et al. (2011)",
+    "L11_UPDATED": "Loridan et al. (2011), updated",
+    "hoegstrom": "Hogstrom (1988)",
+    "macdonald": "Macdonald et al. (1998)",
+    "lambdap_dependent": "by the plan area fraction",
+    "roughness_length_momentum.variable": "a rule of thumb from the heights",
+    "roughness_sublayer.variable": "chosen by the model from the site",
+    "anthropogenic.detailed": "detailed (traffic, buildings and people each by itself)",
+    "anthropogenic.qf_linked": "from the heat that people, traffic and buildings release",
+    "setpoint.dependent": "dependent on who is at home",
+    "setpoint.scheduled": "a daily schedule",
+    "rectangular": "rectangular hyperbola",
+    "bellucco_local": "Bellucco (local)",
+    "bellucco_general": "Bellucco (general)",
+    "biogenic.conductance": "from the surface conductance",
+    "ldown.air": "from air temperature and humidity",
+    "ldown.cloud": "from the cloud cover",
+}
+_TO = {"runoff": "runoff", "soilstore": "the soil store", **SURFACES}
 _LAYERS = {"walls": "wall layer", "roofs": "roof layer"}
 _PHYSICS = "model.physics."
 _SIGNS = {
@@ -116,6 +161,10 @@ _OF_TIMES = {
     ast.Gt: ("is after", "is not after"),
 }
 _JOINED = {ast.Add: "plus", ast.Sub: "minus", ast.Mult: "times"}
+#: A day with its date, as ``value_text`` writes it.
+DATED = re.compile(r"\(day \d+\)")
+#: What the sheet that is being made calls some values, by ``_family_of`` the address.
+_CALLED: ContextVar[Mapping[str, str] | None] = ContextVar("called", default=None)
 
 
 # --- names and values ----------------------------------------------------
@@ -134,6 +183,24 @@ def member_of(address: str) -> str:
         return found[0]
     last = address.rpartition(".")[2]
     return last if last in IRRIGATION_WEEKDAYS else ""
+
+
+def _family_of(address: str) -> str:
+    """Return an address without the surface, weekday or day of a profile it is of."""
+    path, _, last = address.rpartition(".")
+    path = path if last in {*IRRIGATION_WEEKDAYS, *_DAYS} else address
+    member = member_of(address)
+    return re.sub(rf"\.{member}(?=[.@])", ".*", path) if member in SURFACES else path
+
+
+@contextmanager
+def calling(names: Mapping[str, str]) -> Iterator[None]:
+    """Call some values, given by their addresses, by other words for a while."""
+    held = _CALLED.set({_family_of(a): words for a, words in names.items()})
+    try:
+        yield
+    finally:
+        _CALLED.reset(held)
 
 
 def is_day(address: str) -> bool:
@@ -184,12 +251,14 @@ def name_of(address: str, own: str = "") -> str:
         return _METHODS.get(path, path.replace("_", " ").replace(".", " "))
     last = address.rpartition(".")[2]
     member = member_of(address)
-    if ".waterdist.to_" in address:
+    if called := (_CALLED.get() or {}).get(_family_of(address)):
+        words = called
+    elif ".waterdist.to_" in address:
         source = "from it" if member == own else f"from {SURFACES[member]}"
         place = last.removeprefix("to_")
         goes = "stays on it" if place == member else f"goes to {_TO[place]}"
         return f"share of the water draining {source} that {goes}"
-    if "@" in address:
+    elif "@" in address:
         name = _name_in_rules(address)
         words = next((w for n, w in _NAMES.items() if name.endswith(f".{n}")), "")
         words = words or name.rpartition("land_cover.")[2].replace("_", " ").replace(
@@ -212,13 +281,18 @@ def value_text(address: str, value: Any) -> str:
     """Return a value as one says it: with its unit, and a day with its date."""
     if value is None:
         return "not given"
+    if value == {}:
+        return "empty"
     if isinstance(value, (Mapping, list, tuple)):
         held = list(value) if isinstance(value, tuple) else value
         return yaml.safe_dump(held, default_flow_style=True, width=10**6).strip()
     if isinstance(value, bool):
-        return json.dumps(value)
-    if not isinstance(value, (int, float)):
-        return str(value)
+        return "on" if value else "off"
+    return _number(address, value) if isinstance(value, (int, float)) else str(value)
+
+
+def _number(address: str, value: float) -> str:
+    """Return a number with its unit, or a day with its date."""
     shown = f"{value:.10g}"
     if "e" in shown and abs(value) < 1:  # -0.000001, and not -1e-06
         shown = f"{value:.15f}".rstrip("0") if abs(value) >= 1e-12 else shown
@@ -237,9 +311,15 @@ def _method(place: str) -> str:
 
 
 def option_text(method: str, value: str) -> str:
-    """Return the choice of a method as one says it: "snow scheme enabled"."""
-    name, option = _method(method).removeprefix("the "), value.replace("_", " ")
-    return f"{name}: {option}" if name.startswith("method") else f"{name} {option}"
+    """Return the choice of a method as a case has it: "snow scheme = enabled"."""
+    return f"{_method(method).removeprefix('the ')} = {_option(method, value)}"
+
+
+def _option(method: str, value: Any) -> str:
+    """Return the words for one option of a method."""
+    text = str(value)
+    own = _OPTIONS.get(f"{method.rpartition('.')[2]}.{text}", _OPTIONS.get(text))
+    return own or text.replace("_", " ")
 
 
 def _dated(day: str) -> str:
@@ -317,7 +397,10 @@ def _comparison(
         return _covers([member_of(a) for a in addresses], own, met=met)
     day = len(addresses) == 1 and is_day(addresses[0])
     times = lasts <= {"start_time", "end_time"}
-    dated = times or (day and test.kind in _OF_TIMES)
+    summed = any(isinstance(s, ast.BinOp) for s in (test.left, test.right))
+    dated = times or (
+        all(map(is_day, addresses)) and test.kind in _OF_TIMES and not summed
+    )
     word = (_OF_TIMES if dated else _SIGNS)[test.kind][not met]
     layer = any(at or not moves for _, moves, at in test.entries)
     left, right = (
@@ -376,7 +459,7 @@ def _chosen(place: str, names: Sequence[str], *, met: bool = True) -> str:
         name = _NAMES[place]
         if switch is not None:
             return f"{name} is switched {'on' if switch is met else 'off'}"
-    options = [str(option).replace("_", " ") for option in names]
+    options = [_option(place, option) for option in names]
     if met:
         return f"{name} is {listed(options, 'or')}"
     if len(options) == 1:

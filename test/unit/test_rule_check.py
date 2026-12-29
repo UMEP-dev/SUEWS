@@ -1159,3 +1159,35 @@ def test_true_is_no_number(changed, place):
 @pytest.mark.parametrize("name", ["irrigation.daywat.monday", "snow.tau_cold_snow"])
 def test_true_is_let_pass_for_a_switch_and_where_nothing_reads_it(name):
     assert check_config(example({name: True})).outcome == "no problem found"
+
+
+@pytest.mark.parametrize(
+    ("condition", "changes", "said"),
+    [
+        ("z >= 50", {"z": 40}, "z is 40."),
+        (
+            "land_cover.surface.alb_max <= 0.5",
+            {"land_cover.grass.alb_max": 0.6},
+            "land_cover.grass.alb_max is 0.6.",
+        ),
+        (
+            "building_archetype.profile_setpoint_temperature_heating_air[i] < 15",
+            {
+                "stebbs.enabled": True,
+                "stebbs.setpoint": "scheduled",
+                "building_archetype.profile_setpoint_temperature_heating_air": 14,
+                "building_archetype.profile_setpoint_temperature_heating_air.holiday.3": 21,
+            },
+            "building_archetype.profile_setpoint_temperature_heating_air is 21.",
+        ),
+    ],
+)
+def test_message_can_name_the_one_value_of_a_rule(condition, changes, said):
+    rules = _bound(condition, message="{name} is {value}.")
+    messages = [f.message for f in check_config(example(changes), rules).findings]
+    assert said in messages
+
+
+def test_message_cannot_name_one_of_two_values():
+    with pytest.raises(ValueError, match="shows name"):
+        _trial("z0m_in < zdm_in", message="{name} is too high.")

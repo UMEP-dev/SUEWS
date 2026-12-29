@@ -1,0 +1,547 @@
+"""Compile and evaluate the value uses declared on the data model.
+
+``ActivationGraph.uses`` holds the compiled uses (``core.value_use`` describes
+the declarations). :class:`RunValues` answers, for one configuration and an
+optional saved state, which value each use gets, which fields were read for it
+and what stands in its way. A loaded model and a document go through the same
+steps.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from dataclasses import dataclass, replace
+from functools import cache
+from importlib import import_module
+from inspect import signature
+import re
+from typing import TYPE_CHECKING, Any, Literal
+
+from pydantic import BaseModel
+
+from ..core.type import is_finite_real_number
+from ..core.value_use import SAVED, Each, ValueUse
+from .read_conditions import (
+    ALWAYS,
+    Condition,
+    ReadConditionError,
+    _and,
+    _atom_holds,
+    _bind,
+    _evaluate,
+    _leaf_kind,
+    _parse,
+    _parse_path,
+    _plain,
+    _positions,
+    _resolve,
+    _sources_of,
+    pattern_of,
+)
+from .saved_state import saved_field
+from .source_values import _default
+
+if TYPE_CHECKING:
+    from .read_conditions import ActivationGraph
+    from .saved_state import SavedStates
+
+__all__ = ["BoundRead", "BoundUse", "Outcome", "RunValues", "compile_uses"]
+
+_SELECTIONS = {"given": ("given", "fallback"), "continued": ("saved", "fresh")}
+#: A result of the class (``@height``) or of one of its fields (``.alb_id@start``).
+_RESULT = re.compile(r"((?:\.\w+)*)@([\w.]+)")
+
+
+@dataclass(frozen=True)
+class BoundRead:
+    """One input of a use: its argument, member of a group, address and condition."""
+
+    argument: str
+    address: str
+    member: str | None = None
+    condition: Condition = ALWAYS
+
+
+@dataclass(frozen=True)
+class BoundUse:
+    """A declared use at one place of the schema, list indices still ``*``."""
+
+    address: str
+    declared: ValueUse
+    owner: str
+    reads: tuple[BoundRead, ...]
+    condition: Condition
+    calculate: Callable[..., Any] | None
+
+
+# --- compiling -----------------------------------------------------------
+
+
+def _declared(cls: type[BaseModel]) -> dict[str, ValueUse]:
+    """Return the uses of *cls* by result. A subclass may replace an inherited one."""
+    found: dict[str, ValueUse] = {}
+    for base in reversed(cls.__mro__):
+        own = vars(base).get("value_uses", ())
+        by_result = {use.gives: use for use in own}
+        if len(by_result) != len(own):
+            raise ReadConditionError(f"{base.__name__}: a result is declared twice")
+        found |= by_result
+    return found
+
+
+def _kernel(name: str, where: str) -> Callable[..., Any]:
+    module, _, function = name.partition(":")
+    try:
+        return getattr(import_module(f"{__package__}.rules.{module}"), function)
+    except (ImportError, AttributeError):
+        raise ReadConditionError(f"{where}: there is no calculation {name!r}") from None
+
+
+def _filled_in(raw: Any, names: Mapping[str, str]) -> Any:
+    """Return *raw* with ``{name}`` and ``{each}`` replaced in every text of it."""
+    if isinstance(raw, str):
+        return re.sub(r"\{(\w+)\}", lambda m: names.get(m[1], m[0]), raw)
+    if isinstance(raw, Mapping):
+        return {key: _filled_in(value, names) for key, value in raw.items()}
+    return [_filled_in(v, names) for v in raw] if isinstance(raw, list) else raw
+
+
+def _absolute(address: str, owner: str) -> str:
+    if address[:1] not in {".", "@"}:
+        return address
+    return owner + address if owner else address.removeprefix(".")
+
+
+def _shares_indices(path: str, owner: str) -> bool:
+    """Return whether each list index in *path* is one that *owner* has too."""
+    segments, own = path.split("."), owner.split(".")
+    return all(
+        segments[: i + 1] == own[: i + 1] for i, s in enumerate(segments) if s == "*"
+    )
+
+
+def _condition(
+    root: type[BaseModel], raw: Any, owner: str, names: Any, where: str
+) -> Condition:
+    parsed = _parse(_filled_in(raw, names), where)
+    condition = _resolve(root, parsed, owner, where)
+    for source in sorted(_sources_of(condition)):
+        if not _shares_indices(source, owner):
+            raise ReadConditionError(f"{where}: {source!r} has an index more")
+    return condition
+
+
+def _bound_reads(
+    root: type[BaseModel],
+    use: ValueUse,
+    owner: str,
+    names: Mapping[str, str],
+    where: str,
+) -> Iterator[BoundRead]:
+    for argument, source in use.reads.items():
+        if not isinstance(source, Each):
+            yield BoundRead(argument, _absolute(_filled_in(source, names), owner))
+            continue
+        for member in source.over:
+            inner = {**names, "each": member}
+            yield BoundRead(
+                argument,
+                _absolute(_filled_in(source.address, inner), owner),
+                member,
+                _condition(root, source.when, owner, inner, where),
+            )
+
+
+def _bound(
+    root: type[BaseModel], cls: type[BaseModel], owner: str
+) -> Iterator[BoundUse]:
+    """Yield the uses of *cls* at the place *owner*."""
+    # The name of the field that holds the class, not the index in a list.
+    names = {"name": next((s for s in reversed(owner.split(".")) if s != "*"), "")}
+    for use in _declared(cls).values():
+        where = f"{cls.__name__}.value_uses[{use.gives}]"
+        result = _RESULT.fullmatch(use.gives)
+        if result is None or result[2] == SAVED:
+            raise ReadConditionError(f"{where}: {use.gives!r} cannot name a result")
+        calculate = None if use.by is None else _kernel(use.by, where)
+        if use.select is not None:
+            expected = _SELECTIONS.get(use.select, ())
+            grouped = any(isinstance(source, Each) for source in use.reads.values())
+            if set(use.reads) != set(expected) or grouped or calculate:
+                raise ReadConditionError(
+                    f"{where}: {use.select!r} selects between two inputs "
+                    f"({' and '.join(expected) or 'unknown'}) and calculates nothing"
+                )
+        elif calculate is not None:
+            try:
+                signature(calculate).bind(**use.reads)
+            except TypeError as error:
+                raise ReadConditionError(f"{where}: {error}") from None
+        elif [type(source) for source in use.reads.values()] != [str]:
+            raise ReadConditionError(f"{where}: passes on one input only")
+        yield BoundUse(
+            _absolute(use.gives, owner),
+            use,
+            owner,
+            tuple(_bound_reads(root, use, owner, names, where)),
+            _condition(root, use.when, owner, names, where),
+            calculate,
+        )
+
+
+def compile_uses(graph: ActivationGraph) -> dict[str, BoundUse]:
+    """Return every declared use of the classes in *graph*, by result address.
+
+    Raises
+    ------
+    ReadConditionError
+        For an input that does not exist or holds no single value, a calculation
+        that does not take the inputs named, a field with a fallback that is read
+        as written, a list index that the use does not have, or a cycle.
+    """
+    owners = {path: cls for path, cls, *_ in _positions(graph.root)}
+    uses = {
+        use.address: use
+        for owner, cls in owners.items()
+        for use in _bound(graph.root, cls, owner)
+    }
+    for use in uses.values():
+        path = use.address.partition("@")[0]
+        if path != use.owner and path not in graph.nodes:
+            raise ReadConditionError(f"{use.address}: there is no {path!r}")
+        for read in use.reads:
+            _check_read(graph, uses, use, read)
+    for address in _in_order(uses):
+        uses[address] = _where_read(graph, uses, uses[address])
+    return uses
+
+
+def _check_read(
+    graph: ActivationGraph, uses: Mapping[str, BoundUse], use: BoundUse, read: BoundRead
+) -> None:
+    path, _, result = read.address.partition("@")
+    # ``given`` is a field, ``saved`` a saved value, and nothing else reads one.
+    if (read.argument == "given" and use.declared.select == "given" and result) or (
+        (result == SAVED)
+        != (use.declared.select == "continued" and read.argument == "saved")
+    ):
+        raise ReadConditionError(
+            f"{use.address}: {read.argument!r} cannot be {read.address!r}"
+        )
+    if result == SAVED:
+        known = path in graph.nodes and saved_field(path) is not None
+    else:
+        known = read.address in (uses if result else graph.nodes)
+    if not known:
+        raise ReadConditionError(f"{use.address}: there is no {read.address!r}")
+    if not _shares_indices(path, use.owner):
+        raise ReadConditionError(f"{use.address}: {read.address!r} has an index more")
+    if result:
+        return
+    if _kind(graph, path)[0] == "other":
+        raise ReadConditionError(f"{use.address}: {path!r} holds no single value")
+    if use.declared.select != "given" and any(
+        other.declared.select == "given" and BoundRead("given", path) in other.reads
+        for other in uses.values()
+    ):
+        raise ReadConditionError(
+            f"{use.address}: reads {path!r} as written, but it has a fallback; "
+            "name the result to read"
+        )
+
+
+def _where_read(
+    graph: ActivationGraph, uses: Mapping[str, BoundUse], use: BoundUse
+) -> BoundUse:
+    """Return *use*, which takes place only where its inputs exist.
+
+    A field exists where the run reads it, a result where its use takes place. Of a
+    group only the members that exist take part. Of two inputs to select from, one
+    result may be missing where the other is taken, so results set no condition.
+    """
+
+    def exists(address: str) -> Condition:
+        path, _, result = address.partition("@")
+        if result and result != SAVED:
+            return ALWAYS if use.declared.select else uses[address].condition
+        return graph.nodes[path].condition
+
+    condition, reads = use.condition, []
+    for read in use.reads:
+        if read.member is None:
+            condition = _and(condition, exists(read.address))
+            reads.append(read)
+        else:
+            there = _and(read.condition, exists(read.address))
+            reads.append(replace(read, condition=there))
+    return replace(use, condition=condition, reads=tuple(reads))
+
+
+def _in_order(uses: Mapping[str, BoundUse]) -> tuple[str, ...]:
+    """Return the results in an order that puts each after its inputs."""
+    done: dict[str, None] = {}
+
+    def visit(address: str, trail: tuple[str, ...]) -> None:
+        if address in trail:
+            cycle = " -> ".join((*trail[trail.index(address) :], address))
+            raise ReadConditionError(f"value uses form a cycle: {cycle}")
+        if address in uses and address not in done:
+            for read in uses[address].reads:
+                visit(read.address, (*trail, address))
+            done[address] = None
+
+    for address in uses:
+        visit(address, ())
+    return tuple(done)
+
+
+# --- evaluating ----------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Outcome:
+    """What one use, or one field, gives in a run.
+
+    ``off`` means that the use does not take place, or that there is no such value.
+    ``blocked`` means that it does, or may, and that every address in
+    ``blocked_by`` stands in its way. ``read`` holds the addresses read for it and
+    ``passed`` the one whose value was passed on unchanged.
+    """
+
+    state: Literal["value", "off", "blocked"]
+    value: float | str | None = None
+    read: tuple[str, ...] = ()
+    passed: str | None = None
+    blocked_by: tuple[str, ...] = ()
+
+
+#: What the model takes for a field or block left out. Not to be changed in place.
+_left_out = cache(_default)
+
+
+def _kind(graph: ActivationGraph, pattern: str) -> tuple[str, Any]:
+    node = graph.nodes[pattern]
+    return _leaf_kind(node.owner.model_fields[node.name].annotation)
+
+
+class RunValues:
+    """The values that the declared uses get in one run.
+
+    Parameters
+    ----------
+    config : SUEWSConfig or mapping
+        A loaded configuration, or a document whose physics options are flat
+        (``physics_families.flatten_physics_in_config``). With a saved state,
+        the configuration as written, without the saved values put into it.
+    saved : mapping, optional
+        The starting values of the state that the run continues from, by grid
+        (``saved_state.read_saved_states``). None for a fresh run. A value
+        that is missing there blocks; the configured one never takes its place.
+    graph : ActivationGraph, optional
+        The graph that holds the uses, by default the one of ``SUEWSConfig``.
+    """
+
+    def __init__(
+        self,
+        config: Any,
+        saved: SavedStates | None = None,
+        *,
+        graph: ActivationGraph | None = None,
+    ):
+        from .read_conditions import (  # ruff: ignore[import-outside-top-level]
+            compile_activation_graph,
+        )
+
+        self.config, self.saved = config, saved
+        self.graph = graph or compile_activation_graph()
+        self._outcomes: dict[str, Outcome] = {}
+
+    def outcome(self, address: str) -> Outcome:
+        """Return what the use or field at *address* gives, such as ``...alb_id@start``."""
+        path, at, result = address.partition("@")
+        segments, _ = _parse_path(path)
+        address = _label(segments) + at + result
+        if address not in self._outcomes:
+            if result == SAVED:
+                value = self._saved(segments)
+            elif result:
+                self._outcomes[address] = self._use(address, segments)
+                return self._outcomes[address]
+            else:
+                value = self._field(segments)[1]
+            self._outcomes[address] = (
+                Outcome("blocked", blocked_by=(address,))
+                if value is None
+                else Outcome("value", value)
+            )
+        return self._outcomes[address]
+
+    # --- reading the configuration and the saved state
+
+    def _entry(self, segments: Iterable[str]) -> Any:
+        """Return what stands at a place, the model's default if it is left out.
+
+        None where nothing does, or where a block on the way is null or is
+        written as something else.
+        """
+        here, pattern = self.config, []
+        for segment in segments:
+            pattern.append("*" if segment.isdigit() else segment)
+            if isinstance(here, (list, tuple)) and segment.isdigit():
+                here = here[int(segment)] if int(segment) < len(here) else None
+            elif isinstance(here, BaseModel):
+                here = getattr(here, segment, None)
+            elif isinstance(here, Mapping) and segment in here:
+                here = here[segment]
+            elif isinstance(here, Mapping) and "value" not in here:
+                node = self.graph.nodes[".".join(pattern)]
+                here = _left_out(node.owner, node.name)
+            else:
+                return None
+        return here
+
+    def _field(self, segments: tuple[str, ...]) -> tuple[bool, float | str | None]:
+        """Return whether the field has a value, and that value if it can be used."""
+        from .rules.typed_view import (  # ruff: ignore[import-outside-top-level]
+            as_float,
+            classify_entry,
+            model_bool,
+        )
+
+        kind, choices = _kind(self.graph, pattern_of(".".join(segments)))
+        if self._derived(segments) is not None:
+            return False, None
+        entry = classify_entry(self._entry(segments))
+        if entry.state != "value":
+            return entry.state != "null", None
+        value = entry.value
+        if kind == "number":
+            return True, as_float(value, allow_bool=True)
+        if kind == "bool":
+            return True, model_bool(value, default=None)
+        codes = {choice.value for choice in choices}
+        if not isinstance(value, bool) and value not in codes:
+            value = _plain(value, segments[-1])
+        return True, None if isinstance(value, bool) or value not in codes else value
+
+    def _derived(self, segments: tuple[str, ...]) -> float | None:
+        """Return the fallback that loading the model put into the field, if it did."""
+        if isinstance(self.config, Mapping):
+            return None
+        held = getattr(self._entry(segments[:-1]), f"_derived_{segments[-1]}", None)
+        return None if held is None else held[0]
+
+    def _saved(self, segments: tuple[str, ...]) -> float | None:
+        sites, index, _, *names = segments
+        grid = self._field((sites, index, "gridiv"))[1]
+        here = None if grid is None else (self.saved or {}).get(int(grid))
+        for name in names:
+            here = here.get(name) if isinstance(here, Mapping) else None
+        return float(here) if is_finite_real_number(here) else None
+
+    # --- evaluating a use
+
+    def _look(self, _config: Any, segments: list[str]) -> float | str | None:
+        """Look a value up for a condition."""
+        return self._field(tuple(segments))[1]
+
+    def _holds(
+        self, condition: Condition, place: list[str]
+    ) -> tuple[bool | None, tuple[str, ...]]:
+        """Return whether *condition* holds, and what leaves it open if unknown."""
+        holds = _evaluate(condition, None, place, self._look)
+        if holds is not None:
+            return holds, ()
+        open_: dict[str, None] = {}
+        for way in condition:
+            answers = [_atom_holds(atom, None, place, self._look) for atom in way]
+            if False in answers:
+                continue
+            for atom, answer in zip(way, answers, strict=True):
+                for source in atom.paths if answer is None else ():
+                    bound = _bind(source, place)
+                    if self._look(None, bound) is None:
+                        open_[_label(bound)] = None
+        return None, tuple(open_)
+
+    def _use(self, address: str, segments: tuple[str, ...]) -> Outcome:
+        path, at, result = address.partition("@")
+        use = self.graph.uses[pattern_of(path) + at + result]
+        place = list(segments[: len(use.owner.split("."))])
+        holds, open_ = self._holds(use.condition, place)
+        if holds is None:
+            return Outcome("blocked", blocked_by=open_)
+        if not holds:
+            return Outcome("off")
+        if use.declared.select:
+            return self._selected(use, place)
+        inputs: list[tuple[BoundRead, str, Outcome]] = []
+        stops: list[str] = []
+        for read in use.reads:
+            holds, open_ = self._holds(read.condition, place)
+            stops += open_
+            if holds:
+                source = _at(read.address, place)
+                found = self.outcome(source)
+                stops += found.blocked_by
+                inputs.append((read, source, found))
+        read_for_it = tuple(dict.fromkeys(source for _, source, _ in inputs))
+        # An input that does not exist here settles it, whatever the others are.
+        if any(found.state == "off" for *_, found in inputs):
+            return Outcome("off", read=read_for_it)
+        if stops:
+            blocked_by = tuple(dict.fromkeys(stops))
+            return Outcome("blocked", read=read_for_it, blocked_by=blocked_by)
+        return replace(self._calculated(address, use, inputs), read=read_for_it)
+
+    @staticmethod
+    def _calculated(
+        address: str, use: BoundUse, inputs: list[tuple[BoundRead, str, Outcome]]
+    ) -> Outcome:
+        """Return the result of the calculation, or the single input passed on."""
+        if use.calculate is None:
+            ((_, source, found),) = inputs
+            return Outcome("value", found.value, passed=source)
+        arguments: dict[str, Any] = {
+            name: {} for name, r in use.declared.reads.items() if isinstance(r, Each)
+        }
+        for read, _, found in inputs:
+            if read.member is None:
+                arguments[read.argument] = found.value
+            else:
+                arguments[read.argument][read.member] = found.value
+        value = use.calculate(**arguments)
+        if value is None:
+            return Outcome("off")
+        if not is_finite_real_number(value):
+            return Outcome("blocked", blocked_by=(address,))
+        return Outcome("value", float(value))
+
+    def _selected(self, use: BoundUse, place: list[str]) -> Outcome:
+        """Read one of two inputs. A value that cannot be used never selects the other."""
+        inputs = {read.argument: _at(read.address, place) for read in use.reads}
+        first, second = (inputs[key] for key in _SELECTIONS[use.declared.select])
+        if use.declared.select == "given":
+            segments, _ = _parse_path(first)
+            is_first, _ = self._field(segments)
+            derived = None if is_first else self._derived(segments)
+            if derived is not None:
+                # The run takes what loading put there, also if its inputs changed since.
+                return Outcome("value", derived, (second,), second)
+        else:
+            is_first = self.saved is not None
+        source = first if is_first else second
+        found = self.outcome(source)
+        passed = source if found.state == "value" else None
+        return Outcome(found.state, found.value, (source,), passed, found.blocked_by)
+
+
+def _at(pattern: str, place: list[str]) -> str:
+    """Return the address at *pattern* for the list indices of *place*."""
+    path, at, result = pattern.partition("@")
+    return _label(_bind(path, place)) + at + result
+
+
+def _label(segments: Iterable[str]) -> str:
+    """Write a concrete path with its list indices in brackets."""
+    return re.sub(r"\.(\d+)(?=\.|$)", r"[\1]", ".".join(segments))

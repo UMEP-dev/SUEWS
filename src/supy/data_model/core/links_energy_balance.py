@@ -2,22 +2,22 @@
 
 from . import links_outputs as o, links_shared as c
 from .links_shared import both, either, into, link
-from .provides_to import FIRST_PASS, NONE, UNNARROWED, goes_into
+from .provides_to import FIRST_PASS, NONE, UNNARROWED, Timing, goes_into
 
-OBSERVED_OR_STATIC_GROUND_STORAGE = c.scheme(
-    "storage_heat", "observed ohm dyohm_building"
+SURFACE_HEAT_FEEDBACK = either(
+    c.EHC_EXPLICIT, c.scheme("storage_heat", "observed ohm dyohm_building")
 )
-SURFACE_HEAT_FEEDBACK = either(c.EHC_EXPLICIT, OBSERVED_OR_STATIC_GROUND_STORAGE)
 SNOW_FREE_HEAT_FEEDBACK = both(c.SNOW_FREE_SURFACE_EMISSION, SURFACE_HEAT_FEEDBACK)
 SNOW_HEAT_FEEDBACK = both(c.SNOW_SURFACE_EMISSION, SURFACE_HEAT_FEEDBACK)
 PSYCHROMETRY = "s_hPa, psyc_hPa"
-WITHOUT_EHC_OR_STEBBS_STORAGE = c.scheme(
-    "storage_heat", "observed ohm dyohm dyohm_building"
-)
+
 BUILDING_HEAT_FEEDBACK = both(
-    c.SPARTACUS_BUILDINGS, either(c.EHC_EXPLICIT, WITHOUT_EHC_OR_STEBBS_STORAGE)
+    c.SPARTACUS_BUILDINGS,
+    either(
+        c.EHC_EXPLICIT, c.scheme("storage_heat", "observed ohm dyohm dyohm_building")
+    ),
 )
-EXPLICIT_SLAB = both(c.EXPLICIT, c.NO_SPARTACUS)
+EXPLICIT_COUPLING_SLAB = both(c.EXPLICIT, c.NO_SPARTACUS)
 EXPLICIT_GROUND_COLUMNS = both(c.EXPLICIT, c.NON_BUILDING_AREA, c.SPARTACUS)
 EXPLICIT_COLUMNS = both(c.EXPLICIT, c.SPARTACUS)
 
@@ -55,10 +55,10 @@ ENERGY_BALANCE_LINKS = (
     *into(
         "storage_heat.ehc",
         link("tsfc_surf", outputs=o.EHC_BUDGET, key="slab first").under(
-            EXPLICIT_SLAB, c.PREV_FIRST
+            EXPLICIT_COUPLING_SLAB, c.PREV_FIRST
         ),
         link("tsfc_surf", outputs=o.EHC_BUDGET, key="slab next").under(
-            EXPLICIT_SLAB, c.NEXT
+            EXPLICIT_COUPLING_SLAB, c.NEXT
         ),
         link("tsfc_surf", outputs=o.EHC_BUDGET, key="ground first").under(
             EXPLICIT_GROUND_COLUMNS, c.PREV_FIRST
@@ -73,15 +73,15 @@ ENERGY_BALANCE_LINKS = (
             EXPLICIT_COLUMNS, c.NEXT_FACETS
         ),
     ),
-    *into(
-        "roughness_sublayer",
-        link("QH", outputs=o.CANOPY_TEMP, key="canopy temp").under(c.STEBBS, c.AFTER),
-        link("QH", outputs=o.TEMPERATURE, key="temperature").under(timing=c.AFTER),
-    ),
+    goes_into("roughness_sublayer", "QH", outputs=o.TEMPERATURE).under(timing=c.AFTER),
     *into(
         "stability",
-        link("QH as QH_init", outputs=UNNARROWED).under(timing=c.NEXT_NO_OVERRIDE),
-        link("Residual QH", outputs=UNNARROWED).under(c.EHC, c.NO_OVERRIDE),
+        link("QH as QH_init", outputs=UNNARROWED).under(
+            timing=Timing(c.NEXT_PASS, during="no stability history override")
+        ),
+        link("Residual QH", outputs=UNNARROWED).under(
+            c.EHC, Timing(during="no stability history override")
+        ),
         link("Final QH", outputs=UNNARROWED).under(timing=c.AFTER_UNSTABLE),
     ),
 )
@@ -99,31 +99,31 @@ LUMPS_LINKS = (
     *into(
         "evaporation",
         link(PSYCHROMETRY, outputs=o.RESISTANCE, key="first wet").under(
-            c.SHUTTLEWORTH_WITHOUT_SNOW, c.FIRST_WET
+            c.SHUTTLEWORTH_WITHOUT_SNOW, Timing(c.FIRST_PASS, during=c.WET.during)
         ),
         link(PSYCHROMETRY, outputs=o.EVAP_LAND, key="first evap land").under(
             c.SNOW_OFF, c.FIRST
         ),
         link(PSYCHROMETRY, outputs=o.RESISTANCE, key="first wet exposed").under(
-            c.SHUTTLEWORTH_WITH_SNOW, c.FIRST_WET_EXPOSED
+            c.SHUTTLEWORTH_WITH_SNOW, Timing(c.FIRST_PASS, during=c.WET_EXPOSED.during)
         ),
         link(PSYCHROMETRY, outputs=o.EVAP, key="first evap").under(
-            c.SNOW_ON, c.FIRST_EXPOSED
+            c.SNOW_ON, Timing(c.FIRST_PASS, during="exposed surface")
         ),
         link(PSYCHROMETRY, outputs=o.EVAP_FACETS, key="first evap facets").under(
             c.BUILDING_FACET_WATER, c.FIRST
         ),
         link(PSYCHROMETRY, outputs=o.RESISTANCE, key="next wet").under(
-            c.SHUTTLEWORTH_WITHOUT_SNOW, c.NEXT_WET
+            c.SHUTTLEWORTH_WITHOUT_SNOW, Timing(c.NEXT_PASS, during=c.WET.during)
         ),
         link(PSYCHROMETRY, outputs=o.EVAP_LAND, key="next evap land").under(
             c.SNOW_OFF, c.NEXT
         ),
         link(PSYCHROMETRY, outputs=o.RESISTANCE, key="next wet exposed").under(
-            c.SHUTTLEWORTH_WITH_SNOW, c.NEXT_WET_EXPOSED
+            c.SHUTTLEWORTH_WITH_SNOW, Timing(c.NEXT_PASS, during=c.WET_EXPOSED.during)
         ),
         link(PSYCHROMETRY, outputs=o.EVAP, key="next evap").under(
-            c.SNOW_ON, c.NEXT_EXPOSED
+            c.SNOW_ON, Timing(c.NEXT_PASS, during="exposed surface")
         ),
         link(PSYCHROMETRY, outputs=o.EVAP_FACETS, key="next evap facets").under(
             c.BUILDING_FACET_WATER, c.NEXT

@@ -2,7 +2,7 @@
 
 from . import links_outputs as o, links_shared as c
 from .links_shared import both, into, link
-from .provides_to import FIRST_PASS, NONE, UNNARROWED, goes_into
+from .provides_to import FIRST_PASS, NONE, Timing, goes_into, only
 
 ZENITH_CORRECTION = c.scheme(
     "net_radiation", "ldown_zenith ldown_cloud_zenith ldown_air_zenith"
@@ -13,7 +13,7 @@ DIRECTIONAL_RADIATION = "kdown_2d, ldown_2d, k_north, k_south, k_east, k_west, l
 
 FACET_RADIATION = "wall_in_sw_spc, wall_in_lw_spc, roof_in_sw_spc, roof_in_lw_spc"
 
-QN_FACETS = "qn_surf, qn_roof, qn_wall"
+QN_TILES = "qn_surf, qn_roof, qn_wall"
 
 SUN_POSITION_LINKS = (
     *into(
@@ -26,19 +26,13 @@ SUN_POSITION_LINKS = (
         ),
     ),
     goes_into("net_radiation.spartacus", "zenith_deg", outputs=o.SW_DIRECT),
-    *into(
-        "beers",
-        link(
-            "zenith_deg, azimuth_deg", outputs=o.ROOF_RADIATION, key="roof radiation"
-        ).under(c.STEBBS_WITHOUT_SPARTACUS, c.AFTER),
-        link("zenith_deg, azimuth_deg", outputs=o.BEERS_SHADE, key="beers shade").under(
-            c.BUILDINGS, c.AFTER
-        ),
+    goes_into("beers", "zenith_deg, azimuth_deg", outputs=o.BEERS_SHADE).under(
+        c.BUILDINGS, c.AFTER
     ),
 )
 
 BEERS_LINKS = (
-    goes_into("stebbs", DIRECTIONAL_RADIATION, outputs=UNNARROWED).under(
+    goes_into("stebbs", DIRECTIONAL_RADIATION, outputs=o.STEBBS_RADIATION).under(
         c.SLAB_BUILDINGS, c.PREV
     ),
 )
@@ -70,7 +64,9 @@ NET_RADIATION_LINKS = (
     *into(
         "net_radiation.narp",
         link("ldown", outputs=NONE, key="internal").under(c.SNOW_OFF),
-        link("ldown", outputs=o.SNOW_QN, key="snow qn").under(c.SNOW_ON, c.SNOW_DIAG),
+        link("ldown", outputs=only("snow.Qn_*Snow"), key="snow qn").under(
+            c.SNOW_ON, c.SNOW_DIAG
+        ),
     ),
     goes_into("net_radiation.spartacus", "ldown", outputs=o.LW_DOWN),
     *into(
@@ -96,14 +92,8 @@ NET_RADIATION_LINKS = (
         link("qn_roof", outputs=o.ROOF_EVAP).under(c.BUILDING_FACET_WATER),
         link("qn_wall", outputs=o.WALL_EVAP).under(c.BUILDING_FACET_WATER),
     ),
-    *into(
-        "beers",
-        link("l_down", outputs=o.ROOF_LW, key="roof lw").under(
-            both(c.STEBBS_WITHOUT_SPARTACUS, c.ALBEDO_UPDATED), c.AFTER
-        ),
-        link("l_down", outputs=o.BEERS_LW, key="beers lw").under(
-            both(c.BUILDINGS, c.ALBEDO_UPDATED), c.AFTER
-        ),
+    goes_into("beers", "l_down", outputs=o.BEERS_LW).under(
+        both(c.BUILDINGS, c.ALBEDO_UPDATED), c.AFTER
     ),
 )
 
@@ -124,9 +114,11 @@ NET_RADIATION_NARP_LINKS = (
     ),
     *into(
         "snow",
-        link("qn_ind_snow", outputs=o.SNOW_ENERGY).under(timing=c.MELT),
+        link("qn_ind_snow", outputs=o.SNOW_ENERGY).under(
+            timing=Timing(during="melting at non-negative air temperature")
+        ),
         link("Tsurf_ind", outputs=o.SNOW_FREEZE),
-        link("qn_snow", outputs=o.FREEZE).under(c.OHM_FAMILY),
+        link("qn_snow", outputs=only("SUEWS.QMFreeze")).under(c.OHM_FAMILY),
     ),
 )
 
@@ -136,12 +128,12 @@ NET_RADIATION_SPARTACUS_LINKS = (
         link("qn", outputs=o.NET_FLUX, key="net flux").under(c.SNOW_OFF),
         link("qn", outputs=o.QN, key="qn").under(c.SNOW_ON),
         link("kup, lup", outputs=o.OUTGOING),
-        link(QN_FACETS, outputs=o.SURFACE_QN_FACETS, key="surface qn facets").under(
+        link(QN_TILES, outputs=o.SURFACE_QN_FACETS, key="surface qn facets").under(
             c.EHC
         ),
-        link(QN_FACETS, outputs=o.SURFACE_QN, key="surface qn").under(c.NO_EHC),
+        link(QN_TILES, outputs=o.SURFACE_QN, key="surface qn").under(c.NO_EHC),
     ),
-    goes_into("stebbs", FACET_RADIATION, outputs=UNNARROWED).under(
+    goes_into("stebbs", FACET_RADIATION, outputs=o.STEBBS_RADIATION).under(
         c.SPARTACUS_BUILDINGS, c.FACETS
     ),
 )

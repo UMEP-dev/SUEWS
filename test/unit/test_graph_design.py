@@ -1,5 +1,6 @@
 """Regression checks for the provision compiler."""
 
+from base64 import b64encode
 from dataclasses import replace
 from hashlib import sha256
 from inspect import signature
@@ -23,6 +24,7 @@ from supy.data_model.validation.provisions import (
     compile_provisions,
 )
 from supy.data_model.validation.read_conditions import (
+    ALWAYS,
     NEVER,
     ReadConditionError,
     compile_activation_graph,
@@ -164,33 +166,146 @@ def _condition_key(condition):
     return sorted(sorted(map(atom_key, way)) for way in condition)
 
 
-def test_reviewed_provision_graph():
-    """Compare each kind separately, including the condition of every route.
+def test_parent_cannot_be_declared(monkeypatch):
+    process = replace(PROCESSES["energy_balance"], parent="snow")
+    monkeypatch.setattr(ModelPhysics, "_always_runs", (process,))
+    with pytest.raises(ReadConditionError, match="energy_balance.*parent"):
+        collect_processes(ModelPhysics, "model.physics")
 
-    Review changed records against the previous checkout before updating these
-    digests. An unchanged field union can conceal a lost direct edge.
-    """
+
+def test_all_weather_accumulators_are_required_by_the_bridge():
+    graph = compile_activation_graph()
+    fields = {
+        p for p in graph.value_fields if p.startswith("sites.*.initial_states.hdd_id.")
+    }
+    assert len(fields) == 12
+    assert fields == {
+        edge.source
+        for edge in graph.provisions.edges
+        if edge.source in fields
+        and edge.kind == "demand"
+        and edge.target == "input.configuration"
+        and edge.condition == ALWAYS
+    }
+
+
+def _records():
+    """Group incoming links and runs by target, outgoing feeds by producer."""
     graph = compile_activation_graph()
     records = {
-        "runs": [
-            (name, PROCESSES[name].parent, _condition_key(condition))
-            for name, condition in graph.provisions.runs.items()
-        ]
+        name: [("run", name, PROCESSES[name].parent, _condition_key(condition))]
+        for name, condition in graph.provisions.runs.items()
     }
     for edge in graph.provisions.edges:
-        records.setdefault(edge.kind, []).append((
+        name = edge.source if edge.kind == "feeds" else edge.target
+        records.setdefault(name, []).append((
+            edge.kind,
             edge.source,
             edge.target,
             _condition_key(edge.condition),
         ))
-    actual = {
-        kind: sha256(json.dumps(sorted(rows)).encode()).hexdigest()
-        for kind, rows in records.items()
+    return {name: sorted(rows) for name, rows in records.items()}
+
+
+def _digests(records):
+    return {
+        name: b64encode(sha256(json.dumps(rows).encode()).digest()).decode()
+        for name, rows in records.items()
     }
-    assert actual == {
-        "choice": "1cc2484ed910c9c29b08122176cbb6047eaf6b29b4385c903c436603247390fe",
-        "demand": "edc8687eec8209c8462af52dd6c623eecc88daa1f482bd114fb34126e2e501a4",
-        "feeds": "4a1fb20bad2cf883bb5a0bee131279270cb83609f6573b0d4a41e73028d87c20",
-        "runs": "53f2e7513f9f31a181b61a9ad0e679c826bf4136f69616603bf59a4d9231d7df",
-        "value": "4bb218fbad772692941d4686c8ca2e853211404f4eef98b768c1a95a74c1f936",
-    }
+
+
+# Review the named links against the previous checkout before changing a digest.
+_REVIEWED = {
+    "anthropogenic_co2": "4RvJEOVfezzTS87zZFOvfJtgLfsV+myVpPtAn8bLuKs=",
+    "anthropogenic_heat": "Y+omtp0sv/A0Z+pFhbd7mOrrZSY2zNZVNQ3/ojQay0k=",
+    "anthropogenic_heat.detailed": "/a26VjGu+XEMf5y0vRV41q0HjSmjF80W8HoFlHA9jfY=",
+    "anthropogenic_heat.j11": "X6heDNvrBzxUSwZVuG2/eZ1K/5P1o7Vi/20wkLC5HWk=",
+    "anthropogenic_heat.l11": "m96mqEhwNU4bUQ3CSF/rrAZ/Ab7h3CDijFhk2SucMLM=",
+    "anthropogenic_heat.l11_updated": "3xogZLYskhEQi5OSiinvyT4kUuSptwVHHJ3p2Zp11n8=",
+    "beers": "e9bwe90Z50Ys2YkqhgtIh/h7olZZI0sHloCf301ffps=",
+    "biogenic_co2": "d39iZn/UrBB0VEsLy5NypaWXeN54JBC0u9BHcH02qgQ=",
+    "bulk_albedo": "1yjzvCJ9hisfMmYvWBp/vQl0WDlPwKp9QJLbXAetKC8=",
+    "daily_weather": "TPk0S3PjJJaYTa+v9DtIVulZphHAxpDjplzCpZB/oe4=",
+    "drainage": "pXOfxdB5KFp7hsHGjzw1ud7ZKLl1KcqzCptmwbOXwII=",
+    "energy_balance": "GOamJ3aXUh1kVlR1jYLL3Ea+AAlIOlpAYseegJAdnrQ=",
+    "evaporation": "Z4j4kPHbzDJfxCbKnJkX4axUqrlu33kNdcn8SQoG9UE=",
+    "input.configuration": "j3I1LAIrOPDEgNQ19rnXmRyEKR6BZodGoRz2rd3VpN8=",
+    "input.forcing": "kOyr1FrJdpMPFMehIRbvtbsNMI5vBY8RAz4yry1wJo4=",
+    "leaf_area": "gEgcP/JEVElWcuVjKFM1vjxm+/XpL6jqsdJgpOaAuYU=",
+    "leaf_area.growth": "vsHL9nQwfrOv2yrTP8ivSOfPlm6xIQICy3nqlmIrQGY=",
+    "local_time": "LIEHediz0l7opzAkZdNVUgdWpcxkmXikZou0vLsnT6o=",
+    "lumps": "4tWawo2h/EyW5FljHgJNRgTwDFENeNvaizHfaMi1+RY=",
+    "net_radiation": "lmxsNbTn8bRoE3m2UEG7G7FzCTsU13NCdmeqXzYfS7Y=",
+    "net_radiation.narp": "xV0H35QfhQdQAJT1AjL6rH98KhnxT4Qhs8zri5now1A=",
+    "net_radiation.spartacus": "DqptkjmmVNp6Jt66N7iu0WEUbW/1P5xkLOKXWO8NPJI=",
+    "output_files": "L+dZ9vDUu/+lU6zkMYmgUpHhWmSMcVkBXcscZn5g+GI=",
+    "roughness": "R9lKBJi2XjES2NLJuHPpc2i17HAC71j1R8mCH/iwm2Y=",
+    "roughness_length_heat": "OS6N7oUSXBHpXBCfS/h3RlhH4D6pcQmxn+Dnav5Ldsg=",
+    "roughness_sublayer": "fz2Lzeasg9EIipWSrrgg+0HuBzJjMqmT1FHtmeTCVoc=",
+    "roughness_sublayer_level": "aeAwz/LZnFHGXMy/3nR3kC7XlsmltD3Z6TwtEJvUczY=",
+    "sites.*.initial_states.dectr.alb_id@configured": "JAsvzXOW7PJS/270USpPnrIlrWkR6M0HGwWewWuYVlk=",
+    "sites.*.initial_states.dectr.alb_id@fallback": "5OrvfkDdu23flvF40PNAD7b6/dyjYj6Huq7HLlMb9q0=",
+    "sites.*.initial_states.dectr.alb_id@parsed": "OFTrV45XDlQADJeD+32PAqafDqZRoLyzTTJbnrWCxVo=",
+    "sites.*.initial_states.dectr.alb_id@start": "xWFEHq/gzlZu+lVujXWTd+J2msJD91CKcH0x+cw+Rr8=",
+    "sites.*.initial_states.evetr.alb_id@configured": "Oq93kUicfoTyPXmQgIQoJ9wILbX3qjKXJU8ZOgbtLl8=",
+    "sites.*.initial_states.evetr.alb_id@fallback": "XOiAQyw5saGZ3519IYXV02zAk+0vl+0w9S0YqOoG364=",
+    "sites.*.initial_states.evetr.alb_id@parsed": "KgHdVM1S3ftRSXi9JxEcsJVjx2NXQ1/qXyGjCZdBivo=",
+    "sites.*.initial_states.evetr.alb_id@start": "mIllTSu7/LXIjA/dDowF3xLdYkBazWXtjOvWWYhhhzU=",
+    "sites.*.initial_states.grass.alb_id@configured": "My7XaSGTyZdH1Cvuntqo/lMyJNlGJF0LV+HGHA34Rks=",
+    "sites.*.initial_states.grass.alb_id@fallback": "n7KiDYPTTQru8PH1tlOsWK1zdHL3UJvGIRFOzWlCCHI=",
+    "sites.*.initial_states.grass.alb_id@parsed": "Oc3ZK4HEzOHdyQQyN16zM3nxezL3szGoFouKFCQDe3I=",
+    "sites.*.initial_states.grass.alb_id@start": "M8ll3MaId6U5AdHRJ0hS4F2MLQ8hxIQrcYmK0Asl0E0=",
+    "sites.*.properties.land_cover.bldgs@highest_albedo": "gJhIqrcQgAb662CgATGp4fe6TMAGEuag9ZrdGDGKcIg=",
+    "sites.*.properties.land_cover.bsoil@highest_albedo": "GaJPQUC862zg2MNy4Xe0I3Zp+uClvgRdN01jw5NtRns=",
+    "sites.*.properties.land_cover.dectr@highest_albedo": "U2HK5T7jAGBAzXQwEkpMyQXhzAmaRsdzYPRpUHUFtb4=",
+    "sites.*.properties.land_cover.evetr@highest_albedo": "drlrYsXUAvO8bdTkHtjcZV13YQMVEwoyEhZI8L4smas=",
+    "sites.*.properties.land_cover.grass@highest_albedo": "BUfEaFNvQMLa+Kx2hr+OihFmFHndn0JlmnEKa4kp88w=",
+    "sites.*.properties.land_cover.paved@highest_albedo": "C49c8qR50pYFcILTRg+rILu4gq6jqGmaCQ2ep7Xl5uA=",
+    "sites.*.properties.land_cover.water@highest_albedo": "eyKsxHn1xsYogbW56RQDq2AWugf2px5cmVjDTouTTKs=",
+    "sites.*.properties.spartacus@direct_albedo.bsoil": "5uF4ZsLNswipkCcT3mhBRLz+5KSbQ44d3VkwNXoXafA=",
+    "sites.*.properties.spartacus@direct_albedo.grass": "tyHIYqvSVYXnspWUXUjKVrpqmxB6mBRNQYEffxZLmmQ=",
+    "sites.*.properties.spartacus@direct_albedo.mean": "ZxqNcvtbX0tgdkEA2GmthN/2jLRGYo2kEZO5lZGTAJg=",
+    "sites.*.properties.spartacus@direct_albedo.paved": "Tr5Sf0FvxyZj6A6l6HUzxd/FA9KduS/vk+QmE8d760I=",
+    "sites.*.properties.spartacus@direct_albedo.water": "5C7FRYZISYftshA20vIlID3pSB5aAQ0s3vGNzcG5RY0=",
+    "sites.*.properties.spartacus@mean_albedo": "riieWf3rLIigeDeibTQV9cwgxXelyrADg1lH/EM9vJA=",
+    "snow": "LTGMEAo5Xp4hrCedbijpIhjOm6FtVAKnUasUmxpXZ/A=",
+    "soil_moisture": "b+43eqczA/eIIWkAqkpoGne2BcILstI1a7z0QR7jUEI=",
+    "soil_moisture.observed": "oRGkQs+L7/z70HQBMwTPgQzNgQwzCXwjaIlLs3iCUZc=",
+    "stability": "oEDm5qV+K5Fb0ZlcfLHnHTDDYor+a+ke8OYSGmLzOjc=",
+    "stebbs": "ihrfwa3c7VhrhwOeI6GRFYuj+h7AAuUhn+geBB0U81A=",
+    "storage_heat": "rATUFy55M+6CB+7yURiIb26CQPTkNu/x5+27ZZ3C5Mw=",
+    "storage_heat.ehc": "jaJ1HOCh+Z21JWjmWY0NjBVB6tZOjUsJjJ1ZKtEt5ic=",
+    "storage_heat.ehc.implicit": "dsJLgH7xKSxzLLVJRAs0IJE1ie+qdCvweZ4LG3E02BU=",
+    "storage_heat.ohm": "BOKap6LgH1QSBYv9PINZvKQnDOuVFmTwCwOW8sISFMo=",
+    "storage_heat.ohm.dynamic": "7NNFLTzhqh5q9V5Ue4bVfGwrfpFlq0ZzdnoGHvoBtgo=",
+    "sun_position": "bmlGkgwKIOHLa+FavZ28os9rTRDGHb78QyhWsO/4xrg=",
+    "surface_conductance": "Ro9qxG8Q2ocrzbwqIqAebrA1eGr022XRH5kx6NQJmkU=",
+    "surface_temperature": "fhO0Oq92VSRvAt7UyCauoPg1u9GsYL8xo85JgcLf0Qs=",
+    "surface_water": "BwJh5eQVPedW9p1RYHocqUM44ma/i+lhjq+aqL4uOKQ=",
+    "surface_water.facets": "fPqTnjoRv7wgR34OPbf5KAwVHXaPehMRocqvhr8jOGE=",
+    "validator.spartacus_direct_albedo": "vO0j0thBgBrcWbtSvNlVTq8s83IkZbfNr6iwspQoJ9A=",
+    "vegetation_state": "IGi9B6W/6/X2e1qwNZ56/59ijmbUFQH/NLnMoyjPaR4=",
+    "water_use": "EOmcQefA1sUDZ+p88mHQ2rUTKxomDVxsxCTQsjVy9RA=",
+    "water_use.modelled": "0tJzkmyCItDn3ExpLZQgo5Y5KyNnW2FO1VrrdHGnSB0=",
+}
+
+
+def test_reviewed_provision_graph():
+    actual = _digests(_records())
+    changed = sorted(
+        k for k in actual.keys() | _REVIEWED.keys() if actual.get(k) != _REVIEWED.get(k)
+    )
+    if changed:
+        pytest.fail(
+            "Changed provision graph. Print the affected links with\n"
+            + "\n".join(
+                f"python test/unit/test_graph_design.py '{name}'" for name in changed
+            )
+        )
+
+
+if __name__ == "__main__":
+    import sys
+
+    for row in _records().get(sys.argv[1], ()):
+        print(json.dumps(row))

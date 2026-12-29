@@ -408,7 +408,6 @@ class NetRadiationMethod(Enum):
         return str(self.value)
 
 
-@owns()
 @starts(FORCING=[], CONSTANT=[], PEREZ=[], REINDL=[])
 class KdownSplitMethod(Enum):
     """
@@ -580,7 +579,6 @@ class EHCSurfaceCoupling(Enum):
         return str(self.value)
 
 
-@owns()
 @starts(OFF=[], RELAX=[], SECANT=[])
 class EHCStabilityControl(Enum):
     """Late-pass acceleration of implicit EHC stability coupling.
@@ -601,7 +599,6 @@ class EHCStabilityControl(Enum):
         return str(self.value)
 
 
-@owns()
 @starts(EXCLUDE=[], INCLUDE=[])
 class OhmIncQf(Enum):
     """
@@ -621,7 +618,6 @@ class OhmIncQf(Enum):
         return str(self.value)
 
 
-@owns()
 @starts(FIXED=[], VARIABLE=[], MACDONALD=[], LAMBDAP_DEPENDENT=[], ALTERNATIVE=[])
 class MomentumRoughnessMethod(Enum):
     """
@@ -657,7 +653,6 @@ class MomentumRoughnessMethod(Enum):
         return str(self.value)
 
 
-@owns()
 @starts(BRUTSAERT=[], KAWAI=[], VOOGT_GRIMMOND=[], KANDA=[], ADAPTIVE=[])
 class HeatRoughnessMethod(Enum):
     """
@@ -683,7 +678,6 @@ class HeatRoughnessMethod(Enum):
         return str(self.value)
 
 
-@owns()
 @starts(
     NOT_USED=[], NOT_USED2=[], HOEGSTROM=[], CAMPBELL_NORMAN=[], BUSINGER_HOEGSTROM=[]
 )
@@ -797,7 +791,6 @@ class LAIMethod(Enum):
         return str(self.value)
 
 
-@owns()
 @starts(MOST=[], HF08=[], VARIABLE=[])
 class RSLMethod(Enum):
     """
@@ -821,7 +814,6 @@ class RSLMethod(Enum):
         return str(self.value)
 
 
-@owns()
 @starts(OBSERVED=[], MODELLED=[])
 class FAIMethod(Enum):
     """
@@ -851,7 +843,6 @@ class FAIMethod(Enum):
         return str(self.value)
 
 
-@owns()
 @starts(NONE=[], BASIC=[], DETAILED=[])
 class RSLLevel(Enum):
     """
@@ -874,7 +865,6 @@ class RSLLevel(Enum):
         return str(self.value)
 
 
-@owns()
 @starts(JARVI=[], WARD=[])
 class GSModel(Enum):
     """
@@ -923,7 +913,6 @@ class StebbsMethod(Enum):
         return str(self.value)
 
 
-@owns()
 @starts(DEFAULT=[], PROVIDED=[], PARAMETERISE=[])
 class RCMethod(Enum):
     """
@@ -949,7 +938,6 @@ class RCMethod(Enum):
         return str(self.value)
 
 
-@owns()
 @starts(CONSTANT=[], DEPENDENT=[], SCHEDULED=[])
 class SetpointMethod(Enum):
     """
@@ -1028,7 +1016,6 @@ class SnowUse(Enum):
         return str(self.value)
 
 
-@owns()
 @starts(DISABLED=[], ENABLED=[])
 class SameAlbedoWall(Enum):
     """
@@ -1048,7 +1035,6 @@ class SameAlbedoWall(Enum):
         return str(self.value)
 
 
-@owns()
 @starts(DISABLED=[], ENABLED=[])
 class SameAlbedoRoof(Enum):
     """
@@ -1068,7 +1054,6 @@ class SameAlbedoRoof(Enum):
         return str(self.value)
 
 
-@owns()
 @starts(DISABLED=[], ENABLED=[])
 class SameEmissivityWall(Enum):
     """
@@ -1088,7 +1073,6 @@ class SameEmissivityWall(Enum):
         return str(self.value)
 
 
-@owns()
 @starts(DISABLED=[], ENABLED=[])
 class SameEmissivityRoof(Enum):
     """

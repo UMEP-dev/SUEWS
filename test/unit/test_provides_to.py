@@ -8,8 +8,8 @@ from pydantic import BaseModel, ConfigDict, Field
 import pytest
 
 from supy.data_model.core import SUEWSConfig
+from supy.data_model.core.model import ModelPhysics, StebbsPhysics
 from supy.data_model.core.provides_to import (
-    PUBLISHED_NAMES,
     Process,
     demanded_for,
     goes_into,
@@ -305,7 +305,17 @@ def _printed(document, key):
 
 
 def test_the_documentation_and_the_schema_print_the_names_alone():
-    assert PUBLISHED_NAMES["ModelPhysics.ohm_inc_qf"] == ["storage_heat"]
+    fields = ModelPhysics.model_json_schema()["properties"]
+    assert fields["ohm_inc_qf"]["provides_to"] == ["storage_heat"]
+    assert fields["emissions"]["provides_to"] == ["ohm_inc_qf", "energy_balance"]
+    assert fields["stability"]["provides_to"] == [
+        "roughness_length_momentum",
+        "roughness_length_heat",
+        "roughness_sublayer",
+    ]
+    assert fields["stebbs"]["provides_to"] == ["stebbs.capacitance"]
+    enabled = StebbsPhysics.model_json_schema()["properties"]["enabled"]
+    assert enabled["provides_to"] == ["stebbs.capacitance"]
     schema = SUEWSConfig.model_json_schema()
     pages = ModelDocExtractor().extract_all_models()
     for document in (schema, pages):

@@ -89,7 +89,7 @@ class ValueUse:
     optional : tuple of str
         Arguments the calculation can do without; it then gets ``None``.
     needed : bool
-        The run cannot do without the result. Otherwise it only serves other uses.
+        The run needs the result. A validator also makes a result required.
     provides_to : tuple
         The processes that take the result, as names or entries of
         ``core.provides_to``. What the uses read from each other is known.
@@ -112,6 +112,11 @@ class ValueUse:
     provides_to: tuple[str | Mapping[str, Any], ...] = ()
     at: str = ""
     validator: str | None = None
+
+    @property
+    def required(self) -> bool:
+        """A run or a validator needs this result independently of other uses."""
+        return self.needed or bool(self.validator)
 
 
 def filled(

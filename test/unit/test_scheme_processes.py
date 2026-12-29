@@ -332,7 +332,7 @@ def test_the_declarations_leave_the_options_as_they_are(cls):
     plain = _without_decorators(cls)
     assert cls.__doc__ == plain.__doc__
     assert cls.__bases__ == (Enum,)
-    assert set(vars(cls)) - set(vars(plain)) == {"_starts", "_owns"}
+    assert set(vars(cls)) - set(vars(plain)) in ({"_starts"}, {"_starts", "_owns"})
     assert dir(cls) == dir(plain)
 
     def internal(option):
@@ -353,7 +353,7 @@ def test_the_declarations_leave_the_options_as_they_are(cls):
 
 
 def test_the_canopy_condition_lives_on_the_inputs():
-    assert model.RSLMethod._owns == ()
+    assert not hasattr(model.RSLMethod, "_owns")
     assert model.RSLMethod._starts == {"MOST": [], "HF08": [], "VARIABLE": []}
 
 

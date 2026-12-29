@@ -379,7 +379,7 @@ class RunValues:
         found = {
             a: self.outcome(a)
             for a in self.addresses
-            if self.graph.uses[_pattern(a)].declared.needed
+            if self.graph.uses[_pattern(a)].declared.required
         }
         return {a: o.blocked_by for a, o in found.items() if o.state == "blocked"}
 

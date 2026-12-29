@@ -36,7 +36,7 @@ from .type import (
     SurfaceType,
     unusable_layers_left_out,
 )
-from .provides_to import demanded_for, goes_into, nothing, replacing
+from .provides_to import demanded_for, goes_into, nothing
 from .read_when import (
     EHC_SURFACE_COUPLING,
     NET_RADIATION,
@@ -1432,9 +1432,10 @@ class HDD_ID(DataModelBase):
         json_schema_extra={
             "unit": "d",
             "display_name": "Days Since Rain (Accumulator)",
-            "provides_to": replacing(
-                [goes_into("daily_weather")], demanded_for("input.configuration")
-            ),
+            "provides_to": [
+                goes_into("daily_weather"),
+                demanded_for("input.configuration"),
+            ],
             "internal_only": True,
         },
     )

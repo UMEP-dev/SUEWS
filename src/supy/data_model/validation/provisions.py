@@ -349,6 +349,11 @@ class _Processes:
                     f"process {name!r} is declared twice: in {self.places[name]} and "
                     f"in {place}"
                 )
+            if process.parent is not None:
+                raise ReadConditionError(
+                    f"process {name!r}, in {place}, declares a parent. "
+                    "Leave parent out, it follows from the process name"
+                )
             if process.runs_when != always():
                 raise ReadConditionError(
                     f"process {name!r}, in {place}, says when it runs; leave runs_when "
@@ -707,11 +712,7 @@ class _Compiler:
             if address in needed:
                 return
             use = uses.get(address)
-            ways = (
-                use.condition
-                if use and (use.declared.needed or use.declared.validator)
-                else NEVER
-            )
+            ways = use.condition if use and use.declared.required else NEVER
             for _, condition, _ in results.get(address, ()):
                 ways += condition
             for consumer, condition in taken.get(address, ()):

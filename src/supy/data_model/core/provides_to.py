@@ -23,8 +23,8 @@ An entry is made with a helper below:
     Nothing takes the value. It is the whole list: ``"provides_to": nothing(...)``.
 
 A field without any declaration is an omission, which ``ActivationGraph.undeclared``
-lists. A plain name denotes the field itself, even on a block. Published names
-are independent of the graph and live in PUBLISHED_NAMES.
+lists. A plain name denotes the field itself, even on a block. Plain names are published
+by default. PUBLISHED_NAMES records exceptions.
 
 Which declaration holds
 -----------------------
@@ -156,38 +156,28 @@ def replacing(entries: list[dict], *removed: Mapping[str, Any]) -> list[dict]:
     return [{"replaces": list(removed)}, *entries]
 
 
-# These relationships are part of the published schema and field reference.
+# Only fields where the published label differs or the graph entry is conditional.
 PUBLISHED_NAMES = {
-    "StebbsPhysics.enabled": ["stebbs.capacitance"],
-    "ModelPhysics.net_radiation": ["storage_heat"],
-    "ModelPhysics.emissions": ["ohm_inc_qf", "energy_balance"],
-    "ModelPhysics.storage_heat": ["energy_balance"],
-    "ModelPhysics.ohm_inc_qf": ["storage_heat"],
-    "ModelPhysics.roughness_length_momentum": ["roughness_length_heat", "stability"],
-    "ModelPhysics.roughness_length_heat": ["stability"],
-    "ModelPhysics.stability": [
-        "roughness_length_momentum",
-        "roughness_length_heat",
-        "roughness_sublayer",
-    ],
-    "ModelPhysics.roughness_sublayer": ["roughness_sublayer_level"],
-    "ModelPhysics.roughness_sublayer_level": ["surface_conductance"],
-    "ModelPhysics.snow_use": [
-        "net_radiation",
-        "storage_heat",
-        "roughness_sublayer_level",
-    ],
-    "ModelPhysics.stebbs": ["stebbs.capacitance"],
+    "StebbsPhysics.enabled": {"stebbs": "stebbs.capacitance"},
+    "ModelPhysics.stebbs": {"stebbs": "stebbs.capacitance"},
+    "ModelPhysics.stability": {"roughness": "roughness_length_momentum"},
+    "ModelPhysics.emissions": {"storage_heat.ohm": "ohm_inc_qf"},
+    "ModelPhysics.ohm_inc_qf": {"storage_heat": "storage_heat"},
 }
 
 
 def without_graph_entries(extra: dict[str, Any], owner: type, field_name: str) -> None:
-    """Expose only published relationships in the schema and field reference."""
+    """Publish plain names and field-specific exceptions in declaration order."""
     extra.pop(PROVIDES_TO_FIELDS_KEY, None)
-    extra.pop(PROVIDES_TO_KEY, None)
-    names = PUBLISHED_NAMES.get(f"{owner.__name__}.{field_name}")
+    labels = PUBLISHED_NAMES.get(f"{owner.__name__}.{field_name}", {})
+    names = []
+    for entry in extra.pop(PROVIDES_TO_KEY, ()):
+        if isinstance(entry, str):
+            names.append(labels.get(entry, entry))
+        elif entry.get("process") in labels:
+            names.append(labels[entry["process"]])
     if names:
-        extra[PROVIDES_TO_KEY] = names.copy()
+        extra[PROVIDES_TO_KEY] = names
 
 
 @dataclass(frozen=True)
@@ -210,7 +200,8 @@ class Process:
         Condition under which it runs, in the form of ``read_when`` with full
         paths. Worked out from the options; not to be written.
     parent : str, optional
-        Nearest enclosing process, resolved after collection.
+        Nearest enclosing process, resolved after collection. Leave it out
+        when declaring a process.
     also_needs : tuple of mapping
         Tests on further switches that must all hold, beside the option that
         starts it: ``is_in(SNOW_USE, "disabled")``.

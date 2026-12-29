@@ -94,7 +94,8 @@ TAKEN = {
         "schema_version",
         "description",
         "strict_initial_state_bounds",
-    },
+    }
+    | _at(PLACE + "conductance.", "g_sm", "s1", "s2"),
     "output_files": DAYLIGHT_SAVING
     | _at(SITE, "name", "gridiv")
     | _at(PLACE, "timezone"),
@@ -147,10 +148,10 @@ TAKEN = {
     | _week("daywatper")
     | _at(WATERING, "h_maintain", "faut", "ie_start", "ie_end")
     | _at(PLACE, "lat"),
-    "surface_water": _at(PLACE, "pipecapacity", "runofftowater"),
+    "surface_water": _at(PLACE, "pipecapacity", "runofftowater") | _facets("state"),
     "surface_water.facets": _facets("state", "soilstore"),
     "evaporation": _facets("state"),
-    "soil_moisture": _at(PLACE, "surfacearea"),
+    "soil_moisture": _at(PLACE, "surfacearea") | _facets("soilstore"),
     "soil_moisture.observed": _at(
         PLACE + "soil_observation.", "layer_depth", "layer_top"
     ),

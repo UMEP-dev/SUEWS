@@ -144,7 +144,7 @@ TAKEN = {
     ),
     # Water and plants.
     "water_use": _under(PHYSICS, "water_use"),
-    "surface_water": _under(PHYSICS, "snow_use"),
+    "surface_water": _under(PHYSICS, "snow_use") | _SHAPE,
     "evaporation": _under(PHYSICS, "evapmethod", "storage_heat", "ehc_surface_coupling")
     | _under(LAYERS, "nlayer")
     | _facets("state_limit", "wet_threshold"),

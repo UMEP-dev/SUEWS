@@ -37,6 +37,7 @@ from supy.data_model.validation.provisions import (
     Edge,
     Route,
     derived_condition,
+    required_condition,
     routes_to,
 )
 from supy.data_model.validation.read_conditions import (
@@ -74,7 +75,7 @@ def resolve(names: Iterable[str], query: str) -> str:
             f"{query}: "
             + (
                 ", ".join(matches)
-                or f"unknown name, near {get_close_matches(query, sorted(names), cutoff=0.05)}"
+                or f"unknown name, near {get_close_matches(query, sorted(names), cutoff=0.45)}"
             )
         )
     return matches[0]
@@ -99,6 +100,8 @@ def edge_info(edge: Edge) -> dict:
         "when": when(edge.condition),
         "declared": edge.declared,
     }
+    if edge.target.endswith("@fallback"):
+        info["only when missing"] = edge.target.partition("@")[0]
     if edge.affects is not None:
         info["affects"] = edge.affects
     if edge.kind == "value" and edge.target in PROCESSES:
@@ -187,6 +190,7 @@ def path_answer(
         if start in PROCESSES
         else field(graph, start)
     )
+    end = end.removeprefix("process:")
     target = end if end in PROCESSES else output(graph, end)
     routes, cuts = routes_to(graph, source, target, max_links=links, max_steps=steps, limit=limit)
     result = {"source": source, "target": target, "cut": bool(cuts)}
@@ -205,7 +209,18 @@ def path_answer(
                     + (" (candidate only)" if r.unnarrowed else "")
                     for r in routes
                 ]
-        return dict(result, status=status, route=receipt(route))
+        example = receipt(route)
+        example["when (for this route only)"] = example.pop("when")
+        example["other first recipients found"] = len(routes) - 1
+        example["other parallel links on this chain (before gates)"] = sum(
+            sum(
+                e.transfer is not None and e.target == hop.target and e != hop
+                for e in graph.provides_to(hop.source)
+            )
+            for hop in route.path
+            if hop.transfer
+        )
+        return dict(result, status=status, route=example)
     unknown = cuts or (source not in PROCESSES and not uses(graph, source))
     return dict(result, status="unknown" if unknown else "no declared route")
 
@@ -257,10 +272,12 @@ def switch(graph: ActivationGraph, name: str, before: str, after: str) -> dict:
     return {
         "option": path,
         "links": changes(
-            (e.declared, e.transfer_condition) for e in graph.provisions.edges if e.transfer
+            (e.declared, e.transfer_condition)
+            for e in graph.provisions.edges
+            if e.transfer
         ),
         "has to be given": changes(
-            (p, graph.nodes[p].authored_condition) for p in graph.value_fields
+            (p, required_condition(graph, p)) for p in graph.value_fields
         ),
         "before": before,
         "after": after,
@@ -330,7 +347,9 @@ def config(graph: ActivationGraph, file: str) -> dict:
     for path in graph.value_fields:
         for place, raw, full in positions(data, path):
             read = graph.is_read(view, full)
-            if raw is None and graph.is_authored_required(view, full):
+            if raw is None and condition_at(
+                required_condition(graph, path), view, full
+            ):
                 groups["has to be given"].add(place)
             if read is None:
                 groups["unknown"].add(place)
@@ -365,7 +384,7 @@ def value(
     result = {
         "value": path,
         "read_when": when(read),
-        "has to be given": when(graph.nodes[path].authored_condition),
+        "has to be given": when(required_condition(graph, path)),
         "uses_when": when(taken) if taken else "unknown",
         "takes": [
             edge_info(e) for e in edges if e.kind != "demand" and e not in choices
@@ -397,7 +416,9 @@ def value(
             result["by the declarations"][p] = {
                 "given": raw is not None,
                 "read": reading,
-                "has to be given": graph.is_authored_required(view, full),
+                "has to be given": condition_at(
+                    required_condition(graph, path), view, full
+                ),
                 "use": "active"
                 if active
                 else inactive
@@ -406,7 +427,18 @@ def value(
                 "active_targets": [
                     e.target
                     for e in edges
-                    if e.kind != "demand" and condition_at(e.condition, view, full)
+                    if e.kind != "demand"
+                    and condition_at(e.condition, view, full)
+                    and not (
+                        e.target.endswith("@fallback")
+                        and any(
+                            given is not None
+                            and place.partition(".")[0] == p.partition(".")[0]
+                            for place, given, _ in positions(
+                                data, e.target.partition("@")[0]
+                            )
+                        )
+                    )
                 ],
             }
         routes = [
@@ -423,7 +455,9 @@ def value(
         result["by the declarations"] = {
             "setting": setting,
             "read": when(left),
-            "has to be given": when(with_option(graph.nodes[path].authored_condition, key, codes)),
+            "has to be given": when(
+                with_option(required_condition(graph, path), key, codes)
+            ),
             "use": when(residual) if residual else "unknown" if left else inactive,
         }
         routes = [r for r in routes if with_option(r.condition, key, codes)]

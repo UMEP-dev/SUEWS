@@ -187,18 +187,18 @@ import pytz
 import warnings
 
 
-def _conductance(response=None):
+def _conductance(response=None, *, printed=None):
     """A response factor changes the resistance and its own diagnostic."""
     scope = o.RS if response is None else only(*o.RS.patterns, "debug." + response)
     if response == "g_smd":
         scope = only(*o.SOIL_RS.patterns, "debug.x_exp")
-    return [
-        goes_into(
-            "surface_conductance",
-            when=any_surface_present("evetr", "dectr", "grass"),
-            outputs=scope,
+    vegetation = any_surface_present("evetr", "dectr", "grass")
+    entries = [goes_into("surface_conductance", when=vegetation, outputs=scope)]
+    if printed:
+        entries.append(
+            goes_into("input.configuration", when=vegetation, outputs=printed)
         )
-    ]
+    return entries
 
 
 class Conductance(DataModelBase):
@@ -365,7 +365,9 @@ class Conductance(DataModelBase):
         default=None,
         description="Conductance parameter related to soil moisture",
         json_schema_extra={
-            "provides_to": _conductance("g_smd"),
+            "provides_to": _conductance(
+                "g_smd", printed=only("debug.G_sm", "debug.dsp")
+            ),
             "unit": "m2 kg-1",
             "display_name": "Soil Moisture Response Parameter",
         },
@@ -383,7 +385,7 @@ class Conductance(DataModelBase):
         default=None,
         description="Lower soil moisture threshold for conductance response",
         json_schema_extra={
-            "provides_to": _conductance("g_smd"),
+            "provides_to": _conductance("g_smd", printed=only("debug.dsp")),
             "unit": "1",
             "display_name": "Lower Soil Moisture Threshold",
         },
@@ -392,7 +394,7 @@ class Conductance(DataModelBase):
         default=None,
         description="Parameter related to soil moisture dependence",
         json_schema_extra={
-            "provides_to": _conductance("g_smd"),
+            "provides_to": _conductance("g_smd", printed=only("debug.dsp")),
             "unit": "kg m-2",
             "display_name": "Soil Moisture Parameter",
         },
@@ -2098,7 +2100,9 @@ class SnowParams(DataModelBase):
         json_schema_extra={
             "unit": "mm K-1 h-1",
             "display_name": "Temperature Melt Factor",
-            "provides_to": [goes_into("snow", outputs=o.SNOW_MASS)],
+            "provides_to": [
+                goes_into("snow", outputs=only(*o.SNOW_MASS.patterns, "snow.frMelt_*"))
+            ],
         },
     )
     radiation_melt_factor: FlexibleRefValue(float) = Field(
@@ -6082,6 +6086,7 @@ class SiteProperties(DataModelBase):
                     "roughness",
                     when=read_when(is_in(ROUGHNESS_LENGTH_MOMENTUM, "fixed")),
                     outputs=only("SUEWS.z0m"),
+                    affects=("z0m", "z0m, zdm", "z0m, zzd"),
                 ),
                 # Stands in for a calculated length of zero, which only MacDonald gives,
                 # where buildings and trees cover the whole site.
@@ -6113,6 +6118,7 @@ class SiteProperties(DataModelBase):
                     "roughness",
                     when=read_when(is_in(ROUGHNESS_LENGTH_MOMENTUM, "fixed")),
                     outputs=only("SUEWS.zdm"),
+                    affects=("z0m, zdm", "z0m, zzd"),
                 ),
                 # Would stand in for a calculated height below zero, which no method gives.
                 demanded_for(

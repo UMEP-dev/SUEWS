@@ -73,7 +73,7 @@ def test_every_output_that_a_process_feeds_is_written():
         for target in process.outputs
         if target.startswith(OUTPUT_PREFIX)
     }
-    assert fed - written == set()
+    assert not fed - written, ("Check core/links_outputs.py", sorted(fed - written))
 
 
 def test_every_process_that_feeds_something_reaches_an_output():
@@ -88,7 +88,8 @@ def test_every_process_that_feeds_something_reaches_an_output():
         if name not in reaching and any(t.process in reaching for t in process.feeds)
     }:
         reaching |= more
-    assert set(PROCESSES) - reaching == set()
+    missing = set(PROCESSES) - reaching
+    assert not missing, ("Check feeds in core/links_<scheme>.py", sorted(missing))
 
 
 def test_the_names_are_plain_and_differ_from_the_fields():

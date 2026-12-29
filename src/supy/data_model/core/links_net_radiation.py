@@ -76,7 +76,7 @@ NET_RADIATION_LINKS = (
     ),
     *into(
         "storage_heat.ohm",
-        link("qn", outputs=o.QN_TREND).under(c.STATIC_GROUND_OHM),
+        link("qn", outputs=NONE).under(c.STATIC_GROUND_OHM),
         link("qn_surf", outputs=NONE).under(c.DYOHM_GROUND),
         link("qn_surf(BldgSurf)", outputs=NONE).under(c.BUILDING_DYOHM_ACTIVE),
     ),
@@ -138,9 +138,7 @@ NET_RADIATION_SPARTACUS_LINKS = (
         link(
             "qn", outputs=o.NET_FLUX, affects=("qn", "qn_snowfree"), key="net flux"
         ).under(c.SNOW_OFF),
-        link("qn", outputs=o.QN, affects=("qn", "qn_snowfree"), key="qn").under(
-            c.SNOW_ON
-        ),
+        link("qn", outputs=o.QN, affects=("qn",), key="qn").under(c.SNOW_ON),
         link("kup, lup", outputs=o.OUTGOING, affects=()),
         link(QN_TILES, affects=TILES, outputs=o.SURFACE_QN_FACETS, key=FACET_KEY).under(
             c.EHC

@@ -230,11 +230,20 @@ INPUT_FORCING_LINKS = (
         link("U", outputs=o.WIND_PROFILE, key="wind profile").under(
             c.CANOPY_POSSIBLE, c.AFTER_CANOPY
         ),
-        link("U", outputs=o.WIND, key="wind").under(
-            c.STANDARD_OR_VARIABLE_PROFILE, c.AFTER_OPEN
-        ),
+        link(
+            "U",
+            outputs=o.WIND,
+            affects=(
+                "U_hbh",
+                "U10_ms, T2_C",
+                "z_array, dataout_line_u_rsl, dataout_line_t_rsl",
+            ),
+            key="wind",
+        ).under(c.STANDARD_OR_VARIABLE_PROFILE, c.AFTER_OPEN),
         link("Temp_C, av_density", outputs=o.AIR_PROFILE).under(timing=c.AFTER),
-        link("RH, pressure, lv_J_kg", outputs=o.HUMIDITY).under(timing=c.AFTER),
+        link("RH, pressure, lv_J_kg", outputs=o.HUMIDITY, affects=()).under(
+            timing=c.AFTER
+        ),
         link("av_cp", outputs=o.TEMPERATURE).under(timing=c.AFTER),
     ),
     *into(
@@ -358,9 +367,7 @@ LOCAL_TIME_LINKS = (
     ).under(SEASONAL_GROUND, Timing(during="valid thermal column")),
     *into(
         "storage_heat.ohm",
-        link("dt_since_start", outputs=o.QN_TREND, key="qn trend").under(
-            c.STATIC_GROUND_OHM
-        ),
+        link("dt_since_start", outputs=NONE, key="qn trend").under(c.STATIC_GROUND_OHM),
         link("dt_since_start", outputs=NONE, key="internal").under(c.DYOHM_GROUND),
     ),
     *into(

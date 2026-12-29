@@ -334,7 +334,7 @@ EVAPORATION_LINKS = (
             c.WET_OPEN_WATER_SCHEME, c.NEXT_MIXED_LAYER
         ),
     ),
-    goes_into("roughness_sublayer", "QE", outputs=o.HUMIDITY).under(
+    goes_into("roughness_sublayer", "QE", outputs=o.HUMIDITY, affects=()).under(
         timing=Timing(c.AFTER_THE_PASSES, during="exposed surface")
     ),
     goes_into("snow", "ev_snowfree", outputs=o.SNOW_STORAGE).under(c.LAND, c.EXPOSED),
@@ -461,6 +461,13 @@ EXCHANGED_SOIL = "Vegetation soil stores after lateral exchange"
 SOIL_AFTER = "soil_store_surf after lateral exchange"
 
 SOIL_MOISTURE_LINKS = (
+    goes_into(
+        "soil_moisture",
+        "soil_store_surf snapshot",
+        step=1,
+        outputs=only("debug.ss_*_prev"),
+        affects=(),
+    ),
     goes_into("storage_heat.ohm", "soil_store_surf", outputs=o.OHM).under(
         both(c.SNOW_OFF, OHM_SOIL_PAIR), c.PREV_WARMUP
     ),

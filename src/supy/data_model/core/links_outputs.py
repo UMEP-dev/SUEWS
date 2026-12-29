@@ -294,12 +294,12 @@ EHC_GROUND_QS = only(
     "SUEWS.QS", *GROUND_QS.patterns, *by_surface("EHC.QS", buildings=False)
 )
 EHC_QS = only(*QS_ALL.patterns, *by_surface("EHC.QS"))
-STORAGE_HEAT_OUTPUTS = owned(*EHC_QS.patterns, *FACET_QS.patterns)
+STORAGE_HEAT_OUTPUTS = owned("debug.dqndt", *EHC_QS.patterns, *FACET_QS.patterns)
 
 # storage_heat.ohm
 QN_TREND = only("debug.dqndt")
 OHM = only(*columns("DailyState", "a1 a2 a3"))
-STORAGE_HEAT_OHM_OUTPUTS = owned(*OHM.patterns, "debug.dqndt")
+STORAGE_HEAT_OHM_OUTPUTS = owned(*OHM.patterns)
 
 # storage_heat.ohm.dynamic
 OHM_BUILDING = only("DailyState.a?_bldg")
@@ -552,7 +552,14 @@ WALL_AREA = only("SPARTACUS.sfr_Wall_*")
 FACET_AREA = only(*WALL_AREA.patterns, "SPARTACUS.sfr_Roof_*")
 SOIL_EXCHANGE = only(*LAND_SMD.patterns, *SOIL_RUNOFF.patterns, "debug.vsmd")
 FACET_DEFICIT = only(*BUILDING_SOIL.patterns, *BUILDING_SMD.patterns)
-SNOW_MASS = only(*(p for p in SNOW_BUDGET.patterns if "Alb" not in p))
+# MeltHeat reads the pack and retained water before SnowCalc changes them.
+SNOW_MASS = only(
+    *(
+        p
+        for p in SNOW_BUDGET.patterns
+        if "Alb" not in p and p not in {"snow.frMelt_*", "snow.Qa_*", "SUEWS.QMRain"}
+    )
+)
 PROFILE_SHAPE = only(*WIND_PROFILE.patterns, "RSL.z0_RSL")
 CANOPY_PROFILE = only(*WIND_PROFILE.patterns, *CANOPY_STABILITY.patterns)
 FRONTAL_AREA = only("debug.FAI*", "SUEWS.z0m")
@@ -580,10 +587,23 @@ def frontal_area(element):
     return only(f"debug.FAI{element}_use", "debug.FAI", "SUEWS.z0m")
 
 
-def snow_cover(surface):
+def snow_cover(surface, *extra):
+    """Select the snow balance and any earlier MeltHeat columns for this cover."""
     tile = SURFACE[surface]
     removal = (f"SUEWS.SnowR{tile}",) if surface in ("paved", "bldgs") else ()
+    # Impervious evaporation shortfall is drawn from the pervious snowpacks.
+    depleted = (
+        tuple(
+            f"snow.{name}_{cover}"
+            for name in ("Sd", "SWE", "fr", "MwStore")
+            for cover in ("EveTr", "DecTr", "Grass", "BSoil")
+        )
+        if removal
+        else ()
+    )
     return only(
+        *(p.replace("*", tile) for p in extra),
+        *depleted,
         *removal,
         *(
             p.replace("*", tile)
@@ -603,6 +623,18 @@ def evaporation(surface, *, resistance=True):
     names = "ev0 QE0 ev QE" + (" RSS" if resistance else "")
     return only(
         *EVAP.patterns, *(f"debug.{name}_{SURFACE[surface]}" for name in names.split())
+    )
+
+
+def redistributed(surface):
+    """Drainage left after infiltration can wet every other cover."""
+    tile = SURFACE[surface]
+    return only(
+        *(
+            p
+            for p in RATE_BALANCE.patterns
+            if p not in {f"SUEWS.St{tile}", f"debug.st_{tile}_next", "SUEWS.ROImp"}
+        )
     )
 
 

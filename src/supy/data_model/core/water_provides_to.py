@@ -131,6 +131,12 @@ def _area(surface: str) -> Entries:
     """
     # The model loops over the surfaces of the land and skips those without an area.
     land = any_surface_present(*NON_WATER_SURFACES)
+    wetness, soil = o.RATE_BALANCE, o.SOIL_EXCHANGE
+    if surface == "bldgs":
+        # With facet hydrology cal_building_facet_aggregate also divides
+        # both initial stores by the building area before the snapshot.
+        wetness = only(*wetness.patterns, "debug.st_Bldgs_prev")
+        soil = only(*soil.patterns, "debug.ss_Bldgs_prev")
     entries = [
         # Every surface has a share in the balance of the grid cell.
         goes_into("net_radiation.narp", outputs=NONE),
@@ -140,12 +146,12 @@ def _area(surface: str) -> Entries:
         goes_into("storage_heat.ehc"),
         goes_into("storage_heat.ehc.implicit"),
         goes_into("energy_balance"),
-        goes_into("evaporation", outputs=o.evaporation(surface)),
-        goes_into("surface_water", outputs=o.RATE_BALANCE),
+        goes_into("evaporation", outputs=o.EVAP),
+        goes_into("surface_water", outputs=wetness),
         # The means of the land divide by its area, one less that of water.
         goes_into("drainage", when=land, outputs=o.drain(surface)),
-        goes_into("soil_moisture", outputs=o.SOIL_EXCHANGE),
-        goes_into("snow", outputs=o.snow_cover(surface)),
+        goes_into("soil_moisture", outputs=soil),
+        goes_into("snow", outputs=o.snow_cover(surface, "SUEWS.QMRain")),
         # The buildings and trees through the area they cover, the others through
         # the roughness of the ground.
         goes_into("roughness", outputs=o.roughness_area(surface)),
@@ -153,6 +159,7 @@ def _area(surface: str) -> Entries:
     if surface in _PLANTS:
         entries += [
             goes_into("water_use"),
+            goes_into("leaf_area", outputs=only("SUEWS.LAI"), affects=()),
             goes_into("lumps", outputs=o.PHENOLOGY),
             goes_into("surface_conductance", outputs=o.LAI_RS),
             # Two of the methods take the share of the plants (``cal_z0V``).
@@ -182,6 +189,35 @@ def _area(surface: str) -> Entries:
     return entries
 
 
+def _soil_water(surface):
+    """Infiltration precedes redistribution. SnowCalc sends the excess to runoff."""
+    return [
+        goes_into(
+            "surface_water",
+            when=read_when([_PRESENT, _NO_SNOW]),
+            outputs=o.redistributed(surface),
+        ),
+        goes_into(
+            "snow",
+            when=read_when(_PRESENT),
+            outputs=NONE,
+            affects=(
+                "soil_store_surf",
+                "soil_store_surf at step start",
+                "soil_store_surf under vegetation",
+                "Previous pervious soil store",
+                "Vegetation surface and soil stores after SnowCalc",
+                "runoff_snowfree, runoffPipes",
+                "runoff_tot",
+                "ev_tot, qe_tot",
+                "surf_chang_tot",
+                "Snow contribution to QE",
+                "qm, qm_freeze, qm_rain, qe",
+            ),
+        ),
+    ]
+
+
 def _soil(surface: str) -> dict[str, Entries]:
     """Return what the soil below a land *surface* provides to, by field."""
     exchange = goes_into(
@@ -194,8 +230,7 @@ def _soil(surface: str) -> dict[str, Entries]:
     if surface in _PERVIOUS:
         present = read_when(_PRESENT)
         capacity += [
-            goes_into("surface_water", when=present, outputs=o.wetness(surface)),
-            goes_into("snow", when=present, outputs=o.snow_cover(surface)),
+            *_soil_water(surface),
             goes_into("storage_heat.ohm", when=present, outputs=o.OHM),
         ]
     if surface in _PLANTS:
@@ -347,7 +382,7 @@ def water_body_entries(*, printed: bool = False) -> Entries:
     )
     entries = [
         balance,
-        goes_into("snow", when=present, outputs=o.snow_cover("water")),
+        goes_into("snow", when=present, outputs=NONE),
     ]
     if printed:
         return [
@@ -474,15 +509,24 @@ def starting_water_entries(surface: str) -> dict[str, Entries]:
     if surface == "water":
         # A deep water body mixes heat over its depth (``ehc_seb_linearisation``).
         state.append(goes_into("storage_heat.ehc.implicit", when=read_when(_SPARTACUS)))
-        return {"state": [*state, asked_for], "soilstore": [asked_for]}
+        return {
+            "state": [*state, asked_for],
+            "soilstore": [
+                asked_for,
+                goes_into(
+                    "soil_moisture",
+                    outputs=only("debug.ss_Water_prev", "debug.ss_Water_next"),
+                    affects=("soil_store_surf snapshot",),
+                ),
+            ],
+        }
     state.append(goes_into("drainage", when=own, outputs=o.drain(surface)))
 
     soil = [_deficit(surface, initial=True)]
     if surface in _PERVIOUS:
         present = read_when(_PRESENT)
         soil += [
-            goes_into("surface_water", when=present, outputs=o.wetness(surface)),
-            goes_into("snow", when=present, outputs=o.snow_cover(surface)),
+            *_soil_water(surface),
             goes_into("storage_heat.ohm", when=present, outputs=o.OHM),
         ]
     if surface in _PLANTS:

@@ -67,7 +67,17 @@ def test_diagnosed_temperature_reaches_daily_weather_next_step():
         for r in graph.output_routes(path, max_links=2)
         if r.process == "daily_weather"
     ]
-    assert any(r.timing[0][1] == AFTER_THE_PASSES for r in routes)
+    # DailyState reads the saved temperature. The current after-pass
+    # diagnosis only supplies local air for CO2 and conductance.
+    assert routes
+    assert all(r.timing[0][:2] == (1, SAME_PASS) for r in routes)
+    assert all(r.path[-2].transfer.step == 1 for r in routes)
+    assert any(
+        r.process == "daily_weather"
+        and r.timing[0][1] == AFTER_THE_PASSES
+        and r.delay_steps == 2
+        for r in graph.output_routes(path, max_links=2, max_steps=2)
+    )
     assert all(r.delay_steps == 1 for r in routes)
     assert not any(
         r.process == "daily_weather"

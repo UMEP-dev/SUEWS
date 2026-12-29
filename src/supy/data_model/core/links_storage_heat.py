@@ -62,6 +62,9 @@ STORAGE_HEAT_LINKS = (
 )
 
 STORAGE_HEAT_OHM_LINKS = (
+    goes_into("storage_heat", "dqndt", outputs=o.QN_TREND, affects=()).under(
+        c.STATIC_GROUND_OHM
+    ),
     *into(
         "storage_heat",
         link("qs", outputs=o.QS, key="qs").under(

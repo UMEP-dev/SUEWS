@@ -101,6 +101,7 @@ TAKEN = {
     "beers": _cover("alb", "emis", on=("paved", "bldgs")),
     "bulk_albedo": _cover("alb", on=BARE) | _start("alb_id", on=PLANTS),
     "energy_balance": _start("tsfc"),
+    "storage_heat": {STATES + "dqndt"},
     "storage_heat.ohm": _cover(*OHM_COEF, "ohm_threshold_summer_winter")
     | _cover("ohm_threshold_wet_dry", on=(*PLANTS, "bsoil"))
     | _weather("temp_5day_mean"),
@@ -142,7 +143,6 @@ ONLY_ASKED_FOR = (
     | {
         STATES + name
         for name in (
-            "dqndt",
             "dqnsdt",
             "lenday_id",
             "qn_av",

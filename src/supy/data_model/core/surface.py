@@ -423,7 +423,7 @@ def building_radiation_provides_to() -> dict[str, list[dict]]:
             goes_into(
                 "net_radiation.spartacus", when=covered_ground("bldgs"), outputs=o.SW
             ),
-            beers_entry(o.BEERS_REFLECTION),
+            beers_entry(only(*o.BEERS_REFLECTION.patterns, "BEERS.Kdown2d")),
             goes_into("bulk_albedo", when=surface_present()),
             demanded_for("input.configuration"),
         ],
@@ -2472,7 +2472,17 @@ def _building_shape_provides_to(
         ),
         goes_into("energy_balance", when=read_when([_EHC, _SPARTACUS, _BUILDINGS])),
         goes_into("surface_water.facets", when=read_when(_BUILDINGS)),
-        _IN_SOIL_MOISTURE,
+        goes_into(
+            "surface_water",
+            when=_FACET_HYDROLOGY,
+            outputs=only("debug.st_Bldgs_prev"),
+            affects=(),
+        ),
+        goes_into(
+            "soil_moisture",
+            when=_FACET_HYDROLOGY,
+            outputs=only(*o.FACET_DEFICIT.patterns, "debug.ss_Bldgs_prev"),
+        ),
         _DEMANDED_FOR_LAYERS,
     ]
 

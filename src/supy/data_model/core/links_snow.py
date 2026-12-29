@@ -16,6 +16,15 @@ PREVIOUS_SOIL = "Previous pervious soil store"
 PREVIOUS_STATE = "Previous land surface store"
 
 SNOW_LINKS = (
+    goes_into(
+        "snow",
+        "SnowPack, SnowWater, SnowFrac",
+        step=1,
+        outputs=only(
+            "snow.frMelt_*", "snow.Qa_*", "SUEWS.QMRain", *o.SNOW_ALBEDO.patterns
+        ),
+        affects=("SnowAlb", "qm, qm_freeze, qm_rain, qe"),
+    ),
     goes_into("surface_water", c.WATER_WETNESS, outputs=o.PREV_WATER).under(
         c.WATER_BODY, c.PREV
     ),
@@ -72,7 +81,7 @@ SNOW_LINKS = (
         link("ev_tot, qe_tot", outputs=o.EVAP),
     ),
     goes_into(
-        "roughness_sublayer", "Snow contribution to QE", outputs=o.HUMIDITY
+        "roughness_sublayer", "Snow contribution to QE", outputs=o.HUMIDITY, affects=()
     ).under(timing=c.AFTER),
     *into(
         "soil_moisture",

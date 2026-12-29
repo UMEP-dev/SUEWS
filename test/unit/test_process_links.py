@@ -234,6 +234,12 @@ def test_evidence(links):
         for side in ("written_at", "read_at"):
             assert entry[side], edge.declared
             for anchor in entry[side]:
+                assert anchor["statement"].strip().upper() not in {
+                    "END IF",
+                    "ENDIF",
+                    "RETURN",
+                    "ELSE",
+                }
                 text = _routines(anchor["path"])[anchor["routine"]]
                 assert "\n" + anchor["statement"] + "\n" in text, (
                     edge.declared,
@@ -340,3 +346,130 @@ def test_wetness_before_either_water_balance(links):
             ("surface_water", 1),
         }
         assert all(f"output.debug.st_{surface}_next" not in e.outputs for e in previous)
+
+
+def test_configuration_columns_have_explicit_values():
+    graph = compile_activation_graph()
+    named = {
+        output
+        for edge in graph.comes_from("input.configuration")
+        if edge.kind == "value" and edge.narrowed
+        for output in edge.outputs
+    }
+    assert named == set(PROCESSES["input.configuration"].outputs)
+
+
+def test_final_stores_reach_the_matching_next_snapshot():
+    graph = compile_activation_graph()
+    for owner in ("surface_water", "soil_moisture"):
+        previous = {a for a in PROCESSES[owner].outputs if a.endswith("_prev")}
+        assert previous
+        for edge in graph.comes_from(owner):
+            if edge.kind != "value" or not edge.narrowed:
+                continue
+            expected = {a[:-5] + "_prev" for a in edge.outputs if a.endswith("_next")}
+            if not expected:
+                continue
+            copied = {
+                a
+                for r in graph.output_routes(edge.source)
+                if r.delay_steps == 1 and r.process == owner and r.path[0] == edge
+                for a in r.outputs
+                if a in previous
+            }
+            assert copied == expected, edge.source
+
+
+def test_soil_deficit_routes_drainage_to_other_covers():
+    graph = compile_activation_graph()
+    for surface in ("grass", "evetr", "dectr", "bsoil"):
+        for path in (
+            f"sites.*.properties.land_cover.{surface}.soil_store_capacity",
+            f"sites.*.initial_states.{surface}.soilstore",
+        ):
+            uses = {e.target: e for e in graph.provides_to(path) if e.kind == "value"}
+            assert uses["snow"].narrowed and not uses["snow"].outputs
+            assert "SnowAlb" not in uses["snow"].affects
+            wet = uses["surface_water"]
+            assert "output.SUEWS.StWater" in wet.outputs
+            assert "output.SUEWS.StPaved" in wet.outputs
+            assert f"output.SUEWS.St{surface}".lower() not in {
+                a.lower() for a in wet.outputs
+            }
+            assert all(
+                any(a.paths == ("model.physics.snow_use",) for a in way)
+                for way in wet.condition
+            )
+
+
+def test_snow_clearing_and_melt_read_the_saved_pack():
+    graph = compile_activation_graph()
+    for day in ("working_day", "holiday"):
+        path = f"sites.*.properties.snow.snow_profile_24hr.{day}"
+        routes = [r for r in graph.output_routes(path) if r.process == "snow"]
+        assert any(
+            "output.snow.SnowAlb" in r.outputs and r.delay_steps == 1 for r in routes
+        )
+        assert all(
+            "output.snow.SnowAlb" not in r.outputs for r in routes if not r.delay_steps
+        )
+        for column in ("output.SUEWS.QMRain", "output.snow.frMelt_Paved"):
+            assert {r.delay_steps for r in routes if column in r.outputs} == {1}
+
+
+def test_starting_water_and_heat_are_copied():
+    graph = compile_activation_graph()
+    for name, columns in {
+        "water.soilstore": {"ss_Water_prev", "ss_Water_next"},
+        "dqndt": {"dqndt"},
+    }.items():
+        direct = graph.output_routes(f"sites.*.initial_states.{name}", max_links=0)
+        assert {f"output.debug.{col}" for col in columns} <= {
+            out for route in direct for out in route.outputs
+        }
+
+
+def test_humidity_and_wind_alone_cannot_set_the_air_temperature(links):
+    for edge in links:
+        if edge.target != "roughness_sublayer":
+            continue
+        if "output.SUEWS.Q2" in edge.outputs and "output.SUEWS.T2" not in edge.outputs:
+            assert edge.affects == (), edge.declared
+        if edge.source == "input.forcing" and "output.SUEWS.U10" in edge.outputs:
+            assert ("output.SUEWS.T2" in edge.outputs) == (edge.affects is None)
+
+
+def test_area_does_not_set_unlimited_evaporation_or_roughness_indices():
+    graph = compile_activation_graph()
+    for field in graph.value_fields:
+        if field.endswith(".sfr"):
+            for edge in graph.provides_to(field):
+                if edge.target == "evaporation" and edge.kind == "value":
+                    assert not any(
+                        col.startswith((
+                            "output.debug.ev0_",
+                            "output.debug.QE0_",
+                            "output.debug.RSS_",
+                        ))
+                        for col in edge.outputs
+                    )
+    for field in ("z0m_in", "zdm_in"):
+        for route in graph.output_routes("sites.*.properties." + field):
+            assert not {"output.RSL.FAI", "output.RSL.PAI"}.intersection(route.outputs)
+
+
+def test_area_and_reflected_shortwave_at_the_first_step():
+    graph = compile_activation_graph()
+    for name, columns in {
+        "land_cover.bldgs.alb": {"BEERS.Kdown2d"},
+        "land_cover.bldgs.sfr": {"debug.st_Bldgs_prev", "debug.ss_Bldgs_prev"},
+        "vertical_layers.building_frac": {"debug.st_Bldgs_prev", "debug.ss_Bldgs_prev"},
+        **{
+            f"land_cover.{plant}.sfr": {"SUEWS.LAI"}
+            for plant in ("grass", "dectr", "evetr")
+        },
+    }.items():
+        routes = graph.output_routes(f"sites.*.properties.{name}", max_links=0)
+        assert {"output." + col for col in columns} <= {
+            out for route in routes for out in route.outputs
+        }, name

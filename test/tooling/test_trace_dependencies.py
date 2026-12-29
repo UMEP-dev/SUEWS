@@ -42,6 +42,7 @@ def test_paved_sample(ask):
     assert "by the declarations" in groups["scope"]
     assert path not in groups["given_not_read"] + groups["use_unknown"]
     assert groups["given_not_read"] and groups["read_not_given"]
+    assert "model.physics.frontal_area_index" in groups["use_unknown"]
     assert "has no effect" not in json.dumps(groups)
 
 
@@ -329,3 +330,28 @@ def test_omitted_container(ask, tmp_path, missing):
     assert place.endswith(missing)
     assert answer["by the declarations"][place]["read"] is True
     assert place in ask("config", str(file))["read_not_given"]
+
+
+def test_path_condition_is_local_to_one_witness(ask):
+    row = ask("path", "process:roughness_sublayer", "process:daily_weather")["route"]
+    assert "basic" in row["when (for this route only)"]
+    assert row["delay_steps"] == 1
+    assert row["other parallel links on this chain (before gates)"] > 0
+
+
+def test_switch_includes_configuration_demands(ask):
+    started = ask("switch", "storage_heat", "ohm", "dyohm")["has to be given"]["start"]
+    assert "sites.*.properties.lambda_c" in started
+    assert any(".thermal_layers." in p for p in started)
+
+
+def test_supplied_albedo_skips_the_fallback(ask):
+    answer = ask("value", "grass.alb_max", "--config", SAMPLE)
+    target = "sites.*.initial_states.grass.alb_id@fallback"
+    assert any(
+        e["target"] == target and "only when missing" in e for e in answer["takes"]
+    )
+    assert all(
+        target not in row["active_targets"]
+        for row in answer["by the declarations"].values()
+    )

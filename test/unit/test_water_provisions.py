@@ -93,13 +93,14 @@ TAKEN = {
         "saturated_hydraulic_conductivity",
         on=LAND,
     )
-    | _start("soilstore", on=LAND),
+    | _start("soilstore", on=SURFACES),
     "soil_moisture.observed": _area(LAND)
     | _cover("soil_store_capacity", "soil_depth", "soil_field_capacity", on=LAND),
     "snow": EVERY_AREA | SOIL_STORE | _start("state", on=SURFACES) | WATER_BODY,
     "roughness": EVERY_AREA,
     "roughness_length_heat": _area(PLANTS),
     "beers": _area(["paved", "bldgs"]),
+    "leaf_area": _area(PLANTS),
     "lumps": _area(PLANTS),
     "surface_conductance": _area(PLANTS),
     "biogenic_co2": _area(PERVIOUS),

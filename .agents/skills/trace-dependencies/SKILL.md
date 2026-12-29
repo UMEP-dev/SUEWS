@@ -52,19 +52,19 @@ A field can name checked outputs with outputs=only(...) or NONE. Without
 a scope, even the first receipt lists candidates. A demand can coexist
 with a value printed by the same process. A path prefers the earliest step, then fewest links, then direct inputs
 before starting values. For a value to an output read each first recipient's
-line, then the first route in detail. A witness cannot establish the main effect.
+line, then the first route in detail. Its condition applies to that route alone.
 Read arrival_step as cumulative delay. A pass is one trip
 through the surface-temperature iteration. A reader whose phase has
 passed can take a saved result next step. Setup and run start never repeat.
 A cut leaves absence unknown. Raise the named limit among `--links 4`, `--steps 2` or
 `--limit 4000` (receipts and pairs of condition alternatives joined at
-transfers) as needed. Conditions cannot settle run-time gates.
+transfers) as needed. Internal delays and run-time gates can remain unknown.
 
 Try the new settings in a copy. Check each site and missing block in
 `config` and `value --config`. A single option leaves other
 conditions open. Config lists unread inputs and omissions by the declarations
 after conversion. A switch compares reads, uses, process runs and what has
-to be given (authored_when). Inspect conditional changes and link gates
+to be given (authored_when and demands). Inspect conditional changes and link gates
 (count in text, list in JSON). Defaults can supply omissions. Missing
 requirements in the graph cannot establish that omission will work.
 

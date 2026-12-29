@@ -99,7 +99,7 @@ one: write ``when`` on the entry of the field.
 3. In the producer's core/links_<scheme>.py add the link inside into(...),
    giving quantity, condition, timing and receiving outputs. Wire feeds.
 4. Record both statements in dev-ref/process-links.json. Run test/unit/
-   test_provides_to.py, test_process_links.py and test_graph_design.py.
+   test_processes.py, test_provides_to.py, test_process_links.py and test_graph_design.py.
 
 Following a temperature through two links
 -----------------------------------------
@@ -119,6 +119,8 @@ o.DAILY_TEMP uses the default time, the same pass. In core/links_outputs.py
 DAILY_TEMP selects Tmin, Tmax, Tmean and Tmean_5d from the receiver's
 DailyState columns. A field can use the same scope, for example
 goes_into("input.configuration", outputs=only("SUEWS.FlowCh")).
+Declare a starting value that is copied unchanged to an output on its field,
+under the schemes that retain it, with affects=() if it goes no further.
 An output column for a land cover with zero area does not count as changed.
 Use only("DailyState.{field}") to insert the field name in an output pattern.
 
@@ -129,13 +131,26 @@ to stop at this process.
 
 Omit outputs when the affected columns are unknown.
 
-In dev-ref/process-links.json look up
+For example, dev-ref/process-links.json records a grid trend as follows::
+
+    "storage_heat.ohm>storage_heat:dqndt": {
+        "quantity": "dqndt", "condition_text": null,
+        "notes": null, "unknown": null, "settled_by": "source",
+        "written_at": [{"path": "src/suews/src/suews_ctrl_driver.f95",
+                        "routine": "SUEWS_cal_Qs",
+                        "statement": "ohmState%qn_av, ohmState%dqndt, &"}],
+        "read_at": [{"path": "src/suews/src/suews_ctrl_driver.f95",
+                     "routine": "update_debug_info",
+                     "statement": "ohmState%dqndt]"}]
+    }
+
+For the air temperature look up
 roughness_sublayer_level>daily_weather:Tair#daily temp. Its written_at
 includes Tair = atmState%t2_C, and read_at includes
 Tmin_id = MIN(Tair, Tmin_id). Check the guards in suews_phys_dailystate.f95.
 From the repository root run python -m scripts.data_model.trace_dependencies
 source 'roughness_sublayer_level>daily_weather' for the declarations and
-evidence. Use path roughness_sublayer daily_weather for a route.
+evidence. Use path process:roughness_sublayer daily_weather for a route.
 """
 
 from __future__ import annotations

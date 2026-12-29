@@ -29,7 +29,7 @@ ANTHROPOGENIC_HEAT_LINKS = (
         link("qf", outputs=o.AIR_HEAT, key="air heat").under(c.IMPLICIT_FACETS),
     ),
     goes_into("lumps", "qf", at=FIRST_PASS, outputs=o.LUMPS),
-    goes_into("storage_heat.ohm", "qf", outputs=o.QN_TREND).under(
+    goes_into("storage_heat.ohm", "qf", outputs=NONE).under(
         both(c.scheme("ohm_inc_qf", "include"), c.STATIC_GROUND_OHM)
     ),
     *into(

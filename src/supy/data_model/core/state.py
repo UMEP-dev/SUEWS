@@ -1721,24 +1721,40 @@ def _facet_provides_to(stores, evaporation) -> dict:
             is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION),
         ]),
     )
-    wetness = goes_into(
-        "evaporation",
-        outputs=evaporation,
-        when=read_when([
-            is_in(STORAGE_HEAT, "ehc"),
-            is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION),
-            is_in(SNOW_USE, "disabled"),
-            gt(land_cover_sfr("bldgs"), 0.0),
-        ]),
-    )
+    reconciled = read_when([
+        is_in(STORAGE_HEAT, "ehc"),
+        is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION),
+        is_in(SNOW_USE, "disabled"),
+        gt(land_cover_sfr("bldgs"), 0.0),
+    ])
+    wetness = goes_into("evaporation", outputs=evaporation, when=reconciled)
     layers = goes_into(
         "surface_water.facets",
         outputs=stores,
         when=read_when(gt(land_cover_sfr("bldgs"), 0.0)),
     )
     return {
-        "soilstore": [layers, asked],
-        "state": [layers, wetness, asked],
+        "soilstore": [
+            layers,
+            asked,
+            goes_into(
+                "soil_moisture",
+                when=reconciled,
+                outputs=only("debug.ss_Bldgs_prev"),
+                affects=(),
+            ),
+        ],
+        "state": [
+            layers,
+            wetness,
+            asked,
+            goes_into(
+                "surface_water",
+                when=reconciled,
+                outputs=only("debug.st_Bldgs_prev"),
+                affects=(),
+            ),
+        ],
         **dict.fromkeys(
             _SNOW_STATES, nothing("roofs and walls hold no snow of their own")
         ),
@@ -1774,7 +1790,11 @@ def _snow_cover_provides_to(surface: str) -> list[dict]:
             ),
         ),
         *takers,
-        goes_into("snow", when=own_surface_present(), outputs=o.snow_cover(surface)),
+        goes_into(
+            "snow",
+            when=own_surface_present(),
+            outputs=o.snow_cover(surface, "SUEWS.QMRain"),
+        ),
         *_snow_state_provides_to(),
     ]
 
@@ -1811,7 +1831,16 @@ def _surface_state(display_name: str, surface: str) -> dict:
             "snowfrac": _snow_cover_provides_to(surface),
             "snowpack": [
                 # The first albedo counts the snow of all surfaces, whatever their area.
-                goes_into("snow", outputs=o.snow_cover(surface)),
+                goes_into(
+                    "snow",
+                    outputs=o.snow_cover(
+                        surface,
+                        "snow.frMelt_*",
+                        "snow.Qa_*",
+                        "SUEWS.QMRain",
+                        *o.SNOW_ALBEDO.patterns,
+                    ),
+                ),
                 *_snow_state_provides_to(),
             ],
             "icefrac": [
@@ -1825,7 +1854,7 @@ def _surface_state(display_name: str, surface: str) -> dict:
             ],
             "snowwater": [
                 # On a surface without an area it stays as it is and is printed.
-                goes_into("snow", outputs=o.snow_cover(surface)),
+                goes_into("snow", outputs=o.snow_cover(surface, "snow.frMelt_*")),
                 *_snow_state_provides_to(),
             ],
             "snowdens": [
@@ -2061,7 +2090,18 @@ class InitialStates(DataModelBase):
         description="Change in net radiation",
         json_schema_extra={
             "display_name": "Net Radiation change rate",
-            "provides_to": _REPLACED_AT_ONCE,
+            "provides_to": [
+                *_REPLACED_AT_ONCE,
+                goes_into(
+                    "storage_heat",
+                    # Full DyOHM updates the surface trends only (OHM).
+                    when=read_when(
+                        is_in(STORAGE_HEAT, "ehc", "observed", "dyohm", "stebbs")
+                    ),
+                    outputs=o.QN_TREND,
+                    affects=(),
+                ),
+            ],
             "internal_only": True,
         },
     )

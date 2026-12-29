@@ -77,6 +77,7 @@ __all__ = [
     "derived_condition",
     "find_route",
     "receiving_outputs",
+    "required_condition",
     "routes_to",
 ]
 
@@ -171,6 +172,12 @@ def _distances(graph, writer, target):
     The shortest and the earliest ways can differ. Relax both bounds
     independently, ignoring conditions and any delay due to phase order.
     """
+    # A writer can read back its own result on the next step. In that
+    # case a link into it need not itself name the final column.
+    retained = any(
+        edge.transfer and edge.source == writer and target in edge.outputs
+        for edge in graph.provisions.by_target.get(writer, ())
+    )
     distances = {writer: (0, 0)}
     pending = deque([writer])
     while pending:
@@ -178,9 +185,16 @@ def _distances(graph, writer, target):
         for edge in graph.provisions.by_target.get(process, ()):
             if not edge.transfer:
                 continue
-            if process == writer and target != writer and target not in edge.outputs:
-                continue
             links, delay = distances[process]
+            if process == writer and target != writer and target not in edge.outputs:
+                if not retained:
+                    continue
+                if (
+                    target.endswith("_prev")
+                    and target[:-5] + "_next" not in edge.outputs
+                ):
+                    continue
+                links, delay = 1, 1
             old = distances.get(edge.source)
             bound = (links + 1, delay + edge.transfer.step)
             if old:
@@ -203,6 +217,7 @@ class _Search:
     condition: Condition = ALWAYS
     distances: dict[str, tuple[int, int]] | None = None
     budget: int | None = None
+    target: str = ""
     cuts: dict[str, set[str]] = data_field(default_factory=dict)
     done: set[str] = data_field(default_factory=set)
     queue: list = data_field(default_factory=list)
@@ -216,6 +231,13 @@ class _Search:
             if route.process not in self.distances or _recipient(route) in self.done:
                 return
             remaining, delay = self.distances[route.process]
+            # A snapshot can only be reached later from a current balance.
+            if (
+                not remaining
+                and self.target.endswith("_prev")
+                and self.target not in route.outputs
+            ):
+                remaining, delay = 1, 1
             length = len(route.timing) + remaining
             if length > links:
                 self.cuts.setdefault(_recipient(route), set()).add("--links")
@@ -271,7 +293,7 @@ def routes_to(
     if writer not in PROCESSES or limit < 0:
         raise ValueError("Expected a process or output and non-negative search budget")
     search = _Search(
-        graph.provisions.runs[writer], _distances(graph, writer, target), limit
+        graph.provisions.runs[writer], _distances(graph, writer, target), limit, target
     )
     found = []
     candidates = {}
@@ -364,11 +386,24 @@ def output_routes(
                 ):
                     continue
             if link and (time := receipt_time(route.delay_steps, route.phase, link)):
+                outputs = edge.outputs
+                if (
+                    edge.target == route.process
+                    and outputs
+                    and all(col.endswith("_prev") for col in outputs)
+                ):
+                    # update_debug_info copies each final store into the
+                    # corresponding start column at the next step.
+                    outputs = tuple(
+                        col for col in outputs if col[:-5] + "_next" in route.outputs
+                    )
+                    if not outputs:
+                        continue
                 step, phase = time
                 query.push(
                     Route(
                         edge.target,
-                        edge.outputs,
+                        outputs,
                         route.condition,
                         (*route.path, edge),
                         step,
@@ -400,6 +435,15 @@ def _decided_by(condition: Condition, path: str) -> Condition:
     return _apart_from(
         tuple(way for way in condition if path in _sources_of((way,))), path
     )
+
+
+def required_condition(graph: ActivationGraph, path: str) -> Condition:
+    """Combine explicit presence rules and demands made by consumers."""
+    demands = (e for e in graph.provides_to(path) if e.kind == "demand")
+    return _or((
+        *graph.nodes[path].authored_condition,
+        *derived_condition(demands, path),
+    ))
 
 
 def derived_condition(edges: Iterable[Edge], path: str) -> Condition:

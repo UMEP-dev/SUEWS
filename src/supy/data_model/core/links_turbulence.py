@@ -143,18 +143,24 @@ ROUGHNESS_SUBLAYER_LINKS = (
         link("T2_C", outputs=NONE, key="unstable").under(
             TWO_METRE_LEVEL, c.PREV_AFTER_UNSTABLE
         ),
-        link("T2_C", outputs=NONE, key="current").under(
-            both(c.CO2_ENABLED, TWO_METRE_LEVEL), c.AFTER
-        ),
+        link(
+            "T2_C",
+            outputs=NONE,
+            affects=("Tair_local", "Tair_local for the second conductance call"),
+            key="current",
+        ).under(both(c.CO2_ENABLED, TWO_METRE_LEVEL), c.AFTER),
         link("T_half_bldg_C", outputs=NONE, key="same pass").under(
             HALF_BUILDING_LEVEL, c.PREV
         ),
         link("T_half_bldg_C", outputs=NONE, key="unstable").under(
             HALF_BUILDING_LEVEL, c.PREV_AFTER_UNSTABLE
         ),
-        link("T_half_bldg_C", outputs=NONE, key="current").under(
-            both(c.CO2_ENABLED, HALF_BUILDING_LEVEL), c.AFTER
-        ),
+        link(
+            "T_half_bldg_C",
+            outputs=NONE,
+            affects=("Tair_local", "Tair_local for the second conductance call"),
+            key="current",
+        ).under(both(c.CO2_ENABLED, HALF_BUILDING_LEVEL), c.AFTER),
     ),
     goes_into("stebbs", "U10_ms, T2_C", outputs=o.OUTDOOR).under(timing=c.PREV_RESTART),
     goes_into(

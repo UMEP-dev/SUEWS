@@ -256,6 +256,11 @@ class Comparison:
         """The entries of lists that are named; empty for a condition on numbers."""
         return tuple(dict.fromkeys((*_entries(self.left), *_entries(self.right))))
 
+    @staticmethod
+    def of(side: ast.expr, values: Mapping[str, Any]) -> Any:
+        """Return what one side comes to."""
+        return _worked_out(side, values)
+
     def judged(self, values: Mapping[str, Any]) -> dict[int, bool]:
         """Return whether the condition is met, by ``i``.
 
@@ -391,6 +396,23 @@ def _read(text: str) -> Comparison | Choice | Given | EachOf:
     return found or Comparison.read(text)
 
 
+#: How many sentences the plain words of a rule may have.
+_SENTENCES = 3
+#: What is no plain word: a name with ``_`` or a dot in it, a surface in short, code.
+_NO_WORD = re.compile(
+    r"\w+_\w*|[A-Za-z]\w*\.[A-Za-z]\w*|\b(?:sfr|bldgs|evetr|dectr|bsoil)\b|[\[\]`<>=]"
+)
+
+
+def _check_plain(text: str) -> None:
+    """Refuse a name from the file, or a sign, where plain words belong."""
+    if found := _NO_WORD.search(text):
+        raise ValueError(
+            f"{found[0]!r} is no plain word: say it as one would to somebody who has "
+            "never seen the file"
+        )
+
+
 @dataclass(frozen=True)
 class Rule:
     """One condition, and what to tell the user where it is not met.
@@ -447,8 +469,16 @@ class Rule:
         and ``PROFILE.holiday.144`` is one step. They are run as tests, and the rule
         has to be judged in both.
     skips : list of dict, optional
-        Examples in which ``when`` does not hold, so that the rule is not judged. A
-        rule that has a ``when`` and was confirmed on an issue needs one.
+        Examples in which the rule is not judged: ``when`` does not hold there, or the
+        run does not use the values. A rule that has a ``when`` and was confirmed on an
+        issue needs one.
+    words : str, optional
+        The rule for the person who asked for it, in at most three plain sentences,
+        with units and dates and without any name from the file. Rules that belong
+        together have the same words, and stand together on the review sheet. A rule
+        that was confirmed on an issue needs them.
+    not_when : list of str, optional
+        When the rule is not judged, in plain words, one entry for each reason.
     issue, sheet : int, optional
         The issue on which the rule was asked for, and the number of the review
         sheet that was confirmed there. The oldest rules have neither.
@@ -480,6 +510,8 @@ class Rule:
     when: str | None = field(default=None, kw_only=True)
     yardstick: Sequence[str] = field(default=(), kw_only=True)
     skips: Sequence[Mapping[str, Any]] = field(default=(), kw_only=True)
+    words: str | None = field(default=None, kw_only=True)
+    not_when: Sequence[str] = field(default=(), kw_only=True)
     issue: int | None = field(default=None, kw_only=True)
     sheet: int | None = field(default=None, kw_only=True)
 
@@ -498,12 +530,16 @@ class Rule:
             )
         if (self.issue is None) != (self.sheet is None):
             raise ValueError(f"rule {self.condition!r} needs both issue and sheet")
-        if self.issue and bool(self.when) != bool(self.skips):
+        if self.issue and self.when and not self.skips:
             raise ValueError(
                 f"rule {self.condition!r} needs an example outside its when"
-                if self.when
-                else f"rule {self.condition!r} has no when, so it skips nothing"
             )
+        if self.issue and not self.words:
+            raise ValueError(f"rule {self.condition!r} needs its words")
+        for text in (self.words or "", *self.not_when):
+            _check_plain(text)
+        if len(re.findall(r"[.!?](?=\s+[A-Z]|\s*$)", self.words or "")) > _SENTENCES:
+            raise ValueError(f"the words have more than {_SENTENCES} sentences")
         if unknown := [name for name in self.yardstick if name not in self.names]:
             raise ValueError(
                 f"rule {self.condition!r} does not name its yardstick {unknown[0]!r}"

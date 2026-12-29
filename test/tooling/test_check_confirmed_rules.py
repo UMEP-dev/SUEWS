@@ -31,6 +31,7 @@ def _block(**changed):
         "name": "on_trial",
         "issue": _ISSUE,
         "sheet": 1,
+        "words": "The height of the forcing data is above 10 m.",
         "condition": "z > 10",
         "message": "z ({z} m) is low: check it.",
         "gives": "doubt",
@@ -133,6 +134,58 @@ def test_later_sheet_takes_the_place_of_the_earlier_one():
     )
     assert _found([new], saved) == []
     assert _found([_block()], saved)
+
+
+def _two(sheet=1, **changed):
+    """Return two rules on one sheet."""
+    other = {"name": "other", "sheet": sheet, "condition": "z > 11"}
+    return [_block(sheet=sheet, **changed), _block(**other)]
+
+
+def test_all_rules_on_a_sheet_are_confirmed_together():
+    saved = _saved(_sheet(_two()), _reply())
+    assert _found(_two(), saved) == []
+    (said,) = _found(_two()[:1], saved)
+    assert said == "other: confirmed on sheet 1 of issue 9001, but not there"
+    (said,) = _found([_two()[0], _two()[1] | {"gives": "cannot run"}], saved)
+    assert said.startswith("other: not as confirmed")
+
+
+def test_parts_of_one_form_stand_beside_each_other():
+    other = _two(sheet=2)[1]
+    saved = _saved(
+        _sheet(_block()), _reply(), _sheet(other, minute=30), _reply(minute=40, sheet=2)
+    )
+    assert _found([_block(), other], saved) == []
+
+
+def test_rule_that_a_later_sheet_leaves_out_is_no_longer_confirmed():
+    new = _block(sheet=2, condition="z > 12")
+    saved = _saved(
+        _sheet(_two()), _reply(), _sheet(new, minute=30), _reply(minute=40, sheet=2)
+    )
+    assert _found([new], saved) == []
+    (said,) = _found([new, _two()[1]], saved)
+    assert said.startswith("other: nobody confirmed")
+
+
+def test_withdrawal_takes_out_one_rule_of_a_sheet():
+    first, other = _two()
+    gone = {"name": "", "withdraw": "on_trial", "issue": _ISSUE, "sheet": 2}
+    held = [
+        check.Confirmed(_ISSUE, 1, "a", first),
+        check.Confirmed(_ISSUE, 1, "a", other),
+        check.Confirmed(_ISSUE, 2, "b", gone),
+    ]
+    assert [one.name for one in check._that_stand(held)] == ["other", "on_trial"]
+
+
+def test_block_is_folded_away_and_is_read_all_the_same():
+    body = _sheet(_block())["body"]
+    assert body.index("<details>") < body.index("```yaml") < body.index("</details>")
+    twice = _comment(check.BOT, 10, body + "\n```yaml\n- name: x\n```\n")
+    found = _found([_block()], _saved(twice, _reply()))
+    assert any("holds its rules in one block" in said for said in found)
 
 
 def test_rule_that_was_deleted_or_repeated_shows():

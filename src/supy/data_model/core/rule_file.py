@@ -15,7 +15,8 @@ A file holds a list of rules, each a block of fixed entries and nothing else::
       - {z0m_in: 9, zdm_in: 8}
 
 ``when``, ``yardstick`` and ``skips`` may be added. ``issue`` and ``sheet`` say where
-the rule was confirmed; ``core.rule`` describes the other entries. Such a file is data:
+the rule was confirmed, and such a rule has its plain ``words`` and ``not_when`` too;
+``core.rule`` describes the entries. Such a file is data:
 it cannot hold code, and whatever else stands in it is refused rather than passed over.
 """
 
@@ -36,12 +37,26 @@ if TYPE_CHECKING:
 
 __all__ = ["RuleFileError", "fingerprint", "read_blocks", "read_rules", "write_block"]
 
-_TEXTS = ("name", "condition", "when", "message", "gives", "source")
+_TEXTS = ("name", "words", "condition", "when", "message", "gives", "source")
+#: Entries that hold a list of texts, and what the texts are.
+_LISTS = {"not_when": "texts", "yardstick": "names"}
 _NUMBERS = ("issue", "sheet")
 _EXAMPLES = ("passes", "fails", "skips")
 #: Every entry that a block may have, in the order in which it is written.
-ENTRIES = ("name", *_NUMBERS, *_TEXTS[1:3], "yardstick", *_TEXTS[3:], *_EXAMPLES)
-_OPTIONAL = {*_NUMBERS, "when", "yardstick", "skips"}
+ENTRIES = (
+    "name",
+    *_NUMBERS,
+    "words",
+    "not_when",
+    "condition",
+    "when",
+    "yardstick",
+    "message",
+    "gives",
+    "source",
+    *_EXAMPLES,
+)
+_OPTIONAL = {*_NUMBERS, *_LISTS, "words", "when", "skips"}
 _WIDTH = 80
 
 
@@ -158,9 +173,9 @@ def rule_of(block: Mapping[str, Any], where: str) -> Rule:
             fits, wanted = isinstance(value, str), "a text"
         elif entry in _NUMBERS:
             fits, wanted = type(value) is int and value > 0, "a number from 1"
-        elif entry == "yardstick":
+        elif entry in _LISTS:
             fits = isinstance(value, list) and all(isinstance(v, str) for v in value)
-            wanted = "a list of names"
+            wanted = f"a list of {_LISTS[entry]}"
         else:
             fits = isinstance(value, list) and all(isinstance(v, dict) for v in value)
             wanted = "a list of examples"

@@ -88,7 +88,7 @@ from .value_uses import (
 if TYPE_CHECKING:
     from pydantic.fields import FieldInfo
 
-    from ..core.rule import Choice, Rule
+    from ..core.rule import Choice, Comparison, Given, Rule
     from ..core.value_use import ValueUse
     from .expectations import BoundExpectation
     from .read_conditions import ActivationGraph
@@ -99,20 +99,26 @@ __all__ = [
     "Finding",
     "NotChecked",
     "Report",
+    "WhyNot",
+    "applied_to",
     "bind_rules",
     "check_config",
     "compile_rules",
+    "concerned",
     "counted",
     "describe_name",
     "example",
     "in_short",
+    "known_values",
     "narrowed_by",
     "needed_where",
     "own_limits",
     "rests_on",
-    "shown_values",
     "stopped_before",
     "try_examples",
+    "ways_of",
+    "why_not",
+    "without_value",
 ]
 
 _PHYSICS = "model.physics."
@@ -662,13 +668,17 @@ class Report:
     """What the check gives for one configuration.
 
     ``checked`` holds the fields that it covers, and ``judged`` the names of the
-    rules that applied here, whether they were met or not.
+    rules that applied here, whether they were met or not. ``applied`` holds the same
+    rules as they are bound: for one on each surface, or on several values, only the
+    parts that applied. ``failed`` holds those of them that were not met.
     """
 
     findings: tuple[Finding, ...]
     not_checked: tuple[NotChecked, ...] = ()
     checked: tuple[str, ...] = ()
     judged: tuple[str, ...] = ()
+    applied: tuple[BoundRule, ...] = ()
+    failed: tuple[BoundRule, ...] = ()
 
     @property
     def outcome(self) -> Literal["cannot run", "runs with doubts", "no problem found"]:
@@ -761,7 +771,8 @@ def check_config(
     findings += _alike([_of_value(values, fault) for fault in faults], values)
     findings += _of_lengths(values, graph.value_fields)
     at_fault = {fault.path for fault in faults}.union(in_blocks)
-    names_judged: dict[str, None] = {}
+    applied: list[BoundRule] = []
+    failed: list[BoundRule] = []
     holding_back: dict[str, None] = {}
     for rule in rules:
         places = list(values.places(rule.owner))
@@ -779,7 +790,9 @@ def check_config(
                 if judged.about is None:
                     holding_back.update(dict.fromkeys(judged.needs))
             elif judged is not None:
-                names_judged[rule.stated.name] = None
+                applied.append(rule)
+            if isinstance(judged, Finding):
+                failed.append(rule)
             # A rule on the settings of the file is the same for every site.
             if isinstance(judged, Finding) and judged not in findings:
                 findings.append(judged)
@@ -788,7 +801,9 @@ def check_config(
         tuple(findings),
         tuple(dict.fromkeys(not_checked)),
         _covered(graph, rules),
-        tuple(names_judged),
+        tuple(dict.fromkeys(rule.stated.name for rule in applied)),
+        tuple(applied),
+        tuple(failed),
     )
 
 
@@ -1566,6 +1581,9 @@ def try_examples(
         What a user gets for each example that fails.
     """
     problems = []
+    bounds = [
+        held for held in rules or compile_rules() if held.stated.name == rule.name
+    ]
     for changes in rule.passes:
         report = check_config(example(changes), rules)
         if rule.name in {found.rule for found in report.findings}:
@@ -1574,7 +1592,10 @@ def try_examples(
             problems.append(f"{changes} should pass, but the rule is not judged there")
     for changes in rule.skips:
         report = check_config(example(changes), rules)
-        if rule.name in {*report.judged, *(n.rule for n in report.not_checked)}:
+        parts = concerned(bounds, changes, report)
+        if applied_to(parts, report) or rule.name in {
+            n.rule for n in report.not_checked
+        }:
             problems.append(f"{changes} should be skipped, but the rule applies there")
     reports = [check_config(example(changes), rules) for changes in rule.fails]
     for changes, report in zip(rule.fails, reports, strict=True):
@@ -1582,6 +1603,102 @@ def try_examples(
             why = "met" if rule.name in report.judged else "not judged there"
             problems.append(f"{changes} should fail, but the rule is {why}")
     return problems, reports
+
+
+def concerned(
+    bounds: list[BoundRule], changes: Mapping[str, Any], report: Report
+) -> list[BoundRule]:
+    """Return the parts of one rule that an example is about.
+
+    A rule on each surface, or on several values, has a part for each. The example is
+    about those that it flags, or else those on a value that it gives; about all where
+    it gives none.
+    """
+    if len(bounds) == 1:
+        return bounds
+    failed = set(map(id, report.failed))
+    if flagged := [bound for bound in bounds if id(bound) in failed]:
+        return flagged
+    given = {
+        f"sites.{'' if name.startswith(f'{_STARTING}.') else 'properties.'}{name}"
+        for name in changes
+    }
+    # Without the brackets of a layer and the number of a step.
+    given = {re.sub(r"\[\w+\]|\.\d+$", "", path) for path in given}
+    for of_condition in (True, False):
+        own = [set(rests_on(b, of_condition=of_condition)) for b in bounds]
+        alike = set.intersection(*own)  # What every part looks at.
+        if found := [
+            bound
+            for bound, held in zip(bounds, own, strict=True)
+            if (held - alike) & given
+        ]:
+            return found
+    return bounds
+
+
+def applied_to(bounds: Iterable[BoundRule], report: Report) -> list[BoundRule]:
+    """Return those of *bounds* that a report has judged."""
+    judged = set(map(id, report.applied))
+    return [bound for bound in bounds if id(bound) in judged]
+
+
+@dataclass(frozen=True)
+class WhyNot:
+    """Why a rule does not apply to a configuration; the first reason that was found.
+
+    ``atoms`` are the tests on the run that do not hold, ``part`` the part of ``when``
+    that does not, ``missing`` the names of what is left out or cannot be used.
+    """
+
+    atoms: tuple[Atom, ...] = ()
+    part: Comparison | Given | None = None
+    missing: tuple[str, ...] = ()
+
+
+def why_not(document: Mapping[str, Any], rule: BoundRule) -> WhyNot:
+    """Say why a rule was not judged at the first site of a configuration."""
+    values = _values_of(document)
+    segments = _at(rule.owner, ["0"]).split(".")
+    if values._holds(rule.condition, segments)[0] is False:
+        ways = [
+            tuple(a for a in way if not _atom_holds(a, None, segments, values._look))
+            for way in rule.condition
+        ]
+        nearest = min(ways, key=len)
+        if len(nearest) == 1:  # Any one of these would do, such as each plant type.
+            nearest = tuple(dict.fromkeys(way[0] for way in ways if len(way) == 1))
+        return WhyNot(atoms=nearest)
+    given = {
+        name: _is_given(values, values._walk(_parse_path(_place(a, ["0"]))[0]))
+        for name, a in rule.given.items()
+    }
+    for part in rule.stated.when_given:
+        if not part.met(given):
+            return WhyNot(part=part)
+    known = known_values(document, rule)
+    for part in rule.stated.when_compared:
+        if known.keys() >= {*part.names} and not any(part.judged(known).values()):
+            return WhyNot(part=part)
+    return WhyNot(missing=tuple(name for name in rule.reads if name not in known))
+
+
+def _values_of(document: Mapping[str, Any]) -> _UsableValues:
+    graph = compile_activation_graph()
+    return _UsableValues(normalise_config(document).data, graph=graph)
+
+
+def known_values(document: Mapping[str, Any], rule: BoundRule) -> dict[str, Any]:
+    """Return the values of a rule at the first site, by name, where there are any."""
+    values = _values_of(document)
+    found = {name: _outcome(values, a, ["0"]) for name, a in rule.reads.items()}
+    return {
+        name: outcome.value
+        for name, outcome in found.items()
+        if outcome.state != "off"
+        and not outcome.blocked_by
+        and outcome.value is not None
+    }
 
 
 def _on_the_same_values(rule: BoundRule) -> list[Rule]:
@@ -1627,7 +1744,7 @@ def describe_name(rule: BoundRule, name: str) -> str:
     return f"{said}, in {unit}.{where}"
 
 
-def in_short(address: str) -> str:
+def in_short(address: str, *, unit: bool = True) -> str:
     """Say in a few words what a field is, with its unit.
 
     A field of one day says what its week or its two kinds of day are.
@@ -1646,8 +1763,10 @@ def in_short(address: str) -> str:
             said = first
             break
     said = re.sub(r"\s*\[[^\]]*\]$", "", said.rstrip("."))
-    unit = extra.get("unit")
-    return said if unit in {None, "1"} else f"{said}, in {unit}"
+    measure = extra.get("unit")
+    if not unit or measure in {None, "1"} or f" in {measure}" in said:
+        return said
+    return f"{said}, in {measure}"
 
 
 def own_limits(rule: BoundRule) -> str:
@@ -1708,11 +1827,10 @@ def needed_where(rule: BoundRule) -> str:
     return _ways_in_words(rule.condition)
 
 
-def _ways_in_words(condition: Condition) -> str:
-    """Write a condition out, without what another part of it says already."""
-    ways = []
-    for way in condition:
-        kept = [
+def ways_of(condition: Condition) -> list[tuple[Atom, ...]]:
+    """Return the ways to meet a condition, without what a part of each says already."""
+    return [
+        tuple(
             atom
             for place, atom in enumerate(way)
             if not any(
@@ -1721,8 +1839,14 @@ def _ways_in_words(condition: Condition) -> str:
                 for at, other in enumerate(way)
                 if at != place
             )
-        ]
-        ways.append(" and ".join(map(_in_words, kept)))
+        )
+        for way in condition
+    ]
+
+
+def _ways_in_words(condition: Condition) -> str:
+    """Write a condition out, with the names of the file."""
+    ways = [" and ".join(map(_in_words, way)) for way in ways_of(condition)]
     return "; or ".join(dict.fromkeys(ways))
 
 
@@ -1756,6 +1880,16 @@ def narrowed_by(rule: BoundRule) -> list[str]:
                 tuple(a for a in way if not implies(rest, ((a,),))) for way in here
             )
             lines.append(f"unless {_ways_in_words(only)}, {why} otherwise.")
+    lines += [
+        f"where {w}, because {n} has no value there." for n, w in without_value(rule)
+    ]
+    return list(dict.fromkeys(lines))
+
+
+def without_value(rule: BoundRule) -> list[tuple[str, str]]:
+    """Return the calculated values of a rule that some runs do not have, and where."""
+    graph = compile_activation_graph()
+    lines = []
     for name, address in rule.reads.items():
         for use in _behind_absence(graph, address):
             stated = use.declared
@@ -1766,7 +1900,7 @@ def narrowed_by(rule: BoundRule) -> list[str]:
                 for read in use.reads
                 if read.argument in left_out and read.member is None
             ]
-            lines += [f"where {f}, because {name} has no value there." for f in found]
+            lines += [(name, where) for where in found]
     return list(dict.fromkeys(lines))
 
 
@@ -1817,35 +1951,17 @@ def counted(rule: BoundRule) -> str:
     return "for every i counted from 0"
 
 
-def rests_on(rule: BoundRule) -> Iterator[str]:
-    """Yield the fields behind the values of a rule, as paths without any index."""
+def rests_on(rule: BoundRule, *, of_condition: bool = False) -> Iterator[str]:
+    """Yield the fields behind the values of a rule, as paths without any index.
+
+    With *of_condition*, without those that only ``when`` names.
+    """
     graph = compile_activation_graph()
-    for address in rule.names.values():
+    stated = rule.stated
+    test = stated.comparison or stated.choice or stated.given
+    wanted = getattr(test, "values", test.names) if of_condition else rule.names
+    for address in map(rule.names.__getitem__, wanted):
         yield from (path.replace(".*", "") for path in _behind(graph, address))
-
-
-def shown_values(document: Mapping[str, Any], rule: BoundRule) -> dict[str, str]:
-    """Return the values of a rule in a configuration, where it can be judged."""
-    values = _UsableValues(
-        normalise_config(document).data, graph=compile_activation_graph()
-    )
-    shown = {}
-    for name, address in rule.reads.items():
-        path = _place(address, ["0"])
-        outcome = _outcome(values, address, ["0"])
-        if outcome.state == "off" or outcome.blocked_by:
-            continue
-        shown[name] = _written(outcome.value, path)
-        if _days(address):  # Not every one of a few hundred steps.
-            given = [step for step in outcome.value if step is not None]
-            ends = dict.fromkeys(
-                map(_written, (min(given), max(given)) if given else ())
-            )
-            shown[name] = " to ".join(ends)
-    for name, address in rule.given.items():
-        entry = values._walk(_parse_path(_place(address, ["0"]))[0])
-        shown[name] = _as_given(values, entry)
-    return shown
 
 
 def _describe(name: str) -> int:

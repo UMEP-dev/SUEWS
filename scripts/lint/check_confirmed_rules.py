@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Refuse a rule that differs from the one its author confirmed.
 
-A rule for a configuration is asked for on an issue. A review sheet with the finished
-rule goes back to the person who asked, that person confirms it by its number, and
-the block on the sheet goes into the rule file unchanged. This check holds every rule
-in ``src/supy/data_model/rules`` against the sheets. It refuses
+A rule for a configuration is asked for on an issue. A review sheet with what was made
+of it, one rule or several, goes back to the person who asked, that person confirms it
+by its number, and the block on the sheet goes into the rule file unchanged. This check
+holds every rule in ``src/supy/data_model/rules`` against the sheets. It refuses
 
 - a rule that was never confirmed, or that differs from its sheet in any entry;
 - a rule that was confirmed and is not there, or that was withdrawn and still is;
@@ -84,8 +84,8 @@ def _number(pattern: str, text: str) -> int | None:
 
 def _sheets(
     number: int, comments: Iterable[Mapping[str, Any]], bot: str
-) -> Iterator[tuple[int, Mapping[str, Any], Mapping[str, Any]]]:
-    """Yield each sheet that the bot posted: its number, the comment and the block."""
+) -> Iterator[tuple[int, Mapping[str, Any], list[dict[str, Any]]]]:
+    """Yield each sheet that the bot posted: its number, the comment and the rules."""
     for comment in comments:
         body = comment["body"].replace("\r\n", "\n")
         sheet = _number(HEADING, body.lstrip().partition("\n")[0])
@@ -94,11 +94,14 @@ def _sheets(
         where = f"issue {number}, sheet {sheet}"
         held = _BLOCK.findall(body)
         blocks = read_blocks(held[0], where) if len(held) == 1 else []
-        if len(blocks) != 1:
-            raise RuleFileError(f"{where}: a sheet holds one rule")
-        if (blocks[0].get("issue"), blocks[0].get("sheet")) != (number, sheet):
-            raise RuleFileError(f"{where}: the rule on it names another sheet")
-        yield sheet, comment, blocks[0]
+        if not blocks:
+            raise RuleFileError(f"{where}: a sheet holds its rules in one block")
+        if any((b.get("issue"), b.get("sheet")) != (number, sheet) for b in blocks):
+            raise RuleFileError(f"{where}: a rule on it names another sheet")
+        names = {block.get("name") for block in blocks}
+        if len(names) < len(blocks) or (len(blocks) > 1 and None in names):
+            raise RuleFileError(f"{where}: the rules on it need names of their own")
+        yield sheet, comment, blocks
 
 
 def confirmed(
@@ -125,7 +128,7 @@ def confirmed(
         and comment["updated_at"] == comment["created_at"]
     ]
     seen = set()
-    for sheet, posted, block in _sheets(issue["number"], comments, bot):
+    for sheet, posted, blocks in _sheets(issue["number"], comments, bot):
         where = f"issue {issue['number']}, sheet {sheet}"
         if sheet in seen:
             raise RuleFileError(f"{where}: two sheets have this number")
@@ -136,7 +139,35 @@ def confirmed(
             continue
         if posted["updated_at"] > min(after):
             raise RuleFileError(f"{where}: edited after it was confirmed")
-        yield Confirmed(issue["number"], sheet, min(after), block)
+        for block in blocks:
+            yield Confirmed(issue["number"], sheet, min(after), block)
+
+
+def _that_stand(on_issue: Iterable[Confirmed]) -> list[Confirmed]:
+    """Leave out what a later sheet on the same issue has taken the place of.
+
+    A later sheet replaces the whole of an earlier one when they have a rule in common,
+    so a rule that it leaves out is no longer confirmed. Sheets with no rule in common
+    are the parts of one form, and all stand. A withdrawal takes out its one rule.
+    """
+    stand: list[Confirmed] = []
+    sheets: dict[tuple[str, int], list[Confirmed]] = {}
+    for one in on_issue:
+        sheets.setdefault((one.at, one.sheet), []).append(one)
+    for _, held in sorted(sheets.items()):
+        names = {one.name for one in held}
+        gone = {one.sheet for one in stand if one.name in names}
+        stand = [
+            one
+            for one in stand
+            if (
+                one.name not in names
+                if "withdraw" in held[0].block
+                else one.sheet not in gone
+            )
+        ]
+        stand += held
+    return stand
 
 
 def _latest(
@@ -151,8 +182,7 @@ def _latest(
         except RuleFileError as error:
             problems.append(str(error))
             continue
-        # One form is about one check: a later sheet takes the place of an earlier one.
-        found += sorted(on_issue, key=lambda one: one.at)[-1:]
+        found += _that_stand(on_issue)
     return {one.name: one for one in sorted(found, key=lambda c: c.at)}, problems
 
 

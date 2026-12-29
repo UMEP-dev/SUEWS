@@ -60,6 +60,10 @@ def test_a_file_that_is_no_plain_list_of_rules_is_refused(text, said):
         read_blocks(text, "x.yml")
 
 
+#: What a rule that came in through the form has besides.
+_ASKED = {"issue": 1, "sheet": 1, "words": "The height is above 10 m."}
+
+
 @pytest.mark.parametrize(
     ("changed", "said"),
     [
@@ -70,8 +74,14 @@ def test_a_file_that_is_no_plain_list_of_rules_is_refused(text, said):
         ({"issue": True, "sheet": 1}, "issue has to be a number"),
         ({"passes": {"z": 40}}, "passes has to be a list of examples"),
         ({"condition": "z / 2 > 1"}, "write a < c"),
-        ({"issue": 1, "sheet": 1, "when": "lat > 0"}, "an example outside its when"),
-        ({"issue": 1, "sheet": 1, "skips": [{}]}, "skips nothing"),
+        ({"issue": 1, "sheet": 1}, "words"),
+        (_ASKED | {"when": "lat > 0"}, "an example outside its when"),
+        ({"words": "One. Two. Three. Four."}, "more than 3 sentences"),
+        ({"words": "The value bldgh is fine; sfr is not."}, "'sfr' is no plain word"),
+        ({"words": "conductance.g_max is low."}, "is no plain word"),
+        ({"words": "Low, i.e. below z[i]."}, "is no plain word"),
+        ({"not_when": "no trees"}, "not_when has to be a list of texts"),
+        ({"not_when": ["evetr is 0"]}, "'evetr' is no plain word"),
     ],
 )
 def test_a_block_with_wrong_entries_is_refused(changed, said):
@@ -103,7 +113,7 @@ def _tried(**changed):
 
 
 def test_an_example_outside_when_must_not_be_judged():
-    when = {"when": "lat > 0", "fails": [{"z": 5}], "issue": 1, "sheet": 1}
+    when = {"when": "lat > 0", "fails": [{"z": 5}], **_ASKED}
     assert _tried(**when, skips=[{"lat": -10}])[0] == []
     (problem,) = _tried(**when, skips=[{"lat": 10}])[0]
     assert "should be skipped, but the rule applies there" in problem

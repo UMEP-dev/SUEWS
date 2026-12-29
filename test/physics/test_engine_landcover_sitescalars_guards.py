@@ -148,8 +148,10 @@ def test_default_emission_parity_via_suews_config_and_engine(
 
     lc = props["land_cover"]
     for surf in _SURFACES:
-        for key in ("emis", "state_limit", "wet_threshold", "irrigation_fraction"):
-            lc[surf].pop(key, None)
+        for key in ("state_limit", "wet_threshold", "irrigation_fraction"):
+            # The depth open water can hold has no default.
+            if (surf, key) != ("water", "state_limit"):
+                lc[surf].pop(key, None)
     for surf in _VEG_SURFACES:
         for key in ("alb_min", "alb_max", "max_conductance"):
             lc[surf].pop(key, None)
@@ -231,7 +233,7 @@ _WITNESS_CASES = [
         ("properties", "land_cover", "paved", "sfr"),
         {"value": None},
         "sites[gridiv=1].properties.land_cover.paved.sfr",
-        ("land_cover.paved.sfr", "null"),
+        ("land_cover.paved.sfr", "needs a number"),
         id="landcover-null-sfr",
     ),
     pytest.param(

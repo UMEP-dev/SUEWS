@@ -494,6 +494,9 @@ _PAVED_PRESENT = _present("paved", "paved surfaces")
 _GRASS_PRESENT = _present("grass", "grass")
 _BSOIL_PRESENT = _present("bsoil", "bare soil")
 _WATER_PRESENT = _present("water", "open water surfaces")
+_SURFACE_PRESENT = (
+    "a surface using these parameters is present (``sfr`` above zero for the surface)"
+)
 _NON_WATER_PRESENT = (
     "a non-water surface using these parameters is present "
     "(``sfr`` above zero for ``paved``, ``bldgs``, ``evetr``, ``dectr``, "
@@ -561,6 +564,10 @@ _WITH_BUILDINGS = (
 def _emissivity_condition(present: str) -> dict[str, str]:
     """Describe when the emissivity of a surface must be supplied."""
     return {"emis": f"{present} and {_LONGWAVE_READ}"}
+
+
+# The area fractions decide which of the other values of a surface are needed.
+_EVERY_RUN = dict.fromkeys(FRACTION_REQUIRED, "the model is run")
 
 
 def _biogenic_methods(*names: str) -> str:
@@ -690,30 +697,42 @@ DOC_REQUIRED_WHEN: dict[str, dict[str, str]] = {
         LAI_POWER_REQUIRED,
         f"{_VEGETATION_PRESENT} and {_LAI_MODELLED}",
     ),
-    "SurfaceProperties": _soil_conditions(_NON_WATER_PRESENT, buildings=True),
+    "SurfaceProperties": {
+        **_EVERY_RUN,
+        **_emissivity_condition(_SURFACE_PRESENT),
+        **_soil_conditions(_NON_WATER_PRESENT, buildings=True),
+    },
     # Shared base models, documented on their own reference pages: the soil
     # conditions match those of the concrete non-water subclasses (gh#2076).
-    "NonVegetatedSurfaceProperties": _soil_conditions(
-        _NON_VEGETATED_LAND_PRESENT, buildings=True
-    ),
+    "NonVegetatedSurfaceProperties": {
+        **_EVERY_RUN,
+        **_emissivity_condition(_SURFACE_PRESENT),
+        "alb": _SURFACE_PRESENT,
+        **_soil_conditions(_NON_VEGETATED_LAND_PRESENT, buildings=True),
+    },
     "VegetatedSurfaceProperties": {
+        **_EVERY_RUN,
+        **_emissivity_condition(_VEGETATION_PRESENT),
         **_soil_conditions(_VEGETATION_PRESENT),
         **_biogenic_co2_conditions(
             _VEGETATION_PRESENT, _biogenic_respiration_present()
         ),
     },
     "PavedProperties": {
+        **_EVERY_RUN,
         **_soil_conditions(_PAVED_PRESENT),
         "emis": f"{_PAVED_PRESENT} and {_LONGWAVE_READ}{_WITH_BUILDINGS}",
         "alb": f"{_PAVED_PRESENT}{_WITH_BUILDINGS}",
     },
     "BldgsProperties": {
+        **_EVERY_RUN,
         **dict.fromkeys(("emis", "alb"), _BUILDINGS_PRESENT),
         **_soil_conditions(_BUILDINGS_PRESENT, buildings=True, others=False),
         "bldgh": _BUILDINGS_PRESENT,
         "faibldg": _fai_condition(_BUILDINGS_PRESENT, rsl_applies=True),
     },
     "EvetrProperties": {
+        **_EVERY_RUN,
         **_emissivity_condition(_EVERGREEN_PRESENT),
         **_soil_conditions(_EVERGREEN_PRESENT),
         **_biogenic_co2_conditions(
@@ -724,6 +743,7 @@ DOC_REQUIRED_WHEN: dict[str, dict[str, str]] = {
         "fai_evergreen_tree": _fai_condition(_EVERGREEN_PRESENT),
     },
     "DectrProperties": {
+        **_EVERY_RUN,
         **_emissivity_condition(_DECIDUOUS_PRESENT),
         **_soil_conditions(_DECIDUOUS_PRESENT),
         **_biogenic_co2_conditions(
@@ -734,6 +754,7 @@ DOC_REQUIRED_WHEN: dict[str, dict[str, str]] = {
         "fai_deciduous_tree": _fai_condition(_DECIDUOUS_PRESENT),
     },
     "GrassProperties": {
+        **_EVERY_RUN,
         **_emissivity_condition(_GRASS_PRESENT),
         **_soil_conditions(_GRASS_PRESENT),
         **_biogenic_co2_conditions(
@@ -742,11 +763,13 @@ DOC_REQUIRED_WHEN: dict[str, dict[str, str]] = {
         ),
     },
     "BsoilProperties": {
+        **_EVERY_RUN,
         **_soil_conditions(_BSOIL_PRESENT),
         **_emissivity_condition(_BSOIL_PRESENT),
         "alb": _BSOIL_PRESENT,
     },
     "WaterProperties": {
+        **_EVERY_RUN,
         **_emissivity_condition(_WATER_PRESENT),
         "alb": _WATER_PRESENT,
         "state_limit": _WATER_PRESENT,

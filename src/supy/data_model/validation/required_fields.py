@@ -495,7 +495,12 @@ _GRASS_PRESENT = _present("grass", "grass")
 _BSOIL_PRESENT = _present("bsoil", "bare soil")
 _WATER_PRESENT = _present("water", "open water surfaces")
 _SURFACE_PRESENT = (
-    "a surface using these parameters is present (``sfr`` above zero for the surface)"
+    "a surface using these parameters is present (``sfr`` above zero for ``paved``, "
+    "``bldgs``, ``evetr``, ``dectr``, ``grass``, ``bsoil`` or ``water``)"
+)
+_NON_VEGETATED_PRESENT = (
+    "a surface using these parameters is present (``sfr`` above zero for ``paved``, "
+    "``bldgs``, ``bsoil`` or ``water``)"
 )
 _NON_WATER_PRESENT = (
     "a non-water surface using these parameters is present "
@@ -559,11 +564,16 @@ _WITH_BUILDINGS = (
     "; at a site with buildings also without a paved surface, because the ground "
     "between them counts as paved"
 )
+_BUILT_SITE = "; at a site with buildings that of {} in any case"
 
 
-def _emissivity_condition(present: str) -> dict[str, str]:
-    """Describe when the emissivity of a surface must be supplied."""
-    return {"emis": f"{present} and {_LONGWAVE_READ}"}
+def _emissivity_condition(present: str, in_any_case: str = "") -> dict[str, str]:
+    """Describe when the emissivity of a surface must be supplied.
+
+    *in_any_case* names the surfaces that need it at every site with buildings.
+    """
+    built = _BUILT_SITE.format(in_any_case) if in_any_case else ""
+    return {"emis": f"{present} and {_LONGWAVE_READ}{built}"}
 
 
 # The area fractions decide which of the other values of a surface are needed.
@@ -699,15 +709,15 @@ DOC_REQUIRED_WHEN: dict[str, dict[str, str]] = {
     ),
     "SurfaceProperties": {
         **_EVERY_RUN,
-        **_emissivity_condition(_SURFACE_PRESENT),
+        **_emissivity_condition(_SURFACE_PRESENT, "``bldgs`` and ``paved``"),
         **_soil_conditions(_NON_WATER_PRESENT, buildings=True),
     },
     # Shared base models, documented on their own reference pages: the soil
     # conditions match those of the concrete non-water subclasses (gh#2076).
     "NonVegetatedSurfaceProperties": {
         **_EVERY_RUN,
-        **_emissivity_condition(_SURFACE_PRESENT),
-        "alb": _SURFACE_PRESENT,
+        **_emissivity_condition(_NON_VEGETATED_PRESENT, "``bldgs`` and ``paved``"),
+        "alb": _NON_VEGETATED_PRESENT + _BUILT_SITE.format("``paved``"),
         **_soil_conditions(_NON_VEGETATED_LAND_PRESENT, buildings=True),
     },
     "VegetatedSurfaceProperties": {

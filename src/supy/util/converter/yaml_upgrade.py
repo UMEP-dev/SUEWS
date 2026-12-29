@@ -1863,9 +1863,12 @@ def _migrate_2026_6_dev8_to_2026_6_dev9(cfg: dict, *, migration_context=None) ->
         _clear_narp_trans_site_for_candidate(candidate)
         _clear_stebbs_parameters_for_candidate(candidate)
         _clear_anohm_parameters_for_candidate(candidate)
-        # Moved in dev32, after the dev30 drops.
+        # Moved in dev32, after the dev30 drops; removed in dev35.
         with capture_upgrade_log():
             _move_site_air_temperatures(candidate)
+            _apply_ledger_drops(
+                candidate, "2026.6.dev34", "2026.6.dev35", frozenset({"LUMPSParams"})
+            )
         candidate["schema_version"] = CURRENT_SCHEMA_VERSION
         from pydantic import ValidationError
 
@@ -4878,6 +4881,35 @@ for _target in ("2026.6.dev33", CURRENT_SCHEMA_VERSION):
     _HANDLERS["2026.6.dev33", _target] = _HANDLERS[
         CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION
     ]
+
+
+def _with_lumps_rain_drop_delta(handler):
+    """Drop the LUMPS rain settings that no result used (gh#3517)."""
+
+    @wraps(handler)
+    def migrate(cfg, *, migration_context=None):
+        cfg = apply_migration_handler(
+            handler, _detached(cfg), migration_context=migration_context
+        )
+        _apply_ledger_drops(
+            cfg, "2026.6.dev34", "2026.6.dev35", frozenset({"LUMPSParams"})
+        )
+        return cfg
+
+    return migrate
+
+
+# No dev35 file ever carried the three settings, so a file already labelled
+# dev35 converts as it did at dev34 and the loader refuses them there.
+for (_source, _target), _handler in list(_HANDLERS.items()):
+    if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
+        _HANDLERS[_source, "2026.6.dev34"] = _handler
+        _HANDLERS[_source, _target] = _with_lumps_rain_drop_delta(_handler)
+_prev_same_version = _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION]
+_HANDLERS["2026.6.dev34", "2026.6.dev34"] = _prev_same_version
+_HANDLERS["2026.6.dev34", CURRENT_SCHEMA_VERSION] = _with_lumps_rain_drop_delta(
+    _prev_same_version
+)
 
 
 def _propagate_2025_10_wallx1_to_roof(cfg: dict) -> dict:

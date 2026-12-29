@@ -4,7 +4,7 @@ from .field_names import (
     spellings_of,
 )
 from .field_names import unguarded_renames
-from .df_column_renames import ANOHM_COLUMNS
+from .df_column_renames import RETIRED_COLUMNS
 from contextlib import contextmanager
 from contextvars import ContextVar
 import math
@@ -887,20 +887,18 @@ def _strip_internal_fields(data, model_cls):
 _LOADER_SNAPSHOT: ContextVar[dict | None] = ContextVar("_LOADER_SNAPSHOT", default=None)
 
 
-def _warn_retired_anohm_columns(df: pd.DataFrame) -> None:
-    """Warn that a legacy ``df_state`` carries the retired AnOHM columns (gh#2907).
+def _warn_retired_columns(df: pd.DataFrame) -> None:
+    """Warn that a legacy ``df_state`` carries columns of retired fields.
 
-    ``chanohm`` / ``cpanohm`` / ``kkanohm`` were read only by AnOHM
-    (storage-heat method 3). Nothing reads them any more, so they are ignored.
+    Nothing reads them any more, so they are ignored; see ``RETIRED_COLUMNS``.
     """
     if not isinstance(df.columns, pd.MultiIndex):
         return
-    present = [col for col in ANOHM_COLUMNS.values() if col in df.columns.get_level_values(0)]
-    if present:
-        logger_supy.warning(
-            f"df_state: ignoring {', '.join(present)}; AnOHM (storage-heat method 3) "
-            "was retired (gh#2907) and nothing reads these columns."
-        )
+    names = df.columns.get_level_values(0)
+    for columns, reason in RETIRED_COLUMNS:
+        present = [col for col in columns if col in names]
+        if present:
+            logger_supy.warning(f"df_state: ignoring {', '.join(present)}; {reason}")
 
 
 class SUEWSConfig(DataModelBase):
@@ -5128,7 +5126,7 @@ class SUEWSConfig(DataModelBase):
         Returns:
             SUEWSConfig: Instance of SUEWSConfig reconstructed from DataFrame.
         """
-        _warn_retired_anohm_columns(df)
+        _warn_retired_columns(df)
         # Initialize with default values
         config = cls()
         # The legacy assembly below accepts raw values that cross-field

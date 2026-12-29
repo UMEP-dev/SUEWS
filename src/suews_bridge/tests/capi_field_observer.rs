@@ -1455,9 +1455,6 @@ fn build_lc_water_prm(exp: &mut ExpectedStruct, prefix: &str) -> LcWaterPrm {
 fn build_lumps_prm(exp: &mut ExpectedStruct, prefix: &str) -> LumpsPrm {
     let p = |f: &str| join_path(prefix, f);
     LumpsPrm {
-        raincover: exp.real(&p("rain_cover")),
-        rainmaxres: exp.real(&p("rain_max_res")),
-        drainrt: exp.real(&p("drain_rate")),
         veg_type: exp.int(&p("veg_type")),
     }
 }

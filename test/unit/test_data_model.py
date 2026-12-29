@@ -607,9 +607,9 @@ def test_flexible_refvalue_with_cleaning():
             cleaned_data["sites"][0]["properties"]["lat"],
         ),
         (
-            "sites[0].properties.lumps.raincover",
-            original_data["sites"][0]["properties"]["lumps"]["raincover"],
-            cleaned_data["sites"][0]["properties"]["lumps"]["raincover"],
+            "sites[0].properties.lumps.veg_type",
+            original_data["sites"][0]["properties"]["lumps"]["veg_type"],
+            cleaned_data["sites"][0]["properties"]["lumps"]["veg_type"],
         ),
     ]
 
@@ -645,7 +645,7 @@ def test_flexible_refvalue_with_cleaning():
         ("forcing_file", lambda c: c.model.control.forcing_file),
         ("lat", lambda c: c.sites[0].properties.lat),
         ("emissions", lambda c: c.model.physics.emissions),
-        ("raincover", lambda c: c.sites[0].properties.lumps.raincover),
+        ("veg_type", lambda c: c.sites[0].properties.lumps.veg_type),
         ("g_max", lambda c: c.sites[0].properties.conductance.g_max),
     ]
 
@@ -1152,16 +1152,17 @@ def test_submodel_to_df_state_and_multisite_column_contracts():
 
     df_props = site.properties.to_df_state(1)
     # sw_dn_direct_frac is written by model.physics only (#2690), not by the site;
-    # 2752 before the 21 AnOHM columns were retired (gh#2907).
-    assert df_props.shape == (1, 2731)
+    # 2752 before the 21 AnOHM columns (gh#2907) and three LUMPS rain columns
+    # (gh#3517) were retired.
+    assert df_props.shape == (1, 2728)
     assert df_props.index.name is None
     assert list(df_props.columns.names) == [None, None]
 
     df_site = site.to_df_state(1)
     # gh#243: nine wuday_id placeholders became three seven-slot wu_day_*
     # arrays (2858 - 9 + 21); sw_dn_direct_frac comes from model.physics (#2690);
-    # less the 21 AnOHM columns retired in gh#2907.
-    assert df_site.shape == (1, 2847)
+    # less the 21 AnOHM columns (gh#2907) and three LUMPS rain columns (gh#3517).
+    assert df_site.shape == (1, 2844)
     assert df_site.index.name is None
     assert list(df_site.columns.names) == [None, None]
 

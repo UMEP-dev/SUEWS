@@ -51,26 +51,25 @@ fn lumps_missing_fields_are_rejected_across_all_public_readers() {
     base["model"]["control"]["output"]["dir"] = Value::String(dir.path().display().to_string());
     first_site_mut(&mut base)["gridiv"] = Value::from(27);
 
-    for field in ["raincover", "rainmaxres", "drainrt", "veg_type"] {
-        let mut mutated = base.clone();
-        let lumps = get_path_mut(first_site_mut(&mut mutated), &["properties", "lumps"]);
-        remove_key(lumps, field);
+    let field = "veg_type";
+    let mut mutated = base.clone();
+    let lumps = get_path_mut(first_site_mut(&mut mutated), &["properties", "lumps"]);
+    remove_key(lumps, field);
 
-        let yaml_text = serde_yaml::to_string(&mutated).unwrap();
-        fs::write(&path, &yaml_text).unwrap();
+    let yaml_text = serde_yaml::to_string(&mutated).unwrap();
+    fs::write(&path, &yaml_text).unwrap();
 
-        let expected = format!("`sites[gridiv=27].properties.lumps.{field}` is missing");
-        for (reader, res) in [
-            ("value", load_run_config_from_value(&mut mutated)),
-            ("string", load_run_config_from_str(&yaml_text)),
-            ("file", load_run_config(&path)),
-        ] {
-            let err = res.expect_err(reader);
-            assert!(
-                err.contains(&expected),
-                "{reader} missing {field}: expected `{expected}` in `{err}`"
-            );
-        }
+    let expected = format!("`sites[gridiv=27].properties.lumps.{field}` is missing");
+    for (reader, res) in [
+        ("value", load_run_config_from_value(&mut mutated)),
+        ("string", load_run_config_from_str(&yaml_text)),
+        ("file", load_run_config(&path)),
+    ] {
+        let err = res.expect_err(reader);
+        assert!(
+            err.contains(&expected),
+            "{reader} missing {field}: expected `{expected}` in `{err}`"
+        );
     }
 }
 

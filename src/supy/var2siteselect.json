@@ -144,7 +144,6 @@
     ]
   },
   "dectreeh": "H_DecTr",
-  "drainrt": "LUMPS_DrRate",
   "ef_umolco2perj": {
     "AnthropogenicCode": "EF_umolCO2perJ"
   },
@@ -567,8 +566,6 @@
   "radmeltfact": {
     "SnowCode": "RadMeltFactor"
   },
-  "raincover": "LUMPS_Cover",
-  "rainmaxres": "LUMPS_MaxRes",
   "resp_a": {
     "Code_EveTr": {
       "BiogenCO2Code": "resp_a"

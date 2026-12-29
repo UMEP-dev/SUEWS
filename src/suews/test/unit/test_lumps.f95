@@ -61,9 +61,6 @@ CONTAINS
       forcing%RH = 60.0D0
 
       site%lumps%veg_type = 0
-      site%lumps%drain_rate = 0.25D0
-      site%lumps%rain_max_res = 10.0D0
-      site%lumps%rain_cover = 1.0D0
       f_veg = veg_fraction/3.0D0
       f_rest = (1.0D0 - veg_fraction)/4.0D0
       ! paved, bldgs, evetr, dectr, grass, bsoil, water

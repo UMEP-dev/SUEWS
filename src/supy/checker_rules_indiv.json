@@ -423,12 +423,6 @@
         "param": {},
         "unit": "1"
     },
-    "drainrt": {
-        "cat": "grid",
-        "logic": "NA",
-        "param": {},
-        "unit": "1"
-    },
     "dt_since_start": {
         "cat": "grid",
         "logic": "NA",
@@ -1383,24 +1377,6 @@
             "min": 0
         },
         "unit": "mm"
-    },
-    "raincover": {
-        "cat": "grid",
-        "logic": "range",
-        "param": {
-            "max": "inf",
-            "min": 0
-        },
-        "unit": "1"
-    },
-    "rainmaxres": {
-        "cat": "grid",
-        "logic": "range",
-        "param": {
-            "max": "inf",
-            "min": 0
-        },
-        "unit": "1"
     },
     "resp_a": {
         "cat": "grid",

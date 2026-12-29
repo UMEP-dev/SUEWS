@@ -228,9 +228,6 @@ def test_create_clean_missing_param_annotation_skips_all_null_rejected_block():
     lines = create_clean_missing_param_annotation(
         "lumps",
         {
-            "raincover": {"value": 1.0},
-            "rainmaxres": {"value": 10.0},
-            "drainrt": {"value": 0.25},
             "veg_type": {"value": 1},
         },
     )

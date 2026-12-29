@@ -138,19 +138,19 @@ def _assert_public_config_error(doc: dict, needles: tuple[str, ...]) -> None:
     [
         pytest.param(
             "missing",
-            "raincover",
+            "veg_type",
             None,
             "is missing",
             None,
-            id="missing-raincover",
+            id="missing-veg_type",
         ),
         pytest.param(
             "null",
-            "raincover",
+            "veg_type",
             {"value": None},
             "is null",
-            ("lumps.raincover", "null"),
-            id="null-raincover",
+            ("lumps.veg_type", "null"),
+            id="null-veg_type",
         ),
         pytest.param(
             "malformed",
@@ -238,9 +238,6 @@ def test_lumps_default_and_supplied_vegetation_reach_the_energy_fluxes(
 
     default = run()
     props["lumps"] = {
-        "raincover": 0.25,
-        "rainmaxres": 0.25,
-        "drainrt": 0.25,
         "veg_type": 1,
     }
     explicit = run()

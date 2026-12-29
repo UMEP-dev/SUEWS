@@ -73,11 +73,7 @@ CONTAINS
       REAL(KIND(1D0)) :: Press_hPa !Station air pressure in hPa
       ! REAL(KIND(1D0)), INTENT(in) :: lv_J_kg !Latent heat of vaporization in [J kg-1]
       ! REAL(KIND(1D0)), INTENT(in) :: tstep_real ! time step in REAL
-      REAL(KIND(1D0)) :: DRAINRT !Drainage rate of the water bucket [mm hr-1]
       ! REAL(KIND(1D0)), INTENT(in) :: nsh_real ! real cast of Number of timesteps per hour
-      REAL(KIND(1D0)) :: Precip !Precipitation per timestep [mm]
-      REAL(KIND(1D0)) :: RainMaxRes !Maximum water bucket reservoir [mm]
-      REAL(KIND(1D0)) :: RAINCOVER ! LUMPS Limit when surface totally wet [mm]
 
       ! REAL(KIND(1D0)), DIMENSION(NSURF) :: sfr_surf !surface fraction [-]
 
@@ -101,7 +97,7 @@ CONTAINS
                          psyc_s, & !Psychometric constant
                          alpha_sl, alpha_in, & !Parameters used in LUMPS QH and QE calculations
                          beta, & !Beta parameter used in LUMPS QH and QE calculations [W m-2]
-                         alpha_qhqe, RAINRES, RainBucket, tlv
+                         alpha_qhqe
       REAL(KIND(1D0)), PARAMETER :: NAN = -999
 
       ASSOCIATE ( &
@@ -123,8 +119,6 @@ CONTAINS
             waterPrm => siteInfo%lc_water, &
             sfr_surf => siteInfo%sfr_surf, &
             VegFraction => siteInfo%vegFraction, &
-            tstep_real => clock%tstep_real, &
-            nsh_real => clock%nsh_real, &
             avcp => atmState%av_cp, &
             lv_J_kg => atmState%lv_J_kg, &
             psyc_hPa => atmState%psyc_hPa, &
@@ -147,15 +141,11 @@ CONTAINS
             IF (i_iter == 1) THEN
 
                veg_type = lumpsPrm%veg_type
-               DRAINRT = lumpsPrm%drain_rate
 
                ! SnowUse = config%SnowUse
 
                Temp_C = forcing%Temp_C
                Press_hPa = forcing%pres
-               Precip = forcing%rain
-               RainMaxRes = lumpsPrm%rain_max_res
-               RAINCOVER = lumpsPrm%rain_cover
 
                LAI_id_prev = phenState%LAI_id
 
@@ -168,12 +158,9 @@ CONTAINS
                IF (sfrVeg(2) > 0.0D0) LAImax(2) = dectrPrm%lai%lai_max
                IF (sfrVeg(3) > 0.0D0) LAImax(3) = grassPrm%lai%lai_max
 
-               tlv = lv_J_kg/tstep_real !Latent heat of vapourisation per timestep
                ! initialize VegPhenLumps to output
                VegPhenLumps = 0
 
-               ! initialize rain-related variables
-               RainBucket = 0.
 
                ! Calculate slope of the saturation vapour pressure vs air temp.
                s_hPa = slope_svp(Temp_C)
@@ -193,19 +180,6 @@ CONTAINS
 
                ! replaced by sinusoidal vegetation formulation
                !alpha=gis(idgis,itgis,1)*alpha_sl+alpha_in
-
-               !THE FOLLOWING ADJUSTS THE ALPHA and BETA PARAMETERs FOR RAINFALL.
-               !ASSUMES THE SURFACE IS VEGETATION COVERED WITH RAIN > RAINCOVER mm/DAY
-               !OTHERWISE INCREASES VEGETATION LINEAR WITH AMOUNT OF RAIN.
-
-               ! !IF (E_mod>0.) RainBucket=RainBucket-E_mod*1.44E-3 !1.44E-3 MM/(W/M^2)/HR (i.e. 3600/(lv_J_kg))
-               ! IF (E_mod>0.) RainBucket=RainBucket-E_mod/tlv   !Adjusted for per model timestep instead of per hour HCW 04 Mar 2015
-               ! IF (Temp_C>0.) RainBucket=RainBucket - DRAINRT/nsh_real  !DRAINRT is specified in mm h-1
-               ! IF (RainBucket<0.) RainBucket=0.
-               ! IF (Precip>0) RainBucket=MIN(RainMaxRes,RainBucket+Precip)
-               !
-               ! RAINRES = RainBucket
-               ! IF (RAINRES>RAINCOVER) RAINRES=RAINCOVER
 
                !--------Calculate vegetation phenology for LUMPS------------------------
                ! VegPhen=0
@@ -262,16 +236,6 @@ CONTAINS
                !If LUMPS has had a problem, we still need a value
                IF (QH_LUMPS == NAN) QH_LUMPS = qn*0.2
                QE_LUMPS = (alpha_qhqe/(1 + psyc_s)*(qn + qf - qs - Qm)) + beta !Eq 4, Grimmond & Oke (2002)
-
-               ! adjust RAINRES after E_mod calculation is done: ! moved here from above. TS, 13 Jan 2018
-               !IF (E_mod>0.) RainBucket=RainBucket-E_mod*1.44E-3 !1.44E-3 MM/(W/M^2)/HR (i.e. 3600/(lv_J_kg))
-               IF (QE_LUMPS > 0.) RainBucket = RainBucket - QE_LUMPS/tlv !Adjusted for per model timestep instead of per hour HCW 04 Mar 2015
-               IF (Temp_C > 0.) RainBucket = RainBucket - DRAINRT/nsh_real !DRAINRT is specified in mm h-1
-               IF (RainBucket < 0.) RainBucket = 0.
-               IF (Precip > 0) RainBucket = MIN(RainMaxRes, RainBucket + Precip)
-
-               RAINRES = RainBucket
-               IF (RAINRES > RAINCOVER) RAINRES = RAINCOVER
 
                ! use LUMPS QH to do stability correction
                QH_Init = QH_LUMPS

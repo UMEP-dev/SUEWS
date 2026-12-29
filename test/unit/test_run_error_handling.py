@@ -42,9 +42,9 @@ def _write_active_null_config(
     """Write a sample YAML config with an active-scheme null fault injected."""
     data = _load_sample_config_dict()
     site_props = data["sites"][0]["properties"]
-    if case == "active_lumps_raincover_null":
-        site_props["lumps"]["raincover"] = null_value
-        expected_tokens = ("lumps", "raincover")
+    if case == "active_lumps_veg_type_null":
+        site_props["lumps"]["veg_type"] = null_value
+        expected_tokens = ("lumps", "veg_type")
     elif case == "active_ohm_summer_wet_a1_null":
         site_props["land_cover"]["paved"]["ohm_coef"]["summer_wet"]["a1"] = null_value
         expected_tokens = ("ohm_coef", "summer_wet", "a1")
@@ -65,7 +65,7 @@ def _assert_no_traceback(text: str) -> None:
 
 @pytest.mark.parametrize(
     "case",
-    ["active_lumps_raincover_null", "active_ohm_summer_wet_a1_null"],
+    ["active_lumps_veg_type_null", "active_ohm_summer_wet_a1_null"],
 )
 @pytest.mark.parametrize("null_value", [None, {"value": None}])
 def test_run_active_scheme_null_fails_cleanly_without_traceback(
@@ -96,7 +96,7 @@ def test_run_active_scheme_null_entrypoint_emits_to_stderr_without_traceback(
     """The console-script ``main()`` entry point reports validation errors cleanly on stderr."""
     monkeypatch.delenv("SUEWS_DEBUG", raising=False)
     config_path, expected_tokens = _write_active_null_config(
-        tmp_path, "active_lumps_raincover_null", None
+        tmp_path, "active_lumps_veg_type_null", None
     )
     monkeypatch.setattr(sys, "argv", ["suews", "run", str(config_path)])
 
@@ -211,7 +211,7 @@ def test_run_suews_debug_falsy_values_keep_traceback_suppressed(
     """Falsy ``SUEWS_DEBUG`` values keep raw tracebacks suppressed."""
     monkeypatch.setenv("SUEWS_DEBUG", debug_value)
     config_path, _ = _write_active_null_config(
-        tmp_path, "active_lumps_raincover_null", None
+        tmp_path, "active_lumps_veg_type_null", None
     )
 
     result = CliRunner().invoke(cli, ["run", str(config_path)])

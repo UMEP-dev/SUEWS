@@ -93,12 +93,6 @@ sites:
       ID: W16
       DOI: 10.1016/j.uclim.2016.05.001
     lumps:
-      raincover:
-        value: 1.0
-      rainmaxres:
-        value: 10.0
-      drainrt:
-        value: 0.25
       veg_type:
         value: 1
     spartacus:

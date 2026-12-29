@@ -90,12 +90,6 @@ sites:
     runofftowater:
       value: 0.1
     lumps:
-      raincover:
-        value: 1.0
-      rainmaxres:
-        value: 10.0
-      drainrt:
-        value: 0.25
       veg_type:
         value: 1
     spartacus:

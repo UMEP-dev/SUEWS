@@ -2,30 +2,16 @@ use crate::codec::{validate_flat_len, StateCodec, TypeSchema, ValuesPayload};
 use crate::error::BridgeError;
 use crate::ffi;
 
-pub const LUMPS_PRM_FLAT_LEN: usize = 4;
-pub const LUMPS_PRM_SCHEMA_VERSION: u32 = 1;
+pub const LUMPS_PRM_FLAT_LEN: usize = 1;
+pub const LUMPS_PRM_SCHEMA_VERSION: u32 = 2;
 
 pub type LumpsPrmSchema = crate::codec::SimpleSchema;
 
 pub type LumpsPrmValuesPayload = ValuesPayload;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct LumpsPrm {
-    pub raincover: f64,
-    pub rainmaxres: f64,
-    pub drainrt: f64,
     pub veg_type: i32,
-}
-
-impl Default for LumpsPrm {
-    fn default() -> Self {
-        Self {
-            raincover: 0.0,
-            rainmaxres: 0.0,
-            drainrt: 0.0,
-            veg_type: 0,
-        }
-    }
 }
 
 fn decode_int(value: f64) -> Result<i32, BridgeError> {
@@ -49,20 +35,12 @@ impl LumpsPrm {
     pub fn from_flat(flat: &[f64]) -> Result<Self, BridgeError> {
         validate_flat_len(flat, LUMPS_PRM_FLAT_LEN)?;
         Ok(Self {
-            raincover: flat[0],
-            rainmaxres: flat[1],
-            drainrt: flat[2],
-            veg_type: decode_int(flat[3])?,
+            veg_type: decode_int(flat[0])?,
         })
     }
 
     pub fn to_flat(&self) -> Vec<f64> {
-        vec![
-            self.raincover,
-            self.rainmaxres,
-            self.drainrt,
-            self.veg_type as f64,
-        ]
+        vec![self.veg_type as f64]
     }
 }
 
@@ -86,12 +64,7 @@ impl StateCodec for LumpsPrm {
 }
 
 pub fn lumps_prm_field_names() -> Vec<String> {
-    vec![
-        "raincover".to_string(),
-        "rainmaxres".to_string(),
-        "drainrt".to_string(),
-        "veg_type".to_string(),
-    ]
+    vec!["veg_type".to_string()]
 }
 
 crate::codec::impl_state_module_fns! {
@@ -130,11 +103,9 @@ mod tests {
     fn state_map_roundtrip() {
         let state = lumps_prm_default_from_fortran().expect("default state should be available");
         let mut mapped = lumps_prm_to_map(&state);
-        mapped.insert("raincover".to_string(), 0.25);
         mapped.insert("veg_type".to_string(), 2.0);
 
         let updated = lumps_prm_from_map(&mapped).expect("map to state should succeed");
-        assert!((updated.raincover - 0.25).abs() < 1.0e-12);
         assert_eq!(updated.veg_type, 2);
     }
 
@@ -158,7 +129,7 @@ mod tests {
     #[test]
     fn from_flat_rejects_non_integer_veg_type() {
         let mut flat = vec![0.0_f64; LUMPS_PRM_FLAT_LEN];
-        flat[3] = 1.5;
+        flat[0] = 1.5;
         let err = LumpsPrm::from_flat(&flat).expect_err("fractional integer should fail");
         assert_eq!(err, BridgeError::BadState);
     }

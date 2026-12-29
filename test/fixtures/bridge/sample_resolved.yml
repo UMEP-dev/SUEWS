@@ -1,5 +1,5 @@
 name: sample_config
-schema_version: 2026.6.dev34
+schema_version: 2026.6.dev35
 description: Sample configuration built from benchmark 1a (Ward et al. 2016) model
   configuration
 strict_initial_state_bounds: true
@@ -121,18 +121,6 @@ sites:
       ref:
         desc: 'Unreferenced: sample fraction of runoff routed to open water (0.0)'
     lumps:
-      raincover:
-        value: 1.0
-        ref:
-          desc: 'Unreferenced: legacy LUMPS configuration default; not in SUEWS-database'
-      rainmaxres:
-        value: 10.0
-        ref:
-          desc: 'Unreferenced: legacy LUMPS configuration default; not in SUEWS-database'
-      drainrt:
-        value: 0.25
-        ref:
-          desc: 'Unreferenced: legacy LUMPS configuration default; not in SUEWS-database'
       veg_type:
         value: 1
         ref:
@@ -5796,7 +5784,7 @@ sites:
 _auto_generate_annotated: false
 _yaml_raw:
   name: sample_config
-  schema_version: 2026.6.dev34
+  schema_version: 2026.6.dev35
   description: Sample configuration built from benchmark 1a (Ward et al. 2016) model
     configuration
   model:
@@ -5921,18 +5909,6 @@ _yaml_raw:
         ID: W16
         DOI: 10.1016/j.uclim.2016.05.001
       lumps:
-        raincover:
-          value: 1.0
-          ref:
-            desc: 'Unreferenced: legacy LUMPS configuration default; not in SUEWS-database'
-        rainmaxres:
-          value: 10.0
-          ref:
-            desc: 'Unreferenced: legacy LUMPS configuration default; not in SUEWS-database'
-        drainrt:
-          value: 0.25
-          ref:
-            desc: 'Unreferenced: legacy LUMPS configuration default; not in SUEWS-database'
         veg_type:
           value: 1
           ref:

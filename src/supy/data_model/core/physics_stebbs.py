@@ -300,7 +300,7 @@ class StebbsPhysics(DataModelBase):
         json_schema_extra={
             "authored_when": read_when(is_in(STEBBS_ENABLED, True)),
             "unit": None,
-            "provides_to": [goes_into("stebbs")],
+            "provides_to": [goes_into("stebbs", outputs=links_outputs.SOLVER)],
             "note": "Only meaningful when STEBBS is enabled; controls building-envelope heat-capacity splitting.",
         },
     )
@@ -310,7 +310,7 @@ class StebbsPhysics(DataModelBase):
         json_schema_extra={
             "authored_when": read_when(is_in(STEBBS_ENABLED, True)),
             "unit": None,
-            "provides_to": [goes_into("stebbs")],
+            "provides_to": [goes_into("stebbs", outputs=links_outputs.SOLVER)],
         },
     )
     same_albedo_wall: Optional[FlexibleRefValue(SameAlbedoWall)] = Field(

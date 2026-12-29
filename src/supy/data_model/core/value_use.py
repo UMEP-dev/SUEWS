@@ -134,7 +134,9 @@ def filled(
     )
 
 
-def started(path: str, *, at: str, provides_to: tuple[str, ...]) -> ValueUse:
+def started(
+    path: str, *, at: str, provides_to: tuple[str | Mapping[str, Any], ...]
+) -> ValueUse:
     """Give ``path@start``: the saved value where a run continues, else the configured."""
     return ValueUse(
         f"{path}@start",

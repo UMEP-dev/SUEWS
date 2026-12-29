@@ -62,7 +62,7 @@ from .profile import (
     normalise_hourly_profile_mapping,
     normalise_ten_minute_profile_mapping,
 )
-from .provides_to import goes_into
+from .provides_to import NONE, goes_into
 from .human_activity import (
     AnthropogenicEmissions,
     AnthropogenicHeat,
@@ -1363,7 +1363,7 @@ class SUEWSConfig(DataModelBase):
         description="Name of the SUEWS configuration",
         json_schema_extra={
             "display_name": "Configuration Name",
-            "provides_to": [goes_into("input.configuration")],
+            "provides_to": [goes_into("input.configuration", outputs=NONE)],
         },
     )
     schema_version: Optional[str] = Field(
@@ -1371,7 +1371,7 @@ class SUEWSConfig(DataModelBase):
         description="Configuration schema version (for example, '2025.12'). Only changes when configuration structure changes.",
         json_schema_extra={
             "display_name": "Schema Version",
-            "provides_to": [goes_into("input.configuration")],
+            "provides_to": [goes_into("input.configuration", outputs=NONE)],
         },
     )
     description: str = Field(
@@ -1379,7 +1379,7 @@ class SUEWSConfig(DataModelBase):
         description="Description of this SUEWS configuration",
         json_schema_extra={
             "display_name": "Configuration Description",
-            "provides_to": [goes_into("input.configuration")],
+            "provides_to": [goes_into("input.configuration", outputs=NONE)],
         },
     )
     strict_initial_state_bounds: bool = Field(
@@ -1393,7 +1393,7 @@ class SUEWSConfig(DataModelBase):
         ),
         json_schema_extra={
             "display_name": "Strict Initial-State Bounds",
-            "provides_to": [goes_into("input.configuration")],
+            "provides_to": [goes_into("input.configuration", outputs=NONE)],
         },
     )
     model: Model = Field(

@@ -54,6 +54,7 @@ _FACET_WATER = _SHAPE | _facets("soil_store_capacity")
 
 #: Process: the settings and layer values that go into it.
 TAKEN = {
+    "input.configuration": _SHAPE | _under(CONTROL, "flag_test"),
     # Python: before and after the run.
     "local_time": _under(CONTROL, "tstep", "start_time", "end_time")
     | _under(CONTROL, "forcing.timestamp_reference"),

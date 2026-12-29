@@ -93,9 +93,11 @@ from .provides_to import (
     demanded_for,
     goes_into,
     nothing,
+    only,
     starts,
 )
 from .read_when import (
+    any_surface_present,
     EHC_SURFACE_COUPLING,
     SNOW_USE,
     STEBBS_ENABLED as STEBBS_ENABLED,
@@ -626,7 +628,7 @@ class ModelPhysics(DataModelBase):
             "unit": None,
             "depends_on": ["net_radiation"],
             "provides_to": [
-                goes_into("net_radiation.spartacus"),
+                goes_into("net_radiation.spartacus", outputs=links_outputs.SW_DIRECT),
                 demanded_for("input.configuration"),
             ],
             "note": "Use kdown_split_method.constant.sw_dn_direct_frac when selecting the constant split.",
@@ -651,6 +653,7 @@ class ModelPhysics(DataModelBase):
                 goes_into(
                     "net_radiation.spartacus",
                     when=read_when(is_in(".kdown_split_method", "constant")),
+                    outputs=links_outputs.SW_DIRECT,
                 ),
                 demanded_for(
                     "input.configuration",
@@ -958,7 +961,7 @@ class ModelPhysics(DataModelBase):
             "provides_to": [
                 "roughness_length_heat",
                 "stability",
-                goes_into("roughness"),
+                goes_into("roughness", outputs=links_outputs.ROUGHNESS),
             ],
             "note": "Calculates momentum roughness length (z0m), which feeds heat roughness length and stability corrections.",
         },
@@ -993,7 +996,7 @@ class ModelPhysics(DataModelBase):
             "authored_when": always(),
             "unit": None,
             "provides_to": [
-                goes_into("soil_moisture"),
+                goes_into("soil_moisture", outputs=links_outputs.SOIL_EXCHANGE),
                 goes_into("surface_conductance"),
             ],
         },
@@ -1060,7 +1063,14 @@ class ModelPhysics(DataModelBase):
         json_schema_extra={
             "authored_when": always(),
             "unit": None,
-            "provides_to": [goes_into("roughness")],
+            "provides_to": [
+                goes_into(
+                    "roughness",
+                    when=any_surface_present("bldgs", "evetr", "dectr"),
+                    outputs=links_outputs.FRONTAL_AREA,
+                ),
+                demanded_for("input.configuration"),
+            ],
         },
     )
     roughness_sublayer_level: FlexibleRefValue(RSLLevel) = Field(
@@ -1848,7 +1858,11 @@ class ModelControl(DataModelBase):
                 goes_into("storage_heat.ohm"),
                 goes_into("storage_heat.ohm.dynamic"),
                 goes_into("stebbs"),
-                goes_into("soil_moisture", when=read_when(is_in(SNOW_USE, "disabled"))),
+                goes_into(
+                    "soil_moisture",
+                    when=read_when(is_in(SNOW_USE, "disabled")),
+                    outputs=links_outputs.SOIL_EXCHANGE,
+                ),
             ]
         },
     )
@@ -1916,7 +1930,10 @@ class ModelControl(DataModelBase):
         le=1,
         json_schema_extra={
             "internal_only": True,
-            "provides_to": [goes_into("output_files")],
+            "provides_to": [
+                goes_into("output_files"),
+                goes_into("input.configuration", outputs=only("debug.flag_test")),
+            ],
         },
     )
     start_time: Optional[str] = Field(
@@ -2070,6 +2087,17 @@ class Model(DataModelBase):
     physics: ModelPhysics = Field(
         default_factory=ModelPhysics,
         description="Model physics parameters including surface properties, coefficients, etc.",
+        # Keep the published name on ModelPhysics.stability.
+        json_schema_extra={
+            "provides_to_fields": {
+                "stability": [
+                    goes_into(
+                        "roughness_sublayer", outputs=links_outputs.CANOPY_PROFILE
+                    ),
+                    goes_into("stability"),
+                ]
+            }
+        },
     )
 
     def _to_df_state_items(self, grid_id: int) -> list[tuple[tuple[str, str], object]]:

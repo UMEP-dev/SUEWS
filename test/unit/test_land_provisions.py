@@ -175,7 +175,7 @@ DEMANDED = {
     "input.configuration": _at(PLACE + "soil_observation.", "soil_not_rocks")
     | LUMPS_RAIN
     | _at(SITE, "gridiv")
-    | _at(PLACE, "surfacearea", "z0m_in", "zdm_in")
+    | _at(PLACE, "surfacearea", "z0m_in", "zdm_in", "lambda_c")
     | _days(HEAT, "baset_heating", "baset_cooling", "ahprof_24hr")
     | DENSITIES
     | _days(HEAT, "qf0_beu", "popprof_24hr")

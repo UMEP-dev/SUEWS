@@ -14,7 +14,8 @@ from pydantic import (
 from typing import Any, ClassVar, Optional, Literal, List, Union
 import pandas as pd
 import warnings
-from .provides_to import demanded_for, goes_into, nothing, replacing
+from . import links_outputs as o
+from .provides_to import NONE, demanded_for, goes_into, nothing, only, replacing
 from .read_when import (
     EVAPORATION,
     FRONTAL_AREA_INDEX,
@@ -43,7 +44,6 @@ from .water_provides_to import (
     irrigated_part_entries,
     water_body_entries,
     water_distribution_entries,
-    wet_threshold_entries,
 )
 
 
@@ -375,8 +375,8 @@ def covered_ground(surface: str) -> dict:
 def _emissivity_provides_to() -> list[dict]:
     """Return what takes the emissivity of a surface other than the buildings."""
     return [
-        goes_into("net_radiation.narp"),
-        goes_into("net_radiation.spartacus"),
+        goes_into("net_radiation.narp", outputs=NONE),
+        goes_into("net_radiation.spartacus", outputs=o.OPTICAL_LW),
         goes_into(
             "storage_heat.ehc.implicit",
             when=read_when(
@@ -387,11 +387,14 @@ def _emissivity_provides_to() -> list[dict]:
     ]
 
 
-def _albedo_provides_to() -> list[dict]:
+def _albedo_provides_to(surface) -> list[dict]:
     """Return what takes the albedo of a surface without plants or buildings."""
     return [
-        goes_into("net_radiation.narp"),
-        goes_into("net_radiation.spartacus"),
+        goes_into(
+            "net_radiation.narp",
+            outputs=o.snow_radiation(surface),
+        ),
+        goes_into("net_radiation.spartacus", outputs=o.SW),
         goes_into("bulk_albedo", when=surface_present()),
         demanded_for("input.configuration"),
     ]
@@ -403,8 +406,8 @@ def paved_radiation_provides_to() -> dict[str, list[dict]]:
     BEERS takes it for the ground between the buildings.
     """
     return {
-        "alb": [*_albedo_provides_to(), beers_entry()],
-        "emis": [*_emissivity_provides_to(), beers_entry()],
+        "alb": [*_albedo_provides_to("Paved"), beers_entry(o.BEERS_REFLECTION)],
+        "emis": [*_emissivity_provides_to(), beers_entry(o.BEERS_EMISSION)],
     }
 
 
@@ -416,16 +419,22 @@ def building_radiation_provides_to() -> dict[str, list[dict]]:
     """
     return {
         "alb": [
-            goes_into("net_radiation.narp"),
-            goes_into("net_radiation.spartacus", when=covered_ground("bldgs")),
-            beers_entry(),
+            goes_into("net_radiation.narp", outputs=o.snow_radiation("Bldgs")),
+            goes_into(
+                "net_radiation.spartacus", when=covered_ground("bldgs"), outputs=o.SW
+            ),
+            beers_entry(o.BEERS_REFLECTION),
             goes_into("bulk_albedo", when=surface_present()),
             demanded_for("input.configuration"),
         ],
         "emis": [
-            goes_into("net_radiation.narp"),
-            goes_into("net_radiation.spartacus", when=covered_ground("bldgs")),
-            beers_entry(),
+            goes_into("net_radiation.narp", outputs=NONE),
+            goes_into(
+                "net_radiation.spartacus",
+                when=covered_ground("bldgs"),
+                outputs=o.OPTICAL_LW,
+            ),
+            beers_entry(o.BEERS_EMISSION),
             goes_into(
                 "storage_heat.ehc.implicit",
                 when=read_when([
@@ -459,6 +468,7 @@ def ohm_provides_to(
                 [is_in(STORAGE_HEAT, "ohm", "dyohm_building"), gt(".sfr", 0.0), *also],
                 [is_in(STORAGE_HEAT, *any_area), *also],
             ),
+            outputs=o.OHM,
         )
     ]
 
@@ -521,7 +531,7 @@ def _thermal_layers_block(material_scheme: str, no_layers: str) -> dict:
     }
 
 
-def _ground_layers_provide_to() -> dict:
+def _ground_layers_provide_to(surface=None) -> dict:
     """Return what takes the material layers of a land cover other than buildings.
 
     EHC conducts through all five layers, and its implicit solution takes the
@@ -531,7 +541,11 @@ def _ground_layers_provide_to() -> dict:
     """
     thickness = [
         goes_into("storage_heat.ehc", when=own_surface_present()),
-        goes_into("storage_heat.ehc.implicit", when=own_surface_present()),
+        goes_into(
+            "storage_heat.ehc.implicit",
+            when=own_surface_present(),
+            outputs=o.GROUND_TEMP,
+        ),
         goes_into(
             "storage_heat.ohm.dynamic",
             when=read_when([
@@ -544,7 +558,17 @@ def _ground_layers_provide_to() -> dict:
             when=read_when(is_in(STORAGE_HEAT, "ehc", "dyohm", "stebbs")),
         ),
     ]
-    material = [*thickness, goes_into("surface_temperature")]
+    material = [
+        *thickness,
+        goes_into(
+            "surface_temperature",
+            when=read_when(
+                not_in(STORAGE_HEAT, "ehc", "dyohm", "stebbs"),
+                gt(land_cover_sfr("{surface}"), 0.0),
+            ),
+            outputs=only(f"SUEWS.Ts_{o.SURFACE[surface]}_dyohm") if surface else None,
+        ),
+    ]
     return {"dz": thickness, "k": material, "rho_cp": material}
 
 
@@ -572,7 +596,12 @@ def _building_layers_provide_to() -> dict:
     material = [
         *thickness,
         goes_into(
-            "surface_temperature", when=read_when(not_in(STORAGE_HEAT, "stebbs"))
+            "surface_temperature",
+            when=read_when(
+                [present, not_in(STORAGE_HEAT, "stebbs")],
+                not_in(STORAGE_HEAT, "ehc", "dyohm", "stebbs"),
+            ),
+            outputs=o.DYOHM_ROOF,
         ),
     ]
     # The building takes indoor temperature instead of the deep soil boundary.
@@ -878,6 +907,29 @@ def _drainage_required() -> dict[str, Any]:
     }
 
 
+def land_drainage(surface):
+    return Field(
+        default_factory=StorageDrainParams,
+        description="Storage and drain parameters",
+        json_schema_extra=_drainage_required()
+        | {"provides_to_fields": drainage_entries(surface)},
+    )
+
+
+def ground_layers(surface=None):
+    """The temperature diagnostic belongs to the cover holding this column."""
+    return Field(
+        default_factory=ThermalLayers,
+        description=(
+            "Five material layers for the surface, ordered from the exposed "
+            "surface inward"
+        ),
+        # Every surface but the buildings; BldgsProperties redefines it.
+        json_schema_extra=_thermal_layers_block("stebbs", "dyohm_building")
+        | {"provides_to_fields": _ground_layers_provide_to(surface)},
+    )
+
+
 class SurfaceProperties(DataModelBase):
     """Base properties for all surface types"""
 
@@ -1037,7 +1089,6 @@ class SurfaceProperties(DataModelBase):
         json_schema_extra={
             "unit": "kg m-2",
             "display_name": "Wetness Threshold",
-            "provides_to": wet_threshold_entries(),
         },
     )
     saturated_hydraulic_conductivity: Optional[FlexibleRefValue(float)] = Field(
@@ -1091,16 +1142,7 @@ class SurfaceProperties(DataModelBase):
             "provides_to": [goes_into("snow", when=surface_present())],
         },
     )
-    thermal_layers: ThermalLayers = Field(
-        default_factory=ThermalLayers,
-        description=(
-            "Five material layers for the surface, ordered from the exposed "
-            "surface inward"
-        ),
-        # Every surface but the buildings; BldgsProperties redefines it.
-        json_schema_extra=_thermal_layers_block("stebbs", "dyohm_building")
-        | {"provides_to_fields": _ground_layers_provide_to()},
-    )
+    thermal_layers: ThermalLayers = ground_layers()
     irrigation_fraction: Optional[FlexibleRefValue(float)] = Field(
         default=0.0,
         description="Fraction of surface area that can be irrigated",
@@ -1442,7 +1484,8 @@ class NonVegetatedSurfaceProperties(SurfaceProperties):
         json_schema_extra={
             "unit": "1",
             "display_name": "Albedo",
-            "provides_to": _albedo_provides_to(),
+            # LandCover supplies the paved, building and open water entries.
+            "provides_to": _albedo_provides_to("BSoil"),
         },
         default=0.1,
     )
@@ -1489,6 +1532,9 @@ class PavedProperties(
     to urban runoff. They typically have high thermal mass and low albedo, contributing
     significantly to the urban heat island effect.
     """
+
+    thermal_layers: ThermalLayers = ground_layers("paved")
+    storage_drain_params: StorageDrainParams = land_drainage("paved")
 
     model_config = ConfigDict(title="Paved Surfaces")
     _surface_type: Literal[SurfaceType.PAVED] = SurfaceType.PAVED
@@ -1566,7 +1612,9 @@ _FACET_HYDROLOGY = read_when([
     is_in(SNOW_USE, "disabled"),
     _BUILDINGS,
 ])
-_IN_SOIL_MOISTURE = goes_into("soil_moisture", when=_FACET_HYDROLOGY)
+_IN_SOIL_MOISTURE = goes_into(
+    "soil_moisture", when=_FACET_HYDROLOGY, outputs=o.FACET_DEFICIT
+)
 #: The bridge asks for the water and the layers of roofs and walls in EHC.
 _DEMANDED_FOR_FACETS = demanded_for(
     "input.configuration", when=read_when([_EHC, _SPARTACUS])
@@ -1579,21 +1627,23 @@ _DEMANDED_FOR_LAYERS = demanded_for(
 _DIRECT_ALBEDO = at_least("sites.*.properties.spartacus.use_sw_direct_albedo", 0.5)
 
 
-def _spartacus_provides_to(*ways: dict | list[dict]) -> list[dict]:
+def _spartacus_provides_to(*ways: dict | list[dict], outputs=o.RADIATION) -> list[dict]:
     """Return the entries of a value that SPARTACUS takes in one of these *ways*.
 
     Without a way it takes the value whenever it runs. The bridge asks for the
     value under SPARTACUS in any case.
     """
     if not ways:
-        return [goes_into("net_radiation.spartacus")]
+        return [goes_into("net_radiation.spartacus", outputs=outputs)]
     return [
-        goes_into("net_radiation.spartacus", when=read_when(*ways)),
+        goes_into("net_radiation.spartacus", when=read_when(*ways), outputs=outputs),
         demanded_for("input.configuration", when=read_when(_SPARTACUS)),
     ]
 
 
-def _facet_water_provides_to(evaporation_scheme: int) -> list[dict]:
+def _facet_water_provides_to(
+    evaporation_scheme: int, outputs=o.EVAP_FACETS
+) -> list[dict]:
     """Return the entries of a water limit of a roof or wall.
 
     Only its evaporation takes the limit, by one of the two schemes: Rutter (1) or
@@ -1609,6 +1659,7 @@ def _facet_water_provides_to(evaporation_scheme: int) -> list[dict]:
                 _BUILDINGS,
                 is_in(EVAPORATION, evaporation_scheme),
             ]),
+            outputs=outputs,
         ),
         _DEMANDED_FOR_FACETS,
     ]
@@ -1629,6 +1680,7 @@ def _facet_layers_provide_to() -> dict:
                 _SPARTACUS,
                 is_in("model.physics.control_ehc_initial_profile", True),
             ]),
+            outputs=o.INDOOR_TEMP,
         ),
     ]
     return {"dz": resistance, "k": resistance, "rho_cp": capacity}
@@ -1823,7 +1875,7 @@ class BuildingLayer(
         json_schema_extra={
             "unit": "1",
             "display_name": "Albedo",
-            "provides_to": _spartacus_provides_to(_WITH_BUILDINGS),
+            "provides_to": _spartacus_provides_to(_WITH_BUILDINGS, outputs=o.SW),
         },
         default=0.1,
     )
@@ -1835,7 +1887,7 @@ class BuildingLayer(
             "unit": "1",
             "display_name": "Emissivity",
             "provides_to": [
-                *_spartacus_provides_to(_WITH_BUILDINGS),
+                *_spartacus_provides_to(_WITH_BUILDINGS, outputs=o.OPTICAL_LW),
                 goes_into("storage_heat.ehc.implicit", when=_FACETS_CONDUCT),
             ],
         },
@@ -2104,6 +2156,7 @@ class BldgsProperties(
                         is_in(FRONTAL_AREA_INDEX, "observed"),
                         gt(".sfr", 0.0),
                     ]),
+                    outputs=o.frontal_area("Bldg"),
                 )
             ],
         },
@@ -2117,9 +2170,15 @@ class BldgsProperties(
             "unit": "m",
             "display_name": "Building Height",
             "provides_to": [
-                goes_into("roughness", when=surface_present()),
+                goes_into(
+                    "roughness",
+                    when=surface_present(),
+                    outputs=only(
+                        *o.ROUGHNESS.patterns, "debug.FAIBldg_use", "debug.FAI"
+                    ),
+                ),
                 # For the air temperature of the canopy, without a look at the area.
-                goes_into("net_radiation.spartacus"),
+                goes_into("net_radiation.spartacus", outputs=o.RADIATION),
             ],
         },
     )  # We need to check if there is a building - and then this has to be greather than 0, accordingly.
@@ -2210,6 +2269,9 @@ class BsoilProperties(
     regions. They can absorb water and have moderate albedo values.
     """
 
+    thermal_layers: ThermalLayers = ground_layers("bsoil")
+    storage_drain_params: StorageDrainParams = land_drainage("bsoil")
+
     model_config = ConfigDict(title="Bare Soil")
     _surface_type: Literal[SurfaceType.BSOIL] = SurfaceType.BSOIL
     waterdist: WaterDistribution = Field(
@@ -2249,6 +2311,8 @@ class WaterProperties(NonVegetatedSurfaceProperties):
     and evaporative cooling effects. They moderate local temperatures but
     have very low albedo values.
     """
+
+    thermal_layers: ThermalLayers = ground_layers("water")
 
     model_config = ConfigDict(title="Water Surfaces")
     _surface_type: Literal[SurfaceType.WATER] = SurfaceType.WATER
@@ -2340,6 +2404,7 @@ class RoofLayer(BuildingLayer):
                 goes_into(
                     "net_radiation.spartacus",
                     when=read_when([_DIRECT_ALBEDO, _WITH_BUILDINGS]),
+                    outputs=o.SW,
                 ),
                 demanded_for(
                     "input.configuration", when=read_when([_SPARTACUS, _DIRECT_ALBEDO])
@@ -2371,7 +2436,7 @@ class WallLayer(BuildingLayer):
         json_schema_extra={
             "unit": "1",
             "display_name": "Wall Specular Fraction",
-            "provides_to": _spartacus_provides_to(_WITH_BUILDINGS),
+            "provides_to": _spartacus_provides_to(_WITH_BUILDINGS, outputs=o.SW),
         },
     )
 
@@ -2386,14 +2451,21 @@ DEFAULT_FACET_LAYER_COUNT = 3
 VEG_EXT_FROM_LAI = -999.0
 
 
-def _building_shape_provides_to(*ways: dict | list[dict]) -> list[dict]:
+def _building_shape_provides_to(
+    *ways: dict | list[dict], area=o.FACET_AREA
+) -> list[dict]:
     """Return the entries of a value that gives the size of the roofs and walls.
 
     SPARTACUS takes it in these *ways*, or whenever it runs. The areas that follow
     from it weight the heat and the water of the roofs and walls.
     """
     return [
-        goes_into("net_radiation.spartacus", when=read_when(*ways) if ways else None),
+        goes_into("input.configuration", when=read_when(_SPARTACUS), outputs=area),
+        goes_into(
+            "net_radiation.spartacus",
+            when=read_when(*ways) if ways else None,
+            outputs=o.RADIATION,
+        ),
         goes_into("storage_heat.ehc", when=read_when([_SPARTACUS, _BUILDINGS])),
         goes_into(
             "storage_heat.ehc.implicit", when=read_when([_SPARTACUS, _BUILDINGS])
@@ -2406,7 +2478,23 @@ def _building_shape_provides_to(*ways: dict | list[dict]) -> list[dict]:
 
 
 #: STEBBS finds the layers of its wall and roof in SPARTACUS by their height.
-_LAYERS_FOR_STEBBS = goes_into("stebbs", when=read_when(_SPARTACUS))
+_LAYERS_FOR_STEBBS = goes_into(
+    "stebbs", when=read_when(_SPARTACUS), outputs=o.STEBBS_RADIATION
+)
+
+
+def _facet_water(stores, evaporation):
+    return {
+        "state_limit": _facet_water_provides_to(1, evaporation),
+        "wet_threshold": _facet_water_provides_to(2, evaporation),
+        "soil_store_capacity": [
+            goes_into(
+                "surface_water.facets", when=read_when(_BUILDINGS), outputs=stores
+            ),
+            _IN_SOIL_MOISTURE,
+            _DEMANDED_FOR_FACETS,
+        ],
+    }
 
 
 class VerticalLayers(DataModelBase):
@@ -2804,7 +2892,7 @@ class VerticalLayers(DataModelBase):
             "provides_to": [
                 *_building_shape_provides_to(_WITH_BUILDINGS, _WITH_TREES),
                 _LAYERS_FOR_STEBBS,
-                goes_into("evaporation", when=_FACET_HYDROLOGY),
+                goes_into("evaporation", when=_FACET_HYDROLOGY, outputs=o.EVAP_FACETS),
             ],
         },
         ge=1,
@@ -2842,7 +2930,9 @@ class VerticalLayers(DataModelBase):
             "display_name": "Layer Heights",
             "read_when": always(),
             "provides_to": [
-                *_building_shape_provides_to(_WITH_BUILDINGS, _WITH_TREES),
+                *_building_shape_provides_to(
+                    _WITH_BUILDINGS, _WITH_TREES, area=o.WALL_AREA
+                ),
                 _LAYERS_FOR_STEBBS,
             ],
         },
@@ -2909,7 +2999,9 @@ class VerticalLayers(DataModelBase):
             "unit": "m",
             "display_name": "Building Scale",
             "read_when": always(),
-            "provides_to": _building_shape_provides_to(_WITH_BUILDINGS),
+            "provides_to": _building_shape_provides_to(
+                _WITH_BUILDINGS, area=o.WALL_AREA
+            ),
         },
     )
     roofs: List[RoofLayer] = Field(
@@ -2919,7 +3011,10 @@ class VerticalLayers(DataModelBase):
             "each SPARTACUS vertical layer, ordered from the lowest layer upward; "
             "length must be nlayer"
         ),
-        json_schema_extra={"display_name": "Roofs"},
+        json_schema_extra={
+            "display_name": "Roofs",
+            "provides_to_fields": _facet_water(o.ROOF_STORES, o.ROOF_EVAP),
+        },
     )
     walls: List[WallLayer] = Field(
         default_factory=lambda: [WallLayer() for _ in range(DEFAULT_FACET_LAYER_COUNT)],
@@ -2927,7 +3022,10 @@ class VerticalLayers(DataModelBase):
             "Properties of vertical wall facets spanning each SPARTACUS vertical "
             "layer, ordered from the lowest layer upward; length must be nlayer"
         ),
-        json_schema_extra={"display_name": "Walls"},
+        json_schema_extra={
+            "display_name": "Walls",
+            "provides_to_fields": _facet_water(o.WALL_STORES, o.WALL_EVAP),
+        },
     )
 
     ref: Optional[Reference] = None

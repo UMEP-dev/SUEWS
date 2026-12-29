@@ -150,7 +150,11 @@ def test_irrigation_from_soil_water():
         if r.process == "water_use.modelled" and r.path[:-1] == direct.path
     )
     assert routes.index(direct) < routes.index(route)
-    assert direct.outputs == PROCESSES["soil_moisture"].outputs
+    assert not direct.unnarrowed
+    assert "output.SUEWS.SMDGrass" in direct.outputs
+    assert {a for a in direct.outputs if a.endswith("_prev")} == {
+        "output.debug.ss_Grass_prev"
+    }
     assert route.possible and not route.unnarrowed
     assert route.delay_steps == 1
     assert route.timing == (

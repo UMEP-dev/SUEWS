@@ -36,7 +36,8 @@ from .type import (
     SurfaceType,
     unusable_layers_left_out,
 )
-from .provides_to import demanded_for, goes_into, nothing
+from . import links_outputs as o
+from .provides_to import NONE, demanded_for, goes_into, nothing, only
 from .read_when import (
     EHC_SURFACE_COUPLING,
     NET_RADIATION,
@@ -798,6 +799,7 @@ def _surface_heat_provides_to(surface: str) -> dict[str, list[dict]]:
                     [is_in(STORAGE_HEAT, "ehc"), explicit],
                     present,
                 ),
+                outputs=o.tile_temperature(surface) if surface != "{surface}" else o.TS,
             ),
             goes_into(
                 "net_radiation.narp",
@@ -805,10 +807,17 @@ def _surface_heat_provides_to(surface: str) -> dict[str, list[dict]]:
                     _RADIATES_AT_TSFC,
                     not_in(NET_RADIATION, *LUP_NOT_FROM_TSFC, *_ZENITH_ALBEDO),
                 ]),
+                outputs=only(
+                    f"snow.Tsnow_{o.SURFACE[surface]}",
+                    f"snow.Qn_{o.SURFACE[surface]}Snow",
+                )
+                if surface != "{surface}"
+                else o.SNOW_LW,
             ),
             goes_into(
                 "net_radiation.spartacus",
                 when=read_when([_RADIATES_AT_TSFC, *spartacus]),
+                outputs=o.LW_GROUND,
             ),
             goes_into("storage_heat.ehc", when=read_when(*slab_explicit)),
             goes_into("storage_heat.ehc.implicit", when=read_when(*linearised)),
@@ -846,7 +855,7 @@ class InitialStateBldgs(SurfaceInitialState):
     _surface_type: Literal[SurfaceType.BLDGS] = SurfaceType.BLDGS
 
 
-def _leaf_area_provides_to() -> list[dict]:
+def _leaf_area_provides_to(surface="grass") -> list[dict]:
     """Return what takes the leaf area of a plant at the start.
 
     The daily update of the plants takes it for a plant without area too, whether the
@@ -854,10 +863,15 @@ def _leaf_area_provides_to() -> list[dict]:
     """
     present = own_surface_present()
     return [
-        goes_into("leaf_area.growth"),
-        goes_into("vegetation_state"),
-        goes_into("surface_conductance", when=present),
-        goes_into("lumps", when=present),
+        goes_into("leaf_area.growth", outputs=NONE),
+        goes_into(
+            "vegetation_state",
+            outputs=o.DECID_LEAF
+            if surface == "dectr"
+            else only(f"DailyState.Alb{o.SURFACE[surface]}"),
+        ),
+        goes_into("surface_conductance", when=present, outputs=o.LAI_RS),
+        goes_into("lumps", when=present, outputs=o.PHENOLOGY),
         goes_into("biogenic_co2", when=present),
     ]
 
@@ -870,15 +884,35 @@ def _tree_provides_to(surface: str) -> dict[str, list[dict]]:
     """
     return {
         "alb_id": [
-            goes_into("net_radiation.narp"),
-            goes_into("net_radiation.spartacus", when=covered_ground(surface)),
+            goes_into(
+                "net_radiation.narp", outputs=o.snow_radiation(o.SURFACE[surface])
+            ),
+            goes_into(
+                "net_radiation.spartacus", when=covered_ground(surface), outputs=o.SW
+            ),
             goes_into("bulk_albedo", when=own_surface_present()),
         ],
         "lai_id": [
-            *_leaf_area_provides_to(),
-            goes_into("net_radiation.spartacus", when=own_surface_present()),
+            *_leaf_area_provides_to(surface),
+            goes_into(
+                "net_radiation.spartacus",
+                when=own_surface_present(),
+                outputs=o.RADIATION,
+            ),
         ],
     }
+
+
+def _starting_albedo(tile):
+    return (
+        started(
+            ".alb_id",
+            at="src/suews_bridge/src/sim.rs:apply_and_validate_checkpoint",
+            provides_to=(
+                goes_into("vegetation_state", outputs=only(f"DailyState.Alb{tile}")),
+            ),
+        ),
+    )
 
 
 class InitialStateVeg(SurfaceInitialState):
@@ -910,11 +944,6 @@ class InitialStateVeg(SurfaceInitialState):
             needed=True,
             at="src/suews_bridge/src/yaml_config.rs:require_numeric",
         ),
-        started(
-            ".alb_id",
-            at="src/suews_bridge/src/sim.rs:apply_and_validate_checkpoint",
-            provides_to=("vegetation_state",),
-        ),
     )
 
     tsfc: FlexibleRefValue(float) = _land_cover_tsfc_field()
@@ -933,8 +962,8 @@ class InitialStateVeg(SurfaceInitialState):
             "unit": "1",
             "display_name": "Initial Albedo",
             "provides_to": [
-                goes_into("net_radiation.narp"),
-                goes_into("net_radiation.spartacus"),
+                goes_into("net_radiation.narp", outputs=o.snow_radiation("Grass")),
+                goes_into("net_radiation.spartacus", outputs=o.SW),
                 goes_into("bulk_albedo", when=own_surface_present()),
             ],
         },
@@ -1129,6 +1158,7 @@ class InitialStateVeg(SurfaceInitialState):
 class InitialStateEvetr(InitialStateVeg):
     """Initial state for evergreen trees with vegetation parameters."""
 
+    value_uses: ClassVar[tuple[ValueUse, ...]] = _starting_albedo("EveTr")
     model_config = ConfigDict(
         title="Evergreen Tree Initial State",
         json_schema_extra={"not": {"required": ["wu"]}},
@@ -1179,6 +1209,7 @@ class InitialStateEvetr(InitialStateVeg):
 class InitialStateDectr(InitialStateVeg):
     """Initial state for deciduous trees with vegetation parameters plus porosity."""
 
+    value_uses: ClassVar[tuple[ValueUse, ...]] = _starting_albedo("DecTr")
     model_config = ConfigDict(
         title="Deciduous Tree Initial State",
         json_schema_extra={"not": {"required": ["wu"]}},
@@ -1190,12 +1221,13 @@ class InitialStateDectr(InitialStateVeg):
             "unit": "1",
             "display_name": "Initial Porosity",
             "provides_to": [
-                goes_into("vegetation_state"),
+                goes_into("vegetation_state", outputs=only("DailyState.Porosity")),
                 goes_into(
                     "roughness",
                     when=read_when(
                         gt(land_cover_sfr("{surface}"), 0.0), crowns_as_given()
                     ),
+                    outputs=only(*o.MORPHOLOGY.patterns, *o.ROUGHNESS.patterns),
                 ),
             ],
         },
@@ -1210,7 +1242,9 @@ class InitialStateDectr(InitialStateVeg):
         json_schema_extra={
             "unit": "kg m-2",
             "display_name": "Initial Deciduous Capacity",
-            "provides_to": [goes_into("vegetation_state")],
+            "provides_to": [
+                goes_into("vegetation_state", outputs=only("DailyState.DecidCap"))
+            ],
         },
         default=0.3,
         ge=0,
@@ -1286,6 +1320,7 @@ class InitialStateDectr(InitialStateVeg):
 class InitialStateGrass(InitialStateVeg):
     """Initial state for grass surfaces with vegetation parameters."""
 
+    value_uses: ClassVar[tuple[ValueUse, ...]] = _starting_albedo("Grass")
     model_config = ConfigDict(
         title="Grass Initial State",
         json_schema_extra={"not": {"required": ["wu"]}},
@@ -1356,7 +1391,10 @@ class InitialStateWater(SurfaceInitialState):
 def _weather_provides_to(*processes: str) -> list[dict]:
     """Return the entries of a value of the day before that *processes* take."""
     return [
-        *(goes_into(process) for process in processes),
+        *(
+            goes_into(process, outputs=o.OHM if process == "storage_heat.ohm" else None)
+            for process in processes
+        ),
         demanded_for("input.configuration"),
     ]
 
@@ -1433,7 +1471,7 @@ class HDD_ID(DataModelBase):
             "unit": "d",
             "display_name": "Days Since Rain (Accumulator)",
             "provides_to": [
-                goes_into("daily_weather"),
+                goes_into("daily_weather", outputs=only("DailyState.DaysSinceRain")),
                 demanded_for("input.configuration"),
             ],
             "internal_only": True,
@@ -1490,7 +1528,11 @@ class HDD_ID(DataModelBase):
             "unit": "mm",
             "display_name": "Daily Precipitation Total",
             "provides_to": [
-                goes_into("water_use", when=read_when(is_in(WATER_USE, "modelled"))),
+                goes_into(
+                    "water_use",
+                    when=read_when(is_in(WATER_USE, "modelled")),
+                    outputs=o.VEG_WATER,
+                ),
                 demanded_for("input.configuration"),
             ],
             "internal_only": True,
@@ -1638,6 +1680,7 @@ def _facet_temperatures_provide_to() -> dict:
                     not_in(STORAGE_HEAT, "stebbs"),
                     _WITH_BUILDINGS,
                 ]),
+                outputs=o.LW_GROUND,
             ),
             goes_into("storage_heat.ehc", when=read_when([spartacus, explicit])),
             goes_into("storage_heat.ehc.implicit", when=read_when(spartacus)),
@@ -1647,7 +1690,7 @@ def _facet_temperatures_provide_to() -> dict:
     }
 
 
-def _facet_provides_to() -> dict:
+def _facet_provides_to(stores, evaporation) -> dict:
     """Return what takes a roof or wall initial state, by field, within the list.
 
     The water balance of the roofs and walls runs only for buildings, and not with
@@ -1662,6 +1705,7 @@ def _facet_provides_to() -> dict:
     )
     wetness = goes_into(
         "evaporation",
+        outputs=evaporation,
         when=read_when([
             is_in(STORAGE_HEAT, "ehc"),
             is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION),
@@ -1670,7 +1714,9 @@ def _facet_provides_to() -> dict:
         ]),
     )
     layers = goes_into(
-        "surface_water.facets", when=read_when(gt(land_cover_sfr("bldgs"), 0.0))
+        "surface_water.facets",
+        outputs=stores,
+        when=read_when(gt(land_cover_sfr("bldgs"), 0.0)),
     )
     return {
         "soilstore": [layers, asked],
@@ -1694,13 +1740,24 @@ def _snow_cover_provides_to(surface: str) -> list[dict]:
     ])
     takers = []
     if surface not in {"bldgs", "water"}:
-        takers.append("storage_heat.ohm")
+        takers.append(goes_into("storage_heat.ohm", when=covered, outputs=o.OHM))
     if surface in {"evetr", "dectr", "grass"}:
-        takers += ["surface_conductance", "biogenic_co2"]
+        takers += [
+            goes_into("surface_conductance", when=covered, outputs=o.LAI_RS),
+            goes_into("biogenic_co2", when=covered),
+        ]
     return [
-        goes_into("net_radiation.narp", when=read_when(is_in(SNOW_USE, "enabled"))),
-        *(goes_into(process, when=covered) for process in takers),
-        *_snow_state_provides_to("snow"),
+        goes_into(
+            "net_radiation.narp",
+            when=read_when(is_in(SNOW_USE, "enabled")),
+            outputs=only(
+                *o.snow_radiation(o.SURFACE[surface]).patterns,
+                f"snow.Tsnow_{o.SURFACE[surface]}",
+            ),
+        ),
+        *takers,
+        goes_into("snow", when=own_surface_present(), outputs=o.snow_cover(surface)),
+        *_snow_state_provides_to(),
     ]
 
 
@@ -1717,10 +1774,15 @@ def _surface_state(display_name: str, surface: str) -> dict:
     """
     present = read_when(gt(land_cover_sfr(surface), 0.0))
     provides_to = _surface_heat_provides_to(surface)
-    if surface != "bldgs":
-        del provides_to["tsfc"]  # as declared on the field
     if surface in {"evetr", "dectr"}:
         provides_to |= _tree_provides_to(surface)
+    if surface in {"evetr", "dectr", "grass"}:
+        for name in ("GDD", "SDD"):
+            scope = only(f"DailyState.{name}_{o.SURFACE[surface]}")
+            provides_to[name.lower() + "_id"] = [
+                goes_into("leaf_area.growth", outputs=scope),
+                demanded_for("input.configuration"),
+            ]
     tin = [is_in(STORAGE_HEAT, "ehc"), is_in(EHC_SURFACE_COUPLING, "explicit")]
     if surface == "bldgs":
         tin.append(not_in(NET_RADIATION, *SPARTACUS_NET_RADIATION))
@@ -1731,22 +1793,29 @@ def _surface_state(display_name: str, surface: str) -> dict:
             "snowfrac": _snow_cover_provides_to(surface),
             "snowpack": [
                 # The first albedo counts the snow of all surfaces, whatever their area.
-                goes_into("snow"),
+                goes_into("snow", outputs=o.snow_cover(surface)),
                 *_snow_state_provides_to(),
             ],
             "icefrac": [
                 # The radiation of the snow is printed also for a surface without an area.
                 goes_into(
-                    "net_radiation.narp", when=read_when(is_in(SNOW_USE, "enabled"))
+                    "net_radiation.narp",
+                    when=read_when(is_in(SNOW_USE, "enabled")),
+                    outputs=o.snow_radiation(o.SURFACE[surface]),
                 ),
                 *_snow_state_provides_to(),
             ],
             "snowwater": [
                 # On a surface without an area it stays as it is and is printed.
-                goes_into("snow"),
+                goes_into("snow", outputs=o.snow_cover(surface)),
                 *_snow_state_provides_to(),
             ],
-            "snowdens": _snow_state_provides_to("snow"),
+            "snowdens": [
+                goes_into(
+                    "snow", when=own_surface_present(), outputs=o.snow_cover(surface)
+                ),
+                *_snow_state_provides_to(),
+            ],
             **starting_water_entries(surface),
             **provides_to,
         },
@@ -1805,7 +1874,7 @@ class InitialStates(DataModelBase):
             "unit": "1",
             "display_name": "Snow Albedo",
             "required_when": read_when(is_in(SNOW_USE, "enabled")),
-            "provides_to": [goes_into("snow")],
+            "provides_to": [goes_into("snow", outputs=o.SNOW_ALBEDO)],
         },
         default=0.5,
         ge=0,
@@ -1850,16 +1919,25 @@ class InitialStates(DataModelBase):
     roofs: Optional[List[SurfaceInitialState]] = Field(
         default=[
             SurfaceInitialState(
-                snowfrac=None, snowpack=None, icefrac=None,
-                snowwater=None, snowdens=None,
+                snowfrac=None,
+                snowpack=None,
+                icefrac=None,
+                snowwater=None,
+                snowdens=None,
             ),
             SurfaceInitialState(
-                snowfrac=None, snowpack=None, icefrac=None,
-                snowwater=None, snowdens=None,
+                snowfrac=None,
+                snowpack=None,
+                icefrac=None,
+                snowwater=None,
+                snowdens=None,
             ),
             SurfaceInitialState(
-                snowfrac=None, snowpack=None, icefrac=None,
-                snowwater=None, snowdens=None,
+                snowfrac=None,
+                snowpack=None,
+                icefrac=None,
+                snowwater=None,
+                snowdens=None,
             ),
         ],
         description="Initial states for roof layers",
@@ -1867,23 +1945,32 @@ class InitialStates(DataModelBase):
             "display_name": "Roofs",
             "read_when": _facet_states_read_when(),
             "read_when_fields": _facet_state_fields(),
-            "provides_to_fields": _facet_provides_to()
+            "provides_to_fields": _facet_provides_to(o.ROOF_STORES, o.ROOF_EVAP)
             | _facet_temperatures_provide_to(),
         },
     )
     walls: Optional[List[SurfaceInitialState]] = Field(
         default=[
             SurfaceInitialState(
-                snowfrac=None, snowpack=None, icefrac=None,
-                snowwater=None, snowdens=None,
+                snowfrac=None,
+                snowpack=None,
+                icefrac=None,
+                snowwater=None,
+                snowdens=None,
             ),
             SurfaceInitialState(
-                snowfrac=None, snowpack=None, icefrac=None,
-                snowwater=None, snowdens=None,
+                snowfrac=None,
+                snowpack=None,
+                icefrac=None,
+                snowwater=None,
+                snowdens=None,
             ),
             SurfaceInitialState(
-                snowfrac=None, snowpack=None, icefrac=None,
-                snowwater=None, snowdens=None,
+                snowfrac=None,
+                snowpack=None,
+                icefrac=None,
+                snowwater=None,
+                snowdens=None,
             ),
         ],
         description="Initial states for wall layers",
@@ -1891,7 +1978,7 @@ class InitialStates(DataModelBase):
             "display_name": "Walls",
             "read_when": _facet_states_read_when(),
             "read_when_fields": _facet_state_fields(),
-            "provides_to_fields": _facet_provides_to()
+            "provides_to_fields": _facet_provides_to(o.WALL_STORES, o.WALL_EVAP)
             | _facet_temperatures_provide_to(),
         },
     )

@@ -541,3 +541,110 @@ UNWRITTEN = {
     "NHood.iter_count": "The neighbourhood iteration count is reserved.",
     "SUEWS.AddWater": "The four inter-grid inflows have no calculating process.",
 }
+
+
+# Direct field receipts. A tile contributes to its own diagnostics and grid sums.
+SURFACE = {
+    name.lower(): name
+    for name in ("Paved", "Bldgs", "EveTr", "DecTr", "Grass", "BSoil", "Water")
+}
+WALL_AREA = only("SPARTACUS.sfr_Wall_*")
+FACET_AREA = only(*WALL_AREA.patterns, "SPARTACUS.sfr_Roof_*")
+SOIL_EXCHANGE = only(*LAND_SMD.patterns, *SOIL_RUNOFF.patterns, "debug.vsmd")
+FACET_DEFICIT = only(*BUILDING_SOIL.patterns, *BUILDING_SMD.patterns)
+SNOW_MASS = only(*(p for p in SNOW_BUDGET.patterns if "Alb" not in p))
+PROFILE_SHAPE = only(*WIND_PROFILE.patterns, "RSL.z0_RSL")
+CANOPY_PROFILE = only(*WIND_PROFILE.patterns, *CANOPY_STABILITY.patterns)
+FRONTAL_AREA = only("debug.FAI*", "SUEWS.z0m")
+METABOLISM = only("SUEWS.FcMetab")
+MAINS = only(*SOLVER.patterns, "STEBBS.Twater_mains")
+BUILDING_HEIGHT = only(*PROFILE.patterns, *STEBBS_RADIATION.patterns)
+START_AIR = only(*SOLVER.patterns, "STEBBS.Tair_2", "STEBBS.Tair_bh", "STEBBS.Tair_hbh")
+BEERS_REFLECTION = only(
+    "BEERS.Kup2d",
+    "BEERS.Ksouth",
+    "BEERS.Kwest",
+    "BEERS.Knorth",
+    "BEERS.Keast",
+    "BEERS.Tmrt",
+)
+BEERS_EMISSION = only(*BEERS_LW.patterns, "BEERS.Lup2d")
+BEERS_LOCATION = only(*BEERS_SOLAR, *_BEERS_SHADE, *BEERS_TEMP)
+OPTICAL_LW = only(*LW_GROUND.patterns, "SPARTACUS.emis")
+GROUND_TEMP = only("EHC.T_Deep_EHC")
+MANUAL_WATER = only(*columns("DailyState", "WU_*_total WU_*_manual"))
+
+
+def frontal_area(element):
+    """FAI can affect momentum roughness only with MacDonald, never displacement."""
+    return only(f"debug.FAI{element}_use", "debug.FAI", "SUEWS.z0m")
+
+
+def snow_cover(surface):
+    tile = SURFACE[surface]
+    removal = (f"SUEWS.SnowR{tile}",) if surface in ("paved", "bldgs") else ()
+    return only(
+        *removal,
+        *(
+            p.replace("*", tile)
+            for p in SNOW_MASS.patterns
+            if "SnowR" not in p and not (surface == "water" and p == "snow.fr_*")
+        ),
+    )
+
+
+def drain(surface):
+    if surface == "water":
+        return only("SUEWS.Drainage")
+    return only("SUEWS.Drainage", f"debug.drain_{SURFACE[surface]}")
+
+
+def evaporation(surface, *, resistance=True):
+    names = "ev0 QE0 ev QE" + (" RSS" if resistance else "")
+    return only(
+        *EVAP.patterns, *(f"debug.{name}_{SURFACE[surface]}" for name in names.split())
+    )
+
+
+def wetness(surface, *, initial=False):
+    tile = SURFACE[surface]
+    previous = (f"debug.st_{tile}_prev",) if initial else ()
+    if surface == "water":
+        return only(*previous, *WATER_RUNOFF.patterns)
+    runoff = "ROImp" if surface in ("paved", "bldgs") else "ROVeg"
+    return only(
+        *previous,
+        f"SUEWS.St{tile}",
+        f"debug.st_{tile}_next",
+        *columns("SUEWS", f"State NWtrState SurfCh RO ROPipe {runoff}"),
+    )
+
+
+def soil_deficit(surface, *, initial=False):
+    tile = SURFACE[surface]
+    previous = (f"debug.ss_{tile}_prev",) if initial else ()
+    return only(*previous, *SOIL_EXCHANGE.patterns)
+
+
+def automatic_water(surface):
+    tile = SURFACE[surface]
+    return only(f"DailyState.WU_{tile}_auto", f"DailyState.WU_{tile}_total")
+
+
+def tile_temperature(surface):
+    tile = SURFACE[surface]
+    return only(
+        *QH_ITER.patterns,
+        "SUEWS.Ts",
+        f"SUEWS.Ts_{tile}",
+        f"debug.Ts_{tile}",
+        f"debug.QH_{tile}",
+        f"EHC.Ts_{tile}",
+    )
+
+
+def roughness_area(surface):
+    element = {"bldgs": "Bldg", "evetr": "EveTree", "dectr": "DecTree"}.get(surface)
+    if element is None:
+        return only("SUEWS.z0m")
+    return only(*ROUGHNESS.patterns, "debug.FAI", f"debug.FAI{element}_use")

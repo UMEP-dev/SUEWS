@@ -15,7 +15,6 @@ from supy.data_model.core.human_activity import IRRIGATION_WEEKDAYS
 from supy.data_model.core.hydro import WATER_DISTRIBUTION_REQUIRED, StorageDrainParams
 from supy.data_model.core.provides_to import goes_into
 from supy.data_model.core.site import LandCover
-from supy.data_model.core.surface import SurfaceProperties
 from supy.data_model.validation.read_conditions import compile_activation_graph
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
@@ -66,6 +65,7 @@ WATER_BODY = {COVER + "water.state_limit", COVER + "water.flowchange"}
 
 #: Process: the values of this part that go into it.
 TAKEN = {
+    "input.configuration": {COVER + "water.flowchange"},
     "net_radiation.narp": EVERY_AREA,
     "net_radiation.spartacus": EVERY_AREA,
     "storage_heat": _area(["bldgs"]),
@@ -361,12 +361,13 @@ def test_what_the_snow_output_prints_needs_no_area():
 
 
 def test_a_missing_entry_is_noticed(changed):
-    entries = SurfaceProperties.model_fields["wet_threshold"].json_schema_extra[
-        "provides_to"
-    ]
+    extra = LandCover.model_fields["grass"].json_schema_extra["provides_to_fields"]
+    entries = extra["wet_threshold"]
     kept = [entry for entry in entries if entry["process"] != "evaporation"]
     assert len(kept) == len(entries) - 1
-    graph = changed(SurfaceProperties, "wet_threshold", "provides_to", kept)
+    graph = changed(
+        LandCover, "grass", "provides_to_fields", {**extra, "wet_threshold": kept}
+    )
     assert graph.undeclared == compile_activation_graph().undeclared
     assert _edges(graph, "value") != TAKEN
 

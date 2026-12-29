@@ -15,7 +15,7 @@ from functools import cache
 from importlib import import_module
 from inspect import signature
 import re
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, get_args, get_origin
 
 from pydantic import BaseModel
 
@@ -26,6 +26,7 @@ from .read_conditions import (
     ALWAYS,
     Condition,
     ReadConditionError,
+    _arms,
     _atom_holds,
     _bind,
     _evaluate,
@@ -39,7 +40,7 @@ from .read_conditions import (
     compile_activation_graph,
     pattern_of,
 )
-from .rules.typed_view import as_float, classify_entry, model_bool
+from .rules.typed_view import as_float, classify_entry, model_bool, unwrap_entry
 from .saved_state import saved_field
 from .source_values import _default
 
@@ -202,7 +203,7 @@ def compile_uses(graph: ActivationGraph) -> dict[str, BoundUse]:
     Raises
     ------
     ReadConditionError
-        For an input that does not exist or holds no single value, a calculation
+        For an input that does not exist or holds no value of use, a calculation
         that does not take the inputs named, a result given by two classes, a
         field with a fallback that is read as written, a list index that the use
         does not have, or a cycle.
@@ -264,7 +265,8 @@ def _check_read(
         raise ReadConditionError(f"{use.address}: there is no {read.address!r}")
     if not _shares_indices(path, use.owner):
         raise ReadConditionError(f"{use.address}: {read.address!r} has an index more")
-    if not result and _kind(graph, path)[0] == "other":
+    kind = "number" if result else _kind(graph, path)[0]
+    if kind == "other" or (kind == "numbers" and use.calculate is None):
         raise ReadConditionError(f"{use.address}: {path!r} holds no single value")
 
 
@@ -287,6 +289,9 @@ def _check_cycles(uses: Mapping[str, BoundUse]) -> None:
 
 # --- evaluating ----------------------------------------------------------
 
+#: What an input can be: a number, an option written as a word, or a list of numbers.
+Value = float | str | tuple[float, ...]
+
 
 @dataclass(frozen=True)
 class Outcome:
@@ -300,7 +305,7 @@ class Outcome:
     """
 
     state: Literal["value", "off", "blocked"]
-    value: float | str | None = None
+    value: Value | None = None
     read: tuple[str, ...] = ()
     passed: str | None = None
     blocked_by: tuple[str, ...] = ()
@@ -313,8 +318,16 @@ _UNUSABLE = object()
 
 
 def _kind(graph: ActivationGraph, pattern: str) -> tuple[str, Any]:
+    """Return the kind of a field as ``_leaf_kind`` does, and ``numbers`` for a list."""
     node = graph.nodes[pattern]
-    return _leaf_kind(node.owner.model_fields[node.name].annotation)
+    annotation = node.owner.model_fields[node.name].annotation
+    kind, choices = _leaf_kind(annotation)
+    if kind == "other" and any(
+        get_origin(arm) is list and get_args(arm)[0] in {int, float}
+        for arm in _arms(annotation)
+    ):
+        return "numbers", None
+    return kind, choices
 
 
 class RunValues:
@@ -397,11 +410,13 @@ class RunValues:
                 here = _left_out(node.owner, node.name)
         return here
 
-    def _field(self, segments: tuple[str, ...]) -> tuple[bool, float | str | None]:
+    def _field(self, segments: tuple[str, ...]) -> tuple[bool, Value | None]:
         """Return whether something is given for a field, and its value if usable."""
         if self._derived(segments) is not None:
             return False, None
         kind, choices = _kind(self.graph, pattern_of(".".join(segments)))
+        if kind == "numbers":
+            return self._numbers(unwrap_entry(self._entry(segments)))
         entry = classify_entry(self._entry(segments))
         value = entry.value
         if entry.state != "value" or kind == "other":
@@ -414,6 +429,14 @@ class RunValues:
         if not isinstance(value, bool) and value not in codes:
             value = _plain(value, segments[-1])
         return True, None if isinstance(value, bool) or value not in codes else value
+
+    @staticmethod
+    def _numbers(entries: Any) -> tuple[bool, tuple[float, ...] | None]:
+        """Return a list as ``_field`` does. One entry that is no number spoils it."""
+        if not isinstance(entries, (list, tuple)):
+            return entries is not None, None
+        numbers = tuple(as_float(entry) for entry in entries)
+        return True, None if None in numbers else numbers
 
     def _derived(self, segments: tuple[str, ...]) -> float | None:
         """Return the fallback that loading put into the field, if it is still there."""
@@ -446,7 +469,7 @@ class RunValues:
 
     # --- evaluating a use
 
-    def _look(self, _config: Any, segments: list[str]) -> float | str | None:
+    def _look(self, _config: Any, segments: list[str]) -> Value | None:
         """Look a value up for a condition."""
         return self._field(tuple(segments))[1]
 

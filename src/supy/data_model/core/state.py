@@ -36,6 +36,7 @@ from .type import (
     SurfaceType,
     unusable_layers_left_out,
 )
+from .value_use import ValueUse
 from .read_when import (
     EHC_SURFACE_COUPLING,
     NET_RADIATION,
@@ -979,6 +980,14 @@ class InitialStateEvetr(InitialStateVeg):
 class InitialStateDectr(InitialStateVeg):
     """Initial state for deciduous trees with vegetation parameters plus porosity."""
 
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (
+        ValueUse(
+            ".porosity_id@start",
+            {"saved": ".porosity_id@saved", "fresh": ".porosity_id"},
+            select="continued",
+            at="src/suews_bridge/src/sim.rs:apply_and_validate_checkpoint",
+        ),
+    )
     model_config = ConfigDict(
         title="Deciduous Tree Initial State",
         json_schema_extra={"not": {"required": ["wu"]}},

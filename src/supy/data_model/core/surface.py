@@ -18,6 +18,7 @@ from .read_when import (
     EVAPORATION,
     FRONTAL_AREA_INDEX,
     NET_RADIATION,
+    ROUGHNESS_LENGTH_MOMENTUM,
     ROUGHNESS_SUBLAYER,
     SNOW_USE,
     SOIL_MOISTURE,
@@ -92,6 +93,7 @@ def _land_cover_thermal_strict_fields(surface_type: str) -> frozenset[str]:
 
 
 from .type import SurfaceType
+from .value_use import Each, ValueUse
 
 from .hydro import WATER_DISTRIBUTION_REQUIRED, WaterDistribution, StorageDrainParams
 
@@ -1763,6 +1765,43 @@ class BuildingLayer(
         return cls(**params)
 
 
+def roughness_element_uses(
+    height: str, frontal_area: str, modelled: Mapping[str, str], by: str
+) -> tuple[ValueUse, ...]:
+    """Return what buildings or trees give to the roughness of their site.
+
+    Only the MacDonald method uses the frontal area. It is the one given in the field
+    *frontal_area*, or what the calculation *by* makes of the inputs *modelled*.
+    """
+    kernel = "src/suews/src/suews_phys_resist.f95:SUEWS_cal_RoughnessParameters"
+    here = gt(".sfr", 0.0)
+    macdonald = is_in(ROUGHNESS_LENGTH_MOMENTUM, "macdonald")
+    return (
+        ValueUse("@height", {"height": height}, when=read_when(here), at=kernel),
+        ValueUse(
+            "@frontal_area.modelled",
+            modelled,
+            by=by,
+            when=read_when([here, macdonald, is_in(FRONTAL_AREA_INDEX, "modelled")]),
+            at=kernel,
+        ),
+        ValueUse(
+            "@frontal_area",
+            {
+                "given": Each(
+                    ".{each}",
+                    (frontal_area.removeprefix("."),),
+                    when=read_when(is_in(FRONTAL_AREA_INDEX, "observed")),
+                ),
+                "modelled": Each("@frontal_area.{each}", ("modelled",)),
+            },
+            by="canopy_kernels:only_one",
+            when=read_when([here, macdonald]),
+            at=kernel,
+        ),
+    )
+
+
 class BldgsProperties(
     NonVegetatedSurfaceProperties
 ):  # May need to move VWD for waterdist to here for referencing
@@ -1774,6 +1813,16 @@ class BldgsProperties(
     """
 
     model_config = ConfigDict(title="Buildings")
+    value_uses: ClassVar[tuple[ValueUse, ...]] = roughness_element_uses(
+        ".bldgh",
+        ".faibldg",
+        {
+            "height": ".bldgh",
+            "sfr": ".sfr",
+            "surface_area": "sites.*.properties.surfacearea",
+        },
+        by="advisory:estimate_building_fai",
+    )
     _surface_type: Literal[SurfaceType.BLDGS] = SurfaceType.BLDGS
     faibldg: Optional[FlexibleRefValue(float)] = Field(
         ge=0,

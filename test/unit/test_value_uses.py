@@ -3,8 +3,7 @@
 The models here are made up: a site with two kinds of plants, of which one may
 be absent, a height that is measured or derived, and an albedo that is filled
 in where it is left out and taken from the saved state where a run continues.
-No class of ``SUEWSConfig`` declares a use yet, so the last tests hold what the
-real graph has to keep to once one does.
+The last tests hold what the graph of the real configuration has to keep to.
 """
 
 from __future__ import annotations
@@ -43,6 +42,7 @@ _KERNELS.twice = lambda height: 2.0 * height
 _KERNELS.no_number = lambda height: float("nan")
 _KERNELS.logarithm = lambda height: math.log(height) + 1.0
 _KERNELS.code = lambda method: method
+_KERNELS.top = lambda layers: layers[-1] if layers else None
 _KERNELS.of_all = lambda **_: 1.0
 _KERNELS.largest = lambda heights: max(heights.values(), default=None)
 
@@ -80,6 +80,7 @@ class Plant(BaseModel):
     )
     unused: float = Field(default=1.0, json_schema_extra={"read_when": never()})
     note: str = ""
+    layers: list[float] = Field(default_factory=lambda: [1.0, 2.0])
 
     value_uses: ClassVar[tuple[ValueUse, ...]] = (
         ValueUse("@height", {"height": ".height"}),
@@ -210,6 +211,7 @@ def _with(*uses, base=Site):
         (ValueUse("@saved", {"height": ".trees.height"}), "cannot name a result"),
         (ValueUse("@x", {"height": ".trees.note"}), "holds no single value"),
         (ValueUse("@x", {"height": ".trees"}), "holds no single value"),
+        (ValueUse("@x", {"height": ".trees.layers"}), "holds no single value"),
         (ValueUse("@x", {"height": "@x"}), "cycle"),
         (
             ValueUse("@x", {"start": ".initial_states.evetr.alb_id"}),
@@ -495,6 +497,28 @@ def test_a_member_without_a_result_is_left_out():
 
 def test_a_text_has_no_value_to_use():
     assert _outcome(_document(), ".trees.note").state == "blocked"
+
+
+@pytest.mark.parametrize(
+    ("layers", "expected"),
+    [
+        ([1.0, 3], ("value", 3.0)),
+        ({"value": [4.0]}, ("value", 4.0)),
+        ([], ("off", None)),
+        ([1.0, None], ("blocked", None)),
+        ([1.0, True], ("blocked", None)),
+        (["high"], ("blocked", None)),
+        (5.0, ("blocked", None)),
+        (None, ("blocked", None)),
+    ],
+)
+def test_a_list_of_numbers_reaches_a_calculation_as_a_whole(layers, expected):
+    graph = _with(ValueUse("@x", {"layers": ".trees.layers"}, by="made_up:top"))
+    document = _document(trees={"layers": layers})
+    found = RunValues(document, graph=graph).outcome("sites[0]@x")
+    assert (found.state, found.value) == expected
+    if found.state == "blocked":
+        assert found.blocked_by == ("sites[0].trees.layers",)
 
 
 def test_a_field_that_the_run_does_not_read_is_off():

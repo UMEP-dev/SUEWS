@@ -209,6 +209,7 @@ py.install_sources(
             'data_model/validation/required_fields.py',
             'data_model/validation/rules/__init__.py',
             'data_model/validation/rules/advisory.py',
+            'data_model/validation/rules/canopy_kernels.py',
             'data_model/validation/rules/hard_invariants.py',
             'data_model/validation/rules/emissions.py',
             'data_model/validation/rules/land_cover_kernels.py',

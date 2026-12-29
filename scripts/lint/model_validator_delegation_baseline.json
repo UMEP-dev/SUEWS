@@ -213,11 +213,11 @@
       "status": "delegates:output_provisional_groups",
       "reason": "Shares check_output_provisional_groups with the catalogue."
     },
-    "model.py:StebbsPhysics._coerce_public_key_aliases": {
+    "physics_stebbs.py:StebbsPhysics._coerce_public_key_aliases": {
       "status": "out_of_scope:setter",
       "reason": "Folds public STEBBS key aliases."
     },
-    "model.py:StebbsPhysics._contextualise_stebbs_physics": {
+    "physics_stebbs.py:StebbsPhysics._contextualise_stebbs_physics": {
       "status": "out_of_scope:setter",
       "reason": "Relaxes inactive subordinate switches; boolean refusal is scalar typing."
     },

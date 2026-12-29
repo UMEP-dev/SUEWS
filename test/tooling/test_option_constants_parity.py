@@ -55,6 +55,17 @@ def _normalise(name):
     return name.replace("_", "").lower().replace("ohmwithoutqf", "ohm")
 
 
+def _option_class(name):
+    core = ROOT / "src/supy/data_model/core"
+    (definition,) = (
+        node
+        for path in (core / "model.py", *core.glob("physics_*.py"))
+        for node in ast.parse(path.read_text(encoding="utf-8")).body
+        if isinstance(node, ast.ClassDef) and node.name == name
+    )
+    return definition
+
+
 @pytest.mark.parametrize("prefix,rust_name,python_name", FAMILIES)
 def test_option_codes_match_across_layers(prefix, rust_name, python_name):
     """Compare full named member sets, so missing or swapped codes fail too."""
@@ -78,16 +89,12 @@ def test_option_codes_match_across_layers(prefix, rust_name, python_name):
         _normalise(name): int(code)
         for name, code in re.findall(r"(\w+)\s*=\s*(\d+),", enum[1])
     }
-    model = ast.parse(
-        (ROOT / "src/supy/data_model/core/model.py").read_text(encoding="utf-8")
-    )
-    classes = {node.name: node for node in model.body if isinstance(node, ast.ClassDef)}
     if isinstance(python_name, tuple):
         # A bounded integer field, not a Python Enum: its bounds are the codes.
         class_name, field_name, members = python_name
         field = next(
             node
-            for node in classes[class_name].body
+            for node in _option_class(class_name).body
             if isinstance(node, ast.AnnAssign) and node.target.id == field_name
         )
         bounds = {
@@ -99,7 +106,7 @@ def test_option_codes_match_across_layers(prefix, rust_name, python_name):
     else:
         p_codes = {
             _normalise(node.targets[0].id): ast.literal_eval(node.value)
-            for node in classes[python_name].body
+            for node in _option_class(python_name).body
             if isinstance(node, ast.Assign)
         }
     assert f_codes
@@ -168,14 +175,7 @@ def test_emissions_codes_match_across_layers():
         assert f_codes == r_codes
         digits[prefix] = set(f_codes.values())
 
-    model = ast.parse(
-        (ROOT / "src/supy/data_model/core/model.py").read_text(encoding="utf-8")
-    )
-    emissions = next(
-        node
-        for node in model.body
-        if isinstance(node, ast.ClassDef) and node.name == "EmissionsMethod"
-    )
+    emissions = _option_class("EmissionsMethod")
     p_codes = {
         ast.literal_eval(node.value)
         for node in emissions.body

@@ -155,7 +155,8 @@ archetype = ArchetypeProperties(
 - **`site.py`**: Site-level properties and complex building energy parameters
 - **`surface.py`**: Individual surface type properties
 - **`state.py`**: Initial state definitions for all surfaces
-- **`model.py`**: Model physics methods and control parameters
+- **`model.py`** holds the physics fields, model controls and imports of the scheme options.
+- **`physics_<scheme>.py`** holds the options and processes for each scheme. The matching **`links_<scheme>.py`** lists the transfers. The energy balance processes are in `physics_turbulence.py`.
 - **`hydro.py`**: Water distribution and storage parameters
 - **`human_activity.py`**: Anthropogenic emissions and irrigation
 - **`ohm.py`**: Objective Hysteresis Model coefficients

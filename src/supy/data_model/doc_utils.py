@@ -128,6 +128,7 @@ class ModelDocExtractor:
             "supy.data_model.core.profile",
             "supy.data_model.core.config",
             "supy.data_model.core.model",
+            "supy.data_model.core.physics_stebbs",
             "supy.data_model.core.ohm",
             "supy.data_model.core.hydro",
             "supy.data_model.core.human_activity",

@@ -309,7 +309,11 @@ MARKS = {"_starts", "_owns", "_always_runs"}
 DECLARED = [
     cls
     for _, cls in inspect.getmembers(model, inspect.isclass)
-    if cls.__module__ == model.__name__ and MARKS & set(vars(cls))
+    if MARKS & set(vars(cls))
+    and (
+        cls.__module__ == model.__name__
+        or cls.__module__.startswith(f"{model.__package__}.physics_")
+    )
 ]
 
 
@@ -317,9 +321,9 @@ def _without_decorators(cls: type[Enum]) -> type[Enum]:
     """Return the option class as its source gives it without any decorator."""
     (node,) = ast.parse(inspect.getsource(cls)).body
     node.decorator_list = []
-    names = {"Enum": Enum, "__name__": model.__name__}
+    names = {"Enum": Enum, "__name__": cls.__module__}
     # The text is the source of the package itself.
-    exec(compile(ast.Module([node], []), model.__name__, "exec"), names)
+    exec(compile(ast.Module([node], []), cls.__module__, "exec"), names)
     return names[cls.__name__]
 
 

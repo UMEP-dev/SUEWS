@@ -1040,9 +1040,12 @@ def land_cover_drift_patch(
     """Return the write that makes one site's *fractions* sum to 1.0.
 
     *fractions* is what ``model_land_cover_fractions`` returns. ``None`` when
-    *sum_check* offers no correction.
+    *sum_check* offers no correction, or when a fraction is not given: that one
+    may be what the sum lacks.
     """
-    if sum_check.correction is None:
+    if sum_check.correction is None or any(
+        entry.state in {"missing", "null"} for _, entry, _ in fractions
+    ):
         return None
     surface = sum_check.max_surface
     entry, props = next(
@@ -1072,8 +1075,7 @@ def plan_land_cover_fraction_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
             continue
         gid = site_gridid(site)
 
-        # Judge the same total the ``land_cover`` rule and the model see,
-        # including default fractions of omitted surfaces.
+        # Judge the same total the ``land_cover`` rule and the model see.
         fractions = model_land_cover_fractions(land_cover) or ()
         if any(entry.state in {"malformed", "placeholder"} for _, entry, _ in fractions):
             continue

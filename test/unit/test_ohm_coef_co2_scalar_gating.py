@@ -505,7 +505,7 @@ def test_simulation_refuses_omission_from_any_input(anchors, tmp_path, form):
     [
         (
             {"land_cover": {"paved": {"ohm_coef": {"summer_dry": {"a1": None}}}}},
-            re.escape("land_cover.paved.ohm_coef needs numbers for summer_dry.a1"),
+            _ohm_label("paved", "summer_dry", "a1"),
         ),
         (
             {
@@ -523,7 +523,7 @@ def test_partial_update_rejects_null_and_keeps_config(anchors, update, fragment)
     sim = SUEWSSimulation(copy.deepcopy(anchors[CO2_ANCHOR]))
     before = sim.config.model_dump(exclude_none=True, mode="json")
     with pytest.raises(ValueError, match=fragment):
-        sim.update_config({"sites": [{"properties": update}]})
+        sim.update_config({"sites": {"properties": update}})
     assert sim.config.model_dump(exclude_none=True, mode="json") == before
 
 

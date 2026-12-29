@@ -48,6 +48,7 @@ from supy.data_model.core.surface import (
     SurfaceProperties,
     ThermalLayers,
     WallLayer,
+    WaterProperties,
 )
 from supy.data_model.core.type import RefValue, SurfaceType
 from supy.data_model.validation.read_conditions import compile_activation_graph
@@ -108,6 +109,7 @@ MODELS = {
     "StebbsProperties": StebbsProperties,
     "IrrigationParams": IrrigationParams,
     "WaterDistribution": WaterDistribution,
+    "WaterProperties": WaterProperties,
 }
 
 # Field lists the validators consume, keyed by the model that declares them.

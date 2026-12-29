@@ -389,6 +389,33 @@ SOIL_REQUIRED: RequirementTable = {
         "Add saturated hydraulic conductivity of the soil layer in mm s-1",
     ),
 }
+# Values of every land cover, water included, that no default can stand in for:
+# they are those of the site. Checked by the rule surface_inputs_present.
+FRACTION_REQUIRED: RequirementTable = {
+    "sfr": (
+        "The area fraction of every surface is required",
+        "Add the share of the site that this surface covers, 0 where it has none",
+    ),
+}
+EMISSIVITY_REQUIRED: RequirementTable = {
+    "emis": (
+        "Emissivity is required for active surfaces",
+        "Add the longwave emissivity of this surface, between 0 and 1",
+    ),
+}
+# Vegetation takes its albedo from ``alb_min``, ``alb_max`` and the initial state.
+ALBEDO_REQUIRED: RequirementTable = {
+    "alb": (
+        "Albedo is required for active non-vegetated surfaces",
+        "Add the shortwave albedo of this surface, between 0 and 1",
+    ),
+}
+WATER_REQUIRED: RequirementTable = {
+    "state_limit": (
+        "The depth of water that can be stored is required for open water",
+        "Add the depth above which open water runs off, in mm",
+    ),
+}
 # Enforced unconditionally by the rule soil_observation_consistency when
 # observed soil moisture is selected.
 SOIL_OBSERVED_REQUIRED: tuple[str, ...] = ("soil_field_capacity",)
@@ -466,6 +493,7 @@ _DECIDUOUS_PRESENT = _present("dectr", "deciduous trees")
 _PAVED_PRESENT = _present("paved", "paved surfaces")
 _GRASS_PRESENT = _present("grass", "grass")
 _BSOIL_PRESENT = _present("bsoil", "bare soil")
+_WATER_PRESENT = _present("water", "open water surfaces")
 _NON_WATER_PRESENT = (
     "a non-water surface using these parameters is present "
     "(``sfr`` above zero for ``paved``, ``bldgs``, ``evetr``, ``dectr``, "
@@ -519,6 +547,20 @@ def _soil_conditions(
         **texts,
         **dict.fromkeys(SOIL_OBSERVED_REQUIRED, f"{present} and {_SOIL_OBSERVED}"),
     }
+
+
+_LONGWAVE_READ = (
+    f"either {_option('net_radiation', 'narp', 'spartacus')} or {_SNOW_ENABLED}"
+)
+_WITH_BUILDINGS = (
+    "; at a site with buildings also without a paved surface, because the ground "
+    "between them counts as paved"
+)
+
+
+def _emissivity_condition(present: str) -> dict[str, str]:
+    """Describe when the emissivity of a surface must be supplied."""
+    return {"emis": f"{present} and {_LONGWAVE_READ}"}
 
 
 def _biogenic_methods(*names: str) -> str:
@@ -660,13 +702,19 @@ DOC_REQUIRED_WHEN: dict[str, dict[str, str]] = {
             _VEGETATION_PRESENT, _biogenic_respiration_present()
         ),
     },
-    "PavedProperties": _soil_conditions(_PAVED_PRESENT),
+    "PavedProperties": {
+        **_soil_conditions(_PAVED_PRESENT),
+        "emis": f"{_PAVED_PRESENT} and {_LONGWAVE_READ}{_WITH_BUILDINGS}",
+        "alb": f"{_PAVED_PRESENT}{_WITH_BUILDINGS}",
+    },
     "BldgsProperties": {
+        **dict.fromkeys(("emis", "alb"), _BUILDINGS_PRESENT),
         **_soil_conditions(_BUILDINGS_PRESENT, buildings=True, others=False),
         "bldgh": _BUILDINGS_PRESENT,
         "faibldg": _fai_condition(_BUILDINGS_PRESENT, rsl_applies=True),
     },
     "EvetrProperties": {
+        **_emissivity_condition(_EVERGREEN_PRESENT),
         **_soil_conditions(_EVERGREEN_PRESENT),
         **_biogenic_co2_conditions(
             _EVERGREEN_PRESENT,
@@ -676,6 +724,7 @@ DOC_REQUIRED_WHEN: dict[str, dict[str, str]] = {
         "fai_evergreen_tree": _fai_condition(_EVERGREEN_PRESENT),
     },
     "DectrProperties": {
+        **_emissivity_condition(_DECIDUOUS_PRESENT),
         **_soil_conditions(_DECIDUOUS_PRESENT),
         **_biogenic_co2_conditions(
             _DECIDUOUS_PRESENT,
@@ -685,13 +734,23 @@ DOC_REQUIRED_WHEN: dict[str, dict[str, str]] = {
         "fai_deciduous_tree": _fai_condition(_DECIDUOUS_PRESENT),
     },
     "GrassProperties": {
+        **_emissivity_condition(_GRASS_PRESENT),
         **_soil_conditions(_GRASS_PRESENT),
         **_biogenic_co2_conditions(
             _GRASS_PRESENT,
             _biogenic_respiration_present("grass", "grass"),
         ),
     },
-    "BsoilProperties": _soil_conditions(_BSOIL_PRESENT),
+    "BsoilProperties": {
+        **_soil_conditions(_BSOIL_PRESENT),
+        **_emissivity_condition(_BSOIL_PRESENT),
+        "alb": _BSOIL_PRESENT,
+    },
+    "WaterProperties": {
+        **_emissivity_condition(_WATER_PRESENT),
+        "alb": _WATER_PRESENT,
+        "state_limit": _WATER_PRESENT,
+    },
     "ThermalLayers": dict.fromkeys(
         DYOHM_BUILDING_LAYERS_REQUIRED,
         "``model.physics.storage_heat`` reads the layers of the land-cover "

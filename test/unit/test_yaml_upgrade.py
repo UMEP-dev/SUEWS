@@ -2554,6 +2554,33 @@ def test_dev28_to_dev29_migration_preserves_complete_and_rejects_omitted_coordin
     assert not dst_bad.exists()
 
 
+@pytest.mark.parametrize(
+    "missing", [("bsoil", "sfr"), ("paved", "emis"), ("bldgs", "alb"), ("water", "alb")]
+)
+def test_dev34_to_dev35_fills_in_no_value_of_a_land_cover(
+    sample_yaml_path, tmp_path, missing
+):
+    """A complete file changes in its label only; one that used a default stops."""
+    complete = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    land_cover = complete["sites"][0]["properties"]["land_cover"]
+    land_cover["water"]["sfr"] = 0.01
+    land_cover["paved"]["sfr"] = land_cover["paved"]["sfr"]["value"] - 0.01
+    complete["schema_version"] = "2026.6.dev34"
+    source, target = tmp_path / "old.yml", tmp_path / "new.yml"
+    source.write_text(yaml.safe_dump(complete, sort_keys=False), encoding="utf-8")
+    upgrade_yaml(source, target)
+    upgraded = yaml.safe_load(target.read_text(encoding="utf-8"))
+    assert upgraded == {**complete, "schema_version": CURRENT_SCHEMA_VERSION}
+
+    surface, field = missing
+    del land_cover[surface][field]
+    source.write_text(yaml.safe_dump(complete, sort_keys=False), encoding="utf-8")
+    refused = tmp_path / "refused.yml"
+    with pytest.raises(ValueError, match=rf"land_cover\.{surface}\.{field}"):
+        upgrade_yaml(source, refused)
+    assert not refused.exists()
+
+
 @pytest.mark.parametrize("alias", ["rst", " T19 ", " rSt\t", "t19"])
 @pytest.mark.parametrize("wrapped", [False, True])
 def test_dev31_upgrade_rewrites_only_the_roughness_sublayer_value(

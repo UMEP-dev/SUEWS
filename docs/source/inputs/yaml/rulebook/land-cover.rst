@@ -16,6 +16,9 @@ Scheduled checks covering ``sites[*].properties.land_cover`` and related surface
    * - Rule
      - What it checks
      - Level
+   * - :ref:`Area, radiation, soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
+     - Require the area of each surface and the values that a present one reads.
+     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`
      - Check photosynthesis, respiration and LAI powers above their area thresholds.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
@@ -70,9 +73,6 @@ Scheduled checks covering ``sites[*].properties.land_cover`` and related surface
    * - :ref:`Soil water and vegetation in a saved state <validation-rule-saved-state-values>`
      - Refuse a saved state whose soil water or vegetation cannot be used.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
-   * - :ref:`Soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
-     - Require the soil, height and leaf area values that a present surface reads.
-     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`SPARTACUS inputs <validation-rule-spartacus-inputs-present>`
      - Require finite SPARTACUS inputs and valid stream and vegetation counts.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
@@ -106,6 +106,42 @@ Scheduled checks covering ``sites[*].properties.land_cover`` and related surface
    * - :ref:`Tree frontal area for the MacDonald method <validation-rule-macdonald-tree-frontal-area>`
      - Warn where the frontal area index of trees is too large for their cover.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
+
+.. _validation-rule-surface-inputs-present:
+
+Area, radiation, soil, height and leaf area inputs
+--------------------------------------------------
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``surface_inputs_present``
+
+Require the area of each surface and the values that a present one reads.
+
+Each of the seven surfaces needs its fraction ``sfr``; one that the site does
+not have is given 0. A surface with a fraction above zero needs its
+emissivity, unless net radiation is observed and snow is off, and, where it
+has no vegetation, its albedo. At a site with buildings the ground between
+them counts as paved, so there ``paved`` needs both also with a fraction of
+zero. Open water needs its ``state_limit``.
+
+A surface other than water with a fraction above zero needs its soil store
+capacity and, for the exchange of water between soils, its soil depth and
+saturated hydraulic conductivity. That exchange does not run with snow on,
+and buildings need none of the three where their roof and wall layers carry
+the water. Observed soil moisture needs the depth and the capacity of each.
+Buildings and trees also need their height, and their frontal area index where
+``frontal_area_index`` takes it from the file. Vegetation needs
+``lai.lai_max`` and, unless leaf area is observed, the two base temperatures
+of its growing season. These have no default: left out or null, there is
+nothing to run with. If a surface has none of its ``lai`` values, the block
+is reported once.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics <model.physics>` (6 settings), :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (52 settings)
 
 .. _validation-rule-biogenic-co2-inputs-present:
 
@@ -349,10 +385,9 @@ chosen schemes read: ``surface_inputs_present``, ``ohm_coefficients_present``,
 ``biogenic_co2_inputs_present``, ``irrigation_engine_inputs_present`` and
 ``snow_engine_inputs_present``.
 
-- Fractions are read as the model builds them: an omitted surface, an
-  empty ``{}`` surface or a surface without ``sfr`` contributes the
-  model default 1/7, while an explicit ``null`` surface or ``sfr: null``
-  contributes nothing.
+- A fraction that is left out or null is asked for by
+  ``surface_inputs_present``. Until it is given, the sum of the others is
+  an error only above 1.0.
 - The fractions must sum to 1.0. Only a difference that computer rounding
   can cause (up to 1e-6) is accepted. When the difference is no more than
   1e-4, the error gives the corrected value for one surface, and
@@ -666,37 +701,6 @@ values judged are :ref:`those of the saved state
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`value.not_finite`, :term:`value.out_of_range`
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.snow_use <modelphysics.snow_use>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (6 settings), :input:option:`sites[*].initial_states <site.initial_states>` (13 settings)
-
-.. _validation-rule-surface-inputs-present:
-
-Soil, height and leaf area inputs
----------------------------------
-
-.. container:: rulebook-meta
-
-   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``surface_inputs_present``
-
-*Applies when:* A surface other than water has an area (sfr > 0).
-
-Require the soil, height and leaf area values that a present surface reads.
-
-A surface other than water with a fraction above zero needs its soil store
-capacity and, for the exchange of water between soils, its soil depth and
-saturated hydraulic conductivity. That exchange does not run with snow on,
-and buildings need none of the three where their roof and wall layers carry
-the water. Observed soil moisture needs the depth and the capacity of each.
-Buildings and trees also need their height, and their frontal area index where
-``frontal_area_index`` takes it from the file. Vegetation needs
-``lai.lai_max`` and, unless leaf area is observed, the two base temperatures
-of its growing season. These have no default: left out or null, there is
-nothing to run with. If a surface has none of its ``lai`` values, the block
-is reported once.
-
-.. container:: rulebook-refs
-
-   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
-
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics <model.physics>` (6 settings), :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (39 settings)
 
 .. _validation-rule-spartacus-inputs-present:
 

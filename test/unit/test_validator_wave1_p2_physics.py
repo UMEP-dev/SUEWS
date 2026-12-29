@@ -426,15 +426,19 @@ def test_document_nonfinite_resistance(method):
     assert any(i.code == "value.not_finite" for i in report.issues)
 
 
-def test_document_rsl_default_fraction():
+def test_document_rsl_missing_fraction():
+    """Whether the frontal area is needed waits for the fraction, which is asked for."""
+
     def mutate(data):
         _drop_faibldg(data)
         del _props(data)["land_cover"]["bldgs"]["sfr"]
 
-    assert any(
-        i.rule_id == "rsl_building_frontal_area" and i.code == "field.missing"
-        for i in _validate(mutate).issues
-    )
+    issues = _validate(mutate).issues
+    assert not [i for i in issues if i.rule_id == "rsl_building_frontal_area"]
+    (missing,) = [
+        i for i in issues if i.code == "field.missing" and i.severity == "ERROR"
+    ]
+    assert missing.yaml_path == "sites[0].properties.land_cover.bldgs.sfr"
 
 
 @pytest.mark.parametrize("grid", [{}, {"gridiv": "01"}])
@@ -476,10 +480,8 @@ def _default_bldgs(state: str) -> Callable[[dict[str, Any]], None]:
 
 
 @pytest.mark.parametrize("state", ["empty", "omitted", "null"])
-def test_roughness_sublayer_needs_the_frontal_area_of_default_buildings(
-    state: str,
-) -> None:
-    """``bldgs: {}`` and an omitted bldgs are default surfaces (sfr = 1/7)."""
+def test_buildings_without_a_fraction_are_refused(state: str) -> None:
+    """``bldgs: {}`` and an omitted bldgs have no fraction, and none is assumed."""
     data = _sample()
     _default_bldgs(state)(data)
     report = supy.validate_config(copy.deepcopy(data), mode="dev")
@@ -492,8 +494,10 @@ def test_roughness_sublayer_needs_the_frontal_area_of_default_buildings(
         assert not hits
         assert "bldgs" in str(caught.value)
     else:
-        assert len(hits) == 1 and "bldgs.faibldg must be set" in hits[0]
-        assert hits[0] in str(caught.value)
+        assert not hits
+        asked = "land_cover.bldgs.sfr needs a number in every run"
+        assert [i.message for i in report.issues if asked in i.message]
+        assert asked in str(caught.value)
 
 
 @pytest.mark.parametrize("frozen", [True, False])

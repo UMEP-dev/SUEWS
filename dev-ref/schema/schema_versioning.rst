@@ -32,7 +32,7 @@ the structure and format of the configuration file:
   compatibility matrix.
 
 Schema version is distinct from the SUEWS model version. A line such as
-``schema_version: "2026.6.dev34"`` describes the shape of the configuration
+``schema_version: "2026.6.dev35"`` describes the shape of the configuration
 file, while the SUEWS version you installed (for example
 ``2026.4.3``) describes the model code. One schema may validate many
 model releases.
@@ -45,7 +45,7 @@ Add the ``schema_version`` field to the top level of your configuration:
 .. code-block:: yaml
 
    name: my_urban_config
-   schema_version: "2026.6.dev34"
+   schema_version: "2026.6.dev35"
    description: Urban climate simulation for central London
    model:
      # ... model configuration ...
@@ -169,7 +169,22 @@ the schema that shipped with it in the model-version registry,
 ``src/supy/_model_registry/registry.yaml`` (queryable with
 ``supy.schema_for``; see :ref:`benchmark_drift`).
 
-**Schema 2026.6.dev34** (current development version)
+**Schema 2026.6.dev35** (current development version)
+
+   The values that describe a land cover have no default any more: ``sfr`` of
+   all seven surfaces, ``emis`` of all seven, ``alb`` of ``paved``, ``bldgs``,
+   ``bsoil`` and ``water``, and ``state_limit`` of ``water``. Before, a file that
+   left them out ran with 1/7, 0.95, 0.1 and 10 mm and did not say so. ``sfr`` is
+   needed in every run; the others where the run uses them, so a surface
+   without an area can leave them out. Where one is missing, validation,
+   loading and a run stop and name it. At a site with buildings ``paved`` needs
+   its ``emis`` and ``alb`` also with an area of zero, because the model takes
+   the ground between buildings to be paved. No field changes. The
+   ``2026.6.dev34 -> 2026.6.dev35`` migration changes no value and fills in
+   none: as with the site values of dev29, the author adds those that are
+   missing.
+
+**Schema 2026.6.dev34**
 
    A roof or wall layer without its own ``state_limit`` or ``wet_threshold``
    takes the value of ``land_cover.bldgs`` (#2933). Before, it took a fixed

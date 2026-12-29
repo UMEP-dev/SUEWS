@@ -4872,6 +4872,17 @@ for _target in ("2026.6.dev33", CURRENT_SCHEMA_VERSION):
         CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION
     ]
 
+# dev35 has no default for the values that describe a land cover. Its shape is
+# that of dev34, and nothing is filled in: a file that leaves out a value which
+# its run needs is refused after the conversion, and names it.
+for (_source, _target), _handler in list(_HANDLERS.items()):
+    if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
+        _HANDLERS[_source, "2026.6.dev34"] = _handler
+for _target in ("2026.6.dev34", CURRENT_SCHEMA_VERSION):
+    _HANDLERS["2026.6.dev34", _target] = _HANDLERS[
+        CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION
+    ]
+
 
 def _propagate_2025_10_wallx1_to_roof(cfg: dict) -> dict:
     """Copy 2025.10 ``building_archetype.Wallx1`` to ``Roofx1`` when absent (gh#2742).

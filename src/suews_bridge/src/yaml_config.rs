@@ -478,6 +478,22 @@ fn require_if_active_numeric(
     }
 }
 
+/// Emissivity and albedo given to the kernel for a surface that leaves its own
+/// out because no result of the run depends on it (its area is zero, or no
+/// scheme that is on reads it).
+///
+/// `NARP` works through all seven surfaces and divides by the emissivity before
+/// it multiplies by the area, so the number has to be finite and above zero. It
+/// is no default for a surface that is present: that one is refused.
+const UNUSED_SURFACE_EMISSIVITY: f64 = 0.95;
+const UNUSED_SURFACE_ALBEDO: f64 = 0.1;
+
+/// Read the emissivity of one land-cover surface, which must be given where `used`.
+fn read_surface_emissivity(lc_root: &Value, at: &str, used: bool) -> Result<f64, String> {
+    Ok(require_if_active_numeric(lc_root, &["emis"], at, used)?
+        .unwrap_or(UNUSED_SURFACE_EMISSIVITY))
+}
+
 /// Read a required surface area fraction (`0.0 <= sfr <= 1.0`).
 fn require_surface_sfr(site_root: &Value, surface_name: &str, at: &str) -> Result<f64, String> {
     validate_optional_mapping(site_root, &["properties", "land_cover"], at)?;
@@ -3045,10 +3061,11 @@ fn apply_irrigation_overrides(
 /// non-numeric scalar placeholders (#2363) while rejecting non-finite IEEE
 /// inputs (`NaN`/`Inf`) and malformed parent mappings with the canonical YAML
 /// path:
-/// - `emis`: active across all 7 surfaces when `net_radiation_method > 0`
+/// - `emis`: active for a surface with `sfr > 0` when `net_radiation_method > 0`
 ///   (`NARP`) or `snow_use != 0` (`NARP` snow branch); `paved.emis` and
 ///   `bldgs.emis` are also read by `BEERS_cal_main`
-///   whenever `bldgs.sfr > 0`.
+///   whenever `bldgs.sfr > 0`, at any `paved.sfr`. Elsewhere an omitted value
+///   becomes `UNUSED_SURFACE_EMISSIVITY`.
 /// - `state_limit`: active only for `water` when `water.sfr > 0`
 ///   (`suews_phys_waterdist.f95`, `suews_phys_snow.f95`); non-water
 ///   `state_limit` values are unread dummies in Fortran.
@@ -3096,7 +3113,6 @@ fn apply_land_cover_overrides(
             ("grass", grass_sfr),
         ],
     );
-    let emis_paved_bldg = emis_all || bldg_sfr > 0.0;
     let irrfrac_active = config.water_use_method == WaterUseMethod::Modelled.as_i32();
     let fai_provided = config.fai_method == FaiMethod::Observed.as_i32();
     let snow_off = config.snow_use == SnowUse::Disabled.as_i32();
@@ -3110,9 +3126,13 @@ fn apply_land_cover_overrides(
         let lc_root = require_mapping(site_root, &["properties", "land_cover", "paved"], &site_at)?;
         let at = format!("{site_at}.properties.land_cover.paved");
         site.lc_paved.sfr = paved_sfr;
-        if let Some(v) = require_if_active_numeric(lc_root, &["emis"], &at, emis_paved_bldg)? {
-            site.lc_paved.emis = v;
-        }
+        // `BEERS` takes the ground between buildings to be paved, also where
+        // the site has no paved surface.
+        site.lc_paved.emis = read_surface_emissivity(
+            lc_root,
+            &at,
+            (emis_all && paved_sfr > 0.0) || bldg_sfr > 0.0,
+        )?;
         if let Some(v) = require_if_active_numeric(lc_root, &["statelimit"], &at, false)? {
             site.lc_paved.state_limit = v;
         }
@@ -3148,9 +3168,7 @@ fn apply_land_cover_overrides(
         let lc_root = require_mapping(site_root, &["properties", "land_cover", "bldgs"], &site_at)?;
         let at = format!("{site_at}.properties.land_cover.bldgs");
         site.lc_bldg.sfr = bldg_sfr;
-        if let Some(v) = require_if_active_numeric(lc_root, &["emis"], &at, emis_paved_bldg)? {
-            site.lc_bldg.emis = v;
-        }
+        site.lc_bldg.emis = read_surface_emissivity(lc_root, &at, bldg_sfr > 0.0)?;
         if let Some(v) =
             require_if_active_numeric(lc_root, &["faibldg"], &at, fai_provided && bldg_sfr > 0.0)?
         {
@@ -3194,9 +3212,7 @@ fn apply_land_cover_overrides(
         let lc_root = require_mapping(site_root, &["properties", "land_cover", "evetr"], &site_at)?;
         let at = format!("{site_at}.properties.land_cover.evetr");
         site.lc_evetr.sfr = evetr_sfr;
-        if let Some(v) = require_if_active_numeric(lc_root, &["emis"], &at, emis_all)? {
-            site.lc_evetr.emis = v;
-        }
+        site.lc_evetr.emis = read_surface_emissivity(lc_root, &at, emis_all && evetr_sfr > 0.0)?;
         if let Some(v) = require_if_active_numeric(
             lc_root,
             &["faievetree"],
@@ -3262,9 +3278,7 @@ fn apply_land_cover_overrides(
         let lc_root = require_mapping(site_root, &["properties", "land_cover", "dectr"], &site_at)?;
         let at = format!("{site_at}.properties.land_cover.dectr");
         site.lc_dectr.sfr = dectr_sfr;
-        if let Some(v) = require_if_active_numeric(lc_root, &["emis"], &at, emis_all)? {
-            site.lc_dectr.emis = v;
-        }
+        site.lc_dectr.emis = read_surface_emissivity(lc_root, &at, emis_all && dectr_sfr > 0.0)?;
         if let Some(v) = require_if_active_numeric(
             lc_root,
             &["faidectree"],
@@ -3334,9 +3348,7 @@ fn apply_land_cover_overrides(
         let lc_root = require_mapping(site_root, &["properties", "land_cover", "grass"], &site_at)?;
         let at = format!("{site_at}.properties.land_cover.grass");
         site.lc_grass.sfr = grass_sfr;
-        if let Some(v) = require_if_active_numeric(lc_root, &["emis"], &at, emis_all)? {
-            site.lc_grass.emis = v;
-        }
+        site.lc_grass.emis = read_surface_emissivity(lc_root, &at, emis_all && grass_sfr > 0.0)?;
         site.lc_grass.alb_min = require_numeric(lc_root, &["alb_min"], &at)?;
         site.lc_grass.alb_max = require_numeric(lc_root, &["alb_max"], &at)?;
         if let Some(v) = require_if_active_numeric(lc_root, &["statelimit"], &at, false)? {
@@ -3391,9 +3403,7 @@ fn apply_land_cover_overrides(
         let lc_root = require_mapping(site_root, &["properties", "land_cover", "bsoil"], &site_at)?;
         let at = format!("{site_at}.properties.land_cover.bsoil");
         site.lc_bsoil.sfr = bsoil_sfr;
-        if let Some(v) = require_if_active_numeric(lc_root, &["emis"], &at, emis_all)? {
-            site.lc_bsoil.emis = v;
-        }
+        site.lc_bsoil.emis = read_surface_emissivity(lc_root, &at, emis_all && bsoil_sfr > 0.0)?;
         if let Some(v) = require_if_active_numeric(lc_root, &["statelimit"], &at, false)? {
             site.lc_bsoil.state_limit = v;
         }
@@ -3429,9 +3439,7 @@ fn apply_land_cover_overrides(
         let lc_root = require_mapping(site_root, &["properties", "land_cover", "water"], &site_at)?;
         let at = format!("{site_at}.properties.land_cover.water");
         site.lc_water.sfr = water_sfr;
-        if let Some(v) = require_if_active_numeric(lc_root, &["emis"], &at, emis_all)? {
-            site.lc_water.emis = v;
-        }
+        site.lc_water.emis = read_surface_emissivity(lc_root, &at, emis_all && water_sfr > 0.0)?;
         if let Some(v) = require_if_active_numeric(lc_root, &["statelimit"], &at, water_sfr > 0.0)?
         {
             site.lc_water.state_limit = v;
@@ -4898,6 +4906,7 @@ fn apply_state_overrides(
     storage_heat_method: i32,
     net_radiation_method: i32,
     snow_use: i32,
+    sfr_surf: &[f64; NSURF],
 ) -> Result<(), String> {
     let snow_on = snow_use != SnowUse::Disabled.as_i32();
     let spartacus_on = net_radiation_method > 1000;
@@ -5059,7 +5068,14 @@ fn apply_state_overrides(
             &["properties", "land_cover", surface_name, "alb"],
             &site_at,
         )?;
-        let resolved_alb = init_alb_id.or(init_alb).or(lc_alb).ok_or_else(|| {
+        // No result depends on the albedo of a surface without area, except that
+        // `BEERS` takes the ground between buildings to be paved. The albedo of
+        // vegetation is an initial state, which every run must give.
+        let alb_unused = !matches!(surface_name, "evetr" | "dectr" | "grass")
+            && sfr_surf[surface_idx] <= 0.0
+            && !(surface_name == "paved" && sfr_surf[1] > 0.0);
+        let alb_filled = alb_unused.then_some(UNUSED_SURFACE_ALBEDO);
+        let resolved_alb = init_alb_id.or(init_alb).or(lc_alb).or(alb_filled).ok_or_else(|| {
             if matches!(surface_name, "evetr" | "dectr" | "grass") {
                 format!(
                     "`{initial_at}.{surface_name}.alb_id` is missing; the bridge does not fill in a value, give it in the YAML"
@@ -5764,6 +5780,7 @@ fn read_run_config(root: &mut Value) -> Result<RunConfig, String> {
         config.storage_heat_method,
         config.net_radiation_method,
         config.snow_use,
+        &site_scalars.sfr_surf,
     )?;
 
     let forcing_timestamp_reference = read_forcing_timestamp_reference(root)?;
@@ -10715,6 +10732,73 @@ mod tests {
             err.contains("`sites[gridiv=1].properties.land_cover.paved.state_limit`"),
             "{err}"
         );
+    }
+
+    /// The sample site with these area fractions, NARP on, and `field` left out
+    /// of `surface`.
+    fn sample_without(shares: &[(&str, f64)], surface: &str, field: &str) -> Value {
+        let mut root: Value = serde_yaml::from_str(sample_fixture_yaml()).unwrap();
+        let site = first_site_mut(&mut root).unwrap();
+        for name in ["paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water"] {
+            let share = shares.iter().find(|(given, _)| *given == name);
+            *get_path_mut(site, &["properties", "land_cover", name, "sfr"]).unwrap() =
+                Value::from(share.map_or(0.0, |(_, share)| *share));
+        }
+        // The initial states may carry the albedo too, and come first.
+        let states = get_path_mut(site, &["initial_states", surface]).unwrap();
+        if let (Some(states), "alb") = (states.as_mapping_mut(), field) {
+            states.remove(Value::String("alb".into()));
+            states.remove(Value::String("alb_id".into()));
+        }
+        remove_key(
+            get_path_mut(site, &["properties", "land_cover", surface]).unwrap(),
+            field,
+        );
+        root
+    }
+
+    #[test]
+    fn radiation_properties_are_needed_where_the_run_depends_on_them() {
+        // A surface with an area needs both, and nothing is filled in.
+        for surface in ["paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water"] {
+            for field in ["emis", "alb"] {
+                if field == "alb" && matches!(surface, "evetr" | "dectr" | "grass") {
+                    continue; // an initial state of vegetation
+                }
+                let mut root = sample_without(&[(surface, 1.0)], surface, field);
+                let err = read_run_config(&mut root)
+                    .expect_err(&format!("{surface}.{field} must be asked for"));
+                assert!(err.contains(surface) && err.contains(field), "{surface}.{field}: {err}");
+            }
+        }
+
+        // `BEERS` takes the ground between buildings to be paved.
+        for field in ["emis", "alb"] {
+            let mut root = sample_without(&[("bldgs", 0.4), ("grass", 0.6)], "paved", field);
+            let err = read_run_config(&mut root)
+                .expect_err(&format!("paved.{field} must be asked for beside buildings"));
+            assert!(err.contains("paved") && err.contains(field), "paved.{field}: {err}");
+        }
+    }
+
+    #[test]
+    fn a_surface_nothing_depends_on_gets_a_finite_stand_in() {
+        // NARP divides by the emissivity before it multiplies by the area.
+        for surface in ["bldgs", "bsoil", "water"] {
+            let mut root = sample_without(&[("paved", 0.5), ("grass", 0.5)], surface, "emis");
+            let site = read_run_config(&mut root)
+                .unwrap_or_else(|err| panic!("{surface}: {err}"))
+                .site;
+            let emis = match surface {
+                "bldgs" => site.lc_bldg.emis,
+                "bsoil" => site.lc_bsoil.emis,
+                _ => site.lc_water.emis,
+            };
+            assert_eq!(emis, UNUSED_SURFACE_EMISSIVITY, "{surface}");
+
+            let mut root = sample_without(&[("paved", 0.5), ("grass", 0.5)], surface, "alb");
+            read_run_config(&mut root).unwrap_or_else(|err| panic!("{surface}: {err}"));
+        }
     }
 
     #[test]

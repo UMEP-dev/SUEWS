@@ -38,11 +38,13 @@ from ..pipeline.patches import (
 )
 from ..read_conditions import absent_field_code, compile_activation_graph
 from ..required_fields import (
+    ALBEDO_REQUIRED,
     BUILDING_REQUIRED,
     BUILDING_REQUIRED_PROVIDED_FAI,
     DECIDUOUS_REQUIRED,
     DECIDUOUS_REQUIRED_PROVIDED_FAI,
     DYOHM_BUILDING_METHODS,
+    EMISSIVITY_REQUIRED,
     EVERGREEN_REQUIRED,
     EVERGREEN_REQUIRED_PROVIDED_FAI,
     LAI_CALCULATED_ONLY_REQUIRED,
@@ -52,6 +54,7 @@ from ..required_fields import (
     OHM_COEF_TERMS,
     SOIL_REQUIRED,
     WATER_DISTRIBUTION_REQUIRED,
+    WATER_REQUIRED,
 )
 from ..rules.advisory import (
     check_irrigation_season_advisory,
@@ -144,6 +147,8 @@ _ABSENCE_JUDGED_ELSEWHERE: frozenset[str] = frozenset({
     *(f"ohm_coef.{s}.{term}" for s in OHM_COEF_SEASONS for term in OHM_COEF_TERMS),
     *_BIOGENIC_CO2_LEAF_FIELDS,
     *spellings_of("SurfaceProperties", "irrigation_fraction"),
+    *ALBEDO_REQUIRED,
+    *EMISSIVITY_REQUIRED,
     *SOIL_REQUIRED,
     *BUILDING_REQUIRED,
     *BUILDING_REQUIRED_PROVIDED_FAI,
@@ -383,7 +388,11 @@ def scan_surface(surface_props, surface_type, *, physics=None, soil_included=Tru
             if missing:
                 elsewhere = path in _ABSENCE_JUDGED_ELSEWHERE or (
                     # The run reads no drainage value of water.
-                    surface_type == "water" and path.startswith("storage_drain_params")
+                    surface_type == "water"
+                    and (
+                        path in WATER_REQUIRED
+                        or path.startswith("storage_drain_params")
+                    )
                 )
                 bucket = (
                     deferred
@@ -565,10 +574,9 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
 
     Notes
     -----
-    - Fractions are read as the model builds them: an omitted surface, an
-      empty ``{}`` surface or a surface without ``sfr`` contributes the
-      model default 1/7, while an explicit ``null`` surface or ``sfr: null``
-      contributes nothing.
+    - A fraction that is left out or null is asked for by
+      ``surface_inputs_present``. Until it is given, the sum of the others is
+      an error only above 1.0.
     - The fractions must sum to 1.0. Only a difference that computer rounding
       can cause (up to 1e-6) is accepted. When the difference is no more than
       1e-4, the error gives the corrected value for one surface, and
@@ -679,7 +687,7 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                     )
                 )
                 continue
-            if raw_sfr.state == "null":
+            if raw_sfr.state in {"missing", "null"}:
                 complete = False
                 continue
             num_sfr = raw_sfr.or_none()
@@ -713,7 +721,9 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
 
         if not has_invalid_sfr:
             sum_check = check_land_cover_fraction_sum(dict(surface_types))
-            if sum_check.violation is not None:
+            # What the sum lacks may be the fraction that is not given.
+            judged = len(surface_types) == len(fractions) or sum_check.total > 1.0
+            if judged and sum_check.violation is not None:
                 effective_fixes = str(
                     getattr(context, "effective_fixes", "suggest") or "suggest"
                 ).lower()

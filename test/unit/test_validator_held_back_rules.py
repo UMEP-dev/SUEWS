@@ -180,12 +180,13 @@ CASES: dict[
     ),
     "a surface that is left out": (
         (UNKNOWN_SCHEME, _set(PAVED, ...)),
-        [DRAINAGE],
+        [],
         {},
     ),
-    "an empty surface": ((UNKNOWN_SCHEME, _set(PAVED, {})), [DRAINAGE], {}),
-    "a surface without values": (
-        (UNKNOWN_SCHEME, _set(PAVED, {"ref": None})),
+    "an empty surface": ((UNKNOWN_SCHEME, _set(PAVED, {})), [], {}),
+    "a surface without values": ((UNKNOWN_SCHEME, _set(PAVED, {"ref": None})), [], {}),
+    "a surface with nothing but its fraction": (
+        (UNKNOWN_SCHEME, _set(PAVED, {"sfr": 0.43})),
         [DRAINAGE],
         {},
     ),
@@ -606,10 +607,7 @@ CASES: dict[
             _set(EVERGREEN, ...),
             _set("sites[0].initial_states.evetr.alb_id", 0.9),
         ),
-        [
-            ("drainage_blocks_present", f"{EVERGREEN}.storage_drain_params"),
-            ("vegetation_albedo_range", "sites[0].initial_states.evetr.alb_id"),
-        ],
+        [("vegetation_albedo_range", "sites[0].initial_states.evetr.alb_id")],
         {},
     ),
     # Times.

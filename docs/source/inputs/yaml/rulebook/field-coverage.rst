@@ -710,7 +710,7 @@ Rules on ``{paved,bldgs,evetr,dectr,grass,bsoil}.storage_drain_params``: :ref:`D
 
 Rules on ``<surface>.thermal_layers``: :ref:`Land cover fractions and parameters <validation-rule-land-cover>`.
 
-Rules on ``{evetr,dectr,grass}.lai``: :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Soil, height and leaf area inputs <validation-rule-surface-inputs-present>`.
+Rules on ``{evetr,dectr,grass}.lai``: :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Area, radiation, soil, height and leaf area inputs <validation-rule-surface-inputs-present>`.
 
 Rules on ``{evetr,dectr,grass}.lai.lai_power``: :ref:`Land cover fractions and parameters <validation-rule-land-cover>`.
 
@@ -731,12 +731,12 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
    * - ``water.sfr``
      - number: ``>= 0`` and ``<= 1``
      - always
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`, :ref:`Area, radiation, soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
      - :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Surface fraction rounding fix <validation-rule-land-cover-fraction-fix>`, :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`
-   * - ``<surface>.emis``
+   * - ``{evetr,dectr,grass,bsoil,water}.emis``
      - number: ``>= 0`` and ``<= 1``
-     - always
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
+     - net_radiation is not observed; or snow_use is enabled
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Area, radiation, soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
      - -
    * - ``{paved,evetr,dectr,grass,bsoil,water}.ohm_threshold_summer_winter``
      - number
@@ -766,7 +766,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
    * - ``water.state_limit``
      - number
      - always
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`, :ref:`Area, radiation, soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
      - -
    * - ``water.wet_threshold``
      - number
@@ -796,7 +796,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
    * - ``{paved,bldgs,bsoil,water}.alb``
      - number: ``>= 0`` and ``<= 1``
      - always
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Area, radiation, soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
      - :ref:`Direct-beam albedo multipliers <validation-rule-spartacus-direct-albedo>`
    * - ``water.flowchange``
      - number
@@ -901,7 +901,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
    * - ``{paved,grass,bsoil}.sfr``
      - number: ``>= 0`` and ``<= 1``
      - always
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`, :ref:`Area, radiation, soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
      - :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Surface fraction rounding fix <validation-rule-land-cover-fraction-fix>`, :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`, :ref:`Observed soil moisture coverage <validation-rule-soil-observation-consistency>`
    * - ``{evetr,dectr,grass,bsoil}.ohm_threshold_wet_dry``
      - number
@@ -911,7 +911,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
    * - ``{paved,evetr,dectr,grass,bsoil}.soil_depth``
      - number
      - own sfr > 0, and (snow_use is disabled; or soil_moisture is observed)
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`, :ref:`Non-zero soil depth <validation-rule-soil-depth-capacity>`, :ref:`Observed soil moisture coverage <validation-rule-soil-observation-consistency>`, :ref:`Soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`, :ref:`Non-zero soil depth <validation-rule-soil-depth-capacity>`, :ref:`Observed soil moisture coverage <validation-rule-soil-observation-consistency>`, :ref:`Area, radiation, soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
      - :ref:`Non-zero soil depth <validation-rule-soil-depth-capacity>`, :ref:`Observed soil moisture coverage <validation-rule-soil-observation-consistency>`
    * - ``{paved,bldgs,evetr,dectr,grass,bsoil}.soil_field_capacity``
      - number: ``> 0`` and ``<= 1``
@@ -921,7 +921,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
    * - ``{paved,evetr,dectr,grass,bsoil}.soil_store_capacity``
      - number
      - always
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Observed soil moisture coverage <validation-rule-soil-observation-consistency>`, :ref:`Soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Observed soil moisture coverage <validation-rule-soil-observation-consistency>`, :ref:`Area, radiation, soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Non-zero soil depth <validation-rule-soil-depth-capacity>`, :ref:`Observed soil moisture coverage <validation-rule-soil-observation-consistency>`, :ref:`Initial soil water store <validation-rule-soilstore-initialisation>`
    * - ``{paved,evetr,dectr,grass,bsoil}.state_limit``
      - number
@@ -936,7 +936,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
    * - ``{paved,evetr,dectr,grass,bsoil}.saturated_hydraulic_conductivity``
      - number
      - snow_use is disabled, and own sfr > 0
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`, :ref:`Soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`, :ref:`Area, radiation, soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
      - -
    * - ``{paved,bldgs,evetr,dectr,grass,bsoil}.snowpack_limit``
      - number
@@ -1076,7 +1076,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
    * - ``{evetr,dectr,grass}.lai.base_temperature``
      - number
      - always
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Area, radiation, soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
      - -
    * - ``{evetr,dectr,grass}.lai.gdd_full``
      - number
@@ -1086,7 +1086,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
    * - ``{evetr,dectr,grass}.lai.base_temperature_senescence``
      - number
      - always
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Area, radiation, soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
      - -
    * - ``{evetr,dectr,grass}.lai.sdd_full``
      - number
@@ -1101,7 +1101,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
    * - ``{evetr,grass}.lai.lai_max``
      - number: ``>= 0`` and ``<= 20``
      - always
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Soil, height and leaf area inputs <validation-rule-surface-inputs-present>`, :ref:`Positive maximum LAI <validation-rule-vegetation-lai-max-positive>`
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Area, radiation, soil, height and leaf area inputs <validation-rule-surface-inputs-present>`, :ref:`Positive maximum LAI <validation-rule-vegetation-lai-max-positive>`
      - :ref:`Consistent LAI parameters <validation-rule-land-cover-parameters-present>`, :ref:`Direct-beam albedo multipliers <validation-rule-spartacus-direct-albedo>`
    * - ``{evetr,dectr,grass}.lai.lai_type``
      - whole number
@@ -1151,7 +1151,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
    * - ``{evetr,dectr}.sfr``
      - number: ``>= 0`` and ``<= 1``
      - always
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`, :ref:`Area, radiation, soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
      - :ref:`Canopy for the forced RSL profile <validation-rule-forced-rsl-canopy>`, :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Surface fraction rounding fix <validation-rule-land-cover-fraction-fix>`, :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`, :ref:`Tree frontal area for the MacDonald method <validation-rule-macdonald-tree-frontal-area>`, :ref:`Observed soil moisture coverage <validation-rule-soil-observation-consistency>`
    * - ``dectr.beta_enh_bioco2``
      - number
@@ -1181,12 +1181,12 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
    * - ``dectr.fai_deciduous_tree``
      - number: ``>= 0`` and ``<= 10``
      - always
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Building and tree morphology <validation-rule-morphology>`, :ref:`Soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Building and tree morphology <validation-rule-morphology>`, :ref:`Area, radiation, soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
      - :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`, :ref:`Tree frontal area for the MacDonald method <validation-rule-macdonald-tree-frontal-area>`
    * - ``dectr.height_deciduous_tree``
      - number
      - always
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Building and tree morphology <validation-rule-morphology>`, :ref:`Soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Building and tree morphology <validation-rule-morphology>`, :ref:`Area, radiation, soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
      - :ref:`Building and tree heights agree <validation-rule-building-tree-heights-agree>`, :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`, :ref:`SPARTACUS geometry <validation-rule-spartacus-geometry>`
    * - ``dectr.porosity_min_deciduous``
      - number: ``>= 0.1`` and ``<= 0.9``
@@ -1216,7 +1216,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
    * - ``dectr.lai.lai_max``
      - number: ``>= 0`` and ``<= 20``
      - always
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Soil, height and leaf area inputs <validation-rule-surface-inputs-present>`, :ref:`Positive maximum LAI <validation-rule-vegetation-lai-max-positive>`
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Area, radiation, soil, height and leaf area inputs <validation-rule-surface-inputs-present>`, :ref:`Positive maximum LAI <validation-rule-vegetation-lai-max-positive>`
      - :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Consistent LAI parameters <validation-rule-land-cover-parameters-present>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`, :ref:`Seasonal initial LAI and albedo <validation-rule-seasonal-lai-albedo>`, :ref:`Direct-beam albedo multipliers <validation-rule-spartacus-direct-albedo>`
    * - ``dectr.waterdist.to_dectr``
      - number: ``>= 0`` and ``<= 1``
@@ -1251,12 +1251,12 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
    * - ``evetr.fai_evergreen_tree``
      - number: ``>= 0`` and ``<= 10``
      - always
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Building and tree morphology <validation-rule-morphology>`, :ref:`Soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Building and tree morphology <validation-rule-morphology>`, :ref:`Area, radiation, soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
      - :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`, :ref:`Tree frontal area for the MacDonald method <validation-rule-macdonald-tree-frontal-area>`
    * - ``evetr.height_evergreen_tree``
      - number
      - always
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Building and tree morphology <validation-rule-morphology>`, :ref:`Soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Building and tree morphology <validation-rule-morphology>`, :ref:`Area, radiation, soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
      - :ref:`Building and tree heights agree <validation-rule-building-tree-heights-agree>`, :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`, :ref:`SPARTACUS geometry <validation-rule-spartacus-geometry>`
    * - ``evetr.waterdist.to_evetr``
      - number: ``>= 0`` and ``<= 1``
@@ -1266,8 +1266,13 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
    * - ``bldgs.sfr``
      - number: ``>= 0`` and ``<= 1``
      - always
-     - :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`
+     - :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`, :ref:`Area, radiation, soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
      - :ref:`Canopy for the forced RSL profile <validation-rule-forced-rsl-canopy>`, :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Heat roughness option without buildings <validation-rule-heat-roughness-without-buildings>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Surface fraction rounding fix <validation-rule-land-cover-fraction-fix>`, :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`, :ref:`Building and tree morphology <validation-rule-morphology>`, :ref:`Observed soil moisture coverage <validation-rule-soil-observation-consistency>`
+   * - ``bldgs.emis``
+     - number: ``>= 0`` and ``<= 1``
+     - net_radiation is not observed; or snow_use is enabled; or own sfr > 0
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Area, radiation, soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
+     - -
    * - ``bldgs.ohm_threshold_summer_winter``
      - number
      - storage_heat is not observed, ehc or stebbs
@@ -1276,12 +1281,12 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
    * - ``bldgs.soil_depth``
      - number
      - own sfr > 0, and (snow_use is disabled, and storage_heat is not ehc; or net_radiation is not spartacus, and snow_use is disabled; or soil_moisture is observed)
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`, :ref:`Non-zero soil depth <validation-rule-soil-depth-capacity>`, :ref:`Observed soil moisture coverage <validation-rule-soil-observation-consistency>`, :ref:`Soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`, :ref:`Non-zero soil depth <validation-rule-soil-depth-capacity>`, :ref:`Observed soil moisture coverage <validation-rule-soil-observation-consistency>`, :ref:`Area, radiation, soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
      - :ref:`Non-zero soil depth <validation-rule-soil-depth-capacity>`, :ref:`Observed soil moisture coverage <validation-rule-soil-observation-consistency>`
    * - ``bldgs.soil_store_capacity``
      - number
      - storage_heat is not ehc; or net_radiation is not spartacus; or snow_use is enabled; or soil_moisture is observed
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Observed soil moisture coverage <validation-rule-soil-observation-consistency>`, :ref:`Soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Observed soil moisture coverage <validation-rule-soil-observation-consistency>`, :ref:`Area, radiation, soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Non-zero soil depth <validation-rule-soil-depth-capacity>`, :ref:`Observed soil moisture coverage <validation-rule-soil-observation-consistency>`, :ref:`Initial soil water store <validation-rule-soilstore-initialisation>`
    * - ``bldgs.state_limit``
      - number (worked out)
@@ -1296,17 +1301,17 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
    * - ``bldgs.saturated_hydraulic_conductivity``
      - number
      - snow_use is disabled, and own sfr > 0, and (storage_heat is not ehc; or net_radiation is not spartacus)
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`, :ref:`Soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`, :ref:`Area, radiation, soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
      - -
    * - ``bldgs.faibldg``
      - number: ``>= 0`` and ``<= 10``
      - always
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Building and tree morphology <validation-rule-morphology>`, :ref:`Building frontal area for RSL <validation-rule-rsl-building-frontal-area>`, :ref:`Soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Building and tree morphology <validation-rule-morphology>`, :ref:`Building frontal area for RSL <validation-rule-rsl-building-frontal-area>`, :ref:`Area, radiation, soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
      - :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`, :ref:`Building and tree morphology <validation-rule-morphology>`
    * - ``bldgs.bldgh``
      - number: ``>= 0`` and ``<= 1000``
      - always
-     - :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Building and tree morphology <validation-rule-morphology>`, :ref:`Soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
+     - :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Building and tree morphology <validation-rule-morphology>`, :ref:`Area, radiation, soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
      - :ref:`Building and tree heights agree <validation-rule-building-tree-heights-agree>`, :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`, :ref:`Building and tree morphology <validation-rule-morphology>`, :ref:`SPARTACUS geometry <validation-rule-spartacus-geometry>`
    * - ``bldgs.thermal_layers.dz``
      - list (number) (worked out)
@@ -1342,6 +1347,11 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - number
      - storage_heat is not observed, ehc or stebbs
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`OHM coefficients <validation-rule-ohm-coefficients-present>`
+     - -
+   * - ``paved.emis``
+     - number: ``>= 0`` and ``<= 1``
+     - net_radiation is not observed; or snow_use is enabled; or land_cover.bldgs.sfr > 0
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Area, radiation, soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
      - -
    * - ``paved.waterdist.to_paved``
      - number: ``>= 0`` and ``<= 1``

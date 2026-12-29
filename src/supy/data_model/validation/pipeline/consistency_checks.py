@@ -488,7 +488,7 @@ def _collect_land_cover_sum_issues(
     for site_idx, site in enumerate(sites):
         props = getattr(site, "properties", None)
         land_cover = getattr(props, "land_cover", None) if props is not None else None
-        if land_cover is None:
+        if land_cover is None or config._lacks_a_land_cover_fraction(land_cover):
             continue
         fractions = config._extract_land_cover_fractions(land_cover)
         sum_check = check_land_cover_fraction_sum(fractions)

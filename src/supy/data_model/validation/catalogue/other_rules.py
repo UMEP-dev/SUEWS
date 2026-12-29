@@ -726,13 +726,14 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                         "suggested_value": violation.suggested_value,
                     }
                 elif effective_fixes == "apply":
-                    # The planner that runs next makes the correction.
+                    # The planner makes the correction if nothing else is wrong.
                     outcome = {
                         "status": "INFO",
                         "message": (
-                            f"Surface fractions sum to {sum_check.total:.6f}; "
-                            f"{violation.parameter} will be set to "
-                            f"{drift_patch.new_value:.9g} so that they sum to 1.0"
+                            f"Surface fractions sum to {sum_check.total:.6f}, "
+                            f"should equal 1.0. {violation.parameter} becomes "
+                            f"{drift_patch.new_value:.9g} once no other error "
+                            "stops the corrections."
                         ),
                         "verdict": "auto_fix",
                     }

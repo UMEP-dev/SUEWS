@@ -53,6 +53,9 @@ _WATER_USE_STRING_CODES: dict[str, int] = {
 LAND_COVER_SUM_PASS_TOL: float = 1e-6
 # Up to this difference an error comes with a corrected value for one surface.
 LAND_COVER_SUM_AUTO_FIX_TOL: float = 1e-4
+# Added to both limits, so that the last bit of a sum such as 1.000001 or 1.0001
+# does not decide. The Rust bridge has the same margin.
+LAND_COVER_SUM_MARGIN: float = 1e-9
 
 # Surface-fraction regime thresholds that auto-normalisation must not cross
 # (gh#2667): mirrors ``type.py`` / ``site.py`` (single-precision RSL and water
@@ -1108,7 +1111,7 @@ def check_land_cover_fraction_sum(
             ),
         )
 
-    if difference <= LAND_COVER_SUM_PASS_TOL:
+    if difference <= LAND_COVER_SUM_PASS_TOL + LAND_COVER_SUM_MARGIN:
         return LandCoverSumResult(
             band="pass",
             severity="PASS",
@@ -1122,8 +1125,7 @@ def check_land_cover_fraction_sum(
         + ", ".join(f"{surf}={val:.6g}" for surf, val in ordered_clean)
         + ")"
     )
-    # The margin keeps the last bit of the sum from deciding at the limit.
-    if difference <= LAND_COVER_SUM_AUTO_FIX_TOL + LAND_COVER_SUM_PASS_TOL:
+    if difference <= LAND_COVER_SUM_AUTO_FIX_TOL + LAND_COVER_SUM_MARGIN:
         correction = 1.0 - total
         for surf, val in sorted(ordered_clean, key=lambda item: -item[1]):
             if not _is_threshold_safe_sfr_adjustment(clean, surf, correction):

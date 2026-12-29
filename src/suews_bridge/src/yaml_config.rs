@@ -121,6 +121,8 @@ const VEG_SURFACE_YAML_ORDER: [(&str, usize); 3] = [("evetr", 0), ("dectr", 1), 
 /// How far the seven land-cover area fractions may be from a sum of 1.0: room for
 /// computer rounding only, as `LAND_COVER_SUM_PASS_TOL` in `hard_invariants.py`.
 const LAND_COVER_SUM_PASS_TOL: f64 = 1.0e-6;
+/// Keeps the last bit of a sum such as 1.000001 from deciding, as in `hard_invariants.py`.
+const LAND_COVER_SUM_MARGIN: f64 = 1.0e-9;
 
 const OHM_SEASONS: [&str; 4] = ["summer_dry", "summer_wet", "winter_dry", "winter_wet"];
 
@@ -5439,7 +5441,9 @@ fn apply_site_scalar_overrides(
         site_scalars.sfr_surf[idx] = require_surface_sfr(site_root, surface_name, &at)?;
     }
     let sfr_total = sum_fractions(&site_scalars.sfr_surf);
-    if !sfr_total.is_finite() || (sfr_total - 1.0).abs() > LAND_COVER_SUM_PASS_TOL {
+    if !sfr_total.is_finite()
+        || (sfr_total - 1.0).abs() > LAND_COVER_SUM_PASS_TOL + LAND_COVER_SUM_MARGIN
+    {
         return Err(format!(
             "`{at}.properties.land_cover.*.sfr` sum to {sfr_total:.6}, which differs from 1.0 by more than {LAND_COVER_SUM_PASS_TOL:.1e}; adjust surface fractions to sum to 1.0"
         ));
@@ -14924,14 +14928,16 @@ mod tests {
         load_run_config_from_value(&mut drift_ok)
             .expect("a difference of rounding size should be accepted at the native boundary");
 
-        // 4. At the limit the last bit of the sum decides, and it is that of Python's sum:
-        // plain addition gives the other answer in each case. The same cases are in
-        // `test_the_last_bit_at_the_limit` (test/unit/test_land_cover_fraction_fix_thresholds.py).
+        // 4. A sum of 1.000001 or 0.999999 is accepted whichever way its last bit falls, and
+        // the next step is not. The same cases are in `test_the_limit_of_the_sum`
+        // (test/unit/test_land_cover_fraction_fix_thresholds.py).
         for (fractions, accepted) in [
             ([0.083571, 0.022433, 0.157951, 0.016259, 0.141259, 0.247856, 0.330672], true),
-            ([0.083571, 0.022433, 0.157951, 0.016259, 0.141259, 0.247856, 0.33067], false),
-            ([0.283629, 0.250188, 0.032174, 0.184466, 0.115764, 0.103459, 0.030321], false),
+            ([0.083571, 0.022433, 0.157951, 0.016259, 0.141259, 0.247856, 0.33067], true),
+            ([0.283629, 0.250188, 0.032174, 0.184466, 0.115764, 0.103459, 0.030321], true),
             ([0.283629, 0.250188, 0.032174, 0.184466, 0.115764, 0.103459, 0.030319], true),
+            ([0.283629, 0.250188, 0.032174, 0.184466, 0.115764, 0.103459, 0.0303211], false),
+            ([0.283629, 0.250188, 0.032174, 0.184466, 0.115764, 0.103459, 0.0303189], false),
         ] {
             let mut at_limit = base_root.clone();
             for ((surf, _), sfr) in SURFACE_YAML_ORDER.iter().zip(fractions) {

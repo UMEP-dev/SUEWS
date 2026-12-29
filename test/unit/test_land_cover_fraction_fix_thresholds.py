@@ -255,15 +255,17 @@ def test_land_cover_fix_skips_threshold_crossing_surfaces_for_next_safe_surface(
     "fractions,band",
     [
         ((0.083571, 0.022433, 0.157951, 0.016259, 0.141259, 0.247856, 0.330672), "pass"),
-        ((0.083571, 0.022433, 0.157951, 0.016259, 0.141259, 0.247856, 0.33067), "error"),
-        ((0.283629, 0.250188, 0.032174, 0.184466, 0.115764, 0.103459, 0.030321), "error"),
+        ((0.083571, 0.022433, 0.157951, 0.016259, 0.141259, 0.247856, 0.33067), "pass"),
+        ((0.283629, 0.250188, 0.032174, 0.184466, 0.115764, 0.103459, 0.030321), "pass"),
         ((0.283629, 0.250188, 0.032174, 0.184466, 0.115764, 0.103459, 0.030319), "pass"),
+        ((0.283629, 0.250188, 0.032174, 0.184466, 0.115764, 0.103459, 0.0303211), "error"),
+        ((0.283629, 0.250188, 0.032174, 0.184466, 0.115764, 0.103459, 0.0303189), "error"),
     ],
 )
-def test_the_last_bit_at_the_limit(fractions, band):
-    """The engine gives the same answers.
+def test_the_limit_of_the_sum(fractions, band):
+    """A sum of 1.000001 or 0.999999 is accepted and the next step is not.
 
-    See ``land_cover_sfr_sum_contract_enforced_at_native_boundary`` in
+    The engine gives the same answers: see ``land_cover_sfr_sum_contract_enforced_at_native_boundary`` in
     ``yaml_config.rs`` for the same cases.
     """
     fractions = dict(zip(_SURFACES, fractions, strict=True))

@@ -1230,3 +1230,302 @@ def test_surface_fractions_must_sum_to_one(paved, mode, stated, proposed):
         assert not issue.changes
     else:
         assert issue.suggested_value == pytest.approx(proposed, abs=1e-12)
+
+
+# Further examples of #3524, written from the text of the issue alone: the changes, the
+# mode, whether the run may go ahead, words of the message, and the surface and value
+# that are proposed or written (at every site whose sum is off by up to 0.0001).
+MORE_FRACTION_SUMS = [
+    pytest.param(
+        _only(
+            paved=0.4533,
+            bldgs=0.0494,
+            evetr=0.1234,
+            dectr=0.1296,
+            grass=0.1013,
+            bsoil=0.1002,
+            water=0.0428,
+        ),
+        "suggest",
+        True,
+        (),
+        None,
+        id="sum one binary noise",
+    ),
+    pytest.param(
+        _only(paved=0.3333, bldgs=0.3333, water=0.3334),
+        "suggest",
+        True,
+        (),
+        None,
+        id="sum one thirds four decimals",
+    ),
+    pytest.param(_only(water=1.0), "suggest", True, (), None, id="all water"),
+    pytest.param(
+        _cover(paved=0.430001), "suggest", True, (), None, id="rounding limit above"
+    ),
+    pytest.param(
+        _only(
+            paved=0.0588,
+            bldgs=0.479399,
+            evetr=0.1279,
+            dectr=0.0403,
+            grass=0.0856,
+            bsoil=0.1093,
+            water=0.0987,
+        ),
+        "suggest",
+        True,
+        (),
+        None,
+        id="rounding limit below",
+    ),
+    pytest.param(
+        _only(
+            paved=0.142857,
+            bldgs=0.142857,
+            evetr=0.142857,
+            dectr=0.142857,
+            grass=0.142857,
+            bsoil=0.142857,
+            water=0.142857,
+        ),
+        "suggest",
+        True,
+        (),
+        None,
+        id="sevenths six decimals",
+    ),
+    pytest.param(
+        _cover(paved=0.4299995), "off", True, (), None, id="rounding below mode off"
+    ),
+    pytest.param(
+        _cover(paved=0.4300011),
+        "suggest",
+        False,
+        ("paved", "0.43"),
+        ("paved", 0.43),
+        id="just past rounding above",
+    ),
+    pytest.param(
+        _cover(paved=0.4299989),
+        "suggest",
+        False,
+        ("paved", "0.43"),
+        ("paved", 0.43),
+        id="just past rounding below",
+    ),
+    pytest.param(
+        _cover(paved=0.430002),
+        "apply",
+        True,
+        (),
+        ("paved", 0.43),
+        id="off by two millionths apply",
+    ),
+    pytest.param(
+        _only(paved=0.5368, bldgs=0.38, evetr=0.02, grass=0.024, water=0.0393),
+        "suggest",
+        False,
+        ("1.0001", "paved", "0.5367"),
+        ("paved", 0.5367),
+        id="issue background sample",
+    ),
+    pytest.param(
+        _only(paved=0.5368, bldgs=0.38, evetr=0.02, grass=0.024, water=0.0393),
+        "apply",
+        True,
+        (),
+        ("paved", 0.5367),
+        id="issue background sample apply",
+    ),
+    pytest.param(
+        _cover(bldgs=0.3801),
+        "suggest",
+        False,
+        ("1.0001", "paved", "0.4299"),
+        ("paved", 0.4299),
+        id="remainder goes to largest not to edited",
+    ),
+    pytest.param(
+        _cover(bsoil=0.0001),
+        "suggest",
+        False,
+        ("1.0001", "paved", "0.4299"),
+        ("paved", 0.4299),
+        id="zero surface given a trace",
+    ),
+    pytest.param(
+        _cover(grass=0.0299),
+        "apply",
+        True,
+        (),
+        ("paved", 0.4301),
+        id="small surface short apply",
+    ),
+    pytest.param(
+        _only(
+            paved=0.2113,
+            bldgs=0.4417,
+            evetr=0.0319,
+            dectr=0.0523,
+            grass=0.1127,
+            bsoil=0.0411,
+            water=0.1091,
+        ),
+        "suggest",
+        False,
+        ("1.0001", "bldgs", "0.4416"),
+        ("bldgs", 0.4416),
+        id="largest is bldgs",
+    ),
+    pytest.param(
+        _only(
+            paved=0.1236,
+            bldgs=0.1073,
+            evetr=0.0651,
+            dectr=0.1257,
+            grass=0.3853,
+            bsoil=0.0657,
+            water=0.1272,
+        ),
+        "suggest",
+        False,
+        ("0.9999", "grass", "0.3854"),
+        ("grass", 0.3854),
+        id="largest is grass",
+    ),
+    pytest.param(
+        _cover(paved=0.42995),
+        "suggest",
+        False,
+        ("paved", "0.43"),
+        ("paved", 0.43),
+        id="half of limit below",
+    ),
+    pytest.param(
+        _cover(paved=0.430101),
+        "suggest",
+        False,
+        (),
+        None,
+        id="just past fix limit above",
+    ),
+    pytest.param(
+        _cover(paved=0.42989),
+        "apply",
+        False,
+        (),
+        None,
+        id="just past fix limit below apply",
+    ),
+    pytest.param(
+        _cover(paved=0.431),
+        "apply",
+        False,
+        ("1.001",),
+        None,
+        id="off by a thousandth apply",
+    ),
+    pytest.param(
+        _cover(paved=0.429),
+        "off",
+        False,
+        ("0.999",),
+        None,
+        id="off by a thousandth mode off",
+    ),
+    pytest.param(
+        _only(
+            paved=0.1429,
+            bldgs=0.1429,
+            evetr=0.1429,
+            dectr=0.1429,
+            grass=0.1429,
+            bsoil=0.1429,
+            water=0.1429,
+        ),
+        "suggest",
+        False,
+        ("1.0003",),
+        None,
+        id="sevenths rounded up",
+    ),
+    pytest.param(
+        _only(paved=0.25, bldgs=0.25),
+        "suggest",
+        False,
+        ("0.5",),
+        None,
+        id="half the grid missing",
+    ),
+    pytest.param(
+        _only(water=0.9998),
+        "suggest",
+        False,
+        ("0.9998",),
+        None,
+        id="water only short by 0 0002",
+    ),
+    pytest.param(
+        {**_cover(paved=0.43), **_cover(SECOND, paved=0.4301)},
+        "suggest",
+        False,
+        ("1.0001", "paved", "0.43"),
+        ("paved", 0.43),
+        id="two sites only second off",
+    ),
+    pytest.param(
+        {**_cover(paved=0.4301), **_cover(SECOND, paved=0.4299)},
+        "suggest",
+        False,
+        ("1.0001", "0.9999", "paved", "0.43"),
+        ("paved", 0.43),
+        id="two sites errors cancel",
+    ),
+    pytest.param(
+        {**_cover(paved=0.4301), **_cover(SECOND, paved=0.4299)},
+        "apply",
+        True,
+        (),
+        ("paved", 0.43),
+        id="two sites both repaired",
+    ),
+    pytest.param(
+        {**_cover(paved=0.43), **_cover(SECOND, paved=0.431)},
+        "apply",
+        False,
+        ("1.001",),
+        None,
+        id="two sites second too far apply",
+    ),
+]
+
+
+@pytest.mark.parametrize("changes,mode,runs,words,proposed", MORE_FRACTION_SUMS)
+def test_surface_fractions_as_read_from_the_issue(changes, mode, runs, words, proposed):
+    second = {k: x for k, x in changes.items() if k.startswith(SECOND)}
+    config = sample_with({k: x for k, x in changes.items() if k not in second})
+    if second:
+        site = deepcopy(sample_with({})["sites"][0])
+        site.update(name="KCL2", gridiv=2)
+        config["sites"].append(site)
+        edit(config, second)
+
+    report = validate_config(config, forcing="off", science_fixes=mode)
+
+    codes = {"land_cover.fraction_drift", "land_cover.fraction_sum"}
+    found = [i for i in report.issues if i.code in codes]
+    errors = [i for i in found if i.severity == "ERROR"]
+    assert bool(errors) is not runs
+    message = " ".join(i.message for i in errors)
+    assert all(word in message for word in words), message
+    written = [change for i in found for change in i.changes]
+    if proposed is None:
+        assert not written
+    else:
+        surface, value = proposed
+        assert written
+        for change in written:
+            assert change["yaml_path"].endswith(f"land_cover.{surface}.sfr")
+            assert change["suggested_value"] == pytest.approx(value, abs=1e-9)

@@ -894,10 +894,10 @@ LIMITS: dict[tuple[str, str, str], dict[str, str]] = {
         "land_cover.<surface>.sfr": "(-inf, 0) or (0, inf)",
     },
     ("land_cover", "land_cover.fraction_drift", "observed"): {
-        "land_cover.paved.sfr": "(-inf, ~0.399899] or [~0.3999990, ~0.4000010] or [~0.400101, inf)",
+        "land_cover.paved.sfr": "(-inf, ~0.399900] or [~0.3999990, ~0.4000010] or [~0.400100, inf)",
     },
     ("land_cover", "land_cover.fraction_sum", "observed"): {
-        "land_cover.paved.sfr": "(-inf, 0) or [~0.399899, ~0.400101] or (1, inf)",
+        "land_cover.paved.sfr": "(-inf, 0) or [~0.399900, ~0.400100] or (1, inf)",
     },
     ("land_cover", "land_cover.surface_inactive", "observed"): {
         "land_cover.<surface>.sfr": "(-inf, 0) or (0, inf)",

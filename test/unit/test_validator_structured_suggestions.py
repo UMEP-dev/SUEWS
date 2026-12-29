@@ -129,7 +129,6 @@ def cru_read_once(monkeypatch):
                 (f"{_STATES}.dectr.lai_id", {"value": 4.0}),
                 (f"{_STATES}.paved.soilstore", {"value": None}),
                 (f"{_PROPS}.timezone", {"value": 2}),
-                (f"{_PROPS}.land_cover.paved.sfr", {"value": 0.43003}),
             ),
             "public",
         ),

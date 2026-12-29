@@ -1,11 +1,22 @@
 """Ask about declared SUEWS dependencies. See trace-dependencies/SKILL.md."""
 
 import argparse
-from collections.abc import Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from difflib import get_close_matches
 from functools import partial
 import json
 from pathlib import Path
+import re
 import sys
+from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from scripts.data_model import drift
+
+if __name__ == "__main__" and sys.argv[1:2] == ["drift"]:
+    del sys.argv[1]
+    drift.main()
+    sys.exit()
 
 import yaml
 
@@ -23,54 +34,63 @@ from supy.data_model.validation.condition_logic import (
 from supy.data_model.validation.normalise import normalise_config
 from supy.data_model.validation.provisions import (
     PROCESSES,
-    condition_at,
+    Edge,
+    Route,
     derived_condition,
-    find_route,
-    with_option,
+    routes_to,
 )
 from supy.data_model.validation.read_conditions import (
+    ActivationGraph,
+    Condition,
     compile_activation_graph,
+    condition_at,
     pattern_of,
+    with_option,
 )
 from supy.data_model.validation.source_values import source_view
 from supy.util.converter.yaml_upgrade import to_current_schema
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "docs"))
 from rulebook_field_coverage import read_when_text
 
-from scripts.data_model.check_against_source import drift, link_source, value_source
+from scripts.data_model.check_against_source import link_source, value_source
 from scripts.data_model.graph_changes import graph_file
 
 
-def when(condition):
+def when(condition: Condition) -> str:
     """Render the compiled condition in the option vocabulary."""
     return read_when_text(condition, "")
 
 
-def resolve(names, query):
+def resolve(names: Iterable[str], query: str) -> str:
     """Accept a unique dotted suffix. Never silently choose a surface."""
     if query in names:
         return query
-    matches = sorted(n for n in names if n.endswith("." + query))
+    matches = sorted(
+        n for n in names if n.endswith("." + query) or n.replace(".*", "").endswith("." + query)
+    )
     if len(matches) != 1:
-        raise ValueError(f"{query}: " + (", ".join(matches) or "unknown name"))
+        raise ValueError(
+            f"{query}: "
+            + (
+                ", ".join(matches)
+                or f"unknown name, near {get_close_matches(query, sorted(names), cutoff=0.05)}"
+            )
+        )
     return matches[0]
 
 
-def field(graph, query):
+def field(graph: ActivationGraph, query: str) -> str:
     """Resolve a schema value by suffix."""
     return resolve(graph.value_fields, pattern_of(query))
 
 
-def output(graph, query):
+def output(graph: ActivationGraph, query: str) -> str:
     """Resolve a qualified or unique output name."""
-    return resolve(
-        [n for n in graph.provisions.by_target if n.startswith("output.")], query
-    )
+    return resolve([n for n in graph.provisions.by_target if n.startswith("output.")], query)
 
 
-def edge_info(edge):
+def edge_info(edge: Edge) -> dict:
     """Describe one declared dependency with its timing and scope."""
     info = {
         "source": edge.source,
@@ -92,17 +112,18 @@ def edge_info(edge):
     return info
 
 
-def receipt(route):
+def receipt(route: Route) -> dict:
     """Show the path to a process and the outputs at that receipt."""
     return {
         "process": route.process,
+        "quantity": route.path[-1].transfer.quantities
+        if route.possible
+        else "within process unknown",
         "when": when(route.condition),
         "via": [e.target for e in route.path if not e.transfer],
         "transfers": [
             dict(edge_info(e), arrival_step=t[0])
-            for e, t in zip(
-                (e for e in route.path if e.transfer), route.timing, strict=True
-            )
+            for e, t in zip((e for e in route.path if e.transfer), route.timing, strict=True)
         ],
         "candidate_outputs": route.outputs if route.unnarrowed else (),
         "delay_steps": route.delay_steps,
@@ -110,14 +131,17 @@ def receipt(route):
     }
 
 
-def process(graph, name):
+def process(graph: ActivationGraph, name: str | None) -> dict:
     """List the process and its immediate inputs."""
+    if not name:
+        return {"processes": sorted(PROCESSES)}
     if name in graph.uses:
         return {
             "calculation": name,
             "by": graph.uses[name].declared.by,
             "inputs": [edge_info(e) for e in graph.comes_from(name)],
         }
+    name = resolve(PROCESSES, name)
     p = PROCESSES[name]
     inputs = [edge_info(e) for e in graph.comes_from(name)]
     return {
@@ -125,12 +149,15 @@ def process(graph, name):
         "title": p.title,
         "runs": when(graph.provisions.runs[name]),
         "at": p.at,
+        "scope": "Upper bound. Inputs are not traced to individual quantities inside a process.",
         "outputs": p.outputs,
+        "quantity": "unknown within this process, see incoming receipts and onward links",
+        "onward": [edge_info(e) for e in graph.provides_to(name) if e.transfer],
         "inputs": inputs,
     }
 
 
-def writer(graph, name):
+def writer(graph: ActivationGraph, name: str) -> dict:
     """Look up the writer and any retained starting values."""
     address = output(graph, name)
     result = {
@@ -142,36 +169,55 @@ def writer(graph, name):
     return result
 
 
-def path_answer(graph, start, end, links, steps, limit):
-    """Report a witness or distinguish exhaustion from a bounded search."""
-    source = start if start in PROCESSES else field(graph, start)
-    target = end if end in PROCESSES else output(graph, end)
-    route, cut = find_route(
-        graph, source, target, max_links=links, max_steps=steps, limit=limit
+def path_answer(
+    graph: ActivationGraph, start: str, end: str, links: int, steps: int, limit: int
+) -> dict:
+    """Show the earliest witness for each first process and any binding limits."""
+    if start in PROCESSES and "model.physics." + start in graph.value_fields:
+        raise ValueError(f"choose process:{start} or model.physics.{start}")
+    source = (
+        resolve(PROCESSES, start[8:])
+        if start.startswith("process:")
+        else start
+        if start in PROCESSES
+        else field(graph, start)
     )
-    result = {"source": source, "target": target, "cut": cut}
-    if route:
+    target = end if end in PROCESSES else output(graph, end)
+    routes, cuts = routes_to(graph, source, target, max_links=links, max_steps=steps, limit=limit)
+    result = {"source": source, "target": target, "cut": bool(cuts)}
+    if cuts:
+        result["unknown beyond limits, raise"] = sorted(cuts)
+    if routes:
+        route = routes[0]
         status = "possible route" if route.possible else "direct"
-        if route.unnarrowed and target.startswith("output."):
-            status = "unknown (candidate output)"
+        if target.startswith("output."):
+            if route.unnarrowed:
+                status = "unknown (candidate output)"
+            if source not in PROCESSES:
+                result["possible ways"] = [
+                    f"step {r.delay_steps} "
+                    + " -> ".join(e.target for e in r.path)
+                    + (" (candidate only)" if r.unnarrowed else "")
+                    for r in routes
+                ]
         return dict(result, status=status, route=receipt(route))
-    unknown = cut or (source not in PROCESSES and not uses(graph, source))
+    unknown = cuts or (source not in PROCESSES and not uses(graph, source))
     return dict(result, status="unknown" if unknown else "no declared route")
 
 
-def uses(graph, path):
+def uses(graph: ActivationGraph, path: str) -> Condition:
     """Exclude presence-only requirements from value and choice dependencies."""
-    return derived_condition(
-        (e for e in graph.provides_to(path) if e.kind != "demand"), path
-    )
+    return derived_condition((e for e in graph.provides_to(path) if e.kind != "demand"), path)
 
 
-def option(graph, name, label):
+def option(graph: ActivationGraph, name: str, label: str) -> tuple[str, set[int]]:
     """Resolve a named physics option to its accepted codes."""
-    key = name.removeprefix("model.physics.")
-    path = "model.physics." + key
-    if key not in WRITTEN_FORMS or path not in graph.value_fields:
-        raise ValueError(f"unknown physics option {name}")
+    path = resolve([p for p in graph.value_fields if p.startswith("model.physics.")], name)
+    key = path.split(".")[-1]
+    if key == "enabled":
+        return path, {resolve(("true", "false"), label.lower()) == "true"}
+    if key not in WRITTEN_FORMS:
+        raise ValueError(f"{name} is not a switch, near {get_close_matches(key, WRITTEN_FORMS)}")
     forms = readable_forms(key)
     codes = {c for c in forms if label in {str(c), option_text(key, c).strip("'\"")}}
     codes.update(set(PHYSICS_FAMILIES.get(key, {}).get(label, ())) & forms.keys())
@@ -180,7 +226,7 @@ def option(graph, name, label):
     return path, codes
 
 
-def switch(graph, name, before, after):
+def switch(graph: ActivationGraph, name: str, before: str, after: str) -> dict:
     """Compare declared reads, uses and process gates under two settings."""
     path, old = option(graph, name, before)
     _, new = option(graph, name, after)
@@ -190,10 +236,7 @@ def switch(graph, name, before, after):
         result = {"start": {}, "stop": {}, "conditional": {}}
         for address, condition in items:
             left, right = (with_option(condition, path, codes) for codes in (old, new))
-            if (
-                left == right
-                or compare_conditions(left, right, allowed).relation == "equal"
-            ):
+            if left == right or compare_conditions(left, right, allowed).relation == "equal":
                 continue
             if not left:
                 result["start"][address] = when(right)
@@ -208,16 +251,22 @@ def switch(graph, name, before, after):
 
     return {
         "option": path,
+        "links": changes(
+            (e.declared, e.transfer_condition) for e in graph.provisions.edges if e.transfer
+        ),
+        "has to be given": changes(
+            (p, graph.nodes[p].authored_condition) for p in graph.value_fields
+        ),
         "before": before,
         "after": after,
         "processes": changes(graph.provisions.runs.items()),
         "reads": changes((p, graph.condition(p)) for p in graph.value_fields),
         "uses": changes((p, uses(graph, p)) for p in graph.value_fields),
-        "scope": "by the declarations, undeclared uses unknown",
+        "scope": "by the declarations, link gates compared separately from process runs",
     }
 
 
-def load_config(file):
+def load_config(file: str) -> tuple[dict, Any]:
     """Use the same schema conversion and switch view as validation."""
     document = load_user_yaml(Path(file).read_text(encoding="utf-8"))
     if not isinstance(document, dict):
@@ -226,54 +275,81 @@ def load_config(file):
     return data, source_view(data)
 
 
-def positions(data, pattern):
-    """Expand actual list indices, retaining absent keys and empty blocks."""
-    places = [("", data)]
-    for key in pattern.split("."):
-        if key == "*":
-            places = [
-                (f"{p}[{i}]", item)
-                for p, v in places
-                if isinstance(v, list)
-                for i, item in enumerate(v)
-            ]
+def positions(data: dict, pattern: str) -> Iterator[tuple[str, Any, str]]:
+    """Stop at the first absent block, retaining indices for condition evaluation."""
+
+    def visit(path, raw, keys):
+        if (
+            not keys
+            or raw is None
+            or raw in ([], {})
+            or (isinstance(raw, Mapping) and set(raw) == {"ref"})
+        ):
+            value = (
+                raw.get("value")
+                if isinstance(raw, Mapping) and ("ref" in raw or "value" in raw)
+                else raw
+            )
+            yield (
+                path,
+                None if keys or value in ([], {}) else value,
+                ".".join([path, *keys]),
+            )
+        elif keys[0] == "*":
+            for i, item in enumerate(raw):
+                yield from visit(f"{path}[{i}]", item, keys[1:])
         else:
-            places = [
-                (
-                    f"{p}.{key}" if p else key,
-                    v.get(key) if isinstance(v, Mapping) else None,
-                )
-                for p, v in places
-            ]
-    return places
+            key = keys[0]
+            yield from visit(
+                f"{path}.{key}" if path else key,
+                raw.get(key) if isinstance(raw, Mapping) else None,
+                keys[1:],
+            )
+
+    yield from visit("", data, pattern.split("."))
 
 
-def config(graph, file):
-    """Separate omissions from supplied values outside the read conditions."""
+def config(graph: ActivationGraph, file: str) -> dict:
+    """Collect omissions once per missing container, even across several children."""
     data, view = load_config(file)
-    result = {
-        "scope": "by the declarations, defaults may supply omissions",
-        "given_not_read": [],
-        "read_not_given": [],
-        "unknown": [],
-        "use_unknown": [],
+    groups = {
+        key: set()
+        for key in (
+            "given_not_read",
+            "read_not_given",
+            "unknown",
+            "use_unknown",
+            "has to be given",
+        )
     }
     for path in graph.value_fields:
-        for place, raw in positions(data, path):
-            value = raw.get("value", raw) if isinstance(raw, Mapping) else raw
-            read = graph.is_read(view, place)
+        for place, raw, full in positions(data, path):
+            read = graph.is_read(view, full)
+            if raw is None and graph.is_authored_required(view, full):
+                groups["has to be given"].add(place)
             if read is None:
-                result["unknown"].append(place)
-            elif read and value is None:
-                result["read_not_given"].append(place)
-            elif not read and value is not None:
-                result["given_not_read"].append(place)
-            elif read and condition_at(uses(graph, path), view, place) is not True:
-                result["use_unknown"].append(place)
-    return result
+                groups["unknown"].add(place)
+            elif read and raw is None:
+                groups["read_not_given"].add(place)
+            elif not read and raw is not None:
+                groups["given_not_read"].add(place)
+            elif read and condition_at(uses(graph, path), view, full) is not True:
+                groups["use_unknown"].add(place)
+    groups["unknown"] -= groups["read_not_given"]
+    return {
+        "scope": "by the declarations, defaults may supply omissions",
+        **{k: sorted(v) for k, v in groups.items()},
+    }
 
 
-def value(graph, name, *, further=False, file=None, setting=None):
+def value(
+    graph: ActivationGraph,
+    name: str,
+    *,
+    further: bool = False,
+    file: str | None = None,
+    setting: tuple[str, str] | None = None,
+) -> dict:
     """Give direct readers first and optional downstream possibilities."""
     path = field(graph, name)
     read = graph.condition(path)
@@ -282,14 +358,14 @@ def value(graph, name, *, further=False, file=None, setting=None):
     result = {
         "value": path,
         "read_when": when(read),
+        "has to be given": when(graph.nodes[path].authored_condition),
         "uses_when": when(taken) if taken else "unknown",
         "takes": [edge_info(e) for e in edges if e.kind != "demand"],
         "demands": [edge_info(e) for e in edges if e.kind == "demand"],
     }
-    if file or setting:
-        result["scope"] = (
-            "General declarations and routes. See 'by the declarations' for this setting."
-        )
+    result["scope"] = (
+        "By the declarations. Only compatible routes shown. Inside a process the quantity is unknown."
+    )
     if path in graph.provisions.unused:
         result["unused_reason"] = graph.provisions.unused[path]
     if edges:
@@ -297,85 +373,140 @@ def value(graph, name, *, further=False, file=None, setting=None):
             derived=when(graph.derived_condition(path)),
             derived_vs_read=graph.compare_with_derived(path).relation,
         )
+    routes = graph.output_routes(path, max_links=int(further))
+    inactive = "not read and no declared use under this setting"
     if file:
         data, view = load_config(file)
-        result["by the declarations"] = {
-            p: {
-                "read": graph.is_read(view, p),
-                "use": "active" if condition_at(taken, view, p) else "unknown",
+        result["by the declarations"] = {}
+        for p, raw, full in positions(data, path):
+            active = condition_at(taken, view, full)
+            reading = graph.is_read(view, full)
+            result["by the declarations"][p] = {
+                "given": raw is not None,
+                "read": reading,
+                "has to be given": graph.is_authored_required(view, full),
+                "use": "active"
+                if active
+                else inactive
+                if active is reading is False
+                else "unknown",
                 "active_targets": [
                     e.target
                     for e in edges
-                    if e.kind != "demand" and condition_at(e.condition, view, p)
+                    if e.kind != "demand" and condition_at(e.condition, view, full)
                 ],
             }
-            for p, _ in positions(data, path)
-        }
+        routes = [
+            r
+            for r in routes
+            if any(
+                condition_at(r.condition, view, f) is not False for _, _, f in positions(data, path)
+            )
+        ]
     if setting:
         key, codes = option(graph, *setting)
         residual = with_option(taken, key, codes)
+        left = with_option(read, key, codes)
         result["by the declarations"] = {
             "setting": setting,
-            "read": when(with_option(read, key, codes)),
-            "use": when(residual) if residual else "unknown",
+            "read": when(left),
+            "has to be given": when(with_option(graph.nodes[path].authored_condition, key, codes)),
+            "use": when(residual) if residual else "unknown" if left else inactive,
         }
-    routes = list(graph.output_routes(path, max_links=int(further)))
+        routes = [r for r in routes if with_option(r.condition, key, codes)]
+    routes = list(routes)
     result["direct"] = [receipt(r) for r in routes if not r.possible]
     if further:
         result["possible_routes"] = [receipt(r) for r in routes if r.possible]
     return result
 
 
-def render(item, indent=""):
+def render(item: Any, indent: str = "", asked: str = "") -> Iterator[str]:
     """Keep every field in text mode, including empty groups and unknowns."""
     if isinstance(item, Mapping):
+        asked = item.get("target", asked) if "source" in item and "cut" in item else asked
         if "declared" in item and "kind" in item:
             yield f"{indent}{item['kind']} {item['source']} -> {item['target']} ({item['declared']})"
             item = {
-                k: v
-                for k, v in item.items()
-                if k not in {"kind", "source", "target", "declared"}
+                k: v for k, v in item.items() if k not in {"kind", "source", "target", "declared"}
             }
             indent += "  "
         if not item:
             yield indent + "(none)"
         for key, value in item.items():
-            if key == "when" and isinstance(value, str) and len(value) > 500:
-                yield f"{indent}when (excerpt): {value[:240]} ... (full condition in --json)"
-            elif not isinstance(value, (Mapping, list, tuple)):
-                missing = (
-                    "none"
-                    if key in {"unknown", "condition_text", "during"}
-                    else "unknown"
-                )
-                yield f"{indent}{key}: {value if value is not None else missing}"
-            elif key in {"candidate_outputs", "outputs"} and len(value) > 12:
-                yield f"{indent}{key} ({len(value)}): {', '.join(value[:12])} ... (all in --json)"
-            else:
-                yield indent + str(key)
-                yield from render(value, indent + "  ")
+            yield from _section(key, value, indent, asked)
     elif isinstance(item, (list, tuple)):
         if not item:
             yield indent + "(none)"
         for value in item:
-            yield from render(value, indent)
+            yield from render(value, indent, asked)
     else:
         yield indent + str(item)
 
 
-def answer(args):
+def _section(key, value, indent, asked):
+    if key == "onward":
+        for edge in value:
+            yield (
+                indent
+                + f"via {', '.join(edge['quantity'])} -> {edge['target']} (+{edge['step']}, {edge['phase']}, gates in --json)"
+            )
+    elif key == "links" and isinstance(value, dict):
+        yield (
+            indent
+            + f"links with changed conditions: {sum(map(len, value.values()))} (list in --json)"
+        )
+    elif key == "possible_routes":
+        groups = {}
+        for r in value:
+            groups.setdefault(r["process"], set()).update(r["transfers"][-1]["quantity"])
+        for p, q in groups.items():
+            yield indent + f"possible -> {p} via " + ", ".join(sorted(q))
+    elif key == "routines":
+        missing = [p for p, v in value.items() if not v["lines"] and not v["array_candidates"]]
+        if missing:
+            yield indent + "unmatched: " + ", ".join(missing)
+        yield from render({p: v for p, v in value.items() if p not in missing}, indent)
+    elif key == "has to be given" and value == "never":
+        yield indent + "has to be given: no explicit requirement by the declarations"
+    elif key in {"start", "stop", "conditional"}:
+        yield indent + key
+        yield from render(_surfaces(value), indent + "  ")
+    elif key == "when" and isinstance(value, str) and len(value) > 500:
+        yield f"{indent}when (excerpt): {value[:240]} ... (full condition in --json)"
+    elif not isinstance(value, (Mapping, list, tuple)):
+        missing = "none" if key in {"unknown", "condition_text", "during"} else "unknown"
+        yield f"{indent}{key}: {value if value is not None else missing}"
+    elif key in {"candidate_outputs", "outputs"} and len(value) > 12:
+        yield f"{indent}{key} ({len(value)}): {', '.join(([asked] if asked in value else []) + [v for v in value if v != asked][:12])} ... (all in --json)"
+    else:
+        yield indent + str(key)
+        yield from render(value, indent + "  ", asked)
+
+
+def _surfaces(items):
+    groups = {}
+    for path, condition in items.items():
+        match = re.search(r"\.(paved|bldgs|evetr|dectr|grass|bsoil|water)\.", path)
+        surface = match[1] if match else ""
+        if isinstance(condition, dict):
+            row = f"{path}: from {condition['before']} to {condition['after']}"
+        else:
+            row = f"{path}: {condition}"
+        template = row.replace(f".{surface}.", ".{}.") if surface else row
+        groups.setdefault(template, []).append(surface)
+    return [line.replace("{}", ",".join(names)) for line, names in groups.items()]
+
+
+def answer(args: argparse.Namespace) -> dict:
     """Dispatch one query. Drift works even with a broken graph declaration."""
     if args.command == "drift":
-        return drift(args.files)
+        return drift.drift(args.files)
     graph = compile_activation_graph()
     if args.command == "path":
-        return path_answer(
-            graph, args.start, args.end, args.links, args.steps, args.limit
-        )
+        return path_answer(graph, args.start, args.end, args.links, args.steps, args.limit)
     if args.command == "value":
-        return value(
-            graph, args.name, further=args.next, file=args.config, setting=args.option
-        )
+        return value(graph, args.name, further=args.next, file=args.config, setting=args.option)
     if args.command == "switch":
         return switch(graph, args.name, args.before, args.after)
     if args.command in {"diff", "export"}:
@@ -392,7 +523,7 @@ def answer(args):
     return result
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> None:
     """Write one answer as text or JSON."""
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -421,7 +552,7 @@ def main(argv=None):
         elif name == "drift":
             command.add_argument("files", nargs="*")
         else:
-            command.add_argument("name")
+            command.add_argument("name", nargs="?" if name == "process" else None)
         if name == "value":
             command.add_argument("--next", action="store_true")
             group = command.add_mutually_exclusive_group()
@@ -436,6 +567,8 @@ def main(argv=None):
     except (KeyError, ValueError, OSError, yaml.YAMLError) as exc:
         parser.error(str(exc))
     text = json.dumps(result, indent=2) if args.json else "\n".join(render(result))
+    if not args.json and args.command != "source":
+        text = re.sub(r"\d+\.\d{6,}(?:e[+-]?\d+)?", lambda m: f"{float(m[0]):.5g}", text)
     print(text.encode("ascii", "backslashreplace").decode("ascii"))
 
 

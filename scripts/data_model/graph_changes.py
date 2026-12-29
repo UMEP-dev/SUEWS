@@ -1,5 +1,6 @@
 """Save and compare compiled declarations, independently of source layout."""
 
+from collections.abc import Callable
 from functools import partial
 import json
 from pathlib import Path
@@ -9,7 +10,7 @@ from supy.data_model.validation.condition_logic import (
     compare_conditions,
 )
 from supy.data_model.validation.provisions import PROCESSES
-from supy.data_model.validation.read_conditions import Atom
+from supy.data_model.validation.read_conditions import ActivationGraph, Atom
 
 
 def _encode(condition):
@@ -44,7 +45,7 @@ def _decode(data):
     )
 
 
-def snapshot(graph):
+def snapshot(graph: ActivationGraph) -> dict:
     """Group incoming transfers, field uses and owned outputs by process."""
     groups = {}
 
@@ -75,14 +76,10 @@ def snapshot(graph):
                 step=link.step,
                 phase=link.at,
                 during=link.during,
-                outputs=sorted(edge.outputs)
-                if link.outputs.patterns is not None
-                else "unknown",
+                outputs=sorted(edge.outputs) if link.outputs.patterns is not None else "unknown",
             )
         elif edge.kind != "feeds":
-            scope = (
-                sorted(edge.outputs) if getattr(edge, "narrowed", False) else "unknown"
-            )
+            scope = sorted(edge.outputs) if getattr(edge, "narrowed", False) else "unknown"
             record(
                 edge.target,
                 edge.kind + " " + edge.source,
@@ -117,7 +114,7 @@ def _changes(before, after, allowed, describe):
             yield f"{key} from {old} to {new}"
 
 
-def differences(graph, before, after, describe):
+def differences(graph: ActivationGraph, before: dict, after: dict, describe: Callable) -> dict:
     """Compare condition meanings on the current schema's admissible domains."""
     result = {}
     allowed = partial(allowed_values, graph)
@@ -137,7 +134,7 @@ def differences(graph, before, after, describe):
     return result
 
 
-def graph_file(graph, command, filename, describe):
+def graph_file(graph: ActivationGraph, command: str, filename: str, describe: Callable) -> dict:
     """Export to a new file or compare the working declarations with one."""
     current = snapshot(graph)
     path = Path(filename)

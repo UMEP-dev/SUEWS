@@ -93,6 +93,14 @@ To add a process: is it a step that a modeller would name, and do some fields be
 to it and to no other process here? A narrower condition alone is no reason for a new
 one: write ``when`` on the entry of the field.
 
+1. In core/physics_<scheme>.py give the new Process its routines, @owns
+   and @starts (or use @always_runs in core/model.py).
+2. Name its outputs in core/links_outputs.py and its inputs on their fields.
+3. In the producer's core/links_<scheme>.py add the link inside into(...),
+   giving quantity, condition, timing and receiving outputs. Wire feeds.
+4. Record both statements in dev-ref/process-links.json. Run test/unit/
+   test_provides_to.py, test_process_links.py and test_graph_design.py.
+
 Following a temperature through two links
 -----------------------------------------
 In core/physics_turbulence.py find Process("roughness_sublayer_level", ...).

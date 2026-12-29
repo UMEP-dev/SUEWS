@@ -730,7 +730,7 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                     outcome = {
                         "status": "INFO",
                         "message": (
-                            f"Surface fractions sum to {sum_check.total:.6f}, "
+                            f"Surface fractions sum to {sum_check.total:.9g}, "
                             f"should equal 1.0. {violation.parameter} becomes "
                             f"{drift_patch.new_value:.9g} once no other error "
                             "stops the corrections."

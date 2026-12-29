@@ -127,7 +127,7 @@ def test_plan_patches_are_pure_and_apply_together() -> None:
                 "gridiv": 1,
                 "properties": {
                     "land_cover": {
-                        "paved": {"sfr": 0.600001},
+                        "paved": {"sfr": 0.60001},
                         "bldgs": {"sfr": {"value": 0.4, "ref": {"ID": "b"}}},
                         # Omitted surfaces default to sfr = 1/7 in the model.
                         "evetr": {"sfr": 0.0},
@@ -324,7 +324,7 @@ def test_installed_cli_outer_boundary_omitted_optionals_refvalue_apply_and_error
     assert suggest_proc.returncode == 1, suggest_proc.stdout + suggest_proc.stderr
     suggest_env = json.loads(suggest_proc.stdout)
     (error,) = suggest_env["errors"]
-    assert "Surface fractions sum to 0.999960" in error["message"]
+    assert "Surface fractions sum to 0.99996" in error["message"]
     assert not list(tmp_path.glob(".suews-validate-*"))
 
     updated_suggest = safe_load_yaml(

@@ -1099,7 +1099,7 @@ def plan_land_cover_fraction_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
                 new_value=f"{patch.new_value:.6f}",
                 reason=(
                     f"Adjust {max_surface}.sfr so that the surface fractions sum "
-                    f"to 1.0, not {sum_check.total:.6f}"
+                    f"to 1.0, not {sum_check.total:.9g}"
                 ),
                 physics=False,
                 destructive=False,

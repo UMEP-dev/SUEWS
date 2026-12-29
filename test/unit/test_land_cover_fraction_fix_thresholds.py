@@ -269,7 +269,13 @@ def test_the_limit_of_the_sum(fractions, band):
     ``yaml_config.rs`` for the same cases.
     """
     fractions = dict(zip(_SURFACES, fractions, strict=True))
-    assert check_land_cover_fraction_sum(fractions).band == band
+    result = check_land_cover_fraction_sum(fractions)
+    assert result.band == band
+    if band == "error":
+        # The sum is not shown as one that is accepted.
+        assert "sum to 1.0000011," in result.violation.message or (
+            "sum to 0.9999989," in result.violation.message
+        )
 
 
 @pytest.mark.parametrize("total", [1.0001, 0.9999])

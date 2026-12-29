@@ -5445,7 +5445,7 @@ fn apply_site_scalar_overrides(
         || (sfr_total - 1.0).abs() > LAND_COVER_SUM_PASS_TOL + LAND_COVER_SUM_MARGIN
     {
         return Err(format!(
-            "`{at}.properties.land_cover.*.sfr` sum to {sfr_total:.6}, which differs from 1.0 by more than {LAND_COVER_SUM_PASS_TOL:.1e}; adjust surface fractions to sum to 1.0"
+            "`{at}.properties.land_cover.*.sfr` sum to {sfr_total:.9}, which differs from 1.0 by more than {LAND_COVER_SUM_PASS_TOL:.1e}; adjust surface fractions to sum to 1.0"
         ));
     }
 

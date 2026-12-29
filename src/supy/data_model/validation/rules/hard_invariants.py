@@ -1121,7 +1121,7 @@ def check_land_cover_fraction_sum(
         )
 
     message = (
-        f"Surface fractions sum to {total:.6f}, should equal 1.0 (current: "
+        f"Surface fractions sum to {total:.9g}, should equal 1.0 (current: "
         + ", ".join(f"{surf}={val:.6g}" for surf, val in ordered_clean)
         + ")"
     )

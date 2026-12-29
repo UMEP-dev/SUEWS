@@ -300,7 +300,7 @@ def test_review_advised_renders_absorbed_land_cover_fix_when_value_matches_sum()
         severity=SEVERITY_WARNING,
         code="land_cover.fraction_drift",
         message=(
-            "Surface fractions sum to 0.999950, should equal 1.0 (current: "
+            "Surface fractions sum to 0.99995, should equal 1.0 (current: "
             "paved=0.9999, grass=5e-05). Set paved.sfr to 0.99995."
         ),
         yaml_path="sites[0].properties.land_cover.paved.sfr",

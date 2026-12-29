@@ -328,6 +328,49 @@ once the forcing it names is in place and covers the run period.
 If your file carries an unambiguous ``schema_version`` line,
 ``suews schema migrate`` upgrades it directly, as shown in the sections below.
 
+.. _schema_dev35_land_cover_values:
+
+Upgrading to Schema 2026.6.dev35
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+From ``2026.6.dev35``, SUEWS no longer assumes the following values of a land
+cover. If a run needs one and your file leaves it out, the run stops and
+``suews validate`` names it.
+
+- ``sfr`` of all seven surfaces, in every run. Write 0 for a surface that your
+  site does not have. Earlier versions used 1/7.
+- ``emis`` of a surface with an area, unless net radiation is ``observed`` and
+  snow is off. Earlier versions used 0.95.
+- ``alb`` of ``paved``, ``bldgs``, ``bsoil`` and ``water``, where the surface has
+  an area. Earlier versions used 0.1.
+- ``state_limit`` of ``water``, where there is open water. Earlier versions used
+  10 mm.
+
+At a site with buildings, ``bldgs`` and ``paved`` need ``emis`` and ``alb`` even if
+the ``sfr`` of ``paved`` is 0 or net radiation is ``observed``. In this version BEERS
+runs at every such site, and it takes the ground between the buildings as paved.
+
+This change does not affect a file that already gives these values, but the changes
+in the sections below may. The seven ``sfr`` must sum to 1 (see
+:ref:`schema_dev21_land_cover_sum_and_dst`).
+
+The migration does not fill in a value that is missing. ``suews schema migrate``
+then names it and writes no file. Add each value it names to your file, chosen for
+your own site, and run the command again until it writes the migrated file:
+
+.. code-block:: bash
+
+   suews schema migrate site.yml
+   suews validate --dry-run site.migrated.yml
+
+To keep the values that earlier versions assumed, write them in your file (1/7 as
+0.142857), for example under ``land_cover.paved``:
+
+.. code-block:: yaml
+
+   emis: {value: 0.95}
+   alb: {value: 0.1}
+
 .. _schema_dev34_building_water:
 
 Upgrading to Schema 2026.6.dev34

@@ -511,7 +511,9 @@ def test_when_on_an_entry_picks_the_layers(monkeypatch):
         ("net_radiation is one of narp, spartacus and h_std > 1", True),
         ("net_radiation is spartacus and h_std > 100", False),
         ("stebbs.enabled is true", False),
-        ("snow_use is disabled", True),
+        ("snow is disabled", True),
+        ("vertical_layers.nlayer is one of 3, 4", True),
+        ("vertical_layers.nlayer is 4", False),
     ],
 )
 def test_when_decides_where_a_rule_is_judged(monkeypatch, when, judged):
@@ -534,6 +536,7 @@ def test_false_part_of_when_decides_although_another_is_unusable(monkeypatch):
         ("lat > 90", "net_radiation is spartakus", "unknown scheme name"),
         ("lat > 90", "net_radation is spartacus", "there is no method"),
         ("lat > 90", "nothing > 1", "there is no value"),
+        ("lat > 90", "snow_use is enabled", "the file writes 'snow_use' as 'snow'"),
     ],
 )
 def test_when_with_a_wrong_name_is_refused(monkeypatch, condition, when, said):
@@ -560,6 +563,7 @@ def test_examples_of_every_rule_come_out_as_stated(rule):
 
 
 _HEIGHTS = "vertical_layers.height"
+_EMITTING = {"emissions": {"heat": "J11", "co2": {"anthropogenic": "detailed"}}}
 _RIGHT = {"net_radiation": {"spartacus": {"ldown": "air"}}, "storage_heat": "ehc"}
 
 
@@ -599,6 +603,56 @@ def test_rule_may_name_a_value_at_the_start_of_the_run(monkeypatch):
     assert "initial_states.paved.soilstore 900" in str(report)
 
 
+def test_a_value_can_be_one_of_some_numbers(monkeypatch):
+    basis = "anthropogenic_emissions.co2.type_traffic_rate"
+    rule = _trial(
+        f"{basis} is one of 1, 2",
+        passes=[{**_EMITTING, basis: 1}, {**_EMITTING, basis: 2}],
+        fails=[{**_EMITTING, basis: 3}],
+        message=f"This is {{{basis}}}, not 1 or 2.",
+    )
+    _only(monkeypatch, rule)
+    problems, (report,) = try_examples(rule)
+    assert problems == []
+    assert "This is 3, not 1 or 2." in str(report)
+
+
+@pytest.mark.parametrize(
+    ("condition", "judged"),
+    [
+        ("a is one of 1, 2.5", {0: True}),
+        ("a is one of 1, -3", {0: False}),
+        ("a is 2.5", {0: True}),
+        ("b[i] is one of 1, 2", {0: True, 1: False}),
+    ],
+)
+def test_listed_numbers(condition, judged):
+    assert Comparison.read(condition).judged({"a": 2.5, "b": (1, 7)}) == judged
+
+
+def test_snow_is_the_method_and_also_the_block_of_its_values(monkeypatch):
+    rule = _trial(
+        "snow.snow_albedo_min < snow.snow_albedo_max",
+        "snow is enabled",
+        passes=[{"snow": "enabled"}],
+        fails=[{"snow": "enabled", "snow.snow_albedo_min": 0.99}],
+    )
+    _only(monkeypatch, rule)
+    problems, (report,) = try_examples(rule)
+    assert problems == []
+    assert "under model.physics: snow enabled" in str(report)
+    assert "snow_use" not in str(report)
+    report = check_config(example({"snow": "enabled", "snow.snow_albedo_max": None}))
+    assert "It is needed because snow is not disabled." in str(report)
+
+
+def test_missing_method_is_named_as_in_the_file(monkeypatch):
+    _only(monkeypatch, _trial("lat > 0", "snow is enabled"))
+    report = check_config(_config(physics={"snow": "enabld"}))
+    assert "snow is 'enabld', which is not one of its choices." in str(report)
+    assert "snow_use" not in str(report)
+
+
 def test_example_with_an_unknown_name_is_refused():
     with pytest.raises(rule_check.ReadConditionError, match="there is no value 'zz'"):
         example({"zz": 1})
@@ -615,6 +669,7 @@ def test_two_rules_cannot_have_one_name(monkeypatch):
         ("a / b < 0.5", "write a < c"),
         ("max(a, b) < 1", "calculated value"),
         ("a > 1 and b > 1", "are two rules"),
+        ("a in (1, 2)", "say 'is one of'"),
     ],
 )
 def test_refusal_says_what_to_write_instead(condition, said):

@@ -36,6 +36,10 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import yaml
 
+from ..core.physics_families import (
+    PHYSICS_PUBLIC_KEY_ALIASES,
+    public_model_physics_key,
+)
 from ..core.physics_written import (
     PHYSICS_FAMILIES,
     WRITTEN_FORMS,
@@ -140,13 +144,29 @@ def _address(graph: ActivationGraph, owner: str, name: str, where: str) -> str:
     raise ReadConditionError(f"{where}: there is no value {name!r}{said}")
 
 
+def _method(name: str, where: str) -> str:
+    """Return the address of the method that a file writes as *name*."""
+    path = f"{_PHYSICS}{PHYSICS_PUBLIC_KEY_ALIASES.get(name, name)}"
+    if path not in compile_activation_graph().nodes:
+        raise ReadConditionError(f"{where}: there is no method {name!r}")
+    if _as_in_file(path) != f"{_PHYSICS}{name}":
+        said = _as_in_file(path).removeprefix(_PHYSICS)
+        raise ReadConditionError(f"{where}: the file writes {name!r} as {said!r}")
+    return path
+
+
+def _as_in_file(path: str) -> str:
+    """Return *path* with a method spelt as in the file: ``snow``, not ``snow_use``."""
+    if not path.startswith(_PHYSICS):
+        return path
+    return _PHYSICS + public_model_physics_key(path.removeprefix(_PHYSICS))
+
+
 def _chosen(compiler: _Compiler, choice: Choice, where: str) -> Condition:
     """Return the test of a choice, a scheme standing for all options it has."""
-    path = f"{_PHYSICS}{choice.method}"
-    node = compile_activation_graph().nodes.get(path)
-    if node is None:
-        raise ReadConditionError(f"{where}: there is no method {choice.method!r}")
-    schemes = PHYSICS_FAMILIES.get(choice.method, {})
+    path = _method(choice.method, where)
+    node = compile_activation_graph().nodes[path]
+    schemes = PHYSICS_FAMILIES.get(path.removeprefix(_PHYSICS), {})
     options = _leaf_kind(node.owner.model_fields[node.name].annotation)[1] or ()
     wanted: list[Any] = []
     for given in choice.options:
@@ -195,7 +215,7 @@ def compile_rules() -> tuple[BoundRule, ...]:
             methods = {part.method for part in stated.when_chosen}
             methods |= {stated.choice.method} if stated.choice else set()
             reads = {
-                name: f"{_PHYSICS}{name}"
+                name: _method(name, where)
                 if name in methods
                 else _address(graph, owner, name, where)
                 for name in stated.names
@@ -251,11 +271,12 @@ class Finding:
     def places(self) -> Iterator[str]:
         """Yield where to look in the file, one line for each part of it."""
         if not self.values:
-            yield f"In the file: {', '.join(self.paths)}"
+            yield f"In the file: {', '.join(map(_as_in_file, self.paths))}"
             return
         parts: dict[str, dict[str, str]] = {}
         for path, value in zip(self.paths, self.values, strict=True):
-            parts.setdefault(path.partition(".")[0], {})[path] = value
+            spelt = _as_in_file(path)
+            parts.setdefault(spelt.partition(".")[0], {})[spelt] = value
         for held in parts.values():
             shared = _shared_block(list(held))
             shown = [
@@ -335,7 +356,7 @@ class Report:
         """Yield how many rules wait for the same values to be put in order."""
         waiting = Counter(frozenset(n.needs) for n in self.not_checked)
         for needs, count in waiting.items():
-            names = sorted(_short(path) for path in needs)
+            names = sorted(_short(_as_in_file(path)) for path in needs)
             said = (
                 f"the {len(names)} values above"
                 if len(names) > _NAMED
@@ -413,7 +434,7 @@ def _unexplained(paths: Iterable[str], findings: list[Finding]) -> list[Finding]
         Finding(
             "cannot run",
             (path,),
-            f"{path.rpartition('.')[2]} is missing or cannot be used.",
+            f"{_as_in_file(path).rpartition('.')[2]} is missing or cannot be used.",
         )
         for path in paths
         if path not in reported
@@ -442,7 +463,7 @@ def _named_together(paths: Iterable[str]) -> tuple[str, ...]:
     """Return the names of fields, a field that several blocks have only once."""
     blocks: dict[str, list[str]] = {}
     for path in paths:
-        blocks.setdefault(path.rpartition(".")[2], []).append(path)
+        blocks.setdefault(_as_in_file(path).rpartition(".")[2], []).append(path)
     return tuple(
         name
         if len(held) == 1
@@ -621,7 +642,7 @@ def _of_value(values: _UsableValues, fault: FieldVerdict) -> Finding:
     node = values.graph.nodes[fault.pattern]
     name = node.path.rpartition(".")[2]
     info = node.owner.model_fields[node.name]
-    message = f"{_short(fault.path)} is missing. {_why(values, node.presence_condition, fault)}"
+    message = f"{_short(_as_in_file(fault.path))} is missing. {_why(values, node.presence_condition, fault)}"
     if fault.pattern.startswith(_PHYSICS):
         return Finding("cannot run", (fault.path,), _of_option(values, fault, message))
     if fault.state != "missing":
@@ -659,7 +680,8 @@ def _of_option(values: _UsableValues, fault: FieldVerdict, missing: str) -> str:
     said = missing
     if fault.state != "missing":
         written = _as_written(values, fault.path)
-        said = f"{option} is {written!r}, which is not one of its choices."
+        named = public_model_physics_key(option)
+        said = f"{named} is {written!r}, which is not one of its choices."
     choices = (option_text(option, code) for code in WRITTEN_FORMS.get(option, ()))
     listed = ", ".join(choices)
     return f"{said} Choose from: {listed}." if listed else said
@@ -686,7 +708,7 @@ def _in_words(atom: Atom) -> str:
     if atom.boolean:
         return f"{option} {verb} {' or '.join(str(v).lower() for v in atom.operand)}"
     place, names = describe_options(option, atom.operand)
-    return f"{place} {verb} {' or '.join(names)}"
+    return f"{public_model_physics_key(place)} {verb} {' or '.join(names)}"
 
 
 # --- the examples of a rule ----------------------------------------------
@@ -705,13 +727,18 @@ def example(changes: Mapping[str, Any]) -> dict[str, Any]:
     ----------
     changes : mapping
         New values, by the names that rules use. The value of a method is written
-        as in the file.
+        as in the file: ``{"snow": "enabled", "snow.snow_albedo_max": 0.8}``.
     """
     document = deepcopy(dict(_sample()))
     nodes = compile_activation_graph().nodes
+    methods = {
+        _as_in_file(path).removeprefix(_PHYSICS)
+        for path in nodes
+        if path.startswith(_PHYSICS)
+    }
     for name, value in changes.items():
         *blocks, last = name.split(".")
-        if f"{_PHYSICS}{name}" in nodes:
+        if name in methods:  # No value of a site has the name of a method.
             here = document["model"]["physics"]
             given = value
         else:

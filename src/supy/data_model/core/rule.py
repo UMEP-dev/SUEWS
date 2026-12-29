@@ -57,7 +57,11 @@ _COMPARE: Mapping[type, Callable[[float, float], bool]] = MappingProxyType({
     ast.Gt: operator.gt,
     ast.GtE: operator.ge,
     ast.Eq: _equal,
+    ast.In: lambda value, numbers: any(_equal(value, number) for number in numbers),
 })
+#: ``x is one of 1, 2``, or ``x is 1``. Names of methods are read by ``Choice``.
+_NUMBER = r"-?\d+(?:\.\d+)?"
+_ONE_OF = re.compile(rf"(.+?) is (?:one of )?({_NUMBER}(?:, {_NUMBER})*)")
 #: Stands for every entry of a list, as in ``height[i + 1] > height[i]``.
 _EACH = "i"
 _COMBINE: Mapping[type, Callable[[float, float], float]] = MappingProxyType({
@@ -69,6 +73,8 @@ _COMBINE: Mapping[type, Callable[[float, float], float]] = MappingProxyType({
 
 def _names(node: ast.AST) -> tuple[str, ...]:
     """Return the values that one side of a condition names, in order."""
+    if isinstance(node, ast.Tuple):  # The numbers of ``is one of``.
+        return ()
     if isinstance(node, ast.BinOp) and type(node.op) in _COMBINE:
         return tuple(dict.fromkeys((*_names(node.left), *_names(node.right))))
     if isinstance(node, ast.Constant) and type(node.value) in {int, float}:
@@ -108,7 +114,9 @@ def _entries(node: ast.AST) -> tuple[tuple[str, bool, int], ...]:
     )
 
 
-def _worked_out(node: ast.AST, values: Mapping[str, Any], at: int = 0) -> float:
+def _worked_out(node: ast.AST, values: Mapping[str, Any], at: int = 0) -> Any:
+    if isinstance(node, ast.Tuple):
+        return ast.literal_eval(node)
     if isinstance(node, ast.BinOp):
         sides = (
             _worked_out(node.left, values, at),
@@ -148,6 +156,10 @@ class Comparison:
         ValueError
             For anything but one comparison of values, numbers, sums and products.
         """
+        if one_of := _ONE_OF.fullmatch(text):
+            text = f"{one_of[1]} in ({one_of[2]},)"
+        elif re.search(r"\bin\b", text):
+            raise ValueError(f"{text!r}: say 'is one of' and the numbers")
         try:
             tree = ast.parse(text, mode="eval").body
         except SyntaxError as error:
@@ -158,7 +170,8 @@ class Comparison:
             or type(tree.ops[0]) not in _COMPARE
         ):
             raise ValueError(
-                f"{text!r} is not one comparison with <, <=, >, >= or ==; two "
+                f"{text!r} is not one comparison with <, <=, >, >=, == or 'is one "
+                "of'; two "
                 "conditions that both have to hold are two rules"
             )
         found = cls(tree.left, tree.comparators[0], type(tree.ops[0]))
@@ -249,7 +262,8 @@ class Choice:
 
 
 def _read(text: str) -> Comparison | Choice:
-    return Choice.read(text) or Comparison.read(text)
+    chosen = None if _ONE_OF.fullmatch(text) else Choice.read(text)
+    return chosen or Comparison.read(text)
 
 
 @dataclass(frozen=True)
@@ -266,10 +280,11 @@ class Rule:
         the result ``@canopy_height`` of ``value_uses``, ``land_cover.area_total`` for
         one of a block). ``==`` allows for rounding.
         ``height[i]`` is an entry of a list, counted from 0, and the condition then
-        has to hold for every ``i``: ``height[i + 1] > height[i]``.
+        has to hold for every ``i``: ``height[i + 1] > height[i]``. Where only some
+        numbers will do, they are listed: ``type_traffic_rate is one of 1, 2``.
 
-        A choice names an option of ``model.physics`` and what a file may give for
-        it: ``storage_heat is one of ehc, stebbs``, or ``net_radiation is spartacus``.
+        A choice names an option of ``model.physics``, spelt as in the file, and what
+        a file may give for it: ``storage_heat is one of ehc, stebbs``, or ``net_radiation is spartacus``.
     message : str
         What is wrong and what to do about it, in a sentence or two. A value that
         the condition names can be shown: ``{zdm_in}`` stands for its number, and
@@ -284,7 +299,8 @@ class Rule:
     passes, fails : list of dict
         Examples, at least one of each: a site that meets the rule and one that does
         not. Each gives what differs from the sample configuration, by the names used
-        in the rules; ``{}`` is the sample itself. They are run as tests, and the rule
+        in the rules; ``{}`` is the sample itself. ``snow`` alone is the method, and
+        ``snow.snow_albedo_max`` a value in the block of that name. They are run as tests, and the rule
         has to be judged in both.
     name : str
         A permanent name for programs and for the list of rules. The user's report

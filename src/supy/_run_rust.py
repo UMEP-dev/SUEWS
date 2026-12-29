@@ -1397,6 +1397,10 @@ def _check_chunk_grid_ids(
         _check_state_grid_ids(initial_state_json_by_grid, list_gridiv, "Checkpoint")
 
 
+class CheckpointExportError(ValueError):
+    """The configuration could not be exported for checkpoint preflight."""
+
+
 def validate_checkpoint_preflight(config: SUEWSConfig, checkpoint: Any) -> None:
     """Run the native Rust checkpoint preflight against *config* without stepping.
 
@@ -1406,7 +1410,10 @@ def validate_checkpoint_preflight(config: SUEWSConfig, checkpoint: Any) -> None:
     """
     rust_module = _check_rust_available()
     _check_chunk_grid_ids(config, checkpoint.grid_states)
-    list_gridiv, list_config_jsons = _grid_config_jsons(config)
+    try:
+        list_gridiv, list_config_jsons = _grid_config_jsons(config)
+    except Exception as exc:
+        raise CheckpointExportError(str(exc)) from exc
     preflight_fn = getattr(rust_module, "validate_checkpoint_preflight", None)
     if preflight_fn is None:
         raise RuntimeError(

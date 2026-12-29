@@ -270,11 +270,14 @@ def _check_checkpoint_tstep_json(ckpt: Any, expected_tstep: int | None) -> None:
             )
 
 
-def _run_native_checkpoint_preflight(config_obj: Any, ckpt: Any) -> bool:
-    """Run native preflight if available and return whether export was blocked."""
+def _run_native_checkpoint_preflight(
+    config_obj: Any, ckpt: Any, export_errors: list[Exception] | None
+) -> bool:
+    """Record configuration export failures and let checkpoint errors propagate."""
     if config_obj is None:
         return False
     from ..._run_rust import (  # noqa: PLC0415
+        CheckpointExportError,
         _check_rust_available,
         validate_checkpoint_preflight,
     )
@@ -285,13 +288,24 @@ def _run_native_checkpoint_preflight(config_obj: Any, ckpt: Any) -> bool:
         return False
     try:
         validate_checkpoint_preflight(config_obj, ckpt)
-    except StructuredRuleError as exc:
-        # Engine export checks fractions before decoding any grid. The
-        # catalogue reports these configuration errors under land_cover.
-        if all(finding.rule_id == "land_cover" for finding in exc.findings):
-            return True
-        raise
+    except CheckpointExportError as exc:
+        if export_errors is not None:
+            export_errors.append(exc)
+        return True
     return False
+
+
+def _export_issue(error: Exception) -> Issue:
+    """Report an export failure beyond the configuration checks."""
+    return Issue(
+        phase="C",
+        severity=SEVERITY_ERROR,
+        code="value.invalid",
+        message=str(error),
+        category="CONFIG_CONSISTENCY",
+        verdict="needs_input",
+        rule_id="pydantic_model",
+    )
 
 
 def _resolve_config_model_with_error(raw_data: Any) -> tuple[Any | None, str | None]:
@@ -323,6 +337,7 @@ def _check_checkpoint_compatibility(
     tstep: int | None = None,
     config_obj: Any | None = None,
     duplicate_gridiv_reported: bool = False,
+    export_errors: list[Exception] | None = None,
 ) -> tuple[list[Issue], RuleEvaluationRecord]:
     """Validate an explicit checkpoint file or ``SUEWSCheckpoint`` against *cfg_data*.
 
@@ -406,7 +421,9 @@ def _check_checkpoint_compatibility(
         ):
             validate_checkpoint_continuity(ckpt, forcing_index[0], expected_tstep)
         if not preflight_blocked:
-            preflight_blocked = _run_native_checkpoint_preflight(resolved_config, ckpt)
+            preflight_blocked = _run_native_checkpoint_preflight(
+                resolved_config, ckpt, export_errors
+            )
     except Exception as exc:
         return _restart_error_result("runtime.restart_invalid", str(exc))
 
@@ -433,11 +450,15 @@ def fitting_saved_states(
     *,
     config_obj: Any | None = None,
     tstep: int | None = None,
+    for_run: bool = False,
 ) -> SavedStates:
-    """Return the starting values of *checkpoint* where it fits the configuration.
+    """Return decoded starting values by grid, or an empty mapping if unusable.
 
-    A state that does not fit is refused by :func:`_check_checkpoint_compatibility`,
-    and without the compiled backend none can be read; both give an empty mapping.
+    A grid, version or timestep mismatch, unreadable saved values or a failed
+    native fit rules out all grids. When configuration export fails, the
+    available values can still be judged. Native checks of layers and other
+    state members must then wait until the configuration can be exported.
+    During execution, leave a blocked export to the run's own error handler.
     """
     from ..._run_rust import _check_rust_available  # ruff: ignore[import-outside-top-level]
     from ...suews_checkpoint import (  # ruff: ignore[import-outside-top-level]
@@ -451,15 +472,17 @@ def fitting_saved_states(
         saved = read_saved_states(checkpoint)
     except Exception:
         return {}
-    issues, _ = _check_checkpoint_compatibility(
+    issues, record = _check_checkpoint_compatibility(
         checkpoint, raw_data, tstep=tstep, config_obj=config_obj
     )
-    # Here duplicate grids are always reported as issues. If configuration
-    # export was blocked, the decoded values can still be judged by grid.
+    if for_run and record.status == "blocked":
+        return {}
     return {} if issues else saved
 
 
-def _saved_states_for_config(checkpoint: Any, config: Any) -> SavedStates | None:
+def _saved_states_for_config(
+    checkpoint: Any, config: Any, *, for_run: bool = False
+) -> SavedStates | None:
     """Return the saved starting values for a run of the built *config*."""
     if checkpoint is None:
         return None
@@ -468,6 +491,7 @@ def _saved_states_for_config(checkpoint: Any, config: Any) -> SavedStates | None
         None,
         config_obj=config,
         tstep=int(_unwrap_ref_or_value(config.model.control.tstep)),
+        for_run=for_run,
     )
 
 
@@ -846,7 +870,9 @@ def _check_config_engine_contract(
             config_obj.validate_for_engine()
     except Exception as exc:
         findings = (
-            exc.findings if isinstance(exc, StructuredRuleError) else tuple(recorded)
+            exc.findings
+            if isinstance(exc, StructuredRuleError)
+            else tuple(recorded)
         )
         if findings:
             return [
@@ -888,6 +914,7 @@ def _evaluate_config_restart_readiness(
     checkpoint: Any,
     forcing_index: Any,
     tstep: int | None,
+    export_errors: list[Exception],
     duplicate_gridiv_reported: bool = False,
 ) -> tuple[list[Issue], RuleEvaluationRecord]:
     """Evaluate grid-ID uniqueness, checkpoint compatibility, and streaming preflight."""
@@ -904,6 +931,7 @@ def _evaluate_config_restart_readiness(
             checkpoint,
             cfg_data,
             forcing_index=forcing_index,
+            export_errors=export_errors,
             tstep=tstep,
             config_obj=config_obj,
             duplicate_gridiv_reported=duplicate_gridiv_reported,
@@ -976,8 +1004,18 @@ def evaluate_runtime_readiness_for_config(
     """
     issues: list[Issue] = []
     config_obj, config_err = _resolve_config_model_with_error(cfg_data)
-    if not any(phase.has_errors for phase in phases):
-        issues.extend(_check_config_engine_contract(config_obj, config_err))
+    export_errors: list[Exception] = []
+
+    def report_export_failure() -> None:
+        if export_errors:
+            # Collect structured engine findings even alongside upstream errors.
+            # An export can also fail after the engine contracts have passed.
+            issues.extend(
+                _check_config_engine_contract(config_obj, config_err)
+                or [_export_issue(export_errors[0])]
+            )
+        elif not any(phase.has_errors for phase in phases):
+            issues.extend(_check_config_engine_contract(config_obj, config_err))
 
     duplicate_gridiv_reported = any(
         issue.rule_id == "site_gridiv_unique"
@@ -1009,6 +1047,7 @@ def evaluate_runtime_readiness_for_config(
                 checkpoint,
                 cfg_data,
                 config_obj=config_obj,
+                export_errors=export_errors,
                 duplicate_gridiv_reported=duplicate_gridiv_reported,
             )
             issues.extend(ckpt_issues)
@@ -1027,6 +1066,7 @@ def evaluate_runtime_readiness_for_config(
                     status="blocked",
                     reason=unverified_reason,
                 )
+        report_export_failure()
         return issues, [
             RuleEvaluationRecord(
                 rule_id="run_period", status=gate_status, reason=gate_reason
@@ -1048,9 +1088,11 @@ def evaluate_runtime_readiness_for_config(
         config_err,
         checkpoint=checkpoint,
         forcing_index=selected_index,
+        export_errors=export_errors,
         tstep=tstep,
         duplicate_gridiv_reported=duplicate_gridiv_reported,
     )
+    report_export_failure()
     issues.extend(restart_issues)
 
     backend_issues, backend_record = _probe_backend_readiness(blocking=False)
@@ -1218,6 +1260,7 @@ def _check_sim_restart(
     *,
     duplicate_gridiv_reported: bool = False,
     missing_forcing_reason: EvaluationReason = "upstream_failed",
+    export_errors: list[Exception] | None = None,
 ) -> tuple[list[Issue], RuleEvaluationRecord]:
     """Validate initial state, unique site IDs, checkpoint preflight/continuity, and streaming output."""
     restart_issues: list[Issue] = []
@@ -1260,7 +1303,7 @@ def _check_sim_restart(
                 sim._validate_continuation_forcing(df_forcing_slice)
             if not preflight_blocked:
                 preflight_blocked = _run_native_checkpoint_preflight(
-                    config_obj, checkpoint
+                    config_obj, checkpoint, export_errors
                 )
         except Exception as exc:
             restart_issues.append(
@@ -1509,7 +1552,9 @@ def assess_simulation_readiness(
         config_obj.validate_for_engine()
     except Exception as exc:
         findings = (
-            exc.findings if isinstance(exc, StructuredRuleError) else tuple(recorded_rt)
+            exc.findings
+            if isinstance(exc, StructuredRuleError)
+            else tuple(recorded_rt)
         )
         if findings:
             runtime_issues.extend(
@@ -1542,6 +1587,8 @@ def assess_simulation_readiness(
         if hasattr(config_obj, "__dict__"):
             config_obj.__dict__.pop("_engine_contract_findings", None)
 
+    engine_failed = bool(runtime_issues)
+    export_errors: list[Exception] = []
     duplicate_gridiv_reported = any(
         issue.rule_id == "site_gridiv_unique" for issue in report.issues
     )
@@ -1563,6 +1610,7 @@ def assess_simulation_readiness(
                 config_obj,
                 None,
                 duplicate_gridiv_reported=duplicate_gridiv_reported,
+                export_errors=export_errors,
                 missing_forcing_reason="deferred_input",
             )
             runtime_issues.extend(issues)
@@ -1614,6 +1662,7 @@ def assess_simulation_readiness(
             config_obj,
             df_slice,
             duplicate_gridiv_reported=duplicate_gridiv_reported,
+            export_errors=export_errors,
             missing_forcing_reason="upstream_failed",
         )
         runtime_issues.extend(issues)
@@ -1623,6 +1672,8 @@ def assess_simulation_readiness(
         runtime_issues.extend(issues)
         runtime_records.append(rec)
 
+    if export_errors and not engine_failed:
+        runtime_issues.append(_export_issue(export_errors[0]))
     phases = _merge_runtime_phase_records(
         list(report.phases),
         runtime_issues,
@@ -2093,7 +2144,7 @@ def validate_simulation_config_catalogue(
     effective_config = _with_effective_bounds(
         config, effective_start_time, effective_end_time
     )
-    saved_states = _saved_states_for_config(checkpoint, config)
+    saved_states = _saved_states_for_config(checkpoint, config, for_run=True)
     if _depends_on_external_forcing_dates(effective_config):
         cache_key = None
     else:

@@ -2909,6 +2909,14 @@ class RulesRegistry:
                 )
                 continue
 
+            if rule_id == "saved_state_values" and context.saved_states == {}:
+                evaluation_records.append(
+                    RuleEvaluationRecord(
+                        rule_id=rule_id, status="blocked", reason="upstream_failed"
+                    )
+                )
+                continue
+
             decision = applicability_map[rule_id]
             if decision.value == "unknown":
                 evaluation_records.append(

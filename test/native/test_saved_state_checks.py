@@ -1013,6 +1013,8 @@ def test_bad_fraction_does_not_hide_saved_values(
     report = _report(data, state)
     assert any(i.rule_id != "saved_state_values" for i in report.errors)
     assert not any(i.rule_id == "restart_readiness" for i in report.errors)
+    if isinstance(fraction, float) and 0 < fraction < 1:  # Sum is 1.001.
+        _assert_upstream_block(report, "restart_readiness")
     expected = {
         f"sites[{index}].initial_states.{field}"
         for index in range(sites)
@@ -1229,6 +1231,124 @@ def test_independent_saved_values(
                 )
         else:
             assert "not a number" in issue.message
+
+
+def _assert_upstream_block(report, rule):
+    (record,) = [r for r in report.rule_evaluations if r["rule_id"] == rule]
+    assert record["status"] == "blocked"
+    assert record["reason"] == "upstream_failed"
+
+
+def _assert_export_block(report, index):
+    _assert_upstream_block(report, "restart_readiness")
+    assert not any(i.rule_id == "restart_readiness" for i in report.errors)
+    assert any(i.rule_id != "saved_state_values" for i in report.errors)
+    assert {
+        i.yaml_path for i in report.errors if i.rule_id == "saved_state_values"
+    } == {f"sites[{index}].initial_states.{field}" for field in (GRASS, POROSITY)}
+
+
+@pytest.mark.parametrize("index", [0, 1])
+@pytest.mark.parametrize(
+    ("missing", "rule"),
+    [
+        ("lambda_c", "dyohm_storage_inputs"),
+        ("storage_drain_params", "drainage_blocks_present"),
+        ("ohm_coef", "ohm_coefficients_present"),
+    ],
+)
+def test_export_error_keeps_saved_values(sample_state, index, missing, rule):
+    data = _config(*([{}] * (index + 1)))
+    props = data["sites"][0]["properties"]
+    if missing == "lambda_c":
+        data["model"]["physics"]["storage_heat"] = "dyohm"
+        del props[missing]
+    else:
+        del props["land_cover"]["paved"][missing]
+    state = _state(sample_state, *([{}] * index), BOTH)
+    report = _report(data, state)
+    _assert_export_block(report, index)
+    assert any(i.rule_id == rule for i in report.errors)
+
+
+@pytest.mark.parametrize("field", ["soil_depth", "alb_max", "sfr"])
+def test_live_export_error_keeps_saved_values(sample_state, field):
+    sim = SUEWSSimulation.from_checkpoint(_config({}), _state(sample_state, BOTH))
+    sim.update_forcing(FORCING)
+    cover = sim.config.sites[0].properties.land_cover
+    if field == "soil_depth":
+        cover.paved.soil_depth.value = 0.0
+    elif field == "alb_max":
+        cover.grass.alb_max.value = 2.0
+    else:
+        cover.paved.sfr.value = 0.8
+    period = {"start_date": "2012-01-02 01:05:00", "end_date": "2012-01-02 02:00:00"}
+    _assert_export_block(sim.check_readiness(**period), 0)
+    with pytest.raises(ValueError) as refusal:
+        sim.config.validate_for_engine()
+    with pytest.raises(ValueError) as run:
+        sim.run(**period)
+    assert str(run.value) == str(refusal.value)
+
+
+def test_grid_mismatch_beside_export_error(sample_state):
+    data = _config({})
+    del data["sites"][0]["properties"]["land_cover"]["paved"]["ohm_coef"]
+    report = _report(data, _state(sample_state, BOTH, {}))
+    assert any(i.code == "runtime.restart_grid_mismatch" for i in report.errors)
+    assert any(i.rule_id == "ohm_coefficients_present" for i in report.errors)
+    assert not any(i.rule_id == "saved_state_values" for i in report.issues)
+    _assert_upstream_block(report, "saved_state_values")
+
+
+def test_member_fit_waits_for_export(sample_state):
+    record = _state(sample_state, BOTH).to_dict()
+    payload = json.loads(json.dumps(record["grid_states"]))["1"]
+    if isinstance(payload, str):
+        payload = json.loads(payload)
+    del payload.get("state", payload)["members"]["heat_state"]
+    record["grid_states"] = {"1": payload}
+    state = SUEWSCheckpoint.from_dict(record)
+    data = _config({})
+    report = _report(data, state)
+    assert any(i.rule_id == "restart_readiness" for i in report.errors)
+    assert not any(i.rule_id == "saved_state_values" for i in report.issues)
+    _assert_upstream_block(report, "saved_state_values")
+    del data["sites"][0]["properties"]["land_cover"]["paved"]["ohm_coef"]
+    _assert_export_block(_report(data, state), 0)
+
+
+@pytest.mark.parametrize("live", [False, True])
+def test_export_error_without_a_catalogue_finding(sample_state, monkeypatch, live):
+    def refuse_export(config):
+        raise ValueError("cannot serialise the configuration")
+
+    state = _state(sample_state, BOTH)
+    data = _config({})
+    if live:
+        sim = SUEWSSimulation.from_checkpoint(data, state)
+    monkeypatch.setattr("supy._run_rust._grid_config_jsons", refuse_export)
+    report = (
+        sim.check_readiness(
+            start_date="2012-01-02 01:05:00", end_date="2012-01-02 02:00:00"
+        )
+        if live
+        else _report(data, state)
+    )
+    _assert_export_block(report, 0)
+    assert any("cannot serialise" in i.message for i in report.errors)
+
+
+def test_run_preserves_export_error(sample_state, monkeypatch):
+    sim = SUEWSSimulation.from_checkpoint(_config({}), _state(sample_state, BOTH))
+    sim.update_forcing(FORCING)
+
+    def refuse_export(config):
+        raise ValueError("cannot serialise the configuration")
+
+    monkeypatch.setattr("supy._run_rust._grid_config_jsons", refuse_export)
+    with pytest.raises(ValueError, match=r"^cannot serialise the configuration$"):
+        sim.run(start_date="2012-01-02 01:05:00", end_date="2012-01-02 02:00:00")
 
 
 def test_run_refuses_a_saved_albedo_before_the_kernel_does(tmp_path):

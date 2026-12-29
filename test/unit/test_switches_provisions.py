@@ -299,6 +299,12 @@ def test_an_output_setting_without_its_class_declaration_is_reported(monkeypatch
     # The time zone of the site goes into the files with some choices of this one.
     named_by_the_site = {OUTPUT + "timestamp_reference"}
     assert TAKEN["output_files"] & set(graph.undeclared) == settings - named_by_the_site
+    left = {
+        (edge.kind, edge.target)
+        for edge in graph.provisions.edges
+        if edge.source in named_by_the_site
+    }
+    assert left == {("choice", "output_files")}
 
 
 def test_one_removed_entry_among_several_is_noticed(changed):

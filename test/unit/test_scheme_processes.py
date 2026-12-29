@@ -441,6 +441,26 @@ _ENOUGH_CANOPY = [
 ]
 
 
+def test_the_building_switch_starts_the_whole_building_model():
+    # The names stand here once more, because the switch takes them from the processes it owns.
+    assert model.StebbsPhysics._starts == {
+        "enabled": [
+            "stebbs",
+            "stebbs.capacitance",
+            "stebbs.envelope.geometry",
+            "stebbs.envelope.radiation",
+            "stebbs.envelope.conduction",
+            "stebbs.envelope.convection",
+            "stebbs.rooms.internal_gains",
+            "stebbs.services.lighting",
+            "stebbs.services.heating_cooling",
+            "stebbs.services.ventilation",
+            "stebbs.services.hot_water",
+            "stebbs.start.temperatures",
+        ]
+    }
+
+
 @pytest.mark.parametrize(
     ("name", "area"),
     [

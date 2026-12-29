@@ -1247,7 +1247,8 @@ def classify_inactive_stebbs_switch(field_name: str, raw: Any) -> tuple[Inactive
     return ("placeholder", normalised) if ok else ("invalid", raw)
 
 
-@owns(
+#: The building model runs as a whole: its switch starts every process it owns.
+STEBBS_PROCESSES = (
     Process(
         "stebbs",
         "Energy of a building and its rooms (STEBBS)",
@@ -1381,22 +1382,10 @@ def classify_inactive_stebbs_switch(field_name: str, raw: Any) -> tuple[Inactive
         ),
     ),
 )
-@starts(
-    enabled=[
-        "stebbs",
-        "stebbs.capacitance",
-        "stebbs.envelope.geometry",
-        "stebbs.envelope.radiation",
-        "stebbs.envelope.conduction",
-        "stebbs.envelope.convection",
-        "stebbs.rooms.internal_gains",
-        "stebbs.services.lighting",
-        "stebbs.services.heating_cooling",
-        "stebbs.services.ventilation",
-        "stebbs.services.hot_water",
-        "stebbs.start.temperatures",
-    ]
-)
+
+
+@owns(*STEBBS_PROCESSES)
+@starts(enabled=[process.name for process in STEBBS_PROCESSES])
 class StebbsPhysics(DataModelBase):
     """
     STEBBS (Surface Temperature Energy Balance Based Scheme) physics switches.

@@ -43,8 +43,17 @@ FORCED_RSL = {PHYSICS + "roughness_sublayer": "HF08"}
 SNOW = {PHYSICS + "snow": "enabled"}
 
 
+#: What the sample is warned of: the daylight saving days of another year, and a
+#: frontal area below the usual one.
+IN_ORDER = {
+    SITE + "anthropogenic_emissions.startdls": 85,
+    SITE + "anthropogenic_emissions.enddls": 302,
+    COVER + "bldgs.faibldg": 0.2,
+}
+
+
 def _document(edits):
-    return flatten_physics_in_config(sample_with(edits))
+    return flatten_physics_in_config(sample_with(IN_ORDER | edits))
 
 
 def _judged(edits, saved=None, graph=None):
@@ -441,6 +450,309 @@ BROKEN_AMONG_OTHERS = {
         True,
     ),
 }
+LAYERS = SITE + "vertical_layers."
+ENVELOPE = ARCHETYPE + "envelope"
+OUTPUT = "model.control.output."
+MATERIAL = {"dz": [0.1] * 5, "k": [1.0] * 5, "rho_cp": [1.0e6] * 5}
+FACETS = [f"{facet}[{layer}]." for facet in ("roofs", "walls") for layer in range(3)]
+#: Conduction through every surface and facet.
+CONDUCTION = {
+    PHYSICS + "storage_heat": "ehc",
+    **{COVER + f"{name}.thermal_layers": MATERIAL for name in (*LAND, "water")},
+    **{LAYERS + facet + "thermal_layers": MATERIAL for facet in FACETS},
+}
+CAPACITY_SHARE = {
+    **STEBBS,
+    PHYSICS + "stebbs": {**STEBBS_ON, "capacitance": "parameterise"},
+}
+DIRECT_ALBEDO = {**SPARTACUS, SITE + "spartacus.use_sw_direct_albedo": 1.0}
+WALL = {
+    "thickness": 0.1,
+    "conductivity": 1.0,
+    "density": 2000.0,
+    "specific_heat_capacity": 900.0,
+}
+INSULATED = {**WALL, "conductivity": 0.04, "density": 30.0, "insulation": True}
+
+
+def _envelope(**facets):
+    return {
+        **CONDUCTION,
+        ARCHETYPE + "area_wall_external": 200.0,
+        ARCHETYPE + "area_footprint": 100.0,
+        ENVELOPE: facets,
+    }
+
+
+def _hours(count, value=0.5):
+    return {str(hour): value for hour in range(1, count + 1)}
+
+
+#: The same for relations on what is calculated from lists, profiles, the geometry
+#: or the place.
+BROKEN_AS_CALCULATED = {
+    "layers that are not all there": (
+        "vertical_layer_dimensions",
+        {**CONDUCTION, **SPARTACUS, LAYERS + "nlayer": 2},
+        LAYERS + "roofs",
+        False,
+    ),
+    "buildings of a negative fraction": (
+        "vertical_layer_dimensions",
+        {**SPARTACUS, LAYERS + "building_frac": [0.4, 0.3, -0.2]},
+        LAYERS + "building_frac",
+        False,
+    ),
+    "buildings on more than the ground": (
+        "vertical_layer_dimensions",
+        {**SPARTACUS, LAYERS + "building_frac": [1.4, 0.3, 0.2]},
+        LAYERS + "building_frac",
+        False,
+    ),
+    "buildings that widen upwards": (
+        "vertical_layer_dimensions",
+        {**SPARTACUS, LAYERS + "building_frac": [0.3, 0.4, 0.2]},
+        LAYERS + "building_frac",
+        False,
+    ),
+    "temperatures that are not all there": (
+        "ehc_facet_inputs_present",
+        {**CONDUCTION, STATE + "grass.temperature": [1.0, 2.0]},
+        STATE + "grass.temperature",
+        False,
+    ),
+    "a temperature that stands for none": (
+        "ehc_facet_inputs_present",
+        {
+            **CONDUCTION,
+            PHYSICS + "ehc_surface_coupling": "explicit",
+            STATE + "grass.tin": -999.0,
+        },
+        STATE + "grass.tin",
+        False,
+    ),
+    "a layer without conduction": (
+        "thermal_layers_positive",
+        {**CONDUCTION, COVER + "grass.thermal_layers": {**MATERIAL, "k": [0.0] * 5}},
+        COVER + "grass.thermal_layers.k",
+        False,
+    ),
+    "layers that start above the ground": (
+        "spartacus_geometry",
+        {**SPARTACUS, LAYERS + "height": [1.0, 10.0, 20.0, 60.0]},
+        LAYERS + "height",
+        False,
+    ),
+    "layers out of order": (
+        "spartacus_geometry",
+        {**SPARTACUS, LAYERS + "height": [0.0, 20.0, 10.0, 60.0]},
+        LAYERS + "height",
+        False,
+    ),
+    "trees on a negative fraction": (
+        "spartacus_geometry",
+        {**SPARTACUS, LAYERS + "veg_frac": [-0.1, 0.0, 0.0]},
+        LAYERS + "veg_frac",
+        False,
+    ),
+    "trees above the layers": (
+        "spartacus_geometry",
+        {**SPARTACUS, COVER + "dectr.height_deciduous_tree": 200.0},
+        COVER + "dectr.height_deciduous_tree",
+        False,
+    ),
+    "trees above their layers": (
+        "building_tree_heights_agree",
+        {
+            **SPARTACUS,
+            LAYERS + "veg_frac": [0.1, 0.0, 0.0],
+            COVER + "dectr.height_deciduous_tree": 15.0,
+        },
+        COVER + "dectr.height_deciduous_tree",
+        True,
+    ),
+    "ground brighter than it can be": (
+        "spartacus_direct_albedo",
+        {**DIRECT_ALBEDO, SITE + "spartacus.ground_albedo_dir_mult_fact": 20.0},
+        SITE + "spartacus.ground_albedo_dir_mult_fact",
+        False,
+    ),
+    "a roof brighter than it can be": (
+        "spartacus_direct_albedo",
+        {
+            **DIRECT_ALBEDO,
+            LAYERS + "roofs[0].alb": 0.6,
+            LAYERS + "roofs[0].roof_albedo_dir_mult_fact": 2.0,
+        },
+        LAYERS + "roofs",
+        False,
+    ),
+    "a store of water that is not used": (
+        "building_facet_water_agree",
+        {
+            **CONDUCTION,
+            **SPARTACUS,
+            **{LAYERS + facet + "state_limit": 5.0 for facet in FACETS},
+            **{LAYERS + facet + "wet_threshold": 0.3 for facet in FACETS},
+        },
+        COVER + "bldgs.state_limit",
+        True,
+    ),
+    "a wall that is all outer layer": (
+        "stebbs_outer_capacity_share",
+        {**CAPACITY_SHARE, ARCHETYPE + "thickness_wall": 0.04},
+        ARCHETYPE + "thickness_wall_outer",
+        False,
+    ),
+    "a wall too heavy to calculate": (
+        "stebbs_outer_capacity_share",
+        {
+            **CAPACITY_SHARE,
+            ARCHETYPE + "density_wall_outer": 1.0e300,
+            ARCHETYPE + "specific_heat_capacity_wall_outer": 1.0e10,
+        },
+        ARCHETYPE + "thickness_wall_outer",
+        False,
+    ),
+    "forcing among the buildings": (
+        "forcing_height",
+        {SITE + "z": 18.0},
+        SITE + "z",
+        False,
+    ),
+    "forcing far above the buildings": (
+        "forcing_height",
+        {SITE + "z": 200.0},
+        SITE + "z",
+        True,
+    ),
+    "forcing below what the roughness needs": (
+        "forcing_height_above_computed_roughness",
+        {
+            PHYSICS + "roughness_length_momentum": "variable",
+            PHYSICS + "roughness_sublayer": "most",
+            SITE + "z": 2.0,
+        },
+        SITE + "z",
+        False,
+    ),
+    "a roughness that vanishes": (
+        "macdonald_roughness_length",
+        {
+            PHYSICS + "roughness_length_momentum": "macdonald",
+            PHYSICS + "frontal_area_index": "observed",
+            **{COVER + f"{name}.sfr": 0.0 for name in (*LAND, "water")},
+            COVER + "bldgs.sfr": 1.0,
+        },
+        PHYSICS + "roughness_length_momentum",
+        False,
+    ),
+    "a front too large for the buildings": (
+        "morphology",
+        {PHYSICS + "frontal_area_index": "observed", COVER + "bldgs.faibldg": 5.0},
+        COVER + "bldgs.faibldg",
+        True,
+    ),
+    "a day of 23 hours": (
+        "hourly_profile_complete",
+        {**SNOW, SITE + "snow.snow_profile_24hr.working_day": _hours(23)},
+        SITE + "snow.snow_profile_24hr.working_day",
+        False,
+    ),
+    "a day short of ten minutes": (
+        "stebbs_ten_minute_profiles_complete",
+        {**STEBBS, SITE + "stebbs.profile_appliance.holiday": _hours(143)},
+        SITE + "stebbs.profile_appliance.holiday",
+        False,
+    ),
+    "hot water that flows back": (
+        "stebbs_props",
+        {**STEBBS, SITE + "stebbs.profile_flow_hot_water.holiday": _hours(144, -0.5)},
+        SITE + "stebbs.profile_flow_hot_water.holiday",
+        False,
+    ),
+    "more than all hot water": (
+        "stebbs_props",
+        {**STEBBS, SITE + "stebbs.profile_flow_hot_water.holiday": _hours(144, 1.5)},
+        SITE + "stebbs.profile_flow_hot_water.holiday",
+        False,
+    ),
+    "two layers of insulation": (
+        "building_envelope_layers",
+        _envelope(window=[INSULATED, INSULATED]),
+        ENVELOPE + ".window",
+        False,
+    ),
+    "walls for two of three layers": (
+        "building_envelope_layers",
+        {**_envelope(wall_by_height=[[WALL]] * 2), **SPARTACUS},
+        ENVELOPE + ".wall_by_height",
+        False,
+    ),
+    "facets of another wall": (
+        "envelope_facet_layers_agree",
+        {**_envelope(wall=[WALL], roof=[WALL]), **SPARTACUS},
+        LAYERS + "walls",
+        True,
+    ),
+    "a wall without a roof": (
+        "envelope_building_slab",
+        _envelope(wall=[WALL]),
+        ENVELOPE + ".roof",
+        True,
+    ),
+    "a building without a footprint": (
+        "envelope_building_slab",
+        {**_envelope(wall=[WALL], roof=[WALL]), ARCHETYPE + "area_footprint": 0.0},
+        ARCHETYPE + "area_footprint",
+        False,
+    ),
+    "buildings of another wall and roof": (
+        "envelope_building_slab",
+        _envelope(wall=[WALL], roof=[WALL]),
+        COVER + "bldgs.thermal_layers",
+        True,
+    ),
+    "a wall that cannot be calculated": (
+        "envelope_building_slab",
+        _envelope(wall=[dict.fromkeys(WALL, 1.0e300)], roof=[WALL]),
+        ENVELOPE + ".wall",
+        False,
+    ),
+    "output that does not fit a day": (
+        "output_stream_chunk",
+        {OUTPUT + "stream_chunk": 2, OUTPUT + "freq": 50400},
+        OUTPUT + "freq",
+        False,
+    ),
+    "output on another clock": (
+        "output_stream_chunk",
+        {OUTPUT + "stream_chunk": 2, OUTPUT + "timestamp_reference": "utc"},
+        OUTPUT + "timestamp_reference",
+        False,
+    ),
+    "output that may still change": (
+        "output_provisional_groups",
+        {OUTPUT + "groups": ["SUEWS", "STEBBS"]},
+        OUTPUT + "groups",
+        True,
+    ),
+    "the sample without longwave": (
+        "net_radiation_observed_ldown_sample_forcing",
+        {
+            PHYSICS + "net_radiation": {"narp": {"ldown": "observed"}},
+            "model.control.forcing.file": "forcing.txt",
+        },
+        "model.control.forcing.file",
+        True,
+    ),
+    "summer time of another year": (
+        "dls_schedule_mismatch",
+        {DAYS + "startdls": 86},
+        DAYS + "startdls",
+        True,
+    ),
+}
 BARE_GRASS = {
     COVER + "grass.lai.lai_power.senescence_lai": -0.5,
     COVER + "grass.lai.lai_min": 0.0,
@@ -510,9 +822,10 @@ def test_a_broken_relation_is_found_as_by_the_check_it_restates(name):
     assert reported.parameter in field
 
 
-@pytest.mark.parametrize("name", BROKEN_AMONG_OTHERS)
+@pytest.mark.parametrize("name", [*BROKEN_AMONG_OTHERS, *BROKEN_AS_CALCULATED])
 def test_a_relation_and_its_check_agree_that_it_is_broken(name):
-    check, edits, field, warns = BROKEN_AMONG_OTHERS[name]
+    examples = BROKEN_AMONG_OTHERS | BROKEN_AS_CALCULATED
+    check, edits, field, warns = examples[name]
     failures = _judged(edits).failures
     assert (check, field, warns) in {
         (f.expected.declared.check, f.path, f.expected.declared.warns) for f in failures
@@ -520,7 +833,11 @@ def test_a_relation_and_its_check_agree_that_it_is_broken(name):
     found, _ = RulesRegistry(rule_ids=[check]).run_validation_with_records(
         ValidationContext(_document(edits))
     )
-    assert ("WARNING" if warns else "ERROR") in {r.status for r in found}
+    assert (
+        {"WARNING", "INFO"} & {r.status for r in found}
+        if warns
+        else ("ERROR" in {r.status for r in found})
+    )
 
 
 @pytest.mark.parametrize("name", SOUND)
@@ -556,13 +873,21 @@ def test_every_expectation_is_broken_by_an_example():
     broken = {("saved_state_values", ">=", False)}  # see the saved soil store
     broken |= {
         kind(failure.expected)
-        for _, edits, _, _ in (*BROKEN.values(), *BROKEN_AMONG_OTHERS.values())
+        for examples in (BROKEN, BROKEN_AMONG_OTHERS, BROKEN_AS_CALCULATED)
+        for _, edits, _, _ in examples.values()
         for failure in _judged(edits).failures
     }
     assert {kind(e) for e in compile_activation_graph().expectations.values()} == broken
 
 
-def test_the_sample_meets_every_expectation():
+def test_the_sample_is_warned_of_what_the_checks_warn_of():
+    sample = flatten_physics_in_config(sample_with({}))
+    failures = judge(sample, graph=compile_activation_graph()).failures
+    assert {f.path for f in failures} == set(IN_ORDER)
+    assert all(f.expected.declared.warns for f in failures)
+
+
+def test_a_sound_configuration_meets_every_expectation():
     judgement = _judged({})
     assert judgement.failures == judgement.refused == ()
     assert all(verdict.state != "held" for verdict in judgement.verdicts)

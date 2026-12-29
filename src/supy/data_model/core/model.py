@@ -142,6 +142,7 @@ from .type import (
     resolve_storage_heat_code,
     serialise_relaxed_ref_value,
 )
+from .value_use import ValueUse
 
 
 def yaml_equivalent_of_default(dumper, data):
@@ -1642,6 +1643,55 @@ class OutputControl(DataModelBase):
             "model.control.tstep",
             check="output_frequency_timestep",
         ),
+        Expect(
+            "@chunk_day",
+            "multiple of",
+            ".freq",
+            names=".freq",
+            check="output_stream_chunk",
+        ),
+        Expect(
+            "@chunk_clock",
+            "=",
+            "model.control.forcing.timestamp_reference",
+            names=".timestamp_reference",
+            check="output_stream_chunk",
+        ),
+        Expect(
+            "@provisional_groups",
+            "=",
+            0,
+            names=".groups",
+            warns=True,
+            check="output_provisional_groups",
+        ),
+    )
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (
+        ValueUse(
+            "@chunk_day",
+            {"days": ".stream_chunk"},
+            by="control_kernels:chunk_day",
+            optional=("days",),
+            at="src/supy/data_model/core/model.py:check_stream_chunk",
+        ),
+        ValueUse(
+            "@chunk_clock",
+            {
+                "days": ".stream_chunk",
+                "output": ".timestamp_reference",
+                "forcing": "model.control.forcing.timestamp_reference",
+            },
+            by="control_kernels:chunk_clock",
+            optional=("days",),
+            at="src/supy/data_model/core/model.py:check_stream_chunk",
+        ),
+        ValueUse(
+            "@provisional_groups",
+            {"groups": ".groups", "allowed": ".include_provisional"},
+            by="control_kernels:provisional_groups",
+            optional=("groups",),
+            at="src/supy/_save.py:check_provisional_groups",
+        ),
     )
 
     format: OutputFormat = Field(
@@ -1840,6 +1890,26 @@ class ForcingControl(DataModelBase):
     """
 
     model_config = ConfigDict(title="Forcing Control")
+
+    expects: ClassVar[tuple[Expect, ...]] = (
+        Expect(
+            ".file@like_sample",
+            "=",
+            0,
+            when=read_when(is_in(NET_RADIATION, "ldown_observed")),
+            warns=True,
+            check="net_radiation_observed_ldown_sample_forcing",
+        ),
+    )
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (
+        ValueUse(
+            ".file@like_sample",
+            {"file": ".file"},
+            by="control_kernels:sample_files",
+            optional=("file",),
+            at="src/supy/suews_sim.py:update_forcing",
+        ),
+    )
 
     file: Optional[Union[FlexibleRefValue(str), FlexibleRefValue(List[str])]] = Field(
         default="forcing.txt",

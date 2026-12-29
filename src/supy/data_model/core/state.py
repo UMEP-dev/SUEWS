@@ -126,6 +126,25 @@ class SurfaceInitialState(DataModelBase):
     """Generic initial state parameters for all surface types"""
 
     model_config = ConfigDict(title="Generic Surface Initial State")
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (
+        ValueUse(
+            "@layers.temperature",
+            {"values": ".temperature"},
+            by="lists:count",
+            when=read_when(is_in(STORAGE_HEAT, "ehc")),
+        ),
+    )
+    expects: ClassVar[tuple[Expect, ...]] = (
+        Expect(
+            "@layers.temperature",
+            "=",
+            5,
+            names=".temperature",
+            check="ehc_facet_inputs_present",
+        ),
+        # The flag for a missing value is a number like any other to the model.
+        Expect(".tin", "!=", -999.0, check="ehc_facet_inputs_present"),
+    )
 
     state: FlexibleRefValue(float) = Field(
         description="Initial water state of the surface",
@@ -2041,6 +2060,26 @@ class InitialStates(DataModelBase):
     step 1 before BEERS runs at the end of the step.
     """
 
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (
+        ValueUse(
+            "@count.{each}",
+            {"values": ".{each}"},
+            by="lists:count",
+            each=("roofs", "walls"),
+            when=read_when(is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION)),
+            given=("values",),
+        ),
+    )
+    expects: ClassVar[tuple[Expect, ...]] = tuple(
+        Expect(
+            f"@count.{facet}",
+            "=",
+            "sites.*.properties.vertical_layers.nlayer",
+            names=f".{facet}",
+            check="vertical_layer_dimensions",
+        )
+        for facet in ("roofs", "walls")
+    )
     model_config = ConfigDict(
         title="Initial States",
         json_schema_extra={

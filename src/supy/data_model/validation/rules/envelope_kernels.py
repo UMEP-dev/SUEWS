@@ -33,6 +33,9 @@ ELEMENT_OF = {"roofs": "roof", "walls": "wall"}
 #: The wall area per building plan area is the first of these over the second.
 WALL_RATIO_FIELDS = ("area_wall_external", "area_footprint")
 
+#: The numbers that describe one layer of an element.
+LAYER_FIELDS = ("thickness", "conductivity", "density", "specific_heat_capacity")
+
 _DAILY = 2.0 * math.pi / SEC_PER_DAY  # angular frequency of the daily heat wave, s-1
 #: Each sublayer cut from one material is this much thicker than the one outside
 #: it. The temperature changes fastest near the outer face.
@@ -209,8 +212,7 @@ def _numbers(layer: Any) -> list[float | None]:
     Read as the loader reads them: layers assigned in Python as plain mappings can
     still hold text or a value mapping.
     """
-    names = ("thickness", "conductivity", "density", "specific_heat_capacity")
-    return [as_float(_block(layer).get(name)) for name in names]
+    return [as_float(_block(layer).get(name)) for name in LAYER_FIELDS]
 
 
 def _usable(value: float | None) -> bool:
@@ -478,3 +480,120 @@ def building_slab_issues(site: LayerSite) -> list[tuple[str, Finding]]:
             ),
         )
     ]
+
+
+# --- what expectations are held against (``core.value_use``) -------------
+
+#: The numbers of each layer of an element, by name; None where it is not given.
+Element = Mapping[str, Sequence[float] | None]
+
+
+def _sublayers(element: Element) -> dict[str, list[float]] | None:
+    """Return the five layers for *element*, None if none can be computed."""
+    slabs = _given_slabs(element)
+    try:
+        return None if slabs is None else _columns(five_sublayers(slabs))
+    except ArithmeticError:  # numbers of absurd size
+        return None
+
+
+def _given_slabs(element: Element) -> tuple[Slab, ...] | None:
+    layers = zip(*(element[name] for name in LAYER_FIELDS), strict=True)
+    slabs = tuple(Slab(dz, k, density * heat) for dz, k, density, heat in layers)
+    return slabs if slabs and all(_usable(s.rho_cp) for s in slabs) else None
+
+
+def _facet_elements(layers: Element, by_height: Element) -> list[Element] | None:
+    """Return what the envelope gives for each facet, once if for all alike."""
+    if None in by_height.values():
+        return None if None in layers.values() else [layers]
+    rows = zip(*(by_height[name] for name in LAYER_FIELDS), strict=True)
+    return [dict(zip(LAYER_FIELDS, row, strict=True)) for row in rows]
+
+
+def _difference(given: Element, used: Mapping[str, Sequence[float]]) -> float | None:
+    """Return the largest relative difference between the lists that are complete."""
+    pairs = [
+        pair
+        for field, values in used.items()
+        if (own := given[field]) is not None
+        and None not in own
+        and len(own) == len(values)
+        for pair in zip(own, values, strict=True)
+    ]
+    differences = [abs(a - b) / max(abs(a), abs(b)) for a, b in pairs if a != b]
+    return max(differences, default=0.0) if pairs else None
+
+
+def insulation_layers(marked: Sequence[Any] | None) -> float | None:
+    """Return the largest number of layers of one element marked as insulation."""
+    if not marked:
+        return None
+    if isinstance(marked[0], (tuple, list)):
+        counts = [insulation_layers(entry) for entry in marked]
+        return max((count for count in counts if count is not None), default=None)
+    return sum(marked)
+
+
+def facet_layers(layers: Element, by_height: Element) -> int | None:
+    """Return how many layers EHC gets for each roof or wall, 0 if some gets none."""
+    elements = _facet_elements(layers, by_height)
+    if elements is None:
+        return None
+    return min((len((_sublayers(e) or {"dz": ()})["dz"]) for e in elements), default=0)
+
+
+def facet_layer_difference(
+    layers: Element, by_height: Element, given: Element
+) -> float | None:
+    """Return how far the layers given for roofs or walls are from those of the envelope.
+
+    That is the largest difference relative to the larger of two values.
+    """
+    elements = _facet_elements(layers, by_height)
+    if not elements or None in given.values():
+        return None
+    found = []
+    for i, own in enumerate(zip(*given.values(), strict=True)):
+        used = _sublayers(elements[min(i, len(elements) - 1)])
+        if used is not None:
+            found.append(_difference(dict(zip(given, own, strict=True)), used))
+    return max((d for d in found if d is not None), default=None)
+
+
+def _slab(
+    wall: Element, roof: Element, wall_area: float, footprint: float
+) -> dict[str, list[float]] | None:
+    slabs = _given_slabs(wall), _given_slabs(roof)
+    try:
+        if None in slabs:
+            return None
+        return _columns(building_slab(*slabs, wall_area / footprint))
+    except ArithmeticError:  # numbers of absurd size
+        return None
+
+
+def slab_layers(
+    wall: Element, roof: Element, wall_area: float, footprint: float
+) -> int | None:
+    """Return how many layers EHC gets for the building, 0 if none can be computed."""
+    if None in wall.values() or None in roof.values():
+        return None
+    return len((_slab(wall, roof, wall_area, footprint) or {"dz": ()})["dz"])
+
+
+def slab_difference(
+    wall: Element, roof: Element, wall_area: float, footprint: float, given: Element
+) -> float | None:
+    """Return how far the layers given for buildings are from those of the envelope."""
+    if None in wall.values() or None in roof.values():
+        return None
+    used = _slab(wall, roof, wall_area, footprint)
+    return None if used is None else _difference(given, used)
+
+
+def area_beside_envelope(
+    wall: Sequence[int] | None, roof: Sequence[int] | None, area: float | None
+) -> float | None:
+    """Return the area given beside the wall and roof of the envelope, 0 if none."""
+    return None if wall is None or roof is None else area or 0.0

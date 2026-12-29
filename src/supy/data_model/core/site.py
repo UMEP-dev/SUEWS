@@ -85,6 +85,8 @@ from .profile import (
     TenMinuteProfile,
     HeatingSetpointProfile,
     CoolingSetpointProfile,
+    expected_profile,
+    extreme_of_profile,
 )
 from .building_envelope import BuildingEnvelope
 from .timezone_enum import TimezoneOffset
@@ -149,7 +151,10 @@ from .surface import (
     _water_distribution_fields,
     _water_distribution_provides_to,
     building_radiation_provides_to,
+    expected_materials,
     expected_shape,
+    expected_tree_height,
+    within_layers,
     crowns_as_given,
     ohm_provides_to,
     paved_radiation_provides_to,
@@ -163,6 +168,7 @@ from .surface import (
     BsoilProperties,
     WaterProperties,
     VerticalLayers,
+    tall_uses,
 )
 from .ohm import OHMCoefficients, OHM_Coefficient_season_wetness
 from .human_activity import (
@@ -1449,6 +1455,7 @@ def _tree_frontal_area(df: pd.DataFrame, grid_id: int, column: str, surface: int
 
 
 #: The frontal area above which crowns are unusual for the ground they cover.
+_POROSITY = "sites.*.initial_states.dectr.porosity_id"
 _LARGEST_CROWN_AREA = ValueUse(
     "@largest_usual_frontal_area",
     {"fraction": ".sfr"},
@@ -1484,11 +1491,14 @@ class EvetrProperties(VegetatedSurfaceProperties):  # TODO: Move waterdist VWD h
     value_uses: ClassVar[tuple[ValueUse, ...]] = (
         _LARGEST_CROWN_AREA,
         *water_uses("evetr"),
+        *tall_uses(".height_evergreen_tree", ".fai_evergreen_tree"),
     )
     expects: ClassVar[tuple[Expect, ...]] = (
         _expected_crown_area(".fai_evergreen_tree"),
         *expected_shape(".height_evergreen_tree", ".fai_evergreen_tree"),
+        *expected_tree_height(".height_evergreen_tree"),
         *expected_water(),
+        *expected_materials(),
     )
     fai_evergreen_tree: Optional[FlexibleRefValue(float)] = Field(
         ge=0,
@@ -1619,6 +1629,28 @@ class DectrProperties(VegetatedSurfaceProperties):
     value_uses: ClassVar[tuple[ValueUse, ...]] = (
         _LARGEST_CROWN_AREA,
         *water_uses("dectr"),
+        *tall_uses(".height_deciduous_tree", ".fai_deciduous_tree"),
+        # What the porosity can be in a run, whatever the season: update_Veg.
+        ValueUse(
+            "@porosity.start",
+            {"start": f"{_POROSITY}@start"},
+            when=read_when(gt(".sfr", 0.0)),
+        ),
+        *(
+            ValueUse(
+                f"@porosity.{extreme}",
+                {
+                    "start": f"{_POROSITY}@start",
+                    "lowest": ".porosity_min_deciduous",
+                    "highest": ".porosity_max_deciduous",
+                    "lai_min": ".lai.lai_min",
+                    "lai_max": ".lai.lai_max",
+                },
+                by=f"canopy_kernels:{extreme}_porosity",
+                when=read_when(gt(".sfr", 0.0)),
+            )
+            for extreme in ("lowest", "highest")
+        ),
     )
     expects: ClassVar[tuple[Expect, ...]] = (
         Expect(
@@ -1629,7 +1661,9 @@ class DectrProperties(VegetatedSurfaceProperties):
         ),
         _expected_crown_area(".fai_deciduous_tree"),
         *expected_shape(".height_deciduous_tree", ".fai_deciduous_tree"),
+        *expected_tree_height(".height_deciduous_tree"),
         *expected_water(),
+        *expected_materials(),
     )
     fai_deciduous_tree: Optional[FlexibleRefValue(float)] = Field(
         ge=0,
@@ -1830,7 +1864,10 @@ class GrassProperties(VegetatedSurfaceProperties):
     and maintenance significantly affect their water use and energy balance.
     """
 
-    expects: ClassVar[tuple[Expect, ...]] = expected_water()
+    expects: ClassVar[tuple[Expect, ...]] = (
+        *expected_water(),
+        *expected_materials(),
+    )
     value_uses: ClassVar[tuple[ValueUse, ...]] = water_uses("grass")
     lai: LAIParams = _leaf_area_limits("grass")
     thermal_layers: ThermalLayers = ground_layers("grass")
@@ -2911,6 +2948,9 @@ def _parameterised_capacitance() -> dict:
     return read_when(is_in(STEBBS_CAPACITANCE, "parameterise"))
 
 
+#: What the heat capacity of a wall, a roof or one layer of it follows from.
+_HEAT_CAPACITY = ("thickness", "density", "specific_heat_capacity")
+
 # Why nothing takes certain values of a building.
 _ONLY_STORED = "the kernel stores it and never uses it"
 _NO_RADIATION_INDOORS = "STEBBS leaves out the radiation between the surfaces indoors"
@@ -2967,6 +3007,7 @@ class ArchetypeProperties(DataModelBase):
     # building_type dropped (gh#1392 / D. Hertwig col D, 2026-05): unused by the
     # STEBBS kernel (hardcoded to 'None'); removed as an explicit migration drop.
     value_uses: ClassVar[tuple[ValueUse, ...]] = (
+        extreme_of_profile("profile_metabolism"),
         # What arrives is reflected, taken up or let through.
         *(
             ValueUse(
@@ -2981,8 +3022,35 @@ class ArchetypeProperties(DataModelBase):
             )
             for facet in ("wall", "roof")
         ),
+        *(
+            ValueUse(
+                f"@outer_capacity_share.{facet}",
+                {
+                    "whole": Each(f".{{each}}_{facet}", _HEAT_CAPACITY),
+                    "outer": Each(
+                        f".{{each}}_{facet}_outer", (*_HEAT_CAPACITY, "conductivity")
+                    ),
+                },
+                by="layer_kernels:outer_capacity_share",
+                when=_parameterised_capacitance(),
+                at="src/suews/src/suews_phys_stebbs.f95:calculate_x1",
+            )
+            for facet in ("wall", "roof")
+        ),
     )
     expects: ClassVar[tuple[Expect, ...]] = (
+        *expected_profile("profile_metabolism"),
+        *(
+            Expect(
+                f"@outer_capacity_share.{facet}",
+                op,
+                limit,
+                names=f".thickness_{facet}_outer",
+                check="stebbs_outer_capacity_share",
+            )
+            for facet in ("wall", "roof")
+            for op, limit in ((">", 0.0), ("<", 1.0))
+        ),
         *(
             Expect(
                 f"@{facet}_radiation_total",
@@ -2994,6 +3062,7 @@ class ArchetypeProperties(DataModelBase):
             )
             for facet in ("wall", "roof")
         ),
+        within_layers(".archetype_height"),
     )
 
     archetype_name: Optional[str] = Field(
@@ -4287,7 +4356,15 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={"read_when": read_when(is_in(STEBBS_ENABLED, True))},
     )
 
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (
+        extreme_of_profile("profile_appliance"),
+        extreme_of_profile("profile_flow_hot_water"),
+        extreme_of_profile("profile_flow_hot_water", "highest"),
+    )
     expects: ClassVar[tuple[Expect, ...]] = (
+        *expected_profile("profile_appliance"),
+        *expected_profile("profile_flow_hot_water", "lowest", "stebbs_props"),
+        *expected_profile("profile_flow_hot_water", "highest", "stebbs_props"),
         Expect(".daylight_control", "one of", (0, 1), check="daylight_control"),
     )
 
@@ -5271,6 +5348,16 @@ class SPARTACUSParams(DataModelBase):
             )
             for column in ("urban", "forest")
         ),
+        *(
+            Expect(
+                f"@direct_albedo.{ground}",
+                "within",
+                (0.0, 1.0),
+                names=".ground_albedo_dir_mult_fact",
+                check="spartacus_direct_albedo",
+            )
+            for ground in (*_OPEN_GROUND, "mean")
+        ),
     )
 
     value_uses: ClassVar[tuple[ValueUse, ...]] = (
@@ -6214,6 +6301,56 @@ _SITE_BRIDGE_COLUMNS: dict[str, str] = {
 }
 
 
+_LAND = "sites.*.properties.land_cover"
+_TALL = ("bldgs", "evetr", "dectr")
+_ALL_COVER = (*_TALL, "paved", "grass", "bsoil", "water")
+_COMPUTED_ROUGHNESS = is_in(
+    ROUGHNESS_LENGTH_MOMENTUM, "variable", "macdonald", "lambdap_dependent"
+)
+_WITH_BUILDINGS = gt(land_cover_sfr("bldgs"), 0.0)
+_BUILDING_HEIGHTS = (("mean", f"{_LAND}.bldgs.bldgh"), ("tallest", "@highest_building"))
+
+
+def _of_canopy(*surfaces: str) -> dict[str, str | Each]:
+    """Return what the mean height of buildings and trees follows from."""
+    trees = read_when(gt(land_cover_sfr("dectr"), 0.0))
+    return {
+        "fractions": Each(f"{_LAND}.{{each}}.sfr", surfaces),
+        "heights": Each(
+            f"{_LAND}.{{each}}@height",
+            _TALL,
+            when=read_when(gt(f"{_LAND}.{{each}}.sfr", 0.0)),
+        ),
+        "porosity": Each(
+            f"{_LAND}.dectr@porosity.{{each}}",
+            ("start", "lowest", "highest"),
+            when=trees,
+        ),
+    }
+
+
+def _of_roughness(result: str, by: str, condition: dict) -> ValueUse:
+    """Return a use of all that the roughness of a site is computed from."""
+    return ValueUse(
+        result,
+        {
+            "method": ROUGHNESS_LENGTH_MOMENTUM,
+            **_of_canopy(*_ALL_COVER),
+            "frontal": Each(
+                f"{_LAND}.{{each}}@frontal_area",
+                _TALL,
+                when=read_when([
+                    is_in(ROUGHNESS_LENGTH_MOMENTUM, "macdonald"),
+                    gt(f"{_LAND}.{{each}}.sfr", 0.0),
+                ]),
+            ),
+        },
+        by=f"canopy_kernels:{by}",
+        when=read_when(condition),
+        at="src/suews/src/suews_phys_resist.f95:SUEWS_cal_RoughnessParameters",
+    )
+
+
 class SiteProperties(DataModelBase):
     """Physical and geographical characteristics of the simulation site.
 
@@ -6234,6 +6371,57 @@ class SiteProperties(DataModelBase):
             by="sums:lowest_forcing_height",
             when=read_when(is_in(ROUGHNESS_LENGTH_MOMENTUM, "fixed")),
             at="src/suews/src/suews_phys_resist.f95:SUEWS_cal_RoughnessParameters",
+        ),
+        _of_roughness(
+            "@computed_forcing_height", "computed_forcing_height", _COMPUTED_ROUGHNESS
+        ),
+        _of_roughness(
+            "@smallest_roughness_length",
+            "computed_roughness_length",
+            is_in(ROUGHNESS_LENGTH_MOMENTUM, "macdonald"),
+        ),
+        ValueUse(
+            "@canopy_height",
+            {"method": ROUGHNESS_SUBLAYER, **_of_canopy(*_TALL)},
+            by="canopy_kernels:canopy_height",
+            when=read_when(is_in(ROUGHNESS_SUBLAYER, "hf08", "variable")),
+            at="src/suews/src/suews_phys_rslprof.f95:RSLProfile",
+        ),
+        ValueUse(
+            "@highest_building",
+            {
+                "mean": f"{_LAND}.bldgs.bldgh",
+                "archetype": Each(
+                    ".building_archetype.{each}",
+                    ("archetype_height",),
+                    when=read_when(is_in(STEBBS_ENABLED, True)),
+                ),
+                "layers": Each(
+                    ".vertical_layers.{each}",
+                    ("height",),
+                    when=read_when(is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION)),
+                ),
+            },
+            by="canopy_kernels:highest_building",
+            when=read_when(_WITH_BUILDINGS),
+        ),
+        *(
+            ValueUse(
+                f"@usual_height.above_{buildings}.lowest",
+                {"height": height, "fraction": f"{_LAND}.bldgs.sfr"},
+                by="canopy_kernels:lowest_usual_forcing_height",
+                when=read_when(_WITH_BUILDINGS),
+            )
+            for buildings, height in _BUILDING_HEIGHTS
+        ),
+        *(
+            ValueUse(
+                f"@usual_height.above_{buildings}.highest",
+                {"height": height},
+                by="canopy_kernels:highest_usual_forcing_height",
+                when=read_when(_WITH_BUILDINGS),
+            )
+            for buildings, height in _BUILDING_HEIGHTS
         ),
     )
     _json_schema_closed: ClassVar[bool] = True
@@ -6260,6 +6448,38 @@ class SiteProperties(DataModelBase):
             ">",
             "@forcing_height_limit",
             check="forcing_height_above_roughness",
+        ),
+        Expect(
+            ".z",
+            ">",
+            "@computed_forcing_height",
+            check="forcing_height_above_computed_roughness",
+        ),
+        Expect(
+            "@smallest_roughness_length",
+            ">=",
+            1e-300,  # The run cannot divide a height by less.
+            names=ROUGHNESS_LENGTH_MOMENTUM,
+            check="macdonald_roughness_length",
+        ),
+        Expect(
+            ".z",
+            ">",
+            f"{_LAND}.bldgs.bldgh",
+            when=read_when(_WITH_BUILDINGS),
+            check="forcing_height",
+        ),
+        Expect(".z", ">", "@canopy_height", check="forcing_height"),
+        *(
+            Expect(
+                ".z",
+                op,
+                f"@usual_height.above_{buildings}.{extreme}",
+                warns=True,
+                check="forcing_height",
+            )
+            for buildings, _ in _BUILDING_HEIGHTS
+            for op, extreme in ((">=", "lowest"), ("<=", "highest"))
         ),
     )
 

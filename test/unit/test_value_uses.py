@@ -25,9 +25,10 @@ from supy.data_model.core.value_use import Each, ValueUse
 from supy.data_model.validation.catalogue import ValidationContext
 from supy.data_model.validation.expectations import _rests_on
 from supy.data_model.validation.read_conditions import (
-    ALWAYS,
+    NEVER,
     Atom,
     ReadConditionError,
+    _and,
     compile_activation_graph,
 )
 from supy.data_model.validation.required_fields import LAND_COVER_SURFACES
@@ -143,13 +144,18 @@ def test_every_pointer_to_the_source_names_something_there():
 
 
 def test_no_use_reads_a_field_where_the_schema_says_it_is_not_read():
+    """But for what it can do without, and what only a check looks at."""
     graph = compile_activation_graph()
     wider = [
         (use.address, read.address)
         for use in graph.uses.values()
         for read in use.reads
         if "@" not in read.address
-        and not implies(use.condition, graph.nodes[read.address].condition)
+        and read.argument not in use.declared.optional
+        and graph.nodes[read.address].condition != NEVER
+        and not implies(
+            _and(use.condition, read.condition), graph.nodes[read.address].condition
+        )
     ]
     assert wider == []
 
@@ -209,7 +215,7 @@ def test_one_condition_implies_another(narrow, wide, expected):
         (
             "@highest_albedo",
             "start",
-            "sites.*.properties.vertical_layers.roofs.*.alb",
+            "sites.*.properties.vertical_layers.roofs.*.thermal_layers@lowest.dz",
             "an index more",
         ),
     ],
@@ -645,13 +651,57 @@ def test_an_input_that_is_off_settles_it_whatever_the_order(monkeypatch, order):
         "@both",
         dict(zip(("albedo", "factor"), (sources[o] for o in order), strict=True)),
         by="land_cover_kernels:scaled_albedo",
-        # Without this the condition of the other result would be taken over.
+        # Without this the use would not take place where the other result is off.
         optional=(("albedo", "factor")[order.index("off")],),
     )
     monkeypatch.setattr(
         SPARTACUSParams, "value_uses", (*SPARTACUSParams.value_uses, use)
     )
     graph = compile_activation_graph.__wrapped__()
-    assert graph.uses["sites.*.properties.spartacus@both"].condition == ALWAYS
+    asks = graph.uses["sites.*.properties.spartacus@both"].asks
+    assert "sites.*.properties.spartacus.use_sw_direct_albedo" not in asks
     document = _document({"paved": 1.0}, ground_albedo_dir_mult_fact="bad")
     assert RunValues(document, graph=graph).outcome(BLOCK + "@both").state == "off"
+
+
+# --- lists, names and what is not read ---------------------------------------
+
+CONTROL = "model.control.output"
+GEOMETRY = SITE + "properties.vertical_layers"
+
+
+def test_a_list_is_handed_to_a_calculation_as_a_whole(sample):
+    document = _flat(sample)
+    layers = document["sites"][0]["properties"]["vertical_layers"]
+    layers["building_frac"] = [0.4, 0.3, 0.1]
+    values = RunValues(document)
+    assert values.outcome(GEOMETRY + "@highest.building_frac").value == 0.4
+    layers["building_frac"] = [0.4, "x", 0.1]
+    blocked = RunValues(document).outcome(GEOMETRY + "@highest.building_frac")
+    assert blocked.blocked_by == (GEOMETRY + ".building_frac",)
+
+
+def test_a_result_in_a_list_has_an_address_for_each_entry(sample):
+    values = RunValues(_flat(sample))
+    walls = {a for a in values.addresses if a.endswith("thermal_layers@lowest.dz")}
+    assert {GEOMETRY + f".walls[{n}].thermal_layers@lowest.dz" for n in range(3)} <= (
+        walls
+    )
+
+
+def test_a_calculation_may_give_a_name_or_nothing(sample):
+    document = _flat(sample)
+    output = document["model"]["control"].setdefault("output", {})
+    output["timestamp_reference"] = "follow"
+    assert RunValues(document).outcome(CONTROL + "@chunk_clock").state == "off"
+    output["stream_chunk"] = 30
+    clock = RunValues(document).outcome(CONTROL + "@chunk_clock")
+    assert (clock.state, clock.value) == ("value", "local_standard_time")
+
+
+def test_a_use_takes_place_only_where_the_run_reads_its_fields(sample):
+    lowest = GEOMETRY + "@lowest.veg_frac"
+    document = _flat(sample)
+    assert RunValues(document).outcome(lowest).state == "value"
+    document["model"]["physics"]["net_radiation"] = 3
+    assert RunValues(document).outcome(lowest).state == "off"

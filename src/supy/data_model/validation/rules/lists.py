@@ -1,0 +1,73 @@
+"""What expectations need to know of a list as a whole (``core.value_use``).
+
+A list comes as a tuple, or as None where the configuration leaves out what holds
+it. None as the result says that there is no such value, as in an empty list. The
+lists of one block belong together layer by layer; where their lengths differ, only
+the expectations on the lengths have something to say.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from itertools import pairwise
+
+__all__ = [
+    "count",
+    "first",
+    "highest",
+    "highest_of_day",
+    "largest_step",
+    "lowest",
+    "lowest_of_day",
+    "numbers",
+    "smallest_step",
+]
+
+Numbers = Sequence[float]
+
+
+def count(values: Sequence[object] | None) -> int | None:
+    """Return how many entries there are."""
+    return None if values is None else len(values)
+
+
+def first(values: Numbers | None) -> float | None:
+    """Return the first entry."""
+    return values[0] if values else None
+
+
+def lowest(values: Numbers | None) -> float | None:
+    """Return the lowest entry."""
+    return min(values) if values else None
+
+
+def lowest_of_day(values: Mapping[str, float | None] | None) -> float | None:
+    """Return the lowest value of the times of a day that have one."""
+    given = [v for v in values.values() if v is not None] if values else []
+    return min(given, default=None)
+
+
+def highest_of_day(values: Mapping[str, float | None] | None) -> float | None:
+    """Return the highest value of the times of a day that have one."""
+    given = [v for v in values.values() if v is not None] if values else []
+    return max(given, default=None)
+
+
+def highest(values: Numbers | None) -> float | None:
+    """Return the highest entry."""
+    return max(values) if values else None
+
+
+def smallest_step(values: Numbers) -> float | None:
+    """Return the smallest rise from one entry to the next, negative for a fall."""
+    return min((above - below for below, above in pairwise(values)), default=None)
+
+
+def largest_step(values: Numbers) -> float | None:
+    """Return the largest rise from one entry to the next, negative for a fall."""
+    return max((above - below for below, above in pairwise(values)), default=None)
+
+
+def numbers(values: Mapping[str, float | None] | None) -> int | None:
+    """Return how many times of the day have a number."""
+    return None if values is None else sum(v is not None for v in values.values())

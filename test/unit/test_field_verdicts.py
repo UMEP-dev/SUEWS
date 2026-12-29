@@ -209,3 +209,53 @@ def test_null_under_value_is_refused_where_the_field_takes_plain_numbers():
 @pytest.mark.parametrize("day", ["startdls", "enddls"])
 def test_days_that_may_be_left_out_together_are_left_to_their_relation(day):
     assert _states({SITE + f"anthropogenic_emissions.{day}": None}) == {}
+
+
+GEOMETRY = SITE + "vertical_layers."
+MATERIAL = {"dz": [0.1] * 5, "k": [1.0] * 5, "rho_cp": [1.0e6] * 5}
+CONDUCTION = {
+    **LAYERS,
+    **{
+        COVER + f"{name}.thermal_layers": MATERIAL
+        for name in ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water")
+    },
+    **{
+        GEOMETRY + f"{facet}[{n}].thermal_layers": MATERIAL
+        for facet in ("roofs", "walls")
+        for n in range(3)
+    },
+}
+STEBBS = {
+    PHYSICS + "storage_heat": "stebbs",
+    PHYSICS + "stebbs": {
+        "enabled": True,
+        "capacitance": "provided",
+        "setpoint": "constant",
+    },
+}
+HOT_WATER = SITE + "stebbs.profile_flow_hot_water"
+
+
+@pytest.mark.parametrize("block", [LEFT_OUT, {}])
+def test_a_profile_left_out_is_filled_by_its_default(block):
+    assert _states({**STEBBS, HOT_WATER: block}) == {}
+
+
+def test_a_list_left_out_lacks_what_its_default_layers_lack():
+    """The roofs that the model then takes have no material layers."""
+    edits = {**CONDUCTION, GEOMETRY + "roofs": LEFT_OUT}
+    assert _states(edits) == {GEOMETRY + "roofs": "missing"}
+    assert GEOMETRY + "roofs" not in _states({GEOMETRY + "roofs": LEFT_OUT})
+
+
+def test_layers_of_the_envelope_stand_in_for_those_of_each_facet():
+    wall = {
+        "thickness": 0.1,
+        "conductivity": 1.0,
+        "density": 2000.0,
+        "specific_heat_capacity": 900.0,
+    }
+    bare = {GEOMETRY + f"walls[{n}].thermal_layers": LEFT_OUT for n in range(3)}
+    assert set(_states({**CONDUCTION, **bare}).values()) == {"missing"}
+    envelope = {SITE + "building_archetype.envelope": {"wall": [wall]}}
+    assert _states({**CONDUCTION, **bare, **envelope}) == {}

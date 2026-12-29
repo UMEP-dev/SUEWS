@@ -50,6 +50,8 @@ from .profile import (
     HourlyProfile,
     WeeklyProfile,
     default_day_night_hourly_profile,
+    expected_profile,
+    extreme_of_profile,
     normalise_hourly_profile_mapping,
     validate_day_night_hourly_profile,
 )
@@ -76,6 +78,7 @@ from .unit_metadata import (
     ConditionalUnitSpec,
     conditional_unit_extra,
 )
+from .value_use import ValueUse
 
 
 def _is_emissions_inactive_in_df_state(df: pd.DataFrame, grid_id: int) -> bool:
@@ -1286,7 +1289,11 @@ class AnthropogenicHeat(
         },
     )
 
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (
+        extreme_of_profile("ahprof_24hr"),
+    )
     expects: ClassVar[tuple[Expect, ...]] = (
+        *expected_profile("ahprof_24hr"),
         *(
             Expect(f".{name}.{day}", ">=", 0.0, check="numbers_not_negative")
             for name in ("qf_a", "ah_min", "popdensdaytime")
@@ -2545,6 +2552,34 @@ class AnthropogenicEmissions(DataModelBase):
                 check="output_daylight_timezone",
             )
             for day in ("startdls", "enddls")
+        ),
+        *(
+            Expect(
+                f".{day}dls",
+                "=",
+                f"@daylight_saving.{day}",
+                warns=True,
+                check="dls_schedule_mismatch",
+            )
+            for day in ("start", "end")
+        ),
+    )
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (
+        ValueUse(
+            "@daylight_saving.{each}",
+            {
+                "lat": "sites.*.properties.lat",
+                "lng": "sites.*.properties.lng",
+                "start_time": "model.control.start_time",
+                "startdls": ".startdls",
+                "enddls": ".enddls",
+            },
+            by="control_kernels:daylight_saving_day",
+            each=("start", "end"),
+            fixed={"day": "{each}"},
+            optional=("start_time",),
+            given=("startdls", "enddls"),
+            at="src/supy/data_model/validation/core/yaml_helpers.py:resolve_dst_schedule",
         ),
     )
 

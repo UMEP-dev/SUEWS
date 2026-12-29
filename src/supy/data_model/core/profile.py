@@ -1,7 +1,7 @@
 from collections.abc import Callable, Mapping
 from copy import deepcopy
 import math
-from typing import Annotated, Any, Dict, Optional
+from typing import Annotated, Any, ClassVar, Dict, Optional
 
 import numpy as np
 import pandas as pd
@@ -15,6 +15,7 @@ from pydantic import (
     model_validator,
 )
 
+from .expectation import Expect
 from .field_errors import (
     HourlyProfileKeyError,
     ProfileKeyError,
@@ -30,6 +31,7 @@ from .type import (
     df_from_cols,
     is_finite_real_number,
 )
+from .value_use import ValueUse
 
 CANONICAL_HOUR_KEYS: tuple[str, ...] = tuple(str(hour) for hour in range(1, 25))
 _CANONICAL_HOUR_KEY_SET: frozenset[str] = frozenset(CANONICAL_HOUR_KEYS)
@@ -678,6 +680,32 @@ class WeeklyProfile(DataModelBase):
         return cls(**params)
 
 
+_DAYS = ("working_day", "holiday")
+
+
+def extreme_of_profile(name: str, extreme: str = "lowest") -> ValueUse:
+    """Return the lowest or highest value of the profile *name* on each kind of day."""
+    return ValueUse(
+        f".{name}@{extreme}.{{each}}",
+        {"values": f".{name}.{{each}}"},
+        by=f"lists:{extreme}_of_day",
+        each=_DAYS,
+    )
+
+
+def expected_profile(
+    name: str, extreme: str = "lowest", check: str = "numbers_not_negative"
+) -> tuple[Expect, ...]:
+    """Return that the profile *name* has no value below 0, or above 1."""
+    op, limit = {"lowest": (">=", 0.0), "highest": ("<=", 1.0)}[extreme]
+    return tuple(
+        Expect(
+            f".{name}@{extreme}.{day}", op, limit, names=f".{name}.{day}", check=check
+        )
+        for day in _DAYS
+    )
+
+
 class HourlyProfile(DataModelBase):
     """24-hour profile for diurnal variations.
 
@@ -701,6 +729,18 @@ class HourlyProfile(DataModelBase):
     """
 
     model_config = ConfigDict(title="Hourly Profile")
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (
+        ValueUse(
+            "@numbers.{each}",
+            {"values": ".{each}"},
+            by="lists:numbers",
+            each=_DAYS,
+        ),
+    )
+    expects: ClassVar[tuple[Expect, ...]] = tuple(
+        Expect(f"@numbers.{day}", "=", 24, names=f".{day}", check="hourly_profile_complete")
+        for day in _DAYS
+    )
 
     working_day: Optional[Dict[str, Optional[float]]]
     holiday: Optional[Dict[str, Optional[float]]]
@@ -954,6 +994,18 @@ class TenMinuteProfile(DataModelBase):
     """
 
     model_config = ConfigDict(title="Ten Minute Profile")
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (
+        ValueUse(
+            "@numbers.{each}",
+            {"values": ".{each}"},
+            by="lists:numbers",
+            each=_DAYS,
+        ),
+    )
+    expects: ClassVar[tuple[Expect, ...]] = tuple(
+        Expect(f"@numbers.{day}", "=", 144, names=f".{day}", check="stebbs_ten_minute_profiles_complete")
+        for day in _DAYS
+    )
 
     working_day: Optional[Dict[str, Optional[float]]]
     holiday: Optional[Dict[str, Optional[float]]]

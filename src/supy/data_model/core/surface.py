@@ -18,9 +18,11 @@ from . import links_outputs as o
 from .expectation import Expect
 from .provides_to import NONE, demanded_for, goes_into, nothing, only, replacing
 from .read_when import (
+    EHC_SURFACE_COUPLING,
     EVAPORATION,
     FRONTAL_AREA_INDEX,
     NET_RADIATION,
+    ROUGHNESS_LENGTH_MOMENTUM,
     ROUGHNESS_SUBLAYER,
     SNOW_USE,
     SOIL_MOISTURE,
@@ -38,7 +40,7 @@ from .read_when import (
     read_when,
     surface_present,
 )
-from .value_use import ValueUse, at_least, at_most
+from .value_use import Each, ValueUse, at_least, at_most
 from .water_provides_to import (
     beers_entry,
     drainage_entries,
@@ -621,6 +623,11 @@ def _building_layers_provide_to() -> dict:
     }
 
 
+#: Material layers of a roof, a wall or the ground, from the outside in.
+_MATERIAL_LAYERS = 5
+_MATERIAL = ("dz", "k", "rho_cp")
+
+
 class ThermalLayers(DataModelBase):
     """Five material layers and their thermal properties for a surface facet.
 
@@ -630,6 +637,28 @@ class ThermalLayers(DataModelBase):
     """
 
     model_config = ConfigDict(populate_by_name=True, title="Material Layers")
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (
+        ValueUse(
+            "@layers.{each}",
+            {"values": ".{each}"},
+            by="layer_kernels:material_layers",
+            each=_MATERIAL,
+        ),
+        ValueUse(
+            "@lowest.{each}",
+            {
+                "values": ".{each}",
+                "thickness": ".dz",
+                "capacity": ".rho_cp",
+                "method": STORAGE_HEAT,
+                "coupling": EHC_SURFACE_COUPLING,
+            },
+            by="layer_kernels:lowest_layer_value",
+            each=_MATERIAL,
+            optional=("coupling",),
+            at="src/suews/src/suews_phys_ehc.f95:column_absent",
+        ),
+    )
     dz: Optional[FlexibleRefValue(List[Optional[float]])] = Field(
         default=None,
         description=(
@@ -921,6 +950,35 @@ def land_drainage(surface):
         description="Storage and drain parameters",
         json_schema_extra=_drainage_required()
         | {"provides_to_fields": drainage_entries(surface)},
+    )
+
+
+def expected_materials(*ways: dict | list[dict]) -> tuple[Expect, ...]:
+    """Expect five layers, each with thickness, conductivity and heat capacity.
+
+    *ways* say when the values are used, where a run asks for them more often.
+    """
+    layers = ".thermal_layers"
+    return tuple(
+        Expect(
+            f"{layers}@{result}.{name}",
+            op,
+            limit,
+            when=when,
+            names=f"{layers}.{name}",
+            check=check,
+        )
+        for name in _MATERIAL
+        for result, op, limit, when, check in (
+            ("layers", "=", _MATERIAL_LAYERS, always(), "ehc_facet_inputs_present"),
+            (
+                "lowest",
+                ">",
+                0.0,
+                read_when(*ways) if ways else always(),
+                "thermal_layers_positive",
+            ),
+        )
     )
 
 
@@ -1553,7 +1611,10 @@ class PavedProperties(
     """
 
     value_uses: ClassVar[tuple[ValueUse, ...]] = water_uses("paved")
-    expects: ClassVar[tuple[Expect, ...]] = expected_water()
+    expects: ClassVar[tuple[Expect, ...]] = (
+        *expected_water(),
+        *expected_materials(),
+    )
     thermal_layers: ThermalLayers = ground_layers("paved")
     storage_drain_params: StorageDrainParams = land_drainage("paved")
 
@@ -2150,6 +2211,38 @@ class BuildingLayer(
         return cls(**params)
 
 
+_VERTICAL_LAYERS = "sites.*.properties.vertical_layers"
+_LAND_COVER = "sites.*.properties.land_cover."
+#: Difference in m up to which two heights are the same.
+_SAME_HEIGHT = 1e-6
+
+
+def within_layers(height: str) -> Expect:
+    """Expect the layers of SPARTACUS to reach up to *height*."""
+    return Expect(
+        height,
+        "<=",
+        _VERTICAL_LAYERS + "@top",
+        when=read_when(_SPARTACUS),
+        check="spartacus_geometry",
+    )
+
+
+def expected_tree_height(height: str) -> tuple[Expect, ...]:
+    """Expect a tree to end in a layer that holds vegetation."""
+    return (
+        within_layers(height),
+        Expect(
+            height,
+            "<=",
+            _VERTICAL_LAYERS + "@vegetation_top",
+            tolerance=_SAME_HEIGHT,
+            warns=True,
+            check="building_tree_heights_agree",
+        ),
+    )
+
+
 def expected_shape(height: str, frontal_area: str) -> tuple[Expect, ...]:
     """Expect buildings or trees that cover ground to stand above it."""
     here = gt(".sfr", 0.0)
@@ -2165,6 +2258,30 @@ def expected_shape(height: str, frontal_area: str) -> tuple[Expect, ...]:
     )
 
 
+#: Condition: the run needs the frontal areas of the buildings and trees.
+_MACDONALD = is_in(ROUGHNESS_LENGTH_MOMENTUM, "macdonald")
+_FAI_OBSERVED = is_in(FRONTAL_AREA_INDEX, "observed")
+
+
+def tall_uses(height: str, frontal_area: str) -> tuple[ValueUse, ValueUse]:
+    """Return the height and frontal area that trees give the roughness of a site."""
+    here = gt(".sfr", 0.0)
+    return (
+        ValueUse("@height", {"height": height}, when=read_when(here)),
+        ValueUse(
+            "@frontal_area",
+            {
+                "given": Each(
+                    ".{each}", (frontal_area[1:],), when=read_when(_FAI_OBSERVED)
+                ),
+                "fraction": ".sfr",
+            },
+            by="canopy_kernels:tree_frontal_area",
+            when=read_when([here, _MACDONALD]),
+        ),
+    )
+
+
 class BldgsProperties(
     NonVegetatedSurfaceProperties
 ):  # May need to move VWD for waterdist to here for referencing
@@ -2176,10 +2293,76 @@ class BldgsProperties(
     """
 
     model_config = ConfigDict(title="Buildings")
-    value_uses: ClassVar[tuple[ValueUse, ...]] = water_uses("bldgs")
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (
+        *water_uses("bldgs"),
+        ValueUse("@height", {"height": ".bldgh"}, when=read_when(_BUILDINGS)),
+        ValueUse(
+            "@frontal_area",
+            {
+                "given": Each(
+                    ".{each}", ("faibldg",), when=read_when(_FAI_OBSERVED)
+                ),
+                "modelled": Each(
+                    "sites.*.properties.{each}",
+                    ("land_cover.bldgs.bldgh", "land_cover.bldgs.sfr", "surfacearea"),
+                    when=read_when(is_in(FRONTAL_AREA_INDEX, "modelled")),
+                ),
+            },
+            by="canopy_kernels:building_frontal_area",
+            when=read_when([_BUILDINGS, _MACDONALD]),
+        ),
+        # As many square buildings as there are, or one.
+        *(
+            ValueUse(
+                f"@{extreme}_usual_frontal_area",
+                {
+                    "height": ".bldgh",
+                    "fraction": ".sfr",
+                    "area": "sites.*.properties.surfacearea",
+                    "buildings": "sites.*.properties.n_buildings",
+                },
+                by=f"canopy_kernels:{extreme}_usual_frontal_area",
+                when=read_when([_BUILDINGS, _FAI_OBSERVED]),
+                optional=("buildings",),
+            )
+            for extreme in ("lowest", "highest")
+        ),
+    )
     expects: ClassVar[tuple[Expect, ...]] = (
         *expected_shape(".bldgh", ".faibldg"),
+        *(
+            Expect(
+                ".faibldg",
+                op,
+                f"@{extreme}_usual_frontal_area",
+                when=read_when([_BUILDINGS, _FAI_OBSERVED]),
+                warns=True,
+                check="morphology",
+            )
+            for op, extreme in ((">=", "lowest"), ("<=", "highest"))
+        ),
         *expected_water(),
+        # With SPARTACUS, EHC takes the layers of the roofs and walls instead.
+        *expected_materials(
+            is_in(STORAGE_HEAT, "dyohm", "dyohm_building"),
+            [_EHC, not_in(NET_RADIATION, *SPARTACUS_NET_RADIATION)],
+        ),
+        within_layers(".bldgh"),
+        *(
+            Expect(
+                ".bldgh",
+                "=",
+                other,
+                when=read_when(_BUILDINGS),
+                tolerance=_SAME_HEIGHT,
+                warns=True,
+                check="building_tree_heights_agree",
+            )
+            for other in (
+                _VERTICAL_LAYERS + "@mean_building_height",
+                "sites.*.properties.building_archetype.archetype_height",
+            )
+        ),
     )
     _surface_type: Literal[SurfaceType.BLDGS] = SurfaceType.BLDGS
     faibldg: Optional[FlexibleRefValue(float)] = Field(
@@ -2315,7 +2498,10 @@ class BsoilProperties(
     """
 
     value_uses: ClassVar[tuple[ValueUse, ...]] = water_uses("bsoil")
-    expects: ClassVar[tuple[Expect, ...]] = expected_water()
+    expects: ClassVar[tuple[Expect, ...]] = (
+        *expected_water(),
+        *expected_materials(),
+    )
     thermal_layers: ThermalLayers = ground_layers("bsoil")
     storage_drain_params: StorageDrainParams = land_drainage("bsoil")
 
@@ -2359,8 +2545,32 @@ class WaterProperties(NonVegetatedSurfaceProperties):
     have very low albedo values.
     """
 
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (
+        ValueUse(
+            "@highest_heat_capacity",
+            {
+                "thickness": ".thermal_layers.dz",
+                "capacity": ".thermal_layers.rho_cp",
+            },
+            by="layer_kernels:highest_heat_capacity",
+            when=read_when([
+                _EHC,
+                _SPARTACUS,
+                is_in(EHC_SURFACE_COUPLING, "explicit"),
+            ]),
+        ),
+    )
     expects: ClassVar[tuple[Expect, ...]] = (
         Expect(".state_limit", ">=", 0.0, check="numbers_not_negative"),
+        # Without heat capacity the solver for water has no time step and never ends.
+        Expect(
+            "@highest_heat_capacity",
+            ">",
+            0.0,
+            names=".thermal_layers.rho_cp",
+            check="thermal_layers_positive",
+        ),
+        *expected_materials(),
     )
 
     thermal_layers: ThermalLayers = ground_layers("water")
@@ -2465,7 +2675,10 @@ def _same_as_archetype(facet: str) -> tuple[Expect, ...]:
 class RoofLayer(BuildingLayer):
     """Properties of a horizontal roof facet in a SPARTACUS vertical layer."""
 
-    expects: ClassVar[tuple[Expect, ...]] = _same_as_archetype("roof")
+    expects: ClassVar[tuple[Expect, ...]] = (
+        *_same_as_archetype("roof"),
+        *expected_materials(),
+    )
 
     _facet_type: Literal["roof"] = "roof"
     _deprecated_cross_facet_keys: ClassVar[dict[str, str]] = (
@@ -2506,6 +2719,7 @@ class WallLayer(BuildingLayer):
 
     expects: ClassVar[tuple[Expect, ...]] = (
         *_same_as_archetype("wall"),
+        *expected_materials(),
         Expect(".wall_specular_frac", ">=", 0.0, check="numbers_not_negative"),
     )
 
@@ -2595,6 +2809,19 @@ def _facet_water(stores, evaporation):
     }
 
 
+_RUNS_SPARTACUS = read_when(_SPARTACUS)
+_READS_LAYERS = read_when(_EHC, _SPARTACUS)
+_VEGETATION = ("veg_frac", "veg_scale", "veg_ext")
+
+
+def _layer_use(name: str, by: str, *reads: str, when=_RUNS_SPARTACUS, **more: str):
+    """Return a use of whole lists of the layers, by the calculation *by*."""
+    addresses = {argument: f".{field}" for argument, field in more.items()}
+    if reads:
+        addresses["values"] = f".{reads[0]}"
+    return ValueUse(f"@{name}", addresses, by=by, when=when)
+
+
 class VerticalLayers(DataModelBase):
     """SPARTACUS-Surface vertical layers and their roof and wall facets.
 
@@ -2611,6 +2838,180 @@ class VerticalLayers(DataModelBase):
         json_schema_extra={
             "read_when": read_when(is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION))
         },
+    )
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (
+        _layer_use(
+            "boundaries", "layer_kernels:boundaries", when=_READS_LAYERS, layers="nlayer"
+        ),
+        *(
+            ValueUse(
+                "@count.{each}",
+                {"values": ".{each}"},
+                by="lists:count",
+                each=fields,
+                when=when,
+                given=given,
+            )
+            for fields, when, given in (
+                (("height", "building_frac", "building_scale"), _READS_LAYERS, ()),
+                (("veg_frac", "veg_scale", "roofs", "walls"), _RUNS_SPARTACUS, ()),
+                # One left out gets an entry for each layer (``veg_ext_by_layer``).
+                (("veg_ext",), _RUNS_SPARTACUS, ("values",)),
+            )
+        ),
+        _layer_use("ground", "lists:first", "height"),
+        _layer_use("smallest_step", "lists:smallest_step", "height"),
+        _layer_use("top", "layer_kernels:top", height="height", layers="nlayer"),
+        _layer_use("lowest.building_frac", "lists:lowest", "building_frac"),
+        _layer_use("highest.building_frac", "lists:highest", "building_frac"),
+        _layer_use("largest_step.building_frac", "lists:largest_step", "building_frac"),
+        _layer_use("lowest.veg_frac", "lists:lowest", "veg_frac"),
+        _layer_use(
+            "fullest_layer",
+            "layer_kernels:fullest_layer",
+            buildings="building_frac",
+            vegetation="veg_frac",
+        ),
+        _layer_use(
+            "vegetation_at_ground",
+            "layer_kernels:vegetation_at_ground",
+            vegetation="veg_frac",
+        ),
+        *(
+            _layer_use(
+                f"smallest.{kind}_scale",
+                "layer_kernels:smallest_scale",
+                fraction=f"{kind}_frac",
+                scale=f"{kind}_scale",
+            )
+            for kind in ("building", "veg")
+        ),
+        ValueUse(
+            "@above_trees.{each}",
+            {
+                "height": ".height",
+                "values": ".{each}",
+                "evergreen": _LAND_COVER + "evetr.height_evergreen_tree",
+                "deciduous": _LAND_COVER + "dectr.height_deciduous_tree",
+            },
+            optional=("evergreen", "deciduous"),
+            by="layer_kernels:vegetation_above_trees",
+            each=("veg_frac", "veg_scale"),
+            when=_RUNS_SPARTACUS,
+        ),
+        _layer_use(
+            "vegetation_top",
+            "layer_kernels:vegetation_top",
+            height="height",
+            vegetation="veg_frac",
+        ),
+        _layer_use(
+            "mean_building_height",
+            "layer_kernels:mean_building_height",
+            when=_READS_LAYERS,
+            height="height",
+            fraction="building_frac",
+        ),
+        ValueUse(
+            "@roof_direct_albedo",
+            {
+                "fraction": ".building_frac",
+                "albedo": ".roofs.*.alb",
+                "factor": ".roofs.*.roof_albedo_dir_mult_fact",
+            },
+            by="layer_kernels:highest_roof_albedo",
+            when=read_when([_SPARTACUS, _DIRECT_ALBEDO]),
+        ),
+        *(
+            ValueUse(
+                f"@unused_building_{field}",
+                {
+                    "building": f"sites.*.properties.land_cover.bldgs.{field}",
+                    "roofs": f".roofs.*.{field}",
+                    "walls": f".walls.*.{field}",
+                    "height": ".height",
+                    "fraction": ".building_frac",
+                    "scale": ".building_scale",
+                },
+                by="layer_kernels:unused_building_water",
+                when=_FACET_HYDROLOGY,
+                # A layer without its own value takes that of the building.
+                given=("building", "roofs", "walls"),
+            )
+            for field in ("state_limit", "wet_threshold")
+        ),
+    )
+    expects: ClassVar[tuple[Expect, ...]] = (
+        *(
+            Expect(
+                f"@count.{field}",
+                "=",
+                "@boundaries" if field == "height" else ".nlayer",
+                names=f".{field}",
+                check="vertical_layer_dimensions",
+            )
+            for field in (
+                *("height", "building_frac", "building_scale"),
+                *_VEGETATION,
+                *("roofs", "walls"),
+            )
+        ),
+        *(
+            Expect(value, op, limit, names=names, check="vertical_layer_dimensions")
+            for value, op, limit, names in (
+                ("@lowest.building_frac", ">=", 0.0, ".building_frac"),
+                ("@highest.building_frac", "<=", 1.0, ".building_frac"),
+                # Buildings do not widen with height.
+                ("@largest_step.building_frac", "<=", 0.0, ".building_frac"),
+            )
+        ),
+        *(
+            Expect(value, op, limit, names=names, check="spartacus_geometry")
+            for value, op, limit, names in (
+                ("@ground", "=", 0.0, ".height"),
+                ("@smallest_step", ">", 0.0, ".height"),
+                ("@lowest.veg_frac", ">=", 0.0, ".veg_frac"),
+                ("@vegetation_at_ground", ">", 1e-6, ".veg_frac"),
+                ("@smallest.building_scale", ">", 0.0, ".building_scale"),
+                ("@smallest.veg_scale", ">", 0.0, ".veg_scale"),
+            )
+        ),
+        Expect(
+            "@fullest_layer",
+            "<=",
+            1.0,
+            names=".veg_frac",
+            tolerance=1e-6,
+            check="spartacus_geometry",
+        ),
+        *(
+            Expect(
+                f"@above_trees.{field}",
+                "<=",
+                1e-6,
+                names=f".{field}",
+                check="spartacus_geometry",
+            )
+            for field in ("veg_frac", "veg_scale")
+        ),
+        *(
+            Expect(
+                f"@unused_building_{field}",
+                "<=",
+                1e-6,
+                names=f"sites.*.properties.land_cover.bldgs.{field}",
+                warns=True,
+                check="building_facet_water_agree",
+            )
+            for field in ("state_limit", "wet_threshold")
+        ),
+        Expect(
+            "@roof_direct_albedo",
+            "<=",
+            1.0,
+            names=".roofs",
+            check="spartacus_direct_albedo",
+        ),
     )
 
     _VL_INT_FIELDS: ClassVar[tuple[str, ...]] = ("nlayer", "ndepth")

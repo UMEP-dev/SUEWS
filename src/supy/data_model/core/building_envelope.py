@@ -8,10 +8,11 @@ other routes do not read it yet.
 """
 
 from math import isfinite
-from typing import Annotated, Any, Optional
+from typing import Annotated, Any, ClassVar, Optional
 
 from pydantic import ConfigDict, Field, field_validator
 
+from .expectation import Expect
 from .provides_to import goes_into, nothing, replacing
 from .read_when import (
     NET_RADIATION,
@@ -21,6 +22,7 @@ from .read_when import (
     is_in,
     land_cover_sfr,
     never,
+    not_in,
     read_when,
 )
 from .type import (
@@ -30,6 +32,7 @@ from .type import (
     RefValue,
     reject_bool_input,
 )
+from .value_use import Each, ValueUse
 
 
 class EnvelopeMaterial(DataModelBase):
@@ -159,6 +162,61 @@ def _element_by_height() -> list[dict[str, Any]]:
 ElementLayers = Annotated[list[EnvelopeLayer], Field(min_length=1)]
 
 
+_ARCHETYPE = "sites.*.properties.building_archetype"
+_BLDGS = "sites.*.properties.land_cover.bldgs.thermal_layers"
+#: Condition: EHC solves the building as one slab.
+_ONE_SLAB = [
+    is_in(STORAGE_HEAT, "ehc"),
+    not_in(NET_RADIATION, *SPARTACUS_NET_RADIATION),
+    gt(land_cover_sfr("bldgs"), 0.0),
+]
+#: Where the layers of an element stand below it.
+_ELEMENTS = {
+    "wall": ".*",
+    "roof": ".*",
+    "window": ".*",
+    "ground_floor": ".*",
+    "wall_by_height": ".*.*",
+    "roof_by_height": ".*.*",
+}
+_BY_HEIGHT = ("wall_by_height", "roof_by_height")
+#: The list of ``vertical_layers`` that an element describes.
+_FACETS = {"wall": "walls", "roof": "roofs"}
+_NUMBERS = ("thickness", "conductivity", "density", "specific_heat_capacity")
+_MATERIAL = ("dz", "k", "rho_cp")
+_SLAB = {
+    "wall": Each(".wall.*.{each}", _NUMBERS),
+    "roof": Each(".roof.*.{each}", _NUMBERS),
+    "wall_area": f"{_ARCHETYPE}.area_wall_external",
+    "footprint": f"{_ARCHETYPE}.area_footprint",
+}
+
+
+def _facet_uses(element: str) -> tuple[ValueUse, ValueUse]:
+    """Return the layers EHC makes of *element*, held against those in its facets."""
+    facets = f"sites.*.properties.vertical_layers.{_FACETS[element]}.*.thermal_layers"
+    layers = {
+        "layers": Each(f".{element}.*.{{each}}", _NUMBERS),
+        "by_height": Each(f".{element}_by_height.*.*.{{each}}", _NUMBERS),
+    }
+    return (
+        ValueUse(
+            f"@facet_layers.{element}",
+            layers,
+            by="envelope_kernels:facet_layers",
+            when=_by_height_read(),
+            replaces=tuple(f"{facets}.{name}" for name in _MATERIAL),
+        ),
+        ValueUse(
+            f"@facet_difference.{element}",
+            {**layers, "given": Each(f"{facets}.{{each}}", _MATERIAL)},
+            by="envelope_kernels:facet_layer_difference",
+            when=_by_height_read(),
+            optional=("given",),
+        ),
+    )
+
+
 class BuildingEnvelope(DataModelBase):
     """Materials of the building, each element given once as a list of layers.
 
@@ -170,6 +228,124 @@ class BuildingEnvelope(DataModelBase):
     # ``building_envelope_unused`` warns when a run reads none of those given.
     model_config = ConfigDict(
         title="Building Envelope", json_schema_extra={"read_when": never()}
+    )
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (
+        *(
+            ValueUse(
+                f"@insulation_layers.{element}",
+                {"marked": f".{element}{entries}.insulation"},
+                by="envelope_kernels:insulation_layers",
+            )
+            for element, entries in _ELEMENTS.items()
+        ),
+        ValueUse(
+            "@count.{each}",
+            {"values": ".{each}"},
+            by="lists:count",
+            each=_BY_HEIGHT,
+            when=_by_height_read(),
+        ),
+        *_facet_uses("wall"),
+        *_facet_uses("roof"),
+        ValueUse(
+            "@slab_layers",
+            _SLAB,
+            by="envelope_kernels:slab_layers",
+            when=read_when(_ONE_SLAB),
+            replaces=tuple(f"{_BLDGS}.{name}" for name in _MATERIAL),
+        ),
+        ValueUse(
+            "@slab_difference",
+            {**_SLAB, "given": Each(f"{_BLDGS}.{{each}}", _MATERIAL)},
+            by="envelope_kernels:slab_difference",
+            when=read_when(_ONE_SLAB),
+            optional=("given",),
+            given=("wall_area", "footprint"),
+        ),
+        # The default is the area of some building, not of this one.
+        ValueUse(
+            "@given.{each}",
+            {"wall": ".wall", "roof": ".roof", "area": f"{_ARCHETYPE}.{{each}}"},
+            by="envelope_kernels:area_beside_envelope",
+            each=("area_wall_external", "area_footprint"),
+            when=read_when(_ONE_SLAB),
+            optional=("area",),
+            given=("area",),
+        ),
+    )
+    expects: ClassVar[tuple[Expect, ...]] = (
+        *(
+            Expect(
+                f"@insulation_layers.{element}",
+                "<=",
+                1,
+                names=f".{element}",
+                check="building_envelope_layers",
+            )
+            for element in _ELEMENTS
+        ),
+        *(
+            Expect(
+                f"@count.{element}",
+                "=",
+                "sites.*.properties.vertical_layers.nlayer",
+                names=f".{element}",
+                check="building_envelope_layers",
+            )
+            for element in _BY_HEIGHT
+        ),
+        # Of numbers of absurd size no layers can be made.
+        *(
+            Expect(
+                f"@facet_layers.{element}",
+                "=",
+                5,
+                names=f".{element}",
+                check="building_envelope_layers",
+            )
+            for element in _FACETS
+        ),
+        *(
+            Expect(
+                f"@facet_difference.{element}",
+                "<=",
+                1e-6,
+                names=f"sites.*.properties.vertical_layers.{facets}",
+                warns=True,
+                check="envelope_facet_layers_agree",
+            )
+            for element, facets in _FACETS.items()
+        ),
+        Expect(
+            ".wall",
+            "given with",
+            ".roof",
+            when=read_when(_ONE_SLAB),
+            warns=True,
+            check="envelope_building_slab",
+        ),
+        *(
+            Expect(
+                f"@given.{area}",
+                ">",
+                0,
+                names=f"{_ARCHETYPE}.{area}",
+                asks=True,
+                check="envelope_building_slab",
+            )
+            for area in ("area_wall_external", "area_footprint")
+        ),
+        Expect(
+            "@slab_layers", "=", 5, names=".wall", check="envelope_building_slab"
+        ),
+        Expect(
+            "@slab_difference",
+            "<=",
+            1e-6,
+            names=_BLDGS,
+            warns=True,
+            check="envelope_building_slab",
+        ),
     )
 
     wall: Optional[ElementLayers] = Field(

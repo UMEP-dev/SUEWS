@@ -152,6 +152,25 @@ def test_a_day_is_moved_by_one_and_has_its_date():
     assert "first day of irrigation 30 April (day 120)" in sheet
 
 
+def test_both_ends_of_a_range_are_shown():
+    sheet, _ = _draft("z is between 10 and 90", {"z": 5}, passes=[{"z": 40}])
+    said = {re.search(r"(\S+) m$", case)[1]: r for case, r in _cases(sheet).items()}
+    assert {said[z] for z in ("10", "90")} == {"fine"}
+    assert {said[z] for z in ("9.9", "90.1", "5")} == {"**warned**"}
+    assert "is between 10 and 90, both included." in sheet
+
+
+def test_example_on_the_second_value_of_a_rule_is_shown():
+    used = {"irrigation.daywat.monday": 1}
+    days = [(100, 243), (152, 300)]
+    sheet, _ = _draft(
+        "each of irrigation.ie_start, irrigation.ie_end is between 121 and 273",
+        [used | {"irrigation.ie_start": a, "irrigation.ie_end": b} for a, b in days],
+        passes=[used | {"irrigation.ie_start": 121, "irrigation.ie_end": 273}],
+    )
+    assert any("(day 300)" in case for case in _cases(sheet))
+
+
 def test_limits_of_the_value_itself_are_a_result_and_the_rule_is_not_needed():
     sheet, lacking = _draft(
         "land_cover.bldgs.bldgh >= 0", {"land_cover.bldgs.bldgh": -1}
@@ -334,6 +353,8 @@ def test_a_rule_can_name_these_calculated_values(name):
         ("land_cover.bldgs.bldgh >= 0", -1, True),
         ("land_cover.bldgs.bldgh <= 1000", 1001, True),
         ("0 <= land_cover.bldgs.bldgh", -1, True),
+        ("land_cover.bldgs.bldgh is between 0 and 1000", -1, True),
+        ("land_cover.bldgs.bldgh is not between 5 and 6", 5, False),
         ("land_cover.bldgs.bldgh > 0", 0, False),
         ("land_cover.bldgs.bldgh <= 999", 1000, False),
         ("land_cover.bldgs.bldgh < z", 50, False),

@@ -18,7 +18,7 @@ import math
 import re
 from typing import TYPE_CHECKING, Any, Literal
 
-from ..core.rule import Comparison
+from ..core.rule import Between, Comparison, NotBetween
 from .plain_words import (
     fails_condition,
     is_day,
@@ -236,7 +236,8 @@ def _limits(bound: BoundRule) -> Iterator[_Limit]:
         return
     fields = compile_activation_graph().value_fields
     for test in (condition, *bound.stated.when_compared):
-        if test.entries or not (test.allowed_sides or test.kind is ast.Eq):
+        of_one_field = test.allowed_sides or test.kind in {ast.Eq, Between, NotBetween}
+        if test.entries or not of_one_field:
             continue
         for side, other in ((test.left, test.right), (test.right, test.left)):
             name = ast.unparse(side)
@@ -246,7 +247,8 @@ def _limits(bound: BoundRule) -> Iterator[_Limit]:
             within = {ast.unparse(n) for n in ast.walk(other)}
             # Of the parts of ``when`` those on a value that the condition judges.
             if name not in within and (test is condition or name in condition.names):
-                yield _Limit(bound, test, name, other)
+                ends = other.elts if isinstance(other, ast.Tuple) else [other]
+                yield from (_Limit(bound, test, name, end) for end in ends)
                 break
 
 
@@ -310,8 +312,10 @@ def try_cases(
     needs: list[tuple[Any, ...]] = []  # The condition itself.
     edges: list[tuple[Any, ...]] = []  # Where ``when`` limits the same value.
     more: list[tuple[Any, ...]] = []  # The same for the next value of a rule.
+    following: set[int] = set()
     for name, parts in bounds.items():
         first = _main_parts(name, parts, drafted)
+        following |= {*map(id, first[1:])}
         for number, bound in enumerate(first[:_MOST_PARTS]):
             wanted = _next_to_limits(name, bound, bounds, rules, drafted, cases)
             for need in wanted:
@@ -330,12 +334,19 @@ def try_cases(
                 case.covers.add(("off for another reason",))
     examples = [("example", side) for side in ("fails", "passes")]
     for side in ("fails", "passes"):
-        for case in drafted:
-            if side in case.wanted.values():  # The first stands for the form's own.
-                case.covers.add(("example", side))
-                break
-    shown: list[Case] = []
+        own = [case for case in drafted if side in case.wanted.values()]
+        # One is enough: that on a value whose limits are not shown, else the first.
+        own.sort(key=lambda c: following.isdisjoint(map(id, c.report.failed)))
+        for case in own[:1]:
+            case.covers.add(("example", side))
     order = [*needs, ("off for another reason",), ("off",), *edges, *examples, *more]
+    shown = _fewest(cases, order)
+    return Tried(shown, [case for case in drafted if case not in shown], lacking)
+
+
+def _fewest(cases: Sequence[Case], order: Sequence[tuple[Any, ...]]) -> list[Case]:
+    """Return few cases that show as much of *order* as there is room for."""
+    shown: list[Case] = []
     for need in order:
         covered = set().union(*(case.covers for case in shown))
         able = [case for case in cases if need in case.covers]
@@ -345,8 +356,7 @@ def try_cases(
             max(able, key=lambda c: len(c.covers.intersection(order) - covered))
         )
     place = {"**": 1, "st": 1, "no": 2}
-    shown.sort(key=lambda case: place.get(case.result[:2], 0))
-    return Tried(shown, [case for case in drafted if case not in shown], lacking)
+    return sorted(shown, key=lambda case: place.get(case.result[:2], 0))
 
 
 def _of_draft(

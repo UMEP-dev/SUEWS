@@ -31,7 +31,7 @@ from string import Formatter
 from types import MappingProxyType
 from typing import Any, Literal
 
-__all__ = ["Comparison", "Rule"]
+__all__ = ["Between", "Comparison", "NotBetween", "Rule"]
 
 #: How far apart two equal numbers may be. Fractions typed with a few digits do not
 #: add up to exactly 1; the engine allows the same difference (gh#3524), and the
@@ -43,6 +43,14 @@ def _equal(left: float, right: float) -> bool:
     return abs(left - right) <= _ROUNDING * max(1.0, abs(left), abs(right))
 
 
+class Between(ast.cmpop):
+    """``x is between 1 and 2``, both numbers included; Python has no sign for it."""
+
+
+class NotBetween(ast.cmpop):
+    """``x is not between 1 and 2``: neither of the two numbers will do."""
+
+
 _COMPARE: Mapping[type, Callable[[float, float], bool]] = MappingProxyType({
     ast.Lt: operator.lt,
     ast.LtE: operator.le,
@@ -50,15 +58,22 @@ _COMPARE: Mapping[type, Callable[[float, float], bool]] = MappingProxyType({
     ast.GtE: operator.ge,
     ast.Eq: _equal,
     ast.In: lambda value, numbers: any(_equal(value, number) for number in numbers),
+    Between: lambda value, ends: ends[0] <= value <= ends[1],
+    NotBetween: lambda value, ends: not ends[0] <= value <= ends[1],
 })
 #: ``x is one of 1, 2``, or ``x is 1``. Names of methods are read by ``Choice``.
 _NUMBER = r"-?\d+(?:\.\d+)?"
 _ONE_OF = re.compile(rf"(.+?) is (?:one of )?({_NUMBER}(?:, {_NUMBER})*)")
+_ENDS = rf"is (?:not )?between {_NUMBER} and {_NUMBER}"
+_BETWEEN = re.compile(rf"(.+?) is (not )?between ({_NUMBER}) and ({_NUMBER})")
+#: Between the parts of ``when``, but not between the two numbers of ``_ENDS``.
+_AND = re.compile(rf" and (?!{_NUMBER}(?: and |$))")
 #: One value, as a condition names it: ``z``, ``height[i]`` or ``walls[i].alb``.
 _VALUE = r"[A-Za-z_][\w.]*(?:\[[^\]]*\][\w.]*)?"
 #: ``each of a, b >= 0``: one comparison for each of several values.
 _EACH_OF = re.compile(
-    rf"each of ({_VALUE}(?:, {_VALUE})+) (<=|>=|<|>|==) ({_VALUE}|{_NUMBER})"
+    rf"each of ({_VALUE}(?:, {_VALUE})+) "
+    rf"((?:<=|>=|<|>|==) (?:{_VALUE}|{_NUMBER})|{_ENDS})"
 )
 #: Stands for each surface in turn, as in ``land_cover.surface.sfr``.
 _SURFACE = re.compile(r"(?<=\.)surface(?=\.)")
@@ -186,6 +201,17 @@ class Comparison:
         ValueError
             For anything but one comparison of values, numbers, sums and products.
         """
+        if between := _BETWEEN.fullmatch(text):
+            low, high = float(between[3]), float(between[4])
+            if low >= high:
+                raise ValueError(f"{text!r}: the lower number comes first")
+            held = cls.read(f"{between[1]} is one of {between[3]}, {between[4]}")
+            return replace(held, kind=NotBetween if between[2] else Between)
+        if re.search(r"\bbetween\b", text):
+            raise ValueError(
+                f"{text!r}: say 'x is between 1 and 2' or 'x is not between 1 and 2', "
+                "with two numbers, which are both included"
+            )
         if one_of := _ONE_OF.fullmatch(text):
             text = f"{one_of[1]} in ({one_of[2]},)"
         elif re.search(r"\bin\b", text):
@@ -200,9 +226,8 @@ class Comparison:
             or type(tree.ops[0]) not in _COMPARE
         ):
             raise ValueError(
-                f"{text!r} is not one comparison with <, <=, >, >=, == or 'is one "
-                "of'; two "
-                "conditions that both have to hold are two rules"
+                f"{text!r} is not one comparison with <, <=, >, >=, ==, 'is one "
+                "of' or 'is between'; two conditions that both have to hold are two rules"
             )
         found = cls(tree.left, tree.comparators[0], type(tree.ops[0]))
         if not found.names:
@@ -359,8 +384,7 @@ class EachOf:
     """One comparison for each of several values, as in ``each of a, b >= 0``."""
 
     values: tuple[str, ...]
-    sign: str
-    other: str
+    asked: str
 
     @classmethod
     def read(cls, text: str) -> EachOf | None:
@@ -371,16 +395,16 @@ class EachOf:
         if found is None:
             raise ValueError(
                 f"{text!r}: say 'each of a, b, c', then <, <=, >, >= or ==, and one "
-                "number or one other value"
+                "number or one other value, or 'is between 1 and 2'"
             )
         values = tuple(found[1].split(", "))
         if len(set(values)) < len(values):
             raise ValueError(f"{text!r} names a value twice")
-        return cls(values, found[2], found[3])
+        return cls(values, found[2])
 
     def conditions(self) -> dict[str, str]:
         """Return the condition on each value, by the value as it is written."""
-        return {value: f"{value} {self.sign} {self.other}" for value in self.values}
+        return {value: f"{value} {self.asked}" for value in self.values}
 
     @property
     def names(self) -> tuple[str, ...]:
@@ -434,6 +458,8 @@ class Rule:
         stands for each step of the working day and of the holiday, as in
         ``stebbs.profile_appliance[i] >= 0``. Where only some
         numbers will do, they are listed: ``type_traffic_rate is one of 1, 2``.
+        ``x is between 1 and 2`` and ``x is not between 1 and 2`` hold a value against
+        a range, of which both numbers are part.
 
         A choice names an option of ``model.physics``, spelt as in the file, and what
         a file may give for it: ``storage_heat is one of ehc, stebbs``, or ``net_radiation is spartacus``.
@@ -605,7 +631,7 @@ class Rule:
 
     @cached_property
     def _when(self) -> tuple[Comparison | Choice | Given, ...]:
-        return tuple(map(_read, self.when.split(" and "))) if self.when else ()
+        return tuple(map(_read, _AND.split(self.when))) if self.when else ()
 
     @property
     def choice(self) -> Choice | None:

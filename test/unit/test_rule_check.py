@@ -627,10 +627,29 @@ def test_a_value_can_be_one_of_some_numbers(monkeypatch):
         ("a is one of 1, -3", {0: False}),
         ("a is 2.5", {0: True}),
         ("b[i] is one of 1, 2", {0: True, 1: False}),
+        ("a is between 2.5 and 3", {0: True}),
+        ("a is between -1 and 2.5", {0: True}),
+        ("a is between 2.6 and 3", {0: False}),
+        ("a is not between 2.5 and 3", {0: False}),
+        ("b[i] is not between 2 and 7", {0: True, 1: False}),
     ],
 )
-def test_listed_numbers(condition, judged):
+def test_listed_numbers_and_ranges(condition, judged):
     assert Comparison.read(condition).judged({"a": 2.5, "b": (1, 7)}) == judged
+
+
+def test_range_stands_among_the_parts_of_when_and_for_each_of_several_values():
+    days = "irrigation.ie_start, irrigation.ie_end"
+    (start, end) = _bound(
+        f"each of {days} is not between 91 and 304",
+        "z is between 1 and 90 and lat <= -23.5 and water_use is modelled",
+    )
+    assert len(start.stated.when_compared) == 2
+    used = {"irrigation.daywat.monday": 1, "z": 90, "lat": -37.8}
+    for first, last, flagged in ((90, 305, 0), (91, 60, 1), (320, 304, 1)):
+        given = used | {"irrigation.ie_start": first, "irrigation.ie_end": last}
+        report = check_config(example(given), (start, end))
+        assert len(report.findings) == flagged
 
 
 def test_snow_is_the_method_and_also_the_block_of_its_values(monkeypatch):

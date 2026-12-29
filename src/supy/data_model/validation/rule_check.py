@@ -53,6 +53,7 @@ from ..core.physics_written import (
 )
 from ..core.profile import _DAYS
 from ..core.read_when import IRRIGATION_WEEKDAYS, NON_WATER_SURFACES, is_in, read_when
+from ..core.rule import Between
 from ..rules import RULES
 from .catalogue.graph_findings import _of_field, _short
 from .expectations import _needed, _rests_on, _UsableValues
@@ -1781,7 +1782,8 @@ def own_limits(rule: BoundRule) -> str:
         any(isinstance(n, ast.Name) for n in ast.walk(s))
         for s in (test.left, test.right)
     ]
-    if len(test.names) != 1 or all(named) or not test.allowed_sides:
+    in_one_piece = test.allowed_sides or test.kind is Between
+    if len(test.names) != 1 or all(named) or not in_one_piece:
         return ""  # Several values, or not one value against one highest or lowest.
     node = compile_activation_graph().nodes.get(rule.reads[test.names[0]])
     bounds = _bounds(node.owner.model_fields[node.name]) if node else {}

@@ -23,7 +23,7 @@ from ..core.physics_families import public_model_physics_key
 from ..core.physics_written import describe_options, readable_forms
 from ..core.profile import _DAYS
 from ..core.read_when import IRRIGATION_WEEKDAYS
-from ..core.rule import Choice, Comparison, Given
+from ..core.rule import Between, Choice, Comparison, Given, NotBetween
 from .read_conditions import compile_activation_graph
 from .rule_check import _name_in_rules, in_short, ways_of
 
@@ -106,6 +106,8 @@ _SIGNS = {
     ast.Gt: ("is above", "is at most"),
     ast.Eq: ("is equal to", "is not equal to"),
     ast.In: ("is one of", "is none of"),
+    Between: ("is between", "is not between"),
+    NotBetween: ("is not between", "is between"),
 }
 _OF_TIMES = {
     ast.LtE: ("is not after", "is after"),
@@ -322,6 +324,8 @@ def _comparison(
         _side(node, bound, own, day=day, layer=layer)
         for node in (test.left, test.right)
     )
+    if test.kind in {Between, NotBetween}:
+        right = f"{right.replace(' or ', ' and ')}, both included"
     return f"{left} {word} {right}{_each_layer(test, bound)}"
 
 

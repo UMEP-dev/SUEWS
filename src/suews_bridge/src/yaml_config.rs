@@ -351,10 +351,31 @@ fn require_value<'a>(root: &'a Value, path: &[&str], at: &str) -> Result<&'a Val
         .ok_or_else(missing)
 }
 
+// The YAML readers return plain strings. Keep the failing field separately
+// during a synchronous preflight, scoped to that call and its thread.
+thread_local! {
+    static PREFLIGHT_FIELD: std::cell::Cell<Option<String>> = const { std::cell::Cell::new(None) };
+}
+
+pub(crate) fn load_preflight_config(input: &str) -> Result<RunConfig, (String, Option<String>)> {
+    let previous = PREFLIGHT_FIELD.replace(Some(String::new()));
+    let result = load_run_config_from_str(input);
+    let field = PREFLIGHT_FIELD.replace(previous).filter(|s| !s.is_empty());
+    result.map_err(|message| (message, field))
+}
+
 /// The required form of `read_finite_numeric`: a finite number at `path`.
 /// Missing, null, non-numeric, NaN and infinite values are errors naming the
 /// YAML path. The RefValue form is unwrapped once only.
 fn require_numeric(root: &Value, path: &[&str], at: &str) -> Result<f64, String> {
+    read_required_number(root, path, at).inspect_err(|_| {
+        if PREFLIGHT_FIELD.take().is_some() {
+            PREFLIGHT_FIELD.set(Some(yaml_path_display(at, path)));
+        }
+    })
+}
+
+fn read_required_number(root: &Value, path: &[&str], at: &str) -> Result<f64, String> {
     match require_value(root, path, at)? {
         Value::Number(n) => match n.as_f64() {
             Some(v) if v.is_finite() => Ok(v),

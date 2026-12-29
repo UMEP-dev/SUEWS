@@ -3,6 +3,11 @@ use thiserror::Error;
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum BridgeError {
+    #[error("{source}")]
+    PreflightConfig {
+        source: Box<BridgeError>,
+        field: Option<String>,
+    },
     #[error("invalid timestep: dt must be positive")]
     BadDt,
     #[error("invalid time: dt_since_start must be non-negative")]

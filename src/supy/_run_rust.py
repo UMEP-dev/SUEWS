@@ -1398,7 +1398,9 @@ def _check_chunk_grid_ids(
 
 
 class CheckpointExportError(ValueError):
-    """The configuration could not be exported for checkpoint preflight."""
+    """Preflight could not export the configuration or load it in the engine."""
+
+    yaml_path: str | None = None
 
 
 def validate_checkpoint_preflight(config: SUEWSConfig, checkpoint: Any) -> None:
@@ -1419,8 +1421,18 @@ def validate_checkpoint_preflight(config: SUEWSConfig, checkpoint: Any) -> None:
         raise RuntimeError(
             "Compiled Rust bridge is missing validate_checkpoint_preflight; rebuild supy."
         )
-    for grid_id, config_json in zip(list_gridiv, list_config_jsons):
-        preflight_fn(config_json, checkpoint.grid_states[grid_id])
+    # Older extensions cannot distinguish the two steps. Preserve their refusal.
+    config_error = getattr(rust_module, "PreflightConfigError", ())
+    for index, (grid_id, config_json) in enumerate(zip(list_gridiv, list_config_jsons)):
+        try:
+            preflight_fn(config_json, checkpoint.grid_states[grid_id])
+        except config_error as exc:
+            error = CheckpointExportError(str(exc))
+            field = exc.field
+            if field and field.startswith("sites["):
+                field = f"sites[{index}]" + field.partition("]")[2]
+            error.yaml_path = field
+            raise error from exc
 
 
 def _iter_suews_rust_chunks(

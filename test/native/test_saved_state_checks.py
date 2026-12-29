@@ -1265,6 +1265,114 @@ def _config_errors(report):
     ]
 
 
+def test_native_preflight_distinguishes_configuration_and_state(sample_state):
+    bridge = import_module("supy.suews_bridge")
+    runner = import_module("supy._run_rust")
+    config = SUEWSConfig.from_dict(_config({}))
+    _, (document,) = runner._grid_config_jsons(config)
+    preflight = bridge.validate_checkpoint_preflight
+    preflight(document, sample_state.grid_states[1])
+    with pytest.raises(RuntimeError) as state_error:
+        preflight(document, "{}")
+    assert type(state_error.value) is RuntimeError
+
+    bad = json.loads(document)
+    bad["sites"][0]["properties"]["land_cover"]["paved"]["soil_depth"] = None
+    with pytest.raises(bridge.PreflightConfigError) as error:
+        preflight(json.dumps(bad), "{}")
+    assert isinstance(error.value, RuntimeError)
+    assert error.value.field == "sites[gridiv=1].properties.land_cover.paved.soil_depth"
+    assert str(error.value) == (
+        f"simulation failed (code -1): `{error.value.field}` is null; it must be a number"
+    )
+    with pytest.raises(bridge.PreflightConfigError) as malformed:
+        preflight("[", "{}")
+    assert malformed.value.field is None
+
+
+@pytest.mark.parametrize("forcing", ["off", "on"])
+@pytest.mark.parametrize("index", [0, 1])
+def test_native_config_error_in_file(sample_state, tmp_path, forcing, index):
+    data = _config({COVER + "paved.soil_depth": math.nan}, *([{}] * index))
+    state = _state(sample_state, *([{}] * index), BOTH)
+    path = tmp_path / "restart.yml"
+    if forcing == "on":
+        report = _forced_report(tmp_path, data, state)
+    else:
+        path.write_text(yaml.safe_dump(data), encoding="utf-8")
+        report = _report(path, state)
+    _assert_export_block(report, index)
+    assert _config_errors(report) == [
+        ("invalid_field_value", f"sites[0].{COVER}paved.soil_depth")
+    ]
+
+
+@pytest.mark.parametrize("field", ["soil_depth", "alb_id"])
+def test_native_config_error_live(sample_state, field):
+    sim = SUEWSSimulation.from_checkpoint(_config({}), _state(sample_state, BOTH))
+    sim.update_forcing(FORCING)
+    site = sim.config.sites[0]
+    if field == "soil_depth":
+        site.properties.land_cover.paved.soil_depth.value = math.nan
+    else:
+        site.initial_states.grass.alb_id = None
+    report = sim.check_readiness(
+        start_date="2012-01-02 01:05:00", end_date="2012-01-02 02:00:00"
+    )
+    _assert_export_block(report, 0)
+    if field == "soil_depth":
+        assert _config_errors(report) == [
+            ("invalid_field_value", f"sites[0].{COVER}paved.soil_depth")
+        ]
+    else:
+        assert _config_errors(report) == [("pydantic_model", None)]
+        assert any("grass.alb_id` is missing" in i.message for i in report.errors)
+
+
+def test_run_preserves_native_config_refusal(sample_state):
+    sim = SUEWSSimulation.from_checkpoint(_config({}), _state(sample_state, BOTH))
+    sim.update_forcing(FORCING)
+    sim.config.sites[0].initial_states.grass.alb_id = None
+    with pytest.raises(RuntimeError) as exc:
+        sim.run(start_date="2012-01-02 01:05:00", end_date="2012-01-02 02:00:00")
+    assert str(exc.value) == (
+        "grid 1: simulation failed (code -1): "
+        "`sites[gridiv=1].initial_states.grass.alb_id` is missing; "
+        "the bridge does not fill in a value, give it in the YAML"
+    )
+
+
+@pytest.mark.parametrize("other_error", [False, True])
+def test_native_fraction_refusal_preserves_message(sample_state, other_error):
+    # Rounding places this sum on opposite sides of the two tolerance checks.
+    second = {COVER + "paved.soil_depth": math.nan} if other_error else {}
+    data = _config({COVER + "paved.sfr": 0.4301}, second)
+    report = _report(data, _state(sample_state, {}, BOTH))
+    _assert_export_block(report, 1)
+    expected = [("pydantic_model", None)]
+    if other_error:
+        expected.append(("invalid_field_value", f"sites[1].{COVER}paved.soil_depth"))
+    assert sorted(_config_errors(report)) == sorted(expected)
+    assert any("sum to 1.000100" in i.message for i in report.errors)
+
+
+def test_native_layer_check_waits_for_accepted_configuration(sample_state):
+    data = _config({
+        "properties.vertical_layers.nlayer": 2,
+        COVER + "paved.sfr": 0.4301,
+    })
+    state = _state(sample_state, BOTH)
+    _assert_export_block(_report(data, state), 0)
+    data["sites"][0]["properties"]["land_cover"]["paved"]["sfr"]["value"] = 0.43
+    report = _report(data, state)
+    _assert_upstream_block(report, "saved_state_values")
+    assert not any(i.rule_id == "saved_state_values" for i in report.issues)
+    assert any(
+        i.rule_id == "restart_readiness" and "nlayer" in i.message
+        for i in report.errors
+    )
+
+
 @pytest.mark.parametrize("forcing", ["off", "on"])
 @pytest.mark.parametrize("index", [0, 1])
 @pytest.mark.parametrize(

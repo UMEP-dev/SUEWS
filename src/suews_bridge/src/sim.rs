@@ -1162,7 +1162,13 @@ pub fn validate_checkpoint_for_config(
     config_yaml: &str,
     state_json: &str,
 ) -> Result<(), BridgeError> {
-    let mut run_cfg = load_run_config_from_str(config_yaml).map_err(simulation_error)?;
+    let mut run_cfg =
+        crate::yaml_config::load_preflight_config(config_yaml).map_err(|(err, field)| {
+            BridgeError::PreflightConfig {
+                source: Box::new(simulation_error(err)),
+                field,
+            }
+        })?;
     apply_and_validate_checkpoint(&mut run_cfg, state_json)?;
     Ok(())
 }
@@ -1527,6 +1533,21 @@ mod tests {
     use crate::ffi;
     use crate::heat_state::{heat_state_expected_flat_len, HeatState};
     use crate::yaml_config::load_run_config_from_str;
+
+    #[test]
+    fn preflight_tags_only_configuration_load_errors() {
+        let err = super::validate_checkpoint_for_config("[", "{}").unwrap_err();
+        let original = load_run_config_from_str("[").err().unwrap();
+        assert_eq!(
+            err.to_string(),
+            super::simulation_error(original).to_string()
+        );
+        assert!(matches!(err, super::BridgeError::PreflightConfig { .. }));
+
+        let yaml = crate::yaml_config::stebbs_fixture_yaml();
+        let err = super::validate_checkpoint_for_config(yaml, "{}").unwrap_err();
+        assert!(!matches!(err, super::BridgeError::PreflightConfig { .. }));
+    }
 
     fn fixture_run_config(storage_heat_method: i32) -> crate::yaml_config::RunConfig {
         let yaml = crate::yaml_config::stebbs_fixture_yaml();

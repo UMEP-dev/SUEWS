@@ -295,9 +295,18 @@ def _run_native_checkpoint_preflight(
     return False
 
 
-def _export_issue(error: Exception) -> Issue:
-    """Report an export failure beyond the configuration checks."""
-    return Issue(
+def _export_issues(error: Exception, phases: Sequence[PhaseReport]) -> list[Issue]:
+    """Keep the native diagnostic unless the same input already has an error."""
+    path = getattr(error, "yaml_path", None)
+    if path and any(
+        issue.yaml_path == path
+        and issue.severity == SEVERITY_ERROR
+        and issue.rule_id != "saved_state_values"
+        for phase in phases
+        for issue in phase.issues
+    ):
+        return []
+    issue = Issue(
         phase="C",
         severity=SEVERITY_ERROR,
         code="value.invalid",
@@ -306,6 +315,7 @@ def _export_issue(error: Exception) -> Issue:
         verdict="needs_input",
         rule_id="pydantic_model",
     )
+    return [issue]
 
 
 def _resolve_config_model_with_error(raw_data: Any) -> tuple[Any | None, str | None]:
@@ -1012,7 +1022,7 @@ def evaluate_runtime_readiness_for_config(
             # An export can also fail after the engine contracts have passed.
             issues.extend(
                 _check_config_engine_contract(config_obj, config_err)
-                or [_export_issue(export_errors[0])]
+                or _export_issues(export_errors[0], phases)
             )
         elif not any(phase.has_errors for phase in phases):
             issues.extend(_check_config_engine_contract(config_obj, config_err))
@@ -1673,7 +1683,7 @@ def assess_simulation_readiness(
         runtime_records.append(rec)
 
     if export_errors and not engine_failed:
-        runtime_issues.append(_export_issue(export_errors[0]))
+        runtime_issues.extend(_export_issues(export_errors[0], report.phases))
     phases = _merge_runtime_phase_records(
         list(report.phases),
         runtime_issues,

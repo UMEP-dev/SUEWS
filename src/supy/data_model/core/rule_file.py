@@ -14,9 +14,9 @@ A file holds a list of rules, each a block of fixed entries and nothing else::
       fails:
       - {z0m_in: 9, zdm_in: 8}
 
-``issue`` and ``sheet`` say where the rule was confirmed; ``core.rule`` describes the
-other entries. Such a file is data: it cannot hold code, and whatever else stands in
-it is refused rather than passed over.
+``when``, ``yardstick`` and ``skips`` may be added. ``issue`` and ``sheet`` say where
+the rule was confirmed; ``core.rule`` describes the other entries. Such a file is data:
+it cannot hold code, and whatever else stands in it is refused rather than passed over.
 """
 
 from __future__ import annotations
@@ -39,8 +39,8 @@ _TEXTS = ("name", "condition", "when", "message", "gives", "source")
 _NUMBERS = ("issue", "sheet")
 _EXAMPLES = ("passes", "fails", "skips")
 #: Every entry that a block may have, in the order in which it is written.
-ENTRIES = ("name", *_NUMBERS, *_TEXTS[1:], *_EXAMPLES)
-_OPTIONAL = {*_NUMBERS, "when", "skips"}
+ENTRIES = ("name", *_NUMBERS, *_TEXTS[1:3], "yardstick", *_TEXTS[3:], *_EXAMPLES)
+_OPTIONAL = {*_NUMBERS, "when", "yardstick", "skips"}
 _WIDTH = 80
 
 
@@ -132,6 +132,9 @@ def rule_of(block: Mapping[str, Any], where: str) -> Rule:
             fits, wanted = isinstance(value, str), "a text"
         elif entry in _NUMBERS:
             fits, wanted = type(value) is int and value > 0, "a number from 1"
+        elif entry == "yardstick":
+            fits = isinstance(value, list) and all(isinstance(v, str) for v in value)
+            wanted = "a list of names"
         else:
             fits = isinstance(value, list) and all(isinstance(v, dict) for v in value)
             wanted = "a list of examples"

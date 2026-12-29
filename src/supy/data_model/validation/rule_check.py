@@ -23,6 +23,7 @@ To try one rule with its own examples, and see the report that a user gets::
 
 from __future__ import annotations
 
+import ast
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from copy import deepcopy
@@ -45,7 +46,9 @@ from ..core.physics_written import (
     WRITTEN_FORMS,
     describe_options,
     option_text,
+    readable_forms,
 )
+from ..core.profile import _DAYS
 from ..core.read_when import NON_WATER_SURFACES, is_in, read_when
 from ..rules import RULES
 from .catalogue.graph_findings import _of_field, _short
@@ -55,6 +58,7 @@ from .normalise import normalise_config
 from .read_conditions import (
     ALWAYS,
     NEVER,
+    Atom,
     Condition,
     ReadConditionError,
     _and,
@@ -63,11 +67,22 @@ from .read_conditions import (
     compile_activation_graph,
 )
 from .rules.typed_view import as_float
-from .value_uses import _OMITTED, _at, _Compiler, _label, _leaf_kind
+from .value_uses import (
+    _OMITTED,
+    Outcome,
+    _at,
+    _atom_implies,
+    _Compiler,
+    _is_blank,
+    _label,
+    _leaf_kind,
+    implies,
+)
 
 if TYPE_CHECKING:
     from ..core.rule import Choice, Rule
-    from .read_conditions import ActivationGraph, Atom
+    from .expectations import BoundExpectation
+    from .read_conditions import ActivationGraph
 
 __all__ = [
     "BoundRule",
@@ -77,8 +92,10 @@ __all__ = [
     "bind_rules",
     "check_config",
     "compile_rules",
+    "counted",
     "describe_name",
     "example",
+    "narrowed_by",
     "needed_where",
     "shown_values",
     "try_examples",
@@ -89,6 +106,8 @@ _PHYSICS = "model.physics."
 _OWNER = "sites.*.properties"
 #: Stands for each surface in turn, as in ``land_cover.surface.sfr``.
 _SURFACE = "surface"
+#: How many layers a run has.
+_LAYERS = f"{_OWNER}.vertical_layers.nlayer"
 #: The values at the start of the run, which a rule names with this in front.
 _STARTING = "initial_states"
 #: Values that the user has to give although the field still has a default here. The
@@ -113,7 +132,9 @@ class BoundRule:
 
     ``reads`` holds the address of each value and method that the rule names, and
     ``condition`` when a run uses all of them and has the methods that ``when``
-    names. ``chosen`` is the test of a rule that is a choice of methods.
+    names. A yardstick has no part in it. ``chosen`` is the test of a rule that is a
+    choice of methods, and ``asked`` what ``when`` alone asks for, as far as a
+    condition can say it.
     """
 
     owner: str
@@ -121,6 +142,44 @@ class BoundRule:
     reads: Mapping[str, str]
     condition: Condition
     chosen: Condition | None = None
+    asked: Condition = ALWAYS
+
+
+@cache
+def _complete() -> Mapping[str, BoundExpectation]:
+    """Return what the data model says on how many entries a list has, by its field.
+
+    These are the lists of the vertical layers and the days of the profiles.
+    """
+    graph = compile_activation_graph()
+    return {
+        stated.names: stated
+        for stated in graph.expectations.values()
+        if stated.declared.op == "="
+        and (use := graph.uses.get(stated.judged)) is not None
+        and use.declared.by in {"lists:count", "lists:numbers"}
+        and stated.names in graph.value_fields
+    }
+
+
+def _days(address: str) -> tuple[str, ...]:
+    """Return the fields of both days of a daily profile; empty for another address."""
+    days = tuple(f"{address}.{day}" for day in _DAYS)
+    return days if all(day in _complete() for day in days) else ()
+
+
+def _steps(address: str) -> int:
+    """Return how many steps a day of a profile has; 0 for another address."""
+    return int(_complete()[_days(address)[0]].limits[0]) if _days(address) else 0
+
+
+def _behind(graph: ActivationGraph, address: str) -> frozenset[str]:
+    """Return *address* and all that its value is made from, or its length."""
+    found = set(_rests_on(graph, address)).union(_days(address))
+    limits = _complete()[address].limits if address in _complete() else ()
+    for limit in limits:
+        found |= _rests_on(graph, limit) if isinstance(limit, str) else set()
+    return frozenset(found)
 
 
 def _address(graph: ActivationGraph, name: str, where: str) -> str:
@@ -135,7 +194,7 @@ def _address(graph: ActivationGraph, name: str, where: str) -> str:
         for at in range(len(words))
     ]
     found = [a for a in results if a in graph.uses]
-    if path in graph.value_fields:
+    if path in graph.value_fields or _days(path):
         found.append(path)
     if len(found) > 1:
         raise ReadConditionError(f"{where}: {name!r} stands for {', '.join(found)}")
@@ -162,6 +221,10 @@ def _method(name: str, where: str) -> str:
         said = _as_in_file(path).removeprefix(_PHYSICS)
         raise ReadConditionError(f"{where}: the file writes {name!r} as {said!r}")
     return path
+
+
+def _is_method(rule: BoundRule, name: str) -> bool:
+    return rule.reads[name].startswith(_PHYSICS)
 
 
 def _as_in_file(path: str) -> str:
@@ -191,9 +254,23 @@ def _check_brackets(
 ) -> None:
     """Refuse a list without brackets, and brackets after a single number."""
     lists = {name for part in stated.compared for name, *_ in part.entries}
+    entries = {entry for part in stated.compared for entry in part.entries}
+    steps = {name: _steps(reads[name]) for name, moves, _ in entries if moves}
+    if len(set(steps.values())) > 1:
+        said = ", ".join(f"{name} {n or 'no'}" for name, n in sorted(steps.items()))
+        raise ReadConditionError(f"{where}: [i] needs the same steps of a day: {said}")
     for name, address in reads.items():
         if "@" in address or address.startswith(_PHYSICS):
             continue
+        if _days(address):
+            if {(m, o) for n, m, o in entries if n == name} != {(True, 0)}:
+                said = f"{name!r} is a daily profile: say {name}[i], for each step"
+                raise ReadConditionError(f"{where}: {said}")
+            continue
+        if _days(address.rpartition(".")[0]):
+            whole = name.rpartition(".")[0]
+            said = f"{name!r} is one day of a profile: say {whole}[i], for both days"
+            raise ReadConditionError(f"{where}: {said}")
         node = graph.nodes[address]
         annotation = node.owner.model_fields[node.name].annotation
         is_list = "list[" in str(annotation).lower()
@@ -257,14 +334,30 @@ def _bind_one(stated: Rule, surface: str, where: str) -> BoundRule:
             _method(name, where) if name in methods else _address(graph, meant, where)
         )
     _check_brackets(graph, stated, reads, where)
+    for name in stated.yardstick:
+        if reads[name] not in graph.value_fields or name in methods:
+            raise ReadConditionError(f"{where}: the yardstick {name!r} is no field")
     condition = ALWAYS
     for part in stated.when_chosen:
         condition = _and(condition, _chosen(compiler, part, where))
-    for address in reads.values():
+    asked = condition
+    used = [address for name, address in reads.items() if name not in stated.yardstick]
+    if all(address.startswith(_PHYSICS) for address in used) and stated.yardstick:
+        raise ReadConditionError(f"{where}: all its values are yardsticks")
+    for address in used:
         condition = _and(condition, _needed(graph, address))
     if condition == NEVER:
         raise ReadConditionError(f"{where}: no run uses all of its values")
-    return BoundRule(_OWNER, stated, reads, condition, chosen)
+    asked = _and(asked, ((*_limits_asked(stated, reads),),))
+    return BoundRule(_OWNER, stated, reads, condition, chosen, asked)
+
+
+def _limits_asked(stated: Rule, reads: Mapping[str, str]) -> Iterator[Atom]:
+    """Yield the parts of ``when`` that hold one field above or below a number."""
+    for part in stated.when_compared:
+        op = {ast.Gt: "gt", ast.Lt: "lt"}.get(part.kind)
+        if op and part.limit is not None and "@" not in reads[part.names[0]]:
+            yield Atom((reads[part.names[0]],), op, float(part.limit))
 
 
 def _named_twice(rules: Iterable[BoundRule]) -> str | None:
@@ -316,7 +409,9 @@ class Finding:
 
 def _shared_block(paths: list[str]) -> str:
     """Return the innermost block that holds all of *paths*."""
-    blocks = [path.split(".")[:-1] for path in paths]
+    # The number of a step belongs to its day: ``working_day.144``.
+    ends = [-2 if path.rpartition(".")[2].isdigit() else -1 for path in paths]
+    blocks = [path.split(".")[:end] for path, end in zip(paths, ends, strict=True)]
     same = 0
     for names in zip(*blocks, strict=False):
         if len(set(names)) > 1:
@@ -327,10 +422,15 @@ def _shared_block(paths: list[str]) -> str:
 
 @dataclass(frozen=True)
 class NotChecked:
-    """A rule that could not be judged, and the values that stand in its way."""
+    """A rule that could not be judged, and the values that stand in its way.
+
+    ``about`` names what would have been judged, where only a yardstick stands in
+    the way: the run can do without that, so it is no finding.
+    """
 
     rule: str
     needs: tuple[str, ...]
+    about: str | None = None
 
 
 @dataclass(frozen=True)
@@ -381,7 +481,16 @@ class Report:
 
     def _waiting(self) -> Iterator[str]:
         """Yield how many rules wait for the same values to be put in order."""
-        waiting = Counter(frozenset(n.needs) for n in self.not_checked)
+        for held in self.not_checked:
+            if held.about is not None:
+                names = " and ".join(_short(_as_in_file(path)) for path in held.needs)
+                yield (
+                    f"1 check on {held.about} was not made: it compares with {names}, "
+                    "which is not given or cannot be used."
+                )
+        waiting = Counter(
+            frozenset(n.needs) for n in self.not_checked if n.about is None
+        )
         for needs, count in waiting.items():
             names = sorted(_short(_as_in_file(path)) for path in needs)
             said = (
@@ -428,6 +537,8 @@ def check_config(
         values.refuse(fault.path)
     faults = [f for f in (*left_out, *judged_fields) if f.state != "held"]
     findings += _alike([_of_value(values, fault) for fault in faults], values)
+    findings += _of_lengths(values, patterns)
+    at_fault = {fault.path for fault in faults}
     names_judged: dict[str, None] = {}
     holding_back: dict[str, None] = {}
     for rule in rules:
@@ -435,13 +546,14 @@ def check_config(
         if not places:  # Nothing was judged, so nothing can be said to be in order.
             holding_back[rule.owner.partition(".*")[0]] = None
         for indices in places:
-            judged = _judge(values, rule, indices)
+            judged = _judge(values, rule, indices, at_fault)
             if isinstance(judged, NotChecked):
                 too_large = _one_part_missing(values, rule, indices, faults, findings)
                 judged = too_large or judged
             if isinstance(judged, NotChecked):
                 not_checked.append(judged)
-                holding_back.update(dict.fromkeys(judged.needs))
+                if judged.about is None:
+                    holding_back.update(dict.fromkeys(judged.needs))
             elif judged is not None:
                 names_judged[rule.stated.name] = None
             if isinstance(judged, Finding):
@@ -487,6 +599,12 @@ def _covered(graph: ActivationGraph, rules: tuple[BoundRule, ...]) -> tuple[str,
                 found[address] = None
             elif all(field.startswith(f"{rule.owner}.") for field in fields):
                 found |= dict.fromkeys(fields)
+    if not found:  # Rules on calculated values that take in more than the site.
+        return tuple(
+            f"{name} (worked out)"
+            for rule in rules
+            for name in rule.stated.comparison.names
+        )
     return _named_together(found)
 
 
@@ -540,41 +658,146 @@ def _fields_of(graph: ActivationGraph, rules: tuple[BoundRule, ...]) -> tuple[st
     for rule in rules:
         sources = {p for way in rule.condition for atom in way for p in atom.paths}
         for address in (*rule.reads.values(), *sorted(sources)):
-            found |= dict.fromkeys(sorted(_rests_on(graph, address)))
+            found |= dict.fromkeys(sorted(_behind(graph, address)))
     return tuple(path for path in found if path in graph.value_fields)
 
 
+def _of_lengths(values: _UsableValues, patterns: Iterable[str]) -> Iterator[Finding]:
+    """Yield a finding for each list that has not the entries that a run asks for.
+
+    Loading a configuration refuses such a list, too long or too short. The rules
+    are judged for the entries that are there and in use.
+    """
+    for pattern in patterns:
+        stated = _complete().get(pattern)
+        for indices in values.places(pattern) if stated else ():
+
+            def at(address: str, indices: list[str] = indices) -> str:
+                return _label(_at(address, indices).split("."))
+
+            applies, _ = values._holds(stated.condition, at(pattern).split("."))
+            counted, wanted = values.outcome(at(stated.judged)), stated.limits[0]
+            by_layer = isinstance(wanted, str)
+            wanted = values.outcome(at(wanted)).value if by_layer else wanted
+            if not applies or None in {counted.value, wanted}:
+                continue
+            if counted.value == wanted:
+                continue
+            name = _short(at(pattern))
+            said = f"{name} needs a number for each step from 1 to {wanted:g}, and no other step."
+            if by_layer:
+                layers = values.outcome(at(_LAYERS)).value
+                said = (
+                    f"{name} has {counted.value:g} entries, but {wanted:g} are needed "
+                    f"where nlayer is {layers:g}."
+                )
+            yield Finding("cannot run", (at(pattern),), said)
+
+
+def _outcome(values: _UsableValues, address: str, indices: list[str]) -> Outcome:
+    """Return the value of a name in a rule: of a list, the entries in use.
+
+    A daily profile comes as one list, the working day before the holiday, with None
+    for a step that has no number.
+    """
+
+    def outcome(path: str) -> Outcome:
+        return values.outcome(_label(_at(path, indices).split(".")))
+
+    if days := _days(address):
+        found = [outcome(day) for day in days]
+        if blocked_by := tuple(path for day in found for path in day.blocked_by):
+            return Outcome("blocked", blocked_by=blocked_by)
+        steps = range(1, _steps(address) + 1)
+        return Outcome(
+            "value", tuple(d.value.get(str(s)) for d in found for s in steps)
+        )
+    held = outcome(address)
+    stated = _complete().get(address)
+    if stated is None or held.state != "value":
+        return held
+    in_use = outcome(stated.limits[0])
+    if in_use.blocked_by:
+        return Outcome("blocked", blocked_by=in_use.blocked_by)
+    return (
+        held
+        if in_use.value is None
+        else replace(held, value=held.value[: int(in_use.value)])
+    )
+
+
 def _judge(
-    values: _UsableValues, rule: BoundRule, indices: list[str]
+    values: _UsableValues, rule: BoundRule, indices: list[str], at_fault: set[str]
 ) -> Finding | NotChecked | Literal["holds"] | None:
-    """Judge one rule at one place; None where it does not apply."""
+    """Judge one rule at one place; None where it does not apply.
+
+    *at_fault* holds the fields that have a finding of their own.
+    """
 
     def at(address: str) -> str:
         return _label(_at(address, indices).split("."))
 
     segments = _at(rule.owner, indices).split(".")
     applies, open_ = values._holds(rule.condition, segments)
-    found = {name: values.outcome(at(a)) for name, a in rule.reads.items()}
-    if applies is False or any(o.state == "off" for o in found.values()):
+    if applies is False:
         return None
-    known = {name: o.value for name, o in found.items() if not o.blocked_by}
+    found = {n: _outcome(values, a, indices) for n, a in rule.reads.items()}
+    absent = {  # The yardsticks that are not there, and have no finding of their own.
+        path: rule.reads[name]
+        for name in rule.stated.yardstick
+        if (path := at(rule.reads[name])) not in at_fault
+        and (found[name].blocked_by or _is_blank(values._walk(_parse_path(path)[0])))
+    }
+    settled = {  # What does not rest on them.
+        name: found[name]
+        for name, address in rule.reads.items()
+        if not _behind(values.graph, address).intersection(absent.values())
+    }
+    if any(outcome.state == "off" for outcome in settled.values()):
+        return None
+    known = {name: o.value for name, o in settled.items() if not o.blocked_by}
     for part in rule.stated.when_compared:
         known_all = all(name in known for name in part.names)
         if known_all and not part.for_each and not part.met(known):
             return None
     needs = (*open_, *(path for o in found.values() for path in o.blocked_by))
+    needs = tuple(path for path in needs if path not in absent)
     holds = False
     if rule.chosen is not None and not needs:
         holds, needs = values._holds(rule.chosen, segments)
-    if needs:
-        return NotChecked(rule.stated.name, tuple(dict.fromkeys(needs)))
+    if needs or absent:
+        about = None if needs else _subject(rule)
+        return NotChecked(
+            rule.stated.name, tuple(dict.fromkeys(needs or absent)), about
+        )
     judged = {} if rule.chosen is not None else rule.stated.judged(known)
     failing = tuple(at for at, met in judged.items() if not met)
     if holds or (rule.chosen is None and not failing):
         return "holds" if holds or judged else None
+    return _failure(values, rule, at, known, failing)
+
+
+def _subject(rule: BoundRule) -> str:
+    """Name the first field that a rule judges, and that is no yardstick."""
+    used = [name for name in rule.reads if name not in rule.stated.yardstick]
+    fields = (n for n in used if "@" not in rule.reads[n] and not _is_method(rule, n))
+    return next(fields, used[0])
+
+
+def _failure(
+    values: _UsableValues,
+    rule: BoundRule,
+    at: Callable[[str], str],
+    known: Mapping[str, Any],
+    failing: tuple[int, ...],
+) -> Finding:
+    """Return the finding on a rule that is not met, with the values it rests on."""
     entries = _entries_shown(rule, at, known, failing)
-    lists = {path.rpartition("[")[0] for path in entries}
-    fields = [at(a) for a in rule.reads.values() if "@" not in a and at(a) not in lists]
+    fields = [
+        at(a)
+        for name, a in rule.reads.items()
+        if "@" not in a and name not in rule.stated.lists
+    ]
     for address in (a for a in rule.reads.values() if "@" in a):
         fields += _made_from(values, at(address))
     shown = entries | {p: _written(values.outcome(p).value, p) for p in fields}
@@ -644,8 +867,16 @@ def _entries_shown(
 ) -> dict[str, str]:
     """Return the entries of lists that a rule fails for, and what they are."""
     entries = [e for part in rule.stated.compared for e in part.entries]
+
+    def place(name: str, entry: int) -> str:
+        address = rule.reads[name]
+        if not (days := _days(address)):
+            return f"{at(address)}[{entry}]"
+        day, step = divmod(entry, _steps(address))
+        return f"{at(days[day])}.{step + 1}"
+
     return {
-        f"{at(rule.reads[name])}[{offset + index * moves}]": _written(
+        place(name, offset + index * moves): _written(
             known[name][offset + index * moves]
         )
         for index in failing
@@ -696,13 +927,22 @@ def _of_value(values: _UsableValues, fault: FieldVerdict) -> Finding:
 
 
 def _wrong_entries(values: _UsableValues, fault: FieldVerdict) -> str:
-    """Name the entries of a list that are no numbers; empty where that is not it."""
+    """Name the entries of a list, or steps of a day, that are no numbers.
+
+    Empty where that is not what is wrong.
+    """
     written = _as_written(values, fault.path)
-    if not isinstance(written, (list, tuple)):
+    if isinstance(written, (list, tuple)):
+        entries = {f"[{place}]": entry for place, entry in enumerate(written)}
+    elif _days(fault.pattern.rpartition(".")[0]):
+        steps = values._walk(_parse_path(fault.path)[0])
+        steps = steps if isinstance(steps, Mapping) else {}
+        entries = {f".{step}": entry for step, entry in steps.items()}
+    else:
         return ""
     wrong = [
-        f"{_short(fault.path)}[{place}] ({entry!r})"
-        for place, entry in enumerate(written)
+        f"{_short(fault.path)}{place} ({entry!r})"
+        for place, entry in entries.items()
         if (number := as_float(entry)) is None or not math.isfinite(number)
     ]
     return f"{' and '.join(wrong)} must be a number" if wrong else ""
@@ -763,7 +1003,14 @@ def example(changes: Mapping[str, Any]) -> dict[str, Any]:
     ----------
     changes : mapping
         New values, by the names that rules use. The value of a method is written
-        as in the file: ``{"snow": "enabled", "snow.snow_albedo_max": 0.8}``.
+        as in the file: ``{"snow": "enabled", "snow.snow_albedo_max": 0.8}``. A
+        number for a daily profile, or for one of its days, stands for every step;
+        ``PROFILE.holiday.144`` is one step.
+
+    Raises
+    ------
+    ReadConditionError
+        For an unknown name, and for a whole block: its values are given one by one.
     """
     document = deepcopy(dict(_sample()))
     nodes = compile_activation_graph().nodes
@@ -772,7 +1019,9 @@ def example(changes: Mapping[str, Any]) -> dict[str, Any]:
         for path in nodes
         if path.startswith(_PHYSICS)
     }
-    for name, value in changes.items():
+    # What is given for a whole profile comes before what is given for one step.
+    for name in sorted(changes, key=lambda name: name.count(".")):
+        value = changes[name]
         *blocks, last = name.split(".")
         if name in methods:  # No value of a site has the name of a method.
             here = document["model"]["physics"]
@@ -781,13 +1030,54 @@ def example(changes: Mapping[str, Any]) -> dict[str, Any]:
             here = document["sites"][0]
             if blocks[:1] != [_STARTING]:
                 blocks.insert(0, "properties")
-            if ".".join(("sites.*", *blocks, last)) not in nodes:
+            path = ".".join(("sites.*", *blocks, last))
+            if steps := _steps_named(path):
+                _set_steps(here, steps, value, name)
+                continue
+            if path not in nodes:
                 raise ReadConditionError(f"example: there is no value {name!r}")
+            if path not in compile_activation_graph().value_fields:
+                raise ReadConditionError(
+                    f"example: {name!r} is a block; give its values one by one, "
+                    f"as {name}.NAME"
+                )
+            if isinstance(value, Mapping):
+                raise ReadConditionError(f"example: {name!r} is one value, not a block")
             given = {"value": value}
         for block in blocks:
             here = here.setdefault(block, {})
         here[last] = given
     return document
+
+
+def _steps_named(path: str) -> list[tuple[str, str]]:
+    """Return the days and steps of a profile that *path* stands for, if any."""
+    above, _, last = path.rpartition(".")
+    days, chosen = _days(path), None
+    if not days and path in _days(above):
+        days = (path,)
+    elif not days and above in _days(above.rpartition(".")[0]):
+        days, chosen = (above,), last
+    if not days:
+        return []
+    numbers = map(str, range(1, _steps(days[0].rpartition(".")[0]) + 1))
+    return [(d, n) for n in numbers for d in days if chosen in {None, n}]
+
+
+def _set_steps(
+    site: dict[str, Any], steps: list[tuple[str, str]], value: Any, name: str
+) -> None:
+    """Put *value* into steps of a daily profile."""
+    if isinstance(value, (Mapping, list)):
+        raise ReadConditionError(
+            f"example: give {name!r} one number for all its steps, and single steps "
+            "by their day and number, as PROFILE.holiday.144"
+        )
+    for day, step in steps:
+        here = site
+        for block in day.split(".")[2:]:
+            here = here.setdefault(block, {})
+        here[step] = value
 
 
 def try_examples(
@@ -871,7 +1161,102 @@ def describe_name(rule: BoundRule, name: str) -> str:
 
 def needed_where(rule: BoundRule) -> str:
     """Say which runs use all values of a rule; empty where every run does."""
-    return "; or ".join(" and ".join(map(_in_words, way)) for way in rule.condition)
+    return _ways_in_words(rule.condition)
+
+
+def _ways_in_words(condition: Condition) -> str:
+    """Write a condition out, without what another part of it says already."""
+    ways = []
+    for way in condition:
+        kept = [
+            atom
+            for place, atom in enumerate(way)
+            if not any(
+                _atom_implies(other, atom)
+                and (place > at or not _atom_implies(atom, other))
+                for at, other in enumerate(way)
+                if at != place
+            )
+        ]
+        ways.append(" and ".join(map(_in_words, kept)))
+    return "; or ".join(dict.fromkeys(ways))
+
+
+def narrowed_by(rule: BoundRule) -> list[str]:
+    """Say where a rule is not judged because of one of its values, a line for each.
+
+    A rule is judged where the run uses all its values. Where it does not use one of
+    them, but does use others, whoever wrote the rule may not have thought of it.
+    What ``when`` asks for is left out: that was meant.
+    """
+    graph = compile_activation_graph()
+    needed: dict[Condition, list[str]] = {}
+    for name, address in rule.reads.items():
+        if not _is_method(rule, name) and name not in rule.stated.yardstick:
+            needed.setdefault(_needed(graph, address), []).append(name)
+    lines = []
+    for here, names in needed.items():
+        others = [other for other in needed if not implies(other, here)]
+        if not others:
+            continue  # No other value is used in more runs than these are.
+        rest = rule.asked
+        for other in others:
+            rest = _and(rest, other)
+        why = f"because {' and '.join(names)} {'are' if names[1:] else 'is'} not used"
+        without, rest = _without(rest, here)
+        if without:
+            lines.append(f"where {without}, {why} there.")
+        if not implies(rest, here):
+            only = tuple(  # Without what holds in all of these runs.
+                tuple(a for a in way if not implies(rest, ((a,),))) for way in here
+            )
+            lines.append(f"unless {_ways_in_words(only)}, {why} otherwise.")
+    return lines
+
+
+def _without(rest: Condition, needed: Condition) -> tuple[str, Condition]:
+    """Name the choices of a method with which *needed* never holds, but *rest* may.
+
+    Returns them in words, and *rest* without them.
+    """
+    said = []
+    switches = (a for way in needed for a in way if a.domain is not None)
+    for atom in {a.paths: a for a in switches}.values():
+        never = frozenset(
+            choice
+            for choice in atom.domain
+            if (
+                one := _and(
+                    rest, ((replace(atom, op="in", operand=frozenset({choice})),),)
+                )
+            )
+            != NEVER
+            and _and(one, needed) == NEVER
+        )
+        option = atom.paths[0].rpartition(".")[2]
+        named = never.intersection(never if atom.boolean else readable_forms(option))
+        if named:
+            ways = (
+                replace(atom, op="in", operand=named),
+                replace(atom, op="not_in", operand=atom.domain - never),
+            )
+            said.append(min(map(_in_words, ways), key=len))
+        if never:
+            rest = _and(rest, ((replace(atom, op="not_in", operand=never),),))
+    return ", or where ".join(said), rest
+
+
+def counted(rule: BoundRule) -> str:
+    """Say what ``[i]`` runs over in a rule; empty where the rule has none."""
+    comparison = rule.stated.comparison
+    if comparison is None or not comparison.for_each:
+        return ""
+    lists = [rule.reads[name] for name in rule.stated.lists]
+    if any(map(_days, lists)):
+        return "at every step of the working day and of the holiday"
+    if any(address in _complete() for address in lists):
+        return "for every i counted from 0, as far as the layers in use go"
+    return "for every i counted from 0"
 
 
 def shown_values(document: Mapping[str, Any], rule: BoundRule) -> dict[str, str]:
@@ -882,9 +1267,16 @@ def shown_values(document: Mapping[str, Any], rule: BoundRule) -> dict[str, str]
     shown = {}
     for name, address in rule.reads.items():
         path = _label(_at(address, ["0"]).split("."))
-        outcome = values.outcome(path)
-        if outcome.state != "off" and not outcome.blocked_by:
-            shown[name] = _written(outcome.value, path)
+        outcome = _outcome(values, address, ["0"])
+        if outcome.state == "off" or outcome.blocked_by:
+            continue
+        shown[name] = _written(outcome.value, path)
+        if _days(address):  # Not every one of a few hundred steps.
+            given = [step for step in outcome.value if step is not None]
+            ends = dict.fromkeys(
+                map(_written, (min(given), max(given)) if given else ())
+            )
+            shown[name] = " to ".join(ends)
     return shown
 
 
@@ -897,7 +1289,11 @@ def _describe(name: str) -> int:
         return 2
     rule = found[0].stated
     print(f"{rule.condition}" + (f"   when {rule.when}" if rule.when else ""))
-    print(f"Gives: {rule.gives}\nSource: {rule.source}\n")
+    print(f"Gives: {rule.gives}\nSource: {rule.source}")
+    print(f"Checked: {needed_where(found[0]) or 'in every run'}")
+    for line in narrowed_by(found[0]):
+        print(f"Not checked: {line}")
+    print()
     problems, reports = try_examples(rule)
     print("\n".join(problems) or "All its examples come out as stated.")
     for changes, report in zip(rule.fails, reports, strict=True):

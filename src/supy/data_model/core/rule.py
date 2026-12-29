@@ -185,11 +185,16 @@ class Comparison:
         return tuple(dict.fromkeys((*_names(self.left), *_names(self.right))))
 
     @property
-    def target(self) -> float | None:
-        """The number that one value has to equal; None for any other condition."""
+    def limit(self) -> float | None:
+        """The number that one value is held against; None for any other condition."""
         one_value = isinstance(self.left, ast.Name | ast.Attribute)
         alone = one_value and isinstance(self.right, ast.Constant)
-        return self.right.value if alone and self.kind is ast.Eq else None
+        return self.right.value if alone else None
+
+    @property
+    def target(self) -> float | None:
+        """The number that one value has to equal; None for any other condition."""
+        return self.limit if self.kind is ast.Eq else None
 
     @property
     def entries(self) -> tuple[tuple[str, bool, int], ...]:
@@ -213,13 +218,13 @@ class Comparison:
     def met(self, values: Mapping[str, Any], at: int = 0) -> bool | None:
         """Return whether the condition is met for one ``i``.
 
-        None where a list has no such entry: how long it is, is for another rule.
+        None where a list has no such entry, or nothing in it: whether a list is
+        complete is not for the rules on its entries.
         """
-        if any(
-            offset + at * moves >= len(values[name])
-            for name, moves, offset in self.entries
-        ):
-            return None
+        for name, moves, offset in self.entries:
+            place = offset + at * moves
+            if place >= len(values[name]) or values[name][place] is None:
+                return None
         return _COMPARE[self.kind](
             _worked_out(self.left, values, at), _worked_out(self.right, values, at)
         )
@@ -272,7 +277,10 @@ class Rule:
         for each surface that has the value in turn, and so does
         ``initial_states.surface.soilstore``.
         ``height[i]`` is an entry of a list, counted from 0, and the condition then
-        has to hold for every ``i``: ``height[i + 1] > height[i]``. Where only some
+        has to hold for every ``i``: ``height[i + 1] > height[i]``. For the vertical
+        layers these are the layers in use (``nlayer``). For a daily profile ``[i]``
+        stands for each step of the working day and of the holiday, as in
+        ``stebbs.profile_appliance[i] >= 0``. Where only some
         numbers will do, they are listed: ``type_traffic_rate is one of 1, 2``.
 
         A choice names an option of ``model.physics``, spelt as in the file, and what
@@ -292,7 +300,9 @@ class Rule:
         Examples, at least one of each: a site that meets the rule and one that does
         not. Each gives what differs from the sample configuration, by the names used
         in the rules; ``{}`` is the sample itself. ``snow`` alone is the method, and
-        ``snow.snow_albedo_max`` a value in the block of that name. They are run as tests, and the rule
+        ``snow.snow_albedo_max`` a value in the block of that name. A whole block
+        cannot be given. A number given for a daily profile stands for all its steps,
+        and ``PROFILE.holiday.144`` is one step. They are run as tests, and the rule
         has to be judged in both.
     skips : list of dict, optional
         Examples in which ``when`` does not hold, so that the rule is not judged. A
@@ -309,6 +319,10 @@ class Rule:
         bldgs.sfr > 0``. With ``building_frac[i] > 0`` the rule is judged for the
         layers that have buildings. Leave it out where it would only say that the run
         uses the values of the condition: that is known from the fields.
+    yardstick : list of str, optional
+        Fields named in the rule that serve only as a comparison. The rule is then
+        also judged in runs that do not use them. Where one is left out, the user is
+        told that the check was not made; a default does not take its place.
     """
 
     condition: str
@@ -319,6 +333,7 @@ class Rule:
     fails: Sequence[Mapping[str, Any]] = field(kw_only=True)
     name: str = field(kw_only=True)
     when: str | None = field(default=None, kw_only=True)
+    yardstick: Sequence[str] = field(default=(), kw_only=True)
     skips: Sequence[Mapping[str, Any]] = field(default=(), kw_only=True)
     issue: int | None = field(default=None, kw_only=True)
     sheet: int | None = field(default=None, kw_only=True)
@@ -344,6 +359,10 @@ class Rule:
                 if self.when
                 else f"rule {self.condition!r} has no when, so it skips nothing"
             )
+        if unknown := [name for name in self.yardstick if name not in self.names]:
+            raise ValueError(
+                f"rule {self.condition!r} does not name its yardstick {unknown[0]!r}"
+            )
         if self.gives not in {"cannot run", "doubt"}:
             raise ValueError(f"rule {self.condition!r} gives {self.gives!r}")
         if any(part.for_each for part in self.when_compared) and not (
@@ -351,7 +370,7 @@ class Rule:
         ):
             raise ValueError(f"rule {self.condition!r} has no [i], but its when has")
         shown = {name for _, name, *_ in Formatter().parse(self.message) if name}
-        if unknown := sorted(shown - set(self.names) | (shown & self._lists)):
+        if unknown := sorted(shown - set(self.names) | (shown & self.lists)):
             raise ValueError(
                 f"rule {self.condition!r} shows {', '.join(unknown)}, "
                 "which it does not name as one number or method"
@@ -397,7 +416,7 @@ class Rule:
         return (*filter(None, (self.comparison,)), *self.when_compared)
 
     @property
-    def _lists(self) -> set[str]:
+    def lists(self) -> set[str]:
         """The values that are lists; the report shows the entries concerned."""
         return {name for part in self.compared for name, *_ in part.entries}
 
@@ -416,7 +435,7 @@ class Rule:
         number of the rule or changes places with it. A method is given as text.
         """
         texts = {name: v for name, v in values.items() if isinstance(v, str)}
-        numbers = {n: v for n, v in values.items() if n not in {*texts, *self._lists}}
+        numbers = {n: v for n, v in values.items() if n not in {*texts, *self.lists}}
         numbers |= {str(n): n for part in self.compared for n in part.numbers}
         for digits in range(4, 18):
             texts |= {name: _shown(number, digits) for name, number in numbers.items()}

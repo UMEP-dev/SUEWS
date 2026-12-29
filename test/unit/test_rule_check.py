@@ -29,6 +29,9 @@ _SITE = "sites[0].properties"
 _ORDER = "roughness_length_below_displacement"
 _ABOVE = "forcing_height_above_given_roughness"
 _LOW = "forcing_height_low_for_mean_building"
+_HEATED = "building_archetype.profile_setpoint_temperature_heating_air"
+_COOLED = "building_archetype.profile_setpoint_temperature_cooling_air"
+_SCHEDULED = {"stebbs.enabled": True, "stebbs.setpoint": "scheduled"}
 _ANY = {"passes": [{}], "fails": [{}], "name": "on_trial"}
 
 
@@ -685,3 +688,161 @@ def test_one_rule_can_be_tried(capsys):
     assert f"({_ABOVE})" in shown.partition("Other rules on the same values:")[2]
     assert main(["--rule", "nothing"]) == 2
     assert _ORDER in capsys.readouterr().out
+
+
+# --- What the trial of all older rules asked for: yardsticks, daily profiles, layers in
+# use, and examples without whole blocks. The rules here are for the tests only.
+
+_BUILDINGS = {
+    "frontal_area_index": "observed",
+    "roughness_length_momentum": "macdonald",
+    "roughness_sublayer": "most",  # With this a run does not use n_buildings.
+    "land_cover.bldgs.faibldg": 0.3,
+    "surfacearea": 1e6,
+}
+_BY_NUMBER = "land_cover.bldgs.faibldg * surfacearea < 1000 * n_buildings"
+
+
+_VEG = f"{_SITE}.vertical_layers.veg_frac"
+
+
+def _bound(condition, when=None, **changed):
+    return rule_check.bind_rules((_trial(condition, when, **changed),))
+
+
+def _numbered(value, **changed):
+    """Return a configuration with, or without, a number of buildings."""
+    document = example(_BUILDINGS | changed)
+    del document["sites"][0]["properties"]["n_buildings"]
+    if value is not None:
+        document["sites"][0]["properties"]["n_buildings"] = {"value": value}
+    return document
+
+
+def test_yardstick_does_not_narrow_where_a_rule_is_judged():
+    without = _bound(_BY_NUMBER)
+    with_it = _bound(_BY_NUMBER, yardstick=["n_buildings"])
+    assert check_config(_numbered(100), without).outcome == "no problem found"
+    assert check_config(_numbered(100), with_it).outcome == "runs with doubts"
+    assert check_config(_numbered(1000), with_it).outcome == "no problem found"
+    said = "where roughness_sublayer is most, because n_buildings is not used there."
+    assert said in rule_check.narrowed_by(without[0])
+    assert "n_buildings" not in str(rule_check.narrowed_by(with_it[0]))
+
+
+def test_yardstick_left_out_is_said_and_is_no_finding():
+    rules = _bound(_BY_NUMBER, yardstick=["n_buildings"])
+    report = check_config(_numbered(None), rules)
+    assert (report.outcome, report.findings) == ("no problem found", ())
+    assert "1 check on land_cover.bldgs.faibldg was not made: it compares with " in str(
+        report
+    )
+
+
+@pytest.mark.parametrize(
+    ("yardstick", "said"),
+    [
+        (["zz"], "zz"),
+        (["frontal_area_index"], "no field"),
+        (["n_buildings", "surfacearea", "land_cover.bldgs.faibldg"], "all its values"),
+    ],
+)
+def test_wrong_yardstick_is_refused(yardstick, said):
+    with pytest.raises(ValueError, match=said):
+        _bound(_BY_NUMBER, "frontal_area_index is observed", yardstick=yardstick)
+
+
+def test_profile_is_judged_at_each_step_of_both_days():
+    rules = _bound(f"{_HEATED}[i] < {_COOLED}[i]")
+    assert check_config(example(_SCHEDULED), rules).outcome == "no problem found"
+    late = {f"{_HEATED}.working_day.144": 28, f"{_HEATED}.holiday.1": 29}
+    (finding,) = check_config(example(_SCHEDULED | late), rules).findings
+    assert [path.partition("temperature_")[2] for path in finding.paths] == [
+        "heating_air.working_day.144",
+        "cooling_air.working_day.144",
+        "heating_air.holiday.1",
+        "cooling_air.holiday.1",
+    ]
+
+
+def test_step_left_out_holds_back_only_itself():
+    document = example(_SCHEDULED | {f"{_HEATED}.holiday.9": 40})
+    del document["sites"][0]["properties"]["building_archetype"][
+        _HEATED.partition(".")[2]
+    ]["holiday"]["3"]
+    report = check_config(document, _bound(f"{_HEATED}[i] <= 30"))
+    assert _found(report).keys() == {"cannot run", "doubt"}
+    assert "holiday needs a number for each step from 1 to 144" in str(report)
+
+
+def test_step_that_is_no_number_is_named():
+    document = example(_SCHEDULED | {f"{_HEATED}.holiday.3": "abc"})
+    report = check_config(document, _bound(f"{_HEATED}[i] <= 30"))
+    assert f"{_HEATED}.holiday.3 ('abc') must be a number." in str(report)
+    assert report.not_checked
+
+
+@pytest.mark.parametrize(
+    ("condition", "said"),
+    [
+        (f"{_HEATED} < 30", r"daily profile: say .*\[i\]"),
+        (f"{_HEATED}[i + 1] < 30", "daily profile"),
+        (f"{_HEATED}[3] < 30", "daily profile"),
+        (f"{_HEATED}.holiday[i] < 30", "one day of a profile"),
+        (f"{_HEATED}[i] < snow.snow_profile_24hr[i]", "the same steps of a day"),
+        (f"{_HEATED}[i] < vertical_layers.height[i]", "the same steps of a day"),
+    ],
+)
+def test_wrong_use_of_a_profile_is_refused(condition, said):
+    with pytest.raises(rule_check.ReadConditionError, match=said):
+        _bound(condition)
+
+
+@pytest.mark.parametrize(
+    ("entries", "findings"),
+    [
+        ([0.02, 0.01, 0], {}),
+        ([0.02, 0.01, 0, 0.9], {"cannot run": {_VEG}}),
+        ([0.02, 0.9], {"cannot run": {_VEG}, "doubt": {"on_trial"}}),
+    ],
+)
+def test_only_layers_in_use_are_judged(entries, findings):
+    report = check_config(
+        _layered(veg_frac=entries), _bound("vertical_layers.veg_frac[i] < 0.5")
+    )
+    assert _found(report) == findings
+    if findings:
+        assert f"veg_frac has {len(entries)} entries, but 3 are needed" in str(report)
+
+
+def test_layers_wait_for_how_many_there_are():
+    document = _layered()
+    document["sites"][0]["properties"]["vertical_layers"]["nlayer"] = {"value": "x"}
+    report = check_config(document, _bound("vertical_layers.veg_frac[i] < 0.5"))
+    assert [n.rule for n in report.not_checked] == ["on_trial"]
+
+
+@pytest.mark.parametrize(
+    ("changes", "said"),
+    [
+        ({"land_cover.bldgs": {"sfr": 0.4}}, "is a block; give its values one by one"),
+        ({"z": {"value": 40}}, "is one value, not a block"),
+        ({_HEATED: {"working_day": {}}}, "one number for all its steps"),
+        ({f"{_HEATED}.holiday.145": 20}, "there is no value"),
+    ],
+)
+def test_example_with_a_whole_block_is_refused(changes, said):
+    with pytest.raises(rule_check.ReadConditionError, match=said):
+        example(changes)
+
+
+def test_report_never_covers_nothing():
+    for rule in RULES:
+        report = check_config(_config(), rule_check.bind_rules((rule,)))
+        assert "covers  only" not in str(report)
+
+
+def test_trying_a_rule_says_where_it_is_not_checked(capsys):
+    assert main(["--rule", "forcing_height_above_canopy"]) == 0
+    said = "Not checked: where roughness_sublayer is most, because canopy_height is"
+    assert said in capsys.readouterr().out

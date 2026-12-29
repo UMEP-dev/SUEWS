@@ -29,8 +29,10 @@ from .read_conditions import ReadConditionError
 from .rule_check import (
     bind_rules,
     check_config,
+    counted,
     describe_name,
     example,
+    narrowed_by,
     needed_where,
     shown_values,
 )
@@ -75,7 +77,7 @@ def _short(rule: Rule) -> dict[str, str]:
     return short if clear else {name: name for name in rule.names}
 
 
-def _in_words(condition: str, short: Mapping[str, str]) -> str:
+def _in_words(condition: str, short: Mapping[str, str], bound: BoundRule) -> str:
     """Return a condition with words for its signs."""
     for name in sorted(short, key=len, reverse=True):
         condition = re.sub(
@@ -84,7 +86,10 @@ def _in_words(condition: str, short: Mapping[str, str]) -> str:
     for sign, words in _OPERATORS.items():
         condition = condition.replace(sign, words)
     if "[i" in condition:
-        condition += ", for every i counted from 0"
+        each = counted(bound)
+        if "step" in each:
+            condition = condition.replace("[i]", "")
+        condition += f", {each}"
     if "surface." in condition:
         condition += ", for each surface"
     return condition
@@ -96,7 +101,7 @@ def _where(bound: BoundRule, short: Mapping[str, str]) -> str:
     needed = needed_where(bound)
     if needed == asked:
         needed = ""
-    asked = _in_words(asked, short)
+    asked = _in_words(asked, short, bound)
     if not asked and not needed:
         return "in every run."
     if not asked:
@@ -104,6 +109,18 @@ def _where(bound: BoundRule, short: Mapping[str, str]) -> str:
     if not needed:
         return f"only where {asked}."
     return f"only where {asked}. The run uses these values where {needed}."
+
+
+def _limits(bound: BoundRule, short: Mapping[str, str]) -> Iterator[str]:
+    """Yield where the rule is not checked although nobody asked for that."""
+    for line in narrowed_by(bound):
+        yield f"- **Not checked:** {line}"
+    if names := [f"`{short[name]}`" for name in bound.stated.yardstick]:
+        yield (
+            f"- **Only to compare with:** {', '.join(names)}. The rule is also checked "
+            "in runs that do not use this value. Where it is left out, the user is "
+            "told that the check was not made."
+        )
 
 
 def _as_text(value: Any) -> str:
@@ -164,8 +181,9 @@ def _changed(new: Mapping[str, Any], old: Rule) -> Iterator[str]:
         before = getattr(old, entry)
         if entry not in {"issue", "sheet"} and value != before:
             yield f"- `{entry}` was: {_as_text(before) if before else 'not given'}"
-    if old.when and "when" not in new:
-        yield f"- `when` was: {old.when}"
+    for entry in ("when", "yardstick"):
+        if (before := getattr(old, entry)) and entry not in new:
+            yield f"- `{entry}` was: {_as_text(before)}"
 
 
 def _confirm(sheet: int) -> list[str]:
@@ -233,8 +251,9 @@ def review_sheet(block: Mapping[str, Any]) -> tuple[str, bool]:
         "",
         "### The rule in words",
         "",
-        f"- **What should be true:** {_in_words(rule.condition, short)}.",
+        f"- **What should be true:** {_in_words(rule.condition, short, bound)}.",
         f"- **When it is checked:** {_where(bound, short)}",
+        *_limits(bound, short),
         f"- **If it is not met:** {_GIVES[rule.gives]}",
         f"- **Based on:** {rule.source}",
         "",

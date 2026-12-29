@@ -131,7 +131,47 @@ def test_switch_and_choices_of_stebbs_are_named_as_in_the_file():
     )
     rules = rule_check.bind_rules((trial,))
     document = rule_check.example({"stebbs.enabled": True, **_CLASH})
-    assert "model.physics.stebbs: enabled true" in str(rule_check.check_config(document, rules))
+    assert "model.physics.stebbs: enabled true" in str(
+        rule_check.check_config(document, rules)
+    )
     document["model"]["physics"]["stebbs"]["setpoint"] = "constnt"
     text = str(rule_check.check_config(document, rules))
     assert "Choose from: constant, dependent, scheduled." in text
+
+
+def test_sheet_says_where_a_rule_is_not_checked_and_what_only_compares():
+    block = {
+        "name": "on_trial",
+        "issue": 1,
+        "sheet": 1,
+        "condition": "land_cover.bldgs.faibldg * surfacearea < 1000 * n_buildings",
+        "message": "No.",
+        "gives": "doubt",
+        "source": "none",
+        "passes": [{}],
+        "fails": [{}],
+    }
+    line = "- **Not checked:** where roughness_sublayer is most, because n_buildings"
+    assert line in review_sheet(block)[0]
+    compared = review_sheet(block | {"yardstick": ["n_buildings"]})[0]
+    assert line not in compared
+    assert "- **Only to compare with:** `n_buildings`" in compared
+
+
+def test_sheet_says_that_every_step_of_a_profile_is_judged():
+    heated = "building_archetype.profile_setpoint_temperature_heating_air"
+    used = {"stebbs.enabled": True, "stebbs.setpoint": "scheduled"}
+    block = {
+        "name": "on_trial",
+        "issue": 1,
+        "sheet": 1,
+        "condition": f"{heated}[i] < 30",
+        "message": "No.",
+        "gives": "doubt",
+        "source": "none",
+        "passes": [used],
+        "fails": [used | {f"{heated}.working_day.144": 30}],
+    }
+    sheet, in_order = review_sheet(block)
+    assert in_order
+    assert "is below 30, at every step of the working day and of the holiday." in sheet

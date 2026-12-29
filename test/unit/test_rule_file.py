@@ -64,6 +64,7 @@ def test_a_file_that_is_no_plain_list_of_rules_is_refused(text, said):
     [
         ({"note": "by hand"}, "unknown entry 'note'"),
         ({"source": None}, "source has to be a text"),
+        ({"yardstick": "z"}, "yardstick has to be a list of names"),
         ({"issue": 1}, "both issue and sheet"),
         ({"issue": True, "sheet": 1}, "issue has to be a number"),
         ({"passes": {"z": 40}}, "passes has to be a list of examples"),
@@ -127,3 +128,9 @@ def test_a_wrong_name_for_each_surface_is_refused():
     )
     with pytest.raises(rule_check.ReadConditionError, match="there is no value"):
         bind_rules((rule,))
+
+
+def test_a_yardstick_comes_back_as_it_was_written():
+    block = _BLOCK | {"yardstick": [next(iter(rule_of(_BLOCK, "x.yml").names))]}
+    (read,) = read_blocks(write_block(block), "x.yml")
+    assert rule_of(read, "x.yml").yardstick == block["yardstick"]

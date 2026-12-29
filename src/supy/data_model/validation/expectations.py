@@ -31,7 +31,7 @@ from pydantic import BaseModel
 
 from ..core.expectation import Expect
 from ..core.read_when import is_in, read_when
-from ..core.type import RefValue
+from ..core.type import RefValue, is_finite_real_number
 from .read_conditions import (
     NEVER,
     Condition,
@@ -77,6 +77,19 @@ def _holds_no_number(entry: Any) -> bool:
     if isinstance(entry, (list, tuple)):
         return any(_holds_no_number(held) for held in entry)
     return isinstance(entry, float) and not math.isfinite(entry)
+
+
+def _is_unconverted(node: FieldNode, raw: Any) -> bool:
+    """Return whether *raw*, set on a loaded model, is no number where one belongs.
+
+    Loading a file turns the text "0.3" into a number. Nothing does that for a
+    value set in memory, and the engine refuses text.
+    """
+    return (
+        raw is not None
+        and _leaf_kind(node.owner.model_fields[node.name].annotation)[0] == "number"
+        and not is_finite_real_number(raw)
+    )
 
 
 @cache
@@ -400,11 +413,14 @@ class _UsableValues(RunValues):
         entry = self._walk(segments)
         if entry is _OMITTED or self._filled_on_loading(segments) is not None:
             return super()._written(segments, pattern)
-        held = held_by_model(
-            self.graph.nodes[pattern],
-            entry.value if isinstance(entry, RefValue) else entry,
-        )
-        if held is REFUSED or _holds_no_number(held):
+        node = self.graph.nodes[pattern]
+        raw = entry.value if isinstance(entry, RefValue) else entry
+        held = held_by_model(node, raw)
+        if (
+            held is REFUSED
+            or _holds_no_number(held)
+            or (isinstance(self.config, BaseModel) and _is_unconverted(node, raw))
+        ):
             self.refuse(address)
             return REFUSED
         return held

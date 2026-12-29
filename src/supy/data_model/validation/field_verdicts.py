@@ -197,7 +197,7 @@ class _Fields:
         if _is_empty(entry) or self._to_be_written(node, indices):
             needed, open_ = self._needed(node, indices)
             if (
-                f"{pattern}@configured" in self.values.graph.uses  # is worked out
+                self._worked_out(pattern, indices)
                 or pattern in self.related
                 or self._replaced(pattern, indices)
             ):
@@ -268,6 +268,30 @@ class _Fields:
                 ):
                     return True
         return False
+
+    def _worked_out(self, pattern: str, indices: list[str]) -> bool:
+        """Return whether the run calculates the field left out.
+
+        Not where the calculation lacks a value that nothing else asks for:
+        then nobody would say that the field is missing.
+        """
+        address = f"{pattern}@configured"
+        if address not in self.values.graph.uses:
+            return False
+        lacks = self.values.outcome(_label(_at(address, indices).split("."))).blocked_by
+        return not lacks or not all(map(self._rightly_empty, lacks))
+
+    def _rightly_empty(self, path: str) -> bool:
+        """Return whether the field at *path* is left empty, and rightly so."""
+        node = self.nodes.get(re.sub(r"\[\d+\]", ".*", path))
+        if node is None:
+            return False
+        indices = re.findall(r"\[(\d+)\]", path)
+        return (
+            _is_empty(self._entry(node, indices))
+            and self._needed(node, indices)[0] is False
+            and not self._null_refused(node, indices)
+        )
 
     def _replaced(self, pattern: str, indices: list[str]) -> bool:
         """Return whether the run takes the field from elsewhere, or is meant to."""

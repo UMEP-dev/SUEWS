@@ -9,7 +9,9 @@ from __future__ import annotations
 from edited_sample import sample_with
 import pytest
 
+from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.core.physics_families import flatten_physics_in_config
+from supy.data_model.core.type import RefValue
 from supy.data_model.validation.expectations import _UsableValues
 from supy.data_model.validation.field_verdicts import judge_fields
 from supy.data_model.validation.read_conditions import compile_activation_graph
@@ -295,3 +297,34 @@ def test_layers_of_the_envelope_stand_in_for_those_of_each_facet():
     assert set(_states({**CONDUCTION, **bare}).values()) == {"missing"}
     envelope = {SITE + "building_archetype.envelope": {"wall": [wall]}}
     assert _states({**CONDUCTION, **bare, **envelope}) == {}
+
+
+@pytest.mark.parametrize("gap", [None, LEFT_OUT])
+def test_a_field_that_cannot_be_worked_out_is_missing(gap):
+    # Without area nothing needs lai_max, but the engine takes no empty albedo.
+    cover = sample_with({})["sites"][0]["properties"]["land_cover"]
+    area = cover["paved"]["sfr"]["value"] + cover["grass"]["sfr"]["value"]
+    no_grass = {COVER + "grass.sfr": 0.0, COVER + "paved.sfr": area}
+    start, limit = STATE + "grass.alb_id", COVER + "grass.lai.lai_max"
+    assert _states({**no_grass, start: gap}) == {}
+    assert _states({**no_grass, start: gap, limit: gap}) == {start: "missing"}
+    # What is wrong with the limit is said once, at the limit.
+    assert _states({**no_grass, start: gap, limit: "text"}) == {limit: "refused"}
+    assert _states({start: gap, limit: gap}) == {limit: "missing"}
+
+
+@pytest.mark.parametrize(
+    ("value", "state"), [("0.3", "refused"), (True, "refused"), (0.3, None), (0, None)]
+)
+@pytest.mark.parametrize("wrapped", [True, False])
+def test_a_value_set_on_a_loaded_model_has_to_be_a_number(value, state, wrapped):
+    # Loading a file turns text into a number; nothing does so afterwards.
+    field = SITE + "snow.snow_albedo_min"
+    config = SUEWSConfig.from_dict(sample_with(SNOW))
+    config.sites[0].properties.snow.__dict__["snow_albedo_min"] = (
+        RefValue(0.1).model_copy(update={"value": value}) if wrapped else value
+    )
+    values = _UsableValues(config, graph=compile_activation_graph())
+    found = {v.path: v.state for v in judge_fields(values)}
+    assert found == ({} if state is None else {field: state})
+    assert _states({**SNOW, field: "0.3"}) == {}

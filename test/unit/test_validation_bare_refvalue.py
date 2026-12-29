@@ -93,7 +93,7 @@ def test_validate_land_cover_consistency_bare_and_ref():
     )
     bad_results = validate_land_cover_consistency(bad_ctx)
     assert any(
-        r.status == "ERROR" and r.parameter == "paved.sfr" and "0.8000" in r.message
+        r.status == "ERROR" and r.parameter == "paved.sfr" and "sum to 0.8," in r.message
         for r in bad_results
     )
 

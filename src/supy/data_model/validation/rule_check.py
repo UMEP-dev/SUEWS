@@ -30,6 +30,7 @@ from copy import deepcopy
 from dataclasses import dataclass, replace
 from functools import cache
 from importlib.resources import files
+from inspect import signature
 import math
 from pathlib import Path
 import sys
@@ -81,8 +82,10 @@ from .value_uses import (
 
 if TYPE_CHECKING:
     from ..core.rule import Choice, Rule
+    from ..core.value_use import ValueUse
     from .expectations import BoundExpectation
     from .read_conditions import ActivationGraph
+    from .value_uses import BoundUse
 
 __all__ = [
     "BoundRule",
@@ -320,6 +323,42 @@ def _bind(stated: Rule) -> Iterator[BoundRule]:
     yield from found
 
 
+def _behind_absence(graph: ActivationGraph, address: str) -> Iterator[BoundUse]:
+    """Yield the use at *address*, and those without whose result it has none either."""
+    if (use := graph.uses.get(address)) is None:
+        return
+    yield use
+    for read in use.reads:
+        if read.member is None and read.argument not in use.declared.optional:
+            yield from _behind_absence(graph, read.address)
+
+
+def _check_described(graph: ActivationGraph, address: str, where: str) -> None:
+    """Refuse a calculated value where the data model does not say how it is made.
+
+    Whoever confirms a rule has to know that, and where there is no such value.
+    """
+    for use in _behind_absence(graph, address):
+        stated = use.declared
+        lacks = []
+        if use.calculate and use.address == address and not stated.in_words:
+            lacks.append("in_words (how it is worked out)")
+        gives = signature(use.calculate).return_annotation if use.calculate else ""
+        if "None" in str(gives) and not stated.absent_where:
+            lacks.append("absent_where (where it has no value)")
+        if lacks:
+            raise ReadConditionError(
+                f"{where}: the calculated value {_name_in_rules(use.address)!r} has no "
+                f"description; add {' and '.join(lacks)} to its ValueUse"
+            )
+
+
+def _name_in_rules(address: str) -> str:
+    """Return the name by which a rule can call the value at *address*."""
+    path = address.partition(".*.")[2].replace("@", ".")
+    return path.removeprefix("properties.").replace("properties@", "")
+
+
 def _bind_one(stated: Rule, surface: str, where: str) -> BoundRule:
     graph = compile_activation_graph()
     compiler = _Compiler(graph.root)
@@ -334,6 +373,8 @@ def _bind_one(stated: Rule, surface: str, where: str) -> BoundRule:
             _method(name, where) if name in methods else _address(graph, meant, where)
         )
     _check_brackets(graph, stated, reads, where)
+    for address in reads.values():
+        _check_described(graph, address, where)
     for name in stated.yardstick:
         if reads[name] not in graph.value_fields or name in methods:
             raise ReadConditionError(f"{where}: the yardstick {name!r} is no field")
@@ -393,18 +434,48 @@ class Finding:
         if not self.values:
             yield f"In the file: {', '.join(map(_as_in_file, self.paths))}"
             return
+        # What belongs together, and what stands there.
         parts: dict[str, dict[str, str]] = {}
         for path, value in zip(self.paths, self.values, strict=True):
             spelt = _as_in_file(path)
             parts.setdefault(spelt.partition(".")[0], {})[spelt] = value
         for held in parts.values():
             shared = _shared_block(list(held))
-            shown = [
-                f"{path.removeprefix(f'{shared}.')} {value}"
-                for path, value in list(held.items())[:_SHOWN]
+            by_day: dict[str, dict[int, str]] = {}
+            for path, value in held.items():
+                day, _, step = path.rpartition(".")
+                if step.isdigit():
+                    by_day.setdefault(day, {})[int(step)] = value
+            days = [
+                f"{day.removeprefix(f'{shared}.')} {_steps_in_words(steps)}"
+                for day, steps in by_day.items()
             ]
-            more = f" and {len(held) - _SHOWN} more" if len(held) > _SHOWN else ""
-            yield f"In the file, under {shared}: {', '.join(shown)}{more}"
+            others = [
+                f"{path.removeprefix(f'{shared}.')} {value}"
+                for path, value in held.items()
+                if not path.rpartition(".")[2].isdigit()
+            ]
+            shown = [*days, *others[:_SHOWN]]
+            more = f" and {len(others) - _SHOWN} more" if len(others) > _SHOWN else ""
+            between = "; " if days else ", "
+            yield f"In the file, under {shared}: {between.join(shown)}{more}"
+
+
+def _steps_in_words(steps: Mapping[int, str]) -> str:
+    """Say what stands at some steps of a day: ``28 to 29 at steps 1 to 36 and 40``."""
+    runs: list[list[int]] = []
+    for step in sorted(steps):
+        if runs and step == runs[-1][-1] + 1:
+            runs[-1].append(step)
+        else:
+            runs.append([step])
+    named = [f"{r[0]} to {r[-1]}" if r[1:] else f"{r[0]}" for r in runs[:_SHOWN]]
+    if rest := sum(map(len, runs[_SHOWN:])):
+        named.append(f"{rest} more")
+    places = " and ".join(filter(None, (", ".join(named[:-1]), named[-1])))
+    low, high = (pick(steps.values(), key=float) for pick in (min, max))
+    values = low if low == high else f"{low} to {high}"
+    return f"{values} at step{'s' if steps.keys() - {min(steps)} else ''} {places}"
 
 
 def _shared_block(paths: list[str]) -> str:
@@ -1148,7 +1219,8 @@ def describe_name(rule: BoundRule, name: str) -> str:
         graph = compile_activation_graph()
         fields = [path for path in _rests_on(graph, address) if "@" not in path]
         behind = _named_together(sorted(fields))
-        return f"worked out by the program from {', '.join(behind)}."
+        said = _how(graph.uses[address].declared)
+        return f"{said}. The program works it out from {', '.join(behind)}."
     node = compile_activation_graph().nodes[address]
     info = node.owner.model_fields[node.name]
     unit = (info.json_schema_extra or {}).get("unit")
@@ -1157,6 +1229,19 @@ def describe_name(rule: BoundRule, name: str) -> str:
     if unit in {None, "1"} or f"[{unit}]" in said:
         return f"{said}.{where}"
     return f"{said}, in {unit}.{where}"
+
+
+def _how(use: ValueUse) -> str:
+    """Say how a result is made, also where it is only chosen or passed on."""
+    if use.in_words:
+        return use.in_words
+    return {
+        "continued": "the value of an earlier run where this one continues from it, "
+        "otherwise the value in the file",
+        "given": "the value in the file, or the one that takes its place where it is "
+        "left out",
+        None: "the value in the file, where the run uses it",
+    }[use.select]
 
 
 def needed_where(rule: BoundRule) -> str:
@@ -1187,7 +1272,8 @@ def narrowed_by(rule: BoundRule) -> list[str]:
 
     A rule is judged where the run uses all its values. Where it does not use one of
     them, but does use others, whoever wrote the rule may not have thought of it.
-    What ``when`` asks for is left out: that was meant.
+    What ``when`` asks for is left out: that was meant. A calculated value may also
+    have no value in some runs, and then says itself in which.
     """
     graph = compile_activation_graph()
     needed: dict[Condition, list[str]] = {}
@@ -1211,7 +1297,18 @@ def narrowed_by(rule: BoundRule) -> list[str]:
                 tuple(a for a in way if not implies(rest, ((a,),))) for way in here
             )
             lines.append(f"unless {_ways_in_words(only)}, {why} otherwise.")
-    return lines
+    for name, address in rule.reads.items():
+        for use in _behind_absence(graph, address):
+            stated = use.declared
+            left_out = sorted(set(stated.given) - set(stated.optional))
+            found = [stated.absent_where] if stated.absent_where else []
+            found += [
+                f"{_name_in_rules(read.address)} is left out"
+                for read in use.reads
+                if read.argument in left_out and read.member is None
+            ]
+            lines += [f"where {f}, because {name} has no value there." for f in found]
+    return list(dict.fromkeys(lines))
 
 
 def _without(rest: Condition, needed: Condition) -> tuple[str, Condition]:

@@ -113,6 +113,12 @@ class ValueUse:
         Catalogue identifier of the check that takes the result.
     at : str
         Where the model does this, as ``path:symbol``.
+    in_words : str
+        How the result is worked out, in one plain line for whoever confirms a rule.
+        A rule can name the result of a calculation only where this is given.
+    absent_where : str
+        Where the calculation gives no result, in words that go on from "where": a
+        rule that names it is not checked there. Needed where ``by`` can return None.
     """
 
     gives: str
@@ -130,6 +136,8 @@ class ValueUse:
     provides_to: tuple[str | Mapping[str, Any], ...] = ()
     at: str = ""
     validator: str | None = None
+    in_words: str = ""
+    absent_where: str = ""
 
     @property
     def required(self) -> bool:

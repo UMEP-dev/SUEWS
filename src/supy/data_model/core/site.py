@@ -2687,12 +2687,16 @@ class LandCover(DataModelBase):
             },
             by="site_kernels:canopy_plan_area",
             at="src/suews/src/suews_phys_resist.f95:PAI",
+            in_words="the fraction of buildings, plus the fractions of evergreen and "
+            "deciduous trees, each times 1 minus their porosity (evergreen 0.32, "
+            "deciduous as at the start of the run)",
         ),
         ValueUse(
             "@area_total",
             {name: f".{name}.sfr" for name in (*NON_WATER_SURFACES, "water")},
             by="sums:total",
             at="src/supy/data_model/core/config.py:SUEWSConfig",
+            in_words="the sum of the fractions of the seven surfaces",
         ),
     )
     expects: ClassVar[tuple[Expect, ...]] = (
@@ -3019,6 +3023,8 @@ class ArchetypeProperties(DataModelBase):
                 by="sums:total",
                 when=read_when(is_in(STEBBS_ENABLED, True)),
                 at="src/suews/src/suews_phys_stebbs.f95:gen_building",
+                in_words="the sum of what the outside of the "
+                f"{facet} reflects, absorbs and lets through",
             )
             for facet in ("wall", "roof")
         ),
@@ -6322,7 +6328,14 @@ _COMPUTED_ROUGHNESS = is_in(
     ROUGHNESS_LENGTH_MOMENTUM, "variable", "macdonald", "lambdap_dependent"
 )
 _WITH_BUILDINGS = gt(land_cover_sfr("bldgs"), 0.0)
-_BUILDING_HEIGHTS = (("mean", f"{_LAND}.bldgs.bldgh"), ("tallest", "@highest_building"))
+_HIGHEST_BUILDING = (
+    "the highest building (the largest of the mean building height, the height of the "
+    "archetype with STEBBS, and the top of the layers with SPARTACUS)"
+)
+_BUILDING_HEIGHTS = (
+    ("mean", f"{_LAND}.bldgs.bldgh", "the buildings on average"),
+    ("tallest", "@highest_building", _HIGHEST_BUILDING),
+)
 
 
 def _of_canopy(*surfaces: str) -> dict[str, str | Each]:
@@ -6343,7 +6356,7 @@ def _of_canopy(*surfaces: str) -> dict[str, str | Each]:
     }
 
 
-def _of_roughness(result: str, by: str, condition: dict) -> ValueUse:
+def _of_roughness(result: str, by: str, condition: dict, in_words: str) -> ValueUse:
     """Return a use of all that the roughness of a site is computed from."""
     return ValueUse(
         result,
@@ -6362,6 +6375,7 @@ def _of_roughness(result: str, by: str, condition: dict) -> ValueUse:
         by=f"canopy_kernels:{by}",
         when=read_when(condition),
         at="src/suews/src/suews_phys_resist.f95:SUEWS_cal_RoughnessParameters",
+        in_words=in_words,
     )
 
 
@@ -6385,14 +6399,22 @@ class SiteProperties(DataModelBase):
             by="sums:lowest_forcing_height",
             when=read_when(is_in(ROUGHNESS_LENGTH_MOMENTUM, "fixed")),
             at="src/suews/src/suews_phys_resist.f95:SUEWS_cal_RoughnessParameters",
+            in_words="zdm_in plus 1.001 times z0m_in",
         ),
         _of_roughness(
-            "@computed_forcing_height", "computed_forcing_height", _COMPUTED_ROUGHNESS
+            "@computed_forcing_height",
+            "computed_forcing_height",
+            _COMPUTED_ROUGHNESS,
+            "the displacement height plus 1.001 times the roughness length, both as the "
+            "chosen method works them out; the largest that the run can reach as the "
+            "porosity of the deciduous trees changes",
         ),
         _of_roughness(
             "@smallest_roughness_length",
             "computed_roughness_length",
             is_in(ROUGHNESS_LENGTH_MOMENTUM, "macdonald"),
+            "the roughness length as the macdonald method works it out; the smallest of "
+            "those for the start, lowest and highest porosity of the deciduous trees",
         ),
         ValueUse(
             "@canopy_height",
@@ -6400,6 +6422,13 @@ class SiteProperties(DataModelBase):
             by="canopy_kernels:canopy_height",
             when=read_when(is_in(ROUGHNESS_SUBLAYER, "hf08", "variable")),
             at="src/suews/src/suews_phys_rslprof.f95:RSLProfile",
+            in_words="the mean height of buildings and trees, each counted by the ground "
+            "it covers without the open parts of the trees, and at least 2 m; the "
+            "largest that the run can reach as the porosity of the deciduous trees "
+            "changes",
+            absent_where="roughness_sublayer is variable and, all through the run, "
+            "buildings and trees without their open parts cover 0.1 of the ground or "
+            "less, or 0.68 or more, or are 2 m high or less on average",
         ),
         ValueUse(
             "@highest_building",
@@ -6418,6 +6447,8 @@ class SiteProperties(DataModelBase):
             },
             by="canopy_kernels:highest_building",
             when=read_when(_WITH_BUILDINGS),
+            in_words=f"the height of {_HIGHEST_BUILDING}",
+            absent_where="no building is higher than the mean building height",
         ),
         *(
             ValueUse(
@@ -6425,8 +6456,10 @@ class SiteProperties(DataModelBase):
                 {"height": height, "fraction": f"{_LAND}.bldgs.sfr"},
                 by="canopy_kernels:lowest_usual_forcing_height",
                 when=read_when(_WITH_BUILDINGS),
+                in_words=f"2 times the height of {named}; 1.5 times where buildings "
+                "cover 0.35 of the ground or more",
             )
-            for buildings, height in _BUILDING_HEIGHTS
+            for buildings, height, named in _BUILDING_HEIGHTS
         ),
         *(
             ValueUse(
@@ -6434,8 +6467,9 @@ class SiteProperties(DataModelBase):
                 {"height": height},
                 by="canopy_kernels:highest_usual_forcing_height",
                 when=read_when(_WITH_BUILDINGS),
+                in_words=f"5 times the height of {named}",
             )
-            for buildings, height in _BUILDING_HEIGHTS
+            for buildings, height, named in _BUILDING_HEIGHTS
         ),
     )
     _json_schema_closed: ClassVar[bool] = True
@@ -6494,7 +6528,7 @@ class SiteProperties(DataModelBase):
                 warns=True,
                 check="forcing_height",
             )
-            for buildings, _ in _BUILDING_HEIGHTS
+            for buildings, *_ in _BUILDING_HEIGHTS
             for op, extreme in ((">=", "lowest"), ("<=", "highest"))
         ),
     )

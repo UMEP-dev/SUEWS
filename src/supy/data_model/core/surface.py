@@ -2324,8 +2324,25 @@ class BldgsProperties(
                 by=f"canopy_kernels:{extreme}_usual_frontal_area",
                 when=read_when([_BUILDINGS, _FAI_OBSERVED]),
                 optional=("buildings",),
+                in_words=in_words,
+                absent_where=absent_where,
             )
-            for extreme in ("lowest", "highest")
+            for extreme, in_words, absent_where in (
+                (
+                    "lowest",
+                    "the frontal area index of n_buildings equal square buildings, "
+                    "bldgh * sqrt(n_buildings * sfr / surfacearea), divided by 1.5, but "
+                    "at least that of one building",
+                    "the height, the fraction or the site area is 0",
+                ),
+                (
+                    "highest",
+                    "1.5 times the frontal area index of n_buildings equal square "
+                    "buildings, bldgh * sqrt(n_buildings * sfr / surfacearea)",
+                    "there is only one building or their number is not given, or the "
+                    "height, the fraction or the site area is 0",
+                ),
+            )
         ),
     )
     expects: ClassVar[tuple[Expect, ...]] = (
@@ -2851,6 +2868,8 @@ class VerticalLayers(DataModelBase):
                 each=fields,
                 when=when,
                 given=given,
+                in_words="how many entries the list has",
+                absent_where="the list is empty",
             )
             for fields, when, given in (
                 (("height", "building_frac", "building_scale"), _READS_LAYERS, ()),

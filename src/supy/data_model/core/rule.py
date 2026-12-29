@@ -21,8 +21,10 @@ from __future__ import annotations
 import ast
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from decimal import ROUND_CEILING, ROUND_FLOOR, Context, Decimal
 from functools import cached_property
 from itertools import permutations
+import math
 import operator
 import re
 from string import Formatter
@@ -121,12 +123,23 @@ def _worked_out(node: ast.AST, values: Mapping[str, Any], at: int = 0) -> Any:
     return values[ast.unparse(node)]
 
 
-def _shown(number: float, digits: int) -> str:
-    """Write *number* as it is where that is short, else rounded."""
+def _shown(number: float, digits: int, side: str | None = None) -> str:
+    """Write *number* as it is where that is short, else rounded.
+
+    With *side*, ``ROUND_FLOOR`` or ``ROUND_CEILING``, never to the other side of it.
+    """
     exact = f"{number:.15g}"
-    if len(exact) <= 7:
+    crossed = {
+        ROUND_FLOOR: float(exact) > number,
+        ROUND_CEILING: float(exact) < number,
+    }
+    if len(exact) <= 7 and not crossed.get(side):
         return exact
-    return f"{number:.{max(digits, len(str(int(abs(number)))))}g}"
+    digits = max(digits, len(str(int(abs(number)))))
+    if side is not None and math.isfinite(number):
+        rounded = Context(prec=digits, rounding=side).create_decimal(Decimal(number))
+        number = float(rounded)
+    return f"{number:.{digits}g}"
 
 
 @dataclass(frozen=True)
@@ -195,6 +208,21 @@ class Comparison:
     def target(self) -> float | None:
         """The number that one value has to equal; None for any other condition."""
         return self.limit if self.kind is ast.Eq else None
+
+    @property
+    def allowed_sides(self) -> dict[str, str]:
+        """How to round a value that stands alone, so that the condition allows it."""
+        rounding = {
+            ast.Lt: (ROUND_CEILING, ROUND_FLOOR),
+            ast.LtE: (ROUND_CEILING, ROUND_FLOOR),
+            ast.Gt: (ROUND_FLOOR, ROUND_CEILING),
+            ast.GtE: (ROUND_FLOOR, ROUND_CEILING),
+        }.get(self.kind, ())
+        return {
+            ast.unparse(part): side
+            for part, side in zip((self.left, self.right), rounding, strict=False)
+            if isinstance(part, ast.Name | ast.Attribute)
+        }
 
     @property
     def entries(self) -> tuple[tuple[str, bool, int], ...]:
@@ -432,13 +460,19 @@ class Rule:
         """Return the message with the numbers of a configuration in it.
 
         A long number is rounded, but never so far that it looks equal to another
-        number of the rule or changes places with it. A method is given as text.
+        number of the rule or changes places with it. A value that is a highest one for
+        the other side is rounded down and a lowest one up, so that the number shown
+        can be used as it stands. A method is given as text.
         """
         texts = {name: v for name, v in values.items() if isinstance(v, str)}
         numbers = {n: v for n, v in values.items() if n not in {*texts, *self.lists}}
         numbers |= {str(n): n for part in self.compared for n in part.numbers}
+        sides = self.comparison.allowed_sides if self.comparison else {}
         for digits in range(4, 18):
-            texts |= {name: _shown(number, digits) for name, number in numbers.items()}
+            texts |= {
+                name: _shown(number, digits, sides.get(name))
+                for name, number in numbers.items()
+            }
             if all(
                 (numbers[a] < numbers[b]) == (float(texts[a]) < float(texts[b]))
                 for a, b in permutations(numbers, 2)

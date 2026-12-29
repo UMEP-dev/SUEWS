@@ -221,8 +221,8 @@ def test_sum_and_product_are_worked_out():
 def test_rounding_keeps_the_order_of_the_numbers():
     rule = Rule("a > b", message="{a} and {b}", gives="doubt", source="x", **_ANY)
     assert rule.tell({"a": 29.2, "b": 29.21500750}) == "29.2 and 29.22"
-    assert rule.tell({"a": 29.2141, "b": 29.21420075}) == "29.2141 and 29.2142"
-    assert rule.tell({"a": 12345.5, "b": 1 / 3}) == "12345.5 and 0.3333"
+    assert rule.tell({"a": 29.2141, "b": 29.21420075}) == "29.2141 and 29.22"
+    assert rule.tell({"a": 12345.5, "b": 1 / 3}) == "12345.5 and 0.3334"
 
 
 @pytest.mark.parametrize("condition", ["z > nothing", "z > land_cover.bldgs"])
@@ -846,3 +846,68 @@ def test_trying_a_rule_says_where_it_is_not_checked(capsys):
     assert main(["--rule", "forcing_height_above_canopy"]) == 0
     said = "Not checked: where roughness_sublayer is most, because canopy_height is"
     assert said in capsys.readouterr().out
+
+
+_AT_MOST = "land_cover.bldgs.faibldg <= land_cover.bldgs.highest_usual_frontal_area"
+
+
+def test_calculated_value_says_how_it_is_made_and_where_there_is_none():
+    (rule,) = _bound(_AT_MOST)
+    said = rule_check.describe_name(rule, rule.stated.names[1])
+    assert "1.5 times the frontal area index of n_buildings equal square" in said
+    (line,) = [x for x in rule_check.narrowed_by(rule) if "has no value there" in x]
+    assert line.startswith("where there is only one building")
+    # The words are not taken from the calculation, so hold them against it once.
+    crowded = {"frontal_area_index": "observed", "land_cover.bldgs.faibldg": 0.9}
+    for buildings, outcome in ((1, "no problem found"), (2, "runs with doubts")):
+        document = example(crowded | {"n_buildings": buildings})
+        assert check_config(document, (rule,)).outcome == outcome
+
+
+def test_calculated_value_without_a_description_is_refused():
+    with pytest.raises(rule_check.ReadConditionError, match=r"add in_words .*absent"):
+        _bound("land_cover.bldgs.frontal_area > 0")
+
+
+@pytest.mark.parametrize(
+    ("steps", "shown"),
+    [
+        ({"working_day": 32, "holiday": 31}, ["32 at steps 1 to 144", "31 at steps"]),
+        ({"working_day.7": 32, "holiday.3": 31}, ["32 at step 7", "31 at step 3"]),
+        (
+            {"working_day.1": 31, "working_day.2": 32.5, "working_day.9": 33},
+            ["31 to 33 at steps 1 to 2 and 9"],
+        ),
+        (
+            {f"holiday.{step}": 31 for step in range(1, 60, 2)},
+            ["31 at steps 1, 3, 5, 7, 9, 11, 13 and 23 more"],
+        ),
+    ],
+)
+def test_no_wrong_step_is_left_out_silently(steps, shown):
+    changes = {f"{_HEATED}.{at}": value for at, value in steps.items()}
+    document = example(_SCHEDULED | changes)
+    text = str(check_config(document, _bound(f"{_HEATED}[i] <= 30")))
+    for (at, _), words in zip(steps.items(), shown, strict=False):
+        assert f"{at.partition('.')[0]} {words}" in text
+
+
+@pytest.mark.parametrize(
+    ("sign", "limit"),
+    [
+        (sign, limit)
+        for sign in ("<=", "<", ">=", ">")
+        for limit in (
+            0.0421637021,
+            0.09486832981,
+            33.150000000000006,
+            0.29999999999999993,
+        )
+    ],
+)
+def test_limit_in_a_message_can_be_used_as_shown(sign, limit):
+    rule = _trial(f"z {sign} limit", message="{limit}")  # ruff: ignore[missing-f-string-syntax]
+    value = limit + (1 if "<" in sign else -1)
+    shown = float(rule.tell({"z": value, "limit": limit}))
+    assert rule.comparison.met({"z": shown, "limit": limit})
+    assert shown == pytest.approx(limit, rel=1e-3)

@@ -676,7 +676,7 @@ class LAIParams(DataModelBase):
         json_schema_extra={
             "unit": "K d",
             "display_name": "Growing Degree Days to Start Leaf Growth",
-            "required_when": read_when(is_in(LAI_METHOD, "modelled")),
+            "read_when": read_when(is_in(LAI_METHOD, "modelled")),
         },
     )
     sdd_base: Optional[FlexibleRefValue(float)] = Field(
@@ -691,7 +691,7 @@ class LAIParams(DataModelBase):
         json_schema_extra={
             "unit": "K d",
             "display_name": "Senescence Degree Days to Start Leaf Off",
-            "required_when": read_when(is_in(LAI_METHOD, "modelled")),
+            "read_when": read_when(is_in(LAI_METHOD, "modelled")),
         },
     )
 

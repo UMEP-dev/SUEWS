@@ -173,8 +173,9 @@ def _evetr(data: dict, field: str, value: float | None) -> dict:
 def test_zero_fraction_evetr_needs_no_ordered_albedo() -> None:
     """The order of the albedo limits does not matter for a surface without area.
 
-    An ``alb_min`` of 0.2 exceeds the ``alb_max`` 0.1 of the sample. The albedo of each surface is weighted by its fraction, so the file
-    can run. A limit that is no albedo at all is still refused.
+    An ``alb_min`` of 0.2 exceeds the ``alb_max`` 0.1 of the sample. The albedo of
+    each surface is weighted by its fraction, so the file can run. A limit that is
+    no albedo at all is still refused.
     """
     base = _load_sample_dict()
 
@@ -188,13 +189,14 @@ def test_zero_fraction_evetr_needs_no_ordered_albedo() -> None:
     assert report(copy.deepcopy(swapped)).verdict == "config_runnable"
     assert report(_evetr(base, "alb_max", 1.5)).verdict == "cannot_run"
 
-    # With an area, the order is refused.
-    active = report(_evetr(swapped, "sfr", 0.1))
-    assert active.verdict == "cannot_run"
-    assert any(
-        e.rule_id == "vegetation_albedo_range" and "evetr" in (e.yaml_path or "")
-        for e in active.errors
-    ), active.errors
+    # With an area, the order is refused, and also where the area is not given.
+    for sfr in (0.1, None):
+        active = report(_evetr(swapped, "sfr", sfr))
+        assert active.verdict == "cannot_run"
+        assert any(
+            e.rule_id == "vegetation_albedo_range" and "evetr" in (e.yaml_path or "")
+            for e in active.errors
+        ), active.errors
 
 
 def test_zero_fraction_evetr_needs_no_ohm_coefficients() -> None:

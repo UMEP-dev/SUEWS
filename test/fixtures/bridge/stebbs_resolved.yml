@@ -1,5 +1,5 @@
 name: test
-schema_version: 2026.6.dev35
+schema_version: 2026.6.dev36
 description: grid 21_25_00_00
 strict_initial_state_bounds: true
 model:
@@ -2686,8 +2686,10 @@ sites:
               value: 0.0015
           lai_type:
             value: 1
-          gdd_base: 0.0
-          sdd_base: 0.0
+          gdd_base:
+            value: 0.0
+          sdd_base:
+            value: 0.0
         ie_a:
           value: 0.0
         ie_m:
@@ -2844,8 +2846,10 @@ sites:
               value: 0.0015
           lai_type:
             value: 1
-          gdd_base: 0.0
-          sdd_base: 0.0
+          gdd_base:
+            value: 0.0
+          sdd_base:
+            value: 0.0
         ie_a:
           value: 0.0
         ie_m:
@@ -3010,8 +3014,10 @@ sites:
               value: 0.0015
           lai_type:
             value: 1
-          gdd_base: 0.0
-          sdd_base: 0.0
+          gdd_base:
+            value: 0.0
+          sdd_base:
+            value: 0.0
         ie_a:
           value: 0.0
         ie_m:
@@ -6440,6 +6446,10 @@ _yaml_raw:
               value: 11.0
             sdd_full:
               value: -450.0
+            gdd_base:
+              value: 0.0
+            sdd_base:
+              value: 0.0
             lai_min:
               value: 1.0
             lai_max:
@@ -6604,6 +6614,10 @@ _yaml_raw:
               value: 11.0
             sdd_full:
               value: -450.0
+            gdd_base:
+              value: 0.0
+            sdd_base:
+              value: 0.0
             lai_min:
               value: 4.0
             lai_max:
@@ -6760,6 +6774,10 @@ _yaml_raw:
               value: 11.0
             sdd_full:
               value: -450.0
+            gdd_base:
+              value: 0.0
+            sdd_base:
+              value: 0.0
             lai_min:
               value: 1.6
             lai_max:

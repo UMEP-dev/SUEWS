@@ -1110,12 +1110,12 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - -
    * - ``{evetr,dectr,grass}.lai.gdd_base``
      - number: ``>= 0``
-     - always
+     - laimethod is modelled
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Area, radiation, soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
      - -
    * - ``{evetr,dectr,grass}.lai.sdd_base``
      - number: ``<= 0``
-     - always
+     - laimethod is modelled
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Area, radiation, soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
      - -
    * - ``{evetr,dectr,grass}.lai.lai_power.growth_lai``

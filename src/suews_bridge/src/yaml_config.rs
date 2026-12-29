@@ -1869,9 +1869,9 @@ const LAI_PHENOLOGY_KEYS: [&[&str]; 9] = [
 ///   #2363), while non-finite IEEE inputs (`NaN`/`Inf`) and malformed structural
 ///   parent mappings still fail cleanly.
 /// - `gdd_base` and `sdd_base` (the degree-day thresholds for the onset of
-///   leaf growth and leaf off) follow the same gate as `lai_power` in resolved
-///   YAML (Python `config_to_engine_yaml` supplies the `0.0` default for older
-///   user YAMLs), and enforce `gdd_base >= 0.0` and `sdd_base <= 0.0` whenever
+///   leaf growth and leaf off) follow the same gate as `lai_power` (for files
+///   and state tables that predate them, the Python converter writes `0.0`, no
+///   threshold), and enforce `gdd_base >= 0.0` and `sdd_base <= 0.0` whenever
 ///   provided (BR-02 / BR-03).
 /// - A surface without area needs none of these values: its leaf area enters no
 ///   flux. With every value given, the kernel evolves a diagnostic LAI for it.

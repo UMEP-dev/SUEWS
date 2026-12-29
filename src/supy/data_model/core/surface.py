@@ -1173,10 +1173,11 @@ class SurfaceProperties(DataModelBase):
                 "wet_threshold",
             ):
                 value = df.loc[grid_id, (f"{col_name}_surf", f"({surf_idx},)")]
-                if pd.isna(value):
-                    property_values[field_name] = None
-                else:
-                    property_values[field_name] = RefValue(value)
+                # Only a value without a default can be missing.
+                optional = cls.model_fields[field_name].default is None
+                property_values[field_name] = (
+                    None if optional and pd.isna(value) else RefValue(value)
+                )
             else:
                 # Check if column exists (for backwards compatibility with old tables)
                 col_key = (col_name, f"({surf_idx},)")

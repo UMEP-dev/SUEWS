@@ -479,8 +479,9 @@ fn require_if_active_numeric(
 }
 
 /// Emissivity and albedo given to the kernel for a surface that leaves its own
-/// out because no result of the run depends on it (its area is zero, or no
-/// scheme that is on reads it).
+/// out because no area-weighted result depends on it (its area is zero, or no
+/// scheme that is on reads it). Only the debug output, which lists the net
+/// radiation of all seven surfaces, shows a number computed from it.
 ///
 /// `NARP` works through all seven surfaces and divides by the emissivity before
 /// it multiplies by the area, so the number has to be finite and above zero. It
@@ -10797,7 +10798,12 @@ mod tests {
             assert_eq!(emis, UNUSED_SURFACE_EMISSIVITY, "{surface}");
 
             let mut root = sample_without(&[("paved", 0.5), ("grass", 0.5)], surface, "alb");
-            read_run_config(&mut root).unwrap_or_else(|err| panic!("{surface}: {err}"));
+            let state = read_run_config(&mut root)
+                .unwrap_or_else(|err| panic!("{surface}: {err}"))
+                .state;
+            let index = ["bldgs", "bsoil", "water"].iter().position(|name| *name == surface);
+            let alb = state.phenology_state.alb[[1, 5, 6][index.unwrap()]];
+            assert_eq!(alb, UNUSED_SURFACE_ALBEDO, "{surface}");
         }
     }
 

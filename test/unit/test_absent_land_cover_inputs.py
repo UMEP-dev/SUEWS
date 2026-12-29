@@ -157,3 +157,14 @@ def test_missing_conductance_stays_missing_in_the_state_table():
     state["sfr_surf", "(0,)"] -= 0.1
     with pytest.raises(ValueError, match="conductance needs numbers for g_max"):
         SUEWSConfig.from_df_state(state).validate_for_engine()
+
+
+def test_only_a_value_without_a_default_can_be_missing_in_the_state_table():
+    """An empty cell of any other field is read as before."""
+    state = SUEWSConfig.from_dict(sample_with({})).to_df_state()
+    for column in ("sfr_surf", "wetthresh_surf", "statelimit_surf"):
+        state[column, "(0,)"] = float("nan")
+    paved = SUEWSConfig.from_df_state(state).sites[0].properties.land_cover.paved
+    assert paved.sfr is None
+    assert paved.wet_threshold is not None
+    assert paved.state_limit is not None

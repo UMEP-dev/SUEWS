@@ -1,0 +1,16 @@
+{
+  "computed_roughness_not_zero": "5553cc5f1749cc090a4598b7e73d10c654c0598f829dfe202de700c2efabce26",
+  "forcing_height_above_canopy": "433c922be1d7a1caacf10b4d151262a6f1b61ce68180aa2599d3baa45ec495d0",
+  "forcing_height_above_computed_roughness": "2a86a4e08098ff3d81a6b25bb7c65bff3b4157f04f5ced30c0c3c881973677ac",
+  "forcing_height_above_given_roughness": "253f66e746802546bf0cb374ac2ecb8df8cb2ff954d542dac64ebe91cfbe6ca4",
+  "forcing_height_high_for_mean_building": "53fa3e28c49d5f9ab66d915cd5028a8f41102714ef702265e27deb29b3878518",
+  "forcing_height_low_for_mean_building": "6ff8f2cf95de08c29619ca9b4960df159b6669d9b8afc8c52e6e449070773d99",
+  "forcing_height_low_for_tallest_building": "c3034265e063c7561f9148d6fac950b4ff0fb87a5d0f6f27a83bb7a740c0e231",
+  "hf08_needs_canopy": "8d5cf8242803c6fe8a14f1b4014a38f33da4ac37fd51a1e116bf61170de9513d",
+  "land_cover_sum": "ca54d9d2855869be4450576a12690515577b9a7f5370191194adb7b02c819472",
+  "layer_heights_rise": "3b9a553e1c973f5044ac3aacf74cfeefbd8e9eb0fb488a1ce27d891cb8cfbc1a",
+  "layer_not_overfull": "0bcdc73f356e63c3d6acd27efb6d58734704b3186bda8a6c75f30ea8c3d20dff",
+  "roughness_length_below_displacement": "a06de6138676efa48d11077bafab2bddb08f3d55b5ad88aff651b30214d13541",
+  "spartacus_needs_facet_storage_heat": "8db71911aa6b07ebf9c2e6f406d023779877916deafb27c6a6031b4fd0bf78e5",
+  "vg00_suits_buildings": "d152b87b16cdcadaf80e5a5e4b01db3c6f778e2148ae2b55ed25f4d6b3111f78"
+}

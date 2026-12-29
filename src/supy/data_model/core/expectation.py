@@ -72,7 +72,8 @@ class Expect:
     names : str, optional
         Address of the field that a finding names, where that is not the value
         judged: an option that does not suit the site, or a field that a result
-        is worked out from. That field then counts as refused, as the value does.
+        is worked out from. A field that breaks a relation counts as refused, but
+        such an option stays usable.
     asks : bool
         The relation itself asks for the field named, in runs where nothing else
         needs it. Otherwise it applies only where that field is needed.

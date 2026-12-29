@@ -248,6 +248,42 @@ def test_a_list_left_out_lacks_what_its_default_layers_lack():
     assert GEOMETRY + "roofs" not in _states({GEOMETRY + "roofs": LEFT_OUT})
 
 
+@pytest.mark.parametrize("wrong", [None, "x", {"thickness": 0.1}])
+def test_an_entry_by_height_that_is_no_list_is_refused(wrong):
+    wall = {
+        "thickness": 0.1,
+        "conductivity": 1.0,
+        "density": 2000.0,
+        "specific_heat_capacity": 900.0,
+    }
+    field = SITE + "building_archetype.envelope"
+    edits = {**CONDUCTION, field: {"wall_by_height": [[wall], wrong, [wall]]}}
+    assert _states(edits) == {field + ".wall_by_height[1]": "refused"}
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("model.control.output.groups", ["SUEWS"]),
+        ("model.control.start_time", "2012-01-01"),
+        (
+            SITE + "anthropogenic_emissions.heat.ahprof_24hr.working_day",
+            {str(hour): 1.0 for hour in range(1, 25)},
+        ),
+    ],
+)
+def test_a_field_without_a_reference_does_not_take_a_value_block(field, value):
+    assert _states({field: value}) == {}
+    assert set(_states({field: {"value": value}}).values()) == {"refused"}
+
+
+@pytest.mark.parametrize("field", ["building_frac", "roofs"])
+def test_an_empty_list_is_a_gap(field):
+    assert _states({**CONDUCTION, GEOMETRY + field: []}) == {
+        GEOMETRY + field: "missing"
+    }
+
+
 def test_layers_of_the_envelope_stand_in_for_those_of_each_facet():
     wall = {
         "thickness": 0.1,

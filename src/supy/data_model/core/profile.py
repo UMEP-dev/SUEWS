@@ -734,6 +734,7 @@ class HourlyProfile(DataModelBase):
             "@numbers.{each}",
             {"values": ".{each}"},
             by="lists:numbers",
+            fixed={"times": "24"},
             each=_DAYS,
         ),
     )
@@ -999,6 +1000,7 @@ class TenMinuteProfile(DataModelBase):
             "@numbers.{each}",
             {"values": ".{each}"},
             by="lists:numbers",
+            fixed={"times": "144"},
             each=_DAYS,
         ),
     )

@@ -92,6 +92,8 @@ def held_by_model(node: FieldNode, raw: Any) -> Any:
     judged by its own field alone.
     """
     if is_list(node.owner, node.name):
+        if isinstance(raw, Mapping):  # YAML reads the hours as whole numbers.
+            raw = {str(k) if type(k) is int else k: v for k, v in raw.items()}
         return _read_alone(node.owner, node.name, raw)
     return read_source(node.path, raw)
 

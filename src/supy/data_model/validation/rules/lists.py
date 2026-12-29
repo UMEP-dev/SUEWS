@@ -13,6 +13,7 @@ from itertools import pairwise
 
 __all__ = [
     "count",
+    "count_given",
     "first",
     "highest",
     "highest_of_day",
@@ -27,7 +28,15 @@ Numbers = Sequence[float]
 
 
 def count(values: Sequence[object] | None) -> int | None:
-    """Return how many entries there are."""
+    """Return how many entries there are, None for an empty list as for none.
+
+    Where a list is needed, its own field reports an empty one as missing.
+    """
+    return len(values) if values else None
+
+
+def count_given(values: Sequence[object] | None) -> int | None:
+    """Return how many entries a list has that need not be there, 0 if it is empty."""
     return None if values is None else len(values)
 
 
@@ -68,6 +77,14 @@ def largest_step(values: Numbers) -> float | None:
     return max((above - below for below, above in pairwise(values)), default=None)
 
 
-def numbers(values: Mapping[str, float | None] | None) -> int | None:
-    """Return how many times of the day have a number."""
-    return None if values is None else sum(v is not None for v in values.values())
+def numbers(values: Mapping[str, float | None] | None, times: str) -> int | None:
+    """Return how many of the *times* of a day, counted from 1, have a number.
+
+    None of them counts where another time is named, as in a day counted from 0.
+    """
+    if values is None:
+        return None
+    expected = {str(time) for time in range(1, int(times) + 1)}
+    if not values.keys() <= expected:
+        return 0
+    return sum(value is not None for value in values.values())

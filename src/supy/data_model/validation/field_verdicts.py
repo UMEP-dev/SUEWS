@@ -15,8 +15,9 @@ A block that holds nothing is one gap, not one for every field in it: the
 verdict names the outermost such block and lists the fields that the run needs.
 
 Relations between fields are judged by ``expectations``. A list of numbers is one
-value. The entries of a daily profile are not looked at here, nor the fields that
-describe the file and not the run: its name, description and version.
+value. Of a daily profile only an entry that is not a finite number is refused here;
+how many entries it needs is a relation. The fields that describe the file and not
+the run, its name, description and version, are not judged.
 
 A run that continues from a saved state starts from the values in it, so one that is
 not a number is refused as well. Such a verdict names the saved value in ``source``.
@@ -46,7 +47,7 @@ from .expectations import (
 )
 from .read_conditions import holds_model_list
 from .source_values import REFUSED, _default, _read_alone
-from .value_uses import _OMITTED, _at, _label
+from .value_uses import _OMITTED, _at, _label, takes_wrapper
 
 if TYPE_CHECKING:
     from .expectations import _UsableValues
@@ -218,8 +219,8 @@ class _Fields:
                 self.found[path] = FieldVerdict(path, pattern, "refused")
             return
         raw = entry.value if isinstance(entry, RefValue) else entry
-        if isinstance(raw, Mapping) and "value" in raw:
-            raw = raw["value"]
+        if takes_wrapper(node.owner, node.name) and isinstance(raw, Mapping):
+            raw = raw.get("value", raw)
         if is_list(node.owner, node.name):
             held = held_by_model(node, raw)
             refused = held is REFUSED or _holds_no_number(held)
@@ -233,6 +234,19 @@ class _Fields:
             condition = _when_needed(self.values.graph, pattern)
         if refused and self.values._holds(condition, segments)[0] is not False:
             self.found[path] = FieldVerdict(path, pattern, "refused")
+
+    def judge_entries(self, pattern: str, indices: list[str]) -> None:
+        """Judge whether the entries of a list of lists are lists themselves."""
+        inner = f"{pattern}.*"
+        if not any(p.startswith(f"{inner}.*") for p in self.values.graph.value_fields):
+            return
+        segments = _at(pattern, indices).split(".")
+        if self.values._holds(self.nodes[pattern].condition, segments)[0] is False:
+            return
+        for n, entry in enumerate(self.values._walk(segments)):
+            if not isinstance(entry, (list, tuple)):
+                path = _label([*segments, str(n)])
+                self.found[path] = FieldVerdict(path, inner, "refused")
 
     def _default_lacks(self, pattern: str, indices: list[str]) -> bool:
         """Return whether the default entries of a list left out lack a value."""
@@ -358,7 +372,8 @@ def judge_fields(values: _UsableValues) -> tuple[FieldVerdict, ...]:
             continue
         for indices in values.places(pattern):
             if pattern in lists and values._count(_at(pattern, indices)):
-                continue  # Its entries are judged one by one.
+                fields.judge_entries(pattern, indices)
+                continue  # The blocks in it are judged one by one.
             fields.judge(pattern, indices)
     if values.saved is not None:
         fields.judge_saved()

@@ -7,6 +7,8 @@ configurations, so each relation is held against the check it restates.
 
 from __future__ import annotations
 
+import re
+
 from edited_sample import edit, sample_with
 import pytest
 
@@ -753,6 +755,170 @@ BROKEN_AS_CALCULATED = {
         True,
     ),
 }
+LOW = {SITE + "zdm_in": 0.2, SITE + "z0m_in": 0.1}
+EVERGREEN = {**_without("grass"), COVER + "grass.sfr": 0.0, COVER + "evetr.sfr": 0.1}
+SOLID = [dict.fromkeys(WALL, 1.0e300)]
+BRIGHT = {**DIRECT_ALBEDO, SITE + "spartacus.ground_albedo_dir_mult_fact": 50.0}
+ROOF = LAYERS + "roofs[1].thermal_layers"
+NO_LAND = {COVER + f"{name}.sfr": 0.0 for name in (*LAND, "water")}
+#: What breaks each relation that no configuration above breaks, by its address.
+BROKEN_BY_ADDRESS = {
+    "envelope@facet_layers.wall": {**_envelope(wall=SOLID, roof=[WALL]), **SPARTACUS},
+    "envelope@facet_layers.wall_by_height": {
+        **_envelope(wall_by_height=[SOLID] * 3),
+        **SPARTACUS,
+    },
+    "envelope@insulation_layers.wall": _envelope(wall=[INSULATED] * 2, roof=[WALL]),
+    "envelope@insulation_layers.wall_by_height": {
+        **_envelope(wall_by_height=[[INSULATED] * 2] * 3),
+        **SPARTACUS,
+    },
+    "envelope@insulation_layers.ground_floor": _envelope(ground_floor=[INSULATED] * 2),
+    "envelope@given.area_wall_external": {
+        **_envelope(wall=[WALL], roof=[WALL]),
+        ARCHETYPE + "area_wall_external": 0.0,
+    },
+    "bldgs.bldgh = sites.*.properties.vertical_layers@mean_building_height": {
+        **SPARTACUS,
+        COVER + "bldgs.bldgh": 30.0,
+        SITE + "z": 100.0,
+    },
+    "height_evergreen_tree <= sites.*.properties.vertical_layers@vegetation_top": {
+        **SPARTACUS,
+        **EVERGREEN,
+        COVER + "evetr.height_evergreen_tree": 15.0,
+        LAYERS + "veg_frac": [0.1, 0.0, 0.0],
+    },
+    "height_evergreen_tree <= sites.*.properties.vertical_layers@top": {
+        **SPARTACUS,
+        **EVERGREEN,
+        COVER + "evetr.height_evergreen_tree": 500.0,
+    },
+    "bldgs.bldgh <= sites.*.properties.vertical_layers@top": {
+        **SPARTACUS,
+        COVER + "bldgs.bldgh": 500.0,
+        SITE + "z": 900.0,
+    },
+    "archetype_height <= sites.*.properties.vertical_layers@top": {
+        **SPARTACUS,
+        **STEBBS,
+        ARCHETYPE + "archetype_height": 500.0,
+    },
+    "roofs.*@layers.temperature": {
+        **CONDUCTION,
+        **SPARTACUS,
+        STATE + "roofs[1].temperature": [1.0, 2.0],
+    },
+    **{
+        f"grass.thermal_layers@layers.{name}": {
+            **CONDUCTION,
+            COVER + f"grass.thermal_layers.{name}": MATERIAL[name][:4],
+        }
+        for name in MATERIAL
+    },
+    **{
+        f"grass.thermal_layers@lowest.{name}": {
+            **CONDUCTION,
+            COVER + f"grass.thermal_layers.{name}": [*MATERIAL[name][:4], 0.0],
+        }
+        for name in MATERIAL
+    },
+    **{
+        f"roofs.*.thermal_layers@layers.{name}": {
+            **CONDUCTION,
+            **SPARTACUS,
+            f"{ROOF}.{name}": MATERIAL[name][:4],
+        }
+        for name in MATERIAL
+    },
+    **{
+        f"roofs.*.thermal_layers@lowest.{name}": {
+            **CONDUCTION,
+            **SPARTACUS,
+            f"{ROOF}.{name}": [*MATERIAL[name][:4], 0.0],
+        }
+        for name in MATERIAL
+    },
+    "water@highest_heat_capacity": {
+        **CONDUCTION,
+        **SPARTACUS,
+        PHYSICS + "ehc_surface_coupling": "explicit",
+        COVER + "water.thermal_layers.rho_cp": [0.0] * 5,
+    },
+    "z > sites.*.properties@canopy_height": {
+        **FORCED_RSL,
+        **LOW,
+        **NO_LAND,
+        SITE + "z": 3.0,
+        COVER + "paved.sfr": 0.3,
+        COVER + "bldgs.sfr": 0.1,
+        COVER + "bldgs.bldgh": 2.0,
+        COVER + "dectr.sfr": 0.6,
+        COVER + "dectr.height_deciduous_tree": 10.0,
+    },
+    "@usual_height.above_mean.lowest": {SITE + "z": 25.0},
+    "@usual_height.above_tallest.highest": {**SPARTACUS, SITE + "z": 300.0},
+    "grass.soilstore <= sites.*.properties.land_cover.grass.soil_store_capacity": {
+        COVER + "grass.soil_store_capacity": 5.0,
+        STATE + "grass.soilstore": 8.0,
+    },
+    "grass@water_kept_under_snow": {
+        **SNOW,
+        STATE + "grass.soilstore": 400.0,
+        STATE + "grass.snowfrac": 1.0,
+    },
+    "evetr@largest_usual_frontal_area": {
+        PHYSICS + "roughness_length_momentum": "macdonald",
+        PHYSICS + "frontal_area_index": "observed",
+        **EVERGREEN,
+        COVER + "evetr.fai_evergreen_tree": 5.0,
+    },
+    "ahprof_24hr@lowest.working_day": {
+        PHYSICS + "emissions": "L11",
+        DAYS + "heat.ahprof_24hr.working_day": _hours(24, -0.5),
+    },
+    "profile_appliance@lowest.holiday": {
+        **STEBBS,
+        SITE + "stebbs.profile_appliance.holiday": _hours(144, -0.5),
+    },
+    "profile_metabolism@lowest.holiday": {
+        **STEBBS,
+        ARCHETYPE + "profile_metabolism.holiday": _hours(144, -0.5),
+    },
+    **{
+        f"@direct_albedo.{name}": {**BRIGHT, **NO_LAND, COVER + f"{name}.sfr": 1.0}
+        for name in ("grass", "bsoil", "water")
+    },
+    "@direct_albedo.mean": {
+        **BRIGHT,
+        **NO_LAND,
+        COVER + "bldgs.sfr": 0.5,
+        COVER + "dectr.sfr": 0.5,
+    },
+    **{
+        f"@above_trees.{name}": {
+            **SPARTACUS,
+            LAYERS + "veg_frac": [0.1] * 3,
+            LAYERS + "veg_scale": [5.0] * 3,
+        }
+        for name in ("veg_frac", "veg_scale")
+    },
+    "@fullest_layer": {
+        **SPARTACUS,
+        LAYERS + "building_frac": [0.7, 0.3, 0.2],
+        LAYERS + "veg_frac": [0.6, 0.0, 0.0],
+    },
+    "@smallest.building_scale": {
+        **SPARTACUS,
+        LAYERS + "building_scale": [0.0, 10.0, 10.0],
+    },
+    "@smallest.veg_scale": {
+        **SPARTACUS,
+        LAYERS + "veg_frac": [0.1, 0.0, 0.0],
+        LAYERS + "veg_scale": [0.0] * 3,
+    },
+    "@vegetation_at_ground": {**SPARTACUS, LAYERS + "veg_frac": [0.0, 0.1, 0.0]},
+}
 BARE_GRASS = {
     COVER + "grass.lai.lai_power.senescence_lai": -0.5,
     COVER + "grass.lai.lai_min": 0.0,
@@ -863,21 +1029,162 @@ def test_a_relation_applies_only_where_the_run_reads_what_decides_that():
     assert wider == []
 
 
-def test_every_expectation_is_broken_by_an_example():
-    """Relations that several surfaces share are broken at one of them."""
+@pytest.mark.parametrize("address", BROKEN_BY_ADDRESS)
+def test_what_breaks_a_relation_breaks_its_check(address):
+    edits = BROKEN_BY_ADDRESS[address]
+    failures = [
+        f.expected for f in _judged(edits).failures if address in f.expected.address
+    ]
+    assert failures
+    if "@facet_layers" in address:
+        return  # Refused only when the values are handed to the model.
+    declared = failures[0].declared
+    found, _ = RulesRegistry(rule_ids=[declared.check]).run_validation_with_records(
+        ValidationContext(_document(edits))
+    )
+    assert ("WARNING" if declared.warns else "ERROR") in {r.status for r in found}
 
-    def kind(expected):
+
+#: Places that share a relation: one of them stands for all.
+ALIKE = (
+    (
+        r"\b(paved|bldgs|evetr|dectr|grass|bsoil|water)(?=[.@])(?!\.(bldgh|fai|height))",
+        "S",
+    ),
+    (r"\b(roof|wall)(?=s?\b|_)", "facet"),
+    (r"\b(working_day|holiday)\b", "day"),
+    (r"\b(start|end)(?=dls\b)", "change"),
+    (r"[\w.*]*prof\w*(?=@)", "profile"),
+)
+
+
+def _kind(expected):
+    if "@" not in expected.address:  # a plain field, held to a limit or another field
         stated = expected.declared
         return stated.check, stated.op, stated.warns
+    address = expected.address
+    for pattern, one in ALIKE:
+        address = re.sub(pattern, one, address)
+    return address
 
-    broken = {("saved_state_values", ">=", False)}  # see the saved soil store
-    broken |= {
-        kind(failure.expected)
-        for examples in (BROKEN, BROKEN_AMONG_OTHERS, BROKEN_AS_CALCULATED)
-        for _, edits, _, _ in examples.values()
+
+def test_every_expectation_is_broken_by_an_example():
+    # Two that only a saved start can break; see there.
+    saved = ("soilstore@start >= 0.0", "lai_id@start >= 0.0")
+    expected = compile_activation_graph().expectations.values()
+    tables = (BROKEN, BROKEN_AMONG_OTHERS, BROKEN_AS_CALCULATED)
+    examples = [edits for table in tables for _, edits, _, _ in table.values()]
+    broken = {
+        _kind(failure.expected)
+        for edits in (*examples, *BROKEN_BY_ADDRESS.values())
         for failure in _judged(edits).failures
     }
-    assert {kind(e) for e in compile_activation_graph().expectations.values()} == broken
+    assert {
+        _kind(e) for e in expected if not e.address.endswith(saved)
+    } - broken == set()
+
+
+#: A field that may be left out, where its default would break the relation or,
+#: written like that, does.
+MAY_BE_LEFT_OUT = {
+    "@daylight_saving.start": (DAYS + "startdls", 86, {}),
+    "vertical_layers@count.veg_ext": (
+        LAYERS + "veg_ext",
+        [0.1],
+        {**SPARTACUS, LAYERS + "nlayer": 2},
+    ),
+    "initial_states@count.roofs": (
+        STATE + "roofs",
+        [{"temperature": [1.0] * 5}],
+        {**CONDUCTION, **SPARTACUS, LAYERS + "nlayer": 2},
+    ),
+    "envelope@slab_difference": (
+        ARCHETYPE + "area_footprint",
+        100.0,
+        _envelope(wall=[WALL], roof=[WALL]),
+    ),
+    "vertical_layers@unused_building_state_limit": (
+        COVER + "bldgs.state_limit",
+        0.5,
+        {
+            **CONDUCTION,
+            **SPARTACUS,
+            **{LAYERS + facet + "state_limit": 5.0 for facet in FACETS},
+            **{LAYERS + facet + "wet_threshold": 0.3 for facet in FACETS},
+        },
+    ),
+}
+
+
+@pytest.mark.parametrize("address", MAY_BE_LEFT_OUT)
+def test_a_relation_on_what_is_written_says_nothing_of_a_field_left_out(address):
+    field, wrong, edits = MAY_BE_LEFT_OUT[address]
+
+    def states(value):
+        verdicts = _judged({**edits, field: value}).verdicts
+        return {v.state for v in verdicts if address in v.expected.address}
+
+    assert "fails" in states(wrong)
+    assert not {"fails", "held"} & states(LEFT_OUT)
+
+
+@pytest.mark.parametrize("area", ["area_wall_external", "area_footprint"])
+def test_the_default_area_does_not_stand_in_beside_an_envelope(area):
+    edits = _envelope(wall=[WALL], roof=[WALL])
+    paths = {f.path for f in _judged({**edits, ARCHETYPE + area: LEFT_OUT}).failures}
+    assert ARCHETYPE + area in paths
+    without = {ENVELOPE: None, ARCHETYPE + area: LEFT_OUT}
+    paths = {f.path for f in _judged({**edits, **without}).failures}
+    assert ARCHETYPE + area not in paths
+
+
+def test_a_day_numbered_from_zero_is_not_a_whole_day():
+    field = DAYS + "heat.ahprof_24hr.working_day"
+    edits = {PHYSICS + "emissions": "L11"}
+    from_one = dict.fromkeys(range(1, 25), 0.5)
+    from_zero = dict.fromkeys(range(24), 0.5)
+    assert _judged({**edits, field: from_one}).failures == ()
+    for hours in (from_zero, {str(hour): value for hour, value in from_zero.items()}):
+        (failure,) = _judged({**edits, field: hours}).failures
+        assert failure.expected.declared.check == "hourly_profile_complete"
+
+
+def test_a_wrong_tree_height_is_not_taken_for_a_tree_left_out():
+    """The vegetation may belong to the tree whose height cannot be read."""
+    edits = {
+        **SPARTACUS,
+        LAYERS + "veg_frac": [0.1, 0.1, 0.0],
+        COVER + "dectr.height_deciduous_tree": 5.0,
+    }
+
+    def above_trees(height):
+        judged = _judged({**edits, COVER + "evetr.height_evergreen_tree": height})
+        return {
+            v.state
+            for v in judged.verdicts
+            if "@above_trees.veg_frac" in v.expected.address
+        }
+
+    assert above_trees(None) == {"fails"}
+    assert above_trees("tall") == {"held"}
+
+
+@pytest.mark.parametrize(
+    ("thickness", "coupling", "fails"),
+    [
+        ([-999.0] * 5, "implicit", False),
+        ([-999.0, 0.1, 0.1, 0.1, 0.1], "implicit", True),
+        ([-999.0, 0.1, 0.1, 0.1, 0.1], "explicit", False),
+    ],
+)
+def test_layers_that_are_marked_as_not_there_are_not_judged(thickness, coupling, fails):
+    edits = {
+        **CONDUCTION,
+        PHYSICS + "ehc_surface_coupling": coupling,
+        COVER + "grass.thermal_layers.dz": thickness,
+    }
+    paths = {f.path for f in _judged(edits).failures}
+    assert (COVER + "grass.thermal_layers.dz" in paths) is fails
 
 
 def test_the_sample_is_warned_of_what_the_checks_warn_of():

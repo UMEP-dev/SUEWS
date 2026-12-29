@@ -192,7 +192,7 @@ _SLAB = {
 }
 
 
-def _facet_uses(element: str) -> tuple[ValueUse, ValueUse]:
+def _facet_uses(element: str) -> tuple[ValueUse, ...]:
     """Return the layers EHC makes of *element*, held against those in its facets."""
     facets = f"sites.*.properties.vertical_layers.{_FACETS[element]}.*.thermal_layers"
     layers = {
@@ -204,6 +204,13 @@ def _facet_uses(element: str) -> tuple[ValueUse, ValueUse]:
             f"@facet_layers.{element}",
             layers,
             by="envelope_kernels:facet_layers",
+            when=_by_height_read(),
+            replaces=tuple(f"{facets}.{name}" for name in _MATERIAL),
+        ),
+        ValueUse(
+            f"@facet_layers.{element}_by_height",
+            {"by_height": layers["by_height"]},
+            by="envelope_kernels:facet_layers_by_height",
             when=_by_height_read(),
             replaces=tuple(f"{facets}.{name}" for name in _MATERIAL),
         ),
@@ -241,7 +248,7 @@ class BuildingEnvelope(DataModelBase):
         ValueUse(
             "@count.{each}",
             {"values": ".{each}"},
-            by="lists:count",
+            by="lists:count_given",
             each=_BY_HEIGHT,
             when=_by_height_read(),
         ),
@@ -303,7 +310,7 @@ class BuildingEnvelope(DataModelBase):
                 names=f".{element}",
                 check="building_envelope_layers",
             )
-            for element in _FACETS
+            for element in (*_FACETS, *_BY_HEIGHT)
         ),
         *(
             Expect(

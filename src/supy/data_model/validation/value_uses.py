@@ -17,7 +17,7 @@ from importlib import import_module
 from inspect import signature
 from itertools import accumulate
 import re
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, get_args, get_origin
 
 from pydantic import BaseModel, ValidationError
 
@@ -365,6 +365,28 @@ _block_default = cache(_default)
 
 
 @cache
+def takes_wrapper(owner: type[BaseModel], name: str) -> bool:
+    """Return whether the value of the field may be written as ``{value: ...}``."""
+
+    def holds(annotation: Any) -> bool:
+        origin = get_origin(annotation) or annotation
+        if isinstance(origin, type) and issubclass(origin, RefValue):
+            return True
+        return any(holds(inner) for inner in get_args(annotation))
+
+    return holds(owner.model_fields[name].annotation)
+
+
+def _is_blank(entry: Any) -> bool:
+    """Return whether nothing is written there, or null."""
+    if isinstance(entry, Mapping):
+        entry = entry.get("value", entry)
+    if isinstance(entry, RefValue):
+        entry = entry.value
+    return entry is None or entry is _OMITTED
+
+
+@cache
 def _empty_block(block: type[BaseModel]) -> BaseModel | None:
     """Return what an empty mapping loads as."""
     try:
@@ -502,7 +524,8 @@ class RunValues:
         elif self._filled_on_loading(segments) is not None:
             return None
         if _leaf_kind(info.annotation)[0] == "other":
-            entry = entry.get("value", entry) if isinstance(entry, Mapping) else entry
+            if isinstance(entry, Mapping) and takes_wrapper(node.owner, node.name):
+                entry = entry.get("value", entry)
             entry = entry.value if isinstance(entry, RefValue) else entry
             if isinstance(entry, (list, tuple, Mapping)):
                 return entry
@@ -601,8 +624,8 @@ class RunValues:
         """Return the value at *pattern*, with the addresses read for it.
 
         One with more list indices than given is read for every entry of the list.
-        The result is then a tuple, with None for each entry that cannot be used, or
-        None as a whole where the list is left out.
+        The result is then a tuple, or None as a whole where the list is left out.
+        An entry that cannot be used, or that should be a list and is none, blocks it.
         """
         if pattern.count("*") <= len(indices):
             address = _label(_at(pattern, indices).split("."))
@@ -610,6 +633,11 @@ class RunValues:
         block = ".*".join(pattern.split(".*")[: len(indices) + 1])
         count = self._entries(block, indices)
         if count is None:
+            address = _label(_at(block, indices).split("."))
+            if block.endswith("*") or not _is_blank(
+                self._walk(_parse_path(address)[0])
+            ):
+                return Outcome("blocked", blocked_by=(address,)), (address,)
             return Outcome("value"), ()
         found = [self._gathered(pattern, [*indices, str(n)]) for n in range(count)]
         blocked_by = tuple(by for outcome, _ in found for by in outcome.blocked_by)
@@ -692,7 +720,11 @@ class RunValues:
         inputs, stops = self._inputs(use, place, indices)
         without: list[str] = []
         for item, _, found in inputs:
-            if found.state == "blocked" and item.argument in use.declared.optional:
+            if (
+                found.state == "blocked"
+                and item.argument in use.declared.optional
+                and self._does_without(item.address, indices)
+            ):
                 without += found.blocked_by
             else:
                 stops += found.blocked_by
@@ -709,6 +741,24 @@ class RunValues:
             blocked_by = tuple(dict.fromkeys(stops))
             return replace(base, state="blocked", blocked_by=blocked_by)
         return self._calculated(target, use, inputs, base)
+
+    def _does_without(self, pattern: str, indices: list[str]) -> bool:
+        """Return whether nothing is written there, or a number the run does not need.
+
+        Without a value that is wrong nothing is known of the result.
+        """
+        node = self.graph.nodes.get(pattern)
+        if node is None or pattern.count("*") > len(indices):
+            return False
+        segments = _at(pattern, indices).split(".")
+        written = self._walk(segments)
+        if _is_blank(written):
+            return True
+        if isinstance(written, Mapping):
+            written = written.get("value")
+        number = self._number(getattr(written, "value", written))
+        needed = self._holds(node.presence_condition, segments)[0]
+        return number is not None and needed is False
 
     def _inputs(
         self, use: BoundUse, place: list[str], indices: list[str]

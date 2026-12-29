@@ -535,12 +535,24 @@ def insulation_layers(marked: Sequence[Any] | None) -> float | None:
     return sum(marked)
 
 
+def _layer_count(element: Element) -> int:
+    return len((_sublayers(element) or {"dz": ()})["dz"])
+
+
 def facet_layers(layers: Element, by_height: Element) -> int | None:
-    """Return how many layers EHC gets for each roof or wall, 0 if some gets none."""
-    elements = _facet_elements(layers, by_height)
-    if elements is None:
+    """Return how many layers EHC gets for every roof or wall, 0 if none.
+
+    None where the envelope gives them by height, or not at all.
+    """
+    if None in layers.values() or None not in by_height.values():
         return None
-    return min((len((_sublayers(e) or {"dz": ()})["dz"]) for e in elements), default=0)
+    return _layer_count(layers)
+
+
+def facet_layers_by_height(by_height: Element) -> int | None:
+    """Return how many layers EHC gets for each roof or wall, 0 if some gets none."""
+    elements = _facet_elements(dict.fromkeys(LAYER_FIELDS), by_height)
+    return min(map(_layer_count, elements), default=None) if elements else None
 
 
 def facet_layer_difference(

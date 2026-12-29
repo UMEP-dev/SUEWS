@@ -95,7 +95,8 @@ class ValueUse:
     fixed : mapping of str to str
         Arguments that are not read from the configuration.
     optional : tuple of str
-        Arguments the calculation can do without; it then gets ``None``.
+        Arguments the calculation can do without; it then gets ``None``. That is
+        so for a field left empty that the run does not need, not for a wrong value.
     given : tuple of str
         Fields that count only where the configuration gives them, because the
         run does not take the default of one left out. Without one, or one entry of

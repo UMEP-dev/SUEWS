@@ -480,8 +480,8 @@ fn require_if_active_numeric(
 
 /// Emissivity and albedo given to the kernel for a surface that leaves its own
 /// out because no area-weighted result depends on it (its area is zero, or no
-/// scheme that is on reads it). Only the debug output, which lists the net
-/// radiation of all seven surfaces, shows a number computed from it.
+/// scheme that is on reads it). Only the output columns of that one surface,
+/// such as `QN_Water` and `Ts_Water`, show a number computed from it.
 ///
 /// `NARP` works through all seven surfaces and divides by the emissivity before
 /// it multiplies by the area, so the number has to be finite and above zero. It

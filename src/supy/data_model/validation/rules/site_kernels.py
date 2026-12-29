@@ -15,6 +15,7 @@ from typing import Any
 
 from pydantic import TypeAdapter, ValidationError
 
+from ...core.type import POROSITY_EVETR
 from ..read_conditions import absent_field_code
 
 _GRIDIV_INT = TypeAdapter(int)
@@ -204,6 +205,19 @@ CROWN_FRONTAL_RATIO = 2.0 * 0.65 / (math.pi * 0.25)
 #: A given frontal area index of trees may be this many times the one above. That
 #: one has crowns 1.3 times as tall as wide, so the limit lies at 3.9 times.
 TREE_FRONTAL_AREA_FACTOR = 3.0
+
+
+def canopy_plan_area(
+    bldgs: float, evetr: float, dectr: float, porosity_dectr: float
+) -> float:
+    """Return the plan area index of buildings and trees in the RSL profile."""
+    trees = evetr * (1.0 - POROSITY_EVETR) + dectr * (1.0 - porosity_dectr)
+    return bldgs + trees
+
+
+def largest_usual_frontal_area(fraction: float) -> float:
+    """Return the frontal area index above which crowns on *fraction* are unusual."""
+    return TREE_FRONTAL_AREA_FACTOR * (CROWN_FRONTAL_RATIO * fraction)
 
 
 def computed_roughness_heights(

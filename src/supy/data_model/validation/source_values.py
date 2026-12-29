@@ -35,9 +35,9 @@ from collections.abc import Mapping
 from enum import Enum
 from functools import lru_cache
 import math
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, TypeAdapter, ValidationError
 from pydantic_core import PydanticUndefined
 
 from ..core.type import _STEBBS_ACTIVE_CONTEXT, RefValue
@@ -104,7 +104,22 @@ def _is_cacheable_scalar(val: Any) -> bool:
     return not (isinstance(val, float) and not math.isfinite(val))
 
 
+def _read_alone(owner: type[BaseModel], name: str, raw: Any) -> Any:
+    """Judge a value by the type and limits of its field alone."""
+    info = owner.model_fields[name]
+    try:
+        value = TypeAdapter(Annotated[info.annotation, info]).validate_python(raw)
+    except ValidationError:
+        return REFUSED
+    return value.value if isinstance(value, RefValue) else value
+
+
 def _read_source_uncached(pattern: str, raw: Any) -> Any:
+    graph = compile_activation_graph()
+    node = graph.nodes[pattern]
+    if not node.parent or graph.nodes[node.parent].owner is graph.root:
+        # Assigning it would build and check the whole configuration.
+        return _read_alone(node.owner, node.name, raw)
     (parent, block), (owner, name) = _holders(pattern)
     # The block holds this one value, so its class must not ask for the STEBBS
     # inputs that go with it.

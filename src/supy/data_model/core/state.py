@@ -38,6 +38,7 @@ from .type import (
 )
 from . import links_outputs as o
 from .links_vegetation import leaf_changes
+from .expectation import Expect
 from .provides_to import NONE, demanded_for, goes_into, nothing, only
 from .read_when import (
     EHC_SURFACE_COUPLING,
@@ -45,6 +46,7 @@ from .read_when import (
     SPARTACUS_NET_RADIATION,
     SNOW_USE,
     STORAGE_HEAT,
+    STRICT_START,
     WATER_USE,
     gt,
     is_in,
@@ -952,6 +954,22 @@ class InitialStateVeg(SurfaceInitialState):
         ),
     )
 
+    # Files converted from the old tables may start outside the limits.
+    expects: ClassVar[tuple[Expect, ...]] = tuple(
+        Expect(
+            ".alb_id@start",
+            "within",
+            (
+                "sites.*.properties.land_cover.{name}.alb_min",
+                "sites.*.properties.land_cover.{name}.alb_max",
+            ),
+            when=read_when(is_in(STRICT_START, strict)),
+            warns=not strict,
+            check="vegetation_albedo_range",
+        )
+        for strict in (True, False)
+    )
+
     tsfc: FlexibleRefValue(float) = _land_cover_tsfc_field()
 
     alb_id: Optional[FlexibleRefValue(float)] = Field(
@@ -1215,7 +1233,15 @@ class InitialStateEvetr(InitialStateVeg):
 class InitialStateDectr(InitialStateVeg):
     """Initial state for deciduous trees with vegetation parameters plus porosity."""
 
-    value_uses: ClassVar[tuple[ValueUse, ...]] = _starting_albedo("DecTr")
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (
+        *_starting_albedo("DecTr"),
+        ValueUse(
+            ".porosity_id@start",
+            {"saved": ".porosity_id@saved", "fresh": ".porosity_id"},
+            select="continued",
+            at="src/suews_bridge/src/sim.rs:apply_and_validate_checkpoint",
+        ),
+    )
     model_config = ConfigDict(
         title="Deciduous Tree Initial State",
         json_schema_extra={"not": {"required": ["wu"]}},

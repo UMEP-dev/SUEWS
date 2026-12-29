@@ -130,9 +130,11 @@ SOIL_MOISTURE = "model.physics.soil_moisture"
 EMISSIONS = "model.physics.emissions"
 WATER_USE = "model.physics.water_use"
 EVAPORATION = "model.physics.evapmethod"
+ROUGHNESS_LENGTH_HEAT = "model.physics.roughness_length_heat"
 ROUGHNESS_LENGTH_MOMENTUM = "model.physics.roughness_length_momentum"
 FRONTAL_AREA_INDEX = "model.physics.frontal_area_index"
 ROUGHNESS_SUBLAYER = "model.physics.roughness_sublayer"
+STRICT_START = "strict_initial_state_bounds"
 
 # Net radiation methods that run SPARTACUS (codes above 1000).
 SPARTACUS_NET_RADIATION = ("ldown_ss_observed", "ldown_ss_cloud", "ldown_ss_air")

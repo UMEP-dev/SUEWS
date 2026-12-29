@@ -39,6 +39,7 @@ from .problem_codes import FIELD_MISSING, FIELD_NEEDED_BY_SCHEME
 
 if TYPE_CHECKING:
     from .condition_logic import Comparison
+    from .expectations import BoundExpectation
     from .provisions import Edge, Provisions, Route
     from .value_uses import BoundUse
 
@@ -637,6 +638,17 @@ class ActivationGraph:
         return tuple(
             w for w in dict.fromkeys(ways) if not any(set(o) < set(w) for o in ways)
         )
+
+    # --- what must hold between the values (``core.expectation``)
+
+    @cached_property
+    def expectations(self) -> dict[str, BoundExpectation]:
+        """The declared expectations at each place, in the order of judging."""
+        from .expectations import (  # ruff: ignore[import-outside-top-level]
+            compile_expectations,
+        )
+
+        return compile_expectations(self)
 
     # --- what the fields provide to (``core.provides_to``)
     #

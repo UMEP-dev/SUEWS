@@ -112,8 +112,16 @@ def test_the_graph_holds_what_the_classes_declare_and_nothing_else():
         f"{block}direct_albedo.{name}"
         for name in ("paved", "grass", "bsoil", "water", "mean")
     }
+    canopy = {
+        "sites.*.properties.land_cover@canopy_plan_area",
+        "sites.*.initial_states.dectr.porosity_id@start",
+        *(
+            f"sites.*.properties.land_cover.{name}@largest_usual_frontal_area"
+            for name in ("evetr", "dectr")
+        ),
+    }
     assert set(compile_activation_graph().uses) == (
-        states | highest | beam | {block + "mean_albedo"}
+        states | highest | beam | canopy | {block + "mean_albedo"}
     )
 
 

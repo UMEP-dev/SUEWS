@@ -90,6 +90,7 @@ from .building_envelope import BuildingEnvelope
 from .timezone_enum import TimezoneOffset
 from . import links_outputs as o
 from .links_vegetation import leaf_changes
+from .expectation import Expect
 from .provides_to import NONE, demanded_for, goes_into, nothing, only, replacing
 from .read_when import (
     EHC_SURFACE_COUPLING,
@@ -99,6 +100,7 @@ from .read_when import (
     LAI_METHOD,
     NET_RADIATION,
     NON_WATER_SURFACES,
+    ROUGHNESS_LENGTH_HEAT,
     ROUGHNESS_LENGTH_MOMENTUM,
     ROUGHNESS_SUBLAYER,
     SNOW_USE,
@@ -652,6 +654,17 @@ class LAIParams(DataModelBase):
     LAI_PHYSICAL_MIN: ClassVar[float] = 0.0
     LAI_PHYSICAL_MAX: ClassVar[float] = 20.0
 
+    expects: ClassVar[tuple[Expect, ...]] = (
+        Expect(".lai_max", ">", 0.0, check="vegetation_lai_max_positive"),
+        Expect(
+            ".lai_min",
+            "<=",
+            ".lai_max",
+            warns=True,
+            check="land_cover_parameters_present",
+        ),
+    )
+
     base_temperature: Optional[FlexibleRefValue(float)] = Field(
         default=None,
         description="Base temperature for initiating growing degree days (GDD) for leaf growth",
@@ -1120,6 +1133,9 @@ class VegetatedSurfaceProperties(SurfaceProperties):
             at=_ALBEDO_CHECK + "_highest_vegetation_albedo",
         ),
     )
+    expects: ClassVar[tuple[Expect, ...]] = (
+        Expect(".alb_min", "<=", ".alb_max", check="vegetation_albedo_range"),
+    )
 
     alb_min: FlexibleRefValue(float) = Field(
         ge=0,
@@ -1400,6 +1416,26 @@ def _tree_frontal_area(df: pd.DataFrame, grid_id: int, column: str, surface: int
     return 1.0 if cover == 0 or modelled else value
 
 
+#: The frontal area above which crowns are unusual for the ground they cover.
+_LARGEST_CROWN_AREA = ValueUse(
+    "@largest_usual_frontal_area",
+    {"fraction": ".sfr"},
+    by="site_kernels:largest_usual_frontal_area",
+    at="src/supy/data_model/validation/catalogue/site_rules.py:TREE_FRONTAL_AREA_FACTOR",
+)
+
+
+def _expected_crown_area(field: str) -> Expect:
+    return Expect(
+        field,
+        "<=",
+        "@largest_usual_frontal_area",
+        when=read_when(is_in(ROUGHNESS_LENGTH_MOMENTUM, "macdonald")),
+        warns=True,
+        check="macdonald_tree_frontal_area",
+    )
+
+
 class EvetrProperties(VegetatedSurfaceProperties):  # TODO: Move waterdist VWD here?
     """Properties for evergreen trees and shrubs.
 
@@ -1413,6 +1449,10 @@ class EvetrProperties(VegetatedSurfaceProperties):  # TODO: Move waterdist VWD h
     storage_drain_params: StorageDrainParams = land_drainage("evetr")
 
     model_config = ConfigDict(title="Evergreen Trees")
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (_LARGEST_CROWN_AREA,)
+    expects: ClassVar[tuple[Expect, ...]] = (
+        _expected_crown_area(".fai_evergreen_tree"),
+    )
     fai_evergreen_tree: Optional[FlexibleRefValue(float)] = Field(
         ge=0,
         le=FRONTAL_AREA_INDEX_MAX,
@@ -1538,6 +1578,16 @@ class DectrProperties(VegetatedSurfaceProperties):
     model_config = ConfigDict(title="Deciduous Trees")
     _comparisons: ClassVar[tuple[Compare[str], ...]] = (
         Compare("porosity_min_deciduous", "<", "porosity_max_deciduous"),
+    )
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (_LARGEST_CROWN_AREA,)
+    expects: ClassVar[tuple[Expect, ...]] = (
+        Expect(
+            ".porosity_min_deciduous",
+            "<",
+            ".porosity_max_deciduous",
+            check="deciduous_porosity_range",
+        ),
+        _expected_crown_area(".fai_deciduous_tree"),
     )
     fai_deciduous_tree: Optional[FlexibleRefValue(float)] = Field(
         ge=0,
@@ -1816,6 +1866,18 @@ def _default_snow_ohm_coef() -> "OHM_Coefficient_season_wetness":
 
 class SnowParams(DataModelBase):
     model_config = ConfigDict(title="Snow")
+
+    expects: ClassVar[tuple[Expect, ...]] = (
+        *(
+            Expect(f".{name}_{end}", "within", (0.0, 1.0), check="snow_parameter_order")
+            for name in ("water_holding_capacity", "snow_albedo")
+            for end in ("min", "max")
+        ),
+        *(
+            Expect(f".{name}_min", "<", f".{name}_max", check="snow_parameter_order")
+            for name in ("water_holding_capacity", "snow_albedo")
+        ),
+    )
 
     _SNOW_NON_OPTIONAL_SCALAR_FIELDS: ClassVar[tuple[str, ...]] = (
         "water_holding_capacity_max",
@@ -2521,6 +2583,41 @@ class LandCover(DataModelBase):
     """
 
     model_config = ConfigDict(title="Land Cover")
+
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (
+        ValueUse(
+            "@canopy_plan_area",
+            {
+                "bldgs": ".bldgs.sfr",
+                "evetr": ".evetr.sfr",
+                "dectr": ".dectr.sfr",
+                "porosity_dectr": "sites.*.initial_states.dectr.porosity_id@start",
+            },
+            by="site_kernels:canopy_plan_area",
+            at="src/suews/src/suews_phys_resist.f95:PAI",
+        ),
+    )
+    expects: ClassVar[tuple[Expect, ...]] = (
+        # The canopy drag length divides by the plan area of buildings and trees.
+        Expect(
+            "@canopy_plan_area",
+            ">",
+            0.0,
+            when=read_when(is_in(ROUGHNESS_SUBLAYER, "HF08")),
+            names=ROUGHNESS_SUBLAYER,
+            check="forced_rsl_canopy",
+        ),
+        # Derived over a built-up area (Voogt and Grimmond, 2000).
+        Expect(
+            ".bldgs.sfr",
+            ">",
+            0.0,
+            when=read_when(is_in(ROUGHNESS_LENGTH_HEAT, "VG00")),
+            names=ROUGHNESS_LENGTH_HEAT,
+            warns=True,
+            check="heat_roughness_without_buildings",
+        ),
+    )
 
     # Inputs a surface class carries but the model never reads for that
     # surface are declared never here, at the surface's position.
@@ -5983,6 +6080,10 @@ class SiteProperties(DataModelBase):
         validate_default=True,  # This will validate default values
     )
     _json_schema_closed: ClassVar[bool] = True
+
+    expects: ClassVar[tuple[Expect, ...]] = (
+        Expect(".z0m_in", "<", ".zdm_in", check="roughness_length_order"),
+    )
 
     lat: Optional[FlexibleRefValue(float)] = Field(
         ge=-90,

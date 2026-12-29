@@ -15,6 +15,7 @@ from typing import Any, ClassVar, Optional, Literal, List, Union
 import pandas as pd
 import warnings
 from . import links_outputs as o
+from .expectation import Expect
 from .provides_to import NONE, demanded_for, goes_into, nothing, only, replacing
 from .read_when import (
     EVAPORATION,
@@ -938,6 +939,17 @@ class SurfaceProperties(DataModelBase):
     model_config = ConfigDict(
         title="Surface Properties",
         json_schema_extra={"required_when": surface_present()},
+    )
+
+    expects: ClassVar[tuple[Expect, ...]] = (
+        # A store that can hold water needs soil to hold it.
+        Expect(
+            ".soil_depth",
+            "!=",
+            0.0,
+            when=read_when(gt(".soil_store_capacity", 0.0)),
+            check="soil_depth_capacity",
+        ),
     )
 
     @model_validator(mode="wrap")

@@ -28,6 +28,7 @@ from . import (
     links_forcing,
     links_outputs,
 )
+from .expectation import Expect
 from .field_names import bridge_columns, folded_bridge_columns
 from .physics_emissions import (
     EMISSIONS_PROCESSES,
@@ -1574,6 +1575,16 @@ class OutputControl(DataModelBase):
     model_config = ConfigDict(
         title="Output Control",
         json_schema_extra={"provides_to": [goes_into("output_files")]},
+    )
+
+    expects: ClassVar[tuple[Expect, ...]] = (
+        Expect(".freq", ">", 0, check="output_frequency_timestep"),
+        Expect(
+            ".freq",
+            "multiple of",
+            "model.control.tstep",
+            check="output_frequency_timestep",
+        ),
     )
 
     format: OutputFormat = Field(

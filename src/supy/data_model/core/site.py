@@ -2986,6 +2986,7 @@ class ArchetypeProperties(DataModelBase):
                 "within",
                 (1.0 - 1e-6, 1.0 + 1e-6),
                 when=read_when(is_in(STEBBS_ENABLED, True)),
+                names=f".reflectivity_{facet}_external",
                 check="archetype_properties",
             )
             for facet in ("wall", "roof")
@@ -6208,7 +6209,7 @@ class SiteProperties(DataModelBase):
             "@forcing_height_limit",
             {"zdm": ".zdm_in", "z0m": ".z0m_in"},
             by="sums:lowest_forcing_height",
-            when=_roughness_in_read_when(),
+            when=read_when(is_in(ROUGHNESS_LENGTH_MOMENTUM, "fixed")),
             at="src/suews/src/suews_phys_resist.f95:SUEWS_cal_RoughnessParameters",
         ),
     )

@@ -71,7 +71,8 @@ class Expect:
         A failure is worth a warning. The run still takes the value.
     names : str, optional
         Address of the field that a finding names, where that is not the value
-        judged: an option that does not suit the site.
+        judged: an option that does not suit the site, or a field that a result
+        is worked out from.
     tolerance : float
         For ``=``, the largest difference that still counts as equal.
     """

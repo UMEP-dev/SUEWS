@@ -9,13 +9,14 @@ has to be given here and whether the one given can be used:
 - ``refused``: the model does not take the value (type, limits, checks on the
   block), or the run would read a number that is not finite.
 - ``held``: there is no value, and whether the run needs one depends on a value
-  that cannot be used.
+  that cannot be used. Where that value is missing, only its own verdict is given.
 
 A block that holds nothing is one gap, not one for every field in it: the
 verdict names the outermost such block and lists the fields that the run needs.
 
-Relations between fields are judged by ``expectations``. The entries of a list
-or profile are not looked at here: a list is one value.
+Relations between fields are judged by ``expectations``. A list of numbers is one
+value. The entries of a daily profile are not looked at here, nor the fields that
+describe the file (its name and version) and not the run.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from functools import cache, lru_cache
+import math
 import re
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -65,7 +67,7 @@ def _takes_null(owner: type[BaseModel], name: str) -> bool:
 #: The choice of a scheme has to be made in the file, not by a default.
 _WRITTEN = frozenset({
     *(f"model.physics.{option}" for option in REQUIRED_PHYSICS_OPTIONS),
-    *(f"model.physics.stebbs.{o}" for o in ("enabled", *REQUIRED_STEBBS_SWITCHES)),
+    *(f"model.physics.stebbs.{option}" for option in REQUIRED_STEBBS_SWITCHES),
 })
 
 
@@ -82,7 +84,16 @@ def _is_empty(entry: Any) -> bool:
         entry = dict(entry)
     if isinstance(entry, Mapping):
         return all(_is_empty(held) for key, held in entry.items() if key != "ref")
+    if isinstance(entry, (list, tuple)):
+        return all(_is_empty(held) for held in entry)
     return entry is None or entry is _OMITTED
+
+
+def _holds_no_number(entry: Any) -> bool:
+    """Return whether a list holds a number that is not finite, at any depth."""
+    if isinstance(entry, (list, tuple)):
+        return any(_holds_no_number(held) for held in entry)
+    return isinstance(entry, float) and not math.isfinite(entry)
 
 
 class _Fields:
@@ -98,6 +109,11 @@ class _Fields:
             if relation.declared.op in {"given", "given with"}
             for field in relation.reads
         )
+        for pattern in _WRITTEN:
+            for indices in values.places(pattern):
+                if self._to_be_written(self.nodes[pattern], indices):
+                    # What depends on the choice is open until it is made.
+                    values.refuse(_label(_at(pattern, indices).split(".")))
 
     def _block_fault(self, pattern: str, indices: list[str]) -> str | None:
         """Return the block around *pattern* that is no block, if there is one.
@@ -108,23 +124,18 @@ class _Fields:
         parts = pattern.split(".")
         for depth in range(1, len(parts)):
             block = ".".join(parts[:depth])
-            if block not in self.nodes:
-                continue  # an entry of a list
             held = self.values._walk(_at(block, indices).split("."))
-            wanted = (
-                (list, tuple)
-                if holds_model_list(
-                    self
-                    .nodes[block]
-                    .owner.model_fields[self.nodes[block].name]
-                    .annotation
-                )
-                else (Mapping, BaseModel)
-            )
             if held is _OMITTED or held is None:
                 return None
-            if not isinstance(held, wanted):
-                holder = self.nodes[block]
+            if block not in self.nodes:  # an entry of a list
+                if not isinstance(held, (Mapping, BaseModel)):
+                    return block
+                continue
+            holder = self.nodes[block]
+            is_list = holds_model_list(
+                holder.owner.model_fields[holder.name].annotation
+            )
+            if not isinstance(held, (list, tuple) if is_list else (Mapping, BaseModel)):
                 fault = _read_alone(holder.owner, holder.name, held) is REFUSED
                 return block if fault else ""
         return None
@@ -187,8 +198,12 @@ class _Fields:
             return
         raw = entry.value if isinstance(entry, RefValue) else entry
         if _is_list(node.owner, node.name):
+            if isinstance(raw, Mapping) and "value" in raw:
+                raw = raw["value"]
             # The block may check its lists together; this looks at one alone.
-            refused = _read_alone(node.owner, node.name, raw) is REFUSED
+            refused = _holds_no_number(raw) or (
+                _read_alone(node.owner, node.name, raw) is REFUSED
+            )
         else:
             self.values._written(_at(pattern, indices).split("."), pattern)
             refused = path in self.values.refused
@@ -213,7 +228,7 @@ class _Fields:
             return False
         segments = _at(node.path, indices).split(".")
         return (
-            not _takes_null(node.owner, node.name)
+            _read_alone(node.owner, node.name, entry) is REFUSED
             and self.values._holds(node.condition, segments)[0] is not False
         )
 
@@ -224,7 +239,7 @@ class _Fields:
         for depth in range(1, len(parts)):
             block = ".".join(parts[:depth])
             place = _at(block, indices).split(".")
-            if block in self.nodes and _is_empty(self.values._walk(place)):
+            if _is_empty(self.values._walk(place)):
                 return _label(place), block
         return verdict.path, verdict.pattern
 
@@ -235,7 +250,16 @@ class _Fields:
             if found.state == "missing":
                 path, pattern = self._outermost(found)
                 blocks.setdefault(path, (pattern, []))[1].append(found.path)
-            else:
+
+        def within(path: str) -> bool:
+            return any(path == b or path.startswith((f"{b}.", f"{b}[")) for b in blocks)
+
+        for found in self.found.values():
+            if found.state == "refused":
+                yield found
+            elif found.state == "held" and not (
+                within(found.path) or all(map(within, found.held_by))
+            ):
                 yield found
         for path, (pattern, fields) in blocks.items():
             inside = () if fields == [path] else tuple(fields)
@@ -248,6 +272,8 @@ def judge_fields(values: _UsableValues) -> tuple[FieldVerdict, ...]:
     fields = _Fields(values)
     lists = _lists(graph)
     for pattern in (*lists, *graph.value_fields):
+        if not pattern.startswith(("model.", "sites")):
+            continue  # It describes the file.
         for indices in values.places(pattern):
             if pattern in lists and values._count(_at(pattern, indices)):
                 continue  # Its entries are judged one by one.

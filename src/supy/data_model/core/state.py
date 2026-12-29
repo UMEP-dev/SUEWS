@@ -42,6 +42,7 @@ from .expectation import Expect
 from .provides_to import NONE, demanded_for, goes_into, nothing, only
 from .read_when import (
     EHC_SURFACE_COUPLING,
+    LAI_METHOD,
     NET_RADIATION,
     SPARTACUS_NET_RADIATION,
     SNOW_USE,
@@ -858,6 +859,9 @@ _EXCESS_STAYS_BELOW_BUILDINGS = (
 _EXCESS_STAYS_BELOW_SNOW = ([is_in(SNOW_USE, "enabled"), gt(".snowfrac", 1.0 - 1e-9)],)
 #: Below this store in mm a soil starts dry.
 _DRY_START = 10.0
+_LEAVES = "sites.*.properties.land_cover.{name}.lai"
+_GROWS = is_in(LAI_METHOD, "modelled")
+_HAS_AREA = gt(land_cover_sfr("{name}"), 0.0)
 
 
 def _started_soil_store() -> ValueUse:
@@ -870,25 +874,38 @@ def _started_soil_store() -> ValueUse:
 
 
 def _expected_soil_store(*excess_stays: list[Any]) -> tuple[Expect, ...]:
-    """Expect a soil store within its capacity, where the model does not see to that."""
+    """Expect a soil store within its capacity, where the model does not see to that.
+
+    A configured store is held to more than one that a run has left behind.
+    """
     capacity = "sites.*.properties.land_cover.{name}.soil_store_capacity"
-    here = land_cover_sfr("{name}")
     return (
+        Expect(
+            ".soilstore",
+            "<=",
+            capacity,
+            when=read_when([_HAS_AREA, lt(capacity, _DRY_START)]),
+            check="land_cover",
+        ),
         Expect(
             ".soilstore@start",
             "<=",
             capacity,
-            when=read_when(*(
-                [gt(here, 0.0), *way]
-                for way in ([lt(capacity, _DRY_START)], *excess_stays)
-            )),
+            when=read_when(*([_HAS_AREA, *way] for way in excess_stays)),
             check="land_cover",
         ),
         Expect(
             ".soilstore@start",
             ">=",
+            0.0,
+            when=read_when(_HAS_AREA),
+            check="saved_state_values",
+        ),
+        Expect(
+            ".soilstore",
+            ">=",
             _DRY_START,
-            when=read_when([gt(here, 0.0), gt(capacity, 0.0)]),
+            when=read_when([_HAS_AREA, gt(capacity, 0.0)]),
             warns=True,
             check="land_cover",
         ),
@@ -1032,15 +1049,21 @@ class InitialStateVeg(SurfaceInitialState):
         for strict in (True, False)
     ) + (
         *_expected_soil_store(*_EXCESS_STAYS_BELOW_SNOW),
-        Expect(".lai_id@start", ">=", 0.0, check="vegetation_lai_min_positive"),
+        Expect(
+            ".lai_id@start",
+            ">=",
+            0.0,
+            when=read_when([_GROWS, _HAS_AREA]),
+            check="vegetation_lai_min_positive",
+        ),
         # A leaf area of zero cannot be raised to a negative power.
         Expect(
             ".lai_id@start",
             ">=",
             0.001,
             when=read_when(*(
-                lt(f"sites.*.properties.land_cover.{{name}}.lai.lai_power.{name}", 0.0)
-                for name in ("growth_lai", "senescence_lai")
+                [_HAS_AREA, lt(f"{_LEAVES}.lai_power.{season}_lai", 0.0)]
+                for season in ("growth", "senescence")
             )),
             check="vegetation_lai_min_positive",
         ),

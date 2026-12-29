@@ -36,6 +36,7 @@ from .read_conditions import (
     Condition,
     ReadConditionError,
     _and,
+    _or,
     _parse_path,
     _positions,
     _sources_of,
@@ -111,7 +112,7 @@ class BoundExpectation:
         """
         return not (
             self.declared.warns
-            or self.declared.names
+            or (self.declared.names and "@" not in self.declared.value)
             or self.declared.op in {"one of", "given", "given with"}
         )
 
@@ -134,6 +135,21 @@ def _needed(graph: ActivationGraph, address: str) -> Condition:
     return (
         node.condition if node.presence_condition == NEVER else node.presence_condition
     )
+
+
+def _where_needed(graph: ActivationGraph, condition: Condition) -> Condition:
+    """Return *condition*, each way of it only where the run needs what decides it.
+
+    An option that the model itself never reads is there for the checks alone.
+    """
+    ways = NEVER
+    for way in condition:
+        read: Condition = (way,)
+        for path in sorted(_sources_of(read)):
+            if (needed := _needed(graph, path)) != NEVER:
+                read = _and(read, needed)
+        ways += read
+    return _or(ways)
 
 
 def _bind(
@@ -161,6 +177,7 @@ def _bind(
     limits = stated.than if isinstance(stated.than, tuple) else (stated.than,)
     judged = absolute(stated.value)
     condition = compiler.condition(stated.when, owner, {"name": name}, where)
+    condition = _where_needed(graph, condition)
     met_by = None
     if stated.op == "one of":
         choice = read_when(is_in(judged, *limits))
@@ -395,6 +412,8 @@ def _verdict(
         return _presence(values, node, path, open_, [(at(a), a) for a in node.reads])
     if node.met_by is not None:
         return _option(values, node, path, open_, at)
+    if values.saved is not None and f"{node.judged}@start" in values.graph.uses:
+        return Verdict(node, path, "off")  # The run starts from the saved value.
     if any(values.left_out(at(a), a) for a in node.reads if "@" not in a):
         return Verdict(node, path, "off")
     found = {a: values.outcome(at(a)) for a in node.reads}
@@ -451,5 +470,11 @@ def _option(
     held_by = tuple(dict.fromkeys((*open_, *unknown)))
     if held_by:
         return Verdict(node, path, "held", held_by=held_by)
-    value = values.outcome(at(node.judged)).value
+    value = values._walk(_parse_path(at(node.judged))[0])
+    if isinstance(value, Mapping):
+        value = value.get("value")
+    elif isinstance(value, RefValue):
+        value = value.value
+    elif value is _OMITTED:
+        value = None  # It fails by its default.
     return Verdict(node, path, "holds" if met else "fails", value, node.limits)

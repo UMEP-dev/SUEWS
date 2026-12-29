@@ -2429,7 +2429,7 @@ def _same_as_archetype(facet: str) -> tuple[Expect, ...]:
                 is_in(STEBBS_ENABLED, True),
                 is_in(f"model.physics.stebbs.same_{option}_{facet}", state),
             ]),
-            tolerance=1e-9,
+            tolerance=1e-6,
             warns=state == "disabled",
             check=check,
         )

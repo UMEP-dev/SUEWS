@@ -21,6 +21,10 @@ SITE = "sites[0].properties."
 COVER = SITE + "land_cover."
 LEFT_OUT = ...
 SNOW = {PHYSICS + "snow": "enabled"}
+LAYERS = {
+    PHYSICS + "storage_heat": "ehc",
+    PHYSICS + "net_radiation": {"spartacus": {"ldown": "air"}},
+}
 
 
 def _verdicts(edits):
@@ -67,14 +71,23 @@ def test_an_option_decides_whether_a_block_is_needed():
     assert _states({SITE + "snow": None, **SNOW}) == {SITE + "snow": "missing"}
 
 
-def test_a_default_stands_in_for_a_value_but_not_for_the_choice_of_a_scheme():
+def test_a_default_stands_in_for_a_value():
     assert _states({COVER + "dectr.alb_max": LEFT_OUT}) == {}
-    option = PHYSICS + "storage_heat"
-    assert _states({option: LEFT_OUT})[option] == "missing"
 
 
 def test_a_value_that_the_model_works_out_is_not_missing():
     assert _states({"sites[0].initial_states.grass.alb_id": LEFT_OUT}) == {}
+
+
+def test_what_depends_on_a_choice_that_is_not_made_is_not_reported_with_it():
+    option = PHYSICS + "storage_heat"
+    assert _states({option: LEFT_OUT}) == {option: "missing"}
+    assert _states({PHYSICS + "stebbs": LEFT_OUT}) == {}
+
+
+@pytest.mark.parametrize("name", ["schema_version", "description"])
+def test_what_describes_the_file_is_not_judged(name):
+    assert _states({name: LEFT_OUT}) == {}
 
 
 def test_what_an_unreadable_value_decides_is_held_back():
@@ -93,18 +106,43 @@ def test_a_block_that_is_none_is_refused_as_one():
 
 
 def test_a_value_of_one_layer_is_judged_in_its_list():
-    layers = {
-        PHYSICS + "storage_heat": "ehc",
-        PHYSICS + "net_radiation": {"spartacus": {"ldown": "air"}},
-    }
     field = SITE + "vertical_layers.walls[1].alb"
-    assert _states({**layers, field: -1.0}) == {field: "refused"}
+    assert _states({**LAYERS, field: -1.0}) == {field: "refused"}
 
 
-def test_a_list_is_judged_as_a_whole():
-    field = SITE + "vertical_layers.height"
-    layers = {PHYSICS + "net_radiation": {"spartacus": {"ldown": "air"}}}
-    assert _states({**layers, field: "text"}) == {field: "refused"}
+@pytest.mark.parametrize(
+    ("field", "wrong", "state"),
+    [
+        ("vertical_layers.height", "text", "refused"),
+        ("vertical_layers.height", [0.0, float("nan"), 20.0, 30.0], "refused"),
+        ("vertical_layers.height", {"value": [float("inf")] * 4}, "refused"),
+        ("land_cover.bldgs.thermal_layers.dz", [], "missing"),
+        ("land_cover.bldgs.thermal_layers.dz", [None] * 5, "missing"),
+        ("vertical_layers.walls", [], "missing"),
+        ("vertical_layers.walls[1]", None, "missing"),
+        ("vertical_layers.walls[1]", 5, "refused"),
+    ],
+)
+def test_a_list_and_an_entry_of_it_are_judged_as_a_whole(field, wrong, state):
+    assert _states({**LAYERS, SITE + field: wrong}) == {SITE + field: state}
+
+
+@pytest.mark.parametrize("site", [None, 5])
+def test_a_site_that_is_none_is_one_finding(site):
+    first = sample_with({})["sites"][0]
+    state = "missing" if site is None else "refused"
+    assert _states({"sites": [first, site]}) == {"sites[1]": state}
+
+
+@pytest.mark.parametrize("block", ["properties", "initial_states"])
+def test_an_empty_block_leaves_nothing_else_open(block):
+    path = f"sites[0].{block}"
+    assert _states({path: None}) == {path: "missing"}
+
+
+def test_null_under_value_is_refused_where_the_field_takes_plain_numbers():
+    field = SITE + "anthropogenic_emissions.heat.ah_min.holiday"
+    assert _states({field: {"value": None}}) == {field: "refused"}
 
 
 @pytest.mark.parametrize("day", ["startdls", "enddls"])

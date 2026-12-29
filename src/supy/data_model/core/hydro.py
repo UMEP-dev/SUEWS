@@ -104,6 +104,7 @@ def expected_water() -> tuple[Expect, ...]:
             "within",
             (1.0 - 1e-5, 1.0 + 1e-5),
             when=read_when(gt(".sfr", 0.0)),
+            names=".waterdist",
             check="water_distribution_routing",
         ),
         *(
@@ -126,18 +127,26 @@ def expected_water() -> tuple[Expect, ...]:
                 than,
                 when=read_when([is_in(SOIL_MOISTURE, "observed"), gt(".sfr", 0.0)]),
                 tolerance=tolerance,
+                names=names,
                 check="soil_observation_consistency",
             )
-            for value, op, than, tolerance in (
-                (".soil_depth", ">", 0.0, 0.0),
-                (".soil_store_capacity", ">", 0.0, 0.0),
+            for value, op, than, tolerance, names in (
+                (".soil_depth", ">", 0.0, 0.0, None),
+                (".soil_store_capacity", ">", 0.0, 0.0, None),
                 (
                     "@soil_depth_metres",
                     "=",
                     "sites.*.properties.soil_observation.layer_depth",
                     1e-6,
+                    ".soil_depth",
                 ),
-                ("@water_at_field_capacity", ">=", ".soil_store_capacity", 0.0),
+                (
+                    "@water_at_field_capacity",
+                    ">=",
+                    ".soil_store_capacity",
+                    0.0,
+                    ".soil_field_capacity",
+                ),
             )
         ),
     )

@@ -16,9 +16,11 @@ from supy.data_model.core.site import DectrProperties, SnowParams
 from supy.data_model.validation.catalogue import RulesRegistry, ValidationContext
 from supy.data_model.validation.expectations import judge
 from supy.data_model.validation.read_conditions import (
+    NEVER,
     ReadConditionError,
     compile_activation_graph,
 )
+from supy.data_model.validation.value_uses import implies
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
 
@@ -200,6 +202,7 @@ OBSERVED_SOIL = {
 }
 SOIL = SITE + "soil_observation."
 DAYS = SITE + "anthropogenic_emissions."
+LOW_FORCING = {SITE + "z": 14.5, SITE + "zdm_in": 14.0, SITE + "z0m_in": 1.0}
 #: The same for relations that can fail beside others, or that their check
 #: reports for the option or the block and not for the field.
 BROKEN_AMONG_OTHERS = {
@@ -248,7 +251,7 @@ BROKEN_AMONG_OTHERS = {
     "radiation of a wall": (
         "archetype_properties",
         {**STEBBS, ARCHETYPE + "reflectivity_wall_external": 0.9},
-        SITE + "building_archetype",
+        ARCHETYPE + "reflectivity_wall_external",
         False,
     ),
     "one albedo for all layers": (
@@ -278,9 +281,18 @@ BROKEN_AMONG_OTHERS = {
         COVER + "grass.lai.lai_min",
         False,
     ),
+    "no leaves at the start to a negative power": (
+        "vegetation_lai_min_positive",
+        {
+            COVER + "grass.lai.lai_power.senescence_lai": -0.5,
+            STATE + "grass.lai_id": 0.0,
+        },
+        STATE + "grass.lai_id",
+        False,
+    ),
     "forcing from inside the canopy": (
         "forcing_height_above_roughness",
-        {SITE + "z": 14.5, SITE + "zdm_in": 14.0, SITE + "z0m_in": 1.0},
+        {PHYSICS + "roughness_length_momentum": "fixed", **LOW_FORCING},
         SITE + "z",
         False,
     ),
@@ -299,13 +311,23 @@ BROKEN_AMONG_OTHERS = {
     "water that is lost": (
         "water_distribution_routing",
         {COVER + "paved.waterdist.to_grass": 0.0},
-        COVER + "paved",
+        COVER + "paved.waterdist",
         False,
     ),
     "an observed layer below the surface": (
         "soil_observation_consistency",
         {**OBSERVED_SOIL, SOIL + "layer_top": 0.1},
         SOIL + "layer_top",
+        False,
+    ),
+    "observed soil without depth": (
+        "soil_observation_consistency",
+        {
+            **OBSERVED_SOIL,
+            COVER + "grass.soil_depth": 0.0,
+            COVER + "grass.soil_store_capacity": 0.0,
+        },
+        COVER + "grass.soil_depth",
         False,
     ),
     "observed soil without a store": (
@@ -317,13 +339,13 @@ BROKEN_AMONG_OTHERS = {
     "a soil of another depth": (
         "soil_observation_consistency",
         {**OBSERVED_SOIL, COVER + "grass.soil_depth": 400.0},
-        COVER + "grass",
+        COVER + "grass.soil_depth",
         False,
     ),
     "a store that the soil cannot hold": (
         "soil_observation_consistency",
         {**OBSERVED_SOIL, COVER + "grass.soil_field_capacity": 0.1},
-        COVER + "grass",
+        COVER + "grass.soil_field_capacity",
         False,
     ),
     "half an irrigation season": (
@@ -359,6 +381,53 @@ BROKEN_AMONG_OTHERS = {
         SITE + "timezone",
         True,
     ),
+    "a standard time without an offset": (
+        "output_daylight_timezone",
+        {
+            "model.control.output": {"timestamp_reference": "local_standard_time"},
+            SITE + "timezone": 0.0,
+        },
+        SITE + "timezone",
+        True,
+    ),
+}
+BARE_GRASS = {
+    COVER + "grass.lai.lai_power.senescence_lai": -0.5,
+    COVER + "grass.lai.lai_min": 0.0,
+    STATE + "grass.lai_id": 0.0,
+}
+#: Configurations close to a broken one that are in order, for the same check.
+SOUND = {
+    "the given roughness lengths are not used": (
+        "forcing_height_above_roughness",
+        {
+            PHYSICS + "roughness_length_momentum": "variable",
+            PHYSICS + "roughness_sublayer": "variable",
+            **LOW_FORCING,
+        },
+    ),
+    "the leaf area is observed": (
+        "vegetation_lai_min_positive",
+        {PHYSICS + "leaf_area_index": "observed", **BARE_GRASS},
+    ),
+    "there are no such plants": (
+        "vegetation_lai_min_positive",
+        {**BARE_GRASS, **_without("grass")},
+    ),
+    "the layers differ by rounding": (
+        "same_surface_property_uniform",
+        {
+            **STEBBS,
+            PHYSICS + "stebbs": {**STEBBS_ON, "same_albedo_wall": "enabled"},
+            ARCHETYPE + "reflectivity_wall_external": 0.2,
+            ARCHETYPE + "absorptivity_wall_external": 0.8,
+            ARCHETYPE + "transmissivity_wall_external": 0.0,
+            **{
+                SITE + f"vertical_layers.walls[{layer}].alb": 0.2 + 1e-7
+                for layer in range(3)
+            },
+        },
+    ),
 }
 
 
@@ -392,6 +461,29 @@ def test_a_relation_and_its_check_agree_that_it_is_broken(name):
     assert ("WARNING" if warns else "ERROR") in {r.status for r in found}
 
 
+@pytest.mark.parametrize("name", SOUND)
+def test_a_relation_and_its_check_agree_that_all_is_well(name):
+    check, edits = SOUND[name]
+    assert "fails" not in _states(_judged(edits), check).values()
+    found, _ = RulesRegistry(rule_ids=[check]).run_validation_with_records(
+        ValidationContext(_document(edits))
+    )
+    assert {r.status for r in found} <= {"PASS"}
+
+
+def test_a_relation_applies_only_where_the_run_reads_what_decides_that():
+    graph = compile_activation_graph()
+    wider = [
+        (expected.address, path)
+        for expected in graph.expectations.values()
+        for path in expected.asks
+        # The model itself never reads the options same_albedo_* and same_emissivity_*.
+        if graph.nodes[path].condition != NEVER
+        and not implies(expected.condition, graph.nodes[path].condition)
+    ]
+    assert wider == []
+
+
 def test_every_expectation_is_broken_by_an_example():
     """Relations that several surfaces share are broken at one of them."""
 
@@ -399,7 +491,8 @@ def test_every_expectation_is_broken_by_an_example():
         stated = expected.declared
         return stated.check, stated.op, stated.warns
 
-    broken = {
+    broken = {("saved_state_values", ">=", False)}  # see the saved soil store
+    broken |= {
         kind(failure.expected)
         for _, edits, _, _ in (*BROKEN.values(), *BROKEN_AMONG_OTHERS.values())
         for failure in _judged(edits).failures
@@ -508,6 +601,22 @@ def test_the_saved_start_is_judged_and_not_the_configured_one(albedo, fails):
     }
     failures = _judged({STATE + "grass.alb_id": 0.9}, saved).failures
     assert [v.source for v in failures] == [STATE + "grass.alb_id@saved"] * fails
+
+
+@pytest.mark.parametrize(
+    ("stored", "states"),
+    [(8.0, set()), (-5.0, {("saved_state_values", False)})],
+)
+def test_a_saved_soil_store_is_not_held_to_what_a_fresh_start_needs(stored, states):
+    saved = {1: {name: {"soilstore": 150.0} for name in LAND}}
+    saved[1]["grass"]["soilstore"] = stored
+    edits = {COVER + "grass.soil_store_capacity": 5.0, STATE + "grass.soilstore": 1.0}
+    failures = _judged(edits, saved).failures
+    assert {
+        (f.expected.declared.check, f.expected.declared.warns)
+        for f in failures
+        if f.path == STATE + "grass.soilstore"
+    } == states
 
 
 def test_each_site_is_judged_by_its_own_values():

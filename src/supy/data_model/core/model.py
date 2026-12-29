@@ -31,6 +31,7 @@ from . import (
     links_energy_balance,
     links_forcing,
     links_net_radiation,
+    links_outputs,
     links_snow,
     links_stebbs,
     links_storage_heat,
@@ -180,35 +181,31 @@ _HEAT_STARTS = {
         "Heat that rises as the air gets colder (L11)",
         at=("src/suews/src/suews_phys_anthro.f95:AnthropogenicEmissions",),
         feeds=links_emissions.ANTHROPOGENIC_HEAT_L11_LINKS,
-        outputs=links_emissions.ANTHROPOGENIC_HEAT_L11_OUTPUTS,
     ),
     Process(
         "anthropogenic_heat.j11",
         "Heat from the population and the degree days (J11)",
         at=("src/suews/src/suews_phys_anthro.f95:AnthropogenicEmissions",),
         feeds=links_emissions.ANTHROPOGENIC_HEAT_J11_LINKS,
-        outputs=links_emissions.ANTHROPOGENIC_HEAT_J11_OUTPUTS,
     ),
     Process(
         "anthropogenic_heat.l11_updated",
         "Heat that rises as the air gets colder or warmer (updated L11)",
         at=("src/suews/src/suews_phys_anthro.f95:AnthropogenicEmissions",),
         feeds=links_emissions.ANTHROPOGENIC_HEAT_L11_UPDATED_LINKS,
-        outputs=links_emissions.ANTHROPOGENIC_HEAT_L11_UPDATED_OUTPUTS,
     ),
     Process(
         "anthropogenic_heat.detailed",
         "Heat of traffic, buildings and metabolism, each by itself",
         at=("src/suews/src/suews_phys_anthro.f95:AnthropogenicEmissions",),
         feeds=links_emissions.ANTHROPOGENIC_HEAT_DETAILED_LINKS,
-        outputs=links_emissions.ANTHROPOGENIC_HEAT_DETAILED_OUTPUTS,
     ),
     Process(
         "anthropogenic_co2",
         "Carbon dioxide from people, buildings and traffic",
         at=("src/suews/src/suews_phys_anthro.f95:AnthropogenicEmissions",),
         feeds=links_emissions.ANTHROPOGENIC_CO2_LINKS,
-        outputs=links_emissions.ANTHROPOGENIC_CO2_OUTPUTS,
+        outputs=links_outputs.ANTHROPOGENIC_CO2_OUTPUTS,
     ),
     Process(
         "biogenic_co2",
@@ -218,7 +215,7 @@ _HEAT_STARTS = {
             "src/suews/src/suews_ctrl_driver.f95:SUEWS_cal_BiogenCO2",
         ),
         feeds=links_vegetation.BIOGENIC_CO2_LINKS,
-        outputs=links_vegetation.BIOGENIC_CO2_OUTPUTS,
+        outputs=links_outputs.BIOGENIC_CO2_OUTPUTS,
     ),
 )
 @starts(
@@ -342,7 +339,7 @@ class EmissionsMethod(Enum):
         "Radiation of the flat surfaces and of the snow on them (NARP)",
         at=("src/suews/src/suews_phys_narp.f95:NARP",),
         feeds=links_net_radiation.NET_RADIATION_NARP_LINKS,
-        outputs=links_net_radiation.NET_RADIATION_NARP_OUTPUTS,
+        outputs=links_outputs.NET_RADIATION_NARP_OUTPUTS,
     ),
     Process(
         "net_radiation.spartacus",
@@ -355,7 +352,7 @@ class EmissionsMethod(Enum):
             "src/suews/src/suews_phys_spartacus.f95:split_shortwave_reindl",
         ),
         feeds=links_net_radiation.NET_RADIATION_SPARTACUS_LINKS,
-        outputs=links_net_radiation.NET_RADIATION_SPARTACUS_OUTPUTS,
+        outputs=links_outputs.NET_RADIATION_SPARTACUS_OUTPUTS,
     ),
 )
 @starts(
@@ -455,14 +452,14 @@ class KdownSplitMethod(Enum):
             "src/suews/src/suews_ctrl_driver.f95:SUEWS_cal_Qs",
         ),
         feeds=links_storage_heat.STORAGE_HEAT_OHM_LINKS,
-        outputs=links_storage_heat.STORAGE_HEAT_OHM_OUTPUTS,
+        outputs=links_outputs.STORAGE_HEAT_OHM_OUTPUTS,
     ),
     Process(
         "storage_heat.ohm.dynamic",
         "OHM coefficients from the materials and the weather (DyOHM)",
         at=("src/suews/src/suews_phys_dyohm.f95:OHM_yl_cal",),
         feeds=links_storage_heat.STORAGE_HEAT_OHM_DYNAMIC_LINKS,
-        outputs=links_storage_heat.STORAGE_HEAT_OHM_DYNAMIC_OUTPUTS,
+        outputs=links_outputs.STORAGE_HEAT_OHM_DYNAMIC_OUTPUTS,
     ),
     Process(
         "storage_heat.ehc",
@@ -476,14 +473,14 @@ class KdownSplitMethod(Enum):
             "src/supy/data_model/validation/rules/envelope_kernels.py:building_slab",
         ),
         feeds=links_storage_heat.STORAGE_HEAT_EHC_LINKS,
-        outputs=links_storage_heat.STORAGE_HEAT_EHC_OUTPUTS,
+        outputs=links_outputs.STORAGE_HEAT_EHC_OUTPUTS,
     ),
     Process(
         "surface_temperature",
         "Temperature of each surface from its upper layer and the deep soil",
         at=("src/suews/src/suews_phys_dyohm.f95:suews_update_tsurf_dyohm",),
         feeds=links_storage_heat.SURFACE_TEMPERATURE_LINKS,
-        outputs=links_storage_heat.SURFACE_TEMPERATURE_OUTPUTS,
+        outputs=links_outputs.SURFACE_TEMPERATURE_OUTPUTS,
         starting_when=links_storage_heat.SURFACE_TEMPERATURE_STARTING,
     ),
     Process(
@@ -496,7 +493,7 @@ class KdownSplitMethod(Enum):
             "src/suews/src/suews_ctrl_type.f95:SUEWS_cal_surf",
         ),
         feeds=links_water.SURFACE_WATER_FACETS_LINKS,
-        outputs=links_water.SURFACE_WATER_FACETS_OUTPUTS,
+        outputs=links_outputs.SURFACE_WATER_FACETS_OUTPUTS,
         # ``use_building_facet_hydrology`` asks for all three.
         also_needs=(
             is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION),
@@ -575,7 +572,7 @@ class StorageHeatMethod(Enum):
             "src/suews/src/suews_ctrl_driver.f95:SUEWS_cal_Main",
         ),
         feeds=links_storage_heat.STORAGE_HEAT_EHC_IMPLICIT_LINKS,
-        outputs=links_storage_heat.STORAGE_HEAT_EHC_IMPLICIT_OUTPUTS,
+        outputs=links_outputs.STORAGE_HEAT_EHC_IMPLICIT_OUTPUTS,
     ),
 )
 @starts(EXPLICIT=[], IMPLICIT=["storage_heat.ehc.implicit"])
@@ -739,7 +736,6 @@ class StabilityMethod(Enum):
         "Turning measured soil moisture into a deficit",
         at=("src/supy/util/_forcing.py:convert_observed_soil_moisture",),
         feeds=links_water.SOIL_MOISTURE_OBSERVED_LINKS,
-        outputs=links_water.SOIL_MOISTURE_OBSERVED_OUTPUTS,
     ),
 )
 @starts(MODELLED=[], OBSERVED=["soil_moisture.observed"])
@@ -762,7 +758,7 @@ class SMDMethod(Enum):
         "Daily irrigation from the calendar, the temperature and the rain",
         at=("src/suews/src/suews_phys_dailystate.f95:update_WaterUse",),
         feeds=links_water.WATER_USE_MODELLED_LINKS,
-        outputs=links_water.WATER_USE_MODELLED_OUTPUTS,
+        outputs=links_outputs.WATER_USE_MODELLED_OUTPUTS,
     ),
 )
 @starts(MODELLED=["water_use.modelled"], OBSERVED=[])
@@ -790,7 +786,7 @@ class WaterUseMethod(Enum):
         "Growth and fall of the leaves with the degree days",
         at=("src/suews/src/suews_phys_lai.f95:update_gddlai",),
         feeds=links_vegetation.LEAF_AREA_GROWTH_LINKS,
-        outputs=links_vegetation.LEAF_AREA_GROWTH_OUTPUTS,
+        outputs=links_outputs.LEAF_AREA_GROWTH_OUTPUTS,
     ),
 )
 @starts(OBSERVED=[], MODELLED=["leaf_area.growth"])
@@ -994,7 +990,7 @@ class SetpointMethod(Enum):
             "src/suews/src/suews_phys_ohm.f95:OHM",
         ),
         feeds=links_snow.SNOW_LINKS,
-        outputs=links_snow.SNOW_OUTPUTS,
+        outputs=links_outputs.SNOW_OUTPUTS,
     ),
 )
 @starts(DISABLED=[], ENABLED=["snow", "net_radiation.narp"])
@@ -1219,7 +1215,7 @@ def classify_inactive_stebbs_switch(field_name: str, raw: Any) -> tuple[Inactive
             "src/suews_bridge/src/yaml_config.rs:apply_state_overrides",
         ),
         feeds=links_stebbs.STEBBS_LINKS,
-        outputs=links_stebbs.STEBBS_OUTPUTS,
+        outputs=links_outputs.STEBBS_OUTPUTS,
     ),
 )
 @starts(enabled=["stebbs"])
@@ -1670,7 +1666,7 @@ _MODEL_PHYSICS_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
             "src/suews_bridge/src/yaml_config.rs:apply_state_overrides",
         ),
         feeds=links_forcing.INPUT_CONFIGURATION_LINKS,
-        outputs=links_forcing.INPUT_CONFIGURATION_OUTPUTS,
+        outputs=links_outputs.INPUT_CONFIGURATION_OUTPUTS,
     ),
     Process(
         "input.forcing",
@@ -1681,7 +1677,7 @@ _MODEL_PHYSICS_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
             "src/suews/src/suews_phys_atmmoiststab.f95:SUEWS_update_atmState",
         ),
         feeds=links_forcing.INPUT_FORCING_LINKS,
-        outputs=links_forcing.INPUT_FORCING_OUTPUTS,
+        outputs=links_outputs.INPUT_FORCING_OUTPUTS,
     ),
     Process(
         "output_files",
@@ -1692,7 +1688,6 @@ _MODEL_PHYSICS_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
             "src/suews/src/suews_ctrl_driver.f95:SUEWS_cal_Main",
         ),
         feeds=links_forcing.OUTPUT_FILES_LINKS,
-        outputs=links_forcing.OUTPUT_FILES_OUTPUTS,
     ),
     Process(
         "local_time",
@@ -1704,14 +1699,14 @@ _MODEL_PHYSICS_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
             "src/suews_bridge/src/yaml_config.rs:read_run_config",
         ),
         feeds=links_forcing.LOCAL_TIME_LINKS,
-        outputs=links_forcing.LOCAL_TIME_OUTPUTS,
+        outputs=links_outputs.LOCAL_TIME_OUTPUTS,
     ),
     Process(
         "sun_position",
         "Position of the sun",
         at=("src/suews/src/suews_phys_narp.f95:NARP_update_SunPosition",),
         feeds=links_net_radiation.SUN_POSITION_LINKS,
-        outputs=links_net_radiation.SUN_POSITION_OUTPUTS,
+        outputs=links_outputs.SUN_POSITION_OUTPUTS,
     ),
     # The driver calls it in every run. Without buildings it writes missing values only.
     Process(
@@ -1719,28 +1714,28 @@ _MODEL_PHYSICS_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
         "Radiation at a point among the buildings (BEERS)",
         at=("src/suews/src/suews_phys_beers.f95:BEERS_cal_main",),
         feeds=links_net_radiation.BEERS_LINKS,
-        outputs=links_net_radiation.BEERS_OUTPUTS,
+        outputs=links_outputs.BEERS_OUTPUTS,
     ),
     Process(
         "net_radiation",
         "Net all-wave radiation",
         at=("src/suews/src/suews_ctrl_driver.f95:SUEWS_cal_Qn",),
         feeds=links_net_radiation.NET_RADIATION_LINKS,
-        outputs=links_net_radiation.NET_RADIATION_OUTPUTS,
+        outputs=links_outputs.NET_RADIATION_OUTPUTS,
     ),
     Process(
         "bulk_albedo",
         "Albedo of the whole site, for the output",
         at=("src/suews/src/suews_ctrl_driver.f95:SUEWS_update_outputLine",),
         feeds=links_net_radiation.BULK_ALBEDO_LINKS,
-        outputs=links_net_radiation.BULK_ALBEDO_OUTPUTS,
+        outputs=links_outputs.BULK_ALBEDO_OUTPUTS,
     ),
     Process(
         "storage_heat",
         "Heat stored in the ground, the buildings and the trees",
         at=("src/suews/src/suews_ctrl_driver.f95:SUEWS_cal_Qs",),
         feeds=links_storage_heat.STORAGE_HEAT_LINKS,
-        outputs=links_storage_heat.STORAGE_HEAT_OUTPUTS,
+        outputs=links_outputs.STORAGE_HEAT_OUTPUTS,
     ),
     # Repeats the step until the temperature of each surface fits the heat it gives
     # off, starting from the temperature before.
@@ -1752,14 +1747,14 @@ _MODEL_PHYSICS_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
             "src/suews/src/suews_ctrl_driver.f95:suews_update_tsurf",
         ),
         feeds=links_energy_balance.ENERGY_BALANCE_LINKS,
-        outputs=links_energy_balance.ENERGY_BALANCE_OUTPUTS,
+        outputs=links_outputs.ENERGY_BALANCE_OUTPUTS,
     ),
     Process(
         "lumps",
         "First estimate of the sensible and the latent heat (LUMPS)",
         at=("src/suews/src/suews_phys_lumps.f95:LUMPS_cal_QHQE",),
         feeds=links_energy_balance.LUMPS_LINKS,
-        outputs=links_energy_balance.LUMPS_OUTPUTS,
+        outputs=links_outputs.LUMPS_OUTPUTS,
     ),
     Process(
         "anthropogenic_heat",
@@ -1770,28 +1765,28 @@ _MODEL_PHYSICS_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
             "src/suews/src/suews_ctrl_driver.f95:SUEWS_cal_Qs",
         ),
         feeds=links_emissions.ANTHROPOGENIC_HEAT_LINKS,
-        outputs=links_emissions.ANTHROPOGENIC_HEAT_OUTPUTS,
+        outputs=links_outputs.ANTHROPOGENIC_HEAT_OUTPUTS,
     ),
     Process(
         "daily_weather",
         "Degree days, mean temperatures and rain of each day",
         at=("src/suews/src/suews_phys_dailystate.f95:update_HDD",),
         feeds=links_forcing.DAILY_WEATHER_LINKS,
-        outputs=links_forcing.DAILY_WEATHER_OUTPUTS,
+        outputs=links_outputs.DAILY_WEATHER_OUTPUTS,
     ),
     Process(
         "water_use",
         "Water that people put on the surfaces",
         at=("src/suews/src/suews_phys_waterdist.f95:SUEWS_cal_WaterUse",),
         feeds=links_water.WATER_USE_LINKS,
-        outputs=links_water.WATER_USE_OUTPUTS,
+        outputs=links_outputs.WATER_USE_OUTPUTS,
     ),
     Process(
         "drainage",
         "Water that drains from each surface",
         at=("src/suews/src/suews_phys_waterdist.f95:drainage",),
         feeds=links_water.DRAINAGE_LINKS,
-        outputs=links_water.DRAINAGE_OUTPUTS,
+        outputs=links_outputs.DRAINAGE_OUTPUTS,
     ),
     Process(
         "evaporation",
@@ -1802,7 +1797,7 @@ _MODEL_PHYSICS_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
             "src/suews/src/suews_ctrl_driver.f95:SUEWS_cal_QE",
         ),
         feeds=links_water.EVAPORATION_LINKS,
-        outputs=links_water.EVAPORATION_OUTPUTS,
+        outputs=links_outputs.EVAPORATION_OUTPUTS,
     ),
     Process(
         "surface_water",
@@ -1815,7 +1810,7 @@ _MODEL_PHYSICS_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
             "src/suews/src/suews_phys_waterdist.f95:updateFlood",
         ),
         feeds=links_water.SURFACE_WATER_LINKS,
-        outputs=links_water.SURFACE_WATER_OUTPUTS,
+        outputs=links_outputs.SURFACE_WATER_OUTPUTS,
     ),
     Process(
         "soil_moisture",
@@ -1826,42 +1821,41 @@ _MODEL_PHYSICS_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
             "src/suews/src/suews_phys_waterdist.f95:SUEWS_cal_HorizontalSoilWater",
         ),
         feeds=links_water.SOIL_MOISTURE_LINKS,
-        outputs=links_water.SOIL_MOISTURE_OUTPUTS,
+        outputs=links_outputs.SOIL_MOISTURE_OUTPUTS,
     ),
     Process(
         "leaf_area",
         "Leaf area of the vegetation, updated each day",
         at=("src/suews/src/suews_phys_lai.f95:update_gddlai",),
         feeds=links_vegetation.LEAF_AREA_LINKS,
-        outputs=links_vegetation.LEAF_AREA_OUTPUTS,
+        outputs=links_outputs.LEAF_AREA_OUTPUTS,
     ),
     Process(
         "vegetation_state",
         "Albedo, porosity and water capacity of the plants as the leaves change",
         at=("src/suews/src/suews_phys_dailystate.f95:update_Veg",),
         feeds=links_vegetation.VEGETATION_STATE_LINKS,
-        outputs=links_vegetation.VEGETATION_STATE_OUTPUTS,
+        outputs=links_outputs.VEGETATION_STATE_OUTPUTS,
     ),
     Process(
         "surface_conductance",
         "How easily water leaves the plants and the soil",
         at=("src/suews/src/suews_phys_resist.f95:SurfaceResistance",),
         feeds=links_vegetation.SURFACE_CONDUCTANCE_LINKS,
-        outputs=links_vegetation.SURFACE_CONDUCTANCE_OUTPUTS,
+        outputs=links_outputs.SURFACE_CONDUCTANCE_OUTPUTS,
     ),
     Process(
         "roughness",
         "Frontal area, momentum roughness and displacement height",
         at=("src/suews/src/suews_phys_resist.f95:SUEWS_cal_RoughnessParameters",),
         feeds=links_turbulence.ROUGHNESS_LINKS,
-        outputs=links_turbulence.ROUGHNESS_OUTPUTS,
+        outputs=links_outputs.ROUGHNESS_OUTPUTS,
     ),
     Process(
         "roughness_length_heat",
         "Roughness length for heat and vapour",
         at=("src/suews/src/suews_phys_resist.f95:cal_z0V",),
         feeds=links_turbulence.ROUGHNESS_LENGTH_HEAT_LINKS,
-        outputs=links_turbulence.ROUGHNESS_LENGTH_HEAT_OUTPUTS,
     ),
     Process(
         "stability",
@@ -1873,7 +1867,7 @@ _MODEL_PHYSICS_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
             "src/suews/src/suews_ctrl_driver.f95:SUEWS_cal_Resistance",
         ),
         feeds=links_turbulence.STABILITY_LINKS,
-        outputs=links_turbulence.STABILITY_OUTPUTS,
+        outputs=links_outputs.STABILITY_OUTPUTS,
     ),
     Process(
         "roughness_sublayer",
@@ -1884,7 +1878,7 @@ _MODEL_PHYSICS_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
             "src/suews/src/suews_phys_rslprof.f95:setup_RSL_heights",
         ),
         feeds=links_turbulence.ROUGHNESS_SUBLAYER_LINKS,
-        outputs=links_turbulence.ROUGHNESS_SUBLAYER_OUTPUTS,
+        outputs=links_outputs.ROUGHNESS_SUBLAYER_OUTPUTS,
     ),
     Process(
         "roughness_sublayer_level",
@@ -1896,7 +1890,6 @@ _MODEL_PHYSICS_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
             "src/suews/src/suews_ctrl_driver.f95:SUEWS_cal_Resistance",
         ),
         feeds=links_turbulence.ROUGHNESS_SUBLAYER_LEVEL_LINKS,
-        outputs=links_turbulence.ROUGHNESS_SUBLAYER_LEVEL_OUTPUTS,
     ),
 )
 @starts(control_ehc_initial_profile=[])

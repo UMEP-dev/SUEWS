@@ -1,487 +1,141 @@
 """Energy balance process links and outputs."""
 
-from .links_shared import (
-    BUILDING_FACET_WATER,
-    EHC,
-    EHC_EXPLICIT,
-    EXPLICIT_COUPLING,
-    NON_BUILDING_AREA,
-    SHUTTLEWORTH_WITH_SNOW,
-    SHUTTLEWORTH_WITHOUT_SNOW,
-    SNOW_FREE_SURFACE_EMISSION,
-    SNOW_OFF,
-    SNOW_ON,
-    SNOW_SURFACE_EMISSION,
-    SPARTACUS,
-    SPARTACUS_BUILDINGS,
-    STEBBS,
-    WET_OPEN_WATER_SCHEME,
-    WITHOUT_SPARTACUS,
-    both,
-    either,
-)
-from .provides_to import (
-    AFTER_THE_PASSES,
-    FIRST_PASS,
-    NEXT_PASS,
-    NONE,
-    UNNARROWED,
-    goes_into,
-    only,
-)
-from .read_when import is_in, read_when
+from . import links_outputs as o, links_shared as c
+from .links_shared import both, either, into, link
+from .provides_to import FIRST_PASS, NONE, UNNARROWED, goes_into
 
-OBSERVED_OR_STATIC_GROUND_STORAGE = read_when(
-    is_in("model.physics.storage_heat", "observed", "ohm", "dyohm_building")
+OBSERVED_OR_STATIC_GROUND_STORAGE = c.scheme(
+    "storage_heat", "observed ohm dyohm_building"
 )
-SURFACE_HEAT_FEEDBACK = either(EHC_EXPLICIT, OBSERVED_OR_STATIC_GROUND_STORAGE)
-SNOW_FREE_HEAT_FEEDBACK = both(SNOW_FREE_SURFACE_EMISSION, SURFACE_HEAT_FEEDBACK)
-SNOW_HEAT_FEEDBACK = both(SNOW_SURFACE_EMISSION, SURFACE_HEAT_FEEDBACK)
-WITHOUT_EHC_OR_STEBBS_STORAGE = read_when(
-    is_in("model.physics.storage_heat", "observed", "ohm", "dyohm", "dyohm_building")
+SURFACE_HEAT_FEEDBACK = either(c.EHC_EXPLICIT, OBSERVED_OR_STATIC_GROUND_STORAGE)
+SNOW_FREE_HEAT_FEEDBACK = both(c.SNOW_FREE_SURFACE_EMISSION, SURFACE_HEAT_FEEDBACK)
+SNOW_HEAT_FEEDBACK = both(c.SNOW_SURFACE_EMISSION, SURFACE_HEAT_FEEDBACK)
+PSYCHROMETRY = "s_hPa, psyc_hPa"
+WITHOUT_EHC_OR_STEBBS_STORAGE = c.scheme(
+    "storage_heat", "observed ohm dyohm dyohm_building"
 )
-FACET_HEAT_FEEDBACK = either(EHC_EXPLICIT, WITHOUT_EHC_OR_STEBBS_STORAGE)
-BUILDING_HEAT_FEEDBACK = both(SPARTACUS_BUILDINGS, FACET_HEAT_FEEDBACK)
-EXPLICIT_SLAB = both(EXPLICIT_COUPLING, WITHOUT_SPARTACUS)
-EXPLICIT_GROUND_COLUMNS = both(EXPLICIT_COUPLING, NON_BUILDING_AREA, SPARTACUS)
-EXPLICIT_COLUMNS = both(EXPLICIT_COUPLING, SPARTACUS)
+BUILDING_HEAT_FEEDBACK = both(
+    c.SPARTACUS_BUILDINGS, either(c.EHC_EXPLICIT, WITHOUT_EHC_OR_STEBBS_STORAGE)
+)
+EXPLICIT_SLAB = both(c.EXPLICIT, c.NO_SPARTACUS)
+EXPLICIT_GROUND_COLUMNS = both(c.EXPLICIT, c.NON_BUILDING_AREA, c.SPARTACUS)
+EXPLICIT_COLUMNS = both(c.EXPLICIT, c.SPARTACUS)
 
-ENERGY_BALANCE_OUTPUTS = (
-    "output.SUEWS.QH",
-    "output.SUEWS.QHresis",
-    "output.SUEWS.Ts",
-    "output.SUEWS.Ts_Paved",
-    "output.SUEWS.Ts_Bldgs",
-    "output.SUEWS.Ts_EveTr",
-    "output.SUEWS.Ts_DecTr",
-    "output.SUEWS.Ts_Grass",
-    "output.SUEWS.Ts_BSoil",
-    "output.SUEWS.Ts_Water",
-    "output.debug.Ts_*",
-    "output.debug.QH_*",
-    "output.debug.iter",
-    "output.EHC.Ts_Paved",
-    "output.EHC.Ts_Bldgs",
-    "output.EHC.Ts_EveTr",
-    "output.EHC.Ts_DecTr",
-    "output.EHC.Ts_Grass",
-    "output.EHC.Ts_BSoil",
-    "output.EHC.Ts_Water",
-    "output.EHC.Ts_Roof_*",
-    "output.EHC.QH_Roof_*",
-    "output.EHC.Ts_Wall_*",
-    "output.EHC.QH_Wall_*",
-    "output.EHC.QF_Air",
-)
 ENERGY_BALANCE_LINKS = (
-    goes_into(
+    *into(
         "net_radiation.narp",
-        "tsfc_surf",
-        key="1",
-        when=SNOW_FREE_HEAT_FEEDBACK,
-        step=1,
-        at=FIRST_PASS,
-        outputs=NONE,
-    ),
-    goes_into(
-        "net_radiation.narp",
-        "tsfc_surf",
-        key="2",
-        when=SNOW_HEAT_FEEDBACK,
-        step=1,
-        at=FIRST_PASS,
-        during="local snow for snow diagnostics",
-        outputs=only("snow.Qn_*Snow", "snow.Tsnow_*"),
-    ),
-    goes_into(
-        "net_radiation.narp",
-        "tsfc_surf",
-        key="3",
-        when=SNOW_FREE_HEAT_FEEDBACK,
-        at=NEXT_PASS,
-        outputs=NONE,
-    ),
-    goes_into(
-        "net_radiation.narp",
-        "tsfc_surf",
-        key="4",
-        when=SNOW_HEAT_FEEDBACK,
-        at=NEXT_PASS,
-        during="local snow for snow diagnostics",
-        outputs=only("snow.Qn_*Snow", "snow.Tsnow_*"),
-    ),
-    goes_into(
-        "net_radiation.spartacus",
-        "tsfc_surf",
-        key="1",
-        when=SURFACE_HEAT_FEEDBACK,
-        step=1,
-        at=FIRST_PASS,
-        outputs=only(
-            "SPARTACUS.Lup",
-            "SPARTACUS.Qn",
-            "SPARTACUS.LTopNet",
-            "SPARTACUS.Lemission",
-            "SPARTACUS.LNet_Grnd",
-            "SPARTACUS.LDn_Grnd",
-            "SPARTACUS.LUp_Grnd",
-            "SPARTACUS.LIn_Roof_*",
-            "SPARTACUS.LNet_Roof_*",
-            "SPARTACUS.LIn_Wall_*",
-            "SPARTACUS.LNet_Wall_*",
-            "SPARTACUS.LCAAbs_*",
-            "SPARTACUS.LFluxDnLayerTop_*",
-            "SPARTACUS.LFluxUpLayerTop_*",
-            "SPARTACUS.LFluxDnLayerBase_*",
-            "SPARTACUS.LFluxUpLayerBase_*",
-            "SPARTACUS.LVegAbs_*",
+        link("tsfc_surf", outputs=NONE, key="first internal").under(
+            SNOW_FREE_HEAT_FEEDBACK, c.PREV_FIRST
+        ),
+        link("tsfc_surf", outputs=o.SNOW_LW, key="first snow lw").under(
+            SNOW_HEAT_FEEDBACK, c.PREV_FIRST_SNOW_DIAG
+        ),
+        link("tsfc_surf", outputs=NONE, key="next internal").under(
+            SNOW_FREE_HEAT_FEEDBACK, c.NEXT
+        ),
+        link("tsfc_surf", outputs=o.SNOW_LW, key="next snow lw").under(
+            SNOW_HEAT_FEEDBACK, c.NEXT_SNOW_DIAG
         ),
     ),
-    goes_into(
+    *into(
         "net_radiation.spartacus",
-        "tsfc_surf",
-        key="2",
-        when=SURFACE_HEAT_FEEDBACK,
-        at=NEXT_PASS,
-        outputs=only(
-            "SPARTACUS.Lup",
-            "SPARTACUS.Qn",
-            "SPARTACUS.LTopNet",
-            "SPARTACUS.Lemission",
-            "SPARTACUS.LNet_Grnd",
-            "SPARTACUS.LDn_Grnd",
-            "SPARTACUS.LUp_Grnd",
-            "SPARTACUS.LIn_Roof_*",
-            "SPARTACUS.LNet_Roof_*",
-            "SPARTACUS.LIn_Wall_*",
-            "SPARTACUS.LNet_Wall_*",
-            "SPARTACUS.LCAAbs_*",
-            "SPARTACUS.LFluxDnLayerTop_*",
-            "SPARTACUS.LFluxUpLayerTop_*",
-            "SPARTACUS.LFluxDnLayerBase_*",
-            "SPARTACUS.LFluxUpLayerBase_*",
-            "SPARTACUS.LVegAbs_*",
+        link("tsfc_surf", outputs=o.LW_GROUND, key="first pass").under(
+            SURFACE_HEAT_FEEDBACK, c.PREV_FIRST
+        ),
+        link("tsfc_surf", outputs=o.LW_GROUND, key="next pass").under(
+            SURFACE_HEAT_FEEDBACK, c.NEXT
+        ),
+        link("tsfc_roof, tsfc_wall", outputs=o.LW, key="first pass").under(
+            BUILDING_HEAT_FEEDBACK, c.PREV_FIRST
+        ),
+        link("tsfc_roof, tsfc_wall", outputs=o.LW, key="next pass").under(
+            BUILDING_HEAT_FEEDBACK, c.NEXT
         ),
     ),
-    goes_into(
-        "net_radiation.spartacus",
-        "tsfc_roof, tsfc_wall",
-        key="3",
-        when=BUILDING_HEAT_FEEDBACK,
-        step=1,
-        at=FIRST_PASS,
-        outputs=only(
-            "SPARTACUS.Lup",
-            "SPARTACUS.Qn",
-            "SPARTACUS.LTopNet",
-            "SPARTACUS.Lemission",
-            "SPARTACUS.LNet_Grnd",
-            "SPARTACUS.LDn_Grnd",
-            "SPARTACUS.LIn_Roof_*",
-            "SPARTACUS.LNet_Roof_*",
-            "SPARTACUS.LIn_Wall_*",
-            "SPARTACUS.LNet_Wall_*",
-            "SPARTACUS.LCAAbs_*",
-            "SPARTACUS.LFluxDnLayerTop_*",
-            "SPARTACUS.LFluxUpLayerTop_*",
-            "SPARTACUS.LFluxDnLayerBase_*",
-            "SPARTACUS.LFluxUpLayerBase_*",
-            "SPARTACUS.LVegAbs_*",
+    *into(
+        "storage_heat.ehc",
+        link("tsfc_surf", outputs=o.EHC_BUDGET, key="slab first").under(
+            EXPLICIT_SLAB, c.PREV_FIRST
+        ),
+        link("tsfc_surf", outputs=o.EHC_BUDGET, key="slab next").under(
+            EXPLICIT_SLAB, c.NEXT
+        ),
+        link("tsfc_surf", outputs=o.EHC_BUDGET, key="ground first").under(
+            EXPLICIT_GROUND_COLUMNS, c.PREV_FIRST
+        ),
+        link("tsfc_surf", outputs=o.EHC_BUDGET, key="ground next").under(
+            EXPLICIT_GROUND_COLUMNS, c.NEXT
+        ),
+        link("tsfc_roof, tsfc_wall", outputs=UNNARROWED, key="first pass").under(
+            EXPLICIT_COLUMNS, c.PREV_FIRST_FACETS
+        ),
+        link("tsfc_roof, tsfc_wall", outputs=UNNARROWED, key="next pass").under(
+            EXPLICIT_COLUMNS, c.NEXT_FACETS
         ),
     ),
-    goes_into(
-        "net_radiation.spartacus",
-        "tsfc_roof, tsfc_wall",
-        key="4",
-        when=BUILDING_HEAT_FEEDBACK,
-        at=NEXT_PASS,
-        outputs=only(
-            "SPARTACUS.Lup",
-            "SPARTACUS.Qn",
-            "SPARTACUS.LTopNet",
-            "SPARTACUS.Lemission",
-            "SPARTACUS.LNet_Grnd",
-            "SPARTACUS.LDn_Grnd",
-            "SPARTACUS.LIn_Roof_*",
-            "SPARTACUS.LNet_Roof_*",
-            "SPARTACUS.LIn_Wall_*",
-            "SPARTACUS.LNet_Wall_*",
-            "SPARTACUS.LCAAbs_*",
-            "SPARTACUS.LFluxDnLayerTop_*",
-            "SPARTACUS.LFluxUpLayerTop_*",
-            "SPARTACUS.LFluxDnLayerBase_*",
-            "SPARTACUS.LFluxUpLayerBase_*",
-            "SPARTACUS.LVegAbs_*",
-        ),
-    ),
-    goes_into(
-        "storage_heat.ehc",
-        "tsfc_surf",
-        key="1",
-        when=EXPLICIT_SLAB,
-        step=1,
-        at=FIRST_PASS,
-        outputs=only("EHC.dUdt_EHC", "EHC.QBot_EHC"),
-    ),
-    goes_into(
-        "storage_heat.ehc",
-        "tsfc_surf",
-        key="2",
-        when=EXPLICIT_SLAB,
-        at=NEXT_PASS,
-        outputs=only("EHC.dUdt_EHC", "EHC.QBot_EHC"),
-    ),
-    goes_into(
-        "storage_heat.ehc",
-        "tsfc_surf",
-        key="3",
-        when=EXPLICIT_GROUND_COLUMNS,
-        step=1,
-        at=FIRST_PASS,
-        outputs=only("EHC.dUdt_EHC", "EHC.QBot_EHC"),
-    ),
-    goes_into(
-        "storage_heat.ehc",
-        "tsfc_surf",
-        key="4",
-        when=EXPLICIT_GROUND_COLUMNS,
-        at=NEXT_PASS,
-        outputs=only("EHC.dUdt_EHC", "EHC.QBot_EHC"),
-    ),
-    goes_into(
-        "storage_heat.ehc",
-        "tsfc_roof, tsfc_wall",
-        key="5",
-        when=EXPLICIT_COLUMNS,
-        step=1,
-        at=FIRST_PASS,
-        during="active roof or wall layers",
-        outputs=UNNARROWED,
-    ),
-    goes_into(
-        "storage_heat.ehc",
-        "tsfc_roof, tsfc_wall",
-        key="6",
-        when=EXPLICIT_COLUMNS,
-        at=NEXT_PASS,
-        during="active roof or wall layers",
-        outputs=UNNARROWED,
-    ),
-    goes_into(
+    *into(
         "roughness_sublayer",
-        "QH",
-        key="1",
-        when=STEBBS,
-        at=AFTER_THE_PASSES,
-        outputs=only("STEBBS.Tair_2"),
+        link("QH", outputs=o.CANOPY_TEMP, key="canopy temp").under(c.STEBBS, c.AFTER),
+        link("QH", outputs=o.TEMPERATURE, key="temperature").under(timing=c.AFTER),
     ),
-    goes_into(
-        "roughness_sublayer",
-        "QH",
-        key="2",
-        at=AFTER_THE_PASSES,
-        outputs=only("SUEWS.T2", "SUEWS.RH2", "RSL.T_*", "RSL.TStar_RSL"),
-    ),
-    goes_into(
+    *into(
         "stability",
-        "QH as QH_init",
-        key="1",
-        at=NEXT_PASS,
-        during="no stability history override",
-        outputs=UNNARROWED,
-    ),
-    goes_into(
-        "stability",
-        "Residual QH",
-        key="2",
-        when=EHC,
-        during="no stability history override",
-        outputs=UNNARROWED,
-    ),
-    goes_into(
-        "stability",
-        "Final QH",
-        key="3",
-        at=AFTER_THE_PASSES,
-        during="QH times z_l positive",
-        outputs=UNNARROWED,
+        link("QH as QH_init", outputs=UNNARROWED).under(timing=c.NEXT_NO_OVERRIDE),
+        link("Residual QH", outputs=UNNARROWED).under(c.EHC, c.NO_OVERRIDE),
+        link("Final QH", outputs=UNNARROWED).under(timing=c.AFTER_UNSTABLE),
     ),
 )
 
-LUMPS_OUTPUTS = (
-    "output.SUEWS.QHlumps",
-    "output.SUEWS.QElumps",
-    "output.debug.s_hPa",
-    "output.debug.psyc_hPa",
-)
 LUMPS_LINKS = (
-    goes_into(
+    *into(
         "storage_heat.ehc.implicit",
-        "s_hPa, psyc_hPa",
-        key="1",
-        when=WET_OPEN_WATER_SCHEME,
-        step=1,
-        at=FIRST_PASS,
-        during="mixed depth above 0.01 m and positive psychrometric constant",
-        outputs=NONE,
-    ),
-    goes_into(
-        "storage_heat.ehc.implicit",
-        "s_hPa, psyc_hPa",
-        key="2",
-        when=WET_OPEN_WATER_SCHEME,
-        at=NEXT_PASS,
-        during="mixed depth above 0.01 m and positive psychrometric constant",
-        outputs=NONE,
-    ),
-    goes_into(
-        "evaporation",
-        "s_hPa, psyc_hPa",
-        key="1",
-        when=SHUTTLEWORTH_WITHOUT_SNOW,
-        at=FIRST_PASS,
-        during="wet surface above 0.001 mm",
-        outputs=only("debug.RSS_*"),
-    ),
-    goes_into(
-        "evaporation",
-        "s_hPa, psyc_hPa",
-        key="2",
-        when=SNOW_OFF,
-        at=FIRST_PASS,
-        outputs=only(
-            "SUEWS.QE",
-            "SUEWS.Evap",
-            "debug.ev_*",
-            "debug.QE_*",
-            "debug.QE0_*",
-            "debug.ev0_*",
+        link(PSYCHROMETRY, outputs=NONE, key="first pass").under(
+            c.WET_OPEN_WATER_SCHEME, c.PREV_FIRST_MIXED_LAYER
+        ),
+        link(PSYCHROMETRY, outputs=NONE, key="next pass").under(
+            c.WET_OPEN_WATER_SCHEME, c.NEXT_MIXED_LAYER
         ),
     ),
-    goes_into(
+    *into(
         "evaporation",
-        "s_hPa, psyc_hPa",
-        key="3",
-        when=SHUTTLEWORTH_WITH_SNOW,
-        at=FIRST_PASS,
-        during="wet exposed surface above 0.001 mm",
-        outputs=only("debug.RSS_*"),
-    ),
-    goes_into(
-        "evaporation",
-        "s_hPa, psyc_hPa",
-        key="4",
-        when=SNOW_ON,
-        at=FIRST_PASS,
-        during="exposed surface",
-        outputs=only("SUEWS.QE", "SUEWS.Evap"),
-    ),
-    goes_into(
-        "evaporation",
-        "s_hPa, psyc_hPa",
-        key="5",
-        when=BUILDING_FACET_WATER,
-        at=FIRST_PASS,
-        outputs=only(
-            "SUEWS.QE",
-            "SUEWS.Evap",
-            "debug.ev_*",
-            "debug.QE_*",
-            "EHC.QE_Roof_*",
-            "EHC.QE_Wall_*",
+        link(PSYCHROMETRY, outputs=o.RESISTANCE, key="first wet").under(
+            c.SHUTTLEWORTH_WITHOUT_SNOW, c.FIRST_WET
+        ),
+        link(PSYCHROMETRY, outputs=o.EVAP_LAND, key="first evap land").under(
+            c.SNOW_OFF, c.FIRST
+        ),
+        link(PSYCHROMETRY, outputs=o.RESISTANCE, key="first wet exposed").under(
+            c.SHUTTLEWORTH_WITH_SNOW, c.FIRST_WET_EXPOSED
+        ),
+        link(PSYCHROMETRY, outputs=o.EVAP, key="first evap").under(
+            c.SNOW_ON, c.FIRST_EXPOSED
+        ),
+        link(PSYCHROMETRY, outputs=o.EVAP_FACETS, key="first evap facets").under(
+            c.BUILDING_FACET_WATER, c.FIRST
+        ),
+        link(PSYCHROMETRY, outputs=o.RESISTANCE, key="next wet").under(
+            c.SHUTTLEWORTH_WITHOUT_SNOW, c.NEXT_WET
+        ),
+        link(PSYCHROMETRY, outputs=o.EVAP_LAND, key="next evap land").under(
+            c.SNOW_OFF, c.NEXT
+        ),
+        link(PSYCHROMETRY, outputs=o.RESISTANCE, key="next wet exposed").under(
+            c.SHUTTLEWORTH_WITH_SNOW, c.NEXT_WET_EXPOSED
+        ),
+        link(PSYCHROMETRY, outputs=o.EVAP, key="next evap").under(
+            c.SNOW_ON, c.NEXT_EXPOSED
+        ),
+        link(PSYCHROMETRY, outputs=o.EVAP_FACETS, key="next evap facets").under(
+            c.BUILDING_FACET_WATER, c.NEXT
         ),
     ),
-    goes_into(
-        "evaporation",
-        "s_hPa, psyc_hPa",
-        key="6",
-        when=SHUTTLEWORTH_WITHOUT_SNOW,
-        at=NEXT_PASS,
-        during="wet surface above 0.001 mm",
-        outputs=only("debug.RSS_*"),
-    ),
-    goes_into(
-        "evaporation",
-        "s_hPa, psyc_hPa",
-        key="7",
-        when=SNOW_OFF,
-        at=NEXT_PASS,
-        outputs=only(
-            "SUEWS.QE",
-            "SUEWS.Evap",
-            "debug.ev_*",
-            "debug.QE_*",
-            "debug.QE0_*",
-            "debug.ev0_*",
-        ),
-    ),
-    goes_into(
-        "evaporation",
-        "s_hPa, psyc_hPa",
-        key="8",
-        when=SHUTTLEWORTH_WITH_SNOW,
-        at=NEXT_PASS,
-        during="wet exposed surface above 0.001 mm",
-        outputs=only("debug.RSS_*"),
-    ),
-    goes_into(
-        "evaporation",
-        "s_hPa, psyc_hPa",
-        key="9",
-        when=SNOW_ON,
-        at=NEXT_PASS,
-        during="exposed surface",
-        outputs=only("SUEWS.QE", "SUEWS.Evap"),
-    ),
-    goes_into(
-        "evaporation",
-        "s_hPa, psyc_hPa",
-        key="10",
-        when=BUILDING_FACET_WATER,
-        at=NEXT_PASS,
-        outputs=only(
-            "SUEWS.QE",
-            "SUEWS.Evap",
-            "debug.ev_*",
-            "debug.QE_*",
-            "EHC.QE_Roof_*",
-            "EHC.QE_Wall_*",
-        ),
-    ),
-    goes_into(
+    *into(
         "snow",
-        "psyc_hPa, sIce_hPa",
-        key="1",
-        at=FIRST_PASS,
-        outputs=only(
-            "SUEWS.SWE",
-            "SUEWS.MeltWStore",
-            "SUEWS.SnowCh",
-            "SUEWS.SnowRPaved",
-            "SUEWS.SnowRBldgs",
-            "snow.SWE_*",
-            "snow.fr_*",
-            "snow.MwStore_*",
-            "snow.DensSnow_*",
-            "DailyState.DensSnow_*",
+        link("psyc_hPa, sIce_hPa", outputs=o.SNOW_STORES, key="first pass").under(
+            timing=c.FIRST
         ),
-    ),
-    goes_into(
-        "snow",
-        "psyc_hPa, sIce_hPa",
-        key="2",
-        at=NEXT_PASS,
-        outputs=only(
-            "SUEWS.SWE",
-            "SUEWS.MeltWStore",
-            "SUEWS.SnowCh",
-            "SUEWS.SnowRPaved",
-            "SUEWS.SnowRBldgs",
-            "snow.SWE_*",
-            "snow.fr_*",
-            "snow.MwStore_*",
-            "snow.DensSnow_*",
-            "DailyState.DensSnow_*",
+        link("psyc_hPa, sIce_hPa", outputs=o.SNOW_STORES, key="next pass").under(
+            timing=c.NEXT
         ),
     ),
     goes_into("stability", "QH_LUMPS", at=FIRST_PASS, outputs=UNNARROWED),

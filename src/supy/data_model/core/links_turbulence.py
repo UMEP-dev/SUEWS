@@ -1,704 +1,201 @@
 """Turbulence process links and outputs."""
 
-from .links_shared import (
-    BUILDING_FACET_WATER,
-    BUILDINGS,
-    CANOPY_LONGWAVE_EXCHANGE,
-    CANOPY_POSSIBLE,
-    CO2_ENABLED,
-    DYNAMIC_BUILDING_OHM,
-    DYNAMIC_GROUND_PROFILE,
-    EHC_IMPLICIT,
-    EXPLICIT_FACETS,
-    EXPLICIT_SLAB_EHC,
-    J11_OR_UPDATED_L11,
-    MODELLED_EMISSIONS,
-    PROFILE_LEVEL,
-    PROFILE_VEGETATION_CO2,
-    RESPIRING_VEGETATION,
-    SHUTTLEWORTH,
-    SHUTTLEWORTH_WITH_SNOW,
-    SHUTTLEWORTH_WITHOUT_SNOW,
-    SNOW_OFF,
-    SNOW_ON,
-    STANDARD_OR_VARIABLE_PROFILE,
-    STEBBS,
-    STEBBS_CANOPY,
-    STEBBS_STANDARD_OR_VARIABLE_PROFILE,
-    STEBBS_WITHOUT_SPARTACUS,
-    VEGETATION,
-    WITHOUT_EHC,
-    both,
-    either,
-)
-from .provides_to import (
-    AFTER_THE_PASSES,
-    FIRST_PASS,
-    NEXT_PASS,
-    NONE,
-    START_OF_A_RUN,
-    UNNARROWED,
-    goes_into,
-    only,
-)
-from .read_when import is_in, lt, read_when
+from . import links_outputs as o, links_shared as c
+from .links_shared import both, either, into, link
+from .provides_to import NONE, START_OF_A_RUN, UNNARROWED, goes_into
+from .read_when import lt
 
-ADAPTIVE_HEAT_ROUGHNESS = read_when(
-    is_in("model.physics.roughness_length_heat", "adaptive")
+ADAPTIVE_HEAT_ROUGHNESS = c.scheme("roughness_length_heat", "adaptive")
+BELOW_FULL_VEGETATION = c.cover(
+    lt, c.nextafter(c.f32(0.999), 1.0), "evetr", "dectr", "grass"
 )
-BELOW_FULL_VEGETATION = read_when(
-    lt(
-        [
-            "sites.*.properties.land_cover.evetr.sfr",
-            "sites.*.properties.land_cover.dectr.sfr",
-            "sites.*.properties.land_cover.grass.sfr",
-        ],
-        0.9990000128746034,
-    )
-)
-FRICTION_DEPENDENT_HEAT_ROUGHNESS = read_when(
-    is_in("model.physics.roughness_length_heat", "kawai", "kanda")
-)
+FRICTION_DEPENDENT_HEAT_ROUGHNESS = c.scheme("roughness_length_heat", "kawai kanda")
 FRICTION_VELOCITY_USED = either(
     both(ADAPTIVE_HEAT_ROUGHNESS, BELOW_FULL_VEGETATION),
     FRICTION_DEPENDENT_HEAT_ROUGHNESS,
 )
-TWO_METRE_LEVEL = read_when(is_in("model.physics.roughness_sublayer_level", "basic"))
-HALF_BUILDING_LEVEL = read_when(
-    is_in("model.physics.roughness_sublayer_level", "detailed")
-)
+TWO_METRE_LEVEL = c.scheme("roughness_sublayer_level", "basic")
+HALF_BUILDING_LEVEL = c.scheme("roughness_sublayer_level", "detailed")
 
-ROUGHNESS_OUTPUTS = (
-    "output.SUEWS.z0m",
-    "output.SUEWS.zdm",
-    "output.RSL.FAI",
-    "output.RSL.PAI",
-    "output.debug.FAIBldg_use",
-    "output.debug.FAIEveTree_use",
-    "output.debug.FAIDecTree_use",
-    "output.debug.FAI",
-)
+RSL_AIR = "z_array, dataout_line_u_rsl, dataout_line_t_rsl"
+
+RSL_TEMP = "z_array, dataout_line_t_rsl"
+
 ROUGHNESS_LINKS = (
-    goes_into("roughness_length_heat", "z0m", key="1", outputs=NONE),
-    goes_into(
+    *into(
         "roughness_length_heat",
-        "z0m",
-        key="1/after-the-passes",
-        at=AFTER_THE_PASSES,
-        during="QH times z_l positive",
-        outputs=NONE,
+        link("z0m", outputs=NONE, key="same pass"),
+        link("z0m", outputs=NONE, key="after").under(timing=c.AFTER_UNSTABLE),
     ),
-    goes_into(
+    *into(
         "roughness_sublayer",
-        "z0m, zdm",
-        key="1",
-        when=STEBBS_STANDARD_OR_VARIABLE_PROFILE,
-        at=AFTER_THE_PASSES,
-        during="outside canopy branch",
-        outputs=only("STEBBS.ws_10", "STEBBS.Tair_2"),
-    ),
-    goes_into(
-        "roughness_sublayer",
-        "z0m, zdm",
-        key="2",
-        when=STANDARD_OR_VARIABLE_PROFILE,
-        at=AFTER_THE_PASSES,
-        during="outside canopy branch",
-        outputs=only(
-            "SUEWS.T2",
-            "SUEWS.Q2",
-            "SUEWS.RH2",
-            "SUEWS.U10",
-            "RSL.z_*",
-            "RSL.U_*",
-            "RSL.T_*",
-            "RSL.q_*",
-            "RSL.zd_RSL",
-            "RSL.z0_RSL",
-            "RSL.UStar_RSL",
-            "RSL.UStar_heat",
-            "RSL.TStar_RSL",
+        link("z0m, zdm", outputs=o.CANOPY_AIR, key="canopy air").under(
+            c.STEBBS_STANDARD_OR_VARIABLE_PROFILE, c.AFTER_OPEN
+        ),
+        link("z0m, zdm", outputs=o.RSL_HEIGHT, key="rsl height").under(
+            c.STANDARD_OR_VARIABLE_PROFILE, c.AFTER_OPEN
+        ),
+        link("Zh, FAI, PAI", outputs=o.CANOPY_AIR, key="canopy air").under(
+            c.STEBBS_CANOPY, c.AFTER_CANOPY
+        ),
+        link("Zh, FAI, PAI", outputs=o.RSL, key="rsl").under(
+            c.CANOPY_POSSIBLE, c.AFTER_CANOPY
         ),
     ),
-    goes_into(
-        "roughness_sublayer",
-        "Zh, FAI, PAI",
-        key="3",
-        when=STEBBS_CANOPY,
-        at=AFTER_THE_PASSES,
-        during="canopy height and plant area permit",
-        outputs=only("STEBBS.ws_10", "STEBBS.Tair_2"),
-    ),
-    goes_into(
-        "roughness_sublayer",
-        "Zh, FAI, PAI",
-        key="4",
-        when=CANOPY_POSSIBLE,
-        at=AFTER_THE_PASSES,
-        during="canopy height and plant area permit",
-        outputs=only("SUEWS.T2", "SUEWS.Q2", "SUEWS.RH2", "SUEWS.U10", "RSL.*"),
-    ),
-    goes_into("stability", "z0m, zzd", key="1", outputs=UNNARROWED),
-    goes_into(
+    *into(
         "stability",
-        "z0m, zzd",
-        key="1/after-the-passes",
-        at=AFTER_THE_PASSES,
-        during="QH times z_l positive",
-        outputs=UNNARROWED,
-    ),
-    goes_into(
-        "beers",
-        "FAI",
-        key="1",
-        when=STEBBS_WITHOUT_SPARTACUS,
-        at=AFTER_THE_PASSES,
-        outputs=only("STEBBS.Kroof_in", "STEBBS.Lroof_in"),
-    ),
-    goes_into(
-        "beers",
-        "FAI",
-        key="2",
-        when=BUILDINGS,
-        at=AFTER_THE_PASSES,
-        outputs=only(
-            "BEERS.Kdown2d",
-            "BEERS.Kup2d",
-            "BEERS.Ksouth",
-            "BEERS.Kwest",
-            "BEERS.Knorth",
-            "BEERS.Keast",
-            "BEERS.Ldown2d",
-            "BEERS.Lup2d",
-            "BEERS.Lsouth",
-            "BEERS.Lwest",
-            "BEERS.Lnorth",
-            "BEERS.Least",
-            "BEERS.Tmrt",
-            "BEERS.SH_Ground",
-            "BEERS.SH_Walls",
-            "BEERS.SVF_Ground",
-            "BEERS.SVF_Roof",
-            "BEERS.SVF_BdVeg",
+        link("z0m, zzd", outputs=UNNARROWED, key="same pass"),
+        link("z0m, zzd", outputs=UNNARROWED, key="after").under(
+            timing=c.AFTER_UNSTABLE
         ),
+    ),
+    *into(
+        "beers",
+        link("FAI", outputs=o.ROOF_RADIATION, key="roof radiation").under(
+            c.STEBBS_WITHOUT_SPARTACUS, c.AFTER
+        ),
+        link("FAI", outputs=o.BEERS_VIEW, key="beers view").under(c.BUILDINGS, c.AFTER),
     ),
     goes_into("stebbs", "z0m", at=START_OF_A_RUN, outputs=UNNARROWED),
 )
 
-ROUGHNESS_LENGTH_HEAT_OUTPUTS = ()
 ROUGHNESS_LENGTH_HEAT_LINKS = (
-    goes_into(
+    *into(
         "roughness_sublayer",
-        "z0v",
-        key="1",
-        when=STEBBS_STANDARD_OR_VARIABLE_PROFILE,
-        at=AFTER_THE_PASSES,
-        during="outside canopy branch",
-        outputs=only("STEBBS.Tair_2"),
-    ),
-    goes_into(
-        "roughness_sublayer",
-        "z0v",
-        key="2",
-        when=STANDARD_OR_VARIABLE_PROFILE,
-        at=AFTER_THE_PASSES,
-        during="outside canopy branch",
-        outputs=only(
-            "SUEWS.T2",
-            "SUEWS.RH2",
-            "SUEWS.Q2",
-            "RSL.T_*",
-            "RSL.TStar_RSL",
-            "RSL.q_*",
-            "RSL.UStar_heat",
+        link("z0v", outputs=o.CANOPY_TEMP, key="canopy temp").under(
+            c.STEBBS_STANDARD_OR_VARIABLE_PROFILE, c.AFTER_OPEN
+        ),
+        link("z0v", outputs=o.AIR_HEAT_PROFILE, key="air heat profile").under(
+            c.STANDARD_OR_VARIABLE_PROFILE, c.AFTER_OPEN
         ),
     ),
-    goes_into("stability", "z0v", key="1", outputs=only("SUEWS.RA", "debug.RA")),
-    goes_into(
+    *into(
         "stability",
-        "z0v",
-        key="1/after-the-passes",
-        at=AFTER_THE_PASSES,
-        during="QH times z_l positive",
-        outputs=only("SUEWS.RA", "debug.RA"),
-    ),
-    goes_into(
-        "stability", "z0vSnow", key="2", when=SNOW_ON, outputs=only("debug.RAsnow")
-    ),
-    goes_into(
-        "stability",
-        "z0vSnow",
-        key="2/after-the-passes",
-        when=SNOW_ON,
-        at=AFTER_THE_PASSES,
-        during="QH times z_l positive",
-        outputs=only("debug.RAsnow"),
+        link("z0v", outputs=o.RA, key="same pass"),
+        link("z0v", outputs=o.RA, key="after").under(timing=c.AFTER_UNSTABLE),
+        link("z0vSnow", outputs=o.RA_SNOW, key="same pass").under(c.SNOW_ON),
+        link("z0vSnow", outputs=o.RA_SNOW, key="after").under(
+            c.SNOW_ON, c.AFTER_UNSTABLE
+        ),
     ),
 )
 
-STABILITY_OUTPUTS = (
-    "output.SUEWS.zL",
-    "output.SUEWS.UStar",
-    "output.SUEWS.TStar",
-    "output.SUEWS.Lob",
-    "output.SUEWS.RA",
-    "output.debug.RA",
-    "output.debug.RB",
-    "output.debug.RAsnow",
-)
 STABILITY_LINKS = (
-    goes_into(
+    *into(
         "energy_balance",
-        "RA_h",
-        key="1",
-        when=WITHOUT_EHC,
-        outputs=only(
-            "SUEWS.QHresis",
-            "SUEWS.Ts",
-            "SUEWS.Ts_Paved",
-            "SUEWS.Ts_Bldgs",
-            "SUEWS.Ts_EveTr",
-            "SUEWS.Ts_DecTr",
-            "SUEWS.Ts_Grass",
-            "SUEWS.Ts_BSoil",
-            "SUEWS.Ts_Water",
-            "debug.Ts_*",
-            "debug.iter",
-        ),
+        link("RA_h", outputs=o.TS, key="ts").under(c.NO_EHC),
+        link("RA_h", outputs=o.TS_EHC, key="ts ehc").under(c.EXPLICIT_SLAB),
+        link("RA_h", outputs=o.TS_FACETS, key="ts facets").under(c.EXPLICIT_FACETS),
+        link("RA_h", outputs=o.QH_ITER, key="qh iter").under(c.EHC_IMPLICIT),
     ),
-    goes_into(
-        "energy_balance",
-        "RA_h",
-        key="2",
-        when=EXPLICIT_SLAB_EHC,
-        outputs=only(
-            "SUEWS.QHresis",
-            "SUEWS.Ts",
-            "SUEWS.Ts_Paved",
-            "SUEWS.Ts_Bldgs",
-            "SUEWS.Ts_EveTr",
-            "SUEWS.Ts_DecTr",
-            "SUEWS.Ts_Grass",
-            "SUEWS.Ts_BSoil",
-            "SUEWS.Ts_Water",
-            "debug.Ts_*",
-            "debug.iter",
-            "EHC.Ts_Paved",
-            "EHC.Ts_Bldgs",
-            "EHC.Ts_EveTr",
-            "EHC.Ts_DecTr",
-            "EHC.Ts_Grass",
-            "EHC.Ts_BSoil",
-            "EHC.Ts_Water",
-        ),
-    ),
-    goes_into(
-        "energy_balance",
-        "RA_h",
-        key="3",
-        when=EXPLICIT_FACETS,
-        outputs=only(
-            "SUEWS.QHresis",
-            "SUEWS.Ts",
-            "SUEWS.Ts_Paved",
-            "SUEWS.Ts_Bldgs",
-            "SUEWS.Ts_EveTr",
-            "SUEWS.Ts_DecTr",
-            "SUEWS.Ts_Grass",
-            "SUEWS.Ts_BSoil",
-            "SUEWS.Ts_Water",
-            "debug.Ts_*",
-            "debug.iter",
-            "EHC.Ts_Paved",
-            "EHC.Ts_Bldgs",
-            "EHC.Ts_EveTr",
-            "EHC.Ts_DecTr",
-            "EHC.Ts_Grass",
-            "EHC.Ts_BSoil",
-            "EHC.Ts_Water",
-            "EHC.Ts_Roof_*",
-            "EHC.Ts_Wall_*",
-        ),
-    ),
-    goes_into(
-        "energy_balance",
-        "RA_h",
-        key="4",
-        when=EHC_IMPLICIT,
-        outputs=only("SUEWS.QHresis", "debug.iter"),
-    ),
-    goes_into(
+    *into(
         "storage_heat.ehc.implicit",
-        "RA_h",
-        key="1",
-        step=1,
-        at=FIRST_PASS,
-        during="positive resistance",
-        outputs=NONE,
+        link("RA_h", outputs=NONE, key="first pass").under(
+            timing=c.PREV_FIRST_RESISTANCE
+        ),
+        link("RA_h", outputs=NONE, key="next pass").under(timing=c.NEXT_RESISTANCE),
     ),
-    goes_into(
-        "storage_heat.ehc.implicit",
-        "RA_h",
-        key="2",
-        at=NEXT_PASS,
-        during="positive resistance",
-        outputs=NONE,
-    ),
-    goes_into(
+    *into(
         "evaporation",
-        "RA_h",
-        key="1",
-        when=SHUTTLEWORTH_WITHOUT_SNOW,
-        during="wet surface above 0.001 mm",
-        outputs=only("debug.RSS_*"),
-    ),
-    goes_into(
-        "evaporation",
-        "RA_h",
-        key="2",
-        when=SNOW_OFF,
-        outputs=only(
-            "SUEWS.QE",
-            "SUEWS.Evap",
-            "debug.ev_*",
-            "debug.QE_*",
-            "debug.QE0_*",
-            "debug.ev0_*",
+        link("RA_h", outputs=o.RESISTANCE, key="wet").under(
+            c.SHUTTLEWORTH_WITHOUT_SNOW, c.WET
+        ),
+        link("RA_h", outputs=o.EVAP_LAND, key="evap land").under(c.SNOW_OFF),
+        link("RA_h", outputs=o.RESISTANCE, key="wet exposed").under(
+            c.SHUTTLEWORTH_WITH_SNOW, c.WET_EXPOSED
+        ),
+        link("RA_h", outputs=o.EVAP, key="evap").under(c.SNOW_ON, c.EXPOSED),
+        link("RA_h", outputs=o.EVAP_FACETS, key="evap facets").under(
+            c.BUILDING_FACET_WATER
+        ),
+        link("RB", outputs=o.EVAP_RS, key="evap rs").under(
+            c.SHUTTLEWORTH_WITHOUT_SNOW, c.WET
+        ),
+        link("RB", outputs=o.EVAP_STRESS, key="evap stress").under(
+            c.SHUTTLEWORTH_WITH_SNOW, c.WET_EXPOSED
+        ),
+        link("RB", outputs=o.EVAP_FACETS, key="evap facets").under(
+            both(c.BUILDING_FACET_WATER, c.SHUTTLEWORTH), c.WET
         ),
     ),
-    goes_into(
-        "evaporation",
-        "RA_h",
-        key="3",
-        when=SHUTTLEWORTH_WITH_SNOW,
-        during="wet exposed surface above 0.001 mm",
-        outputs=only("debug.RSS_*"),
-    ),
-    goes_into(
-        "evaporation",
-        "RA_h",
-        key="4",
-        when=SNOW_ON,
-        during="exposed surface",
-        outputs=only("SUEWS.QE", "SUEWS.Evap"),
-    ),
-    goes_into(
-        "evaporation",
-        "RA_h",
-        key="5",
-        when=BUILDING_FACET_WATER,
-        outputs=only(
-            "SUEWS.QE",
-            "SUEWS.Evap",
-            "debug.ev_*",
-            "debug.QE_*",
-            "EHC.QE_Roof_*",
-            "EHC.QE_Wall_*",
-        ),
-    ),
-    goes_into(
-        "evaporation",
-        "RB",
-        key="6",
-        when=SHUTTLEWORTH_WITHOUT_SNOW,
-        during="wet surface above 0.001 mm",
-        outputs=only(
-            "SUEWS.QE",
-            "SUEWS.Evap",
-            "debug.ev_*",
-            "debug.QE_*",
-            "debug.QE0_*",
-            "debug.ev0_*",
-            "debug.RSS_*",
-        ),
-    ),
-    goes_into(
-        "evaporation",
-        "RB",
-        key="7",
-        when=SHUTTLEWORTH_WITH_SNOW,
-        during="wet exposed surface above 0.001 mm",
-        outputs=only("SUEWS.QE", "SUEWS.Evap", "debug.RSS_*"),
-    ),
-    goes_into(
-        "evaporation",
-        "RB",
-        key="8",
-        when=both(BUILDING_FACET_WATER, SHUTTLEWORTH),
-        during="wet surface above 0.001 mm",
-        outputs=only(
-            "SUEWS.QE",
-            "SUEWS.Evap",
-            "debug.ev_*",
-            "debug.QE_*",
-            "EHC.QE_Roof_*",
-            "EHC.QE_Wall_*",
-        ),
-    ),
-    goes_into(
+    *into(
         "roughness_length_heat",
-        "UStar",
-        key="1",
-        when=FRICTION_VELOCITY_USED,
-        outputs=NONE,
-    ),
-    goes_into(
-        "roughness_length_heat",
-        "UStar",
-        key="1/after-the-passes",
-        when=FRICTION_VELOCITY_USED,
-        at=AFTER_THE_PASSES,
-        during="QH times z_l positive",
-        outputs=NONE,
-    ),
-    goes_into(
-        "roughness_sublayer",
-        "L_mod",
-        key="1",
-        when=STEBBS,
-        at=AFTER_THE_PASSES,
-        outputs=only("STEBBS.ws_10", "STEBBS.Tair_2"),
-    ),
-    goes_into(
-        "roughness_sublayer",
-        "L_mod",
-        key="2",
-        at=AFTER_THE_PASSES,
-        outputs=only("SUEWS.T2", "SUEWS.Q2", "SUEWS.RH2", "SUEWS.U10", "RSL.*"),
-    ),
-    goes_into(
-        "roughness_sublayer",
-        "RA_h",
-        key="3",
-        when=STEBBS_STANDARD_OR_VARIABLE_PROFILE,
-        at=AFTER_THE_PASSES,
-        during="outside canopy branch",
-        outputs=only("STEBBS.Tair_2"),
-    ),
-    goes_into(
-        "roughness_sublayer",
-        "RA_h",
-        key="4",
-        when=STANDARD_OR_VARIABLE_PROFILE,
-        at=AFTER_THE_PASSES,
-        during="outside canopy branch",
-        outputs=only(
-            "SUEWS.T2",
-            "SUEWS.RH2",
-            "SUEWS.Q2",
-            "RSL.T_*",
-            "RSL.TStar_RSL",
-            "RSL.q_*",
-            "RSL.UStar_heat",
+        link("UStar", outputs=NONE, key="same pass").under(FRICTION_VELOCITY_USED),
+        link("UStar", outputs=NONE, key="after").under(
+            FRICTION_VELOCITY_USED, c.AFTER_UNSTABLE
         ),
     ),
-    goes_into(
-        "snow",
-        "ra_snow",
-        outputs=only(
-            "SUEWS.SWE",
-            "SUEWS.MeltWStore",
-            "SUEWS.SnowCh",
-            "SUEWS.SnowRPaved",
-            "SUEWS.SnowRBldgs",
-            "snow.SWE_*",
-            "snow.fr_*",
-            "snow.MwStore_*",
-            "snow.DensSnow_*",
-            "DailyState.DensSnow_*",
+    *into(
+        "roughness_sublayer",
+        link("L_mod", outputs=o.CANOPY_AIR, key="canopy air").under(c.STEBBS, c.AFTER),
+        link("L_mod", outputs=o.RSL, key="rsl").under(timing=c.AFTER),
+        link("RA_h", outputs=o.CANOPY_TEMP, key="canopy temp").under(
+            c.STEBBS_STANDARD_OR_VARIABLE_PROFILE, c.AFTER_OPEN
+        ),
+        link("RA_h", outputs=o.AIR_HEAT_PROFILE, key="air heat profile").under(
+            c.STANDARD_OR_VARIABLE_PROFILE, c.AFTER_OPEN
         ),
     ),
+    goes_into("snow", "ra_snow", outputs=o.SNOW_STORES),
 )
 
-ROUGHNESS_SUBLAYER_OUTPUTS = (
-    "output.SUEWS.T2",
-    "output.SUEWS.Q2",
-    "output.SUEWS.U10",
-    "output.SUEWS.RH2",
-    "output.RSL.*",
-    "output.STEBBS.ws_10",
-    "output.STEBBS.Tair_2",
-)
 ROUGHNESS_SUBLAYER_LINKS = (
-    goes_into(
-        "net_radiation.spartacus",
-        "z_array, dataout_line_t_rsl",
-        when=CANOPY_LONGWAVE_EXCHANGE,
-        step=1,
-        during="valid interpolated profile",
-        outputs=only(
-            "SPARTACUS.Lup",
-            "SPARTACUS.Qn",
-            "SPARTACUS.LTopNet",
-            "SPARTACUS.Lemission",
-            "SPARTACUS.LNet_Grnd",
-            "SPARTACUS.LDn_Grnd",
-            "SPARTACUS.LIn_Roof_*",
-            "SPARTACUS.LNet_Roof_*",
-            "SPARTACUS.LIn_Wall_*",
-            "SPARTACUS.LNet_Wall_*",
-            "SPARTACUS.LCAAbs_*",
-            "SPARTACUS.LFluxDnLayerTop_*",
-            "SPARTACUS.LFluxUpLayerTop_*",
-            "SPARTACUS.LFluxDnLayerBase_*",
-            "SPARTACUS.LFluxUpLayerBase_*",
-            "SPARTACUS.LVegAbs_*",
+    goes_into("net_radiation.spartacus", RSL_TEMP, outputs=o.LW).under(
+        c.CANOPY_LONGWAVE_EXCHANGE, c.PREV_PROFILE
+    ),
+    *into(
+        "storage_heat.ohm.dynamic",
+        link("U_hbh", outputs=o.OHM_BUILDING).under(c.DYNAMIC_BUILDING_OHM, c.PREV),
+        link("T_half_bldg_C", outputs=o.OHM_OFFSET).under(
+            c.DYNAMIC_BUILDING_OHM, c.PREV_RENEW
+        ),
+        link("T2_C", outputs=NONE).under(c.DYOHM_GROUND, c.PREV_RENEW),
+    ),
+    *into(
+        "roughness_sublayer_level",
+        link("T2_C", outputs=NONE, key="same pass").under(TWO_METRE_LEVEL, c.PREV),
+        link("T2_C", outputs=NONE, key="unstable").under(
+            TWO_METRE_LEVEL, c.PREV_AFTER_UNSTABLE
+        ),
+        link("T2_C", outputs=NONE, key="current").under(
+            both(c.CO2_ENABLED, TWO_METRE_LEVEL), c.AFTER
+        ),
+        link("T_half_bldg_C", outputs=NONE, key="same pass").under(
+            HALF_BUILDING_LEVEL, c.PREV
+        ),
+        link("T_half_bldg_C", outputs=NONE, key="unstable").under(
+            HALF_BUILDING_LEVEL, c.PREV_AFTER_UNSTABLE
+        ),
+        link("T_half_bldg_C", outputs=NONE, key="current").under(
+            both(c.CO2_ENABLED, HALF_BUILDING_LEVEL), c.AFTER
         ),
     ),
-    goes_into(
-        "storage_heat.ohm.dynamic",
-        "U_hbh",
-        key="1",
-        when=DYNAMIC_BUILDING_OHM,
-        step=1,
-        outputs=only("DailyState.a?_bldg"),
-    ),
-    goes_into(
-        "storage_heat.ohm.dynamic",
-        "T_half_bldg_C",
-        key="2",
-        when=DYNAMIC_BUILDING_OHM,
-        step=1,
-        during="daily renewal after a full day",
-        outputs=only("DailyState.a3_bldg"),
-    ),
-    goes_into(
-        "storage_heat.ohm.dynamic",
-        "T2_C",
-        key="3",
-        when=DYNAMIC_GROUND_PROFILE,
-        step=1,
-        during="daily renewal after a full day",
-        outputs=NONE,
-    ),
-    goes_into(
-        "roughness_sublayer_level",
-        "T2_C",
-        key="1",
-        when=TWO_METRE_LEVEL,
-        step=1,
-        outputs=NONE,
-    ),
-    goes_into(
-        "roughness_sublayer_level",
-        "T2_C",
-        key="1/after-the-passes",
-        when=TWO_METRE_LEVEL,
-        step=1,
-        at=AFTER_THE_PASSES,
-        during="QH times z_l positive",
-        outputs=NONE,
-    ),
-    goes_into(
-        "roughness_sublayer_level",
-        "T2_C",
-        key="2",
-        when=both(CO2_ENABLED, TWO_METRE_LEVEL),
-        at=AFTER_THE_PASSES,
-        outputs=NONE,
-    ),
-    goes_into(
-        "roughness_sublayer_level",
-        "T_half_bldg_C",
-        key="3",
-        when=HALF_BUILDING_LEVEL,
-        step=1,
-        outputs=NONE,
-    ),
-    goes_into(
-        "roughness_sublayer_level",
-        "T_half_bldg_C",
-        key="3/after-the-passes",
-        when=HALF_BUILDING_LEVEL,
-        step=1,
-        at=AFTER_THE_PASSES,
-        during="QH times z_l positive",
-        outputs=NONE,
-    ),
-    goes_into(
-        "roughness_sublayer_level",
-        "T_half_bldg_C",
-        key="4",
-        when=both(CO2_ENABLED, HALF_BUILDING_LEVEL),
-        at=AFTER_THE_PASSES,
-        outputs=NONE,
-    ),
-    goes_into(
-        "stebbs",
-        "z_array, dataout_line_u_rsl, dataout_line_t_rsl",
-        step=1,
-        during="after initial step",
-        outputs=UNNARROWED,
-    ),
+    goes_into("stebbs", RSL_AIR, outputs=UNNARROWED).under(timing=c.PREV_RESTART),
 )
 
-ROUGHNESS_SUBLAYER_LEVEL_OUTPUTS = ()
+LOCAL_TAIR = "Tair_local for the second conductance call"
+
 ROUGHNESS_SUBLAYER_LEVEL_LINKS = (
     goes_into("anthropogenic_heat.l11", "Tair", outputs=NONE),
-    goes_into(
-        "biogenic_co2",
-        "Tair_local",
-        when=both(PROFILE_LEVEL, RESPIRING_VEGETATION),
-        at=AFTER_THE_PASSES,
-        outputs=only("SUEWS.FcRespi", "SUEWS.Fc"),
+    goes_into("biogenic_co2", "Tair_local", outputs=o.RESPIRATION).under(
+        both(c.PROFILE_LEVEL, c.RESPIRING_VEGETATION), c.AFTER
     ),
-    goes_into(
+    *into(
         "daily_weather",
-        "Tair",
-        key="1",
-        outputs=only(
-            "DailyState.Tmin",
-            "DailyState.Tmax",
-            "DailyState.Tmean",
-            "DailyState.Tmean_5d",
+        link("Tair", outputs=o.DAILY_TEMP, key="daily temp"),
+        link("Tair", outputs=o.HEATING, key="heating").under(c.MODELLED_EMISSIONS),
+        link("Tair", outputs=o.COOLING, key="cooling").under(c.J11_OR_UPDATED_L11),
+    ),
+    *into(
+        "surface_conductance",
+        link("Tair", outputs=o.RS, key="daylight").under(c.VEGETATION, c.LIGHT),
+        link("Tair", outputs=o.RS, key="daylight, unstable").under(
+            c.VEGETATION, c.AFTER_LIGHT_UNSTABLE
         ),
-    ),
-    goes_into(
-        "daily_weather",
-        "Tair",
-        key="2",
-        when=MODELLED_EMISSIONS,
-        outputs=only("DailyState.HDD_daily"),
-    ),
-    goes_into(
-        "daily_weather",
-        "Tair",
-        key="3",
-        when=J11_OR_UPDATED_L11,
-        outputs=only("DailyState.CDD_daily"),
-    ),
-    goes_into(
-        "surface_conductance",
-        "Tair",
-        key="1",
-        when=VEGETATION,
-        during="daylight",
-        outputs=only("SUEWS.RS", "debug.RS"),
-    ),
-    goes_into(
-        "surface_conductance",
-        "Tair",
-        key="1/after-the-passes",
-        when=VEGETATION,
-        at=AFTER_THE_PASSES,
-        during="daylight, QH times z_l positive",
-        outputs=only("SUEWS.RS", "debug.RS"),
-    ),
-    goes_into("surface_conductance", "Tair", key="2", outputs=only("debug.g_ta")),
-    goes_into(
-        "surface_conductance",
-        "Tair",
-        key="2/after-the-passes",
-        at=AFTER_THE_PASSES,
-        during="QH times z_l positive",
-        outputs=only("debug.g_ta"),
-    ),
-    goes_into(
-        "surface_conductance",
-        "Tair_local for the second conductance call",
-        key="3",
-        when=PROFILE_VEGETATION_CO2,
-        at=AFTER_THE_PASSES,
-        outputs=NONE,
+        link("Tair", outputs=o.TEMP_RESPONSE, key="ordinary"),
+        link("Tair", outputs=o.TEMP_RESPONSE, key="unstable").under(
+            timing=c.AFTER_UNSTABLE
+        ),
+        link(LOCAL_TAIR, outputs=NONE).under(c.PROFILE_VEGETATION_CO2, c.AFTER),
     ),
 )

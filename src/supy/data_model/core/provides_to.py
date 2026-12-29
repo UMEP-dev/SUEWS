@@ -116,6 +116,7 @@ __all__ = [
     "UNNARROWED",
     "OutputScope",
     "Process",
+    "Timing",
     "Transfer",
     "always_runs",
     "demanded_for",
@@ -174,6 +175,15 @@ def only(*patterns: str) -> OutputScope:
 
 
 @dataclass(frozen=True)
+class Timing:
+    """When the receiver takes the quantity."""
+
+    at: str = SAME_PASS
+    step: int = 0
+    during: str | None = None
+
+
+@dataclass(frozen=True)
 class Transfer:
     """A quantity received in a particular step and phase."""
 
@@ -186,9 +196,25 @@ class Transfer:
     during: str | None
     key: str
 
+    def under(self, condition=None, timing=Timing()) -> Transfer:
+        """Qualify an otherwise unconditional receipt, preserving validation."""
+        if self.when != always() or self.step or self.at != SAME_PASS or self.during:
+            raise ValueError("transfer already qualified")
+        return goes_into(
+            self.process,
+            *self.quantities,
+            outputs=self.outputs,
+            key=self.key,
+            when=condition,
+            step=timing.step,
+            at=timing.at,
+            during=timing.during,
+        )
+
     def address(self, source: str) -> str:
         """Stable key in dev-ref/process-links.json."""
-        return f"{source}>{self.process}" + (f"#{self.key}" if self.key else "")
+        address = f"{source}>{self.process}:" + ",".join(self.quantities)
+        return address + (f"#{self.key}" if self.key else "")
 
 
 def goes_into(

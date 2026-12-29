@@ -1,66 +1,30 @@
 """Stebbs process links and outputs."""
 
-from .links_shared import (
-    BUILDINGS,
-    SPARTACUS,
-    SPARTACUS_BUILDINGS,
-    STEBBS_STORAGE,
-    both,
-)
-from .provides_to import goes_into, only
-from .read_when import is_in, read_when
+from . import links_outputs as o, links_shared as c
+from .links_shared import both, into, link
+from .provides_to import goes_into
 
-STEBBS_HEAT = read_when(is_in("model.physics.emissions", "stebbs"))
+STEBBS_HEAT = c.scheme("emissions", "stebbs")
 
-STEBBS_OUTPUTS = ("output.STEBBS.*", "output.STEBBS.Kwall_in", "output.STEBBS.Lwall_in")
+FACET_TEMP = "Textroof_C, Textwall_C"
+
 STEBBS_LINKS = (
-    goes_into(
-        "net_radiation.spartacus",
-        "Textroof_C, Textwall_C",
-        when=both(SPARTACUS_BUILDINGS, STEBBS_STORAGE),
-        step=1,
-        outputs=only(
-            "SPARTACUS.Lup",
-            "SPARTACUS.Qn",
-            "SPARTACUS.LTopNet",
-            "SPARTACUS.Lemission",
-            "SPARTACUS.LNet_Grnd",
-            "SPARTACUS.LDn_Grnd",
-            "SPARTACUS.LIn_Roof_*",
-            "SPARTACUS.LNet_Roof_*",
-            "SPARTACUS.LIn_Wall_*",
-            "SPARTACUS.LNet_Wall_*",
-            "SPARTACUS.LCAAbs_*",
-            "SPARTACUS.LFluxDnLayerTop_*",
-            "SPARTACUS.LFluxUpLayerTop_*",
-            "SPARTACUS.LFluxDnLayerBase_*",
-            "SPARTACUS.LFluxUpLayerBase_*",
-            "SPARTACUS.LVegAbs_*",
+    goes_into("net_radiation.spartacus", FACET_TEMP, outputs=o.LW).under(
+        both(c.SPARTACUS_BUILDINGS, c.STEBBS_STORAGE), c.PREV
+    ),
+    *into(
+        "storage_heat",
+        link("QS_stebbs", outputs=o.QS, key="qs").under(
+            both(c.BUILDINGS, c.STEBBS_STORAGE)
+        ),
+        link("QS_stebbs", outputs=o.BUILDING_QS, key="building qs").under(
+            c.STEBBS_STORAGE
         ),
     ),
     goes_into(
-        "storage_heat",
-        "QS_stebbs",
-        key="1",
-        when=both(BUILDINGS, STEBBS_STORAGE),
-        outputs=only("SUEWS.QS"),
+        "storage_heat.ehc.implicit", "buildings(1)%Tair_ind", outputs=o.INDOOR_TEMP
     ),
-    goes_into(
-        "storage_heat",
-        "QS_stebbs",
-        key="2",
-        when=STEBBS_STORAGE,
-        outputs=only("SUEWS.QS_Bldgs", "debug.QS_*"),
-    ),
-    goes_into(
-        "storage_heat.ehc.implicit",
-        "buildings(1)%Tair_ind",
-        outputs=only("EHC.T_Indoor_EHC"),
-    ),
-    goes_into(
-        "anthropogenic_heat",
-        "QEC_bldg_tstepFA",
-        when=both(BUILDINGS, SPARTACUS, STEBBS_HEAT, STEBBS_STORAGE),
-        outputs=only("SUEWS.QF"),
+    goes_into("anthropogenic_heat", "QEC_bldg_tstepFA", outputs=o.QF).under(
+        both(c.BUILDINGS, c.SPARTACUS, STEBBS_HEAT, c.STEBBS_STORAGE)
     ),
 )

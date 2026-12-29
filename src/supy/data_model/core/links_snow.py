@@ -1,435 +1,144 @@
 """Snow process links and outputs."""
 
-from .links_shared import (
-    EHC,
-    IMPERVIOUS_LAND,
-    LAND,
-    LAND_DIVERSION,
-    LAND_DRAINS,
-    MIXED_PERMEABILITY,
-    MODELLED_NET_RADIATION,
-    MODELLED_PERVIOUS_MOISTURE,
-    OBSERVED_NET_RADIATION,
-    OHM_GROUND,
-    PERVIOUS_LAND,
-    PERVIOUS_SOIL,
-    VEGETATION,
-    VEGETATION_WATERING_DAY,
-    WATER_BODY,
-    WATER_BODY_TAKES_RUNOFF,
-    WATER_COLUMN,
-    WITHOUT_EHC,
-    both,
-)
-from .provides_to import AFTER_THE_PASSES, LATER_PASSES, NONE, goes_into, only
+from . import links_outputs as o, links_shared as c
+from .links_shared import both, into, link
+from .provides_to import NONE, goes_into
 
-EHC_VEGETATION = both(EHC, VEGETATION)
-NON_EHC_VEGETATION = both(WITHOUT_EHC, VEGETATION)
-PERVIOUS_DIVERSION = both(WATER_BODY_TAKES_RUNOFF, PERVIOUS_LAND)
+EHC_VEGETATION = both(c.EHC, c.VEGETATION)
+NON_EHC_VEGETATION = both(c.NO_EHC, c.VEGETATION)
+PERVIOUS_DIVERSION = both(c.WATER_RECEIVES, c.PERVIOUS_LAND)
 
-SNOW_OUTPUTS = (
-    "output.SUEWS.AlbSnow",
-    "output.SUEWS.QM",
-    "output.SUEWS.QMFreeze",
-    "output.SUEWS.QMRain",
-    "output.SUEWS.MeltWater",
-    "output.SUEWS.SWE",
-    "output.SUEWS.MeltWStore",
-    "output.SUEWS.SnowCh",
-    "output.SUEWS.SnowRPaved",
-    "output.SUEWS.SnowRBldgs",
-    "output.snow.*",
-    "output.DailyState.AlbSnow",
-    "output.DailyState.DensSnow_*",
-)
+SNOW_STATE = "state_surf after SnowCalc"
+SNOW_STORES = "Vegetation surface and soil stores after SnowCalc"
+INITIAL_SOIL = "soil_store_surf at step start"
+VEG_SOIL = "soil_store_surf under vegetation"
+SAVED_SNOW = "Saved snow_fraction"
+NEW_SNOW = "Updated snow_fraction"
+PREVIOUS_SOIL = "Previous pervious soil store"
+PREVIOUS_STATE = "Previous land surface store"
+SNOW_RUNOFF = "runoffWaterBody from SnowCalc"
+
+WATER_STATE = "state_surf(WaterSurf)"
+
+SNOW_QE = "Snow contribution to QE"
+
 SNOW_LINKS = (
-    goes_into(
+    *into(
         "energy_balance",
-        "qm, qm_freeze, qm_rain, qe",
-        key="1",
-        when=WITHOUT_EHC,
-        outputs=only("SUEWS.QH", "SUEWS.QHresis", "SUEWS.Ts"),
+        link(
+            "qm, qm_freeze, qm_rain, qe", outputs=o.SENSIBLE_TS, key="sensible ts"
+        ).under(c.NO_EHC),
+        link("qm, qm_freeze, qm_rain, qe", outputs=o.SENSIBLE, key="sensible").under(
+            c.EHC
+        ),
     ),
-    goes_into(
-        "energy_balance",
-        "qm, qm_freeze, qm_rain, qe",
-        key="2",
-        when=EHC,
-        outputs=only("SUEWS.QH", "SUEWS.QHresis"),
-    ),
-    goes_into(
+    *into(
         "net_radiation.narp",
-        "SnowAlb",
-        key="1",
-        during="local snow cover",
-        outputs=only("snow.Qn_*Snow", "snow.kup_*Snow"),
+        link("SnowAlb", outputs=o.SNOW_SW).under(timing=c.COVER),
+        link("ice_frac", outputs=o.SNOW_SW).under(timing=c.PREV_COVER),
+        link("snow_fraction", outputs=o.SNOW_DIAGNOSTICS, key="same pass").under(
+            c.MODELLED_QN, c.PREV
+        ),
+        link("snow_fraction", outputs=o.SNOW_DIAGNOSTICS, key="later passes").under(
+            c.OBSERVED_QN, c.PREV_LATER
+        ),
     ),
-    goes_into(
-        "net_radiation.narp",
-        "ice_frac",
-        key="2",
-        step=1,
-        during="local snow cover",
-        outputs=only("snow.Qn_*Snow", "snow.kup_*Snow"),
+    goes_into("storage_heat.ehc.implicit", WATER_STATE, outputs=NONE).under(
+        c.WATER_COLUMN, c.PREV
     ),
-    goes_into(
-        "net_radiation.narp",
-        "snow_fraction",
-        key="3",
-        when=MODELLED_NET_RADIATION,
-        step=1,
-        outputs=only("snow.Qn_*Snow", "snow.kup_*Snow", "snow.Tsnow_*"),
-    ),
-    goes_into(
-        "net_radiation.narp",
-        "snow_fraction",
-        key="3/later-passes",
-        when=OBSERVED_NET_RADIATION,
-        step=1,
-        at=LATER_PASSES,
-        outputs=only("snow.Qn_*Snow", "snow.kup_*Snow", "snow.Tsnow_*"),
-    ),
-    goes_into(
-        "storage_heat.ehc.implicit",
-        "state_surf(WaterSurf)",
-        when=WATER_COLUMN,
-        step=1,
-        outputs=NONE,
-    ),
-    goes_into(
+    *into(
         "storage_heat.ohm",
-        "snow_fraction",
-        key="1",
-        when=both(OHM_GROUND, MODELLED_NET_RADIATION),
-        step=1,
-        outputs=only("DailyState.a1", "DailyState.a2", "DailyState.a3"),
+        link("snow_fraction", outputs=o.OHM, key="same pass").under(
+            both(c.OHM_GROUND, c.MODELLED_QN), c.PREV
+        ),
+        link("snow_fraction", outputs=o.OHM, key="later passes").under(
+            both(c.OHM_GROUND, c.OBSERVED_QN), c.PREV_LATER
+        ),
+        link("state_surf", outputs=o.OHM).under(timing=c.PREV_WARMUP),
+        link("soil_store_surf", outputs=o.OHM).under(c.PERVIOUS_SOIL, c.PREV_WARMUP),
     ),
-    goes_into(
-        "storage_heat.ohm",
-        "snow_fraction",
-        key="1/later-passes",
-        when=both(OHM_GROUND, OBSERVED_NET_RADIATION),
-        step=1,
-        at=LATER_PASSES,
-        outputs=only("DailyState.a1", "DailyState.a2", "DailyState.a3"),
+    goes_into("biogenic_co2", "SnowFrac", outputs=o.PHOTOSYNTHESIS).under(
+        c.VEGETATION, c.AFTER
     ),
-    goes_into(
-        "storage_heat.ohm",
-        "state_surf",
-        key="2",
-        step=1,
-        during="static weights or warm-up",
-        outputs=only("DailyState.a1", "DailyState.a2", "DailyState.a3"),
+    goes_into("drainage", SNOW_STATE, outputs=o.DRAINAGE).under(
+        c.LAND_DRAINS, c.PREV_DRAIN
     ),
-    goes_into(
-        "storage_heat.ohm",
-        "soil_store_surf",
-        key="3",
-        when=PERVIOUS_SOIL,
-        step=1,
-        during="static weights or warm-up",
-        outputs=only("DailyState.a1", "DailyState.a2", "DailyState.a3"),
-    ),
-    goes_into(
-        "biogenic_co2",
-        "SnowFrac",
-        when=VEGETATION,
-        at=AFTER_THE_PASSES,
-        outputs=only("SUEWS.FcPhoto", "SUEWS.Fc"),
-    ),
-    goes_into(
-        "drainage",
-        "state_surf after SnowCalc",
-        when=LAND_DRAINS,
-        step=1,
-        during="enough water to drain",
-        outputs=only("SUEWS.Drainage", "debug.drain_*"),
-    ),
-    goes_into(
+    *into(
         "evaporation",
-        "state_surf after SnowCalc",
-        key="1",
-        step=1,
-        during="exposed surface",
-        outputs=only("SUEWS.QE", "SUEWS.Evap", "debug.RSS_*"),
+        link(SNOW_STATE, outputs=o.EVAP_STRESS).under(timing=c.PREV_EXPOSED),
+        link("ev_tot, qe_tot", outputs=o.EVAP),
     ),
-    goes_into(
-        "evaporation", "ev_tot, qe_tot", key="2", outputs=only("SUEWS.QE", "SUEWS.Evap")
-    ),
-    goes_into(
-        "roughness_sublayer",
-        "Snow contribution to QE",
-        at=AFTER_THE_PASSES,
-        outputs=only("SUEWS.Q2", "SUEWS.RH2", "RSL.q_*"),
-    ),
-    goes_into(
+    goes_into("roughness_sublayer", SNOW_QE, outputs=o.HUMIDITY).under(timing=c.AFTER),
+    *into(
         "soil_moisture",
-        "soil_store_surf",
-        key="1",
-        when=PERVIOUS_LAND,
-        during="land processed by SnowCalc",
-        outputs=only("SUEWS.TotCh", "debug.ss_*_next"),
-    ),
-    goes_into(
-        "soil_moisture",
-        "soil_store_surf",
-        key="2",
-        when=MODELLED_PERVIOUS_MOISTURE,
-        during="land processed by SnowCalc",
-        outputs=only(
-            "SUEWS.SMD",
-            "SUEWS.SMDEveTr",
-            "SUEWS.SMDDecTr",
-            "SUEWS.SMDGrass",
-            "SUEWS.SMDBSoil",
+        link("soil_store_surf", outputs=o.SOIL_CHANGE, key="soil change").under(
+            c.PERVIOUS_LAND, c.SNOW
         ),
+        link("soil_store_surf", outputs=o.VEG_SMD, key="veg smd").under(
+            c.MODELLED_PERVIOUS_MOISTURE, c.SNOW
+        ),
+        link(INITIAL_SOIL, outputs=o.PREV_SOIL).under(c.PERVIOUS_LAND, c.PREV_SNOW),
+        link(VEG_SOIL, outputs=o.DEFICIT).under(c.VEGETATION, c.PREV_SNOW),
+        link("surf_chang_tot", outputs=o.TOTAL_CHANGE),
     ),
-    goes_into(
-        "soil_moisture",
-        "soil_store_surf at step start",
-        key="3",
-        when=PERVIOUS_LAND,
-        step=1,
-        during="land processed by SnowCalc",
-        outputs=only("SUEWS.TotCh", "debug.ss_*_prev"),
-    ),
-    goes_into(
-        "soil_moisture",
-        "soil_store_surf under vegetation",
-        key="4",
-        when=VEGETATION,
-        step=1,
-        during="land processed by SnowCalc",
-        outputs=only("debug.vsmd"),
-    ),
-    goes_into("soil_moisture", "surf_chang_tot", key="5", outputs=only("SUEWS.TotCh")),
-    goes_into(
+    *into(
         "surface_conductance",
-        "Saved snow_fraction",
-        key="1",
-        when=both(EHC_VEGETATION, MODELLED_NET_RADIATION),
-        step=1,
-        outputs=NONE,
-    ),
-    goes_into(
-        "surface_conductance",
-        "Saved snow_fraction",
-        key="1/later-passes",
-        when=both(EHC_VEGETATION, OBSERVED_NET_RADIATION),
-        step=1,
-        at=LATER_PASSES,
-        outputs=NONE,
-    ),
-    goes_into(
-        "surface_conductance",
-        "Saved snow_fraction",
-        key="2",
-        when=both(NON_EHC_VEGETATION, MODELLED_NET_RADIATION),
-        step=1,
-        outputs=only("SUEWS.RS", "debug.RS", "debug.g_lai"),
-    ),
-    goes_into(
-        "surface_conductance",
-        "Saved snow_fraction",
-        key="2/later-passes",
-        when=both(NON_EHC_VEGETATION, OBSERVED_NET_RADIATION),
-        step=1,
-        at=LATER_PASSES,
-        outputs=only("SUEWS.RS", "debug.RS", "debug.g_lai"),
-    ),
-    goes_into(
-        "surface_conductance",
-        "Updated snow_fraction",
-        key="3",
-        when=EHC_VEGETATION,
-        outputs=only("SUEWS.RS", "debug.RS", "debug.g_lai"),
-    ),
-    goes_into(
-        "surface_conductance",
-        "Updated snow_fraction",
-        key="4",
-        when=VEGETATION,
-        at=AFTER_THE_PASSES,
-        during="QH times z_l positive",
-        outputs=only("SUEWS.RS", "debug.RS", "debug.g_lai"),
-    ),
-    goes_into(
-        "surface_water",
-        "Previous pervious soil store",
-        key="1",
-        when=PERVIOUS_LAND,
-        step=1,
-        outputs=only("SUEWS.RO", "SUEWS.ROVeg"),
-    ),
-    goes_into(
-        "surface_water",
-        "Previous land surface store",
-        key="2",
-        when=PERVIOUS_DIVERSION,
-        step=1,
-        during="excess pipe flow",
-        outputs=only(
-            "SUEWS.ROWater",
-            "SUEWS.StWater",
-            "SUEWS.State",
-            "SUEWS.SurfCh",
-            "debug.st_*_next",
+        link(SAVED_SNOW, outputs=NONE, key="same pass internal").under(
+            both(EHC_VEGETATION, c.MODELLED_QN), c.PREV
+        ),
+        link(SAVED_SNOW, outputs=NONE, key="later internal").under(
+            both(EHC_VEGETATION, c.OBSERVED_QN), c.PREV_LATER
+        ),
+        link(SAVED_SNOW, outputs=o.LAI_RS, key="same pass lai rs").under(
+            both(NON_EHC_VEGETATION, c.MODELLED_QN), c.PREV
+        ),
+        link(SAVED_SNOW, outputs=o.LAI_RS, key="later lai rs").under(
+            both(NON_EHC_VEGETATION, c.OBSERVED_QN), c.PREV_LATER
+        ),
+        link(NEW_SNOW, outputs=o.LAI_RS, key="same pass").under(EHC_VEGETATION),
+        link(NEW_SNOW, outputs=o.LAI_RS, key="after").under(
+            c.VEGETATION, c.AFTER_UNSTABLE
         ),
     ),
-    goes_into(
+    *into(
         "surface_water",
-        "Previous land surface store",
-        key="3",
-        when=LAND,
-        step=1,
-        during="transition out of SnowCalc",
-        outputs=only(
-            "SUEWS.SurfCh",
-            "SUEWS.State",
-            "SUEWS.NWtrState",
-            "SUEWS.StPaved",
-            "SUEWS.StEveTr",
-            "SUEWS.StDecTr",
-            "SUEWS.StGrass",
-            "SUEWS.StBSoil",
-            "SUEWS.StBldgs",
-            "debug.st_*_next",
+        link(PREVIOUS_SOIL, outputs=o.RUNOFF_VEG, key="runoff veg").under(
+            c.PERVIOUS_LAND, c.PREV
         ),
-    ),
-    goes_into(
-        "surface_water",
-        "ev_shortfall_imperv",
-        key="4",
-        when=both(WATER_BODY_TAKES_RUNOFF, MIXED_PERMEABILITY),
-        during="excess pipe flow",
-        outputs=only(
-            "SUEWS.ROWater",
-            "SUEWS.StWater",
-            "SUEWS.State",
-            "SUEWS.SurfCh",
-            "debug.st_*_next",
+        link(PREVIOUS_STATE, outputs=o.WATER_BALANCE, key="water balance").under(
+            PERVIOUS_DIVERSION, c.PREV_PIPE
         ),
-    ),
-    goes_into(
-        "surface_water",
-        "ev_shortfall_imperv",
-        key="5",
-        when=MIXED_PERMEABILITY,
-        during="impervious evaporation shortfall",
-        outputs=only(
-            "SUEWS.RO",
-            "SUEWS.SurfCh",
-            "SUEWS.State",
-            "SUEWS.NWtrState",
-            "SUEWS.StEveTr",
-            "SUEWS.StDecTr",
-            "SUEWS.StGrass",
-            "SUEWS.StBSoil",
-            "SUEWS.ROVeg",
-            "debug.st_*_next",
+        link(PREVIOUS_STATE, outputs=o.LAND_STATE, key="land state").under(
+            c.LAND, c.PREV_LEAVE_SNOW
         ),
-    ),
-    goes_into(
-        "surface_water",
-        "runoff_snowfree, runoffPipes",
-        key="6",
-        when=LAND_DIVERSION,
-        during="excess pipe flow",
-        outputs=only(
-            "SUEWS.ROWater",
-            "SUEWS.StWater",
-            "SUEWS.State",
-            "SUEWS.SurfCh",
-            "debug.st_*_next",
+        link("ev_shortfall_imperv", outputs=o.WATER_BALANCE, key="water balance").under(
+            both(c.WATER_RECEIVES, c.MIXED_PERMEABILITY), c.PIPE
         ),
-    ),
-    goes_into(
-        "surface_water",
-        "runoff_snowfree, runoffPipes",
-        key="7",
-        when=IMPERVIOUS_LAND,
-        during="land processed by SnowCalc",
-        outputs=only("SUEWS.ROImp"),
-    ),
-    goes_into("surface_water", "runoff_tot", key="8", outputs=only("SUEWS.RO")),
-    goes_into(
-        "surface_water",
-        "state_id_surf",
-        key="9",
-        when=LAND,
-        during="land processed by SnowCalc",
-        outputs=only(
-            "SUEWS.State",
-            "SUEWS.NWtrState",
-            "SUEWS.StPaved",
-            "SUEWS.StBldgs",
-            "SUEWS.StEveTr",
-            "SUEWS.StDecTr",
-            "SUEWS.StGrass",
-            "SUEWS.StBSoil",
-            "debug.st_*_next",
+        link("ev_shortfall_imperv", outputs=o.VEG_STATE, key="veg state").under(
+            c.MIXED_PERMEABILITY, c.SHORTFALL
         ),
-    ),
-    goes_into(
-        "surface_water",
-        "surf_chang_tot",
-        key="10",
-        during="land processed by SnowCalc",
-        outputs=only("SUEWS.SurfCh"),
-    ),
-    goes_into(
-        "water_use.modelled",
-        "Vegetation surface and soil stores after SnowCalc",
-        when=VEGETATION_WATERING_DAY,
-        step=1,
-        during="irrigation day opens in season with deficit",
-        outputs=only("DailyState.WU_*_total", "DailyState.WU_*_auto"),
-    ),
-    goes_into(
-        "surface_water",
-        "Previous land surface store",
-        key="11",
-        when=PERVIOUS_LAND,
-        step=1,
-        during="soil overflow",
-        outputs=only("SUEWS.RO", "SUEWS.ROVeg"),
-    ),
-    goes_into(
-        "surface_water",
-        "runoff_snowfree, runoffPipes",
-        key="12",
-        when=PERVIOUS_LAND,
-        during="excess pipe flow",
-        outputs=only("SUEWS.ROVeg"),
-    ),
-    goes_into(
-        "surface_water",
-        "Previous pervious soil store",
-        key="13",
-        when=PERVIOUS_DIVERSION,
-        step=1,
-        during="excess pipe flow",
-        outputs=only(
-            "SUEWS.StWater",
-            "SUEWS.ROWater",
-            "SUEWS.State",
-            "SUEWS.SurfCh",
-            "debug.st_*_next",
+        link(
+            "runoff_snowfree, runoffPipes", outputs=o.WATER_BALANCE, key="water balance"
+        ).under(c.LAND_DIVERSION, c.PIPE),
+        link(
+            "runoff_snowfree, runoffPipes", outputs=o.IMP_RUNOFF, key="imp runoff"
+        ).under(c.IMPERVIOUS_LAND, c.SNOW),
+        link("runoff_tot", outputs=o.RUNOFF),
+        link("state_id_surf", outputs=o.STORES).under(c.LAND, c.SNOW),
+        link("surf_chang_tot", outputs=o.SURFACE_CHANGE).under(timing=c.SNOW),
+        link(PREVIOUS_STATE, outputs=o.RUNOFF_VEG, key="runoff veg").under(
+            c.PERVIOUS_LAND, c.PREV_OVERFLOW
         ),
+        link(
+            "runoff_snowfree, runoffPipes", outputs=o.VEG_RUNOFF, key="veg runoff"
+        ).under(c.PERVIOUS_LAND, c.PIPE),
+        link(PREVIOUS_SOIL, outputs=o.WATER_STATE, key="water state").under(
+            PERVIOUS_DIVERSION, c.PREV_PIPE
+        ),
+        link("state_id_surf(WaterSurf)", outputs=o.WATER_STORAGE).under(c.WATER_BODY),
+        link(SNOW_RUNOFF, outputs=o.OPEN_RUNOFF).under(c.WATER_BODY, c.FULL_WATER),
     ),
-    goes_into(
-        "surface_water",
-        "state_id_surf(WaterSurf)",
-        key="14",
-        when=WATER_BODY,
-        outputs=only("SUEWS.State", "SUEWS.StWater", "debug.st_*_next"),
-    ),
-    goes_into(
-        "surface_water",
-        "runoffWaterBody from SnowCalc",
-        key="15",
-        when=WATER_BODY,
-        during="water above storage limit",
-        outputs=only("SUEWS.ROWater"),
+    goes_into("water_use.modelled", SNOW_STORES, outputs=o.AUTO_WATER).under(
+        c.VEGETATION_WATERING_DAY, c.PREV_WATERING
     ),
 )

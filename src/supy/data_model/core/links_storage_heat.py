@@ -1,855 +1,224 @@
 """Storage heat process links and outputs."""
 
-from .links_shared import (
-    BUILDING_DYOHM_ACTIVE,
-    BUILDING_FACET_WATER,
-    BUILDING_ONLY_DYOHM,
-    BUILDINGS,
-    BUILDINGS_ABOVE_HEAT_THRESHOLD,
-    BUILDINGS_BELOW_HEAT_CUTOFF,
-    BUILDINGS_WITHOUT_SPARTACUS,
-    DYNAMIC_BUILDING_OHM,
-    DYNAMIC_GROUND_PROFILE,
-    DYNAMIC_SNOW_EMISSION,
-    DYNAMIC_SNOW_FREE_EMISSION,
-    EHC,
-    EHC_EXPLICIT,
-    EHC_IMPLICIT,
-    EXPLICIT_BUILDING_HEAT,
-    EXPLICIT_FACETS,
-    IMPLICIT_BUILDING_HEAT,
-    IMPLICIT_COUPLING,
-    IMPLICIT_FACETS,
-    INITIAL_FACET_PROFILE,
-    NO_BUILDINGS,
-    NON_BUILDING_AREA,
-    OHM_FAMILY,
-    SNOW_FREE_SURFACE_EMISSION,
-    SNOW_OFF,
-    SNOW_ON,
-    SNOW_SURFACE_EMISSION,
-    SPARTACUS,
-    SPARTACUS_BUILDING_HEAT,
-    SPARTACUS_BUILDINGS,
-    STEBBS_STORAGE,
-    WATER_COLUMN,
-    WITHOUT_EHC,
-    WITHOUT_SPARTACUS,
-    both,
-    either,
-)
-from .provides_to import (
-    AFTER_THE_PASSES,
-    FIRST_PASS,
-    NEXT_PASS,
-    NONE,
-    START_OF_A_RUN,
-    UNNARROWED,
-    goes_into,
-    only,
-)
-from .read_when import gt, is_in, lt, read_when
+from . import links_outputs as o, links_shared as c
+from .links_shared import both, either, into, link
+from .provides_to import FIRST_PASS, NONE, UNNARROWED, goes_into
+from .read_when import gt, lt
 
-SMALL_BUILDING_FRACTION = both(BUILDINGS, BUILDINGS_BELOW_HEAT_CUTOFF)
-EHC_OR_FULL_DYOHM = read_when(is_in("model.physics.storage_heat", "ehc", "dyohm"))
-MODELLED_STORAGE = read_when(
-    is_in(
-        "model.physics.storage_heat", "ohm", "ehc", "dyohm", "stebbs", "dyohm_building"
-    )
-)
-DYNAMIC_OHM = read_when(
-    is_in("model.physics.storage_heat", "dyohm", "stebbs", "dyohm_building")
-)
-STATIC_OHM = read_when(is_in("model.physics.storage_heat", "ohm"))
-BUILDINGS_BELOW_STORAGE_CUTOFF = read_when(
-    lt("sites.*.properties.land_cover.bldgs.sfr", 9.99999993922529e-09)
-)
-BUILDINGS_ABOVE_STORAGE_THRESHOLD = read_when(
-    gt("sites.*.properties.land_cover.bldgs.sfr", 9.999999939225289e-09)
-)
-FULL_DYOHM = read_when(is_in("model.physics.storage_heat", "dyohm"))
-GROUND_COLUMNS = both(NON_BUILDING_AREA, SPARTACUS)
-RELAX_EHC_STABILITY = read_when(
-    is_in("model.physics.control_ehc_stability", "relax", "secant")
-)
+SMALL_BUILDING_FRACTION = both(c.BUILDINGS, c.LOW_BUILDING_AREA)
+EHC_OR_FULL_DYOHM = c.scheme("storage_heat", "ehc dyohm")
+MODELLED_STORAGE = c.scheme("storage_heat", "ohm ehc dyohm stebbs dyohm_building")
+DYNAMIC_OHM = c.scheme("storage_heat", "dyohm stebbs dyohm_building")
+STATIC_OHM = c.scheme("storage_heat", "ohm")
+BUILDINGS_BELOW_STORAGE_CUTOFF = c.cover(lt, c.f32(1e-8), "bldgs")
+BUILDINGS_ABOVE_STORAGE_THRESHOLD = c.cover(gt, c.nextafter(c.f32(1e-8), 0.0), "bldgs")
+FULL_DYOHM = c.scheme("storage_heat", "dyohm")
+GROUND_COLUMNS = both(c.NON_BUILDING_AREA, c.SPARTACUS)
+RELAX_EHC_STABILITY = c.scheme("control_ehc_stability", "relax secant")
 
-STORAGE_HEAT_OUTPUTS = (
-    "output.SUEWS.QS",
-    "output.SUEWS.QS_Paved",
-    "output.SUEWS.QS_Bldgs",
-    "output.SUEWS.QS_EveTr",
-    "output.SUEWS.QS_DecTr",
-    "output.SUEWS.QS_Grass",
-    "output.SUEWS.QS_BSoil",
-    "output.SUEWS.QS_Water",
-    "output.debug.QS_*",
-    "output.EHC.QS_Paved",
-    "output.EHC.QS_Bldgs",
-    "output.EHC.QS_EveTr",
-    "output.EHC.QS_DecTr",
-    "output.EHC.QS_Grass",
-    "output.EHC.QS_BSoil",
-    "output.EHC.QS_Water",
-    "output.EHC.QS_Roof_*",
-    "output.EHC.QS_Wall_*",
-)
 STORAGE_HEAT_LINKS = (
-    goes_into(
+    *into(
         "energy_balance",
-        "qs",
-        key="1",
-        when=WITHOUT_EHC,
-        outputs=only("SUEWS.QH", "SUEWS.QHresis", "SUEWS.Ts"),
-    ),
-    goes_into(
-        "energy_balance",
-        "qs",
-        key="2",
-        when=EHC,
-        outputs=only("SUEWS.QH", "SUEWS.QHresis"),
-    ),
-    goes_into(
-        "energy_balance",
-        "qs_surf",
-        key="3",
-        when=OHM_FAMILY,
-        outputs=only(
-            "SUEWS.Ts_Paved",
-            "SUEWS.Ts_Bldgs",
-            "SUEWS.Ts_EveTr",
-            "SUEWS.Ts_DecTr",
-            "SUEWS.Ts_Grass",
-            "SUEWS.Ts_BSoil",
-            "SUEWS.Ts_Water",
-            "debug.Ts_*",
-            "debug.QH_*",
-            "debug.iter",
-            "SUEWS.QHresis",
+        link("qs", outputs=o.SENSIBLE_TS, key="sensible ts").under(c.NO_EHC),
+        link("qs", outputs=o.SENSIBLE, key="sensible").under(c.EHC),
+        link("qs_surf", outputs=o.LAND_HEAT, key="land heat").under(c.OHM_FAMILY),
+        link("qs_surf", outputs=o.EHC_HEAT, key="ehc heat").under(c.EHC_EXPLICIT),
+        link("qs_surf", outputs=o.HEAT_DEBUG, key="heat debug").under(c.EHC_IMPLICIT),
+        link("qs_roof, qs_wall", outputs=NONE, key="internal").under(c.OHM_FAMILY),
+        link("qs_roof, qs_wall", outputs=o.FACET_FLUX, key="facet flux").under(
+            both(c.EXPLICIT_FACETS, c.NO_BUILDINGS)
+        ),
+        link("qs_roof, qs_wall", outputs=o.FACET_HEAT, key="facet heat").under(
+            both(c.EXPLICIT_FACETS, SMALL_BUILDING_FRACTION)
+        ),
+        link("qs_roof, qs_wall", outputs=o.FACET_DEBUG, key="facet debug").under(
+            c.EXPLICIT_HEAT
+        ),
+        link("qs_roof, qs_wall", outputs=o.FACET_QH, key="facet qh").under(
+            both(c.IMPLICIT_FACETS, c.NO_BUILDINGS)
+        ),
+        link("qs_roof, qs_wall", outputs=o.FACET_ITER, key="facet iter").under(
+            both(c.IMPLICIT_FACETS, SMALL_BUILDING_FRACTION)
+        ),
+        link("qs_roof, qs_wall", outputs=o.HEAT_ITER, key="heat iter").under(
+            c.IMPLICIT_HEAT
         ),
     ),
-    goes_into(
-        "energy_balance",
-        "qs_surf",
-        key="4",
-        when=EHC_EXPLICIT,
-        outputs=only(
-            "SUEWS.Ts_Paved",
-            "SUEWS.Ts_Bldgs",
-            "SUEWS.Ts_EveTr",
-            "SUEWS.Ts_DecTr",
-            "SUEWS.Ts_Grass",
-            "SUEWS.Ts_BSoil",
-            "SUEWS.Ts_Water",
-            "debug.Ts_*",
-            "EHC.Ts_Paved",
-            "EHC.Ts_Bldgs",
-            "EHC.Ts_EveTr",
-            "EHC.Ts_DecTr",
-            "EHC.Ts_Grass",
-            "EHC.Ts_BSoil",
-            "EHC.Ts_Water",
-            "SUEWS.Ts",
-            "debug.QH_*",
-            "debug.iter",
-            "SUEWS.QHresis",
-        ),
-    ),
-    goes_into(
-        "energy_balance",
-        "qs_surf",
-        key="5",
-        when=EHC_IMPLICIT,
-        outputs=only("debug.QH_*", "debug.iter"),
-    ),
-    goes_into(
-        "energy_balance", "qs_roof, qs_wall", key="6", when=OHM_FAMILY, outputs=NONE
-    ),
-    goes_into(
-        "energy_balance",
-        "qs_roof, qs_wall",
-        key="7",
-        when=both(EXPLICIT_FACETS, NO_BUILDINGS),
-        outputs=only(
-            "EHC.Ts_Roof_*", "EHC.Ts_Wall_*", "EHC.QH_Roof_*", "EHC.QH_Wall_*"
-        ),
-    ),
-    goes_into(
-        "energy_balance",
-        "qs_roof, qs_wall",
-        key="8",
-        when=both(EXPLICIT_FACETS, SMALL_BUILDING_FRACTION),
-        outputs=only(
-            "EHC.Ts_Roof_*",
-            "EHC.Ts_Wall_*",
-            "debug.iter",
-            "EHC.QH_Roof_*",
-            "EHC.QH_Wall_*",
-        ),
-    ),
-    goes_into(
-        "energy_balance",
-        "qs_roof, qs_wall",
-        key="9",
-        when=EXPLICIT_BUILDING_HEAT,
-        outputs=only(
-            "EHC.Ts_Roof_*",
-            "EHC.Ts_Wall_*",
-            "debug.QH_*",
-            "debug.iter",
-            "EHC.QH_Roof_*",
-            "EHC.QH_Wall_*",
-            "SUEWS.QHresis",
-        ),
-    ),
-    goes_into(
-        "energy_balance",
-        "qs_roof, qs_wall",
-        key="10",
-        when=both(IMPLICIT_FACETS, NO_BUILDINGS),
-        outputs=only("EHC.QH_Roof_*", "EHC.QH_Wall_*"),
-    ),
-    goes_into(
-        "energy_balance",
-        "qs_roof, qs_wall",
-        key="11",
-        when=both(IMPLICIT_FACETS, SMALL_BUILDING_FRACTION),
-        outputs=only("debug.iter", "EHC.QH_Roof_*", "EHC.QH_Wall_*"),
-    ),
-    goes_into(
-        "energy_balance",
-        "qs_roof, qs_wall",
-        key="12",
-        when=IMPLICIT_BUILDING_HEAT,
-        outputs=only("debug.QH_*", "debug.iter", "EHC.QH_Roof_*", "EHC.QH_Wall_*"),
-    ),
-    goes_into(
-        "lumps", "qs", at=FIRST_PASS, outputs=only("SUEWS.QHlumps", "SUEWS.QElumps")
-    ),
-    goes_into(
+    goes_into("lumps", "qs", at=FIRST_PASS, outputs=o.LUMPS),
+    *into(
         "surface_temperature",
-        "qs_surf",
-        key="1",
-        when=EHC_OR_FULL_DYOHM,
-        at=AFTER_THE_PASSES,
-        outputs=only(
-            "SUEWS.Ts_Paved_dyohm",
-            "SUEWS.Ts_Bldgs_dyohm",
-            "SUEWS.Ts_EveTr_dyohm",
-            "SUEWS.Ts_DecTr_dyohm",
-            "SUEWS.Ts_Grass_dyohm",
-            "SUEWS.Ts_BSoil_dyohm",
-            "SUEWS.Ts_Water_dyohm",
+        link("qs_surf", outputs=o.DYOHM).under(EHC_OR_FULL_DYOHM, c.AFTER),
+        link("qs_surf excluding buildings", outputs=o.DYOHM_GROUND).under(
+            c.STEBBS_STORAGE, c.AFTER
         ),
     ),
-    goes_into(
-        "surface_temperature",
-        "qs_surf excluding buildings",
-        key="2",
-        when=STEBBS_STORAGE,
-        at=AFTER_THE_PASSES,
-        outputs=only(
-            "SUEWS.Ts_Paved_dyohm",
-            "SUEWS.Ts_EveTr_dyohm",
-            "SUEWS.Ts_DecTr_dyohm",
-            "SUEWS.Ts_Grass_dyohm",
-            "SUEWS.Ts_BSoil_dyohm",
-            "SUEWS.Ts_Water_dyohm",
-        ),
-    ),
-    goes_into(
+    *into(
         "evaporation",
-        "qs_surf",
-        key="1",
-        when=both(MODELLED_STORAGE, SNOW_OFF),
-        outputs=only(
-            "SUEWS.QE",
-            "SUEWS.Evap",
-            "debug.ev_*",
-            "debug.QE_*",
-            "debug.QE0_*",
-            "debug.ev0_*",
-        ),
-    ),
-    goes_into(
-        "evaporation",
-        "qs",
-        key="2",
-        when=SNOW_ON,
-        during="exposed surface",
-        outputs=only("SUEWS.QE", "SUEWS.Evap"),
-    ),
-    goes_into(
-        "evaporation",
-        "qs_roof",
-        key="3",
-        when=BUILDING_FACET_WATER,
-        outputs=only(
-            "SUEWS.QE", "SUEWS.Evap", "debug.ev_*", "debug.QE_*", "EHC.QE_Roof_*"
-        ),
-    ),
-    goes_into(
-        "evaporation",
-        "qs_wall",
-        key="4",
-        when=BUILDING_FACET_WATER,
-        outputs=only(
-            "SUEWS.QE", "SUEWS.Evap", "debug.ev_*", "debug.QE_*", "EHC.QE_Wall_*"
-        ),
+        link("qs_surf", outputs=o.EVAP_LAND).under(both(MODELLED_STORAGE, c.SNOW_OFF)),
+        link("qs", outputs=o.EVAP).under(c.SNOW_ON, c.EXPOSED),
+        link("qs_roof", outputs=o.ROOF_EVAP).under(c.BUILDING_FACET_WATER),
+        link("qs_wall", outputs=o.WALL_EVAP).under(c.BUILDING_FACET_WATER),
     ),
 )
 
-STORAGE_HEAT_OHM_OUTPUTS = (
-    "output.DailyState.a1",
-    "output.DailyState.a2",
-    "output.DailyState.a3",
-    "output.debug.dqndt",
-)
 STORAGE_HEAT_OHM_LINKS = (
-    goes_into(
-        "storage_heat", "qs", key="1", when=DYNAMIC_OHM, outputs=only("SUEWS.QS")
-    ),
-    goes_into(
+    *into(
         "storage_heat",
-        "qs",
-        key="2",
-        when=STATIC_OHM,
-        outputs=only(
-            "SUEWS.QS",
-            "SUEWS.QS_Paved",
-            "SUEWS.QS_Bldgs",
-            "SUEWS.QS_EveTr",
-            "SUEWS.QS_DecTr",
-            "SUEWS.QS_Grass",
-            "SUEWS.QS_BSoil",
-            "SUEWS.QS_Water",
-            "debug.QS_*",
-        ),
-    ),
-    goes_into(
-        "storage_heat",
-        "qs_surf",
-        key="3",
-        when=DYNAMIC_BUILDING_OHM,
-        outputs=only(
-            "SUEWS.QS_Paved",
-            "SUEWS.QS_Bldgs",
-            "SUEWS.QS_EveTr",
-            "SUEWS.QS_DecTr",
-            "SUEWS.QS_Grass",
-            "SUEWS.QS_BSoil",
-            "SUEWS.QS_Water",
-            "debug.QS_*",
-        ),
-    ),
-    goes_into(
-        "storage_heat",
-        "qs_surf excluding buildings",
-        key="4",
-        when=STEBBS_STORAGE,
-        outputs=only(
-            "SUEWS.QS_Paved",
-            "SUEWS.QS_EveTr",
-            "SUEWS.QS_DecTr",
-            "SUEWS.QS_Grass",
-            "SUEWS.QS_BSoil",
-            "SUEWS.QS_Water",
-            "debug.QS_*",
+        link("qs", outputs=o.QS, key="qs").under(DYNAMIC_OHM),
+        link("qs", outputs=o.QS_ALL, key="qs all").under(STATIC_OHM),
+        link("qs_surf", outputs=o.SURFACE_QS).under(c.DYNAMIC_BUILDING_OHM),
+        link("qs_surf excluding buildings", outputs=o.GROUND_QS).under(
+            c.STEBBS_STORAGE
         ),
     ),
 )
 
-STORAGE_HEAT_OHM_DYNAMIC_OUTPUTS = ("output.DailyState.a?_bldg",)
+OHM_COEFFS = "Dynamic a1, a2, a3"
+
 STORAGE_HEAT_OHM_DYNAMIC_LINKS = (
-    goes_into(
+    *into(
         "storage_heat.ohm",
-        "Dynamic a1, a2, a3",
-        key="1",
-        when=DYNAMIC_GROUND_PROFILE,
-        during="daily renewal after a full day",
-        outputs=only("DailyState.a1", "DailyState.a2", "DailyState.a3"),
-    ),
-    goes_into(
-        "storage_heat.ohm",
-        "Dynamic a1, a2, a3",
-        key="2",
-        when=DYNAMIC_GROUND_PROFILE,
-        step=1,
-        during="saved coefficients ready between renewals",
-        outputs=only("DailyState.a1", "DailyState.a2", "DailyState.a3"),
-    ),
-    goes_into(
-        "storage_heat.ohm",
-        "Dynamic a1, a2, a3",
-        key="3",
-        when=BUILDING_DYOHM_ACTIVE,
-        during="daily renewal after a full day",
-        outputs=NONE,
-    ),
-    goes_into(
-        "storage_heat.ohm",
-        "Dynamic a1, a2, a3",
-        key="4",
-        when=BUILDING_DYOHM_ACTIVE,
-        step=1,
-        during="saved coefficients ready between renewals",
-        outputs=NONE,
+        link(OHM_COEFFS, outputs=o.OHM, key="current ohm").under(
+            c.DYOHM_GROUND, c.RENEW
+        ),
+        link(OHM_COEFFS, outputs=o.OHM, key="previous ohm").under(
+            c.DYOHM_GROUND, c.PREV_SAVED
+        ),
+        link(OHM_COEFFS, outputs=NONE, key="current internal").under(
+            c.BUILDING_DYOHM_ACTIVE, c.RENEW
+        ),
+        link(OHM_COEFFS, outputs=NONE, key="previous internal").under(
+            c.BUILDING_DYOHM_ACTIVE, c.PREV_SAVED
+        ),
     ),
 )
 
-STORAGE_HEAT_EHC_OUTPUTS = (
-    "output.EHC.dUdt_EHC",
-    "output.EHC.QBot_EHC",
-    "output.EHC.QIndoor_EHC",
-)
 STORAGE_HEAT_EHC_LINKS = (
-    goes_into(
+    *into(
         "energy_balance",
-        "ehc_q_indoor",
-        key="1",
-        when=both(BUILDINGS_ABOVE_HEAT_THRESHOLD, IMPLICIT_COUPLING, WITHOUT_SPARTACUS),
-        during="valid indoor flux",
-        outputs=only("debug.QH_*", "debug.iter", "EHC.QF_Air"),
-    ),
-    goes_into(
-        "energy_balance",
-        "ehc_q_indoor",
-        key="2",
-        when=both(SPARTACUS_BUILDING_HEAT, IMPLICIT_COUPLING),
-        during="valid indoor flux",
-        outputs=only("EHC.QF_Air"),
-    ),
-    goes_into(
-        "storage_heat",
-        "QS, QS_surf",
-        key="1",
-        when=both(BUILDINGS_BELOW_STORAGE_CUTOFF, SPARTACUS),
-        outputs=only(
-            "SUEWS.QS",
-            "SUEWS.QS_Paved",
-            "SUEWS.QS_EveTr",
-            "SUEWS.QS_DecTr",
-            "SUEWS.QS_Grass",
-            "SUEWS.QS_BSoil",
-            "SUEWS.QS_Water",
-            "debug.QS_*",
-            "EHC.QS_Paved",
-            "EHC.QS_EveTr",
-            "EHC.QS_DecTr",
-            "EHC.QS_Grass",
-            "EHC.QS_BSoil",
-            "EHC.QS_Water",
+        link("ehc_q_indoor", outputs=o.AIR_DEBUG, key="air debug").under(
+            both(c.HIGH_BUILDING_AREA, c.IMPLICIT, c.NO_SPARTACUS), c.INDOOR
+        ),
+        link("ehc_q_indoor", outputs=o.QF_AIR, key="qf air").under(
+            both(c.SPARTACUS_BUILDING_HEAT, c.IMPLICIT), c.INDOOR
         ),
     ),
-    goes_into(
+    *into(
         "storage_heat",
-        "QS, QS_surf",
-        key="2",
-        when=both(BUILDINGS_ABOVE_STORAGE_THRESHOLD, SPARTACUS),
-        outputs=only(
-            "SUEWS.QS",
-            "SUEWS.QS_Paved",
-            "SUEWS.QS_Bldgs",
-            "SUEWS.QS_EveTr",
-            "SUEWS.QS_DecTr",
-            "SUEWS.QS_Grass",
-            "SUEWS.QS_BSoil",
-            "SUEWS.QS_Water",
-            "debug.QS_*",
-            "EHC.QS_Paved",
-            "EHC.QS_Bldgs",
-            "EHC.QS_EveTr",
-            "EHC.QS_DecTr",
-            "EHC.QS_Grass",
-            "EHC.QS_BSoil",
-            "EHC.QS_Water",
+        link("QS, QS_surf", outputs=o.EHC_GROUND_QS, key="facets ground").under(
+            both(BUILDINGS_BELOW_STORAGE_CUTOFF, c.SPARTACUS)
         ),
-    ),
-    goes_into(
-        "storage_heat",
-        "QS, QS_surf",
-        key="3",
-        when=both(NO_BUILDINGS, WITHOUT_SPARTACUS),
-        outputs=only(
-            "SUEWS.QS",
-            "SUEWS.QS_Paved",
-            "SUEWS.QS_EveTr",
-            "SUEWS.QS_DecTr",
-            "SUEWS.QS_Grass",
-            "SUEWS.QS_BSoil",
-            "SUEWS.QS_Water",
-            "debug.QS_*",
-            "EHC.QS_Paved",
-            "EHC.QS_EveTr",
-            "EHC.QS_DecTr",
-            "EHC.QS_Grass",
-            "EHC.QS_BSoil",
-            "EHC.QS_Water",
+        link("QS, QS_surf", outputs=o.EHC_QS, key="facets all").under(
+            both(BUILDINGS_ABOVE_STORAGE_THRESHOLD, c.SPARTACUS)
         ),
-    ),
-    goes_into(
-        "storage_heat",
-        "QS, QS_surf",
-        key="4",
-        when=BUILDINGS_WITHOUT_SPARTACUS,
-        outputs=only(
-            "SUEWS.QS",
-            "SUEWS.QS_Paved",
-            "SUEWS.QS_Bldgs",
-            "SUEWS.QS_EveTr",
-            "SUEWS.QS_DecTr",
-            "SUEWS.QS_Grass",
-            "SUEWS.QS_BSoil",
-            "SUEWS.QS_Water",
-            "debug.QS_*",
-            "EHC.QS_Paved",
-            "EHC.QS_Bldgs",
-            "EHC.QS_EveTr",
-            "EHC.QS_DecTr",
-            "EHC.QS_Grass",
-            "EHC.QS_BSoil",
-            "EHC.QS_Water",
+        link("QS, QS_surf", outputs=o.EHC_GROUND_QS, key="slab ground").under(
+            both(c.NO_BUILDINGS, c.NO_SPARTACUS)
         ),
+        link("QS, QS_surf", outputs=o.EHC_QS, key="slab all").under(c.SLAB_BUILDINGS),
+        link("QS_roof, QS_wall", outputs=o.FACET_QS).under(c.SPARTACUS),
     ),
-    goes_into(
-        "storage_heat",
-        "QS_roof, QS_wall",
-        key="5",
-        when=SPARTACUS,
-        outputs=only("EHC.QS_Roof_*", "EHC.QS_Wall_*"),
-    ),
-    goes_into("storage_heat.ehc.implicit", "seb%tsfc_surf", key="1", outputs=NONE),
-    goes_into(
+    *into(
         "storage_heat.ehc.implicit",
-        "seb%tsfc_roof, seb%tsfc_wall",
-        key="2",
-        when=SPARTACUS_BUILDING_HEAT,
-        outputs=NONE,
+        link("seb%tsfc_surf", outputs=NONE),
+        link("seb%tsfc_roof, seb%tsfc_wall", outputs=NONE).under(
+            c.SPARTACUS_BUILDING_HEAT
+        ),
     ),
 )
+SURFACE_TEMPERATURE_STARTING = c.BUILDING_ONLY_DYOHM
 
-SURFACE_TEMPERATURE_STARTING = BUILDING_ONLY_DYOHM
-SURFACE_TEMPERATURE_OUTPUTS = (
-    "output.SUEWS.Ts_Paved_dyohm",
-    "output.SUEWS.Ts_Bldgs_dyohm",
-    "output.SUEWS.Ts_EveTr_dyohm",
-    "output.SUEWS.Ts_DecTr_dyohm",
-    "output.SUEWS.Ts_Grass_dyohm",
-    "output.SUEWS.Ts_BSoil_dyohm",
-    "output.SUEWS.Ts_Water_dyohm",
-)
 SURFACE_TEMPERATURE_LINKS = (
-    goes_into(
+    *into(
         "net_radiation.narp",
-        "tsfc_surf_dyohm",
-        key="1",
-        when=DYNAMIC_SNOW_FREE_EMISSION,
-        step=1,
-        outputs=NONE,
-    ),
-    goes_into(
-        "net_radiation.narp",
-        "tsfc_surf_dyohm",
-        key="2",
-        when=DYNAMIC_SNOW_EMISSION,
-        step=1,
-        during="local snow for snow diagnostics",
-        outputs=only("snow.Qn_*Snow", "snow.Tsnow_*"),
-    ),
-    goes_into(
-        "net_radiation.spartacus",
-        "tsfc_surf_dyohm",
-        when=either(FULL_DYOHM, both(NON_BUILDING_AREA, STEBBS_STORAGE)),
-        step=1,
-        outputs=only(
-            "SPARTACUS.Lup",
-            "SPARTACUS.Qn",
-            "SPARTACUS.LTopNet",
-            "SPARTACUS.Lemission",
-            "SPARTACUS.LNet_Grnd",
-            "SPARTACUS.LDn_Grnd",
-            "SPARTACUS.LUp_Grnd",
-            "SPARTACUS.LIn_Roof_*",
-            "SPARTACUS.LNet_Roof_*",
-            "SPARTACUS.LIn_Wall_*",
-            "SPARTACUS.LNet_Wall_*",
-            "SPARTACUS.LCAAbs_*",
-            "SPARTACUS.LFluxDnLayerTop_*",
-            "SPARTACUS.LFluxUpLayerTop_*",
-            "SPARTACUS.LFluxDnLayerBase_*",
-            "SPARTACUS.LFluxUpLayerBase_*",
-            "SPARTACUS.LVegAbs_*",
+        link("tsfc_surf_dyohm", outputs=NONE, key="internal").under(
+            c.DYOHM_CLEAR, c.PREV
         ),
+        link("tsfc_surf_dyohm", outputs=o.SNOW_LW, key="snow lw").under(
+            c.DYOHM_SNOW, c.PREV_SNOW_DIAG
+        ),
+    ),
+    goes_into("net_radiation.spartacus", "tsfc_surf_dyohm", outputs=o.LW_GROUND).under(
+        either(FULL_DYOHM, both(c.NON_BUILDING_AREA, c.STEBBS_STORAGE)), c.PREV
     ),
 )
 
-STORAGE_HEAT_EHC_IMPLICIT_OUTPUTS = ("output.EHC.T_Indoor_EHC", "output.EHC.T_Deep_EHC")
 STORAGE_HEAT_EHC_IMPLICIT_LINKS = (
-    goes_into(
+    *into(
         "energy_balance",
-        "tsfc_surf",
-        key="1",
-        outputs=only(
-            "SUEWS.QHresis",
-            "SUEWS.Ts",
-            "SUEWS.Ts_Paved",
-            "SUEWS.Ts_Bldgs",
-            "SUEWS.Ts_EveTr",
-            "SUEWS.Ts_DecTr",
-            "SUEWS.Ts_Grass",
-            "SUEWS.Ts_BSoil",
-            "SUEWS.Ts_Water",
-            "debug.Ts_*",
-            "EHC.Ts_Paved",
-            "EHC.Ts_Bldgs",
-            "EHC.Ts_EveTr",
-            "EHC.Ts_DecTr",
-            "EHC.Ts_Grass",
-            "EHC.Ts_BSoil",
-            "EHC.Ts_Water",
-            "debug.iter",
+        link("tsfc_surf", outputs=o.TS_SLAB),
+        link("tsfc_roof, tsfc_wall", outputs=o.FACET_TS, key="facet ts").under(
+            both(c.NO_BUILDINGS, c.SPARTACUS)
         ),
+        link(
+            "tsfc_roof, tsfc_wall", outputs=o.FACET_TS_ITER, key="facet ts iter"
+        ).under(both(SMALL_BUILDING_FRACTION, c.SPARTACUS)),
+        link(
+            "tsfc_roof, tsfc_wall", outputs=o.FACET_RESISTANCE, key="facet resistance"
+        ).under(c.SPARTACUS_BUILDING_HEAT),
     ),
-    goes_into(
-        "energy_balance",
-        "tsfc_roof, tsfc_wall",
-        key="2",
-        when=both(NO_BUILDINGS, SPARTACUS),
-        outputs=only("EHC.Ts_Roof_*", "EHC.Ts_Wall_*"),
-    ),
-    goes_into(
-        "energy_balance",
-        "tsfc_roof, tsfc_wall",
-        key="3",
-        when=both(SMALL_BUILDING_FRACTION, SPARTACUS),
-        outputs=only("EHC.Ts_Roof_*", "EHC.Ts_Wall_*", "debug.iter"),
-    ),
-    goes_into(
-        "energy_balance",
-        "tsfc_roof, tsfc_wall",
-        key="4",
-        when=SPARTACUS_BUILDING_HEAT,
-        outputs=only("SUEWS.QHresis", "EHC.Ts_Roof_*", "EHC.Ts_Wall_*", "debug.iter"),
-    ),
-    goes_into(
+    *into(
         "net_radiation.narp",
-        "tsfc_surf",
-        key="1",
-        when=SNOW_FREE_SURFACE_EMISSION,
-        step=1,
-        at=FIRST_PASS,
-        outputs=NONE,
-    ),
-    goes_into(
-        "net_radiation.narp",
-        "tsfc_surf",
-        key="2",
-        when=SNOW_SURFACE_EMISSION,
-        step=1,
-        at=FIRST_PASS,
-        during="local snow for snow diagnostics",
-        outputs=only("snow.Qn_*Snow", "snow.Tsnow_*"),
-    ),
-    goes_into(
-        "net_radiation.narp",
-        "tsfc_surf",
-        key="3",
-        when=SNOW_FREE_SURFACE_EMISSION,
-        at=NEXT_PASS,
-        outputs=NONE,
-    ),
-    goes_into(
-        "net_radiation.narp",
-        "tsfc_surf",
-        key="4",
-        when=SNOW_SURFACE_EMISSION,
-        at=NEXT_PASS,
-        during="local snow for snow diagnostics",
-        outputs=only("snow.Qn_*Snow", "snow.Tsnow_*"),
-    ),
-    goes_into(
-        "net_radiation.spartacus",
-        "tsfc_surf",
-        key="1",
-        step=1,
-        at=FIRST_PASS,
-        outputs=only(
-            "SPARTACUS.Lup",
-            "SPARTACUS.Qn",
-            "SPARTACUS.LTopNet",
-            "SPARTACUS.Lemission",
-            "SPARTACUS.LNet_Grnd",
-            "SPARTACUS.LDn_Grnd",
-            "SPARTACUS.LUp_Grnd",
-            "SPARTACUS.LIn_Roof_*",
-            "SPARTACUS.LNet_Roof_*",
-            "SPARTACUS.LIn_Wall_*",
-            "SPARTACUS.LNet_Wall_*",
-            "SPARTACUS.LCAAbs_*",
-            "SPARTACUS.LFluxDnLayerTop_*",
-            "SPARTACUS.LFluxUpLayerTop_*",
-            "SPARTACUS.LFluxDnLayerBase_*",
-            "SPARTACUS.LFluxUpLayerBase_*",
-            "SPARTACUS.LVegAbs_*",
+        link("tsfc_surf", outputs=NONE, key="first internal").under(
+            c.SNOW_FREE_SURFACE_EMISSION, c.PREV_FIRST
+        ),
+        link("tsfc_surf", outputs=o.SNOW_LW, key="first snow lw").under(
+            c.SNOW_SURFACE_EMISSION, c.PREV_FIRST_SNOW_DIAG
+        ),
+        link("tsfc_surf", outputs=NONE, key="next internal").under(
+            c.SNOW_FREE_SURFACE_EMISSION, c.NEXT
+        ),
+        link("tsfc_surf", outputs=o.SNOW_LW, key="next snow lw").under(
+            c.SNOW_SURFACE_EMISSION, c.NEXT_SNOW_DIAG
         ),
     ),
-    goes_into(
+    *into(
         "net_radiation.spartacus",
-        "tsfc_surf",
-        key="2",
-        at=NEXT_PASS,
-        outputs=only(
-            "SPARTACUS.Lup",
-            "SPARTACUS.Qn",
-            "SPARTACUS.LTopNet",
-            "SPARTACUS.Lemission",
-            "SPARTACUS.LNet_Grnd",
-            "SPARTACUS.LDn_Grnd",
-            "SPARTACUS.LUp_Grnd",
-            "SPARTACUS.LIn_Roof_*",
-            "SPARTACUS.LNet_Roof_*",
-            "SPARTACUS.LIn_Wall_*",
-            "SPARTACUS.LNet_Wall_*",
-            "SPARTACUS.LCAAbs_*",
-            "SPARTACUS.LFluxDnLayerTop_*",
-            "SPARTACUS.LFluxUpLayerTop_*",
-            "SPARTACUS.LFluxDnLayerBase_*",
-            "SPARTACUS.LFluxUpLayerBase_*",
-            "SPARTACUS.LVegAbs_*",
+        link("tsfc_surf", outputs=o.LW_GROUND, key="first pass").under(
+            timing=c.PREV_FIRST
+        ),
+        link("tsfc_surf", outputs=o.LW_GROUND, key="next pass").under(timing=c.NEXT),
+        link("tsfc_roof, tsfc_wall", outputs=o.LW, key="first pass").under(
+            c.SPARTACUS_BUILDINGS, c.PREV_FIRST
+        ),
+        link("tsfc_roof, tsfc_wall", outputs=o.LW, key="next pass").under(
+            c.SPARTACUS_BUILDINGS, c.NEXT
         ),
     ),
-    goes_into(
-        "net_radiation.spartacus",
-        "tsfc_roof, tsfc_wall",
-        key="3",
-        when=SPARTACUS_BUILDINGS,
-        step=1,
-        at=FIRST_PASS,
-        outputs=only(
-            "SPARTACUS.Lup",
-            "SPARTACUS.Qn",
-            "SPARTACUS.LTopNet",
-            "SPARTACUS.Lemission",
-            "SPARTACUS.LNet_Grnd",
-            "SPARTACUS.LDn_Grnd",
-            "SPARTACUS.LIn_Roof_*",
-            "SPARTACUS.LNet_Roof_*",
-            "SPARTACUS.LIn_Wall_*",
-            "SPARTACUS.LNet_Wall_*",
-            "SPARTACUS.LCAAbs_*",
-            "SPARTACUS.LFluxDnLayerTop_*",
-            "SPARTACUS.LFluxUpLayerTop_*",
-            "SPARTACUS.LFluxDnLayerBase_*",
-            "SPARTACUS.LFluxUpLayerBase_*",
-            "SPARTACUS.LVegAbs_*",
+    *into(
+        "storage_heat.ehc",
+        link("a_surf, b_surf", outputs=UNNARROWED, key="internal").under(
+            c.NO_SPARTACUS
+        ),
+        link("a_surf, b_surf", outputs=o.EHC_BUDGET, key="ehc budget").under(
+            GROUND_COLUMNS
+        ),
+        link("a_roof, b_roof, a_wall, b_wall", outputs=UNNARROWED).under(
+            c.SPARTACUS, c.FACETS
+        ),
+        link("t_deep_surf", outputs=o.EHC_BUDGET, key="ehc budget").under(
+            GROUND_COLUMNS
+        ),
+        link("t_deep_surf", outputs=UNNARROWED, key="internal").under(
+            both(c.NON_BUILDING_AREA, c.NO_SPARTACUS)
+        ),
+        link("t_indoor", outputs=UNNARROWED).under(
+            either(c.SLAB_BUILDINGS, c.SPARTACUS)
+        ),
+        link("depth_water_mixed", outputs=o.EHC_BUDGET).under(c.WATER_COLUMN),
+        link("Initial temp_roof, temp_wall", outputs=UNNARROWED).under(
+            c.INITIAL_FACET_PROFILE, c.START_FACETS
         ),
     ),
-    goes_into(
-        "net_radiation.spartacus",
-        "tsfc_roof, tsfc_wall",
-        key="4",
-        when=SPARTACUS_BUILDINGS,
-        at=NEXT_PASS,
-        outputs=only(
-            "SPARTACUS.Lup",
-            "SPARTACUS.Qn",
-            "SPARTACUS.LTopNet",
-            "SPARTACUS.Lemission",
-            "SPARTACUS.LNet_Grnd",
-            "SPARTACUS.LDn_Grnd",
-            "SPARTACUS.LIn_Roof_*",
-            "SPARTACUS.LNet_Roof_*",
-            "SPARTACUS.LIn_Wall_*",
-            "SPARTACUS.LNet_Wall_*",
-            "SPARTACUS.LCAAbs_*",
-            "SPARTACUS.LFluxDnLayerTop_*",
-            "SPARTACUS.LFluxUpLayerTop_*",
-            "SPARTACUS.LFluxDnLayerBase_*",
-            "SPARTACUS.LFluxUpLayerBase_*",
-            "SPARTACUS.LVegAbs_*",
-        ),
-    ),
-    goes_into(
-        "storage_heat.ehc",
-        "a_surf, b_surf",
-        key="1",
-        when=WITHOUT_SPARTACUS,
-        outputs=UNNARROWED,
-    ),
-    goes_into(
-        "storage_heat.ehc",
-        "a_surf, b_surf",
-        key="2",
-        when=GROUND_COLUMNS,
-        outputs=only("EHC.dUdt_EHC", "EHC.QBot_EHC"),
-    ),
-    goes_into(
-        "storage_heat.ehc",
-        "a_roof, b_roof, a_wall, b_wall",
-        key="3",
-        when=SPARTACUS,
-        during="active roof or wall layers",
-        outputs=UNNARROWED,
-    ),
-    goes_into(
-        "storage_heat.ehc",
-        "t_deep_surf",
-        key="4",
-        when=GROUND_COLUMNS,
-        outputs=only("EHC.dUdt_EHC", "EHC.QBot_EHC"),
-    ),
-    goes_into(
-        "storage_heat.ehc",
-        "t_deep_surf",
-        key="5",
-        when=both(NON_BUILDING_AREA, WITHOUT_SPARTACUS),
-        outputs=UNNARROWED,
-    ),
-    goes_into(
-        "storage_heat.ehc",
-        "t_indoor",
-        key="6",
-        when=either(BUILDINGS_WITHOUT_SPARTACUS, SPARTACUS),
-        outputs=UNNARROWED,
-    ),
-    goes_into(
-        "storage_heat.ehc",
-        "depth_water_mixed",
-        key="7",
-        when=WATER_COLUMN,
-        outputs=only("EHC.dUdt_EHC", "EHC.QBot_EHC"),
-    ),
-    goes_into(
-        "storage_heat.ehc",
-        "Initial temp_roof, temp_wall",
-        key="8",
-        when=INITIAL_FACET_PROFILE,
-        at=START_OF_A_RUN,
-        during="active roof or wall layers",
-        outputs=UNNARROWED,
-    ),
-    goes_into(
+    *into(
         "stability",
-        "ehc_stability%qh",
-        key="1",
-        when=RELAX_EHC_STABILITY,
-        during="outside verification from pass 16",
-        outputs=UNNARROWED,
-    ),
-    goes_into(
-        "stability",
-        "ehc_stability%qh",
-        key="2",
-        when=RELAX_EHC_STABILITY,
-        at=NEXT_PASS,
-        during="after pass 16 outside verification",
-        outputs=UNNARROWED,
-    ),
-    goes_into(
-        "stability",
-        "ehc_stability%qh",
-        key="2/same-pass",
-        when=RELAX_EHC_STABILITY,
-        during="history initialised on pass 16",
-        outputs=UNNARROWED,
+        link("ehc_stability%qh", outputs=UNNARROWED, key="relaxed").under(
+            RELAX_EHC_STABILITY, c.VERIFY
+        ),
+        link("ehc_stability%qh", outputs=UNNARROWED, key="next pass").under(
+            RELAX_EHC_STABILITY, c.NEXT_PASS_LIMIT
+        ),
+        link("ehc_stability%qh", outputs=UNNARROWED, key="history").under(
+            RELAX_EHC_STABILITY, c.HISTORY
+        ),
     ),
 )

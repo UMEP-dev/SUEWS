@@ -215,6 +215,11 @@ py.install_sources(
             'data_model/output/nhood_vars.py',
         ],
         [
+            'data_model/rules/__init__.py',
+            'data_model/rules/forcing_height.py',
+            'data_model/rules/land_cover.py',
+            'data_model/rules/roughness.py',
+            'data_model/rules/vertical_layers.py',
             'data_model/validation/__init__.py',
             'data_model/validation/applicability.py',
             'data_model/validation/closest_release.py',

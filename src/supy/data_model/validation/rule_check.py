@@ -15,14 +15,20 @@ present these are the forcing height, the roughness lengths and the land cover
 fractions of a site. The other checks do not call it. To try it on a file::
 
     python -m supy.data_model.validation.rule_check my_config.yml
+
+To try one rule with its own examples, and see the report that a user gets::
+
+    python -m supy.data_model.validation.rule_check --rule NAME
 """
 
 from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping
+from copy import deepcopy
 from dataclasses import dataclass, replace
 from functools import cache
+from importlib.resources import files
 import math
 from pathlib import Path
 import sys
@@ -66,9 +72,13 @@ __all__ = [
     "Report",
     "check_config",
     "compile_rules",
+    "example",
+    "try_examples",
 ]
 
 _PHYSICS = "model.physics."
+#: The values at the start of the run, which a rule names with this in front.
+_STARTING = "initial_states"
 #: Values that the user has to give although the field still has a default here. The
 #: default goes with the change that asks for the land cover values (schema dev35).
 _TO_BE_GIVEN = tuple(
@@ -103,16 +113,31 @@ class BoundRule:
 
 def _address(graph: ActivationGraph, owner: str, name: str, where: str) -> str:
     """Return the field, or else the calculated value, that *name* stands for."""
-    path, result = f"{owner}.{name}", f"{owner}@{name}"
-    if path in graph.value_fields and result in graph.uses:
-        raise ReadConditionError(f"{where}: {name!r} is a field and a calculated value")
+    words = name.split(".")
+    if words[0] == _STARTING:  # Beside ``properties`` in the file, not in it.
+        owner = owner.removesuffix(".properties")
+    path = f"{owner}.{name}"
+    results = [  # ``land_cover.area_total`` is a result of the block ``land_cover``.
+        ".".join((owner, *words[:at])) + "@" + ".".join(words[at:])
+        for at in range(len(words))
+    ]
+    found = [a for a in results if a in graph.uses]
+    if path in graph.value_fields:
+        found.append(path)
+    if len(found) > 1:
+        raise ReadConditionError(f"{where}: {name!r} stands for {', '.join(found)}")
     if f"{path}@configured" in graph.uses:
         raise ReadConditionError(f"{where}: {name!r} may be worked out where left out")
-    if path in graph.value_fields:
-        return path
-    if result in graph.uses:
-        return result
-    raise ReadConditionError(f"{where}: there is no value {name!r}")
+    if found:
+        return found[0]
+    ending = words[-1]
+    alike = sorted(
+        a.removeprefix(f"{owner}.").removeprefix(f"{owner}@").replace("@", ".")
+        for a in (*graph.value_fields, *graph.uses)
+        if a.startswith(owner) and a.replace("@", ".").endswith(f".{ending}")
+    )
+    said = f"; is it {' or '.join(alike[:_NAMED])}?" if alike else ""
+    raise ReadConditionError(f"{where}: there is no value {name!r}{said}")
 
 
 def _chosen(compiler: _Compiler, choice: Choice, where: str) -> Condition:
@@ -184,7 +209,18 @@ def compile_rules() -> tuple[BoundRule, ...]:
             if condition == NEVER:
                 raise ReadConditionError(f"{where}: no run uses all of its values")
             found.append(BoundRule(owner, stated, reads, condition, chosen))
+    if twice := _named_twice(found):
+        raise ReadConditionError(f"two rules have the name {twice!r}")
     return tuple(found)
+
+
+def _named_twice(rules: Iterable[BoundRule]) -> str | None:
+    """Return a name that two rules have; one rule may stand at several places."""
+    seen: dict[str, Rule] = {}
+    for rule in rules:
+        if seen.setdefault(rule.stated.name, rule.stated) is not rule.stated:
+            return rule.stated.name
+    return None
 
 
 def _rules_of(cls: type) -> Iterator[Rule]:
@@ -201,7 +237,7 @@ class Finding:
     """One thing to tell the user.
 
     ``gives`` is ``cannot run`` or ``doubt``, ``paths`` holds the places in the
-    file to look at, and ``rule`` the condition that is not met; it is None where
+    file to look at, and ``rule`` the name of the rule that is not met; it is None where
     a value by itself is missing or cannot be used. ``values`` holds what stands at
     these places, where the finding is about several of them.
     """
@@ -251,11 +287,16 @@ class NotChecked:
 
 @dataclass(frozen=True)
 class Report:
-    """What the check gives for one configuration."""
+    """What the check gives for one configuration.
+
+    ``checked`` holds the fields that it covers, and ``judged`` the names of the
+    rules that applied here, whether they were met or not.
+    """
 
     findings: tuple[Finding, ...]
     not_checked: tuple[NotChecked, ...] = ()
     checked: tuple[str, ...] = ()
+    judged: tuple[str, ...] = ()
 
     @property
     def outcome(self) -> Literal["cannot run", "runs with doubts", "no problem found"]:
@@ -335,6 +376,7 @@ def check_config(document: Mapping[str, Any]) -> Report:
         values.refuse(fault.path)
     faults = [f for f in (*left_out, *judged_fields) if f.state != "held"]
     findings += _alike([_of_value(values, fault) for fault in faults], values)
+    names_judged: dict[str, None] = {}
     holding_back: dict[str, None] = {}
     for rule in rules:
         places = list(values.places(rule.owner))
@@ -342,22 +384,40 @@ def check_config(document: Mapping[str, Any]) -> Report:
             holding_back[rule.owner.partition(".*")[0]] = None
         for indices in places:
             judged = _judge(values, rule, indices)
-            if isinstance(judged, Finding):
-                findings.append(judged)
-            elif judged is not None:
+            if isinstance(judged, NotChecked):
                 too_large = _one_part_missing(values, rule, indices, faults, findings)
-                if too_large is not None:
-                    findings.append(too_large)
-                    continue
+                judged = too_large or judged
+            if isinstance(judged, NotChecked):
                 not_checked.append(judged)
                 holding_back.update(dict.fromkeys(judged.needs))
-    # What holds a rule back is always a finding: "no problem found" would be wrong.
+            elif judged is not None:
+                names_judged[rule.stated.name] = None
+            if isinstance(judged, Finding):
+                findings.append(judged)
+    findings += _unexplained(holding_back, findings)
+    return Report(
+        tuple(findings),
+        tuple(not_checked),
+        _covered(graph, rules),
+        tuple(names_judged),
+    )
+
+
+def _unexplained(paths: Iterable[str], findings: list[Finding]) -> list[Finding]:
+    """Return a finding for each of *paths*, which hold rules back, that has none.
+
+    Without it a report could say "no problem found" where a rule was not judged.
+    """
     reported = {path for found in findings for path in found.paths}
-    for path in holding_back:
-        if path not in reported:
-            message = f"{path.rpartition('.')[2]} is missing or cannot be used."
-            findings.append(Finding("cannot run", (path,), message))
-    return Report(tuple(findings), tuple(not_checked), _covered(graph, rules))
+    return [
+        Finding(
+            "cannot run",
+            (path,),
+            f"{path.rpartition('.')[2]} is missing or cannot be used.",
+        )
+        for path in paths
+        if path not in reported
+    ]
 
 
 def _covered(graph: ActivationGraph, rules: tuple[BoundRule, ...]) -> tuple[str, ...]:
@@ -434,18 +494,16 @@ def _fields_of(graph: ActivationGraph, rules: tuple[BoundRule, ...]) -> tuple[st
 
 def _judge(
     values: _UsableValues, rule: BoundRule, indices: list[str]
-) -> Finding | NotChecked | None:
-    """Judge one rule at one place; None where it holds or does not apply."""
+) -> Finding | NotChecked | Literal["holds"] | None:
+    """Judge one rule at one place; None where it does not apply."""
 
     def at(address: str) -> str:
         return _label(_at(address, indices).split("."))
 
     segments = _at(rule.owner, indices).split(".")
     applies, open_ = values._holds(rule.condition, segments)
-    if applies is False:
-        return None
     found = {name: values.outcome(at(a)) for name, a in rule.reads.items()}
-    if any(outcome.state == "off" for outcome in found.values()):
+    if applies is False or any(o.state == "off" for o in found.values()):
         return None
     known = {name: o.value for name, o in found.items() if not o.blocked_by}
     for part in rule.stated.when_compared:
@@ -457,10 +515,11 @@ def _judge(
     if rule.chosen is not None and not needs:
         holds, needs = values._holds(rule.chosen, segments)
     if needs:
-        return NotChecked(rule.stated.condition, tuple(dict.fromkeys(needs)))
-    failing = () if rule.chosen is not None else rule.stated.failing(known)
+        return NotChecked(rule.stated.name, tuple(dict.fromkeys(needs)))
+    judged = {} if rule.chosen is not None else rule.stated.judged(known)
+    failing = tuple(at for at, met in judged.items() if not met)
     if holds or (rule.chosen is None and not failing):
-        return None
+        return "holds" if holds or judged else None
     entries = _entries_shown(rule, at, known, failing)
     lists = {path.rpartition("[")[0] for path in entries}
     fields = [at(a) for a in rule.reads.values() if "@" not in a and at(a) not in lists]
@@ -472,7 +531,7 @@ def _judge(
         rule.stated.gives,
         tuple(shown),
         rule.stated.tell(known | methods),
-        rule.stated.condition,
+        rule.stated.name,
         tuple(shown.values()),
     )
 
@@ -503,14 +562,18 @@ def _one_part_missing(
         return None
     added = sum(others.values())
     said = f"The other {len(others)} add up to {_written(added)}"
-    if added > target and rule.stated.failing(dict.fromkeys(rule.reads, added)):
+    if (
+        added > target
+        and False
+        in rule.stated.judged({rule.stated.comparison.names[0]: added}).values()
+    ):
         name = absent[0].rpartition(".")[2]
         return Finding(
             "cannot run",
             tuple(others),
             f"The {len(others)} values of {name} that are given already add up to "
             f"{_written(added)}, more than {target:g}. Some of them are too large.",
-            rule.stated.condition,
+            rule.stated.name,
             tuple(_written(value) for value in others.values()),
         )
     for place, found in enumerate(findings):
@@ -626,10 +689,118 @@ def _in_words(atom: Atom) -> str:
     return f"{place} {verb} {' or '.join(names)}"
 
 
+# --- the examples of a rule ----------------------------------------------
+
+
+@cache
+def _sample() -> Mapping[str, Any]:
+    text = files("supy").joinpath("sample_data/sample_config.yml").read_text("utf-8")
+    return yaml.safe_load(text)
+
+
+def example(changes: Mapping[str, Any]) -> dict[str, Any]:
+    """Return the sample configuration with the changes of an example in it.
+
+    Parameters
+    ----------
+    changes : mapping
+        New values, by the names that rules use. The value of a method is written
+        as in the file.
+    """
+    document = deepcopy(dict(_sample()))
+    nodes = compile_activation_graph().nodes
+    for name, value in changes.items():
+        *blocks, last = name.split(".")
+        if f"{_PHYSICS}{name}" in nodes:
+            here = document["model"]["physics"]
+            given = value
+        else:
+            here = document["sites"][0]
+            if blocks[:1] != [_STARTING]:
+                blocks.insert(0, "properties")
+            if ".".join(("sites.*", *blocks, last)) not in nodes:
+                raise ReadConditionError(f"example: there is no value {name!r}")
+            given = {"value": value}
+        for block in blocks:
+            here = here.setdefault(block, {})
+        here[last] = given
+    return document
+
+
+def try_examples(rule: Rule) -> tuple[list[str], list[Report]]:
+    """Run the examples of a rule.
+
+    Returns
+    -------
+    list of str
+        What is wrong with the rule or its examples; empty where all is well.
+    list of Report
+        What a user gets for each example that fails.
+    """
+    problems = []
+    for changes in rule.passes:
+        report = check_config(example(changes))
+        if rule.name in {found.rule for found in report.findings}:
+            problems.append(f"{changes} should pass, but the rule is not met")
+        elif rule.name not in report.judged:
+            problems.append(f"{changes} should pass, but the rule is not judged there")
+    reports = [check_config(example(changes)) for changes in rule.fails]
+    for changes, report in zip(rule.fails, reports, strict=True):
+        if rule.name not in {found.rule for found in report.findings}:
+            why = "met" if rule.name in report.judged else "not judged there"
+            problems.append(f"{changes} should fail, but the rule is {why}")
+    return problems, reports
+
+
+def _on_the_same_values(rule: BoundRule) -> list[Rule]:
+    """Return the other rules that name a value of *rule*, or one behind it."""
+    graph = compile_activation_graph()
+
+    def named(other: BoundRule) -> set[str]:
+        return {a for a in other.reads.values() if not a.startswith(_PHYSICS)}
+
+    def behind(other: BoundRule) -> set[str]:
+        return {a for value in named(other) for a in (value, *_rests_on(graph, value))}
+
+    return [
+        other.stated
+        for other in compile_rules()
+        if other.stated is not rule.stated
+        and (named(rule) & behind(other) or named(other) & behind(rule))
+    ]
+
+
+def _describe(name: str) -> int:
+    """Print a rule, its examples and its neighbours; return 1 if one is wrong."""
+    found = [bound for bound in compile_rules() if bound.stated.name == name]
+    if not found:
+        names = ", ".join(sorted({bound.stated.name for bound in compile_rules()}))
+        print(f"There is no rule {name!r}. The rules are: {names}.")
+        return 2
+    rule = found[0].stated
+    print(f"{rule.condition}" + (f"   when {rule.when}" if rule.when else ""))
+    print(f"Gives: {rule.gives}\nSource: {rule.source}\n")
+    problems, reports = try_examples(rule)
+    print("\n".join(problems) or "All its examples come out as stated.")
+    for changes, report in zip(rule.fails, reports, strict=True):
+        print(f"\nWhat a user gets for {changes}:\n")
+        print("\n".join(f"    {line}".rstrip() for line in str(report).splitlines()))
+    if others := _on_the_same_values(found[0]):
+        print("\nOther rules on the same values:")
+        for other in others:
+            when = f"   when {other.when}" if other.when else ""
+            print(f"  - {other.condition}{when}   ({other.name})")
+    return int(bool(problems))
+
+
 def main(arguments: list[str]) -> int:
-    """Print the report for a file; return 1 where the file cannot be used."""
+    """Print the report for a file, or try a rule; return 1 where something is wrong."""
+    if len(arguments) == 2 and arguments[0] == "--rule":
+        return _describe(arguments[1])
     if len(arguments) != 1:
-        print("usage: python -m supy.data_model.validation.rule_check FILE")
+        print(
+            "usage: python -m supy.data_model.validation.rule_check FILE | --rule NAME"
+        )
         return 2
     report = check_config(
         yaml.safe_load(Path(arguments[0]).read_text(encoding="utf-8"))

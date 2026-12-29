@@ -7,7 +7,7 @@ checks a configuration before a run:
 - a calculation: a value worked out from others (``value_uses``);
 - a rule: one line of condition and one sentence for the user.
 
-A class lists its rules in the class variable ``rules``::
+The rules stand in ``supy.data_model.rules``, one file for each subject::
 
     Rule(
         "z0m_in < zdm_in",
@@ -15,6 +15,9 @@ A class lists its rules in the class variable ``rules``::
         "Check that the two were not swapped.",
         gives="doubt",
         source="Grimmond and Oke (1999), Fig. 1a",
+        passes=[{"z0m_in": 1.9, "zdm_in": 14.2}],
+        fails=[{"z0m_in": 9, "zdm_in": 8}],
+        name="roughness_length_below_displacement",
     )
 
 Whoever adds a rule states nothing about order or about other rules. A rule is
@@ -26,7 +29,7 @@ the others give. Only a value that is itself missing or unusable holds a rule ba
 from __future__ import annotations
 
 import ast
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
 from itertools import permutations
@@ -79,7 +82,12 @@ def _names(node: ast.AST) -> tuple[str, ...]:
     if isinstance(node, ast.Subscript):
         _offset(node.slice)
         return _names(node.value)
-    raise ValueError(f"{ast.unparse(node)!r} is no value, number, sum or product")
+    said = f"{ast.unparse(node)!r} is no value, number, sum or product"
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+        said += "; instead of a / b < c write a < c * b"
+    elif isinstance(node, ast.Call):
+        said += "; what needs more is a calculated value (value_uses)"
+    raise ValueError(said)
 
 
 def _offset(entry: ast.expr) -> tuple[bool, int]:
@@ -149,7 +157,10 @@ class Comparison:
             or len(tree.ops) != 1
             or type(tree.ops[0]) not in _COMPARE
         ):
-            raise ValueError(f"{text!r} is not one comparison with <, <=, >, >= or ==")
+            raise ValueError(
+                f"{text!r} is not one comparison with <, <=, >, >= or ==; two "
+                "conditions that both have to hold are two rules"
+            )
         found = cls(tree.left, tree.comparators[0], type(tree.ops[0]))
         if not found.names:
             raise ValueError(f"{text!r} names no value")
@@ -173,7 +184,8 @@ class Comparison:
     @property
     def target(self) -> float | None:
         """The number that one value has to equal; None for any other condition."""
-        alone = isinstance(self.left, ast.Name) and isinstance(self.right, ast.Constant)
+        one_value = isinstance(self.left, ast.Name | ast.Attribute)
+        alone = one_value and isinstance(self.right, ast.Constant)
         return self.right.value if alone and self.kind is ast.Eq else None
 
     @property
@@ -181,8 +193,8 @@ class Comparison:
         """The entries of lists that are named; empty for a condition on numbers."""
         return tuple(dict.fromkeys((*_entries(self.left), *_entries(self.right))))
 
-    def failing(self, values: Mapping[str, Any]) -> tuple[int, ...]:
-        """Return each ``i`` for which the condition is not met.
+    def judged(self, values: Mapping[str, Any]) -> dict[int, bool]:
+        """Return whether the condition is met, by ``i``.
 
         ``i`` runs from 0 for as long as every list named has the entry. Without an
         ``i`` the condition is one test, and 0 stands for that.
@@ -190,11 +202,10 @@ class Comparison:
         lengths = [
             len(values[name]) - offset for name, moves, offset in self.entries if moves
         ]
-        return tuple(
-            at
-            for at in range(min(lengths) if lengths else 1)
-            if self.met(values, at) is False
-        )
+        found = {
+            at: self.met(values, at) for at in range(min(lengths) if lengths else 1)
+        }
+        return {at: met for at, met in found.items() if met is not None}
 
     def met(self, values: Mapping[str, Any], at: int = 0) -> bool | None:
         """Return whether the condition is met for one ``i``.
@@ -250,9 +261,10 @@ class Rule:
     condition : str
         A comparison, or a choice of methods.
 
-        A comparison names fields of the class (``zdm_in``), fields of the blocks in
+        A comparison names fields of the site (``zdm_in``), fields of the blocks in
         it (``land_cover.bldgs.bldgh``) and calculated values (``canopy_height`` for
-        the result ``@canopy_height`` of ``value_uses``). ``==`` allows for rounding.
+        the result ``@canopy_height`` of ``value_uses``, ``land_cover.area_total`` for
+        one of a block). ``==`` allows for rounding.
         ``height[i]`` is an entry of a list, counted from 0, and the condition then
         has to hold for every ``i``: ``height[i + 1] > height[i]``.
 
@@ -269,6 +281,14 @@ class Rule:
     source : str
         The line of the model or the page of the paper that the rule rests on. It
         says so where there is none.
+    passes, fails : list of dict
+        Examples, at least one of each: a site that meets the rule and one that does
+        not. Each gives what differs from the sample configuration, by the names used
+        in the rules; ``{}`` is the sample itself. They are run as tests, and the rule
+        has to be judged in both.
+    name : str
+        A permanent name for programs and for the list of rules. The user's report
+        does not show it.
     when : str, optional
         Judge the rule only where this holds. It is written like the condition, and
         several parts are joined by ``and``: ``net_radiation is spartacus and
@@ -281,6 +301,9 @@ class Rule:
     message: str = field(kw_only=True)
     gives: Literal["cannot run", "doubt"] = field(kw_only=True)
     source: str = field(kw_only=True)
+    passes: Sequence[Mapping[str, Any]] = field(kw_only=True)
+    fails: Sequence[Mapping[str, Any]] = field(kw_only=True)
+    name: str = field(kw_only=True)
     when: str | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
@@ -288,6 +311,14 @@ class Rule:
         for name in ("message", "source"):
             if not getattr(self, name).strip():
                 raise ValueError(f"rule {self.condition!r} has no {name}")
+        if not re.fullmatch(r"[a-z][a-z0-9_]*", self.name):
+            raise ValueError(
+                f"rule {self.condition!r}: {self.name!r} is no name_like_this"
+            )
+        if not (self.passes and self.fails):
+            raise ValueError(
+                f"rule {self.condition!r} needs an example that passes and one that fails"
+            )
         if self.gives not in {"cannot run", "doubt"}:
             raise ValueError(f"rule {self.condition!r} gives {self.gives!r}")
         if any(part.for_each for part in self.when_compared) and not (
@@ -345,13 +376,13 @@ class Rule:
         """The values that are lists; the report shows the entries concerned."""
         return {name for part in self.compared for name, *_ in part.entries}
 
-    def failing(self, values: Mapping[str, Any]) -> tuple[int, ...]:
-        """Return each ``i`` where ``when`` holds and the comparison does not."""
-        return tuple(
-            at
-            for at in self.comparison.failing(values)
+    def judged(self, values: Mapping[str, Any]) -> dict[int, bool]:
+        """Return whether the comparison is met, by ``i``, wherever ``when`` holds."""
+        return {
+            at: met
+            for at, met in self.comparison.judged(values).items()
             if all(part.met(values, at) for part in self.when_compared)
-        )
+        }
 
     def tell(self, values: Mapping[str, Any]) -> str:
         """Return the message with the numbers of a configuration in it.

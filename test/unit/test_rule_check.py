@@ -10,10 +10,16 @@ import pytest
 import yaml
 
 from supy.data_model.core.rule import Comparison, Rule
-from supy.data_model.core.site import LandCover, SiteProperties
-from supy.data_model.core.surface import VerticalLayers
+from supy.data_model.core.site import SiteProperties
+from supy.data_model.rules import RULES
 from supy.data_model.validation import rule_check
-from supy.data_model.validation.rule_check import check_config, compile_rules, main
+from supy.data_model.validation.rule_check import (
+    check_config,
+    compile_rules,
+    example,
+    main,
+    try_examples,
+)
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
 
@@ -21,8 +27,15 @@ _SAMPLE = (
     Path(__file__).parents[2] / "src/supy/sample_data/sample_config.yml"
 ).read_text(encoding="utf-8")
 _SITE = "sites[0].properties"
-_ORDER = "z0m_in < zdm_in"
-_ABOVE = "z > forcing_height_limit"
+_ORDER = "roughness_length_below_displacement"
+_ABOVE = "forcing_height_above_given_roughness"
+_LOW = "forcing_height_low_for_mean_building"
+_ANY = {"passes": [{}], "fails": [{}], "name": "on_trial"}
+
+
+def _trial(condition, when=None, **changed):
+    stated = {"message": "No.", "gives": "doubt", "source": "none"} | _ANY | changed
+    return Rule(condition, when=when, **stated)
 
 
 def _config(*left_out, physics=None, **given):
@@ -69,7 +82,7 @@ def test_a_failed_rule_holds_back_no_other():
     assert report.outcome == "cannot run"
     assert _found(report) == {
         "cannot run": {_ABOVE},
-        "doubt": {_ORDER, "z >= usual_height.above_mean.lowest"},
+        "doubt": {_ORDER, _LOW},
     }
     assert not report.not_checked
     assert "above 29.22 m" in str(report)
@@ -95,8 +108,8 @@ def test_unusable_value_gives_one_finding():
 def test_unusable_value_does_not_hide_other_faults():
     report = check_config(_config(zdm_in="abc", z=21))
     assert _found(report) == {
-        "cannot run": {f"{_SITE}.zdm_in", "z > canopy_height"},
-        "doubt": {"z >= usual_height.above_mean.lowest"},
+        "cannot run": {f"{_SITE}.zdm_in", "forcing_height_above_canopy"},
+        "doubt": {_LOW},
     }
 
 
@@ -180,10 +193,18 @@ def test_condition_is_one_comparison(condition):
 
 @pytest.mark.parametrize(
     "changed",
-    [{"message": " "}, {"source": ""}, {"gives": "error"}, {"message": "{b} m"}],
+    [
+        {"message": " "},
+        {"source": ""},
+        {"gives": "error"},
+        {"message": "{b} m"},
+        {"passes": []},
+        {"fails": []},
+        {"name": "Not a name"},
+    ],
 )
 def test_rule_has_to_say_something_and_rest_on_something(changed):
-    stated = {"message": "No.", "gives": "doubt", "source": "a paper"} | changed
+    stated = {"message": "No.", "gives": "doubt", "source": "a paper"} | _ANY | changed
     with pytest.raises(ValueError):
         Rule("a < 1", **stated)
 
@@ -196,7 +217,7 @@ def test_sum_and_product_are_worked_out():
 
 
 def test_rounding_keeps_the_order_of_the_numbers():
-    rule = Rule("a > b", message="{a} and {b}", gives="doubt", source="none")
+    rule = Rule("a > b", message="{a} and {b}", gives="doubt", source="x", **_ANY)
     assert rule.tell({"a": 29.2, "b": 29.21500750}) == "29.2 and 29.22"
     assert rule.tell({"a": 29.2141, "b": 29.21420075}) == "29.2141 and 29.2142"
     assert rule.tell({"a": 12345.5, "b": 1 / 3}) == "12345.5 and 0.3333"
@@ -204,8 +225,7 @@ def test_rounding_keeps_the_order_of_the_numbers():
 
 @pytest.mark.parametrize("condition", ["z > nothing", "z > land_cover.bldgs"])
 def test_rule_on_an_unknown_value_is_refused(monkeypatch, condition):
-    rule = Rule(condition, message="No.", gives="doubt", source="none")
-    monkeypatch.setattr(SiteProperties, "rules", (rule,))
+    monkeypatch.setattr(SiteProperties, "rules", (_trial(condition),))
     with pytest.raises(rule_check.ReadConditionError, match="there is no value"):
         compile_rules.__wrapped__()
 
@@ -213,7 +233,7 @@ def test_rule_on_an_unknown_value_is_refused(monkeypatch, condition):
 # --- the second group: land cover fractions, whose sum needs seven values ---
 
 _COVER = f"{_SITE}.land_cover"
-_SUM = "area_total == 1"
+_SUM = "land_cover_sum"
 _FLAT = {
     "paved": 0.5,
     "bldgs": 0,
@@ -275,8 +295,8 @@ def test_left_out_fraction_is_asked_for_and_not_made_up():
     ("physics", "expected"),
     [
         ({}, {}),
-        ({"roughness_sublayer": "HF08"}, {"cannot run": {"canopy_plan_area > 0"}}),
-        ({"roughness_length_heat": "VG00"}, {"doubt": {"bldgs.sfr > 0"}}),
+        ({"roughness_sublayer": "HF08"}, {"cannot run": {"hf08_needs_canopy"}}),
+        ({"roughness_length_heat": "VG00"}, {"doubt": {"vg00_suits_buildings"}}),
     ],
 )
 def test_method_that_needs_buildings(physics, expected):
@@ -323,7 +343,7 @@ def test_no_hint_unless_only_one_fraction_is_missing(document):
 
 
 _SPARTACUS = {"net_radiation": {"spartacus": {"ldown": "air"}}}
-_PAIR = "storage_heat is one of ehc, stebbs"
+_PAIR = "spartacus_needs_facet_storage_heat"
 
 
 @pytest.mark.parametrize(
@@ -361,8 +381,8 @@ def test_waiting_checks_are_counted_by_what_they_wait_for():
 # --- values given per layer, which only some methods read ---
 
 _LAYERS = f"{_SITE}.vertical_layers"
-_RISING = "height[i + 1] > height[i]"
-_FULL = "building_frac[i] + veg_frac[i] <= 1.000001"
+_RISING = "layer_heights_rise"
+_FULL = "layer_not_overfull"
 _FALLING = {"height": [0, 24, 13.1, 35], "veg_frac": [0.7, 0, 0]}
 
 
@@ -432,7 +452,8 @@ def test_layer_that_is_no_number_holds_its_rules_back():
 )
 def test_condition_on_entries(condition, failing):
     values = {"a": (1, 4, 2), "b": (1, 2)}
-    assert Comparison.read(condition).failing(values) == failing
+    judged = Comparison.read(condition).judged(values)
+    assert tuple(at for at, met in judged.items() if not met) == failing
 
 
 @pytest.mark.parametrize("condition", ["a[i - 1] < a[i]", "a[j] < 1", "a[i] < i"])
@@ -443,20 +464,20 @@ def test_brackets_hold_a_number_or_i(condition):
 
 def test_message_cannot_show_a_whole_list():
     with pytest.raises(ValueError, match="as one number"):
-        Rule("a[i] < 1", message="{a}", gives="doubt", source="x")
+        Rule("a[i] < 1", message="{a}", gives="doubt", source="x", **_ANY)
 
 
 @pytest.mark.parametrize(
     ("condition", "said"),
     [
-        ("height > 1", r"'height' is a list: say height\[i\]"),
-        ("nlayer[0] > 1", "'nlayer' is one number"),
-        ("roofs.alb[i] < 1", "there is no value 'roofs.alb'"),
+        ("height > 1", r"height' is a list: say vertical_layers.height\[i\]"),
+        ("nlayer[0] > 1", "nlayer' is one number"),
+        ("roofs.alb[i] < 1", "there is no value 'vertical_layers.roofs.alb'"),
     ],
 )
 def test_wrong_use_of_brackets_is_refused_with_a_reason(monkeypatch, condition, said):
-    rule = Rule(condition, message="No.", gives="doubt", source="none")
-    monkeypatch.setattr(VerticalLayers, "rules", (rule,))
+    rule = _trial(f"vertical_layers.{condition}")
+    monkeypatch.setattr(SiteProperties, "rules", (rule,))
     with pytest.raises(rule_check.ReadConditionError, match=said):
         compile_rules.__wrapped__()
 
@@ -464,20 +485,16 @@ def test_wrong_use_of_brackets_is_refused_with_a_reason(monkeypatch, condition, 
 # --- ``when``, written like the condition ---
 
 
-def _only(monkeypatch, cls, *rules):
-    """Let *rules* be the only ones, and return them bound."""
-    for other in (SiteProperties, LandCover, VerticalLayers):
-        monkeypatch.setattr(other, "rules", rules if other is cls else ())
+def _only(monkeypatch, *rules):
+    """Let *rules* be the only ones."""
+    monkeypatch.setattr(SiteProperties, "rules", rules)
     bound = compile_rules.__wrapped__()
     monkeypatch.setattr(rule_check, "compile_rules", lambda: bound)
 
 
-def _trial(condition, when=None):
-    return Rule(condition, when=when, message="No.", gives="doubt", source="none")
-
-
 def test_when_on_an_entry_picks_the_layers(monkeypatch):
-    _only(monkeypatch, VerticalLayers, _trial("height[i] > 20", "veg_frac[i] > 0"))
+    rule = _trial("vertical_layers.height[i] > 20", "vertical_layers.veg_frac[i] > 0")
+    _only(monkeypatch, rule)
     (finding,) = check_config(_layered(veg_frac=[0.02, 0, 0])).findings
     assert [path.rpartition(".")[2] for path in finding.paths] == [
         "height[0]",
@@ -498,12 +515,12 @@ def test_when_on_an_entry_picks_the_layers(monkeypatch):
     ],
 )
 def test_when_decides_where_a_rule_is_judged(monkeypatch, when, judged):
-    _only(monkeypatch, SiteProperties, _trial("lat > 90", when))
+    _only(monkeypatch, _trial("lat > 90", when))
     assert bool(check_config(_layered()).findings) == judged
 
 
 def test_false_part_of_when_decides_although_another_is_unusable(monkeypatch):
-    _only(monkeypatch, SiteProperties, _trial("lat > 90", "z > 100 and h_std > 1"))
+    _only(monkeypatch, _trial("lat > 90", "z > 100 and h_std > 1"))
     document = _layered()
     document["sites"][0]["properties"]["h_std"] = {"value": "abc"}
     assert check_config(document).not_checked == ()
@@ -521,7 +538,7 @@ def test_false_part_of_when_decides_although_another_is_unusable(monkeypatch):
 )
 def test_when_with_a_wrong_name_is_refused(monkeypatch, condition, when, said):
     with pytest.raises(rule_check.ReadConditionError, match=said):
-        _only(monkeypatch, SiteProperties, _trial(condition, when))
+        _only(monkeypatch, _trial(condition, when))
 
 
 @pytest.mark.parametrize(
@@ -531,3 +548,86 @@ def test_when_with_a_wrong_name_is_refused(monkeypatch, condition, when, said):
 def test_when_that_cannot_be_read_is_refused(condition, when):
     with pytest.raises(ValueError):
         _trial(condition, when)
+
+
+# --- what a colleague gives with a rule, and how it is tried ---
+
+
+@pytest.mark.parametrize("rule", RULES, ids=lambda rule: rule.name)
+def test_examples_of_every_rule_come_out_as_stated(rule):
+    problems, _ = try_examples(rule)
+    assert problems == []
+
+
+_HEIGHTS = "vertical_layers.height"
+_RIGHT = {"net_radiation": {"spartacus": {"ldown": "air"}}, "storage_heat": "ehc"}
+
+
+@pytest.mark.parametrize(
+    ("condition", "when", "passes", "fails", "said"),
+    [
+        # The sign the wrong way round, which the sample alone does not show.
+        (
+            f"{_HEIGHTS}[i + 1] < {_HEIGHTS}[i]",
+            None,
+            _RIGHT,
+            {**_RIGHT, _HEIGHTS: [0, 24, 13.1, 35]},
+            "should pass, but the rule is not met",
+        ),
+        ("z > 10", "z > 100", {}, {"z": 5}, "should pass, but the rule is not judged"),
+        ("z > 10", None, {}, {"z": 20}, "should fail, but the rule is met"),
+        ("z > 10", "z > 7", {}, {"z": 5}, "should fail, but the rule is not judged"),
+    ],
+)
+def test_wrong_rule_is_found_by_its_examples(
+    monkeypatch, condition, when, passes, fails, said
+):
+    rule = _trial(condition, when, passes=[passes], fails=[fails])
+    _only(monkeypatch, rule)
+    problems, _ = try_examples(rule)
+    assert any(said in problem for problem in problems), problems
+
+
+def test_rule_may_name_a_value_at_the_start_of_the_run(monkeypatch):
+    rule = _trial(
+        "initial_states.paved.soilstore <= land_cover.paved.soil_store_capacity",
+        fails=[{"initial_states.paved.soilstore": 900}],
+    )
+    _only(monkeypatch, rule)
+    problems, (report,) = try_examples(rule)
+    assert problems == []
+    assert "initial_states.paved.soilstore 900" in str(report)
+
+
+def test_example_with_an_unknown_name_is_refused():
+    with pytest.raises(rule_check.ReadConditionError, match="there is no value 'zz'"):
+        example({"zz": 1})
+
+
+def test_two_rules_cannot_have_one_name(monkeypatch):
+    with pytest.raises(rule_check.ReadConditionError, match="have the name 'on_trial'"):
+        _only(monkeypatch, _trial("z > 1"), _trial("z > 2"))
+
+
+@pytest.mark.parametrize(
+    ("condition", "said"),
+    [
+        ("a / b < 0.5", "write a < c"),
+        ("max(a, b) < 1", "calculated value"),
+        ("a > 1 and b > 1", "are two rules"),
+    ],
+)
+def test_refusal_says_what_to_write_instead(condition, said):
+    with pytest.raises(ValueError, match=said):
+        _trial(condition)
+
+
+def test_one_rule_can_be_tried(capsys):
+    assert main(["--rule", _ORDER]) == 0
+    shown = capsys.readouterr().out
+    assert shown.isascii()
+    assert "All its examples come out as stated." in shown
+    assert "z0m_in (9 m) is usually smaller than zdm_in (8 m)" in shown
+    assert f"({_ABOVE})" in shown.partition("Other rules on the same values:")[2]
+    assert main(["--rule", "nothing"]) == 2
+    assert _ORDER in capsys.readouterr().out

@@ -103,6 +103,30 @@ def test_binding_refuses_a_boolean_kind_and_an_unknown_block(path, kind, message
         bind_comparisons(graph, path, kind=kind)
 
 
+class NoDeclaration(BaseModel):
+    start: int
+    end: int
+
+
+class EmptyDeclaration(NoDeclaration):
+    _comparisons: ClassVar[tuple[Compare[str], ...]] = ()
+
+
+class MisspeltDeclaration(NoDeclaration):
+    _comparison: ClassVar[tuple[Compare[str], ...]] = (Compare("start", "<", "end"),)
+
+
+@pytest.mark.parametrize(
+    "model", [NoDeclaration, EmptyDeclaration, MisspeltDeclaration]
+)
+def test_binding_refuses_a_block_that_declares_no_comparison(model):
+    graph = compile_activation_graph(model)
+    with pytest.raises(
+        ValueError, match=f"No _comparisons declared by {model.__name__}"
+    ):
+        bind_comparisons(graph, "", kind=Kind.INT_NO_BOOL)
+
+
 def assert_field(problem, field, value, reason):
     assert isinstance(problem, FieldProblem)
     assert problem.field is field

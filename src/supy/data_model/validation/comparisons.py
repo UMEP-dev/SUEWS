@@ -151,7 +151,8 @@ def bind_comparisons(
     """Bind the owner's ``_comparisons`` to its immediate fields.
 
     Use the exact graph pattern for ``owner_path``, or the empty string for
-    the root. All operands share the supplied numeric reading policy.
+    the root. All operands share the supplied numeric reading policy. An owner
+    that declares no comparison is refused, a misspelt ``_comparisons`` included.
     """
     if not isinstance(kind, typed_view.Kind) or kind is typed_view.Kind.BOOL:
         raise ValueError(f"Expected a numeric field kind, got {kind!r}")
@@ -173,6 +174,11 @@ def bind_comparisons(
         return fields[name]
 
     declarations: tuple[Compare[str], ...] = getattr(owner, "_comparisons", ())
+    # An empty plan never finds a problem, so it would pass for a satisfied one.
+    if not declarations:
+        raise ValueError(
+            f"No _comparisons declared by {owner.__name__} at {owner_path!r}"
+        )
     comparisons = []
     # The same directed relation is one check, in first-declaration order.
     for declaration in dict.fromkeys(declarations):

@@ -20,9 +20,10 @@ fractions of a site. The other checks do not call it. To try it on a file::
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from functools import cache
+import math
 from pathlib import Path
 import sys
 from typing import TYPE_CHECKING, Any, Literal
@@ -47,7 +48,8 @@ from .read_conditions import (
     _sources_of,
     compile_activation_graph,
 )
-from .value_uses import _OMITTED, _at, _Compiler, _label
+from .rules.typed_view import as_float
+from .value_uses import _OMITTED, _at, _Compiler, _label, _leaf_kind
 
 if TYPE_CHECKING:
     from ..core.rule import Rule
@@ -119,6 +121,24 @@ def _address(graph: ActivationGraph, owner: str, name: str, where: str) -> str:
     raise ReadConditionError(f"{where}: there is no value {name!r}")
 
 
+def _check_brackets(
+    graph: ActivationGraph, stated: Rule, reads: Mapping[str, str], where: str
+) -> None:
+    """Refuse a list without brackets, and brackets after a single number."""
+    lists = {name for name, *_ in stated.comparison.entries}
+    for name, address in reads.items():
+        if "@" in address:
+            continue
+        node = graph.nodes[address]
+        annotation = node.owner.model_fields[node.name].annotation
+        is_list = "list[" in str(annotation).lower()
+        if not is_list and _leaf_kind(annotation)[0] != "number":
+            raise ReadConditionError(f"{where}: {name!r} is no number and no list")
+        if is_list != (name in lists):
+            wanted = f"is a list: say {name}[i]" if is_list else "is one number"
+            raise ReadConditionError(f"{where}: {name!r} {wanted}")
+
+
 @cache
 def compile_rules() -> tuple[BoundRule, ...]:
     """Return every rule of the data model, bound to the values that it names.
@@ -142,6 +162,7 @@ def compile_rules() -> tuple[BoundRule, ...]:
                 chosen = compiler.condition(read_when(test), owner, {}, where)
             else:
                 reads = {n: _address(graph, owner, n, where) for n in stated.names}
+                _check_brackets(graph, stated, reads, where)
             condition = (
                 ALWAYS
                 if stated.when is None
@@ -424,11 +445,13 @@ def _judge(
         return NotChecked(rule.stated.condition, open_)
     if holds:
         return None
-    fields = [at(a) for a in rule.reads.values() if "@" not in a]
+    entries = {} if rule.chosen is not None else _entries_shown(rule, at, numbers)
+    lists = {path.rpartition("[")[0] for path in entries}
+    fields = [at(a) for a in rule.reads.values() if "@" not in a and at(a) not in lists]
     for address in (a for a in rule.reads.values() if "@" in a):
         fields += _made_from(values, at(address))
     fields += [at(address) for address in rule.asks]
-    shown = {path: _written(values.outcome(path).value, path) for path in fields}
+    shown = entries | {p: _written(values.outcome(p).value, p) for p in fields}
     if rule.stated.choice:
         numbers = {name: shown[at(a)] for name, a in rule.reads.items()}
     return Finding(
@@ -486,6 +509,20 @@ def _one_part_missing(
     return None
 
 
+def _entries_shown(
+    rule: BoundRule, at: Callable[[str], str], numbers: Mapping[str, Any]
+) -> dict[str, str]:
+    """Return the entries of lists that a rule fails for, and what they are."""
+    comparison = rule.stated.comparison
+    return {
+        f"{at(rule.reads[name])}[{offset + index * moves}]": _written(
+            numbers[name][offset + index * moves]
+        )
+        for index in comparison.failing(numbers)
+        for name, moves, offset in sorted(comparison.entries, key=lambda e: e[1:])
+    }
+
+
 def _written(value: Any, path: str = "") -> str:
     if path.startswith(_PHYSICS):
         return option_text(path.removeprefix(_PHYSICS), int(value))
@@ -510,7 +547,7 @@ def _of_value(values: _UsableValues, fault: FieldVerdict) -> Finding:
     if fault.pattern.startswith(_PHYSICS):
         return Finding("cannot run", (fault.path,), _of_option(values, fault, message))
     if fault.state != "missing":
-        message = f"{_of_field(values, fault)[1]}."
+        message = f"{_wrong_entries(values, fault) or _of_field(values, fault)[1]}."
     unit = (info.json_schema_extra or {}).get("unit")
     limits = [
         f"{word} {getattr(limit, key):g}"
@@ -523,6 +560,19 @@ def _of_value(values: _UsableValues, fault: FieldVerdict) -> Finding:
     message += f" What it is: {(info.description or name).rstrip('.')}"
     message += f", {', '.join(wanted)}." if wanted else "."
     return Finding("cannot run", (fault.path,), message)
+
+
+def _wrong_entries(values: _UsableValues, fault: FieldVerdict) -> str:
+    """Name the entries of a list that are no numbers; empty where that is not it."""
+    written = _as_written(values, fault.path)
+    if not isinstance(written, (list, tuple)):
+        return ""
+    wrong = [
+        f"{_short(fault.path)}[{place}] ({entry!r})"
+        for place, entry in enumerate(written)
+        if (number := as_float(entry)) is None or not math.isfinite(number)
+    ]
+    return f"{' and '.join(wrong)} must be a number" if wrong else ""
 
 
 def _of_option(values: _UsableValues, fault: FieldVerdict, missing: str) -> str:

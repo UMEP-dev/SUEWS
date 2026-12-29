@@ -40,6 +40,7 @@ from .read_when import (
     read_when,
     surface_present,
 )
+from .rule import Rule
 from .value_use import Each, ValueUse, at_least, at_most
 from .water_provides_to import (
     beers_entry,
@@ -3011,6 +3012,27 @@ class VerticalLayers(DataModelBase):
             1.0,
             names=".roofs",
             check="spartacus_direct_albedo",
+        ),
+    )
+
+    # One example of a rule on each layer, and one on values that only a chosen
+    # method reads (veg_frac: SPARTACUS). That is known from the fields.
+    rules: ClassVar[tuple[Rule, ...]] = (
+        Rule(
+            "height[i + 1] > height[i]",
+            message="Each layer boundary has to be higher than the one below it. "
+            "Correct the heights, which are counted from 0 at the ground.",
+            gives="cannot run",
+            source="A layer needs a thickness above 0; the run stops otherwise "
+            "(gh#3081)",
+        ),
+        Rule(
+            "building_frac[i] + veg_frac[i] <= 1.000001",
+            message="Buildings and plants together fill more than the whole of a layer. "
+            "Their fractions add up to at most 1 in each layer, counted from 0 at the "
+            "ground.",
+            gives="cannot run",
+            source="Parts of one area; taken over from spartacus_geometry",
         ),
     )
 

@@ -11,6 +11,7 @@ import yaml
 
 from supy.data_model.core.rule import Comparison, Rule
 from supy.data_model.core.site import SiteProperties
+from supy.data_model.core.surface import VerticalLayers
 from supy.data_model.validation import rule_check
 from supy.data_model.validation.rule_check import check_config, compile_rules, main
 
@@ -166,7 +167,7 @@ def test_file_gives_the_report_and_an_exit_status(tmp_path, capsys):
         "1 < 2",
         "f(a) < b",
         "a / b < 1",
-        "a[0] < 1",
+        "a[b] < 1",
         "-a < b",
         "a < 'x'",
         "a < True",
@@ -355,3 +356,106 @@ def test_waiting_checks_are_counted_by_what_they_wait_for():
     report = check_config(_config("z0m_in"))
     assert "2 more checks run once z0m_in is corrected." in str(report)
     assert _ORDER not in str(report)
+
+
+# --- values given per layer, which only some methods read ---
+
+_LAYERS = f"{_SITE}.vertical_layers"
+_RISING = "height[i + 1] > height[i]"
+_FULL = "building_frac[i] + veg_frac[i] <= 1.000001"
+_FALLING = {"height": [0, 24, 13.1, 35], "veg_frac": [0.7, 0, 0]}
+
+
+def _layered(net_radiation="spartacus", storage_heat="ehc", **lists):
+    """Return the sample with lists of the vertical layers and two methods changed."""
+    document = _config(
+        physics={
+            "net_radiation": {net_radiation: {"ldown": "air"}},
+            "storage_heat": storage_heat,
+        },
+        z=60,
+    )
+    layers = document["sites"][0]["properties"]["vertical_layers"]
+    for name, values in lists.items():
+        layers[name] = {"value": values}
+    return document
+
+
+def test_layers_of_the_sample_have_no_finding():
+    assert check_config(_layered()).findings == ()
+
+
+def test_fault_in_a_layer_names_the_entries_and_not_the_list():
+    text = str(check_config(_layered(height=[0, 24, 13.1, 35])))
+    assert f"under {_LAYERS}: height[1] 24, height[2] 13.1\n" in text
+    text = str(check_config(_layered(veg_frac=[0.7, 0, 0])))
+    assert f"under {_LAYERS}: building_frac[0] 0.38, veg_frac[0] 0.7\n" in text
+
+
+def test_layers_wrong_in_the_same_way_are_one_finding():
+    (finding,) = check_config(_layered(veg_frac=[0.7, 0.8, 0])).findings
+    assert [path.rpartition(".")[2] for path in finding.paths] == [
+        "building_frac[0]",
+        "veg_frac[0]",
+        "building_frac[1]",
+        "veg_frac[1]",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("methods", "expected"),
+    [
+        (("spartacus", "ehc"), {"cannot run": {_RISING, _FULL}}),
+        (("narp", "ehc"), {"cannot run": {_RISING}}),
+        (("narp", "ohm"), {}),
+    ],
+)
+def test_layers_are_judged_where_a_method_reads_them(methods, expected):
+    assert _found(check_config(_layered(*methods, **_FALLING))) == expected
+
+
+def test_layer_that_is_no_number_holds_its_rules_back():
+    report = check_config(_layered(veg_frac=[0.02, "abc", 0]))
+    assert "vertical_layers.veg_frac[1] ('abc') must be a number." in str(report)
+    assert _FULL in {n.rule for n in report.not_checked}
+    assert _RISING not in {n.rule for n in report.not_checked}
+
+
+@pytest.mark.parametrize(
+    ("condition", "failing"),
+    [
+        ("a[i + 1] > a[i]", (1,)),
+        ("a[0] == 0", (0,)),
+        ("a[i] + b[i] <= 5", (1,)),
+        ("a[7] > 0", ()),  # Not in the list: its length is for another rule.
+    ],
+)
+def test_condition_on_entries(condition, failing):
+    values = {"a": (1, 4, 2), "b": (1, 2)}
+    assert Comparison.read(condition).failing(values) == failing
+
+
+@pytest.mark.parametrize("condition", ["a[i - 1] < a[i]", "a[j] < 1", "a[i] < i"])
+def test_brackets_hold_a_number_or_i(condition):
+    with pytest.raises(ValueError):
+        Comparison.read(condition)
+
+
+def test_message_cannot_show_a_whole_list():
+    with pytest.raises(ValueError, match="as one number"):
+        Rule("a[i] < 1", message="{a}", gives="doubt", source="x")
+
+
+@pytest.mark.parametrize(
+    ("condition", "said"),
+    [
+        ("height > 1", r"'height' is a list: say height\[i\]"),
+        ("nlayer[0] > 1", "'nlayer' is one number"),
+        ("roofs.alb[i] < 1", "there is no value 'roofs.alb'"),
+    ],
+)
+def test_wrong_use_of_brackets_is_refused_with_a_reason(monkeypatch, condition, said):
+    rule = Rule(condition, message="No.", gives="doubt", source="none")
+    monkeypatch.setattr(VerticalLayers, "rules", (rule,))
+    with pytest.raises(rule_check.ReadConditionError, match=said):
+        compile_rules.__wrapped__()

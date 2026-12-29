@@ -55,6 +55,8 @@ _COMPARE: Mapping[type, Callable[[float, float], bool]] = MappingProxyType({
     ast.GtE: operator.ge,
     ast.Eq: _equal,
 })
+#: Stands for every entry of a list, as in ``height[i + 1] > height[i]``.
+_EACH = "i"
 _COMBINE: Mapping[type, Callable[[float, float], float]] = MappingProxyType({
     ast.Add: operator.add,
     ast.Sub: operator.sub,
@@ -70,17 +72,46 @@ def _names(node: ast.AST) -> tuple[str, ...]:
         return ()
     if isinstance(node, (ast.Name, ast.Attribute)):
         parts = ast.unparse(node)
+        if parts == _EACH:
+            raise ValueError(f"{_EACH!r} stands only inside brackets")
         if parts.replace(".", "").replace("_", "").isalnum():
             return (parts,)
+    if isinstance(node, ast.Subscript):
+        _offset(node.slice)
+        return _names(node.value)
     raise ValueError(f"{ast.unparse(node)!r} is no value, number, sum or product")
 
 
-def _worked_out(node: ast.AST, values: Mapping[str, float]) -> float:
+def _offset(entry: ast.expr) -> tuple[bool, int]:
+    """Read what stands in brackets: whether it moves with ``i``, and the number."""
+    text = ast.unparse(entry).replace(" ", "")
+    found = re.fullmatch(r"(i)?(?:(?:^|\+)(\d+))?", text)
+    if not text or found is None:
+        raise ValueError(f"[{text}] is not [0], [1] and so on, [i], or [i + 1]")
+    return bool(found[1]), int(found[2] or 0)
+
+
+def _entries(node: ast.AST) -> tuple[tuple[str, bool, int], ...]:
+    """Return the entries of lists in one side: the list, and what is in brackets."""
+    return tuple(
+        (ast.unparse(part.value), *_offset(part.slice))
+        for part in ast.walk(node)
+        if isinstance(part, ast.Subscript)
+    )
+
+
+def _worked_out(node: ast.AST, values: Mapping[str, Any], at: int = 0) -> float:
     if isinstance(node, ast.BinOp):
-        sides = (_worked_out(node.left, values), _worked_out(node.right, values))
+        sides = (
+            _worked_out(node.left, values, at),
+            _worked_out(node.right, values, at),
+        )
         return _COMBINE[type(node.op)](*sides)
     if isinstance(node, ast.Constant):
         return node.value
+    if isinstance(node, ast.Subscript):
+        moves, offset = _offset(node.slice)
+        return values[ast.unparse(node.value)][offset + at * moves]
     return values[ast.unparse(node)]
 
 
@@ -145,10 +176,37 @@ class Comparison:
         alone = isinstance(self.left, ast.Name) and isinstance(self.right, ast.Constant)
         return self.right.value if alone and self.kind is ast.Eq else None
 
-    def holds(self, values: Mapping[str, float]) -> bool:
-        """Return whether the condition is met."""
-        sides = (_worked_out(self.left, values), _worked_out(self.right, values))
-        return _COMPARE[self.kind](*sides)
+    @property
+    def entries(self) -> tuple[tuple[str, bool, int], ...]:
+        """The entries of lists that are named; empty for a condition on numbers."""
+        return tuple(dict.fromkeys((*_entries(self.left), *_entries(self.right))))
+
+    def failing(self, values: Mapping[str, Any]) -> tuple[int, ...]:
+        """Return each ``i`` for which the condition is not met.
+
+        ``i`` runs from 0 for as long as every list named has the entry. Without an
+        ``i`` the condition is one test, and 0 stands for that.
+        """
+        lengths = [
+            len(values[name]) - offset for name, moves, offset in self.entries if moves
+        ]
+        if any(
+            offset >= len(values[name])
+            for name, moves, offset in self.entries
+            if not moves
+        ):
+            return ()  # How long a list has to be is for another rule to say.
+        return tuple(
+            at
+            for at in range(min(lengths) if lengths else 1)
+            if not _COMPARE[self.kind](
+                _worked_out(self.left, values, at), _worked_out(self.right, values, at)
+            )
+        )
+
+    def holds(self, values: Mapping[str, Any]) -> bool:
+        """Return whether the condition is met, for each ``i`` where it has one."""
+        return not self.failing(values)
 
 
 @dataclass(frozen=True)
@@ -176,7 +234,8 @@ class Rule:
         rounding. It names fields of the class
         (``zdm_in``), fields of the blocks in it (``land_cover.bldgs.bldgh``) and
         calculated values (``canopy_height`` for the result ``@canopy_height`` of
-        ``value_uses``). A choice reads ``storage_heat is one of ehc, stebbs`` and
+        ``value_uses``). ``height[i]`` is an entry of a list, and the condition then
+        holds for every ``i``, counted from 0: ``height[i + 1] > height[i]``. A choice reads ``storage_heat is one of ehc, stebbs`` and
         names an option of ``model.physics``.
     message : str
         What is wrong and what to do about it, in a sentence or two. A value that
@@ -209,10 +268,10 @@ class Rule:
         if self.gives not in {"cannot run", "doubt"}:
             raise ValueError(f"rule {self.condition!r} gives {self.gives!r}")
         shown = {name for _, name, *_ in Formatter().parse(self.message) if name}
-        if unknown := sorted(shown - set(self.names)):
+        if unknown := sorted(shown - set(self.names) | (shown & self._lists)):
             raise ValueError(
                 f"rule {self.condition!r} shows {', '.join(unknown)}, "
-                "which its condition does not name"
+                "which its condition does not name as one number"
             )
 
     @cached_property
@@ -230,6 +289,13 @@ class Rule:
         """The values that the condition names."""
         return (self.choice.method,) if self.choice else self.comparison.names
 
+    @property
+    def _lists(self) -> set[str]:
+        """The values that are lists; the report shows the entries concerned."""
+        return (
+            {name for name, *_ in self.comparison.entries} if self.comparison else set()
+        )
+
     def tell(self, values: Mapping[str, Any]) -> str:
         """Return the message with the numbers of a configuration in it.
 
@@ -239,7 +305,7 @@ class Rule:
         """
         if self.choice:
             return self.message.format(**values)
-        numbers = {name: values[name] for name in self.comparison.names}
+        numbers = {name: values[name] for name in self.names if name not in self._lists}
         numbers |= {str(number): number for number in self.comparison.numbers}
         for digits in range(4, 18):
             texts = {name: _shown(number, digits) for name, number in numbers.items()}

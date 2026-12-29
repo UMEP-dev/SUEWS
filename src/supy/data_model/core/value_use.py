@@ -45,7 +45,8 @@ class Each:
     """One input for each member of a group, given to the calculation as a mapping.
 
     ``{each}`` in the address and in the condition stands for the member. A
-    member whose condition is false is left out, and its value is not read.
+    member whose condition is false, or that does not exist in the run, is left
+    out. The mapping is empty where that is so for all of them.
     """
 
     address: str
@@ -72,8 +73,10 @@ class ValueUse:
         configuration has a value for it, else ``fallback``. ``continued`` reads
         ``saved`` where the run continues from a saved state, else ``fresh``.
     when : mapping
-        Condition under which the use takes place, as for ``read_when``. The
-        conditions of the inputs are added to it, so they need not be repeated.
+        Condition under which the use takes place, as for ``read_when``. It also
+        needs its inputs: a field that the run does not read there, or a result
+        that does not exist, switches it off, so their conditions need not be
+        repeated. Of two inputs to select from only the one taken counts.
     at : str
         Where the model does this, as ``path:symbol``.
     """

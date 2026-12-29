@@ -9,6 +9,7 @@ real graph has to keep to once one does.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from enum import Enum
 import itertools
 from pathlib import Path
@@ -23,7 +24,6 @@ from supy.data_model.core.read_when import gt, is_in, never, read_when
 from supy.data_model.core.type import RefValue
 from supy.data_model.core.value_use import Each, ValueUse
 from supy.data_model.validation.read_conditions import (
-    NEVER,
     ReadConditionError,
     compile_activation_graph,
 )
@@ -41,7 +41,8 @@ _KERNELS.above_ten = lambda height: height if height > 10.0 else None
 _KERNELS.twice = lambda height: 2.0 * height
 _KERNELS.no_number = lambda height: float("nan")
 _KERNELS.code = lambda method: method
-_KERNELS.of_three = lambda **_: 1.0
+_KERNELS.of_all = lambda **_: 1.0
+_KERNELS.largest = lambda heights: max(heights.values(), default=None)
 
 
 @pytest.fixture(autouse=True)
@@ -183,16 +184,6 @@ def test_the_graph_holds_the_uses_at_every_place_of_the_class():
     assert set(GRAPH.uses) == plants | start | {"sites.*@mean", "sites.*@margin"}
 
 
-def test_a_use_takes_place_only_where_its_inputs_exist():
-    """The conditions of the inputs are added; those of a group stay with the member."""
-    assert GRAPH.uses[f"{TREES}@tall"].condition == GRAPH.condition(f"{TREES}.height")
-    mean = GRAPH.uses["sites.*@mean"]
-    assert GRAPH.uses["sites.*@margin"].condition == mean.condition
-    assert {atom.paths for way in mean.condition for atom in way} == {(METHOD,)}
-    of = {r.address: r.condition for r in mean.reads if r.argument == "heights"}
-    assert of[f"{TREES}@height"] == GRAPH.condition(f"{TREES}.height")
-
-
 def _with(*uses, base=Site):
     """Return a graph in which the class of a site declares *uses* as well."""
 
@@ -239,6 +230,7 @@ def _with(*uses, base=Site):
             ValueUse("@x", {"depth": ".trees.height"}, by="made_up:twice"),
             "missing a required argument|unexpected keyword",
         ),
+        (ValueUse("@x", {}, select="no such"), "selects between two inputs"),
         (
             ValueUse("@x", {"given": ".trees.height"}, select="given"),
             "selects between two inputs",
@@ -271,10 +263,30 @@ def test_a_wrong_declaration_is_refused(use, message):
         _ = graph.uses
 
 
+@pytest.mark.parametrize(
+    "when",
+    [
+        read_when(gt(".initial_states.evetr.alb_id", 0.0)),
+        read_when([is_in(METHOD, "fixed"), gt(".initial_states.evetr.alb_id", 0.0)]),
+    ],
+)
+def test_a_condition_on_a_field_with_a_fallback_is_refused(when):
+    member = Each(".{each}.area", ("trees",), when=when)
+    for use in (
+        ValueUse("@x", {"height": ".trees.height"}, when=when),
+        ValueUse("@x", {"heights": member}, by="made_up:largest"),
+    ):
+        with pytest.raises(ReadConditionError, match="but it has a fallback"):
+            _ = _with(use).uses
+
+
 def test_a_result_declared_twice_is_refused():
-    graph = _with(*[ValueUse("@x", {"height": ".trees.height"})] * 2)
+    use = ValueUse("@x", {"height": ".trees.height"})
     with pytest.raises(ReadConditionError, match="declared twice"):
-        _ = graph.uses
+        _ = _with(use, use).uses
+    # Once by the site, once by the plant that it holds.
+    with pytest.raises(ReadConditionError, match="two classes give"):
+        _ = _with(replace(use, gives=".trees@height")).uses
 
 
 @pytest.mark.parametrize(
@@ -290,6 +302,25 @@ def test_an_index_that_the_use_does_not_have_is_refused(use):
 
     with pytest.raises(ReadConditionError, match="an index more"):
         _ = _graph(Changed).uses
+
+
+def test_the_saved_state_holds_nothing_for_the_layers_of_a_roof():
+    layer = {"saved": ".snowfrac@saved", "fresh": ".snowfrac"}
+
+    class Layer(BaseModel):
+        snowfrac: float = 0.0
+        value_uses: ClassVar[tuple[ValueUse, ...]] = (
+            ValueUse(".snowfrac@start", layer, select="continued"),
+        )
+
+    class WithRoofs(States):
+        roofs: list[Layer] = []
+
+    class RoofSite(Site):
+        initial_states: WithRoofs = Field(default_factory=WithRoofs)
+
+    with pytest.raises(ReadConditionError, match=r"there is no .*roofs"):
+        _ = _with(base=RoofSite).uses
 
 
 def test_a_subclass_may_replace_an_inherited_use():
@@ -347,7 +378,85 @@ def test_value_off_and_blocked_are_told_apart():
         )
     # The option itself cannot be read.
     found = _outcome(_document(method="no such"), "@mean")
-    assert found == Outcome("blocked", blocked_by=(METHOD,))
+    assert (found.state, found.blocked_by) == ("blocked", (METHOD,))
+
+
+def test_each_site_has_its_own_inputs_and_saved_state():
+    document = _document()
+    second = _document(trees={"height": 20.0}, state={"alb_id": 0.2})["sites"][0]
+    document["sites"].append(second | {"gridiv": 7})
+    fresh = RunValues(document, graph=GRAPH)
+    assert [fresh.outcome(f"sites[{i}]@mean").value for i in (0, 1)] == [6.0, 8.0]
+    assert fresh.outcome("sites[1]@margin").value == pytest.approx(8.2)
+    assert all(a.startswith("sites[1].") for a in fresh.outcome("sites[1]@mean").read)
+    saved = {n: {"evetr": {"alb_id": alb}} for n, alb in ((1, 0.3), (7, 0.4))}
+    values = RunValues(document, saved, graph=GRAPH)
+    starts = [values.outcome(f"sites[{i}]{ALBEDO}@start").value for i in (0, 1)]
+    assert starts == [0.3, 0.4]
+    # A grid that is no whole number is not the grid before it.
+    second["gridiv"] = document["sites"][1]["gridiv"] = 7.5
+    values = RunValues(document, saved, graph=GRAPH)
+    assert values.outcome(f"sites[1]{ALBEDO}@start").state == "blocked"
+
+
+def test_a_member_whose_condition_is_false_is_left_out():
+    over_ten = read_when(gt(".{each}.height", 10.0))
+    heights = Each(".{each}.height", ("trees", "grass", "evetr"), when=over_ten)
+    graph = _with(ValueUse("@x", {"heights": heights}, by="made_up:largest"))
+
+    def outcome(**plants):
+        return RunValues(_document(**plants), graph=graph).outcome("sites[0]@x")
+
+    assert outcome() == Outcome("value", 12.0, read=("sites[0].trees.height",))
+    assert outcome(grass={"height": 30.0}).value == pytest.approx(30.0)
+    assert outcome(grass={"height": "bad"}).blocked_by == ("sites[0].grass.height",)
+    # With no member left the calculation gets an empty mapping.
+    assert outcome(trees={"height": 1.0}).state == "off"
+
+
+def test_a_member_without_a_result_is_left_out():
+    """Because its calculation gives none, or because its selection finds nothing."""
+
+    class Measured(Plant):
+        value_uses: ClassVar[tuple[ValueUse, ...]] = (
+            ValueUse(
+                "@best", {"given": ".guess", "fallback": "@height"}, select="given"
+            ),
+        )
+        guess: float | None = None
+
+    class MeasuredSite(Site):
+        trees: Measured = Field(default_factory=Measured)
+        grass: Measured = Field(default_factory=Measured)
+
+    def of(result):
+        heights = Each(f".{{each}}@{result}", ("trees", "grass"))
+        use = ValueUse("@x", {"heights": heights}, by="made_up:largest")
+        return _with(use, base=MeasuredSite)
+
+    values = RunValues(_document(), graph=of("tall"))
+    assert values.outcome("sites[0]@x").read == ("sites[0].trees@tall",)
+    document = _document(trees={"area": 0.0})
+    found = RunValues(document, graph=of("best")).outcome("sites[0]@x")
+    assert (found.value, found.read) == (4.0, ("sites[0].grass@best",))
+    # A value that is given counts where the other input does not exist or is unknown.
+    for area in (0.0, "bad"):
+        document = _document(trees={"area": area, "guess": 9.0})
+        found = RunValues(document, graph=of("best")).outcome("sites[0].trees@best")
+        assert found.value == pytest.approx(9.0)
+
+
+def test_a_text_has_no_value_to_use():
+    assert _outcome(_document(), ".trees.note").state == "blocked"
+
+
+def test_a_field_that_the_run_does_not_read_is_off():
+    document = _document(trees={"area": 0.0})
+    assert _outcome(document, ".trees.height") == Outcome("off")
+    assert _outcome(document, ".trees.unused") == Outcome("off")
+    assert _outcome(_document(trees={"area": "bad"}), ".trees.height").blocked_by == (
+        "sites[0].trees.area",
+    )
 
 
 def test_a_member_that_is_not_there_is_left_out():
@@ -369,9 +478,10 @@ def test_a_calculation_without_a_result_is_off_and_one_without_a_number_blocked(
 
 
 _INPUTS = {
-    "value": ".evetr@height",
+    "value": METHOD,
     "off": ".trees@tall",
     "blocked": ".grass@height",
+    "unknown": ".evetr.height",
 }
 
 
@@ -379,17 +489,19 @@ _INPUTS = {
 def test_the_order_of_the_inputs_does_not_matter(order):
     """One that does not exist settles it, also where another is blocked."""
     document = _document(trees={"height": 5.0}, grass={"height": None})
+    document["sites"][0]["evetr"]["area"] = "bad"  # Whether it is read is unknown.
 
     def outcome(names):
         reads = {name: _INPUTS[name] for name in names}
-        graph = _with(ValueUse("@x", reads, by="made_up:of_three"))
+        graph = _with(ValueUse("@x", reads, by="made_up:of_all"))
         return RunValues(document, graph=graph).outcome("sites[0]@x")
 
+    where = {"blocked": "sites[0].grass.height", "unknown": "sites[0].evetr.area"}
     assert outcome(order).state == "off"
     without = outcome([name for name in order if name != "off"])
     assert (without.state, without.blocked_by) == (
         "blocked",
-        ("sites[0].grass.height",),
+        tuple(where[name] for name in order if name in where),
     )
 
 
@@ -411,9 +523,20 @@ def test_a_field_given_is_taken_whatever_the_fallback_needs(given):
     assert (found.value, found.passed) == (0.2, f"sites[0]{ALBEDO}@configured")
 
 
-def test_a_wrong_value_does_not_select_the_fallback():
-    found = _outcome(_document(state={"alb_id": "bad"}), f"{ALBEDO}@configured")
-    assert (found.state, found.blocked_by) == ("blocked", (f"sites[0]{ALBEDO}",))
+@pytest.mark.parametrize("block", [None, 3.0, [1.0], "x", {"value": {}}])
+def test_a_wrong_value_or_block_does_not_select_the_fallback(block):
+    wrong = [_document(state={"alb_id": "bad"}), _document(), _document()]
+    wrong[1]["sites"][0]["initial_states"]["evetr"] = block
+    wrong[2]["sites"][0]["initial_states"] = block
+    for document in wrong:
+        found = _outcome(document, f"{ALBEDO}@configured")
+        assert (found.state, found.blocked_by) == ("blocked", (f"sites[0]{ALBEDO}",))
+
+
+def test_sites_that_are_no_list_block():
+    document = _document()
+    document["sites"] = {"a": document["sites"][0]}
+    assert _outcome(document, "@mean").state == "blocked"
 
 
 def test_a_continued_run_starts_from_the_saved_value_alone():
@@ -467,6 +590,11 @@ def test_what_loading_filled_in_counts_as_the_fallback():
     start.alb_id, start._derived_alb_id = 0.3, (0.3, False)
     found = _outcome(config, f"{ALBEDO}@configured")
     assert (found.value, found.passed) == (0.3, f"sites[0]{ALBEDO}@fallback")
+    # Changed in place since, which the model does not notice.
+    start.alb_id = RefValue(0.3)
+    start.alb_id.value = 0.5
+    found = _outcome(config, f"{ALBEDO}@configured")
+    assert (found.value, found.passed) == (0.5, f"sites[0]{ALBEDO}")
 
 
 @pytest.mark.parametrize(
@@ -506,9 +634,6 @@ def test_every_pointer_to_the_source_names_something_there():
 def test_every_field_of_the_real_schema_can_be_looked_up():
     """The defaults of blocks left out are found, whatever the class of the block."""
     graph = compile_activation_graph()
-    assert graph.root is not None and NEVER not in {
-        u.condition for u in graph.uses.values()
-    }
     values = RunValues({"sites": [{}]})
     fraction = values.outcome("sites[0].properties.land_cover.paved.sfr")
     assert fraction.value == pytest.approx(1.0 / 7.0)

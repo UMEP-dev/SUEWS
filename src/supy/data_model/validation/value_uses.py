@@ -19,13 +19,13 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel
 
+from ..core.provenance import _same_physical_value
 from ..core.type import is_finite_real_number
 from ..core.value_use import SAVED, Each, ValueUse
 from .read_conditions import (
     ALWAYS,
     Condition,
     ReadConditionError,
-    _and,
     _atom_holds,
     _bind,
     _evaluate,
@@ -36,8 +36,10 @@ from .read_conditions import (
     _positions,
     _resolve,
     _sources_of,
+    compile_activation_graph,
     pattern_of,
 )
+from .rules.typed_view import as_float, classify_entry, model_bool
 from .saved_state import saved_field
 from .source_values import _default
 
@@ -91,9 +93,12 @@ def _declared(cls: type[BaseModel]) -> dict[str, ValueUse]:
 
 def _kernel(name: str, where: str) -> Callable[..., Any]:
     module, _, function = name.partition(":")
+    full = f"{__package__}.rules.{module}"
     try:
-        return getattr(import_module(f"{__package__}.rules.{module}"), function)
-    except (ImportError, AttributeError):
+        return getattr(import_module(full), function)
+    except (ModuleNotFoundError, AttributeError) as error:
+        if isinstance(error, ModuleNotFoundError) and error.name != full:
+            raise  # The module is there, but not something that it needs.
         raise ReadConditionError(f"{where}: there is no calculation {name!r}") from None
 
 
@@ -167,7 +172,7 @@ def _bound(
         if use.select is not None:
             expected = _SELECTIONS.get(use.select, ())
             grouped = any(isinstance(source, Each) for source in use.reads.values())
-            if set(use.reads) != set(expected) or grouped or calculate:
+            if not expected or set(use.reads) != set(expected) or grouped or calculate:
                 raise ReadConditionError(
                     f"{where}: {use.select!r} selects between two inputs "
                     f"({' and '.join(expected) or 'unknown'}) and calculates nothing"
@@ -196,14 +201,22 @@ def compile_uses(graph: ActivationGraph) -> dict[str, BoundUse]:
     ------
     ReadConditionError
         For an input that does not exist or holds no single value, a calculation
-        that does not take the inputs named, a field with a fallback that is read
-        as written, a list index that the use does not have, or a cycle.
+        that does not take the inputs named, a result given by two classes, a
+        field with a fallback that is read as written, a list index that the use
+        does not have, or a cycle.
     """
     owners = {path: cls for path, cls, *_ in _positions(graph.root)}
-    uses = {
-        use.address: use
-        for owner, cls in owners.items()
-        for use in _bound(graph.root, cls, owner)
+    uses: dict[str, BoundUse] = {}
+    for owner, cls in owners.items():
+        for use in _bound(graph.root, cls, owner):
+            if use.address in uses:
+                raise ReadConditionError(f"{use.address}: two classes give this result")
+            uses[use.address] = use
+    with_fallback = {
+        read.address
+        for use in uses.values()
+        for read in use.reads
+        if use.declared.select == "given" and read.argument == "given"
     }
     for use in uses.values():
         path = use.address.partition("@")[0]
@@ -211,8 +224,18 @@ def compile_uses(graph: ActivationGraph) -> dict[str, BoundUse]:
             raise ReadConditionError(f"{use.address}: there is no {path!r}")
         for read in use.reads:
             _check_read(graph, uses, use, read)
-    for address in _in_order(uses):
-        uses[address] = _where_read(graph, uses, uses[address])
+    for use in uses.values():
+        as_written = _sources_of(use.condition)
+        for read in use.reads:
+            as_written |= _sources_of(read.condition)
+            if use.declared.select != "given":
+                as_written.add(read.address)
+        if wrong := sorted(as_written & with_fallback):
+            raise ReadConditionError(
+                f"{use.address}: reads {wrong[0]!r} as written, but it has a "
+                "fallback; name the result to read"
+            )
+    _check_cycles(uses)
     return uses
 
 
@@ -229,57 +252,21 @@ def _check_read(
             f"{use.address}: {read.argument!r} cannot be {read.address!r}"
         )
     if result == SAVED:
-        known = path in graph.nodes and saved_field(path) is not None
+        # Of the layers of roofs and walls nothing is known.
+        known = path in graph.nodes and path.count("*") == 1 and saved_field(path)
     else:
         known = read.address in (uses if result else graph.nodes)
     if not known:
         raise ReadConditionError(f"{use.address}: there is no {read.address!r}")
     if not _shares_indices(path, use.owner):
         raise ReadConditionError(f"{use.address}: {read.address!r} has an index more")
-    if result:
-        return
-    if _kind(graph, path)[0] == "other":
+    if not result and _kind(graph, path)[0] == "other":
         raise ReadConditionError(f"{use.address}: {path!r} holds no single value")
-    if use.declared.select != "given" and any(
-        other.declared.select == "given" and BoundRead("given", path) in other.reads
-        for other in uses.values()
-    ):
-        raise ReadConditionError(
-            f"{use.address}: reads {path!r} as written, but it has a fallback; "
-            "name the result to read"
-        )
 
 
-def _where_read(
-    graph: ActivationGraph, uses: Mapping[str, BoundUse], use: BoundUse
-) -> BoundUse:
-    """Return *use*, which takes place only where its inputs exist.
-
-    A field exists where the run reads it, a result where its use takes place. Of a
-    group only the members that exist take part. Of two inputs to select from, one
-    result may be missing where the other is taken, so results set no condition.
-    """
-
-    def exists(address: str) -> Condition:
-        path, _, result = address.partition("@")
-        if result and result != SAVED:
-            return ALWAYS if use.declared.select else uses[address].condition
-        return graph.nodes[path].condition
-
-    condition, reads = use.condition, []
-    for read in use.reads:
-        if read.member is None:
-            condition = _and(condition, exists(read.address))
-            reads.append(read)
-        else:
-            there = _and(read.condition, exists(read.address))
-            reads.append(replace(read, condition=there))
-    return replace(use, condition=condition, reads=tuple(reads))
-
-
-def _in_order(uses: Mapping[str, BoundUse]) -> tuple[str, ...]:
-    """Return the results in an order that puts each after its inputs."""
-    done: dict[str, None] = {}
+def _check_cycles(uses: Mapping[str, BoundUse]) -> None:
+    """Refuse a result that follows, through other results, from itself."""
+    done: set[str] = set()
 
     def visit(address: str, trail: tuple[str, ...]) -> None:
         if address in trail:
@@ -288,11 +275,10 @@ def _in_order(uses: Mapping[str, BoundUse]) -> tuple[str, ...]:
         if address in uses and address not in done:
             for read in uses[address].reads:
                 visit(read.address, (*trail, address))
-            done[address] = None
+            done.add(address)
 
     for address in uses:
         visit(address, ())
-    return tuple(done)
 
 
 # --- evaluating ----------------------------------------------------------
@@ -302,7 +288,8 @@ def _in_order(uses: Mapping[str, BoundUse]) -> tuple[str, ...]:
 class Outcome:
     """What one use, or one field, gives in a run.
 
-    ``off`` means that the use does not take place, or that there is no such value.
+    ``off`` means that the use does not take place, that the run does not read the
+    field, or that there is no such value.
     ``blocked`` means that it does, or may, and that every address in
     ``blocked_by`` stands in its way. ``read`` holds the addresses read for it and
     ``passed`` the one whose value was passed on unchanged.
@@ -317,6 +304,8 @@ class Outcome:
 
 #: What the model takes for a field or block left out. Not to be changed in place.
 _left_out = cache(_default)
+#: Stands for a value in a block that is null or written as something else.
+_UNUSABLE = object()
 
 
 def _kind(graph: ActivationGraph, pattern: str) -> tuple[str, Any]:
@@ -339,6 +328,12 @@ class RunValues:
         that is missing there blocks; the configured one never takes its place.
     graph : ActivationGraph, optional
         The graph that holds the uses, by default the one of ``SUEWSConfig``.
+
+    Notes
+    -----
+    A number outside the limits of its field is used all the same, so that one
+    fault does not hide the next. Judging a value by itself is left to others.
+    ``true`` and ``false`` are no numbers.
     """
 
     def __init__(
@@ -348,10 +343,6 @@ class RunValues:
         *,
         graph: ActivationGraph | None = None,
     ):
-        from .read_conditions import (  # ruff: ignore[import-outside-top-level]
-            compile_activation_graph,
-        )
-
         self.config, self.saved = config, saved
         self.graph = graph or compile_activation_graph()
         self._outcomes: dict[str, Outcome] = {}
@@ -362,61 +353,62 @@ class RunValues:
         segments, _ = _parse_path(path)
         address = _label(segments) + at + result
         if address not in self._outcomes:
-            if result == SAVED:
-                value = self._saved(segments)
-            elif result:
-                self._outcomes[address] = self._use(address, segments)
-                return self._outcomes[address]
+            if result and result != SAVED:
+                found = self._use(address, segments)
             else:
-                value = self._field(segments)[1]
-            self._outcomes[address] = (
-                Outcome("blocked", blocked_by=(address,))
-                if value is None
-                else Outcome("value", value)
-            )
+                found = self._not_read(segments)
+                if found is None:
+                    value = (self._saved if result else self._field)(segments)
+                    value = value if result else value[1]
+                    found = (
+                        Outcome("blocked", blocked_by=(address,))
+                        if value is None
+                        else Outcome("value", value)
+                    )
+            self._outcomes[address] = found
         return self._outcomes[address]
+
+    def _not_read(self, segments: tuple[str, ...]) -> Outcome | None:
+        """Return the outcome of a field that the run does not read, else None."""
+        node = self.graph.nodes[pattern_of(".".join(segments))]
+        holds, open_ = self._holds(node.condition, list(segments))
+        if holds:
+            return None
+        return (
+            Outcome("off") if holds is False else Outcome("blocked", blocked_by=open_)
+        )
 
     # --- reading the configuration and the saved state
 
     def _entry(self, segments: Iterable[str]) -> Any:
-        """Return what stands at a place, the model's default if it is left out.
-
-        None where nothing does, or where a block on the way is null or is
-        written as something else.
-        """
+        """Return what stands at a place, the model's default if it is left out."""
         here, pattern = self.config, []
         for segment in segments:
             pattern.append("*" if segment.isdigit() else segment)
             if isinstance(here, (list, tuple)) and segment.isdigit():
-                here = here[int(segment)] if int(segment) < len(here) else None
+                here = here[int(segment)] if int(segment) < len(here) else _UNUSABLE
             elif isinstance(here, BaseModel):
-                here = getattr(here, segment, None)
-            elif isinstance(here, Mapping) and segment in here:
+                here = getattr(here, segment, _UNUSABLE)
+            elif not isinstance(here, Mapping) or "value" in here or segment.isdigit():
+                return _UNUSABLE
+            elif segment in here:
                 here = here[segment]
-            elif isinstance(here, Mapping) and "value" not in here:
+            else:
                 node = self.graph.nodes[".".join(pattern)]
                 here = _left_out(node.owner, node.name)
-            else:
-                return None
         return here
 
     def _field(self, segments: tuple[str, ...]) -> tuple[bool, float | str | None]:
-        """Return whether the field has a value, and that value if it can be used."""
-        from .rules.typed_view import (  # ruff: ignore[import-outside-top-level]
-            as_float,
-            classify_entry,
-            model_bool,
-        )
-
-        kind, choices = _kind(self.graph, pattern_of(".".join(segments)))
+        """Return whether something is given for a field, and its value if usable."""
         if self._derived(segments) is not None:
             return False, None
+        kind, choices = _kind(self.graph, pattern_of(".".join(segments)))
         entry = classify_entry(self._entry(segments))
-        if entry.state != "value":
-            return entry.state != "null", None
         value = entry.value
+        if entry.state != "value" or kind == "other":
+            return entry.state != "null", None
         if kind == "number":
-            return True, as_float(value, allow_bool=True)
+            return True, as_float(value)
         if kind == "bool":
             return True, model_bool(value, default=None)
         codes = {choice.value for choice in choices}
@@ -425,16 +417,20 @@ class RunValues:
         return True, None if isinstance(value, bool) or value not in codes else value
 
     def _derived(self, segments: tuple[str, ...]) -> float | None:
-        """Return the fallback that loading the model put into the field, if it did."""
-        if isinstance(self.config, Mapping):
+        """Return the fallback that loading put into the field, if it is still there."""
+        block = self._entry(segments[:-1])
+        held = getattr(block, f"_derived_{segments[-1]}", None)
+        if held is None or not _same_physical_value(
+            getattr(block, segments[-1]), held[0]
+        ):
             return None
-        held = getattr(self._entry(segments[:-1]), f"_derived_{segments[-1]}", None)
-        return None if held is None else held[0]
+        return held[0]
 
     def _saved(self, segments: tuple[str, ...]) -> float | None:
         sites, index, _, *names = segments
         grid = self._field((sites, index, "gridiv"))[1]
-        here = None if grid is None else (self.saved or {}).get(int(grid))
+        # A grid that is no whole number finds nothing.
+        here = None if grid is None else (self.saved or {}).get(grid)
         for name in names:
             here = here.get(name) if isinstance(here, Mapping) else None
         return float(here) if is_finite_real_number(here) else None
@@ -468,28 +464,29 @@ class RunValues:
         path, at, result = address.partition("@")
         use = self.graph.uses[pattern_of(path) + at + result]
         place = list(segments[: len(use.owner.split("."))])
-        holds, open_ = self._holds(use.condition, place)
-        if holds is None:
-            return Outcome("blocked", blocked_by=open_)
-        if not holds:
+        holds, unknown = self._holds(use.condition, place)
+        if holds is False:
             return Outcome("off")
-        if use.declared.select:
+        if holds and use.declared.select:
             return self._selected(use, place)
         inputs: list[tuple[BoundRead, str, Outcome]] = []
         stops: list[str] = []
-        for read in use.reads:
+        for read in use.reads if not use.declared.select else ():
             holds, open_ = self._holds(read.condition, place)
             stops += open_
-            if holds:
-                source = _at(read.address, place)
-                found = self.outcome(source)
-                stops += found.blocked_by
-                inputs.append((read, source, found))
+            if not holds:
+                continue
+            source = _at(read.address, place)
+            found = self.outcome(source)
+            if found.state == "off":
+                if read.member is not None:
+                    continue
+                # An input that does not exist settles it, whatever the others are.
+                return Outcome("off")
+            stops += found.blocked_by
+            inputs.append((read, source, found))
         read_for_it = tuple(dict.fromkeys(source for _, source, _ in inputs))
-        # An input that does not exist here settles it, whatever the others are.
-        if any(found.state == "off" for *_, found in inputs):
-            return Outcome("off", read=read_for_it)
-        if stops:
+        if stops := unknown or stops:
             blocked_by = tuple(dict.fromkeys(stops))
             return Outcome("blocked", read=read_for_it, blocked_by=blocked_by)
         return replace(self._calculated(address, use, inputs), read=read_for_it)
@@ -523,6 +520,8 @@ class RunValues:
         first, second = (inputs[key] for key in _SELECTIONS[use.declared.select])
         if use.declared.select == "given":
             segments, _ = _parse_path(first)
+            if (not_read := self._not_read(segments)) is not None:
+                return not_read
             is_first, _ = self._field(segments)
             derived = None if is_first else self._derived(segments)
             if derived is not None:

@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import replace
 from enum import Enum
 import itertools
+import math
 from pathlib import Path
 import sys
 from types import ModuleType
@@ -40,6 +41,7 @@ _KERNELS.margin = lambda mean, start: mean + start
 _KERNELS.above_ten = lambda height: height if height > 10.0 else None
 _KERNELS.twice = lambda height: 2.0 * height
 _KERNELS.no_number = lambda height: float("nan")
+_KERNELS.logarithm = lambda height: math.log(height) + 1.0
 _KERNELS.code = lambda method: method
 _KERNELS.of_all = lambda **_: 1.0
 _KERNELS.largest = lambda heights: max(heights.values(), default=None)
@@ -520,7 +522,10 @@ def test_a_calculation_without_a_result_is_off_and_one_without_a_number_blocked(
     graph = _with(ValueUse("@x", {"height": ".trees.height"}, by="made_up:no_number"))
     found = RunValues(_document(), graph=graph).outcome("sites[0]@x")
     assert (found.state, found.blocked_by) == ("blocked", ("sites[0]@x",))
-    # One that divides by zero is stopped by itself, too.
+    # One that cannot be worked out is stopped by itself, too.
+    graph = _with(ValueUse("@x", {"height": ".trees.height"}, by="made_up:logarithm"))
+    found = RunValues(_document(trees={"height": -3.0}), graph=graph)
+    assert found.outcome("sites[0]@x").blocked_by == ("sites[0]@x",)
     found = _outcome(_document(trees={"area": 0.0}, grass={"area": 0.0}), "@mean")
     assert (found.state, found.blocked_by) == ("blocked", ("sites[0]@mean",))
 
@@ -579,6 +584,40 @@ def test_a_wrong_value_or_block_does_not_select_the_fallback(block):
     for document in wrong:
         found = _outcome(document, f"{ALBEDO}@configured")
         assert (found.state, found.blocked_by) == ("blocked", (f"sites[0]{ALBEDO}",))
+
+
+@pytest.mark.parametrize("wrong", [{"ref": {}}, {}, [0.2], {"other": 0.2}])
+def test_a_value_written_in_a_wrong_form_does_not_select_the_fallback(wrong):
+    found = _outcome(_document(state={"alb_id": wrong}), f"{ALBEDO}@configured")
+    assert (found.state, found.blocked_by) == ("blocked", (f"sites[0]{ALBEDO}",))
+
+
+def test_a_field_that_is_not_read_has_no_fallback_either():
+    class Guessed(Plant):
+        value_uses: ClassVar[tuple[ValueUse, ...]] = (
+            ValueUse("@best", {"given": ".guess", "fallback": ".area"}, select="given"),
+        )
+        guess: float | None = Field(
+            default=None,
+            json_schema_extra={"read_when": read_when(is_in(METHOD, "variable"))},
+        )
+
+    class GuessedSite(Site):
+        trees: Guessed = Field(default_factory=Guessed)
+
+    graph = _with(base=GuessedSite)
+    read = RunValues(_document(method=2), graph=graph).outcome("sites[0].trees@best")
+    assert read.value == pytest.approx(0.25)
+    unread = RunValues(_document(method=1), graph=graph)
+    assert unread.outcome("sites[0].trees@best") == Outcome("off")
+
+
+def test_only_the_values_that_cannot_be_read_leave_a_condition_open():
+    both = read_when(gt([".trees.area", ".grass.area"], 0.5))
+    graph = _with(ValueUse("@x", {"area": ".evetr.area"}, when=both))
+    document = _document(grass={"area": "bad"})
+    found = RunValues(document, graph=graph).outcome("sites[0]@x")
+    assert found.blocked_by == ("sites[0].grass.area",)
 
 
 def test_sites_that_are_no_list_block():
@@ -650,7 +689,14 @@ def test_what_loading_filled_in_counts_as_the_fallback():
 
 @pytest.mark.parametrize(
     ("written", "value"),
-    [(2, 2), ("variable", 2), ({"value": 2}, 2), (Method.variable, 2), (True, None)],
+    [
+        (2, 2),
+        ("variable", 2),
+        ({"value": 2}, 2),
+        (Method.variable, 2),
+        (True, None),
+        (9, None),
+    ],
 )
 def test_an_option_reaches_a_calculation_as_its_code(written, value):
     graph = _with(ValueUse("@x", {"method": METHOD}, by="made_up:code"))

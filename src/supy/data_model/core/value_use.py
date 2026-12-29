@@ -18,7 +18,7 @@ Addresses
 ``.alb_max``
     A field of the class itself, as the configuration gives it.
 ``sites.*.properties.land_cover.{name}.alb_max``
-    A field elsewhere in the same site. ``{name}`` is the name of the field
+    A field elsewhere, in the same site or outside the sites. ``{name}`` is the name of the field
     that holds the class here, such as ``dectr``.
 ``@height`` and ``.alb_id@start``
     The result that a use gives for the class, or for one of its fields.
@@ -66,7 +66,7 @@ class ValueUse:
         Address of each input, by argument name.
     by : str, optional
         The calculation, as ``module:function`` in ``validation.rules``. It gets
-        numbers, and an option as its code. It returns a number, or None where
+        numbers, a switch as True or False, and an option as its code. It returns a number, or None where
         there is no such value. One that raises an arithmetic or value error, or
         returns no finite number, blocks its own result. Without a calculation the
         single input is passed on.

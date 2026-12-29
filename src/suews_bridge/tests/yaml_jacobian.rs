@@ -4261,18 +4261,17 @@ fn strict_lumps_inputs() {
             non_finite_slots(&intact).is_empty(),
             "{label}: valid receivers"
         );
-        for field in ["veg_type"] {
-            let key = format!("sites[0].properties.lumps.{field}");
-            let error = assert_nan_rejected(label, &root, &paths, &key);
-            let location = format!(
-                "sites[gridiv={}].properties.lumps.{field}",
-                intact.site_scalars.gridiv
-            );
-            assert!(
-                error.contains(&format!("`{location}` is non-finite")),
-                "{label}: {error}"
-            );
-        }
+        let field = "veg_type";
+        let key = format!("sites[0].properties.lumps.{field}");
+        let error = assert_nan_rejected(label, &root, &paths, &key);
+        let location = format!(
+            "sites[gridiv={}].properties.lumps.{field}",
+            intact.site_scalars.gridiv
+        );
+        assert!(
+            error.contains(&format!("`{location}` is non-finite")),
+            "{label}: {error}"
+        );
     }
 }
 

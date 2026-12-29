@@ -69,16 +69,16 @@
   },
   {
    "release": "source",
-   "lineage_point": "2026.6.dev34",
-   "commit": "e3d59dd5364a4bfdcaa63417eae15e35312b962b",
-   "label": "2026.6.dev34",
-   "supy": "2026.12.24.dev20",
+   "lineage_point": "2026.6.dev35",
+   "commit": "82d0dce7c792c34dbd2f8216a02535310c98f2b9",
+   "label": "2026.6.dev35",
+   "supy": "2026.12.28.dev6",
    "pydantic": "2.14.4",
    "pypi_cutoff": null,
    "schema_from": "export",
-   "schema_sha256": "8e238be1adabf72f550932fac3be94e194275900d0a9a9f65f5af8d8d1c94da3",
-   "models": 56,
-   "fields": 742
+   "schema_sha256": "147d338d5903c641b94efd110e019a8bd483ced6c583555f2be834f9d1d244b8",
+   "models": 59,
+   "fields": 757
   }
  ],
  "verdict_counts": {
@@ -4664,13 +4664,13 @@
    "from": "2026.6.5",
    "to": "source",
    "counts": {
-    "added": 66,
+    "added": 84,
     "default": 16,
     "enum": 2,
-    "removed": 62,
+    "removed": 65,
     "type": 5,
-    "unit": 135,
-    "unit notation": 272
+    "unit": 134,
+    "unit notation": 270
    },
    "input_forms": "not available",
    "changes": [
@@ -4961,6 +4961,12 @@
      "emissivity_window_internal",
      "unit notation",
      "dimensionless -> 1"
+    ],
+    [
+     "ArchetypeProperties",
+     "envelope",
+     "added",
+     "object:BuildingEnvelope"
     ],
     [
      "ArchetypeProperties",
@@ -5255,6 +5261,54 @@
      "wet_threshold",
      "unit",
      "dimensionless -> kg m-2"
+    ],
+    [
+     "BuildingEnvelope",
+     "ground_floor",
+     "added",
+     "array[object:EnvelopeLayer]"
+    ],
+    [
+     "BuildingEnvelope",
+     "internal_mass",
+     "added",
+     "object:EnvelopeMaterial"
+    ],
+    [
+     "BuildingEnvelope",
+     "ref",
+     "added",
+     "object:Reference"
+    ],
+    [
+     "BuildingEnvelope",
+     "roof",
+     "added",
+     "array[object:EnvelopeLayer]"
+    ],
+    [
+     "BuildingEnvelope",
+     "roof_by_height",
+     "added",
+     "array[array[object:EnvelopeLayer]]"
+    ],
+    [
+     "BuildingEnvelope",
+     "wall",
+     "added",
+     "array[object:EnvelopeLayer]"
+    ],
+    [
+     "BuildingEnvelope",
+     "wall_by_height",
+     "added",
+     "array[array[object:EnvelopeLayer]]"
+    ],
+    [
+     "BuildingEnvelope",
+     "window",
+     "added",
+     "array[object:EnvelopeLayer]"
     ],
     [
      "CO2Params",
@@ -5687,6 +5741,60 @@
      "wet_threshold",
      "unit",
      "dimensionless -> kg m-2"
+    ],
+    [
+     "EnvelopeLayer",
+     "conductivity",
+     "added",
+     "number"
+    ],
+    [
+     "EnvelopeLayer",
+     "density",
+     "added",
+     "number"
+    ],
+    [
+     "EnvelopeLayer",
+     "insulation",
+     "added",
+     "boolean"
+    ],
+    [
+     "EnvelopeLayer",
+     "ref",
+     "added",
+     "object:Reference"
+    ],
+    [
+     "EnvelopeLayer",
+     "specific_heat_capacity",
+     "added",
+     "number"
+    ],
+    [
+     "EnvelopeLayer",
+     "thickness",
+     "added",
+     "number"
+    ],
+    [
+     "EnvelopeMaterial",
+     "density",
+     "added",
+     "number"
+    ],
+    [
+     "EnvelopeMaterial",
+     "ref",
+     "added",
+     "object:Reference"
+    ],
+    [
+     "EnvelopeMaterial",
+     "specific_heat_capacity",
+     "added",
+     "number"
     ],
     [
      "EvetrProperties",
@@ -6621,20 +6729,20 @@
     [
      "LUMPSParams",
      "drainrt",
-     "unit notation",
-     "dimensionless -> 1"
+     "removed",
+     "number"
     ],
     [
      "LUMPSParams",
      "raincover",
-     "unit notation",
-     "dimensionless -> 1"
+     "removed",
+     "number"
     ],
     [
      "LUMPSParams",
      "rainmaxres",
-     "unit",
-     "mm -> kg m-2"
+     "removed",
+     "number"
     ],
     [
      "LUMPSParams",

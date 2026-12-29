@@ -9,15 +9,9 @@ pub type LumpsPrmSchema = crate::codec::SimpleSchema;
 
 pub type LumpsPrmValuesPayload = ValuesPayload;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct LumpsPrm {
     pub veg_type: i32,
-}
-
-impl Default for LumpsPrm {
-    fn default() -> Self {
-        Self { veg_type: 0 }
-    }
 }
 
 fn decode_int(value: f64) -> Result<i32, BridgeError> {

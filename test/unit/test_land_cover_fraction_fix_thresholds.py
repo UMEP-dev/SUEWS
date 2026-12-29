@@ -456,7 +456,7 @@ def test_wrapped_fraction_container_withholds_site(container):
     assert not plan_land_cover_fraction_patches(cfg).patches
 
 
-def test_soilstore_proposal_uses_the_default_fraction():
+def test_soilstore_proposal_needs_a_fraction():
     cfg = _load_sample_raw()
     site = cfg["sites"][0]
     paved = site["properties"]["land_cover"]["paved"]
@@ -471,9 +471,9 @@ def test_soilstore_proposal_uses_the_default_fraction():
         ]
 
     del paved["sfr"]
-    omitted = proposals()
+    assert proposals() == []
     paved["sfr"] = 1 / 7
-    assert omitted == proposals() == [50]
+    assert proposals() == [50]
     for unsafe in (None, {"value": None}, {}, {"typo": 1}, "bad", 0):
         paved["sfr"] = unsafe
         assert proposals() == []
@@ -507,7 +507,7 @@ def test_placeholder_fraction_needs_input(placeholder):
 def test_wrapped_container_withholds_the_soilstore_proposal(path):
     cfg = _load_sample_raw()
     site = cfg["sites"][0]
-    site["properties"]["land_cover"]["paved"] = {"soil_store_capacity": 100}
+    site["properties"]["land_cover"]["paved"] = {"sfr": 0.43, "soil_store_capacity": 100}
     site["initial_states"]["paved"]["soilstore"] = None
 
     def proposed():

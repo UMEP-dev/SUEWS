@@ -574,7 +574,7 @@ def test_a_reference_alone_is_not_a_coefficient_set_to_null(block):
 def test_a_file_without_land_cover_loads_but_does_not_run():
     data = {"sites": [{"properties": BARE_SITE}]}
     assert _errors(data)
-    with pytest.raises(ValueError, match="surface fractions are zero or missing"):
+    with pytest.raises(ValueError, match="land_cover.paved.sfr needs a number"):
         SUEWSConfig.from_dict(data).validate_for_engine()
 
 

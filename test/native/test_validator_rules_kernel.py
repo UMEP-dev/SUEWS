@@ -1344,7 +1344,7 @@ def _land_cover_ctx(
                                 "soil_store_capacity": 150.0,
                                 "saturated_hydraulic_conductivity": 0.0005,
                             },
-                            # Omitted surfaces default to sfr = 1/7 in the model.
+                            # Every surface states its fraction.
                             **_ZERO_OTHER_SURFACES,
                         }
                     },

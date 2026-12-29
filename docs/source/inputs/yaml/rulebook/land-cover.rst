@@ -629,7 +629,7 @@ Soil water and vegetation in a saved state
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``saved_state_values``
 
-*Applies when:* runs that continue from a saved state; the albedo not with observed net radiation and snow off, the porosity only with a fixed roughness length and a roughness_sublayer other than HF08.
+*Applies when:* Runs that continue from a saved state, whatever the area of the vegetation. Albedo: always, except where net radiation is observed (``model.physics.net_radiation: observed``) and snow is off (``model.physics.snow: disabled``). Such a run does not use the saved albedo. Porosity: always. Every run uses it, also with a fixed roughness length, so the rule gives the same error with every ``model.physics.roughness_length_momentum`` and ``model.physics.roughness_sublayer``.
 
 Refuse a saved state whose soil water or vegetation cannot be used.
 
@@ -643,20 +643,17 @@ number is an error for every vegetated land cover, whatever its fraction.
 This holds for observed leaf area too: the run starts from the saved one and
 takes the observation at the end of each day.
 
-An albedo that is not a number is an error for every vegetated land cover,
-whatever its fraction, except where net radiation is observed and snow is
-off: such a run does not use it. A porosity of deciduous trees that is not a
-number is an error whatever their fraction, also with a fixed roughness
-length, because the plan area of buildings and trees depends on it.
+When a run continues from a saved state, the saved albedo of evergreen
+trees, deciduous trees and grass (``alb_id``) and the saved porosity of
+deciduous trees (``porosity_id``) must be numbers wherever the run uses
+them. The saved porosity must also lie from 0 to 1, which the configuration
+already requires of a starting ``porosity_id``. The message names each value
+that is refused.
 
 A soil store of 0 mm is accepted. With modelled leaf area, a negative leaf
 area is reported by ``vegetation_lai_min_positive``. A store above the
 capacity is reported by ``land_cover`` where the model does not move the
 excess to runoff. The soil stores of roofs and walls are not judged.
-
-This rule leaves the porosity out where ``roughness_length_momentum`` is not
-fixed or ``roughness_sublayer`` is ``HF08``. The checks of the forcing height
-and of the canopy then wait for it, and the run names it and does not start.
 
 *Continued runs:* when a run continues from a saved state, the starting
 values judged are :ref:`those of the saved state
@@ -666,7 +663,7 @@ values judged are :ref:`those of the saved state
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`value.not_finite`, :term:`value.out_of_range`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.snow_use <modelphysics.snow_use>`, :input:option:`model.physics.roughness_length_momentum <modelphysics.roughness_length_momentum>`, :input:option:`model.physics.roughness_sublayer <modelphysics.roughness_sublayer>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (6 settings), :input:option:`sites[*].initial_states <site.initial_states>` (13 settings)
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.snow_use <modelphysics.snow_use>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (6 settings), :input:option:`sites[*].initial_states <site.initial_states>` (13 settings)
 
 .. _validation-rule-surface-inputs-present:
 

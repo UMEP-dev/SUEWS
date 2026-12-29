@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -12,9 +13,11 @@ from supy.data_model.core.model import ModelPhysics, StebbsPhysics
 from supy.data_model.core.provides_to import (
     NONE,
     Process,
+    Timing,
     demanded_for,
     goes_into,
     nothing,
+    only,
     replacing,
 )
 from supy.data_model.core.read_when import gt, is_in, read_when
@@ -341,3 +344,38 @@ def test_the_documentation_and_the_schema_print_the_names_alone():
         "snowpack_limit"
         in LandCover.model_fields["water"].json_schema_extra["provides_to_fields"]
     )
+
+
+def test_printed_value_and_demand_share_a_receiver():
+    printed = goes_into("growth", outputs=only("Farm.Y*"))
+    assert printed["outputs"] == ["Farm.Y*"]
+    demand = demanded_for("growth")
+    path = "pond.depth"
+    before = _provisions(field=_says(demand)).by_source[path]
+    after = _provisions(field=_says(printed, demand)).by_source[path]
+    assert derived_condition(before, path) == derived_condition(after, path)
+    assert {e.kind: e.outputs for e in after} == {
+        "demand": (),
+        "value": ("output.Farm.Yield",),
+    }
+    (empty,) = _provisions(field=_says(goes_into("growth", outputs=NONE))).by_source[
+        path
+    ]
+    assert empty.narrowed and not empty.outputs
+    with pytest.raises(ReadConditionError, match="growth owns no output matching"):
+        _provisions(field=_says(goes_into("growth", outputs=only("Farm.Unknown"))))
+
+
+def test_misplaced_link_and_time(monkeypatch):
+    link = goes_into("", "water", outputs=NONE)
+    with pytest.raises(ValueError, match=r"under.*timing="):
+        link.under(Timing())
+    with pytest.raises(ValueError, match=r"under.*once"):
+        link.under().under()
+    with pytest.raises(ValueError, match=r"unknown phase.*setup.*after the passes"):
+        goes_into("growth", "water", outputs=NONE, at="yesterday")
+    monkeypatch.setitem(
+        PROCESSES, "growth", replace(PROCESSES["growth"], feeds=(link,))
+    )
+    with pytest.raises(ReadConditionError, match=r"no receiver.*into"):
+        _provisions()

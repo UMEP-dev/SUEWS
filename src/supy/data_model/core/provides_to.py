@@ -57,7 +57,7 @@ The processes
 A process is a part of the model that a modeller would name and that takes values
 from the configuration: OHM storage heat, snow melt, the daily leaf area update,
 the reading of the starting values. It either always runs, or an option starts it.
-Each is written once, as a ``Process``, in ``core.model``:
+Each is written once, as a ``Process``, in ``core.physics_<scheme>`` or beside ``ModelPhysics`` in ``core.model``:
 
 ``@owns(Process(...), ...)`` on the option class of a scheme
     The processes that its options start. One that several schemes start stands
@@ -92,12 +92,40 @@ does, ``storage_heat.ehc.implicit`` does not. A test refuses such a name.
 To add a process: is it a step that a modeller would name, and do some fields belong
 to it and to no other process here? A narrower condition alone is no reason for a new
 one: write ``when`` on the entry of the field.
+
+Following a temperature through two links
+-----------------------------------------
+In core/physics_turbulence.py find Process("roughness_sublayer_level", ...).
+It chooses which local air temperature to use. Its at entries name the
+Fortran routines. It writes no columns itself. Its feeds entry points to
+ROUGHNESS_SUBLAYER_LEVEL_LINKS in core/links_turbulence.py.
+
+First find the incoming T2_C in ROUGHNESS_SUBLAYER_LINKS in that file.
+The receiver is shared by several quantities in into("roughness_sublayer_level",
+...). The entry link("T2_C", outputs=NONE, key="same pass").under(
+TWO_METRE_LEVEL, c.PREV) takes the previous step's diagnosis when the
+two-metre level is selected. NONE means no column here. Follow the value on.
+
+The chosen Tair goes out to daily_weather. The link with outputs=
+o.DAILY_TEMP uses the default time, the same pass. In core/links_outputs.py
+DAILY_TEMP selects Tmin, Tmax, Tmean and Tmean_5d from the receiver's
+DailyState columns. A field can use the same scope, for example
+goes_into("input.configuration", outputs=only("SUEWS.FlowCh")).
+Omit outputs when the affected columns are unknown.
+
+In dev-ref/process-links.json look up
+roughness_sublayer_level>daily_weather:Tair#daily temp. Its written_at
+includes Tair = atmState%t2_C, and read_at includes
+Tmin_id = MIN(Tair, Tmin_id). Check the guards in suews_phys_dailystate.f95.
+From the repository root run python -m scripts.data_model.trace_dependencies
+source 'roughness_sublayer_level>daily_weather' for the declarations and
+evidence. Use path roughness_sublayer daily_weather for a route.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from .read_when import always
@@ -128,6 +156,7 @@ __all__ = [
     "only",
     "outputs",
     "owns",
+    "receipt_time",
     "replacing",
     "starts",
     "without_graph_entries",
@@ -147,16 +176,40 @@ BEFORE_THE_PASSES = "before the passes"
 AFTER_THE_PASSES = "after the passes"
 START_OF_A_RUN = "start of a run"
 SETUP = "setup"
+# A pass is one trip through the driver's surface-temperature iteration
+# within a time step. SAME_PASS stays on that trip. NEXT_PASS requires
+# another trip if the iteration continues.
 _PHASES = (
+    SETUP,
+    START_OF_A_RUN,
+    BEFORE_THE_PASSES,
+    FIRST_PASS,
     SAME_PASS,
     NEXT_PASS,
-    FIRST_PASS,
     LATER_PASSES,
-    BEFORE_THE_PASSES,
     AFTER_THE_PASSES,
-    START_OF_A_RUN,
-    SETUP,
 )
+
+
+def receipt_time(step: int, previous: str, link: Transfer) -> tuple[int, str] | None:
+    """Return cumulative step and earliest pass, or None for a missed one-off."""
+    at = link.at
+    earlier = _PHASES.index(previous) > _PHASES.index(at)
+    if at in {SETUP, START_OF_A_RUN} and (step or link.step or earlier):
+        return None
+    if link.step:
+        step += link.step
+    elif at == SAME_PASS and previous in {FIRST_PASS, LATER_PASSES}:
+        return step, previous
+    elif at == NEXT_PASS and previous == LATER_PASSES:
+        return step, LATER_PASSES
+    elif earlier:
+        # DailyState precedes RSLProfile in the driver. A recurring reader
+        # can next take a saved result one step later.
+        step += 1
+    if at == SAME_PASS:
+        return step, FIRST_PASS  # earliest trip allowed by a non-specific receipt
+    return step, LATER_PASSES if at == NEXT_PASS else at
 
 
 @dataclass(frozen=True)
@@ -198,20 +251,34 @@ class Transfer:
     at: str
     during: str | None
     key: str
+    _qualified: bool = field(default=False, repr=False, compare=False)
 
     def under(self, condition=None, timing=Timing()) -> Transfer:
         """Qualify an otherwise unconditional receipt, preserving validation."""
-        if self.when != always() or self.step or self.at != SAME_PASS or self.during:
-            raise ValueError("transfer already qualified")
-        return goes_into(
-            self.process,
-            *self.quantities,
-            outputs=self.outputs,
-            key=self.key,
-            when=condition,
-            step=timing.step,
-            at=timing.at,
-            during=timing.during,
+        if isinstance(condition, Timing):
+            raise ValueError("a time is not a condition, use .under(timing=...)")
+        if (
+            self._qualified
+            or self.when != always()
+            or self.step
+            or self.at != SAME_PASS
+            or self.during
+        ):
+            raise ValueError(
+                "under(...) may be used once, combine condition and timing"
+            )
+        return replace(
+            goes_into(
+                self.process,
+                *self.quantities,
+                outputs=self.outputs,
+                key=self.key,
+                when=condition,
+                step=timing.step,
+                at=timing.at,
+                during=timing.during,
+            ),
+            _qualified=True,
         )
 
     def address(self, source: str) -> str:
@@ -240,8 +307,10 @@ def goes_into(
             )
         if not all(isinstance(q, str) and q.strip() for q in quantities):
             raise ValueError("a process link needs named quantities")
-        if step not in {0, 1} or at not in _PHASES:
-            raise ValueError("invalid transfer timing")
+        if at not in _PHASES:
+            raise ValueError(f"unknown phase {at!r}, choose from {', '.join(_PHASES)}")
+        if step not in {0, 1}:
+            raise ValueError("transfer step must be 0 or 1")
         return Transfer(
             process,
             quantities,
@@ -252,9 +321,14 @@ def goes_into(
             during,
             key,
         )
-    if outputs is not None or step or at != SAME_PASS or during or key:
+    if step or at != SAME_PASS or during or key:
         raise ValueError("a process link needs a quantity")
     entry: dict[str, Any] = {"process": process, "kind": "value"}
+    if outputs is not None:
+        if not isinstance(outputs, OutputScope):
+            raise ValueError("use outputs=only(...), NONE or UNNARROWED")
+        if outputs.patterns is not None:
+            entry["outputs"] = list(outputs.patterns)
     if when is not None:
         entry["when"] = dict(when)
     return entry

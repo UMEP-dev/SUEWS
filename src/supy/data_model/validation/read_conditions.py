@@ -112,13 +112,23 @@ def _and(left: Condition, right: Condition) -> Condition:
     is left out: a field read with STEBBS, in a block read with STEBBS or with
     EHC, depends on STEBBS alone.
     """
-    out: list[Conjunction] = []
+    ways = {}
     for a in left:
         for b in right:
             merged = tuple(dict.fromkeys(a + b))
-            if merged not in out and _can_hold(merged):
-                out.append(merged)
-    return tuple(way for way in out if not any(set(o) < set(way) for o in out))
+            if merged not in ways and _can_hold(merged):
+                ways[merged] = frozenset(merged)
+    # Only shorter ways can subsume a way. Return the original tuples
+    # (including distinct orders of the same atoms) in insertion order.
+    kept = set()
+    for size in sorted({len(atoms) for atoms in ways.values()}):
+        group = {
+            atoms
+            for atoms in ways.values()
+            if len(atoms) == size and not any(other < atoms for other in kept)
+        }
+        kept.update(group)
+    return tuple(way for way, atoms in ways.items() if atoms in kept)
 
 
 def _can_hold(way: Conjunction) -> bool:

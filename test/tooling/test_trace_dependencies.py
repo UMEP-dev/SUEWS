@@ -130,3 +130,27 @@ def test_ambiguous_surface(capsys):
     with pytest.raises(SystemExit, match="2"):
         main(["value", "sfr"])
     assert "paved.sfr" in capsys.readouterr().err
+
+
+def test_graph_export_and_diff(ask, tmp_path):
+    path = tmp_path / "before.json"
+    ask("export", str(path))
+    assert ask("diff", str(path)) == {"changes": {}}
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    group = saved["biogenic_co2"]
+    name = next(n for n in group if n.startswith("anthropogenic_co2>"))
+    group[name].update(step=1, phase="first pass", outputs=[])
+    group["runs"]["when"] = []
+    saved["obsolete"] = {"old": {}}
+    del saved["leaf_area"]["runs"]
+    # Duplicate a disjunct without changing the read condition.
+    read = next(row for row in saved["values"].values() if row["when"])
+    read["when"] *= 2
+    path.write_text(json.dumps(saved), encoding="utf-8")
+    changes = ask("diff", str(path))["changes"]
+    assert list(changes) == ["biogenic_co2", "leaf_area", "obsolete"]
+    assert changes["obsolete"] == ["gone old"]
+    assert changes["leaf_area"] == ["new runs"]
+    details = " ".join(changes["biogenic_co2"])
+    assert "step from 1 to 0" in details and "outputs new output.SUEWS.Fc" in details
+    assert "phase from first pass" in details and "runs: when from never" in details

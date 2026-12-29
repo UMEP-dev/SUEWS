@@ -25,6 +25,9 @@ deps config "$sample"
 deps source narp_emissivity_snow
 deps source 'anthropogenic_co2>biogenic_co2'
 deps drift
+deps export before.json
+# After editing the declarations, with the same Python environment
+deps diff before.json
 ```
 
 Use a unique dotted suffix for a value or output. Qualify ambiguous names
@@ -47,7 +50,12 @@ use leaves the effect unknown. Check the code even if both conditions agree.
 Outputs belong to the process. Its inputs need not change every output.
 `--next` adds one transfer. Beyond the first process every route is only
 possible. Check its quantity, delay in steps, pass and run-time gate.
-Unnarrowed outputs are unknown. A path gives one compatible witness.
+A field can name checked outputs with outputs=only(...) or NONE. Without
+a scope, even the first receipt lists candidates. A demand can coexist
+with a value printed by the same process. A path gives one compatible
+witness. Read arrival_step as the cumulative delay. A pass is one trip
+through the surface-temperature iteration. A reader whose phase has
+passed can take a saved result next step. Setup and run start never repeat.
 A cut search leaves absence unknown. Increase `--links 4`, `--steps 2` or
 `--limit 4000` (receipts and pairs of condition alternatives joined at
 transfers) as needed. Conditions cannot settle run-time gates.
@@ -58,6 +66,14 @@ uses and process runs separately. Inspect conditional changes too. These
 are declarations for the selected options, without checking admissibility.
 Config lists given but unread and read but omitted values by the declarations
 after schema conversion. Defaults can supply omissions.
+
+## Review a change
+
+Export the clean graph to a new file outside the source tree, then diff
+that file against the working graph. Read new, gone and changed entries
+by process, including step, phase, run-time gates and output scope.
+The comparison uses the current schema to test condition equivalence.
+It compares declarations. Use drift separately for source changes.
 
 ## Check a dependency
 

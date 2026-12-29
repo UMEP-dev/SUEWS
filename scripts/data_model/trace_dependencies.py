@@ -40,6 +40,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "docs"))
 from rulebook_field_coverage import read_when_text
 
 from scripts.data_model.check_against_source import drift, link_source, value_source
+from scripts.data_model.graph_changes import graph_file
 
 
 def when(condition):
@@ -78,6 +79,8 @@ def edge_info(edge):
         "when": when(edge.condition),
         "declared": edge.declared,
     }
+    if edge.kind == "value" and edge.target in PROCESSES:
+        info["outputs"] = edge.outputs if edge.narrowed else "unknown"
     if link := edge.transfer:
         info.update(
             quantity=link.quantities,
@@ -95,7 +98,13 @@ def receipt(route):
         "process": route.process,
         "when": when(route.condition),
         "via": [e.target for e in route.path if not e.transfer],
-        "transfers": [edge_info(e) for e in route.path if e.transfer],
+        "transfers": [
+            dict(edge_info(e), arrival_step=t[0])
+            for e, t in zip(
+                (e for e in route.path if e.transfer), route.timing, strict=True
+            )
+        ],
+        "candidate_outputs": route.outputs if route.unnarrowed else (),
         "delay_steps": route.delay_steps,
         "outputs": "unknown" if route.unnarrowed else route.outputs,
     }
@@ -340,7 +349,7 @@ def render(item, indent=""):
                     else "unknown"
                 )
                 yield f"{indent}{key}: {value if value is not None else missing}"
-            elif key == "outputs" and len(value) > 12:
+            elif key in {"candidate_outputs", "outputs"} and len(value) > 12:
                 yield f"{indent}{key} ({len(value)}): {', '.join(value[:12])} ... (all in --json)"
             else:
                 yield indent + str(key)
@@ -369,15 +378,18 @@ def answer(args):
         )
     if args.command == "switch":
         return switch(graph, args.name, args.before, args.after)
-    if args.command == "source":
-        return (
+    if args.command in {"diff", "export"}:
+        result = graph_file(graph, args.command, args.name, when)
+    elif args.command == "source":
+        result = (
             link_source(graph, args.name, edge_info)
             if ">" in args.name
             else value_source(graph, value(graph, args.name))
         )
-    return {"config": config, "output": writer, "process": process}[args.command](
-        graph, args.name
-    )
+    else:
+        query = {"config": config, "output": writer, "process": process}[args.command]
+        result = query(graph, args.name)
+    return result
 
 
 def main(argv=None):
@@ -393,10 +405,14 @@ def main(argv=None):
         "config",
         "source",
         "drift",
+        "export",
+        "diff",
     ):
         command = commands.add_parser(name)
         command.add_argument("--json", action="store_true")
-        if name == "path":
+        if name in {"export", "diff"}:
+            command.add_argument("name", metavar="FILE")
+        elif name == "path":
             command.add_argument("start")
             command.add_argument("end")
             command.add_argument("--links", type=int, default=4)

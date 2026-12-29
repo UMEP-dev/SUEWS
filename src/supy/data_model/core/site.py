@@ -93,6 +93,7 @@ from .timezone_enum import TimezoneOffset
 from . import links_outputs as o
 from .links_vegetation import leaf_changes
 from .expectation import Expect
+from .rule import Rule
 from .provides_to import NONE, demanded_for, goes_into, nothing, only, replacing
 from .read_when import (
     EHC_SURFACE_COUPLING,
@@ -6439,6 +6440,74 @@ class SiteProperties(DataModelBase):
         ),
     )
     _json_schema_closed: ClassVar[bool] = True
+
+    # What must hold, for the check in ``validation.rule_check``. ``expects`` below
+    # states the same for the older checks, until those ask this one.
+    rules: ClassVar[tuple[Rule, ...]] = (
+        Rule(
+            "z0m_in < zdm_in",
+            message="z0m_in ({z0m_in} m) is usually smaller than zdm_in ({zdm_in} m). "
+            "Check that the two were not swapped.",
+            gives="doubt",
+            source="Grimmond and Oke (1999), doi:10.1175/1520-0450"
+            "(1999)038<1262:APOUAD>2.0.CO;2, Fig. 1a: over buildings and trees the "
+            "roughness length stays below half of the displacement height",
+        ),
+        Rule(
+            "z > forcing_height_limit",
+            message="z ({z} m) is too low: with these roughness values the model needs "
+            "forcing data from above {forcing_height_limit} m (zdm_in plus z0m_in). "
+            "Correct z, zdm_in or z0m_in.",
+            gives="cannot run",
+            source="suews_phys_resist.f95 and suews_phys_atmmoiststab.f95: the run "
+            "stops where the logarithm of (z - zdm) / z0m is below 0.001",
+        ),
+        Rule(
+            "z > computed_forcing_height",
+            message="z ({z} m) is too low: with the roughness worked out from the "
+            "buildings and trees the model needs forcing data from above "
+            "{computed_forcing_height} m. Correct z or the building and tree heights.",
+            gives="cannot run",
+            source="suews_phys_resist.f95 and suews_phys_atmmoiststab.f95: the run "
+            "stops where the logarithm of (z - zdm) / z0m is below 0.001",
+        ),
+        Rule(
+            "smallest_roughness_length >= 1e-300",
+            message="The macdonald method gives a roughness length of zero for this "
+            "site, which the model cannot use. Choose another "
+            "roughness_length_momentum, or correct the land cover and the heights.",
+            gives="cannot run",
+            source="suews_phys_resist.f95: the run divides by the roughness length",
+        ),
+        Rule(
+            "z > canopy_height",
+            message="z ({z} m) is too low: forcing data must come from above the "
+            "buildings and trees, here {canopy_height} m high on average. Correct z or "
+            "the heights.",
+            gives="cannot run",
+            source="suews_phys_rslprof.f95: the run stops at or below this height",
+        ),
+        *(
+            Rule(
+                f"z >= usual_height.above_{buildings}.lowest",
+                message=f"z ({{z}} m) is low for buildings of this height: forcing data "
+                f"usually come from {{usual_height.above_{buildings}.lowest}} m or "
+                "higher, where the wind no longer follows single buildings. Check z and "
+                "the building height.",
+                gives="doubt",
+                source="practice in SUEWS, 1.5 to 2 building heights; no paper on record",
+            )
+            for buildings, _ in _BUILDING_HEIGHTS
+        ),
+        Rule(
+            "z <= usual_height.above_mean.highest",
+            message="z ({z} m) is high for buildings of this height: forcing data usually "
+            "come from {usual_height.above_mean.highest} m or lower. Check z and the "
+            "building height.",
+            gives="doubt",
+            source="practice in SUEWS, 5 building heights; no paper on record",
+        ),
+    )
 
     expects: ClassVar[tuple[Expect, ...]] = (
         Expect(".z0m_in", "<", ".zdm_in", check="roughness_length_order"),

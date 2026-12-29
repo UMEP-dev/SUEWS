@@ -1,0 +1,380 @@
+"""Check a configuration by what the data model states, and tell the user.
+
+The parameters, the calculations and the rules (``core.rule``) are one graph. For
+a configuration this module gives
+
+- one of three outcomes: ``cannot run``, ``runs with doubts``, ``no problem found``;
+- every finding at once, each with what to do about it;
+- the rules that could not be checked, and which value has to be put right first.
+
+A rule is judged where the run uses every value in it. A rule that fails holds
+back no other rule: only a value that is itself missing or unusable does.
+
+It covers the parameters that have rules, and those that such a rule needs. At
+present these are the forcing height and the roughness lengths of a site. The
+other checks do not call it. To try it on a file::
+
+    python -m supy.data_model.validation.rule_check my_config.yml
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
+from functools import cache
+from pathlib import Path
+import sys
+from typing import TYPE_CHECKING, Any, Literal
+
+import yaml
+
+from ..core.physics_written import WRITTEN_FORMS, describe_options, option_text
+from .catalogue.graph_findings import _of_field
+from .expectations import _needed, _rests_on, _UsableValues
+from .field_verdicts import judge_fields
+from .normalise import normalise_config
+from .read_conditions import (
+    ALWAYS,
+    NEVER,
+    Condition,
+    ReadConditionError,
+    _and,
+    _atom_holds,
+    _parse_path,
+    _positions,
+    compile_activation_graph,
+)
+from .value_uses import _at, _label
+
+if TYPE_CHECKING:
+    from ..core.rule import Rule
+    from .field_verdicts import FieldVerdict
+    from .read_conditions import ActivationGraph, Atom
+
+__all__ = [
+    "BoundRule",
+    "Finding",
+    "NotChecked",
+    "Report",
+    "check_config",
+    "compile_rules",
+]
+
+_PHYSICS = "model.physics."
+#: How many places in the file a finding lists. A calculated height rests on a dozen.
+_SHOWN = 4
+_BOUNDS = {"ge": "at least", "gt": "above", "le": "at most", "lt": "below"}
+
+
+# --- the rules in the graph ----------------------------------------------
+
+
+@dataclass(frozen=True)
+class BoundRule:
+    """A rule at one place of the schema, list indices still ``*``.
+
+    ``reads`` holds the address of each value that the condition names, and
+    ``condition`` when a run uses all of them.
+    """
+
+    owner: str
+    stated: Rule
+    reads: Mapping[str, str]
+    condition: Condition
+
+
+def _address(graph: ActivationGraph, owner: str, name: str, where: str) -> str:
+    """Return the field, or else the calculated value, that *name* stands for."""
+    path, result = f"{owner}.{name}", f"{owner}@{name}"
+    if path in graph.value_fields and result in graph.uses:
+        raise ReadConditionError(f"{where}: {name!r} is a field and a calculated value")
+    if f"{path}@configured" in graph.uses:
+        raise ReadConditionError(f"{where}: {name!r} may be worked out where left out")
+    if path in graph.value_fields:
+        return path
+    if result in graph.uses:
+        return result
+    raise ReadConditionError(f"{where}: there is no value {name!r}")
+
+
+@cache
+def compile_rules() -> tuple[BoundRule, ...]:
+    """Return every rule of the data model, bound to the values that it names.
+
+    Raises
+    ------
+    ReadConditionError
+        For a name that is no value of the class, and for a rule that no run can
+        ever use.
+    """
+    graph = compile_activation_graph()
+    found = []
+    for owner, cls in {path: cls for path, cls, *_ in _positions(graph.root)}.items():
+        for stated in _rules_of(cls):
+            where = f"{owner}: rule {stated.condition!r}"
+            reads = {
+                name: _address(graph, owner, name, where)
+                for name in stated.comparison.names
+            }
+            condition = ALWAYS
+            for address in reads.values():
+                condition = _and(condition, _needed(graph, address))
+            if condition == NEVER:
+                raise ReadConditionError(f"{where}: no run uses all of its values")
+            found.append(BoundRule(owner, stated, reads, condition))
+    return tuple(found)
+
+
+def _rules_of(cls: type) -> Iterator[Rule]:
+    """Yield the rules of *cls*, those of its base classes first."""
+    for base in reversed(cls.__mro__):
+        yield from vars(base).get("rules", ())
+
+
+# --- what the user gets --------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Finding:
+    """One thing to tell the user.
+
+    ``gives`` is ``cannot run`` or ``doubt``, ``paths`` holds the places in the
+    file to look at, and ``rule`` the condition that is not met; it is None where
+    a value by itself is missing or cannot be used.
+    """
+
+    gives: Literal["cannot run", "doubt"]
+    paths: tuple[str, ...]
+    message: str
+    rule: str | None = None
+
+
+@dataclass(frozen=True)
+class NotChecked:
+    """A rule that could not be judged, and the values that stand in its way."""
+
+    rule: str
+    needs: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Report:
+    """What the check gives for one configuration."""
+
+    findings: tuple[Finding, ...]
+    not_checked: tuple[NotChecked, ...] = ()
+    checked: tuple[str, ...] = ()
+
+    @property
+    def outcome(self) -> Literal["cannot run", "runs with doubts", "no problem found"]:
+        """The outcome as a whole."""
+        if any(found.gives == "cannot run" for found in self.findings):
+            return "cannot run"
+        return "runs with doubts" if self.findings else "no problem found"
+
+    def __str__(self) -> str:
+        """Return the report as the user reads it."""
+        stops = [f for f in self.findings if f.gives == "cannot run"]
+        doubts = [f for f in self.findings if f.gives == "doubt"]
+        lines = [
+            {
+                "cannot run": "This configuration cannot be used yet.",
+                "runs with doubts": "This configuration can run. Please check the "
+                "values below first.",
+                "no problem found": "No problem found.",
+            }[self.outcome]
+        ]
+        for title, group in (("To correct", stops), ("To check", doubts)):
+            if group:
+                lines += ["", f"{title}:"]
+            for number, found in enumerate(group, start=1):
+                lines.append(f"  {number}. {found.message}")
+                shown, others = found.paths[:_SHOWN], len(found.paths) - _SHOWN
+                more = f" and {others} more" if others > 0 else ""
+                lines.append(f"     In the file: {', '.join(shown)}{more}")
+        if self.not_checked:
+            lines += ["", "Not checked yet, because a value is missing or unusable:"]
+            lines += [
+                f"  - {n.rule}   (needs {', '.join(n.needs)})" for n in self.not_checked
+            ]
+        lines += [
+            "",
+            f"This check covers {', '.join(self.checked)} only.",
+        ]
+        return "\n".join(lines)
+
+
+# --- judging -------------------------------------------------------------
+
+
+def check_config(document: Mapping[str, Any]) -> Report:
+    """Check a configuration as it stands in its YAML file.
+
+    Parameters
+    ----------
+    document : mapping
+        The content of the file, at the current schema version.
+
+    Returns
+    -------
+    Report
+        The findings, and the rules that could not be judged.
+    """
+    graph, rules = compile_activation_graph(), compile_rules()
+    values = _UsableValues(normalise_config(document).data, graph=graph)
+    findings: list[Finding] = []
+    not_checked: list[NotChecked] = []
+
+    # First each value by itself, so that the rules leave out what cannot be used.
+    patterns = _fields_of(graph, rules)
+    faults = judge_fields(values, patterns)
+    findings += [_of_value(values, f) for f in faults if f.state != "held"]
+    reported = {path for found in findings for path in found.paths}
+
+    holding_back: dict[str, None] = {}
+    for rule in rules:
+        places = list(values.places(rule.owner))
+        if not places:  # Nothing was judged, so nothing can be said to be in order.
+            holding_back[rule.owner.partition(".*")[0]] = None
+        for indices in places:
+            judged = _judge(values, rule, indices)
+            if isinstance(judged, Finding):
+                findings.append(judged)
+            elif judged is not None:
+                not_checked.append(judged)
+                holding_back.update(dict.fromkeys(judged.needs))
+    # What holds a rule back is always a finding: "no problem found" would be wrong.
+    for path in holding_back:
+        if path not in reported:
+            message = f"{path.rpartition('.')[2]} is missing or cannot be used."
+            findings.append(Finding("cannot run", (path,), message))
+    checked = dict.fromkeys(a for r in rules for a in r.reads.values() if "@" not in a)
+    names = [path.rpartition(".")[2] for path in checked]
+    return Report(tuple(findings), tuple(not_checked), tuple(names))
+
+
+def _fields_of(graph: ActivationGraph, rules: tuple[BoundRule, ...]) -> tuple[str, ...]:
+    """Return every field that a rule rests on, or that decides where it applies."""
+    found: dict[str, None] = {}
+    for rule in rules:
+        sources = {p for way in rule.condition for atom in way for p in atom.paths}
+        for address in (*rule.reads.values(), *sorted(sources)):
+            found |= dict.fromkeys(sorted(_rests_on(graph, address)))
+    return tuple(path for path in found if path in graph.value_fields)
+
+
+def _judge(
+    values: _UsableValues, rule: BoundRule, indices: list[str]
+) -> Finding | NotChecked | None:
+    """Judge one rule at one place; None where it holds or does not apply."""
+
+    def at(address: str) -> str:
+        return _label(_at(address, indices).split("."))
+
+    applies, open_ = values._holds(rule.condition, _at(rule.owner, indices).split("."))
+    if applies is False:
+        return None
+    found = {name: values.outcome(at(a)) for name, a in rule.reads.items()}
+    if any(outcome.state == "off" for outcome in found.values()):
+        return None
+    needs = (*open_, *(path for o in found.values() for path in o.blocked_by))
+    if needs:
+        return NotChecked(rule.stated.condition, tuple(dict.fromkeys(needs)))
+    numbers = {name: outcome.value for name, outcome in found.items()}
+    if rule.stated.comparison.holds(numbers):
+        return None
+    fields = [at(a) for a in rule.reads.values() if "@" not in a]
+    for address in (a for a in rule.reads.values() if "@" in a):
+        fields += _made_from(values, at(address))
+    return Finding(
+        rule.stated.gives,
+        tuple(dict.fromkeys(fields)),
+        rule.stated.tell(numbers),
+        rule.stated.condition,
+    )
+
+
+def _made_from(values: _UsableValues, address: str) -> Iterator[str]:
+    """Yield the site values that a calculated value is made from in this run."""
+    for path in values.outcome(address).read:
+        if "@" in path:
+            yield from _made_from(values, path)
+        elif not path.startswith(_PHYSICS):
+            yield path
+
+
+def _of_value(values: _UsableValues, fault: FieldVerdict) -> Finding:
+    """Say what is wrong with one value: why it is needed and what it should be."""
+    node = values.graph.nodes[fault.pattern]
+    name = node.path.rpartition(".")[2]
+    info = node.owner.model_fields[node.name]
+    message = f"{name} is missing. {_why(values, node.presence_condition, fault)}"
+    if fault.pattern.startswith(_PHYSICS):
+        return Finding("cannot run", (fault.path,), _of_option(values, fault, message))
+    if fault.state != "missing":
+        message = f"{_of_field(values, fault)[1]}."
+    unit = (info.json_schema_extra or {}).get("unit")
+    limits = [
+        f"{word} {getattr(limit, key):g}"
+        for limit in info.metadata
+        for key, word in _BOUNDS.items()
+        if getattr(limit, key, None) is not None
+    ]
+    wanted = [f"in {unit}"] if unit else []
+    wanted += [" and ".join(limits)] if limits else []
+    message += f" What it is: {(info.description or name).rstrip('.')}"
+    message += f", {', '.join(wanted)}." if wanted else "."
+    return Finding("cannot run", (fault.path,), message)
+
+
+def _of_option(values: _UsableValues, fault: FieldVerdict, missing: str) -> str:
+    """Say that the choice of a method is missing or unknown, and list the choices."""
+    option = fault.pattern.removeprefix(_PHYSICS)
+    said = missing
+    if fault.state != "missing":
+        written = values._walk(_parse_path(fault.path)[0])
+        written = written.get("value") if isinstance(written, Mapping) else written
+        said = f"{option} is {written!r}, which is not one of its choices."
+    choices = (option_text(option, code) for code in WRITTEN_FORMS.get(option, ()))
+    listed = ", ".join(choices)
+    return f"{said} Choose from: {listed}." if listed else said
+
+
+def _why(values: _UsableValues, condition: Condition, fault: FieldVerdict) -> str:
+    """Say which choice in the file makes the run need a value."""
+    segments = list(_parse_path(fault.path)[0])
+    for way in condition:
+        if way and all(_atom_holds(a, None, segments, values._look) for a in way):
+            said = " and ".join(_in_words(atom) for atom in way)
+            return f"It is needed because {said}."
+    return "Every run needs it."
+
+
+def _in_words(atom: Atom) -> str:
+    subject = " + ".join(path.rpartition("properties.")[2] for path in atom.paths)
+    if atom.op in {"gt", "lt"}:
+        return (
+            f"{subject} is {'above' if atom.op == 'gt' else 'below'} {atom.operand:g}"
+        )
+    option = atom.paths[0].removeprefix(_PHYSICS)
+    verb = "is" if atom.op == "in" else "is not"
+    if atom.boolean:
+        return f"{option} {verb} {' or '.join(str(v).lower() for v in atom.operand)}"
+    place, names = describe_options(option, atom.operand)
+    return f"{place} {verb} {' or '.join(names)}"
+
+
+def main(arguments: list[str]) -> int:
+    """Print the report for a file; return 1 where the file cannot be used."""
+    if len(arguments) != 1:
+        print("usage: python -m supy.data_model.validation.rule_check FILE")
+        return 2
+    report = check_config(
+        yaml.safe_load(Path(arguments[0]).read_text(encoding="utf-8"))
+    )
+    print(report)
+    return int(report.outcome == "cannot run")
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

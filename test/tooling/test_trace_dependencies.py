@@ -1,13 +1,22 @@
 """Exercise the dependency questions at the command boundary."""
 
+from copy import deepcopy
+from dataclasses import replace
 import json
 from pathlib import Path
 
 import pytest
+import yaml
 
+from scripts.data_model import trace_dependencies as deps
 from scripts.data_model.trace_dependencies import main, receipt
+from supy.data_model.core.provides_to import only
 from supy.data_model.validation.provisions import find_route
-from supy.data_model.validation.read_conditions import compile_activation_graph
+from supy.data_model.validation.read_conditions import (
+    Atom,
+    compile_activation_graph,
+    with_option,
+)
 
 pytestmark = [pytest.mark.tooling, pytest.mark.contract("C-TOOLING")]
 SAMPLE = str(
@@ -42,7 +51,7 @@ def test_exclusive_processes(ask):
 
 
 def test_search_cut_and_delay(ask):
-    args = ("path", "soil_moisture", "water_use.modelled")
+    args = ("path", "process:soil_moisture", "water_use.modelled")
     for limits in (
         ("--links", "0"),
         ("--steps", "0"),
@@ -108,7 +117,8 @@ def test_option_change(ask):
     assert "sites.*.properties.land_cover.grass.lai.gdd_base" in delta["uses"]["stop"]
     result = ask("value", "narp_emissivity_snow", "--option", "snow_use", "disabled")
     assert result["by the declarations"]["read"] == "never"
-    assert result["by the declarations"]["use"] == "unknown"
+    assert "not read and no declared use" in result["by the declarations"]["use"]
+    assert not result["direct"]
 
 
 def test_presence_is_not_a_use(ask):
@@ -154,3 +164,139 @@ def test_graph_export_and_diff(ask, tmp_path):
     details = " ".join(changes["biogenic_co2"])
     assert "step from 1 to 0" in details and "outputs new output.SUEWS.Fc" in details
     assert "phase from first pass" in details and "runs: when from never" in details
+
+
+def test_earliest_and_unreachable(ask):
+    for a, b in [("roughness", "sun_position"), ("daily_weather", "local_time")]:
+        assert ask("path", a, b, "--limit", "0")["status"] == "no declared route"
+    args = ("path", "bsoil.soilstore", "surface_temperature", "--links")
+    assert "--links" in ask(*args, "1")["unknown beyond limits, raise"]
+    answer = ask(*args, "2")
+    assert answer["route"]["delay_steps"] == 0
+    assert len(answer["route"]["transfers"]) == 2
+    paths = ask("path", "dectr.lai.lai_max", "SUEWS.T2")["possible ways"]
+    for name in (
+        "vegetation_state",
+        "surface_conductance",
+        "leaf_area.growth",
+        "lumps",
+    ):
+        assert any(row.startswith(f"step 0 {name} ->") for row in paths)
+    assert ask("path", "snow", "SUEWS.QE")["route"]["delay_steps"] == 0
+
+
+def test_candidate_and_retained_values(ask):
+    assert ask("path", "lenday_id", "SUEWS.T2")["status"] == "unknown"
+    candidate = ask("path", "input.forcing", "SUEWS.zL", "--links", "1")
+    assert candidate["status"] == "unknown (candidate output)"
+    assert candidate["route"]["outputs"] == "unknown"
+    checked = ask("path", "input.forcing", "debug.RAsnow")
+    assert "output.debug.RAsnow" in checked["route"]["outputs"]
+    assert ask("output", "Ts_Paved_dyohm")["starting_value_when"]
+
+
+def test_switch_detail(ask):
+    snow = ask("switch", "snow_use", "disabled", "enabled")
+    assert snow["reads"]["conditional"] and snow["uses"] != snow["reads"]
+    assert snow["links"]["start"] and snow["links"]["stop"]
+    assert ask("switch", "stebbs.enabled", "false", "true")["has to be given"]["start"][
+        "model.physics.stebbs.capacitance"
+    ]
+    assert (
+        ask("value", "stebbs.capacitance", "--option", "stebbs.enabled", "true")[
+            "by the declarations"
+        ]["has to be given"]
+        == "always"
+    )
+    assert (
+        ask("value", "snowalb", "--option", "snow_use", "disabled")[
+            "by the declarations"
+        ]["use"]
+        == "unknown"
+    )
+    assert ask("switch", "storage_heat", "ohm", "dyohm")["has to be given"]["stop"]
+
+
+def test_family():
+    atom = Atom(("choice",), "in", frozenset({2}))
+    assert with_option(((atom,),), "choice", [1, 2]) == ((),)
+
+
+def test_names(ask, capsys):
+    assert "soil_moisture" in ask("process")["processes"]
+    with pytest.raises(SystemExit):
+        main(["path", "soil_moisture", "water_use.modelled"])
+    error = capsys.readouterr().err
+    assert "process:soil_moisture" in error and "model.physics.soil_moisture" in error
+    assert ask("value", "walls.emis") == ask("value", "walls.*.emis")
+
+
+def test_sites_and_lists(ask, monkeypatch):
+    data, _ = deps.load_config(SAMPLE)
+    first = data["sites"][0]
+    data["sites"].append(deepcopy(first))
+    second = data["sites"][1]
+    paved = second["properties"]["land_cover"]["paved"]
+    paved["sfr"] = 0
+    paved["alb"] = {"ref": "only"}
+    monkeypatch.setattr(deps, "load_config", lambda _: (data, deps.source_view(data)))
+    sites = ask("value", "paved.alb", "--config", SAMPLE)["by the declarations"]
+    a, b = sites.values()
+    assert a["given"] and not b["given"]
+    assert "input.configuration" not in a["active_targets"]
+    assert a["active_targets"] != b["active_targets"]
+    layers = second["properties"]["vertical_layers"]
+    for empty in ([], None, {}):
+        layers["walls"] = empty
+        walls = ask("value", "walls.emis", "--config", SAMPLE)["by the declarations"]
+        assert "sites[0].properties.vertical_layers.walls[1].emis" in walls
+        assert not walls["sites[1].properties.vertical_layers.walls"]["given"]
+    first["properties"]["land_cover"]["paved"]["alb"] = None
+    assert (
+        "sites[0].properties.land_cover.paved.alb"
+        in ask("config", SAMPLE)["read_not_given"]
+    )
+    paved["alb"] = None
+    data["model"]["physics"]["net_radiation"] = "unrecognised"
+    monkeypatch.setattr(deps, "source_view", lambda doc: doc)
+    assert ask("config", SAMPLE)["unknown"]
+
+
+def test_narrowed_receipt_beats_candidate():
+    graph = replace(compile_activation_graph())
+    source, target = "input.forcing", "output.SUEWS.zL"
+    edge = next(
+        e
+        for e in graph.provides_to(source)
+        if e.transfer and target in e.outputs and e.transfer.outputs.patterns is None
+    )
+    checked = replace(
+        edge,
+        transfer=replace(edge.transfer, outputs=only("SUEWS.zL")),
+        outputs=(target,),
+    )
+    graph.provisions = replace(
+        graph.provisions, edges=(edge, checked, *graph.comes_from(target))
+    )
+    route, cut = find_route(graph, source, target, max_links=1)
+    assert not cut and route.path == (checked,)
+
+
+@pytest.mark.parametrize("missing", ["sites", "vertical_layers", "roofs"])
+def test_omitted_container(ask, tmp_path, missing):
+    data = yaml.safe_load(Path(SAMPLE).read_text(encoding="utf-8"))
+    props = data["sites"][0]["properties"]
+    data["model"]["physics"]["net_radiation"] = {"spartacus": {"ldown": "air"}}
+    holder = {
+        "sites": data,
+        "vertical_layers": props,
+        "roofs": props["vertical_layers"],
+    }[missing]
+    del holder[missing]
+    file = tmp_path / "omitted.yml"
+    file.write_text(yaml.safe_dump(data), encoding="utf-8")
+    answer = ask("value", "roofs.alb", "--config", str(file))
+    (place,) = answer["by the declarations"]
+    assert place.endswith(missing)
+    assert answer["by the declarations"][place]["read"] is True
+    assert place in ask("config", str(file))["read_not_given"]

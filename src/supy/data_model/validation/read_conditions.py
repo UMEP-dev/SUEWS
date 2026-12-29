@@ -51,6 +51,8 @@ __all__ = [
     "absent_fields_code",
     "compile_activation_graph",
     "compile_class",
+    "condition_at",
+    "with_option",
 ]
 
 _VALUE_OPS = ("in", "not_in")
@@ -103,6 +105,30 @@ Conjunction = tuple[Atom, ...]
 Condition = tuple[Conjunction, ...]
 ALWAYS: Condition = ((),)
 NEVER: Condition = ()
+
+
+def _or(ways: Iterable[tuple]) -> Condition:
+    """Join ways, without those that ask for more than another one."""
+    distinct = {frozenset(way): way for way in ways}
+    return tuple(
+        way for tests, way in distinct.items() if not any(o < tests for o in distinct)
+    )
+
+
+def with_option(condition: Condition, path: str, codes: Iterable[int]) -> Condition:
+    """Remaining alternatives for a named physics scheme or setting."""
+    codes = tuple(codes)
+    return _or(
+        tuple(a for a in way if a.paths != (path,))
+        for way in condition
+        if any(all(c in _choices(a) for a in way if a.paths == (path,)) for c in codes)
+    )
+
+
+def condition_at(condition: Condition, view: Any, place: str) -> bool | None:
+    """Evaluate a receipt condition at the indices of a concrete field."""
+    segments, _ = _parse_path(place)
+    return _evaluate(condition, view, list(segments))
 
 
 def _and(left: Condition, right: Condition) -> Condition:
@@ -635,6 +661,7 @@ class ActivationGraph:
     ) -> Iterator[Route]:
         """Yield direct receipts first, then possible routes within both limits.
 
+        A process start includes its own outputs at step zero.
         A receipt with no direct outputs may still lead to later outputs.
         Timing contains the cumulative step, pass and run-time restriction
         at each transfer. An unnarrowed receipt lists candidate outputs.
@@ -742,13 +769,11 @@ class ActivationGraph:
         boolean switch written as ``1`` (which the model and the bridge accept
         as on) is not a boolean here, so a condition on it answers None.
         """
-        segments, pattern = _parse_path(path)
-        return _evaluate(self.nodes[pattern].condition, config, list(segments))
+        return condition_at(self.nodes[pattern_of(path)].condition, config, path)
 
     def is_authored_required(self, config: Any, path: str) -> bool | None:
         """Return whether the schema requires this field in authored input."""
-        segments, pattern = _parse_path(path)
-        return _evaluate(self.nodes[pattern].authored_condition, config, list(segments))
+        return condition_at(self.nodes[pattern_of(path)].authored_condition, config, path)
 
     def ways(self, path: str, *, apart_from: Collection[str] = ()) -> Condition:
         """Return the ways in which the field at *path* can be needed.

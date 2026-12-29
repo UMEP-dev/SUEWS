@@ -6,12 +6,16 @@ import json
 import pytest
 
 from scripts.data_model.check_against_source import (
+    hits,
+    matcher,
+    value_source,
+)
+from scripts.data_model.drift import (
     ROOT,
     drift,
     evidence,
     locate,
     routines,
-    value_source,
 )
 from scripts.data_model.trace_dependencies import field, main, value
 from supy.data_model.validation.read_conditions import compile_activation_graph
@@ -98,12 +102,48 @@ def test_statement_drift(tmp_path, fault, carbon_link):
     ledger.parent.mkdir()
     ledger.write_text(json.dumps({key: entry}), encoding="utf-8")
     copied.write_text(source, encoding="utf-8")
-    assert not drift([path], tmp_path)["links"]
+    assert not drift([path], tmp_path)["statements"]
     replacement = statement + " + 1" if fault == "edit" else ""
     changed = source.replace(statement, replacement)
     if fault == "move":
         changed += f"\nSUBROUTINE elsewhere\n{statement}\nEND SUBROUTINE elsewhere\n"
     copied.write_text(changed, encoding="utf-8")
     report = drift([path], tmp_path)
-    assert report["links"][key][0]["statement"] == statement
+    assert report["statements"][0]["statement"] == statement
     assert report["warning"] == "changed or missing statements"
+
+
+def test_names_in_code_only():
+    rows = enumerate(
+        [
+            "! foo",
+            "call x ! foo",
+            "x // foo",
+            "x # foo",
+            "SUBROUTINE work( &",
+            " foo)",
+            "a=foo_surf",
+            "x=foo",
+        ],
+        1,
+    )
+    assert hits(rows, matcher(["foo"])) == ["7 a=foo_surf", "8 x=foo"]
+
+
+def test_count_and_continuation_on_writer(tmp_path):
+    file = tmp_path / "sample.f95"
+    statement = "a = b &\n+ c"
+    file.write_text(
+        f"SUBROUTINE work\n{statement}\na = b &\n+ d\nEND SUBROUTINE work\n",
+        encoding="utf-8",
+    )
+    row = {"path": file.name, "routine": "work", "statement": statement, "times": 2}
+    ledger = tmp_path / "dev-ref/process-links.json"
+    ledger.parent.mkdir()
+    entry = {"written_at": [row], "read_at": []}
+    ledger.write_text(json.dumps(dict.fromkeys(["a", "b"], entry)), encoding="utf-8")
+    for path in (str(file), "./sample.f95"):
+        (warning,) = drift([path], tmp_path)["statements"]
+        assert warning["lines"] == [2] and warning["nearest"] == "5 + d"
+        assert len(warning["links"]) == 2
+    assert drift(["bad"], tmp_path)["warning"] == "not covered"

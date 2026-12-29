@@ -1,119 +1,19 @@
-"""Locate declared names and stored statements. Leave the judgement to the reader."""
+"""Find declared names without judging conditions."""
 
-import ast
-from collections import defaultdict
+from collections.abc import Callable, Iterable
+from difflib import get_close_matches
 from functools import cache
 import inspect
-import json
 from pathlib import Path
 import re
 
+from scripts.data_model.drift import HEADER, ROOT, checked, evidence, lines, routines
 from supy.data_model.core.field_names import known_spellings
 from supy.data_model.validation.provisions import PROCESSES
-
-ROOT = Path(__file__).resolve().parents[2]
-HEADER = re.compile(
-    r"^\s*(?:(?:pure|elemental|recursive|real(?:\([^)]*\))?|integer|logical|"
-    r"pub(?:\(crate\))?|async|unsafe|const|double precision)\s+)*"
-    r"(subroutine|function|def|fn|class|module\s+procedure|module)\s+(\w+)",
-    re.I,
-)
-END = re.compile(r"^\s*end\s*(subroutine|function|module)\b", re.I)
+from supy.data_model.validation.read_conditions import ActivationGraph
 
 
-def evidence(root):
-    """Load the statements indexed by transfer address."""
-    return json.loads((root / "dev-ref/process-links.json").read_text(encoding="utf-8"))
-
-
-def lines(file):
-    """Read physical lines without their line endings."""
-    return file.read_text(encoding="utf-8").splitlines()
-
-
-def routines(file):
-    """Index likely routine boundaries, retaining physical line numbers."""
-    blocks = defaultdict(list)
-    name = "<module>"
-    if file.suffix == ".py":
-        source = lines(file)
-        numbered = [(i, line.strip()) for i, line in enumerate(source, 1)]
-        for node in ast.walk(ast.parse("\n".join(source))):
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                blocks[node.name].append(numbered[node.lineno - 1 : node.end_lineno])
-        return blocks
-    margin = 0
-    kind = ""
-    for number, line in enumerate(lines(file), 1):
-        text = line.strip()
-        if match := HEADER.match(line):
-            kind, name = match[1].lower(), match[2]
-            if file.suffix != ".rs":
-                name = name.lower()
-            margin = len(line) - len(line.lstrip())
-            blocks[name].append([])
-        if not blocks[name]:
-            blocks[name].append([])
-        blocks[name][-1].append((number, text))
-        if END.match(line) or (kind == "fn" and line == " " * margin + "}"):
-            name = "<module>"
-    return blocks
-
-
-def locate(blocks, anchor):
-    """Match a complete sequence, ignoring only per-line surrounding space."""
-    wanted = anchor["statement"].splitlines()
-    symbol = anchor["routine"]
-    if Path(anchor["path"]).suffix not in {".rs", ".py"}:
-        symbol = symbol.lower()
-    for block in blocks.get(symbol, ()):
-        for i, (number, text) in enumerate(block):
-            if (
-                text == wanted[0]
-                and [s for _, s in block[i : i + len(wanted)]] == wanted
-            ):
-                yield number
-
-
-def checked(entries, root, files=()):
-    """Locate the saved statements in the selected files."""
-
-    @cache
-    def index(path):
-        try:
-            return routines(root / path)
-        except (OSError, UnicodeError, SyntaxError):
-            return {}
-
-    selected = set(files)
-    for key, entry in entries.items():
-        for side in ("written_at", "read_at"):
-            for anchor in entry[side]:
-                path = anchor["path"]
-                if not selected or path in selected:
-                    yield (
-                        key,
-                        side,
-                        dict(anchor, lines=list(locate(index(path), anchor))),
-                    )
-
-
-def drift(files=(), root=ROOT):
-    """Warn about missing statements without failing a command."""
-    warnings = defaultdict(list)
-    count = 0
-    for key, side, anchor in checked(evidence(root), root, files):
-        count += 1
-        if not anchor["lines"]:
-            warnings[key].append(dict(anchor, side=side))
-    return {
-        "checked": count,
-        "warning": "changed or missing statements" if warnings else "none",
-        "links": dict(warnings),
-    }
-
-
-def link_source(graph, name, describe, root=ROOT):
+def link_source(graph: ActivationGraph, name: str, describe: Callable, root: Path = ROOT) -> dict:
     """Show declarations alongside the evidence for each matching transfer."""
     entries = evidence(root)
     result = {}
@@ -132,34 +32,44 @@ def link_source(graph, name, describe, root=ROOT):
             entry = entries[key]
             row["evidence"] = dict(entry, read_at=[], written_at=[])
             for _, side, anchor in checked({key: entry}, root):
-                if not anchor["lines"]:
+                if "nearest" in anchor:
                     anchor["status"] = "changed or missing statement"
                 row["evidence"][side].append(anchor)
     if not result:
-        raise ValueError(f"unknown process link {name}")
+        choices = set(entries) | {
+            f"{e.source}>{e.target}" for e in graph.provisions.edges if e.transfer
+        }
+        raise ValueError(
+            f"unknown process link {name}, near {get_close_matches(name, sorted(choices), cutoff=0.2)}"
+        )
     return result
 
 
-def matcher(names):
+def matcher(names: Iterable[str]) -> re.Pattern:
     """Recognise known names inside longer component names."""
     # Also show fused forms and components with suffixes such as alb_surf.
     parts = ["_?".join(map(re.escape, s.split("_"))) for s in names]
     return re.compile(r"(?<![a-z0-9])(?:" + "|".join(parts) + r")(?![a-z0-9])", re.I)
 
 
-def hits(rows, pattern):
-    """Return numbered candidate lines, excluding whole-line comments."""
-    return [
-        f"{n} {text}"
-        for n, text in rows
-        if pattern.search(text) and not text.lstrip().startswith(("!", "#", "//"))
-    ]
+def hits(rows: Iterable[tuple[int, str]], pattern: re.Pattern) -> list[str]:
+    """Exclude routine signatures and comments, including trailing comments."""
+    found = []
+    header = False
+    for n, text in rows:
+        code = re.split(r"!|#|//", text, maxsplit=1)[0].strip()
+        if HEADER.match(code) or header:
+            header = code.endswith("&") or (("(" in code or header) and ")" not in code)
+        elif pattern.search(code) and not code.lower().startswith((
+            "end subroutine",
+            "end function",
+        )):
+            found.append(f"{n} {code}")
+    return found
 
 
 def _locations(graph, path, declaration):
-    points = {
-        point for r in declaration["direct"] for point in PROCESSES[r["process"]].at
-    }
+    points = {point for r in declaration["direct"] for point in PROCESSES[r["process"]].at}
     points.update(
         point
         for d in declaration["demands"]
@@ -189,19 +99,26 @@ def _matches(root, names, points, calculations, packed):
             symbol = symbol.lower()
         blocks = index(file).get(symbol, ()) if file.exists() else ()
         rows = [row for block in blocks for row in block]
-        matches = hits(rows, matcher(names.union(calculations.get(point, ()))))
+        aliases = names.union(calculations.get(point, ()))
+        exact = hits(
+            rows,
+            re.compile(r"\b(?:" + "|".join(map(re.escape, aliases)) + r")\b", re.I),
+        )
+        matches = hits(rows, matcher(aliases))
         places[point] = {
             "line": rows[0][0] if rows else None,
             "lines": matches,
             "array_candidates": hits(rows, packed) if packed else [],
-            "status": "found in the declared routine, condition to be read by you"
+            "status": "name found in the declared routine, condition to be read by you"
+            if exact
+            else "similar name only"
             if matches
             else "unknown",
         }
     return places
 
 
-def value_source(graph, declaration, root=ROOT):
+def value_source(graph: ActivationGraph, declaration: dict, root: Path = ROOT) -> dict:
     """Collect name matches without inferring whether a gate holds."""
     declaration = declaration.copy()
     path = declaration["value"]

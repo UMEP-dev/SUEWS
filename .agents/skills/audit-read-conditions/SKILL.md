@@ -5,6 +5,9 @@ description: Check the read conditions declared on SUEWS schema fields (read_whe
 
 # Audit Read Conditions
 
+Use `trace-dependencies` to follow one field through processes to an output
+or to check the source statements recorded for a process link.
+
 A schema field is not always read: whether it is depends on model switches and
 sometimes on site data. The schema declares this (`read_when`; gh#2672). A
 declaration is a claim about the model source, and the source moves. This

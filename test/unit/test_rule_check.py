@@ -1091,3 +1091,52 @@ def test_rule_only_about_what_is_written_is_silent_where_it_is_left_out():
         report = check_config(example({_TO_SOIL: value}), rules)
         assert len(report.findings) == found, value
         assert "Not checked" not in str(report)
+
+
+@pytest.mark.parametrize(
+    ("condition", "fails", "passes"),
+    [
+        ("lat <= -23.5", -23.4, -23.5),
+        ("-23.5 >= lat", -23.4, -23.5),
+        ("lat is one of -30, 2", -2, -30),
+        ("lat + -0.5 * z <= -23.5", -3, -23.5),
+        ("each of lat, lng <= -23.5", -23.4, -23.5),
+    ],
+)
+def test_limit_may_be_below_zero(condition, fails, passes):
+    south = {"lng": -30, "z": 40}
+    rule = _trial(
+        condition, fails=[south | {"lat": fails}], passes=[south | {"lat": passes}]
+    )
+    assert try_examples(rule, rule_check.bind_rules([rule]))[0] == []
+
+
+def test_limit_below_zero_is_held_against_that_of_the_value():
+    (bound,) = rule_check.bind_rules([_trial("lat >= -90")])
+    assert rule_check.own_limits(bound) == "-90 to 90"
+
+
+_EHC = {"net_radiation": {"spartacus": {"ldown": "air"}}, "storage_heat": "ehc"}
+
+
+@pytest.mark.parametrize(
+    ("changed", "place"),
+    [
+        ({"conductance.g_max": True}, "conductance.g_max"),
+        (_EHC | {"vertical_layers.height": [0, True, 9]}, "vertical_layers.height"),
+        (
+            {"anthropogenic_emissions.heat.ahprof_24hr.holiday.3": False},
+            "anthropogenic_emissions.heat.ahprof_24hr.holiday",
+        ),
+    ],
+)
+def test_true_is_no_number(changed, place):
+    report = check_config(example(changed))
+    (found,) = [f for f in report.findings if f.paths == (f"{_SITE}.{place}",)]
+    assert found.gives == "cannot run"
+    assert " must be a number" in found.message
+
+
+@pytest.mark.parametrize("name", ["irrigation.daywat.monday", "snow.tau_cold_snow"])
+def test_true_is_let_pass_for_a_switch_and_where_nothing_reads_it(name):
+    assert check_config(example({name: True})).outcome == "no problem found"

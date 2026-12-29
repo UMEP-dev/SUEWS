@@ -77,6 +77,7 @@ from .value_uses import (
     _at,
     _atom_implies,
     _Compiler,
+    _holds_numbers,
     _is_blank,
     _label,
     _leaf_kind,
@@ -884,12 +885,69 @@ def _faults(values: _UsableValues) -> tuple[list[FieldVerdict], dict[str, str]]:
     Of a block that is missing there is one fault. The second result gives this block
     for each value that the run needs from it.
     """
+    said_yes = tuple(_yes_for_number(values))
+    for fault in said_yes:  # Before anything takes it for 1 or 0.
+        values.refuse(fault.path)
     judged = judge_fields(values)
+    named = {fault.path for fault in judged}
+    judged += tuple(  # The entries of a list are read past what is refused.
+        fault
+        for fault in said_yes
+        if fault.path not in named and _is_used(values, fault)
+    )
     in_blocks = {path: fault.path for fault in judged for path in fault.fields}
     left_out = [f for f in _left_out(values) if f.path not in in_blocks]
     for fault in left_out:  # The rules must not take the default instead.
         values.refuse(fault.path)
     return [f for f in (*left_out, *judged) if f.state != "held"], in_blocks
+
+
+@cache
+def _for_numbers() -> tuple[str, ...]:
+    """Return the fields that hold a number, or a list or profile of numbers.
+
+    Without the weekdays with irrigation, where true and 1 say the same.
+    """
+    nodes = compile_activation_graph().nodes
+    kept = {f"irrigation.daywat.{day}" for day in IRRIGATION_WEEKDAYS}
+    return tuple(
+        path
+        for path in compile_activation_graph().value_fields
+        if path.partition("properties.")[2] not in kept
+        and (
+            _kind(path) == "number"
+            or (
+                _kind(path) == "other"
+                and _holds_numbers(nodes[path].owner, nodes[path].name)
+            )
+        )
+    )
+
+
+def _is_used(values: _UsableValues, fault: FieldVerdict) -> bool:
+    """Return whether the run uses the field, or may use it."""
+    condition = values.graph.nodes[fault.pattern].condition
+    applies, _ = values._holds(condition, _parse_path(fault.path)[0])
+    return applies is not False
+
+
+def _yes_for_number(values: _UsableValues) -> Iterator[FieldVerdict]:
+    """Yield the values where true or false is written for a number.
+
+    Reading the file would make 1 or 0 of it, which nobody meant.
+    """
+
+    def says_so(entry: Any) -> bool:
+        if isinstance(entry, (Mapping, list, tuple)):
+            held = entry.values() if isinstance(entry, Mapping) else entry
+            return any(map(says_so, held))
+        return isinstance(entry, bool)
+
+    for pattern in _for_numbers():
+        for indices in values.places(pattern):
+            segments = _at(pattern, indices).split(".")
+            if says_so(values._walk(segments)):
+                yield FieldVerdict(_label(segments), pattern, "refused")
 
 
 def _left_out(values: _UsableValues) -> Iterator[FieldVerdict]:

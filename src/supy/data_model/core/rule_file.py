@@ -21,9 +21,10 @@ it cannot hold code, and whatever else stands in it is refused rather than passe
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 import hashlib
 import json
+import math
 from typing import TYPE_CHECKING, Any
 
 import yaml
@@ -86,6 +87,25 @@ def fingerprint(block: Mapping[str, Any]) -> str:
     return hashlib.sha256(_canonical(block).encode()).hexdigest()
 
 
+def _refuse_no_number(block: Mapping[str, Any]) -> None:
+    """Refuse infinity and "not a number", and say in which entry of which rule."""
+
+    def held(entry: Any) -> list[float]:
+        inside = entry.values() if isinstance(entry, Mapping) else entry
+        if isinstance(inside, float):
+            return [] if math.isfinite(inside) else [inside]
+        if isinstance(inside, str) or not isinstance(inside, Iterable):
+            return []
+        return [found for part in inside for found in held(part)]
+
+    for entry, value in block.items():
+        if found := held(value):
+            raise RuleFileError(
+                f"rule {block.get('name')!r}: {entry} has the value {found[0]}, which "
+                "no configuration can use; give an ordinary number"
+            )
+
+
 def read_blocks(text: str, where: str) -> list[dict[str, Any]]:
     """Return the blocks that a rule file holds.
 
@@ -107,6 +127,8 @@ def read_blocks(text: str, where: str) -> list[dict[str, Any]]:
         )  # A safe loader: plain data only.
         if not isinstance(blocks, list) or not all(isinstance(b, dict) for b in blocks):
             raise RuleFileError("a rule file is a list of blocks")
+        for block in blocks:
+            _refuse_no_number(block)
         _canonical({"all": blocks})
     except (yaml.YAMLError, TypeError, ValueError) as error:
         raise RuleFileError(f"{where}: {error}") from None
@@ -122,6 +144,10 @@ def rule_of(block: Mapping[str, Any], where: str) -> Rule:
         For an entry that is unknown, missing or of the wrong kind, and for a rule
         that ``Rule`` itself refuses.
     """
+    try:
+        _refuse_no_number(block)
+    except RuleFileError as error:
+        raise RuleFileError(f"{where}: {error}") from None
     where = f"{where}: rule {block.get('name')!r}"
     if unknown := sorted(set(block) - set(ENTRIES)):
         raise RuleFileError(f"{where} has the unknown entry {unknown[0]!r}")

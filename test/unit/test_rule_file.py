@@ -49,7 +49,8 @@ def test_a_block_comes_back_as_it_was_written():
         ("- &a {name: a}\n- *a", "references"),
         ("- name: !!python/object/apply:os.getcwd []", "constructor"),
         ("- passes: [{z: 2024-01-01}]", "not JSON serializable"),
-        ("- passes: [{z: .nan}]", "not JSON compliant"),
+        ("- {name: a, passes: [{z: .nan}]}", "rule 'a': passes has the value nan"),
+        ("- {name: a, fails: [{b: [1, -.inf]}]}", "rule 'a': fails has the value -inf"),
         ("- passes: [{off: 1}]", "put it in quotes"),
         ("- name: [", "x.yml"),
     ],
@@ -134,3 +135,8 @@ def test_a_yardstick_comes_back_as_it_was_written():
     block = _BLOCK | {"yardstick": [next(iter(rule_of(_BLOCK, "x.yml").names))]}
     (read,) = read_blocks(write_block(block), "x.yml")
     assert rule_of(read, "x.yml").yardstick == block["yardstick"]
+
+
+def test_example_with_infinity_is_refused_by_the_name_of_its_rule():
+    with pytest.raises(RuleFileError, match="'on_trial': fails has the value inf"):
+        rule_of(_BLOCK | {"fails": [{"z": float("inf")}]}, "x")

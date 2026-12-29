@@ -72,7 +72,7 @@ _COMBINE: Mapping[type, Callable[[float, float], float]] = MappingProxyType({
 
 
 class _EntryLast(ast.NodeTransformer):
-    """Read ``walls[i].alb`` as the entry ``i`` of a list ``walls.alb``."""
+    """Read ``walls[i].alb`` as the entry ``i`` of a list ``walls.alb``, and ``-1`` as one number."""
 
     def visit_Attribute(self, node: ast.Attribute) -> ast.expr:
         """Put the brackets behind the name that follows them."""
@@ -81,6 +81,13 @@ class _EntryLast(ast.NodeTransformer):
             inner = ast.Attribute(block.value, node.attr, node.ctx)
             return ast.Subscript(inner, block.slice, node.ctx)
         return ast.Attribute(block, node.attr, node.ctx)
+
+    def visit_UnaryOp(self, node: ast.UnaryOp) -> ast.expr:
+        """Read the sign of ``-23.5`` as part of the number."""
+        held = node.operand
+        if isinstance(node.op, ast.USub) and isinstance(held, ast.Constant):
+            return ast.Constant(-held.value)
+        return self.generic_visit(node)
 
 
 def _names(node: ast.AST) -> tuple[str, ...]:

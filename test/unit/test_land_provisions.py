@@ -147,10 +147,10 @@ TAKEN = {
     | _week("daywatper")
     | _at(WATERING, "h_maintain", "faut", "ie_start", "ie_end")
     | _at(PLACE, "lat"),
-    "water_routing": _at(PLACE, "pipecapacity", "runofftowater"),
+    "surface_water": _at(PLACE, "pipecapacity", "runofftowater"),
     "surface_water.facets": _facets("state", "soilstore"),
     "evaporation": _facets("state"),
-    "soil_moisture.exchange": _at(PLACE, "surfacearea"),
+    "soil_moisture": _at(PLACE, "surfacearea"),
     "soil_moisture.observed": _at(
         PLACE + "soil_observation.", "layer_depth", "layer_top"
     ),
@@ -160,30 +160,27 @@ TAKEN = {
         if name != "ref"
     },
     # Wind and roughness
-    "frontal_area_index": _at(PLACE, "surfacearea"),
-    "roughness_length_momentum": _at(PLACE, "z0m_in", "zdm_in"),
+    "roughness": _at(PLACE, "surfacearea", "z0m_in", "zdm_in"),
     "stability": _at(PLACE, "z"),
-    "aerodynamic_resistance": _at(PLACE, "z"),
-    "roughness_sublayer": _at(PLACE, "z", "z0m_in"),
-    "roughness_sublayer.canopy": _at(PLACE, "z", "surfacearea", "h_std", "n_buildings"),
+    "roughness_sublayer": _at(
+        PLACE, "z", "z0m_in", "surfacearea", "h_std", "n_buildings"
+    ),
     # Buildings
-    "stebbs.envelope.conduction": _at(PLACE, "temperature_air_annual_mean"),
-    "stebbs.envelope.convection": _at(PLACE, "z"),
-    "stebbs.services.hot_water": _at(
-        PLACE, "temperature_air_annual_mean", "temperature_air_month_mean_diffmax"
+    "stebbs": _at(
+        PLACE, "z", "temperature_air_annual_mean", "temperature_air_month_mean_diffmax"
     ),
 }
 
 #: Reader: the values without which it stops, in cases where nothing uses them.
 DEMANDED = {
-    "input.configuration": _at(PLACE + "soil_observation.", "soil_not_rocks"),
-    "input.site": LUMPS_RAIN
+    "input.configuration": _at(PLACE + "soil_observation.", "soil_not_rocks")
+    | LUMPS_RAIN
     | _at(SITE, "gridiv")
     | _at(PLACE, "surfacearea", "z0m_in", "zdm_in")
     | _days(HEAT, "baset_heating", "baset_cooling", "ahprof_24hr")
     | DENSITIES
-    | _days(HEAT, "qf0_beu", "popprof_24hr"),
-    "input.starting_values": _facets("state", "soilstore"),
+    | _days(HEAT, "qf0_beu", "popprof_24hr")
+    | _facets("state", "soilstore"),
 }
 
 #: Values that nothing takes in a run.

@@ -55,7 +55,8 @@ _FACET_WATER = _SHAPE | _facets("soil_store_capacity")
 #: Process: the settings and layer values that go into it.
 TAKEN = {
     # Python: before and after the run.
-    "input.time_settings": _under(CONTROL, "tstep", "start_time", "end_time"),
+    "local_time": _under(CONTROL, "tstep", "start_time", "end_time")
+    | _under(CONTROL, "forcing.timestamp_reference"),
     "input.forcing": _under(CONTROL, "forcing.file", "tstep"),
     "output_files": _under(
         OUTPUT,
@@ -68,15 +69,14 @@ TAKEN = {
         "timestamp_reference",
     )
     | _under(CONTROL, "forcing.timestamp_reference")
-    | _under(PHYSICS, "snow_use"),
-    "local_time": _under(CONTROL, "forcing.timestamp_reference"),
-    "diagnostics": _under(CONTROL, "diagnose", "diag_qs", "flag_test"),
+    | _under(PHYSICS, "snow_use")
+    | _under(CONTROL, "diagnose", "diag_qs", "flag_test"),
     # Radiation.
     "net_radiation": _under(PHYSICS, "net_radiation", "snow_use", "storage_heat"),
-    "net_radiation.shortwave_split": _under(
-        PHYSICS, "kdown_split_method", "sw_dn_direct_frac"
-    ),
     "net_radiation.spartacus": _under(
+        PHYSICS, "kdown_split_method", "sw_dn_direct_frac"
+    )
+    | _under(
         SPARTACUS,
         "air_ext_lw",
         "air_ext_sw",
@@ -102,7 +102,7 @@ TAKEN = {
     | _facet_states("tsfc"),
     # Storage heat.
     "storage_heat": _under(PHYSICS, "net_radiation", "snow_use", "ohm_inc_qf"),
-    "ohm_inc_qf": _under(PHYSICS, "emissions", "ohm_inc_qf"),
+    "storage_heat.ohm": _under(PHYSICS, "emissions", "ohm_inc_qf"),
     "storage_heat.ohm.dynamic": _materials(*MATERIALS, of=(*GROUND, "bldgs")),
     "surface_temperature": _materials("k", "rho_cp", of=(*GROUND, "bldgs")),
     "storage_heat.ehc": _under(PHYSICS, "ehc_surface_coupling")
@@ -129,16 +129,12 @@ TAKEN = {
     "anthropogenic_heat": _under(PHYSICS, "emissions"),
     "stability": _under(
         PHYSICS, "stability", "roughness_length_heat", "roughness_length_momentum"
-    ),
-    "roughness_length_momentum": _under(
-        PHYSICS, "roughness_length_momentum", "stability"
-    ),
+    )
+    | _under(PHYSICS, "stability", "snow_use", "storage_heat", "ehc_surface_coupling"),
+    "roughness": _under(PHYSICS, "roughness_length_momentum", "stability")
+    | _under(PHYSICS, "frontal_area_index"),
     "roughness_length_heat": _under(
         PHYSICS, "roughness_length_heat", "roughness_length_momentum", "stability"
-    ),
-    "frontal_area_index": _under(PHYSICS, "frontal_area_index"),
-    "aerodynamic_resistance": _under(
-        PHYSICS, "stability", "snow_use", "storage_heat", "ehc_surface_coupling"
     ),
     "roughness_sublayer": _under(PHYSICS, "roughness_sublayer", "stability"),
     "roughness_sublayer_level": _under(
@@ -146,7 +142,7 @@ TAKEN = {
     ),
     # Water and plants.
     "water_use": _under(PHYSICS, "water_use"),
-    "water_routing": _under(PHYSICS, "snow_use"),
+    "surface_water": _under(PHYSICS, "snow_use"),
     "evaporation": _under(PHYSICS, "evapmethod", "storage_heat", "ehc_surface_coupling")
     | _facets("state_limit", "wet_threshold"),
     "surface_water.facets": _FACET_WATER,
@@ -156,9 +152,9 @@ TAKEN = {
         PHYSICS, "surface_conductance", "soil_moisture", "roughness_sublayer_level"
     ),
     # STEBBS.
-    "stebbs.capacitance": _under(PHYSICS, "stebbs.enabled", "stebbs.capacitance"),
-    "stebbs.services.heating_cooling": _under(PHYSICS, "stebbs.setpoint"),
-    "stebbs.envelope.radiation": _under(LAYERS, "nlayer", "height"),
+    "stebbs": _under(PHYSICS, "stebbs.enabled", "stebbs.capacitance")
+    | _under(PHYSICS, "stebbs.setpoint")
+    | _under(LAYERS, "nlayer", "height"),
 }
 
 #: Values that no calculation takes, though a run stops without them.
@@ -309,11 +305,11 @@ def test_an_output_setting_without_its_class_declaration_is_reported(monkeypatch
 
 def test_one_removed_entry_among_several_is_noticed(changed):
     entries = VerticalLayers.model_fields["height"].json_schema_extra["provides_to"]
-    kept = [e for e in entries if e["process"] != "stebbs.envelope.radiation"]
+    kept = [e for e in entries if e["process"] != "stebbs"]
     assert len(kept) == len(entries) - 1
     graph = changed(VerticalLayers, "height", kept)
     assert graph.undeclared == compile_activation_graph().undeclared
-    assert _taken(graph)["stebbs.envelope.radiation"] == {LAYERS + "nlayer"}
+    assert _taken(graph)["stebbs"] == TAKEN["stebbs"] - {LAYERS + "height"}
 
 
 def test_a_wrong_condition_is_noticed(changed):
@@ -335,9 +331,9 @@ def test_a_wrong_condition_is_noticed(changed):
 
 def test_a_demand_that_can_never_hold_is_refused(changed):
     never_there = [
-        goes_into("net_radiation.shortwave_split"),
+        goes_into("net_radiation.spartacus"),
         demanded_for(
-            "net_radiation.shortwave_split",
+            "net_radiation.spartacus",
             when=read_when(is_in(NET_RADIATION, "observed")),
         ),
     ]

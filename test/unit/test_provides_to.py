@@ -236,7 +236,7 @@ def test_the_input_of_a_declared_calculation_is_not_declared_again(with_declarat
 def test_a_condition_cannot_ask_a_list_the_field_is_not_in(with_declaration):
     layer = read_when(gt("sites.*.initial_states.roofs.*.state", 0.0))
     with pytest.raises(ReadConditionError, match="list index the field does not share"):
-        with_declaration(SnowParams, "tau_cold_snow", [goes_into("snow.melt", layer)])
+        with_declaration(SnowParams, "tau_cold_snow", [goes_into("snow", layer)])
 
 
 def test_the_same_process_may_also_take_the_value_itself(with_declaration):

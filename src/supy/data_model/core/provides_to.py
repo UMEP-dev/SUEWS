@@ -12,12 +12,12 @@ Stored form (plain data in ``json_schema_extra``)::
 
 An entry is made with a helper below:
 
-``goes_into("snow.melt")``
+``goes_into("snow")``
     The value goes into a result of the process, whenever the process runs.
-``goes_into("snow.removal", when=read_when(gt(".sfr", 0.0)))``
+``goes_into("snow", when=read_when(gt(".sfr", 0.0)))``
     Only part of the process takes the value. ``when`` is written with the
     vocabulary of ``read_when`` and is added to the condition of the process.
-``demanded_for("input.starting_values", when=...)``
+``demanded_for("input.configuration", when=...)``
     The run stops without the value, although no process uses it there.
 ``nothing("why")``
     Nothing takes the value. It is the whole list: ``"provides_to": nothing(...)``.
@@ -77,14 +77,14 @@ what does not fit together:
   together. They ask about other switches only.
 
 An area is no reason for a process to run. It says which values matter, so it belongs
-on the fields: ``goes_into("snow.removal", when=...)``.
+on the fields: ``goes_into("snow", when=...)``.
 
 Names go from the general to the particular (``storage_heat.ohm``). A field names the
 most particular process that takes it. Some options also name processes in the
 documentation (``storage_heat``, ``energy_balance``, ...); those names stay valid. A
 name of two words must not look like a problem code of the validator
 (``validation.problem_codes``), which users see in reports: ``stebbs.ventilation``
-does, ``stebbs.services.ventilation`` does not. A test refuses such a name.
+does, ``storage_heat.ehc.implicit`` does not. A test refuses such a name.
 
 To add a process: is it a step that a modeller would name, and do some fields belong
 to it and to no other process here? A narrower condition alone is no reason for a new
@@ -162,10 +162,20 @@ def nothing(reason: str) -> list[dict[str, Any]]:
     return [{"nothing": reason}]
 
 
+# Keep the published labels of documented entries when their graph targets change.
+_PRINTED_NAMES = {
+    "stebbs": "stebbs.capacitance",
+    "roughness": "roughness_length_momentum",
+    "storage_heat.ohm": "ohm_inc_qf",
+}
+
+
 def documented_names(entries: Iterable[str | Mapping[str, Any]]) -> list[str]:
     """Return the names among *entries* that the documentation prints."""
     return [
-        entry if isinstance(entry, str) else entry["process"]
+        entry
+        if isinstance(entry, str)
+        else _PRINTED_NAMES.get(entry["process"], entry["process"])
         for entry in entries
         if isinstance(entry, str) or entry.get("documented")
     ]

@@ -324,24 +324,23 @@ class EmissionsMethod(Enum):
         "net_radiation.narp",
         "Radiation of the flat surfaces and of the snow on them (NARP)",
         at=("src/suews/src/suews_phys_narp.f95:NARP",),
-        feeds=("net_radiation", "snow.melt"),
+        feeds=("net_radiation", "snow"),
     ),
     Process(
         "net_radiation.spartacus",
-        "Radiation between buildings, trees and ground (SPARTACUS)",
-        at=("src/suews/src/suews_phys_spartacus.f95:SPARTACUS",),
-        feeds=("net_radiation", "storage_heat.ehc", "stebbs.envelope.radiation"),
-    ),
-    Process(
-        "net_radiation.shortwave_split",
-        "Splitting the incoming shortwave radiation into direct and diffuse",
+        "Shortwave splitting and radiation between buildings, trees and ground (SPARTACUS)",
         at=(
+            "src/suews/src/suews_phys_spartacus.f95:SPARTACUS",
             "src/suews/src/suews_ctrl_driver.f95:SUEWS_cal_Qn",
             "src/suews/src/suews_phys_spartacus.f95:split_shortwave_forcing",
             "src/suews/src/suews_phys_spartacus.f95:split_shortwave_perez",
             "src/suews/src/suews_phys_spartacus.f95:split_shortwave_reindl",
         ),
-        feeds=("net_radiation.spartacus",),
+        feeds=(
+            "net_radiation",
+            "storage_heat.ehc",
+            "stebbs",
+        ),
     ),
 )
 @starts(
@@ -355,9 +354,9 @@ class EmissionsMethod(Enum):
     LDOWN_ZENITH=["net_radiation.narp"],
     LDOWN_CLOUD_ZENITH=["net_radiation.narp"],
     LDOWN_AIR_ZENITH=["net_radiation.narp"],
-    LDOWN_SS_OBSERVED=["net_radiation.spartacus", "net_radiation.shortwave_split"],
-    LDOWN_SS_CLOUD=["net_radiation.spartacus", "net_radiation.shortwave_split"],
-    LDOWN_SS_AIR=["net_radiation.spartacus", "net_radiation.shortwave_split"],
+    LDOWN_SS_OBSERVED=["net_radiation.spartacus"],
+    LDOWN_SS_CLOUD=["net_radiation.spartacus"],
+    LDOWN_SS_AIR=["net_radiation.spartacus"],
 )
 class NetRadiationMethod(Enum):
     """
@@ -434,8 +433,11 @@ class KdownSplitMethod(Enum):
 @owns(
     Process(
         "storage_heat.ohm",
-        "Storage heat from the net radiation and its change (OHM)",
-        at=("src/suews/src/suews_phys_ohm.f95:OHM",),
+        "Storage heat from net radiation with optional anthropogenic heat (OHM)",
+        at=(
+            "src/suews/src/suews_phys_ohm.f95:OHM",
+            "src/suews/src/suews_ctrl_driver.f95:SUEWS_cal_Qs",
+        ),
         feeds=("storage_heat",),
     ),
     Process(
@@ -445,30 +447,21 @@ class KdownSplitMethod(Enum):
         feeds=("storage_heat.ohm",),
     ),
     Process(
-        "ohm_inc_qf",
-        "Whether the radiation that OHM takes includes the anthropogenic heat",
-        at=("src/suews/src/suews_ctrl_driver.f95:SUEWS_cal_Qs",),
-        feeds=("storage_heat.ohm",),
-    ),
-    Process(
         "storage_heat.ehc",
-        "Heat conduction through the layers of each surface (EHC)",
+        "Surface and building envelope layers and their heat conduction (EHC)",
         at=(
             "src/suews/src/suews_phys_ehc.f95:EHC",
             "src/suews/src/suews_ctrl_type.f95:SUEWS_cal_surf",
-        ),
-        feeds=("storage_heat", "net_radiation", *outputs("Ts")),
-    ),
-    Process(
-        "storage_heat.ehc.envelope_layers",
-        "Layers of the roofs, the walls and the building slab from the envelope",
-        at=(
             "src/supy/data_model/core/envelope_thermal_layers.py:_derive_facets",
             "src/supy/data_model/core/envelope_thermal_layers.py:_derive_slab",
             "src/supy/data_model/validation/rules/envelope_kernels.py:five_sublayers",
             "src/supy/data_model/validation/rules/envelope_kernels.py:building_slab",
         ),
-        feeds=("storage_heat.ehc",),
+        feeds=(
+            "storage_heat",
+            "net_radiation",
+            *outputs("Ts"),
+        ),
     ),
     Process(
         "surface_temperature",
@@ -495,19 +488,18 @@ class KdownSplitMethod(Enum):
 )
 @starts(
     OBSERVED=["surface_temperature"],
-    OHM_WITHOUT_QF=["storage_heat.ohm", "ohm_inc_qf"],
+    OHM_WITHOUT_QF=["storage_heat.ohm"],
     # No scheme stands behind these two: the driver refuses them (``SUEWS_cal_Qs``).
     ANOHM=[],
     ESTM=[],
     EHC=[
         "storage_heat.ehc",
-        "storage_heat.ehc.envelope_layers",
         "surface_temperature",
         "surface_water.facets",
     ],
     DyOHM=["storage_heat.ohm", "storage_heat.ohm.dynamic", "surface_temperature"],
     STEBBS=["storage_heat.ohm", "storage_heat.ohm.dynamic", "surface_temperature"],
-    DyOHM_BUILDING=["storage_heat.ohm", "storage_heat.ohm.dynamic", "ohm_inc_qf"],
+    DyOHM_BUILDING=["storage_heat.ohm", "storage_heat.ohm.dynamic"],
 )
 class StorageHeatMethod(Enum):
     """
@@ -791,23 +783,6 @@ class LAIMethod(Enum):
         return str(self.value)
 
 
-@owns(
-    Process(
-        "roughness_sublayer.canopy",
-        "Profiles that follow the height and the cover of the buildings and trees",
-        at=(
-            "src/suews/src/suews_phys_rslprof.f95:RSL_cal_prms",
-            "src/suews/src/suews_phys_rslprof.f95:setup_RSL_heights",
-        ),
-        feeds=("roughness_sublayer",),
-    ),
-)
-@starts(
-    MOST=[],
-    HF08=["roughness_sublayer.canopy"],
-    # Where enough buildings and trees stand; the fields say so.
-    VARIABLE=["roughness_sublayer.canopy"],
-)
 class RSLMethod(Enum):
     """
     Roughness Sublayer (RSL) method for calculating near-surface meteorological diagnostics (2m temperature, 2m humidity, 10m wind speed).
@@ -971,97 +946,44 @@ class SetpointMethod(Enum):
 
 
 @owns(
-    # MeltHeat resets the albedo after new snow; the function ages it.
     Process(
-        "snow.albedo",
-        "Ageing and renewal of the albedo of the snow",
+        "snow",
+        "Snow cover, heat and water balance, and snow removal",
         at=(
             "src/suews/src/suews_phys_snow.f95:update_snow_albedo",
             "src/suews/src/suews_phys_snow.f95:MeltHeat",
-        ),
-        feeds=("net_radiation.narp", *outputs("AlbSnow")),
-    ),
-    Process(
-        "snow.density",
-        "Settling of the snow, and its density after new snow",
-        at=(
             "src/suews/src/suews_phys_snow.f95:update_snow_dens",
-            "src/suews/src/suews_phys_snow.f95:MeltHeat",
             "src/suews/src/suews_phys_snow.f95:SnowCalc",
+            "src/suews/src/suews_phys_snow.f95:SnowDepletionCurve",
+            "src/suews/src/suews_phys_snow.f95:snow_removal",
+            "src/suews/src/suews_phys_ohm.f95:OHM",
         ),
-        feeds=("snow.water_balance", *outputs("DensSnow_Paved", "Sd_Paved")),
-    ),
-    Process(
-        "snow.melt",
-        "Melting and freezing, and the heat they take",
-        at=("src/suews/src/suews_phys_snow.f95:MeltHeat",),
-        feeds=(
-            "snow.water_balance",
-            "evaporation",
-            "energy_balance",
-            *outputs("QM", "QMFreeze", "QMRain", "MeltWater"),
-        ),
-    ),
-    Process(
-        "snow.water_balance",
-        "Snow and melt water on each surface",
-        at=("src/suews/src/suews_phys_snow.f95:SnowCalc",),
-        feeds=(
-            "snow.cover",
-            "snow.melt",
-            "snow.albedo",
-            "surface_water",
-            "water_routing",
-            *outputs("SWE", "SnowCh", "MeltWStore"),
-        ),
-    ),
-    Process(
-        "snow.cover",
-        "Part of each land surface that the melting snow still covers",
-        at=("src/suews/src/suews_phys_snow.f95:SnowDepletionCurve",),
         feeds=(
             "net_radiation.narp",
+            "evaporation",
+            "energy_balance",
+            "surface_water",
             "storage_heat.ohm",
-            "snow.melt",
-            "snow.water_balance",
             "surface_conductance",
+            "storage_heat",
+            *outputs(
+                "AlbSnow",
+                "DensSnow_Paved",
+                "Sd_Paved",
+                "QM",
+                "QMFreeze",
+                "QMRain",
+                "MeltWater",
+                "SWE",
+                "SnowCh",
+                "MeltWStore",
+                "SnowRPaved",
+                "SnowRBldgs",
+            ),
         ),
     ),
-    Process(
-        "snow.removal",
-        "Clearing the snow from roads and roofs",
-        at=(
-            "src/suews/src/suews_phys_snow.f95:snow_removal",
-            "src/suews/src/suews_phys_snow.f95:SnowCalc",
-        ),
-        feeds=("snow.water_balance", *outputs("SnowRPaved", "SnowRBldgs")),
-    ),
-    Process(
-        "storage_heat.ohm.snow",
-        "Storage heat of the snow, by the OHM equation",
-        at=("src/suews/src/suews_phys_ohm.f95:OHM",),
-        feeds=("storage_heat", "snow.melt"),
-    ),
-    Process(
-        "soil_moisture.exchange",
-        "Water that moves sideways between the soils of the surfaces",
-        at=("src/suews/src/suews_phys_waterdist.f95:SUEWS_cal_HorizontalSoilWater",),
-        feeds=("soil_moisture", *outputs("ROSoil")),
-    ),
 )
-@starts(
-    DISABLED=["soil_moisture.exchange"],
-    ENABLED=[
-        "snow.albedo",
-        "snow.density",
-        "snow.melt",
-        "snow.water_balance",
-        "snow.cover",
-        "snow.removal",
-        "storage_heat.ohm.snow",
-        "net_radiation.narp",
-    ],
-)
+@starts(DISABLED=[], ENABLED=["snow", "net_radiation.narp"])
 class SnowUse(Enum):
     """
     Controls snow process calculations (Järvi et al. 2014).
@@ -1202,6 +1124,7 @@ for enum_class in [
 # Storage heat methods that read ``ohm_inc_qf``. DyOHM and STEBBS use the net
 # radiation of each surface, which never includes the anthropogenic heat flux.
 OHM_INC_QF_STORAGE_HEAT = ("ohm", "dyohm_building")
+_OHM_WITH_QF_OPTION = read_when(is_in(STORAGE_HEAT, *OHM_INC_QF_STORAGE_HEAT))
 
 
 def _implicit_ehc_read_when() -> dict:
@@ -1247,145 +1170,44 @@ def classify_inactive_stebbs_switch(field_name: str, raw: Any) -> tuple[Inactive
     return ("placeholder", normalised) if ok else ("invalid", raw)
 
 
-#: The building model runs as a whole: its switch starts every process it owns.
-STEBBS_PROCESSES = (
+@owns(
     Process(
         "stebbs",
-        "Energy of a building and its rooms (STEBBS)",
+        "Building energy, indoor temperatures and services (STEBBS)",
         at=(
             "src/suews/src/suews_phys_stebbs.f95:stebbsonlinecouple",
             "src/suews/src/suews_phys_stebbs.f95:suewsstebbscouple",
             "src/suews/src/suews_phys_stebbs.f95:tstep",
-        ),
-        feeds=("storage_heat", "anthropogenic_heat", "net_radiation"),
-    ),
-    Process(
-        "stebbs.capacitance",
-        "Sharing the heat capacity of a wall or roof between its two sides",
-        at=(
             "src/suews/src/suews_phys_stebbs.f95:gen_building",
             "src/suews/src/suews_phys_stebbs.f95:calculate_x1",
-        ),
-        feeds=("stebbs.envelope.conduction",),
-    ),
-    Process(
-        "stebbs.envelope.geometry",
-        "Areas and volumes of the building",
-        at=("src/suews/src/suews_phys_stebbs.f95:gen_building",),
-        feeds=(
-            "stebbs.envelope.radiation",
-            "stebbs.envelope.conduction",
-            "stebbs.envelope.convection",
-            "stebbs.services.ventilation",
-            "stebbs",
-        ),
-    ),
-    Process(
-        "stebbs.envelope.radiation",
-        "Radiation on and between the walls, the roof and the windows",
-        at=(
-            "src/suews/src/suews_phys_stebbs.f95:tstep",
             "src/suews/src/suews_phys_stebbs.f95:windowInsolation",
             "src/suews/src/suews_phys_stebbs.f95:wallInsolation",
             "src/suews/src/suews_phys_stebbs.f95:lwoutdoorRadiativeHeatTransfer",
             "src/suews/src/suews_phys_stebbs.f95:find_layer",
-        ),
-        feeds=("stebbs",),
-    ),
-    Process(
-        "stebbs.envelope.conduction",
-        "Heat through the walls, the roof, the windows and the floor",
-        at=(
-            "src/suews/src/suews_phys_stebbs.f95:tstep",
             "src/suews/src/suews_phys_stebbs.f95:wallConduction",
             "src/suews/src/suews_phys_stebbs.f95:windowConduction",
-        ),
-        feeds=("stebbs",),
-    ),
-    Process(
-        "stebbs.envelope.convection",
-        "Heat between the surfaces of the building and the air",
-        at=(
-            "src/suews/src/suews_phys_stebbs.f95:tstep",
             "src/suews/src/suews_phys_stebbs.f95:ext_conv_coeff",
             "src/suews/src/suews_phys_stebbs.f95:int_conv_coeff",
             "src/suews/src/suews_phys_stebbs.f95:indoorConvectionHeatTransfer",
-        ),
-        feeds=("stebbs",),
-    ),
-    Process(
-        "stebbs.rooms.internal_gains",
-        "Heat from people and appliances in the building",
-        at=(
-            "src/suews/src/suews_phys_stebbs.f95:tstep",
-            "src/suews/src/suews_phys_stebbs.f95:stebbsonlinecouple",
             "src/suews/src/suews_phys_stebbs.f95:internalOccupancyGains",
-        ),
-        feeds=("stebbs",),
-    ),
-    Process(
-        "stebbs.services.lighting",
-        "Electric light, and daylight that replaces it",
-        at=("src/suews/src/suews_phys_stebbs.f95:stebbsonlinecouple",),
-        feeds=("stebbs.rooms.internal_gains",),
-    ),
-    Process(
-        "stebbs.services.heating_cooling",
-        "Heating and cooling towards the set temperatures",
-        at=(
-            "src/suews/src/suews_phys_stebbs.f95:stebbsonlinecouple",
-            "src/suews/src/suews_phys_stebbs.f95:tstep",
             "src/suews/src/suews_phys_stebbs.f95:heating",
             "src/suews/src/suews_phys_stebbs.f95:cooling",
             "src/suews/src/suews_phys_stebbs.f95:additionalSystemHeatingEnergy",
             "src/suews/src/suews_phys_stebbs.f95:additionalSystemCoolingEnergy",
-        ),
-        feeds=("stebbs",),
-    ),
-    Process(
-        "stebbs.services.ventilation",
-        "Heat that leaves and enters with the air",
-        at=(
-            "src/suews/src/suews_phys_stebbs.f95:tstep",
             "src/suews/src/suews_phys_stebbs.f95:ventilationHeatTransfer",
-            "src/suews/src/suews_phys_stebbs.f95:gen_building",
-        ),
-        feeds=("stebbs",),
-    ),
-    Process(
-        "stebbs.services.hot_water",
-        "Hot water in the tank, in use and down the drain",
-        at=(
-            "src/suews/src/suews_phys_stebbs.f95:tstep",
             "src/suews/src/suews_phys_stebbs.f95:waterUseEnergyLossToDrains",
             "src/suews/src/suews_phys_stebbs.f95:cal_mainsWaterTemperature",
             "src/suews/src/suews_phys_stebbs.f95:timeStepCalculation",
-            "src/suews/src/suews_phys_stebbs.f95:gen_building",
-        ),
-        feeds=("stebbs",),
-    ),
-    Process(
-        "stebbs.start.temperatures",
-        "Temperatures of the building and of its hot water at the start",
-        at=(
-            "src/suews/src/suews_phys_stebbs.f95:gen_building",
-            "src/suews/src/suews_phys_stebbs.f95:stebbsonlinecouple",
             "src/suews_bridge/src/yaml_config.rs:apply_state_overrides",
         ),
         feeds=(
-            "stebbs.envelope.radiation",
-            "stebbs.envelope.conduction",
-            "stebbs.envelope.convection",
-            "stebbs.services.heating_cooling",
-            "stebbs.services.ventilation",
-            "stebbs.services.hot_water",
+            "storage_heat",
+            "anthropogenic_heat",
+            "net_radiation",
         ),
     ),
 )
-
-
-@owns(*STEBBS_PROCESSES)
-@starts(enabled=[process.name for process in STEBBS_PROCESSES])
+@starts(enabled=["stebbs"])
 class StebbsPhysics(DataModelBase):
     """
     STEBBS (Surface Temperature Energy Balance Based Scheme) physics switches.
@@ -1420,7 +1242,7 @@ class StebbsPhysics(DataModelBase):
             "unit": None,
             "read_when": always(),
             "provides_to": [
-                "stebbs.capacitance",
+                goes_into("stebbs", documented=True),
                 # Whose indoor temperature lies behind the envelope.
                 goes_into("storage_heat.ehc.implicit"),
             ],
@@ -1430,9 +1252,10 @@ class StebbsPhysics(DataModelBase):
     capacitance: FlexibleRefValue(RCMethod) = Field(
         default=RCMethod.DEFAULT,
         description=_enum_description(RCMethod),
-        json_schema_extra={"authored_when": read_when(is_in(STEBBS_ENABLED, True)),
+        json_schema_extra={
+            "authored_when": read_when(is_in(STEBBS_ENABLED, True)),
             "unit": None,
-            "provides_to": [goes_into("stebbs.capacitance")],
+            "provides_to": [goes_into("stebbs")],
             "note": "Only meaningful when STEBBS is enabled; controls building-envelope heat-capacity splitting.",
         },
     )
@@ -1442,7 +1265,7 @@ class StebbsPhysics(DataModelBase):
         json_schema_extra={
             "authored_when": read_when(is_in(STEBBS_ENABLED, True)),
             "unit": None,
-            "provides_to": [goes_into("stebbs.services.heating_cooling")],
+            "provides_to": [goes_into("stebbs")],
         },
     )
     same_albedo_wall: Optional[FlexibleRefValue(SameAlbedoWall)] = Field(
@@ -1824,66 +1647,56 @@ _MODEL_PHYSICS_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
 @always_runs(
     Process(
         "input.configuration",
-        "Reading, naming and checking the configuration file",
+        "Reading and checking the configuration, sites and starting values",
         at=(
             "src/supy/data_model/core/config.py:SUEWSConfig",
             "src/suews_bridge/src/yaml_config.rs:apply_config_overrides",
+            "src/suews_bridge/src/yaml_config.rs:apply_site_overrides",
+            "src/suews_bridge/src/yaml_config.rs:apply_state_overrides",
         ),
         feeds=(),
-    ),
-    Process(
-        "input.time_settings",
-        "Start, end and time step of the run",
-        at=(
-            "src/supy/suews_sim.py:SUEWSSimulation",
-            "src/suews_bridge/src/yaml_config.rs:read_run_config",
-        ),
-        feeds=("local_time",),
     ),
     Process(
         "input.forcing",
-        "Reading the forcing files",
+        "Reading the forcing and calculating the state of the air",
         at=(
             "src/supy/_load.py:load_SUEWS_Forcing_met_df_yaml",
             "src/suews_bridge/src/yaml_config.rs:read_forcing_timestamp_reference",
+            "src/suews/src/suews_phys_atmmoiststab.f95:SUEWS_update_atmState",
         ),
-        feeds=("net_radiation", "atmospheric_state", "surface_water", "stability"),
-    ),
-    Process(
-        "input.site",
-        "Reading the values of a site; stops without those it demands",
-        at=("src/suews_bridge/src/yaml_config.rs:apply_site_overrides",),
-        feeds=(),
-    ),
-    Process(
-        "input.starting_values",
-        "Reading the starting values; stops without those it demands",
-        at=("src/suews_bridge/src/yaml_config.rs:apply_state_overrides",),
-        feeds=(),
+        feeds=(
+            "net_radiation",
+            "surface_water",
+            "stability",
+            "evaporation",
+            "energy_balance",
+        ),
     ),
     Process(
         "output_files",
-        "Choosing and writing the output files",
+        "Output files and diagnostic messages",
         at=(
             "src/supy/_save.py:save_df_output",
             "src/supy/_save.py:relabel_output_timestamps",
+            "src/suews/src/suews_ctrl_driver.f95:SUEWS_cal_Main",
         ),
-        feeds=(),
-    ),
-    Process(
-        "diagnostics",
-        "Messages of the model while it runs",
-        at=("src/suews/src/suews_ctrl_driver.f95:SUEWS_cal_Main",),
         feeds=(),
     ),
     Process(
         "local_time",
-        "Local time, daylight saving and the type of day",
+        "Run period, time step, local time and type of day",
         at=(
             "src/suews/src/suews_util_time.f95:SUEWS_cal_DLS",
             "src/suews/src/suews_util_time.f95:SUEWS_cal_local_standard_timer",
+            "src/supy/suews_sim.py:SUEWSSimulation",
+            "src/suews_bridge/src/yaml_config.rs:read_run_config",
         ),
-        feeds=("sun_position", "anthropogenic_heat", "water_use.modelled", "stebbs"),
+        feeds=(
+            "sun_position",
+            "anthropogenic_heat",
+            "water_use.modelled",
+            "stebbs",
+        ),
     ),
     Process(
         "sun_position",
@@ -1897,15 +1710,9 @@ _MODEL_PHYSICS_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
         "Radiation at a point among the buildings (BEERS)",
         at=("src/suews/src/suews_phys_beers.f95:BEERS_cal_main",),
         feeds=(
-            "stebbs.envelope.radiation",
+            "stebbs",
             *outputs("Tmrt", "Kdown2d", "Kup2d", "Ldown2d", "Lup2d"),
         ),
-    ),
-    Process(
-        "atmospheric_state",
-        "Density, humidity and latent heat of the air",
-        at=("src/suews/src/suews_phys_atmmoiststab.f95:SUEWS_update_atmState",),
-        feeds=("evaporation", "stability", "energy_balance"),
     ),
     Process(
         "net_radiation",
@@ -1927,9 +1734,18 @@ _MODEL_PHYSICS_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
     ),
     Process(
         "energy_balance",
-        "Sensible heat as what the energy balance leaves",
-        at=("src/suews/src/suews_ctrl_driver.f95:SUEWS_cal_QH",),
-        feeds=("stability", "roughness_sublayer", *outputs("QH")),
+        "Surface energy balance and temperature",
+        at=(
+            "src/suews/src/suews_ctrl_driver.f95:SUEWS_cal_QH",
+            "src/suews/src/suews_ctrl_driver.f95:suews_update_tsurf",
+        ),
+        feeds=(
+            "stability",
+            "roughness_sublayer",
+            "net_radiation",
+            "storage_heat.ehc",
+            *outputs("QH", "Ts_Paved", "Ts_Bldgs"),
+        ),
     ),
     Process(
         "lumps",
@@ -1940,16 +1756,6 @@ _MODEL_PHYSICS_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
     # Repeats the step until the temperature of each surface fits the heat it gives
     # off, starting from the temperature before.
     Process(
-        "energy_balance.surface_temperature",
-        "Temperature of each surface that closes its energy balance",
-        at=("src/suews/src/suews_ctrl_driver.f95:suews_update_tsurf",),
-        feeds=(
-            "net_radiation",
-            "storage_heat.ehc",
-            *outputs("Ts_Paved", "Ts_Bldgs"),
-        ),
-    ),
-    Process(
         "anthropogenic_heat",
         "Heat from people, buildings and traffic",
         at=(
@@ -1957,7 +1763,7 @@ _MODEL_PHYSICS_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
             "src/suews/src/suews_ctrl_driver.f95:SUEWS_cal_AnthropogenicEmission",
             "src/suews/src/suews_ctrl_driver.f95:SUEWS_cal_Qs",
         ),
-        feeds=("ohm_inc_qf", "energy_balance", *outputs("QF")),
+        feeds=("storage_heat.ohm", "energy_balance", *outputs("QF")),
     ),
     Process(
         "daily_weather",
@@ -1978,17 +1784,7 @@ _MODEL_PHYSICS_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
         "drainage",
         "Water that drains from each surface",
         at=("src/suews/src/suews_phys_waterdist.f95:drainage",),
-        feeds=("water_routing", *outputs("Drainage")),
-    ),
-    Process(
-        "water_routing",
-        "Water that flows between the surfaces, the soil and the pipes",
-        at=(
-            "src/suews/src/suews_phys_waterdist.f95:ReDistributeWater",
-            "src/suews/src/suews_phys_waterdist.f95:cal_waterdist_infiltration_first",
-            "src/suews/src/suews_phys_waterdist.f95:updateFlood",
-        ),
-        feeds=("surface_water", "soil_moisture", *outputs("RO")),
+        feeds=("surface_water", *outputs("Drainage")),
     ),
     Process(
         "evaporation",
@@ -2002,10 +1798,13 @@ _MODEL_PHYSICS_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
     ),
     Process(
         "surface_water",
-        "Water on each surface",
+        "Surface water balance and routing between surfaces",
         at=(
             "src/suews/src/suews_phys_waterdist.f95:cal_water_storage_surf",
             "src/suews/src/suews_phys_waterdist.f95:cal_water_storage",
+            "src/suews/src/suews_phys_waterdist.f95:ReDistributeWater",
+            "src/suews/src/suews_phys_waterdist.f95:cal_waterdist_infiltration_first",
+            "src/suews/src/suews_phys_waterdist.f95:updateFlood",
         ),
         feeds=(
             "evaporation",
@@ -2016,12 +1815,17 @@ _MODEL_PHYSICS_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
     ),
     Process(
         "soil_moisture",
-        "Water in the soil and its deficit",
+        "Soil water balance and exchange between surfaces",
         at=(
             "src/suews/src/suews_phys_waterdist.f95:SUEWS_update_SoilMoist",
             "src/suews/src/suews_phys_waterdist.f95:SUEWS_cal_SoilState",
+            "src/suews/src/suews_phys_waterdist.f95:SUEWS_cal_HorizontalSoilWater",
         ),
-        feeds=("surface_conductance", "surface_water", *outputs("SMD")),
+        feeds=(
+            "surface_conductance",
+            "surface_water",
+            *outputs("SMD", "ROSoil"),
+        ),
     ),
     Process(
         "leaf_area",
@@ -2041,7 +1845,7 @@ _MODEL_PHYSICS_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
         at=("src/suews/src/suews_phys_dailystate.f95:update_Veg",),
         feeds=(
             "net_radiation",
-            "roughness_length_momentum",
+            "roughness",
             "drainage",
             *outputs("AlbEveTr", "AlbDecTr", "AlbGrass", "Porosity", "DecidCap"),
         ),
@@ -2053,59 +1857,52 @@ _MODEL_PHYSICS_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
         feeds=("evaporation", "biogenic_co2", *outputs("RS")),
     ),
     Process(
-        "frontal_area_index",
-        "Frontal area of the buildings and trees",
-        at=("src/suews/src/suews_phys_resist.f95:SUEWS_cal_RoughnessParameters",),
-        feeds=("roughness_length_momentum", "roughness_sublayer", *outputs("FAI")),
-    ),
-    Process(
-        "roughness_length_momentum",
-        "Roughness length and displacement height for the wind",
+        "roughness",
+        "Frontal area, momentum roughness and displacement height",
         at=("src/suews/src/suews_phys_resist.f95:SUEWS_cal_RoughnessParameters",),
         feeds=(
+            "roughness_sublayer",
             "roughness_length_heat",
             "stability",
-            "aerodynamic_resistance",
-            "roughness_sublayer",
-            *outputs("z0m", "zdm"),
+            *outputs("FAI", "z0m", "zdm"),
         ),
     ),
     Process(
         "roughness_length_heat",
         "Roughness length for heat and vapour",
         at=("src/suews/src/suews_phys_resist.f95:cal_z0V",),
-        feeds=("stability", "aerodynamic_resistance", "roughness_sublayer"),
+        feeds=("stability", "roughness_sublayer"),
     ),
     Process(
         "stability",
-        "Stability of the air and friction velocity",
-        at=("src/suews/src/suews_phys_atmmoiststab.f95:cal_Stab",),
-        feeds=(
-            "roughness_length_momentum",
-            "roughness_length_heat",
-            "aerodynamic_resistance",
-            "roughness_sublayer",
-            *outputs("Lob", "UStar", "TStar", "zL"),
-        ),
-    ),
-    Process(
-        "aerodynamic_resistance",
-        "Resistance of the air to heat and vapour",
+        "Atmospheric stability, friction velocity and aerodynamic resistance",
         at=(
+            "src/suews/src/suews_phys_atmmoiststab.f95:cal_Stab",
             "src/suews/src/suews_phys_resist.f95:AerodynamicResistance",
             "src/suews/src/suews_phys_resist.f95:BoundaryLayerResistance",
             "src/suews/src/suews_ctrl_driver.f95:SUEWS_cal_Resistance",
         ),
-        feeds=("evaporation", "storage_heat.ehc.implicit", *outputs("RA")),
+        feeds=(
+            "roughness",
+            "roughness_length_heat",
+            "roughness_sublayer",
+            "evaporation",
+            "storage_heat.ehc.implicit",
+            *outputs("Lob", "UStar", "TStar", "zL", "RA"),
+        ),
     ),
     Process(
         "roughness_sublayer",
-        "Profiles of wind, temperature and humidity near the ground",
-        at=("src/suews/src/suews_phys_rslprof.f95:RSLProfile",),
+        "Profiles of wind, temperature and humidity over ground and canopy",
+        at=(
+            "src/suews/src/suews_phys_rslprof.f95:RSLProfile",
+            "src/suews/src/suews_phys_rslprof.f95:RSL_cal_prms",
+            "src/suews/src/suews_phys_rslprof.f95:setup_RSL_heights",
+        ),
         feeds=(
             "roughness_sublayer_level",
             "beers",
-            "stebbs.envelope.convection",
+            "stebbs",
             *outputs("T2", "RH2", "Q2", "U10"),
         ),
     ),
@@ -2480,7 +2277,7 @@ class ModelPhysics(DataModelBase):
             "unit": None,
             "depends_on": ["net_radiation"],
             "provides_to": [
-                goes_into("net_radiation.shortwave_split"),
+                goes_into("net_radiation.spartacus"),
                 demanded_for("input.configuration"),
             ],
             "note": "Use kdown_split_method.constant.sw_dn_direct_frac when selecting the constant split.",
@@ -2503,11 +2300,11 @@ class ModelPhysics(DataModelBase):
             # it under all but Reindl.
             "provides_to": [
                 goes_into(
-                    "net_radiation.shortwave_split",
+                    "net_radiation.spartacus",
                     when=read_when(is_in(".kdown_split_method", "constant")),
                 ),
                 demanded_for(
-                    "input.site",
+                    "input.configuration",
                     when=read_when([
                         _SPARTACUS,
                         not_in(".kdown_split_method", "reindl"),
@@ -2519,10 +2316,13 @@ class ModelPhysics(DataModelBase):
     emissions: FlexibleRefValue(EmissionsMethod) = Field(
         default=EmissionsMethod.J11,
         description=_enum_description(EmissionsMethod),
-        json_schema_extra={"authored_when": always(),
+        json_schema_extra={
+            "authored_when": always(),
             "unit": None,
             "provides_to": [
-                "ohm_inc_qf",
+                goes_into(
+                    "storage_heat.ohm", when=_OHM_WITH_QF_OPTION, documented=True
+                ),
                 "energy_balance",
                 goes_into("anthropogenic_heat"),
             ],
@@ -2532,7 +2332,8 @@ class ModelPhysics(DataModelBase):
     storage_heat: FlexibleRefValue(StorageHeatMethod) = Field(
         default=StorageHeatMethod.OHM_WITHOUT_QF,
         description=_enum_description(StorageHeatMethod),
-        json_schema_extra={"authored_when": always(),
+        json_schema_extra={
+            "authored_when": always(),
             "unit": None,
             "depends_on": ["net_radiation", "ohm_inc_qf", "snow_use", "stebbs"],
             # Beside the scheme itself: which surface temperature radiates, and how
@@ -2541,7 +2342,7 @@ class ModelPhysics(DataModelBase):
                 "energy_balance",
                 goes_into("net_radiation"),
                 goes_into("evaporation", when=read_when([*_OPEN_WATER])),
-                goes_into("aerodynamic_resistance"),
+                goes_into("stability"),
             ],
             "note": (
                 "``ehc`` uses all five material layers for its conducting roof, "
@@ -2567,10 +2368,10 @@ class ModelPhysics(DataModelBase):
             "provides_to": [
                 goes_into(
                     "storage_heat",
-                    when=read_when(is_in(STORAGE_HEAT, *OHM_INC_QF_STORAGE_HEAT)),
+                    when=_OHM_WITH_QF_OPTION,
                     documented=True,
                 ),
-                goes_into("ohm_inc_qf"),
+                goes_into("storage_heat.ohm", when=_OHM_WITH_QF_OPTION),
             ],
             "note": "Controls whether QF from emissions is added to Q* in OHM-based storage heat calculations.",
         },
@@ -2588,7 +2389,7 @@ class ModelPhysics(DataModelBase):
                     when=read_when([is_in(STORAGE_HEAT, "ehc"), *_OPEN_WATER]),
                 ),
                 goes_into(
-                    "aerodynamic_resistance",
+                    "stability",
                     when=read_when(is_in(STORAGE_HEAT, "ehc")),
                 ),
             ],
@@ -2808,12 +2609,13 @@ class ModelPhysics(DataModelBase):
     roughness_length_momentum: FlexibleRefValue(MomentumRoughnessMethod) = Field(
         default=MomentumRoughnessMethod.VARIABLE,
         description=_enum_description(MomentumRoughnessMethod),
-        json_schema_extra={"authored_when": always(),
+        json_schema_extra={
+            "authored_when": always(),
             "unit": None,
             "provides_to": [
                 "roughness_length_heat",
                 "stability",
-                goes_into("roughness_length_momentum"),
+                goes_into("roughness"),
             ],
             "note": "Calculates momentum roughness length (z0m), which feeds heat roughness length and stability corrections.",
         },
@@ -2831,14 +2633,14 @@ class ModelPhysics(DataModelBase):
     stability: FlexibleRefValue(StabilityMethod) = Field(
         default=StabilityMethod.CAMPBELL_NORMAN,
         description=_enum_description(StabilityMethod),
-        json_schema_extra={"authored_when": always(),
+        json_schema_extra={
+            "authored_when": always(),
             "unit": None,
             "provides_to": [
-                "roughness_length_momentum",
+                goes_into("roughness", documented=True),
                 "roughness_length_heat",
                 "roughness_sublayer",
                 goes_into("stability"),
-                goes_into("aerodynamic_resistance"),
             ],
             "note": "Provides stability correction functions used by roughness-length and roughness_sublayer calculations.",
         },
@@ -2917,7 +2719,7 @@ class ModelPhysics(DataModelBase):
         json_schema_extra={
             "authored_when": always(),
             "unit": None,
-            "provides_to": [goes_into("frontal_area_index")],
+            "provides_to": [goes_into("roughness")],
         },
     )
     roughness_sublayer_level: FlexibleRefValue(RSLLevel) = Field(
@@ -2946,15 +2748,16 @@ class ModelPhysics(DataModelBase):
     snow_use: FlexibleRefValue(SnowUse) = Field(
         default=SnowUse.DISABLED,
         description=_enum_description(SnowUse),
-        json_schema_extra={"authored_when": always(),
+        json_schema_extra={
+            "authored_when": always(),
             "unit": None,
             "provides_to": [
                 "net_radiation",
                 "storage_heat",
                 "roughness_sublayer_level",
                 goes_into("lumps"),
-                goes_into("water_routing"),
-                goes_into("aerodynamic_resistance"),
+                goes_into("surface_water"),
+                goes_into("stability"),
                 # Text files leave the snow results out without snow.
                 goes_into("output_files"),
             ],
@@ -2970,7 +2773,7 @@ class ModelPhysics(DataModelBase):
         ),
         json_schema_extra={
             "depends_on": ["storage_heat"],
-            "provides_to": ["stebbs.capacitance"],
+            "provides_to": [goes_into("stebbs", documented=True)],
             "note": "With ``storage_heat: stebbs``, this block enables and parameterises the STEBBS contribution to storage heat.",
         },
     )
@@ -3685,7 +3488,7 @@ class ModelControl(DataModelBase):
         gt=0,
         json_schema_extra={
             # The forcing files are brought to the time step as they are read.
-            "provides_to": [goes_into("input.time_settings"), goes_into("input.forcing")]
+            "provides_to": [goes_into("local_time"), goes_into("input.forcing")]
         },
     )
     forcing: ForcingControl = Field(
@@ -3717,7 +3520,7 @@ class ModelControl(DataModelBase):
         description="Level of diagnostic output (0=none, 1=basic, 2=detailed)",
         json_schema_extra={
             "internal_only": True,
-            "provides_to": [goes_into("diagnostics")],
+            "provides_to": [goes_into("output_files")],
         },
     )
     # Run-only debugging switches the Rust bridge reads from
@@ -3737,7 +3540,7 @@ class ModelControl(DataModelBase):
             "internal_only": True,
             # One message of OHM with fixed coefficients prints on it.
             "provides_to": [
-                goes_into("diagnostics", when=read_when(is_in(STORAGE_HEAT, "ohm"))),
+                goes_into("output_files", when=read_when(is_in(STORAGE_HEAT, "ohm"))),
                 demanded_for("input.configuration"),
             ],
         },
@@ -3752,7 +3555,7 @@ class ModelControl(DataModelBase):
         le=1,
         json_schema_extra={
             "internal_only": True,
-            "provides_to": [goes_into("diagnostics")],
+            "provides_to": [goes_into("output_files")],
         },
     )
     start_time: Optional[str] = Field(
@@ -3768,7 +3571,7 @@ class ModelControl(DataModelBase):
         ),
         json_schema_extra={
             "required_when": never(),
-            "provides_to": [goes_into("input.time_settings")],
+            "provides_to": [goes_into("local_time")],
         },
     )
     end_time: Optional[str] = Field(
@@ -3785,7 +3588,7 @@ class ModelControl(DataModelBase):
         ),
         json_schema_extra={
             "required_when": never(),
-            "provides_to": [goes_into("input.time_settings")],
+            "provides_to": [goes_into("local_time")],
         },
     )
 

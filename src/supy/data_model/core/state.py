@@ -112,9 +112,7 @@ def _snow_state_provides_to(*processes: str) -> list[dict]:
     """
     return [
         *(goes_into(process, when=own_surface_present()) for process in processes),
-        demanded_for(
-            "input.starting_values", when=read_when(is_in(SNOW_USE, "enabled"))
-        ),
+        demanded_for("input.configuration", when=read_when(is_in(SNOW_USE, "enabled"))),
     ]
 
 
@@ -150,10 +148,8 @@ class SurfaceInitialState(DataModelBase):
             "display_name": "Snow Pack",
             "provides_to": [
                 # The first albedo counts the snow of all surfaces, whatever their area.
-                goes_into("snow.albedo"),
-                *_snow_state_provides_to(
-                    "snow.density", "snow.melt", "snow.water_balance"
-                ),
+                goes_into("snow"),
+                *_snow_state_provides_to(),
             ],
         },
         default=0.0,
@@ -183,8 +179,8 @@ class SurfaceInitialState(DataModelBase):
             "display_name": "Snow Water",
             "provides_to": [
                 # On a surface without an area it stays as it is and is printed.
-                goes_into("snow.water_balance"),
-                *_snow_state_provides_to("snow.melt"),
+                goes_into("snow"),
+                *_snow_state_provides_to(),
             ],
         },
         default=0.0,
@@ -195,7 +191,7 @@ class SurfaceInitialState(DataModelBase):
         json_schema_extra={
             "unit": "kg m-3",
             "display_name": "Snow Density",
-            "provides_to": _snow_state_provides_to("snow.density"),
+            "provides_to": _snow_state_provides_to("snow"),
         },
         default=0.0,
         ge=0,
@@ -808,13 +804,13 @@ def _surface_heat_provides_to(surface: str) -> dict[str, list[dict]]:
         "temperature": [
             goes_into("storage_heat.ehc", when=read_when(*slab)),
             demanded_for(
-                "input.starting_values", when=read_when(is_in(STORAGE_HEAT, "ehc"))
+                "input.configuration", when=read_when(is_in(STORAGE_HEAT, "ehc"))
             ),
         ],
         "tin": [goes_into("storage_heat.ehc", when=read_when(*slab_explicit))],
         "tsfc": [
             goes_into(
-                "energy_balance.surface_temperature",
+                "energy_balance",
                 when=read_when(
                     not_in(STORAGE_HEAT, "ehc"),
                     [is_in(STORAGE_HEAT, "ehc"), explicit],
@@ -837,7 +833,7 @@ def _surface_heat_provides_to(surface: str) -> dict[str, list[dict]]:
             # The bridge also asks for it for the radiation; without EHC the first
             # entry holds anyway.
             demanded_for(
-                "input.starting_values", when=read_when(is_in(STORAGE_HEAT, "ehc"))
+                "input.configuration", when=read_when(is_in(STORAGE_HEAT, "ehc"))
             ),
         ],
     }
@@ -986,7 +982,7 @@ class InitialStateVeg(SurfaceInitialState):
             "display_name": "Initial Growing Degree Days",
             "provides_to": [
                 goes_into("leaf_area.growth"),
-                demanded_for("input.starting_values"),
+                demanded_for("input.configuration"),
             ],
         },
         default=0,
@@ -1002,7 +998,7 @@ class InitialStateVeg(SurfaceInitialState):
             "display_name": "Initial Senescence Degree Days",
             "provides_to": [
                 goes_into("leaf_area.growth"),
-                demanded_for("input.starting_values"),
+                demanded_for("input.configuration"),
             ],
         },
         default=0,
@@ -1217,9 +1213,8 @@ class InitialStateDectr(InitialStateVeg):
             "display_name": "Initial Porosity",
             "provides_to": [
                 goes_into("vegetation_state"),
-                goes_into("roughness_length_momentum", when=own_surface_present()),
                 goes_into(
-                    "frontal_area_index",
+                    "roughness",
                     when=read_when(
                         gt(land_cover_sfr("{surface}"), 0.0), crowns_as_given()
                     ),
@@ -1384,7 +1379,7 @@ def _weather_provides_to(*processes: str) -> list[dict]:
     """Return the entries of a value of the day before that *processes* take."""
     return [
         *(goes_into(process) for process in processes),
-        demanded_for("input.starting_values"),
+        demanded_for("input.configuration"),
     ]
 
 
@@ -1404,7 +1399,7 @@ class HDD_ID(DataModelBase):
     # day (``update_HDD``). The fields that a calculation takes say so themselves.
     model_config = ConfigDict(
         title="Heating Degree Days",
-        json_schema_extra={"provides_to": [demanded_for("input.starting_values")]},
+        json_schema_extra={"provides_to": [demanded_for("input.configuration")]},
     )
 
     # Current day accumulations (updated throughout the day)
@@ -1515,7 +1510,7 @@ class HDD_ID(DataModelBase):
             "display_name": "Daily Precipitation Total",
             "provides_to": [
                 goes_into("water_use", when=read_when(is_in(WATER_USE, "modelled"))),
-                demanded_for("input.starting_values"),
+                demanded_for("input.configuration"),
             ],
             "internal_only": True,
         },
@@ -1651,7 +1646,7 @@ def _facet_temperatures_provide_to() -> dict:
                 ),
             ),
             demanded_for(
-                "input.starting_values",
+                "input.configuration",
                 when=read_when([is_in(STORAGE_HEAT, "ehc"), spartacus]),
             ),
         ],
@@ -1665,7 +1660,7 @@ def _facet_temperatures_provide_to() -> dict:
             ),
             goes_into("storage_heat.ehc", when=read_when([spartacus, explicit])),
             goes_into("storage_heat.ehc.implicit", when=read_when(spartacus)),
-            demanded_for("input.starting_values", when=read_when(spartacus)),
+            demanded_for("input.configuration", when=read_when(spartacus)),
         ],
         "tin": [goes_into("storage_heat.ehc", when=read_when([spartacus, explicit]))],
     }
@@ -1678,7 +1673,7 @@ def _facet_provides_to() -> dict:
     snow. The bridge asks for both stores wherever EHC and SPARTACUS run together.
     """
     asked = demanded_for(
-        "input.starting_values",
+        "input.configuration",
         when=read_when([
             is_in(STORAGE_HEAT, "ehc"),
             is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION),
@@ -1724,7 +1719,7 @@ def _snow_cover_provides_to(surface: str) -> list[dict]:
     return [
         goes_into("net_radiation.narp", when=read_when(is_in(SNOW_USE, "enabled"))),
         *(goes_into(process, when=covered) for process in takers),
-        *_snow_state_provides_to("snow.density", "snow.melt", "snow.water_balance"),
+        *_snow_state_provides_to("snow"),
     ]
 
 
@@ -1765,7 +1760,7 @@ def _surface_state(display_name: str, surface: str) -> dict:
 
 
 #: The bridge asks for the value, and the first step replaces it.
-_REPLACED_AT_ONCE = [demanded_for("input.starting_values")]
+_REPLACED_AT_ONCE = [demanded_for("input.configuration")]
 
 
 class InitialStates(DataModelBase):
@@ -1811,7 +1806,7 @@ class InitialStates(DataModelBase):
             "unit": "1",
             "display_name": "Snow Albedo",
             "required_when": read_when(is_in(SNOW_USE, "enabled")),
-            "provides_to": [goes_into("snow.albedo")],
+            "provides_to": [goes_into("snow")],
         },
         default=0.5,
         ge=0,
@@ -2024,7 +2019,7 @@ class InitialStates(DataModelBase):
         json_schema_extra={
             "display_name": "Cumulative Snowfall",
             "internal_only": True,
-            "provides_to": [goes_into("snow.albedo")],
+            "provides_to": [goes_into("snow")],
         },
     )
     hdd_id: HDD_ID = Field(

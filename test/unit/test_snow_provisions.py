@@ -38,7 +38,7 @@ def _start(*names, on=SURFACES):
 
 #: Process: the snow values that go into it.
 TAKEN = {
-    "snow.albedo": _block(
+    "snow": _block(
         "tau_cold_snow",
         "tau_melting_snow",
         "snow_albedo_min",
@@ -46,32 +46,25 @@ TAKEN = {
         "precipitation_threshold_albedo_reset",
     )
     | {STATES + "snowalb", STATES + "snowfallcum"}
-    | _start("snowpack"),
-    "snow.density": _block(
-        "snow_density_min", "snow_density_max", "tau_refreezing_snow"
-    )
-    | _start("snowpack", "snowfrac", "snowdens"),
-    "snow.melt": _block(
+    | _block("snow_density_min", "snow_density_max", "tau_refreezing_snow")
+    | _block(
         "temperature_rain_snow_threshold",
         "temperature_melt_factor",
         "radiation_melt_factor",
     )
-    | _start("snowpack", "snowfrac", "snowwater"),
-    "snow.water_balance": _block(
-        "water_holding_capacity_min", "water_holding_capacity_max"
-    )
-    | _start("snowpack", "snowfrac", "snowwater"),
-    "snow.cover": {f"{COVER}{surface}.snowpack_limit" for surface in LAND},
-    "snow.removal": _block(
+    | _block("water_holding_capacity_min", "water_holding_capacity_max")
+    | _start("snowpack", "snowfrac", "snowwater", "snowdens")
+    | {f"{COVER}{surface}.snowpack_limit" for surface in LAND}
+    | _block(
         "snow_depth_limit_paved",
         "snow_depth_limit_building",
         "snow_profile_24hr.working_day",
         "snow_profile_24hr.holiday",
-    ),
+    )
+    | _block(*(f"ohm_coef.winter_wet.a{n}" for n in (1, 2, 3))),
     "net_radiation.narp": _block("narp_emissivity_snow")
     | _start("snowfrac", "icefrac"),
     "storage_heat.ohm": _start("snowfrac", on=("paved", *PLANTS, "bsoil")),
-    "storage_heat.ohm.snow": _block(*(f"ohm_coef.winter_wet.a{n}" for n in (1, 2, 3))),
     "surface_conductance": _start("snowfrac", on=PLANTS),
     "biogenic_co2": _start("snowfrac", on=PLANTS),
 }
@@ -101,11 +94,7 @@ WIDER_AS_SHIPPED = (
     | {STATES + "snowalb", STATES + "snowfallcum"}
     | _block("snow_depth_limit_paved", "snow_depth_limit_building")
     | (UNUSED & _block("ohm_threshold_summer_winter", "ohm_threshold_wet_dry"))
-    | {
-        path
-        for path in (*UNUSED, *TAKEN["storage_heat.ohm.snow"])
-        if "ohm_coef" in path
-    }
+    | {path for path in (*UNUSED, *TAKEN["snow"]) if "ohm_coef" in path}
 )
 
 
@@ -200,6 +189,6 @@ def test_a_wrong_condition_is_noticed(changed):
 
 
 def test_a_second_declaration_of_an_edge_is_refused(changed):
-    twice = [goes_into("snow.albedo"), goes_into("snow.albedo")]
+    twice = [goes_into("snow"), goes_into("snow")]
     with pytest.raises(ReadConditionError, match="twice"):
         _ = changed(SnowParams, "tau_cold_snow", twice).provisions

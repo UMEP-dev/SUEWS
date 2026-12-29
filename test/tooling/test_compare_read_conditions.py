@@ -36,7 +36,7 @@ def test_a_class_is_compared_field_by_field(script, monkeypatch, capsys):
     lines = _run(script, monkeypatch, capsys, "SnowParams")
     row = lines.index("narrower  sites.*.properties.snow.snow_depth_limit_paved")
     assert lines[row + 1 : row + 5] == [
-        "    into     snow.removal",
+        "    into     snow",
         "    derived  snow_use is enabled, and land_cover.paved.sfr > 0",
         "    shipped  snow_use is enabled",
         "    shipped alone with  model.physics.snow_use = enabled; "

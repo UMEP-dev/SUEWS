@@ -71,7 +71,7 @@ class Edge:
     """One thing that provides to another.
 
     ``source`` and ``target`` are addresses: a field (``sites.*.properties.lat``),
-    a result of a declared use (``...alb_id@start``), a process (``snow.melt``) or
+    a result of a declared use (``...alb_id@start``), a process (``snow``) or
     an output variable (``output.QH``). ``kind`` says how:
 
     ``value``   the value goes into the target;

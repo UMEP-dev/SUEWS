@@ -22,7 +22,6 @@ from .provides_to import demanded_for, goes_into, nothing
 from .read_when import (
     EMISSIONS,
     EVAPORATION,
-    FRONTAL_AREA_INDEX,
     NET_RADIATION,
     NON_WATER_SURFACES,
     SNOW_USE,
@@ -138,18 +137,13 @@ def _area(surface: str) -> Entries:
         goes_into("energy_balance"),
         goes_into("evaporation"),
         goes_into("surface_water"),
-        # What drains onto a surface is spread over its area. With snow, it all
-        # runs off.
-        goes_into("water_routing", when=read_when(_NO_SNOW)),
         # The means of the land divide by its area, one less that of water.
         goes_into("drainage", when=land),
         goes_into("soil_moisture"),
-        goes_into("soil_moisture.exchange", when=land),
-        goes_into("snow.melt"),
-        goes_into("snow.water_balance"),
+        goes_into("snow"),
         # The buildings and trees through the area they cover, the others through
         # the roughness of the ground.
-        goes_into("roughness_length_momentum"),
+        goes_into("roughness"),
     ]
     if surface in _PLANTS:
         entries += [
@@ -171,18 +165,8 @@ def _area(surface: str) -> Entries:
         entries.append(goes_into("biogenic_co2"))
     if surface in NON_WATER_SURFACES:
         entries.append(goes_into("soil_moisture.observed"))
-    if surface in _ROUGH:
-        entries.append(
-            goes_into(
-                "frontal_area_index",
-                when=read_when(is_in(FRONTAL_AREA_INDEX, "modelled")),
-            )
-        )
     if surface in {"paved", "bldgs"}:
-        entries += [
-            beers_entry(),
-            goes_into("snow.removal", when=any_surface_present("paved", "bldgs")),
-        ]
+        entries.append(beers_entry())
     if surface == "bldgs":
         entries += [
             goes_into("surface_water.facets", when=any_surface_present("bldgs")),
@@ -195,15 +179,14 @@ def _area(surface: str) -> Entries:
 
 def _soil(surface: str) -> dict[str, Entries]:
     """Return what the soil below a land *surface* provides to, by field."""
-    exchange = goes_into("soil_moisture.exchange", when=_own(surface, [_PRESENT]))
+    exchange = goes_into("soil_moisture", when=_own(surface, [_PRESENT, _NO_SNOW]))
     observed = goes_into("soil_moisture.observed", when=read_when(_PRESENT))
-    capacity = [_deficit(surface), exchange, observed]
+    capacity = [_deficit(surface), observed]
     if surface in _PERVIOUS:
         present = read_when(_PRESENT)
         capacity += [
-            goes_into("water_routing", when=read_when([_PRESENT, _NO_SNOW])),
             goes_into("surface_water", when=present),
-            goes_into("snow.water_balance", when=present),
+            goes_into("snow", when=present),
             goes_into("storage_heat.ohm", when=present),
         ]
     if surface in _PLANTS:
@@ -276,7 +259,7 @@ def irrigation_coefficient_entries(*, automatic: bool) -> Entries:
     used = gt(part, 0.0) if automatic else lt(part, 1.0)
     return [
         goes_into("water_use.modelled", when=_irrigated(used)),
-        demanded_for("input.site", when=_irrigated()),
+        demanded_for("input.configuration", when=_irrigated()),
     ]
 
 
@@ -288,7 +271,7 @@ def wet_threshold_entries() -> Entries:
     """
     return [
         goes_into("evaporation", when=read_when(*_evaporates(_SHUTTLEWORTH))),
-        demanded_for("input.site", when=read_when(*_evaporates())),
+        demanded_for("input.configuration", when=read_when(*_evaporates())),
     ]
 
 
@@ -300,9 +283,9 @@ def water_body_entries(*, printed: bool = False) -> Entries:
     present = read_when(_PRESENT)
     entries = [
         goes_into("surface_water", when=present),
-        goes_into("snow.water_balance", when=present),
+        goes_into("snow", when=present),
     ]
-    return [*entries, demanded_for("input.site")] if printed else entries
+    return [*entries, demanded_for("input.configuration")] if printed else entries
 
 
 # ----------------------------------------------------------------------------------
@@ -358,8 +341,8 @@ def water_distribution_entries(
     the model adds them up again and lets the whole run off, but still asks for them.
     """
     shares = [
-        goes_into("water_routing", when=_own(surface, [_PRESENT, _NO_SNOW])),
-        demanded_for("input.site", when=read_when(_PRESENT)),
+        goes_into("surface_water", when=_own(surface, [_PRESENT, _NO_SNOW])),
+        demanded_for("input.configuration", when=read_when(_PRESENT)),
     ]
     applicable = set(applicable)
     return {
@@ -382,14 +365,13 @@ def starting_water_entries(surface: str) -> dict[str, Entries]:
     The model asks for both on every surface. If the layers of the buildings carry
     their water, theirs replaces that of the building (``reconcile_building_facet_ledger``).
     """
-    asked_for = demanded_for("input.starting_values")
+    asked_for = demanded_for("input.configuration")
     own = _own(surface, [_PRESENT])
     state = [
         goes_into("evaporation", when=_own(surface, *_evaporates())),
         goes_into("surface_water", when=own),
-        goes_into("snow.melt", when=read_when(_PRESENT)),
         # With snow, what stands on a surface without an area stays there and is printed.
-        goes_into("snow.water_balance"),
+        goes_into("snow"),
     ]
     # STEBBS replaces the storage heat of the buildings.
     ohm = [_PRESENT] + [not_in(STORAGE_HEAT, "stebbs")] * (surface == "bldgs")
@@ -400,13 +382,12 @@ def starting_water_entries(surface: str) -> dict[str, Entries]:
         return {"state": [*state, asked_for], "soilstore": [asked_for]}
     state.append(goes_into("drainage", when=own))
 
-    soil = [_deficit(surface), goes_into("soil_moisture.exchange", when=own)]
+    soil = [_deficit(surface)]
     if surface in _PERVIOUS:
         present = read_when(_PRESENT)
         soil += [
-            goes_into("water_routing", when=read_when([_PRESENT, _NO_SNOW])),
             goes_into("surface_water", when=present),
-            goes_into("snow.water_balance", when=present),
+            goes_into("snow", when=present),
             goes_into("storage_heat.ohm", when=present),
         ]
     if surface in _PLANTS:

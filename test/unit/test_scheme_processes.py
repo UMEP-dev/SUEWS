@@ -107,7 +107,7 @@ def _runs(name, physics):
 
 
 OHM = _process("storage_heat.ohm")
-OHM_SNOW = _process("storage_heat.ohm.snow")
+OHM_PART = _process("storage_heat.ohm.part")
 
 
 @pytest.mark.parametrize(
@@ -134,8 +134,8 @@ def test_a_process_runs_with_the_options_that_start_it(physics, expected):
 
 
 def test_a_part_runs_only_where_the_whole_does():
-    physics = _physics(OHM, OHM_SNOW, ohm=[OHM.name], snow=[OHM_SNOW.name])
-    ((snow, heat),) = _runs(OHM_SNOW.name, physics)["any_of"]
+    physics = _physics(OHM, OHM_PART, ohm=[OHM.name], snow=[OHM_PART.name])
+    ((snow, heat),) = _runs(OHM_PART.name, physics)["any_of"]
     assert (snow, heat) == (is_in(SNOW_USE, "enabled"), is_in(STORAGE_HEAT, "ohm"))
 
 
@@ -208,9 +208,9 @@ def test_a_process_of_the_common_list_always_runs():
         pytest.param(
             _physics(
                 OHM,
-                _process(OHM_SNOW.name, is_in(STORAGE_HEAT, "ohm")),
+                _process(OHM_PART.name, is_in(STORAGE_HEAT, "ohm")),
                 ohm=[OHM.name],
-                snow=[OHM_SNOW.name],
+                snow=[OHM_PART.name],
             ),
             "say that already",
             id="needs what its name says",
@@ -239,13 +239,13 @@ def test_a_process_of_the_common_list_always_runs():
             id="needs the same twice",
         ),
         pytest.param(
-            _physics(OHM, OHM_SNOW, ohm=[OHM.name], ehc=[OHM_SNOW.name]),
-            "'ehc' starts 'storage_heat.ohm.snow', a part of 'storage_heat.ohm', "
+            _physics(OHM, OHM_PART, ohm=[OHM.name], ehc=[OHM_PART.name]),
+            "'ehc' starts 'storage_heat.ohm.part', a part of 'storage_heat.ohm', "
             "which never runs with it",
             id="a part without the whole",
         ),
         pytest.param(
-            _physics(OHM, ohm=[OHM.name], always=[OHM_SNOW]),
+            _physics(OHM, ohm=[OHM.name], always=[OHM_PART]),
             "a part of 'storage_heat.ohm', which does not",
             id="a part that always runs",
         ),
@@ -324,13 +324,17 @@ def _without_decorators(cls: type[Enum]) -> type[Enum]:
 
 
 @pytest.mark.parametrize(
-    "cls", [c for c in DECLARED if issubclass(c, Enum)], ids=lambda c: c.__name__
+    "cls",
+    [c for c in DECLARED if issubclass(c, Enum)] + [model.RSLMethod],
+    ids=lambda c: c.__name__,
 )
 def test_the_declarations_leave_the_options_as_they_are(cls):
     plain = _without_decorators(cls)
     assert cls.__doc__ == plain.__doc__
     assert cls.__bases__ == (Enum,)
-    assert set(vars(cls)) - set(vars(plain)) == {"_starts", "_owns"}
+    # The canopy condition now lives entirely on the inputs.
+    expected = set() if cls is model.RSLMethod else {"_starts", "_owns"}
+    assert set(vars(cls)) - set(vars(plain)) == expected
     assert dir(cls) == dir(plain)
 
     def internal(option):
@@ -391,7 +395,6 @@ def _compiled(graph, raw):
     [
         ("net_radiation.narp", read_when(_NARP, _SNOW)),
         ("storage_heat.ohm", read_when(_OHM)),
-        ("storage_heat.ohm.snow", read_when([_OHM, _SNOW])),
         (
             "storage_heat.ehc.implicit",
             read_when([_EHC, is_in(EHC_SURFACE_COUPLING, "implicit")]),
@@ -400,13 +403,9 @@ def _compiled(graph, raw):
             "surface_water.facets",
             read_when([_EHC, _SPARTACUS, is_in(SNOW_USE, "disabled")]),
         ),
-        ("snow.removal", read_when(_SNOW)),
-        ("soil_moisture.exchange", read_when(is_in(SNOW_USE, "disabled"))),
+        ("snow", read_when(_SNOW)),
+        ("soil_moisture", always()),
         ("stebbs", read_when(_STEBBS)),
-        ("stebbs.capacitance", read_when(_STEBBS)),
-        ("stebbs.envelope.radiation", read_when(_STEBBS)),
-        ("stebbs.services.hot_water", read_when(_STEBBS)),
-        ("stebbs.start.temperatures", read_when(_STEBBS)),
         ("anthropogenic_heat.l11", read_when(_heat(1, 4))),
         ("anthropogenic_heat.j11", read_when(_heat(2, 5))),
         ("anthropogenic_heat.l11_updated", read_when(_heat(3, 6))),
@@ -416,10 +415,7 @@ def _compiled(graph, raw):
         ("water_use.modelled", read_when(is_in(WATER_USE, "modelled"))),
         ("soil_moisture.observed", read_when(is_in(SOIL_MOISTURE, "observed"))),
         ("leaf_area.growth", read_when(is_in(LAI_METHOD, "modelled"))),
-        (
-            "roughness_sublayer.canopy",
-            read_when(is_in(ROUGHNESS_SUBLAYER, "hf08", "variable")),
-        ),
+        ("roughness_sublayer", always()),
         ("beers", always()),
         ("drainage", always()),
     ],
@@ -441,46 +437,109 @@ _ENOUGH_CANOPY = [
 ]
 
 
-def test_the_building_switch_starts_the_whole_building_model():
-    # The names stand here once more, because the switch takes them from the processes it owns.
-    assert model.StebbsPhysics._starts == {
-        "enabled": [
-            "stebbs",
-            "stebbs.capacitance",
-            "stebbs.envelope.geometry",
-            "stebbs.envelope.radiation",
-            "stebbs.envelope.conduction",
-            "stebbs.envelope.convection",
-            "stebbs.rooms.internal_gains",
-            "stebbs.services.lighting",
-            "stebbs.services.heating_cooling",
-            "stebbs.services.ventilation",
-            "stebbs.services.hot_water",
-            "stebbs.start.temperatures",
-        ]
-    }
-
-
 @pytest.mark.parametrize(
-    ("name", "area"),
+    ("name", "source", "expected"),
     [
-        ("beers", any_surface_present("bldgs")),
-        ("drainage", any_surface_present(*NON_WATER_SURFACES)),
-        ("surface_water.facets", any_surface_present("bldgs")),
-        ("snow.removal", any_surface_present("paved", "bldgs")),
-        ("snow.cover", any_surface_present(*NON_WATER_SURFACES)),
-        ("soil_moisture.exchange", any_surface_present(*NON_WATER_SURFACES)),
         (
-            "roughness_sublayer.canopy",
-            read_when(is_in(ROUGHNESS_SUBLAYER, "hf08"), _ENOUGH_CANOPY),
+            "snow",
+            "sites.*.properties.snow.ohm_coef.winter_wet.a1",
+            read_when([_OHM, _SNOW]),
+        ),
+        ("stebbs", "model.physics.stebbs.capacitance", read_when(_STEBBS)),
+        (
+            "stebbs",
+            "sites.*.properties.building_archetype.emissivity_roof_external",
+            read_when(_STEBBS),
+        ),
+        (
+            "stebbs",
+            "sites.*.properties.stebbs.temperature_mains_water",
+            read_when(_STEBBS),
+        ),
+        (
+            "stebbs",
+            "sites.*.properties.stebbs.temperature_air_indoor_initial",
+            read_when(_STEBBS),
+        ),
+        (
+            "soil_moisture",
+            "sites.*.properties.surfacearea",
+            read_when(
+                *(
+                    [is_in(SNOW_USE, "disabled"), gt(land_cover_sfr(surface), 0.0)]
+                    for surface in NON_WATER_SURFACES
+                )
+            ),
+        ),
+        (
+            "roughness_sublayer",
+            "sites.*.properties.h_std",
+            read_when(
+                is_in(ROUGHNESS_SUBLAYER, "hf08"),
+                [is_in(ROUGHNESS_SUBLAYER, "variable"), *_ENOUGH_CANOPY],
+            ),
         ),
     ],
 )
-def test_the_area_stands_on_every_field_of_a_process_that_has_none(name, area):
+def test_the_driver_conditions_of_parts_now_on_their_inputs(name, source, expected):
+    graph = compile_activation_graph()
+    (link,) = [
+        edge
+        for edge in graph.provisions.by_target[name]
+        if edge.kind == "value" and edge.source == source
+    ]
+    found = compare_conditions(
+        link.condition,
+        _compiled(graph, expected),
+        lambda path, atom: allowed_values(graph, path, atom),
+    )
+    assert found.relation == "equal", found
+
+
+def test_the_building_switch_starts_the_whole_building_model():
+    assert model.StebbsPhysics._starts == {"enabled": ["stebbs"]}
+
+
+@pytest.mark.parametrize(
+    ("name", "area", "fields"),
+    [
+        ("beers", any_surface_present("bldgs"), None),
+        ("drainage", any_surface_present(*NON_WATER_SURFACES), None),
+        ("surface_water.facets", any_surface_present("bldgs"), None),
+        (
+            "snow",
+            any_surface_present("paved", "bldgs"),
+            (
+                "snow_depth_limit_paved",
+                "snow_depth_limit_building",
+                "snow_profile_24hr.working_day",
+                "snow_profile_24hr.holiday",
+            ),
+        ),
+        ("snow", any_surface_present(*NON_WATER_SURFACES), ("snowpack_limit",)),
+        (
+            "soil_moisture",
+            any_surface_present(*NON_WATER_SURFACES),
+            ("surfacearea", "soil_depth", "saturated_hydraulic_conductivity"),
+        ),
+        (
+            "roughness_sublayer",
+            read_when(is_in(ROUGHNESS_SUBLAYER, "hf08"), _ENOUGH_CANOPY),
+            ("surfacearea", "n_buildings", "h_std"),
+        ),
+    ],
+)
+def test_the_area_stands_on_every_field_of_a_process_that_has_none(name, area, fields):
     """The process no longer says it, so a field without it would claim too much."""
     graph = compile_activation_graph()
     area = _compiled(graph, area)
     links = [e for e in graph.provisions.by_target[name] if e.kind == "value"]
+    # Some fields now also feed the same process without an area test.
+    if fields:
+        links = [link for link in links if link.source.endswith(fields)]
+        assert all(
+            any(link.source.endswith(field) for link in links) for field in fields
+        )
     assert links
     for link in links:
         found = compare_conditions(

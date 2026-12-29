@@ -1412,7 +1412,7 @@ class AnthropogenicHeat(
                         is_in(STORAGE_HEAT, "ehc"),
                     ]),
                 ),
-                demanded_for("input.site", when=_HEAT_MODELLED),
+                demanded_for("input.configuration", when=_HEAT_MODELLED),
             ],
         },
     )
@@ -1495,7 +1495,7 @@ class AnthropogenicHeat(
                     when=read_when(is_in(EMISSIONS, *emissions_heat(2, 3, 5, 6))),
                 ),
                 goes_into("anthropogenic_heat.l11_updated"),
-                demanded_for("input.site"),
+                demanded_for("input.configuration"),
             ],
         },
     )
@@ -1518,7 +1518,7 @@ class AnthropogenicHeat(
                 goes_into("daily_weather", when=_HEAT_MODELLED),
                 goes_into("anthropogenic_heat.l11"),
                 goes_into("anthropogenic_heat.l11_updated"),
-                demanded_for("input.site"),
+                demanded_for("input.configuration"),
             ],
         },
     )
@@ -1599,7 +1599,7 @@ class AnthropogenicHeat(
                 goes_into("anthropogenic_heat.l11", when=_HEAT_PROFILED),
                 goes_into("anthropogenic_heat.j11", when=_HEAT_PROFILED),
                 goes_into("anthropogenic_heat.l11_updated", when=_HEAT_PROFILED),
-                demanded_for("input.site", when=_HEAT_MODELLED),
+                demanded_for("input.configuration", when=_HEAT_MODELLED),
             ],
         },
     )
@@ -1625,7 +1625,7 @@ class AnthropogenicHeat(
             "provides_to": [
                 goes_into("anthropogenic_heat.j11", when=_HEAT_PROFILED),
                 *_PEOPLE,
-                demanded_for("input.site", when=_HEAT_MODELLED),
+                demanded_for("input.configuration", when=_HEAT_MODELLED),
             ],
         },
     )
@@ -1653,7 +1653,7 @@ class AnthropogenicHeat(
             "provides_to": [
                 goes_into("anthropogenic_heat.j11", when=_HEAT_PROFILED),
                 *_PEOPLE,
-                demanded_for("input.site", when=_HEAT_MODELLED),
+                demanded_for("input.configuration", when=_HEAT_MODELLED),
             ],
         },
         ge=0.0,
@@ -1670,7 +1670,7 @@ class AnthropogenicHeat(
             "display_name": "Population Profile (24hr)",
             "provides_to": [
                 *_PEOPLE,
-                demanded_for("input.site", when=_HEAT_MODELLED),
+                demanded_for("input.configuration", when=_HEAT_MODELLED),
             ],
         },
     )

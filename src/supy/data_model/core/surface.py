@@ -393,7 +393,7 @@ def _albedo_provides_to() -> list[dict]:
         goes_into("net_radiation.narp"),
         goes_into("net_radiation.spartacus", directly=True),
         goes_into("bulk_albedo", when=surface_present()),
-        demanded_for("input.starting_values"),
+        demanded_for("input.configuration"),
     ]
 
 
@@ -422,7 +422,7 @@ def building_radiation_provides_to() -> dict[str, list[dict]]:
             ),
             beers_entry(),
             goes_into("bulk_albedo", when=surface_present()),
-            demanded_for("input.starting_values"),
+            demanded_for("input.configuration"),
         ],
         "emis": [
             goes_into("net_radiation.narp"),
@@ -436,7 +436,7 @@ def building_radiation_provides_to() -> dict[str, list[dict]]:
                 ]),
             ),
             demanded_for(
-                "input.site",
+                "input.configuration",
                 when=read_when(
                     not_in(NET_RADIATION, "observed"), is_in(SNOW_USE, "enabled")
                 ),
@@ -542,7 +542,8 @@ def _ground_layers_provide_to() -> dict:
             ]),
         ),
         demanded_for(
-            "input.site", when=read_when(is_in(STORAGE_HEAT, "ehc", "dyohm", "stebbs"))
+            "input.configuration",
+            when=read_when(is_in(STORAGE_HEAT, "ehc", "dyohm", "stebbs")),
         ),
     ]
     material = [*thickness, goes_into("surface_temperature")]
@@ -566,7 +567,7 @@ def _building_layers_provide_to() -> dict:
             when=read_when([is_in(STORAGE_HEAT, "dyohm", "dyohm_building"), present]),
         ),
         demanded_for(
-            "input.site",
+            "input.configuration",
             when=read_when(is_in(STORAGE_HEAT, "ehc", "dyohm", "dyohm_building")),
         ),
     ]
@@ -1083,7 +1084,7 @@ class SurfaceProperties(DataModelBase):
             "display_name": "Snow Depletion Threshold",
             # Never read for water; see LandCover.
             "read_when": read_when([is_in(SNOW_USE, "enabled"), gt(".sfr", 0.0)]),
-            "provides_to": [goes_into("snow.cover", when=surface_present())],
+            "provides_to": [goes_into("snow", when=surface_present())],
         },
     )
     thermal_layers: ThermalLayers = Field(
@@ -1560,9 +1561,13 @@ _IN_SOIL_MOISTURE = goes_into(
     when=read_when([_EHC, _SPARTACUS, is_in(SNOW_USE, "disabled"), _BUILDINGS]),
 )
 #: The bridge asks for the water and the layers of roofs and walls in EHC.
-_DEMANDED_FOR_FACETS = demanded_for("input.site", when=read_when([_EHC, _SPARTACUS]))
+_DEMANDED_FOR_FACETS = demanded_for(
+    "input.configuration", when=read_when([_EHC, _SPARTACUS])
+)
 #: The bridge asks for the shape of the buildings in EHC and in SPARTACUS.
-_DEMANDED_FOR_LAYERS = demanded_for("input.site", when=read_when(_EHC, _SPARTACUS))
+_DEMANDED_FOR_LAYERS = demanded_for(
+    "input.configuration", when=read_when(_EHC, _SPARTACUS)
+)
 #: The bridge switches direct albedo on from 0.5.
 _DIRECT_ALBEDO = at_least("sites.*.properties.spartacus.use_sw_direct_albedo", 0.5)
 
@@ -1577,7 +1582,7 @@ def _spartacus_provides_to(*ways: dict | list[dict]) -> list[dict]:
         return [goes_into("net_radiation.spartacus")]
     return [
         goes_into("net_radiation.spartacus", when=read_when(*ways)),
-        demanded_for("input.site", when=read_when(_SPARTACUS)),
+        demanded_for("input.configuration", when=read_when(_SPARTACUS)),
     ]
 
 
@@ -2087,7 +2092,7 @@ class BldgsProperties(
             ),
             "provides_to": [
                 goes_into(
-                    "frontal_area_index",
+                    "roughness",
                     when=read_when([
                         is_in(FRONTAL_AREA_INDEX, "observed"),
                         gt(".sfr", 0.0),
@@ -2105,14 +2110,7 @@ class BldgsProperties(
             "unit": "m",
             "display_name": "Building Height",
             "provides_to": [
-                goes_into("roughness_length_momentum", when=surface_present()),
-                goes_into(
-                    "frontal_area_index",
-                    when=read_when([
-                        is_in(FRONTAL_AREA_INDEX, "modelled"),
-                        gt(".sfr", 0.0),
-                    ]),
-                ),
+                goes_into("roughness", when=surface_present()),
                 # For the air temperature of the canopy, without a look at the area.
                 goes_into("net_radiation.spartacus"),
             ],
@@ -2337,7 +2335,7 @@ class RoofLayer(BuildingLayer):
                     when=read_when([_DIRECT_ALBEDO, _WITH_BUILDINGS]),
                 ),
                 demanded_for(
-                    "input.site", when=read_when([_SPARTACUS, _DIRECT_ALBEDO])
+                    "input.configuration", when=read_when([_SPARTACUS, _DIRECT_ALBEDO])
                 ),
             ],
         },
@@ -2401,9 +2399,7 @@ def _building_shape_provides_to(*ways: dict | list[dict]) -> list[dict]:
 
 
 #: STEBBS finds the layers of its wall and roof in SPARTACUS by their height.
-_LAYERS_FOR_STEBBS = goes_into(
-    "stebbs.envelope.radiation", when=read_when(_SPARTACUS)
-)
+_LAYERS_FOR_STEBBS = goes_into("stebbs", when=read_when(_SPARTACUS))
 
 
 class VerticalLayers(DataModelBase):

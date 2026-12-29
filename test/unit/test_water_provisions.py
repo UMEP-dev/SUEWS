@@ -26,7 +26,6 @@ PLANTS = ("evetr", "dectr", "grass")
 PERVIOUS = (*PLANTS, "bsoil")
 LAND = ("paved", "bldgs", *PERVIOUS)
 SURFACES = (*LAND, "water")
-ROUGH = ("bldgs", "evetr", "dectr")
 SOIL = (
     "soil_store_capacity",
     "soil_depth",
@@ -81,16 +80,13 @@ TAKEN = {
     | _start("state", on=SURFACES)
     | {COVER + "bldgs.state_limit"},
     "drainage": EVERY_AREA | _storage(*DRAINAGE, on=LAND) | _start("state", on=LAND),
-    "water_routing": EVERY_AREA | SHARES | SOIL_STORE,
     "surface_water": EVERY_AREA
+    | SHARES
     | SOIL_STORE
     | _start("state", on=SURFACES)
     | WATER_BODY,
     "surface_water.facets": _area(["bldgs"]) | _storage(*DRAINAGE, on=["bldgs"]),
     "soil_moisture": EVERY_AREA
-    | _cover("soil_store_capacity", on=LAND)
-    | _start("soilstore", on=LAND),
-    "soil_moisture.exchange": EVERY_AREA
     | _cover(
         "soil_store_capacity",
         "soil_depth",
@@ -100,15 +96,9 @@ TAKEN = {
     | _start("soilstore", on=LAND),
     "soil_moisture.observed": _area(LAND)
     | _cover("soil_store_capacity", "soil_depth", "soil_field_capacity", on=LAND),
-    "snow.melt": EVERY_AREA | _start("state", on=SURFACES),
-    "snow.water_balance": EVERY_AREA
-    | SOIL_STORE
-    | _start("state", on=SURFACES)
-    | WATER_BODY,
-    "snow.removal": _area(["paved", "bldgs"]),
-    "roughness_length_momentum": EVERY_AREA,
+    "snow": EVERY_AREA | SOIL_STORE | _start("state", on=SURFACES) | WATER_BODY,
+    "roughness": EVERY_AREA,
     "roughness_length_heat": _area(PLANTS),
-    "frontal_area_index": _area(ROUGH),
     "beers": _area(["paved", "bldgs"]),
     "lumps": _area(PLANTS),
     "surface_conductance": _area(PLANTS),
@@ -120,11 +110,11 @@ TAKEN = {
 
 #: What the model asks for although it may not use it.
 ASKED_FOR = {
-    "input.site": _cover("wet_threshold", on=SURFACES)
+    "input.configuration": _cover("wet_threshold", on=SURFACES)
     | _cover("ie_a", "ie_m", on=PLANTS)
     | SHARES
-    | {COVER + "water.flowchange"},
-    "input.starting_values": _start("state", "soilstore", on=SURFACES),
+    | {COVER + "water.flowchange"}
+    | _start("state", "soilstore", on=SURFACES),
 }
 
 #: Values that nothing takes.
@@ -354,8 +344,8 @@ def test_what_the_snow_output_prints_needs_no_area():
     """The kernel prints these for all seven surfaces (``SUEWS_cal_snow``)."""
     graph = compile_activation_graph()
     printed = {
-        "state": "snow.water_balance",
-        "snowwater": "snow.water_balance",
+        "state": "snow",
+        "snowwater": "snow",
         "snowfrac": "net_radiation.narp",
         "icefrac": "net_radiation.narp",
     }

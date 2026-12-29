@@ -133,7 +133,7 @@ def _whole_element() -> list[dict[str, Any]]:
     """
     return [
         goes_into(
-            "storage_heat.ehc.envelope_layers",
+            "storage_heat.ehc",
             when=read_when(
                 is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION),
                 gt(land_cover_sfr("bldgs"), 0.0),
@@ -146,7 +146,7 @@ def _element_by_height() -> list[dict[str, Any]]:
     """Return what takes a list by height: roofs and walls that SPARTACUS tells apart."""
     return [
         goes_into(
-            "storage_heat.ehc.envelope_layers",
+            "storage_heat.ehc",
             when=read_when(is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION)),
         )
     ]

@@ -100,7 +100,7 @@ TAKEN = {
     | CROWN_HEIGHT,
     "beers": _cover("alb", "emis", on=("paved", "bldgs")),
     "bulk_albedo": _cover("alb", on=BARE) | _start("alb_id", on=PLANTS),
-    "energy_balance.surface_temperature": _start("tsfc"),
+    "energy_balance": _start("tsfc"),
     "storage_heat.ohm": _cover(*OHM_COEF, "ohm_threshold_summer_winter")
     | _cover("ohm_threshold_wet_dry", on=(*PLANTS, "bsoil"))
     | _weather("temp_5day_mean"),
@@ -125,10 +125,8 @@ TAKEN = {
     "lumps": _cover("lai.lai_max", on=PLANTS) | _start("lai_id", on=PLANTS),
     "biogenic_co2": _cover(*CO2_ALL_PLANTS, *CO2_OWN_PLANT, "lai.lai_max", on=PLANTS)
     | _start("lai_id", on=PLANTS),
-    "roughness_length_momentum": _cover("bldgh", on=["bldgs"])
+    "roughness": _cover("bldgh", "faibldg", on=["bldgs"])
     | CROWN_HEIGHT
-    | _start("porosity_id", on=["dectr"]),
-    "frontal_area_index": _cover("bldgh", "faibldg", on=["bldgs"])
     | CROWN_FAI
     | _start("porosity_id", on=["dectr"]),
     "anthropogenic_heat.j11": _weather("hdd_daily", "cdd_daily"),
@@ -339,7 +337,7 @@ def test_one_removed_entry_among_several_is_noticed(changed):
     entries = InitialStateDectr.model_fields["porosity_id"].json_schema_extra[
         "provides_to"
     ]
-    kept = [entry for entry in entries if entry["process"] != "frontal_area_index"]
+    kept = [entry for entry in entries if entry["process"] != "roughness"]
     assert len(kept) == len(entries) - 1
     graph = changed(InitialStateDectr, "porosity_id", kept)
     assert graph.undeclared == compile_activation_graph().undeclared

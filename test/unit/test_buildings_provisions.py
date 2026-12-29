@@ -81,21 +81,21 @@ UNUSED_ELEMENTS = ("window.*", "ground_floor.*")
 #: Process: the values that go into it.
 TAKEN = {
     # ``gen_building`` makes areas and volumes out of the shape of the building.
-    "stebbs.envelope.geometry": _archetype(
+    "stebbs": _archetype(
         "archetype_height",
         "area_footprint",
         "area_wall_external",
         "ratio_window_to_wall",
         "ratio_internal_mass_volume",
     )
-    | _material("wall", "roof", "ground_floor", "window", of=("thickness",)),
+    | _material("wall", "roof", "ground_floor", "window", of=("thickness",))
     # ``tstep``: conduction, and the heat that each half of an element holds.
-    "stebbs.envelope.conduction": _material("wall", "roof", "ground_floor", "window")
-    | _stebbs("depth_ground", "thermal_conductivity_ground"),
+    | _material("wall", "roof", "ground_floor", "window")
+    | _stebbs("depth_ground", "thermal_conductivity_ground")
     # ``ext_conv_coeff`` with the wind at the height, and the internal mass.
-    "stebbs.envelope.convection": _archetype("archetype_height", "area_internal_mass"),
+    | _archetype("archetype_height", "area_internal_mass")
     # The sun and the sky on the outer faces, and the sun through the windows.
-    "stebbs.envelope.radiation": _archetype(
+    | _archetype(
         "archetype_height",
         "absorptivity_wall_external",
         "absorptivity_roof_external",
@@ -106,35 +106,31 @@ TAKEN = {
         "emissivity_window_external",
     )
     | _stebbs("internal_shading")
-    | SHADING,
+    | SHADING
     # ``calculate_x1`` from the materials, or the shares as given.
-    "stebbs.capacitance": _material("wall_outer", "roof_outer")
+    | _material("wall_outer", "roof_outer")
     | _material("wall", "roof", of=("thickness", "density", "specific_heat_capacity"))
     | _archetype(
         "fraction_heat_capacity_wall_external", "fraction_heat_capacity_roof_external"
-    ),
+    )
     # The balance of the internal mass, and the fluxes per area of building.
-    "stebbs": _archetype(
+    | _archetype(
         "area_footprint",
         "density_internal_mass",
         "specific_heat_capacity_internal_mass",
-    ),
-    "stebbs.rooms.internal_gains": _stebbs("ratio_latent_sensible")
-    | METABOLISM
-    | _days(STEBBS, "profile_appliance"),
-    "stebbs.services.lighting": _archetype(
-        "archetype_height", "area_footprint", "occupants"
     )
+    | _stebbs("ratio_latent_sensible")
+    | METABOLISM
+    | _days(STEBBS, "profile_appliance")
+    | _archetype("archetype_height", "area_footprint", "occupants")
     | _stebbs(
         "power_density_lighting",
         "daylight_control",
         "threshold_lighting_illuminance",
         "threshold_metabolism",
     )
-    | METABOLISM,
-    "stebbs.services.heating_cooling": _archetype(
-        "max_power_heating_system_air", "occupants"
-    )
+    | METABOLISM
+    | _archetype("max_power_heating_system_air", "occupants")
     | _stebbs(
         "max_power_cooling_system_air",
         "efficiency_heating_system_air",
@@ -145,11 +141,9 @@ TAKEN = {
     )
     | METABOLISM
     | SETPOINTS
-    | SETPOINT_PROFILES,
-    "stebbs.services.ventilation": _stebbs("rate_ventilation"),
-    "stebbs.services.hot_water": _archetype(
-        "volume_hot_water_tank", "max_power_heating_system_water"
-    )
+    | SETPOINT_PROFILES
+    | _stebbs("rate_ventilation")
+    | _archetype("volume_hot_water_tank", "max_power_heating_system_water")
     | _stebbs(
         "efficiency_heating_system_water",
         "setpoint_temperature_heating_water",
@@ -170,8 +164,8 @@ TAKEN = {
             for name in (*MATERIAL, "emissivity")
         ),
     )
-    | _days(STEBBS, "profile_flow_hot_water"),
-    "stebbs.start.temperatures": _stebbs(
+    | _days(STEBBS, "profile_flow_hot_water")
+    | _stebbs(
         "temperature_air_outdoor_initial",
         "temperature_air_indoor_initial",
         "temperature_mains_water",
@@ -179,9 +173,7 @@ TAKEN = {
     ),
     "storage_heat.ehc.implicit": _stebbs("temperature_air_indoor_initial"),
     # The five sublayers of each roof and wall, or of the slab of the building.
-    "storage_heat.ehc.envelope_layers": _archetype(
-        "area_footprint", "area_wall_external"
-    )
+    "storage_heat.ehc": _archetype("area_footprint", "area_wall_external")
     | _layers(*BY_ELEMENT, *BY_HEIGHT),
 }
 
@@ -442,12 +434,10 @@ def test_a_removed_declaration_is_reported(changed):
 
 
 def test_one_removed_entry_among_several_is_noticed(changed):
-    entries = _entries(ArchetypeProperties, "archetype_height")
-    kept = [
-        entry for entry in entries if entry["process"] != "stebbs.services.lighting"
-    ]
+    entries = _entries(ArchetypeProperties, "area_footprint")
+    kept = [entry for entry in entries if entry["process"] != "stebbs"]
     assert len(kept) == len(entries) - 1
-    graph = changed(ArchetypeProperties, "archetype_height", kept)
+    graph = changed(ArchetypeProperties, "area_footprint", kept)
     assert graph.undeclared == compile_activation_graph().undeclared
     assert _taken(graph) != TAKEN
 
@@ -458,7 +448,7 @@ def test_a_wrong_condition_is_noticed(changed):
         "threshold_lighting_illuminance",
         [
             goes_into(
-                "stebbs.services.lighting",
+                "stebbs",
                 when=read_when(is_in(".internal_shading", 1)),
             )
         ],
@@ -471,9 +461,7 @@ def test_a_wrong_condition_is_noticed(changed):
 
 
 def test_a_condition_wider_than_the_shipped_one_is_noticed(changed):
-    graph = changed(
-        EnvelopeLayer, "insulation", [goes_into("storage_heat.ehc.envelope_layers")]
-    )
+    graph = changed(EnvelopeLayer, "insulation", [goes_into("storage_heat.ehc")])
     path = f"{ENVELOPE}wall.*.insulation"
     assert graph.compare_with_derived(path).relation == "wider"
     with pytest.raises(AssertionError):

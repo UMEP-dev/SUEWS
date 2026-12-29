@@ -122,6 +122,7 @@ from .read_when import (
 )
 from .value_use import Each, ValueUse, at_least, at_most
 from .water_provides_to import (
+    _NO_SNOW,
     beers_entry,
     irrigation_coefficient_entries,
     land_cover_entries,
@@ -130,6 +131,7 @@ from ..._env import logger_supy
 from ...constants import C2K
 from .surface import (
     FRONTAL_AREA_INDEX_MAX,
+    OHM_STORAGE_HEAT,
     _COVERED_GROUND,
     _DIRECT_ALBEDO,
     _NO_AREA,
@@ -734,7 +736,7 @@ class LAIParams(DataModelBase):
             "display_name": "LAI Calculation Method",
             "provides_to": [
                 demanded_for(
-                    "input.site",
+                    "input.configuration",
                     when=read_when([
                         is_in(LAI_METHOD, "modelled"),
                         gt(land_cover_sfr("{surface}"), 0.0),
@@ -1327,9 +1329,7 @@ class EvetrProperties(VegetatedSurfaceProperties):  # TODO: Move waterdist VWD h
                 gt(".sfr", 0.0),
                 is_in(FRONTAL_AREA_INDEX, "observed"),
             ]),
-            "provides_to": [
-                goes_into("frontal_area_index", when=read_when(crowns_as_given()))
-            ],
+            "provides_to": [goes_into("roughness", when=read_when(crowns_as_given()))],
         },
     )
     height_evergreen_tree: Optional[FlexibleRefValue(float)] = Field(
@@ -1339,7 +1339,7 @@ class EvetrProperties(VegetatedSurfaceProperties):  # TODO: Move waterdist VWD h
             "unit": "m",
             "display_name": "Evergreen Tree Height",
             "provides_to": [
-                goes_into("roughness_length_momentum", when=surface_present()),
+                goes_into("roughness", when=surface_present()),
                 goes_into("net_radiation.spartacus", when=surface_present()),
             ],
         },
@@ -1441,9 +1441,7 @@ class DectrProperties(VegetatedSurfaceProperties):
                 gt(".sfr", 0.0),
                 is_in(FRONTAL_AREA_INDEX, "observed"),
             ]),
-            "provides_to": [
-                goes_into("frontal_area_index", when=read_when(crowns_as_given()))
-            ],
+            "provides_to": [goes_into("roughness", when=read_when(crowns_as_given()))],
         },
     )
     height_deciduous_tree: Optional[FlexibleRefValue(float)] = Field(
@@ -1453,7 +1451,7 @@ class DectrProperties(VegetatedSurfaceProperties):
             "unit": "m",
             "display_name": "Deciduous Tree Height",
             "provides_to": [
-                goes_into("roughness_length_momentum", when=surface_present()),
+                goes_into("roughness", when=surface_present()),
                 goes_into("net_radiation.spartacus", when=surface_present()),
             ],
         },
@@ -1763,7 +1761,7 @@ class SnowParams(DataModelBase):
         json_schema_extra={
             "unit": "kg m-2",
             "display_name": "Maximum Water Retention Capacity",
-            "provides_to": [goes_into("snow.water_balance")],
+            "provides_to": [goes_into("snow")],
         },
     )
     water_holding_capacity_min: FlexibleRefValue(float) = Field(
@@ -1772,7 +1770,7 @@ class SnowParams(DataModelBase):
         json_schema_extra={
             "unit": "kg m-2",
             "display_name": "Minimum Water Retention Capacity",
-            "provides_to": [goes_into("snow.water_balance")],
+            "provides_to": [goes_into("snow")],
         },
     )
     narp_emissivity_snow: FlexibleRefValue(float) = Field(
@@ -1796,7 +1794,7 @@ class SnowParams(DataModelBase):
         json_schema_extra={
             "unit": "degC",
             "display_name": "Rain-Snow Temperature Threshold",
-            "provides_to": [goes_into("snow.melt")],
+            "provides_to": [goes_into("snow")],
         },
     )
     precipitation_threshold_albedo_reset: FlexibleRefValue(float) = Field(
@@ -1805,7 +1803,7 @@ class SnowParams(DataModelBase):
         json_schema_extra={
             "unit": "mm",
             "display_name": "Precipitation Threshold for Albedo Reset",
-            "provides_to": [goes_into("snow.albedo")],
+            "provides_to": [goes_into("snow")],
         },
         ge=0.0,
     )
@@ -1815,7 +1813,7 @@ class SnowParams(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Maximum Snow Albedo",
-            "provides_to": [goes_into("snow.albedo")],
+            "provides_to": [goes_into("snow")],
         },
     )
     snow_albedo_min: FlexibleRefValue(float) = Field(
@@ -1824,7 +1822,7 @@ class SnowParams(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Minimum Snow Albedo",
-            "provides_to": [goes_into("snow.albedo")],
+            "provides_to": [goes_into("snow")],
         },
     )
     snow_density_min: Optional[FlexibleRefValue(float)] = Field(
@@ -1833,7 +1831,7 @@ class SnowParams(DataModelBase):
         json_schema_extra={
             "unit": "kg m-3",
             "display_name": "Minimum Snow Density",
-            "provides_to": [goes_into("snow.density")],
+            "provides_to": [goes_into("snow")],
         },
     )
     snow_density_max: Optional[FlexibleRefValue(float)] = Field(
@@ -1842,7 +1840,7 @@ class SnowParams(DataModelBase):
         json_schema_extra={
             "unit": "kg m-3",
             "display_name": "Maximum Snow Density",
-            "provides_to": [goes_into("snow.density")],
+            "provides_to": [goes_into("snow")],
         },
     )
     snow_depth_limit_building: FlexibleRefValue(float) = Field(
@@ -1855,9 +1853,7 @@ class SnowParams(DataModelBase):
             "unit": "mm",
             "display_name": "Snow Water Equivalent Removal Limit (Buildings)",
             "provides_to": [
-                goes_into(
-                    "snow.removal", when=read_when(gt(land_cover_sfr("bldgs"), 0.0))
-                )
+                goes_into("snow", when=read_when(gt(land_cover_sfr("bldgs"), 0.0)))
             ],
         },
     )
@@ -1871,9 +1867,7 @@ class SnowParams(DataModelBase):
             "unit": "mm",
             "display_name": "Snow Water Equivalent Removal Limit (Paved)",
             "provides_to": [
-                goes_into(
-                    "snow.removal", when=read_when(gt(land_cover_sfr("paved"), 0.0))
-                )
+                goes_into("snow", when=read_when(gt(land_cover_sfr("paved"), 0.0)))
             ],
         },
     )
@@ -1888,9 +1882,9 @@ class SnowParams(DataModelBase):
             # Only paved surfaces and buildings are cleared, but the model asks
             # for the profile wherever there is a land surface.
             "provides_to": [
-                goes_into("snow.removal", when=any_surface_present("paved", "bldgs")),
+                goes_into("snow", when=any_surface_present("paved", "bldgs")),
                 demanded_for(
-                    "input.site",
+                    "input.configuration",
                     when=read_when(
                         *(
                             [is_in(SNOW_USE, "enabled"), gt(land_cover_sfr(s), 0.0)]
@@ -1907,7 +1901,7 @@ class SnowParams(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Snow Albedo Ageing Time (Cold)",
-            "provides_to": [goes_into("snow.albedo")],
+            "provides_to": [goes_into("snow")],
         },
     )
     tau_melting_snow: FlexibleRefValue(float) = Field(
@@ -1916,7 +1910,7 @@ class SnowParams(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Snow Albedo Ageing Time (Melting)",
-            "provides_to": [goes_into("snow.albedo")],
+            "provides_to": [goes_into("snow")],
         },
     )
     tau_refreezing_snow: FlexibleRefValue(float) = Field(
@@ -1925,7 +1919,7 @@ class SnowParams(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Snow Albedo Ageing Time (Refreezing)",
-            "provides_to": [goes_into("snow.density")],
+            "provides_to": [goes_into("snow")],
         },
     )
     temperature_melt_factor: FlexibleRefValue(float) = Field(
@@ -1934,7 +1928,7 @@ class SnowParams(DataModelBase):
         json_schema_extra={
             "unit": "mm K-1 h-1",
             "display_name": "Temperature Melt Factor",
-            "provides_to": [goes_into("snow.melt")],
+            "provides_to": [goes_into("snow")],
         },
     )
     radiation_melt_factor: FlexibleRefValue(float) = Field(
@@ -1943,7 +1937,7 @@ class SnowParams(DataModelBase):
         json_schema_extra={
             "unit": "mm W-1 m2 h-1",
             "display_name": "Radiation Melt Factor",
-            "provides_to": [goes_into("snow.melt")],
+            "provides_to": [goes_into("snow")],
         },
     )
     ohm_threshold_summer_winter: Optional[FlexibleRefValue(float)] = Field(
@@ -1983,7 +1977,11 @@ class SnowParams(DataModelBase):
                     ("summer_dry", "summer_wet", "winter_dry"),
                     nothing("snow keeps to the coefficients of a wet winter"),
                 ),
-                "winter_wet": [goes_into("storage_heat.ohm.snow")],
+                "winter_wet": [
+                    goes_into(
+                        "snow", when=read_when(is_in(STORAGE_HEAT, *OHM_STORAGE_HEAT))
+                    )
+                ],
             },
         },
     )
@@ -2555,23 +2553,11 @@ _ONLY_THE_ABSORBED_SHARE = (
 _COEFFICIENT_COMPUTED = "STEBBS computes this coefficient itself at every step"
 
 
-def _decides_activity() -> list[dict[str, Any]]:
-    """Return what takes a value that decides whether the people are active."""
-    return [
-        goes_into("stebbs.services.lighting"),
-        goes_into(
-            "stebbs.services.heating_cooling",
-            when=read_when(is_in(STEBBS_SETPOINT, "dependent")),
-        ),
-    ]
-
-
-def _wall_ratio_area(display_name: str, *taken_by: dict[str, Any]) -> dict[str, Any]:
+def _wall_ratio_area(display_name: str) -> dict[str, Any]:
     """Schema entry of an area that STEBBS reads, and EHC without SPARTACUS.
 
     EHC reads it only at a site whose envelope gives the wall and the roof, which a
     read condition cannot say. The rule ``envelope_building_slab`` asks for it there.
-    *taken_by* are the entries for what takes it in STEBBS.
     """
     return {
         "unit": "m2",
@@ -2585,9 +2571,9 @@ def _wall_ratio_area(display_name: str, *taken_by: dict[str, Any]) -> dict[str, 
         ),
         "required_when": read_when(is_in(STEBBS_ENABLED, True)),
         "provides_to": [
-            *taken_by,
+            goes_into("stebbs"),
             goes_into(
-                "storage_heat.ehc.envelope_layers",
+                "storage_heat.ehc",
                 when=read_when([
                     not_in(NET_RADIATION, *SPARTACUS_NET_RADIATION),
                     gt(land_cover_sfr("bldgs"), 0.0),
@@ -2636,7 +2622,7 @@ class ArchetypeProperties(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Occupants",
-            "provides_to": _decides_activity(),
+            "provides_to": [goes_into("stebbs")],
         },
         ge=0.0,
     )
@@ -2663,35 +2649,20 @@ class ArchetypeProperties(DataModelBase):
         json_schema_extra={
             "unit": "m",
             "display_name": "Building Height",
-            "provides_to": [
-                goes_into("stebbs.envelope.geometry"),
-                goes_into("stebbs.envelope.convection"),
-                goes_into(
-                    "stebbs.envelope.radiation",
-                    when=read_when(is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION)),
-                ),
-                goes_into("stebbs.services.lighting"),
-            ],
+            "provides_to": [goes_into("stebbs")],
         },
         gt=0.0,
     )
     area_footprint: Optional[FlexibleRefValue(float)] = Field(
         default=64.0,
         description="Building footprint area. This should be consistent with building_height and wall_external_area. [m2]",
-        json_schema_extra=_wall_ratio_area(
-            "Footprint Area",
-            goes_into("stebbs.envelope.geometry"),
-            goes_into("stebbs.services.lighting"),
-            goes_into("stebbs"),
-        ),
+        json_schema_extra=_wall_ratio_area("Footprint Area"),
         gt=0.0,
     )
     area_wall_external: Optional[FlexibleRefValue(float)] = Field(
         default=80.0,
         description="External wall area (including window area). This should be consistent with building_height and footprint_area. [m2]",
-        json_schema_extra=_wall_ratio_area(
-            "Wall External Area", goes_into("stebbs.envelope.geometry")
-        ),
+        json_schema_extra=_wall_ratio_area("Wall External Area"),
         gt=0.0,
     )
     ratio_internal_mass_volume: Optional[FlexibleRefValue(float)] = Field(
@@ -2700,7 +2671,7 @@ class ArchetypeProperties(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Ratio Internal Volume",
-            "provides_to": [goes_into("stebbs.envelope.geometry")],
+            "provides_to": [goes_into("stebbs")],
         },
         gt=0.0,
         lt=1.0,
@@ -2711,7 +2682,7 @@ class ArchetypeProperties(DataModelBase):
         json_schema_extra={
             "unit": "m2",
             "display_name": "Internal Mass Area",
-            "provides_to": [goes_into("stebbs.envelope.convection")],
+            "provides_to": [goes_into("stebbs")],
         },
         gt=0.0,
     )
@@ -2721,7 +2692,7 @@ class ArchetypeProperties(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Window to Wall Ratio",
-            "provides_to": [goes_into("stebbs.envelope.geometry")],
+            "provides_to": [goes_into("stebbs")],
         },
         ge=0.0,
         le=1.0,
@@ -2734,9 +2705,7 @@ class ArchetypeProperties(DataModelBase):
             "display_name": "Wall Thickness",
             "required_when": _has_walls(or_parameterised=True),
             "provides_to": [
-                goes_into("stebbs.envelope.geometry", when=_has_walls()),
-                goes_into("stebbs.envelope.conduction", when=_has_walls()),
-                goes_into("stebbs.capacitance", when=_parameterised_capacitance()),
+                goes_into("stebbs", when=_has_walls(or_parameterised=True)),
             ],
         },
         gt=0.0,
@@ -2748,7 +2717,7 @@ class ArchetypeProperties(DataModelBase):
             "unit": "W m-1 K-1",
             "display_name": "Wall Effective Conductivity",
             "required_when": _has_walls(),
-            "provides_to": [goes_into("stebbs.envelope.conduction", when=_has_walls())],
+            "provides_to": [goes_into("stebbs", when=_has_walls())],
         },
         gt=0.0,
     )
@@ -2760,8 +2729,7 @@ class ArchetypeProperties(DataModelBase):
             "display_name": "Wall Density",
             "required_when": _has_walls(or_parameterised=True),
             "provides_to": [
-                goes_into("stebbs.envelope.conduction", when=_has_walls()),
-                goes_into("stebbs.capacitance", when=_parameterised_capacitance()),
+                goes_into("stebbs", when=_has_walls(or_parameterised=True)),
             ],
         },
         gt=0.0,
@@ -2773,8 +2741,7 @@ class ArchetypeProperties(DataModelBase):
         json_schema_extra={
             "required_when": _has_walls(or_parameterised=True),
             "provides_to": [
-                goes_into("stebbs.envelope.conduction", when=_has_walls()),
-                goes_into("stebbs.capacitance", when=_parameterised_capacitance()),
+                goes_into("stebbs", when=_has_walls(or_parameterised=True)),
             ],
         },
     )
@@ -2785,9 +2752,7 @@ class ArchetypeProperties(DataModelBase):
             "unit": "m",
             "display_name": "Wall External Thickness",
             "required_when": _parameterised_capacitance(),
-            "provides_to": [
-                goes_into("stebbs.capacitance", when=_parameterised_capacitance())
-            ],
+            "provides_to": [goes_into("stebbs", when=_parameterised_capacitance())],
         },
         gt=0.0,
     )
@@ -2798,9 +2763,7 @@ class ArchetypeProperties(DataModelBase):
             "unit": "W m-1 K-1",
             "display_name": "Wall External Effective Conductivity",
             "required_when": _parameterised_capacitance(),
-            "provides_to": [
-                goes_into("stebbs.capacitance", when=_parameterised_capacitance())
-            ],
+            "provides_to": [goes_into("stebbs", when=_parameterised_capacitance())],
         },
         gt=0.0,
     )
@@ -2811,9 +2774,7 @@ class ArchetypeProperties(DataModelBase):
             "unit": "kg m-3",
             "display_name": "Wall External Density",
             "required_when": _parameterised_capacitance(),
-            "provides_to": [
-                goes_into("stebbs.capacitance", when=_parameterised_capacitance())
-            ],
+            "provides_to": [goes_into("stebbs", when=_parameterised_capacitance())],
         },
         gt=0.0,
     )
@@ -2824,9 +2785,7 @@ class ArchetypeProperties(DataModelBase):
             "unit": "J kg-1 K-1",
             "display_name": "Wall External Specific Heat",
             "required_when": _parameterised_capacitance(),
-            "provides_to": [
-                goes_into("stebbs.capacitance", when=_parameterised_capacitance())
-            ],
+            "provides_to": [goes_into("stebbs", when=_parameterised_capacitance())],
         },
         gt=0.0,
     )
@@ -2839,7 +2798,7 @@ class ArchetypeProperties(DataModelBase):
             "required_when": read_when(is_in(STEBBS_CAPACITANCE, "provided")),
             "provides_to": [
                 goes_into(
-                    "stebbs.capacitance",
+                    "stebbs",
                     when=read_when([
                         is_in(STEBBS_CAPACITANCE, "provided"),
                         lt(_WINDOW_TO_WALL, 1.0),
@@ -2857,7 +2816,7 @@ class ArchetypeProperties(DataModelBase):
             "unit": "1",
             "display_name": "Wall External Emissivity",
             "required_when": _has_walls(),
-            "provides_to": [goes_into("stebbs.envelope.radiation", when=_has_walls())],
+            "provides_to": [goes_into("stebbs", when=_has_walls())],
         },
         ge=0.0,
         le=1.0,
@@ -2893,7 +2852,7 @@ class ArchetypeProperties(DataModelBase):
             "unit": "1",
             "display_name": "Wall Absorptivity",
             "required_when": _has_walls(),
-            "provides_to": [goes_into("stebbs.envelope.radiation", when=_has_walls())],
+            "provides_to": [goes_into("stebbs", when=_has_walls())],
         },
         gt=0.0,
         le=1.0,
@@ -2916,11 +2875,7 @@ class ArchetypeProperties(DataModelBase):
         json_schema_extra={
             "unit": "m",
             "display_name": "Roof Thickness",
-            "provides_to": [
-                goes_into("stebbs.envelope.geometry"),
-                goes_into("stebbs.envelope.conduction"),
-                goes_into("stebbs.capacitance", when=_parameterised_capacitance()),
-            ],
+            "provides_to": [goes_into("stebbs")],
         },
         gt=0.0,
     )
@@ -2930,7 +2885,7 @@ class ArchetypeProperties(DataModelBase):
         json_schema_extra={
             "unit": "W m-1 K-1",
             "display_name": "Roof Effective Conductivity",
-            "provides_to": [goes_into("stebbs.envelope.conduction")],
+            "provides_to": [goes_into("stebbs")],
         },
         gt=0.0,
     )
@@ -2940,10 +2895,7 @@ class ArchetypeProperties(DataModelBase):
         json_schema_extra={
             "unit": "kg m-3",
             "display_name": "Roof Density",
-            "provides_to": [
-                goes_into("stebbs.envelope.conduction"),
-                goes_into("stebbs.capacitance", when=_parameterised_capacitance()),
-            ],
+            "provides_to": [goes_into("stebbs")],
         },
         gt=0.0,
     )
@@ -2952,8 +2904,7 @@ class ArchetypeProperties(DataModelBase):
         description="Effective specific heat capacity of roof [J kg-1 K-1]",
         json_schema_extra={
             "provides_to": [
-                goes_into("stebbs.envelope.conduction"),
-                goes_into("stebbs.capacitance", when=_parameterised_capacitance()),
+                goes_into("stebbs"),
             ]
         },
         gt=0.0,
@@ -2965,9 +2916,7 @@ class ArchetypeProperties(DataModelBase):
             "unit": "m",
             "display_name": "Roof External Thickness",
             "required_when": _parameterised_capacitance(),
-            "provides_to": [
-                goes_into("stebbs.capacitance", when=_parameterised_capacitance())
-            ],
+            "provides_to": [goes_into("stebbs", when=_parameterised_capacitance())],
         },
         gt=0.0,
     )
@@ -2978,9 +2927,7 @@ class ArchetypeProperties(DataModelBase):
             "unit": "W m-1 K-1",
             "display_name": "Roof External Effective Conductivity",
             "required_when": _parameterised_capacitance(),
-            "provides_to": [
-                goes_into("stebbs.capacitance", when=_parameterised_capacitance())
-            ],
+            "provides_to": [goes_into("stebbs", when=_parameterised_capacitance())],
         },
         gt=0.0,
     )
@@ -2991,9 +2938,7 @@ class ArchetypeProperties(DataModelBase):
             "unit": "kg m-3",
             "display_name": "Roof External Density",
             "required_when": _parameterised_capacitance(),
-            "provides_to": [
-                goes_into("stebbs.capacitance", when=_parameterised_capacitance())
-            ],
+            "provides_to": [goes_into("stebbs", when=_parameterised_capacitance())],
         },
         gt=0.0,
     )
@@ -3004,9 +2949,7 @@ class ArchetypeProperties(DataModelBase):
             "unit": "J kg-1 K-1",
             "display_name": "Roof External Specific Heat",
             "required_when": _parameterised_capacitance(),
-            "provides_to": [
-                goes_into("stebbs.capacitance", when=_parameterised_capacitance())
-            ],
+            "provides_to": [goes_into("stebbs", when=_parameterised_capacitance())],
         },
         gt=0.0,
     )
@@ -3019,7 +2962,7 @@ class ArchetypeProperties(DataModelBase):
             "required_when": read_when(is_in(STEBBS_CAPACITANCE, "provided")),
             "provides_to": [
                 goes_into(
-                    "stebbs.capacitance",
+                    "stebbs",
                     when=read_when(is_in(STEBBS_CAPACITANCE, "provided")),
                 )
             ],
@@ -3033,7 +2976,7 @@ class ArchetypeProperties(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Roof External Emissivity",
-            "provides_to": [goes_into("stebbs.envelope.radiation")],
+            "provides_to": [goes_into("stebbs")],
         },
         ge=0.0,
         le=1.0,
@@ -3066,7 +3009,7 @@ class ArchetypeProperties(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Roof Absorptivity",
-            "provides_to": [goes_into("stebbs.envelope.radiation")],
+            "provides_to": [goes_into("stebbs")],
         },
         gt=0.0,
         le=1.0,
@@ -3088,10 +3031,7 @@ class ArchetypeProperties(DataModelBase):
         json_schema_extra={
             "unit": "m",
             "display_name": "Floor Thickness",
-            "provides_to": [
-                goes_into("stebbs.envelope.geometry"),
-                goes_into("stebbs.envelope.conduction"),
-            ],
+            "provides_to": [goes_into("stebbs")],
         },
         gt=0.0,
     )
@@ -3101,7 +3041,7 @@ class ArchetypeProperties(DataModelBase):
         json_schema_extra={
             "unit": "W m-1 K-1",
             "display_name": "Ground Floor Effective Conductivity",
-            "provides_to": [goes_into("stebbs.envelope.conduction")],
+            "provides_to": [goes_into("stebbs")],
         },
         gt=0.0,
     )
@@ -3111,7 +3051,7 @@ class ArchetypeProperties(DataModelBase):
         json_schema_extra={
             "unit": "kg m-3",
             "display_name": "Ground Floor Density",
-            "provides_to": [goes_into("stebbs.envelope.conduction")],
+            "provides_to": [goes_into("stebbs")],
         },
         gt=0.0,
     )
@@ -3121,7 +3061,7 @@ class ArchetypeProperties(DataModelBase):
         json_schema_extra={
             "unit": "J kg-1 K-1",
             "display_name": "Ground Floor Specific Heat",
-            "provides_to": [goes_into("stebbs.envelope.conduction")],
+            "provides_to": [goes_into("stebbs")],
         },
         gt=0.0,
     )
@@ -3133,8 +3073,7 @@ class ArchetypeProperties(DataModelBase):
             "display_name": "Window Thickness",
             "required_when": _has_windows(),
             "provides_to": [
-                goes_into("stebbs.envelope.geometry", when=_has_windows()),
-                goes_into("stebbs.envelope.conduction", when=_has_windows()),
+                goes_into("stebbs", when=_has_windows()),
             ],
         },
         gt=0.0,
@@ -3146,9 +3085,7 @@ class ArchetypeProperties(DataModelBase):
             "unit": "W m-1 K-1",
             "display_name": "Window Effective Conductivity",
             "required_when": _has_windows(),
-            "provides_to": [
-                goes_into("stebbs.envelope.conduction", when=_has_windows())
-            ],
+            "provides_to": [goes_into("stebbs", when=_has_windows())],
         },
         gt=0.0,
     )
@@ -3159,9 +3096,7 @@ class ArchetypeProperties(DataModelBase):
             "unit": "kg m-3",
             "display_name": "Window Density",
             "required_when": _has_windows(),
-            "provides_to": [
-                goes_into("stebbs.envelope.conduction", when=_has_windows())
-            ],
+            "provides_to": [goes_into("stebbs", when=_has_windows())],
         },
         gt=0.0,
     )
@@ -3172,9 +3107,7 @@ class ArchetypeProperties(DataModelBase):
             "unit": "J kg-1 K-1",
             "display_name": "Window Specific Heat",
             "required_when": _has_windows(),
-            "provides_to": [
-                goes_into("stebbs.envelope.conduction", when=_has_windows())
-            ],
+            "provides_to": [goes_into("stebbs", when=_has_windows())],
         },
         gt=0.0,
     )
@@ -3185,9 +3118,7 @@ class ArchetypeProperties(DataModelBase):
             "unit": "1",
             "display_name": "Window External Emissivity",
             "required_when": _has_windows(),
-            "provides_to": [
-                goes_into("stebbs.envelope.radiation", when=_has_windows())
-            ],
+            "provides_to": [goes_into("stebbs", when=_has_windows())],
         },
         ge=0.0,
         le=1.0,
@@ -3211,9 +3142,7 @@ class ArchetypeProperties(DataModelBase):
             "unit": "1",
             "display_name": "Window Transmissivity",
             "required_when": _has_windows(),
-            "provides_to": [
-                goes_into("stebbs.envelope.radiation", when=_has_windows())
-            ],
+            "provides_to": [goes_into("stebbs", when=_has_windows())],
         },
         ge=0.0,
         lt=1.0,
@@ -3225,9 +3154,7 @@ class ArchetypeProperties(DataModelBase):
             "unit": "1",
             "display_name": "Window Absorptivity",
             "required_when": _has_windows(),
-            "provides_to": [
-                goes_into("stebbs.envelope.radiation", when=_has_windows())
-            ],
+            "provides_to": [goes_into("stebbs", when=_has_windows())],
         },
         gt=0.0,
         le=1.0,
@@ -3284,7 +3211,7 @@ class ArchetypeProperties(DataModelBase):
         json_schema_extra={
             "unit": "W",
             "display_name": "Maximum Heating Power",
-            "provides_to": [goes_into("stebbs.services.heating_cooling")],
+            "provides_to": [goes_into("stebbs")],
         },
         ge=0.0,
     )
@@ -3294,7 +3221,7 @@ class ArchetypeProperties(DataModelBase):
         json_schema_extra={
             "unit": "m3",
             "display_name": "Water Tank Water Volume",
-            "provides_to": [goes_into("stebbs.services.hot_water")],
+            "provides_to": [goes_into("stebbs")],
         },
         gt=0.0,
     )
@@ -3304,7 +3231,7 @@ class ArchetypeProperties(DataModelBase):
         json_schema_extra={
             "unit": "W",
             "display_name": "Maximum Hot Water Heating Power",
-            "provides_to": [goes_into("stebbs.services.hot_water")],
+            "provides_to": [goes_into("stebbs")],
         },
         ge=0.0,
     )
@@ -3317,7 +3244,7 @@ class ArchetypeProperties(DataModelBase):
             "required_when": read_when(is_in(STEBBS_SETPOINT, "constant", "dependent")),
             "provides_to": [
                 goes_into(
-                    "stebbs.services.heating_cooling",
+                    "stebbs",
                     when=read_when(is_in(STEBBS_SETPOINT, "constant", "dependent")),
                 )
             ],
@@ -3333,7 +3260,7 @@ class ArchetypeProperties(DataModelBase):
             "required_when": read_when(is_in(STEBBS_SETPOINT, "constant", "dependent")),
             "provides_to": [
                 goes_into(
-                    "stebbs.services.heating_cooling",
+                    "stebbs",
                     when=read_when(is_in(STEBBS_SETPOINT, "constant", "dependent")),
                 )
             ],
@@ -3349,7 +3276,7 @@ class ArchetypeProperties(DataModelBase):
             "required_when": read_when(is_in(STEBBS_SETPOINT, "scheduled")),
             "provides_to": [
                 goes_into(
-                    "stebbs.services.heating_cooling",
+                    "stebbs",
                     when=read_when(is_in(STEBBS_SETPOINT, "scheduled")),
                 )
             ],
@@ -3364,7 +3291,7 @@ class ArchetypeProperties(DataModelBase):
             "required_when": read_when(is_in(STEBBS_SETPOINT, "scheduled")),
             "provides_to": [
                 goes_into(
-                    "stebbs.services.heating_cooling",
+                    "stebbs",
                     when=read_when(is_in(STEBBS_SETPOINT, "scheduled")),
                 )
             ],
@@ -3376,10 +3303,7 @@ class ArchetypeProperties(DataModelBase):
         json_schema_extra={
             "unit": "W",
             "display_name": "Metabolism Profile",
-            "provides_to": [
-                goes_into("stebbs.rooms.internal_gains"),
-                *_decides_activity(),
-            ],
+            "provides_to": [goes_into("stebbs")],
         },
     )
 
@@ -3915,7 +3839,7 @@ def _shading_input(*modes: int) -> list[dict[str, Any]]:
     mode = is_in(".internal_shading", *modes)
     return [
         goes_into(
-            "stebbs.envelope.radiation",
+            "stebbs",
             when=read_when([mode, gt(_WINDOW_TO_WALL, 0.0)]),
         ),
         demanded_for(
@@ -4051,7 +3975,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "m",
             "display_name": "Ground Depth",
-            "provides_to": [goes_into("stebbs.envelope.conduction")],
+            "provides_to": [goes_into("stebbs")],
         },
         gt=0.0,
     )
@@ -4061,7 +3985,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "W m-1 K-1",
             "display_name": "External Ground Conductivity",
-            "provides_to": [goes_into("stebbs.envelope.conduction")],
+            "provides_to": [goes_into("stebbs")],
         },
         gt=0.0,
     )
@@ -4071,7 +3995,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "W",
             "display_name": "Metabolic Rate Threshold",
-            "provides_to": _decides_activity(),
+            "provides_to": [goes_into("stebbs")],
         },
         gt=0.0,
     )
@@ -4081,7 +4005,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Latent Sensible Ratio",
-            "provides_to": [goes_into("stebbs.rooms.internal_gains")],
+            "provides_to": [goes_into("stebbs")],
         },
         ge=0.0,
         lt=1.0,
@@ -4092,7 +4016,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": None,
             "display_name": "Daylight Control",
-            "provides_to": [goes_into("stebbs.services.lighting")],
+            "provides_to": [goes_into("stebbs")],
         },
     )
     internal_shading: Optional[FlexibleRefValue(Literal[0, 1, 2])] = Field(
@@ -4104,9 +4028,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": None,
             "display_name": "Internal Shading",
-            "provides_to": [
-                goes_into("stebbs.envelope.radiation", when=_has_windows())
-            ],
+            "provides_to": [goes_into("stebbs", when=_has_windows())],
         },
     )
     reduction_factor_shading: Optional[FlexibleRefValue(float)] = Field(
@@ -4164,7 +4086,7 @@ class StebbsProperties(DataModelBase):
             "required_when": read_when(is_in(".daylight_control", 1)),
             "provides_to": [
                 goes_into(
-                    "stebbs.services.lighting",
+                    "stebbs",
                     when=read_when(is_in(".daylight_control", 1)),
                 )
             ],
@@ -4178,7 +4100,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Heating System Efficiency",
-            "provides_to": [goes_into("stebbs.services.heating_cooling")],
+            "provides_to": [goes_into("stebbs")],
         },
         gt=0.0,
         lt=1.0,
@@ -4192,7 +4114,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": None,
             "display_name": "Space-Heating Waste-Heat Destination",
-            "provides_to": [goes_into("stebbs.services.heating_cooling")],
+            "provides_to": [goes_into("stebbs")],
         },
     )
     fraction_convective_heating: Optional[FlexibleRefValue(float)] = Field(
@@ -4205,7 +4127,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Space-Heating Convective Fraction",
-            "provides_to": [goes_into("stebbs.services.heating_cooling")],
+            "provides_to": [goes_into("stebbs")],
         },
         ge=0.0,
         le=1.0,
@@ -4216,7 +4138,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "W",
             "display_name": "Maximum Cooling Power",
-            "provides_to": [goes_into("stebbs.services.heating_cooling")],
+            "provides_to": [goes_into("stebbs")],
         },
         ge=0.0,
     )
@@ -4226,7 +4148,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Cooling System COP",
-            "provides_to": [goes_into("stebbs.services.heating_cooling")],
+            "provides_to": [goes_into("stebbs")],
         },
         gt=0.0,
     )
@@ -4236,7 +4158,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "h-1",
             "display_name": "Ventilation Rate",
-            "provides_to": [goes_into("stebbs.services.ventilation")],
+            "provides_to": [goes_into("stebbs")],
         },
         ge=0.0,
     )
@@ -4246,7 +4168,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "degC",
             "display_name": "Initial Outdoor Temperature",
-            "provides_to": [goes_into("stebbs.start.temperatures")],
+            "provides_to": [goes_into("stebbs")],
         },
     )
     temperature_air_indoor_initial: Optional[FlexibleRefValue(float)] = Field(
@@ -4257,7 +4179,7 @@ class StebbsProperties(DataModelBase):
             "display_name": "Initial Indoor Temperature",
             "read_when": _stebbs_or_implicit_ehc_read_when(),
             "provides_to": [
-                goes_into("stebbs.start.temperatures"),
+                goes_into("stebbs"),
                 goes_into("storage_heat.ehc.implicit"),
             ],
         },
@@ -4268,7 +4190,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "m",
             "display_name": "Water Tank Wall Thickness",
-            "provides_to": [goes_into("stebbs.services.hot_water")],
+            "provides_to": [goes_into("stebbs")],
         },
         gt=0.0,
     )
@@ -4278,7 +4200,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "degC",
             "display_name": "Mains Water Temperature",
-            "provides_to": [goes_into("stebbs.start.temperatures")],
+            "provides_to": [goes_into("stebbs")],
         },
     )
     surface_area_hot_water_tank: Optional[FlexibleRefValue(float)] = Field(
@@ -4287,7 +4209,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "m2",
             "display_name": "Water Tank Surface Area",
-            "provides_to": [goes_into("stebbs.services.hot_water")],
+            "provides_to": [goes_into("stebbs")],
         },
         gt=0.0,
     )
@@ -4297,10 +4219,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "degC",
             "display_name": "Hot Water Heating Setpoint Temperature",
-            "provides_to": [
-                goes_into("stebbs.services.hot_water"),
-                goes_into("stebbs.start.temperatures"),
-            ],
+            "provides_to": [goes_into("stebbs")],
         },
         lt=100.0,
     )
@@ -4310,7 +4229,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Hot Water Tank Wall Emissivity",
-            "provides_to": [goes_into("stebbs.services.hot_water")],
+            "provides_to": [goes_into("stebbs")],
         },
         ge=0.0,
         le=1.0,
@@ -4321,7 +4240,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "m",
             "display_name": "Hot Water Vessel Wall Thickness",
-            "provides_to": [goes_into("stebbs.services.hot_water")],
+            "provides_to": [goes_into("stebbs")],
         },
         gt=0.0,
     )
@@ -4343,7 +4262,7 @@ class StebbsProperties(DataModelBase):
                 "vessel heat exchange and tank-water mixing, and no upper bound is "
                 "enforced so it can scale with the modelled building or archetype."
             ),
-            "provides_to": [goes_into("stebbs.services.hot_water")],
+            "provides_to": [goes_into("stebbs")],
         },
         gt=0.0,
     )
@@ -4353,7 +4272,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "m2",
             "display_name": "Hot Water Surface Area",
-            "provides_to": [goes_into("stebbs.services.hot_water")],
+            "provides_to": [goes_into("stebbs")],
         },
         gt=0.0,
     )
@@ -4363,7 +4282,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "m3 s-1",
             "display_name": "Hot Water Flow Rate",
-            "provides_to": [goes_into("stebbs.services.hot_water")],
+            "provides_to": [goes_into("stebbs")],
         },
         ge=0.0,
     )
@@ -4374,7 +4293,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Hot Water Flow Profile",
-            "provides_to": [goes_into("stebbs.services.hot_water")],
+            "provides_to": [goes_into("stebbs")],
         },
     )
 
@@ -4384,7 +4303,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "J kg-1 K-1",
             "display_name": "Hot Water Specific Heat Capacity",
-            "provides_to": [goes_into("stebbs.services.hot_water")],
+            "provides_to": [goes_into("stebbs")],
         },
         gt=0.0,
     )
@@ -4395,7 +4314,7 @@ class StebbsProperties(DataModelBase):
             json_schema_extra={
                 "unit": "J kg-1 K-1",
                 "display_name": "Hot Water Tank Specific Heat Capacity",
-                "provides_to": [goes_into("stebbs.services.hot_water")],
+                "provides_to": [goes_into("stebbs")],
             },
             gt=0.0,
         )
@@ -4407,7 +4326,7 @@ class StebbsProperties(DataModelBase):
             json_schema_extra={
                 "unit": "J kg-1 K-1",
                 "display_name": "Hot Water Vessel Specific Heat Capacity",
-                "provides_to": [goes_into("stebbs.services.hot_water")],
+                "provides_to": [goes_into("stebbs")],
             },
             gt=0.0,
         )
@@ -4418,7 +4337,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "kg m-3",
             "display_name": "Hot Water Density",
-            "provides_to": [goes_into("stebbs.services.hot_water")],
+            "provides_to": [goes_into("stebbs")],
         },
         gt=0.0,
     )
@@ -4428,7 +4347,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "kg m-3",
             "display_name": "Hot Water Tank Wall Density",
-            "provides_to": [goes_into("stebbs.services.hot_water")],
+            "provides_to": [goes_into("stebbs")],
         },
         gt=0.0,
     )
@@ -4438,7 +4357,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "kg m-3",
             "display_name": "Hot Water Vessel Density",
-            "provides_to": [goes_into("stebbs.services.hot_water")],
+            "provides_to": [goes_into("stebbs")],
         },
         gt=0.0,
     )
@@ -4453,7 +4372,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "W m-1 K-1",
             "display_name": "Hot Water Tank Wall Conductivity",
-            "provides_to": [goes_into("stebbs.services.hot_water")],
+            "provides_to": [goes_into("stebbs")],
         },
         gt=0.0,
     )
@@ -4465,7 +4384,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "W m-2 K-1",
             "display_name": "Hot Water Tank Internal Wall Convection Coefficient",
-            "provides_to": [goes_into("stebbs.services.hot_water")],
+            "provides_to": [goes_into("stebbs")],
         },
         gt=0.0,
     )
@@ -4477,7 +4396,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "W m-2 K-1",
             "display_name": "Hot Water Tank External Wall Convection Coefficient",
-            "provides_to": [goes_into("stebbs.services.hot_water")],
+            "provides_to": [goes_into("stebbs")],
         },
         gt=0.0,
     )
@@ -4487,7 +4406,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "W m-1 K-1",
             "display_name": "Hot Water Vessel Wall Conductivity",
-            "provides_to": [goes_into("stebbs.services.hot_water")],
+            "provides_to": [goes_into("stebbs")],
         },
         gt=0.0,
     )
@@ -4499,7 +4418,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "W m-2 K-1",
             "display_name": "Hot Water Vessel Internal Wall Convection Coefficient",
-            "provides_to": [goes_into("stebbs.services.hot_water")],
+            "provides_to": [goes_into("stebbs")],
         },
         gt=0.0,
     )
@@ -4511,7 +4430,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "W m-2 K-1",
             "display_name": "Hot Water Vessel External Wall Convection Coefficient",
-            "provides_to": [goes_into("stebbs.services.hot_water")],
+            "provides_to": [goes_into("stebbs")],
         },
         gt=0.0,
     )
@@ -4521,7 +4440,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Hot Water Vessel Wall Emissivity",
-            "provides_to": [goes_into("stebbs.services.hot_water")],
+            "provides_to": [goes_into("stebbs")],
         },
         ge=0.0,
         le=1.0,
@@ -4532,7 +4451,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Hot Water Heating Efficiency",
-            "provides_to": [goes_into("stebbs.services.hot_water")],
+            "provides_to": [goes_into("stebbs")],
         },
         gt=0.0,
         lt=1.0,
@@ -4543,7 +4462,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Appliance Profile",
-            "provides_to": [goes_into("stebbs.rooms.internal_gains")],
+            "provides_to": [goes_into("stebbs")],
         },
     )
     power_density_lighting: Optional[FlexibleRefValue(float)] = Field(
@@ -4552,7 +4471,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "W m-2",
             "display_name": "Lighting Power Density",
-            "provides_to": [goes_into("stebbs.services.lighting")],
+            "provides_to": [goes_into("stebbs")],
         },
         ge=0.0,
     )
@@ -4883,7 +4802,7 @@ def _tree_regions_provide_to(solver: list[dict]) -> list[dict]:
     return [
         goes_into("net_radiation.spartacus", when=read_when(solver)),
         demanded_for(
-            "input.site",
+            "input.configuration",
             when=read_when([
                 is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION),
                 _WITH_TREES,
@@ -5157,7 +5076,7 @@ class SPARTACUSParams(DataModelBase):
             # The calculations above take it; the bridge asks for it on any ground.
             "provides_to": [
                 demanded_for(
-                    "input.site",
+                    "input.configuration",
                     when=read_when([
                         is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION),
                         _DIRECT_ALBEDO,
@@ -5645,7 +5564,7 @@ class SoilObservationConfig(DataModelBase):
 
 # LUMPS keeps a store of rain with these, but starts it anew in each step and uses it
 # in none of its results (``suews_phys_lumps.f95``).
-_LUMPS_RAIN = [demanded_for("input.site")]
+_LUMPS_RAIN = [demanded_for("input.configuration")]
 
 
 class LUMPSParams(DataModelBase):
@@ -5773,7 +5692,7 @@ def _canopy_entry() -> dict:
     With the variable method the profiles follow them only where they cover enough of
     the ground (``RSLProfile``).
     """
-    return goes_into("roughness_sublayer.canopy", when=_rsl_may_run_read_when())
+    return goes_into("roughness_sublayer", when=_rsl_may_run_read_when())
 
 
 def _land_present_read_when(*also: dict) -> dict:
@@ -5886,11 +5805,11 @@ class SiteProperties(DataModelBase):
             "display_name": "Surface area",
             "provides_to": [
                 goes_into(
-                    "soil_moisture.exchange",
-                    when=any_surface_present(*NON_WATER_SURFACES),
+                    "soil_moisture",
+                    when=_land_present_read_when(_NO_SNOW),
                 ),
                 goes_into(
-                    "frontal_area_index",
+                    "roughness",
                     when=read_when([
                         is_in(FRONTAL_AREA_INDEX, "modelled"),
                         gt(land_cover_sfr("bldgs"), 0.0),
@@ -5898,7 +5817,7 @@ class SiteProperties(DataModelBase):
                 ),
                 _canopy_entry(),
                 goes_into("anthropogenic_co2"),
-                demanded_for("input.site"),
+                demanded_for("input.configuration"),
             ],
         },
         default=None,
@@ -5911,11 +5830,9 @@ class SiteProperties(DataModelBase):
             "display_name": "Forcing height",
             "provides_to": [
                 goes_into("stability"),
-                goes_into("aerodynamic_resistance"),
                 goes_into("roughness_sublayer"),
-                _canopy_entry(),
                 # The wind at the buildings in the first step.
-                goes_into("stebbs.envelope.convection"),
+                goes_into("stebbs"),
             ],
         },
         default=None,
@@ -5929,7 +5846,7 @@ class SiteProperties(DataModelBase):
             "read_when": _roughness_in_read_when(),
             "provides_to": [
                 goes_into(
-                    "roughness_length_momentum",
+                    "roughness",
                     when=read_when(is_in(ROUGHNESS_LENGTH_MOMENTUM, "fixed")),
                 ),
                 # Stands in for a calculated length of zero, which only MacDonald gives,
@@ -5942,7 +5859,8 @@ class SiteProperties(DataModelBase):
                     ]),
                 ),
                 demanded_for(
-                    "input.site", when=read_when(not_in(ROUGHNESS_SUBLAYER, "hf08"))
+                    "input.configuration",
+                    when=read_when(not_in(ROUGHNESS_SUBLAYER, "hf08")),
                 ),
             ],
         },
@@ -5957,12 +5875,13 @@ class SiteProperties(DataModelBase):
             "read_when": _roughness_in_read_when(),
             "provides_to": [
                 goes_into(
-                    "roughness_length_momentum",
+                    "roughness",
                     when=read_when(is_in(ROUGHNESS_LENGTH_MOMENTUM, "fixed")),
                 ),
                 # Would stand in for a calculated height below zero, which no method gives.
                 demanded_for(
-                    "input.site", when=read_when(not_in(ROUGHNESS_SUBLAYER, "hf08"))
+                    "input.configuration",
+                    when=read_when(not_in(ROUGHNESS_SUBLAYER, "hf08")),
                 ),
             ],
         },
@@ -5978,7 +5897,7 @@ class SiteProperties(DataModelBase):
             "read_when": read_when(
                 *(gt(land_cover_sfr(s), 0.0) for s in NON_WATER_SURFACES)
             ),
-            "provides_to": [goes_into("water_routing", when=_land_present_read_when())],
+            "provides_to": [goes_into("surface_water", when=_land_present_read_when())],
         },
         default=None,
     )
@@ -5998,7 +5917,7 @@ class SiteProperties(DataModelBase):
             ),
             "provides_to": [
                 goes_into(
-                    "water_routing",
+                    "surface_water",
                     when=_land_present_read_when(
                         gt(land_cover_sfr("water"), f32(1e-7))
                     ),
@@ -6112,8 +6031,7 @@ class SiteProperties(DataModelBase):
             "provides_to": [
                 # The temperature deep in the ground and of the mains water.
                 goes_into("surface_temperature"),
-                goes_into("stebbs.envelope.conduction"),
-                goes_into("stebbs.services.hot_water"),
+                goes_into("stebbs"),
                 goes_into("storage_heat.ehc.implicit"),
             ],
         },
@@ -6126,7 +6044,7 @@ class SiteProperties(DataModelBase):
             "display_name": "Maximum difference in monthly outdoor air temperature",
             "read_when": _stebbs_or_implicit_ehc_read_when(),
             "provides_to": [
-                goes_into("stebbs.services.hot_water"),
+                goes_into("stebbs"),
                 goes_into("storage_heat.ehc.implicit"),
             ],
         },
@@ -7119,7 +7037,7 @@ class Site(DataModelBase):
         json_schema_extra={
             "provides_to": [
                 goes_into("output_files"),
-                demanded_for("input.site"),
+                demanded_for("input.configuration"),
             ],
         },
     )

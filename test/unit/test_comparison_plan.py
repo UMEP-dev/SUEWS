@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Annotated, ClassVar
 
 from annotated_types import Interval as NumericInterval
-from pydantic import BaseModel, Field, create_model
+from pydantic import BaseModel, Field, PositiveInt, create_model
 import pytest
 
 from supy.data_model.core.constraints import Compare
@@ -292,6 +292,37 @@ def test_binding_refuses_ambiguous_repeated_limits():
 
     with pytest.raises(ValueError, match=r"Conflicting gt bounds.*start"):
         bind_comparisons(compile_activation_graph(Repeated), "", kind=Kind.INT_NO_BOOL)
+
+
+def test_binding_refuses_a_limit_on_a_part_of_the_type():
+    class Partial(Interval):
+        start: PositiveInt | None
+
+    with pytest.raises(ValueError, match=r"part of the type of start"):
+        bind_comparisons(compile_activation_graph(Partial), "", kind=Kind.INT_NO_BOOL)
+
+
+def test_binding_refuses_a_default_taken_from_other_fields():
+    class Dependent(Interval):
+        end: int = Field(default_factory=lambda data: data["pivot"])
+
+    with pytest.raises(ValueError, match=r"default of end depends on other fields"):
+        bind_comparisons(compile_activation_graph(Dependent), "", kind=Kind.INT_NO_BOOL)
+
+
+@pytest.mark.parametrize(
+    ("kind", "start", "expected"),
+    [
+        (Kind.FLOAT, 4.5, []),
+        (Kind.INT_NO_BOOL, 4.5, ["malformed"]),
+        (Kind.FLOAT, True, []),
+        (Kind.FLOAT_NO_BOOL, True, ["malformed"]),
+    ],
+)
+def test_the_supplied_numeric_policy_decides_what_is_read(kind, start, expected):
+    plan = bind_comparisons(compile_activation_graph(Interval), "", kind=kind)
+    problems = plan.evaluate({"start": start, "end": 9})
+    assert [problem.reason for problem in problems] == expected
 
 
 @pytest.mark.parametrize(

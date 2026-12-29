@@ -25,7 +25,7 @@ import yaml
 
 import supy
 from supy.data_model.core.config import SUEWSConfig
-from supy.data_model.core.site import DectrProperties, GrassProperties, LandCover
+from supy.data_model.core.site import DectrProperties, GrassProperties
 from supy.data_model.validation.pipeline.patches import (
     plan_land_cover_fraction_patches,
 )
@@ -534,12 +534,14 @@ def test_document_quoted_routing(wrapped):
 
 
 @pytest.mark.parametrize("block", [{}, {"to_grass": 0.1}])
-def test_document_default_active_routing(block):
+def test_document_routing_waits_for_the_fraction(block):
+    """Whether the surface routes water is open until its fraction is given."""
     data = _sample()
     paved = _land_cover(data)["paved"]
-    del paved["sfr"]
     paved["waterdist"] = block
     assert _messages(_validate(data), "water_distribution_routing")
+    del paved["sfr"]
+    assert not _messages(_validate(data), "water_distribution_routing")
 
 
 @pytest.mark.parametrize("off,on", [(0, 1), ("false", "true")])
@@ -601,8 +603,11 @@ def test_a_range_with_a_left_out_end_uses_its_default(
         assert messages and messages[0] in refusal
 
 
-def _default_surface(data: dict[str, Any], surface: str, state: str) -> None:
-    """Replace *surface* by a model-default one, keeping the fractions summing to 1."""
+def _bare_surface(data: dict[str, Any], surface: str, state: str) -> None:
+    """Leave *surface* nothing but a fraction of 1/7, or null.
+
+    Another surface makes up for it, so that the fractions still sum to 1.
+    """
     land_cover = _land_cover(data)
     donor = max(
         (name for name in (*NON_WATER, "water") if name != surface),
@@ -610,17 +615,14 @@ def _default_surface(data: dict[str, Any], surface: str, state: str) -> None:
     )
     moved = float(land_cover[surface]["sfr"]["value"]) - 1.0 / 7.0
     land_cover[donor]["sfr"]["value"] = float(land_cover[donor]["sfr"]["value"]) + moved
-    if state == "omitted":
-        del land_cover[surface]
-    else:
-        land_cover[surface] = {} if state == "empty" else None
+    land_cover[surface] = {"sfr": 1.0 / 7.0} if state == "bare" else None
 
 
-@pytest.mark.parametrize("state", ["empty", "omitted", "null"])
+@pytest.mark.parametrize("state", ["bare", "null"])
 def test_default_grass_has_albedo_bounds(state: str) -> None:
     """A default grass surface carries the [0.2, 0.3] albedo bounds."""
     data = _sample()
-    _default_surface(data, "grass", state)
+    _bare_surface(data, "grass", state)
     data["sites"][0]["initial_states"]["grass"]["alb_id"] = {"value": 0.9}
     messages = _messages(_validate(copy.deepcopy(data)), "vegetation_albedo_range")
     refusal = _model_refusal(data)
@@ -644,11 +646,11 @@ def test_default_grass_has_albedo_bounds(state: str) -> None:
     assert "[0.2, 0.3]" in messages[0]
 
 
-@pytest.mark.parametrize("state", ["empty", "omitted", "null"])
+@pytest.mark.parametrize("state", ["bare", "null"])
 def test_observed_soil_covers_default_surfaces(state: str) -> None:
-    """Observed soil moisture covers default-active surfaces (no soil depth)."""
+    """Observed soil moisture covers a surface that gives only its fraction."""
     data = _apply(_observed(0.35))
-    _default_surface(data, "bsoil", state)
+    _bare_surface(data, "bsoil", state)
     messages = _messages(_validate(copy.deepcopy(data)), "soil_observation_consistency")
     refusal = _model_refusal(data)
     if state == "null":
@@ -673,39 +675,25 @@ def test_left_out_lai_min_takes_its_default() -> None:
     assert messages[0] in cfg._validation_summary["detailed_messages"]
 
 
-_DEFAULT_SFR = 1.0 / 7.0
+_LEFT_OUT = {
+    "surface_omitted": ...,
+    "surface_empty": {},
+    "surface_null": None,
+    "sfr_omitted": {"alb_min": 0.1},
+    "sfr_null": {"sfr": None},
+}
 
 
-def _default_evetr(data: dict[str, Any], state: str, *, scale: bool) -> None:
-    """Make ``evetr`` a model-default fraction (1/7), optionally rebalancing the rest."""
+def _without_fraction(data: dict[str, Any], state: str) -> None:
+    """Take the fraction of ``evetr`` out of *data*; the others sum to 1."""
     land_cover = _land_cover(data)
     others = [k for k in (*NON_WATER, "water") if k != "evetr"]
-    assert sum(float(land_cover[k]["sfr"]["value"]) for k in others) == pytest.approx(
-        1.0
-    )
-    if scale:
-        for name in others:
-            land_cover[name]["sfr"]["value"] = float(
-                land_cover[name]["sfr"]["value"]
-            ) * (1.0 - _DEFAULT_SFR)
-    if state == "omitted":
+    total = sum(float(land_cover[k]["sfr"]["value"]) for k in others)
+    assert total == pytest.approx(1.0)
+    if _LEFT_OUT[state] is ...:
         del land_cover["evetr"]
-    elif state == "empty":
-        land_cover["evetr"] = {}
     else:
-        del land_cover["evetr"]["sfr"]
-
-
-def _model_sum_band(data: dict[str, Any]) -> str:
-    """Band of the model's own fraction total for the built ``LandCover``.
-
-    The full config refuses a default vegetated surface for its missing LAI
-    and soil inputs, so the land-cover block is built on its own and judged
-    with the reader ``validate_land_cover_fractions`` uses.
-    """
-    land_cover = LandCover.model_validate(copy.deepcopy(_land_cover(data)))
-    fractions = SUEWSConfig._extract_land_cover_fractions(land_cover)
-    return check_land_cover_fraction_sum(fractions).band
+        land_cover["evetr"] = copy.deepcopy(_LEFT_OUT[state])
 
 
 def _sum_errors(data: dict[str, Any]) -> list[str]:
@@ -717,45 +705,41 @@ def _sum_errors(data: dict[str, Any]) -> list[str]:
     ]
 
 
-@pytest.mark.parametrize("state", ["omitted", "empty", "sfr_omitted"])
-def test_default_fraction_balances_total(state: str) -> None:
-    """Six explicit fractions of 6/7 plus a defaulted seventh sum to 1.0."""
+@pytest.mark.parametrize("state", _LEFT_OUT)
+def test_a_total_without_one_fraction_can_only_be_too_large(state: str) -> None:
     data = _sample()
-    _default_evetr(data, state, scale=True)
+    _without_fraction(data, state)
     assert _sum_errors(data) == []
-    assert _model_sum_band(data) == "pass"
-
-
-@pytest.mark.parametrize("state", ["omitted", "empty", "sfr_omitted"])
-def test_default_fraction_counts_towards_excess(state: str) -> None:
-    """Explicit fractions summing to 1.0 plus a defaulted seventh exceed 1.0."""
-    data = _sample()
-    _default_evetr(data, state, scale=False)
-    assert _sum_errors(data) == ["land_cover"]
-    assert _model_sum_band(data) == "error"
-
-
-@pytest.mark.parametrize("target", ["evetr_null", "sfr_null"])
-def test_explicit_null_fraction_contributes_nothing(target: str) -> None:
-    """``evetr: null`` and ``evetr.sfr: null`` add no default to the total."""
-    data = _sample()
-    _default_evetr(data, "empty", scale=True)
-    land_cover = _land_cover(data)
-    land_cover["evetr"] = None if target == "evetr_null" else {"sfr": None}
+    paved = _land_cover(data)["paved"]["sfr"]
+    paved["value"] -= 0.1
+    assert _sum_errors(data) == []
+    paved["value"] += 0.2
     assert _sum_errors(data) == ["land_cover"]
 
 
-def test_fraction_fix_sees_default_surface() -> None:
-    """Small drift with a defaulted surface is planned against the model total."""
+@pytest.mark.parametrize(
+    "state", ["surface_omitted", "surface_empty", "sfr_omitted", "sfr_null"]
+)
+def test_a_fraction_that_is_left_out_is_asked_for(state: str) -> None:
+    """No default stands in for it, in the report and on loading."""
     data = _sample()
-    _default_evetr(data, "omitted", scale=True)
-    _land_cover(data)["paved"]["sfr"]["value"] -= 5e-5
-    plan = plan_land_cover_fraction_patches(data)
-    (patch,) = plan.patches
-    assert patch.path == "sites[0].properties.land_cover.paved.sfr"
-    assert patch.new_value == pytest.approx(
-        float(_land_cover(data)["paved"]["sfr"]["value"]) + 5e-5
-    )
+    _without_fraction(data, state)
+    message = "land_cover.evetr.sfr needs a number in every run"
+    (found,) = _messages(_validate(copy.deepcopy(data)), "surface_inputs_present")
+    assert message in found
+    assert message in _model_refusal(data)
+
+
+@pytest.mark.parametrize("state", _LEFT_OUT)
+def test_no_correction_of_the_total_without_a_fraction(state: str) -> None:
+    """What the sum lacks may be the fraction that is not given."""
+    data = _sample()
+    given = copy.deepcopy(data)
+    _without_fraction(data, state)
+    for case in (given, data):
+        _land_cover(case)["paved"]["sfr"]["value"] -= 5e-5
+    assert len(plan_land_cover_fraction_patches(given).patches) == 1
+    assert not plan_land_cover_fraction_patches(data).patches
 
 
 @pytest.mark.parametrize(

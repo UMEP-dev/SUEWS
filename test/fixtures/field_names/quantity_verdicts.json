@@ -69,16 +69,16 @@
   },
   {
    "release": "source",
-   "lineage_point": "2026.6.dev34",
-   "commit": "e3d59dd5364a4bfdcaa63417eae15e35312b962b",
-   "label": "2026.6.dev34",
-   "supy": "2026.12.24.dev20",
+   "lineage_point": "2026.6.dev35",
+   "commit": "ab08903d666fc61c339ea2523aa318982d904f8c",
+   "label": "2026.6.dev35",
+   "supy": "0+unknown",
    "pydantic": "2.14.4",
    "pypi_cutoff": null,
    "schema_from": "export",
-   "schema_sha256": "8e238be1adabf72f550932fac3be94e194275900d0a9a9f65f5af8d8d1c94da3",
-   "models": 56,
-   "fields": 742
+   "schema_sha256": "f2f3f68bf65b76b3e5cc6ca63d2b432132fb1b7321e90eef4c457f63225262a6",
+   "models": 59,
+   "fields": 760
   }
  ],
  "verdict_counts": {
@@ -4664,8 +4664,8 @@
    "from": "2026.6.5",
    "to": "source",
    "counts": {
-    "added": 66,
-    "default": 16,
+    "added": 84,
+    "default": 35,
     "enum": 2,
     "removed": 62,
     "type": 5,
@@ -4964,6 +4964,12 @@
     ],
     [
      "ArchetypeProperties",
+     "envelope",
+     "added",
+     "object:BuildingEnvelope"
+    ],
+    [
+     "ArchetypeProperties",
      "fraction_heat_capacity_roof_external",
      "unit notation",
      "dimensionless -> 1"
@@ -5073,6 +5079,12 @@
     [
      "BldgsProperties",
      "alb",
+     "default",
+     "0.1 -> null"
+    ],
+    [
+     "BldgsProperties",
+     "alb",
      "unit notation",
      "dimensionless -> 1"
     ],
@@ -5081,6 +5093,12 @@
      "ch_anohm",
      "removed",
      "number"
+    ],
+    [
+     "BldgsProperties",
+     "emis",
+     "default",
+     "0.95 -> null"
     ],
     [
      "BldgsProperties",
@@ -5127,6 +5145,12 @@
     [
      "BldgsProperties",
      "sfr",
+     "default",
+     "0.14285714285714285 -> null"
+    ],
+    [
+     "BldgsProperties",
+     "sfr",
      "unit notation",
      "dimensionless -> 1"
     ],
@@ -5169,6 +5193,12 @@
     [
      "BsoilProperties",
      "alb",
+     "default",
+     "0.1 -> null"
+    ],
+    [
+     "BsoilProperties",
+     "alb",
      "unit notation",
      "dimensionless -> 1"
     ],
@@ -5177,6 +5207,12 @@
      "ch_anohm",
      "removed",
      "number"
+    ],
+    [
+     "BsoilProperties",
+     "emis",
+     "default",
+     "0.95 -> null"
     ],
     [
      "BsoilProperties",
@@ -5213,6 +5249,12 @@
      "saturated_hydraulic_conductivity",
      "unit notation",
      "mm s^-1 -> mm s-1"
+    ],
+    [
+     "BsoilProperties",
+     "sfr",
+     "default",
+     "0.14285714285714285 -> null"
     ],
     [
      "BsoilProperties",
@@ -5255,6 +5297,54 @@
      "wet_threshold",
      "unit",
      "dimensionless -> kg m-2"
+    ],
+    [
+     "BuildingEnvelope",
+     "ground_floor",
+     "added",
+     "array[object:EnvelopeLayer]"
+    ],
+    [
+     "BuildingEnvelope",
+     "internal_mass",
+     "added",
+     "object:EnvelopeMaterial"
+    ],
+    [
+     "BuildingEnvelope",
+     "ref",
+     "added",
+     "object:Reference"
+    ],
+    [
+     "BuildingEnvelope",
+     "roof",
+     "added",
+     "array[object:EnvelopeLayer]"
+    ],
+    [
+     "BuildingEnvelope",
+     "roof_by_height",
+     "added",
+     "array[array[object:EnvelopeLayer]]"
+    ],
+    [
+     "BuildingEnvelope",
+     "wall",
+     "added",
+     "array[object:EnvelopeLayer]"
+    ],
+    [
+     "BuildingEnvelope",
+     "wall_by_height",
+     "added",
+     "array[array[object:EnvelopeLayer]]"
+    ],
+    [
+     "BuildingEnvelope",
+     "window",
+     "added",
+     "array[object:EnvelopeLayer]"
     ],
     [
      "CO2Params",
@@ -5553,6 +5643,12 @@
     [
      "DectrProperties",
      "emis",
+     "default",
+     "0.95 -> null"
+    ],
+    [
+     "DectrProperties",
+     "emis",
      "unit notation",
      "dimensionless -> 1"
     ],
@@ -5643,6 +5739,12 @@
     [
      "DectrProperties",
      "sfr",
+     "default",
+     "0.14285714285714285 -> null"
+    ],
+    [
+     "DectrProperties",
+     "sfr",
      "unit notation",
      "dimensionless -> 1"
     ],
@@ -5689,6 +5791,60 @@
      "dimensionless -> kg m-2"
     ],
     [
+     "EnvelopeLayer",
+     "conductivity",
+     "added",
+     "number"
+    ],
+    [
+     "EnvelopeLayer",
+     "density",
+     "added",
+     "number"
+    ],
+    [
+     "EnvelopeLayer",
+     "insulation",
+     "added",
+     "boolean"
+    ],
+    [
+     "EnvelopeLayer",
+     "ref",
+     "added",
+     "object:Reference"
+    ],
+    [
+     "EnvelopeLayer",
+     "specific_heat_capacity",
+     "added",
+     "number"
+    ],
+    [
+     "EnvelopeLayer",
+     "thickness",
+     "added",
+     "number"
+    ],
+    [
+     "EnvelopeMaterial",
+     "density",
+     "added",
+     "number"
+    ],
+    [
+     "EnvelopeMaterial",
+     "ref",
+     "added",
+     "object:Reference"
+    ],
+    [
+     "EnvelopeMaterial",
+     "specific_heat_capacity",
+     "added",
+     "number"
+    ],
+    [
      "EvetrProperties",
      "alb_max",
      "unit notation",
@@ -5729,6 +5885,12 @@
      "ch_anohm",
      "removed",
      "number"
+    ],
+    [
+     "EvetrProperties",
+     "emis",
+     "default",
+     "0.95 -> null"
     ],
     [
      "EvetrProperties",
@@ -5807,6 +5969,12 @@
      "saturated_hydraulic_conductivity",
      "unit notation",
      "mm s^-1 -> mm s-1"
+    ],
+    [
+     "EvetrProperties",
+     "sfr",
+     "default",
+     "0.14285714285714285 -> null"
     ],
     [
      "EvetrProperties",
@@ -5907,6 +6075,12 @@
     [
      "GrassProperties",
      "emis",
+     "default",
+     "0.95 -> null"
+    ],
+    [
+     "GrassProperties",
+     "emis",
      "unit notation",
      "dimensionless -> 1"
     ],
@@ -5975,6 +6149,12 @@
      "saturated_hydraulic_conductivity",
      "unit notation",
      "mm s^-1 -> mm s-1"
+    ],
+    [
+     "GrassProperties",
+     "sfr",
+     "default",
+     "0.14285714285714285 -> null"
     ],
     [
      "GrassProperties",
@@ -6843,6 +7023,12 @@
     [
      "PavedProperties",
      "alb",
+     "default",
+     "0.1 -> null"
+    ],
+    [
+     "PavedProperties",
+     "alb",
      "unit notation",
      "dimensionless -> 1"
     ],
@@ -6851,6 +7037,12 @@
      "ch_anohm",
      "removed",
      "number"
+    ],
+    [
+     "PavedProperties",
+     "emis",
+     "default",
+     "0.95 -> null"
     ],
     [
      "PavedProperties",
@@ -6887,6 +7079,12 @@
      "saturated_hydraulic_conductivity",
      "unit notation",
      "mm s^-1 -> mm s-1"
+    ],
+    [
+     "PavedProperties",
+     "sfr",
+     "default",
+     "0.14285714285714285 -> null"
     ],
     [
      "PavedProperties",
@@ -7905,6 +8103,12 @@
     [
      "WaterProperties",
      "alb",
+     "default",
+     "0.1 -> null"
+    ],
+    [
+     "WaterProperties",
+     "alb",
      "unit notation",
      "dimensionless -> 1"
     ],
@@ -7913,6 +8117,12 @@
      "ch_anohm",
      "removed",
      "number"
+    ],
+    [
+     "WaterProperties",
+     "emis",
+     "default",
+     "0.95 -> null"
     ],
     [
      "WaterProperties",
@@ -7959,6 +8169,12 @@
     [
      "WaterProperties",
      "sfr",
+     "default",
+     "0.14285714285714285 -> null"
+    ],
+    [
+     "WaterProperties",
+     "sfr",
      "unit notation",
      "dimensionless -> 1"
     ],
@@ -7991,6 +8207,12 @@
      "state_limit",
      "unit",
      "mm -> kg m-2"
+    ],
+    [
+     "WaterProperties",
+     "state_limit",
+     "default",
+     "10.0 -> null"
     ],
     [
      "WaterProperties",

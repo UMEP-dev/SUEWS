@@ -177,6 +177,10 @@ def generate_json_schema(
     if Version(version) >= Version("2026.6.dev33"):
         _describe_named_physics_options(schema["$defs"])
 
+    # The values that describe a land cover lost their defaults in dev35.
+    if Version(version) < Version("2026.6.dev35"):
+        _restore_historical_land_cover_defaults(schema["$defs"])
+
     # Add examples
     schema["examples"] = [_get_minimal_example(version)]
 
@@ -307,10 +311,6 @@ def _restore_historical_narp_trans_site(definitions: Dict[str, Any]) -> None:
 
 def _restore_historical_site_scalar_defaults(definitions: Dict[str, Any]) -> None:
     """Restore pre-dev29 non-nullable ``SiteProperties`` scalar defaults (gh#2856)."""
-    site_def = definitions.get("SiteProperties")
-    if not isinstance(site_def, dict):
-        return
-    props = site_def.get("properties", {})
     historical_defaults = {
         "lat": 51.5,
         "lng": -0.13,
@@ -323,7 +323,33 @@ def _restore_historical_site_scalar_defaults(definitions: Dict[str, Any]) -> Non
         "pipecapacity": 100.0,
         "runofftowater": 0.0,
     }
-    for name, default_value in historical_defaults.items():
+    _restore_defaults(definitions, "SiteProperties", historical_defaults)
+
+
+def _restore_historical_land_cover_defaults(definitions: Dict[str, Any]) -> None:
+    """Restore the pre-dev35 defaults of the values that describe a land cover."""
+    every = {"sfr": 1.0 / 7, "emis": 0.95}
+    for model, own in {
+        "PavedProperties": {"alb": 0.1},
+        "BldgsProperties": {"alb": 0.1},
+        "EvetrProperties": {},
+        "DectrProperties": {},
+        "GrassProperties": {},
+        "BsoilProperties": {"alb": 0.1},
+        "WaterProperties": {"alb": 0.1, "state_limit": 10.0},
+    }.items():
+        _restore_defaults(definitions, model, every | own)
+
+
+def _restore_defaults(
+    definitions: Dict[str, Any], model: str, defaults: Dict[str, float]
+) -> None:
+    """Give the fields of *model* these *defaults* again, and refuse null."""
+    definition = definitions.get(model)
+    if not isinstance(definition, dict):
+        return
+    props = definition.get("properties", {})
+    for name, default_value in defaults.items():
         field = props.get(name)
         if not isinstance(field, dict):
             continue
@@ -331,6 +357,9 @@ def _restore_historical_site_scalar_defaults(definitions: Dict[str, Any]) -> Non
             field["anyOf"] = [
                 branch for branch in field["anyOf"] if branch != {"type": "null"}
             ]
+            # Bounds of a value that may be null stand with its types, one deeper.
+            if len(field["anyOf"]) == 1:
+                field.update(field.pop("anyOf")[0])
         field["default"] = default_value
 
 

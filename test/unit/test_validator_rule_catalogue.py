@@ -1471,7 +1471,6 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         verdict="cannot_run",
         yaml_path="sites[0].properties.land_cover.bldgs.bldgh",
         applies_quiet=_QUIET_DEFAULT,
-        off=(_shift_sfr_to("water", _NON_WATER_SURFACES),),
     ),
     "numbers_not_negative": RuleCaseSpec(
         reports=_run_in_memory(_set(("conductance", "g_max"), {"value": -3.5}, _props)),
@@ -2475,7 +2474,7 @@ def _diag_senescence_state_error(cfg: Any, _monkeypatch: pytest.MonkeyPatch) -> 
 
 
 def _diag_non_null_value_error(cfg: Any, _monkeypatch: pytest.MonkeyPatch) -> None:
-    object.__setattr__(cfg.sites[0].properties.land_cover.paved.sfr, "value", None)
+    object.__setattr__(cfg.sites[0].properties.land_cover.paved.wet_threshold, "value", None)
 
 
 def _diag_simulation_bounds(data: dict[str, Any]) -> None:

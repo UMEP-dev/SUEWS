@@ -81,6 +81,7 @@ from ...data_model.core.profile import (
 )
 from ...data_model.core.state import HDD_ID, validate_sdd_id
 from ...data_model.validation.required_fields import (
+    LAND_COVER_SURFACES,
     NON_WATER_SURFACES,
     WATER_DISTRIBUTION_REQUIRED,
 )
@@ -1992,7 +1993,10 @@ def _positive_soil_capacity(surface: dict) -> float | None:
 
 
 def _active_surface_sfr(surface: dict) -> float | None:
-    """Return finite positive surface fraction for *surface*, or None when inactive."""
+    """Return finite positive surface fraction for *surface*, or None when inactive.
+
+    An omitted fraction counts as 1/7, which the model used before 2026.6.dev35.
+    """
     raw_sfr = (
         _unwrap_scalar(surface.get("sfr")) if "sfr" in surface else (1.0 / 7.0)
     )
@@ -2069,7 +2073,8 @@ def validate_active_soil_depth_raw(cfg: dict) -> None:
         site_label = _format_site_label(site_idx, site)
         for surface_name in NON_WATER_SURFACES:
             surface = land_cover.get(surface_name)
-            if not isinstance(surface, dict):
+            # A missing area is asked for by the validator, not judged here.
+            if not isinstance(surface, dict) or "sfr" not in surface:
                 continue
             sfr_value = _active_surface_sfr(surface)
             if sfr_value is None:
@@ -3295,10 +3300,17 @@ def _advise_land_cover_and_dst_policy(cfg: dict) -> dict:
                     fractions[str(surface_name)] = sfr_val
             if fractions:
                 sum_check = check_land_cover_fraction_sum(fractions)
-                if sum_check.violation is not None:
+                violation = sum_check.violation
+                # What the sum lacks may be the fraction that is not given.
+                judged = (
+                    len(fractions) == len(LAND_COVER_SURFACES)
+                    or sum_check.total > 1.0
+                    or (violation and not violation.code.startswith("land_cover."))
+                )
+                if judged and violation is not None:
                     _advise(
                         f"[yaml-upgrade] sites[{index}].properties.land_cover: "
-                        f"{sum_check.violation.message.rstrip('.')}. The validator "
+                        f"{violation.message.rstrip('.')}. The validator "
                         "and the engine refuse these fractions."
                     )
 
@@ -4869,6 +4881,17 @@ for (_source, _target), _handler in list(_HANDLERS.items()):
         _HANDLERS[_source, "2026.6.dev33"] = _handler
 for _target in ("2026.6.dev33", CURRENT_SCHEMA_VERSION):
     _HANDLERS["2026.6.dev33", _target] = _HANDLERS[
+        CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION
+    ]
+
+# dev35 has no default for the values that describe a land cover. Its shape is
+# that of dev34, and nothing is filled in: a file that leaves out a value which
+# its run needs is refused after the conversion, and names it.
+for (_source, _target), _handler in list(_HANDLERS.items()):
+    if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
+        _HANDLERS[_source, "2026.6.dev34"] = _handler
+for _target in ("2026.6.dev34", CURRENT_SCHEMA_VERSION):
+    _HANDLERS["2026.6.dev34", _target] = _HANDLERS[
         CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION
     ]
 

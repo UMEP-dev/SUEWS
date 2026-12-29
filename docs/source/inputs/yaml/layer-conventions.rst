@@ -265,8 +265,8 @@ not use them.
        for all roof and wall facets. What the building envelope gives can be
        left out, as described in :ref:`layer_conventions_envelope`. With
        SPARTACUS, also give the depth of open water in mm as
-       ``initial_states.water.state``, with ``land_cover.water.state_limit``
-       (10 mm by default) at least as large, because water above that limit
+       ``initial_states.water.state``, with ``land_cover.water.state_limit``,
+       which has no default, at least as large, because water above that limit
        runs off. With implicit coupling and water present, the first entry of
        ``initial_states.water.temperature`` is the initial temperature of the
        mixed layer.

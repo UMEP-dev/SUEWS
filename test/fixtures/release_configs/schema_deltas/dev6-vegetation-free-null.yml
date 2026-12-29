@@ -16,6 +16,9 @@ sites:
       land_cover:
         paved:
           sfr: {value: 1.0}
+          # Defaults until 2026.6.dev35.
+          emis: {value: 0.95}
+          alb: {value: 0.1}
         bldgs:
           sfr: {value: 0.0}
         evetr:

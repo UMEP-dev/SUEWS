@@ -206,24 +206,20 @@ def test_sparse_config_exports_unchanged(_sample_raw):
 def test_change_to_an_unset_field_is_kept_and_checked(_sample_raw):
     """A field left to its default and then changed is validated, not dropped."""
     raw = copy.deepcopy(_sample_raw)
-    del raw["sites"][0]["properties"]["land_cover"]["paved"]["alb"]
+    del raw["sites"][0]["properties"]["land_cover"]["grass"]["alb_max"]
     cfg = SUEWSConfig.from_dict(raw)
-    paved = _props(cfg).land_cover.paved
-    assert "alb" not in paved.model_fields_set
-    assert (
-        "alb"
-        not in exit_gate.provenance_dump(cfg)["sites"][0]["properties"]["land_cover"][
-            "paved"
-        ]
-    )
+    grass = _props(cfg).land_cover.grass
+    assert "alb_max" not in grass.model_fields_set
+    snapshot = exit_gate.provenance_dump(cfg)
+    assert "alb_max" not in snapshot["sites"][0]["properties"]["land_cover"]["grass"]
 
-    paved.alb = 5.0
+    grass.alb_max = 5.0
 
     snapshot = exit_gate.provenance_dump(cfg)
-    assert snapshot["sites"][0]["properties"]["land_cover"]["paved"]["alb"] == (
+    assert snapshot["sites"][0]["properties"]["land_cover"]["grass"]["alb_max"] == (
         pytest.approx(5.0)
     )
-    with pytest.raises(ValueError, match="less than or equal to 1"):
+    with pytest.raises(ValueError, match=r"alb_max \(5.0\) must be in range"):
         cfg.to_df_state()
 
 

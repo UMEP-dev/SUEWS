@@ -940,7 +940,7 @@ def _direct_ground_albedos(site: LayerSite) -> list[tuple[str, float, str]]:
         if name in {"grass", "evetr", "dectr"}:
             albedo, path = _highest_vegetation_albedo(site, name, surface)
         else:
-            albedo = site.number(_value(surface.get("alb", 0.1)))
+            albedo = site.number(_value(surface.get("alb")))
             path = f"land_cover.{name}.alb"
         present[name] = (fraction, albedo, path)
     if ground := [name for name in present if name in _GROUND_SURFACES]:

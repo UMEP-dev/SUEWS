@@ -748,6 +748,58 @@ def _make_soil_required_spec(
     )
 
 
+# (model documented, surface that stands for it, fields without a default).
+# ``bsoil`` and ``grass`` stand for the shared base models.
+SURFACE_VALUE_RULES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("SurfaceProperties", "bsoil", ("sfr", "emis")),
+    ("NonVegetatedSurfaceProperties", "bsoil", ("sfr", "emis", "alb")),
+    ("VegetatedSurfaceProperties", "grass", ("sfr", "emis")),
+    ("PavedProperties", "paved", ("sfr", "emis", "alb")),
+    ("BldgsProperties", "bldgs", ("sfr", "emis", "alb")),
+    ("EvetrProperties", "evetr", ("sfr", "emis")),
+    ("DectrProperties", "dectr", ("sfr", "emis")),
+    ("GrassProperties", "grass", ("sfr", "emis")),
+    ("BsoilProperties", "bsoil", ("sfr", "emis", "alb")),
+    ("WaterProperties", "water", ("sfr", "emis", "alb", "state_limit")),
+)
+
+
+def _make_surface_value_spec(
+    model_name: str, surface: str, field: str
+) -> RequiredRuleSpec:
+    """Build YAML cases for a value of a surface that has no default.
+
+    The area fraction is needed in every run, the others where the surface has an
+    area. The other surface is never ``bldgs``, which needs the values of paved.
+    """
+    other = "grass" if surface == "paved" else "paved"
+    every_run = field == "sfr"
+
+    def present(base: dict[str, Any], share: float) -> dict[str, Any]:
+        d = copy.deepcopy(base)
+        _set_surface_fractions(d, **{other: 1.0 - share, surface: share})
+        d["model"]["physics"]["net_radiation"] = {"narp": {"ldown": "air"}}
+        return d
+
+    def without_value(d: dict[str, Any]) -> dict[str, Any]:
+        d["sites"][0]["properties"]["land_cover"][surface].pop(field, None)
+        return d
+
+    return RequiredRuleSpec(
+        case_id=f"{model_name}.{field}",
+        model_name=model_name,
+        field_name=field,
+        active_method="every run" if every_run else f"{surface}.sfr > 0",
+        error_pattern=rf"land_cover\.{surface}\.{field} needs a number "
+        + ("in every run" if every_run else "when"),
+        build_active_missing=lambda base: without_value(present(base, 0.25)),
+        build_inactive_missing=(
+            None if every_run else lambda base: without_value(present(base, 0.0))
+        ),
+        build_active_valid=lambda base: present(base, 0.25),
+    )
+
+
 def _make_soil_field_capacity_spec(
     model_name: str, surface: str, field: str
 ) -> RequiredRuleSpec:
@@ -1331,6 +1383,11 @@ ACTIVE_FROM_YAML_SPECS: tuple[RequiredRuleSpec, ...] = (
     *(
         _make_lai_spec(field, modelled_only=True)
         for field in LAI_CALCULATED_ONLY_REQUIRED
+    ),
+    *(
+        _make_surface_value_spec(model_name, surface, field)
+        for model_name, surface, fields in SURFACE_VALUE_RULES
+        for field in fields
     ),
     *(
         _make_soil_required_spec(model_name, surface, field)

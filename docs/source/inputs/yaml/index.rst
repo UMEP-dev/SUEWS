@@ -101,6 +101,12 @@ A valid SUEWS configuration requires many parameters beyond this minimal example
              sfr: 0.2
            dectr:
              sfr: 0.1
+           evetr:
+             sfr: 0.0                 # Give all seven; 0 for a surface you do not have
+           bsoil:
+             sfr: 0.0
+           water:
+             sfr: 0.0
 
 .. note::
 
@@ -280,6 +286,12 @@ Urban Site Configuration
              sfr: 0.15
            dectr:
              sfr: 0.10
+           evetr:
+             sfr: 0.0                 # Give all seven; 0 for a surface you do not have
+           bsoil:
+             sfr: 0.0
+           water:
+             sfr: 0.0
        initial_states:
          dectr:
            lai_id: 4.5                  # Initial LAI (an initial state, not a parameter)

@@ -18,6 +18,7 @@ from ...core.type import resolve_emissions_code
 from ..core.yaml_helpers import read_section
 from ..read_conditions import absent_field_code
 from ..required_fields import (
+    ALBEDO_REQUIRED,
     BUILDING_REQUIRED,
     BUILDING_REQUIRED_PROVIDED_FAI,
     CO2_ONLY_SCALARS,
@@ -27,8 +28,10 @@ from ..required_fields import (
     CONDUCTANCE_REQUIRED,
     DECIDUOUS_REQUIRED,
     DECIDUOUS_REQUIRED_PROVIDED_FAI,
+    EMISSIVITY_REQUIRED,
     EVERGREEN_REQUIRED,
     EVERGREEN_REQUIRED_PROVIDED_FAI,
+    FRACTION_REQUIRED,
     HEAT_METABOLISM_SCALARS,
     LAI_CALCULATED_ONLY_REQUIRED,
     LAI_REQUIRED,
@@ -37,6 +40,7 @@ from ..required_fields import (
     OHM_COEF_SEASONS,
     OHM_COEF_TERMS,
     SOIL_REQUIRED,
+    WATER_REQUIRED,
 )
 from ..rules.typed_view import (
     classify_entry,
@@ -123,8 +127,12 @@ def _section(parent: Mapping[str, Any], name: str) -> Mapping[str, Any] | None:
     return None if section.state == "malformed" else section.mapping or {}
 
 
-def _finding(site, path: str, when: str, fix: str, *, fields=()) -> ValidationResult:
+def _finding(
+    site, path: str, when: str | None, fix: str, *, fields=()
+) -> ValidationResult:
+    """Report the value at *path*, needed *when* so, or in every run if None."""
     needs = f"needs numbers for {', '.join(fields)}" if fields else "needs a number"
+    condition = "in every run" if when is None else f"when {when}"
     return ValidationResult(
         status="ERROR",
         category=(
@@ -138,7 +146,7 @@ def _finding(site, path: str, when: str, fix: str, *, fields=()) -> ValidationRe
         path=f"sites[{site.index}].properties.{path}",
         site_index=site.index,
         site_gridid=site.model_gridiv,
-        message=f"sites[{site.index}] ({site.model_name}): {path} {needs} when {when}",
+        message=f"sites[{site.index}] ({site.model_name}): {path} {needs} {condition}",
         suggested_value=fix,
         code=absent_field_code(path),
         verdict="needs_input",
@@ -174,16 +182,25 @@ def _block_findings(
 
 #: The fields directly under a surface that have no default.
 _SURFACE_TABLES = {
-    name: {**own, **SOIL_REQUIRED}
+    name: {**FRACTION_REQUIRED, **EMISSIVITY_REQUIRED, **own}
     for name, own in {
-        **dict.fromkeys(NON_WATER_SURFACES, {}),
-        "bldgs": BUILDING_REQUIRED | BUILDING_REQUIRED_PROVIDED_FAI,
-        "evetr": EVERGREEN_REQUIRED | EVERGREEN_REQUIRED_PROVIDED_FAI,
-        "dectr": DECIDUOUS_REQUIRED | DECIDUOUS_REQUIRED_PROVIDED_FAI,
+        "paved": ALBEDO_REQUIRED | SOIL_REQUIRED,
+        "bldgs": ALBEDO_REQUIRED
+        | BUILDING_REQUIRED
+        | BUILDING_REQUIRED_PROVIDED_FAI
+        | SOIL_REQUIRED,
+        "evetr": EVERGREEN_REQUIRED | EVERGREEN_REQUIRED_PROVIDED_FAI | SOIL_REQUIRED,
+        "dectr": DECIDUOUS_REQUIRED | DECIDUOUS_REQUIRED_PROVIDED_FAI | SOIL_REQUIRED,
+        "grass": SOIL_REQUIRED,
+        "bsoil": ALBEDO_REQUIRED | SOIL_REQUIRED,
+        "water": ALBEDO_REQUIRED | WATER_REQUIRED,
     }.items()
 }
 _LAI_TABLE = LAI_REQUIRED | LAI_CALCULATED_ONLY_REQUIRED
 _SURFACE_INPUTS = property_paths(
+    "land_cover.<surface>.{emis,sfr}",
+    "land_cover.{paved,bldgs,bsoil,water}.alb",
+    "land_cover.water.state_limit",
     "land_cover.<land>.{saturated_hydraulic_conductivity,soil_depth,"
     "soil_store_capacity}",
     "land_cover.bldgs.{bldgh,faibldg}",
@@ -197,9 +214,19 @@ _SURFACE_INPUTS = property_paths(
 _ROUGHNESS_SUBLAYER = ("model.physics.roughness_sublayer",)
 
 
+def _when_needed(site, name: str, field: str, fraction: float) -> str | None:
+    """Say when the run needs *field* of the surface *name*, None for always."""
+    if field in FRACTION_REQUIRED:
+        return None
+    if name == "paved" and not fraction:
+        built = site.surface_sfr("bldgs") or 0
+        return f"bldgs.sfr is {built:g}: the ground between buildings counts as paved"
+    return f"{name}.sfr is {fraction:g}"
+
+
 @RulesRegistry.add_rule(
     "surface_inputs_present",
-    title="Soil, height and leaf area inputs",
+    title="Area, radiation, soil, height and leaf area inputs",
     category="LAND_COVER",
     blocking_class="invariant",
     reads=(
@@ -208,15 +235,21 @@ _ROUGHNESS_SUBLAYER = ("model.physics.roughness_sublayer",)
             "model.physics.{frontal_area_index,laimethod,net_radiation,"
             "snow_use,soil_moisture,storage_heat}",
         ),
-        *property_paths("land_cover.<land>.sfr"),
+        *property_paths("land_cover.<surface>.sfr"),
     ),
     needs=_SURFACE_INPUTS,
     waits_for=what_decides(_SURFACE_INPUTS, apart_from=_ROUGHNESS_SUBLAYER),
-    when_description="A surface other than water has an area (sfr > 0).",
     codes=_CODES,
 )
 def validate_surface_inputs_present(context) -> list[ValidationResult]:
-    """Require the soil, height and leaf area values that a present surface reads.
+    """Require the area of each surface and the values that a present one reads.
+
+    Each of the seven surfaces needs its fraction ``sfr``; one that the site does
+    not have is given 0. A surface with a fraction above zero needs its
+    emissivity, unless net radiation is observed and snow is off, and, where it
+    has no vegetation, its albedo. At a site with buildings the ground between
+    them counts as paved, so there ``paved`` needs both also with a fraction of
+    zero. Open water needs its ``state_limit``.
 
     A surface other than water with a fraction above zero needs its soil store
     capacity and, for the exchange of water between soils, its soil depth and
@@ -232,11 +265,11 @@ def validate_surface_inputs_present(context) -> list[ValidationResult]:
     """
     results = []
     for site in context.view.sites:
-        for name in NON_WATER_SURFACES:
+        for name in LAND_COVER_SURFACES:
             path, surface = f"land_cover.{name}", site.model_surface(name)
             if surface is None:
                 continue
-            present = f"{name}.sfr is {surface_fraction(surface) or 0:g}"
+            fraction = surface_fraction(surface) or 0
             table = _needed(
                 context,
                 site,
@@ -245,14 +278,24 @@ def validate_surface_inputs_present(context) -> list[ValidationResult]:
                 apart_from=_ROUGHNESS_SUBLAYER,
             )
             results.extend(
-                _finding(site, f"{path}.{f}", present, table[f][1])
+                _finding(
+                    site,
+                    f"{path}.{f}",
+                    _when_needed(site, name, f, fraction),
+                    table[f][1],
+                )
                 for f in _missing(context, surface, table)
             )
             if name in _VEGETATED:
                 lai = _needed(context, site, f"{path}.lai", _LAI_TABLE)
                 results.extend(
                     _block_findings(
-                        context, site, surface, f"{path}.lai", lai, present
+                        context,
+                        site,
+                        surface,
+                        f"{path}.lai",
+                        lai,
+                        f"{name}.sfr is {fraction:g}",
                     )
                 )
     return results

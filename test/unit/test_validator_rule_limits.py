@@ -1400,7 +1400,7 @@ NEEDED = {
         "land_cover",
         "field.missing",
         "observed",
-    ): "land_cover.water.emis",
+    ): "land_cover.water.wet_threshold",
     (
         "land_cover",
         "field.needed_by_scheme",
@@ -1477,7 +1477,6 @@ ABOUT_LAND = {
     "drainage_coefficients",
     "drainage_equation",
     "soil_depth_capacity",
-    "surface_inputs_present",
 }
 ABOUT_VEGETATION = {
     "biogenic_co2_inputs_present",

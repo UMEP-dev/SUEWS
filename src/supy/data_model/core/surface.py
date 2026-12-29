@@ -27,6 +27,7 @@ from .read_when import (
     always,
     gt,
     is_in,
+    land_cover_sfr,
     never,
     not_in,
     read_when,
@@ -320,6 +321,11 @@ def normalise_vertical_layer_optical_keys_in_raw_config(
 # Storage heat methods that run OHM: OHM, DyOHM, STEBBS and DyOHM-building. All of them read the static OHM coefficients: DyOHM and
 # STEBBS until their running means cover a full day (gh#2810).
 OHM_STORAGE_HEAT = ("ohm", "dyohm", "stebbs", "dyohm_building")
+
+
+def _paved_or_built() -> dict:
+    """The site has a paved surface, or buildings with ground between them."""
+    return read_when(gt(".sfr", 0.0), gt(land_cover_sfr("bldgs"), 0.0))
 
 
 def _water_distribution_fields(surface: str) -> dict:
@@ -718,7 +724,7 @@ class SurfaceProperties(DataModelBase):
                 value._bind_reject_bool("sfr")
         super().__setattr__(name, value)
 
-    sfr: FlexibleRefValue(float) = Field(
+    sfr: Optional[FlexibleRefValue(float)] = Field(
         ge=0,
         le=1,
         description="Surface fraction of grid area covered by this surface type",
@@ -727,14 +733,14 @@ class SurfaceProperties(DataModelBase):
             "display_name": "Surface Fraction",
             "required_when": always(),
         },
-        default=1.0 / 7,
+        default=None,
     )
-    emis: FlexibleRefValue(float) = Field(
+    emis: Optional[FlexibleRefValue(float)] = Field(
         ge=0,
         le=1,
         description="Surface emissivity for longwave radiation",
         json_schema_extra={"unit": "1", "display_name": "Emissivity"},
-        default=0.95,
+        default=None,
     )
     ohm_threshold_summer_winter: Optional[FlexibleRefValue(float)] = Field(
         default=0.0,
@@ -1027,8 +1033,8 @@ class SurfaceProperties(DataModelBase):
                 if value is not None:
                     value = value.value if isinstance(value, RefValue) else value
                 else:
-                    defaults = {"soil_store_capacity": float("nan")}
-                    value = defaults.get(field_name, 0.0)
+                    # Left out, not zero.
+                    value = float("nan")
                 cols[(f"{col_name}_surf", f"({surf_idx},)")] = value
             elif field_name == "soil_field_capacity":
                 if self.soil_field_capacity is not None and surf_idx != 6:
@@ -1056,6 +1062,7 @@ class SurfaceProperties(DataModelBase):
                     value = value.value if isinstance(value, RefValue) else value
                 else:
                     defaults = {
+                        "emis": float("nan"),
                         "soil_depth": float("nan"),
                         "saturated_hydraulic_conductivity": float("nan"),
                         # Read by no kernel or bridge code; written as missing
@@ -1166,10 +1173,11 @@ class SurfaceProperties(DataModelBase):
                 "wet_threshold",
             ):
                 value = df.loc[grid_id, (f"{col_name}_surf", f"({surf_idx},)")]
-                if field_name == "soil_store_capacity" and pd.isna(value):
-                    property_values[field_name] = None
-                else:
-                    property_values[field_name] = RefValue(value)
+                # Only a value without a default can be missing.
+                optional = cls.model_fields[field_name].default is None
+                property_values[field_name] = (
+                    None if optional and pd.isna(value) else RefValue(value)
+                )
             else:
                 # Check if column exists (for backwards compatibility with old tables)
                 col_key = (col_name, f"({surf_idx},)")
@@ -1182,6 +1190,7 @@ class SurfaceProperties(DataModelBase):
                         # (gh#2575).
                         continue
                     if field_name in {
+                        "emis",
                         "ohm_threshold_summer_winter",
                         "ohm_threshold_wet_dry",
                         "soil_depth",
@@ -1205,12 +1214,12 @@ class SurfaceProperties(DataModelBase):
 
 
 class NonVegetatedSurfaceProperties(SurfaceProperties):
-    alb: FlexibleRefValue(float) = Field(
+    alb: Optional[FlexibleRefValue(float)] = Field(
         ge=0,
         le=1,
         description="Surface albedo",
         json_schema_extra={"unit": "1", "display_name": "Albedo"},
-        default=0.1,
+        default=None,
     )
 
     def _to_df_state_items(self, grid_id: int) -> list[tuple[tuple[str, str], object]]:
@@ -1220,7 +1229,10 @@ class NonVegetatedSurfaceProperties(SurfaceProperties):
             items.extend(self.waterdist._to_df_state_cols(grid_id, surf_idx).items())
         field_val = self.alb
         val = field_val.value if isinstance(field_val, RefValue) else field_val
-        items.append((("alb", f"({surf_idx},)"), val))
+        items.append((
+            ("alb", f"({surf_idx},)"),
+            float("nan") if val is None else val,
+        ))
         items.sort(key=lambda kv: kv[0])
         return items
 
@@ -1239,7 +1251,8 @@ class NonVegetatedSurfaceProperties(SurfaceProperties):
     ) -> "NonVegetatedSurfaceProperties":
         """Reconstruct non-vegetated surface properties from DataFrame state format."""
         instance = super().from_df_state(df, grid_id, surf_idx)
-        instance.alb = RefValue(df.loc[grid_id, ("alb", f"({surf_idx},)")])
+        alb = df.loc[grid_id, ("alb", f"({surf_idx},)")]
+        instance.alb = None if pd.isna(alb) else RefValue(alb)
         return instance
 
 
@@ -1255,6 +1268,30 @@ class PavedProperties(
 
     model_config = ConfigDict(title="Paved Surfaces")
     _surface_type: Literal[SurfaceType.PAVED] = SurfaceType.PAVED
+    # BEERS takes the ground between the buildings to be paved, also at a site
+    # without a paved surface (suews_phys_beers.f95, BEERS_cal_main).
+    emis: Optional[FlexibleRefValue(float)] = Field(
+        ge=0,
+        le=1,
+        description="Surface emissivity for longwave radiation",
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "Emissivity",
+            "required_when": _paved_or_built(),
+        },
+        default=None,
+    )
+    alb: Optional[FlexibleRefValue(float)] = Field(
+        ge=0,
+        le=1,
+        description="Surface albedo",
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "Albedo",
+            "required_when": _paved_or_built(),
+        },
+        default=None,
+    )
     waterdist: WaterDistribution = Field(
         default_factory=lambda: WaterDistribution(SurfaceType.PAVED),
         description=(
@@ -1882,8 +1919,8 @@ class WaterProperties(NonVegetatedSurfaceProperties):
 
     model_config = ConfigDict(title="Water Surfaces")
     _surface_type: Literal[SurfaceType.WATER] = SurfaceType.WATER
-    state_limit: FlexibleRefValue(float) = Field(
-        default=10.0,
+    state_limit: Optional[FlexibleRefValue(float)] = Field(
+        default=None,
         description=(
             "Maximum depth of water the water body can store in this grid cell "
             "(1 kg m-2 of water equals 1 mm of depth). Water above this limit "

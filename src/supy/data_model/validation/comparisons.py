@@ -39,9 +39,11 @@ class BoundField:
 
 
 def _has_annotated_part(annotation: Any) -> bool:
-    """Return whether a part of a union, not the whole field, carries metadata."""
-    return get_origin(annotation) is Annotated or any(
-        map(_has_annotated_part, get_args(annotation))
+    """Return whether a part of a type, or a named type, may carry limits."""
+    return (
+        get_origin(annotation) is Annotated
+        or hasattr(annotation, "__value__")  # a named type, ``type X = ...``
+        or any(map(_has_annotated_part, get_args(annotation)))
     )
 
 
@@ -49,7 +51,7 @@ def _bind_field(node: FieldNode) -> BoundField:
     info = node.owner.model_fields[node.name]
     # Neither is read below; ignoring it would drop a limit or a default unseen.
     if _has_annotated_part(info.annotation):
-        raise ValueError(f"Limits on a part of the type of {node.path}")
+        raise ValueError(f"Limits inside the type of {node.path}")
     if info.default_factory_takes_validated_data:
         raise ValueError(f"The default of {node.path} depends on other fields")
     limits: dict[str, float] = {}

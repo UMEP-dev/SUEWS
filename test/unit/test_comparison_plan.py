@@ -6,6 +6,7 @@ from typing import Annotated, ClassVar
 
 from annotated_types import Interval as NumericInterval
 from pydantic import BaseModel, Field, PositiveInt, create_model
+from typing_extensions import TypeAliasType
 import pytest
 
 from supy.data_model.core.constraints import Compare
@@ -294,12 +295,14 @@ def test_binding_refuses_ambiguous_repeated_limits():
         bind_comparisons(compile_activation_graph(Repeated), "", kind=Kind.INT_NO_BOOL)
 
 
-def test_binding_refuses_a_limit_on_a_part_of_the_type():
-    class Partial(Interval):
-        start: PositiveInt | None
+@pytest.mark.parametrize(
+    "annotation", [PositiveInt | None, TypeAliasType("AboveZero", PositiveInt)]
+)
+def test_binding_refuses_a_limit_inside_the_type(annotation):
+    inside = create_model("Inside", __base__=Interval, start=(annotation, ...))
 
-    with pytest.raises(ValueError, match=r"part of the type of start"):
-        bind_comparisons(compile_activation_graph(Partial), "", kind=Kind.INT_NO_BOOL)
+    with pytest.raises(ValueError, match=r"Limits inside the type of start"):
+        bind_comparisons(compile_activation_graph(inside), "", kind=Kind.INT_NO_BOOL)
 
 
 def test_binding_refuses_a_default_taken_from_other_fields():
@@ -311,18 +314,21 @@ def test_binding_refuses_a_default_taken_from_other_fields():
 
 
 @pytest.mark.parametrize(
-    ("kind", "start", "expected"),
+    ("kind", "start", "pivot", "expected"),
     [
-        (Kind.FLOAT, 4.5, []),
-        (Kind.INT_NO_BOOL, 4.5, ["malformed"]),
-        (Kind.FLOAT, True, []),
-        (Kind.FLOAT_NO_BOOL, True, ["malformed"]),
+        (Kind.FLOAT, 5.5, 5, (5.5, 5.0)),
+        (Kind.INT_NO_BOOL, 5.5, 5, "malformed"),
+        (Kind.FLOAT, True, 1, (1.0, 1.0)),
+        (Kind.FLOAT_NO_BOOL, True, 1, "malformed"),
     ],
 )
-def test_the_supplied_numeric_policy_decides_what_is_read(kind, start, expected):
+def test_the_supplied_numeric_policy_decides_what_is_read(kind, start, pivot, expected):
     plan = bind_comparisons(compile_activation_graph(Interval), "", kind=kind)
-    problems = plan.evaluate({"start": start, "end": 9})
-    assert [problem.reason for problem in problems] == expected
+    (problem,) = plan.evaluate({"start": start, "pivot": pivot, "end": 9})
+    if expected == "malformed":
+        assert problem.reason == expected
+    else:
+        assert (problem.left_value, problem.right_value) == expected
 
 
 @pytest.mark.parametrize(

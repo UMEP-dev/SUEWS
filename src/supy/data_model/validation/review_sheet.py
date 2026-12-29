@@ -22,6 +22,8 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 
+from ..core.profile import _DAYS
+from ..core.read_when import IRRIGATION_WEEKDAYS, NON_WATER_SURFACES
 from ..core.rule import Rule
 from ..core.rule_file import RuleFileError, read_blocks, rule_of, write_block
 from ..rules import RULES
@@ -32,10 +34,13 @@ from .rule_check import (
     counted,
     describe_name,
     example,
+    in_short,
     narrowed_by,
     needed_where,
+    own_limits,
     rests_on,
     shown_values,
+    stopped_before,
 )
 
 if TYPE_CHECKING:
@@ -67,7 +72,16 @@ _GIVEN = {
     r"([\w.]+) is given": r"the file gives \1",
 }
 _EACH_SURFACE = ", for each surface"
+#: What values may differ in and still share a line, and the word that stands for it.
+_FAMILIES = {
+    ".surface": (*NON_WATER_SURFACES, "water"),
+    ".weekday": IRRIGATION_WEEKDAYS,
+    "": _DAYS,
+}
+#: Between the ways in which a run can come to use a value.
+_OR = "; or "
 _OFF = "NOT AS WANTED"
+_STOPPED = "Stopped already by the limits of the value itself"
 _GIVES = {
     "cannot run": "Cannot be used: the run is stopped.",
     "doubt": "Doubt: the user is warned, and the run can go on.",
@@ -136,7 +150,7 @@ def _used_where(bounds: list[BoundRule]) -> dict[str, list[str]]:
     """Return the runs that use the values of a rule, with the surfaces it is so for."""
     found: dict[str, list[str]] = {}
     for bound in bounds:
-        said = _for_any(needed_where(bound), bound)
+        said = _with_any(_for_any(needed_where(bound), bound))
         found.setdefault(said, []).append(bound.surface)
     return found
 
@@ -183,6 +197,26 @@ def _limits(bounds: list[BoundRule], short: Mapping[str, str]) -> Iterator[str]:
     for line in dict.fromkeys(lines):
         yield f"- **Not checked:** {line}"
     rule = bounds[0].written
+    done: dict[tuple[str, str], dict[str, str]] = {}
+    every = True
+    for bound in bounds:
+        limits = own_limits(bound)
+        every = every and bool(limits)
+        if limits:
+            value = bound.stated.comparison.names[0]
+            family, member = _family(value)
+            done.setdefault((family, limits), {})[member] = value
+    if done:
+        named = []
+        for (family, limits), held in done.items():
+            which = f"{', '.join(held)}: " if len(held) > 1 else ""
+            name = family if which else next(iter(held.values()))
+            named.append(f"`{name}` ({which}{limits})")
+        yield (
+            f"- **{'Not needed' if every else 'Partly not needed'}:** the limits of the "
+            f"value itself already do what the rule asks of {', '.join(named)}. "
+            + ("There is no need for this rule." if every else "Leave these out of it.")
+        )
     if all(bound.stated.on_what_is_written for bound in bounds):
         yield (
             "- **What is written counts:** the rule is also checked in runs that do not "
@@ -207,25 +241,91 @@ def _with_brackets(name: str, address: str) -> str:
     return f"{block}[i].{inner}" if address.count("*") > 1 else name
 
 
+def _family(text: str) -> tuple[str, str]:
+    """Return *text* with one word for any surface or day, and which one it is about.
+
+    ``land_cover.paved.sfr`` is that of the ``surface`` paved. The two kinds of day
+    have no such word: ``qf_a.holiday`` belongs to ``qf_a``.
+    """
+    for word, members in _FAMILIES.items():
+        found = re.search(rf"\.({'|'.join(members)})(?=\.|$)", text)
+        if found:
+            return f"{text[: found.start()]}{word}{text[found.end() :]}", found[1]
+    return text, ""
+
+
+def _with_any(ways: str) -> str:
+    """Say once what is asked of one surface or another, or of one day or another."""
+    found: dict[str, list[tuple[str, str]]] = {}
+    for way in ways.split(_OR):
+        named = [_family(word) for word in way.split(" ")]
+        members = [member for _, member in named if member]
+        alike = " ".join(word for word, _ in named) if len(members) == 1 else way
+        found.setdefault(alike, []).append((way, "".join(members)))
+    said = []
+    for alike, held in found.items():
+        members = [member for _, member in held]
+        if len(held) == 1:
+            said.append(held[0][0])
+        elif set(members) == {*IRRIGATION_WEEKDAYS}:
+            said.append(f"{alike} for at least one weekday")
+        else:
+            said.append(f"{alike} for {', '.join(members[:-1])} or {members[-1]}")
+    return _OR.join(said)
+
+
+def _of_its_own(where: str, member: str) -> str:
+    """Return *where* with one word for the surface or day that the value is of too.
+
+    A sum keeps its names: it is the same for each.
+    """
+
+    def named(found: re.Match[str]) -> str:
+        family, other = _family(found[0])
+        return family if other == member and " + " not in found[0] else found[0]
+
+    return re.sub(r"[\w.]+(?: \+ [\w.]+)*", named, where)
+
+
+def _in_groups(bounds: list[BoundRule]) -> Iterator[str]:
+    """Yield the values of a rule on several, by the runs in which each is checked.
+
+    Values that differ only in the surface or the day share a line.
+    """
+    groups: dict[str, dict[tuple[str, str], dict[str, str]]] = {}
+    for bound in bounds:
+        # With the brackets of a list, as it stands in the condition.
+        value = re.split(r" (?:<=|>=|<|>|==) ", bound.stated.condition)[0]
+        family, member = _family(value)
+        where = needed_where(bound)
+        if bound.stated.on_what_is_written:
+            where = "it is written"
+        elif member:
+            where = _of_its_own(where, member)
+        address = next(iter(bound.reads.values()))
+        meant = (
+            describe_name(bound, next(iter(bound.stated.names))).rstrip(".")
+            if "@" in address
+            else in_short(address)
+        )
+        lines = groups.setdefault(_with_any(where), {})
+        lines.setdefault((family, meant), {})[member] = value
+    yield "The values, each named by its place in the file, without the site."
+    if any(len(held) > 1 for lines in groups.values() for held in lines.values()):
+        yield "A line with names in brackets is about each of these by itself."
+    for where, lines in groups.items():
+        yield from ("", f"Checked {f'where {where}' if where else 'in every run'}:", "")
+        for (family, meant), held in lines.items():
+            name = family if len(held) > 1 else next(iter(held.values()))
+            which = f" ({', '.join(held)})" if len(held) > 1 else ""
+            yield f"- `{name}`{which}: {meant}"
+
+
 def _meanings(bounds: list[BoundRule], short: Mapping[str, str]) -> Iterator[str]:
     """Yield what each name stands for; in a rule on several values, those first."""
     rule = bounds[0].written
     if rule.each_of:
-        yield from ("The values:", "")
-        for value, part in rule.parts.items():
-            held = [
-                bound
-                for bound in bounds
-                if part.condition
-                in {bound.stated.condition, _for_any(bound.stated.condition, bound)}
-            ]
-            meant = describe_name(held[0], next(iter(held[0].stated.names)))
-            line = f"- `{value}`: {_for_any(meant, held[0])}"
-            if held[0].surface:
-                line += f" One each for {', '.join(b.surface for b in held)}."
-            if not held[0].stated.on_what_is_written:
-                line += f" Checked {_by_surface(_used_where(held))}."
-            yield line
+        yield from _in_groups(bounds)
         alike = set.intersection(*(set(part.names) for part in rule.parts.values()))
         others = [name for name in short if name in alike or name in rule.asked_for]
         if not others:
@@ -254,6 +354,8 @@ def _what_happened(rule: Rule, report: Report) -> str:
     """Say what the checker did about *rule*, "let pass" and "not checked" apart."""
     if rule.name in {found.rule for found in report.findings}:
         return "Flagged"
+    if stopped_before(report, rule.name):
+        return _STOPPED
     if rule.name in report.judged:
         return "Let pass"
     if rule.name in {waiting.rule for waiting in report.not_checked}:
@@ -317,6 +419,7 @@ def _cases(
             document = example(changes)
             report = check_config(document, rules)
             happened = _what_happened(rule, report)
+            before = stopped_before(report, rule.name)
             given = ", ".join(
                 f"`{short.get(n, n)}` {_as_text(v)}" for n, v in changes.items()
             )
@@ -324,6 +427,9 @@ def _cases(
             if happened != outcome:
                 line += f" ({_OFF}: {outcome.lower()})"
             line += f": {given or 'the sample configuration as it is'}."
+            if before:
+                own = "" if happened == _STOPPED else "Stopped by its own limits: "
+                line += f" {own}{' '.join(before)}"
             others = _others(_about(bounds, changes, report), document, changes)
             if others and kind != "skips":
                 line += f" The rule also used {others}."

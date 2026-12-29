@@ -75,6 +75,8 @@ def water_uses(surface: str) -> tuple[ValueUse, ...]:
             by="sums:total",
             when=read_when(gt(".sfr", 0.0)),
             at="src/suews/src/suews_phys_waterdist.f95:ReDistributeWater",
+            in_words="the sum of the shares of its water that go to the other surfaces "
+            "and to runoff (paved, bldgs) or the soil store (the others)",
         ),
         ValueUse(
             "@soil_depth_metres",

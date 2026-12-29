@@ -2831,12 +2831,27 @@ _READS_LAYERS = read_when(_EHC, _SPARTACUS)
 _VEGETATION = ("veg_frac", "veg_scale", "veg_ext")
 
 
-def _layer_use(name: str, by: str, *reads: str, when=_RUNS_SPARTACUS, **more: str):
+def _layer_use(
+    name: str,
+    by: str,
+    *reads: str,
+    when=_RUNS_SPARTACUS,
+    in_words: str = "",
+    absent_where: str = "",
+    **more: str,
+):
     """Return a use of whole lists of the layers, by the calculation *by*."""
     addresses = {argument: f".{field}" for argument, field in more.items()}
     if reads:
         addresses["values"] = f".{reads[0]}"
-    return ValueUse(f"@{name}", addresses, by=by, when=when)
+    return ValueUse(
+        f"@{name}",
+        addresses,
+        by=by,
+        when=when,
+        in_words=in_words,
+        absent_where=absent_where,
+    )
 
 
 class VerticalLayers(DataModelBase):
@@ -2878,9 +2893,29 @@ class VerticalLayers(DataModelBase):
                 (("veg_ext",), _RUNS_SPARTACUS, ("values",)),
             )
         ),
-        _layer_use("ground", "lists:first", "height"),
-        _layer_use("smallest_step", "lists:smallest_step", "height"),
-        _layer_use("top", "layer_kernels:top", height="height", layers="nlayer"),
+        _layer_use(
+            "ground",
+            "lists:first",
+            "height",
+            in_words="the first entry of height, where the lowest layer starts",
+            absent_where="height is empty",
+        ),
+        _layer_use(
+            "smallest_step",
+            "lists:smallest_step",
+            "height",
+            in_words="the smallest rise from one entry of height to the next, negative "
+            "where height falls",
+            absent_where="height has fewer than two entries",
+        ),
+        _layer_use(
+            "top",
+            "layer_kernels:top",
+            height="height",
+            layers="nlayer",
+            in_words="the last entry of height, which is the top of the highest layer",
+            absent_where="height does not have one entry more than there are layers",
+        ),
         _layer_use("lowest.building_frac", "lists:lowest", "building_frac"),
         _layer_use("highest.building_frac", "lists:highest", "building_frac"),
         _layer_use("largest_step.building_frac", "lists:largest_step", "building_frac"),
@@ -2895,6 +2930,8 @@ class VerticalLayers(DataModelBase):
             "vegetation_at_ground",
             "layer_kernels:vegetation_at_ground",
             vegetation="veg_frac",
+            in_words="the veg_frac of the lowest layer",
+            absent_where="no layer above the lowest one has vegetation",
         ),
         *(
             _layer_use(
@@ -2917,6 +2954,10 @@ class VerticalLayers(DataModelBase):
             by="layer_kernels:vegetation_above_trees",
             each=("veg_frac", "veg_scale"),
             when=_RUNS_SPARTACUS,
+            in_words="the largest value, whatever its sign, in the layers that start at "
+            "or above the height of the tallest tree",
+            absent_where="there are no trees, or no layer starts at or above the "
+            "tallest one",
         ),
         _layer_use(
             "vegetation_top",

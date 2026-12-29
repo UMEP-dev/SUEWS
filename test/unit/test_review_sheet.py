@@ -248,3 +248,93 @@ def test_sheet_says_that_only_what_is_written_counts():
     sheet = _sheet(f"{name} == 0", {name: 0}, {name: 0.1}, yardstick=[name])
     assert "- **What is written counts:**" in sheet
     assert "Where a value is left out, nothing is checked or said." in sheet
+
+
+_HEIGHT = "land_cover.bldgs.bldgh"
+
+
+def _draft(condition, fails, **changed):
+    """Return a sheet, whether or not its examples come out as wanted."""
+    block = {
+        "name": "on_trial",
+        "issue": 1,
+        "sheet": 1,
+        "condition": condition,
+        "message": "No.",
+        "gives": "doubt",
+        "source": "none",
+        "passes": [{}],
+        "fails": [fails],
+    }
+    return review_sheet(block | changed)
+
+
+def test_sheet_says_that_the_limits_of_a_value_stop_an_example():
+    sheet, in_order = _draft(
+        f"each of {_HEIGHT}, land_cover.evetr.height_evergreen_tree >= 0",
+        {_HEIGHT: -1},
+    )
+    assert not in_order
+    assert "1. **Stopped already by the limits of the value itself** (NOT AS" in sheet
+    assert "bldgs.bldgh (-1) must be in range [0, 1000]." in sheet
+    assert "- **Partly not needed:**" in sheet
+    assert f"asks of `{_HEIGHT}` (0 to 1000). Leave these out of it." in sheet
+
+
+@pytest.mark.parametrize(
+    ("condition", "fails", "said"),
+    [
+        (f"{_HEIGHT} >= 0", {_HEIGHT: -1}, True),
+        (f"{_HEIGHT} <= 1000", {_HEIGHT: 1001}, True),
+        (f"0 <= {_HEIGHT}", {_HEIGHT: -1}, True),
+        ("land_cover.surface.sfr <= 1", {"land_cover.grass.sfr": 2}, True),
+        (f"{_HEIGHT} > 0", {_HEIGHT: 0}, False),
+        (f"{_HEIGHT} <= 999", {_HEIGHT: 1000}, False),
+        ("z <= 2000", {"z": 2001}, False),
+        (f"{_HEIGHT} < z", {_HEIGHT: 50}, False),
+        ("irrigation.daywat.monday is one of 0, 1", {}, False),
+    ],
+)
+def test_sheet_says_where_a_rule_asks_no_more_than_the_limits(condition, fails, said):
+    sheet, _ = _draft(condition, fails)
+    assert ("There is no need for this rule." in sheet) is said
+    assert "Partly" not in sheet
+
+
+def test_values_of_one_rule_share_a_line_and_the_runs_they_are_checked_in():
+    names = [
+        *(f"land_cover.{name}.wet_threshold" for name in ("paved", "grass")),
+        *(f"irrigation.daywatper.{day}" for day in ("monday", "sunday")),
+        "irrigation.internalwateruse_h",
+        "conductance.g_max",
+        "anthropogenic_emissions.co2.traffic_rate.working_day",
+        "anthropogenic_emissions.co2.traffic_rate.holiday",
+    ]
+    sheet, _ = _draft(f"each of {', '.join(names)} >= 0", {"conductance.g_max": -1})
+    for line in (
+        "Checked where land_cover.surface.sfr is above 0:",
+        "- `land_cover.surface.wet_threshold` (paved, grass): Surface water-depth",
+        "Checked where water_use is modelled and irrigation.daywat.weekday is 1:",
+        "- `irrigation.daywatper.weekday` (monday, sunday): Weekly",
+        "and irrigation.daywat.weekday is 1 for at least one weekday:",
+        "Checked where land_cover.surface.sfr is above 0 for evetr, dectr or grass:",
+        "- `anthropogenic_emissions.co2.traffic_rate` (working_day, holiday): Mean",
+    ):
+        assert line in sheet, line
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "land_cover.surface.water_routed",
+        "vertical_layers.vegetation_at_ground",
+        "vertical_layers.above_trees.veg_frac",
+        "vertical_layers.above_trees.veg_scale",
+        "vertical_layers.top",
+        "vertical_layers.ground",
+        "vertical_layers.smallest_step",
+    ],
+)
+def test_a_rule_can_name_these_calculated_values(name):
+    sheet, _ = _draft(f"{name} >= 0", {})
+    assert "The program works it out from" in sheet

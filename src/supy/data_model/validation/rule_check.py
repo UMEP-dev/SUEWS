@@ -34,6 +34,7 @@ from importlib.resources import files
 from inspect import signature
 import math
 from pathlib import Path
+import re
 import sys
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -51,7 +52,7 @@ from ..core.physics_written import (
     readable_forms,
 )
 from ..core.profile import _DAYS
-from ..core.read_when import NON_WATER_SURFACES, is_in, read_when
+from ..core.read_when import IRRIGATION_WEEKDAYS, NON_WATER_SURFACES, is_in, read_when
 from ..rules import RULES
 from .catalogue.graph_findings import _of_field, _short
 from .expectations import _needed, _rests_on, _UsableValues
@@ -84,6 +85,8 @@ from .value_uses import (
 )
 
 if TYPE_CHECKING:
+    from pydantic.fields import FieldInfo
+
     from ..core.rule import Choice, Rule
     from ..core.value_use import ValueUse
     from .expectations import BoundExpectation
@@ -101,10 +104,13 @@ __all__ = [
     "counted",
     "describe_name",
     "example",
+    "in_short",
     "narrowed_by",
     "needed_where",
+    "own_limits",
     "rests_on",
     "shown_values",
+    "stopped_before",
     "try_examples",
 ]
 
@@ -562,7 +568,8 @@ class Finding:
     ``gives`` is ``cannot run`` or ``doubt``, ``paths`` holds the places in the
     file to look at, and ``rule`` the name of the rule that is not met; it is None where
     a value by itself is missing or cannot be used. ``values`` holds what stands at
-    these places, where the finding is about several of them.
+    these places, where the finding is about several of them. ``missing`` tells a value
+    that is left out from one that cannot be used.
     """
 
     gives: Literal["cannot run", "doubt"]
@@ -570,6 +577,7 @@ class Finding:
     message: str
     rule: str | None = None
     values: tuple[str, ...] = ()
+    missing: bool = False
 
     def places(self) -> Iterator[str]:
         """Yield where to look in the file, one line for each part of it."""
@@ -861,7 +869,8 @@ def _alike(found: list[Finding], values: _UsableValues) -> Iterator[Finding]:
         paths = tuple(finding.paths[0] for finding in held)
         written = tuple(str(_as_written(values, path)) for path in paths)
         message = f"{len(held)} values of {name} are wrong. Each must be {fault}"
-        yield Finding("cannot run", paths, message, values=written)
+        missing = all(finding.missing for finding in held)
+        yield Finding("cannot run", paths, message, None, written, missing)
 
 
 def _as_written(values: _UsableValues, path: str) -> Any:
@@ -1231,14 +1240,16 @@ def _of_value(values: _UsableValues, fault: FieldVerdict) -> Finding:
     node = values.graph.nodes[fault.pattern]
     name = node.path.rpartition(".")[2]
     info = node.owner.model_fields[node.name]
+    missing = fault.state == "missing"
     message = f"{_short(_as_in_file(fault.path))} is missing. {_why(values, node.presence_condition, fault)}"
     if fault.pattern.startswith(_PHYSICS):
-        return Finding("cannot run", (fault.path,), _of_option(values, fault, message))
+        message = _of_option(values, fault, message)
+        return Finding("cannot run", (fault.path,), message, missing=missing)
     if fault.fields:
         inside = [path.removeprefix(f"{fault.path}.") for path in fault.fields]
         rest = f" and {len(inside) - _SHOWN} more" if len(inside) > _SHOWN else ""
         message += f" The run needs from it: {', '.join(inside[:_SHOWN])}{rest}."
-    if fault.state != "missing":
+    if not missing:
         said = (
             _wrong_entries(values, fault)
             or _wrong_kind(values, fault)
@@ -1246,17 +1257,22 @@ def _of_value(values: _UsableValues, fault: FieldVerdict) -> Finding:
         )
         message = f"{said}."
     unit = (info.json_schema_extra or {}).get("unit")
-    limits = [
-        f"{word} {getattr(limit, key):g}"
-        for limit in info.metadata
-        for key, word in _BOUNDS.items()
-        if getattr(limit, key, None) is not None
-    ]
+    limits = [f"{_BOUNDS[key]} {number:g}" for key, number in _bounds(info).items()]
     wanted = [f"in {unit}"] if unit not in {None, "1"} else []
     wanted += [" and ".join(limits)] if limits else []
     message += f" What it is: {(info.description or name).rstrip('.')}"
     message += f", {', '.join(wanted)}." if wanted else "."
-    return Finding("cannot run", (fault.path,), message)
+    return Finding("cannot run", (fault.path,), message, missing=missing)
+
+
+def _bounds(info: FieldInfo) -> dict[str, float]:
+    """Return the limits of one field, by ``ge``, ``gt``, ``le`` and ``lt``."""
+    return {
+        key: getattr(limit, key)
+        for limit in info.metadata
+        for key in _BOUNDS
+        if getattr(limit, key, None) is not None
+    }
 
 
 def _wrong_entries(values: _UsableValues, fault: FieldVerdict) -> str:
@@ -1551,6 +1567,69 @@ def describe_name(rule: BoundRule, name: str) -> str:
     if unit in {None, "1"} or f"[{unit}]" in said:
         return f"{said}.{where}"
     return f"{said}, in {unit}.{where}"
+
+
+def in_short(address: str) -> str:
+    """Say in a few words what a field is, with its unit.
+
+    A field of one day says what its week or its two kinds of day are.
+    """
+    nodes = compile_activation_graph().nodes
+    node = nodes[address]
+    above = nodes.get(address.rpartition(".")[0])
+    if above is not None and node.name in {*IRRIGATION_WEEKDAYS, *_DAYS}:
+        node = above
+    info = node.owner.model_fields[node.name]
+    extra = info.json_schema_extra or {}
+    said = info.description or extra.get("display_name") or node.name
+    for end in re.finditer(r"[.;:](?=\s)", said):  # The first part, brackets closed.
+        first = said[: end.start()]
+        if first.count("(") == first.count(")") and not first.count("``") % 2:
+            said = first
+            break
+    said = re.sub(r"\s*\[[^\]]*\]$", "", said.rstrip("."))
+    unit = extra.get("unit")
+    return said if unit in {None, "1"} else f"{said}, in {unit}"
+
+
+def own_limits(rule: BoundRule) -> str:
+    """Return the limits of a value itself where they do all that a rule asks of it.
+
+    Empty where the rule asks for more, or is not about one number alone.
+    """
+    test = rule.stated.comparison
+    if test is None or rule.stated.yardstick or test.entries:
+        return ""
+    named = [
+        any(isinstance(n, ast.Name) for n in ast.walk(s))
+        for s in (test.left, test.right)
+    ]
+    if len(test.names) != 1 or all(named) or not test.allowed_sides:
+        return ""  # Several values, or not one value against one highest or lowest.
+    node = compile_activation_graph().nodes.get(rule.reads[test.names[0]])
+    bounds = _bounds(node.owner.model_fields[node.name]) if node else {}
+    if not bounds:
+        return ""
+    far = sys.float_info.max
+    ends = (
+        max(bounds.get("ge", -far), math.nextafter(bounds.get("gt", -far), far)),
+        min(bounds.get("le", far), math.nextafter(bounds.get("lt", far), -far)),
+    )
+    if not all(test.met({test.names[0]: end}) for end in ends):
+        return ""
+    if bounds.keys() == {"ge", "le"}:
+        return f"{bounds['ge']:g} to {bounds['le']:g}"
+    return " and ".join(f"{_BOUNDS[key]} {end:g}" for key, end in bounds.items())
+
+
+def stopped_before(report: Report, name: str) -> list[str]:
+    """Say which values of a rule were refused by themselves, so that it was not judged."""
+    needs = {n for held in report.not_checked if held.rule == name for n in held.needs}
+    return [
+        found.message.partition(" What it is: ")[0]
+        for found in report.findings
+        if found.rule is None and not found.missing and needs.intersection(found.paths)
+    ]
 
 
 def _how(use: ValueUse) -> str:

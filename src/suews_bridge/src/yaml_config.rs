@@ -334,6 +334,13 @@ fn yaml_path_display(at: &str, path: &[&str]) -> String {
         .join(".")
 }
 
+/// The YAML path a loader message starts with, as `yaml_path_display` shows
+/// it between backticks. `None` where the message names no field first.
+pub(crate) fn field_named_in(message: &str) -> Option<&str> {
+    let (path, _) = message.strip_prefix('`')?.split_once('`')?;
+    (path.starts_with("sites[") || path.starts_with("model.")).then_some(path)
+}
+
 /// The value at `path` below `root` (`at` is the YAML path of `root`),
 /// unwrapping the RefValue form (`{value: x}`), or an error naming the YAML
 /// path when it is not given (`given_value`). A given `null` or a mapping

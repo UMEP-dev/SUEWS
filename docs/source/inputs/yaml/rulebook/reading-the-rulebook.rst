@@ -113,7 +113,8 @@ This holds whenever a saved state is given and fits the configuration, for
 every rule marked *Continued runs*. Each grid is judged on its own
 saved state. A saved state that does not fit the grids, time step or number
 of layers is refused by the restart check instead, and no starting values are
-judged.
+judged. The restart check compares the number of layers only once the
+engine accepts the configuration.
 
 These rules report only errors about a saved value. Their warnings and notes
 are left out, because an earlier run reached the value, and so are the fixes

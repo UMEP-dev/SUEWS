@@ -1449,9 +1449,8 @@ def test_rsl_selector_alias_priority(preferred, reverse):
 def test_rsl_alias_priority_in_scheme_context(preferred, reverse):
     pairs = [(preferred, 2), ("diagmethod", 1)]
     physics = dict(reversed(pairs) if reverse else pairs)
-    physics["roughness_length_momentum"] = 2
     context = SUEWSConfig._resolve_scheme_context_kwargs({"model": {"physics": physics}})
-    assert context["roughness_in_active"] is True
+    assert context["rsl_method_code"] == 2
 
 
 @pytest.mark.parametrize("reverse", [False, True])

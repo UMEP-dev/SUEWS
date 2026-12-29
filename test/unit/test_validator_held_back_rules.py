@@ -709,7 +709,8 @@ SITE_VALUES: dict[str, tuple[list[Change], set[tuple[str, str]], dict[str, str]]
             _set("pipecapacity", None),
         ],
         {(MISSING, "alt"), (MISSING, "pipecapacity")},
-        dict.fromkeys((MISSING, UNUSABLE), "model.physics.roughness_sublayer"),
+        # The roughness lengths do not depend on it, the number of buildings does.
+        {UNUSABLE: "model.physics.roughness_sublayer"},
     ),
     "a roughness option beside a fixed roughness length": (
         [
@@ -1054,12 +1055,12 @@ OLD_NAMES: dict[str, tuple[str, str, str, dict[str, Any], set[tuple[str, str]]]]
         {(FACETS, ROOF_SOIL)},
     ),
     "an option that is not known": (
-        "roughness_sublayer",
-        "rslmethod",
+        "water_use",
+        "waterusemethod",
         "bad",
-        {"model.physics.roughness_length_momentum": "variable", "z0m_in": None},
+        {f"{WATER}.daywat.tuesday": 1, f"{WATER}.h_maintain": None},
         # As if the option was left out.
-        {(MISSING, "z0m_in")},
+        {(IRRIGATION, f"{WATER}.h_maintain")},
     ),
 }
 

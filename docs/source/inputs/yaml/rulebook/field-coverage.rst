@@ -530,12 +530,12 @@ Rules on the block itself: :ref:`Site fields needed by schemes <validation-rule-
      - :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Forcing height above roughness <validation-rule-forcing-height-above-roughness>`
    * - ``z0m_in``
      - number: ``>= 1e-06``
-     - roughness_length_momentum is fixed; or roughness_sublayer is not HF08
+     - roughness_length_momentum is fixed
      - :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`, :ref:`Usable scheme site values <validation-rule-site-scheme-scalars-present>`
      - :ref:`Forcing height above roughness <validation-rule-forcing-height-above-roughness>`, :ref:`Roughness length below displacement height <validation-rule-roughness-length-order>`
    * - ``zdm_in``
      - number: ``> 0``
-     - roughness_length_momentum is fixed; or roughness_sublayer is not HF08
+     - roughness_length_momentum is fixed
      - :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`, :ref:`Usable scheme site values <validation-rule-site-scheme-scalars-present>`
      - :ref:`Forcing height above roughness <validation-rule-forcing-height-above-roughness>`, :ref:`Roughness length below displacement height <validation-rule-roughness-length-order>`
    * - ``pipecapacity``

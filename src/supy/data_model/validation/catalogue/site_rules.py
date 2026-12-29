@@ -255,7 +255,7 @@ _REQUIRED_FIELDS = (
     reads=(
         *field_paths(
             "sites.*.{name,gridiv}",
-            "model.physics.{roughness_length_momentum,roughness_sublayer}",
+            "model.physics.roughness_length_momentum",
         ),
         *property_paths("land_cover.<surface>.sfr"),
     ),
@@ -276,10 +276,9 @@ def validate_site_required_scheme_fields(
 
     Every site needs ``alt``, ``surfacearea``, ``z``, ``lumps``,
     ``conductance``, ``irrigation``, ``anthropogenic_emissions`` and
-    ``land_cover``. ``z0m_in`` and ``zdm_in`` are needed where they are read
-    (fixed momentum roughness, or a roughness sublayer method other than HF08),
-    ``pipecapacity`` when a non-water surface
-    is present and ``runofftowater`` when such surfaces drain to open water.
+    ``land_cover``. ``z0m_in`` and ``zdm_in`` are needed with fixed momentum
+    roughness, ``pipecapacity`` when a non-water surface is present and
+    ``runofftowater`` when such surfaces drain to open water.
 
     Parameters
     ----------
@@ -334,16 +333,13 @@ def validate_site_required_scheme_fields(
     category="SITE",
     blocking_class="invariant",
     reads=field_paths(
-        "model.physics.{roughness_length_momentum,roughness_sublayer}",
+        "model.physics.roughness_length_momentum",
         "sites.*.{name,gridiv}",
     ),
     judges_together=property_paths("{z0m_in,zdm_in}"),
     read_when_paths=("sites.*.properties.z0m_in",),
-    switch_paths=(
-        "model.physics.roughness_length_momentum",
-        "model.physics.roughness_sublayer",
-    ),
-    when_description="z0m_in and zdm_in are read (fixed momentum roughness or RSL other than HF08)",
+    switch_paths=("model.physics.roughness_length_momentum",),
+    when_description="roughness_length_momentum is fixed",
     level="config_runnable",
     codes=("value.wrong_order",),
 )
@@ -907,9 +903,8 @@ def validate_site_scheme_scalars_present(
 ) -> list[ValidationResult]:
     """Refuse scheme-gated site scalars the engine cannot use.
 
-    ``z0m_in`` and ``zdm_in`` (read with fixed momentum roughness or a
-    roughness sublayer method other than HF08), ``lambda_c`` (DyOHM storage
-    heat), ``pipecapacity`` and ``runofftowater`` (non-water surfaces and their
+    ``z0m_in`` and ``zdm_in`` (fixed momentum roughness), ``lambda_c`` (DyOHM
+    storage heat), ``pipecapacity`` and ``runofftowater`` (non-water surfaces and their
     drainage to open water), ``n_buildings`` and ``h_std`` (where the
     roughness sublayer can run), ``temperature_air_annual_mean`` (STEBBS, or
     any storage heat method other than OHM and building-only DyOHM) and

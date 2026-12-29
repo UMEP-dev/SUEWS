@@ -6240,11 +6240,13 @@ class LUMPSParams(DataModelBase):
 
 
 def _roughness_in_read_when() -> dict:
-    """Read condition of the input roughness lengths: fixed z0, or not HF08."""
-    return read_when(
-        is_in(ROUGHNESS_LENGTH_MOMENTUM, "fixed"),
-        not_in(ROUGHNESS_SUBLAYER, "hf08"),
-    )
+    """Read condition of the input roughness lengths: fixed momentum roughness.
+
+    ``RSLProfile`` falls back on them where a calculated length is not above zero.
+    Only MacDonald can give that, and the rule ``macdonald_roughness_length``
+    refuses the site before the run.
+    """
+    return read_when(is_in(ROUGHNESS_LENGTH_MOMENTUM, "fixed"))
 
 
 def _rsl_may_run_read_when() -> dict:
@@ -6599,20 +6601,6 @@ class SiteProperties(DataModelBase):
                     outputs=only("SUEWS.z0m"),
                     affects=("z0m", "z0m, zdm", "z0m, zzd"),
                 ),
-                # Stands in for a calculated length of zero, which only MacDonald gives,
-                # where buildings and trees cover the whole site.
-                goes_into(
-                    "roughness_sublayer",
-                    when=read_when([
-                        is_in(ROUGHNESS_LENGTH_MOMENTUM, "macdonald"),
-                        not_in(ROUGHNESS_SUBLAYER, "hf08"),
-                    ]),
-                    outputs=o.RSL_HEIGHT,
-                ),
-                demanded_for(
-                    "input.configuration",
-                    when=read_when(not_in(ROUGHNESS_SUBLAYER, "hf08")),
-                ),
             ],
         },
         default=None,
@@ -6630,11 +6618,6 @@ class SiteProperties(DataModelBase):
                     when=read_when(is_in(ROUGHNESS_LENGTH_MOMENTUM, "fixed")),
                     outputs=only("SUEWS.zdm"),
                     affects=("z0m, zdm", "z0m, zzd"),
-                ),
-                # Would stand in for a calculated height below zero, which no method gives.
-                demanded_for(
-                    "input.configuration",
-                    when=read_when(not_in(ROUGHNESS_SUBLAYER, "hf08")),
                 ),
             ],
         },
@@ -6924,10 +6907,7 @@ class SiteProperties(DataModelBase):
         parent_cfg = parent_ref.get() if parent_ref is not None else None
         if parent_cfg is not None:
             physics = getattr(getattr(parent_cfg, "model", None), "physics", None)
-            return is_roughness_in_active(
-                resolve_roughness_mom_code(physics),
-                resolve_rsl_code(physics),
-            )
+            return is_roughness_in_active(resolve_roughness_mom_code(physics))
         return bool(getattr(self, "_roughness_in_validation_active", True))
 
     def _is_lambda_c_validation_active(self) -> bool:

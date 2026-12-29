@@ -1162,7 +1162,7 @@ class SUEWSConfig(DataModelBase):
             "spartacus_active": is_spartacus_active_for_net_radiation(nrad_code),
             "vertical_layers_active": is_vertical_layers_active(sh_code, nrad_code),
             "emissions_active": is_anthropogenic_emissions_active(em_code),
-            "roughness_in_active": is_roughness_in_active(mom_code, rsl_code),
+            "roughness_in_active": is_roughness_in_active(mom_code),
             "lambda_c_active": is_lambda_c_active(sh_code),
             "air_temperatures_read": resolve_site_air_temperature_fields(phys),
             "rsl_method_code": rsl_code,
@@ -3773,7 +3773,7 @@ class SUEWSConfig(DataModelBase):
         spartacus_active = is_spartacus_active_for_net_radiation(nrad_code)
         vl_active = is_vertical_layers_active(sh_code, nrad_code)
         emissions_active = is_anthropogenic_emissions_active(em_code)
-        roughness_in_active = is_roughness_in_active(mom_code, rsl_code)
+        roughness_in_active = is_roughness_in_active(mom_code)
         lambda_c_active = is_lambda_c_active(sh_code)
         air_temperatures_read = resolve_site_air_temperature_fields(physics)
 

@@ -758,14 +758,8 @@ DOC_REQUIRED_WHEN: dict[str, dict[str, str]] = {
             ("lat", "lng", "alt", "timezone", "surfacearea", "z"),
             "every site in ``sites[*]`` (no default site values)",
         ),
-        "z0m_in": (
-            "``model.physics.roughness_length_momentum`` is ``fixed`` or "
-            "``model.physics.roughness_sublayer`` is not ``HF08``"
-        ),
-        "zdm_in": (
-            "``model.physics.roughness_length_momentum`` is ``fixed`` or "
-            "``model.physics.roughness_sublayer`` is not ``HF08``"
-        ),
+        "z0m_in": "``model.physics.roughness_length_momentum`` is ``fixed``",
+        "zdm_in": "``model.physics.roughness_length_momentum`` is ``fixed``",
         "pipecapacity": _NON_WATER_PRESENT,
         "runofftowater": (
             f"{_NON_WATER_PRESENT} and open water is present "

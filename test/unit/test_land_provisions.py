@@ -17,8 +17,6 @@ from supy.data_model.core.read_when import (
     EMISSIONS,
     IRRIGATION_WEEKDAYS,
     NET_RADIATION,
-    ROUGHNESS_LENGTH_MOMENTUM,
-    ROUGHNESS_SUBLAYER,
     SNOW_USE,
     STORAGE_HEAT,
     WATER_USE,
@@ -162,9 +160,7 @@ TAKEN = {
     },
     # Wind and roughness
     "roughness": _at(PLACE, "z", "surfacearea", "z0m_in", "zdm_in"),
-    "roughness_sublayer": _at(
-        PLACE, "z", "z0m_in", "surfacearea", "h_std", "n_buildings"
-    ),
+    "roughness_sublayer": _at(PLACE, "z", "surfacearea", "h_std", "n_buildings"),
     # Buildings
     "stebbs": _at(
         PLACE, "z", "temperature_air_annual_mean", "temperature_air_month_mean_diffmax"
@@ -176,7 +172,7 @@ DEMANDED = {
     "input.configuration": _at(PLACE + "soil_observation.", "soil_not_rocks")
     | LUMPS_RAIN
     | _at(SITE, "gridiv")
-    | _at(PLACE, "surfacearea", "z0m_in", "zdm_in", "lambda_c")
+    | _at(PLACE, "surfacearea", "lambda_c")
     | _days(HEAT, "baset_heating", "baset_cooling", "ahprof_24hr")
     | DENSITIES
     | _days(HEAT, "qf0_beu", "popprof_24hr")
@@ -360,7 +356,6 @@ def _watering(method, *days):
 
 
 _STATE = f"{SITE}initial_states.walls.*.state"
-_LMO, _RSL = ROUGHNESS_LENGTH_MOMENTUM, ROUGHNESS_SUBLAYER
 
 
 @pytest.mark.parametrize(
@@ -430,25 +425,6 @@ _LMO, _RSL = ROUGHNESS_LENGTH_MOMENTUM, ROUGHNESS_SUBLAYER
         (_STATE, "evaporation", _facet_setting(snow="enabled"), False),
         (_STATE, "evaporation", _facet_setting(buildings=0.0), False),
         (_STATE, "evaporation", _facet_setting(storage="ohm"), False),
-        # A calculated roughness length can be zero only with MacDonald.
-        (
-            PLACE + "z0m_in",
-            "roughness_sublayer",
-            {_LMO: "macdonald", _RSL: "most"},
-            True,
-        ),
-        (
-            PLACE + "z0m_in",
-            "roughness_sublayer",
-            {_LMO: "variable", _RSL: "most"},
-            False,
-        ),
-        (
-            PLACE + "z0m_in",
-            "roughness_sublayer",
-            {_LMO: "macdonald", _RSL: "hf08"},
-            False,
-        ),
     ],
 )
 def test_an_entry_holds_only_where_its_calculation_uses_the_value(

@@ -223,7 +223,7 @@ Roughness length below displacement height
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``roughness_length_order``
 
-*Applies when:* z0m_in and zdm_in are read (fixed momentum roughness or RSL other than HF08).
+*Applies when:* roughness_length_momentum is fixed.
 
 Refuse a roughness length ``z0m_in`` not below the displacement ``zdm_in``.
 
@@ -235,7 +235,7 @@ left to their fields.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`value.wrong_order`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.roughness_length_momentum <modelphysics.roughness_length_momentum>`, :input:option:`model.physics.roughness_sublayer <modelphysics.roughness_sublayer>`, :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.z0m_in <siteproperties.z0m_in>`, :input:option:`sites[*].properties.zdm_in <siteproperties.zdm_in>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`model.physics.roughness_length_momentum <modelphysics.roughness_length_momentum>`, :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.z0m_in <siteproperties.z0m_in>`, :input:option:`sites[*].properties.zdm_in <siteproperties.zdm_in>`
 
 .. _validation-rule-site-required-scheme-fields:
 
@@ -252,10 +252,9 @@ Refuse site fields and blocks that are null where the model needs them.
 
 Every site needs ``alt``, ``surfacearea``, ``z``, ``lumps``,
 ``conductance``, ``irrigation``, ``anthropogenic_emissions`` and
-``land_cover``. ``z0m_in`` and ``zdm_in`` are needed where they are read
-(fixed momentum roughness, or a roughness sublayer method other than HF08),
-``pipecapacity`` when a non-water surface
-is present and ``runofftowater`` when such surfaces drain to open water.
+``land_cover``. ``z0m_in`` and ``zdm_in`` are needed with fixed momentum
+roughness, ``pipecapacity`` when a non-water surface is present and
+``runofftowater`` when such surfaces drain to open water.
 
 - Omitted site blocks (``lumps``, ``conductance``, ``irrigation``,
   ``anthropogenic_emissions``, ``land_cover``) take their model defaults
@@ -269,7 +268,7 @@ is present and ``runofftowater`` when such surfaces drain to open water.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.roughness_length_momentum <modelphysics.roughness_length_momentum>`, :input:option:`model.physics.roughness_sublayer <modelphysics.roughness_sublayer>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (7 settings), :input:option:`sites[*].properties.alt <siteproperties.alt>`, :input:option:`sites[*].properties.surfacearea <siteproperties.surfacearea>`, :input:option:`sites[*].properties.z <siteproperties.z>`, :input:option:`sites[*].properties.lumps <siteproperties.lumps>`, :input:option:`sites[*].properties.conductance <siteproperties.conductance>`, :input:option:`sites[*].properties.irrigation <siteproperties.irrigation>`, :input:option:`sites[*].properties.anthropogenic_emissions <siteproperties.anthropogenic_emissions>`, :input:option:`sites[*].properties.z0m_in <siteproperties.z0m_in>`, :input:option:`sites[*].properties.zdm_in <siteproperties.zdm_in>`, :input:option:`sites[*].properties.pipecapacity <siteproperties.pipecapacity>`, :input:option:`sites[*].properties.runofftowater <siteproperties.runofftowater>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.roughness_length_momentum <modelphysics.roughness_length_momentum>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (7 settings), :input:option:`sites[*].properties.alt <siteproperties.alt>`, :input:option:`sites[*].properties.surfacearea <siteproperties.surfacearea>`, :input:option:`sites[*].properties.z <siteproperties.z>`, :input:option:`sites[*].properties.lumps <siteproperties.lumps>`, :input:option:`sites[*].properties.conductance <siteproperties.conductance>`, :input:option:`sites[*].properties.irrigation <siteproperties.irrigation>`, :input:option:`sites[*].properties.anthropogenic_emissions <siteproperties.anthropogenic_emissions>`, :input:option:`sites[*].properties.z0m_in <siteproperties.z0m_in>`, :input:option:`sites[*].properties.zdm_in <siteproperties.zdm_in>`, :input:option:`sites[*].properties.pipecapacity <siteproperties.pipecapacity>`, :input:option:`sites[*].properties.runofftowater <siteproperties.runofftowater>`
 
 .. _validation-rule-geographic:
 

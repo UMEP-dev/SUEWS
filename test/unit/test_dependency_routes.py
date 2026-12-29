@@ -61,7 +61,7 @@ def test_time_order(previous, phase, delay):
 
 def test_diagnosed_temperature_reaches_daily_weather_next_step():
     graph = compile_activation_graph()
-    path = next(p for p in graph.value_fields if p.endswith(".z0m_in"))
+    path = next(p for p in graph.value_fields if p.endswith(".h_std"))
     routes = [
         r
         for r in graph.output_routes(path, max_links=2)

@@ -948,11 +948,9 @@ def is_vertical_layers_active(sh_code: int | None, nrad_code: int | None) -> boo
     return sh_code == 5 or nrad_code > 1000
 
 
-def is_roughness_in_active(mom_code: int | None, rsl_code: int | None) -> bool:
-    """Return True when ``z0m_in``/``zdm_in`` are consumed (``mom == 1`` or ``rsl != 1``)."""
-    if mom_code is None or rsl_code is None:
-        return True
-    return mom_code == 1 or rsl_code != 1
+def is_roughness_in_active(mom_code: int | None) -> bool:
+    """Return True when ``z0m_in``/``zdm_in`` are consumed (fixed roughness, or unresolved)."""
+    return mom_code is None or mom_code == 1
 
 
 def surface_thermal_layer_contract(
@@ -1922,10 +1920,7 @@ class _SchemeActiveGuard:
                     resolve_emissions_code(physics)
                 )
             if self._scheme == "roughness_in":
-                return is_roughness_in_active(
-                    resolve_roughness_mom_code(physics),
-                    resolve_rsl_code(physics),
-                )
+                return is_roughness_in_active(resolve_roughness_mom_code(physics))
             if self._scheme == "lambda_c":
                 return is_lambda_c_active(resolve_storage_heat_code(physics))
             if self._scheme in SITE_AIR_TEMPERATURE_FIELDS:

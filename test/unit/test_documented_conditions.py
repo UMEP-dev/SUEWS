@@ -296,7 +296,7 @@ def test_each_conditional_input_has_a_text() -> None:
     ("path", "option", "choices"),
     [
         ("sites.*.properties.snow", "snow_use", {1}),
-        ("sites.*.properties.z0m_in", "roughness_sublayer", {0, 2}),
+        ("sites.*.properties.z0m_in", "roughness_sublayer", set()),
         ("sites.*.properties.z0m_in", "roughness_length_momentum", {1}),
         ("sites.*.properties.land_cover.bldgs.ohm_coef", "storage_heat", {1, 6, 8}),
         ("sites.*.properties.lat", "storage_heat", set()),

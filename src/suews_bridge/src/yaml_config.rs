@@ -5445,11 +5445,11 @@ fn apply_site_scalar_overrides(
     let water_sfr = site_scalars.sfr_surf[6];
 
     // `z0m_in` and `zdm_in` are read by `SUEWS_cal_RoughnessParameters` when
-    // `RoughLenMomMethod == 1` and by the `RSLProfile` MOST fallback whenever
-    // `flag_RSL == .FALSE.` (reachable whenever `RSLMethod != 1`).
-    let roughness_in_active = config.rough_len_mom_method
-        == MomentumRoughnessMethod::Fixed.as_i32()
-        || config.rsl_method != RslMethod::HF08.as_i32();
+    // `RoughLenMomMethod == 1`. The `RSLProfile` MOST fallback names them too, but
+    // runs only where a calculated length is not above zero, and takes its own
+    // floor (0.03 m, 0 m) where they are left at zero here.
+    let roughness_in_active =
+        config.rough_len_mom_method == MomentumRoughnessMethod::Fixed.as_i32();
     if let Some(v) = require_if_active_numeric(
         site_root,
         &["properties", "z0m_in"],
@@ -10325,8 +10325,8 @@ mod tests {
             );
         }
 
-        // 3. z0m_in / zdm_in: required when RoughLenMomMethod == 1 or RSLMethod != 1;
-        //    omissible when RoughLenMomMethod != 1 && RSLMethod == 1.
+        // 3. z0m_in / zdm_in: required when RoughLenMomMethod == 1; omissible
+        //    otherwise, whatever RSLMethod is.
         for key in ["z0m_in", "zdm_in"] {
             let mut active = base_root.clone();
             active["model"]["physics"]["roughness_length_momentum"] = Value::from(1);
@@ -10342,23 +10342,25 @@ mod tests {
                 "{key}: {err}"
             );
 
-            let mut inactive = base_root.clone();
-            inactive["model"]["physics"]["roughness_length_momentum"] = Value::from(2);
-            inactive["model"]["physics"]["roughness_sublayer"] = Value::from(1);
-            first_site_mut(&mut inactive).unwrap()["properties"]
-                .as_mapping_mut()
-                .unwrap()
-                .remove(Value::String(key.to_string()));
-            let rc =
-                read_run_config(&mut inactive).expect("inactive roughness_in should be omissible");
-            assert_eq!(
-                if key == "z0m_in" {
-                    rc.site_scalars.z0m_in
-                } else {
-                    rc.site_scalars.zdm_in
-                },
-                0.0
-            );
+            for rsl_method in 0..=2 {
+                let mut inactive = base_root.clone();
+                inactive["model"]["physics"]["roughness_length_momentum"] = Value::from(2);
+                inactive["model"]["physics"]["roughness_sublayer"] = Value::from(rsl_method);
+                first_site_mut(&mut inactive).unwrap()["properties"]
+                    .as_mapping_mut()
+                    .unwrap()
+                    .remove(Value::String(key.to_string()));
+                let rc = read_run_config(&mut inactive)
+                    .expect("inactive roughness_in should be omissible");
+                assert_eq!(
+                    if key == "z0m_in" {
+                        rc.site_scalars.z0m_in
+                    } else {
+                        rc.site_scalars.zdm_in
+                    },
+                    0.0
+                );
+            }
         }
 
         // 4. pipecapacity & runofftowater: water-only site permits omitting both;

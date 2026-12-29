@@ -728,9 +728,8 @@ Usable scheme site values
 
 Refuse scheme-gated site scalars the engine cannot use.
 
-``z0m_in`` and ``zdm_in`` (read with fixed momentum roughness or a
-roughness sublayer method other than HF08), ``lambda_c`` (DyOHM storage
-heat), ``pipecapacity`` and ``runofftowater`` (non-water surfaces and their
+``z0m_in`` and ``zdm_in`` (fixed momentum roughness), ``lambda_c`` (DyOHM
+storage heat), ``pipecapacity`` and ``runofftowater`` (non-water surfaces and their
 drainage to open water), ``n_buildings`` and ``h_std`` (where the
 roughness sublayer can run), ``temperature_air_annual_mean`` (STEBBS, or
 any storage heat method other than OHM and building-only DyOHM) and

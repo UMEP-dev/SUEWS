@@ -463,7 +463,7 @@ def test_document_critical_null_text():
 
 
 def _default_bldgs(state: str) -> Callable[[dict[str, Any]], None]:
-    """Replace bldgs by a model-default surface, keeping the fractions summing to 1."""
+    """Leave bldgs without any value; the other fractions sum to 6/7."""
 
     def mutate(data: dict[str, Any]) -> None:
         land_cover = _props(data)["land_cover"]

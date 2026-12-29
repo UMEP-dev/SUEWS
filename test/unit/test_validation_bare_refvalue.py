@@ -48,7 +48,7 @@ def test_get_ref_or_bare():
 
 
 def _zero_other_surfaces(*kept):
-    """Zero the surfaces a fixture omits, which the model gives ``sfr = 1/7``."""
+    """Zero the surfaces a fixture omits, whose fraction would be missing."""
     surfaces = ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water")
     return {name: {"sfr": 0.0} for name in surfaces if name not in kept}
 

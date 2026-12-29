@@ -189,7 +189,7 @@ def test_zero_fraction_evetr_needs_no_ordered_albedo() -> None:
     assert report(copy.deepcopy(without)).verdict == "config_runnable"
     assert report(_evetr(base, "alb_max", 1.5)).verdict == "cannot_run"
 
-    # With an area, the order is refused; a fraction left out is the default 1/7.
+    # With an area, the order is refused, and also where the area is not given.
     for sfr in (0.1, None):
         active = report(_evetr(without, "sfr", sfr))
         assert active.verdict == "cannot_run"

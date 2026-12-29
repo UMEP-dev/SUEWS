@@ -12,6 +12,7 @@ Covers:
 """
 
 from copy import deepcopy
+from importlib.resources import files
 import json
 from pathlib import Path
 
@@ -2924,3 +2925,24 @@ def test_dev24_file_is_refused_like_its_neighbours(sample_yaml_path, tmp_path):
             to_current_schema(document)
         with pytest.raises(YamlUpgradeError, match="explicit null is disallowed"):
             upgrade_yaml(source, tmp_path / "upgraded.yml")
+
+
+def test_converter_judges_nothing_from_an_area_that_is_not_given(capsys) -> None:
+    """The missing fraction is for the validator to ask for, not one to assume."""
+    # ARRANGE
+    sample = files("supy") / "sample_data" / "sample_config.yml"
+    cfg = yaml.safe_load(sample.read_text(encoding="utf-8"))
+    cfg["schema_version"] = "2026.6.dev34"
+    grass = cfg["sites"][0]["properties"]["land_cover"]["grass"]
+    del grass["sfr"]
+    capsys.readouterr()
+
+    # ACT
+    with pytest.raises(ValueError, match=r"grass\.sfr needs a number in every run"):
+        SchemaMigrator().migrate(deepcopy(cfg), to_version=CURRENT_SCHEMA_VERSION)
+    messages = capsys.readouterr().err
+
+    # ASSERT
+    assert "Surface fractions sum to" not in messages
+    grass["soil_depth"] = {"value": 0.0}
+    yaml_upgrade.validate_active_soil_depth_raw(cfg)

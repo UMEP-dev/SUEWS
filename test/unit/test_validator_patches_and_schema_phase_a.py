@@ -129,7 +129,7 @@ def test_plan_patches_are_pure_and_apply_together() -> None:
                     "land_cover": {
                         "paved": {"sfr": 0.60001},
                         "bldgs": {"sfr": {"value": 0.4, "ref": {"ID": "b"}}},
-                        # Omitted surfaces default to sfr = 1/7 in the model.
+                        # Each surface needs its fraction, 0 where it is absent.
                         "evetr": {"sfr": 0.0},
                         "dectr": {"sfr": 0.0},
                         "grass": {"sfr": 0.0},

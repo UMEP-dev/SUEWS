@@ -580,8 +580,8 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
     - The fractions must sum to 1.0. Only a difference that computer rounding
       can cause (up to 1e-6) is accepted. When the difference is no more than
       1e-4, the error gives the corrected value for one surface, and
-      ``--science-fixes apply`` writes it. All fractions zero or missing is
-      also an error.
+      ``--science-fixes apply`` writes it. All fractions zero is also an
+      error.
     - A null or empty parameter of a surface with ``sfr > 0`` is an error,
       unless no scheme reads it or another rule judges it.
     - When a surface has ``sfr == 0`` and carries parameters beyond ``sfr``,

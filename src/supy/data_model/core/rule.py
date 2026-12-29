@@ -34,15 +34,26 @@ import operator
 import re
 from string import Formatter
 from types import MappingProxyType
-from typing import Literal
+from typing import Any, Literal
 
 __all__ = ["Comparison", "Rule"]
+
+#: How far apart two equal numbers may be. Fractions typed with a few digits do not
+#: add up to exactly 1; the engine allows the same difference (gh#3524), and the
+#: last part keeps the last bit of a sum such as 1.000001 from deciding.
+_ROUNDING = 1e-6 + 1e-9
+
+
+def _equal(left: float, right: float) -> bool:
+    return abs(left - right) <= _ROUNDING * max(1.0, abs(left), abs(right))
+
 
 _COMPARE: Mapping[type, Callable[[float, float], bool]] = MappingProxyType({
     ast.Lt: operator.lt,
     ast.LtE: operator.le,
     ast.Gt: operator.gt,
     ast.GtE: operator.ge,
+    ast.Eq: _equal,
 })
 _COMBINE: Mapping[type, Callable[[float, float], float]] = MappingProxyType({
     ast.Add: operator.add,
@@ -107,11 +118,21 @@ class Comparison:
             or len(tree.ops) != 1
             or type(tree.ops[0]) not in _COMPARE
         ):
-            raise ValueError(f"{text!r} is not one comparison with <, <=, > or >=")
+            raise ValueError(f"{text!r} is not one comparison with <, <=, >, >= or ==")
         found = cls(tree.left, tree.comparators[0], type(tree.ops[0]))
         if not found.names:
             raise ValueError(f"{text!r} names no value")
         return found
+
+    @property
+    def numbers(self) -> tuple[float, ...]:
+        """The numbers that stand in the condition itself."""
+        return tuple(
+            node.value
+            for side in (self.left, self.right)
+            for node in ast.walk(side)
+            if isinstance(node, ast.Constant)
+        )
 
     @property
     def names(self) -> tuple[str, ...]:
@@ -131,7 +152,7 @@ class Rule:
     Attributes
     ----------
     condition : str
-        One comparison. It names fields of the class (``zdm_in``), fields of the
+        One comparison; ``==`` allows for rounding. It names fields of the class (``zdm_in``), fields of the
         blocks in it (``land_cover.bldgs.bldgh``) and calculated values
         (``canopy_height`` for the result ``@canopy_height`` of ``value_uses``).
     message : str
@@ -144,12 +165,17 @@ class Rule:
     source : str
         The line of the model or the page of the paper that the rule rests on. It
         says so where there is none.
+    when : mapping, optional
+        A further condition, as for ``read_when``: only for a rule about a method,
+        such as one that suits no site without buildings. That a value is used at all
+        is known from the value.
     """
 
     condition: str
     message: str = field(kw_only=True)
     gives: Literal["cannot run", "doubt"] = field(kw_only=True)
     source: str = field(kw_only=True)
+    when: Mapping[str, Any] | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         """Refuse a rule that cannot be read or that leaves the user without a word."""
@@ -173,10 +199,11 @@ class Rule:
     def tell(self, values: Mapping[str, float]) -> str:
         """Return the message with the numbers of a configuration in it.
 
-        A long number is rounded, but never so far that two of them look equal or
-        change places.
+        A long number is rounded, but never so far that it looks equal to another
+        number of the condition or changes places with it.
         """
         numbers = {name: values[name] for name in self.comparison.names}
+        numbers |= {str(number): number for number in self.comparison.numbers}
         for digits in range(4, 18):
             texts = {name: _shown(number, digits) for name, number in numbers.items()}
             if all(

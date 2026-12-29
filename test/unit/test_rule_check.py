@@ -160,7 +160,7 @@ def test_file_gives_the_report_and_an_exit_status(tmp_path, capsys):
     "condition",
     [
         "a",
-        "a == b",
+        "a != b",
         "a < b < c",
         "a <",
         "1 < 2",
@@ -207,3 +207,86 @@ def test_rule_on_an_unknown_value_is_refused(monkeypatch, condition):
     monkeypatch.setattr(SiteProperties, "rules", (rule,))
     with pytest.raises(rule_check.ReadConditionError, match="there is no value"):
         compile_rules.__wrapped__()
+
+
+# --- the second group: land cover fractions, whose sum needs seven values ---
+
+_COVER = f"{_SITE}.land_cover"
+_SUM = "area_total == 1"
+_FLAT = {
+    "paved": 0.5,
+    "bldgs": 0,
+    "evetr": 0,
+    "dectr": 0,
+    "grass": 0.5,
+    "bsoil": 0,
+    "water": 0,
+}
+
+
+def _covered(*left_out, physics=None, **fractions):
+    """Return the sample with fractions changed or left out."""
+    document = _config(physics=physics)
+    land_cover = document["sites"][0]["properties"]["land_cover"]
+    for surface in left_out:
+        del land_cover[surface]["sfr"]
+    for surface, value in fractions.items():
+        land_cover[surface]["sfr"] = {"value": value}
+    return document
+
+
+def test_wrong_sum_shows_every_value():
+    report = check_config(_covered(bldgs=0.48))
+    assert _found(report) == {"cannot run": {_SUM}}
+    text = str(report)
+    assert "add up to 1.1," in text
+    assert f"under {_COVER}: paved.sfr 0.43, bldgs.sfr 0.48, evetr.sfr 0," in text
+    assert "water.sfr 0.14\n" in text
+
+
+@pytest.mark.parametrize(
+    ("off", "shown"), [(1e-7, None), (1e-4, "0.9999,"), (1e-5, "0.99999,")]
+)
+def test_only_rounding_is_let_through(off, shown):
+    report = check_config(_covered(bldgs=0.38 - off))
+    assert _found(report) == ({} if shown is None else {"cannot run": {_SUM}})
+    assert shown is None or f"add up to {shown}" in str(report)
+
+
+def test_values_wrong_in_the_same_way_are_one_finding():
+    report = check_config(_covered(paved=43, bldgs=38, dectr=2, grass=3, water=14))
+    (finding,) = report.findings
+    assert len(finding.paths) == 5
+    assert "bldgs.sfr 38" in str(report)
+    assert _SUM in {n.rule for n in report.not_checked}
+
+
+def test_left_out_fraction_is_asked_for_and_not_made_up():
+    report = check_config(_covered("paved"))
+    (finding,) = report.findings
+    assert finding.paths == (f"{_COVER}.paved.sfr",)
+    assert finding.message.startswith("paved.sfr is missing. Every run needs it.")
+    assert "0 if the site has none" in finding.message
+    assert [(n.rule, n.needs) for n in report.not_checked] == [(_SUM, finding.paths)]
+
+
+@pytest.mark.parametrize(
+    ("physics", "expected"),
+    [
+        ({}, {}),
+        ({"roughness_sublayer": "HF08"}, {"cannot run": {"canopy_plan_area > 0"}}),
+        ({"roughness_length_heat": "VG00"}, {"doubt": {"bldgs.sfr > 0"}}),
+    ],
+)
+def test_method_that_needs_buildings(physics, expected):
+    report = check_config(_covered(physics=physics, **_FLAT))
+    assert _found(report) == expected
+    for option, choice in physics.items():
+        assert f"In the file, under model.physics: {option} {choice}" in str(report)
+
+
+def test_faults_of_both_groups_come_at_once():
+    document = _covered(bldgs=0.48)
+    document["sites"][0]["properties"] |= {"z0m_in": 9, "zdm_in": 8}
+    report = check_config(document)
+    assert _found(report) == {"cannot run": {_SUM}, "doubt": {_ORDER}}

@@ -1062,7 +1062,7 @@ class SurfaceProperties(DataModelBase):
     sfr: FlexibleRefValue(float) = Field(
         ge=0,
         le=1,
-        description="Surface fraction of grid area covered by this surface type",
+        description="Surface fraction of grid area covered by this surface type, 0 if the site has none",
         json_schema_extra={
             "unit": "1",
             "display_name": "Surface Fraction",

@@ -2740,6 +2740,36 @@ class LandCover(DataModelBase):
         ),
     )
 
+    rules: ClassVar[tuple[Rule, ...]] = (
+        Rule(
+            "area_total == 1",
+            message="The land cover fractions add up to {area_total}, but have to add "
+            "up to 1. Correct the wrong ones; a surface that the site does not have "
+            "gets 0.",
+            gives="cannot run",
+            source="The seven surfaces cover the whole area; the engine refuses any "
+            "other sum (gh#3524)",
+        ),
+        Rule(
+            "canopy_plan_area > 0",
+            when=read_when(is_in(ROUGHNESS_SUBLAYER, "HF08")),
+            message="roughness_sublayer HF08 needs buildings or trees, and this site "
+            "has none. Choose another roughness_sublayer, or correct the fractions.",
+            gives="cannot run",
+            source="suews_phys_rslprof.f95, RSL_cal_prms: the canopy drag length "
+            "divides by this area and the run stops",
+        ),
+        Rule(
+            "bldgs.sfr > 0",
+            when=read_when(is_in(ROUGHNESS_LENGTH_HEAT, "VG00")),
+            message="roughness_length_heat VG00 was worked out for built-up areas, and "
+            "this site has no buildings. Another method suits it better.",
+            gives="doubt",
+            source="Voogt and Grimmond (2000), named in suews_phys_resist.f95 at z0V; "
+            "taken over from heat_roughness_without_buildings, original not read here",
+        ),
+    )
+
     # Inputs a surface class carries but the model never reads for that
     # surface are declared never here, at the surface's position.
     paved: PavedProperties = Field(

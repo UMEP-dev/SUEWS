@@ -11,15 +11,15 @@ A rule is judged where the run uses every value in it. A rule that fails holds
 back no other rule: only a value that is itself missing or unusable does.
 
 It covers the parameters that have rules, and those that such a rule needs. At
-present these are the forcing height and the roughness lengths of a site. The
-other checks do not call it. To try it on a file::
+present these are the forcing height, the roughness lengths and the land cover
+fractions of a site. The other checks do not call it. To try it on a file::
 
     python -m supy.data_model.validation.rule_check my_config.yml
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -29,9 +29,10 @@ from typing import TYPE_CHECKING, Any, Literal
 import yaml
 
 from ..core.physics_written import WRITTEN_FORMS, describe_options, option_text
-from .catalogue.graph_findings import _of_field
+from ..core.read_when import NON_WATER_SURFACES
+from .catalogue.graph_findings import _of_field, _short
 from .expectations import _needed, _rests_on, _UsableValues
-from .field_verdicts import judge_fields
+from .field_verdicts import FieldVerdict, judge_fields
 from .normalise import normalise_config
 from .read_conditions import (
     ALWAYS,
@@ -42,13 +43,13 @@ from .read_conditions import (
     _atom_holds,
     _parse_path,
     _positions,
+    _sources_of,
     compile_activation_graph,
 )
-from .value_uses import _at, _label
+from .value_uses import _OMITTED, _at, _Compiler, _label
 
 if TYPE_CHECKING:
     from ..core.rule import Rule
-    from .field_verdicts import FieldVerdict
     from .read_conditions import ActivationGraph, Atom
 
 __all__ = [
@@ -61,8 +62,14 @@ __all__ = [
 ]
 
 _PHYSICS = "model.physics."
-#: How many places in the file a finding lists. A calculated height rests on a dozen.
-_SHOWN = 4
+#: Values that the user has to give although the field still has a default here. The
+#: default goes with the change that asks for the land cover values (schema dev35).
+_TO_BE_GIVEN = tuple(
+    f"sites.*.properties.land_cover.{surface}.sfr"
+    for surface in (*NON_WATER_SURFACES, "water")
+)
+#: How many values a finding lists. A calculated height rests on a dozen.
+_SHOWN = 7
 _BOUNDS = {"ge": "at least", "gt": "above", "le": "at most", "lt": "below"}
 
 
@@ -74,13 +81,15 @@ class BoundRule:
     """A rule at one place of the schema, list indices still ``*``.
 
     ``reads`` holds the address of each value that the condition names, and
-    ``condition`` when a run uses all of them.
+    ``condition`` when a run uses all of them and the rule is meant for it.
+    ``methods`` holds the options that the rule itself asks for.
     """
 
     owner: str
     stated: Rule
     reads: Mapping[str, str]
     condition: Condition
+    methods: tuple[str, ...] = ()
 
 
 def _address(graph: ActivationGraph, owner: str, name: str, where: str) -> str:
@@ -108,6 +117,7 @@ def compile_rules() -> tuple[BoundRule, ...]:
         ever use.
     """
     graph = compile_activation_graph()
+    compiler = _Compiler(graph.root)
     found = []
     for owner, cls in {path: cls for path, cls, *_ in _positions(graph.root)}.items():
         for stated in _rules_of(cls):
@@ -116,12 +126,17 @@ def compile_rules() -> tuple[BoundRule, ...]:
                 name: _address(graph, owner, name, where)
                 for name in stated.comparison.names
             }
-            condition = ALWAYS
+            condition = (
+                ALWAYS
+                if stated.when is None
+                else compiler.condition(stated.when, owner, {}, where)
+            )
+            methods = tuple(sorted(_sources_of(condition)))
             for address in reads.values():
                 condition = _and(condition, _needed(graph, address))
             if condition == NEVER:
                 raise ReadConditionError(f"{where}: no run uses all of its values")
-            found.append(BoundRule(owner, stated, reads, condition))
+            found.append(BoundRule(owner, stated, reads, condition, methods))
     return tuple(found)
 
 
@@ -140,13 +155,43 @@ class Finding:
 
     ``gives`` is ``cannot run`` or ``doubt``, ``paths`` holds the places in the
     file to look at, and ``rule`` the condition that is not met; it is None where
-    a value by itself is missing or cannot be used.
+    a value by itself is missing or cannot be used. ``values`` holds what stands at
+    these places, where the finding is about several of them.
     """
 
     gives: Literal["cannot run", "doubt"]
     paths: tuple[str, ...]
     message: str
     rule: str | None = None
+    values: tuple[str, ...] = ()
+
+    def places(self) -> Iterator[str]:
+        """Yield where to look in the file, one line for each part of it."""
+        if not self.values:
+            yield f"In the file: {', '.join(self.paths)}"
+            return
+        parts: dict[str, dict[str, str]] = {}
+        for path, value in zip(self.paths, self.values, strict=True):
+            parts.setdefault(path.partition(".")[0], {})[path] = value
+        for held in parts.values():
+            shared = _shared_block(list(held))
+            shown = [
+                f"{path.removeprefix(f'{shared}.')} {value}"
+                for path, value in list(held.items())[:_SHOWN]
+            ]
+            more = f" and {len(held) - _SHOWN} more" if len(held) > _SHOWN else ""
+            yield f"In the file, under {shared}: {', '.join(shown)}{more}"
+
+
+def _shared_block(paths: list[str]) -> str:
+    """Return the innermost block that holds all of *paths*."""
+    blocks = [path.split(".")[:-1] for path in paths]
+    same = 0
+    for names in zip(*blocks, strict=False):
+        if len(set(names)) > 1:
+            break
+        same += 1
+    return ".".join(blocks[0][:same])
 
 
 @dataclass(frozen=True)
@@ -189,9 +234,7 @@ class Report:
                 lines += ["", f"{title}:"]
             for number, found in enumerate(group, start=1):
                 lines.append(f"  {number}. {found.message}")
-                shown, others = found.paths[:_SHOWN], len(found.paths) - _SHOWN
-                more = f" and {others} more" if others > 0 else ""
-                lines.append(f"     In the file: {', '.join(shown)}{more}")
+                lines += [f"     {place}" for place in found.places()]
         if self.not_checked:
             lines += ["", "Not checked yet, because a value is missing or unusable:"]
             lines += [
@@ -227,8 +270,12 @@ def check_config(document: Mapping[str, Any]) -> Report:
 
     # First each value by itself, so that the rules leave out what cannot be used.
     patterns = _fields_of(graph, rules)
-    faults = judge_fields(values, patterns)
-    findings += [_of_value(values, f) for f in faults if f.state != "held"]
+    left_out = tuple(_left_out(values))
+    judged_fields = judge_fields(values, patterns)
+    for fault in left_out:  # The rules must not take the default instead.
+        values.refuse(fault.path)
+    faults = [f for f in (*left_out, *judged_fields) if f.state != "held"]
+    findings += _alike([_of_value(values, fault) for fault in faults], values)
     reported = {path for found in findings for path in found.paths}
 
     holding_back: dict[str, None] = {}
@@ -248,9 +295,68 @@ def check_config(document: Mapping[str, Any]) -> Report:
         if path not in reported:
             message = f"{path.rpartition('.')[2]} is missing or cannot be used."
             findings.append(Finding("cannot run", (path,), message))
-    checked = dict.fromkeys(a for r in rules for a in r.reads.values() if "@" not in a)
-    names = [path.rpartition(".")[2] for path in checked]
-    return Report(tuple(findings), tuple(not_checked), tuple(names))
+    return Report(tuple(findings), tuple(not_checked), _covered(graph, rules))
+
+
+def _covered(graph: ActivationGraph, rules: tuple[BoundRule, ...]) -> tuple[str, ...]:
+    """Name the fields that the rules are about.
+
+    These are the ones that a rule names, and those behind a calculated value that is
+    made from fields of the same block alone, such as the sum of the fractions.
+    """
+    found: dict[str, None] = {}
+    for rule in rules:
+        for address in rule.reads.values():
+            fields = sorted(a for a in _rests_on(graph, address) if "@" not in a)
+            if "@" not in address:
+                found[address] = None
+            elif all(field.startswith(f"{rule.owner}.") for field in fields):
+                found |= dict.fromkeys(fields)
+    return _named_together(found)
+
+
+def _named_together(paths: Iterable[str]) -> tuple[str, ...]:
+    """Return the names of fields, a field that several blocks have only once."""
+    blocks: dict[str, list[str]] = {}
+    for path in paths:
+        blocks.setdefault(path.rpartition(".")[2], []).append(path)
+    return tuple(
+        name
+        if len(held) == 1
+        else f"{_shared_block(held).rpartition('.')[2]}.<surface>.{name}"
+        for name, held in blocks.items()
+    )
+
+
+def _alike(found: list[Finding], values: _UsableValues) -> Iterator[Finding]:
+    """Yield the findings, as one where the same field is wrong in the same way."""
+    groups: dict[tuple[str, ...], list[Finding]] = {}
+    for finding in found:
+        name = finding.paths[0].rpartition(".")[2]
+        fault = finding.message.partition(" must be ")[2] or finding.message
+        groups.setdefault((name, fault), []).append(finding)
+    for (name, fault), held in groups.items():
+        if len(held) == 1:
+            yield held[0]
+            continue
+        paths = tuple(finding.paths[0] for finding in held)
+        written = tuple(str(_as_written(values, path)) for path in paths)
+        message = f"{len(held)} values of {name} are wrong. Each must be {fault}"
+        yield Finding("cannot run", paths, message, values=written)
+
+
+def _as_written(values: _UsableValues, path: str) -> Any:
+    written = values._walk(_parse_path(path)[0])
+    return written.get("value") if isinstance(written, Mapping) else written
+
+
+def _left_out(values: _UsableValues) -> Iterator[FieldVerdict]:
+    """Yield the values that have to be given and are not, and take no default."""
+    for pattern in _TO_BE_GIVEN:
+        for indices in values.places(pattern):
+            segments = _at(pattern, indices).split(".")
+            if values._walk(segments) is _OMITTED:
+                yield FieldVerdict(_label(segments), pattern, "missing")
 
 
 def _fields_of(graph: ActivationGraph, rules: tuple[BoundRule, ...]) -> tuple[str, ...]:
@@ -286,12 +392,21 @@ def _judge(
     fields = [at(a) for a in rule.reads.values() if "@" not in a]
     for address in (a for a in rule.reads.values() if "@" in a):
         fields += _made_from(values, at(address))
+    shown = {path: _written(values.outcome(path).value) for path in fields}
+    for path in rule.methods:
+        code = values.outcome(at(path)).value
+        shown[at(path)] = option_text(path.removeprefix(_PHYSICS), int(code))
     return Finding(
         rule.stated.gives,
-        tuple(dict.fromkeys(fields)),
+        tuple(shown),
         rule.stated.tell(numbers),
         rule.stated.condition,
+        tuple(shown.values()),
     )
+
+
+def _written(value: Any) -> str:
+    return f"{value:.10g}" if isinstance(value, float) else str(value)
 
 
 def _made_from(values: _UsableValues, address: str) -> Iterator[str]:
@@ -308,7 +423,7 @@ def _of_value(values: _UsableValues, fault: FieldVerdict) -> Finding:
     node = values.graph.nodes[fault.pattern]
     name = node.path.rpartition(".")[2]
     info = node.owner.model_fields[node.name]
-    message = f"{name} is missing. {_why(values, node.presence_condition, fault)}"
+    message = f"{_short(fault.path)} is missing. {_why(values, node.presence_condition, fault)}"
     if fault.pattern.startswith(_PHYSICS):
         return Finding("cannot run", (fault.path,), _of_option(values, fault, message))
     if fault.state != "missing":
@@ -320,7 +435,7 @@ def _of_value(values: _UsableValues, fault: FieldVerdict) -> Finding:
         for key, word in _BOUNDS.items()
         if getattr(limit, key, None) is not None
     ]
-    wanted = [f"in {unit}"] if unit else []
+    wanted = [f"in {unit}"] if unit not in {None, "1"} else []
     wanted += [" and ".join(limits)] if limits else []
     message += f" What it is: {(info.description or name).rstrip('.')}"
     message += f", {', '.join(wanted)}." if wanted else "."
@@ -332,8 +447,7 @@ def _of_option(values: _UsableValues, fault: FieldVerdict, missing: str) -> str:
     option = fault.pattern.removeprefix(_PHYSICS)
     said = missing
     if fault.state != "missing":
-        written = values._walk(_parse_path(fault.path)[0])
-        written = written.get("value") if isinstance(written, Mapping) else written
+        written = _as_written(values, fault.path)
         said = f"{option} is {written!r}, which is not one of its choices."
     choices = (option_text(option, code) for code in WRITTEN_FORMS.get(option, ()))
     listed = ", ".join(choices)

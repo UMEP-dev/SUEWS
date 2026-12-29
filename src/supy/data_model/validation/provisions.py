@@ -32,9 +32,11 @@ from ..core.provides_to import (
     OUTPUT_PREFIX,
     PROVIDES_TO_FIELDS_KEY,
     PROVIDES_TO_KEY,
+    SETUP,
     Process,
     Transfer,
     goes_into,
+    receipt_time,
 )
 from ..core.read_when import always, is_in, read_when
 from ..core.type import SurfaceType
@@ -47,10 +49,13 @@ from .read_conditions import (
     Condition,
     ReadConditionError,
     _and,
+    _choices,
+    _evaluate,
     _extra,
     _held_model,
     _leaf_kind,
     _parse,
+    _parse_path,
     _positions,
     _resolve,
     _sources_of,
@@ -70,8 +75,11 @@ __all__ = [
     "Route",
     "collect_processes",
     "compile_provisions",
+    "condition_at",
     "derived_condition",
+    "find_route",
     "receiving_outputs",
+    "with_option",
 ]
 
 
@@ -98,6 +106,7 @@ class Edge:
     declared: str
     transfer: Transfer | None = None
     outputs: tuple[str, ...] = ()
+    narrowed: bool = False
 
 
 @dataclass(frozen=True)
@@ -134,6 +143,7 @@ class Route:
     path: tuple[Edge, ...]
     delay_steps: int
     timing: tuple[tuple[int, str, str | None], ...]
+    phase: str = SETUP
 
     @property
     def possible(self) -> bool:
@@ -143,18 +153,91 @@ class Route:
     @property
     def unnarrowed(self) -> bool:
         """Whether all outputs at this receipt are unresolved candidates."""
-        link = self.path[-1].transfer
-        return link is not None and link.outputs.patterns is None
+        if not self.path:
+            return False
+        edge = self.path[-1]
+        return (
+            edge.transfer.outputs.patterns is None
+            if edge.transfer
+            else not edge.narrowed
+        )
+
+
+@dataclass
+class _Search:
+    """Filter a route stream to runs compatible with a destination."""
+
+    condition: Condition
+    remaining: int
+    combinations: int
+    cut: bool = False
+
+    def can_join(self, left: Condition, right: Condition) -> bool:
+        """Bound the cross product before forming the combined condition."""
+        cost = len(left) * len(right)
+        if not self.remaining or cost > self.combinations:
+            self.cut = True
+            return False
+        self.combinations -= cost
+        return True
+
+
+def find_route(
+    graph: ActivationGraph,
+    source: str,
+    target: str,
+    *,
+    max_links: int = 4,
+    max_steps: int = 2,
+    limit: int = 4000,
+) -> tuple[Route | None, bool]:
+    """First compatible process or output receipt and whether search was cut.
+
+    Prefer a narrowed output witness. An unnarrowed receipt alone leaves
+    membership unknown. Bound both the number of receipts and the total
+    pairs of alternatives joined across process links, including cycles.
+    """
+    if target in PROCESSES:
+        writer = target
+    elif target.startswith(OUTPUT_PREFIX):
+        (writer,) = (e.source for e in graph.comes_from(target))
+    else:
+        raise ValueError("Destination must be a process or output")
+    if limit < 0:
+        raise ValueError("Route limit must be non-negative")
+    search = _Search(graph.provisions.runs[writer], limit, limit)
+    candidate = None
+    routes = output_routes(graph, source, max_links, max_steps, search=search)
+    for route in routes:
+        if route.process == target or target in route.outputs:
+            if target in route.outputs and route.unnarrowed:
+                candidate = candidate or route
+            else:
+                return route, search.cut
+    return candidate, search.cut
 
 
 def output_routes(
-    graph: ActivationGraph, source: str, max_links: int, max_steps: int
+    graph: ActivationGraph,
+    source: str,
+    max_links: int,
+    max_steps: int,
+    *,
+    search: _Search | None = None,
 ) -> Iterator[Route]:
     """Follow values and choices, excluding demands. Bound cycles by link count."""
     if max_links < 0 or max_steps < 0:
         raise ValueError("Route limits must be non-negative")
     allowed = partial(allowed_values, graph)
     pending = deque()
+
+    def enqueue(route):
+        if search:
+            if not search.remaining:
+                search.cut = True
+                return
+            search.remaining -= 1
+        pending.append(route)
 
     def start(address, condition, path):
         for edge in graph.provisions.by_source.get(address, ()):
@@ -164,10 +247,12 @@ def output_routes(
             if difference(joined, NEVER, allowed) is None:
                 continue
             if edge.target in PROCESSES:
-                pending.append(
+                enqueue(
                     Route(
                         edge.target,
-                        PROCESSES[edge.target].outputs,
+                        edge.outputs
+                        if edge.narrowed
+                        else PROCESSES[edge.target].outputs,
                         joined,
                         (*path, edge),
                         0,
@@ -177,31 +262,45 @@ def output_routes(
             elif edge.target in graph.uses:
                 start(edge.target, joined, (*path, edge))
 
-    start(source, ALWAYS, ())
+    initial = search.condition if search else ALWAYS
+    if source in PROCESSES:
+        joined = _and(initial, graph.provisions.runs[source])
+        if difference(joined, NEVER, allowed) is not None:
+            enqueue(Route(source, PROCESSES[source].outputs, joined, (), 0, ()))
+    else:
+        start(source, initial, ())
+    yield from pending
     while pending:
         route = pending.popleft()
-        yield route
-        if len(route.timing) >= max_links:
+        if not search and len(route.timing) >= max_links:
             continue
         for edge in graph.provisions.by_source.get(route.process, ()):
             link = edge.transfer
-            if link is None:
+            if (
+                link is None
+                or (time := receipt_time(route.delay_steps, route.phase, link)) is None
+            ):
                 continue
-            step = route.delay_steps + link.step
-            if step > max_steps:
+            step, phase = time
+            if step > max_steps or len(route.timing) >= max_links:
+                if search:
+                    search.cut = True
+                continue
+            if search and not search.can_join(route.condition, edge.condition):
                 continue
             joined = _and(route.condition, edge.condition)
             if difference(joined, NEVER, allowed) is not None:
-                pending.append(
-                    Route(
-                        edge.target,
-                        edge.outputs,
-                        joined,
-                        (*route.path, edge),
-                        step,
-                        (*route.timing, (step, link.at, link.during)),
-                    )
+                receipt = Route(
+                    edge.target,
+                    edge.outputs,
+                    joined,
+                    (*route.path, edge),
+                    step,
+                    (*route.timing, (step, link.at, link.during)),
+                    phase,
                 )
+                yield receipt
+                enqueue(receipt)
 
 
 def _grouped(edges: Iterable[Edge], end: str) -> dict[str, tuple[Edge, ...]]:
@@ -220,6 +319,22 @@ def _or(ways: Iterable[tuple]) -> Condition:
     return tuple(
         way for tests, way in distinct.items() if not any(o < tests for o in distinct)
     )
+
+
+def with_option(condition: Condition, path: str, codes: Iterable[int]) -> Condition:
+    """Remaining alternatives for a named physics scheme or setting."""
+    codes = tuple(codes)
+    return _or(
+        tuple(a for a in way if a.paths != (path,))
+        for way in condition
+        if any(all(c in _choices(a) for a in way if a.paths == (path,)) for c in codes)
+    )
+
+
+def condition_at(condition: Condition, view: Any, place: str) -> bool | None:
+    """Evaluate a receipt condition at the indices of a concrete field."""
+    segments, _ = _parse_path(place)
+    return _evaluate(condition, view, list(segments))
 
 
 def _apart_from(condition: Condition, path: str) -> Condition:
@@ -267,7 +382,7 @@ class _Declaration:
         return _Declaration(kept, self.owner_path, self.where) if kept else None
 
 
-_ENTRY_KEYS = {"process", "kind", "when"}
+_ENTRY_KEYS = {"process", "kind", "when", "outputs"}
 
 
 def _declaration(raw: Any, owner_path: str, where: str) -> _Declaration:
@@ -295,6 +410,14 @@ def _declaration(raw: Any, owner_path: str, where: str) -> _Declaration:
             or entry["kind"] not in {"value", "demand"}
         ):
             raise ReadConditionError(f"{where}: malformed entry {entry!r}")
+        elif "outputs" in entry and (
+            entry["kind"] != "value"
+            or not isinstance(entry["outputs"], list)
+            or not all(isinstance(p, str) and p for p in entry["outputs"])
+        ):
+            raise ReadConditionError(
+                f"{where}: expected output patterns on a value entry"
+            )
     entries = tuple(
         entry | {"block": True} if isinstance(original, str) else entry
         for original, entry in zip(raw, entries, strict=True)
@@ -374,7 +497,9 @@ def _switches(cls: type[BaseModel], path: str) -> Iterator[_Switch]:
 
 def _did_you_mean(name: str, known: Iterable[str]) -> str:
     near = difflib.get_close_matches(name, list(known), n=1)
-    return f"; did you mean {near[0]!r}?" if near else "; core.model declares them"
+    if near:
+        return f"; did you mean {near[0]!r}?"
+    return "; core.model declares them together with core.physics_<scheme>"
 
 
 def _whole(name: str, known: Iterable[str]) -> str | None:
@@ -617,7 +742,10 @@ def _owners(processes: dict[str, Process]) -> dict[str, Process]:
 
 def receiving_outputs(process: Process, transfer: Transfer) -> tuple[str, ...]:
     """Expand a contribution within the receiver's ownership only."""
-    patterns = transfer.outputs.patterns
+    return _expand_outputs(process, transfer.outputs.patterns)
+
+
+def _expand_outputs(process, patterns):
     if patterns is None:
         return process.outputs
     selected = set()
@@ -677,15 +805,32 @@ class _Compiler:
         return _resolve(self.graph.root, parsed, owner_path, where)
 
     def add(
-        self, source: str, target: str, kind: str, condition: Condition, declared: str
+        self,
+        source: str,
+        target: str,
+        kind: str,
+        condition: Condition,
+        declared: str,
+        patterns=None,
     ) -> None:
         """Add an edge; the same one found in another way widens its condition."""
         known = self.found.get((source, target, kind))
         if known is not None:
             condition = _or((*known.condition, *condition))
             declared = known.declared
+        outputs = (
+            _expand_outputs(self.processes[target], patterns)
+            if patterns is not None
+            else ()
+        )
         self.found[source, target, kind] = Edge(
-            source, target, kind, condition, declared
+            source,
+            target,
+            kind,
+            condition,
+            declared,
+            outputs=outputs,
+            narrowed=patterns is not None,
         )
 
     # --- the entries of the fields
@@ -731,7 +876,12 @@ class _Compiler:
         if "nothing" in declaration.entries[0]:
             return declaration.names()
         return {
-            (entry["process"], entry["kind"], frozenset(map(frozenset, condition)))
+            (
+                entry["process"],
+                entry["kind"],
+                frozenset(map(frozenset, condition)),
+                tuple(entry["outputs"]) if "outputs" in entry else None,
+            )
             for entry, condition in self.entries(declaration)
         }
 
@@ -813,7 +963,9 @@ class _Compiler:
             if holds_model and not entry.get("block"):
                 continue
             process, declared = entry["process"], declaration.where
-            self.add(path, process, entry["kind"], condition, declared)
+            self.add(
+                path, process, entry["kind"], condition, declared, entry.get("outputs")
+            )
             self.choices(condition, process, declared)
 
     def choices(self, condition: Condition, target: str, declared: str) -> None:
@@ -872,7 +1024,14 @@ class _Compiler:
             follow(address)
         for address, entries in results.items():
             for entry, condition, declared in entries:
-                self.add(address, entry["process"], entry["kind"], condition, declared)
+                self.add(
+                    address,
+                    entry["process"],
+                    entry["kind"],
+                    condition,
+                    declared,
+                    entry.get("outputs"),
+                )
                 self.choices(condition, entry["process"], declared)
         for address, consumers in taken.items():
             for use, condition in consumers:
@@ -899,6 +1058,10 @@ class _Compiler:
                     )
                 self.add(name, target, "feeds", self.runs[name], where)
             for link in process.feeds:
+                if not link.process:
+                    raise ReadConditionError(
+                        f'{name}: {link.quantities} has no receiver, put link inside into("process", ...)'
+                    )
                 key = link.address(name)
                 if key in seen:
                     raise ReadConditionError(f"Repeated process link {key}")

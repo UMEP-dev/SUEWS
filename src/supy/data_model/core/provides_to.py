@@ -100,15 +100,28 @@ from typing import Any
 from .read_when import always
 
 __all__ = [
+    "AFTER_THE_PASSES",
+    "BEFORE_THE_PASSES",
+    "FIRST_PASS",
+    "LATER_PASSES",
+    "NEXT_PASS",
+    "NONE",
     "OUTPUT_PREFIX",
     "PROVIDES_TO_FIELDS_KEY",
     "PROVIDES_TO_KEY",
     "PUBLISHED_NAMES",
+    "SAME_PASS",
+    "SETUP",
+    "START_OF_A_RUN",
+    "UNNARROWED",
+    "OutputScope",
     "Process",
+    "Transfer",
     "always_runs",
     "demanded_for",
     "goes_into",
     "nothing",
+    "only",
     "outputs",
     "owns",
     "replacing",
@@ -122,19 +135,96 @@ PROVIDES_TO_FIELDS_KEY = "provides_to_fields"
 OUTPUT_PREFIX = "output."
 
 
+SAME_PASS = "same pass"
+NEXT_PASS = "next pass"
+FIRST_PASS = "first pass"
+LATER_PASSES = "later passes"
+BEFORE_THE_PASSES = "before the passes"
+AFTER_THE_PASSES = "after the passes"
+START_OF_A_RUN = "start of a run"
+SETUP = "setup"
+_PHASES = (
+    SAME_PASS,
+    NEXT_PASS,
+    FIRST_PASS,
+    LATER_PASSES,
+    BEFORE_THE_PASSES,
+    AFTER_THE_PASSES,
+    START_OF_A_RUN,
+    SETUP,
+)
+
+
+@dataclass(frozen=True)
+class OutputScope:
+    """Direct contributions at the receiver. None means not yet narrowed."""
+
+    patterns: tuple[str, ...] | None
+
+
+NONE = OutputScope(())
+UNNARROWED = OutputScope(None)
+
+
+def only(*patterns: str) -> OutputScope:
+    """Restrict the receiving process to the named group.variable patterns."""
+    if not patterns or not all(patterns):
+        raise ValueError("only needs a non-empty output selection")
+    return OutputScope(patterns)
+
+
+@dataclass(frozen=True)
+class Transfer:
+    """A quantity received in a particular step and phase."""
+
+    process: str
+    quantities: tuple[str, ...]
+    outputs: OutputScope
+    when: Mapping[str, Any]
+    step: int
+    at: str
+    during: str | None
+    key: str
+
+    def address(self, source: str) -> str:
+        """Stable key in dev-ref/process-links.json."""
+        return f"{source}>{self.process}" + (f"#{self.key}" if self.key else "")
+
+
 def goes_into(
     process: str,
+    *quantities: str,
     when: Mapping[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Entry: the value goes into a result of *process*.
-
-    Parameters
-    ----------
-    process : str
-        Name of the ``Process``.
-    when : mapping, optional
-        Condition (``read_when``) that narrows the one of the process.
-    """
+    outputs: OutputScope | None = None,
+    step: int = 0,
+    at: str = SAME_PASS,
+    during: str | None = None,
+    key: str = "",
+) -> dict[str, Any] | Transfer:
+    """Declare a field use or a transfer with explicit receiver output scope."""
+    if len(quantities) == 1 and isinstance(quantities[0], Mapping) and when is None:
+        when, quantities = quantities[0], ()
+    if quantities:
+        if not isinstance(outputs, OutputScope):
+            raise ValueError(
+                "a process link needs outputs=only(...), NONE or UNNARROWED"
+            )
+        if not all(isinstance(q, str) and q.strip() for q in quantities):
+            raise ValueError("a process link needs named quantities")
+        if step not in {0, 1} or at not in _PHASES:
+            raise ValueError("invalid transfer timing")
+        return Transfer(
+            process,
+            quantities,
+            outputs,
+            always() if when is None else when,
+            step,
+            at,
+            during,
+            key,
+        )
+    if outputs is not None or step or at != SAME_PASS or during or key:
+        raise ValueError("a process link needs a quantity")
     entry: dict[str, Any] = {"process": process, "kind": "value"}
     if when is not None:
         entry["when"] = dict(when)
@@ -143,7 +233,7 @@ def goes_into(
 
 def demanded_for(process: str, when: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Entry: *process* stops the run without the value, but does not use it."""
-    return goes_into(process, when) | {"kind": "demand"}
+    return goes_into(process, when=when) | {"kind": "demand"}
 
 
 def nothing(reason: str) -> list[dict[str, Any]]:
@@ -193,9 +283,12 @@ class Process:
     at : tuple of str
         Where the model does it, as ``path:symbol``, the main place first. The
         symbol is a routine, function or class of that file.
-    feeds : tuple of str
-        Processes and output variables (``output.SUEWS.QH``) that take its result.
-        Empty where the result stays with it: a reader, a writer, a message.
+    feeds : tuple of Transfer
+        Quantities taken by other processes.
+    outputs : tuple of str
+        Owned output addresses, expanded from patterns during collection.
+    starting_when : mapping, optional
+        Where output columns retain their starting values without this process.
     runs_when : mapping
         Condition under which it runs, in the form of ``read_when`` with full
         paths. Worked out from the options; not to be written.
@@ -210,10 +303,12 @@ class Process:
     name: str
     title: str
     at: tuple[str, ...]
-    feeds: tuple[str, ...]
+    feeds: tuple[Transfer, ...]
     runs_when: Mapping[str, Any] = field(default_factory=always)
     also_needs: tuple[Mapping[str, Any], ...] = ()
     parent: str | None = None
+    outputs: tuple[str, ...] = ()
+    starting_when: Mapping[str, Any] | None = None
 
 
 def outputs(group: str, *names: str) -> tuple[str, ...]:

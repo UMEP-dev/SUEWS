@@ -39,7 +39,7 @@ from .problem_codes import FIELD_MISSING, FIELD_NEEDED_BY_SCHEME
 
 if TYPE_CHECKING:
     from .condition_logic import Comparison
-    from .provisions import Edge, Provisions
+    from .provisions import Edge, Provisions, Route
     from .value_uses import BoundUse
 
 __all__ = [
@@ -619,6 +619,19 @@ class ActivationGraph:
     def provides_to(self, address: str) -> tuple[Edge, ...]:
         """Return what takes the field, result or process at *address*."""
         return self.provisions.by_source.get(self._known(address), ())
+
+    def output_routes(
+        self, address: str, *, max_links: int = 1, max_steps: int = 1
+    ) -> Iterator[Route]:
+        """Yield direct receipts first, then possible routes within both limits.
+
+        A receipt with no direct outputs may still lead to later outputs.
+        Timing contains the cumulative step, pass and run-time restriction
+        at each transfer. An unnarrowed receipt lists candidate outputs.
+        """
+        from .provisions import output_routes  # ruff: ignore[import-outside-top-level]
+
+        return output_routes(self, self._known(address), max_links, max_steps)
 
     def comes_from(self, address: str) -> tuple[Edge, ...]:
         """Return what the process, result or output variable at *address* takes."""

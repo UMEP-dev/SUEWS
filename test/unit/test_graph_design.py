@@ -72,7 +72,7 @@ def test_shadowed_consumer(consumer):
 
 
 def test_group_and_name():
-    assert "output.SUEWS.QH" in PROCESSES["energy_balance"].feeds
+    assert "output.SUEWS.QH" in PROCESSES["energy_balance"].outputs
 
 
 def test_output_requires_a_group_even_for_one_name():
@@ -81,7 +81,7 @@ def test_output_requires_a_group_even_for_one_name():
 
 
 def test_raw_output_requires_a_group():
-    process = replace(PROCESSES["energy_balance"], feeds=("output.QH",))
+    process = replace(PROCESSES["energy_balance"], feeds=(), outputs=("output.QH",))
     with pytest.raises(ReadConditionError, match="group"):
         compile_provisions(
             compile_activation_graph.__wrapped__(BaseModel), {process.name: process}
@@ -114,7 +114,16 @@ def test_direct_and_calculated_routes():
     targets = {edge.target for edge in edges if edge.kind == "value"}
     assert "vegetation_state" in targets
     assert "sites.*.initial_states.grass.alb_id@fallback" in targets
-    assert set(signature(goes_into).parameters) == {"process", "when"}
+    assert set(signature(goes_into).parameters) == {
+        "process",
+        "quantities",
+        "when",
+        "outputs",
+        "step",
+        "at",
+        "during",
+        "key",
+    }
 
 
 def test_upper_bound_consumer():
@@ -198,11 +207,28 @@ def _records():
     }
     for edge in graph.provisions.edges:
         name = edge.source if edge.kind == "feeds" else edge.target
+        link = edge.transfer
+        details = (
+            ()
+            if link is None
+            else (
+                json.dumps((
+                    link.key,
+                    link.quantities,
+                    link.step,
+                    link.at,
+                    link.during,
+                    link.outputs.patterns,
+                    edge.outputs,
+                )),
+            )
+        )
         records.setdefault(name, []).append((
             edge.kind,
             edge.source,
             edge.target,
             _condition_key(edge.condition),
+            *details,
         ))
     return {name: sorted(rows) for name, rows in records.items()}
 
@@ -216,33 +242,33 @@ def _digests(records):
 
 # Review the named links against the previous checkout before changing a digest.
 _REVIEWED = {
-    "anthropogenic_co2": "4RvJEOVfezzTS87zZFOvfJtgLfsV+myVpPtAn8bLuKs=",
-    "anthropogenic_heat": "Y+omtp0sv/A0Z+pFhbd7mOrrZSY2zNZVNQ3/ojQay0k=",
-    "anthropogenic_heat.detailed": "/a26VjGu+XEMf5y0vRV41q0HjSmjF80W8HoFlHA9jfY=",
-    "anthropogenic_heat.j11": "X6heDNvrBzxUSwZVuG2/eZ1K/5P1o7Vi/20wkLC5HWk=",
-    "anthropogenic_heat.l11": "m96mqEhwNU4bUQ3CSF/rrAZ/Ab7h3CDijFhk2SucMLM=",
-    "anthropogenic_heat.l11_updated": "3xogZLYskhEQi5OSiinvyT4kUuSptwVHHJ3p2Zp11n8=",
-    "beers": "e9bwe90Z50Ys2YkqhgtIh/h7olZZI0sHloCf301ffps=",
+    "anthropogenic_co2": "2iKBs16xgQGQZw1GO7iCisNRXR4gTyqLSsuwtWNEE4Q=",
+    "anthropogenic_heat": "wlKmKSHHqomousylL2rwqm3AAbzgkQMP07QQET1GSe8=",
+    "anthropogenic_heat.detailed": "9Gv7gB7MxtS4AfuoBXuZQwL3i0mIvkQdtM/iD9kYutg=",
+    "anthropogenic_heat.j11": "svyR5+eujygETz4oHZe0nBbNzGlF7JumNYEqclKSCyE=",
+    "anthropogenic_heat.l11": "AeJGuq6zJtj/9/538912DrvjkzgLuYuhYst4b7y/HWk=",
+    "anthropogenic_heat.l11_updated": "pLoz4AhUtIugvz6ve3p545L1CUp7y+MSStB6sW8hrhQ=",
+    "beers": "BZLfG2LYnnBWdnomV3zcqjExNo9vZReVXDW/tRry1V4=",
     "biogenic_co2": "d39iZn/UrBB0VEsLy5NypaWXeN54JBC0u9BHcH02qgQ=",
     "bulk_albedo": "1yjzvCJ9hisfMmYvWBp/vQl0WDlPwKp9QJLbXAetKC8=",
-    "daily_weather": "TPk0S3PjJJaYTa+v9DtIVulZphHAxpDjplzCpZB/oe4=",
-    "drainage": "pXOfxdB5KFp7hsHGjzw1ud7ZKLl1KcqzCptmwbOXwII=",
-    "energy_balance": "GOamJ3aXUh1kVlR1jYLL3Ea+AAlIOlpAYseegJAdnrQ=",
-    "evaporation": "Z4j4kPHbzDJfxCbKnJkX4axUqrlu33kNdcn8SQoG9UE=",
-    "input.configuration": "j3I1LAIrOPDEgNQ19rnXmRyEKR6BZodGoRz2rd3VpN8=",
-    "input.forcing": "kOyr1FrJdpMPFMehIRbvtbsNMI5vBY8RAz4yry1wJo4=",
-    "leaf_area": "gEgcP/JEVElWcuVjKFM1vjxm+/XpL6jqsdJgpOaAuYU=",
-    "leaf_area.growth": "vsHL9nQwfrOv2yrTP8ivSOfPlm6xIQICy3nqlmIrQGY=",
-    "local_time": "LIEHediz0l7opzAkZdNVUgdWpcxkmXikZou0vLsnT6o=",
-    "lumps": "4tWawo2h/EyW5FljHgJNRgTwDFENeNvaizHfaMi1+RY=",
-    "net_radiation": "lmxsNbTn8bRoE3m2UEG7G7FzCTsU13NCdmeqXzYfS7Y=",
-    "net_radiation.narp": "xV0H35QfhQdQAJT1AjL6rH98KhnxT4Qhs8zri5now1A=",
-    "net_radiation.spartacus": "DqptkjmmVNp6Jt66N7iu0WEUbW/1P5xkLOKXWO8NPJI=",
+    "daily_weather": "gygxiidb7E605Uu9fCe2bRS//dG0DeMeE/n4QnMBFuM=",
+    "drainage": "MGGCbE7AnfIp25flNND/ddroabEiWz7RH7UB8AjA4m0=",
+    "energy_balance": "h1BuewYj1Ekk2RBIjCZBt3vLrCKVMOKDcTrO0j+ml1Y=",
+    "evaporation": "uM6fsYU41hQrFfgDgV+oUUETAHxCNKS1w7GiX5sYqcI=",
+    "input.configuration": "sfdZu0Fbta67keSVGJnywNDdFjuRcOafirtIULHcgk8=",
+    "input.forcing": "bOj/oxxB6qlm8V59S391KG9h8TMGafmk6Bn0IGYoJGM=",
+    "leaf_area": "mdabI4woVzu5kBiCddIl9ebPQTl7K+ERGKka2S4cwJc=",
+    "leaf_area.growth": "LprNvdKbdK6a3yxIzSL8HnMqTRt0xZbqXlyjgp0i+hQ=",
+    "local_time": "xfY9VT0hgV1zbVWYUniUvVTQkpzYt1eu+LVlA894KbA=",
+    "lumps": "f3MqYpNsWHRRAMZMGS8WrhZ49qB+jNKF5QqPnZRdR84=",
+    "net_radiation": "C3FEoYNuD73cy5uzKYgs7BI/S/lLLqi5J31iXjC1AiI=",
+    "net_radiation.narp": "Xhyc/p0SR/JzxMAYiMW1v0jNHmMhrQz28zHz9H7+wVk=",
+    "net_radiation.spartacus": "w+x0jSqdkr3KAfIBIG77e6e1XG5agPMyl6JkU0rjXWg=",
     "output_files": "L+dZ9vDUu/+lU6zkMYmgUpHhWmSMcVkBXcscZn5g+GI=",
-    "roughness": "R9lKBJi2XjES2NLJuHPpc2i17HAC71j1R8mCH/iwm2Y=",
-    "roughness_length_heat": "OS6N7oUSXBHpXBCfS/h3RlhH4D6pcQmxn+Dnav5Ldsg=",
-    "roughness_sublayer": "fz2Lzeasg9EIipWSrrgg+0HuBzJjMqmT1FHtmeTCVoc=",
-    "roughness_sublayer_level": "aeAwz/LZnFHGXMy/3nR3kC7XlsmltD3Z6TwtEJvUczY=",
+    "roughness": "pVswPLgbw8PXYVxmuTa8jjlfzaiNmc940mSFiUqnB+M=",
+    "roughness_length_heat": "HtS4uyc6mlukzdZ5f3BheQrZp4raeTepqiLMYO62Q8Y=",
+    "roughness_sublayer": "ru2yqaSFBLMudkksm9sxjvApKuemYhX4jzSBHAhR1CM=",
+    "roughness_sublayer_level": "8o9RhUcd7vd/yazTgS3bq+mI+uOzijU/hIPeMcoJVio=",
     "sites.*.initial_states.dectr.alb_id@configured": "JAsvzXOW7PJS/270USpPnrIlrWkR6M0HGwWewWuYVlk=",
     "sites.*.initial_states.dectr.alb_id@fallback": "5OrvfkDdu23flvF40PNAD7b6/dyjYj6Huq7HLlMb9q0=",
     "sites.*.initial_states.dectr.alb_id@parsed": "OFTrV45XDlQADJeD+32PAqafDqZRoLyzTTJbnrWCxVo=",
@@ -268,25 +294,25 @@ _REVIEWED = {
     "sites.*.properties.spartacus@direct_albedo.paved": "Tr5Sf0FvxyZj6A6l6HUzxd/FA9KduS/vk+QmE8d760I=",
     "sites.*.properties.spartacus@direct_albedo.water": "5C7FRYZISYftshA20vIlID3pSB5aAQ0s3vGNzcG5RY0=",
     "sites.*.properties.spartacus@mean_albedo": "riieWf3rLIigeDeibTQV9cwgxXelyrADg1lH/EM9vJA=",
-    "snow": "LTGMEAo5Xp4hrCedbijpIhjOm6FtVAKnUasUmxpXZ/A=",
-    "soil_moisture": "b+43eqczA/eIIWkAqkpoGne2BcILstI1a7z0QR7jUEI=",
-    "soil_moisture.observed": "oRGkQs+L7/z70HQBMwTPgQzNgQwzCXwjaIlLs3iCUZc=",
-    "stability": "oEDm5qV+K5Fb0ZlcfLHnHTDDYor+a+ke8OYSGmLzOjc=",
-    "stebbs": "ihrfwa3c7VhrhwOeI6GRFYuj+h7AAuUhn+geBB0U81A=",
-    "storage_heat": "rATUFy55M+6CB+7yURiIb26CQPTkNu/x5+27ZZ3C5Mw=",
-    "storage_heat.ehc": "jaJ1HOCh+Z21JWjmWY0NjBVB6tZOjUsJjJ1ZKtEt5ic=",
-    "storage_heat.ehc.implicit": "dsJLgH7xKSxzLLVJRAs0IJE1ie+qdCvweZ4LG3E02BU=",
-    "storage_heat.ohm": "BOKap6LgH1QSBYv9PINZvKQnDOuVFmTwCwOW8sISFMo=",
-    "storage_heat.ohm.dynamic": "7NNFLTzhqh5q9V5Ue4bVfGwrfpFlq0ZzdnoGHvoBtgo=",
-    "sun_position": "bmlGkgwKIOHLa+FavZ28os9rTRDGHb78QyhWsO/4xrg=",
-    "surface_conductance": "Ro9qxG8Q2ocrzbwqIqAebrA1eGr022XRH5kx6NQJmkU=",
-    "surface_temperature": "fhO0Oq92VSRvAt7UyCauoPg1u9GsYL8xo85JgcLf0Qs=",
-    "surface_water": "BwJh5eQVPedW9p1RYHocqUM44ma/i+lhjq+aqL4uOKQ=",
-    "surface_water.facets": "fPqTnjoRv7wgR34OPbf5KAwVHXaPehMRocqvhr8jOGE=",
+    "snow": "niXq+UECb1itLz7JawEUEFmyar/w98c8TjZ7OyyZyJk=",
+    "soil_moisture": "5rtd8mMrb63KyoJ57lS64sibUzav94M/dVa/2NeWGuM=",
+    "soil_moisture.observed": "1QjkCkLjv6CMjZuEnym2jCR4QbRuJgo9qA5yI3XAs2Q=",
+    "stability": "1wdudkCWupK1On3S2vFfdaHfQvRrN3SX6vtRAp2SCPY=",
+    "stebbs": "JMUyX5jRnd40whJN//TOF/EtjKpxN72PUr7T1id/Cf0=",
+    "storage_heat": "HPkcHscMM7Nz6ng81iKBor+qWCvp7STSA0JQ3dcFOSI=",
+    "storage_heat.ehc": "noCdWZbyeKblEvoOdGt7m0kNjYY7rKTmazDBrH0MXpA=",
+    "storage_heat.ehc.implicit": "Jp802/bPC7MfUX5S2YD9VXUfO/a81A5ue1wcWHw52F8=",
+    "storage_heat.ohm": "8YSEyPEm3P8q9m3wqMYqWqJLWYowcDPQo8h3gYhsXHI=",
+    "storage_heat.ohm.dynamic": "nvLNZMXzcztuiLsXzt+5EpQI0ZXebJLso/2p9DwVaLg=",
+    "sun_position": "1GE+bkF5GiB+Hyytnklxn1fnYpX461mqsBOY5W2vmiE=",
+    "surface_conductance": "LgXc+2La7zO5vhXgmDoof1tJrBlCNTtGodC1e4Plx3Y=",
+    "surface_temperature": "jicaS3beJelzvm2xDaPzaannfqGNbB9t6uQLCHWWMPo=",
+    "surface_water": "Wc3Hj3t75hJwef2HZAJo4GTIa+dyAI4rO8iJInZ9nys=",
+    "surface_water.facets": "3kyPDRvtK9ZkO4hKz5NzIIPaYl4cTzuv9ImyirQwFNk=",
     "validator.spartacus_direct_albedo": "vO0j0thBgBrcWbtSvNlVTq8s83IkZbfNr6iwspQoJ9A=",
-    "vegetation_state": "IGi9B6W/6/X2e1qwNZ56/59ijmbUFQH/NLnMoyjPaR4=",
-    "water_use": "EOmcQefA1sUDZ+p88mHQ2rUTKxomDVxsxCTQsjVy9RA=",
-    "water_use.modelled": "0tJzkmyCItDn3ExpLZQgo5Y5KyNnW2FO1VrrdHGnSB0=",
+    "vegetation_state": "RLVS8U0W1gHNF6LSu5PNPlFNd8IoSt7ZDz7PJl7hI2Q=",
+    "water_use": "XZ38fBBfWtgKzdMDvRheerP0nsdr0myGXXVxm0JM3do=",
+    "water_use.modelled": "a9RLlE4jT/aj27aVkQLsQ1JtNF1OSuPAXcNfIv6/xL4=",
 }
 
 

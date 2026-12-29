@@ -70,19 +70,22 @@ def test_every_output_that_a_process_feeds_is_written():
     fed = {
         target.removeprefix(OUTPUT_PREFIX)
         for process in PROCESSES.values()
-        for target in process.feeds
+        for target in process.outputs
         if target.startswith(OUTPUT_PREFIX)
     }
     assert fed - written == set()
 
 
 def test_every_process_that_feeds_something_reaches_an_output():
-    reaching = {name for name, process in PROCESSES.items() if not process.feeds}
+    reaching = {
+        name
+        for name, process in PROCESSES.items()
+        if process.outputs or not process.feeds
+    }
     while more := {
         name
         for name, process in PROCESSES.items()
-        if name not in reaching
-        and any(t.startswith(OUTPUT_PREFIX) or t in reaching for t in process.feeds)
+        if name not in reaching and any(t.process in reaching for t in process.feeds)
     }:
         reaching |= more
     assert set(PROCESSES) - reaching == set()

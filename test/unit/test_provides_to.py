@@ -10,6 +10,7 @@ import pytest
 from supy.data_model.core import SUEWSConfig
 from supy.data_model.core.model import ModelPhysics, StebbsPhysics
 from supy.data_model.core.provides_to import (
+    NONE,
     Process,
     demanded_for,
     goes_into,
@@ -36,9 +37,22 @@ PLANTED = read_when(gt(".share", 0.0))
 PROCESSES = {
     process.name: process
     for process in (
-        Process("growth", "Growing", ("farm:grow",), ("output.Farm.Yield",)),
-        Process("growth.night", "Growing", ("farm:grow",), ("growth",)),
-        Process("frost", "Freezing", ("farm:freeze",), ("growth",), read_when(FROST)),
+        Process(
+            "growth", "Growing", ("farm:grow",), (), outputs=("output.Farm.Yield",)
+        ),
+        Process(
+            "growth.night",
+            "Growing",
+            ("farm:grow",),
+            (goes_into("growth", "water", outputs=NONE),),
+        ),
+        Process(
+            "frost",
+            "Freezing",
+            ("farm:freeze",),
+            (goes_into("growth", "water", outputs=NONE),),
+            read_when(FROST),
+        ),
         Process("reading", "Reading", ("farm:read",), ()),
     )
 }

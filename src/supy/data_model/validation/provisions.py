@@ -15,10 +15,12 @@ can never apply, or that says a thing which another declaration says already.
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 import difflib
-from functools import cached_property
+from fnmatch import fnmatchcase
+from functools import cached_property, partial
 from itertools import pairwise, product
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -31,12 +33,16 @@ from ..core.provides_to import (
     PROVIDES_TO_FIELDS_KEY,
     PROVIDES_TO_KEY,
     Process,
+    Transfer,
     goes_into,
 )
 from ..core.read_when import always, is_in, read_when
 from ..core.type import SurfaceType
+from ..output import OUTPUT_REGISTRY
 from .catalogue import RulesRegistry
+from .condition_logic import allowed_values, difference
 from .read_conditions import (
+    ALWAYS,
     NEVER,
     Condition,
     ReadConditionError,
@@ -61,9 +67,11 @@ __all__ = [
     "PROCESSES",
     "Edge",
     "Provisions",
+    "Route",
     "collect_processes",
     "compile_provisions",
     "derived_condition",
+    "receiving_outputs",
 ]
 
 
@@ -88,6 +96,8 @@ class Edge:
     kind: Literal["value", "demand", "choice", "feeds"]
     condition: Condition
     declared: str
+    transfer: Transfer | None = None
+    outputs: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -97,6 +107,7 @@ class Provisions:
     edges: tuple[Edge, ...]
     runs: Mapping[str, Condition]
     unused: Mapping[str, str]
+    starting_outputs: Mapping[str, Condition]
 
     @cached_property
     def by_source(self) -> Mapping[str, tuple[Edge, ...]]:
@@ -107,6 +118,90 @@ class Provisions:
     def by_target(self) -> Mapping[str, tuple[Edge, ...]]:
         """The edges that end at each address."""
         return _grouped(self.edges, "target")
+
+
+@dataclass(frozen=True)
+class Route:
+    """Outputs at one receipt, with all conditions and run-time gates along the path.
+
+    After the first process a route is only possible. A receipt identifies
+    affected outputs but cannot tell which outgoing quantities change.
+    """
+
+    process: str
+    outputs: tuple[str, ...]
+    condition: Condition
+    path: tuple[Edge, ...]
+    delay_steps: int
+    timing: tuple[tuple[int, str, str | None], ...]
+
+    @property
+    def possible(self) -> bool:
+        """Whether this depends on an intermediate process."""
+        return bool(self.timing)
+
+    @property
+    def unnarrowed(self) -> bool:
+        """Whether all outputs at this receipt are unresolved candidates."""
+        link = self.path[-1].transfer
+        return link is not None and link.outputs.patterns is None
+
+
+def output_routes(
+    graph: ActivationGraph, source: str, max_links: int, max_steps: int
+) -> Iterator[Route]:
+    """Follow values and choices, excluding demands. Bound cycles by link count."""
+    if max_links < 0 or max_steps < 0:
+        raise ValueError("Route limits must be non-negative")
+    allowed = partial(allowed_values, graph)
+    pending = deque()
+
+    def start(address, condition, path):
+        for edge in graph.provisions.by_source.get(address, ()):
+            if edge.kind not in {"value", "choice"}:
+                continue
+            joined = _and(condition, edge.condition)
+            if difference(joined, NEVER, allowed) is None:
+                continue
+            if edge.target in PROCESSES:
+                pending.append(
+                    Route(
+                        edge.target,
+                        PROCESSES[edge.target].outputs,
+                        joined,
+                        (*path, edge),
+                        0,
+                        (),
+                    )
+                )
+            elif edge.target in graph.uses:
+                start(edge.target, joined, (*path, edge))
+
+    start(source, ALWAYS, ())
+    while pending:
+        route = pending.popleft()
+        yield route
+        if len(route.timing) >= max_links:
+            continue
+        for edge in graph.provisions.by_source.get(route.process, ()):
+            link = edge.transfer
+            if link is None:
+                continue
+            step = route.delay_steps + link.step
+            if step > max_steps:
+                continue
+            joined = _and(route.condition, edge.condition)
+            if difference(joined, NEVER, allowed) is not None:
+                pending.append(
+                    Route(
+                        edge.target,
+                        edge.outputs,
+                        joined,
+                        (*route.path, edge),
+                        step,
+                        (*route.timing, (step, link.at, link.during)),
+                    )
+                )
 
 
 def _grouped(edges: Iterable[Edge], end: str) -> dict[str, tuple[Edge, ...]]:
@@ -486,6 +581,58 @@ class _Processes:
         )
 
 
+def _owners(processes: dict[str, Process]) -> dict[str, Process]:
+    """Expand ownership once. A more specific pattern wins over a group default."""
+    patterns = [
+        (pattern, name) for name, p in processes.items() for pattern in p.outputs
+    ]
+    if not patterns:
+        return processes
+    owned = {name: [] for name in processes}
+    unmatched = set(patterns)
+    for variable in OUTPUT_REGISTRY.variables:
+        address = f"output.{variable.group}.{variable.name}"
+        matches = [
+            (pattern, name)
+            for pattern, name in patterns
+            if fnmatchcase(address, pattern)
+        ]
+        if not matches:
+            continue
+        unmatched.difference_update(matches)
+
+        def rank(item):
+            pattern = item[0]
+            return "*" not in pattern, len(pattern.replace("*", ""))
+
+        best = max(map(rank, matches))
+        winners = {name for pattern, name in matches if rank((pattern, name)) == best}
+        if len(winners) != 1:
+            raise ReadConditionError(f"{address}: ambiguous ownership {winners}")
+        owned[winners.pop()].append(address)
+    if unmatched:
+        raise ReadConditionError(f"Unmatched output patterns: {sorted(unmatched)}")
+    return {n: replace(p, outputs=tuple(owned[n])) for n, p in processes.items()}
+
+
+def receiving_outputs(process: Process, transfer: Transfer) -> tuple[str, ...]:
+    """Expand a contribution within the receiver's ownership only."""
+    patterns = transfer.outputs.patterns
+    if patterns is None:
+        return process.outputs
+    selected = set()
+    for pattern in patterns:
+        matches = {
+            a for a in process.outputs if fnmatchcase(a, OUTPUT_PREFIX + pattern)
+        }
+        if not matches:
+            raise ReadConditionError(
+                f"{process.name} owns no output matching {pattern!r}"
+            )
+        selected.update(matches)
+    return tuple(sorted(selected))
+
+
 def collect_processes(physics: type[BaseModel], path: str) -> dict[str, Process]:
     """Return every process that the settings declare, with where it runs worked out.
 
@@ -503,7 +650,7 @@ def collect_processes(physics: type[BaseModel], path: str) -> dict[str, Process]
         among those that always run, or that is both; for an unknown name; and for an
         extra condition that does not belong there. The message says what to change.
     """
-    return _Processes(physics, path).found
+    return _owners(_Processes(physics, path).found)
 
 
 #: Every process of the model, by name.
@@ -513,6 +660,7 @@ PROCESSES: Mapping[str, Process] = collect_processes(ModelPhysics, "model.physic
 class _Compiler:
     def __init__(self, graph: ActivationGraph, processes: Mapping[str, Process]):
         self.graph, self.processes = graph, processes
+        self.transfers: list[Edge] = []
         self.unused: dict[str, str] = {}
         self.replacements: set[tuple[str, str, str]] = set()
         self.displaced: set[tuple[str, str, str]] = set()
@@ -738,30 +886,34 @@ class _Compiler:
     # --- the processes
 
     def feeds(self) -> None:
-        """Add what the processes feed, and what decides whether they run."""
+        """Keep distinct receipts even when their endpoints coincide."""
+        seen = set()
         for name, process in self.processes.items():
             where = f"process {name!r}"
             self.choices(self.runs[name], name, where)
-            if len(set(process.feeds)) != len(process.feeds):
-                raise ReadConditionError(f"{where}: feeds a thing twice")
-            for target in process.feeds:
-                condition = self.runs[name]
-                if target.startswith(OUTPUT_PREFIX):
-                    output = target.removeprefix(OUTPUT_PREFIX)
-                    group, _, variable = output.partition(".")
-                    if not group or not variable:
-                        raise ReadConditionError(
-                            f"{where}: {target!r} needs an output group and name"
-                        )
-                else:
-                    if target not in self.processes:
-                        raise ReadConditionError(
-                            f"{where}: feeds no process {target!r}"
-                        )
-                    condition = _and(condition, self.runs[target])
+            for target in process.outputs:
+                parts = target.split(".")
+                if len(parts) != 3 or parts[0] != "output" or not all(parts):
+                    raise ReadConditionError(
+                        f"{where}: {target!r} needs an output group and name"
+                    )
+                self.add(name, target, "feeds", self.runs[name], where)
+            for link in process.feeds:
+                key = link.address(name)
+                if key in seen:
+                    raise ReadConditionError(f"Repeated process link {key}")
+                seen.add(key)
+                if link.process not in self.processes:
+                    raise ReadConditionError(f"Unknown receiver in {key}")
+                receiver = self.processes[link.process]
+                outputs = receiving_outputs(receiver, link)
+                condition = _and(self.runs[name], self.runs[link.process])
+                condition = _and(condition, self.condition(link.when, "", {}, key))
                 if condition == NEVER:
-                    raise ReadConditionError(f"{where}: never runs with {target!r}")
-                self.add(name, target, "feeds", condition, where)
+                    raise ReadConditionError(f"Impossible process link {key}")
+                self.transfers.append(
+                    Edge(name, link.process, "feeds", condition, key, link, outputs)
+                )
 
 
 def _shares_indices(owner_path: str, source: str) -> bool:
@@ -800,8 +952,17 @@ def compile_provisions(
     compiler.uses()
     compiler.fields()
     compiler.feeds()
+    starting_outputs = {
+        address: compiler.condition(p.starting_when, "", {}, p.name)
+        for p in processes.values()
+        if p.starting_when is not None
+        for address in p.outputs
+    }
     provisions = Provisions(
-        tuple(compiler.found.values()), compiler.runs, compiler.unused
+        (*compiler.found.values(), *compiler.transfers),
+        compiler.runs,
+        compiler.unused,
+        starting_outputs,
     )
     for path in provisions.unused:
         for edge in provisions.by_source.get(path, ()):

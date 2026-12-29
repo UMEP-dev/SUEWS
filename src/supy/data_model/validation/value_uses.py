@@ -547,7 +547,7 @@ class RunValues:
             elif block == {} and node.owner.model_fields[name].is_required():
                 block = _empty_block(node.owner)
             if isinstance(block, node.owner) and name in type(block).model_fields:
-                return getattr(block, name)
+                return getattr(block, name, None)  # None: removed from the model.
         return _default(node.owner, name)
 
     def _filled_on_loading(self, segments: list[str]) -> float | None:

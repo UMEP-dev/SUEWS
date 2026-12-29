@@ -52,7 +52,7 @@ def test_2202_suews_run_rejects_zero_lai_max_on_active_vegetation(
     res = CliRunner().invoke(suews_cli, ["run", str(cfg_path)])
     assert res.exit_code != 0, res.output
     assert "grass.lai.lai_max" in res.output
-    assert "must be positive" in res.output
+    assert "must be greater than 0" in res.output
 
 
 @pytest.mark.parametrize(

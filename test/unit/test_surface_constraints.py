@@ -1,7 +1,10 @@
-"""Compare the isolated porosity check with the registered rule.
+"""Judge the deciduous porosity with a check that is not registered.
 
 A catalogue row cannot exercise an unregistered callable, distinguish its
 direct findings from withheld ones, or detect a call whose result is discarded.
+The registered rule asks the dependency graph instead. It judges the order only
+where there are deciduous trees, and only between two numbers in range, so the
+two are no longer compared result by result.
 """
 
 from contextlib import contextmanager
@@ -59,7 +62,7 @@ def test_plan_binds_the_strict_order_at_the_deciduous_surface(adapter):
     paths = {field.node.path for field in plan.fields}
     assert paths == set(meta.judges_alone) == set(meta.judges_together)
     assert meta.waits_for == per_surface(
-        order.left.node.name, order.right.node.name, surfaces=("dectr",)
+        "sfr", order.left.node.name, order.right.node.name, surfaces=("dectr",)
     )
 
 
@@ -136,23 +139,15 @@ def test_one_sided_limits_are_strict_when_bounds_tie(monkeypatch):
         )
 
 
-def _compare(adapter, context, *, invalid_paths=()):
-    """Compare ordered result objects, including messages, remedies and site identity."""
-    registered = RulesRegistry(rule_ids=(RULE,))
+def _run(adapter, context, *, invalid_paths=()):
+    """Return what the check says by itself, and in place of the registered rule."""
     isolated = RulesRegistry(rule_ids=(RULE,))
     isolated.rules = {RULE: adapter}
 
-    reference = validate_deciduous_porosity_range(context)
     direct = adapter(context)
-    assert direct == reference
-
-    expected = registered.run_validation_with_records(
-        context, invalid_paths=invalid_paths
-    )
     results, records = isolated.run_validation_with_records(
         context, invalid_paths=invalid_paths
     )
-    assert (results, records) == expected
     (record,) = records
     assert record.rule_id == RULE
     assert record.issue_count == len(results)
@@ -180,17 +175,10 @@ def _compare(adapter, context, *, invalid_paths=()):
             (MINIMUM, MAXIMUM),
             id="both-outside",
         ),
-        pytest.param(
-            # Transfer the sample's tree fraction to paving to keep the total unchanged.
-            {f"{COVER}.dectr.sfr": 0.0, f"{COVER}.paved.sfr": 0.45, MAXIMUM: 0.1},
-            [ORDER],
-            (),
-            id="zero-area-still-checked",
-        ),
     ],
 )
 def test_raw_porosity(adapter, edits, codes, held):
-    direct, results, record = _compare(adapter, ValidationContext(sample_with(edits)))
+    direct, results, record = _run(adapter, ValidationContext(sample_with(edits)))
 
     assert [r.code for r in direct] == codes
     assert all(r.status == "ERROR" for r in direct)
@@ -199,6 +187,16 @@ def test_raw_porosity(adapter, edits, codes, held):
     assert (record.status, record.reason) == (
         ("blocked", "invalid_input") if held else ("completed", None)
     )
+
+
+def test_no_trees_no_porosity(adapter):
+    # Transfer the sample's tree fraction to paving to keep the total unchanged.
+    edits = {f"{COVER}.dectr.sfr": 0.0, f"{COVER}.paved.sfr": 0.45, MAXIMUM: 0.1}
+    direct, results, record = _run(adapter, ValidationContext(sample_with(edits)))
+
+    assert [r.code for r in direct] == [ORDER]
+    assert results == []
+    assert record.status == "not_applicable"
 
 
 @pytest.mark.parametrize(
@@ -217,7 +215,7 @@ def test_live_porosity(adapter, sample_config_loaded, low, high, codes):
     trees.porosity_min_deciduous.value = low
     trees.porosity_max_deciduous.value = high
 
-    direct, results, record = _compare(adapter, model_context(config, (RULE,)))
+    direct, results, record = _run(adapter, model_context(config, (RULE,)))
 
     assert [r.code for r in direct] == codes
     assert [r.code for r in results] == codes
@@ -247,7 +245,7 @@ def test_only_the_site_with_a_refused_operand_is_held(adapter, live):
         invalid_paths = ()
         first_code = "value.wrong_type"
 
-    direct, results, record = _compare(adapter, context, invalid_paths=invalid_paths)
+    direct, results, record = _run(adapter, context, invalid_paths=invalid_paths)
 
     assert [(r.site_index, r.site_gridid, r.code) for r in direct] == [
         (0, 17, first_code),
@@ -306,7 +304,10 @@ def test_public_validation_loading_and_handoff_use_only_the_registered_rule(
         )
     assert [error.code for error in report.errors if error.rule_id == RULE] == [ORDER]
 
-    with _registered_only(adapter), pytest.raises(ValueError, match="pormin_dec"):
+    with (
+        _registered_only(adapter),
+        pytest.raises(ValueError, match="porosity_min_deciduous"),
+    ):
         SUEWSConfig.from_dict(sample_with(equal))
     with _registered_only(adapter):
         config = SUEWSConfig.from_yaml(str(sample_yaml_path))
@@ -314,5 +315,8 @@ def test_public_validation_loading_and_handoff_use_only_the_registered_rule(
         config.validate_for_engine()
 
     config.sites[0].properties.land_cover.dectr.porosity_max_deciduous.value = 0.1
-    with _registered_only(adapter), pytest.raises(ValueError, match="pormin_dec"):
+    with (
+        _registered_only(adapter),
+        pytest.raises(ValueError, match="porosity_min_deciduous"),
+    ):
         config.validate_for_engine()

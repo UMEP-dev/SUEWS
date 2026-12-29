@@ -24,7 +24,6 @@ from supy.data_model.validation.rules.site_kernels import (
     FIELD_PRESENT,
     check_dls_schedule_mismatch,
     check_irrigation_faut,
-    check_roughness_length_order,
     check_site_required_fields,
     check_site_scheme_scalars,
     daywat_flags_read,
@@ -110,21 +109,6 @@ def test_required_field_kernel_reports_missing_and_valueless_fields():
         f"{SITE}: Required field 'irrigation' is missing",
         f"{SITE}: Required field 'z0m_in' has no value",
     ]
-
-
-@pytest.mark.parametrize(
-    ("z0m", "zdm", "expected"),
-    [
-        (6.0, 5.0, f"{SITE}: z0m_in (6.0) must be less than zdm_in (5.0)"),
-        (5.0, 5.0, f"{SITE}: z0m_in (5.0) must be less than zdm_in (5.0)"),
-        (1.0, 5.0, None),
-        ("TBD", 5.0, None),
-        (None, 5.0, None),
-        (float("nan"), 5.0, None),
-    ],
-)
-def test_roughness_order_kernel(z0m, zdm, expected):
-    assert check_roughness_length_order(z0m, zdm, SITE) == expected
 
 
 def test_scheme_scalar_kernel_checks_only_finiteness_when_inactive():

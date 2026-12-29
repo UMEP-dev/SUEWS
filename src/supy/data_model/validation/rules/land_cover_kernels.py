@@ -34,9 +34,6 @@ from .hard_invariants import (
 )
 from .site_kernels import scalar_value_code
 
-DECIDUOUS_POROSITY_MIN = 0.1
-DECIDUOUS_POROSITY_MAX = 0.9
-
 #: Non-water land-cover surfaces, in model order.
 NON_WATER_SURFACE_NAMES: tuple[str, ...] = (
     "paved",
@@ -257,56 +254,6 @@ def check_vegetation_albedo_range(
     return violations, relaxed
 
 
-def check_deciduous_porosity_range(
-    *,
-    site_name: str,
-    pormin: float | None,
-    pormax: float | None,
-) -> list[InvariantViolation]:
-    """Check deciduous porosity bounds and ``pormin_dec < pormax_dec``."""
-    violations: list[InvariantViolation] = []
-    prefix = f"{site_name} deciduous trees"
-
-    def _add(parameter: str, code: str, message: str) -> None:
-        violations.append(
-            InvariantViolation(
-                code=code,
-                category="LAND_COVER",
-                parameter=f"dectr.{parameter}",
-                message=message,
-                suggested_value=(
-                    "Set 0.1 <= porosity_min_deciduous < porosity_max_deciduous <= 0.9"
-                ),
-            )
-        )
-
-    if pormin is not None and not (
-        is_finite_number(pormin)
-        and DECIDUOUS_POROSITY_MIN <= pormin <= DECIDUOUS_POROSITY_MAX
-    ):
-        _add(
-            "porosity_min_deciduous",
-            scalar_value_code(pormin, "dectr.porosity_min_deciduous"),
-            f"{prefix}: pormin_dec ({pormin}) must be in range [0.1, 0.9]",
-        )
-    if pormax is not None and not (
-        is_finite_number(pormax)
-        and DECIDUOUS_POROSITY_MIN <= pormax <= DECIDUOUS_POROSITY_MAX
-    ):
-        _add(
-            "porosity_max_deciduous",
-            scalar_value_code(pormax, "dectr.porosity_max_deciduous"),
-            f"{prefix}: pormax_dec ({pormax}) must be in range [0.1, 0.9]",
-        )
-    if is_finite_number(pormin) and is_finite_number(pormax) and pormin >= pormax:
-        _add(
-            "porosity_min_deciduous",
-            "value.wrong_order",
-            f"{prefix}: pormin_dec ({pormin}) must be less than pormax_dec ({pormax})",
-        )
-    return violations
-
-
 # ---------------------------------------------------------------------------
 # Water distribution routing
 # ---------------------------------------------------------------------------
@@ -502,54 +449,6 @@ def check_zero_soil_depth(
         "fix": (
             "Supply a positive soil_depth in millimetres beneath this "
             "surface, or set soil_store_capacity to 0"
-        ),
-    }
-
-
-def check_active_veg_lai_max(
-    *,
-    site_label: str,
-    site_index: int,
-    surface: str,
-    sfr: float | None,
-    lai_max: Any,
-) -> dict[str, str] | None:
-    """Return the issue for a non-positive or non-finite ``lai_max``, or None.
-
-    ``lai_max`` is the unwrapped explicit value; None (omitted or null) is
-    left to the missing-parameter checks.
-    """
-    if not _is_active_fraction(sfr):
-        return None
-    if lai_max is None:
-        return None
-    value = finite_float(lai_max)
-    if value is not None and value > 0.0:
-        return None
-    got = f"{value:g}" if value is not None else repr(lai_max)
-    return {
-        "error_text": (
-            f"{site_label}, "
-            f"properties.land_cover.{surface}.lai.lai_max "
-            f"must be positive (> 0) when {surface}.sfr={sfr:g} > 0 "
-            f"(got {got}); supply a positive lai_max "
-            f"(in m2 m-2) or set {surface}.sfr to 0 if this "
-            "vegetation type is absent"
-        ),
-        "code": (
-            "value.out_of_range"
-            if value is not None
-            else scalar_value_code(lai_max, f"{surface}.lai.lai_max")
-        ),
-        "path": f"sites[{site_index}]/properties/land_cover/{surface}/lai",
-        "param": "lai_max",
-        "message": (
-            f"Maximum LAI must be positive (> 0) on active {surface} "
-            f"surface (sfr={sfr:g}, got lai_max={got})"
-        ),
-        "fix": (
-            "Supply a positive lai_max (in m2 m-2), or set "
-            f"{surface}.sfr to 0 if this vegetation type is absent"
         ),
     }
 

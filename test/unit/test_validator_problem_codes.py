@@ -22,6 +22,7 @@ from supy.cmd.validate_render import render
 from supy.data_model.core import SUEWSConfig
 from supy.data_model.validation import (
     ValidationOptions,
+    normalise,
     problem_codes,
     validate,
     validate_config,
@@ -95,17 +96,15 @@ _REFUSED: list[tuple[dict[str, Any], dict[tuple[str, str], list[tuple[Any, str]]
                 (NAN, "value.not_finite"),
                 ("wide", "value.wrong_type"),
             ],
-            (f"{_SITE}.snow.tau_cold_snow", "schema_completeness"): [
-                (None, "field.needed_by_scheme")
-            ],
-            (f"{_SITE}.snow.tau_cold_snow", "pydantic_model"): [
+            (f"{_SITE}.snow.tau_cold_snow", "snow_parameter_order"): [
+                (None, "field.needed_by_scheme"),
                 ("abc", "value.wrong_type"),
                 ({"value": None}, "field.needed_by_scheme"),
             ],
-            (f"{_SITE}.snow.narp_emissivity_snow", "pydantic_model"): [
+            (f"{_SITE}.snow.narp_emissivity_snow", "snow_parameter_order"): [
                 (1.5, "value.out_of_range")
             ],
-            (f"{_SITE}.snow.precipitation_threshold_albedo_reset", "pydantic_model"): [
+            (f"{_SITE}.snow.precipitation_threshold_albedo_reset", "snow_parameter_order"): [
                 (-1.0, "value.out_of_range")
             ],
             (f"{_STATES}.paved.snowpack", "pydantic_model"): [
@@ -160,9 +159,9 @@ _REFUSED: list[tuple[dict[str, Any], dict[tuple[str, str], list[tuple[Any, str]]
                 (100, "output.frequency_timestep")
             ],
             # The model does not read this block here, but NaN is refused all the same.
-            (f"{_SITE}.snow", "pydantic_model"): [
-                ({"snow_albedo_max": NAN}, "value.not_finite"),
-                ({"snow_albedo_max": {"value": NAN}}, "value.not_finite"),
+            (f"{_SITE}.snow.snow_albedo_max", "pydantic_model"): [
+                (NAN, "value.not_finite"),
+                ({"value": NAN}, "value.not_finite"),
             ],
             ("sites", "site_structure"): [
                 ("x", "value.wrong_type"),
@@ -301,7 +300,8 @@ def test_a_known_scheme_with_a_bad_body_is_not_an_unknown_scheme(
     ],
 )
 def test_a_rule_names_each_kind_of_problem_it_finds(rule_id, edits, codes) -> None:
-    results = RulesRegistry.rules[rule_id](ValidationContext(sample_with(edits)))
+    data = normalise.normalise_config(sample_with(edits)).data
+    results = RulesRegistry.rules[rule_id](ValidationContext(data))
 
     assert {result.code for result in results} == codes
 

@@ -198,7 +198,8 @@ UNREAD = {
                     snowdens=-50.0,
                 ),
             },
-            "crwmin snowalbmax narp_emissivity_snow precipitation_threshold_albedo_reset "
+            "water_holding_capacity_min snow_albedo_max narp_emissivity_snow "
+            "precipitation_threshold_albedo_reset "
             "initial_states.snowalb snowfrac snowpack icefrac snowwater snowdens",
         ),
         "null": (

@@ -186,18 +186,14 @@ def _write_yaml(data: dict[str, Any], path: Path) -> Path:
 
 
 def _assert_active_lai_max_error(message: str, surface: str) -> None:
-    assert f"properties.land_cover.{surface}.lai.lai_max" in message, message
-    assert "must be positive (> 0)" in message, message
+    assert f"{surface}.lai.lai_max (" in message, message
+    assert "must be greater than 0" in message, message
     assert f"set {surface}.sfr to 0" in message, message
 
 
-def _assert_no_live_lai_max(message: str, value: Any) -> None:
-    """``True`` counts as 1, so what is wrong with it is its kind."""
-    value = getattr(value, "value", value)
-    if value and not isinstance(value, str):
-        assert "land_cover.grass.lai.lai_max must be a number, got" in message, message
-    else:
-        _assert_active_lai_max_error(message, "grass")
+def _assert_no_live_lai_max(message: str) -> None:
+    """What is wrong with a truth value or a text is its kind, not its size."""
+    assert "grass.lai.lai_max must be a number, got" in message, message
 
 
 def _assert_rejected_lai_max(message: str, surface: str, bad_value: Any) -> None:
@@ -464,18 +460,18 @@ def test_boolean_and_malformed_live_lai_max_rejected_at_handoffs(
 
     with pytest.raises(ValueError) as exc_handoff:
         cfg.validate_for_engine()
-    _assert_no_live_lai_max(str(exc_handoff.value), bad_live_value)
+    _assert_no_live_lai_max(str(exc_handoff.value))
 
     sim_upd = SUEWSSimulation()
     with pytest.raises(ValueError) as exc_update:
         sim_upd.update_config(cfg, auto_load_forcing=False)
-    _assert_no_live_lai_max(str(exc_update.value), bad_live_value)
+    _assert_no_live_lai_max(str(exc_update.value))
 
     sim_run = _sim_from_sample(sample_config_loaded, short_forcing)
     sim_run.config.sites[0].properties.land_cover.grass.lai.lai_max = bad_live_value
     with pytest.raises(ValueError) as exc_run:
         sim_run.run()
-    _assert_no_live_lai_max(str(exc_run.value), bad_live_value)
+    _assert_no_live_lai_max(str(exc_run.value))
 
 
 def test_boolean_legacy_laimax_rejected_on_load_and_dict_lai(
@@ -512,8 +508,8 @@ def test_validate_rejects_active_zero_lai_max_and_accepts_inactive(
 
     issues = validate_config(bad_path, forcing="off").errors
     assert any(
-        "properties.land_cover.grass.lai.lai_max" in issue.message
-        and "must be positive (> 0)" in issue.message
+        "grass.lai.lai_max" in issue.message
+        and "must be greater than 0" in issue.message
         for issue in issues
     ), issues
 
@@ -523,8 +519,8 @@ def test_validate_rejects_active_zero_lai_max_and_accepts_inactive(
     report_path = tmp_path / "report_cli_bad_grass.txt"
     assert report_path.is_file(), res_bad.output
     report_text = report_path.read_text(encoding="utf-8")
-    assert "properties.land_cover.grass.lai.lai_max" in report_text
-    assert "must be positive (> 0)" in report_text
+    assert "grass.lai.lai_max" in report_text
+    assert "must be greater than 0" in report_text
 
     good_data = _with_veg_lai_max(sample_dict, "grass", {"value": 0.0}, active=False)
     good_path = _write_yaml(good_data, tmp_path / "cli_inactive_grass.yml")

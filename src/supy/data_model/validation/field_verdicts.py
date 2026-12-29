@@ -45,7 +45,7 @@ from .expectations import (
     held_by_model,
     is_list,
 )
-from .read_conditions import holds_model_list
+from .read_conditions import _parse_path, _sources_of, holds_model_list
 from .source_values import REFUSED, _default, _read_alone
 from .value_uses import _OMITTED, _at, _label, takes_wrapper
 
@@ -108,7 +108,7 @@ def _inside(entry: Any, path: str) -> Any:
 class _Fields:
     """The verdicts on the fields of one configuration."""
 
-    def __init__(self, values: _UsableValues):
+    def __init__(self, values: _UsableValues, only: tuple[str, ...] | None = None):
         self.values, self.nodes = values, values.graph.nodes
         self.found: dict[str, FieldVerdict] = {}
         #: Fields that may be left out together: a relation says when.
@@ -118,11 +118,21 @@ class _Fields:
             if relation.declared.op in {"given", "given with"}
             for field in relation.reads
         )
-        for pattern in _WRITTEN:
+        for pattern in _WRITTEN if only is None else self._chosen_for(only):
             for indices in values.places(pattern):
                 if self._to_be_written(self.nodes[pattern], indices):
                     # What depends on the choice is open until it is made.
                     values.refuse(_label(_at(pattern, indices).split(".")))
+
+    def _chosen_for(self, only: tuple[str, ...]) -> frozenset[str]:
+        """Return the choices of a scheme that the fields *only* depend on."""
+        nodes = [self.nodes[pattern] for pattern in only]
+        return _WRITTEN & {
+            source
+            for node in nodes
+            for condition in (node.condition, node.presence_condition)
+            for source in _sources_of(condition)
+        }
 
     def _block_fault(self, pattern: str, indices: list[str]) -> str | None:
         """Return the block around *pattern* that is no block, if there is one.
@@ -352,6 +362,11 @@ class _Fields:
                 path, block, "missing", source=f"{path}@{SAVED}"
             )
 
+    def has_block(self, path: str) -> bool:
+        """Return whether the block around the field at *path* is written."""
+        held = self.values._walk(_parse_path(path)[0][:-1])
+        return held is not None and held is not _OMITTED
+
     def _outermost(self, verdict: FieldVerdict) -> tuple[str, str]:
         """Return the outermost empty block around a missing field, or the field."""
         indices = re.findall(r"\[(\d+)\]", verdict.path)
@@ -386,9 +401,25 @@ class _Fields:
             yield FieldVerdict(path, pattern, "missing", inside)
 
 
-def judge_fields(values: _UsableValues) -> tuple[FieldVerdict, ...]:
-    """Return a verdict for every field or block that is not in order."""
+def judge_fields(
+    values: _UsableValues, only: tuple[str, ...] | None = None
+) -> tuple[FieldVerdict, ...]:
+    """Return a verdict for every field or block that is not in order.
+
+    With *only*, for these fields alone; one without a value counts where the
+    block around it is there.
+    """
     graph = values.graph
+    if only is not None:
+        some = _Fields(values, only)
+        for pattern in only:
+            for indices in values.places(pattern):
+                some.judge(pattern, indices)
+        return tuple(
+            found
+            for found in some.found.values()
+            if found.state != "missing" or some.has_block(found.path)
+        )
     fields = _Fields(values)
     lists = _lists(graph)
     for pattern in (*lists, *graph.value_fields):

@@ -47,7 +47,7 @@ REFUSED = {
         f"{COVER}.dectr.porosity_max_deciduous",
         0.1,
         "deciduous_porosity_range",
-        "pormin_dec",
+        "dectr.porosity_min_deciduous (0.1) must be less than",
     ),
 }
 

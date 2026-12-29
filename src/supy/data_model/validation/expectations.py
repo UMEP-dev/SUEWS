@@ -20,6 +20,7 @@ Two things follow from the graph and are declared nowhere:
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator, Mapping
+from copy import copy
 from dataclasses import dataclass, replace
 from functools import cache
 import math
@@ -42,6 +43,7 @@ from .read_conditions import (
     _parse_path,
     _positions,
     _sources_of,
+    compile_activation_graph,
 )
 from .source_values import REFUSED, _read_alone, read_source
 from .value_uses import _OMITTED, Outcome, RunValues, _at, _Compiler, _filled_in, _label
@@ -50,7 +52,14 @@ if TYPE_CHECKING:
     from .read_conditions import ActivationGraph, FieldNode
     from .saved_state import SavedStates
 
-__all__ = ["BoundExpectation", "Judgement", "Verdict", "compile_expectations", "judge"]
+__all__ = [
+    "BoundExpectation",
+    "Judgement",
+    "Verdict",
+    "compile_expectations",
+    "judge",
+    "only_check",
+]
 
 
 def _is_multiple(value: float, step: float) -> bool:
@@ -307,6 +316,35 @@ def _rests_on(
             todo += (r.address for r in use.reads) if use else ()
             todo += use.asks if use and asks else ()
     return frozenset(seen)
+
+
+@cache
+def only_check(check: str) -> ActivationGraph:
+    """Return the graph with the relations that belong to the rule *check* alone.
+
+    Relations that can refuse a value which one of these compares stay in it, so
+    that a value is not judged again once it is refused. What only decides whether
+    a relation applies, such as the choice of a scheme, is taken as it is written.
+    """
+    graph = compile_activation_graph()
+    kept = {n.address for n in graph.expectations.values() if n.declared.check == check}
+    before = 0
+    while len(kept) > before:
+        before = len(kept)
+        rests_on = {
+            place
+            for address in kept
+            for read in graph.expectations[address].reads
+            for place in _rests_on(graph, read)
+        }
+        kept |= {
+            address
+            for address, node in graph.expectations.items()
+            if rests_on.intersection(node.refused)
+        }
+    part = copy(graph)
+    part.expectations = {a: n for a, n in graph.expectations.items() if a in kept}
+    return part
 
 
 def _in_order(

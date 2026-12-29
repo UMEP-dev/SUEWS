@@ -249,10 +249,6 @@
       "status": "out_of_scope:setter",
       "reason": "Restores inactive snow scalars and profiles."
     },
-    "site.py:SnowParams._reject_non_finite_snow_scalars": {
-      "status": "out_of_scope:single_field",
-      "reason": "Unconditional per-scalar non-finite rejection."
-    },
     "site.py:SoilObservationConfig._contextualise_soil_observation": {
       "status": "out_of_scope:setter",
       "reason": "A2 (@sunt05, 2026-12-12): Like the irrigation and SPARTACUS wrap helpers, this stashes inactive-scheme values and supplies placeholders for Pydantic required fields. The active cross-field check is delegated by SUEWSConfig._validate_soil_observation (P4, soil_observation_consistency). Reclassify this helper as pending if it independently rejects active-scheme inputs beyond Pydantic field requirements."

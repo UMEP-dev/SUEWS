@@ -194,16 +194,19 @@ Deciduous tree porosity limits
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``deciduous_porosity_range``
 
+*Applies when:* deciduous trees have an area (sfr > 0).
+
 Check the deciduous-tree porosity range.
 
-``porosity_min_deciduous`` and ``porosity_max_deciduous`` must lie in
-[0.1, 0.9], and the minimum must be strictly below the maximum.
+Where a site has deciduous trees, ``porosity_min_deciduous`` and
+``porosity_max_deciduous`` must lie in [0.1, 0.9], and the minimum must be
+strictly below the maximum.
 
 .. container:: rulebook-refs
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_order`, :term:`value.wrong_type`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover.dectr.porosity_max_deciduous <dectrproperties.porosity_max_deciduous>`, :input:option:`sites[*].properties.land_cover.dectr.porosity_min_deciduous <dectrproperties.porosity_min_deciduous>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover.dectr.sfr <dectrproperties.sfr>`, :input:option:`sites[*].properties.land_cover.dectr.porosity_max_deciduous <dectrproperties.porosity_max_deciduous>`, :input:option:`sites[*].properties.land_cover.dectr.porosity_min_deciduous <dectrproperties.porosity_min_deciduous>`
 
 .. _validation-rule-spartacus-direct-albedo:
 
@@ -492,8 +495,8 @@ Positive maximum LAI
 Require a positive finite ``lai_max`` on active vegetated surfaces.
 
 An explicit ``lai_max`` on an active (``sfr > 0``) evergreen-tree,
-deciduous-tree or grass surface must be a finite number above zero. A
-missing value is left to the missing-parameter checks.
+deciduous-tree or grass surface must be a number above zero, within the
+range of the field. A missing value is left to the missing-parameter checks.
 
 .. container:: rulebook-refs
 

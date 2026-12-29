@@ -1964,6 +1964,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         verdict="cannot_run",
         yaml_path="sites[0].properties.land_cover.dectr.porosity_min_deciduous",
         applies_quiet=_QUIET_DEFAULT,
+        off=(_shift_sfr_to("paved", ("dectr",)),),
     ),
     "water_distribution_routing": RuleCaseSpec(
         reports=_run_in_memory(
@@ -2084,7 +2085,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "snow_parameter_order": _snow_case(
         _set(("snow", "water_holding_capacity_min"), 0.2, _props),
         "value.wrong_order",
-        "sites[0].properties.snow",
+        "sites[0].properties.snow.water_holding_capacity_min",
     ),
     "snow_initial_states_range": _snow_case(
         _set(("snowalb",), 1.2, _states),

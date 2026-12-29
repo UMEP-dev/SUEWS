@@ -25,11 +25,10 @@ import yaml
 
 import supy
 from supy.data_model.core.config import SUEWSConfig
-from supy.data_model.core.site import DectrProperties, GrassProperties, LandCover
+from supy.data_model.core.site import GrassProperties, LandCover
 from supy.data_model.validation.pipeline.patches import (
     plan_land_cover_fraction_patches,
 )
-from supy.data_model.validation.rules import land_cover_kernels
 from supy.data_model.validation.rules.hard_invariants import (
     check_land_cover_fraction_sum,
 )
@@ -37,8 +36,6 @@ from supy.data_model.validation.rules.land_cover_kernels import (
     SHARED_SOIL_OBSERVATION_MESSAGE,
     SoilObservationSite,
     SoilObservationSurface,
-    check_active_veg_lai_max,
-    check_deciduous_porosity_range,
     check_drainage_coefficients,
     check_initial_soilstore_against_capacity,
     check_lai_ranges,
@@ -267,19 +264,6 @@ def test_albedo_kernel_without_area_only_asks_for_an_albedo(values, refused):
     assert relaxed == []
 
 
-def test_porosity_kernel_bounds_and_order() -> None:
-    """Porosity outside [0, 1] and ``pormin >= pormax`` are both refused."""
-    codes = [
-        v.code
-        for v in check_deciduous_porosity_range(site_name="s", pormin=1.2, pormax=0.9)
-    ]
-    assert codes == [
-        "value.out_of_range",
-        "value.wrong_order",
-    ]
-    assert check_deciduous_porosity_range(site_name="s", pormin=0.1, pormax=0.9) == []
-
-
 def test_water_distribution_kernels() -> None:
     """Sums, disallowed destinations, water-surface and missing-block findings."""
     zeros = dict.fromkeys(
@@ -317,20 +301,14 @@ def test_water_distribution_kernels() -> None:
     assert check_surface_water_distribution("grass", None, active=False) is None
 
 
-def test_active_surface_kernels_gate_on_fraction() -> None:
-    """Soil-depth and LAI-max checks only fire on active surfaces."""
+def test_soil_depth_kernel_gates_on_fraction() -> None:
+    """The soil-depth check only fires on active surfaces."""
     kwargs = {"site_label": "s", "site_index": 0, "surface": "paved"}
     assert check_zero_soil_depth(**kwargs, sfr=0.0, capacity=150.0, depth=0.0) is None
     issue = check_zero_soil_depth(**kwargs, sfr=0.4, capacity=150.0, depth=0.0)
     assert issue is not None and issue["param"] == "soil_depth"
     assert "paved" in issue["message"] and "(150)" in issue["message"]
     assert check_zero_soil_depth(**kwargs, sfr=0.4, capacity=0.0, depth=0.0) is None
-
-    veg = {"site_label": "s", "site_index": 0, "surface": "dectr"}
-    assert check_active_veg_lai_max(**veg, sfr=0.0, lai_max=0.0) is None
-    issue = check_active_veg_lai_max(**veg, sfr=0.1, lai_max=0.0)
-    assert issue is not None and issue["param"] == "lai_max"
-    assert check_active_veg_lai_max(**veg, sfr=0.1, lai_max=5.5) is None
 
 
 def test_drainage_kernel_execution_only_missing_block() -> None:
@@ -756,25 +734,6 @@ def test_fraction_fix_sees_default_surface() -> None:
     assert patch.new_value == pytest.approx(
         float(_land_cover(data)["paved"]["sfr"]["value"]) + 5e-5
     )
-
-
-@pytest.mark.parametrize(
-    "value,valid", [(0.05, False), (0.1, True), (0.9, True), (0.95, False)]
-)
-def test_porosity_bounds_of_field_and_rule_agree(value, valid):
-
-    for key in ("porosity_min_deciduous", "porosity_max_deciduous"):
-        metadata = DectrProperties.model_fields[key].metadata
-        assert [m.ge for m in metadata if hasattr(m, "ge")] == [
-            land_cover_kernels.DECIDUOUS_POROSITY_MIN
-        ]
-        assert [m.le for m in metadata if hasattr(m, "le")] == [
-            land_cover_kernels.DECIDUOUS_POROSITY_MAX
-        ]
-    errors = check_deciduous_porosity_range(
-        site_name="site", pormin=min(value, 0.2), pormax=max(value, 0.6)
-    )
-    assert bool(errors) is not valid
 
 
 def test_soil_capacity_that_overflows_is_refused():

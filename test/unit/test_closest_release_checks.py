@@ -327,7 +327,10 @@ INDEPENDENT = {
         [
             ("scheme.unknown_name", "model.physics.water_use"),
             ("scheme.experimental", "model.physics"),
-            ("value.wrong_order", "sites[0].properties.snow"),
+            (
+                "value.wrong_order",
+                "sites[0].properties.snow.water_holding_capacity_min",
+            ),
         ],
         {"irrigation_weekday_flags": "model.physics.water_use"},
     ),

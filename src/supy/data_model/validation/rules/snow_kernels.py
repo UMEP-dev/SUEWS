@@ -7,7 +7,6 @@ from ...core.type import is_finite_real_number
 from ..read_conditions import absent_field_code
 from .site_kernels import scalar_value_code
 
-OUT_OF_RANGE = "value.out_of_range"
 STATE_FIELDS = ("snowfrac", "icefrac", "snowpack", "snowwater", "snowdens")
 
 
@@ -20,50 +19,6 @@ def check_snow_block(
     if present and profile_needed and not profile:
         return [f"{name}: snow.snow_profile_24hr is missing when snow_use is enabled"]
     return []
-
-
-def check_snow_parameters(
-    name: str, values: Mapping[str, Any]
-) -> list[tuple[str, str]]:
-    """Check finite required scalars, ordered capacities and albedos.
-
-    Each diagnostic is a ``(code, message)`` pair (gh#2870): a null, non-finite
-    or mistyped scalar is named by :func:`~.site_kernels.scalar_value_code`, a
-    value outside its range is ``value.out_of_range`` and a minimum not below
-    its maximum is ``value.wrong_order``.
-    """
-    errors = []
-    for field, value in values.items():
-        if not is_finite_real_number(value):
-            errors.append((
-                scalar_value_code(value, f"snow.{field}"),
-                f"{name}: snow.{field} ({value!r}) must be a finite number when snow_use is enabled",
-            ))
-
-    def fraction(label, value):
-        if is_finite_real_number(value) and not 0 <= value <= 1:
-            errors.append((
-                OUT_OF_RANGE,
-                f"{name}: {label} ({value}) must be in range [0, 1]",
-            ))
-
-    for key, label in (("water_holding_capacity", "crw"), ("snow_albedo", "snowalb")):
-        low, high = values[f"{key}_min"], values[f"{key}_max"]
-        if is_finite_real_number(low) and is_finite_real_number(high) and low >= high:
-            errors.append((
-                "value.wrong_order",
-                f"{name}: {label}min ({low}) must be less than {label}max ({high})",
-            ))
-        fraction(f"{label}min", low)
-        fraction(f"{label}max", high)
-    fraction("narp_emissivity_snow", values["narp_emissivity_snow"])
-    reset = values["precipitation_threshold_albedo_reset"]
-    if is_finite_real_number(reset) and reset < 0:
-        errors.append((
-            OUT_OF_RANGE,
-            f"{name}: precipitation_threshold_albedo_reset ({reset}) must be greater than or equal to 0",
-        ))
-    return errors
 
 
 def check_snow_states(

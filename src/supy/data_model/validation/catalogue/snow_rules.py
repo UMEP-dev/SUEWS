@@ -14,6 +14,7 @@ from ..required_fields import (
 from ..rules import snow_kernels as checks
 from ..rules.typed_view import model_block, model_number, storage_method
 from .field_paths import field_paths, property_paths
+from .graph_findings import findings_from_graph
 from .rules_core import RulesRegistry, ValidationResult
 from .waiting import the_value, what_decides
 
@@ -31,7 +32,8 @@ SNOW_INPUT_RULES = ("snow_engine_inputs_present",)
 
 
 def _active(view):
-    # An unreadable switch counts as on, so a live model cannot skip the check.
+    # An unreadable switch counts as on, so a live model cannot skip these checks.
+    # The limits of the parameters wait in the graph until it can be read.
     return resolve_snow_use_code(view.physics.read("snow_use", 0)) != 0
 
 
@@ -131,20 +133,7 @@ def validate_snow_parameters(context):
     values and the snow emissivity are in [0, 1], and the precipitation that
     resets the albedo is not negative.
     """
-    from ...core.site import SnowParams  # ruff: ignore[import-outside-top-level]
-
-    results = []
-    for site in context.view.sites:
-        snow = model_block(site.properties, "snow")
-        if snow is None:
-            continue
-        values = {
-            field: _number(context, snow, field, SnowParams.model_fields[field].default)
-            for field in SnowParams._SNOW_NON_OPTIONAL_SCALAR_FIELDS
-        }
-        errors = checks.check_snow_parameters(site.model_name, values)
-        results.extend(_findings(site, "snow", errors))
-    return results
+    return findings_from_graph(context, "snow_parameter_order", reports_missing=True)
 
 
 @RulesRegistry.add_rule(

@@ -22,8 +22,6 @@ from ..rules.land_cover_kernels import (
     WATER_DISTRIBUTION_SURFACE_ORDER,
     SoilObservationSite,
     SoilObservationSurface,
-    check_active_veg_lai_max,
-    check_deciduous_porosity_range,
     check_drainage_coefficients,
     check_lai_ranges,
     check_soil_observation,
@@ -45,6 +43,7 @@ from ..rules.typed_view import (
 )
 from .emissions_rules import modelled_lai
 from .field_paths import field_paths, property_paths
+from .graph_findings import findings_from_graph
 from .rules_core import RulesRegistry, ValidationResult
 from .waiting import null_surface, per_site, per_surface, what_decides
 
@@ -266,17 +265,23 @@ def validate_vegetation_albedo_range(context) -> list[ValidationResult]:
     title="Deciduous tree porosity limits",
     category="LAND_COVER",
     blocking_class="invariant",
-    reads=field_paths("sites.*.{name,gridiv}"),
-    judges_alone=property_paths(
+    reads=(
+        *field_paths("sites.*.{name,gridiv}"),
+        *property_paths("land_cover.dectr.sfr"),
+    ),
+    needs=property_paths(
         "land_cover.dectr.{porosity_max_deciduous,porosity_min_deciduous}",
     ),
     judges_together=property_paths(
         "land_cover.dectr.{porosity_max_deciduous,porosity_min_deciduous}",
     ),
     waits_for=per_surface(
-        "porosity_min_deciduous", "porosity_max_deciduous", surfaces=("dectr",)
+        "sfr",
+        "porosity_min_deciduous",
+        "porosity_max_deciduous",
+        surfaces=("dectr",),
     ),
-    when_description="always",
+    when_description="deciduous trees have an area (sfr > 0)",
     level="config_runnable",
     codes=(
         "field.missing",
@@ -290,8 +295,9 @@ def validate_vegetation_albedo_range(context) -> list[ValidationResult]:
 def validate_deciduous_porosity_range(context) -> list[ValidationResult]:
     """Check the deciduous-tree porosity range.
 
-    ``porosity_min_deciduous`` and ``porosity_max_deciduous`` must lie in
-    [0.1, 0.9], and the minimum must be strictly below the maximum.
+    Where a site has deciduous trees, ``porosity_min_deciduous`` and
+    ``porosity_max_deciduous`` must lie in [0.1, 0.9], and the minimum must be
+    strictly below the maximum.
 
     Parameters
     ----------
@@ -304,32 +310,11 @@ def validate_deciduous_porosity_range(context) -> list[ValidationResult]:
     list of ValidationResult
         One result per finding (empty when nothing is reported).
     """
-    from ...core.site import DectrProperties  # ruff: ignore[import-outside-top-level]
-
-    fields = DectrProperties.model_fields
-    view = _view(context)
-    results: list[ValidationResult] = []
-    for site in view.sites:
-        if (site.index, "dectr") in context.blocked_instances:
-            continue
-        props = _surface(site, "dectr")
-        if props is None:
-            continue
-        violations = check_deciduous_porosity_range(
-            site_name=site.model_name,
-            pormin=read_field(
-                props,
-                "porosity_min_deciduous",
-                default=fields["porosity_min_deciduous"].default,
-            ).for_kernel(),
-            pormax=read_field(
-                props,
-                "porosity_max_deciduous",
-                default=fields["porosity_max_deciduous"].default,
-            ).for_kernel(),
-        )
-        results.extend(_from_violation(v, site) for v in violations)
-    return results
+    return findings_from_graph(
+        context,
+        "deciduous_porosity_range",
+        advice="Set 0.1 <= porosity_min_deciduous < porosity_max_deciduous <= 0.9",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -606,8 +591,8 @@ def validate_vegetation_lai_max_positive(context) -> list[ValidationResult]:
     """Require a positive finite ``lai_max`` on active vegetated surfaces.
 
     An explicit ``lai_max`` on an active (``sfr > 0``) evergreen-tree,
-    deciduous-tree or grass surface must be a finite number above zero. A
-    missing value is left to the missing-parameter checks.
+    deciduous-tree or grass surface must be a number above zero, within the
+    range of the field. A missing value is left to the missing-parameter checks.
 
     Parameters
     ----------
@@ -620,29 +605,15 @@ def validate_vegetation_lai_max_positive(context) -> list[ValidationResult]:
     list of ValidationResult
         One result per finding (empty when nothing is reported).
     """
-    results: list[ValidationResult] = []
-    for site, surface, props, sfr in _iter_active_surfaces(
-        context, _VEGETATED_NAMES
-    ):
-        lai = read_section(props, "lai").mapping
-        if not isinstance(lai, Mapping):
-            continue
-        issue = check_active_veg_lai_max(
-            site_label=_site_label(site),
-            site_index=site.index,
-            surface=surface,
-            sfr=sfr,
-            lai_max=read_field(lai, "lai_max").for_kernel(),
-        )
-        if issue is not None:
-            results.append(
-                _issue_result(
-                    issue,
-                    site,
-                    surface=f"{surface}.lai",
-                )
-            )
-    return results
+    return findings_from_graph(
+        context,
+        "vegetation_lai_max_positive",
+        advice=(
+            "Supply a positive lai_max within its range (in m2 m-2), or set "
+            "{surface}.sfr to 0 if this vegetation type is absent"
+        ),
+        advice_in_message=True,
+    )
 
 
 def _when_modelled_lai(view: TypedConfigView) -> bool:

@@ -22,9 +22,7 @@ from ...core.model import HeatRoughnessMethod
 from ...core.type import (
     POROSITY_EVETR,
     SITE_AIR_TEMPERATURE_FIELDS,
-    is_roughness_in_active,
     resolve_roughness_mom_code,
-    resolve_rsl_code,
 )
 from ..core.yaml_helpers import (
     DLSCheck,
@@ -51,7 +49,6 @@ from ..rules.site_kernels import (
     check_dls_schedule_mismatch,
     check_forcing_height_gap,
     check_irrigation_faut,
-    check_roughness_length_order,
     check_site_required_fields,
     check_site_scheme_scalars,
     computed_roughness_heights,
@@ -62,6 +59,7 @@ from ..rules.site_kernels import (
 )
 from ..rules.typed_view import SiteView, TypedConfigView, as_float
 from .field_paths import field_paths, property_paths
+from .graph_findings import findings_from_graph
 from .physics_rules import (
     initial_dectr_porosity,
     porosity_note,
@@ -95,13 +93,6 @@ def _view(context: ValidationContext) -> TypedConfigView:
 def _of_site(site: SiteView, name: str) -> str:
     """Return the path of the field *name* of *site*."""
     return f"sites[{site.index}].properties.{name}"
-
-
-def _roughness_inputs_read(view: TypedConfigView) -> bool:
-    physics = view.physics.raw
-    return is_roughness_in_active(
-        resolve_roughness_mom_code(physics), resolve_rsl_code(physics)
-    )
 
 
 def _properties(site: SiteView) -> Mapping[str, Any] | None:
@@ -378,22 +369,7 @@ def validate_roughness_length_order(
     ``site_required_scheme_fields``; values that are not finite numbers are
     left to their fields.
     """
-    view = _view(context)
-    if not _roughness_inputs_read(view):
-        return []
-    results: list[ValidationResult] = []
-    for site in view.sites:
-        props = _properties(site)
-        if props is None:
-            continue
-        z0m = _field_value(props, "site", "z0m_in")
-        zdm = _field_value(props, "site", "zdm_in")
-        if z0m is _UNCOERCIBLE or zdm is _UNCOERCIBLE:
-            continue
-        finding = check_roughness_length_order(z0m, zdm, site.model_name)
-        if finding is not None:
-            results.append(_error(site, "z0m_in", "value.wrong_order", finding))
-    return results
+    return findings_from_graph(context, "roughness_length_order")
 
 
 def _fixed_roughness(view: TypedConfigView) -> bool:

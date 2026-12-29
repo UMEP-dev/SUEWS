@@ -2374,26 +2374,25 @@ class SnowParams(DataModelBase):
         )
         return inst
 
-    @model_validator(mode="after")
-    def _reject_non_finite_snow_scalars(self) -> "SnowParams":
+    @field_validator(*_SNOW_ALL_SCALAR_FIELDS)
+    @classmethod
+    def _reject_non_finite_snow_scalar(cls, raw: Any, info: ValidationInfo) -> Any:
         """Reject NaN/Inf on supplied snow scalars in lockstep with native YAML loading."""
-        for field_name in type(self)._SNOW_ALL_SCALAR_FIELDS:
-            raw = getattr(self, field_name, None)
-            val = raw.value if isinstance(raw, RefValue) else raw
-            if (
-                isinstance(val, numbers.Real)
-                and not isinstance(val, bool)
-                and not math.isfinite(float(val))
-            ):
-                raise StructuredRuleError([
-                    RuleFinding(
-                        rule_id="pydantic_model",
-                        message=f"snow.{field_name} must be a finite number, got {val!r}",
-                        code="value.not_finite",
-                        path=None,
-                    )
-                ])
-        return self
+        val = raw.value if isinstance(raw, RefValue) else raw
+        if (
+            isinstance(val, numbers.Real)
+            and not isinstance(val, bool)
+            and not math.isfinite(float(val))
+        ):
+            raise StructuredRuleError([
+                RuleFinding(
+                    rule_id="pydantic_model",
+                    message=f"snow.{info.field_name} must be a finite number, got {val!r}",
+                    code="value.not_finite",
+                    path=None,
+                )
+            ])
+        return raw
 
     @field_serializer(
         "water_holding_capacity_max",

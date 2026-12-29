@@ -145,21 +145,6 @@ def site_missing_properties_message(site_index: int, site_name: str) -> str:
     return f"Site {site_index} ({site_name}) is missing properties"
 
 
-def check_roughness_length_order(z0m: Any, zdm: Any, site_name: str) -> str | None:
-    """Return the finding when ``z0m_in`` is not less than ``zdm_in``.
-
-    Only finite real numbers are compared; anything else is left to the
-    field's own check.
-    """
-    if (
-        _is_finite_real_number(z0m)
-        and _is_finite_real_number(zdm)
-        and float(z0m) >= float(zdm)
-    ):
-        return f"{site_name}: z0m_in ({z0m}) must be less than zdm_in ({zdm})"
-    return None
-
-
 def forcing_height_margin(z0m: float) -> float:
     """Return the height above ``zdm`` that ``z`` must exceed for the kernel to run.
 

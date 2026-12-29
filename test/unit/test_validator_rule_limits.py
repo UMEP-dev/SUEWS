@@ -30,6 +30,7 @@ from supy.data_model.validation.catalogue.rules_core import (
     RulesRegistry,
     ValidationContext,
 )
+from supy.data_model.validation.normalise import normalise_config
 
 pytestmark = [pytest.mark.unit, pytest.mark.contract("C-VALID")]
 
@@ -687,7 +688,10 @@ LIMITS: dict[tuple[str, str, str], dict[str, str]] = {
         "land_cover.dectr.porosity_{min,max}_deciduous": "[0.1, 0.9]",
     },
     ("deciduous_porosity_range", "value.wrong_order", "observed"): {
-        "land_cover.dectr.porosity_min_deciduous": "(-inf, land_cover.dectr.porosity_max_deciduous)",
+        "land_cover.dectr.porosity_min_deciduous": (
+            # Above the range only the range is named, not the order as well.
+            "(-inf, land_cover.dectr.porosity_max_deciduous) or (0.9, inf)"
+        ),
     },
     (
         "dls_schedule_mismatch",
@@ -1092,8 +1096,8 @@ LIMITS: dict[tuple[str, str, str], dict[str, str]] = {
         "snow.precipitation_threshold_albedo_reset": "[0, inf)",
     },
     ("snow_parameter_order", "value.wrong_order", "spartacus"): {
-        "snow.water_holding_capacity_min": "(-inf, snow.water_holding_capacity_max)",
-        "snow.snow_albedo_min": "(-inf, snow.snow_albedo_max)",
+        "snow.water_holding_capacity_min": "(-inf, snow.water_holding_capacity_max) or (1, inf)",
+        "snow.snow_albedo_min": "(-inf, snow.snow_albedo_max) or (1, inf)",
     },
     ("soil_depth_capacity", "land_cover.soil_depth_zero", "no_soil_depth"): {
         "land_cover.grass.soil_store_capacity": "(-inf, 0]",
@@ -1266,7 +1270,7 @@ LIMITS: dict[tuple[str, str, str], dict[str, str]] = {
         "land_cover.grass.alb_min": "(-inf, land_cover.grass.alb_max]",
     },
     ("vegetation_lai_max_positive", "value.out_of_range", "observed"): {
-        "land_cover.<vegetated>.lai.lai_max": "(0, inf)",
+        "land_cover.<vegetated>.lai.lai_max": "(0, 20]",
     },
     ("vegetation_lai_min_positive", "value.out_of_range", "bare_season"): {
         "land_cover.<vegetated>.lai.lai_power.{growth_lai,senescence_lai}": "[0, inf)",
@@ -1447,7 +1451,6 @@ NEEDED = {
 #: Rules that judge a surface whatever its share is, and a field that such a rule
 #: still wants only from a surface with a share.
 EVERY_SURFACE = {
-    "deciduous_porosity_range",
     "dyohm_storage_inputs",
     "ehc_facet_inputs_present",
     "snow_initial_states_range",
@@ -1529,7 +1532,8 @@ def _configurations() -> dict[str, dict[str, Any]]:
     twin = deepcopy(twins["sites"][0])
     twin["properties"]["soil_observation"]["layer_depth"] = 0.3500008
     twins["sites"].append(twin)
-    return configs
+    # A rule is given the options as the checks write them, in one flat form.
+    return {name: _bare(normalise_config(c).data) for name, c in configs.items()}
 
 
 def _whole(field: str) -> str:
@@ -1699,6 +1703,8 @@ def test_a_rule_applies_from_the_smallest_share_of_its_surfaces_on(share):
     expected = ABOUT_LAND | (ABOUT_VEGETATION if vegetated else set())
     if share == "land_cover.bldgs.sfr":
         expected |= {"rsl_building_frontal_area"}
+    if share == "land_cover.dectr.sfr":
+        expected |= {"deciduous_porosity_range"}
     assert (with_it - without, without - with_it) == (expected, set())
 
 

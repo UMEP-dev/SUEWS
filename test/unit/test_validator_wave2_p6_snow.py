@@ -10,7 +10,7 @@ import yaml
 
 from supy import validate_config
 from supy.data_model.core import SUEWSConfig
-from supy.data_model.validation import engine_contract, readiness
+from supy.data_model.validation import engine_contract, normalise, readiness
 from supy.data_model.validation.catalogue import RulesRegistry, ValidationContext
 from supy.data_model.validation.model_judge import judge_model
 from supy.data_model.validation.required_fields import NON_WATER_SURFACES
@@ -73,12 +73,12 @@ def test_active_severity_and_identity(document, mode):
         assert issue.site_gridid == 7
         assert "test site" in issue.message
     assert (
-        "snowalbmin (0.9) must be less than snowalbmax (0.85)"
+        "snow_albedo_min (0.9) must be less than snow.snow_albedo_max (0.85)"
         in results[ORDER][0].message
     )
 
 
-@pytest.mark.parametrize("physics", [{}, {"snow_use": 0}, {"snow": "disabled"}])
+@pytest.mark.parametrize("physics", [{}, {"snow_use": 0}, {"snow_use": {"value": 0}}])
 def test_inactive_placeholders(document, physics):
     document["model"]["physics"] = physics
     site = document["sites"][0]
@@ -135,9 +135,12 @@ def test_initial_state_defaults(document, state):
 def test_capacity_omitted_max(document, value):
     document["sites"][0]["properties"]["snow"]["water_holding_capacity_min"] = value
     (issue,) = _run(document)[0][ORDER]
-    assert (
-        "less than crwmax (0.1)" if value in {True, "0.11"} else "finite number"
-    ) in issue.message
+    said = {
+        None: "needs a value",
+        True: "less than snow.water_holding_capacity_max (0.1)",
+        "0.11": "less than snow.water_holding_capacity_max (0.1)",
+    }
+    assert said.get(value, "finite number") in issue.message
 
 
 @pytest.mark.parametrize(
@@ -196,7 +199,7 @@ def test_live_model_and_kernel_parity():
             "initial_states": site.initial_states.model_copy(update={"snowalb": -0.1}),
         }
     )
-    results, _ = _run(data)
+    results, _ = _run(normalise.normalise_config(data).data)
     assert checks.check_snow_states(site.name, -0.1, {}) == [
         (results[STATES][0].code, results[STATES][0].message)
     ]
@@ -275,12 +278,13 @@ def test_a_missing_input_is_reported_at_its_own_site():
     )
 
 
-def test_a_switch_that_cannot_be_read_does_not_skip_the_check():
+def test_a_switch_that_cannot_be_read_is_itself_refused():
+    # The snow values wait until it is known whether the run reads them.
     cfg = SUEWSConfig.from_dict(_sample_with_snow())
     cfg.sites[0].properties.snow.snow_albedo_min = 0.9
     cfg.model.physics.__dict__["snow_use"] = 2
-    with pytest.raises(ValueError, match="snowalbmin"):
-        cfg.validate_snow_parameters()
+    with pytest.raises(ValueError, match=r"snow_use.*got 2"):
+        cfg.validate_for_engine()
 
 
 def test_a_rule_that_crashes_is_a_refusal(monkeypatch):
@@ -328,7 +332,7 @@ _EXAMPLES = {
     "albedo_order": (
         {f"{_SNOW}.snow_albedo_min.value": 0.9},
         ORDER,
-        ["snowalbmin (0.9)", "snowalbmax (0.8)"],
+        ["snow_albedo_min (0.9)", "snow_albedo_max (0.8)"],
     ),
     "density_omitted": (
         {f"{_SNOW}.snow_density_max": REMOVE},
@@ -367,7 +371,7 @@ _EXAMPLES = {
             f"{_SNOW}.water_holding_capacity_max.value": 0.1,
         },
         ORDER,
-        ["crwmin (0.1)", "crwmax (0.1)"],
+        ["water_holding_capacity_min (0.1)", "water_holding_capacity_max (0.1)"],
     ),
     "range_ends": (
         {
@@ -394,7 +398,7 @@ _EXAMPLES = {
     "default_maximum_compared": (
         {f"{_SNOW}.snow_albedo_min.value": 1.0, f"{_SNOW}.snow_albedo_max": REMOVE},
         ORDER,
-        ["snowalbmin (1.0)", "snowalbmax (0.85)"],
+        ["snow_albedo_min (1.0)", "snow_albedo_max (0.85)"],
     ),
     "text_numbers_in_a_file": (
         {
@@ -402,12 +406,12 @@ _EXAMPLES = {
             f"{_SNOW}.water_holding_capacity_max.value": "9e-2",
         },
         ORDER,
-        ["crwmin (0.1)", "crwmax (0.09)"],
+        ["water_holding_capacity_min (0.1)", "water_holding_capacity_max (0.09)"],
     ),
     "emissivity_null": (
         {f"{_SNOW}.narp_emissivity_snow.value": None},
         ORDER,
-        ["narp_emissivity_snow", "None"],
+        ["narp_emissivity_snow", "needs a value"],
     ),
     "sentinel_without_area": (
         {f"{_STATE}.evetr.snowfrac.value": -999},
@@ -631,7 +635,7 @@ def test_snow_profile_missing_not_absorbed_by_scalar_errors(document):
         for i in report.errors
         if i.rule_id == "snow_parameter_order"
         and i.code == "field.needed_by_scheme"
-        and i.yaml_path == "sites[0].properties.snow"
+        and i.yaml_path.startswith("sites[0].properties.snow.tau_")
     ]
     assert len(profile_hits) == 1, report.errors
     assert len(scalar_hits) == 2, report.errors

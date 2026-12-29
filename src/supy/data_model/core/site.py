@@ -3008,6 +3008,7 @@ class ArchetypeProperties(DataModelBase):
     # STEBBS kernel (hardcoded to 'None'); removed as an explicit migration drop.
     value_uses: ClassVar[tuple[ValueUse, ...]] = (
         extreme_of_profile("profile_metabolism"),
+        extreme_of_profile("profile_metabolism", "highest"),
         # What arrives is reflected, taken up or let through.
         *(
             ValueUse(
@@ -3040,6 +3041,18 @@ class ArchetypeProperties(DataModelBase):
     )
     expects: ClassVar[tuple[Expect, ...]] = (
         *expected_profile("profile_metabolism"),
+        # A building without occupants has none of their heat; the default has.
+        *(
+            Expect(
+                f".profile_metabolism@highest.{day}",
+                "<=",
+                0.0,
+                when=read_when(lt(".occupants", 1.0)),
+                names=f".profile_metabolism.{day}",
+                check="occupants_metabolism",
+            )
+            for day in ("working_day", "holiday")
+        ),
         *(
             Expect(
                 f"@outer_capacity_share.{facet}",

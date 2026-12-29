@@ -881,6 +881,7 @@ BROKEN_BY_ADDRESS = {
         **STEBBS,
         SITE + "stebbs.profile_appliance.holiday": _hours(144, -0.5),
     },
+    "profile_metabolism@highest.holiday": {**STEBBS, ARCHETYPE + "occupants": 0},
     "profile_metabolism@lowest.holiday": {
         **STEBBS,
         ARCHETYPE + "profile_metabolism.holiday": _hours(144, -0.5),

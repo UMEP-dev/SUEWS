@@ -1248,6 +1248,24 @@ def _assert_export_block(report, index):
     } == {f"sites[{index}].initial_states.{field}" for field in (GRASS, POROSITY)}
 
 
+def _forced_report(tmp_path, data, state):
+    data["model"]["control"].update(
+        start_time="2012-01-02 01:05:00", end_time="2012-01-02 02:00:00"
+    )
+    path = tmp_path / "restart.yml"
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    return validate_config(path, forcing="on", checkpoint=state)
+
+
+def _config_errors(report):
+    return [
+        (i.rule_id, i.yaml_path)
+        for i in report.errors
+        if i.rule_id != "saved_state_values"
+    ]
+
+
+@pytest.mark.parametrize("forcing", ["off", "on"])
 @pytest.mark.parametrize("index", [0, 1])
 @pytest.mark.parametrize(
     ("missing", "rule"),
@@ -1257,7 +1275,9 @@ def _assert_export_block(report, index):
         ("ohm_coef", "ohm_coefficients_present"),
     ],
 )
-def test_export_error_keeps_saved_values(sample_state, index, missing, rule):
+def test_export_error_keeps_saved_values(
+    sample_state, tmp_path, index, missing, rule, forcing
+):
     data = _config(*([{}] * (index + 1)))
     props = data["sites"][0]["properties"]
     if missing == "lambda_c":
@@ -1266,13 +1286,25 @@ def test_export_error_keeps_saved_values(sample_state, index, missing, rule):
     else:
         del props["land_cover"]["paved"][missing]
     state = _state(sample_state, *([{}] * index), BOTH)
-    report = _report(data, state)
+    report = (
+        _forced_report(tmp_path, data, state)
+        if forcing == "on"
+        else _report(data, state)
+    )
     _assert_export_block(report, index)
-    assert any(i.rule_id == rule for i in report.errors)
+    field = missing if missing == "lambda_c" else f"land_cover.paved.{missing}"
+    assert _config_errors(report) == [(rule, f"sites[0].properties.{field}")]
 
 
-@pytest.mark.parametrize("field", ["soil_depth", "alb_max", "sfr"])
-def test_live_export_error_keeps_saved_values(sample_state, field):
+@pytest.mark.parametrize(
+    ("field", "rule"),
+    [
+        ("soil_depth", "soil_depth_capacity"),
+        ("alb_max", "pydantic_model"),
+        ("sfr", "land_cover"),
+    ],
+)
+def test_live_export_error_keeps_saved_values(sample_state, field, rule):
     sim = SUEWSSimulation.from_checkpoint(_config({}), _state(sample_state, BOTH))
     sim.update_forcing(FORCING)
     cover = sim.config.sites[0].properties.land_cover
@@ -1283,7 +1315,10 @@ def test_live_export_error_keeps_saved_values(sample_state, field):
     else:
         cover.paved.sfr.value = 0.8
     period = {"start_date": "2012-01-02 01:05:00", "end_date": "2012-01-02 02:00:00"}
-    _assert_export_block(sim.check_readiness(**period), 0)
+    report = sim.check_readiness(**period)
+    _assert_export_block(report, 0)
+    surface = "grass" if field == "alb_max" else "paved"
+    assert _config_errors(report) == [(rule, f"sites[0].{COVER}{surface}.{field}")]
     with pytest.raises(ValueError) as refusal:
         sim.config.validate_for_engine()
     with pytest.raises(ValueError) as run:
@@ -1318,24 +1353,28 @@ def test_member_fit_waits_for_export(sample_state):
     _assert_export_block(_report(data, state), 0)
 
 
-@pytest.mark.parametrize("live", [False, True])
-def test_export_error_without_a_catalogue_finding(sample_state, monkeypatch, live):
+@pytest.mark.parametrize("route", ["off", "on", "live"])
+def test_export_error_without_a_catalogue_finding(
+    sample_state, tmp_path, monkeypatch, route
+):
     def refuse_export(config):
         raise ValueError("cannot serialise the configuration")
 
     state = _state(sample_state, BOTH)
     data = _config({})
-    if live:
+    if route == "live":
         sim = SUEWSSimulation.from_checkpoint(data, state)
     monkeypatch.setattr("supy._run_rust._grid_config_jsons", refuse_export)
-    report = (
-        sim.check_readiness(
+    if route == "live":
+        report = sim.check_readiness(
             start_date="2012-01-02 01:05:00", end_date="2012-01-02 02:00:00"
         )
-        if live
-        else _report(data, state)
-    )
+    elif route == "on":
+        report = _forced_report(tmp_path, data, state)
+    else:
+        report = _report(data, state)
     _assert_export_block(report, 0)
+    assert _config_errors(report) == [("pydantic_model", None)]
     assert any("cannot serialise" in i.message for i in report.errors)
 
 

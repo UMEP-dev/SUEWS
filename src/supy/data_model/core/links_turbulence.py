@@ -52,10 +52,14 @@ ROUGHNESS_LENGTH_HEAT_LINKS = (
     ),
     *into(
         "stability",
-        link("z0v", outputs=o.RA, key="same pass"),
-        link("z0v", outputs=o.RA, key="after").under(timing=c.AFTER_UNSTABLE),
-        link("z0vSnow", outputs=o.RA_SNOW, key="same pass").under(c.SNOW_ON),
-        link("z0vSnow", outputs=o.RA_SNOW, key="after").under(
+        link("z0v", outputs=o.RA, affects=("RA_h",), key="same pass"),
+        link("z0v", outputs=o.RA, affects=("RA_h",), key="after").under(
+            timing=c.AFTER_UNSTABLE
+        ),
+        link("z0vSnow", outputs=o.RA_SNOW, affects=("ra_snow",), key="same pass").under(
+            c.SNOW_ON
+        ),
+        link("z0vSnow", outputs=o.RA_SNOW, affects=("ra_snow",), key="after").under(
             c.SNOW_ON, c.AFTER_UNSTABLE
         ),
     ),
@@ -158,6 +162,8 @@ ROUGHNESS_SUBLAYER_LINKS = (
     ).under(timing=c.PREV_RESTART),
 )
 
+DAILY_TEMPERATURES = ("Tmin_id, Tmax_id", "HDD_id(9), HDD_id(12)", "HDD_id(10)")
+
 ROUGHNESS_SUBLAYER_LEVEL_LINKS = (
     goes_into("anthropogenic_heat.l11", "Tair", outputs=NONE),
     goes_into("biogenic_co2", "Tair_local", outputs=o.RESPIRATION).under(
@@ -165,9 +171,15 @@ ROUGHNESS_SUBLAYER_LEVEL_LINKS = (
     ),
     *into(
         "daily_weather",
-        link("Tair", outputs=o.DAILY_TEMP, key="daily temp"),
-        link("Tair", outputs=o.HEATING, key="heating").under(c.MODELLED_EMISSIONS),
-        link("Tair", outputs=o.COOLING, key="cooling").under(c.J11_OR_UPDATED_L11),
+        link(
+            "Tair", outputs=o.DAILY_TEMP, affects=DAILY_TEMPERATURES, key="daily temp"
+        ),
+        link("Tair", outputs=o.HEATING, affects=("HDD_id(7:8)",), key="heating").under(
+            c.MODELLED_EMISSIONS
+        ),
+        link("Tair", outputs=o.COOLING, affects=("HDD_id(7:8)",), key="cooling").under(
+            c.J11_OR_UPDATED_L11
+        ),
     ),
     *into(
         "surface_conductance",

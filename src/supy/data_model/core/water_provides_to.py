@@ -220,7 +220,14 @@ def land_cover_entries(surface: str) -> dict[str, Entries]:
         albedo = only(f"DailyState.Alb{o.SURFACE[surface]}")
         entries.update(
             dict.fromkeys(
-                ("alb_min", "alb_max"), [goes_into("vegetation_state", outputs=albedo)]
+                ("alb_min", "alb_max"),
+                [
+                    goes_into(
+                        "vegetation_state",
+                        outputs=albedo,
+                        affects=(f"alb{o.SURFACE[surface]}_id",),
+                    )
+                ],
             )
         )
     if surface != "water":
@@ -326,13 +333,25 @@ def water_body_entries(*, printed: bool = False) -> Entries:
     One that is *printed* at each step has to be there even without open water.
     """
     present = read_when(_PRESENT)
+    balance = goes_into(
+        "surface_water",
+        when=present,
+        outputs=o.WATER_RUNOFF,
+        affects=(
+            "state_surf",
+            "state_surf(WaterSurf)",
+            "Saved surface wetness",
+            "Water-limited evaporation",
+            "surf_chang_per_tstep",
+        ),
+    )
     entries = [
-        goes_into("surface_water", when=present, outputs=o.WATER_RUNOFF),
+        balance,
         goes_into("snow", when=present, outputs=o.snow_cover("water")),
     ]
     if printed:
         return [
-            goes_into("surface_water", when=present, outputs=o.WATER_RUNOFF),
+            balance,
             goes_into("snow", when=present, outputs=NONE),
             goes_into("input.configuration", outputs=only("SUEWS.FlowCh")),
             demanded_for("input.configuration"),

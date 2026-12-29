@@ -68,11 +68,13 @@ def snapshot(graph: ActivationGraph) -> dict:
     for name, condition in graph.provisions.starting_outputs.items():
         record("starting outputs", name, condition)
     for edge in graph.provisions.edges:
+        onward = {} if edge.affects is None else {"affects": sorted(edge.affects)}
         if link := edge.transfer:
             record(
                 edge.target,
                 edge.declared,
                 edge.condition,
+                **onward,
                 step=link.step,
                 phase=link.at,
                 during=link.during,
@@ -84,6 +86,7 @@ def snapshot(graph: ActivationGraph) -> dict:
                 edge.target,
                 edge.kind + " " + edge.source,
                 edge.condition,
+                **onward,
                 outputs=scope,
             )
     return groups

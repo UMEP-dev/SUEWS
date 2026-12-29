@@ -52,6 +52,19 @@ NEGATIVE_INTERNAL_USE = read_when(
     lt("sites.*.properties.irrigation.internalwateruse_h", 0.0)
 )
 
+DAILY_RAIN = "HDD_id(11), daily rain"
+DAILY_MEANS = ("HDD_id(7:8)", "HDD_id(9), HDD_id(12)", "HDD_id(10)")
+OBSERVED_NET_FLUXES = (
+    "qn",
+    "qn_snowfree",
+    "qn_surf",
+    "qn_surf excluding buildings",
+    "qn_surf(BldgSurf)",
+    "qn_roof",
+    "qn_wall",
+    "qn_roof, qn_wall",
+)
+
 HEAT_CLOCK = "it_st, imin_st, DLS, dayofWeek_id_st (AHDorNorT, day type)"
 
 TRAFFIC_CLOCK = (
@@ -97,12 +110,12 @@ INPUT_FORCING_LINKS = (
     ),
     *into(
         "net_radiation",
-        link("qn1_obs", outputs=o.QN_FACETS, key="qn facets").under(
-            both(c.EHC_WITHOUT_SNOW, c.OBSERVED_QN)
-        ),
-        link("qn1_obs", outputs=o.QN_ALL, key="qn all").under(
-            both(c.SNOW_FREE_WITHOUT_EHC, c.OBSERVED_QN)
-        ),
+        link(
+            "qn1_obs", affects=OBSERVED_NET_FLUXES, outputs=o.QN_FACETS, key="qn facets"
+        ).under(both(c.EHC_WITHOUT_SNOW, c.OBSERVED_QN)),
+        link(
+            "qn1_obs", affects=OBSERVED_NET_FLUXES, outputs=o.QN_ALL, key="qn all"
+        ).under(both(c.SNOW_FREE_WITHOUT_EHC, c.OBSERVED_QN)),
         link("l_down", outputs=o.LDOWN).under(OBSERVED_LONGWAVE),
         link("f_cloud", outputs=o.LDOWN).under(OBSERVED_CLOUD),
         link("Temp_C, ea_hPa", outputs=o.LDOWN).under(
@@ -187,8 +200,8 @@ INPUT_FORCING_LINKS = (
     ),
     *into(
         "daily_weather",
-        link("Precip", outputs=o.RAIN),
-        link("avkdn", outputs=o.DAYLIGHT).under(
+        link("Precip", outputs=o.RAIN, affects=(DAILY_RAIN, "HDD_id(9), HDD_id(12)")),
+        link("avkdn", outputs=o.DAYLIGHT, affects=()).under(
             timing=Timing(during="shortwave above 10 W/m2")
         ),
     ),
@@ -240,9 +253,9 @@ INPUT_FORCING_LINKS = (
     *into(
         "snow",
         link(OBSERVED_SNOW, outputs=NONE).under(c.OBSERVED_QN, c.FIRST),
-        link("Temp_C for snow albedo ageing", outputs=o.SNOW_ALBEDO).under(
-            timing=Timing(during="existing snowpack")
-        ),
+        link(
+            "Temp_C for snow albedo ageing", outputs=o.SNOW_ALBEDO, affects=("SnowAlb",)
+        ).under(timing=Timing(during="existing snowpack")),
         link("Temp_C, Precip", outputs=o.SNOW_BUDGET),
         link("Latent heats of vaporisation and sublimation", outputs=o.SNOW_MELT),
         link(
@@ -323,6 +336,14 @@ SEASONAL_GROUND = both(
 )
 DELIVERY_DAY = "eligible irrigation day opens in season"
 
+DAYLIGHT_SAVING_PROFILES = (
+    "Profile time and day type",
+    METABOLIC_CLOCK,
+    TRAFFIC_CLOCK,
+    HEAT_CLOCK,
+    DELIVERY_TIME,
+)
+
 LOCAL_TIME_LINKS = (
     goes_into("drainage", "nsh_real", outputs=o.DRAINAGE).under(c.LAND_DRAINS, c.DRAIN),
     goes_into("surface_water", "nsh_real", outputs=o.RATE_BALANCE),
@@ -369,16 +390,18 @@ LOCAL_TIME_LINKS = (
     goes_into("anthropogenic_heat.l11_updated", HEAT_CLOCK, outputs=NONE),
     *into(
         "daily_weather",
-        link("nsh_real", outputs=o.DAYLIGHT),
-        link("dt_since_start, elapsed_sec_of_day", outputs=o.DEGREE_DAYS).under(
-            timing=c.CLOSE
-        ),
-        link("dayofWeek_day", outputs=o.HEATING, key="heating").under(
-            c.MODELLED_EMISSIONS
-        ),
-        link("dayofWeek_day", outputs=o.COOLING, key="cooling").under(
-            c.J11_OR_UPDATED_L11
-        ),
+        link("nsh_real", outputs=o.DAYLIGHT, affects=()),
+        link(
+            "dt_since_start, elapsed_sec_of_day",
+            outputs=o.DEGREE_DAYS,
+            affects=DAILY_MEANS,
+        ).under(timing=c.CLOSE),
+        link(
+            "dayofWeek_day", outputs=o.HEATING, affects=("HDD_id(7:8)",), key="heating"
+        ).under(c.MODELLED_EMISSIONS),
+        link(
+            "dayofWeek_day", outputs=o.COOLING, affects=("HDD_id(7:8)",), key="cooling"
+        ).under(c.J11_OR_UPDATED_L11),
     ),
     goes_into("leaf_area.growth", "id_day (day of the year)", outputs=o.GROWTH).under(
         timing=c.CLOSE
@@ -412,7 +435,6 @@ LOCAL_TIME_LINKS = (
     ),
 )
 
-DAILY_RAIN = "HDD_id(11), daily rain"
 
 DAILY_WEATHER_LINKS = (
     *into(

@@ -96,6 +96,24 @@ def test_height(ask):
     assert ask("value", "bldgh", "--next")["possible_routes"]
 
 
+def test_value_outputs_and_choice_are_separate(ask):
+    answer = ask("value", "frontal_area_index")
+    (roughness,) = [r for r in answer["direct"] if r["process"] == "roughness"]
+    assert roughness["outputs"] != "unknown"
+    choices = answer["also decides whether other uses take place"]
+    assert any(e["target"] == "roughness" for e in choices)
+
+
+def test_albedo_cannot_supply_porosity(ask):
+    graph = compile_activation_graph()
+    field = "sites.*.initial_states.grass.alb_id"
+    route, _ = find_route(graph, field, "roughness", max_links=1)
+    assert route is None
+    answer = ask("value", "grass.alb_id", "--next")
+    assert any(r["quantity"] == ["albGrass_id"] for r in answer["direct"])
+    assert all(r["process"] != "roughness" for r in answer["possible_routes"])
+
+
 def test_daily_leaf_area(ask):
     writer = ask("output", "DailyState.LAI_Grass")["writers"][0]
     assert writer["source"] == "leaf_area"
@@ -147,6 +165,11 @@ def test_graph_export_and_diff(ask, tmp_path):
     ask("export", str(path))
     assert ask("diff", str(path)) == {"changes": {}}
     saved = json.loads(path.read_text(encoding="utf-8"))
+    vegetation = saved["vegetation_state"]
+    for row in vegetation.values():
+        if row.get("affects") == ["albGrass_id"]:
+            del row["affects"]
+            break
     group = saved["biogenic_co2"]
     name = next(n for n in group if n.startswith("anthropogenic_co2>"))
     group[name].update(step=1, phase="first pass", outputs=[])
@@ -158,7 +181,13 @@ def test_graph_export_and_diff(ask, tmp_path):
     read["when"] *= 2
     path.write_text(json.dumps(saved), encoding="utf-8")
     changes = ask("diff", str(path))["changes"]
-    assert list(changes) == ["biogenic_co2", "leaf_area", "obsolete"]
+    assert list(changes) == [
+        "biogenic_co2",
+        "leaf_area",
+        "obsolete",
+        "vegetation_state",
+    ]
+    assert "affects" in changes["vegetation_state"][0]
     assert changes["obsolete"] == ["gone old"]
     assert changes["leaf_area"] == ["new runs"]
     details = " ".join(changes["biogenic_co2"])

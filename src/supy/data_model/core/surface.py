@@ -453,7 +453,7 @@ def building_radiation_provides_to() -> dict[str, list[dict]]:
 
 
 def ohm_provides_to(
-    *also: dict, any_area: tuple[str, ...] = ("dyohm", "stebbs")
+    *also: dict, any_area: tuple[str, ...] = ("dyohm", "stebbs"), outputs=o.OHM
 ) -> list[dict]:
     """Return the entry of an OHM coefficient or threshold of a surface.
 
@@ -468,7 +468,7 @@ def ohm_provides_to(
                 [is_in(STORAGE_HEAT, "ohm", "dyohm_building"), gt(".sfr", 0.0), *also],
                 [is_in(STORAGE_HEAT, *any_area), *also],
             ),
-            outputs=o.OHM,
+            outputs=outputs,
         )
     ]
 
@@ -1035,7 +1035,7 @@ class SurfaceProperties(DataModelBase):
         default_factory=OHM_Coefficient_season_wetness,
         json_schema_extra={
             "read_when": read_when(is_in(STORAGE_HEAT, *OHM_STORAGE_HEAT)),
-            "provides_to": ohm_provides_to(),
+            "provides_to": ohm_provides_to(outputs=only("DailyState.{field}")),
         },
     )
     soil_depth: Optional[FlexibleRefValue(float)] = Field(

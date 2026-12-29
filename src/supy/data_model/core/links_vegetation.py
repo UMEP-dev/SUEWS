@@ -7,6 +7,18 @@ from .links_shared import both, into, link
 from .provides_to import AFTER_THE_PASSES, NONE, Timing, goes_into
 from .read_when import gt, is_in, lt, read_when
 
+
+DECID_CAP = "Deciduous storage capacity"
+
+
+def leaf_changes(tile):
+    """Only deciduous leaves also change storage and porosity."""
+    albedo = f"alb{tile}_id"
+    if tile == "DecTr":
+        return albedo, DECID_CAP, "porosity_id"
+    return (albedo,)
+
+
 DECIDUOUS_ALBEDO = both(c.DECIDUOUS, c.ALBEDO_UPDATED)
 EVERGREEN_ALBEDO = both(c.EVERGREEN, c.ALBEDO_UPDATED)
 GRASS_ALBEDO = both(c.GRASS, c.ALBEDO_UPDATED)
@@ -34,7 +46,6 @@ MODELLED_MOMENTUM_ROUGHNESS = c.scheme(
     "roughness_length_momentum", "variable macdonald lambdap_dependent"
 )
 
-DECID_CAP = "Deciduous storage capacity"
 TREE_LAI = "LAI_id of evergreen and deciduous trees"
 UNSTABLE_CLOSE = "day close, QH times z_l positive"
 UNSTABLE_INTERVAL = "between daily updates, QH times z_l positive"
@@ -85,21 +96,16 @@ LEAF_AREA_LINKS = (
     ),
     *into(
         "vegetation_state",
-        link("DecTr LAI before update", outputs=o.DECID_LEAF).under(
-            timing=c.PREV_CLOSE_LAI
-        ),
-        link("DecTr LAI after update", outputs=o.DECID_LEAF).under(timing=c.CLOSE_LAI),
-        link("EveTr LAI before update", outputs=o.EVERGREEN_ALB).under(
-            timing=c.PREV_CLOSE_LAI
-        ),
-        link("EveTr LAI after update", outputs=o.EVERGREEN_ALB).under(
-            timing=c.CLOSE_LAI
-        ),
-        link("Grass LAI before update", outputs=o.DAILY_GRASS_ALBEDO).under(
-            timing=c.PREV_CLOSE_LAI
-        ),
-        link("Grass LAI after update", outputs=o.DAILY_GRASS_ALBEDO).under(
-            timing=c.CLOSE_LAI
+        *(
+            link(
+                f"{tile} LAI {when} update", outputs=scope, affects=leaf_changes(tile)
+            ).under(timing=timing)
+            for tile, scope in (
+                ("DecTr", o.DECID_LEAF),
+                ("EveTr", o.EVERGREEN_ALB),
+                ("Grass", o.DAILY_GRASS_ALBEDO),
+            )
+            for when, timing in (("before", c.PREV_CLOSE_LAI), ("after", c.CLOSE_LAI))
         ),
     ),
 )

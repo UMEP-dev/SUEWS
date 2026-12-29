@@ -114,6 +114,7 @@ def test_direct_and_calculated_routes():
     assert set(signature(goes_into).parameters) == {
         "process",
         "quantities",
+        "affects",
         "when",
         "outputs",
         "step",
@@ -193,6 +194,51 @@ def test_starting_albedo_changes_only_its_own_daily_albedo_directly():
             if edge.target == "vegetation_state"
         ]
         assert receipt.outputs == (f"output.DailyState.Alb{tile}",)
+        routes = [r for r in graph.output_routes(source, max_links=1) if r.possible]
+        assert routes
+        assert all(f"alb{tile}_id" in r.path[-1].transfer.quantities for r in routes)
+
+
+def test_onward_filter_applies_at_the_next_process_too():
+    graph = compile_activation_graph()
+    routes = [
+        r
+        for r in graph.output_routes("leaf_area", max_links=2)
+        if len(r.timing) == 2 and r.path[0].target == "vegetation_state"
+    ]
+    assert any(r.process == "roughness" for r in routes)
+    for route in routes:
+        if route.process == "roughness":
+            assert route.path[0].transfer.quantities[0].startswith("DecTr ")
+    assert not any(
+        r.path[0].transfer.quantities == ("kup, lup",)
+        for r in graph.output_routes("net_radiation.spartacus", max_links=2)
+        if len(r.timing) == 2
+    )
+
+
+def test_unknown_onward_quantity_lists_available_names():
+    graph = compile_activation_graph()
+    processes = dict(PROCESSES)
+    leaves = processes["leaf_area"]
+    feeds = tuple(
+        replace(link, affects=("wrong",))
+        if link.process == "vegetation_state"
+        else link
+        for link in leaves.feeds
+    )
+    processes["leaf_area"] = replace(leaves, feeds=feeds)
+    with pytest.raises(ReadConditionError, match="wrong.*porosity_id"):
+        compile_provisions(graph, processes)
+
+
+def test_ohm_coefficient_names_its_own_column():
+    graph = compile_activation_graph()
+    for tile in ("paved", "bldgs"):
+        for name in ("a1", "a2", "a3"):
+            path = f"sites.*.properties.land_cover.{tile}.ohm_coef.summer_dry.{name}"
+            edges = graph.provides_to(path)
+            assert any(e.outputs == (f"output.DailyState.{name}",) for e in edges)
 
 
 def test_materials_reach_their_own_temperature_even_with_a_shared_layer_class():

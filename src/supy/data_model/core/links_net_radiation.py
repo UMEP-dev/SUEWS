@@ -99,16 +99,26 @@ NET_RADIATION_LINKS = (
 
 BULK_ALBEDO_LINKS = ()
 
+FACET_KEY = "surface qn facets"
+TILES = (
+    "qn_surf",
+    "qn_surf excluding buildings",
+    "qn_surf(BldgSurf)",
+    "qn_roof",
+    "qn_wall",
+    "qn_roof, qn_wall",
+)
+
 NET_RADIATION_NARP_LINKS = (
     *into(
         "net_radiation",
-        link("qn_snowfree, qn_snow", outputs=o.SNOW_NET),
-        link("qn", outputs=o.QN).under(c.NO_SPARTACUS),
-        link("kup, lup", outputs=o.OUTGOING).under(c.NO_SPARTACUS),
-        link("qn_surf", outputs=o.SURFACE_QN_FACETS, key="surface qn facets").under(
-            SLAB_EHC
-        ),
-        link("qn_surf", outputs=o.SURFACE_QN, key="surface qn").under(
+        link("qn_snowfree, qn_snow", outputs=o.SNOW_NET, affects=("qn_snowfree",)),
+        link("qn", outputs=o.QN, affects=("qn",)).under(c.NO_SPARTACUS),
+        link("kup, lup", outputs=o.OUTGOING, affects=()).under(c.NO_SPARTACUS),
+        link(
+            "qn_surf", affects=TILES, outputs=o.SURFACE_QN_FACETS, key=FACET_KEY
+        ).under(SLAB_EHC),
+        link("qn_surf", affects=TILES, outputs=o.SURFACE_QN, key="surface qn").under(
             both(c.NO_EHC, c.NO_SPARTACUS)
         ),
     ),
@@ -125,13 +135,19 @@ NET_RADIATION_NARP_LINKS = (
 NET_RADIATION_SPARTACUS_LINKS = (
     *into(
         "net_radiation",
-        link("qn", outputs=o.NET_FLUX, key="net flux").under(c.SNOW_OFF),
-        link("qn", outputs=o.QN, key="qn").under(c.SNOW_ON),
-        link("kup, lup", outputs=o.OUTGOING),
-        link(QN_TILES, outputs=o.SURFACE_QN_FACETS, key="surface qn facets").under(
+        link(
+            "qn", outputs=o.NET_FLUX, affects=("qn", "qn_snowfree"), key="net flux"
+        ).under(c.SNOW_OFF),
+        link("qn", outputs=o.QN, affects=("qn", "qn_snowfree"), key="qn").under(
+            c.SNOW_ON
+        ),
+        link("kup, lup", outputs=o.OUTGOING, affects=()),
+        link(QN_TILES, affects=TILES, outputs=o.SURFACE_QN_FACETS, key=FACET_KEY).under(
             c.EHC
         ),
-        link(QN_TILES, outputs=o.SURFACE_QN, key="surface qn").under(c.NO_EHC),
+        link(QN_TILES, affects=TILES, outputs=o.SURFACE_QN, key="surface qn").under(
+            c.NO_EHC
+        ),
     ),
     goes_into("stebbs", FACET_RADIATION, outputs=o.STEBBS_RADIATION).under(
         c.SPARTACUS_BUILDINGS, c.FACETS

@@ -89,6 +89,7 @@ from .profile import (
 from .building_envelope import BuildingEnvelope
 from .timezone_enum import TimezoneOffset
 from . import links_outputs as o
+from .links_vegetation import leaf_changes
 from .provides_to import NONE, demanded_for, goes_into, nothing, only, replacing
 from .read_when import (
     EHC_SURFACE_COUPLING,
@@ -1338,7 +1339,7 @@ def _leaf_area_limits(surface):
     vegetation = o.DECID_LEAF if surface == "dectr" else only(f"DailyState.Alb{tile}")
     limits = [
         goes_into("leaf_area.growth", outputs=NONE),
-        goes_into("vegetation_state", outputs=vegetation),
+        goes_into("vegetation_state", outputs=vegetation, affects=leaf_changes(tile)),
     ]
     return Field(
         default_factory=LAIParams,
@@ -1582,7 +1583,11 @@ class DectrProperties(VegetatedSurfaceProperties):
             "unit": "1",
             "display_name": "Deciduous Minimum Porosity",
             "provides_to": [
-                goes_into("vegetation_state", outputs=only("DailyState.Porosity"))
+                goes_into(
+                    "vegetation_state",
+                    outputs=only("DailyState.Porosity"),
+                    affects=("porosity_id",),
+                )
             ],
         },
     )  # porosity_min_deciduous cannot be less than 0.1 and greater than 0.9
@@ -1595,7 +1600,11 @@ class DectrProperties(VegetatedSurfaceProperties):
             "unit": "1",
             "display_name": "Deciduous Maximum Porosity",
             "provides_to": [
-                goes_into("vegetation_state", outputs=only("DailyState.Porosity"))
+                goes_into(
+                    "vegetation_state",
+                    outputs=only("DailyState.Porosity"),
+                    affects=("porosity_id",),
+                )
             ],
         },
     )  # porosity_max_deciduous cannot be less than 0.1 and greater than 0.9
@@ -1606,7 +1615,11 @@ class DectrProperties(VegetatedSurfaceProperties):
             "unit": "kg m-2",
             "display_name": "Deciduous Maximum Capacity",
             "provides_to": [
-                goes_into("vegetation_state", outputs=only("DailyState.DecidCap"))
+                goes_into(
+                    "vegetation_state",
+                    outputs=only("DailyState.DecidCap"),
+                    affects=("Deciduous storage capacity",),
+                )
             ],
         },
     )
@@ -1617,7 +1630,11 @@ class DectrProperties(VegetatedSurfaceProperties):
             "unit": "kg m-2",
             "display_name": "Deciduous Minimum Capacity",
             "provides_to": [
-                goes_into("vegetation_state", outputs=only("DailyState.DecidCap"))
+                goes_into(
+                    "vegetation_state",
+                    outputs=only("DailyState.DecidCap"),
+                    affects=("Deciduous storage capacity",),
+                )
             ],
         },
     )
@@ -1934,7 +1951,9 @@ class SnowParams(DataModelBase):
         json_schema_extra={
             "unit": "mm",
             "display_name": "Precipitation Threshold for Albedo Reset",
-            "provides_to": [goes_into("snow", outputs=o.SNOW_ALBEDO)],
+            "provides_to": [
+                goes_into("snow", outputs=o.SNOW_ALBEDO, affects=("SnowAlb",))
+            ],
         },
         ge=0.0,
     )
@@ -1944,7 +1963,9 @@ class SnowParams(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Maximum Snow Albedo",
-            "provides_to": [goes_into("snow", outputs=o.SNOW_ALBEDO)],
+            "provides_to": [
+                goes_into("snow", outputs=o.SNOW_ALBEDO, affects=("SnowAlb",))
+            ],
         },
     )
     snow_albedo_min: FlexibleRefValue(float) = Field(
@@ -1953,7 +1974,9 @@ class SnowParams(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Minimum Snow Albedo",
-            "provides_to": [goes_into("snow", outputs=o.SNOW_ALBEDO)],
+            "provides_to": [
+                goes_into("snow", outputs=o.SNOW_ALBEDO, affects=("SnowAlb",))
+            ],
         },
     )
     snow_density_min: Optional[FlexibleRefValue(float)] = Field(
@@ -2044,7 +2067,9 @@ class SnowParams(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Snow Albedo Ageing Time (Cold)",
-            "provides_to": [goes_into("snow", outputs=o.SNOW_ALBEDO)],
+            "provides_to": [
+                goes_into("snow", outputs=o.SNOW_ALBEDO, affects=("SnowAlb",))
+            ],
         },
     )
     tau_melting_snow: FlexibleRefValue(float) = Field(
@@ -2053,7 +2078,9 @@ class SnowParams(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Snow Albedo Ageing Time (Melting)",
-            "provides_to": [goes_into("snow", outputs=o.SNOW_ALBEDO)],
+            "provides_to": [
+                goes_into("snow", outputs=o.SNOW_ALBEDO, affects=("SnowAlb",))
+            ],
         },
     )
     tau_refreezing_snow: FlexibleRefValue(float) = Field(
@@ -2543,7 +2570,9 @@ class LandCover(DataModelBase):
                     nothing(_NO_SOIL_IN_OHM), goes_into("storage_heat.ohm")
                 ),
                 "ohm_threshold_summer_winter": ohm_provides_to(any_area=("dyohm",)),
-                "ohm_coef": ohm_provides_to(any_area=("dyohm",)),
+                "ohm_coef": ohm_provides_to(
+                    any_area=("dyohm",), outputs=only("DailyState.{field}")
+                ),
                 **building_radiation_provides_to(),
                 **land_cover_entries("bldgs"),
             },

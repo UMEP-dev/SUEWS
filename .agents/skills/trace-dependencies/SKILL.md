@@ -40,12 +40,12 @@ leaves `>` alone. Use the pair to see all transfers or copy the exact
 declaration key from a process input to select one.
 
 Read the direct recipients first. A value enters a calculation, a choice
-controls it and a demand marks a value required where it is not used.
-It gives no evidence of a physical effect. The shipped read condition and the one
+can also enable other uses there. Read its role separately from value outputs.
+A demand alone shows no physical use. The shipped read condition and the one
 derived from recipients (including demands) can differ. A missing active
 use leaves the effect unknown. Check the code even if both conditions agree.
 
-Outputs belong to the process. Its inputs need not change every output.
+`affects` limits onward quantities. Omission allows all, an empty list stops here.
 `--next` adds one transfer. Beyond the first process every route is only
 possible. Check its quantity, delay in steps, pass and run-time gate.
 A field can name checked outputs with outputs=only(...) or NONE. Without
@@ -78,7 +78,7 @@ from snow through SnowAlb alone says nothing about density.
 
 Export the clean graph to a new file outside the source tree, then diff
 that file against the working graph. Read new, gone and changed entries
-by process, including step, phase, run-time gates and output scope.
+by process, including affects, step, phase, run-time gates and output scope.
 The comparison uses the current schema to test condition equivalence.
 It compares declarations. Use drift separately for source changes.
 

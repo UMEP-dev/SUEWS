@@ -35,9 +35,9 @@ def cover(test, threshold, *surfaces):
 SMALLEST_POSITIVE = nextafter(0.0, 1.0)
 
 
-def link(quantity, *, outputs, key=""):
+def link(quantity, *, outputs, key="", affects=None):
     """Leave the common receiver to into()."""
-    return goes_into("", quantity, outputs=outputs, key=key)
+    return goes_into("", quantity, outputs=outputs, key=key, affects=affects)
 
 
 def into(receiver, *links):

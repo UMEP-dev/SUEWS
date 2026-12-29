@@ -370,6 +370,10 @@ EVAPORATION_LINKS = (
 )
 SOIL_BEFORE = "Soil water before lateral exchange"
 
+LIMITED_EVAP = "Water-limited evaporation"
+LATENT_HEAT = ("qe_surf", "QE", "qe")
+FACET_LATENT_HEAT = ("qe_roof, qe_wall", *LATENT_HEAT)
+
 SURFACE_WATER_LINKS = (
     goes_into("surface_water", c.WATER_WETNESS, outputs=o.PREV_WATER).under(
         c.OPEN_WATER_WITHOUT_SNOW, c.PREV
@@ -395,13 +399,13 @@ SURFACE_WATER_LINKS = (
         link("Saved surface wetness", outputs=o.EVAP_RS, key="evap rs").under(
             SNOW_FREE_ORDINARY_BALANCE, c.PREV
         ),
-        link("Water-limited evaporation", outputs=o.EVAP_DEBUG, key="evap debug").under(
-            SNOW_FREE_ORDINARY_BALANCE
-        ),
+        link(
+            LIMITED_EVAP, affects=LATENT_HEAT, outputs=o.EVAP_DEBUG, key="evap debug"
+        ).under(SNOW_FREE_ORDINARY_BALANCE),
         link("Saved surface wetness", outputs=o.EVAP_STRESS, key="evap stress").under(
             c.SNOW_SCHEME_LAND, c.PREV_EXPOSED
         ),
-        link("Water-limited evaporation", outputs=o.EVAP, key="evap").under(
+        link(LIMITED_EVAP, affects=LATENT_HEAT, outputs=o.EVAP, key="evap").under(
             c.SNOW_SCHEME_LAND, c.NO_SNOW
         ),
     ),
@@ -496,9 +500,13 @@ SURFACE_WATER_FACETS_LINKS = (
     *into(
         "evaporation",
         link("state_roof", outputs=o.ROOF_EVAP).under(c.BUILDINGS, c.PREV),
-        link("Limited ev_roof", outputs=o.ROOF_EVAP).under(c.BUILDINGS),
+        link("Limited ev_roof", affects=FACET_LATENT_HEAT, outputs=o.ROOF_EVAP).under(
+            c.BUILDINGS
+        ),
         link("state_wall", outputs=o.WALL_EVAP).under(c.BUILDINGS, c.PREV),
-        link("Limited ev_wall", outputs=o.WALL_EVAP).under(c.BUILDINGS),
+        link("Limited ev_wall", affects=FACET_LATENT_HEAT, outputs=o.WALL_EVAP).under(
+            c.BUILDINGS
+        ),
         link(FACET_STORE, outputs=o.BLDG_EVAP).under(
             c.BUILDINGS, Timing(step=1, during="wetness selects branch")
         ),

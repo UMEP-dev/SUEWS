@@ -95,6 +95,7 @@ class Edge:
     ``feeds``   the result of a process goes into the target.
 
     ``condition`` is where this holds, ``declared`` where it is written.
+    ``affects`` restricts the quantities the target can pass on.
     ``transfer_condition`` is the gate on a link before adding either process run condition.
     """
 
@@ -107,6 +108,7 @@ class Edge:
     outputs: tuple[str, ...] = ()
     narrowed: bool = False
     transfer_condition: Condition = ALWAYS
+    affects: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -134,7 +136,7 @@ class Route:
     """Outputs at one receipt, with all conditions and run-time gates along the path.
 
     After the first process a route is only possible. A receipt identifies
-    affected outputs but cannot tell which outgoing quantities change.
+    affected outputs. Its last edge may also restrict onward quantities.
     """
 
     process: str
@@ -340,11 +342,27 @@ def output_routes(
         route = query.pop()
         if not route or difference(route.condition, NEVER, allowed) is None:
             continue
-        yield route
+        # A choice may enable other inputs under a different condition.
+        # Keep those onward paths, but report direct outputs from the value.
+        if not (
+            route.path
+            and route.path[-1].kind == "choice"
+            and any(
+                e.kind == "value" and e.target == route.process
+                for e in graph.provisions.by_source[route.path[-1].source]
+            )
+        ):
+            yield route
         if not query.expand(route, max_links):
             continue
         for edge in graph.provisions.by_source.get(route.process, ()):
             link = edge.transfer
+            if link and route.path:
+                affects = route.path[-1].affects
+                if affects is not None and not any(
+                    q in affects for q in link.quantities
+                ):
+                    continue
             if link and (time := receipt_time(route.delay_steps, route.phase, link)):
                 step, phase = time
                 query.push(
@@ -417,7 +435,7 @@ class _Declaration:
         return _Declaration(kept, self.owner_path, self.where) if kept else None
 
 
-_ENTRY_KEYS = {"process", "kind", "when", "outputs"}
+_ENTRY_KEYS = {"process", "kind", "when", "outputs", "affects"}
 
 
 def _declaration(raw: Any, owner_path: str, where: str) -> _Declaration:
@@ -445,6 +463,14 @@ def _declaration(raw: Any, owner_path: str, where: str) -> _Declaration:
             or entry["kind"] not in {"value", "demand"}
         ):
             raise ReadConditionError(f"{where}: malformed entry {entry!r}")
+        elif "affects" in entry and (
+            entry["kind"] != "value"
+            or not isinstance(entry["affects"], list)
+            or not all(isinstance(q, str) and q.strip() for q in entry["affects"])
+        ):
+            raise ReadConditionError(
+                f"{where}: expected quantity names on a value entry"
+            )
         elif "outputs" in entry and (
             entry["kind"] != "value"
             or not isinstance(entry["outputs"], list)
@@ -847,12 +873,16 @@ class _Compiler:
         condition: Condition,
         declared: str,
         patterns=None,
+        affects=None,
     ) -> None:
         """Add an edge; the same one found in another way widens its condition."""
         known = self.found.get((source, target, kind))
         if known is not None:
             condition = _or((*known.condition, *condition))
             declared = known.declared
+        if patterns:
+            field_name = source.partition("@")[0].rsplit(".", 1)[-1]
+            patterns = [p.replace("{field}", field_name) for p in patterns]
         outputs = (
             _expand_outputs(self.processes[target], patterns)
             if patterns is not None
@@ -866,6 +896,7 @@ class _Compiler:
             declared,
             outputs=outputs,
             narrowed=patterns is not None,
+            affects=tuple(affects) if affects is not None else None,
         )
 
     # --- the entries of the fields
@@ -916,6 +947,7 @@ class _Compiler:
                 entry["kind"],
                 frozenset(map(frozenset, condition)),
                 tuple(entry["outputs"]) if "outputs" in entry else None,
+                tuple(entry["affects"]) if "affects" in entry else None,
             )
             for entry, condition in self.entries(declaration)
         }
@@ -999,7 +1031,13 @@ class _Compiler:
                 continue
             process, declared = entry["process"], declaration.where
             self.add(
-                path, process, entry["kind"], condition, declared, entry.get("outputs")
+                path,
+                process,
+                entry["kind"],
+                condition,
+                declared,
+                entry.get("outputs"),
+                entry.get("affects"),
             )
             self.choices(condition, process, declared)
 
@@ -1066,6 +1104,7 @@ class _Compiler:
                     condition,
                     declared,
                     entry.get("outputs"),
+                    entry.get("affects"),
                 )
                 self.choices(condition, entry["process"], declared)
         for address, consumers in taken.items():
@@ -1120,6 +1159,7 @@ class _Compiler:
                         link,
                         outputs,
                         transfer_condition=gate,
+                        affects=link.affects,
                     )
                 )
 
@@ -1160,6 +1200,18 @@ def compile_provisions(
     compiler.uses()
     compiler.fields()
     compiler.feeds()
+    for edge in (*compiler.found.values(), *compiler.transfers):
+        if edge.affects is None:
+            continue
+        available = {
+            q for link in processes[edge.target].feeds for q in link.quantities
+        }
+        unknown = set(edge.affects) - available
+        if unknown:
+            raise ReadConditionError(
+                f"{edge.declared}: {edge.target} does not pass on {sorted(unknown)}, "
+                f"choose from {sorted(available)}"
+            )
     starting_outputs = {
         address: compiler.condition(p.starting_when, "", {}, p.name)
         for p in processes.values()

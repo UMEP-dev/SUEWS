@@ -99,6 +99,8 @@ def edge_info(edge: Edge) -> dict:
         "when": when(edge.condition),
         "declared": edge.declared,
     }
+    if edge.affects is not None:
+        info["affects"] = edge.affects
     if edge.kind == "value" and edge.target in PROCESSES:
         info["outputs"] = edge.outputs if edge.narrowed else "unknown"
     if link := edge.transfer:
@@ -118,8 +120,11 @@ def receipt(route: Route) -> dict:
         "process": route.process,
         "quantity": route.path[-1].transfer.quantities
         if route.possible
+        else route.path[-1].affects
+        if route.path and route.path[-1].affects is not None
         else "within process unknown",
         "when": when(route.condition),
+        **({"role": "choice"} if any(e.kind == "choice" for e in route.path) else {}),
         "via": [e.target for e in route.path if not e.transfer],
         "transfers": [
             dict(edge_info(e), arrival_step=t[0])
@@ -149,9 +154,9 @@ def process(graph: ActivationGraph, name: str | None) -> dict:
         "title": p.title,
         "runs": when(graph.provisions.runs[name]),
         "at": p.at,
-        "scope": "Upper bound. Inputs are not traced to individual quantities inside a process.",
+        "scope": "Upper bound. Only inputs with affects restrict onward quantities.",
         "outputs": p.outputs,
-        "quantity": "unknown within this process, see incoming receipts and onward links",
+        "quantity": "see affects on incoming receipts and quantity on onward links",
         "onward": [edge_info(e) for e in graph.provides_to(name) if e.transfer],
         "inputs": inputs,
     }
@@ -355,16 +360,24 @@ def value(
     read = graph.condition(path)
     edges = graph.provides_to(path)
     taken = uses(graph, path)
+    values = {e.target for e in edges if e.kind == "value"}
+    choices = [e for e in edges if e.kind == "choice" and e.target in values]
     result = {
         "value": path,
         "read_when": when(read),
         "has to be given": when(graph.nodes[path].authored_condition),
         "uses_when": when(taken) if taken else "unknown",
-        "takes": [edge_info(e) for e in edges if e.kind != "demand"],
+        "takes": [
+            edge_info(e) for e in edges if e.kind != "demand" and e not in choices
+        ],
         "demands": [edge_info(e) for e in edges if e.kind == "demand"],
     }
+    if choices:
+        result["also decides whether other uses take place"] = [
+            edge_info(e) for e in choices
+        ]
     result["scope"] = (
-        "By the declarations. Only compatible routes shown. Inside a process the quantity is unknown."
+        "By the declarations. Only compatible routes shown. Without affects, all onward quantities remain possible."
     )
     if path in graph.provisions.unused:
         result["unused_reason"] = graph.provisions.unused[path]

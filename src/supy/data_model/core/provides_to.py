@@ -119,6 +119,14 @@ o.DAILY_TEMP uses the default time, the same pass. In core/links_outputs.py
 DAILY_TEMP selects Tmin, Tmax, Tmean and Tmean_5d from the receiver's
 DailyState columns. A field can use the same scope, for example
 goes_into("input.configuration", outputs=only("SUEWS.FlowCh")).
+An output column for a land cover with zero area does not count as changed.
+Use only("DailyState.{field}") to insert the field name in an output pattern.
+
+On a field, calculation or transfer, affects=("porosity_id",) names the
+quantities the receiver can change and pass on. Only links carrying one of
+these quantities continue the route. Omit affects to allow all, or use ()
+to stop at this process.
+
 Omit outputs when the affected columns are unknown.
 
 In dev-ref/process-links.json look up
@@ -259,6 +267,7 @@ class Transfer:
     at: str
     during: str | None
     key: str
+    affects: tuple[str, ...] | None = None
     _qualified: bool = field(default=False, repr=False, compare=False)
 
     def under(self, condition=None, timing=Timing()) -> Transfer:
@@ -281,6 +290,7 @@ class Transfer:
                 *self.quantities,
                 outputs=self.outputs,
                 key=self.key,
+                affects=self.affects,
                 when=condition,
                 step=timing.step,
                 at=timing.at,
@@ -304,8 +314,14 @@ def goes_into(
     at: str = SAME_PASS,
     during: str | None = None,
     key: str = "",
+    affects: tuple[str, ...] | None = None,
 ) -> dict[str, Any] | Transfer:
     """Declare a field use or a transfer with explicit receiver output scope."""
+    if affects is not None and (
+        not isinstance(affects, tuple)
+        or not all(isinstance(q, str) and q.strip() for q in affects)
+    ):
+        raise ValueError("affects needs a tuple of quantity names")
     if len(quantities) == 1 and isinstance(quantities[0], Mapping) and when is None:
         when, quantities = quantities[0], ()
     if quantities:
@@ -328,10 +344,13 @@ def goes_into(
             at,
             during,
             key,
+            affects,
         )
     if step or at != SAME_PASS or during or key:
         raise ValueError("a process link needs a quantity")
     entry: dict[str, Any] = {"process": process, "kind": "value"}
+    if affects is not None:
+        entry["affects"] = list(affects)
     if outputs is not None:
         if not isinstance(outputs, OutputScope):
             raise ValueError("use outputs=only(...), NONE or UNNARROWED")

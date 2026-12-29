@@ -37,6 +37,7 @@ from .type import (
     unusable_layers_left_out,
 )
 from . import links_outputs as o
+from .links_vegetation import leaf_changes
 from .provides_to import NONE, demanded_for, goes_into, nothing, only
 from .read_when import (
     EHC_SURFACE_COUPLING,
@@ -866,6 +867,7 @@ def _leaf_area_provides_to(surface="grass") -> list[dict]:
         goes_into("leaf_area.growth", outputs=NONE),
         goes_into(
             "vegetation_state",
+            affects=leaf_changes(o.SURFACE[surface]),
             outputs=o.DECID_LEAF
             if surface == "dectr"
             else only(f"DailyState.Alb{o.SURFACE[surface]}"),
@@ -909,7 +911,11 @@ def _starting_albedo(tile):
             ".alb_id",
             at="src/suews_bridge/src/sim.rs:apply_and_validate_checkpoint",
             provides_to=(
-                goes_into("vegetation_state", outputs=only(f"DailyState.Alb{tile}")),
+                goes_into(
+                    "vegetation_state",
+                    outputs=only(f"DailyState.Alb{tile}"),
+                    affects=(f"alb{tile}_id",),
+                ),
             ),
         ),
     )
@@ -1221,7 +1227,11 @@ class InitialStateDectr(InitialStateVeg):
             "unit": "1",
             "display_name": "Initial Porosity",
             "provides_to": [
-                goes_into("vegetation_state", outputs=only("DailyState.Porosity")),
+                goes_into(
+                    "vegetation_state",
+                    outputs=only("DailyState.Porosity"),
+                    affects=("porosity_id",),
+                ),
                 goes_into(
                     "roughness",
                     when=read_when(
@@ -1243,7 +1253,11 @@ class InitialStateDectr(InitialStateVeg):
             "unit": "kg m-2",
             "display_name": "Initial Deciduous Capacity",
             "provides_to": [
-                goes_into("vegetation_state", outputs=only("DailyState.DecidCap"))
+                goes_into(
+                    "vegetation_state",
+                    outputs=only("DailyState.DecidCap"),
+                    affects=("Deciduous storage capacity",),
+                )
             ],
         },
         default=0.3,
@@ -1471,7 +1485,11 @@ class HDD_ID(DataModelBase):
             "unit": "d",
             "display_name": "Days Since Rain (Accumulator)",
             "provides_to": [
-                goes_into("daily_weather", outputs=only("DailyState.DaysSinceRain")),
+                goes_into(
+                    "daily_weather",
+                    outputs=only("DailyState.DaysSinceRain"),
+                    affects=("HDD_id(9), HDD_id(12)",),
+                ),
                 demanded_for("input.configuration"),
             ],
             "internal_only": True,
@@ -1874,7 +1892,9 @@ class InitialStates(DataModelBase):
             "unit": "1",
             "display_name": "Snow Albedo",
             "required_when": read_when(is_in(SNOW_USE, "enabled")),
-            "provides_to": [goes_into("snow", outputs=o.SNOW_ALBEDO)],
+            "provides_to": [
+                goes_into("snow", outputs=o.SNOW_ALBEDO, affects=("SnowAlb",))
+            ],
         },
         default=0.5,
         ge=0,

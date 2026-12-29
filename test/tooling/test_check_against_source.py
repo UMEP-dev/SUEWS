@@ -88,11 +88,11 @@ def test_wrong_declaration(fault):
         assert not answer["routines"]
 
 
-@pytest.mark.parametrize("fault", ["edit", "delete", "move"])
+@pytest.mark.parametrize("fault", ["edit", "delete", "move", "loss"])
 def test_statement_drift(tmp_path, fault, carbon_link):
     key = carbon_link.declared
     entry = evidence(ROOT)[key]
-    anchor = entry["read_at"][0]
+    anchor = entry["written_at" if fault == "loss" else "read_at"][0]
     path, statement = anchor["path"], anchor["statement"]
     source = (ROOT / path).read_text(encoding="utf-8")
     assert statement in source
@@ -104,7 +104,9 @@ def test_statement_drift(tmp_path, fault, carbon_link):
     copied.write_text(source, encoding="utf-8")
     assert not drift([path], tmp_path)["statements"]
     replacement = statement + " + 1" if fault == "edit" else ""
-    changed = source.replace(statement, replacement)
+    changed = source.replace(statement, replacement, 1 if fault == "loss" else -1)
+    if fault == "loss":
+        assert anchor["times"] == 2 and statement in changed
     if fault == "move":
         changed += f"\nSUBROUTINE elsewhere\n{statement}\nEND SUBROUTINE elsewhere\n"
     copied.write_text(changed, encoding="utf-8")

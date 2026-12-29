@@ -36,6 +36,7 @@ from .read_when import (
     read_when,
 )
 from . import links_outputs as o
+from .links_forcing import DAYLIGHT_SAVING_PROFILES
 from .provides_to import demanded_for, goes_into, only
 from .profile import (
     CANONICAL_HOURLY_PROFILE_PATHS,
@@ -1243,7 +1244,7 @@ _TRAFFIC = [
     ),
 ]
 _DAYLIGHT_SAVING = [
-    goes_into("local_time"),
+    goes_into("local_time", affects=DAYLIGHT_SAVING_PROFILES),
     goes_into(
         "output_files",
         when=read_when(is_in("model.control.output.timestamp_reference", "daylight")),
@@ -1511,6 +1512,7 @@ class AnthropogenicHeat(
                     "daily_weather",
                     when=read_when(is_in(EMISSIONS, *emissions_heat(2, 3, 5, 6))),
                     outputs=o.COOLING,
+                    affects=("HDD_id(7:8)",),
                 ),
                 goes_into("anthropogenic_heat.l11_updated"),
                 demanded_for("input.configuration"),
@@ -1533,7 +1535,12 @@ class AnthropogenicHeat(
             ),
             "read_when": always(),
             "provides_to": [
-                goes_into("daily_weather", when=_HEAT_MODELLED, outputs=o.HEATING),
+                goes_into(
+                    "daily_weather",
+                    when=_HEAT_MODELLED,
+                    outputs=o.HEATING,
+                    affects=("HDD_id(7:8)",),
+                ),
                 goes_into("anthropogenic_heat.l11"),
                 goes_into("anthropogenic_heat.l11_updated"),
                 demanded_for("input.configuration"),

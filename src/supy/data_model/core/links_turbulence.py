@@ -1,24 +1,21 @@
 """Turbulence process links and outputs."""
 
+from math import nextafter
+
 from . import links_outputs as o, links_shared as c
 from .links_shared import both, either, into, link
-from .provides_to import NONE, START_OF_A_RUN, UNNARROWED, goes_into
-from .read_when import lt
+from .provides_to import NONE, START_OF_A_RUN, UNNARROWED, Timing, goes_into, only
+from .read_when import f32, lt
 
-ADAPTIVE_HEAT_ROUGHNESS = c.scheme("roughness_length_heat", "adaptive")
-BELOW_FULL_VEGETATION = c.cover(
-    lt, c.nextafter(c.f32(0.999), 1.0), "evetr", "dectr", "grass"
-)
-FRICTION_DEPENDENT_HEAT_ROUGHNESS = c.scheme("roughness_length_heat", "kawai kanda")
 FRICTION_VELOCITY_USED = either(
-    both(ADAPTIVE_HEAT_ROUGHNESS, BELOW_FULL_VEGETATION),
-    FRICTION_DEPENDENT_HEAT_ROUGHNESS,
+    both(
+        c.scheme("roughness_length_heat", "adaptive"),
+        c.cover(lt, nextafter(f32(0.999), 1.0), "evetr", "dectr", "grass"),
+    ),
+    c.scheme("roughness_length_heat", "kawai kanda"),
 )
 TWO_METRE_LEVEL = c.scheme("roughness_sublayer_level", "basic")
 HALF_BUILDING_LEVEL = c.scheme("roughness_sublayer_level", "detailed")
-
-RSL_AIR = "z_array, dataout_line_u_rsl, dataout_line_t_rsl"
-
 RSL_TEMP = "z_array, dataout_line_t_rsl"
 
 ROUGHNESS_LINKS = (
@@ -29,18 +26,14 @@ ROUGHNESS_LINKS = (
     ),
     *into(
         "roughness_sublayer",
-        link("z0m, zdm", outputs=o.CANOPY_AIR, key="canopy air").under(
-            c.STEBBS_STANDARD_OR_VARIABLE_PROFILE, c.AFTER_OPEN
-        ),
-        link("z0m, zdm", outputs=o.RSL_HEIGHT, key="rsl height").under(
+        link("z0m, zdm", outputs=o.RSL_HEIGHT).under(
             c.STANDARD_OR_VARIABLE_PROFILE, c.AFTER_OPEN
         ),
-        link("Zh, FAI, PAI", outputs=o.CANOPY_AIR, key="canopy air").under(
-            c.STEBBS_CANOPY, c.AFTER_CANOPY
+        link("Zh", outputs=only("RSL.zH_RSL")).under(
+            c.STANDARD_OR_VARIABLE_PROFILE, c.AFTER_OPEN
         ),
-        link("Zh, FAI, PAI", outputs=o.RSL, key="rsl").under(
-            c.CANOPY_POSSIBLE, c.AFTER_CANOPY
-        ),
+        link("FAI, PAI", outputs=only("RSL.FAI", "RSL.PAI")).under(timing=c.AFTER),
+        link("Zh, FAI, PAI", outputs=o.RSL).under(c.CANOPY_POSSIBLE, c.AFTER_CANOPY),
     ),
     *into(
         "stability",
@@ -49,25 +42,13 @@ ROUGHNESS_LINKS = (
             timing=c.AFTER_UNSTABLE
         ),
     ),
-    *into(
-        "beers",
-        link("FAI", outputs=o.ROOF_RADIATION, key="roof radiation").under(
-            c.STEBBS_WITHOUT_SPARTACUS, c.AFTER
-        ),
-        link("FAI", outputs=o.BEERS_VIEW, key="beers view").under(c.BUILDINGS, c.AFTER),
-    ),
-    goes_into("stebbs", "z0m", at=START_OF_A_RUN, outputs=UNNARROWED),
+    goes_into("beers", "FAI", outputs=o.BEERS_VIEW).under(c.BUILDINGS, c.AFTER),
+    goes_into("stebbs", "z0m", at=START_OF_A_RUN, outputs=o.WINDS),
 )
 
 ROUGHNESS_LENGTH_HEAT_LINKS = (
-    *into(
-        "roughness_sublayer",
-        link("z0v", outputs=o.CANOPY_TEMP, key="canopy temp").under(
-            c.STEBBS_STANDARD_OR_VARIABLE_PROFILE, c.AFTER_OPEN
-        ),
-        link("z0v", outputs=o.AIR_HEAT_PROFILE, key="air heat profile").under(
-            c.STANDARD_OR_VARIABLE_PROFILE, c.AFTER_OPEN
-        ),
+    goes_into("roughness_sublayer", "z0v", outputs=o.AIR_HEAT_PROFILE).under(
+        c.STANDARD_OR_VARIABLE_PROFILE, c.AFTER_OPEN
     ),
     *into(
         "stability",
@@ -91,9 +72,11 @@ STABILITY_LINKS = (
     *into(
         "storage_heat.ehc.implicit",
         link("RA_h", outputs=NONE, key="first pass").under(
-            timing=c.PREV_FIRST_RESISTANCE
+            timing=Timing(c.FIRST_PASS, step=1, during="positive resistance")
         ),
-        link("RA_h", outputs=NONE, key="next pass").under(timing=c.NEXT_RESISTANCE),
+        link("RA_h", outputs=NONE, key="next pass").under(
+            timing=Timing(c.NEXT_PASS, during="positive resistance")
+        ),
     ),
     *into(
         "evaporation",
@@ -127,12 +110,11 @@ STABILITY_LINKS = (
     ),
     *into(
         "roughness_sublayer",
-        link("L_mod", outputs=o.CANOPY_AIR, key="canopy air").under(c.STEBBS, c.AFTER),
-        link("L_mod", outputs=o.RSL, key="rsl").under(timing=c.AFTER),
-        link("RA_h", outputs=o.CANOPY_TEMP, key="canopy temp").under(
-            c.STEBBS_STANDARD_OR_VARIABLE_PROFILE, c.AFTER_OPEN
+        link("L_mod", outputs=o.PROFILE_STABILITY, key="profile").under(timing=c.AFTER),
+        link("L_mod", outputs=o.CANOPY_STABILITY, key="canopy").under(
+            c.CANOPY_POSSIBLE, c.AFTER_CANOPY
         ),
-        link("RA_h", outputs=o.AIR_HEAT_PROFILE, key="air heat profile").under(
+        link("RA_h", outputs=o.AIR_HEAT_PROFILE).under(
             c.STANDARD_OR_VARIABLE_PROFILE, c.AFTER_OPEN
         ),
     ),
@@ -141,12 +123,12 @@ STABILITY_LINKS = (
 
 ROUGHNESS_SUBLAYER_LINKS = (
     goes_into("net_radiation.spartacus", RSL_TEMP, outputs=o.LW).under(
-        c.CANOPY_LONGWAVE_EXCHANGE, c.PREV_PROFILE
+        c.CANOPY_LONGWAVE_EXCHANGE, Timing(step=1, during="valid interpolated profile")
     ),
     *into(
         "storage_heat.ohm.dynamic",
         link("U_hbh", outputs=o.OHM_BUILDING).under(c.DYNAMIC_BUILDING_OHM, c.PREV),
-        link("T_half_bldg_C", outputs=o.OHM_OFFSET).under(
+        link("T_half_bldg_C", outputs=only("DailyState.a3_bldg")).under(
             c.DYNAMIC_BUILDING_OHM, c.PREV_RENEW
         ),
         link("T2_C", outputs=NONE).under(c.DYOHM_GROUND, c.PREV_RENEW),
@@ -170,10 +152,11 @@ ROUGHNESS_SUBLAYER_LINKS = (
             both(c.CO2_ENABLED, HALF_BUILDING_LEVEL), c.AFTER
         ),
     ),
-    goes_into("stebbs", RSL_AIR, outputs=UNNARROWED).under(timing=c.PREV_RESTART),
+    goes_into("stebbs", "U10_ms, T2_C", outputs=o.OUTDOOR).under(timing=c.PREV_RESTART),
+    goes_into(
+        "stebbs", "z_array, dataout_line_u_rsl, dataout_line_t_rsl", outputs=o.PROFILE
+    ).under(timing=c.PREV_RESTART),
 )
-
-LOCAL_TAIR = "Tair_local for the second conductance call"
 
 ROUGHNESS_SUBLAYER_LEVEL_LINKS = (
     goes_into("anthropogenic_heat.l11", "Tair", outputs=NONE),
@@ -196,6 +179,8 @@ ROUGHNESS_SUBLAYER_LEVEL_LINKS = (
         link("Tair", outputs=o.TEMP_RESPONSE, key="unstable").under(
             timing=c.AFTER_UNSTABLE
         ),
-        link(LOCAL_TAIR, outputs=NONE).under(c.PROFILE_VEGETATION_CO2, c.AFTER),
+        link("Tair_local for the second conductance call", outputs=NONE).under(
+            c.PROFILE_VEGETATION_CO2, c.AFTER
+        ),
     ),
 )

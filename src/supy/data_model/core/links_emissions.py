@@ -2,10 +2,9 @@
 
 from . import links_outputs as o, links_shared as c
 from .links_shared import both, either, into, link
-from .provides_to import AFTER_THE_PASSES, FIRST_PASS, NONE, goes_into
+from .provides_to import AFTER_THE_PASSES, FIRST_PASS, NONE, goes_into, only
 from .read_when import gt, read_when
 
-OHM_INCLUDES_ANTHROPOGENIC_HEAT = c.scheme("ohm_inc_qf", "include")
 QF_HEAT = "QF_SAHP_base, QF_SAHP_heating"
 QF_HEAT_COOL = QF_HEAT + ", QF_SAHP_cooling"
 _HEAT = "sites.*.properties.anthropogenic_emissions.heat"
@@ -17,6 +16,7 @@ POPULATED_DAY = either(
         for day in ("holiday", "working_day")
     )
 )
+
 ANTHROPOGENIC_HEAT_LINKS = (
     *into(
         "energy_balance",
@@ -30,7 +30,7 @@ ANTHROPOGENIC_HEAT_LINKS = (
     ),
     goes_into("lumps", "qf", at=FIRST_PASS, outputs=o.LUMPS),
     goes_into("storage_heat.ohm", "qf", outputs=o.QN_TREND).under(
-        both(OHM_INCLUDES_ANTHROPOGENIC_HEAT, c.STATIC_GROUND_OHM)
+        both(c.scheme("ohm_inc_qf", "include"), c.STATIC_GROUND_OHM)
     ),
     *into(
         "evaporation",
@@ -111,5 +111,7 @@ ANTHROPOGENIC_HEAT_DETAILED_LINKS = (
 )
 
 ANTHROPOGENIC_CO2_LINKS = (
-    goes_into("biogenic_co2", "Fc_anthro", at=AFTER_THE_PASSES, outputs=o.FC),
+    goes_into(
+        "biogenic_co2", "Fc_anthro", at=AFTER_THE_PASSES, outputs=only("SUEWS.Fc")
+    ),
 )

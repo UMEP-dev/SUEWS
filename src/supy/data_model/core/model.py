@@ -25,21 +25,11 @@ from ..._env import _user_warning_stacklevel
 from ...constants import SEC_PER_DAY
 from ..output.contract import PROVISIONAL_OUTPUT_GROUPS
 from . import (
-    links_emissions as links_emissions,
-    links_energy_balance as links_energy_balance,
     links_forcing,
-    links_net_radiation as links_net_radiation,
     links_outputs,
-    links_snow as links_snow,
-    links_stebbs as links_stebbs,
-    links_storage_heat as links_storage_heat,
-    links_turbulence as links_turbulence,
-    links_vegetation as links_vegetation,
-    links_water as links_water,
 )
 from .field_names import bridge_columns, folded_bridge_columns
 from .physics_emissions import (
-    _HEAT_STARTS as _HEAT_STARTS,
     EMISSIONS_PROCESSES,
     EmissionsMethod,
 )
@@ -103,14 +93,11 @@ from .provides_to import (
     demanded_for,
     goes_into,
     nothing,
-    owns as owns,
     starts,
 )
 from .read_when import (
     EHC_SURFACE_COUPLING,
-    NET_RADIATION as NET_RADIATION,
     SNOW_USE,
-    SPARTACUS_NET_RADIATION as SPARTACUS_NET_RADIATION,
     STEBBS_ENABLED as STEBBS_ENABLED,
     STORAGE_HEAT,
     always,

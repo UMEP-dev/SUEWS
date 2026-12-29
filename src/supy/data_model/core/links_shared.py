@@ -98,18 +98,22 @@ SURFACE_EMISSION_OR_SPARTACUS = scheme(
     "ldown_surface ldown_cloud_surface ldown_air_surface ldown_ss_observed ldown_ss_cloud ldown_ss_air",
 )
 DYOHM_SNOW = both(DYOHM_GROUND, SNOW_ON, SURFACE_EMISSION_OR_SPARTACUS)
-AIR_ABSORBS_LONGWAVE = read_when(gt("sites.*.properties.spartacus.air_ext_lw", 0.0))
+
 SPARTACUS_BUILDINGS = cover(gt, 1e-12, "bldgs")
 TREE_CANOPY = cover(gt, 1e-12, "evetr", "dectr")
 CANOPY_LONGWAVE_EXCHANGE = either(
-    both(AIR_ABSORBS_LONGWAVE, SPARTACUS_BUILDINGS), TREE_CANOPY
+    both(
+        read_when(gt("sites.*.properties.spartacus.air_ext_lw", 0.0)),
+        SPARTACUS_BUILDINGS,
+    ),
+    TREE_CANOPY,
 )
 HIGH_BUILDING_AREA = cover(gt, 1e-08, "bldgs")
 SPARTACUS_BUILDING_HEAT = both(HIGH_BUILDING_AREA, SPARTACUS)
-INITIALISE_EHC_PROFILE = read_when(
-    is_in("model.physics.control_ehc_initial_profile", True)
+
+INITIAL_FACET_PROFILE = both(
+    read_when(is_in("model.physics.control_ehc_initial_profile", True)), SPARTACUS
 )
-INITIAL_FACET_PROFILE = both(INITIALISE_EHC_PROFILE, SPARTACUS)
 SHUTTLEWORTH = read_when(is_in("model.physics.evapmethod", 2))
 WATER_BODY = cover(gt, 0.0, "water")
 WET_OPEN_WATER_SCHEME = both(SPARTACUS, SNOW_OFF, SHUTTLEWORTH, WATER_BODY)
@@ -128,28 +132,30 @@ _VEG = ("evetr", "dectr", "grass")
 RESPIRING_VEGETATION = both(
     cover(gt, f32(0.01), *_VEG), either(*(cover(gt, f32(0.005), s) for s in _VEG))
 )
-FACET_BALANCE = both(EHC, SPARTACUS, SNOW_OFF)
+
 BUILDINGS = cover(gt, 0.0, "bldgs")
-BUILDING_FACET_WATER = both(FACET_BALANCE, BUILDINGS)
-STEBBS = read_when(is_in("model.physics.stebbs.enabled", True))
-CANOPY_PROFILE = scheme("roughness_sublayer", "hf08")
-VARIABLE_PROFILE = scheme("roughness_sublayer", "variable")
-BUILDINGS_BELOW_CANOPY_LIMIT = cover(lt, f32(0.68), "bldgs")
-CANOPY_COVER_ABOVE_MINIMUM = cover(gt, f32(0.1), "bldgs", "evetr", "dectr")
+BUILDING_FACET_WATER = both(EHC, SPARTACUS, SNOW_OFF, BUILDINGS)
 CANOPY_POSSIBLE = either(
-    CANOPY_PROFILE,
-    both(VARIABLE_PROFILE, BUILDINGS_BELOW_CANOPY_LIMIT, CANOPY_COVER_ABOVE_MINIMUM),
+    scheme("roughness_sublayer", "hf08"),
+    both(
+        scheme("roughness_sublayer", "variable"),
+        cover(lt, f32(0.68), "bldgs"),
+        cover(gt, f32(0.1), "bldgs", "evetr", "dectr"),
+    ),
 )
-STEBBS_CANOPY = both(STEBBS, CANOPY_POSSIBLE)
+
 STANDARD_OR_VARIABLE_PROFILE = scheme("roughness_sublayer", "most variable")
-STEBBS_STANDARD_OR_VARIABLE_PROFILE = both(STANDARD_OR_VARIABLE_PROFILE, STEBBS)
+
 LIGHT_MODELS = ("rect", "bellucco_local", "bellucco_general")
-CARBON_MODELS = (*LIGHT_MODELS, "conductance")
+
 HEAT_OPTIONS = ("l11", "j11", "l11_updated")
 
 
 def emissions(
-    heat, models=CARBON_MODELS, options=HEAT_OPTIONS, details=("", "_detailed")
+    heat,
+    models=(*LIGHT_MODELS, "conductance"),
+    options=HEAT_OPTIONS,
+    details=("", "_detailed"),
 ):
     """Heat-only options plus each permitted biogenic and heat pairing."""
     pairs = [
@@ -164,16 +170,17 @@ PROFILE_LEVEL = scheme("roughness_sublayer_level", "basic detailed")
 IMPERVIOUS_LAND = either(PAVED, BUILDINGS)
 LAND = either(PERVIOUS_LAND, IMPERVIOUS_LAND)
 SNOW_SCHEME_LAND = both(SNOW_ON, LAND)
-WATER_ABOVE_FLOOD_THRESHOLD = cover(gt, f32(1e-7), "water")
-RUNOFF_TO_WATER = read_when(gt("sites.*.properties.runofftowater", 0.0))
-WATER_RECEIVES = both(WATER_ABOVE_FLOOD_THRESHOLD, RUNOFF_TO_WATER)
-ORDINARY_BUILDING_BALANCE = either(NO_EHC, NO_SPARTACUS)
-ORDINARY_BUILDINGS = both(BUILDINGS, ORDINARY_BUILDING_BALANCE)
+WATER_RECEIVES = both(
+    cover(gt, f32(1e-07), "water"),
+    read_when(gt("sites.*.properties.runofftowater", 0.0)),
+)
+
+ORDINARY_BUILDINGS = both(BUILDINGS, either(NO_EHC, NO_SPARTACUS))
 ORDINARY_IMPERVIOUS = either(PAVED, ORDINARY_BUILDINGS)
 ORDINARY_LAND = either(PERVIOUS_LAND, ORDINARY_IMPERVIOUS)
 SNOW_FREE_LAND = both(SNOW_OFF, ORDINARY_LAND)
 OBSERVED_WU = scheme("water_use", "observed")
-STEBBS_WITHOUT_SPARTACUS = both(BUILDINGS, STEBBS, NO_SPARTACUS)
+
 SNOW_PERVIOUS = both(SNOW_ON, PERVIOUS_LAND)
 OPEN_WATER_WITHOUT_SNOW = both(SNOW_OFF, WATER_BODY)
 PERVIOUS_AREA = cover(gt, 0.0, "evetr", "dectr", "grass", "bsoil")
@@ -250,7 +257,7 @@ CAPACITY = {
     s: read_when(gt(cover_path(s, "soil_store_capacity"), 0.0)) for s in LAND_COVERS
 }
 SOIL = {s: both(AREA[s], CAPACITY[s]) for s in LAND_COVERS}
-NO_GRASS = cover(lt, SMALLEST_POSITIVE, "grass")
+
 PERVIOUS_SOIL = either(*(SOIL[s] for s in PERVIOUS))
 MIXED_PERMEABILITY = both(PERVIOUS_LAND, IMPERVIOUS_LAND)
 LAND_DIVERSION = both(WATER_RECEIVES, LAND)
@@ -258,117 +265,73 @@ MODELLED_SOIL_MOISTURE = scheme("soil_moisture", "modelled")
 MODELLED_PERVIOUS_MOISTURE = both(MODELLED_SOIL_MOISTURE, PERVIOUS_LAND)
 VEGETATION_WATERING_DAY = both(WATERING_DAY, VEGETATION)
 CONDUCTANCE_CO2 = emissions((), models=("conductance",))
-CO2_AT_PROFILE_LEVEL = both(CONDUCTANCE_CO2, PROFILE_LEVEL)
-PROFILE_VEGETATION_CO2 = both(CO2_AT_PROFILE_LEVEL, VEGETATION)
+
+PROFILE_VEGETATION_CO2 = both(CONDUCTANCE_CO2, PROFILE_LEVEL, VEGETATION)
 WATER_COLUMN = both(SPARTACUS, WATER_BODY)
 AFTER = Timing(AFTER_THE_PASSES)
 AFTER_CANOPY = Timing(AFTER_THE_PASSES, during="canopy height and plant area permit")
 AFTER_CLOSE = Timing(AFTER_THE_PASSES, during="day close")
-AFTER_CLOSE_UNSTABLE = Timing(
-    AFTER_THE_PASSES, during="day close, QH times z_l positive"
-)
+
 AFTER_LIGHT_UNSTABLE = Timing(
     AFTER_THE_PASSES, during="daylight, QH times z_l positive"
 )
 AFTER_OPEN = Timing(AFTER_THE_PASSES, during="outside canopy branch")
 AFTER_UNSTABLE = Timing(AFTER_THE_PASSES, during="QH times z_l positive")
 BALANCE = Timing(SAME_PASS, during="ordinary balance outside SnowCalc")
-CLEARING = Timing(SAME_PASS, during="scheduled clearing hour above snow limit")
+
 CLOSE = Timing(SAME_PASS, during="day close")
-CLOSE_DRY = Timing(SAME_PASS, during="day close and rain permits watering")
+
 CLOSE_LAI = Timing(SAME_PASS, during="day close with changing LAI")
 CLOSE_SNOW = Timing(SAME_PASS, during="day close and local snow for snow diagnostics")
-CLOSE_STORED = Timing(SAME_PASS, during="day close with sufficient stored water")
-CLOSE_TREE = Timing(SAME_PASS, during="day close with wet deciduous cover")
-CLOSE_WET_TREE = Timing(SAME_PASS, during="day close and wet exposed deciduous cover")
-COVER = Timing(SAME_PASS, during="local snow cover")
-DEFICIT = Timing(SAME_PASS, during="drainage exceeds local deficit")
-DELIVERY = Timing(SAME_PASS, during="delivery day opens")
 DRAIN = Timing(SAME_PASS, during="enough water to drain")
-DRY_EXPOSED = Timing(SAME_PASS, during="dry or Shuttleworth on exposed surface")
+
 DRY_OR_WET = Timing(SAME_PASS, during="dry surface or wet Shuttleworth branch")
 EXPOSED = Timing(SAME_PASS, during="exposed surface")
 FACETS = Timing(SAME_PASS, during="active roof or wall layers")
-FAILED_PROFILE = Timing(SAME_PASS, during="failed profile interpolation")
+
 FIRST = Timing(FIRST_PASS)
-FIRST_CLOSE = Timing(FIRST_PASS, during="day close")
-FIRST_EXPOSED = Timing(FIRST_PASS, during="exposed surface")
-FIRST_WET = Timing(FIRST_PASS, during="wet surface above 0.001 mm")
-FIRST_WET_EXPOSED = Timing(FIRST_PASS, during="wet exposed surface above 0.001 mm")
-FULL_WATER = Timing(SAME_PASS, during="water above storage limit")
-HISTORY = Timing(SAME_PASS, during="history initialised on pass 16")
 INDOOR = Timing(SAME_PASS, during="valid indoor flux")
 LIGHT = Timing(SAME_PASS, during="daylight")
 LIGHT_MODEL = Timing(SAME_PASS, during="daylight and calculated split")
-LIGHT_OBS = Timing(SAME_PASS, during="daylight and valid forcing split")
-MELT = Timing(SAME_PASS, during="melting at non-negative air temperature")
-MIXED_LAYER = Timing(
-    SAME_PASS, during="mixed depth above 0.01 m and positive psychrometric constant"
-)
 NEXT = Timing(NEXT_PASS)
-NEXT_EXPOSED = Timing(NEXT_PASS, during="exposed surface")
+
 NEXT_FACETS = Timing(NEXT_PASS, during="active roof or wall layers")
 NEXT_MIXED_LAYER = Timing(
     NEXT_PASS, during="mixed depth above 0.01 m and positive psychrometric constant"
 )
-NEXT_NO_OVERRIDE = Timing(NEXT_PASS, during="no stability history override")
-NEXT_PASS_LIMIT = Timing(NEXT_PASS, during="after pass 16 outside verification")
-NEXT_RESISTANCE = Timing(NEXT_PASS, during="positive resistance")
 NEXT_SNOW_DIAG = Timing(NEXT_PASS, during="local snow for snow diagnostics")
-NEXT_WET = Timing(NEXT_PASS, during="wet surface above 0.001 mm")
-NEXT_WET_EXPOSED = Timing(NEXT_PASS, during="wet exposed surface above 0.001 mm")
-NO_OVERRIDE = Timing(SAME_PASS, during="no stability history override")
 NO_SNOW = Timing(SAME_PASS, during="land outside SnowCalc")
-NO_SNOW_DRAIN = Timing(
-    SAME_PASS, during="land outside SnowCalc with enough water to drain"
-)
+
 OVERFLOW = Timing(SAME_PASS, during="soil overflow")
-PACK = Timing(SAME_PASS, during="existing snowpack")
+
 PIPE = Timing(SAME_PASS, during="excess pipe flow")
 PREV = Timing(SAME_PASS, step=1)
 PREV_AFTER_BETWEEN = Timing(AFTER_THE_PASSES, step=1, during="between daily updates")
-PREV_AFTER_BETWEEN_UNSTABLE = Timing(
-    AFTER_THE_PASSES, step=1, during="between daily updates, QH times z_l positive"
-)
+
 PREV_AFTER_UNSTABLE = Timing(AFTER_THE_PASSES, step=1, during="QH times z_l positive")
 PREV_BALANCE = Timing(SAME_PASS, step=1, during="ordinary balance outside SnowCalc")
 PREV_BEFORE = Timing(BEFORE_THE_PASSES, step=1)
 PREV_BETWEEN = Timing(SAME_PASS, step=1, during="between daily updates")
-PREV_BETWEEN_DRY = Timing(
-    SAME_PASS, step=1, during="between updates and rain permits watering"
-)
+
 PREV_BETWEEN_SNOW = Timing(
     SAME_PASS, step=1, during="between updates and local snow for snow diagnostics"
 )
-PREV_BETWEEN_STORED = Timing(
-    SAME_PASS, step=1, during="between updates with sufficient stored water"
-)
-PREV_BETWEEN_TREE = Timing(
-    SAME_PASS, step=1, during="between updates with wet deciduous cover"
-)
-PREV_BETWEEN_WET_TREE = Timing(
-    SAME_PASS, step=1, during="between updates and wet exposed deciduous cover"
-)
 PREV_CLOSE_LAI = Timing(SAME_PASS, step=1, during="day close with changing LAI")
-PREV_COVER = Timing(SAME_PASS, step=1, during="local snow cover")
-PREV_DELIVERY_GAP = Timing(SAME_PASS, step=1, during="between delivery day openings")
 PREV_ENTER_SNOW = Timing(SAME_PASS, step=1, during="transition into SnowCalc")
 PREV_EXPOSED = Timing(SAME_PASS, step=1, during="exposed surface")
 PREV_FIRST = Timing(FIRST_PASS, step=1)
-PREV_FIRST_BETWEEN = Timing(FIRST_PASS, step=1, during="between daily updates")
+
 PREV_FIRST_FACETS = Timing(FIRST_PASS, step=1, during="active roof or wall layers")
 PREV_FIRST_MIXED_LAYER = Timing(
     FIRST_PASS,
     step=1,
     during="mixed depth above 0.01 m and positive psychrometric constant",
 )
-PREV_FIRST_RESISTANCE = Timing(FIRST_PASS, step=1, during="positive resistance")
+
 PREV_FIRST_SNOW_DIAG = Timing(
     FIRST_PASS, step=1, during="local snow for snow diagnostics"
 )
 PREV_LATER = Timing(LATER_PASSES, step=1)
-PREV_LEAVE_SNOW = Timing(SAME_PASS, step=1, during="transition out of SnowCalc")
-PREV_OVERFLOW = Timing(SAME_PASS, step=1, during="soil overflow")
 PREV_PIPE = Timing(SAME_PASS, step=1, during="excess pipe flow")
 PREV_REDISTRIBUTE = Timing(
     SAME_PASS, step=1, during="saved deficit and drainage permit redistribution"
@@ -378,12 +341,12 @@ PREV_SAVED = Timing(
     SAME_PASS, step=1, during="saved coefficients ready between renewals"
 )
 PREV_SNOW = Timing(SAME_PASS, step=1, during="land processed by SnowCalc")
-PREV_SNOW_DIAG = Timing(SAME_PASS, step=1, during="local snow for snow diagnostics")
+
 PREV_WARMUP = Timing(SAME_PASS, step=1, during="static weights or warm-up")
 PREV_WATERING = Timing(
     SAME_PASS, step=1, during="irrigation day opens in season with deficit"
 )
-PREV_WETNESS = Timing(SAME_PASS, step=1, during="wetness selects branch")
+
 RENEW = Timing(SAME_PASS, during="daily renewal after a full day")
 SHORTFALL = Timing(SAME_PASS, during="impervious evaporation shortfall")
 SNOW = Timing(SAME_PASS, during="land processed by SnowCalc")
@@ -392,19 +355,12 @@ SNOW_FREE = Timing(SAME_PASS, during="snow-free share")
 SOLAR = Timing(SAME_PASS, during="solar angle correction")
 START = Timing(START_OF_A_RUN)
 START_FACETS = Timing(START_OF_A_RUN, during="active roof or wall layers")
-START_SNOW_DIAG = Timing(START_OF_A_RUN, during="local snow for snow diagnostics")
-SUN = Timing(SAME_PASS, during="shortwave above 10 W/m2")
-VERIFY = Timing(SAME_PASS, during="outside verification from pass 16")
 WET = Timing(SAME_PASS, during="wet surface above 0.001 mm")
 WET_EXPOSED = Timing(SAME_PASS, during="wet exposed surface above 0.001 mm")
 
 PREV_DRAIN = Timing(step=1, during="enough water to drain")
-AFTER_EXPOSED = Timing(AFTER_THE_PASSES, during="exposed surface")
-ROOF_DRAIN = Timing(during="drainage delivered to roofs")
-COLUMN = Timing(during="valid thermal column")
-BEFORE = Timing(BEFORE_THE_PASSES)
-IRRIGATION_DAY = Timing(during="eligible irrigation day opens in season")
-PREV_IRRIGATION_DAY = Timing(step=1, during="eligible irrigation day opens in season")
 POPULATED = Timing(during="populated day type")
-PREV_PROFILE = Timing(step=1, during="valid interpolated profile")
+
 PREV_RESTART = Timing(step=1, during="after initial step")
+
+WATER_WETNESS = "state_surf(WaterSurf)"

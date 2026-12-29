@@ -7,7 +7,9 @@ from .provides_to import (
     NONE,
     SETUP,
     UNNARROWED,
+    Timing,
     goes_into,
+    only,
 )
 from .read_when import gt, lt, read_when
 
@@ -34,19 +36,15 @@ WITHOUT_SURFACE_EMISSION = c.scheme(
 )
 FORCED_SHORTWAVE_SPLIT = c.scheme("kdown_split_method", "forcing")
 SPLIT_METHODS = c.scheme("kdown_split_method", "forcing perez reindl")
-PEREZ_OR_FORCED_SPLIT = c.scheme("kdown_split_method", "forcing perez")
+
 OBSERVED_STORAGE = c.scheme("storage_heat", "observed")
-ALL_PROFILES_UPDATED = c.scheme("storage_heat", "observed ehc dyohm")
+
 OBSERVED_QF = c.scheme("emissions", "observed")
 EHC_OBSERVED_HEAT = both(c.EHC, OBSERVED_QF)
-LIGHT_RESPONSE_CO2 = c.emissions((), models=c.LIGHT_MODELS)
-OBSERVED_LAI = c.scheme("laimethod", "observed")
-WARMER = read_when(gt("sites.*.properties.temperature_air_month_mean_diffmax", 0.0))
-COOLER = read_when(lt("sites.*.properties.temperature_air_month_mean_diffmax", 0.0))
 DETAILED_HEAT = c.emissions(
     ("j19", "j19_updated", "l11_updated_detailed"), details=("_detailed",)
 )
-IRRIGATION_ENABLED = both(c.MODELLED_WU, c.IRRIGATION_FRACTION)
+WATERING = both(c.MODELLED_WU, c.IRRIGATION_FRACTION)
 POSITIVE_INTERNAL_USE = read_when(
     gt("sites.*.properties.irrigation.internalwateruse_h", 0.0)
 )
@@ -65,23 +63,15 @@ DELIVERY_TIME = "clock%it_st, clock%imin_st, clock%DLS, clock%deliv_dow_st"
 INPUT_CONFIGURATION_LINKS = ()
 
 OBSERVED_SNOW = "Observed snow_fraction"
-OBSERVED_LAI_ID = "Observed LAI by vegetation type"
+
 WATER_USE = "Wu_mm_paved, Wu_mm_bldgs, Wu_mm_evetr, Wu_mm_dectr, Wu_mm_grass, Wu_mm_bsoil, Wu_mm_water"
 TIMESTAMP = "Year, day of year, hour and minute"
-LATENT_HEATS = "Latent heats of vaporisation and sublimation"
-AIR_PROPERTIES = "Humidity, pressure, air density and heat capacity"
 AIR_STATE = "U, Temp_C, av_density, av_cp (state of the air)"
 FIRST_TSFC = "First air temperature as tsfc_surf_dyohm"
-CANOPY_TEMP = "Temp_C for canopy air"
-BUILDING_TEMP = "Temp_C for building mean"
-FIRST_FACET_TEMP = "Temp_C for initial roof and wall profiles"
 FIRST_TEMP_SURF = "First air temperature as temp_surf_dyohm"
-FIRST_BLDG_TSFC = "First air temperature as tsfc_surf_dyohm (building)"
+
 PAR = "kdown as PAR"
 TLV = "lv_J_kg as tlv"
-FIRST_T2 = "Initial T2_C and T_half_bldg_C from Temp_C"
-OBSERVED_COVER = "Observed snow fraction"
-SNOW_AGE_TEMP = "Temp_C for snow albedo ageing"
 
 INPUT_FORCING_LINKS = (
     *into(
@@ -93,13 +83,17 @@ INPUT_FORCING_LINKS = (
         link("Temp_C, av_density, av_cp", outputs=o.TS_FACETS, key="ts facets").under(
             c.EXPLICIT_FACETS
         ),
-        link("Temp_C", outputs=o.TS_DEBUG).under(c.EHC_IMPLICIT),
+        link("Temp_C", outputs=only("SUEWS.QHresis", "debug.Ts_*", "debug.iter")).under(
+            c.EHC_IMPLICIT
+        ),
         link("av_density, av_cp", outputs=o.QH_ITER).under(c.EHC_IMPLICIT),
     ),
     *into(
         "lumps",
         link("Temp_C", outputs=o.LUMPS_SLOPE).under(timing=c.FIRST),
-        link("pres, av_cp, lv_J_kg", outputs=o.LUMPS_PSYCH).under(timing=c.FIRST),
+        link(
+            "pres, av_cp, lv_J_kg", outputs=only(*o.LUMPS.patterns, "debug.psyc_hPa")
+        ).under(timing=c.FIRST),
     ),
     *into(
         "net_radiation",
@@ -122,7 +116,7 @@ INPUT_FORCING_LINKS = (
         "net_radiation.narp",
         link(FIRST_TSFC, outputs=NONE, key="internal").under(c.DYOHM_CLEAR, c.START),
         link(FIRST_TSFC, outputs=o.SNOW_LW, key="snow lw").under(
-            c.DYOHM_SNOW, c.START_SNOW_DIAG
+            c.DYOHM_SNOW, Timing(c.START_OF_A_RUN, during=c.SNOW_DIAG.during)
         ),
         link("kdown", outputs=NONE, key="internal").under(c.SNOW_OFF),
         link("kdown", outputs=o.SNOW_SW, key="snow sw").under(c.SNOW_ON, c.SNOW_DIAG),
@@ -140,33 +134,39 @@ INPUT_FORCING_LINKS = (
         link(FIRST_TSFC, outputs=o.LW_GROUND).under(c.DYOHM_GROUND, c.START),
         link("kdown", outputs=o.SW_DIRECT),
         link("kdir, kdiff", outputs=o.SW_DIRECT).under(
-            FORCED_SHORTWAVE_SPLIT, c.LIGHT_OBS
+            FORCED_SHORTWAVE_SPLIT, Timing(during="daylight and valid forcing split")
         ),
         link("Temp_C, RH", outputs=o.SW_DIRECT).under(SPLIT_METHODS, c.LIGHT_MODEL),
-        link("pres", outputs=o.SW_DIRECT).under(PEREZ_OR_FORCED_SPLIT, c.LIGHT_MODEL),
-        link(CANOPY_TEMP, outputs=o.LW).under(
-            c.CANOPY_LONGWAVE_EXCHANGE, c.FAILED_PROFILE
+        link("pres", outputs=o.SW_DIRECT).under(
+            c.scheme("kdown_split_method", "forcing perez"), c.LIGHT_MODEL
+        ),
+        link("Temp_C for canopy air", outputs=o.LW).under(
+            c.CANOPY_LONGWAVE_EXCHANGE, Timing(during="failed profile interpolation")
         ),
     ),
     goes_into("storage_heat", "qs_obs", when=OBSERVED_STORAGE, outputs=o.QS),
     *into(
         "storage_heat.ehc.implicit",
         link("av_density, av_cp, Temp_C", outputs=NONE),
-        link(BUILDING_TEMP, outputs=NONE).under(c.SPARTACUS_BUILDING_HEAT),
-        link(FIRST_FACET_TEMP, outputs=NONE).under(
+        link("Temp_C for building mean", outputs=NONE).under(c.SPARTACUS_BUILDING_HEAT),
+        link("Temp_C for initial roof and wall profiles", outputs=NONE).under(
             c.INITIAL_FACET_PROFILE, c.START_FACETS
         ),
-        link("vpd_hPa", outputs=NONE).under(c.WET_OPEN_WATER_SCHEME, c.MIXED_LAYER),
+        link("vpd_hPa", outputs=NONE).under(
+            c.WET_OPEN_WATER_SCHEME, Timing(during=c.NEXT_MIXED_LAYER.during)
+        ),
     ),
     *into(
         "surface_temperature",
         link(FIRST_TEMP_SURF, outputs=o.DYOHM, key="dyohm").under(
-            ALL_PROFILES_UPDATED, c.START
+            c.scheme("storage_heat", "observed ehc dyohm"), c.START
         ),
-        link(FIRST_TEMP_SURF, outputs=o.DYOHM_GROUND, key="dyohm ground").under(
+        link(FIRST_TEMP_SURF, outputs=o.GROUND_TS, key="dyohm ground").under(
             c.STEBBS_STORAGE, c.START
         ),
-        link(FIRST_BLDG_TSFC, outputs=o.DYOHM_ROOF).under(c.STEBBS_STORAGE, c.START),
+        link(
+            "First air temperature as tsfc_surf_dyohm (building)", outputs=o.DYOHM_ROOF
+        ).under(c.STEBBS_STORAGE, c.START),
     ),
     goes_into("storage_heat.ohm", OBSERVED_SNOW, outputs=NONE).under(
         both(c.OBSERVED_QN, c.SNOW_ON, c.STATIC_GROUND_OHM, c.OHM_GROUND), c.FIRST
@@ -179,7 +179,7 @@ INPUT_FORCING_LINKS = (
     *into(
         "biogenic_co2",
         link(PAR, outputs=o.PHOTOSYNTHESIS).under(
-            both(LIGHT_RESPONSE_CO2, c.VEGETATION), c.AFTER
+            both(c.emissions((), models=c.LIGHT_MODELS), c.VEGETATION), c.AFTER
         ),
         link("Temp_C", outputs=o.RESPIRATION).under(
             both(c.FORCING_LEVEL, c.RESPIRING_VEGETATION), c.AFTER
@@ -188,7 +188,9 @@ INPUT_FORCING_LINKS = (
     *into(
         "daily_weather",
         link("Precip", outputs=o.RAIN),
-        link("avkdn", outputs=o.DAYLIGHT).under(timing=c.SUN),
+        link("avkdn", outputs=o.DAYLIGHT).under(
+            timing=Timing(during="shortwave above 10 W/m2")
+        ),
     ),
     *into(
         "evaporation",
@@ -207,32 +209,20 @@ INPUT_FORCING_LINKS = (
             c.BUILDING_FACET_WATER
         ),
     ),
-    goes_into("leaf_area", OBSERVED_LAI_ID, outputs=o.LAI).under(OBSERVED_LAI, c.CLOSE),
+    goes_into("leaf_area", "Observed LAI by vegetation type", outputs=o.LAI).under(
+        c.scheme("laimethod", "observed"), c.CLOSE
+    ),
     *into(
         "roughness_sublayer",
-        link("U", outputs=o.CANOPY_AIR, key="canopy air").under(
-            c.STEBBS_CANOPY, c.AFTER_CANOPY
-        ),
         link("U", outputs=o.WIND_PROFILE, key="wind profile").under(
             c.CANOPY_POSSIBLE, c.AFTER_CANOPY
-        ),
-        link("U", outputs=o.CANOPY_WIND, key="canopy wind").under(
-            c.STEBBS_STANDARD_OR_VARIABLE_PROFILE, c.AFTER_OPEN
         ),
         link("U", outputs=o.WIND, key="wind").under(
             c.STANDARD_OR_VARIABLE_PROFILE, c.AFTER_OPEN
         ),
-        link("Temp_C, av_density", outputs=o.CANOPY_TEMP, key="canopy temp").under(
-            c.STEBBS, c.AFTER
-        ),
-        link("Temp_C, av_density", outputs=o.AIR_PROFILE, key="air profile").under(
-            timing=c.AFTER
-        ),
+        link("Temp_C, av_density", outputs=o.AIR_PROFILE).under(timing=c.AFTER),
         link("RH, pressure, lv_J_kg", outputs=o.HUMIDITY).under(timing=c.AFTER),
-        link("av_cp", outputs=o.CANOPY_TEMP, key="canopy temp").under(
-            c.STEBBS, c.AFTER
-        ),
-        link("av_cp", outputs=o.TEMPERATURE, key="temperature").under(timing=c.AFTER),
+        link("av_cp", outputs=o.TEMPERATURE).under(timing=c.AFTER),
     ),
     *into(
         "roughness_sublayer_level",
@@ -243,15 +233,21 @@ INPUT_FORCING_LINKS = (
         link("Temp_C", outputs=NONE, key="after ordinary").under(
             both(c.FORCING_LEVEL, c.CO2_ENABLED), c.AFTER
         ),
-        link(FIRST_T2, outputs=NONE).under(c.PROFILE_LEVEL, c.START),
+        link("Initial T2_C and T_half_bldg_C from Temp_C", outputs=NONE).under(
+            c.PROFILE_LEVEL, c.START
+        ),
     ),
     *into(
         "snow",
-        link(OBSERVED_COVER, outputs=NONE).under(c.OBSERVED_QN, c.FIRST),
-        link(SNOW_AGE_TEMP, outputs=o.SNOW_ALBEDO).under(timing=c.PACK),
+        link(OBSERVED_SNOW, outputs=NONE).under(c.OBSERVED_QN, c.FIRST),
+        link("Temp_C for snow albedo ageing", outputs=o.SNOW_ALBEDO).under(
+            timing=Timing(during="existing snowpack")
+        ),
         link("Temp_C, Precip", outputs=o.SNOW_BUDGET),
-        link(LATENT_HEATS, outputs=o.SNOW_MELT),
-        link(AIR_PROPERTIES, outputs=o.SNOW_STORES),
+        link("Latent heats of vaporisation and sublimation", outputs=o.SNOW_MELT),
+        link(
+            "Humidity, pressure, air density and heat capacity", outputs=o.SNOW_STORES
+        ),
     ),
     goes_into("soil_moisture.observed", "sm", at=SETUP, outputs=NONE),
     *into(
@@ -269,7 +265,7 @@ INPUT_FORCING_LINKS = (
         link("kdown, dq", outputs=o.LIGHT_DEFICIT, key="unstable").under(
             timing=c.AFTER_UNSTABLE
         ),
-        link(OBSERVED_COVER, outputs=NONE).under(
+        link(OBSERVED_SNOW, outputs=NONE).under(
             both(c.OBSERVED_QN, c.VEGETATION), c.FIRST
         ),
     ),
@@ -291,7 +287,7 @@ INPUT_FORCING_LINKS = (
         link("pin on open water", outputs=o.WATER_RUNOFF).under(
             c.OPEN_WATER_WITHOUT_SNOW
         ),
-        link("pin on land", outputs=o.WATER_STATE).under(
+        link("pin on land", outputs=o.WATER_BALANCE).under(
             both(c.WATER_RECEIVES, c.SNOW_OFF, c.ORDINARY_LAND), c.PIPE
         ),
         link("pin", outputs=o.VEG_RUNOFF, key="ordinary pervious").under(
@@ -303,33 +299,29 @@ INPUT_FORCING_LINKS = (
     ),
     goes_into("surface_water.facets", "pin", when=c.BUILDINGS, outputs=o.ROOF_STORES),
     goes_into("water_use", WATER_USE, when=c.OBSERVED_WU, outputs=o.IRRIGATION),
-    *into(
-        "beers",
-        link(
-            "kdown, Temp_C, RH, pres", outputs=o.ROOF_RADIATION, key="roof radiation"
-        ).under(c.STEBBS_WITHOUT_SPARTACUS, c.AFTER),
-        link("kdown, Temp_C, RH, pres", outputs=o.BEERS_SKY, key="beers sky").under(
-            c.BUILDINGS, c.AFTER
-        ),
+    goes_into("beers", "kdown, Temp_C, RH, pres", outputs=o.BEERS_SKY).under(
+        c.BUILDINGS, c.AFTER
     ),
     goes_into("local_time", TIMESTAMP, at=BEFORE_THE_PASSES, outputs=o.CLOCK),
     *into(
         "stebbs",
-        link("pres, RH, av_cp", outputs=UNNARROWED),
-        link("U", outputs=UNNARROWED).under(timing=c.START),
+        link("pres, RH, av_cp", outputs=o.SOLVER),
+        link("U", outputs=o.WINDS).under(timing=c.START),
     ),
 )
 
 OUTPUT_FILES_LINKS = ()
-
-PROFILE_CLOCK = "Profile time and day type"
-DELIVERY_CLOCK = "Delivery day of year and weekday"
-LOCAL_CLOCK = "Local hour, minute and weekday"
 METABOLIC_CLOCK = "Metabolic profile time and day type"
-HEAT_DAY_TYPE = "Observed heat day type"
+
 SNOW_CLOCK = "Clearing hour, minute, intervals per hour and day type"
-INTERNAL_NSH = "nsh_real for internal demand"
-PROFILE_NSH = "NSH for profile integration"
+SEASONAL_GROUND = both(
+    c.NON_BUILDING_AREA,
+    either(
+        read_when(gt("sites.*.properties.temperature_air_month_mean_diffmax", 0.0)),
+        read_when(lt("sites.*.properties.temperature_air_month_mean_diffmax", 0.0)),
+    ),
+)
+DELIVERY_DAY = "eligible irrigation day opens in season"
 
 LOCAL_TIME_LINKS = (
     goes_into("drainage", "nsh_real", outputs=o.DRAINAGE).under(c.LAND_DRAINS, c.DRAIN),
@@ -340,9 +332,9 @@ LOCAL_TIME_LINKS = (
     goes_into("net_radiation.spartacus", "id (day of year)", outputs=o.SW_DIRECT).under(
         SPLIT_METHODS, c.LIGHT_MODEL
     ),
-    goes_into("storage_heat.ehc.implicit", "dectime", outputs=o.DEEP_TEMP).under(
-        both(c.NON_BUILDING_AREA, either(WARMER, COOLER)), c.COLUMN
-    ),
+    goes_into(
+        "storage_heat.ehc.implicit", "dectime", outputs=only("EHC.T_Deep_EHC")
+    ).under(SEASONAL_GROUND, Timing(during="valid thermal column")),
     *into(
         "storage_heat.ohm",
         link("dt_since_start", outputs=o.QN_TREND, key="qn trend").under(
@@ -360,16 +352,16 @@ LOCAL_TIME_LINKS = (
         ),
     ),
     goes_into("sun_position", "iy, dectime, tz_solar", outputs=o.SUN).under(
-        timing=c.BEFORE
+        timing=Timing(c.BEFORE_THE_PASSES)
     ),
-    goes_into("anthropogenic_co2", PROFILE_CLOCK, outputs=o.CARBON),
+    goes_into("anthropogenic_co2", "Profile time and day type", outputs=o.CARBON),
     *into(
         "anthropogenic_heat",
         link(METABOLIC_CLOCK, outputs=o.QF, key="qf").under(DETAILED_HEAT),
         link(METABOLIC_CLOCK, outputs=o.QF_BLDG, key="qf bldg").under(
             c.SIMPLE_HEAT_WITH_EHC
         ),
-        link(HEAT_DAY_TYPE, outputs=o.QF_BLDG).under(EHC_OBSERVED_HEAT),
+        link("Observed heat day type", outputs=o.QF_BLDG).under(EHC_OBSERVED_HEAT),
     ),
     goes_into("anthropogenic_heat.detailed", TRAFFIC_CLOCK, outputs=NONE),
     goes_into("anthropogenic_heat.j11", HEAT_CLOCK, outputs=NONE),
@@ -393,36 +385,34 @@ LOCAL_TIME_LINKS = (
     ),
     *into(
         "snow",
-        link(SNOW_CLOCK, outputs=o.SNOW_RAIN).under(c.IMPERVIOUS_LAND, c.CLEARING),
+        link(SNOW_CLOCK, outputs=o.SNOW_RAIN).under(
+            c.IMPERVIOUS_LAND, Timing(during="scheduled clearing hour above snow limit")
+        ),
         link("nsh_real", outputs=UNNARROWED),
     ),
     *into(
         "water_use",
-        link(DELIVERY_TIME, outputs=o.IRRIGATION).under(IRRIGATION_ENABLED),
-        link(INTERNAL_NSH, outputs=o.IRRIGATION).under(
+        link(DELIVERY_TIME, outputs=o.VEG_WATER).under(WATERING),
+        link("nsh_real for internal demand", outputs=o.IRRIGATION).under(
             either(POSITIVE_INTERNAL_USE, NEGATIVE_INTERNAL_USE)
         ),
-        link(PROFILE_NSH, outputs=o.IRRIGATION).under(IRRIGATION_ENABLED),
+        link("NSH for profile integration", outputs=o.VEG_WATER).under(WATERING),
     ),
-    goes_into("water_use.modelled", DELIVERY_CLOCK, outputs=o.WATER_DEMAND).under(
-        c.WATERING_DAY, c.IRRIGATION_DAY
-    ),
-    *into(
-        "beers",
-        link(
-            "iy_st, id_st, dectime_st", outputs=o.ROOF_RADIATION, key="roof radiation"
-        ).under(c.STEBBS_WITHOUT_SPARTACUS, c.AFTER),
-        link("iy_st, id_st, dectime_st", outputs=o.BEERS_FLUX, key="beers flux").under(
-            c.BUILDINGS, c.AFTER
-        ),
-    ),
+    goes_into(
+        "water_use.modelled", "Delivery day of year and weekday", outputs=o.WATER_DEMAND
+    ).under(c.WATERING_DAY, Timing(during="eligible irrigation day opens in season")),
+    goes_into(
+        "beers", "iy_st, id_st, dectime_st", outputs=only(*o.BEERS_SOLAR, *o.BEERS_TEMP)
+    ).under(c.BUILDINGS, c.AFTER),
     *into(
         "stebbs",
-        link(LOCAL_CLOCK, outputs=UNNARROWED),
-        link("Day of year", outputs=UNNARROWED),
-        link("dt_since_start", outputs=UNNARROWED).under(timing=c.START),
+        link("Local hour, minute and weekday", outputs=o.SOLVER),
+        link("Day of year", outputs=only(*o.SOLVER.patterns, "STEBBS.Twater_mains")),
+        link("dt_since_start", outputs=o.INITIAL_AIR).under(timing=c.START),
     ),
 )
+
+DAILY_RAIN = "HDD_id(11), daily rain"
 
 DAILY_WEATHER_LINKS = (
     *into(
@@ -445,14 +435,14 @@ DAILY_WEATHER_LINKS = (
     ),
     *into(
         "water_use",
-        link("HDD_id(11), daily rain", outputs=o.IRRIGATION, key="current").under(
-            IRRIGATION_ENABLED, c.CLOSE_DRY
+        link(DAILY_RAIN, outputs=o.VEG_WATER, key="current").under(
+            WATERING, Timing(during="day close and rain permits watering")
         ),
-        link("HDD_id(11), daily rain", outputs=o.IRRIGATION, key="previous").under(
-            IRRIGATION_ENABLED, c.PREV_BETWEEN_DRY
+        link(DAILY_RAIN, outputs=o.VEG_WATER, key="previous").under(
+            WATERING, Timing(step=1, during="between updates and rain permits watering")
         ),
     ),
     goes_into(
         "water_use.modelled", "HDD_id(9), HDD_id(12)", outputs=o.WATER_DEMAND
-    ).under(c.WATERING_DAY, c.PREV_IRRIGATION_DAY),
+    ).under(c.WATERING_DAY, Timing(step=1, during=DELIVERY_DAY)),
 )

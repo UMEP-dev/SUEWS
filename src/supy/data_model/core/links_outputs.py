@@ -3,12 +3,12 @@
 from .provides_to import only
 
 
-def by_surface(name, suffix="", *, buildings=True):
+def by_surface(name, suffix="", *, buildings=True, water=True):
     """Expand a flux or temperature across the seven land covers."""
     return tuple(
         f"{name}_{s}{suffix}"
         for s in ("Paved", "Bldgs", "EveTr", "DecTr", "Grass", "BSoil", "Water")
-        if buildings or s != "Bldgs"
+        if (buildings or s != "Bldgs") and (water or s != "Water")
     )
 
 
@@ -29,11 +29,19 @@ def owned(*patterns):
 
 # water_use
 IRRIGATION = only(*columns("SUEWS", "Irr WUInt WUEveTr WUDecTr WUGrass"), "debug.wu_*")
+VEG_WATER = only(
+    *columns("SUEWS", "Irr WUInt WUEveTr WUDecTr WUGrass"),
+    *columns("debug", "wu_EveTr wu_DecTr wu_Grass"),
+)
 WATER_USE_OUTPUTS = owned(*IRRIGATION.patterns)
 
 # drainage
-DRAINAGE = only("SUEWS.Drainage", "debug.drain_*")
-DRAINAGE_OUTPUTS = owned(*DRAINAGE.patterns)
+DECIDUOUS_DRAIN = only("SUEWS.Drainage", "debug.drain_DecTr")
+DRAINAGE = only(
+    "SUEWS.Drainage",
+    *by_surface("debug.drain", water=False),
+)
+DRAINAGE_OUTPUTS = owned(*DRAINAGE.patterns, "debug.drain_Water")
 
 # evaporation
 RESISTANCE = only("debug.RSS_*")
@@ -41,9 +49,13 @@ EVAP = only(*columns("SUEWS", "QE Evap"))
 EVAP_STRESS = only(*EVAP.patterns, "debug.RSS_*")
 BLDG_EVAP = only(*columns("debug", "QE0_Bldgs ev0_Bldgs RSS_Bldgs"))
 EVAP_DEBUG = only(*EVAP.patterns, *layers("debug", "ev QE"))
+DECIDUOUS_EVAP = only(
+    *EVAP.patterns, *columns("debug", "QE0_DecTr ev0_DecTr QE_DecTr ev_DecTr")
+)
 EVAP_POTENTIAL = only(*EVAP_DEBUG.patterns, "debug.ev0_*")
-ROOF_EVAP = only(*EVAP_DEBUG.patterns, "EHC.QE_Roof_*")
-WALL_EVAP = only(*EVAP_DEBUG.patterns, "EHC.QE_Wall_*")
+FACET_EVAP = only(*EVAP.patterns, "debug.ev_Bldgs", "debug.QE_Bldgs")
+ROOF_EVAP = only(*FACET_EVAP.patterns, "EHC.QE_Roof_*")
+WALL_EVAP = only(*FACET_EVAP.patterns, "EHC.QE_Wall_*")
 EVAP_LAND = only(*EVAP_DEBUG.patterns, *layers("debug", "QE0 ev0"))
 EVAP_FACETS = only(*ROOF_EVAP.patterns, "EHC.QE_Wall_*")
 EVAP_RS = only(*EVAP_LAND.patterns, "debug.RSS_*")
@@ -54,86 +66,74 @@ EVAPORATION_OUTPUTS = owned(
 )
 
 # surface_water
+PREV_WETNESS = only(*by_surface("debug.st", "_prev", water=False))
+PREV_WATER = only("debug.st_Water_prev")
 VEG_RUNOFF = only("SUEWS.ROVeg")
 IMP_RUNOFF = only("SUEWS.ROImp")
-RUNOFF = only("SUEWS.RO")
-SURFACE_CHANGE = only("SUEWS.SurfCh")
-OPEN_RUNOFF = only("SUEWS.ROWater")
 RUNOFF_VEG = only(*columns("SUEWS", "RO ROVeg"))
 PIPE_VEG = only(*RUNOFF_VEG.patterns, "SUEWS.ROPipe")
 PIPE_IMP = only(*columns("SUEWS", "RO ROPipe ROImp"))
-WATER_STORAGE = only(*columns("SUEWS", "State StWater"), "debug.st_*_next")
+WATER_STORAGE = only(*columns("SUEWS", "State StWater"), "debug.st_Water_next")
 WATER_BALANCE = only(
-    *columns("SUEWS", "ROWater StWater State SurfCh"), "debug.st_*_next"
+    *columns("SUEWS", "ROWater StWater State SurfCh"), "debug.st_Water_next"
 )
-WATER_STATE = only(*columns("SUEWS", "StWater ROWater State SurfCh"), "debug.st_*_next")
 BUILDING_STORE = only(
-    *columns("SUEWS", "SurfCh State NWtrState StBldgs"), "debug.st_*_next"
+    *columns("SUEWS", "SurfCh State NWtrState StBldgs"), "debug.st_Bldgs_next"
 )
 WATER_RUNOFF = only(
-    *columns("SUEWS", "StWater ROWater RO State SurfCh"), "debug.st_*_next"
+    *columns("SUEWS", "StWater ROWater RO State SurfCh"), "debug.st_Water_next"
 )
 VEG_STORES = only(
     *columns("SUEWS", "RO SurfCh State NWtrState StEveTr StDecTr StGrass ROVeg"),
-    "debug.st_*_next",
+    "debug.st_EveTr_next",
+    "debug.st_DecTr_next",
+    "debug.st_Grass_next",
 )
 STORES = only(
     *columns(
         "SUEWS", "State NWtrState StPaved StBldgs StEveTr StDecTr StGrass StBSoil"
     ),
-    "debug.st_*_next",
+    *by_surface("debug.st", "_next", water=False),
 )
-VEG_PIPE = only(
-    *columns("SUEWS", "RO SurfCh State NWtrState StEveTr StDecTr StGrass ROPipe ROVeg"),
-    "debug.st_*_next",
-)
-LAND_STATE = only(
-    *columns(
-        "SUEWS",
-        "SurfCh State NWtrState StPaved StEveTr StDecTr StGrass StBSoil StBldgs",
-    ),
-    "debug.st_*_next",
-)
-VEG_STATE = only(
-    *columns(
-        "SUEWS", "RO SurfCh State NWtrState StEveTr StDecTr StGrass StBSoil ROVeg"
-    ),
-    "debug.st_*_next",
-)
+VEG_PIPE = only(*VEG_STORES.patterns, "SUEWS.ROPipe")
+LAND_STATE = only(*STORES.patterns, "SUEWS.SurfCh")
+VEG_STATE = only(*VEG_STORES.patterns, "SUEWS.StBSoil", "debug.st_BSoil_next")
 LAND_STORES = only(*columns("SUEWS", "RO SurfCh"), *STORES.patterns)
-PIPE_STORES = only(
-    *columns(
-        "SUEWS",
-        "RO SurfCh State NWtrState StPaved StBldgs StEveTr StDecTr StGrass StBSoil ROPipe",
-    ),
-    "debug.st_*_next",
-)
-RUNOFF_STORES = only(
-    *columns(
-        "SUEWS",
-        "RO SurfCh State NWtrState StPaved StEveTr StDecTr StGrass StBSoil StBldgs ROPipe ROVeg",
-    ),
-    "debug.st_*_next",
-)
+PIPE_STORES = only(*LAND_STORES.patterns, "SUEWS.ROPipe")
+RUNOFF_STORES = only(*PIPE_STORES.patterns, "SUEWS.ROVeg")
 RATE_BALANCE = only(
-    *RUNOFF_STORES.patterns, "SUEWS.ROImp", "SUEWS.StWater", "SUEWS.ROWater"
+    *RUNOFF_STORES.patterns,
+    "debug.st_Water_next",
+    "SUEWS.ROImp",
+    "SUEWS.StWater",
+    "SUEWS.ROWater",
 )
 SURFACE_WATER_OUTPUTS = owned(
     *columns(
         "SUEWS",
-        "RO SurfCh State NWtrState StPaved StEveTr StDecTr StGrass StBSoil StWater StBldgs AddWater ROPipe ROImp ROVeg ROWater",
+        "RO SurfCh State NWtrState StPaved StEveTr StDecTr StGrass StBSoil StWater StBldgs ROPipe ROImp ROVeg ROWater",
     ),
     *columns("debug", "st_*_prev st_*_next"),
 )
 
+
 # soil_moisture
+def by_pervious_soil(moment):
+    """Soil stores beneath vegetation and bare soil."""
+    return tuple(f"debug.ss_{s}_{moment}" for s in ("EveTr", "DecTr", "Grass", "BSoil"))
+
+
 DEFICIT = only("debug.vsmd")
 TOTAL_CHANGE = only("SUEWS.TotCh")
 SMD = only("SUEWS.SMD")
-SOIL_CHANGE = only("SUEWS.TotCh", "debug.ss_*_next")
-PREV_SOIL = only("SUEWS.TotCh", "debug.ss_*_prev")
+BUILDING_SOIL = only("SUEWS.TotCh", "debug.ss_Bldgs_next")
+BUILDING_PREV = only("SUEWS.TotCh", "debug.ss_Bldgs_prev")
+SOIL_CHANGE = only("SUEWS.TotCh", *by_pervious_soil("next"))
+PREV_SOIL = only("SUEWS.TotCh", *by_pervious_soil("prev"))
 BUILDING_SMD = only(*columns("SUEWS", "SMD SMDBldgs"))
-SOIL_RUNOFF = only("SUEWS.ROSoil", "debug.ss_*_next", "SUEWS.TotCh")
+SOIL_RUNOFF = only(
+    "SUEWS.ROSoil", *by_surface("debug.ss", "_next", water=False), "SUEWS.TotCh"
+)
 VEG_SMD = only(*columns("SUEWS", "SMD SMDEveTr SMDDecTr SMDGrass SMDBSoil"))
 LAND_SMD = only(
     *columns("SUEWS", "SMD SMDPaved SMDBldgs SMDEveTr SMDDecTr SMDGrass SMDBSoil")
@@ -166,7 +166,6 @@ INPUT_CONFIGURATION_OUTPUTS = owned(
 # input.forcing
 INPUT_FORCING_OUTPUTS = owned(
     *columns("SUEWS", "Kdown Rain Fcld"),
-    *columns("BEERS", "GlobalRad Ta"),
     *columns("debug", "vpd_hPa lv_J_kg avdens avcp"),
 )
 
@@ -186,19 +185,18 @@ DAILY_WEATHER_OUTPUTS = owned(
 )
 
 # energy_balance
-QF_AIR = only("EHC.QF_Air")
 QH_ITER = only("SUEWS.QHresis", "debug.iter")
 SENSIBLE = only(*columns("SUEWS", "QH QHresis"))
 HEAT_DEBUG = only("debug.QH_*", "debug.iter")
 FACET_QH = only(*layers("EHC", "QH_Roof QH_Wall"))
 FACET_TS = only(*layers("EHC", "Ts_Roof Ts_Wall"))
-TS_DEBUG = only("SUEWS.QHresis", "debug.Ts_*", "debug.iter")
+
 SENSIBLE_TS = only(*SENSIBLE.patterns, "SUEWS.Ts")
 FACET_ITER = only("debug.iter", *FACET_QH.patterns)
 AIR_HEAT = only(*SENSIBLE.patterns, "EHC.QF_Air")
-AIR_DEBUG = only(*HEAT_DEBUG.patterns, "EHC.QF_Air")
+AIR_DEBUG = only("debug.QH_Bldgs", "debug.iter", "EHC.QF_Air")
 FACET_TS_ITER = only(*FACET_TS.patterns, "debug.iter")
-HEAT_ITER = only("debug.QH_*", *FACET_ITER.patterns)
+HEAT_ITER = only("debug.QH_Bldgs", *FACET_ITER.patterns)
 FACET_FLUX = only(*FACET_TS.patterns, *FACET_QH.patterns)
 FACET_RESISTANCE = only("SUEWS.QHresis", *FACET_TS_ITER.patterns)
 FACET_HEAT = only(*FACET_TS.patterns, *FACET_ITER.patterns)
@@ -235,7 +233,8 @@ EHC_BALANCE = only(
     *by_surface("SUEWS.Ts"),
     "debug.Ts_*",
     *by_surface("EHC.Ts"),
-    *AIR_DEBUG.patterns,
+    *HEAT_DEBUG.patterns,
+    "EHC.QF_Air",
 )
 FACET_BALANCE = only(*EHC_BALANCE.patterns, *FACET_QH.patterns)
 ENERGY_BALANCE_OUTPUTS = owned(
@@ -248,23 +247,23 @@ ENERGY_BALANCE_OUTPUTS = owned(
 # lumps
 LUMPS = only(*columns("SUEWS", "QHlumps QElumps"))
 LUMPS_SLOPE = only(*LUMPS.patterns, "debug.s_hPa")
-LUMPS_PSYCH = only(*LUMPS.patterns, "debug.psyc_hPa")
-LUMPS_OUTPUTS = owned(*LUMPS_SLOPE.patterns, "debug.psyc_hPa")
+
+PHENOLOGY = only(*LUMPS.patterns, "DailyState.LAIlumps")
+LUMPS_OUTPUTS = owned("DailyState.LAIlumps", *LUMPS_SLOPE.patterns, "debug.psyc_hPa")
 
 # leaf_area
 LAI = only("SUEWS.LAI", "DailyState.LAI_*")
 LEAF_AREA_OUTPUTS = owned(*LAI.patterns)
 
 # vegetation_state
-EVERGREEN = only("DailyState.AlbEveTr")
-GRASS = only("DailyState.AlbGrass")
-DECIDUOUS = only(*columns("DailyState", "AlbDecTr DecidCap Porosity"))
+EVERGREEN_ALB = only("DailyState.AlbEveTr")
+DAILY_GRASS_ALBEDO = only("DailyState.AlbGrass")
+DECID_LEAF = only(*columns("DailyState", "AlbDecTr DecidCap Porosity"))
 VEGETATION_STATE_OUTPUTS = owned(
     *columns("DailyState", "DecidCap Porosity AlbEveTr AlbDecTr AlbGrass")
 )
 
 # surface_conductance
-EXPONENT = only("debug.x_exp")
 TEMP_RESPONSE = only("debug.g_ta")
 SOIL_RESPONSE = only("debug.g_smd")
 RS = only("SUEWS.RS", "debug.RS")
@@ -274,7 +273,6 @@ LAI_RS = only(*RS.patterns, "debug.g_lai")
 SURFACE_CONDUCTANCE_OUTPUTS = owned(*RS.patterns, "debug.x_exp", "debug.g_*")
 
 # biogenic_co2
-FC = only("SUEWS.Fc")
 PHOTOSYNTHESIS = only(*columns("SUEWS", "FcPhoto Fc"))
 RESPIRATION = only(*columns("SUEWS", "FcRespi Fc"))
 BIOGENIC_CO2_OUTPUTS = owned(*columns("SUEWS", "Fc FcPhoto FcRespi"))
@@ -286,8 +284,10 @@ LEAF_AREA_GROWTH_OUTPUTS = owned(*GROWTH.patterns)
 # storage_heat
 QS = only("SUEWS.QS")
 FACET_QS = only(*layers("EHC", "QS_Roof QS_Wall"))
-BUILDING_QS = only("SUEWS.QS_Bldgs", "debug.QS_*")
-GROUND_QS = only(*by_surface("SUEWS.QS", buildings=False), "debug.QS_*")
+BUILDING_QS = only("SUEWS.QS_Bldgs", "debug.QS_Bldgs")
+GROUND_QS = only(
+    *by_surface("SUEWS.QS", buildings=False), *by_surface("debug.QS", buildings=False)
+)
 SURFACE_QS = only(*by_surface("SUEWS.QS"), "debug.QS_*")
 QS_ALL = only("SUEWS.QS", *SURFACE_QS.patterns)
 EHC_GROUND_QS = only(
@@ -303,7 +303,7 @@ STORAGE_HEAT_OHM_OUTPUTS = owned(*OHM.patterns, "debug.dqndt")
 
 # storage_heat.ohm.dynamic
 OHM_BUILDING = only("DailyState.a?_bldg")
-OHM_OFFSET = only("DailyState.a3_bldg")
+
 STORAGE_HEAT_OHM_DYNAMIC_OUTPUTS = owned("DailyState.a?_bldg")
 
 # storage_heat.ehc
@@ -312,28 +312,40 @@ STORAGE_HEAT_EHC_OUTPUTS = owned(*EHC_BUDGET.patterns, "EHC.QIndoor_EHC")
 
 # surface_temperature
 DYOHM_ROOF = only("SUEWS.Ts_Bldgs_dyohm")
-DYOHM_GROUND = only(*by_surface("SUEWS.Ts", "_dyohm", buildings=False))
+GROUND_TS = only(*by_surface("SUEWS.Ts", "_dyohm", buildings=False))
 DYOHM = only(*by_surface("SUEWS.Ts", "_dyohm"))
 SURFACE_TEMPERATURE_OUTPUTS = owned(*DYOHM.patterns)
 
 # storage_heat.ehc.implicit
-DEEP_TEMP = only("EHC.T_Deep_EHC")
 INDOOR_TEMP = only("EHC.T_Indoor_EHC")
 STORAGE_HEAT_EHC_IMPLICIT_OUTPUTS = owned(*columns("EHC", "T_Indoor_EHC T_Deep_EHC"))
 
 # stebbs
-STEBBS_OUTPUTS = owned(*columns("STEBBS", "* Kwall_in Lwall_in"))
+STEBBS_OUTPUTS = owned("STEBBS.*")
+SOLVER = only(
+    *columns(
+        "STEBBS", "Q* Tair_ind Tind* Tint* Text* Twater_tank Twater_vessel Vwater_*"
+    )
+)
+STEBBS_RADIATION = only(
+    *SOLVER.patterns, *columns("STEBBS", "Kroof_in Lroof_in Kwall_in Lwall_in")
+)
+WINDS = only(*SOLVER.patterns, "STEBBS.ws_*")
+PROFILE = only(*SOLVER.patterns, *columns("STEBBS", "ws_bh ws_hbh Tair_bh Tair_hbh"))
+OUTDOOR = only(*SOLVER.patterns, "STEBBS.ws_10", "STEBBS.Tair_2")
+INITIAL_AIR = only(
+    *WINDS.patterns, "STEBBS.Tair_2", "STEBBS.Tair_bh", "STEBBS.Tair_hbh"
+)
 
 # snow
-FREEZE = only("SUEWS.QMFreeze")
 SNOW_ALBEDO = only("SUEWS.AlbSnow", "DailyState.AlbSnow", "snow.SnowAlb")
 SNOW_RAIN = only(
     *columns("SUEWS", "SWE MeltWStore SnowCh SnowRPaved SnowRBldgs"),
-    *layers("snow", "SWE fr MwStore"),
+    *layers("snow", "Sd SWE fr MwStore"),
 )
 SNOW_STORAGE = only(
     *columns("SUEWS", "SWE MeltWStore SnowCh"),
-    *layers("snow", "SWE fr MwStore DensSnow"),
+    *layers("snow", "Sd SWE fr MwStore DensSnow"),
     "DailyState.DensSnow_*",
 )
 SNOW_STORES = only(*SNOW_RAIN.patterns, "snow.DensSnow_*", "DailyState.DensSnow_*")
@@ -350,7 +362,7 @@ _SNOW_BALANCE = columns(
 )
 SNOW_BUDGET = only(
     *_SNOW_BALANCE,
-    *layers("snow", "SWE Mw Qm Qa QmFr fr RainSn frMelt MwStore DensSnow"),
+    *layers("snow", "Sd SWE Mw Qm Qa QmFr fr RainSn frMelt MwStore DensSnow"),
     "snow.SnowAlb",
     "DailyState.AlbSnow",
     "DailyState.DensSnow_*",
@@ -375,10 +387,9 @@ ANTHROPOGENIC_CO2_OUTPUTS = owned(*columns("SUEWS", "FcMetab FcTraff FcBuild FcP
 
 # roughness
 ROUGHNESS = only(*columns("SUEWS", "z0m zdm"))
-MORPHOLOGY = only(*columns("RSL", "PAI FAI"), *columns("debug", "FAIDecTree_use FAI"))
+MORPHOLOGY = only(*columns("debug", "FAIDecTree_use FAI"))
 ROUGHNESS_OUTPUTS = owned(
     *ROUGHNESS.patterns,
-    *columns("RSL", "FAI PAI"),
     *columns("debug", "FAIBldg_use FAIEveTree_use FAIDecTree_use FAI"),
 )
 
@@ -392,9 +403,6 @@ STABILITY_OUTPUTS = owned(
 )
 
 # roughness_sublayer
-CANOPY_WIND = only("STEBBS.ws_10")
-CANOPY_TEMP = only("STEBBS.Tair_2")
-CANOPY_AIR = only(*columns("STEBBS", "ws_10 Tair_2"))
 WIND = only("SUEWS.U10", "RSL.U_*", "RSL.UStar_RSL")
 HUMIDITY = only(*columns("SUEWS", "Q2 RH2"), "RSL.q_*")
 TEMPERATURE = only(*columns("SUEWS", "T2 RH2"), "RSL.T_*", "RSL.TStar_RSL")
@@ -411,45 +419,47 @@ WIND_PROFILE = only(
     "RSL.TStar_RSL",
     "RSL.q_*",
 )
+PROFILE_STABILITY = only(*WIND_PROFILE.patterns, "RSL.L_MOD_RSL")
+CANOPY_STABILITY = only(*columns("RSL", "beta elm Scc f z0_RSL zd_RSL"))
 RSL_HEIGHT = only(
     *columns("SUEWS", "T2 Q2 RH2 U10"),
     *layers("RSL", "z U T q"),
     *columns("RSL", "zd_RSL z0_RSL UStar_RSL UStar_heat TStar_RSL"),
 )
-ROUGHNESS_SUBLAYER_OUTPUTS = owned(
-    *columns("SUEWS", "T2 Q2 U10 RH2"), "RSL.*", *CANOPY_AIR.patterns
-)
+ROUGHNESS_SUBLAYER_OUTPUTS = owned(*columns("SUEWS", "T2 Q2 U10 RH2"), "RSL.*")
 
 # sun_position
-SUN = only(*columns("SUEWS", "Zenith Azimuth"), *columns("BEERS", "azimuth altitude"))
+SUN = only(*columns("SUEWS", "Zenith Azimuth"))
 SUN_POSITION_OUTPUTS = owned(*SUN.patterns)
 
 # beers
-ROOF_LW = only("STEBBS.Lroof_in")
-ROOF_RADIATION = only(*columns("STEBBS", "Kroof_in Lroof_in"))
 BEERS_LW = only(*columns("BEERS", "Ldown2d Lsouth Lwest Lnorth Least Tmrt"))
 _BEERS_DIRECTIONAL = columns(
     "BEERS",
     "Kdown2d Kup2d Ksouth Kwest Knorth Keast "
     "Ldown2d Lup2d Lsouth Lwest Lnorth Least Tmrt",
 )
-_BEERS_SOLAR = (
+BEERS_SOLAR = (
     *columns("BEERS", "DiffuseRad DirectRad"),
     *_BEERS_DIRECTIONAL,
     *columns("BEERS", "I0 CI"),
 )
 _BEERS_SHADE = columns("BEERS", "SH_Ground SH_Walls")
-_BEERS_TEMP = columns("BEERS", "Tg Tw")
+BEERS_TEMP = columns("BEERS", "Tg Tw")
 BEERS_VIEW = only(
     *_BEERS_DIRECTIONAL,
     *_BEERS_SHADE,
     *columns("BEERS", "SVF_Ground SVF_Roof SVF_BdVeg"),
 )
-BEERS_FLUX = only(*_BEERS_SOLAR, *_BEERS_TEMP)
-BEERS_SKY = only(*_BEERS_SOLAR, "BEERS.Emis_Sky", *_BEERS_TEMP)
-BEERS_SHADE = only(*_BEERS_SOLAR, *_BEERS_SHADE, *_BEERS_TEMP)
 
-BEERS_OUTPUTS = owned("BEERS.*", *ROOF_RADIATION.patterns)
+BEERS_SKY = only(
+    "BEERS.GlobalRad", "BEERS.Ta", *BEERS_SOLAR, "BEERS.Emis_Sky", *BEERS_TEMP
+)
+BEERS_SHADE = only(
+    "BEERS.azimuth", "BEERS.altitude", *BEERS_SOLAR, *_BEERS_SHADE, *BEERS_TEMP
+)
+
+BEERS_OUTPUTS = owned("BEERS.*")
 
 # net_radiation
 LDOWN = only("SUEWS.Ldown")
@@ -468,8 +478,14 @@ ALBEDO = only("SUEWS.AlbBulk")
 BULK_ALBEDO_OUTPUTS = owned("SUEWS.AlbBulk")
 
 # net_radiation.narp
-SNOW_QN = only("snow.Qn_*Snow")
 SNOW_LW = only("snow.Qn_*Snow", "snow.Tsnow_*")
+
+
+def snow_radiation(surface):
+    """Snow diagnostics for a single cover before the grid average."""
+    return only(f"snow.Qn_{surface}Snow", f"snow.kup_{surface}Snow")
+
+
 SNOW_SW = only(*columns("snow", "Qn_*Snow kup_*Snow"))
 SNOW_DIAGNOSTICS = only(*SNOW_SW.patterns, "snow.Tsnow_*")
 NET_RADIATION_NARP_OUTPUTS = owned(*SNOW_DIAGNOSTICS.patterns)
@@ -519,3 +535,9 @@ RADIATION = only(
 )
 
 NET_RADIATION_SPARTACUS_OUTPUTS = owned("SPARTACUS.*")
+UNWRITTEN = {
+    "ESTM.*": "The ESTM option is refused before the kernel runs.",
+    "BL.*": "The boundary layer group has no active writer.",
+    "NHood.iter_count": "The neighbourhood iteration count is reserved.",
+    "SUEWS.AddWater": "The four inter-grid inflows have no calculating process.",
+}

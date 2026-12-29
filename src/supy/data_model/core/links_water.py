@@ -2,12 +2,14 @@
 
 from . import links_outputs as o, links_shared as c
 from .links_shared import both, either, into, link
-from .provides_to import NONE, goes_into
+from .provides_to import NONE, Timing, goes_into, only
 from .read_when import gt, land_cover_sfr, lt, read_when
 
 IMPERVIOUS = ("PAVED", "BUILDINGS")
-IRRIGATED = either(*(both(c.AREA[s], c.IRRIGATED[s]) for s in c.VEGETATED))
-WATER_USE_ON_LAND = either(both(c.MODELLED_WU, IRRIGATED), both(c.OBSERVED_WU, c.LAND))
+IRRIGATED_VEG = either(*(both(c.AREA[s], c.IRRIGATED[s]) for s in c.VEGETATED))
+WATER_USE_ON_LAND = either(
+    both(c.MODELLED_WU, IRRIGATED_VEG), both(c.OBSERVED_WU, c.LAND)
+)
 ORDINARY_DRAIN = {
     **c.DRAINING,
     "BUILDINGS": both(c.ORDINARY_BUILDINGS, c.DRAIN_RULE["BUILDINGS"]),
@@ -86,36 +88,30 @@ DIVIDED_DRAINAGE = either(
 LAND_REDISTRIBUTION = either(FLOW_ONTO_PERVIOUS, FLOW_ONTO_IMPERVIOUS, DIVIDED_DRAINAGE)
 ORDINARY_DRAINS = either(*(ORDINARY_DRAIN[s] for s in c.LAND_COVERS))
 FLOOD_LOCAL_RUNOFF = either(*(both(ORDINARY_DRAIN[s], FLOOD[s]) for s in c.LAND_COVERS))
-DRAIN_TO_WATER = either(
-    *(
-        both(ORDINARY_DRAIN[s], _share(s, "WATER_BODY"), c.WATER_BODY)
-        for s in c.LAND_COVERS
-    )
-)
-FLOOD_DIVIDED_DRAINAGE = either(
-    *(_divided(s, FLOOD, _share(s, "WATER_BODY")) for s in c.PERVIOUS)
-)
 FLOOD_LAND_REDISTRIBUTION = either(
-    FLOW_ONTO_PERVIOUS, FLOW_ONTO_IMPERVIOUS, FLOOD_DIVIDED_DRAINAGE
+    FLOW_ONTO_PERVIOUS,
+    FLOW_ONTO_IMPERVIOUS,
+    either(*(_divided(s, FLOOD, _share(s, "WATER_BODY")) for s in c.PERVIOUS)),
 )
-FLOW_FROM_PERVIOUS = either(
-    *(
-        both(c.DRAINING[s], either(_to_impervious(s), _to_pervious(s)))
-        for s in c.PERVIOUS
-    )
-)
+
 PERVIOUS_REDISTRIBUTION = either(
     FLOW_ONTO_PERVIOUS,
-    FLOW_FROM_PERVIOUS,
+    either(
+        *(
+            both(c.DRAINING[s], either(_to_impervious(s), _to_pervious(s)))
+            for s in c.PERVIOUS
+        )
+    ),
     both(c.PERVIOUS_AREA, IMPERVIOUS_CROSS_FLOW),
     DIVIDED_DRAINAGE,
 )
-PERVIOUS_LOCAL_RUNOFF = either(*(both(c.DRAINING[s], LOCAL[s]) for s in c.PERVIOUS))
+
 IMPERVIOUS_LOCAL_RUNOFF = either(
     *(both(ORDINARY_DRAIN[s], LOCAL[s]) for s in IMPERVIOUS)
 )
 PERVIOUS_FLOOD = either(
-    PERVIOUS_LOCAL_RUNOFF, both(c.PERVIOUS_AREA, IMPERVIOUS_LOCAL_RUNOFF)
+    either(*(both(c.DRAINING[s], LOCAL[s]) for s in c.PERVIOUS)),
+    both(c.PERVIOUS_AREA, IMPERVIOUS_LOCAL_RUNOFF),
 )
 SNOW_FREE_BUILDING_COLUMNS = both(c.BUILDINGS, c.SNOW_OFF, c.SPARTACUS)
 SOIL_OVERFLOW = either(
@@ -125,11 +121,19 @@ FLOOD_SOIL_OVERFLOW = either(
     *(both(c.SOIL[s], c.DRAIN_RULE[s], FLOOD[s]) for s in c.PERVIOUS)
 )
 SNOW_FREE_ORDINARY_BALANCE = both(c.SNOW_OFF, either(c.ORDINARY_LAND, c.WATER_BODY))
-PARTNER = {**c.SOIL, "BUILDINGS": both(c.ORDINARY_BUILDINGS, c.CAPACITY["BUILDINGS"])}
 
 
 def _partner(s):
-    return either(*(PARTNER[p] for p in c.LAND_COVERS if p != s))
+    return either(
+        *(
+            {
+                **c.SOIL,
+                "BUILDINGS": both(c.ORDINARY_BUILDINGS, c.CAPACITY["BUILDINGS"]),
+            }[p]
+            for p in c.LAND_COVERS
+            if p != s
+        )
+    )
 
 
 SOIL_PAIR = either(*(both(c.SOIL[s], _partner(s)) for s in c.PERVIOUS))
@@ -164,18 +168,16 @@ def _delivery(s, local):
 EXCHANGE_RUNOFF = _exchange_to(lambda s: _delivery(s, LOCAL))
 FLOOD_EXCHANGE_RUNOFF = _exchange_to(lambda s: _delivery(s, FLOOD))
 EXCHANGE_TO_WATER = _exchange_to(lambda s: both(_share(s, "WATER_BODY"), c.WATER_BODY))
-EXCHANGE_TO_IMPERVIOUS = _exchange_to(_to_impervious)
+
 VEGETATED_SOIL_PAIR = either(*(both(c.SOIL[s], _partner(s)) for s in c.VEGETATED))
 
 MODELLED_BUILDING_SOIL = both(c.BUILDINGS, c.MODELLED_SOIL_MOISTURE)
-
-WATER_STATE = "state_surf(WaterSurf)"
 
 WATER_USE_LINKS = (
     *into(
         "surface_water",
         link("wu_surf", outputs=o.VEG_STORES, key="veg stores").under(
-            both(c.MODELLED_WU, c.SNOW_ON, IRRIGATED), c.NO_SNOW
+            both(c.MODELLED_WU, c.SNOW_ON, IRRIGATED_VEG), c.NO_SNOW
         ),
         link("wu_surf", outputs=o.LAND_STORES, key="land stores").under(
             both(c.OBSERVED_WU, c.SNOW_ON, c.LAND), c.NO_SNOW
@@ -184,7 +186,7 @@ WATER_USE_LINKS = (
             both(c.WATER_RECEIVES, c.SNOW_ON, WATER_USE_ON_LAND), c.PIPE
         ),
         link("wu_surf", outputs=o.VEG_PIPE, key="veg pipe").under(
-            both(c.MODELLED_WU, c.SNOW_OFF, IRRIGATED)
+            both(c.MODELLED_WU, c.SNOW_OFF, IRRIGATED_VEG)
         ),
         link("wu_surf", outputs=o.PIPE_STORES, key="pipe stores").under(
             both(c.OBSERVED_WU, c.SNOW_OFF, c.ORDINARY_LAND)
@@ -195,13 +197,13 @@ WATER_USE_LINKS = (
         link("wu_surf", outputs=o.IMP_RUNOFF, key="snow impervious").under(
             both(c.OBSERVED_WU, c.SNOW_ON, c.IMPERVIOUS_LAND), c.PIPE
         ),
-        link("wu_surf", outputs=o.WATER_STATE, key="water state").under(
-            both(c.WATER_RECEIVES, c.MODELLED_WU, c.SNOW_OFF, IRRIGATED), c.PIPE
+        link("wu_surf", outputs=o.WATER_BALANCE, key="water state").under(
+            both(c.WATER_RECEIVES, c.MODELLED_WU, c.SNOW_OFF, IRRIGATED_VEG), c.PIPE
         ),
         link("wu_surf on open water", outputs=o.WATER_RUNOFF).under(
             both(c.OPEN_WATER_WITHOUT_SNOW, c.OBSERVED_WU)
         ),
-        link("wu_surf on land", outputs=o.WATER_STATE).under(
+        link("wu_surf on land", outputs=o.WATER_BALANCE).under(
             both(c.WATER_RECEIVES, c.OBSERVED_WU, c.SNOW_OFF, c.ORDINARY_LAND), c.PIPE
         ),
         link("wu_surf", outputs=o.VEG_RUNOFF, key="ordinary pervious").under(
@@ -219,6 +221,17 @@ WATER_USE_LINKS = (
 DISTRIBUTED_DRAIN = "drain_surf for redistribution"
 DRAIN_SURF = "drain_surf for the ordinary balance"
 
+DRAINS = both(c.SNOW_ON, c.LAND_DRAINS)
+TO_WATER = both(
+    c.SNOW_OFF,
+    either(
+        *(
+            both(ORDINARY_DRAIN[s], _share(s, "WATER_BODY"), c.WATER_BODY)
+            for s in c.LAND_COVERS
+        )
+    ),
+)
+
 DRAINAGE_LINKS = (
     goes_into("snow", "drain_surf", outputs=o.SNOW_FREEZE).under(
         c.LAND_DRAINS, c.DRAIN
@@ -229,7 +242,7 @@ DRAINAGE_LINKS = (
             both(c.SNOW_OFF, LAND_REDISTRIBUTION), c.DRAIN
         ),
         link(DRAIN_SURF, outputs=o.LAND_STORES, key="land stores").under(
-            both(c.SNOW_ON, c.LAND_DRAINS), c.NO_SNOW_DRAIN
+            DRAINS, Timing(during="land outside SnowCalc with enough water to drain")
         ),
         link(DRAIN_SURF, outputs=o.WATER_BALANCE, key="water balance").under(
             both(c.WATER_RECEIVES, c.SNOW_ON, c.LAND_DRAINS), c.PIPE
@@ -243,13 +256,13 @@ DRAINAGE_LINKS = (
         link(DRAIN_SURF, outputs=o.IMP_RUNOFF, key="snow impervious").under(
             both(c.SNOW_ON, either(*(c.DRAINING[s] for s in IMPERVIOUS))), c.PIPE
         ),
-        link(DRAIN_SURF, outputs=o.WATER_STATE, key="water state").under(
+        link(DRAIN_SURF, outputs=o.WATER_BALANCE, key="water state").under(
             both(c.WATER_RECEIVES, c.SNOW_OFF, FLOOD_LOCAL_RUNOFF), c.PIPE
         ),
         link(DISTRIBUTED_DRAIN, outputs=o.WATER_RUNOFF, key="water runoff").under(
-            both(c.SNOW_OFF, DRAIN_TO_WATER), c.DEFICIT
+            TO_WATER, Timing(during="drainage exceeds local deficit")
         ),
-        link(DISTRIBUTED_DRAIN, outputs=o.WATER_STATE, key="water state").under(
+        link(DISTRIBUTED_DRAIN, outputs=o.WATER_BALANCE, key="water state").under(
             both(c.WATER_RECEIVES, c.SNOW_OFF, FLOOD_LAND_REDISTRIBUTION), c.PIPE
         ),
         link(DISTRIBUTED_DRAIN, outputs=o.VEG_RUNOFF, key="veg runoff").under(
@@ -322,7 +335,7 @@ EVAPORATION_LINKS = (
         ),
     ),
     goes_into("roughness_sublayer", "QE", outputs=o.HUMIDITY).under(
-        timing=c.AFTER_EXPOSED
+        timing=Timing(c.AFTER_THE_PASSES, during="exposed surface")
     ),
     goes_into("snow", "ev_snowfree", outputs=o.SNOW_STORAGE).under(c.LAND, c.EXPOSED),
     *into(
@@ -345,7 +358,7 @@ EVAPORATION_LINKS = (
         link("ev0_surf on open water", outputs=o.WATER_RUNOFF).under(
             c.OPEN_WATER_WITHOUT_SNOW
         ),
-        link("ev0_surf on land", outputs=o.WATER_STATE).under(
+        link("ev0_surf on land", outputs=o.WATER_BALANCE).under(
             both(c.WATER_RECEIVES, c.SNOW_OFF, FLOOD_SOIL_OVERFLOW), c.PIPE
         ),
     ),
@@ -355,15 +368,16 @@ EVAPORATION_LINKS = (
         link("ev_wall", outputs=o.WALL_STORES).under(c.BUILDINGS),
     ),
 )
-
-INITIAL_SOIL = "soil_store_surf at step start"
-VEG_SOIL = "soil_store_surf under vegetation"
 SOIL_BEFORE = "Soil water before lateral exchange"
-VEG_STATE = "Vegetation surface stores"
-STORED_SOIL = "Vegetation soil stores left by ordinary storage"
 
 SURFACE_WATER_LINKS = (
-    goes_into("storage_heat.ehc.implicit", WATER_STATE, outputs=NONE).under(
+    goes_into("surface_water", c.WATER_WETNESS, outputs=o.PREV_WATER).under(
+        c.OPEN_WATER_WITHOUT_SNOW, c.PREV
+    ),
+    goes_into("surface_water", "state_surf", outputs=o.PREV_WETNESS).under(
+        c.LAND, c.PREV_BALANCE
+    ),
+    goes_into("storage_heat.ehc.implicit", c.WATER_WETNESS, outputs=NONE).under(
         both(c.OPEN_WATER_WITHOUT_SNOW, c.SPARTACUS), c.PREV
     ),
     *into(
@@ -409,8 +423,12 @@ SURFACE_WATER_LINKS = (
         link("soil_store_surf", outputs=o.VEG_SMD, key="veg smd").under(
             c.MODELLED_PERVIOUS_MOISTURE, c.BALANCE
         ),
-        link(INITIAL_SOIL, outputs=o.PREV_SOIL).under(c.PERVIOUS_LAND, c.PREV_BALANCE),
-        link(VEG_SOIL, outputs=o.DEFICIT).under(c.VEGETATION, c.PREV_BALANCE),
+        link("soil_store_surf at step start", outputs=o.PREV_SOIL).under(
+            c.PERVIOUS_LAND, c.PREV_BALANCE
+        ),
+        link("soil_store_surf under vegetation", outputs=o.DEFICIT).under(
+            c.VEGETATION, c.PREV_BALANCE
+        ),
         link(SOIL_BEFORE, outputs=o.LAND_SMD, key="land smd").under(
             both(c.MODELLED_SOIL_MOISTURE, c.SNOW_OFF, SOIL_PAIR)
         ),
@@ -423,15 +441,15 @@ SURFACE_WATER_LINKS = (
     ),
     goes_into(
         "surface_water.facets", "AddWater(BldgSurf)", outputs=o.ROOF_STORES
-    ).under(DRAIN_TO_FACETS, c.ROOF_DRAIN),
+    ).under(DRAIN_TO_FACETS, Timing(during="drainage delivered to roofs")),
     *into(
         "water_use.modelled",
-        link(VEG_STATE, outputs=o.AUTO_WATER).under(
+        link("Vegetation surface stores", outputs=o.AUTO_WATER).under(
             c.VEGETATION_WATERING_DAY, c.PREV_WATERING
         ),
-        link(STORED_SOIL, outputs=o.AUTO_WATER).under(
-            c.VEGETATION_WATERING_DAY, c.PREV_WATERING
-        ),
+        link(
+            "Vegetation soil stores left by ordinary storage", outputs=o.AUTO_WATER
+        ).under(c.VEGETATION_WATERING_DAY, c.PREV_WATERING),
     ),
 )
 
@@ -448,7 +466,9 @@ SOIL_MOISTURE_LINKS = (
         link("vsmd", outputs=o.SOIL_RS, key="unstable").under(
             VEGETATION_SOIL_DEFICIT, c.AFTER_UNSTABLE
         ),
-        link("vsmd", outputs=o.EXPONENT, key="exponent").under(c.VEGETATION, c.AFTER),
+        link("vsmd", outputs=only("debug.x_exp"), key="exponent").under(
+            c.VEGETATION, c.AFTER
+        ),
     ),
     *into(
         "surface_water",
@@ -458,11 +478,11 @@ SOIL_MOISTURE_LINKS = (
         link(SOIL_AFTER, outputs=o.WATER_RUNOFF, key="water runoff").under(
             both(c.SNOW_OFF, EXCHANGE_TO_WATER), c.PREV_REDISTRIBUTE
         ),
-        link(SOIL_AFTER, outputs=o.WATER_STATE, key="water state").under(
+        link(SOIL_AFTER, outputs=o.WATER_BALANCE, key="water state").under(
             both(c.WATER_RECEIVES, c.SNOW_OFF, FLOOD_EXCHANGE_RUNOFF), c.PREV_PIPE
         ),
         link(SOIL_AFTER, outputs=o.IMP_RUNOFF, key="imp runoff").under(
-            both(c.SNOW_OFF, EXCHANGE_TO_IMPERVIOUS), c.PREV_PIPE
+            both(c.SNOW_OFF, _exchange_to(_to_impervious)), c.PREV_PIPE
         ),
     ),
     goes_into("water_use.modelled", EXCHANGED_SOIL, outputs=o.AUTO_WATER).under(
@@ -471,7 +491,6 @@ SOIL_MOISTURE_LINKS = (
 )
 
 FACET_STORE = "state_surf(BldgSurf) from previous roof and wall stores"
-INITIAL_BLDG_SOIL = "soilstore_building at step start"
 
 SURFACE_WATER_FACETS_LINKS = (
     *into(
@@ -480,17 +499,21 @@ SURFACE_WATER_FACETS_LINKS = (
         link("Limited ev_roof", outputs=o.ROOF_EVAP).under(c.BUILDINGS),
         link("state_wall", outputs=o.WALL_EVAP).under(c.BUILDINGS, c.PREV),
         link("Limited ev_wall", outputs=o.WALL_EVAP).under(c.BUILDINGS),
-        link(FACET_STORE, outputs=o.BLDG_EVAP).under(c.BUILDINGS, c.PREV_WETNESS),
+        link(FACET_STORE, outputs=o.BLDG_EVAP).under(
+            c.BUILDINGS, Timing(step=1, during="wetness selects branch")
+        ),
     ),
     *into(
         "soil_moisture",
-        link("soilstore_building", outputs=o.SOIL_CHANGE, key="soil change").under(
+        link("soilstore_building", outputs=o.BUILDING_SOIL, key="soil change").under(
             c.BUILDINGS
         ),
         link("soilstore_building", outputs=o.BUILDING_SMD, key="building smd").under(
             MODELLED_BUILDING_SOIL
         ),
-        link(INITIAL_BLDG_SOIL, outputs=o.PREV_SOIL).under(c.BUILDINGS, c.PREV),
+        link("soilstore_building at step start", outputs=o.BUILDING_PREV).under(
+            c.BUILDINGS, c.PREV
+        ),
         link("SoilStoreCap_building", outputs=o.BUILDING_SMD).under(
             MODELLED_BUILDING_SOIL
         ),
@@ -508,10 +531,8 @@ SURFACE_WATER_FACETS_LINKS = (
     ),
 )
 
-SM_DEFICIT = "_soil_deficit as xsmd"
-
 SOIL_MOISTURE_OBSERVED_LINKS = (
-    goes_into("soil_moisture", SM_DEFICIT, outputs=o.SMD),
+    goes_into("soil_moisture", "_soil_deficit as xsmd", outputs=o.SMD),
     *into(
         "surface_conductance",
         link("xsmd", outputs=o.RS, key="daylight").under(c.VEGETATION, c.LIGHT),
@@ -525,14 +546,17 @@ SOIL_MOISTURE_OBSERVED_LINKS = (
     ),
 )
 
+DELIVERY_GAP = "between delivery day openings"
+DAILY_WATER = "wu_day_auto, wu_day_manual"
+
 WATER_USE_MODELLED_LINKS = (
     *into(
         "water_use",
-        link("wu_day_auto, wu_day_manual", outputs=o.IRRIGATION, key="current").under(
-            c.IRRIGATION_FRACTION, c.DELIVERY
+        link(DAILY_WATER, outputs=o.VEG_WATER, key="current").under(
+            c.IRRIGATION_FRACTION, Timing(during="delivery day opens")
         ),
-        link("wu_day_auto, wu_day_manual", outputs=o.IRRIGATION, key="previous").under(
-            c.IRRIGATION_FRACTION, c.PREV_DELIVERY_GAP
+        link(DAILY_WATER, outputs=o.VEG_WATER, key="previous").under(
+            c.IRRIGATION_FRACTION, Timing(step=1, during=DELIVERY_GAP)
         ),
     ),
 )

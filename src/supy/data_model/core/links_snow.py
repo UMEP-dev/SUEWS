@@ -2,27 +2,26 @@
 
 from . import links_outputs as o, links_shared as c
 from .links_shared import both, into, link
-from .provides_to import NONE, goes_into
+from .provides_to import NONE, Timing, goes_into, only
 
 EHC_VEGETATION = both(c.EHC, c.VEGETATION)
 NON_EHC_VEGETATION = both(c.NO_EHC, c.VEGETATION)
 PERVIOUS_DIVERSION = both(c.WATER_RECEIVES, c.PERVIOUS_LAND)
 
 SNOW_STATE = "state_surf after SnowCalc"
-SNOW_STORES = "Vegetation surface and soil stores after SnowCalc"
-INITIAL_SOIL = "soil_store_surf at step start"
-VEG_SOIL = "soil_store_surf under vegetation"
+SNOW_VEGETATION_STORES = "Vegetation surface and soil stores after SnowCalc"
 SAVED_SNOW = "Saved snow_fraction"
 NEW_SNOW = "Updated snow_fraction"
 PREVIOUS_SOIL = "Previous pervious soil store"
 PREVIOUS_STATE = "Previous land surface store"
-SNOW_RUNOFF = "runoffWaterBody from SnowCalc"
-
-WATER_STATE = "state_surf(WaterSurf)"
-
-SNOW_QE = "Snow contribution to QE"
 
 SNOW_LINKS = (
+    goes_into("surface_water", c.WATER_WETNESS, outputs=o.PREV_WATER).under(
+        c.WATER_BODY, c.PREV
+    ),
+    goes_into("surface_water", "state_surf", outputs=o.PREV_WETNESS).under(
+        c.LAND, c.PREV_SNOW
+    ),
     *into(
         "energy_balance",
         link(
@@ -34,8 +33,12 @@ SNOW_LINKS = (
     ),
     *into(
         "net_radiation.narp",
-        link("SnowAlb", outputs=o.SNOW_SW).under(timing=c.COVER),
-        link("ice_frac", outputs=o.SNOW_SW).under(timing=c.PREV_COVER),
+        link("SnowAlb", outputs=o.SNOW_SW).under(
+            timing=Timing(during="local snow cover")
+        ),
+        link("ice_frac", outputs=o.SNOW_SW).under(
+            timing=Timing(step=1, during="local snow cover")
+        ),
         link("snow_fraction", outputs=o.SNOW_DIAGNOSTICS, key="same pass").under(
             c.MODELLED_QN, c.PREV
         ),
@@ -43,7 +46,7 @@ SNOW_LINKS = (
             c.OBSERVED_QN, c.PREV_LATER
         ),
     ),
-    goes_into("storage_heat.ehc.implicit", WATER_STATE, outputs=NONE).under(
+    goes_into("storage_heat.ehc.implicit", c.WATER_WETNESS, outputs=NONE).under(
         c.WATER_COLUMN, c.PREV
     ),
     *into(
@@ -68,7 +71,9 @@ SNOW_LINKS = (
         link(SNOW_STATE, outputs=o.EVAP_STRESS).under(timing=c.PREV_EXPOSED),
         link("ev_tot, qe_tot", outputs=o.EVAP),
     ),
-    goes_into("roughness_sublayer", SNOW_QE, outputs=o.HUMIDITY).under(timing=c.AFTER),
+    goes_into(
+        "roughness_sublayer", "Snow contribution to QE", outputs=o.HUMIDITY
+    ).under(timing=c.AFTER),
     *into(
         "soil_moisture",
         link("soil_store_surf", outputs=o.SOIL_CHANGE, key="soil change").under(
@@ -77,8 +82,12 @@ SNOW_LINKS = (
         link("soil_store_surf", outputs=o.VEG_SMD, key="veg smd").under(
             c.MODELLED_PERVIOUS_MOISTURE, c.SNOW
         ),
-        link(INITIAL_SOIL, outputs=o.PREV_SOIL).under(c.PERVIOUS_LAND, c.PREV_SNOW),
-        link(VEG_SOIL, outputs=o.DEFICIT).under(c.VEGETATION, c.PREV_SNOW),
+        link("soil_store_surf at step start", outputs=o.PREV_SOIL).under(
+            c.PERVIOUS_LAND, c.PREV_SNOW
+        ),
+        link("soil_store_surf under vegetation", outputs=o.DEFICIT).under(
+            c.VEGETATION, c.PREV_SNOW
+        ),
         link("surf_chang_tot", outputs=o.TOTAL_CHANGE),
     ),
     *into(
@@ -109,7 +118,7 @@ SNOW_LINKS = (
             PERVIOUS_DIVERSION, c.PREV_PIPE
         ),
         link(PREVIOUS_STATE, outputs=o.LAND_STATE, key="land state").under(
-            c.LAND, c.PREV_LEAVE_SNOW
+            c.LAND, Timing(step=1, during="transition out of SnowCalc")
         ),
         link("ev_shortfall_imperv", outputs=o.WATER_BALANCE, key="water balance").under(
             both(c.WATER_RECEIVES, c.MIXED_PERMEABILITY), c.PIPE
@@ -123,22 +132,24 @@ SNOW_LINKS = (
         link(
             "runoff_snowfree, runoffPipes", outputs=o.IMP_RUNOFF, key="imp runoff"
         ).under(c.IMPERVIOUS_LAND, c.SNOW),
-        link("runoff_tot", outputs=o.RUNOFF),
+        link("runoff_tot", outputs=only("SUEWS.RO")),
         link("state_id_surf", outputs=o.STORES).under(c.LAND, c.SNOW),
-        link("surf_chang_tot", outputs=o.SURFACE_CHANGE).under(timing=c.SNOW),
+        link("surf_chang_tot", outputs=only("SUEWS.SurfCh")).under(timing=c.SNOW),
         link(PREVIOUS_STATE, outputs=o.RUNOFF_VEG, key="runoff veg").under(
-            c.PERVIOUS_LAND, c.PREV_OVERFLOW
+            c.PERVIOUS_LAND, Timing(step=1, during="soil overflow")
         ),
         link(
             "runoff_snowfree, runoffPipes", outputs=o.VEG_RUNOFF, key="veg runoff"
         ).under(c.PERVIOUS_LAND, c.PIPE),
-        link(PREVIOUS_SOIL, outputs=o.WATER_STATE, key="water state").under(
+        link(PREVIOUS_SOIL, outputs=o.WATER_BALANCE, key="water state").under(
             PERVIOUS_DIVERSION, c.PREV_PIPE
         ),
         link("state_id_surf(WaterSurf)", outputs=o.WATER_STORAGE).under(c.WATER_BODY),
-        link(SNOW_RUNOFF, outputs=o.OPEN_RUNOFF).under(c.WATER_BODY, c.FULL_WATER),
+        link("runoffWaterBody from SnowCalc", outputs=only("SUEWS.ROWater")).under(
+            c.WATER_BODY, Timing(during="water above storage limit")
+        ),
     ),
-    goes_into("water_use.modelled", SNOW_STORES, outputs=o.AUTO_WATER).under(
+    goes_into("water_use.modelled", SNOW_VEGETATION_STORES, outputs=o.AUTO_WATER).under(
         c.VEGETATION_WATERING_DAY, c.PREV_WATERING
     ),
 )

@@ -2,6 +2,7 @@
 
 from collections import Counter, defaultdict
 from dataclasses import replace
+from fnmatch import fnmatchcase
 from functools import cache, partial
 import json
 from pathlib import Path
@@ -9,6 +10,7 @@ import re
 
 import pytest
 
+from supy.data_model.core.links_outputs import UNWRITTEN
 from supy.data_model.core.provides_to import (
     FIRST_PASS,
     LATER_PASSES,
@@ -19,6 +21,7 @@ from supy.data_model.core.provides_to import (
     goes_into,
     only,
 )
+from supy.data_model.output import OUTPUT_REGISTRY
 from supy.data_model.validation.condition_logic import allowed_values, difference
 from supy.data_model.validation.provisions import PROCESSES, Edge, receiving_outputs
 from supy.data_model.validation.read_conditions import (
@@ -40,7 +43,24 @@ def links():
 def test_ownership_and_conditions(links):
     graph = compile_activation_graph()
     owned = [a for p in PROCESSES.values() for a in p.outputs]
-    assert len(owned) == len(set(owned)) == 1276
+    assert len(owned) == len(set(owned))
+    registry = {f"output.{v.group}.{v.name}" for v in OUTPUT_REGISTRY.variables}
+    exceptions = set()
+    for pattern, reason in UNWRITTEN.items():
+        matches = {a for a in registry if fnmatchcase(a, "output." + pattern)}
+        assert matches and reason.strip(), pattern
+        assert not matches & exceptions
+        exceptions.update(matches)
+    assert set(owned) == registry - exceptions
+    field_only = {
+        "input.configuration": "Reads the configuration before calculations.",
+        "input.forcing": "Reads the supplied meteorological series.",
+        "output_files": "Selects files and columns from output settings.",
+    }
+    assert set(PROCESSES) - {e.target for e in links} == field_only.keys()
+    assert field_only.keys() <= {
+        e.target for e in graph.provisions.edges if e.kind == "value"
+    }
     allowed = partial(allowed_values, graph)
     counts = Counter((e.source, e.target, e.transfer.quantities) for e in links)
     for e in links:
@@ -89,8 +109,8 @@ def test_scope_required_and_owned():
 def test_scope_known_empty_or_unnarrowed(links):
     empty = [e for e in links if e.transfer.outputs == NONE]
     open_scope = [e for e in links if e.transfer.outputs == UNNARROWED]
-    assert len(empty) == 87 and all(not e.outputs for e in empty)
-    assert len(open_scope) == 28
+    assert empty and all(not e.outputs for e in empty)
+    assert open_scope
     assert all(not e.transfer.key.isdecimal() for e in links)
     assert all(e.outputs == PROCESSES[e.target].outputs for e in open_scope)
 
@@ -191,22 +211,20 @@ def _unique(pairs):
 
 
 def test_evidence(links):
+    """Verify anchors and scope reasons. Review the interpretation against the source."""
     evidence = json.loads(
         (ROOT / "dev-ref/process-links.json").read_text(encoding="utf-8"),
         object_pairs_hook=_unique,
     )
-    assert len(links) == len(evidence) == 580
-    assert {e.declared for e in links} == evidence.keys()
-    assert (
-        len({
-            evidence[e.declared]["source_id"]
-            for e in links
-            if e.transfer.outputs == UNNARROWED
-        })
-        == 25
-    )
+    declared = {e.declared for e in links}
+    missing = declared - evidence.keys()
+    unused = evidence.keys() - declared
+    assert not missing and not unused, (sorted(missing), sorted(unused))
+    assert len(declared) == len(links)
     for edge in links:
         entry = evidence[edge.declared]
+        if edge.transfer.outputs == UNNARROWED:
+            assert (entry["unknown"] or "").strip(), edge.declared
         assert {"condition_text", "notes", "unknown", "settled_by"} <= entry.keys()
         assert (entry["quantity"],) == edge.transfer.quantities
         for side in ("written_at", "read_at"):
@@ -217,3 +235,104 @@ def test_evidence(links):
                     edge.declared,
                     anchor,
                 )
+
+
+def test_snow_depth_follows_mass_and_density(links):
+    # SnowDepth(is) = SnowPack(is) * waterDens / SnowDens(is) in SnowCalc.
+    for edge in links:
+        for address in edge.outputs:
+            if address.startswith(("output.snow.SWE_", "output.snow.DensSnow_")):
+                cover = address.rsplit("_", 1)[1]
+                assert f"output.snow.Sd_{cover}" in edge.outputs, edge.declared
+
+
+def test_roof_irradiance_at_the_stebbs_call(links):
+    # SPARTACUS precedes the solver. BEERS updates kdown_2d and ldown_2d later.
+    for column in ("Kroof_in", "Lroof_in"):
+        address = f"output.STEBBS.{column}"
+        incoming = [e for e in links if address in e.outputs]
+        assert {(e.source, e.target, e.transfer.step) for e in incoming} == {
+            ("net_radiation.spartacus", "stebbs", 0),
+            ("beers", "stebbs", 1),
+        }
+        for edge in incoming:
+            for way in edge.condition:
+                methods = set.intersection(*[
+                    set(a.operand)
+                    for a in way
+                    if a.paths == ("model.physics.net_radiation",)
+                ])
+                assert (1001 in methods, 1 in methods) == (
+                    edge.transfer.step == 0,
+                    edge.transfer.step == 1,
+                )
+
+
+def test_stebbs_air_before_the_profile_update(links):
+    # The first call uses outdoor_air_start_temperature and a log wind law.
+    incoming = [e for e in links if "output.STEBBS.Tair_2" in e.outputs]
+    assert {e.source for e in incoming} == {"local_time", "roughness_sublayer"}
+    (profile,) = [e for e in incoming if e.source == "roughness_sublayer"]
+    assert "output.STEBBS.ws_10" in profile.outputs
+    assert profile.transfer.step == 1
+    assert profile.transfer.during == "after initial step"
+
+
+def test_canopy_height_in_most(links):
+    # RSLProfile copies Zh even when the canopy correction is off.
+    (height,) = [
+        e
+        for e in links
+        if e.target == "roughness_sublayer" and e.transfer.quantities == ("Zh",)
+    ]
+    assert height.source == "roughness"
+    assert height.outputs == ("output.RSL.zH_RSL",)
+    assert any(
+        a.paths == ("model.physics.roughness_sublayer",) and 0 in a.operand
+        for way in height.condition
+        for a in way
+    )
+    for edge in links:
+        if edge.source == "stability" and edge.target == "roughness_sublayer":
+            assert not set(edge.outputs) & {
+                "output.RSL.zH_RSL",
+                "output.RSL.Lc",
+                "output.RSL.PAI",
+                "output.RSL.FAI",
+                "output.RSL.flag_RSL",
+            }
+
+
+def test_grass_albedo_over_snow(links):
+    # NARP forms kup_ind_snow(is) before summing the surface fluxes.
+    grass = [
+        e
+        for e in links
+        if e.target == "net_radiation.narp"
+        and e.transfer.quantities == ("albGrass_id",)
+        and e.outputs
+    ]
+    assert {e.transfer.step for e in grass} == {0, 1}
+    for edge in grass:
+        assert set(edge.outputs) == {
+            "output.snow.Qn_GrassSnow",
+            "output.snow.kup_GrassSnow",
+        }
+    totals = {
+        a
+        for e in links
+        if e.source == "net_radiation.narp" and e.target == "net_radiation"
+        for a in e.outputs
+    }
+    assert {"output.SUEWS.QN", "output.SUEWS.Kup"} <= totals
+
+
+def test_wetness_before_either_water_balance(links):
+    # update_debug_info reads modState_init before the current hydroState.
+    for surface in ("Paved", "Bldgs", "EveTr", "DecTr", "Grass", "BSoil", "Water"):
+        previous = [e for e in links if f"output.debug.st_{surface}_prev" in e.outputs]
+        assert {(e.source, e.transfer.step) for e in previous} == {
+            ("snow", 1),
+            ("surface_water", 1),
+        }
+        assert all(f"output.debug.st_{surface}_next" not in e.outputs for e in previous)

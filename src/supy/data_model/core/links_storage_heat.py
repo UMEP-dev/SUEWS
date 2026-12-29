@@ -1,20 +1,18 @@
 """Storage heat process links and outputs."""
 
+from math import nextafter
+
 from . import links_outputs as o, links_shared as c
 from .links_shared import both, either, into, link
-from .provides_to import FIRST_PASS, NONE, UNNARROWED, goes_into
-from .read_when import gt, lt
+from .provides_to import FIRST_PASS, NONE, UNNARROWED, Timing, goes_into, only
+from .read_when import f32, gt, lt
 
 SMALL_BUILDING_FRACTION = both(c.BUILDINGS, c.LOW_BUILDING_AREA)
-EHC_OR_FULL_DYOHM = c.scheme("storage_heat", "ehc dyohm")
+
 MODELLED_STORAGE = c.scheme("storage_heat", "ohm ehc dyohm stebbs dyohm_building")
-DYNAMIC_OHM = c.scheme("storage_heat", "dyohm stebbs dyohm_building")
-STATIC_OHM = c.scheme("storage_heat", "ohm")
-BUILDINGS_BELOW_STORAGE_CUTOFF = c.cover(lt, c.f32(1e-8), "bldgs")
-BUILDINGS_ABOVE_STORAGE_THRESHOLD = c.cover(gt, c.nextafter(c.f32(1e-8), 0.0), "bldgs")
 FULL_DYOHM = c.scheme("storage_heat", "dyohm")
 GROUND_COLUMNS = both(c.NON_BUILDING_AREA, c.SPARTACUS)
-RELAX_EHC_STABILITY = c.scheme("control_ehc_stability", "relax secant")
+RELAX_QH = c.scheme("control_ehc_stability", "relax secant")
 
 STORAGE_HEAT_LINKS = (
     *into(
@@ -47,8 +45,10 @@ STORAGE_HEAT_LINKS = (
     goes_into("lumps", "qs", at=FIRST_PASS, outputs=o.LUMPS),
     *into(
         "surface_temperature",
-        link("qs_surf", outputs=o.DYOHM).under(EHC_OR_FULL_DYOHM, c.AFTER),
-        link("qs_surf excluding buildings", outputs=o.DYOHM_GROUND).under(
+        link("qs_surf", outputs=o.DYOHM).under(
+            c.scheme("storage_heat", "ehc dyohm"), c.AFTER
+        ),
+        link("qs_surf excluding buildings", outputs=o.GROUND_TS).under(
             c.STEBBS_STORAGE, c.AFTER
         ),
     ),
@@ -64,8 +64,12 @@ STORAGE_HEAT_LINKS = (
 STORAGE_HEAT_OHM_LINKS = (
     *into(
         "storage_heat",
-        link("qs", outputs=o.QS, key="qs").under(DYNAMIC_OHM),
-        link("qs", outputs=o.QS_ALL, key="qs all").under(STATIC_OHM),
+        link("qs", outputs=o.QS, key="qs").under(
+            c.scheme("storage_heat", "dyohm stebbs dyohm_building")
+        ),
+        link("qs", outputs=o.QS_ALL, key="qs all").under(
+            c.scheme("storage_heat", "ohm")
+        ),
         link("qs_surf", outputs=o.SURFACE_QS).under(c.DYNAMIC_BUILDING_OHM),
         link("qs_surf excluding buildings", outputs=o.GROUND_QS).under(
             c.STEBBS_STORAGE
@@ -99,17 +103,17 @@ STORAGE_HEAT_EHC_LINKS = (
         link("ehc_q_indoor", outputs=o.AIR_DEBUG, key="air debug").under(
             both(c.HIGH_BUILDING_AREA, c.IMPLICIT, c.NO_SPARTACUS), c.INDOOR
         ),
-        link("ehc_q_indoor", outputs=o.QF_AIR, key="qf air").under(
+        link("ehc_q_indoor", outputs=only("EHC.QF_Air"), key="qf air").under(
             both(c.SPARTACUS_BUILDING_HEAT, c.IMPLICIT), c.INDOOR
         ),
     ),
     *into(
         "storage_heat",
         link("QS, QS_surf", outputs=o.EHC_GROUND_QS, key="facets ground").under(
-            both(BUILDINGS_BELOW_STORAGE_CUTOFF, c.SPARTACUS)
+            both(c.cover(lt, f32(1e-08), "bldgs"), c.SPARTACUS)
         ),
         link("QS, QS_surf", outputs=o.EHC_QS, key="facets all").under(
-            both(BUILDINGS_ABOVE_STORAGE_THRESHOLD, c.SPARTACUS)
+            both(c.cover(gt, nextafter(f32(1e-08), 0.0), "bldgs"), c.SPARTACUS)
         ),
         link("QS, QS_surf", outputs=o.EHC_GROUND_QS, key="slab ground").under(
             both(c.NO_BUILDINGS, c.NO_SPARTACUS)
@@ -134,7 +138,7 @@ SURFACE_TEMPERATURE_LINKS = (
             c.DYOHM_CLEAR, c.PREV
         ),
         link("tsfc_surf_dyohm", outputs=o.SNOW_LW, key="snow lw").under(
-            c.DYOHM_SNOW, c.PREV_SNOW_DIAG
+            c.DYOHM_SNOW, Timing(step=1, during="local snow for snow diagnostics")
         ),
     ),
     goes_into("net_radiation.spartacus", "tsfc_surf_dyohm", outputs=o.LW_GROUND).under(
@@ -212,13 +216,13 @@ STORAGE_HEAT_EHC_IMPLICIT_LINKS = (
     *into(
         "stability",
         link("ehc_stability%qh", outputs=UNNARROWED, key="relaxed").under(
-            RELAX_EHC_STABILITY, c.VERIFY
+            RELAX_QH, Timing(during="outside verification from pass 16")
         ),
         link("ehc_stability%qh", outputs=UNNARROWED, key="next pass").under(
-            RELAX_EHC_STABILITY, c.NEXT_PASS_LIMIT
+            RELAX_QH, Timing(c.NEXT_PASS, during="after pass 16 outside verification")
         ),
         link("ehc_stability%qh", outputs=UNNARROWED, key="history").under(
-            RELAX_EHC_STABILITY, c.HISTORY
+            RELAX_QH, Timing(during="history initialised on pass 16")
         ),
     ),
 )

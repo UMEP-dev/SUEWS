@@ -6,10 +6,8 @@ from .provides_to import goes_into
 
 STEBBS_HEAT = c.scheme("emissions", "stebbs")
 
-FACET_TEMP = "Textroof_C, Textwall_C"
-
 STEBBS_LINKS = (
-    goes_into("net_radiation.spartacus", FACET_TEMP, outputs=o.LW).under(
+    goes_into("net_radiation.spartacus", "Textroof_C, Textwall_C", outputs=o.LW).under(
         both(c.SPARTACUS_BUILDINGS, c.STEBBS_STORAGE), c.PREV
     ),
     *into(

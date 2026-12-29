@@ -800,14 +800,16 @@ pipeline and runtime engine handoff:
 
 - **Land-cover surface fraction sum policy**: the unified validator (including
   ``suews validate --dry-run``), ``SUEWSConfig.validate_for_engine()``,
-  and ``SUEWSSimulation.run()`` now share one three-band sum kernel.
-  Per-site ``sfr`` sums within ``1e-6`` of ``1.0`` pass, drift between
-  ``1e-6`` and ``1e-4`` is reported as a warning and can be auto-normalised on
-  the dominant surface via ``suews validate --science-fixes apply``, and
-  deviations exceeding ``1e-4`` (or all-zero/non-finite/out-of-range
-  fractions) are rejected. Raw ``SUEWSConfig`` loading continues to accept
-  off-sum configurations so callers can inspect or repair them before engine
-  handoff.
+  and ``SUEWSSimulation.run()`` apply one limit to the sum of the seven ``sfr``
+  values of each site. A sum within ``1e-6`` of ``1.0`` passes; any other sum
+  is an error, as are fractions that are all zero, not finite or outside 0 to 1.
+  When the sum is off by no more than ``1e-4``, the message gives the corrected
+  value of one surface, and ``suews validate --science-fixes apply`` writes a
+  copy of the file with that value.
+  A difference of this size was at first only a warning, so a file that ran
+  with that warning has to be corrected before it runs again. Raw
+  ``SUEWSConfig`` loading continues to accept off-sum configurations so callers
+  can inspect or repair them before engine handoff.
 - **Blocking half-specified daylight saving**: setting only one of
   ``anthropogenic_emissions.startdls`` or ``enddls`` is now a blocking Phase B
   error under ``--science-fixes suggest`` and ``--science-fixes off``. Under

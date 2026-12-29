@@ -254,7 +254,7 @@ class ModelDocExtractor:
 
             # Extract relationship metadata
             printed = dict(field_info.json_schema_extra)
-            without_graph_entries(printed)
+            without_graph_entries(printed, model_class, field_name)
             relationships = {
                 key: printed[key]
                 for key in ("depends_on", "provides_to", "note")

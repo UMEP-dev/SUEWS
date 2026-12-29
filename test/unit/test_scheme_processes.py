@@ -325,16 +325,14 @@ def _without_decorators(cls: type[Enum]) -> type[Enum]:
 
 @pytest.mark.parametrize(
     "cls",
-    [c for c in DECLARED if issubclass(c, Enum)] + [model.RSLMethod],
+    [c for c in DECLARED if issubclass(c, Enum)],
     ids=lambda c: c.__name__,
 )
 def test_the_declarations_leave_the_options_as_they_are(cls):
     plain = _without_decorators(cls)
     assert cls.__doc__ == plain.__doc__
     assert cls.__bases__ == (Enum,)
-    # The canopy condition now lives entirely on the inputs.
-    expected = set() if cls is model.RSLMethod else {"_starts", "_owns"}
-    assert set(vars(cls)) - set(vars(plain)) == expected
+    assert set(vars(cls)) - set(vars(plain)) == {"_starts", "_owns"}
     assert dir(cls) == dir(plain)
 
     def internal(option):
@@ -352,6 +350,11 @@ def test_the_declarations_leave_the_options_as_they_are(cls):
         assert cls(option.value) is option is cls[option.name]
         # The bytes are made here, so loading them is safe.
         assert pickle.loads(pickle.dumps(option)) is option
+
+
+def test_the_canopy_condition_lives_on_the_inputs():
+    assert model.RSLMethod._owns == ()
+    assert model.RSLMethod._starts == {"MOST": [], "HF08": [], "VARIABLE": []}
 
 
 def test_the_declarations_do_not_show_in_the_schema():

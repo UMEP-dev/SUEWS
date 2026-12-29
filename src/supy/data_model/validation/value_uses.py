@@ -108,16 +108,16 @@ def _filled_in(raw: Any, names: Mapping[str, str]) -> Any:
     return [_filled_in(v, names) for v in raw] if isinstance(raw, list) else raw
 
 
+_SELECTIONS = {"given": ("given", "fallback"), "continued": ("saved", "fresh")}
+
+
 class _Compiler:
-    def __init__(self, graph: ActivationGraph, root: type[BaseModel]):
-        self.graph, self.root = graph, root
+    def __init__(self, root: type[BaseModel]):
+        self.root = root
 
     def condition(self, raw: Any, owner: str, names: Any, where: str) -> Condition:
-        """Resolve a condition. A setting that is not read there turns nothing on."""
-        found = _resolve(self.root, _parse(_filled_in(raw, names), where), owner, where)
-        for source in sorted(_sources_of(found)):
-            found = _and(found, self.graph.nodes[source].condition)
-        return found
+        """Resolve only the tests declared by the calculation."""
+        return _resolve(self.root, _parse(_filled_in(raw, names), where), owner, where)
 
     def reads(
         self, use: ValueUse, owner: str, names: Mapping[str, str], where: str
@@ -147,6 +147,18 @@ class _Compiler:
                 names = {"name": name} | ({"each": member} if member else {})
                 where = f"{cls.__name__}.value_uses[{_filled_in(use.gives, names)}]"
                 calculate = None
+                if use.select is not None:
+                    expected = _SELECTIONS.get(use.select)
+                    if (
+                        not expected
+                        or set(use.reads) != set(expected)
+                        or any(
+                            isinstance(source, Each) for source in use.reads.values()
+                        )
+                    ):
+                        raise ReadConditionError(
+                            f"{where}: {use.select} needs {expected}"
+                        )
                 if use.by is not None:
                     calculate = _kernel(use.by, where)
                     try:
@@ -176,7 +188,7 @@ def compile_uses(graph: ActivationGraph) -> dict[str, BoundUse]:
         inputs named, a field with a fallback that is read as written, a list
         index that the use does not have, or a cycle.
     """
-    compiler = _Compiler(graph, graph.root)
+    compiler = _Compiler(graph.root)
     owners = {path: cls for path, cls, *_ in _positions(graph.root)}
     uses: dict[str, BoundUse] = {}
     for owner, cls in owners.items():
@@ -543,7 +555,10 @@ class RunValues:
 
     def _selected(self, use: BoundUse, indices: list[str]) -> Outcome:
         """Read one of two inputs. A value that cannot be used never selects the other."""
-        first, second = (_label(_at(r.address, indices).split(".")) for r in use.reads)
+        inputs = {
+            r.argument: _label(_at(r.address, indices).split(".")) for r in use.reads
+        }
+        first, second = (inputs[key] for key in _SELECTIONS[use.declared.select])
         asked: tuple[str, ...] = ()
         if use.declared.select == "given":
             segments, pattern = _parse_path(first)

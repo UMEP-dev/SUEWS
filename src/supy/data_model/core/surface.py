@@ -14,7 +14,7 @@ from pydantic import (
 from typing import Any, ClassVar, Optional, Literal, List, Union
 import pandas as pd
 import warnings
-from .provides_to import demanded_for, goes_into, nothing
+from .provides_to import demanded_for, goes_into, nothing, replacing
 from .read_when import (
     EVAPORATION,
     FRONTAL_AREA_INDEX,
@@ -391,7 +391,7 @@ def _albedo_provides_to() -> list[dict]:
     """Return what takes the albedo of a surface without plants or buildings."""
     return [
         goes_into("net_radiation.narp"),
-        goes_into("net_radiation.spartacus", directly=True),
+        goes_into("net_radiation.spartacus"),
         goes_into("bulk_albedo", when=surface_present()),
         demanded_for("input.configuration"),
     ]
@@ -417,9 +417,7 @@ def building_radiation_provides_to() -> dict[str, list[dict]]:
     return {
         "alb": [
             goes_into("net_radiation.narp"),
-            goes_into(
-                "net_radiation.spartacus", when=covered_ground("bldgs"), directly=True
-            ),
+            goes_into("net_radiation.spartacus", when=covered_ground("bldgs")),
             beers_entry(),
             goes_into("bulk_albedo", when=surface_present()),
             demanded_for("input.configuration"),
@@ -577,7 +575,13 @@ def _building_layers_provide_to() -> dict:
             "surface_temperature", when=read_when(not_in(STORAGE_HEAT, "stebbs"))
         ),
     ]
-    return {"dz": thickness, "k": material, "rho_cp": material}
+    # The building takes indoor temperature instead of the deep soil boundary.
+    removed = goes_into("storage_heat.ehc.implicit")
+    return {
+        "dz": replacing(thickness, removed),
+        "k": replacing(material, removed),
+        "rho_cp": replacing(material, removed),
+    }
 
 
 class ThermalLayers(DataModelBase):

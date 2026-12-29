@@ -18,7 +18,7 @@ import math
 from typing import Any
 
 from .human_activity import _modelled_irrigation_read_when
-from .provides_to import demanded_for, goes_into, nothing
+from .provides_to import demanded_for, goes_into, nothing, replacing
 from .read_when import (
     EMISSIONS,
     EVAPORATION,
@@ -130,7 +130,7 @@ def _area(surface: str) -> Entries:
         # Every surface has a share in the balance of the grid cell.
         goes_into("net_radiation.narp"),
         # For the buildings and trees also through the mean albedo of ``SPARTACUSParams``.
-        goes_into("net_radiation.spartacus", directly=surface in _ROUGH),
+        goes_into("net_radiation.spartacus"),
         goes_into("storage_heat.ohm"),
         goes_into("storage_heat.ehc"),
         goes_into("storage_heat.ehc.implicit"),
@@ -202,7 +202,9 @@ def land_cover_entries(surface: str) -> dict[str, Entries]:
     """Return the entries of *surface* that depend on which surface it is."""
     entries = {"sfr": _area(surface)}
     if surface not in _PLANTS:
-        entries["irrigation_fraction"] = nothing("the model irrigates plants only")
+        entries["irrigation_fraction"] = replacing(
+            nothing("the model irrigates plants only"), goes_into("water_use")
+        )
     if surface == "water":
         no_soil = nothing("there is no soil below water")
         return entries | {
@@ -210,10 +212,12 @@ def land_cover_entries(surface: str) -> dict[str, Entries]:
                 (
                     "soil_store_capacity",
                     "soil_depth",
-                    "soil_field_capacity",
                     "saturated_hydraulic_conductivity",
                 ),
                 no_soil,
+            ),
+            "soil_field_capacity": replacing(
+                no_soil, goes_into("soil_moisture.observed")
             ),
             "waterdist": nothing("water does not drain to other surfaces"),
         }
@@ -304,10 +308,12 @@ def drainage_entries(kind: str = "land") -> dict[str, Entries]:
     """
     evaporation = goes_into("evaporation", when=read_when(*_evaporates(_RUTTER)))
     if kind == "water":
-        does_not_drain = nothing("water does not drain")
+        does_not_drain = replacing(
+            nothing("water does not drain"), goes_into("drainage")
+        )
         return {
-            "store_cap": [evaporation],
-            "store_max": [evaporation],
+            "store_cap": replacing([evaporation], goes_into("drainage")),
+            "store_max": replacing([evaporation], goes_into("drainage")),
             **dict.fromkeys(
                 ("drain_eq", "drain_coef_1", "drain_coef_2"), does_not_drain
             ),
@@ -348,7 +354,11 @@ def water_distribution_entries(
     return {
         "provides_to": shares,
         "provides_to_fields": {
-            name: nothing("this surface sends no water there")
+            name: replacing(
+                nothing("this surface sends no water there"),
+                goes_into("surface_water"),
+                demanded_for("input.configuration"),
+            )
             for name in destinations
             if name not in applicable
         },

@@ -93,6 +93,8 @@ class ValueUse:
     provides_to : tuple
         The processes that take the result, as names or entries of
         ``core.provides_to``. What the uses read from each other is known.
+    validator : str, optional
+        Catalogue identifier of the check that takes the result.
     at : str
         Where the model does this, as ``path:symbol``.
     """
@@ -109,6 +111,7 @@ class ValueUse:
     needed: bool = False
     provides_to: tuple[str | Mapping[str, Any], ...] = ()
     at: str = ""
+    validator: str | None = None
 
 
 def filled(

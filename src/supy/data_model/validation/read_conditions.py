@@ -463,7 +463,7 @@ def _resolve_values(
                 # A physics option has a code; one that is a text (``utc``) has none.
                 code = (
                     value
-                    if issubclass(enum_cls, str)
+                    if all(isinstance(option.value, str) for option in enum_cls)
                     else resolve_scalar_name(leaf, value)
                 )
             except ValueError as exc:

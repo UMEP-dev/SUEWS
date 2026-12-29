@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import ast
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import ROUND_CEILING, ROUND_FLOOR, Context, Decimal
 from functools import cached_property
 from itertools import permutations
@@ -54,6 +54,14 @@ _COMPARE: Mapping[type, Callable[[float, float], bool]] = MappingProxyType({
 #: ``x is one of 1, 2``, or ``x is 1``. Names of methods are read by ``Choice``.
 _NUMBER = r"-?\d+(?:\.\d+)?"
 _ONE_OF = re.compile(rf"(.+?) is (?:one of )?({_NUMBER}(?:, {_NUMBER})*)")
+#: One value, as a condition names it: ``z``, ``height[i]`` or ``walls[i].alb``.
+_VALUE = r"[A-Za-z_][\w.]*(?:\[[^\]]*\][\w.]*)?"
+#: ``each of a, b >= 0``: one comparison for each of several values.
+_EACH_OF = re.compile(
+    rf"each of ({_VALUE}(?:, {_VALUE})+) (<=|>=|<|>|==) ({_VALUE}|{_NUMBER})"
+)
+#: Stands for each surface in turn, as in ``land_cover.surface.sfr``.
+_SURFACE = re.compile(r"(?<=\.)surface(?=\.)")
 #: Stands for every entry of a list, as in ``height[i + 1] > height[i]``.
 _EACH = "i"
 _COMBINE: Mapping[type, Callable[[float, float], float]] = MappingProxyType({
@@ -61,6 +69,18 @@ _COMBINE: Mapping[type, Callable[[float, float], float]] = MappingProxyType({
     ast.Sub: operator.sub,
     ast.Mult: operator.mul,
 })
+
+
+class _EntryLast(ast.NodeTransformer):
+    """Read ``walls[i].alb`` as the entry ``i`` of a list ``walls.alb``."""
+
+    def visit_Attribute(self, node: ast.Attribute) -> ast.expr:
+        """Put the brackets behind the name that follows them."""
+        block = self.visit(node.value)
+        if isinstance(block, ast.Subscript):
+            inner = ast.Attribute(block.value, node.attr, node.ctx)
+            return ast.Subscript(inner, block.slice, node.ctx)
+        return ast.Attribute(block, node.attr, node.ctx)
 
 
 def _names(node: ast.AST) -> tuple[str, ...]:
@@ -164,7 +184,7 @@ class Comparison:
         elif re.search(r"\bin\b", text):
             raise ValueError(f"{text!r}: say 'is one of' and the numbers")
         try:
-            tree = ast.parse(text, mode="eval").body
+            tree = _EntryLast().visit(ast.parse(text, mode="eval").body)
         except SyntaxError as error:
             raise ValueError(f"{text!r} cannot be read: {error.msg}") from None
         if (
@@ -284,9 +304,84 @@ class Choice:
         return (self.method,)
 
 
-def _read(text: str) -> Comparison | Choice:
-    chosen = None if _ONE_OF.fullmatch(text) else Choice.read(text)
-    return chosen or Comparison.read(text)
+@dataclass(frozen=True)
+class Given:
+    """The third form of a condition: whether the file gives a value.
+
+    A default does not count, and neither does an empty value.
+    """
+
+    values: tuple[str, ...]
+    wanted: Literal["given", "not given", "together"]
+
+    @classmethod
+    def read(cls, text: str) -> Given | None:
+        """Read ``x is given`` or one of its relatives; None for another form."""
+        if found := re.fullmatch(r"([\w.]+) is (given|not given)", text):
+            return cls((found[1],), found[2])
+        found = re.fullmatch(r"([\w.]+) and ([\w.]+) are given together", text)
+        if found is None and re.search(r"\bgiven\b", text):
+            raise ValueError(
+                f"{text!r}: say 'x is given', 'x is not given' or, in a condition, "
+                "'x and y are given together'"
+            )
+        return found and cls((found[1], found[2]), "together")
+
+    @property
+    def names(self) -> tuple[str, ...]:
+        """No value: a rule can do without the ones that it asks for in this way."""
+        return ()
+
+    def met(self, given: Mapping[str, bool]) -> bool:
+        """Return whether the condition is met, from what the file gives."""
+        held = {given[name] for name in self.values}
+        return (
+            len(held) == 1
+            if self.wanted == "together"
+            else held == {self.wanted == "given"}
+        )
+
+
+@dataclass(frozen=True)
+class EachOf:
+    """One comparison for each of several values, as in ``each of a, b >= 0``."""
+
+    values: tuple[str, ...]
+    sign: str
+    other: str
+
+    @classmethod
+    def read(cls, text: str) -> EachOf | None:
+        """Read a condition on several values; None for another form."""
+        if not text.startswith("each of "):
+            return None
+        found = _EACH_OF.fullmatch(text)
+        if found is None:
+            raise ValueError(
+                f"{text!r}: say 'each of a, b, c', then <, <=, >, >= or ==, and one "
+                "number or one other value"
+            )
+        values = tuple(found[1].split(", "))
+        if len(set(values)) < len(values):
+            raise ValueError(f"{text!r} names a value twice")
+        return cls(values, found[2], found[3])
+
+    def conditions(self) -> dict[str, str]:
+        """Return the condition on each value, by the value as it is written."""
+        return {value: f"{value} {self.sign} {self.other}" for value in self.values}
+
+    @property
+    def names(self) -> tuple[str, ...]:
+        """The values that are named, each once."""
+        read = map(Comparison.read, self.conditions().values())
+        return tuple(dict.fromkeys(name for one in read for name in one.names))
+
+
+def _read(text: str) -> Comparison | Choice | Given | EachOf:
+    if _ONE_OF.fullmatch(text) and not text.startswith("each of "):
+        return Comparison.read(text)
+    found = EachOf.read(text) or Given.read(text) or Choice.read(text)
+    return found or Comparison.read(text)
 
 
 @dataclass(frozen=True)
@@ -296,7 +391,7 @@ class Rule:
     Attributes
     ----------
     condition : str
-        A comparison, or a choice of methods.
+        A comparison, a choice of methods, or whether a value is given.
 
         A comparison names fields of the site (``zdm_in``), fields of the blocks in
         it (``land_cover.bldgs.bldgh``) and calculated values (``canopy_height`` for
@@ -313,10 +408,22 @@ class Rule:
 
         A choice names an option of ``model.physics``, spelt as in the file, and what
         a file may give for it: ``storage_heat is one of ehc, stebbs``, or ``net_radiation is spartacus``.
+
+        ``walls[i].alb`` is the value of a layer in a list of blocks, and is used like
+        an entry of a list. ``each of a, b, c >= 0`` is one rule for several values,
+        each judged and reported for itself; on the right stands a number or one other
+        value. Settings outside the site are named with ``model.control.`` in front,
+        and ``strict_initial_state_bounds`` by itself.
+
+        ``x is given``, ``x is not given`` and ``x and y are given together`` (both or
+        neither) ask whether the file has a value that is not empty. A default does
+        not count. A value named only in this way neither narrows where the rule is
+        judged nor holds it back.
     message : str
         What is wrong and what to do about it, in a sentence or two. A value that
         the condition names can be shown: ``{zdm_in}`` stands for its number, and
-        ``{storage_heat}`` for the chosen method.
+        ``{storage_heat}`` for the chosen method. In a rule on ``each of`` several
+        values, ``{name}`` is the one that fails and ``{value}`` its number.
     gives : {"cannot run", "doubt"}
         ``cannot run`` where the model stops, a result is invalid or a value is
         physically impossible; ``doubt`` where the model can calculate, but the
@@ -350,7 +457,10 @@ class Rule:
     yardstick : list of str, optional
         Fields named in the rule that serve only as a comparison. The rule is then
         also judged in runs that do not use them. Where one is left out, the user is
-        told that the check was not made; a default does not take its place.
+        told that the check was not made; a default does not take its place. Where all
+        values of the condition are yardsticks, the rule is about what is written and
+        not about the run: it is judged wherever they are given, also for a number
+        that the run could not use, and nothing is said where they are left out.
     """
 
     condition: str
@@ -393,23 +503,65 @@ class Rule:
             )
         if self.gives not in {"cannot run", "doubt"}:
             raise ValueError(f"rule {self.condition!r} gives {self.gives!r}")
+        if re.search(r"\bgiven together\b", self.when or ""):
+            raise ValueError(
+                f"rule {self.condition!r}: 'given together' stands only in the condition"
+            )
         if any(part.for_each for part in self.when_compared) and not (
-            self.comparison and self.comparison.for_each
+            self.parts or (self.comparison and self.comparison.for_each)
         ):
             raise ValueError(f"rule {self.condition!r} has no [i], but its when has")
         shown = {name for _, name, *_ in Formatter().parse(self.message) if name}
-        if unknown := sorted(shown - set(self.names) | (shown & self.lists)):
+        known = set(self.names)
+        if self.parts:  # Which of the values fails is not known before.
+            known.intersection_update(*(one.names for one in self.parts.values()))
+            known |= {"name", "value"}
+        if unknown := sorted(shown - known | (shown & self.lists)):
             raise ValueError(
                 f"rule {self.condition!r} shows {', '.join(unknown)}, "
                 "which it does not name as one number or method"
             )
 
     @cached_property
-    def _test(self) -> Comparison | Choice:
+    def parts(self) -> dict[str, Rule]:
+        """The rule on each value of ``each of``, by the value; empty for others."""
+        if not self.each_of:
+            return {}
+        found = {}
+        for value, condition in self.each_of.conditions().items():
+            named = set(Comparison.read(condition).names).union(
+                *(part.names for part in self._when)
+            )
+            found[value] = replace(
+                self,
+                condition=condition,
+                message=self.message.replace("{value}", f"{{{value}}}").replace(
+                    "{name}", value
+                ),
+                yardstick=[name for name in self.yardstick if name in named],
+            )
+        return found
+
+    def on(self, surface: str) -> Rule:
+        """Return the rule for one surface, named in place of ``surface``."""
+
+        def named(text: str) -> str:
+            return _SURFACE.sub(surface, text)
+
+        return replace(
+            self,
+            condition=named(self.condition),
+            message=named(self.message),
+            when=self.when and named(self.when),
+            yardstick=[*map(named, self.yardstick)],
+        )
+
+    @cached_property
+    def _test(self) -> Comparison | Choice | Given | EachOf:
         return _read(self.condition)
 
     @cached_property
-    def _when(self) -> tuple[Comparison | Choice, ...]:
+    def _when(self) -> tuple[Comparison | Choice | Given, ...]:
         return tuple(map(_read, self.when.split(" and "))) if self.when else ()
 
     @property
@@ -423,6 +575,32 @@ class Rule:
         return self._test if isinstance(self._test, Comparison) else None
 
     @property
+    def each_of(self) -> EachOf | None:
+        """The condition where it is one on several values."""
+        return self._test if isinstance(self._test, EachOf) else None
+
+    @property
+    def given(self) -> Given | None:
+        """The condition where it asks whether a value is given."""
+        return self._test if isinstance(self._test, Given) else None
+
+    @property
+    def when_given(self) -> tuple[Given, ...]:
+        """The parts of ``when`` that ask whether a value is given."""
+        return tuple(part for part in self._when if isinstance(part, Given))
+
+    @property
+    def asked_for(self) -> tuple[str, ...]:
+        """The values of which the rule asks whether they are given."""
+        parts = filter(None, (self.given, *self.when_given))
+        return tuple(dict.fromkeys(name for part in parts for name in part.values))
+
+    @property
+    def on_what_is_written(self) -> bool:
+        """Whether the rule is about the file alone: it compares only yardsticks."""
+        return bool(self.comparison) and set(self.comparison.names) <= {*self.yardstick}
+
+    @property
     def when_chosen(self) -> tuple[Choice, ...]:
         """The parts of ``when`` that are choices of methods."""
         return tuple(part for part in self._when if isinstance(part, Choice))
@@ -434,7 +612,10 @@ class Rule:
 
     @property
     def names(self) -> tuple[str, ...]:
-        """The values and methods that the rule names, those of the condition first."""
+        """The values and methods that the rule names, those of the condition first.
+
+        Not those of which it only asks whether they are given.
+        """
         parts = (self._test, *self._when)
         return tuple(dict.fromkeys(name for part in parts for name in part.names))
 

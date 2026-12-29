@@ -34,6 +34,7 @@ from .rule_check import (
     example,
     narrowed_by,
     needed_where,
+    rests_on,
     shown_values,
 )
 
@@ -53,6 +54,19 @@ _OPERATORS = {
     " > ": " is above ",
     " == ": " is equal to ",
 }
+_OF_TIMES = {
+    " <= ": " is not after ",
+    " >= ": " is not before ",
+    " < ": " is before ",
+    " > ": " is after ",
+}
+_GIVEN = {
+    r"([\w.]+) and ([\w.]+) are given together": r"the file gives both \1 and \2, or "
+    "neither of them",
+    r"([\w.]+) is not given": r"the file does not give \1",
+    r"([\w.]+) is given": r"the file gives \1",
+}
+_EACH_SURFACE = ", for each surface"
 _OFF = "NOT AS WANTED"
 _GIVES = {
     "cannot run": "Cannot be used: the run is stopped.",
@@ -63,68 +77,173 @@ _GIVES = {
 def _short(rule: Rule) -> dict[str, str]:
     """Return what to call each name on the sheet: without its first block.
 
-    A method keeps its name, and so does a value at the start of the run.
+    A method keeps its name, and so do a setting of the file and a value at the start
+    of the run.
     """
     chosen = {part.method for part in rule.when_chosen}
     chosen |= {rule.choice.method} if rule.choice else set()
+    names = dict.fromkeys((*rule.names, *rule.asked_for))
     short = {
         name: name
-        if name in chosen or name.startswith("initial_states.")
+        if name in chosen or name.startswith(("initial_states.", "model.control."))
         else name.partition(".")[2] or name
-        for name in rule.names
+        for name in names
     }
     clear = len(set(short.values())) == len(short)
-    return short if clear else {name: name for name in rule.names}
+    return short if clear else {name: name for name in names}
 
 
 def _in_words(condition: str, short: Mapping[str, str], bound: BoundRule) -> str:
     """Return a condition with words for its signs."""
-    for name in sorted(short, key=len, reverse=True):
-        condition = re.sub(
-            rf"(?<![\w.]){re.escape(name)}(?![\w.])", short[name], condition
+    several = bound.written.each_of
+    if several and condition == bound.written.condition:
+        condition = (
+            f"each of the {len(several.values)} values listed below, by itself, "
+            f"{several.sign} {several.other}"
         )
-    for sign, words in _OPERATORS.items():
+    for name in sorted(short, key=len, reverse=True):
+        # The brackets of ``walls[i].alb`` stand inside the name.
+        spelt = r"(?:\[[^\]]*\])?\.".join(map(re.escape, name.split(".")))
+        left_out = len(name) - len(short[name])
+        condition = re.sub(
+            rf"(?<![\w.]){spelt}(?![\w.])", lambda m, n=left_out: m[0][n:], condition
+        )
+    of_times = "model.control.start_time" in condition
+    for sign, words in (_OF_TIMES if of_times else _OPERATORS).items():
         condition = condition.replace(sign, words)
+    for pattern, words in _GIVEN.items():
+        condition = re.sub(pattern, words, condition)
     if "[i" in condition:
         each = counted(bound)
         if "step" in each:
             condition = condition.replace("[i]", "")
         condition += f", {each}"
     if "surface." in condition:
-        condition += ", for each surface"
+        condition += _EACH_SURFACE
     return condition
 
 
-def _where(bound: BoundRule, short: Mapping[str, str]) -> str:
+def _for_any(text: str, bound: BoundRule) -> str:
+    """Return what is said of one surface as it holds for each."""
+    if not bound.surface:
+        return text
+    return text.replace(f"land_cover.{bound.surface}.", "land_cover.surface.").replace(
+        f"initial_states.{bound.surface}.", "initial_states.surface."
+    )
+
+
+def _used_where(bounds: list[BoundRule]) -> dict[str, list[str]]:
+    """Return the runs that use the values of a rule, with the surfaces it is so for."""
+    found: dict[str, list[str]] = {}
+    for bound in bounds:
+        said = _for_any(needed_where(bound), bound)
+        found.setdefault(said, []).append(bound.surface)
+    return found
+
+
+def _by_surface(needed: Mapping[str, list[str]]) -> str:
+    """Say for which surfaces a run uses the values where."""
+    if len(needed) == 1:
+        said = next(iter(needed))
+        return f"where {said}" if said else "in every run"
+    return "; ".join(
+        f"for {', '.join(names)} {f'where {said}' if said else 'in every run'}"
+        for said, names in needed.items()
+    )
+
+
+def _where(bounds: list[BoundRule], short: Mapping[str, str]) -> str:
     """Say in which runs a rule is checked, and which part of that was asked for."""
-    asked = bound.stated.when or ""
-    needed = needed_where(bound)
-    if needed == asked:
-        needed = ""
-    asked = _in_words(asked, short, bound)
-    if not asked and not needed:
+    asked = bounds[0].written.when or ""
+    needed = _used_where(bounds)
+    in_full = _in_words(asked, {}, bounds[0]).removesuffix(_EACH_SURFACE)
+    asked = _in_words(asked, short, bounds[0])
+    if len(needed) > 1 and bounds[0].written.each_of:
+        used = "each value only in the runs that use it, as the list below says."
+        return f"only where {asked}, and {used}" if asked else used
+    if len(needed) > 1:
+        used = _by_surface(needed)
+        first = f"only where {asked}. The run uses these values " if asked else ""
+        return f"{first}{used}."
+    used = next(iter(needed))
+    if used in {bounds[0].written.when, in_full}:
+        used = ""
+    if not asked and not used:
         return "in every run."
     if not asked:
-        return f"only where {needed}, since no other run uses its values."
-    if not needed:
+        return f"only where {used}, since no other run uses its values."
+    if not used:
         return f"only where {asked}."
-    return f"only where {asked}. The run uses these values where {needed}."
+    return f"only where {asked}. The run uses these values where {used}."
 
 
-def _limits(bound: BoundRule, short: Mapping[str, str]) -> Iterator[str]:
+def _limits(bounds: list[BoundRule], short: Mapping[str, str]) -> Iterator[str]:
     """Yield where the rule is not checked although nobody asked for that."""
-    for line in narrowed_by(bound):
+    lines = (_for_any(line, bound) for bound in bounds for line in narrowed_by(bound))
+    for line in dict.fromkeys(lines):
         yield f"- **Not checked:** {line}"
-    if names := [f"`{short[name]}`" for name in bound.stated.yardstick]:
+    rule = bounds[0].written
+    if all(bound.stated.on_what_is_written for bound in bounds):
+        yield (
+            "- **What is written counts:** the rule is also checked in runs that do not "
+            "use the value. Where a value is left out, nothing is checked or said."
+        )
+    elif names := [f"`{short[name]}`" for name in rule.yardstick]:
         yield (
             f"- **Only to compare with:** {', '.join(names)}. The rule is also checked "
             "in runs that do not use this value. Where it is left out, the user is "
             "told that the check was not made."
         )
+    if rule.asked_for:
+        yield (
+            '- **"The file gives" a value** where something is written for it. A usual '
+            "value that the program would take instead does not count."
+        )
+
+
+def _with_brackets(name: str, address: str) -> str:
+    """Return the name of a value of each layer as it is written: ``walls[i].alb``."""
+    block, _, inner = name.rpartition(".")
+    return f"{block}[i].{inner}" if address.count("*") > 1 else name
+
+
+def _meanings(bounds: list[BoundRule], short: Mapping[str, str]) -> Iterator[str]:
+    """Yield what each name stands for; in a rule on several values, those first."""
+    rule = bounds[0].written
+    if rule.each_of:
+        yield from ("The values:", "")
+        for value, part in rule.parts.items():
+            held = [
+                bound
+                for bound in bounds
+                if part.condition
+                in {bound.stated.condition, _for_any(bound.stated.condition, bound)}
+            ]
+            meant = describe_name(held[0], next(iter(held[0].stated.names)))
+            line = f"- `{value}`: {_for_any(meant, held[0])}"
+            if held[0].surface:
+                line += f" One each for {', '.join(b.surface for b in held)}."
+            if not held[0].stated.on_what_is_written:
+                line += f" Checked {_by_surface(_used_where(held))}."
+            yield line
+        alike = set.intersection(*(set(part.names) for part in rule.parts.values()))
+        others = [name for name in short if name in alike or name in rule.asked_for]
+        if not others:
+            return
+        yield from ("", "The other names stand for:", "")
+    else:
+        others = list(short)
+        yield from ("The names stand for:", "")
+    for name in others:
+        here = name.replace(".surface.", f".{bounds[0].surface}.")
+        known = here if here in bounds[0].names else name
+        yield f"- `{_with_brackets(short[name], bounds[0].names[known])}`: {_for_any(describe_name(bounds[0], known), bounds[0])}"
 
 
 def _as_text(value: Any) -> str:
     """Return a value of an example on one line."""
+    if value is None:
+        return "not given"
     if isinstance(value, (Mapping, list)):
         text = yaml.safe_dump(value, default_flow_style=True, width=10**6)
         return text.strip()
@@ -142,11 +261,50 @@ def _what_happened(rule: Rule, report: Report) -> str:
     return "Not checked, because the rule does not apply here"
 
 
+def _about(
+    bounds: list[BoundRule], changes: Mapping[str, Any], report: Report
+) -> list[BoundRule]:
+    """Return the parts of a rule on several values that an example is about.
+
+    These are the ones that it flags, or else those on a value that it gives.
+    """
+    if len(bounds) == 1:
+        return bounds
+    rule = bounds[0].written
+    flagged = [path for f in report.findings if f.rule == rule.name for path in f.paths]
+    given = [
+        f"sites.{'' if name.startswith('initial_states.') else 'properties.'}{name}"
+        for name in changes
+    ]
+    # Without the brackets of a layer and the number of a step.
+    named = {re.sub(r"\[\w+\]|\.\d+$", "", path) for path in flagged or given}
+    fields = [set(rests_on(bound)) for bound in bounds]
+    alike = set.intersection(*fields)  # What every part looks at.
+    return [b for b, own in zip(bounds, fields, strict=True) if (own - alike) & named]
+
+
+def _others(
+    bounds: list[BoundRule], document: Mapping[str, Any], changes: Mapping[str, Any]
+) -> str:
+    """Return the values that a rule used and that its example does not give."""
+    short = _short(bounds[0].written) if bounds else {}
+    found = {}
+    for bound in bounds:
+        for name, value in shown_values(document, bound).items():
+            here = name.replace(".surface.", f".{bound.surface}.")
+            in_full = _with_brackets(here, bound.names[name])
+            if here not in changes and in_full not in changes:
+                left_out = len(name) - len(short.get(name, name))
+                shown = _with_brackets(here[left_out:], bound.names[name])
+                found[f"`{shown}` {value}"] = None
+    return ", ".join(found)
+
+
 def _cases(
-    bound: BoundRule, rules: tuple[BoundRule, ...], short: Mapping[str, str]
+    bounds: list[BoundRule], rules: tuple[BoundRule, ...], short: Mapping[str, str]
 ) -> Iterator[str]:
     """Yield a line for each example: what is in it, and what the checker did."""
-    rule = bound.stated
+    rule = bounds[0].written
     wanted = {
         "fails": "Flagged",
         "passes": "Let pass",
@@ -157,7 +315,8 @@ def _cases(
         for changes in getattr(rule, kind):
             number += 1
             document = example(changes)
-            happened = _what_happened(rule, check_config(document, rules))
+            report = check_config(document, rules)
+            happened = _what_happened(rule, report)
             given = ", ".join(
                 f"`{short.get(n, n)}` {_as_text(v)}" for n, v in changes.items()
             )
@@ -165,11 +324,7 @@ def _cases(
             if happened != outcome:
                 line += f" ({_OFF}: {outcome.lower()})"
             line += f": {given or 'the sample configuration as it is'}."
-            others = ", ".join(
-                f"`{short[n]}` {v}"
-                for n, v in shown_values(document, bound).items()
-                if n not in changes
-            )
+            others = _others(_about(bounds, changes, report), document, changes)
             if others and kind != "skips":
                 line += f" The rule also used {others}."
             yield line
@@ -234,9 +389,9 @@ def review_sheet(block: Mapping[str, Any]) -> tuple[str, bool]:
     others = [held for held in RULES if held.name != rule.name]
     before = [held for held in RULES if held.name == rule.name]
     rules = bind_rules((*others, rule))
-    bound = next(held for held in rules if held.stated is rule)
+    bounds = [held for held in rules if held.written is rule]
     short = _short(rule)
-    cases = list(_cases(bound, rules, short))
+    cases = list(_cases(bounds, rules, short))
     shown = next(iter(rule.fails))
     messages = [
         found.message
@@ -251,15 +406,13 @@ def review_sheet(block: Mapping[str, Any]) -> tuple[str, bool]:
         "",
         "### The rule in words",
         "",
-        f"- **What should be true:** {_in_words(rule.condition, short, bound)}.",
-        f"- **When it is checked:** {_where(bound, short)}",
-        *_limits(bound, short),
+        f"- **What should be true:** {_in_words(rule.condition, short, bounds[0])}.",
+        f"- **When it is checked:** {_where(bounds, short)}",
+        *_limits(bounds, short),
         f"- **If it is not met:** {_GIVES[rule.gives]}",
         f"- **Based on:** {rule.source}",
         "",
-        "The names stand for:",
-        "",
-        *(f"- `{short[n]}`: {describe_name(bound, n)}" for n in rule.names),
+        *_meanings(bounds, short),
     ]
     if before:
         changes = list(_changed(block, before[0])) or ["- Nothing but its issue."]

@@ -175,3 +175,76 @@ def test_sheet_says_that_every_step_of_a_profile_is_judged():
     sheet, in_order = review_sheet(block)
     assert in_order
     assert "is below 30, at every step of the working day and of the holiday." in sheet
+
+
+def _sheet(condition, passes, fails, **changed):
+    """Return the sheet of a rule made up for one test."""
+    block = {
+        "name": "on_trial",
+        "issue": 1,
+        "sheet": 1,
+        "condition": condition,
+        "message": "No.",
+        "gives": "doubt",
+        "source": "none",
+        "passes": [passes],
+        "fails": [fails],
+    }
+    sheet, in_order = review_sheet(block | changed)
+    assert in_order
+    assert sheet.isascii()
+    return sheet
+
+
+def test_sheet_shows_the_surface_that_the_example_is_about():
+    sheet = _sheet(
+        "land_cover.surface.alb_min <= land_cover.surface.alb_max",
+        {},
+        {"land_cover.grass.alb_min": 0.9},
+    )
+    assert "The rule also used `grass.alb_max`" in sheet
+    assert "`paved.alb_max`" not in sheet
+
+
+@pytest.mark.parametrize(
+    ("condition", "passes", "fails", "said"),
+    [
+        (
+            "irrigation.daywatper.monday >= 0",
+            {"irrigation.daywat.monday": 1, "irrigation.daywatper.monday": 1},
+            {"irrigation.daywat.monday": 1, "irrigation.daywatper.monday": -1},
+            "irrigation.daywat.monday is 1",
+        ),
+        (
+            "anthropogenic_emissions.startdls and anthropogenic_emissions.enddls"
+            " are given together",
+            {},
+            {
+                "anthropogenic_emissions.startdls": 86,
+                "anthropogenic_emissions.enddls": None,
+            },
+            "the file gives both startdls and enddls, or neither of them.",
+        ),
+        (
+            "model.control.start_time < model.control.end_time",
+            {},
+            {"model.control.end_time": "2001-01-01"},
+            "model.control.start_time is before model.control.end_time.",
+        ),
+        (
+            "each of conductance.g_max, conductance.g_k >= 0",
+            {},
+            {"conductance.g_k": -1},
+            "each of the 2 values listed below, by itself, is at least 0.",
+        ),
+    ],
+)
+def test_sheet_says_each_form_in_words(condition, passes, fails, said):
+    assert said in _sheet(condition, passes, fails)
+
+
+def test_sheet_says_that_only_what_is_written_counts():
+    name = "land_cover.paved.waterdist.to_soilstore"
+    sheet = _sheet(f"{name} == 0", {name: 0}, {name: 0.1}, yardstick=[name])
+    assert "- **What is written counts:**" in sheet
+    assert "Where a value is left out, nothing is checked or said." in sheet

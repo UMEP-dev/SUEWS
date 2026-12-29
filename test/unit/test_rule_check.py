@@ -357,7 +357,7 @@ _PAIR = "spartacus_needs_facet_storage_heat"
     ],
 )
 def test_methods_that_do_not_go_together(storage_heat, fractions, expected):
-    physics = {**_SPARTACUS, "storage_heat": storage_heat}
+    physics = {**_SPARTACUS, "storage_heat": storage_heat, "ohm_inc_qf": "exclude"}
     document = _covered(physics=physics, **fractions)
     # The top layer of the sample is 35 m high, for which z 40 m is a doubt.
     document["sites"][0]["properties"]["z"] = {"value": 60}
@@ -394,6 +394,7 @@ def _layered(net_radiation="spartacus", storage_heat="ehc", **lists):
         physics={
             "net_radiation": {net_radiation: {"ldown": "air"}},
             "storage_heat": storage_heat,
+            "ohm_inc_qf": "exclude",
         },
         z=60,
     )
@@ -474,7 +475,7 @@ def test_message_cannot_show_a_whole_list():
     [
         ("height > 1", r"height' is a list: say vertical_layers.height\[i\]"),
         ("nlayer[0] > 1", "nlayer' is one number"),
-        ("roofs.alb[i] < 1", "there is no value 'vertical_layers.roofs.alb'"),
+        ("roofs.alb[i] < 1", r"one for each layer: say vertical_layers.roofs\[i\].alb"),
     ],
 )
 def test_wrong_use_of_brackets_is_refused_with_a_reason(monkeypatch, condition, said):
@@ -744,7 +745,6 @@ def test_yardstick_left_out_is_said_and_is_no_finding():
     [
         (["zz"], "zz"),
         (["frontal_area_index"], "no field"),
-        (["n_buildings", "surfacearea", "land_cover.bldgs.faibldg"], "all its values"),
     ],
 )
 def test_wrong_yardstick_is_refused(yardstick, said):
@@ -911,3 +911,183 @@ def test_limit_in_a_message_can_be_used_as_shown(sign, limit):
     shown = float(rule.tell({"z": value, "limit": limit}))
     assert rule.comparison.met({"z": shown, "limit": limit})
     assert shown == pytest.approx(limit, rel=1e-3)
+
+
+_DAYS = ["anthropogenic_emissions.startdls", "anthropogenic_emissions.enddls"]
+_WATERED = {"water_use": "modelled", "irrigation.daywat.monday": 1}
+_CONTROL = "model.control"
+_WALLS = "vertical_layers.walls"
+_STEBBS = {"stebbs.enabled": True}
+_TO_SOIL = "land_cover.paved.waterdist.to_soilstore"
+
+
+@pytest.mark.parametrize(
+    ("condition", "changed"),
+    [
+        ("irrigation.daywatper.monday >= 0", _WATERED),
+        ("anthropogenic_emissions.heat.popdensdaytime.holiday >= 0", {}),
+    ],
+)
+def test_example_can_change_one_day_or_kind_of_day(condition, changed):
+    name = condition.partition(" ")[0]
+    rules = _bound(condition)
+    assert not check_config(example(changed | {name: 1}), rules).findings
+    assert len(check_config(example(changed | {name: -1}), rules).findings) == 1
+
+
+@pytest.mark.parametrize(
+    ("changed", "said"),
+    [
+        ({_DAYS[0]: 0}, ["startdls (0) must be in range [1, 366]"]),
+        (
+            _WATERED | {"irrigation.ie_start": 152.5},
+            ["irrigation.ie_start (152.5) must be a whole number."],
+        ),
+        (
+            {"irrigation.daywat.monday": 0.5},
+            ["irrigation.daywat.monday (0.5) is not one of the numbers"],
+        ),
+        (
+            {f"{_CONTROL}.tstep": 0, f"{_CONTROL}.output.format": "csv"},
+            [f"{_CONTROL}.tstep (0) must be", "(csv) is not one of its choices: txt"],
+        ),
+    ],
+)
+def test_every_value_that_the_run_uses_is_held_against_its_limits(changed, said):
+    report = check_config(example(changed))
+    assert len(report.findings) == len(said)
+    for words in said:
+        assert words in str(report)
+
+
+def test_missing_value_that_no_rule_names_is_reported():
+    document = _config()
+    del document["sites"][0]["properties"]["lat"]
+    assert "lat is missing. Every run needs it." in str(check_config(document))
+
+
+@pytest.mark.parametrize("block", ["land_cover", "irrigation"])
+def test_missing_block_is_one_fault_and_not_one_for_each_value(block):
+    document = _config()
+    document["sites"][0]["properties"][block] = None
+    report = check_config(document)
+    missing = [each for each in report.findings if "is missing" in each.message]
+    assert len(missing) == 1
+    assert missing[0].message.startswith(f"{block} is missing.")
+    assert "The run needs from it: " in missing[0].message
+
+
+def test_last_line_says_what_was_held_and_what_was_not():
+    last = str(check_config(_config())).splitlines()[-1]
+    assert last.startswith("Every value that the run uses was held against its own")
+    assert "Whether values fit together was checked only for z, " in last
+
+
+@pytest.mark.parametrize(
+    ("condition", "changed", "met"),
+    [
+        (f"{_DAYS[0]} is given", {_DAYS[0]: 86}, True),
+        (f"{_DAYS[0]} is given", {_DAYS[0]: None}, False),
+        (f"{_DAYS[0]} is not given", {_DAYS[0]: None}, True),
+        (f"{_DAYS[0]} is not given", {_DAYS[0]: 86}, False),
+        ("{0} and {1} are given together", {_DAYS[0]: 86, _DAYS[1]: 303}, True),
+        ("{0} and {1} are given together", dict.fromkeys(_DAYS), True),
+        ("{0} and {1} are given together", {_DAYS[0]: 86, _DAYS[1]: None}, False),
+        ("land_cover.water.waterdist is not given", {}, True),
+        (
+            "land_cover.water.waterdist is not given",
+            {"land_cover.water.waterdist.to_grass": 1.0},
+            False,
+        ),
+    ],
+)
+def test_rule_can_ask_whether_a_value_is_given(condition, changed, met):
+    rules = _bound(condition.format(*_DAYS))
+    found = check_config(example(changed), rules).findings
+    assert [each.rule for each in found] == ([] if met else ["on_trial"])
+
+
+def test_given_can_say_where_a_rule_holds():
+    rules = _bound(f"{_DAYS[0]} >= 60", when=f"{_DAYS[1]} is given")
+    changed = {_DAYS[0]: 30, _DAYS[1]: 303}
+    assert check_config(example(changed), rules).findings
+    assert not check_config(example(changed | {_DAYS[1]: None}), rules).findings
+
+
+def test_given_together_is_for_the_condition_alone():
+    with pytest.raises(ValueError, match="together"):
+        _trial("z > 0", when=f"{_DAYS[0]} and {_DAYS[1]} are given together")
+
+
+@pytest.mark.parametrize(
+    ("condition", "when", "fails", "skips"),
+    [
+        (
+            f"{_CONTROL}.tstep <= 300",
+            f"{_CONTROL}.output.format is txt",
+            {f"{_CONTROL}.tstep": 600},
+            {f"{_CONTROL}.output.format": "parquet"},
+        ),
+        (
+            f"{_CONTROL}.start_time < {_CONTROL}.end_time",
+            None,
+            {f"{_CONTROL}.end_time": "2001-01-01"},
+            None,
+        ),
+        (
+            "initial_states.surface.alb_id.start <= land_cover.surface.alb_max",
+            "strict_initial_state_bounds is true and land_cover.surface.sfr > 0",
+            {"initial_states.grass.alb_id": 0.9},
+            {"strict_initial_state_bounds": False},
+        ),
+    ],
+)
+def test_rule_can_name_a_setting_outside_the_site(condition, when, fails, skips):
+    rules = _bound(condition, when)
+    assert not check_config(example({}), rules).findings
+    assert [f.rule for f in check_config(example(fails), rules).findings] == [
+        "on_trial"
+    ]
+    if skips:
+        assert not check_config(example(fails | skips), rules).findings
+
+
+_EACH = "each of conductance.g_max, conductance.g_k, land_cover.surface.soil_depth >= 0"
+
+
+def test_each_of_judges_every_value_by_itself():
+    rules = _bound(_EACH, message="{name} ({value}) is negative.")
+    changed = {"conductance.g_k": -1, "land_cover.bldgs.soil_depth": -350}
+    messages = {each.message for each in check_config(example(changed), rules).findings}
+    assert messages == {
+        "conductance.g_k (-1) is negative.",
+        "land_cover.bldgs.soil_depth (-350) is negative.",
+    }
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        "each of conductance.g_max, conductance.g_max >= 0",
+        "each of conductance.g_max, conductance.no_such >= 0",
+    ],
+)
+def test_each_of_refuses_a_name_that_is_doubled_or_unknown(condition):
+    with pytest.raises(ValueError, match=r"g_max|no_such"):
+        _bound(condition)
+
+
+def test_rule_can_compare_the_layers_of_walls():
+    rules = _bound(f"{_WALLS}[i].alb == {_WALLS}[0].alb", yardstick=[f"{_WALLS}.alb"])
+    alike = example(_STEBBS | {f"{_WALLS}[i].alb": [0.5, 0.5, 0.5]})
+    assert not check_config(alike, rules).findings
+    other = example(_STEBBS | {f"{_WALLS}[i].alb": [0.5, 0.5, 0.4]})
+    assert "walls[0].alb 0.5, walls[2].alb 0.4" in str(check_config(other, rules))
+
+
+def test_rule_only_about_what_is_written_is_silent_where_it_is_left_out():
+    rules = _bound(f"{_TO_SOIL} == 0", yardstick=[_TO_SOIL])
+    for value, found in ((None, 0), (0, 0), (0.1, 1), (2, 1)):
+        report = check_config(example({_TO_SOIL: value}), rules)
+        assert len(report.findings) == found, value
+        assert "Not checked" not in str(report)

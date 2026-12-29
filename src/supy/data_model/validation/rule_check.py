@@ -10,9 +10,9 @@ a configuration this module gives
 A rule is judged where the run uses every value in it. A rule that fails holds
 back no other rule: only a value that is itself missing or unusable does.
 
-It covers the parameters that have rules, and those that such a rule needs. At
-present these are the forcing height, the roughness lengths and the land cover
-fractions of a site. The other checks do not call it. To try it on a file::
+Every value that the run uses is held against its own limits, whether a rule names it
+or not. How values fit together is checked only as far as there are rules. The other
+checks do not call it. To try it on a file::
 
     python -m supy.data_model.validation.rule_check my_config.yml
 
@@ -27,7 +27,8 @@ import ast
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from copy import deepcopy
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
+from datetime import datetime
 from functools import cache
 from importlib.resources import files
 from inspect import signature
@@ -63,6 +64,7 @@ from .read_conditions import (
     Condition,
     ReadConditionError,
     _and,
+    _arms,
     _atom_holds,
     _parse_path,
     compile_activation_graph,
@@ -78,6 +80,7 @@ from .value_uses import (
     _label,
     _leaf_kind,
     implies,
+    takes_wrapper,
 )
 
 if TYPE_CHECKING:
@@ -100,6 +103,7 @@ __all__ = [
     "example",
     "narrowed_by",
     "needed_where",
+    "rests_on",
     "shown_values",
     "try_examples",
 ]
@@ -111,6 +115,12 @@ _OWNER = "sites.*.properties"
 _SURFACE = "surface"
 #: How many layers a run has.
 _LAYERS = f"{_OWNER}.vertical_layers.nlayer"
+#: Settings of the whole file, which a rule names as they stand in it.
+_SETTINGS = "model.control."
+#: The choice of loose limits for the values at the start.
+_LOOSE_START = "strict_initial_state_bounds"
+#: The first and the last time of the run: texts, to be compared with each other.
+_PERIOD = ("model.control.start_time", "model.control.end_time")
 #: The values at the start of the run, which a rule names with this in front.
 _STARTING = "initial_states"
 #: Values that the user has to give although the field still has a default here. The
@@ -137,7 +147,11 @@ class BoundRule:
     ``condition`` when a run uses all of them and has the methods that ``when``
     names. A yardstick has no part in it. ``chosen`` is the test of a rule that is a
     choice of methods, and ``asked`` what ``when`` alone asks for, as far as a
-    condition can say it.
+    condition can say it. ``given`` holds the addresses of the values of which the
+    rule only asks whether they are given.
+
+    ``stated`` is the rule on this place alone. For one on ``each of`` several values
+    that is the part on one of them, and ``whole`` the rule as it was written.
     """
 
     owner: str
@@ -146,6 +160,19 @@ class BoundRule:
     condition: Condition
     chosen: Condition | None = None
     asked: Condition = ALWAYS
+    given: Mapping[str, str] = field(default_factory=dict)
+    whole: Rule | None = None
+    surface: str = ""
+
+    @property
+    def written(self) -> Rule:
+        """The rule as it was written."""
+        return self.whole or self.stated
+
+    @property
+    def names(self) -> dict[str, str]:
+        """The address of every name in the rule."""
+        return {**self.reads, **self.given}
 
 
 @cache
@@ -165,6 +192,49 @@ def _complete() -> Mapping[str, BoundExpectation]:
     }
 
 
+def _is_setting(address: str) -> bool:
+    """Return whether *address* is a setting of the file, outside the sites."""
+    return address.startswith(_SETTINGS) or address == _LOOSE_START
+
+
+def _is_choice(address: str) -> bool:
+    """Return whether *address* is a method, or a setting that is one of some words."""
+    if address.startswith(_PHYSICS):
+        return True
+    return _is_setting(address) and _kind(address) in {"enum", "bool"}
+
+
+def _kind(address: str) -> str:
+    """Return ``number``, ``enum``, ``bool`` or ``other`` for a field."""
+    node = compile_activation_graph().nodes[address]
+    return _leaf_kind(node.owner.model_fields[node.name].annotation)[0]
+
+
+@cache
+def _of_layers() -> Mapping[str, str]:
+    """Return the fields of the blocks in a list, by their path without its ``*``.
+
+    These are the values of the wall and roof layers, such as ``walls.alb``.
+    """
+    graph = compile_activation_graph()
+    return {
+        ".".join(path.rsplit(".*.", 1)): path
+        for path in graph.value_fields
+        if _is_of_layer(path)
+    }
+
+
+def _is_of_layer(address: str) -> bool:
+    return "@" not in address and address.count("*") > _OWNER.count("*")
+
+
+def _place(address: str, indices: list[str]) -> str:
+    """Return where *address* is in the file; for a value of each layer, the list."""
+    if _is_of_layer(address):
+        address = address.rpartition(".*.")[0]
+    return _label(_at(address, indices).split("."))
+
+
 def _days(address: str) -> tuple[str, ...]:
     """Return the fields of both days of a daily profile; empty for another address."""
     days = tuple(f"{address}.{day}" for day in _DAYS)
@@ -180,6 +250,7 @@ def _behind(graph: ActivationGraph, address: str) -> frozenset[str]:
     """Return *address* and all that its value is made from, or its length."""
     found = set(_rests_on(graph, address)).union(_days(address))
     limits = _complete()[address].limits if address in _complete() else ()
+    limits = (_LAYERS,) if _is_of_layer(address) else limits
     for limit in limits:
         found |= _rests_on(graph, limit) if isinstance(limit, str) else set()
     return frozenset(found)
@@ -187,11 +258,16 @@ def _behind(graph: ActivationGraph, address: str) -> frozenset[str]:
 
 def _address(graph: ActivationGraph, name: str, where: str) -> str:
     """Return the field, or else the calculated value, that *name* stands for."""
+    if _is_setting(name):
+        if name in graph.nodes:
+            return name
+        raise ReadConditionError(f"{where}: there is no setting {name!r}")
     words = name.split(".")
     owner = _OWNER
     if words[0] == _STARTING:  # Beside ``properties`` in the file, not in it.
         owner = owner.removesuffix(".properties")
     path = f"{owner}.{name}"
+    path = _of_layers().get(path, path)
     results = [  # ``land_cover.area_total`` is a result of the block ``land_cover``.
         ".".join((owner, *words[:at])) + "@" + ".".join(words[at:])
         for at in range(len(words))
@@ -215,8 +291,25 @@ def _address(graph: ActivationGraph, name: str, where: str) -> str:
     raise ReadConditionError(f"{where}: there is no value {name!r}{said}")
 
 
+def _given_address(graph: ActivationGraph, name: str, where: str) -> str:
+    """Return the field or block of which a rule asks whether it is given."""
+    owner = _OWNER.removesuffix(".properties" if name.startswith(_STARTING) else "")
+    if (path := f"{owner}.{name}") in graph.nodes:
+        return path
+    address = _address(graph, name, where)
+    if "@" in address or _is_of_layer(address):
+        why = "a layer" if _is_of_layer(address) else "worked out by the program"
+        raise ReadConditionError(f"{where}: {name!r} is {why}, so nobody gives it")
+    return address
+
+
 def _method(name: str, where: str) -> str:
-    """Return the address of the method that a file writes as *name*."""
+    """Return the address of the method, or other choice, that a file writes as *name*."""
+    if _is_setting(name):
+        path = _address(compile_activation_graph(), name, where)
+        if not _is_choice(path):
+            raise ReadConditionError(f"{where}: {name!r} is no choice of some words")
+        return path
     path = f"{_PHYSICS}{PHYSICS_PUBLIC_KEY_ALIASES.get(name, name)}"
     if path not in compile_activation_graph().nodes:
         raise ReadConditionError(f"{where}: there is no method {name!r}")
@@ -227,7 +320,7 @@ def _method(name: str, where: str) -> str:
 
 
 def _is_method(rule: BoundRule, name: str) -> bool:
-    return rule.reads[name].startswith(_PHYSICS)
+    return _is_choice(rule.reads[name])
 
 
 def _as_in_file(path: str) -> str:
@@ -263,7 +356,7 @@ def _check_brackets(
         said = ", ".join(f"{name} {n or 'no'}" for name, n in sorted(steps.items()))
         raise ReadConditionError(f"{where}: [i] needs the same steps of a day: {said}")
     for name, address in reads.items():
-        if "@" in address or address.startswith(_PHYSICS):
+        if "@" in address or address.startswith(_PHYSICS) or _is_setting(address):
             continue
         if _days(address):
             if {(m, o) for n, m, o in entries if n == name} != {(True, 0)}:
@@ -277,6 +370,15 @@ def _check_brackets(
         node = graph.nodes[address]
         annotation = node.owner.model_fields[node.name].annotation
         is_list = "list[" in str(annotation).lower()
+        if _is_of_layer(address):
+            block, _, inner = name.rpartition(".")
+            if is_list or _leaf_kind(annotation)[0] != "number":
+                said = f"{block}[i].{inner} is not one number for each layer"
+                raise ReadConditionError(f"{where}: {said}")
+            if name not in lists or f"{name}[" in f"{stated.condition} {stated.when}":
+                said = f"{name!r} is one for each layer: say {block}[i].{inner}"
+                raise ReadConditionError(f"{where}: {said}")
+            continue
         if not is_list and _leaf_kind(annotation)[0] != "number":
             raise ReadConditionError(f"{where}: {name!r} is no number and no list")
         if is_list != (name in lists):
@@ -305,21 +407,40 @@ def bind_rules(rules: Iterable[Rule]) -> tuple[BoundRule, ...]:
     return tuple(found)
 
 
-def _bind(stated: Rule) -> Iterator[BoundRule]:
+def _bind(whole: Rule) -> Iterator[BoundRule]:
+    """Yield a rule at its place, or for each value where it is about several."""
+    where = f"rule {whole.name!r}"
+    for value, part in whole.parts.items() or [("", whole)]:
+        if value and _about_surfaces(part) != (f".{_SURFACE}." in value):
+            raise ReadConditionError(
+                f"{where}: {value!r} is not one for each {_SURFACE}, but the rule is"
+            )
+        yield from _bind_part(whole, part, where)
+
+
+def _about_surfaces(stated: Rule) -> bool:
+    return any(
+        _SURFACE in name.split(".") for name in (*stated.names, *stated.asked_for)
+    )
+
+
+def _bind_part(whole: Rule, stated: Rule, where: str) -> Iterator[BoundRule]:
     """Yield a rule at its place, or for each surface where it is about each."""
-    where = f"rule {stated.name!r}"
-    if not any(_SURFACE in name.split(".") for name in stated.names):
-        yield _bind_one(stated, "", where)
+    if not _about_surfaces(stated):
+        yield replace(_bind_one(stated, "", where), whole=whole)
         return
-    refused = None
+    refused = []
     found = []
     for surface in (*NON_WATER_SURFACES, "water"):
         try:
-            found.append(_bind_one(stated, surface, where))
+            here = stated.on(surface) if whole.each_of else stated
+            bound = _bind_one(here, surface, where)
+            found.append(replace(bound, whole=whole, surface=surface))
         except ReadConditionError as error:  # This surface has no such value.
-            refused = refused or error
-    if refused and not found:
-        raise refused
+            refused.append(error)
+    if not found:  # What stands in the way of one that has the value tells more.
+        telling = (e for e in refused if "there is no value" not in str(e))
+        raise next(telling, refused[0])
     yield from found
 
 
@@ -365,14 +486,22 @@ def _bind_one(stated: Rule, surface: str, where: str) -> BoundRule:
     chosen = stated.choice and _chosen(compiler, stated.choice, where)
     methods = {part.method for part in stated.when_chosen}
     methods |= {stated.choice.method} if stated.choice else set()
-    reads = {}
-    for name in stated.names:
+
+    def meant(name: str) -> str:
         words = (surface if word == _SURFACE else word for word in name.split("."))
-        meant = ".".join(words)
-        reads[name] = (
-            _method(name, where) if name in methods else _address(graph, meant, where)
-        )
+        return ".".join(words)
+
+    reads = {
+        name: _method(name, where)
+        if name in methods
+        else _address(graph, meant(name), where)
+        for name in stated.names
+    }
+    given = {
+        name: _given_address(graph, meant(name), where) for name in stated.asked_for
+    }
     _check_brackets(graph, stated, reads, where)
+    _check_settings(stated, reads, methods, where)
     for address in reads.values():
         _check_described(graph, address, where)
     for name in stated.yardstick:
@@ -383,14 +512,27 @@ def _bind_one(stated: Rule, surface: str, where: str) -> BoundRule:
         condition = _and(condition, _chosen(compiler, part, where))
     asked = condition
     used = [address for name, address in reads.items() if name not in stated.yardstick]
-    if all(address.startswith(_PHYSICS) for address in used) and stated.yardstick:
-        raise ReadConditionError(f"{where}: all its values are yardsticks")
     for address in used:
         condition = _and(condition, _needed(graph, address))
     if condition == NEVER:
         raise ReadConditionError(f"{where}: no run uses all of its values")
     asked = _and(asked, ((*_limits_asked(stated, reads),),))
-    return BoundRule(_OWNER, stated, reads, condition, chosen, asked)
+    return BoundRule(_OWNER, stated, reads, condition, chosen, asked, given)
+
+
+def _check_settings(
+    stated: Rule, reads: Mapping[str, str], methods: set[str], where: str
+) -> None:
+    """Refuse a comparison with a setting that is no number, but for the period."""
+    for name in (n for n in reads if _is_setting(n) and n not in methods):
+        if name not in _PERIOD and _kind(name) != "number":
+            said = "say 'is' and a word" if _is_choice(name) else "it is no number"
+            raise ReadConditionError(f"{where}: {name!r} cannot be compared; {said}")
+    for part in stated.compared:
+        times = set(part.names).intersection(_PERIOD)
+        if times and (not part.allowed_sides or {*part.allowed_sides} != {*_PERIOD}):
+            said = "the start and end time can be compared only with each other"
+            raise ReadConditionError(f"{where}: {said}")
 
 
 def _limits_asked(stated: Rule, reads: Mapping[str, str]) -> Iterator[Atom]:
@@ -405,7 +547,7 @@ def _named_twice(rules: Iterable[BoundRule]) -> str | None:
     """Return a name that two rules have; one rule may stand at several places."""
     seen: dict[str, Rule] = {}
     for rule in rules:
-        if seen.setdefault(rule.stated.name, rule.stated) is not rule.stated:
+        if seen.setdefault(rule.stated.name, rule.written) is not rule.written:
             return rule.stated.name
     return None
 
@@ -456,9 +598,10 @@ class Finding:
                 if not path.rpartition(".")[2].isdigit()
             ]
             shown = [*days, *others[:_SHOWN]]
+            under = f", under {shared}" if shared else ""
             more = f" and {len(others) - _SHOWN} more" if len(others) > _SHOWN else ""
             between = "; " if days else ", "
-            yield f"In the file, under {shared}: {between.join(shown)}{more}"
+            yield f"In the file{under}: {between.join(shown)}{more}"
 
 
 def _steps_in_words(steps: Mapping[int, str]) -> str:
@@ -496,7 +639,8 @@ class NotChecked:
     """A rule that could not be judged, and the values that stand in its way.
 
     ``about`` names what would have been judged, where only a yardstick stands in
-    the way: the run can do without that, so it is no finding.
+    the way: the run can do without that, so it is no finding. It is empty where the
+    rule has nothing but yardsticks.
     """
 
     rule: str
@@ -546,15 +690,18 @@ class Report:
             lines += ["", *self._waiting()]
         lines += [
             "",
-            f"This check covers {', '.join(self.checked)} only.",
+            "Every value that the run uses was held against its own limits. Whether "
+            f"values fit together was checked only for {', '.join(self.checked)}.",
         ]
         return "\n".join(lines)
 
     def _waiting(self) -> Iterator[str]:
         """Yield how many rules wait for the same values to be put in order."""
         for held in self.not_checked:
-            if held.about is not None:
-                names = " and ".join(_short(_as_in_file(path)) for path in held.needs)
+            names = " and ".join(_short(_as_in_file(path)) for path in held.needs)
+            if held.about is not None and not held.about:
+                yield f"1 check was not made: {names} cannot be used."
+            elif held.about is not None:
                 yield (
                     f"1 check on {held.about} was not made: it compares with {names}, "
                     "which is not given or cannot be used."
@@ -601,15 +748,10 @@ def check_config(
     not_checked: list[NotChecked] = []
 
     # First each value by itself, so that the rules leave out what cannot be used.
-    patterns = _fields_of(graph, rules)
-    left_out = tuple(_left_out(values))
-    judged_fields = judge_fields(values, patterns)
-    for fault in left_out:  # The rules must not take the default instead.
-        values.refuse(fault.path)
-    faults = [f for f in (*left_out, *judged_fields) if f.state != "held"]
+    faults, in_blocks = _faults(values)
     findings += _alike([_of_value(values, fault) for fault in faults], values)
-    findings += _of_lengths(values, patterns)
-    at_fault = {fault.path for fault in faults}
+    findings += _of_lengths(values, graph.value_fields)
+    at_fault = {fault.path for fault in faults}.union(in_blocks)
     names_judged: dict[str, None] = {}
     holding_back: dict[str, None] = {}
     for rule in rules:
@@ -622,17 +764,20 @@ def check_config(
                 too_large = _one_part_missing(values, rule, indices, faults, findings)
                 judged = too_large or judged
             if isinstance(judged, NotChecked):
+                needs = (in_blocks.get(path, path) for path in judged.needs)
+                judged = replace(judged, needs=tuple(dict.fromkeys(needs)))
                 not_checked.append(judged)
                 if judged.about is None:
                     holding_back.update(dict.fromkeys(judged.needs))
             elif judged is not None:
                 names_judged[rule.stated.name] = None
-            if isinstance(judged, Finding):
+            # A rule on the settings of the file is the same for every site.
+            if isinstance(judged, Finding) and judged not in findings:
                 findings.append(judged)
     findings += _unexplained(holding_back, findings)
     return Report(
         tuple(findings),
-        tuple(not_checked),
+        tuple(dict.fromkeys(not_checked)),
         _covered(graph, rules),
         tuple(names_judged),
     )
@@ -663,8 +808,11 @@ def _covered(graph: ActivationGraph, rules: tuple[BoundRule, ...]) -> tuple[str,
     """
     found: dict[str, None] = {}
     for rule in rules:
-        named = (rule.stated.choice or rule.stated.comparison).names
-        for address in (rule.reads[name] for name in named):
+        stated = rule.stated
+        named = [rule.given[v] for v in stated.given.values] if stated.given else []
+        judged = stated.choice or stated.comparison
+        named += [rule.reads[name] for name in judged.names] if judged else []
+        for address in named:
             fields = sorted(a for a in _rests_on(graph, address) if "@" not in a)
             if "@" not in address:
                 found[address] = None
@@ -684,12 +832,19 @@ def _named_together(paths: Iterable[str]) -> tuple[str, ...]:
     blocks: dict[str, list[str]] = {}
     for path in paths:
         blocks.setdefault(_as_in_file(path).rpartition(".")[2], []).append(path)
-    return tuple(
-        name
-        if len(held) == 1
-        else f"{_shared_block(held).rpartition('.')[2]}.<surface>.{name}"
-        for name, held in blocks.items()
-    )
+    found: dict[str, None] = {}
+    for name, held in blocks.items():
+        shared = _shared_block(held).rpartition(".")[2]
+        if len(held) == 1:
+            found[name] = None
+        elif shared in {"land_cover", _STARTING}:
+            found[f"{shared}.<surface>.{name}"] = None
+        else:
+            found |= dict.fromkeys(
+                ".".join(part for part in path.split(".")[-3:] if part != "*")
+                for path in held
+            )
+    return tuple(found)
 
 
 def _alike(found: list[Finding], values: _UsableValues) -> Iterator[Finding]:
@@ -714,6 +869,20 @@ def _as_written(values: _UsableValues, path: str) -> Any:
     return written.get("value") if isinstance(written, Mapping) else written
 
 
+def _faults(values: _UsableValues) -> tuple[list[FieldVerdict], dict[str, str]]:
+    """Return what is wrong with each value by itself, over the whole file.
+
+    Of a block that is missing there is one fault. The second result gives this block
+    for each value that the run needs from it.
+    """
+    judged = judge_fields(values)
+    in_blocks = {path: fault.path for fault in judged for path in fault.fields}
+    left_out = [f for f in _left_out(values) if f.path not in in_blocks]
+    for fault in left_out:  # The rules must not take the default instead.
+        values.refuse(fault.path)
+    return [f for f in (*left_out, *judged) if f.state != "held"], in_blocks
+
+
 def _left_out(values: _UsableValues) -> Iterator[FieldVerdict]:
     """Yield the values that have to be given and are not, and take no default."""
     for pattern in _TO_BE_GIVEN:
@@ -721,16 +890,6 @@ def _left_out(values: _UsableValues) -> Iterator[FieldVerdict]:
             segments = _at(pattern, indices).split(".")
             if values._walk(segments) is _OMITTED:
                 yield FieldVerdict(_label(segments), pattern, "missing")
-
-
-def _fields_of(graph: ActivationGraph, rules: tuple[BoundRule, ...]) -> tuple[str, ...]:
-    """Return every field that a rule rests on, or that decides where it applies."""
-    found: dict[str, None] = {}
-    for rule in rules:
-        sources = {p for way in rule.condition for atom in way for p in atom.paths}
-        for address in (*rule.reads.values(), *sorted(sources)):
-            found |= dict.fromkeys(sorted(_behind(graph, address)))
-    return tuple(path for path in found if path in graph.value_fields)
 
 
 def _of_lengths(values: _UsableValues, patterns: Iterable[str]) -> Iterator[Finding]:
@@ -746,7 +905,9 @@ def _of_lengths(values: _UsableValues, patterns: Iterable[str]) -> Iterator[Find
             def at(address: str, indices: list[str] = indices) -> str:
                 return _label(_at(address, indices).split("."))
 
-            applies, _ = values._holds(stated.condition, at(pattern).split("."))
+            applies, _ = values._holds(
+                stated.condition, _at(pattern, indices).split(".")
+            )
             counted, wanted = values.outcome(at(stated.judged)), stated.limits[0]
             by_layer = isinstance(wanted, str)
             wanted = values.outcome(at(wanted)).value if by_layer else wanted
@@ -769,7 +930,9 @@ def _outcome(values: _UsableValues, address: str, indices: list[str]) -> Outcome
     """Return the value of a name in a rule: of a list, the entries in use.
 
     A daily profile comes as one list, the working day before the holiday, with None
-    for a step that has no number.
+    for a step that has no number. A value of a layer comes as the list of it for all
+    layers in use, with None where it is missing or cannot be used: that has a finding
+    of its own. The start and the end of the run come as times.
     """
 
     def outcome(path: str) -> Outcome:
@@ -783,11 +946,27 @@ def _outcome(values: _UsableValues, address: str, indices: list[str]) -> Outcome
         return Outcome(
             "value", tuple(d.value.get(str(s)) for d in found for s in steps)
         )
-    held = outcome(address)
-    stated = _complete().get(address)
-    if stated is None or held.state != "value":
+    held = outcome(address) if not _is_of_layer(address) else None
+    if address in _PERIOD and held.state == "value":
+        time = _time(held.value)
+        return (
+            replace(held, value=time)
+            if time
+            else Outcome("blocked", blocked_by=(address,))
+        )
+    if held is None:
+        block = address.rpartition(".*.")[0]
+        layers = range(values._entries(block, indices) or 0)
+        given = [
+            values.outcome(_label(_at(address, [*indices, str(n)]).split(".")))
+            for n in layers
+        ]
+        held, length = Outcome("value", tuple(o.value for o in given)), _LAYERS
+    elif address in _complete() and held.state == "value":
+        length = _complete()[address].limits[0]
+    else:
         return held
-    in_use = outcome(stated.limits[0])
+    in_use = outcome(length)
     if in_use.blocked_by:
         return Outcome("blocked", blocked_by=in_use.blocked_by)
     return (
@@ -795,6 +974,26 @@ def _outcome(values: _UsableValues, address: str, indices: list[str]) -> Outcome
         if in_use.value is None
         else replace(held, value=held.value[: int(in_use.value)])
     )
+
+
+def _time(written: str) -> datetime | None:
+    """Return the start or the end of the run as a time; None where it is none."""
+    try:
+        return datetime.fromisoformat(written).replace(tzinfo=None)
+    except ValueError:
+        return None
+
+
+def _is_given(values: _UsableValues, entry: Any) -> bool:
+    """Return whether an entry of the file holds a value, or a block that has one."""
+    if isinstance(entry, Mapping) and "value" not in entry:
+        return any(_is_given(values, e) for name, e in entry.items() if name != "ref")
+    if isinstance(entry, (list, tuple)):
+        return any(_is_given(values, held) for held in entry)
+    if _is_blank(entry):
+        return False
+    held = entry["value"] if isinstance(entry, Mapping) else entry
+    return bool(held.strip()) if isinstance(held, str) else True
 
 
 def _judge(
@@ -806,50 +1005,83 @@ def _judge(
     """
 
     def at(address: str) -> str:
-        return _label(_at(address, indices).split("."))
+        return _place(address, indices)
 
     segments = _at(rule.owner, indices).split(".")
-    applies, open_ = values._holds(rule.condition, segments)
-    if applies is False:
+    applies, needs = values._holds(rule.condition, segments)
+    given = {
+        name: _is_given(values, values._walk(_parse_path(at(address))[0]))
+        for name, address in rule.given.items()
+    }
+    if applies is False or not all(p.met(given) for p in rule.stated.when_given):
         return None
     found = {n: _outcome(values, a, indices) for n, a in rule.reads.items()}
+    if rule.stated.on_what_is_written:
+        found |= _as_numbers(values, rule, at, found, at_fault)
     absent = {  # The yardsticks that are not there, and have no finding of their own.
         path: rule.reads[name]
         for name in rule.stated.yardstick
         if (path := at(rule.reads[name])) not in at_fault
         and (found[name].blocked_by or _is_blank(values._walk(_parse_path(path)[0])))
     }
+    left_out = [p for p in absent if _is_blank(values._walk(_parse_path(p)[0]))]
     settled = {  # What does not rest on them.
         name: found[name]
         for name, address in rule.reads.items()
         if not _behind(values.graph, address).intersection(absent.values())
     }
-    if any(outcome.state == "off" for outcome in settled.values()):
+    is_off = any(outcome.state == "off" for outcome in settled.values())
+    if is_off or (left_out and rule.stated.on_what_is_written):
         return None
     known = {name: o.value for name, o in settled.items() if not o.blocked_by}
     for part in rule.stated.when_compared:
         known_all = all(name in known for name in part.names)
         if known_all and not part.for_each and not part.met(known):
             return None
-    needs = (*open_, *(path for o in found.values() for path in o.blocked_by))
+    needs += tuple(path for o in found.values() for path in o.blocked_by)
     needs = tuple(path for path in needs if path not in absent)
     holds = False
     if rule.chosen is not None and not needs:
         holds, needs = values._holds(rule.chosen, segments)
+    elif rule.stated.given:
+        holds = rule.stated.given.met(given)
     if needs or absent:
         about = None if needs else _subject(rule)
         return NotChecked(
             rule.stated.name, tuple(dict.fromkeys(needs or absent)), about
         )
-    judged = {} if rule.chosen is not None else rule.stated.judged(known)
-    failing = tuple(at for at, met in judged.items() if not met)
-    if holds or (rule.chosen is None and not failing):
+    judged = rule.stated.judged(known) if rule.stated.comparison else {}
+    if holds or (rule.stated.comparison and all(judged.values())):
         return "holds" if holds or judged else None
+    failing = tuple(at for at, met in judged.items() if not met)
     return _failure(values, rule, at, known, failing)
+
+
+def _as_numbers(
+    values: _UsableValues,
+    rule: BoundRule,
+    at: Callable[[str], str],
+    found: Mapping[str, Outcome],
+    at_fault: set[str],
+) -> dict[str, Outcome]:
+    """Return the numbers that are written where the run could not use them.
+
+    For a rule on what is written: 2 is no share of water, but it is given.
+    """
+    numbers = {}
+    for name in rule.stated.yardstick:
+        path = at(rule.reads[name])
+        if found[name].blocked_by == (path,) and path not in at_fault:
+            number = as_float(_as_written(values, path))
+            if number is not None and math.isfinite(number):
+                numbers[name] = Outcome("value", number)
+    return numbers
 
 
 def _subject(rule: BoundRule) -> str:
     """Name the first field that a rule judges, and that is no yardstick."""
+    if rule.stated.on_what_is_written:
+        return ""
     used = [name for name in rule.reads if name not in rule.stated.yardstick]
     fields = (n for n in used if "@" not in rule.reads[n] and not _is_method(rule, n))
     return next(fields, used[0])
@@ -871,8 +1103,16 @@ def _failure(
     ]
     for address in (a for a in rule.reads.values() if "@" in a):
         fields += _made_from(values, at(address))
-    shown = entries | {p: _written(values.outcome(p).value, p) for p in fields}
-    methods = {n: shown[a] for n, a in rule.reads.items() if a.startswith(_PHYSICS)}
+    shown = {
+        at(a): _as_given(values, values._walk(_parse_path(at(a))[0]))
+        for a in rule.given.values()
+    }
+    held = {at(rule.reads[name]): number for name, number in known.items()}
+    shown |= entries
+    shown |= {p: _written(held.get(p, values.outcome(p).value), p) for p in fields}
+    methods = {
+        n: shown[at(a)] for n, a in rule.reads.items() if _is_choice(a) or a in _PERIOD
+    }
     return Finding(
         rule.stated.gives,
         tuple(shown),
@@ -880,6 +1120,14 @@ def _failure(
         rule.stated.name,
         tuple(shown.values()),
     )
+
+
+def _as_given(values: _UsableValues, entry: Any) -> str:
+    """Say what stands in the file for a value that may be left out."""
+    if not _is_given(values, entry):
+        return "not given"
+    held = entry.get("value") if isinstance(entry, Mapping) else entry
+    return "given" if held is None or isinstance(held, list) else _written(held)
 
 
 def _one_part_missing(
@@ -894,7 +1142,7 @@ def _one_part_missing(
     It goes into the finding on the missing value, as a hint: the user decides. Where
     the other parts are too large already, that is a finding of its own.
     """
-    if rule.chosen is not None:
+    if not rule.stated.comparison or not rule.reads:
         return None
     target = rule.stated.comparison.target
     use = values.graph.uses.get(next(iter(rule.reads.values())))
@@ -941,6 +1189,9 @@ def _entries_shown(
 
     def place(name: str, entry: int) -> str:
         address = rule.reads[name]
+        if _is_of_layer(address):
+            block, _, inner = address.rpartition(".*.")
+            return f"{at(block)}[{entry}].{inner}"
         if not (days := _days(address)):
             return f"{at(address)}[{entry}]"
         day, step = divmod(entry, _steps(address))
@@ -961,6 +1212,8 @@ def _written(value: Any, path: str = "") -> str:
         if option not in WRITTEN_FORMS:  # A switch, such as ``stebbs.enabled``.
             return str(bool(value)).lower()
         return option_text(option, int(value))
+    if path and _is_setting(path) and _kind(path) == "bool":
+        return str(bool(value)).lower()
     return f"{value:.10g}" if isinstance(value, float) else str(value)
 
 
@@ -981,8 +1234,17 @@ def _of_value(values: _UsableValues, fault: FieldVerdict) -> Finding:
     message = f"{_short(_as_in_file(fault.path))} is missing. {_why(values, node.presence_condition, fault)}"
     if fault.pattern.startswith(_PHYSICS):
         return Finding("cannot run", (fault.path,), _of_option(values, fault, message))
+    if fault.fields:
+        inside = [path.removeprefix(f"{fault.path}.") for path in fault.fields]
+        rest = f" and {len(inside) - _SHOWN} more" if len(inside) > _SHOWN else ""
+        message += f" The run needs from it: {', '.join(inside[:_SHOWN])}{rest}."
     if fault.state != "missing":
-        message = f"{_wrong_entries(values, fault) or _of_field(values, fault)[1]}."
+        said = (
+            _wrong_entries(values, fault)
+            or _wrong_kind(values, fault)
+            or _of_field(values, fault)[1]
+        )
+        message = f"{said}."
     unit = (info.json_schema_extra or {}).get("unit")
     limits = [
         f"{word} {getattr(limit, key):g}"
@@ -1019,6 +1281,37 @@ def _wrong_entries(values: _UsableValues, fault: FieldVerdict) -> str:
     return f"{' and '.join(wrong)} must be a number" if wrong else ""
 
 
+def _wrong_kind(values: _UsableValues, fault: FieldVerdict) -> str:
+    """Say what kind of value belongs there, where "a number" would not do.
+
+    Empty where it would, and where nothing is written.
+    """
+    node = values.graph.nodes[fault.pattern]
+    annotation = node.owner.model_fields[node.name].annotation
+    written, name = _as_written(values, fault.path), _short(fault.path)
+    if written is None or fault.pattern not in values.graph.value_fields:
+        return ""
+    kind, options = _leaf_kind(annotation)
+    number = as_float(written) if kind == "number" else None
+    if number is not None and math.isfinite(number):
+        whole = float not in _arms(annotation)
+        said = "must be a whole number" if whole and not number.is_integer() else ""
+        bare = not isinstance(values._walk(_parse_path(fault.path)[0]), Mapping)
+        if bare and "'ref' alone" in _of_field(values, fault)[1]:
+            said = said or "is not one of the numbers that the model takes"
+    elif kind == "enum":
+        words = ", ".join(str(option.value) for option in options)
+        said = f"is not one of its choices: {words}"
+    elif kind == "bool":
+        said = "must be true or false"
+    elif kind == "number" or "str" not in str(annotation):
+        said = ""  # A list of numbers, or a day of a profile.
+    else:
+        some = "texts" if "list[" in str(annotation).lower() else "a text"
+        said = f"must be {some} in quotes"
+    return said and f"{name} ({written}) {said}"
+
+
 def _of_option(values: _UsableValues, fault: FieldVerdict, missing: str) -> str:
     """Say that the choice of a method is missing or unknown, and list the choices."""
     option = fault.pattern.removeprefix(_PHYSICS)
@@ -1049,10 +1342,12 @@ def _in_words(atom: Atom) -> str:
         return (
             f"{subject} is {'above' if atom.op == 'gt' else 'below'} {atom.operand:g}"
         )
-    option = atom.paths[0].removeprefix(_PHYSICS)
+    option = subject.removeprefix(_PHYSICS)
     verb = "is" if atom.op == "in" else "is not"
     if atom.boolean:
         return f"{option} {verb} {' or '.join(str(v).lower() for v in atom.operand)}"
+    if not atom.paths[0].startswith(_PHYSICS):  # A weekday, or a drainage equation.
+        return f"{option} {verb} {' or '.join(map(_written, sorted(atom.operand)))}"
     block, dot, last = option.rpartition(".")  # ``stebbs.setpoint``
     place, names = describe_options(last, atom.operand)
     return f"{block}{dot}{public_model_physics_key(place)} {verb} {' or '.join(names)}"
@@ -1076,7 +1371,8 @@ def example(changes: Mapping[str, Any]) -> dict[str, Any]:
         New values, by the names that rules use. The value of a method is written
         as in the file: ``{"snow": "enabled", "snow.snow_albedo_max": 0.8}``. A
         number for a daily profile, or for one of its days, stands for every step;
-        ``PROFILE.holiday.144`` is one step.
+        ``PROFILE.holiday.144`` is one step. ``walls[i].alb`` takes a list with one
+        value for each layer, and the sample then has as many of these layers.
 
     Raises
     ------
@@ -1097,11 +1393,18 @@ def example(changes: Mapping[str, Any]) -> dict[str, Any]:
         if name in methods:  # No value of a site has the name of a method.
             here = document["model"]["physics"]
             given = value
+        elif _is_setting(name):
+            here, given = document, value
+            if name not in compile_activation_graph().value_fields:
+                raise ReadConditionError(f"example: there is no setting {name!r}")
         else:
             here = document["sites"][0]
             if blocks[:1] != [_STARTING]:
                 blocks.insert(0, "properties")
             path = ".".join(("sites.*", *blocks, last))
+            if "[i]." in path:
+                _set_layers(here, path, value, name)
+                continue
             if steps := _steps_named(path):
                 _set_steps(here, steps, value, name)
                 continue
@@ -1114,11 +1417,29 @@ def example(changes: Mapping[str, Any]) -> dict[str, Any]:
                 )
             if isinstance(value, Mapping):
                 raise ReadConditionError(f"example: {name!r} is one value, not a block")
-            given = {"value": value}
+            node = nodes[path]
+            given = {"value": value} if takes_wrapper(node.owner, node.name) else value
         for block in blocks:
             here = here.setdefault(block, {})
         here[last] = given
     return document
+
+
+def _set_layers(site: dict[str, Any], path: str, value: Any, name: str) -> None:
+    """Put the entries of *value* into the blocks of a list, one into each."""
+    block, _, inner = path.partition("[i].")
+    if f"{block}.{inner}" not in _of_layers():
+        raise ReadConditionError(f"example: there is no value {name!r}")
+    if not isinstance(value, list) or not value:
+        raise ReadConditionError(f"example: give {name!r} a list, a value for each [i]")
+    *blocks, last = block.split(".")[2:]
+    for part in blocks:
+        site = site.setdefault(part, {})
+    layers = site.get(last) or [{}]
+    site[last] = [
+        {**deepcopy(layers[min(n, len(layers) - 1)]), inner: {"value": entry}}
+        for n, entry in enumerate(value)
+    ]
 
 
 def _steps_named(path: str) -> list[tuple[str, str]]:
@@ -1212,7 +1533,7 @@ def _on_the_same_values(rule: BoundRule) -> list[Rule]:
 
 def describe_name(rule: BoundRule, name: str) -> str:
     """Say what a name in a rule stands for, with its unit."""
-    address = rule.reads[name]
+    address = rule.names[name]
     if address.startswith(_PHYSICS):
         return f"the method chosen in the file as {_as_in_file(address)}."
     if "@" in address:
@@ -1225,7 +1546,8 @@ def describe_name(rule: BoundRule, name: str) -> str:
     info = node.owner.model_fields[node.name]
     unit = (info.json_schema_extra or {}).get("unit")
     said = (info.description or name).rstrip(".")
-    where = f" In the file: {address.partition('.*.')[2]}."
+    place = address.partition(".*.")[2].replace(".*.", "[i].") or address
+    where = f" In the file: {place}."
     if unit in {None, "1"} or f"[{unit}]" in said:
         return f"{said}.{where}"
     return f"{said}, in {unit}.{where}"
@@ -1349,11 +1671,20 @@ def counted(rule: BoundRule) -> str:
     if comparison is None or not comparison.for_each:
         return ""
     lists = [rule.reads[name] for name in rule.stated.lists]
+    if any(map(_is_of_layer, lists)):
+        return "for every i counted from 0, as far as the layers in use go"
     if any(map(_days, lists)):
         return "at every step of the working day and of the holiday"
     if any(address in _complete() for address in lists):
         return "for every i counted from 0, as far as the layers in use go"
     return "for every i counted from 0"
+
+
+def rests_on(rule: BoundRule) -> Iterator[str]:
+    """Yield the fields behind the values of a rule, as paths without any index."""
+    graph = compile_activation_graph()
+    for address in rule.names.values():
+        yield from (path.replace(".*", "") for path in _behind(graph, address))
 
 
 def shown_values(document: Mapping[str, Any], rule: BoundRule) -> dict[str, str]:
@@ -1363,7 +1694,7 @@ def shown_values(document: Mapping[str, Any], rule: BoundRule) -> dict[str, str]
     )
     shown = {}
     for name, address in rule.reads.items():
-        path = _label(_at(address, ["0"]).split("."))
+        path = _place(address, ["0"])
         outcome = _outcome(values, address, ["0"])
         if outcome.state == "off" or outcome.blocked_by:
             continue
@@ -1374,6 +1705,9 @@ def shown_values(document: Mapping[str, Any], rule: BoundRule) -> dict[str, str]
                 map(_written, (min(given), max(given)) if given else ())
             )
             shown[name] = " to ".join(ends)
+    for name, address in rule.given.items():
+        entry = values._walk(_parse_path(_place(address, ["0"]))[0])
+        shown[name] = _as_given(values, entry)
     return shown
 
 

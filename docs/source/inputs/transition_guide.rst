@@ -804,10 +804,13 @@ pipeline and runtime engine handoff:
   values of each site. A sum within ``1e-6`` of ``1.0`` passes; any other sum
   is an error, as are fractions that are all zero, not finite or outside 0 to 1.
   When the sum is off by no more than ``1e-4``, the message gives the corrected
-  value of one surface, and ``suews validate --science-fixes apply`` writes a
-  copy of the file with that value.
-  A difference of this size was at first only a warning, so a file that ran
-  with that warning has to be corrected before it runs again. Raw
+  value of one surface. Write that value in your file, or run
+  ``suews validate --accept "NAME" config.yml`` with the name that the report
+  gives after ``Accept as:``, which writes a corrected copy,
+  ``updated_config.yml``. ``--science-fixes apply`` makes this correction
+  together with every other suggested change. Earlier versions only warned about
+  a difference between ``1e-6`` and ``1e-4``; a file that ran with that warning
+  must be corrected before it runs again. Raw
   ``SUEWSConfig`` loading continues to accept off-sum configurations so callers
   can inspect or repair them before engine handoff.
 - **Blocking half-specified daylight saving**: setting only one of

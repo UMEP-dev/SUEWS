@@ -77,7 +77,10 @@ __all__ = [
     "bind_rules",
     "check_config",
     "compile_rules",
+    "describe_name",
     "example",
+    "needed_where",
+    "shown_values",
     "try_examples",
 ]
 
@@ -652,7 +655,10 @@ def _entries_shown(
 
 def _written(value: Any, path: str = "") -> str:
     if path.startswith(_PHYSICS):
-        return option_text(path.removeprefix(_PHYSICS), int(value))
+        option = path.rpartition(".")[2]  # ``stebbs.capacitance`` has its own form.
+        if option not in WRITTEN_FORMS:  # A switch, such as ``stebbs.enabled``.
+            return str(bool(value)).lower()
+        return option_text(option, int(value))
     return f"{value:.10g}" if isinstance(value, float) else str(value)
 
 
@@ -710,7 +716,8 @@ def _of_option(values: _UsableValues, fault: FieldVerdict, missing: str) -> str:
         written = _as_written(values, fault.path)
         named = public_model_physics_key(option)
         said = f"{named} is {written!r}, which is not one of its choices."
-    choices = (option_text(option, code) for code in WRITTEN_FORMS.get(option, ()))
+    form = option.rpartition(".")[2]
+    choices = (option_text(form, code) for code in WRITTEN_FORMS.get(form, ()))
     listed = ", ".join(choices)
     return f"{said} Choose from: {listed}." if listed else said
 
@@ -735,8 +742,9 @@ def _in_words(atom: Atom) -> str:
     verb = "is" if atom.op == "in" else "is not"
     if atom.boolean:
         return f"{option} {verb} {' or '.join(str(v).lower() for v in atom.operand)}"
-    place, names = describe_options(option, atom.operand)
-    return f"{public_model_physics_key(place)} {verb} {' or '.join(names)}"
+    block, dot, last = option.rpartition(".")  # ``stebbs.setpoint``
+    place, names = describe_options(last, atom.operand)
+    return f"{block}{dot}{public_model_physics_key(place)} {verb} {' or '.join(names)}"
 
 
 # --- the examples of a rule ----------------------------------------------
@@ -836,6 +844,48 @@ def _on_the_same_values(rule: BoundRule) -> list[Rule]:
         if other.stated is not rule.stated
         and (named(rule) & behind(other) or named(other) & behind(rule))
     ]
+
+
+# --- a rule in words, for the review sheet -------------------------------
+
+
+def describe_name(rule: BoundRule, name: str) -> str:
+    """Say what a name in a rule stands for, with its unit."""
+    address = rule.reads[name]
+    if address.startswith(_PHYSICS):
+        return f"the method chosen in the file as {_as_in_file(address)}."
+    if "@" in address:
+        graph = compile_activation_graph()
+        fields = [path for path in _rests_on(graph, address) if "@" not in path]
+        behind = _named_together(sorted(fields))
+        return f"worked out by the program from {', '.join(behind)}."
+    node = compile_activation_graph().nodes[address]
+    info = node.owner.model_fields[node.name]
+    unit = (info.json_schema_extra or {}).get("unit")
+    said = (info.description or name).rstrip(".")
+    where = f" In the file: {address.partition('.*.')[2]}."
+    if unit in {None, "1"} or f"[{unit}]" in said:
+        return f"{said}.{where}"
+    return f"{said}, in {unit}.{where}"
+
+
+def needed_where(rule: BoundRule) -> str:
+    """Say which runs use all values of a rule; empty where every run does."""
+    return "; or ".join(" and ".join(map(_in_words, way)) for way in rule.condition)
+
+
+def shown_values(document: Mapping[str, Any], rule: BoundRule) -> dict[str, str]:
+    """Return the values of a rule in a configuration, where it can be judged."""
+    values = _UsableValues(
+        normalise_config(document).data, graph=compile_activation_graph()
+    )
+    shown = {}
+    for name, address in rule.reads.items():
+        path = _label(_at(address, ["0"]).split("."))
+        outcome = values.outcome(path)
+        if outcome.state != "off" and not outcome.blocked_by:
+            shown[name] = _written(outcome.value, path)
+    return shown
 
 
 def _describe(name: str) -> int:

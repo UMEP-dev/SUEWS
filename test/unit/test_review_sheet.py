@@ -1,0 +1,137 @@
+"""The review sheet says what a rule does, worked out from the rule itself."""
+
+import pytest
+
+from supy.data_model.core.rule import Rule
+from supy.data_model.core.rule_file import RuleFileError, read_blocks, write_block
+from supy.data_model.rules import RULES
+from supy.data_model.validation import rule_check
+from supy.data_model.validation.review_sheet import CONFIRMS, main, review_sheet
+
+pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
+
+_HEATING = "building_archetype.setpoint_temperature_heating_air"
+_COOLING = "building_archetype.setpoint_temperature_cooling_air"
+_CLASH = {_HEATING: 26, _COOLING: 25}
+#: An invented request, for the tests alone.
+BLOCK = {
+    "name": "heating_below_cooling",
+    "issue": 9001,
+    "sheet": 1,
+    "condition": f"{_HEATING} < {_COOLING}",
+    "when": "stebbs.enabled is true",
+    "message": f"Heating at {{{_HEATING}}} degC works against cooling.",
+    "gives": "doubt",
+    "source": "Physical reasoning; no paper",
+    "passes": [{"stebbs.enabled": True}],
+    "fails": [{"stebbs.enabled": True, **_CLASH}],
+    "skips": [{"stebbs.enabled": False, **_CLASH}],
+}
+
+
+def test_sheet_says_what_the_rule_does():
+    sheet, in_order = review_sheet(BLOCK)
+    assert in_order
+    assert sheet.isascii()
+    for said in (
+        "setpoint_temperature_heating_air is below setpoint_temperature_cooling_air.",
+        "only where stebbs.enabled is true.",
+        "Doubt: the user is warned",
+        "> Heating at 26 degC works against cooling.",
+        "1. **Flagged**: `stebbs.enabled` true",
+        "2. **Let pass**: `stebbs.enabled` true. The rule also used "
+        "`setpoint_temperature_heating_air` 18",
+        "3. **Not checked, because the rule does not apply here**",
+        CONFIRMS.format(sheet=1),
+    ):
+        assert said in sheet
+
+
+def test_block_on_the_sheet_is_the_rule():
+    sheet, _ = review_sheet(BLOCK)
+    held = sheet.partition("```yaml\n")[2].partition("```")[0]
+    assert read_blocks(held, "sheet") == [BLOCK]
+
+
+def test_example_that_does_not_come_out_as_wanted_stands_out():
+    sheet, in_order = review_sheet(BLOCK | {"skips": [{"stebbs.enabled": True}]})
+    assert not in_order
+    assert "NOT AS WANTED: not checked" in sheet
+
+
+@pytest.mark.parametrize("rule", RULES, ids=lambda rule: rule.name)
+def test_every_rule_can_be_shown(rule):
+    block = {
+        "name": rule.name,
+        "issue": 1,
+        "sheet": 1,
+        "condition": rule.condition,
+        "message": rule.message,
+        "gives": rule.gives,
+        "source": rule.source,
+        "passes": rule.passes,
+        "fails": rule.fails,
+    }
+    if rule.when:
+        block |= {"when": rule.when, "skips": [{"storage_heat": "ohm"}]}
+    sheet, _ = review_sheet(block)
+    assert "This changes a check that exists" in sheet
+    assert "NOT SHOWN" not in sheet
+
+
+def test_change_names_what_was_there_before():
+    changed = RULES[0].condition.replace(">", ">=")
+    block = {
+        "name": RULES[0].name,
+        "issue": 1,
+        "sheet": 1,
+        "condition": changed,
+        "message": RULES[0].message,
+        "gives": RULES[0].gives,
+        "source": RULES[0].source,
+        "passes": RULES[0].passes,
+        "fails": RULES[0].fails,
+    }
+    assert f"- `condition` was: {RULES[0].condition}" in review_sheet(block)[0]
+
+
+def test_withdrawal_has_a_sheet_too():
+    block = {"withdraw": RULES[0].name, "issue": 1, "sheet": 3}
+    sheet, in_order = review_sheet(block)
+    assert in_order
+    assert "is taken out" in sheet
+    assert CONFIRMS.format(sheet=3) in sheet
+    with pytest.raises(RuleFileError, match="there is no rule 'zz'"):
+        review_sheet(block | {"withdraw": "zz"})
+
+
+def test_command_prints_the_sheet_or_says_why_not(tmp_path, capsys):
+    draft = tmp_path / "draft.yml"
+    draft.write_text(write_block(BLOCK), encoding="utf-8")
+    assert main([str(draft)]) == 0
+    assert capsys.readouterr().out == review_sheet(BLOCK)[0]
+    draft.write_text(
+        write_block({k: v for k, v in BLOCK.items() if k not in {"issue", "sheet"}}),
+        encoding="utf-8",
+    )
+    assert main([str(draft)]) == 1
+    assert "a draft names its issue" in capsys.readouterr().out
+
+
+def test_switch_and_choices_of_stebbs_are_named_as_in_the_file():
+    trial = Rule(
+        f"{_HEATING} < {_COOLING}",
+        when="stebbs.enabled is true",
+        message="No.",
+        gives="doubt",
+        source="none",
+        passes=[{}],
+        fails=[{}],
+        name="on_trial",
+    )
+    rules = rule_check.bind_rules((trial,))
+    document = rule_check.example({"stebbs.enabled": True, **_CLASH})
+    assert "model.physics.stebbs: enabled true" in str(rule_check.check_config(document, rules))
+    document["model"]["physics"]["stebbs"]["setpoint"] = "constnt"
+    text = str(rule_check.check_config(document, rules))
+    assert "Choose from: constant, dependent, scheduled." in text

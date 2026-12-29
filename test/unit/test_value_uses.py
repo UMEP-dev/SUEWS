@@ -732,8 +732,12 @@ def test_every_field_of_the_real_schema_can_be_looked_up():
     """The defaults of blocks left out are found, whatever the class of the block."""
     graph = compile_activation_graph()
     values = RunValues({"sites": [{}]})
-    fraction = values.outcome("sites[0].properties.land_cover.paved.sfr")
-    assert fraction.value == pytest.approx(1.0 / 7.0)
+    land = "sites[0].properties.land_cover"
+    porosity = values.outcome(f"{land}.dectr.porosity_min_deciduous")
+    assert porosity.value == pytest.approx(0.2)
+    # A field that the user has to give has no default to be found.
+    fraction = values.outcome(f"{land}.paved.sfr")
+    assert fraction.blocked_by == (f"{land}.paved.sfr",)
     for path in graph.nodes:
         if "*" not in path.removeprefix("sites.*"):
             values._entry(path.replace("*", "0").split("."))

@@ -218,6 +218,17 @@ def _with(*uses, base=Site):
             "cannot be",
         ),
         (
+            ValueUse(
+                "@x",
+                {
+                    "given": ".trees.height",
+                    "fallback": ".initial_states.evetr.alb_id",
+                },
+                select="given",
+            ),
+            "as written, but it has a fallback",
+        ),
+        (
             ValueUse("@x", {"a": ".trees.height", "b": ".grass.height"}),
             "passes on one input only",
         ),
@@ -278,6 +289,35 @@ def test_a_condition_on_a_field_with_a_fallback_is_refused(when):
     ):
         with pytest.raises(ReadConditionError, match="but it has a fallback"):
             _ = _with(use).uses
+
+
+def test_an_input_whose_condition_has_a_fallback_is_refused():
+    class Guessed(Plant):
+        value_uses: ClassVar[tuple[ValueUse, ...]] = (
+            ValueUse("@best", {"given": ".guess", "fallback": ".area"}, select="given"),
+            ValueUse("@x", {"depends": ".depends"}),
+        )
+        guess: float | None = None
+        depends: float = Field(
+            default=1.0, json_schema_extra={"read_when": read_when(gt(".guess", 0.0))}
+        )
+
+    class GuessedSite(Site):
+        trees: Guessed = Field(default_factory=Guessed)
+
+    with pytest.raises(ReadConditionError, match="but it has a fallback"):
+        _ = _with(base=GuessedSite).uses
+
+
+def test_uses_that_are_no_class_variable_are_refused():
+    class Slipped(Plant):
+        value_uses: tuple[Any, ...] = (ValueUse("@x", {"height": ".nope"}),)
+
+    class SlippedSite(Site):
+        trees: Slipped = Field(default_factory=Slipped)
+
+    with pytest.raises(ReadConditionError, match="no ClassVar"):
+        _ = _with(base=SlippedSite).uses
 
 
 def test_a_result_declared_twice_is_refused():
@@ -410,6 +450,11 @@ def test_a_member_whose_condition_is_false_is_left_out():
     assert outcome() == Outcome("value", 12.0, read=("sites[0].trees.height",))
     assert outcome(grass={"height": 30.0}).value == pytest.approx(30.0)
     assert outcome(grass={"height": "bad"}).blocked_by == ("sites[0].grass.height",)
+    # Whether the option is right does not matter for a member that is not there.
+    unread = Each(".{each}.unused", ("trees",), when=read_when(gt(".trees.area", 0.0)))
+    graph = _with(ValueUse("@x", {"heights": unread}, by="made_up:largest"))
+    assert outcome(trees={"area": "bad"}).state == "off"
+    graph = _with(ValueUse("@x", {"heights": heights}, by="made_up:largest"))
     # With no member left the calculation gets an empty mapping.
     assert outcome(trees={"height": 1.0}).state == "off"
 
@@ -475,6 +520,9 @@ def test_a_calculation_without_a_result_is_off_and_one_without_a_number_blocked(
     graph = _with(ValueUse("@x", {"height": ".trees.height"}, by="made_up:no_number"))
     found = RunValues(_document(), graph=graph).outcome("sites[0]@x")
     assert (found.state, found.blocked_by) == ("blocked", ("sites[0]@x",))
+    # One that divides by zero is stopped by itself, too.
+    found = _outcome(_document(trees={"area": 0.0}, grass={"area": 0.0}), "@mean")
+    assert (found.state, found.blocked_by) == ("blocked", ("sites[0]@mean",))
 
 
 _INPUTS = {
@@ -552,6 +600,9 @@ def test_a_continued_run_starts_from_the_saved_value_alone():
     for held in ({}, {2: saved[1]}, {1: {}}, {1: {"evetr": {"alb_id": None}}}):
         found = _outcome(document, f"{ALBEDO}@start", held)
         assert found.blocked_by == (f"sites[0]{ALBEDO}@saved",)
+    document["sites"][0]["gridiv"] = "bad"
+    found = _outcome(document, f"{ALBEDO}@start", saved)
+    assert found.blocked_by == ("sites[0].gridiv",)
 
 
 # --- a loaded model and a document -------------------------------------------

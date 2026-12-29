@@ -67,7 +67,9 @@ class ValueUse:
     by : str, optional
         The calculation, as ``module:function`` in ``validation.rules``. It gets
         numbers, and an option as its code. It returns a number, or None where
-        there is no such value. Without one the single input is passed on.
+        there is no such value. One that raises an arithmetic or value error, or
+        returns no finite number, blocks its own result. Without a calculation the
+        single input is passed on.
     select : {"given", "continued"}, optional
         Read one of two inputs. ``given`` reads the field ``given`` where the
         configuration has a value for it, else ``fallback``. ``continued`` reads

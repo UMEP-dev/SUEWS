@@ -82,6 +82,8 @@ class BoundUse:
 def _declared(cls: type[BaseModel]) -> dict[str, ValueUse]:
     """Return the uses of *cls* by result. A subclass may replace an inherited one."""
     found: dict[str, ValueUse] = {}
+    if "value_uses" in cls.model_fields:
+        raise ReadConditionError(f"{cls.__name__}.value_uses is no ClassVar")
     for base in reversed(cls.__mro__):
         own = vars(base).get("value_uses", ())
         by_result = {use.gives: use for use in own}
@@ -228,8 +230,10 @@ def compile_uses(graph: ActivationGraph) -> dict[str, BoundUse]:
         as_written = _sources_of(use.condition)
         for read in use.reads:
             as_written |= _sources_of(read.condition)
-            if use.declared.select != "given":
+            if (use.declared.select, read.argument) != ("given", "given"):
                 as_written.add(read.address)
+            if read.address in graph.nodes:
+                as_written |= _sources_of(graph.nodes[read.address].condition)
         if wrong := sorted(as_written & with_fallback):
             raise ReadConditionError(
                 f"{use.address}: reads {wrong[0]!r} as written, but it has a "
@@ -320,7 +324,8 @@ class RunValues:
     ----------
     config : SUEWSConfig or mapping
         A loaded configuration, or a document whose physics options are flat
-        (``physics_families.flatten_physics_in_config``). With a saved state,
+        (``physics_families.flatten_physics_in_config``) and whose blocks have
+        their present form and names (``normalise``). With a saved state,
         the configuration as written, without the saved values put into it.
     saved : mapping, optional
         The starting values of the state that the run continues from, by grid
@@ -358,13 +363,7 @@ class RunValues:
             else:
                 found = self._not_read(segments)
                 if found is None:
-                    value = (self._saved if result else self._field)(segments)
-                    value = value if result else value[1]
-                    found = (
-                        Outcome("blocked", blocked_by=(address,))
-                        if value is None
-                        else Outcome("value", value)
-                    )
+                    found = (self._saved if result else self._given)(address, segments)
             self._outcomes[address] = found
         return self._outcomes[address]
 
@@ -426,14 +425,24 @@ class RunValues:
             return None
         return held[0]
 
-    def _saved(self, segments: tuple[str, ...]) -> float | None:
+    def _given(self, address: str, segments: tuple[str, ...]) -> Outcome:
+        _, value = self._field(segments)
+        if value is None:
+            return Outcome("blocked", blocked_by=(address,))
+        return Outcome("value", value)
+
+    def _saved(self, address: str, segments: tuple[str, ...]) -> Outcome:
         sites, index, _, *names = segments
-        grid = self._field((sites, index, "gridiv"))[1]
+        grid = self.outcome(f"{sites}[{index}].gridiv")
+        if grid.state != "value":
+            return Outcome("blocked", blocked_by=grid.blocked_by)
         # A grid that is no whole number finds nothing.
-        here = None if grid is None else (self.saved or {}).get(grid)
+        here = (self.saved or {}).get(grid.value)
         for name in names:
             here = here.get(name) if isinstance(here, Mapping) else None
-        return float(here) if is_finite_real_number(here) else None
+        if not is_finite_real_number(here):
+            return Outcome("blocked", blocked_by=(address,))
+        return Outcome("value", float(here))
 
     # --- evaluating a use
 
@@ -473,8 +482,7 @@ class RunValues:
         stops: list[str] = []
         for read in use.reads if not use.declared.select else ():
             holds, open_ = self._holds(read.condition, place)
-            stops += open_
-            if not holds:
+            if holds is False:
                 continue
             source = _at(read.address, place)
             found = self.outcome(source)
@@ -483,6 +491,9 @@ class RunValues:
                     continue
                 # An input that does not exist settles it, whatever the others are.
                 return Outcome("off")
+            if holds is None:  # Whether the member takes part is unknown.
+                stops += open_
+                continue
             stops += found.blocked_by
             inputs.append((read, source, found))
         read_for_it = tuple(dict.fromkeys(source for _, source, _ in inputs))
@@ -507,7 +518,10 @@ class RunValues:
                 arguments[read.argument] = found.value
             else:
                 arguments[read.argument][read.member] = found.value
-        value = use.calculate(**arguments)
+        try:
+            value = use.calculate(**arguments)
+        except (ArithmeticError, ValueError):  # Such as a logarithm of zero.
+            value = float("nan")
         if value is None:
             return Outcome("off")
         if not is_finite_real_number(value):

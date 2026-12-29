@@ -219,7 +219,7 @@ def test_temperature_entries_and_null_lists(active, bad):
     assert not _run(EHC, data)
 
 
-def test_string_coercion_and_default_tree_fraction(active):
+def test_string_coercion_and_tree_fraction(active):
     data = deepcopy(active)
     site = data["sites"][0]
     props = site["properties"]
@@ -231,7 +231,7 @@ def test_string_coercion_and_default_tree_fraction(active):
     site["initial_states"]["paved"]["temperature"] = ["15"] * 5
     for rule in RULES:
         assert not _run(rule, data)
-    props["land_cover"] = {"dectr": {}, "evetr": {"sfr": "0"}}
+    props["land_cover"] = {"dectr": {"sfr": "0.1"}, "evetr": {"sfr": "0"}}
     props["spartacus"]["n_vegetation_region_urban"] = 3
     assert "must be 1 or 2" in _run(SP, data)[0].message
     props["land_cover"]["dectr"]["sfr"] = "0"

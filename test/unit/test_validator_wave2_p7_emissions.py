@@ -77,6 +77,7 @@ def test_hourly_applies_reports_and_quiet(path):
     def context(value, **physics):
         props = _props(path, value)
         props.setdefault("irrigation", {})["daywat"] = {"monday": "1.0"}
+        props.setdefault("land_cover", {}).setdefault("paved", {})["sfr"] = 1.0
         return _context(props, **physics)
 
     def check(value):
@@ -247,10 +248,10 @@ def test_scalar_model_parity():
     )
 
 
-@pytest.mark.parametrize("surface", [{}, {"sfr": "0.02"}, {"sfr": {"value": "0.02"}}])
-def test_biogenic_surface_defaults_and_thresholds(surface):
+@pytest.mark.parametrize("surface", [{"sfr": "0.02"}, {"sfr": {"value": "0.02"}}])
+def test_biogenic_values_are_asked_for_where_a_surface_has_an_area(surface):
     ctx = _context(
-        {"land_cover": {"grass": surface, "evetr": {"sfr": 0}}},
+        {"land_cover": {"grass": surface, "evetr": {"sfr": 0}, "dectr": {"sfr": 0.1}}},
         emissions={"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "rectangular"}},
         leaf_area_index="observed",
     )
@@ -309,7 +310,8 @@ def test_lai_power_is_read_whatever_the_emissions():
     results = _findings(
         BIO,
         _context(
-            {"land_cover": {"grass": {}, "dectr": None, "evetr": None}}, emissions="observed"
+            {"land_cover": {"grass": {"sfr": 0.3}, "dectr": None, "evetr": None}},
+            emissions="observed",
         ),
     )
     assert {r.parameter.rpartition(".")[2] for r in results} == {
@@ -341,7 +343,7 @@ def test_co2_null_block_is_distinct_from_empty_and_omitted():
     )
 
 
-def test_inactive_snow_over_water_and_default_non_water_surface():
+def test_inactive_snow_over_water_and_active_on_a_non_water_surface():
     props = {
         "snow": {"snow_profile_24hr": None},
         "land_cover": {
@@ -350,7 +352,7 @@ def test_inactive_snow_over_water_and_default_non_water_surface():
         },
     }
     assert not _findings(HOURLY, _context(props, snow="enabled"))
-    props["land_cover"]["paved"] = {}
+    props["land_cover"]["paved"] = {"sfr": "0.1"}
     ctx = _context(props, snow="enabled")
     assert not _findings(HOURLY, ctx)
     assert "snow.snow_profile_24hr" in _findings("snow_block_present", ctx)[0].message

@@ -62,9 +62,10 @@ EXAMPLES: dict[str, tuple[dict[str, Any], list[str]]] = {
         {**NO_GRASS, "sites[0].initial_states.grass.alb_id": 1.2},
         ["sites[0].initial_states.grass.alb_id"],
     ),
+    # What the area needs is asked for once the area is known.
     "a fraction that is left out": (
-        {"grass.sfr": ..., "paved.sfr": 0.317143, **NO_COEFFICIENTS},
-        ["grass.ohm_coef"],
+        {"grass.sfr": ..., **NO_COEFFICIENTS},
+        ["grass.sfr"],
     ),
 }
 
@@ -115,8 +116,8 @@ CONDUCTANCE_EXAMPLES: dict[str, tuple[dict[str, Any], list[str]]] = {
         [CONDUCTANCE],
     ),
     "a fraction that is left out": (
-        {**NO_PLANTS, "evetr.sfr": ..., "paved.sfr": 0.337143, **NO_BLOCK},
-        [CONDUCTANCE],
+        {**NO_PLANTS, "evetr.sfr": ..., **NO_BLOCK},
+        ["evetr.sfr"],
     ),
     "a wrong fraction and no other plants": (
         {**NO_PLANTS, "dectr.sfr": -0.1, "paved.sfr": 0.58, **NO_BLOCK},

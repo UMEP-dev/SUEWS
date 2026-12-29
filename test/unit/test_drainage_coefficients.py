@@ -195,7 +195,7 @@ def test_a_configuration_without_surfaces_can_be_worked_on():
     table = simulation.config.to_df_state()
     assert table["storedrainprm"].isna().all(axis=None)
     for config in (simulation.config, SUEWSConfig.from_df_state(table)):
-        with pytest.raises(ValueError, match=rf"{re.escape(PAVED)}\.{DRAIN}"):
+        with pytest.raises(ValueError, match=r"land_cover\.paved\.sfr needs a number"):
             config_to_engine_yaml(config)
 
 

@@ -2474,7 +2474,7 @@ def _diag_senescence_state_error(cfg: Any, _monkeypatch: pytest.MonkeyPatch) -> 
 
 
 def _diag_non_null_value_error(cfg: Any, _monkeypatch: pytest.MonkeyPatch) -> None:
-    object.__setattr__(cfg.sites[0].properties.land_cover.paved.sfr, "value", None)
+    object.__setattr__(cfg.sites[0].properties.land_cover.paved.wet_threshold, "value", None)
 
 
 def _diag_simulation_bounds(data: dict[str, Any]) -> None:

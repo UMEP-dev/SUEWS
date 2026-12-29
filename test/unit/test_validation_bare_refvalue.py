@@ -102,14 +102,19 @@ def test_scan_surface_handles_bare_and_ref_nulls():
     """``scan_surface`` catches bare and RefValue nulls."""
     props = {
         "sfr": 0.5,
-        "alb": None,
-        "emis": {"value": None},
+        "wet_threshold": None,
+        "snowpack_limit": {"value": None},
         "thermal_layers": {"dz": [0.2, None], "k": {"value": [1.0, ""]}},
         "valid_bare": 0.15,
         "valid_ref": {"value": 0.95},
     }
     missing, _, _ = scan_surface(props, "paved")
-    assert set(missing) == {"alb", "emis", "thermal_layers.dz", "thermal_layers.k"}
+    assert set(missing) == {
+        "wet_threshold",
+        "snowpack_limit",
+        "thermal_layers.dz",
+        "thermal_layers.k",
+    }
 
 
 def test_stebbs_radiation_sum_handles_null_refvalue():

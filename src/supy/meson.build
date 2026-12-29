@@ -133,6 +133,7 @@ py.install_sources(
             'data_model/core/links_energy_balance.py',
             'data_model/core/links_forcing.py',
             'data_model/core/links_net_radiation.py',
+            'data_model/core/links_outputs.py',
             'data_model/core/links_shared.py',
             'data_model/core/links_snow.py',
             'data_model/core/links_stebbs.py',

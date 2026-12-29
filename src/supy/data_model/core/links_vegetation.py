@@ -1,830 +1,235 @@
 """Vegetation process links and outputs."""
 
-from .links_shared import (
-    ALBEDO_UPDATED,
-    BUILDING_FACET_WATER,
-    CONDUCTANCE_CO2,
-    DECIDUOUS,
-    EVERGREEN,
-    FORCING_LEVEL,
-    GRASS,
-    NO_GRASS,
-    PROFILE_VEGETATION_CO2,
-    SNOW_OFF,
-    SNOW_ON,
-    TREE_CANOPY,
-    VEGETATION,
-    both,
-)
-from .provides_to import (
-    AFTER_THE_PASSES,
-    BEFORE_THE_PASSES,
-    FIRST_PASS,
-    NONE,
-    goes_into,
-    only,
-)
+from . import links_outputs as o, links_shared as c
+from .links_shared import both, into, link
+from .provides_to import NONE, goes_into
 from .read_when import gt, is_in, lt, read_when
 
-DECIDUOUS_ALBEDO = both(DECIDUOUS, ALBEDO_UPDATED)
-EVERGREEN_ALBEDO = both(EVERGREEN, ALBEDO_UPDATED)
-GRASS_ALBEDO = both(GRASS, ALBEDO_UPDATED)
-NEGLIGIBLE_OPEN_GROUND = read_when(
-    lt(
-        [
-            "sites.*.properties.land_cover.paved.sfr",
-            "sites.*.properties.land_cover.grass.sfr",
-            "sites.*.properties.land_cover.bsoil.sfr",
-            "sites.*.properties.land_cover.water.sfr",
-        ],
-        1.0000000000000002e-12,
-    )
+DECIDUOUS_ALBEDO = both(c.DECIDUOUS, c.ALBEDO_UPDATED)
+EVERGREEN_ALBEDO = both(c.EVERGREEN, c.ALBEDO_UPDATED)
+GRASS_ALBEDO = both(c.GRASS, c.ALBEDO_UPDATED)
+NEGLIGIBLE_OPEN_GROUND = c.cover(
+    lt, c.nextafter(1e-12, 1.0), "paved", "grass", "bsoil", "water"
 )
-DECIDUOUS_WITHOUT_OPEN_GROUND = both(DECIDUOUS, NEGLIGIBLE_OPEN_GROUND)
-EVERGREEN_WITHOUT_OPEN_GROUND = both(EVERGREEN, NEGLIGIBLE_OPEN_GROUND)
-OTHER_GROUND_WITHOUT_GRASS = read_when(
-    gt(
-        [
-            "sites.*.properties.land_cover.paved.sfr",
-            "sites.*.properties.land_cover.evetr.sfr",
-            "sites.*.properties.land_cover.dectr.sfr",
-            "sites.*.properties.land_cover.bsoil.sfr",
-            "sites.*.properties.land_cover.water.sfr",
-        ],
-        1e-12,
-    )
+DECIDUOUS_WITHOUT_OPEN_GROUND = both(c.DECIDUOUS, NEGLIGIBLE_OPEN_GROUND)
+EVERGREEN_WITHOUT_OPEN_GROUND = both(c.EVERGREEN, NEGLIGIBLE_OPEN_GROUND)
+OTHER_GROUND_WITHOUT_GRASS = c.cover(
+    gt, 1e-12, "paved", "evetr", "dectr", "bsoil", "water"
 )
-GROUND_WITHOUT_GRASS = both(NO_GRASS, OTHER_GROUND_WITHOUT_GRASS)
+GROUND_WITHOUT_GRASS = both(c.NO_GRASS, OTHER_GROUND_WITHOUT_GRASS)
 DECIDUOUS_DRAINAGE_ONE = read_when(
     is_in("sites.*.properties.land_cover.dectr.storage_drain_params.drain_eq", 1)
 )
-DECIDUOUS_DRAINAGE_THRESHOLD = both(DECIDUOUS, DECIDUOUS_DRAINAGE_ONE)
+DECIDUOUS_DRAINAGE_THRESHOLD = both(c.DECIDUOUS, DECIDUOUS_DRAINAGE_ONE)
 RUTTER = read_when(is_in("model.physics.evapmethod", 1))
-SNOW_FREE_DECIDUOUS_RUTTER = both(DECIDUOUS, RUTTER, SNOW_OFF)
-SNOW_SCHEME_DECIDUOUS_RUTTER = both(DECIDUOUS, RUTTER, SNOW_ON)
-MODELLED_MOMENTUM_ROUGHNESS = read_when(
-    is_in(
-        "model.physics.roughness_length_momentum",
-        "variable",
-        "macdonald",
-        "lambdap_dependent",
-    )
+SNOW_FREE_DECIDUOUS_RUTTER = both(c.DECIDUOUS, RUTTER, c.SNOW_OFF)
+SNOW_SCHEME_DECIDUOUS_RUTTER = both(c.DECIDUOUS, RUTTER, c.SNOW_ON)
+MODELLED_MOMENTUM_ROUGHNESS = c.scheme(
+    "roughness_length_momentum", "variable macdonald lambdap_dependent"
 )
 
-LEAF_AREA_OUTPUTS = ("output.SUEWS.LAI", "output.DailyState.LAI_*")
+TREE_LAI = "LAI_id of evergreen and deciduous trees"
+
+DEGREE_DAYS = "gdd_id, sdd_id and their increments"
+
 LEAF_AREA_LINKS = (
-    goes_into(
+    *into(
         "lumps",
-        "LAI_id",
-        key="1",
-        when=VEGETATION,
-        at=FIRST_PASS,
-        during="day close",
-        outputs=only("SUEWS.QHlumps", "SUEWS.QElumps"),
-    ),
-    goes_into(
-        "lumps",
-        "LAI_id",
-        key="2",
-        when=VEGETATION,
-        step=1,
-        at=FIRST_PASS,
-        during="between daily updates",
-        outputs=only("SUEWS.QHlumps", "SUEWS.QElumps"),
-    ),
-    goes_into(
-        "net_radiation.spartacus",
-        "LAI_id of evergreen and deciduous trees",
-        key="1",
-        when=TREE_CANOPY,
-        during="day close",
-        outputs=only(
-            "SPARTACUS.alb",
-            "SPARTACUS.emis",
-            "SPARTACUS.Kup",
-            "SPARTACUS.Lup",
-            "SPARTACUS.Qn",
-            "SPARTACUS.KTopNet",
-            "SPARTACUS.LTopNet",
-            "SPARTACUS.Lemission",
-            "SPARTACUS.KDnDir_Grnd",
-            "SPARTACUS.KVtlDif_Grnd",
-            "SPARTACUS.KNet_Grnd",
-            "SPARTACUS.LNet_Grnd",
-            "SPARTACUS.LDn_Grnd",
-            "SPARTACUS.KIn_Roof_*",
-            "SPARTACUS.KInDir_Roof_*",
-            "SPARTACUS.KInDiff_Roof_*",
-            "SPARTACUS.KNet_Roof_*",
-            "SPARTACUS.KIn_Wall_*",
-            "SPARTACUS.KInDir_Wall_*",
-            "SPARTACUS.KInDiff_Wall_*",
-            "SPARTACUS.KNet_Wall_*",
-            "SPARTACUS.KCAAbs_*",
-            "SPARTACUS.GrndDnSWSpc",
-            "SPARTACUS.KFluxDnLayerTop_*",
-            "SPARTACUS.KFluxUpLayerTop_*",
-            "SPARTACUS.KFluxDnLayerBase_*",
-            "SPARTACUS.KFluxUpLayerBase_*",
-            "SPARTACUS.KVegAbs_*",
-            "SPARTACUS.LIn_Roof_*",
-            "SPARTACUS.LNet_Roof_*",
-            "SPARTACUS.LIn_Wall_*",
-            "SPARTACUS.LNet_Wall_*",
-            "SPARTACUS.LCAAbs_*",
-            "SPARTACUS.LFluxDnLayerTop_*",
-            "SPARTACUS.LFluxUpLayerTop_*",
-            "SPARTACUS.LFluxDnLayerBase_*",
-            "SPARTACUS.LFluxUpLayerBase_*",
-            "SPARTACUS.LVegAbs_*",
+        link("LAI_id", outputs=o.LUMPS, key="current").under(
+            c.VEGETATION, c.FIRST_CLOSE
+        ),
+        link("LAI_id", outputs=o.LUMPS, key="previous").under(
+            c.VEGETATION, c.PREV_FIRST_BETWEEN
         ),
     ),
-    goes_into(
+    *into(
         "net_radiation.spartacus",
-        "LAI_id of evergreen and deciduous trees",
-        key="2",
-        when=TREE_CANOPY,
-        step=1,
-        during="between daily updates",
-        outputs=only(
-            "SPARTACUS.alb",
-            "SPARTACUS.emis",
-            "SPARTACUS.Kup",
-            "SPARTACUS.Lup",
-            "SPARTACUS.Qn",
-            "SPARTACUS.KTopNet",
-            "SPARTACUS.LTopNet",
-            "SPARTACUS.Lemission",
-            "SPARTACUS.KDnDir_Grnd",
-            "SPARTACUS.KVtlDif_Grnd",
-            "SPARTACUS.KNet_Grnd",
-            "SPARTACUS.LNet_Grnd",
-            "SPARTACUS.LDn_Grnd",
-            "SPARTACUS.KIn_Roof_*",
-            "SPARTACUS.KInDir_Roof_*",
-            "SPARTACUS.KInDiff_Roof_*",
-            "SPARTACUS.KNet_Roof_*",
-            "SPARTACUS.KIn_Wall_*",
-            "SPARTACUS.KInDir_Wall_*",
-            "SPARTACUS.KInDiff_Wall_*",
-            "SPARTACUS.KNet_Wall_*",
-            "SPARTACUS.KCAAbs_*",
-            "SPARTACUS.GrndDnSWSpc",
-            "SPARTACUS.KFluxDnLayerTop_*",
-            "SPARTACUS.KFluxUpLayerTop_*",
-            "SPARTACUS.KFluxDnLayerBase_*",
-            "SPARTACUS.KFluxUpLayerBase_*",
-            "SPARTACUS.KVegAbs_*",
-            "SPARTACUS.LIn_Roof_*",
-            "SPARTACUS.LNet_Roof_*",
-            "SPARTACUS.LIn_Wall_*",
-            "SPARTACUS.LNet_Wall_*",
-            "SPARTACUS.LCAAbs_*",
-            "SPARTACUS.LFluxDnLayerTop_*",
-            "SPARTACUS.LFluxUpLayerTop_*",
-            "SPARTACUS.LFluxDnLayerBase_*",
-            "SPARTACUS.LFluxUpLayerBase_*",
-            "SPARTACUS.LVegAbs_*",
+        link(TREE_LAI, outputs=o.RADIATION, key="current").under(
+            c.TREE_CANOPY, c.CLOSE
+        ),
+        link(TREE_LAI, outputs=o.RADIATION, key="previous").under(
+            c.TREE_CANOPY, c.PREV_BETWEEN
         ),
     ),
-    goes_into(
+    *into(
         "biogenic_co2",
-        "LAI_id",
-        key="1",
-        when=VEGETATION,
-        at=AFTER_THE_PASSES,
-        during="day close",
-        outputs=only("SUEWS.FcPhoto", "SUEWS.Fc"),
-    ),
-    goes_into(
-        "biogenic_co2",
-        "LAI_id",
-        key="2",
-        when=VEGETATION,
-        step=1,
-        at=AFTER_THE_PASSES,
-        during="between daily updates",
-        outputs=only("SUEWS.FcPhoto", "SUEWS.Fc"),
+        link("LAI_id", outputs=o.PHOTOSYNTHESIS, key="current").under(
+            c.VEGETATION, c.AFTER_CLOSE
+        ),
+        link("LAI_id", outputs=o.PHOTOSYNTHESIS, key="previous").under(
+            c.VEGETATION, c.PREV_AFTER_BETWEEN
+        ),
     ),
     goes_into(
         "leaf_area.growth", "lai_id_prev", step=1, during="day close", outputs=NONE
     ),
-    goes_into(
+    *into(
         "surface_conductance",
-        "LAI_id",
-        key="1",
-        when=VEGETATION,
-        during="day close",
-        outputs=only("SUEWS.RS", "debug.RS", "debug.g_lai"),
-    ),
-    goes_into(
-        "surface_conductance",
-        "LAI_id",
-        key="1/after-the-passes",
-        when=VEGETATION,
-        at=AFTER_THE_PASSES,
-        during="day close, QH times z_l positive",
-        outputs=only("SUEWS.RS", "debug.RS", "debug.g_lai"),
-    ),
-    goes_into(
-        "surface_conductance",
-        "LAI_id",
-        key="2",
-        when=VEGETATION,
-        step=1,
-        during="between daily updates",
-        outputs=only("SUEWS.RS", "debug.RS", "debug.g_lai"),
-    ),
-    goes_into(
-        "surface_conductance",
-        "LAI_id",
-        key="2/after-the-passes",
-        when=VEGETATION,
-        step=1,
-        at=AFTER_THE_PASSES,
-        during="between daily updates, QH times z_l positive",
-        outputs=only("SUEWS.RS", "debug.RS", "debug.g_lai"),
-    ),
-    goes_into(
-        "vegetation_state",
-        "DecTr LAI before update",
-        key="1",
-        step=1,
-        during="day close with changing LAI",
-        outputs=only(
-            "DailyState.AlbDecTr", "DailyState.DecidCap", "DailyState.Porosity"
+        link("LAI_id", outputs=o.LAI_RS, key="close").under(c.VEGETATION, c.CLOSE),
+        link("LAI_id", outputs=o.LAI_RS, key="close, unstable").under(
+            c.VEGETATION, c.AFTER_CLOSE_UNSTABLE
+        ),
+        link("LAI_id", outputs=o.LAI_RS, key="between days").under(
+            c.VEGETATION, c.PREV_BETWEEN
+        ),
+        link("LAI_id", outputs=o.LAI_RS, key="between days, unstable").under(
+            c.VEGETATION, c.PREV_AFTER_BETWEEN_UNSTABLE
         ),
     ),
-    goes_into(
+    *into(
         "vegetation_state",
-        "DecTr LAI after update",
-        key="2",
-        during="day close with changing LAI",
-        outputs=only(
-            "DailyState.AlbDecTr", "DailyState.DecidCap", "DailyState.Porosity"
+        link("DecTr LAI before update", outputs=o.DECIDUOUS).under(
+            timing=c.PREV_CLOSE_LAI
         ),
-    ),
-    goes_into(
-        "vegetation_state",
-        "EveTr LAI before update",
-        key="3",
-        step=1,
-        during="day close with changing LAI",
-        outputs=only("DailyState.AlbEveTr"),
-    ),
-    goes_into(
-        "vegetation_state",
-        "EveTr LAI after update",
-        key="4",
-        during="day close with changing LAI",
-        outputs=only("DailyState.AlbEveTr"),
-    ),
-    goes_into(
-        "vegetation_state",
-        "Grass LAI before update",
-        key="5",
-        step=1,
-        during="day close with changing LAI",
-        outputs=only("DailyState.AlbGrass"),
-    ),
-    goes_into(
-        "vegetation_state",
-        "Grass LAI after update",
-        key="6",
-        during="day close with changing LAI",
-        outputs=only("DailyState.AlbGrass"),
+        link("DecTr LAI after update", outputs=o.DECIDUOUS).under(timing=c.CLOSE_LAI),
+        link("EveTr LAI before update", outputs=o.EVERGREEN).under(
+            timing=c.PREV_CLOSE_LAI
+        ),
+        link("EveTr LAI after update", outputs=o.EVERGREEN).under(timing=c.CLOSE_LAI),
+        link("Grass LAI before update", outputs=o.GRASS).under(timing=c.PREV_CLOSE_LAI),
+        link("Grass LAI after update", outputs=o.GRASS).under(timing=c.CLOSE_LAI),
     ),
 )
 
-VEGETATION_STATE_OUTPUTS = (
-    "output.DailyState.DecidCap",
-    "output.DailyState.Porosity",
-    "output.DailyState.AlbEveTr",
-    "output.DailyState.AlbDecTr",
-    "output.DailyState.AlbGrass",
-)
 VEGETATION_STATE_LINKS = (
-    goes_into(
+    *into(
         "bulk_albedo",
-        "albDecTr_id",
-        key="1",
-        when=DECIDUOUS_ALBEDO,
-        at=AFTER_THE_PASSES,
-        during="day close",
-        outputs=only("SUEWS.AlbBulk"),
-    ),
-    goes_into(
-        "bulk_albedo",
-        "albDecTr_id",
-        key="2",
-        when=DECIDUOUS_ALBEDO,
-        step=1,
-        at=AFTER_THE_PASSES,
-        during="between daily updates",
-        outputs=only("SUEWS.AlbBulk"),
-    ),
-    goes_into(
-        "bulk_albedo",
-        "albEveTr_id",
-        key="3",
-        when=EVERGREEN_ALBEDO,
-        at=AFTER_THE_PASSES,
-        during="day close",
-        outputs=only("SUEWS.AlbBulk"),
-    ),
-    goes_into(
-        "bulk_albedo",
-        "albEveTr_id",
-        key="4",
-        when=EVERGREEN_ALBEDO,
-        step=1,
-        at=AFTER_THE_PASSES,
-        during="between daily updates",
-        outputs=only("SUEWS.AlbBulk"),
-    ),
-    goes_into(
-        "bulk_albedo",
-        "albGrass_id",
-        key="5",
-        when=GRASS_ALBEDO,
-        at=AFTER_THE_PASSES,
-        during="day close",
-        outputs=only("SUEWS.AlbBulk"),
-    ),
-    goes_into(
-        "bulk_albedo",
-        "albGrass_id",
-        key="6",
-        when=GRASS_ALBEDO,
-        step=1,
-        at=AFTER_THE_PASSES,
-        during="between daily updates",
-        outputs=only("SUEWS.AlbBulk"),
-    ),
-    goes_into(
-        "net_radiation.narp",
-        "albDecTr_id",
-        key="1",
-        when=SNOW_OFF,
-        during="day close",
-        outputs=NONE,
-    ),
-    goes_into(
-        "net_radiation.narp",
-        "albDecTr_id",
-        key="2",
-        when=SNOW_ON,
-        during="day close and local snow for snow diagnostics",
-        outputs=only("snow.Qn_*Snow", "snow.kup_*Snow"),
-    ),
-    goes_into(
-        "net_radiation.narp",
-        "albDecTr_id",
-        key="3",
-        when=SNOW_OFF,
-        step=1,
-        during="between daily updates",
-        outputs=NONE,
-    ),
-    goes_into(
-        "net_radiation.narp",
-        "albDecTr_id",
-        key="4",
-        when=SNOW_ON,
-        step=1,
-        during="between updates and local snow for snow diagnostics",
-        outputs=only("snow.Qn_*Snow", "snow.kup_*Snow"),
-    ),
-    goes_into(
-        "net_radiation.narp",
-        "albEveTr_id",
-        key="5",
-        when=SNOW_OFF,
-        during="day close",
-        outputs=NONE,
-    ),
-    goes_into(
-        "net_radiation.narp",
-        "albEveTr_id",
-        key="6",
-        when=SNOW_ON,
-        during="day close and local snow for snow diagnostics",
-        outputs=only("snow.Qn_*Snow", "snow.kup_*Snow"),
-    ),
-    goes_into(
-        "net_radiation.narp",
-        "albEveTr_id",
-        key="7",
-        when=SNOW_OFF,
-        step=1,
-        during="between daily updates",
-        outputs=NONE,
-    ),
-    goes_into(
-        "net_radiation.narp",
-        "albEveTr_id",
-        key="8",
-        when=SNOW_ON,
-        step=1,
-        during="between updates and local snow for snow diagnostics",
-        outputs=only("snow.Qn_*Snow", "snow.kup_*Snow"),
-    ),
-    goes_into(
-        "net_radiation.narp",
-        "albGrass_id",
-        key="9",
-        when=SNOW_OFF,
-        during="day close",
-        outputs=NONE,
-    ),
-    goes_into(
-        "net_radiation.narp",
-        "albGrass_id",
-        key="10",
-        when=SNOW_ON,
-        during="day close and local snow for snow diagnostics",
-        outputs=only("snow.Qn_*Snow", "snow.kup_*Snow"),
-    ),
-    goes_into(
-        "net_radiation.narp",
-        "albGrass_id",
-        key="11",
-        when=SNOW_OFF,
-        step=1,
-        during="between daily updates",
-        outputs=NONE,
-    ),
-    goes_into(
-        "net_radiation.narp",
-        "albGrass_id",
-        key="12",
-        when=SNOW_ON,
-        step=1,
-        during="between updates and local snow for snow diagnostics",
-        outputs=only("snow.Qn_*Snow", "snow.kup_*Snow"),
-    ),
-    goes_into(
-        "net_radiation.spartacus",
-        "albDecTr_id",
-        key="1",
-        when=DECIDUOUS_WITHOUT_OPEN_GROUND,
-        during="day close",
-        outputs=only(
-            "SPARTACUS.alb",
-            "SPARTACUS.Kup",
-            "SPARTACUS.Qn",
-            "SPARTACUS.KTopNet",
-            "SPARTACUS.KVtlDif_Grnd",
-            "SPARTACUS.KNet_Grnd",
-            "SPARTACUS.KIn_Roof_*",
-            "SPARTACUS.KInDir_Roof_*",
-            "SPARTACUS.KInDiff_Roof_*",
-            "SPARTACUS.KNet_Roof_*",
-            "SPARTACUS.KIn_Wall_*",
-            "SPARTACUS.KInDir_Wall_*",
-            "SPARTACUS.KInDiff_Wall_*",
-            "SPARTACUS.KNet_Wall_*",
-            "SPARTACUS.KCAAbs_*",
-            "SPARTACUS.GrndDnSWSpc",
-            "SPARTACUS.KFluxDnLayerTop_*",
-            "SPARTACUS.KFluxUpLayerTop_*",
-            "SPARTACUS.KFluxDnLayerBase_*",
-            "SPARTACUS.KFluxUpLayerBase_*",
-            "SPARTACUS.KVegAbs_*",
+        link("albDecTr_id", outputs=o.ALBEDO, key="current").under(
+            DECIDUOUS_ALBEDO, c.AFTER_CLOSE
+        ),
+        link("albDecTr_id", outputs=o.ALBEDO, key="previous").under(
+            DECIDUOUS_ALBEDO, c.PREV_AFTER_BETWEEN
+        ),
+        link("albEveTr_id", outputs=o.ALBEDO, key="current").under(
+            EVERGREEN_ALBEDO, c.AFTER_CLOSE
+        ),
+        link("albEveTr_id", outputs=o.ALBEDO, key="previous").under(
+            EVERGREEN_ALBEDO, c.PREV_AFTER_BETWEEN
+        ),
+        link("albGrass_id", outputs=o.ALBEDO, key="current").under(
+            GRASS_ALBEDO, c.AFTER_CLOSE
+        ),
+        link("albGrass_id", outputs=o.ALBEDO, key="previous").under(
+            GRASS_ALBEDO, c.PREV_AFTER_BETWEEN
         ),
     ),
-    goes_into(
-        "net_radiation.spartacus",
-        "albDecTr_id",
-        key="2",
-        when=DECIDUOUS_WITHOUT_OPEN_GROUND,
-        step=1,
-        during="between daily updates",
-        outputs=only(
-            "SPARTACUS.alb",
-            "SPARTACUS.Kup",
-            "SPARTACUS.Qn",
-            "SPARTACUS.KTopNet",
-            "SPARTACUS.KVtlDif_Grnd",
-            "SPARTACUS.KNet_Grnd",
-            "SPARTACUS.KIn_Roof_*",
-            "SPARTACUS.KInDir_Roof_*",
-            "SPARTACUS.KInDiff_Roof_*",
-            "SPARTACUS.KNet_Roof_*",
-            "SPARTACUS.KIn_Wall_*",
-            "SPARTACUS.KInDir_Wall_*",
-            "SPARTACUS.KInDiff_Wall_*",
-            "SPARTACUS.KNet_Wall_*",
-            "SPARTACUS.KCAAbs_*",
-            "SPARTACUS.GrndDnSWSpc",
-            "SPARTACUS.KFluxDnLayerTop_*",
-            "SPARTACUS.KFluxUpLayerTop_*",
-            "SPARTACUS.KFluxDnLayerBase_*",
-            "SPARTACUS.KFluxUpLayerBase_*",
-            "SPARTACUS.KVegAbs_*",
+    *into(
+        "net_radiation.narp",
+        link("albDecTr_id", outputs=NONE, key="close").under(c.SNOW_OFF, c.CLOSE),
+        link("albDecTr_id", outputs=o.SNOW_SW, key="close snow").under(
+            c.SNOW_ON, c.CLOSE_SNOW
+        ),
+        link("albDecTr_id", outputs=NONE, key="between days").under(
+            c.SNOW_OFF, c.PREV_BETWEEN
+        ),
+        link("albDecTr_id", outputs=o.SNOW_SW, key="saved snow").under(
+            c.SNOW_ON, c.PREV_BETWEEN_SNOW
+        ),
+        link("albEveTr_id", outputs=NONE, key="close").under(c.SNOW_OFF, c.CLOSE),
+        link("albEveTr_id", outputs=o.SNOW_SW, key="close snow").under(
+            c.SNOW_ON, c.CLOSE_SNOW
+        ),
+        link("albEveTr_id", outputs=NONE, key="between days").under(
+            c.SNOW_OFF, c.PREV_BETWEEN
+        ),
+        link("albEveTr_id", outputs=o.SNOW_SW, key="saved snow").under(
+            c.SNOW_ON, c.PREV_BETWEEN_SNOW
+        ),
+        link("albGrass_id", outputs=NONE, key="close").under(c.SNOW_OFF, c.CLOSE),
+        link("albGrass_id", outputs=o.SNOW_SW, key="close snow").under(
+            c.SNOW_ON, c.CLOSE_SNOW
+        ),
+        link("albGrass_id", outputs=NONE, key="between days").under(
+            c.SNOW_OFF, c.PREV_BETWEEN
+        ),
+        link("albGrass_id", outputs=o.SNOW_SW, key="saved snow").under(
+            c.SNOW_ON, c.PREV_BETWEEN_SNOW
         ),
     ),
-    goes_into(
+    *into(
         "net_radiation.spartacus",
-        "albEveTr_id",
-        key="3",
-        when=EVERGREEN_WITHOUT_OPEN_GROUND,
-        during="day close",
-        outputs=only(
-            "SPARTACUS.alb",
-            "SPARTACUS.Kup",
-            "SPARTACUS.Qn",
-            "SPARTACUS.KTopNet",
-            "SPARTACUS.KVtlDif_Grnd",
-            "SPARTACUS.KNet_Grnd",
-            "SPARTACUS.KIn_Roof_*",
-            "SPARTACUS.KInDir_Roof_*",
-            "SPARTACUS.KInDiff_Roof_*",
-            "SPARTACUS.KNet_Roof_*",
-            "SPARTACUS.KIn_Wall_*",
-            "SPARTACUS.KInDir_Wall_*",
-            "SPARTACUS.KInDiff_Wall_*",
-            "SPARTACUS.KNet_Wall_*",
-            "SPARTACUS.KCAAbs_*",
-            "SPARTACUS.GrndDnSWSpc",
-            "SPARTACUS.KFluxDnLayerTop_*",
-            "SPARTACUS.KFluxUpLayerTop_*",
-            "SPARTACUS.KFluxDnLayerBase_*",
-            "SPARTACUS.KFluxUpLayerBase_*",
-            "SPARTACUS.KVegAbs_*",
+        link("albDecTr_id", outputs=o.SW, key="current").under(
+            DECIDUOUS_WITHOUT_OPEN_GROUND, c.CLOSE
+        ),
+        link("albDecTr_id", outputs=o.SW, key="previous").under(
+            DECIDUOUS_WITHOUT_OPEN_GROUND, c.PREV_BETWEEN
+        ),
+        link("albEveTr_id", outputs=o.SW, key="current").under(
+            EVERGREEN_WITHOUT_OPEN_GROUND, c.CLOSE
+        ),
+        link("albEveTr_id", outputs=o.SW, key="previous").under(
+            EVERGREEN_WITHOUT_OPEN_GROUND, c.PREV_BETWEEN
+        ),
+        link("albGrass_id", outputs=NONE, key="current internal").under(
+            GROUND_WITHOUT_GRASS, c.CLOSE
+        ),
+        link("albGrass_id", outputs=o.SW, key="current sw").under(c.GRASS, c.CLOSE),
+        link("albGrass_id", outputs=NONE, key="previous internal").under(
+            GROUND_WITHOUT_GRASS, c.PREV_BETWEEN
+        ),
+        link("albGrass_id", outputs=o.SW, key="previous sw").under(
+            c.GRASS, c.PREV_BETWEEN
         ),
     ),
-    goes_into(
-        "net_radiation.spartacus",
-        "albEveTr_id",
-        key="4",
-        when=EVERGREEN_WITHOUT_OPEN_GROUND,
-        step=1,
-        during="between daily updates",
-        outputs=only(
-            "SPARTACUS.alb",
-            "SPARTACUS.Kup",
-            "SPARTACUS.Qn",
-            "SPARTACUS.KTopNet",
-            "SPARTACUS.KVtlDif_Grnd",
-            "SPARTACUS.KNet_Grnd",
-            "SPARTACUS.KIn_Roof_*",
-            "SPARTACUS.KInDir_Roof_*",
-            "SPARTACUS.KInDiff_Roof_*",
-            "SPARTACUS.KNet_Roof_*",
-            "SPARTACUS.KIn_Wall_*",
-            "SPARTACUS.KInDir_Wall_*",
-            "SPARTACUS.KInDiff_Wall_*",
-            "SPARTACUS.KNet_Wall_*",
-            "SPARTACUS.KCAAbs_*",
-            "SPARTACUS.GrndDnSWSpc",
-            "SPARTACUS.KFluxDnLayerTop_*",
-            "SPARTACUS.KFluxUpLayerTop_*",
-            "SPARTACUS.KFluxDnLayerBase_*",
-            "SPARTACUS.KFluxUpLayerBase_*",
-            "SPARTACUS.KVegAbs_*",
-        ),
-    ),
-    goes_into(
-        "net_radiation.spartacus",
-        "albGrass_id",
-        key="5",
-        when=GROUND_WITHOUT_GRASS,
-        during="day close",
-        outputs=NONE,
-    ),
-    goes_into(
-        "net_radiation.spartacus",
-        "albGrass_id",
-        key="6",
-        when=GRASS,
-        during="day close",
-        outputs=only(
-            "SPARTACUS.alb",
-            "SPARTACUS.Kup",
-            "SPARTACUS.Qn",
-            "SPARTACUS.KTopNet",
-            "SPARTACUS.KVtlDif_Grnd",
-            "SPARTACUS.KNet_Grnd",
-            "SPARTACUS.KIn_Roof_*",
-            "SPARTACUS.KInDir_Roof_*",
-            "SPARTACUS.KInDiff_Roof_*",
-            "SPARTACUS.KNet_Roof_*",
-            "SPARTACUS.KIn_Wall_*",
-            "SPARTACUS.KInDir_Wall_*",
-            "SPARTACUS.KInDiff_Wall_*",
-            "SPARTACUS.KNet_Wall_*",
-            "SPARTACUS.KCAAbs_*",
-            "SPARTACUS.GrndDnSWSpc",
-            "SPARTACUS.KFluxDnLayerTop_*",
-            "SPARTACUS.KFluxUpLayerTop_*",
-            "SPARTACUS.KFluxDnLayerBase_*",
-            "SPARTACUS.KFluxUpLayerBase_*",
-            "SPARTACUS.KVegAbs_*",
-        ),
-    ),
-    goes_into(
-        "net_radiation.spartacus",
-        "albGrass_id",
-        key="7",
-        when=GROUND_WITHOUT_GRASS,
-        step=1,
-        during="between daily updates",
-        outputs=NONE,
-    ),
-    goes_into(
-        "net_radiation.spartacus",
-        "albGrass_id",
-        key="8",
-        when=GRASS,
-        step=1,
-        during="between daily updates",
-        outputs=only(
-            "SPARTACUS.alb",
-            "SPARTACUS.Kup",
-            "SPARTACUS.Qn",
-            "SPARTACUS.KTopNet",
-            "SPARTACUS.KVtlDif_Grnd",
-            "SPARTACUS.KNet_Grnd",
-            "SPARTACUS.KIn_Roof_*",
-            "SPARTACUS.KInDir_Roof_*",
-            "SPARTACUS.KInDiff_Roof_*",
-            "SPARTACUS.KNet_Roof_*",
-            "SPARTACUS.KIn_Wall_*",
-            "SPARTACUS.KInDir_Wall_*",
-            "SPARTACUS.KInDiff_Wall_*",
-            "SPARTACUS.KNet_Wall_*",
-            "SPARTACUS.KCAAbs_*",
-            "SPARTACUS.GrndDnSWSpc",
-            "SPARTACUS.KFluxDnLayerTop_*",
-            "SPARTACUS.KFluxUpLayerTop_*",
-            "SPARTACUS.KFluxDnLayerBase_*",
-            "SPARTACUS.KFluxUpLayerBase_*",
-            "SPARTACUS.KVegAbs_*",
-        ),
-    ),
-    goes_into(
+    *into(
         "drainage",
-        "Deciduous storage capacity",
-        key="1",
-        when=DECIDUOUS_DRAINAGE_THRESHOLD,
-        during="day close with sufficient stored water",
-        outputs=only("SUEWS.Drainage", "debug.drain_*"),
-    ),
-    goes_into(
-        "drainage",
-        "Deciduous storage capacity",
-        key="2",
-        when=DECIDUOUS_DRAINAGE_THRESHOLD,
-        step=1,
-        during="between updates with sufficient stored water",
-        outputs=only("SUEWS.Drainage", "debug.drain_*"),
-    ),
-    goes_into(
-        "evaporation",
-        "Deciduous storage capacity",
-        key="1",
-        when=SNOW_FREE_DECIDUOUS_RUTTER,
-        during="day close with wet deciduous cover",
-        outputs=only(
-            "SUEWS.QE",
-            "SUEWS.Evap",
-            "debug.ev_*",
-            "debug.QE_*",
-            "debug.QE0_*",
-            "debug.ev0_*",
+        link("Deciduous storage capacity", outputs=o.DRAINAGE, key="current").under(
+            DECIDUOUS_DRAINAGE_THRESHOLD, c.CLOSE_STORED
+        ),
+        link("Deciduous storage capacity", outputs=o.DRAINAGE, key="previous").under(
+            DECIDUOUS_DRAINAGE_THRESHOLD, c.PREV_BETWEEN_STORED
         ),
     ),
-    goes_into(
+    *into(
         "evaporation",
-        "Deciduous storage capacity",
-        key="2",
-        when=SNOW_FREE_DECIDUOUS_RUTTER,
-        step=1,
-        during="between updates with wet deciduous cover",
-        outputs=only(
-            "SUEWS.QE",
-            "SUEWS.Evap",
-            "debug.ev_*",
-            "debug.QE_*",
-            "debug.QE0_*",
-            "debug.ev0_*",
+        link("Deciduous storage capacity", outputs=o.EVAP_LAND, key="close wet").under(
+            SNOW_FREE_DECIDUOUS_RUTTER, c.CLOSE_TREE
+        ),
+        link("Deciduous storage capacity", outputs=o.EVAP_LAND, key="saved wet").under(
+            SNOW_FREE_DECIDUOUS_RUTTER, c.PREV_BETWEEN_TREE
+        ),
+        link("Deciduous storage capacity", outputs=o.EVAP, key="close exposed").under(
+            SNOW_SCHEME_DECIDUOUS_RUTTER, c.CLOSE_WET_TREE
+        ),
+        link("Deciduous storage capacity", outputs=o.EVAP, key="saved exposed").under(
+            SNOW_SCHEME_DECIDUOUS_RUTTER, c.PREV_BETWEEN_WET_TREE
         ),
     ),
-    goes_into(
-        "evaporation",
-        "Deciduous storage capacity",
-        key="3",
-        when=SNOW_SCHEME_DECIDUOUS_RUTTER,
-        during="day close and wet exposed deciduous cover",
-        outputs=only("SUEWS.QE", "SUEWS.Evap"),
-    ),
-    goes_into(
-        "evaporation",
-        "Deciduous storage capacity",
-        key="4",
-        when=SNOW_SCHEME_DECIDUOUS_RUTTER,
-        step=1,
-        during="between updates and wet exposed deciduous cover",
-        outputs=only("SUEWS.QE", "SUEWS.Evap"),
-    ),
-    goes_into(
+    *into(
         "roughness",
-        "porosity_id",
-        key="1",
-        when=DECIDUOUS,
-        step=1,
-        at=BEFORE_THE_PASSES,
-        outputs=only("RSL.PAI", "RSL.FAI", "debug.FAIDecTree_use", "debug.FAI"),
-    ),
-    goes_into(
-        "roughness",
-        "porosity_id",
-        key="2",
-        when=both(DECIDUOUS, MODELLED_MOMENTUM_ROUGHNESS),
-        step=1,
-        at=BEFORE_THE_PASSES,
-        outputs=only("SUEWS.z0m", "SUEWS.zdm"),
+        link("porosity_id", outputs=o.MORPHOLOGY, key="morphology").under(
+            c.DECIDUOUS, c.PREV_BEFORE
+        ),
+        link("porosity_id", outputs=o.ROUGHNESS, key="roughness").under(
+            both(c.DECIDUOUS, MODELLED_MOMENTUM_ROUGHNESS), c.PREV_BEFORE
+        ),
     ),
 )
 
-SURFACE_CONDUCTANCE_OUTPUTS = (
-    "output.SUEWS.RS",
-    "output.debug.RS",
-    "output.debug.x_exp",
-    "output.debug.g_*",
-)
 SURFACE_CONDUCTANCE_LINKS = (
-    goes_into(
+    *into(
         "biogenic_co2",
-        "gfunc",
-        key="1",
-        when=both(both(CONDUCTANCE_CO2, FORCING_LEVEL), VEGETATION),
-        at=AFTER_THE_PASSES,
-        outputs=only("SUEWS.FcPhoto", "SUEWS.Fc"),
-    ),
-    goes_into(
-        "biogenic_co2",
-        "gfunc_use",
-        key="2",
-        when=PROFILE_VEGETATION_CO2,
-        at=AFTER_THE_PASSES,
-        outputs=only("SUEWS.FcPhoto", "SUEWS.Fc"),
-    ),
-    goes_into(
-        "evaporation",
-        "RS",
-        key="1",
-        when=SNOW_OFF,
-        during="dry surface or wet Shuttleworth branch",
-        outputs=only(
-            "SUEWS.QE",
-            "SUEWS.Evap",
-            "debug.ev_*",
-            "debug.QE_*",
-            "debug.QE0_*",
-            "debug.ev0_*",
-            "debug.RSS_*",
+        link("gfunc", outputs=o.PHOTOSYNTHESIS).under(
+            both(c.CONDUCTANCE_CO2, c.FORCING_LEVEL, c.VEGETATION), c.AFTER
+        ),
+        link("gfunc_use", outputs=o.PHOTOSYNTHESIS).under(
+            c.PROFILE_VEGETATION_CO2, c.AFTER
         ),
     ),
-    goes_into(
+    *into(
         "evaporation",
-        "RS",
-        key="2",
-        when=SNOW_ON,
-        during="dry or Shuttleworth on exposed surface",
-        outputs=only("SUEWS.QE", "SUEWS.Evap", "debug.RSS_*"),
-    ),
-    goes_into(
-        "evaporation",
-        "RS",
-        key="3",
-        when=BUILDING_FACET_WATER,
-        during="dry surface or wet Shuttleworth branch",
-        outputs=only(
-            "SUEWS.QE",
-            "SUEWS.Evap",
-            "debug.ev_*",
-            "debug.QE_*",
-            "EHC.QE_Roof_*",
-            "EHC.QE_Wall_*",
+        link("RS", outputs=o.EVAP_RS, key="evap rs").under(c.SNOW_OFF, c.DRY_OR_WET),
+        link("RS", outputs=o.EVAP_STRESS, key="evap stress").under(
+            c.SNOW_ON, c.DRY_EXPOSED
+        ),
+        link("RS", outputs=o.EVAP_FACETS, key="evap facets").under(
+            c.BUILDING_FACET_WATER, c.DRY_OR_WET
         ),
     ),
 )
 
-BIOGENIC_CO2_OUTPUTS = (
-    "output.SUEWS.Fc",
-    "output.SUEWS.FcPhoto",
-    "output.SUEWS.FcRespi",
-)
 BIOGENIC_CO2_LINKS = ()
 
-LEAF_AREA_GROWTH_OUTPUTS = ("output.DailyState.GDD_*", "output.DailyState.SDD_*")
 LEAF_AREA_GROWTH_LINKS = (
-    goes_into(
-        "leaf_area",
-        "gdd_id, sdd_id and their increments",
-        during="day close",
-        outputs=only("SUEWS.LAI", "DailyState.LAI_*"),
-    ),
+    goes_into("leaf_area", DEGREE_DAYS, outputs=o.LAI).under(timing=c.CLOSE),
 )

@@ -1,1663 +1,458 @@
 """Forcing process links and outputs."""
 
-from .links_shared import (
-    BUILDING_FACET_WATER,
-    BUILDINGS,
-    CANOPY_LONGWAVE_EXCHANGE,
-    CANOPY_POSSIBLE,
-    CO2_ENABLED,
-    DYNAMIC_BUILDING_OHM,
-    DYNAMIC_GROUND_PROFILE,
-    DYNAMIC_SNOW_EMISSION,
-    DYNAMIC_SNOW_FREE_EMISSION,
-    EHC,
-    EHC_IMPLICIT,
-    EHC_WITHOUT_SNOW,
-    EXPLICIT_FACETS,
-    EXPLICIT_SLAB_EHC,
-    FORCING_LEVEL,
-    IMPERVIOUS_LAND,
-    INITIAL_FACET_PROFILE,
-    IRRIGATION_FRACTION,
-    J11_OR_UPDATED_L11,
-    LAND,
-    MODELLED_EMISSIONS,
-    MODELLED_WATER_USE,
-    NON_BUILDING_AREA,
-    OBSERVED_NET_RADIATION,
-    OBSERVED_WATER_USE,
-    OHM_GROUND,
-    OPEN_WATER_WITHOUT_SNOW,
-    ORDINARY_IMPERVIOUS,
-    ORDINARY_LAND,
-    ORDINARY_PERVIOUS_RECEIVER,
-    PROFILE_LEVEL,
-    RESPIRING_VEGETATION,
-    SIMPLE_HEAT_WITH_EHC,
-    SNOW_FREE_LAND,
-    SNOW_FREE_WITHOUT_EHC,
-    SNOW_OFF,
-    SNOW_ON,
-    SNOW_SCHEME_LAND,
-    SNOW_SCHEME_PERVIOUS,
-    SPARTACUS_BUILDING_HEAT,
-    STANDARD_OR_VARIABLE_PROFILE,
-    STATIC_GROUND_OHM,
-    STEBBS,
-    STEBBS_CANOPY,
-    STEBBS_STANDARD_OR_VARIABLE_PROFILE,
-    STEBBS_STORAGE,
-    STEBBS_WITHOUT_SPARTACUS,
-    VEGETATION,
-    WATER_BODY_TAKES_RUNOFF,
-    WATERING_DAY,
-    WET_OPEN_WATER_SCHEME,
-    WITHOUT_EHC,
-    both,
-    either,
-)
+from . import links_outputs as o, links_shared as c
+from .links_shared import both, either, into, link
 from .provides_to import (
-    AFTER_THE_PASSES,
     BEFORE_THE_PASSES,
-    FIRST_PASS,
     NONE,
     SETUP,
-    START_OF_A_RUN,
     UNNARROWED,
     goes_into,
-    only,
 )
-from .read_when import gt, is_in, lt, read_when
+from .read_when import gt, lt, read_when
 
-OBSERVED_LONGWAVE = read_when(
-    is_in(
-        "model.physics.net_radiation",
-        "ldown_observed",
-        "ldown_surface",
-        "ldown_zenith",
-        "ldown_ss_observed",
-    )
+OBSERVED_LONGWAVE = c.scheme(
+    "net_radiation", "ldown_observed ldown_surface ldown_zenith ldown_ss_observed"
 )
-OBSERVED_CLOUD = read_when(
-    is_in(
-        "model.physics.net_radiation",
-        "ldown_cloud",
-        "ldown_cloud_surface",
-        "ldown_cloud_zenith",
-        "ldown_ss_cloud",
-    )
+OBSERVED_CLOUD = c.scheme(
+    "net_radiation", "ldown_cloud ldown_cloud_surface ldown_cloud_zenith ldown_ss_cloud"
 )
-MODELLED_LONGWAVE = read_when(
-    is_in(
-        "model.physics.net_radiation",
-        "ldown_cloud",
-        "ldown_air",
-        "ldown_cloud_surface",
-        "ldown_air_surface",
-        "ldown_cloud_zenith",
-        "ldown_air_zenith",
-        "ldown_ss_cloud",
-        "ldown_ss_air",
-    )
+MODELLED_LONGWAVE = c.scheme(
+    "net_radiation",
+    "ldown_cloud ldown_air ldown_cloud_surface ldown_air_surface ldown_cloud_zenith ldown_air_zenith ldown_ss_cloud ldown_ss_air",
 )
-ESTIMATED_CLOUD = read_when(
-    is_in(
-        "model.physics.net_radiation",
-        "ldown_air",
-        "ldown_air_surface",
-        "ldown_air_zenith",
-        "ldown_ss_air",
-    )
+ESTIMATED_CLOUD = c.scheme(
+    "net_radiation", "ldown_air ldown_air_surface ldown_air_zenith ldown_ss_air"
 )
-NARP_WITHOUT_SURFACE_EMISSION = read_when(
-    is_in(
-        "model.physics.net_radiation",
-        "ldown_observed",
-        "ldown_cloud",
-        "ldown_air",
-        "ldown_zenith",
-        "ldown_cloud_zenith",
-        "ldown_air_zenith",
-    )
+NARP_WITHOUT_SURFACE_EMISSION = c.scheme(
+    "net_radiation",
+    "ldown_observed ldown_cloud ldown_air ldown_zenith ldown_cloud_zenith ldown_air_zenith",
 )
-WITHOUT_SURFACE_EMISSION = read_when(
-    is_in(
-        "model.physics.net_radiation",
-        "observed",
-        "ldown_observed",
-        "ldown_cloud",
-        "ldown_air",
-        "ldown_zenith",
-        "ldown_cloud_zenith",
-        "ldown_air_zenith",
-    )
+WITHOUT_SURFACE_EMISSION = c.scheme(
+    "net_radiation",
+    "observed ldown_observed ldown_cloud ldown_air ldown_zenith ldown_cloud_zenith ldown_air_zenith",
 )
-FORCED_SHORTWAVE_SPLIT = read_when(is_in("model.physics.kdown_split_method", "forcing"))
-PEREZ_REINDL_OR_FORCED_SPLIT = read_when(
-    is_in("model.physics.kdown_split_method", "forcing", "perez", "reindl")
+FORCED_SHORTWAVE_SPLIT = c.scheme("kdown_split_method", "forcing")
+SPLIT_METHODS = c.scheme("kdown_split_method", "forcing perez reindl")
+PEREZ_OR_FORCED_SPLIT = c.scheme("kdown_split_method", "forcing perez")
+OBSERVED_STORAGE = c.scheme("storage_heat", "observed")
+ALL_PROFILES_UPDATED = c.scheme("storage_heat", "observed ehc dyohm")
+OBSERVED_QF = c.scheme("emissions", "observed")
+EHC_OBSERVED_HEAT = both(c.EHC, OBSERVED_QF)
+LIGHT_RESPONSE_CO2 = c.emissions((), models=c.LIGHT_MODELS)
+OBSERVED_LAI = c.scheme("laimethod", "observed")
+WARMER = read_when(gt("sites.*.properties.temperature_air_month_mean_diffmax", 0.0))
+COOLER = read_when(lt("sites.*.properties.temperature_air_month_mean_diffmax", 0.0))
+DETAILED_HEAT = c.emissions(
+    ("j19", "j19_updated", "l11_updated_detailed"), details=("_detailed",)
 )
-PEREZ_OR_FORCED_SPLIT = read_when(
-    is_in("model.physics.kdown_split_method", "forcing", "perez")
-)
-OBSERVED_STORAGE = read_when(is_in("model.physics.storage_heat", "observed"))
-ALL_PROFILES_UPDATED = read_when(
-    is_in("model.physics.storage_heat", "observed", "ehc", "dyohm")
-)
-OBSERVED_ANTHROPOGENIC_HEAT = read_when(is_in("model.physics.emissions", "observed"))
-EHC_OBSERVED_HEAT = both(EHC, OBSERVED_ANTHROPOGENIC_HEAT)
-LIGHT_RESPONSE_CO2 = read_when(
-    is_in(
-        "model.physics.emissions",
-        "biogen_rect_l11",
-        "biogen_rect_j11",
-        "biogen_rect_l11_updated",
-        "biogen_rect_l11_detailed",
-        "biogen_rect_j11_detailed",
-        "biogen_rect_l11_updated_detailed",
-        "biogen_bellucco_local_l11",
-        "biogen_bellucco_local_j11",
-        "biogen_bellucco_local_l11_updated",
-        "biogen_bellucco_local_l11_detailed",
-        "biogen_bellucco_local_j11_detailed",
-        "biogen_bellucco_local_l11_updated_detailed",
-        "biogen_bellucco_general_l11",
-        "biogen_bellucco_general_j11",
-        "biogen_bellucco_general_l11_updated",
-        "biogen_bellucco_general_l11_detailed",
-        "biogen_bellucco_general_j11_detailed",
-        "biogen_bellucco_general_l11_updated_detailed",
-    )
-)
-OBSERVED_LAI = read_when(is_in("model.physics.laimethod", "observed"))
-POSITIVE_ANNUAL_RANGE = read_when(
-    gt("sites.*.properties.temperature_air_month_mean_diffmax", 0.0)
-)
-NEGATIVE_ANNUAL_RANGE = read_when(
-    lt("sites.*.properties.temperature_air_month_mean_diffmax", 0.0)
-)
-SEASONAL_TEMPERATURE = either(POSITIVE_ANNUAL_RANGE, NEGATIVE_ANNUAL_RANGE)
-DETAILED_HEAT = read_when(
-    is_in(
-        "model.physics.emissions",
-        "j19",
-        "j19_updated",
-        "l11_updated_detailed",
-        "biogen_rect_l11_detailed",
-        "biogen_rect_j11_detailed",
-        "biogen_rect_l11_updated_detailed",
-        "biogen_bellucco_local_l11_detailed",
-        "biogen_bellucco_local_j11_detailed",
-        "biogen_bellucco_local_l11_updated_detailed",
-        "biogen_bellucco_general_l11_detailed",
-        "biogen_bellucco_general_j11_detailed",
-        "biogen_bellucco_general_l11_updated_detailed",
-        "biogen_conductance_l11_detailed",
-        "biogen_conductance_j11_detailed",
-        "biogen_conductance_l11_updated_detailed",
-    )
-)
-IRRIGATION_ENABLED = both(MODELLED_WATER_USE, IRRIGATION_FRACTION)
+IRRIGATION_ENABLED = both(c.MODELLED_WU, c.IRRIGATION_FRACTION)
 POSITIVE_INTERNAL_USE = read_when(
     gt("sites.*.properties.irrigation.internalwateruse_h", 0.0)
 )
 NEGATIVE_INTERNAL_USE = read_when(
     lt("sites.*.properties.irrigation.internalwateruse_h", 0.0)
 )
-INTERNAL_WATER_USE = either(POSITIVE_INTERNAL_USE, NEGATIVE_INTERNAL_USE)
 
-INPUT_CONFIGURATION_OUTPUTS = (
-    "output.SUEWS.FlowCh",
-    "output.debug.flag_test",
-    "output.debug.dsp",
-    "output.debug.G_sm",
-    "output.SPARTACUS.sfr_Roof_*",
-    "output.SPARTACUS.sfr_Wall_*",
+HEAT_CLOCK = "it_st, imin_st, DLS, dayofWeek_id_st (AHDorNorT, day type)"
+
+TRAFFIC_CLOCK = (
+    "it_st, imin_st, DLS, dayofWeek_id_st (TraffDorNorT, PopDorNorT, day type)"
 )
+
+DELIVERY_TIME = "clock%it_st, clock%imin_st, clock%DLS, clock%deliv_dow_st"
+
 INPUT_CONFIGURATION_LINKS = ()
 
-INPUT_FORCING_OUTPUTS = (
-    "output.SUEWS.Kdown",
-    "output.SUEWS.Rain",
-    "output.SUEWS.Fcld",
-    "output.BEERS.GlobalRad",
-    "output.BEERS.Ta",
-    "output.debug.vpd_hPa",
-    "output.debug.lv_J_kg",
-    "output.debug.avdens",
-    "output.debug.avcp",
-)
+OBSERVED_SNOW = "Observed snow_fraction"
+OBSERVED_LAI_ID = "Observed LAI by vegetation type"
+WATER_USE = "Wu_mm_paved, Wu_mm_bldgs, Wu_mm_evetr, Wu_mm_dectr, Wu_mm_grass, Wu_mm_bsoil, Wu_mm_water"
+TIMESTAMP = "Year, day of year, hour and minute"
+LATENT_HEATS = "Latent heats of vaporisation and sublimation"
+AIR_PROPERTIES = "Humidity, pressure, air density and heat capacity"
+AIR_STATE = "U, Temp_C, av_density, av_cp (state of the air)"
+FIRST_TSFC = "First air temperature as tsfc_surf_dyohm"
+CANOPY_TEMP = "Temp_C for canopy air"
+BUILDING_TEMP = "Temp_C for building mean"
+FIRST_FACET_TEMP = "Temp_C for initial roof and wall profiles"
+FIRST_TEMP_SURF = "First air temperature as temp_surf_dyohm"
+FIRST_BLDG_TSFC = "First air temperature as tsfc_surf_dyohm (building)"
+PAR = "kdown as PAR"
+TLV = "lv_J_kg as tlv"
+FIRST_T2 = "Initial T2_C and T_half_bldg_C from Temp_C"
+OBSERVED_COVER = "Observed snow fraction"
+SNOW_AGE_TEMP = "Temp_C for snow albedo ageing"
+
 INPUT_FORCING_LINKS = (
-    goes_into(
+    *into(
         "energy_balance",
-        "Temp_C, av_density, av_cp",
-        key="1",
-        when=WITHOUT_EHC,
-        outputs=only(
-            "SUEWS.QHresis",
-            "SUEWS.Ts",
-            "SUEWS.Ts_Paved",
-            "SUEWS.Ts_Bldgs",
-            "SUEWS.Ts_EveTr",
-            "SUEWS.Ts_DecTr",
-            "SUEWS.Ts_Grass",
-            "SUEWS.Ts_BSoil",
-            "SUEWS.Ts_Water",
-            "debug.Ts_*",
-            "debug.iter",
+        link("Temp_C, av_density, av_cp", outputs=o.TS, key="ts").under(c.NO_EHC),
+        link("Temp_C, av_density, av_cp", outputs=o.TS_EHC, key="ts ehc").under(
+            c.EXPLICIT_SLAB
         ),
-    ),
-    goes_into(
-        "energy_balance",
-        "Temp_C, av_density, av_cp",
-        key="2",
-        when=EXPLICIT_SLAB_EHC,
-        outputs=only(
-            "SUEWS.QHresis",
-            "SUEWS.Ts",
-            "SUEWS.Ts_Paved",
-            "SUEWS.Ts_Bldgs",
-            "SUEWS.Ts_EveTr",
-            "SUEWS.Ts_DecTr",
-            "SUEWS.Ts_Grass",
-            "SUEWS.Ts_BSoil",
-            "SUEWS.Ts_Water",
-            "debug.Ts_*",
-            "debug.iter",
-            "EHC.Ts_Paved",
-            "EHC.Ts_Bldgs",
-            "EHC.Ts_EveTr",
-            "EHC.Ts_DecTr",
-            "EHC.Ts_Grass",
-            "EHC.Ts_BSoil",
-            "EHC.Ts_Water",
+        link("Temp_C, av_density, av_cp", outputs=o.TS_FACETS, key="ts facets").under(
+            c.EXPLICIT_FACETS
         ),
+        link("Temp_C", outputs=o.TS_DEBUG).under(c.EHC_IMPLICIT),
+        link("av_density, av_cp", outputs=o.QH_ITER).under(c.EHC_IMPLICIT),
     ),
-    goes_into(
-        "energy_balance",
-        "Temp_C, av_density, av_cp",
-        key="3",
-        when=EXPLICIT_FACETS,
-        outputs=only(
-            "SUEWS.QHresis",
-            "SUEWS.Ts",
-            "SUEWS.Ts_Paved",
-            "SUEWS.Ts_Bldgs",
-            "SUEWS.Ts_EveTr",
-            "SUEWS.Ts_DecTr",
-            "SUEWS.Ts_Grass",
-            "SUEWS.Ts_BSoil",
-            "SUEWS.Ts_Water",
-            "debug.Ts_*",
-            "debug.iter",
-            "EHC.Ts_Paved",
-            "EHC.Ts_Bldgs",
-            "EHC.Ts_EveTr",
-            "EHC.Ts_DecTr",
-            "EHC.Ts_Grass",
-            "EHC.Ts_BSoil",
-            "EHC.Ts_Water",
-            "EHC.Ts_Roof_*",
-            "EHC.Ts_Wall_*",
-        ),
-    ),
-    goes_into(
-        "energy_balance",
-        "Temp_C",
-        key="4",
-        when=EHC_IMPLICIT,
-        outputs=only("SUEWS.QHresis", "debug.Ts_*", "debug.iter"),
-    ),
-    goes_into(
-        "energy_balance",
-        "av_density, av_cp",
-        key="5",
-        when=EHC_IMPLICIT,
-        outputs=only("SUEWS.QHresis", "debug.iter"),
-    ),
-    goes_into(
+    *into(
         "lumps",
-        "Temp_C",
-        key="1",
-        at=FIRST_PASS,
-        outputs=only("SUEWS.QHlumps", "SUEWS.QElumps", "debug.s_hPa"),
+        link("Temp_C", outputs=o.LUMPS_SLOPE).under(timing=c.FIRST),
+        link("pres, av_cp, lv_J_kg", outputs=o.LUMPS_PSYCH).under(timing=c.FIRST),
     ),
-    goes_into(
-        "lumps",
-        "pres, av_cp, lv_J_kg",
-        key="2",
-        at=FIRST_PASS,
-        outputs=only("SUEWS.QHlumps", "SUEWS.QElumps", "debug.psyc_hPa"),
-    ),
-    goes_into(
+    *into(
         "net_radiation",
-        "qn1_obs",
-        key="1",
-        when=both(EHC_WITHOUT_SNOW, OBSERVED_NET_RADIATION),
-        outputs=only(
-            "SUEWS.QN",
-            "SUEWS.QNSnowFr",
-            "SUEWS.QNSnow",
-            "SUEWS.QN_Paved",
-            "SUEWS.QN_Bldgs",
-            "SUEWS.QN_EveTr",
-            "SUEWS.QN_DecTr",
-            "SUEWS.QN_Grass",
-            "SUEWS.QN_BSoil",
-            "SUEWS.QN_Water",
-            "debug.QN_*",
-            "EHC.QN_Roof_*",
-            "EHC.QN_Wall_*",
+        link("qn1_obs", outputs=o.QN_FACETS, key="qn facets").under(
+            both(c.EHC_WITHOUT_SNOW, c.OBSERVED_QN)
+        ),
+        link("qn1_obs", outputs=o.QN_ALL, key="qn all").under(
+            both(c.SNOW_FREE_WITHOUT_EHC, c.OBSERVED_QN)
+        ),
+        link("l_down", outputs=o.LDOWN).under(OBSERVED_LONGWAVE),
+        link("f_cloud", outputs=o.LDOWN).under(OBSERVED_CLOUD),
+        link("Temp_C, ea_hPa", outputs=o.LDOWN).under(
+            either(MODELLED_LONGWAVE, both(c.OBSERVED_QN, c.SNOW_ON))
+        ),
+        link("RH", outputs=o.LDOWN).under(
+            either(ESTIMATED_CLOUD, both(c.OBSERVED_QN, c.SNOW_ON))
         ),
     ),
-    goes_into(
-        "net_radiation",
-        "qn1_obs",
-        key="2",
-        when=both(SNOW_FREE_WITHOUT_EHC, OBSERVED_NET_RADIATION),
-        outputs=only(
-            "SUEWS.QN",
-            "SUEWS.QNSnowFr",
-            "SUEWS.QNSnow",
-            "SUEWS.QN_Paved",
-            "SUEWS.QN_Bldgs",
-            "SUEWS.QN_EveTr",
-            "SUEWS.QN_DecTr",
-            "SUEWS.QN_Grass",
-            "SUEWS.QN_BSoil",
-            "SUEWS.QN_Water",
-            "debug.QN_*",
+    *into(
+        "net_radiation.narp",
+        link(FIRST_TSFC, outputs=NONE, key="internal").under(c.DYOHM_CLEAR, c.START),
+        link(FIRST_TSFC, outputs=o.SNOW_LW, key="snow lw").under(
+            c.DYOHM_SNOW, c.START_SNOW_DIAG
         ),
+        link("kdown", outputs=NONE, key="internal").under(c.SNOW_OFF),
+        link("kdown", outputs=o.SNOW_SW, key="snow sw").under(c.SNOW_ON, c.SNOW_DIAG),
+        link("Temp_C", outputs=NONE, key="internal").under(
+            both(NARP_WITHOUT_SURFACE_EMISSION, c.SNOW_OFF)
+        ),
+        link("Temp_C", outputs=o.SNOW_LW, key="snow lw").under(
+            both(c.SNOW_ON, WITHOUT_SURFACE_EMISSION), c.SNOW_DIAG
+        ),
+        link("qn1_obs", outputs=NONE).under(c.OBSERVED_QN),
+        link(OBSERVED_SNOW, outputs=NONE).under(c.OBSERVED_QN, c.FIRST),
     ),
-    goes_into(
-        "net_radiation",
-        "l_down",
-        key="3",
-        when=OBSERVED_LONGWAVE,
-        outputs=only("SUEWS.Ldown"),
-    ),
-    goes_into(
-        "net_radiation",
-        "f_cloud",
-        key="4",
-        when=OBSERVED_CLOUD,
-        outputs=only("SUEWS.Ldown"),
-    ),
-    goes_into(
-        "net_radiation",
-        "Temp_C, ea_hPa",
-        key="5",
-        when=either(MODELLED_LONGWAVE, both(OBSERVED_NET_RADIATION, SNOW_ON)),
-        outputs=only("SUEWS.Ldown"),
-    ),
-    goes_into(
-        "net_radiation",
-        "RH",
-        key="6",
-        when=either(ESTIMATED_CLOUD, both(OBSERVED_NET_RADIATION, SNOW_ON)),
-        outputs=only("SUEWS.Ldown"),
-    ),
-    goes_into(
-        "net_radiation.narp",
-        "First air temperature as tsfc_surf_dyohm",
-        key="1",
-        when=DYNAMIC_SNOW_FREE_EMISSION,
-        at=START_OF_A_RUN,
-        outputs=NONE,
-    ),
-    goes_into(
-        "net_radiation.narp",
-        "First air temperature as tsfc_surf_dyohm",
-        key="2",
-        when=DYNAMIC_SNOW_EMISSION,
-        at=START_OF_A_RUN,
-        during="local snow for snow diagnostics",
-        outputs=only("snow.Qn_*Snow", "snow.Tsnow_*"),
-    ),
-    goes_into("net_radiation.narp", "kdown", key="3", when=SNOW_OFF, outputs=NONE),
-    goes_into(
-        "net_radiation.narp",
-        "kdown",
-        key="4",
-        when=SNOW_ON,
-        during="local snow for snow diagnostics",
-        outputs=only("snow.Qn_*Snow", "snow.kup_*Snow"),
-    ),
-    goes_into(
-        "net_radiation.narp",
-        "Temp_C",
-        key="5",
-        when=both(NARP_WITHOUT_SURFACE_EMISSION, SNOW_OFF),
-        outputs=NONE,
-    ),
-    goes_into(
-        "net_radiation.narp",
-        "Temp_C",
-        key="6",
-        when=both(SNOW_ON, WITHOUT_SURFACE_EMISSION),
-        during="local snow for snow diagnostics",
-        outputs=only("snow.Qn_*Snow", "snow.Tsnow_*"),
-    ),
-    goes_into(
-        "net_radiation.narp",
-        "qn1_obs",
-        key="7",
-        when=OBSERVED_NET_RADIATION,
-        outputs=NONE,
-    ),
-    goes_into(
-        "net_radiation.narp",
-        "Observed snow_fraction",
-        key="8",
-        when=OBSERVED_NET_RADIATION,
-        at=FIRST_PASS,
-        outputs=NONE,
-    ),
-    goes_into(
+    *into(
         "net_radiation.spartacus",
-        "First air temperature as tsfc_surf_dyohm",
-        key="1",
-        when=DYNAMIC_GROUND_PROFILE,
-        at=START_OF_A_RUN,
-        outputs=only(
-            "SPARTACUS.Lup",
-            "SPARTACUS.Qn",
-            "SPARTACUS.LTopNet",
-            "SPARTACUS.Lemission",
-            "SPARTACUS.LNet_Grnd",
-            "SPARTACUS.LDn_Grnd",
-            "SPARTACUS.LUp_Grnd",
-            "SPARTACUS.LIn_Roof_*",
-            "SPARTACUS.LNet_Roof_*",
-            "SPARTACUS.LIn_Wall_*",
-            "SPARTACUS.LNet_Wall_*",
-            "SPARTACUS.LCAAbs_*",
-            "SPARTACUS.LFluxDnLayerTop_*",
-            "SPARTACUS.LFluxUpLayerTop_*",
-            "SPARTACUS.LFluxDnLayerBase_*",
-            "SPARTACUS.LFluxUpLayerBase_*",
-            "SPARTACUS.LVegAbs_*",
+        link(FIRST_TSFC, outputs=o.LW_GROUND).under(c.DYOHM_GROUND, c.START),
+        link("kdown", outputs=o.SW_DIRECT),
+        link("kdir, kdiff", outputs=o.SW_DIRECT).under(
+            FORCED_SHORTWAVE_SPLIT, c.LIGHT_OBS
+        ),
+        link("Temp_C, RH", outputs=o.SW_DIRECT).under(SPLIT_METHODS, c.LIGHT_MODEL),
+        link("pres", outputs=o.SW_DIRECT).under(PEREZ_OR_FORCED_SPLIT, c.LIGHT_MODEL),
+        link(CANOPY_TEMP, outputs=o.LW).under(
+            c.CANOPY_LONGWAVE_EXCHANGE, c.FAILED_PROFILE
         ),
     ),
-    goes_into(
-        "net_radiation.spartacus",
-        "kdown",
-        key="2",
-        outputs=only(
-            "SPARTACUS.alb",
-            "SPARTACUS.KTopDnDir",
-            "SPARTACUS.KTopDnDif",
-            "SPARTACUS.Kup",
-            "SPARTACUS.Qn",
-            "SPARTACUS.KTopNet",
-            "SPARTACUS.KDnDir_Grnd",
-            "SPARTACUS.KVtlDif_Grnd",
-            "SPARTACUS.KNet_Grnd",
-            "SPARTACUS.KIn_Roof_*",
-            "SPARTACUS.KInDir_Roof_*",
-            "SPARTACUS.KInDiff_Roof_*",
-            "SPARTACUS.KNet_Roof_*",
-            "SPARTACUS.KIn_Wall_*",
-            "SPARTACUS.KInDir_Wall_*",
-            "SPARTACUS.KInDiff_Wall_*",
-            "SPARTACUS.KNet_Wall_*",
-            "SPARTACUS.KCAAbs_*",
-            "SPARTACUS.GrndDnSWSpc",
-            "SPARTACUS.KFluxDnLayerTop_*",
-            "SPARTACUS.KFluxUpLayerTop_*",
-            "SPARTACUS.KFluxDnLayerBase_*",
-            "SPARTACUS.KFluxUpLayerBase_*",
-            "SPARTACUS.KVegAbs_*",
-        ),
-    ),
-    goes_into(
-        "net_radiation.spartacus",
-        "kdir, kdiff",
-        key="3",
-        when=FORCED_SHORTWAVE_SPLIT,
-        during="daylight and valid forcing split",
-        outputs=only(
-            "SPARTACUS.alb",
-            "SPARTACUS.KTopDnDir",
-            "SPARTACUS.KTopDnDif",
-            "SPARTACUS.Kup",
-            "SPARTACUS.Qn",
-            "SPARTACUS.KTopNet",
-            "SPARTACUS.KDnDir_Grnd",
-            "SPARTACUS.KVtlDif_Grnd",
-            "SPARTACUS.KNet_Grnd",
-            "SPARTACUS.KIn_Roof_*",
-            "SPARTACUS.KInDir_Roof_*",
-            "SPARTACUS.KInDiff_Roof_*",
-            "SPARTACUS.KNet_Roof_*",
-            "SPARTACUS.KIn_Wall_*",
-            "SPARTACUS.KInDir_Wall_*",
-            "SPARTACUS.KInDiff_Wall_*",
-            "SPARTACUS.KNet_Wall_*",
-            "SPARTACUS.KCAAbs_*",
-            "SPARTACUS.GrndDnSWSpc",
-            "SPARTACUS.KFluxDnLayerTop_*",
-            "SPARTACUS.KFluxUpLayerTop_*",
-            "SPARTACUS.KFluxDnLayerBase_*",
-            "SPARTACUS.KFluxUpLayerBase_*",
-            "SPARTACUS.KVegAbs_*",
-        ),
-    ),
-    goes_into(
-        "net_radiation.spartacus",
-        "Temp_C, RH",
-        key="4",
-        when=PEREZ_REINDL_OR_FORCED_SPLIT,
-        during="daylight and calculated split",
-        outputs=only(
-            "SPARTACUS.alb",
-            "SPARTACUS.KTopDnDir",
-            "SPARTACUS.KTopDnDif",
-            "SPARTACUS.Kup",
-            "SPARTACUS.Qn",
-            "SPARTACUS.KTopNet",
-            "SPARTACUS.KDnDir_Grnd",
-            "SPARTACUS.KVtlDif_Grnd",
-            "SPARTACUS.KNet_Grnd",
-            "SPARTACUS.KIn_Roof_*",
-            "SPARTACUS.KInDir_Roof_*",
-            "SPARTACUS.KInDiff_Roof_*",
-            "SPARTACUS.KNet_Roof_*",
-            "SPARTACUS.KIn_Wall_*",
-            "SPARTACUS.KInDir_Wall_*",
-            "SPARTACUS.KInDiff_Wall_*",
-            "SPARTACUS.KNet_Wall_*",
-            "SPARTACUS.KCAAbs_*",
-            "SPARTACUS.GrndDnSWSpc",
-            "SPARTACUS.KFluxDnLayerTop_*",
-            "SPARTACUS.KFluxUpLayerTop_*",
-            "SPARTACUS.KFluxDnLayerBase_*",
-            "SPARTACUS.KFluxUpLayerBase_*",
-            "SPARTACUS.KVegAbs_*",
-        ),
-    ),
-    goes_into(
-        "net_radiation.spartacus",
-        "pres",
-        key="5",
-        when=PEREZ_OR_FORCED_SPLIT,
-        during="daylight and calculated split",
-        outputs=only(
-            "SPARTACUS.alb",
-            "SPARTACUS.KTopDnDir",
-            "SPARTACUS.KTopDnDif",
-            "SPARTACUS.Kup",
-            "SPARTACUS.Qn",
-            "SPARTACUS.KTopNet",
-            "SPARTACUS.KDnDir_Grnd",
-            "SPARTACUS.KVtlDif_Grnd",
-            "SPARTACUS.KNet_Grnd",
-            "SPARTACUS.KIn_Roof_*",
-            "SPARTACUS.KInDir_Roof_*",
-            "SPARTACUS.KInDiff_Roof_*",
-            "SPARTACUS.KNet_Roof_*",
-            "SPARTACUS.KIn_Wall_*",
-            "SPARTACUS.KInDir_Wall_*",
-            "SPARTACUS.KInDiff_Wall_*",
-            "SPARTACUS.KNet_Wall_*",
-            "SPARTACUS.KCAAbs_*",
-            "SPARTACUS.GrndDnSWSpc",
-            "SPARTACUS.KFluxDnLayerTop_*",
-            "SPARTACUS.KFluxUpLayerTop_*",
-            "SPARTACUS.KFluxDnLayerBase_*",
-            "SPARTACUS.KFluxUpLayerBase_*",
-            "SPARTACUS.KVegAbs_*",
-        ),
-    ),
-    goes_into(
-        "net_radiation.spartacus",
-        "Temp_C for canopy air",
-        key="6",
-        when=CANOPY_LONGWAVE_EXCHANGE,
-        during="failed profile interpolation",
-        outputs=only(
-            "SPARTACUS.Lup",
-            "SPARTACUS.Qn",
-            "SPARTACUS.LTopNet",
-            "SPARTACUS.Lemission",
-            "SPARTACUS.LNet_Grnd",
-            "SPARTACUS.LDn_Grnd",
-            "SPARTACUS.LIn_Roof_*",
-            "SPARTACUS.LNet_Roof_*",
-            "SPARTACUS.LIn_Wall_*",
-            "SPARTACUS.LNet_Wall_*",
-            "SPARTACUS.LCAAbs_*",
-            "SPARTACUS.LFluxDnLayerTop_*",
-            "SPARTACUS.LFluxUpLayerTop_*",
-            "SPARTACUS.LFluxDnLayerBase_*",
-            "SPARTACUS.LFluxUpLayerBase_*",
-            "SPARTACUS.LVegAbs_*",
-        ),
-    ),
-    goes_into(
-        "storage_heat", "qs_obs", when=OBSERVED_STORAGE, outputs=only("SUEWS.QS")
-    ),
-    goes_into(
-        "storage_heat.ehc.implicit", "av_density, av_cp, Temp_C", key="1", outputs=NONE
-    ),
-    goes_into(
+    goes_into("storage_heat", "qs_obs", when=OBSERVED_STORAGE, outputs=o.QS),
+    *into(
         "storage_heat.ehc.implicit",
-        "Temp_C for building mean",
-        key="2",
-        when=SPARTACUS_BUILDING_HEAT,
-        outputs=NONE,
-    ),
-    goes_into(
-        "storage_heat.ehc.implicit",
-        "Temp_C for initial roof and wall profiles",
-        key="3",
-        when=INITIAL_FACET_PROFILE,
-        at=START_OF_A_RUN,
-        during="active roof or wall layers",
-        outputs=NONE,
-    ),
-    goes_into(
-        "storage_heat.ehc.implicit",
-        "vpd_hPa",
-        key="4",
-        when=WET_OPEN_WATER_SCHEME,
-        during="mixed depth above 0.01 m and positive psychrometric constant",
-        outputs=NONE,
-    ),
-    goes_into(
-        "surface_temperature",
-        "First air temperature as temp_surf_dyohm",
-        key="1",
-        when=ALL_PROFILES_UPDATED,
-        at=START_OF_A_RUN,
-        outputs=only(
-            "SUEWS.Ts_Paved_dyohm",
-            "SUEWS.Ts_Bldgs_dyohm",
-            "SUEWS.Ts_EveTr_dyohm",
-            "SUEWS.Ts_DecTr_dyohm",
-            "SUEWS.Ts_Grass_dyohm",
-            "SUEWS.Ts_BSoil_dyohm",
-            "SUEWS.Ts_Water_dyohm",
+        link("av_density, av_cp, Temp_C", outputs=NONE),
+        link(BUILDING_TEMP, outputs=NONE).under(c.SPARTACUS_BUILDING_HEAT),
+        link(FIRST_FACET_TEMP, outputs=NONE).under(
+            c.INITIAL_FACET_PROFILE, c.START_FACETS
         ),
+        link("vpd_hPa", outputs=NONE).under(c.WET_OPEN_WATER_SCHEME, c.MIXED_LAYER),
     ),
-    goes_into(
+    *into(
         "surface_temperature",
-        "First air temperature as temp_surf_dyohm",
-        key="2",
-        when=STEBBS_STORAGE,
-        at=START_OF_A_RUN,
-        outputs=only(
-            "SUEWS.Ts_Paved_dyohm",
-            "SUEWS.Ts_EveTr_dyohm",
-            "SUEWS.Ts_DecTr_dyohm",
-            "SUEWS.Ts_Grass_dyohm",
-            "SUEWS.Ts_BSoil_dyohm",
-            "SUEWS.Ts_Water_dyohm",
+        link(FIRST_TEMP_SURF, outputs=o.DYOHM, key="dyohm").under(
+            ALL_PROFILES_UPDATED, c.START
         ),
+        link(FIRST_TEMP_SURF, outputs=o.DYOHM_GROUND, key="dyohm ground").under(
+            c.STEBBS_STORAGE, c.START
+        ),
+        link(FIRST_BLDG_TSFC, outputs=o.DYOHM_ROOF).under(c.STEBBS_STORAGE, c.START),
     ),
-    goes_into(
-        "storage_heat.ohm",
-        "Observed snow_fraction",
-        when=both(both(OBSERVED_NET_RADIATION, SNOW_ON, STATIC_GROUND_OHM), OHM_GROUND),
-        at=FIRST_PASS,
-        outputs=NONE,
+    goes_into("storage_heat.ohm", OBSERVED_SNOW, outputs=NONE).under(
+        both(c.OBSERVED_QN, c.SNOW_ON, c.STATIC_GROUND_OHM, c.OHM_GROUND), c.FIRST
     ),
-    goes_into(
-        "surface_temperature",
-        "First air temperature as tsfc_surf_dyohm (building)",
-        key="3",
-        when=STEBBS_STORAGE,
-        at=START_OF_A_RUN,
-        outputs=only("SUEWS.Ts_Bldgs_dyohm"),
-    ),
-    goes_into(
+    *into(
         "anthropogenic_heat",
-        "QF_obs",
-        key="1",
-        when=OBSERVED_ANTHROPOGENIC_HEAT,
-        outputs=only("SUEWS.QF"),
+        link("QF_obs", outputs=o.QF, key="qf").under(OBSERVED_QF),
+        link("QF_obs", outputs=o.QF_BLDG, key="qf bldg").under(EHC_OBSERVED_HEAT),
     ),
-    goes_into(
-        "anthropogenic_heat",
-        "QF_obs",
-        key="2",
-        when=EHC_OBSERVED_HEAT,
-        outputs=only("EHC.QF_Bldg"),
-    ),
-    goes_into(
+    *into(
         "biogenic_co2",
-        "kdown as PAR",
-        key="1",
-        when=both(LIGHT_RESPONSE_CO2, VEGETATION),
-        at=AFTER_THE_PASSES,
-        outputs=only("SUEWS.FcPhoto", "SUEWS.Fc"),
+        link(PAR, outputs=o.PHOTOSYNTHESIS).under(
+            both(LIGHT_RESPONSE_CO2, c.VEGETATION), c.AFTER
+        ),
+        link("Temp_C", outputs=o.RESPIRATION).under(
+            both(c.FORCING_LEVEL, c.RESPIRING_VEGETATION), c.AFTER
+        ),
     ),
-    goes_into(
-        "biogenic_co2",
-        "Temp_C",
-        key="2",
-        when=both(FORCING_LEVEL, RESPIRING_VEGETATION),
-        at=AFTER_THE_PASSES,
-        outputs=only("SUEWS.FcRespi", "SUEWS.Fc"),
-    ),
-    goes_into(
+    *into(
         "daily_weather",
-        "Precip",
-        key="1",
-        outputs=only("DailyState.Rain_daily", "DailyState.DaysSinceRain"),
+        link("Precip", outputs=o.RAIN),
+        link("avkdn", outputs=o.DAYLIGHT).under(timing=c.SUN),
     ),
-    goes_into(
-        "daily_weather",
-        "avkdn",
-        key="2",
-        during="shortwave above 10 W/m2",
-        outputs=only("DailyState.DLHrs"),
-    ),
-    goes_into(
+    *into(
         "evaporation",
-        "vpd_hPa, av_density, av_cp",
-        key="1",
-        when=SNOW_OFF,
-        outputs=only(
-            "SUEWS.QE",
-            "SUEWS.Evap",
-            "debug.ev_*",
-            "debug.QE_*",
-            "debug.QE0_*",
-            "debug.ev0_*",
+        link("vpd_hPa, av_density, av_cp", outputs=o.EVAP_LAND, key="evap land").under(
+            c.SNOW_OFF
+        ),
+        link("vpd_hPa, av_density, av_cp", outputs=o.EVAP, key="evap").under(
+            c.SNOW_ON, c.EXPOSED
+        ),
+        link(
+            "vpd_hPa, av_density, av_cp", outputs=o.EVAP_FACETS, key="evap facets"
+        ).under(c.BUILDING_FACET_WATER),
+        link(TLV, outputs=o.EVAP_POTENTIAL, key="evap potential").under(c.SNOW_OFF),
+        link(TLV, outputs=o.EVAP, key="evap").under(c.SNOW_ON, c.EXPOSED),
+        link(TLV, outputs=o.EVAP_FACETS, key="evap facets").under(
+            c.BUILDING_FACET_WATER
         ),
     ),
-    goes_into(
-        "evaporation",
-        "vpd_hPa, av_density, av_cp",
-        key="2",
-        when=SNOW_ON,
-        during="exposed surface",
-        outputs=only("SUEWS.QE", "SUEWS.Evap"),
-    ),
-    goes_into(
-        "evaporation",
-        "vpd_hPa, av_density, av_cp",
-        key="3",
-        when=BUILDING_FACET_WATER,
-        outputs=only(
-            "SUEWS.QE",
-            "SUEWS.Evap",
-            "debug.ev_*",
-            "debug.QE_*",
-            "EHC.QE_Roof_*",
-            "EHC.QE_Wall_*",
+    goes_into("leaf_area", OBSERVED_LAI_ID, outputs=o.LAI).under(OBSERVED_LAI, c.CLOSE),
+    *into(
+        "roughness_sublayer",
+        link("U", outputs=o.CANOPY_AIR, key="canopy air").under(
+            c.STEBBS_CANOPY, c.AFTER_CANOPY
         ),
-    ),
-    goes_into(
-        "evaporation",
-        "lv_J_kg as tlv",
-        key="4",
-        when=SNOW_OFF,
-        outputs=only(
-            "SUEWS.QE", "SUEWS.Evap", "debug.ev_*", "debug.QE_*", "debug.ev0_*"
+        link("U", outputs=o.WIND_PROFILE, key="wind profile").under(
+            c.CANOPY_POSSIBLE, c.AFTER_CANOPY
         ),
-    ),
-    goes_into(
-        "evaporation",
-        "lv_J_kg as tlv",
-        key="5",
-        when=SNOW_ON,
-        during="exposed surface",
-        outputs=only("SUEWS.QE", "SUEWS.Evap"),
-    ),
-    goes_into(
-        "evaporation",
-        "lv_J_kg as tlv",
-        key="6",
-        when=BUILDING_FACET_WATER,
-        outputs=only(
-            "SUEWS.QE",
-            "SUEWS.Evap",
-            "debug.ev_*",
-            "debug.QE_*",
-            "EHC.QE_Roof_*",
-            "EHC.QE_Wall_*",
+        link("U", outputs=o.CANOPY_WIND, key="canopy wind").under(
+            c.STEBBS_STANDARD_OR_VARIABLE_PROFILE, c.AFTER_OPEN
         ),
-    ),
-    goes_into(
-        "leaf_area",
-        "Observed LAI by vegetation type",
-        when=OBSERVED_LAI,
-        during="day close",
-        outputs=only("SUEWS.LAI", "DailyState.LAI_*"),
-    ),
-    goes_into(
-        "roughness_sublayer",
-        "U",
-        key="1",
-        when=STEBBS_CANOPY,
-        at=AFTER_THE_PASSES,
-        during="canopy height and plant area permit",
-        outputs=only("STEBBS.ws_10", "STEBBS.Tair_2"),
-    ),
-    goes_into(
-        "roughness_sublayer",
-        "U",
-        key="2",
-        when=CANOPY_POSSIBLE,
-        at=AFTER_THE_PASSES,
-        during="canopy height and plant area permit",
-        outputs=only(
-            "SUEWS.T2",
-            "SUEWS.Q2",
-            "SUEWS.RH2",
-            "SUEWS.U10",
-            "RSL.U_*",
-            "RSL.UStar_RSL",
-            "RSL.UStar_heat",
-            "RSL.T_*",
-            "RSL.TStar_RSL",
-            "RSL.q_*",
+        link("U", outputs=o.WIND, key="wind").under(
+            c.STANDARD_OR_VARIABLE_PROFILE, c.AFTER_OPEN
         ),
-    ),
-    goes_into(
-        "roughness_sublayer",
-        "U",
-        key="3",
-        when=STEBBS_STANDARD_OR_VARIABLE_PROFILE,
-        at=AFTER_THE_PASSES,
-        during="outside canopy branch",
-        outputs=only("STEBBS.ws_10"),
-    ),
-    goes_into(
-        "roughness_sublayer",
-        "U",
-        key="4",
-        when=STANDARD_OR_VARIABLE_PROFILE,
-        at=AFTER_THE_PASSES,
-        during="outside canopy branch",
-        outputs=only("SUEWS.U10", "RSL.U_*", "RSL.UStar_RSL"),
-    ),
-    goes_into(
-        "roughness_sublayer",
-        "Temp_C, av_density",
-        key="5",
-        when=STEBBS,
-        at=AFTER_THE_PASSES,
-        outputs=only("STEBBS.Tair_2"),
-    ),
-    goes_into(
-        "roughness_sublayer",
-        "Temp_C, av_density",
-        key="6",
-        at=AFTER_THE_PASSES,
-        outputs=only(
-            "SUEWS.T2", "SUEWS.RH2", "SUEWS.Q2", "RSL.T_*", "RSL.TStar_RSL", "RSL.q_*"
+        link("Temp_C, av_density", outputs=o.CANOPY_TEMP, key="canopy temp").under(
+            c.STEBBS, c.AFTER
         ),
+        link("Temp_C, av_density", outputs=o.AIR_PROFILE, key="air profile").under(
+            timing=c.AFTER
+        ),
+        link("RH, pressure, lv_J_kg", outputs=o.HUMIDITY).under(timing=c.AFTER),
+        link("av_cp", outputs=o.CANOPY_TEMP, key="canopy temp").under(
+            c.STEBBS, c.AFTER
+        ),
+        link("av_cp", outputs=o.TEMPERATURE, key="temperature").under(timing=c.AFTER),
     ),
-    goes_into(
-        "roughness_sublayer",
-        "RH, pressure, lv_J_kg",
-        key="7",
-        at=AFTER_THE_PASSES,
-        outputs=only("SUEWS.Q2", "SUEWS.RH2", "RSL.q_*"),
-    ),
-    goes_into(
-        "roughness_sublayer",
-        "av_cp",
-        key="8",
-        when=STEBBS,
-        at=AFTER_THE_PASSES,
-        outputs=only("STEBBS.Tair_2"),
-    ),
-    goes_into(
-        "roughness_sublayer",
-        "av_cp",
-        key="9",
-        at=AFTER_THE_PASSES,
-        outputs=only("SUEWS.T2", "SUEWS.RH2", "RSL.T_*", "RSL.TStar_RSL"),
-    ),
-    goes_into(
-        "roughness_sublayer_level", "Temp_C", key="1", when=FORCING_LEVEL, outputs=NONE
-    ),
-    goes_into(
+    *into(
         "roughness_sublayer_level",
-        "Temp_C",
-        key="1/after-the-passes",
-        when=FORCING_LEVEL,
-        at=AFTER_THE_PASSES,
-        during="QH times z_l positive",
-        outputs=NONE,
-    ),
-    goes_into(
-        "roughness_sublayer_level",
-        "Temp_C",
-        key="1/after-the-passes/co2",
-        when=both(FORCING_LEVEL, CO2_ENABLED),
-        at=AFTER_THE_PASSES,
-        outputs=NONE,
-    ),
-    goes_into(
-        "roughness_sublayer_level",
-        "Initial T2_C and T_half_bldg_C from Temp_C",
-        key="2",
-        when=PROFILE_LEVEL,
-        at=START_OF_A_RUN,
-        outputs=NONE,
-    ),
-    goes_into(
-        "snow",
-        "Observed snow fraction",
-        key="1",
-        when=OBSERVED_NET_RADIATION,
-        at=FIRST_PASS,
-        outputs=NONE,
-    ),
-    goes_into(
-        "snow",
-        "Temp_C for snow albedo ageing",
-        key="2",
-        during="existing snowpack",
-        outputs=only("SUEWS.AlbSnow", "DailyState.AlbSnow", "snow.SnowAlb"),
-    ),
-    goes_into(
-        "snow",
-        "Temp_C, Precip",
-        key="3",
-        outputs=only(
-            "SUEWS.AlbSnow",
-            "SUEWS.QM",
-            "SUEWS.QMFreeze",
-            "SUEWS.QMRain",
-            "SUEWS.MeltWater",
-            "SUEWS.SWE",
-            "SUEWS.MeltWStore",
-            "SUEWS.SnowCh",
-            "SUEWS.SnowRPaved",
-            "SUEWS.SnowRBldgs",
-            "snow.SWE_*",
-            "snow.Mw_*",
-            "snow.Qm_*",
-            "snow.Qa_*",
-            "snow.QmFr_*",
-            "snow.fr_*",
-            "snow.RainSn_*",
-            "snow.frMelt_*",
-            "snow.MwStore_*",
-            "snow.DensSnow_*",
-            "snow.SnowAlb",
-            "DailyState.AlbSnow",
-            "DailyState.DensSnow_*",
+        link("Temp_C", outputs=NONE, key="same pass").under(c.FORCING_LEVEL),
+        link("Temp_C", outputs=NONE, key="unstable").under(
+            c.FORCING_LEVEL, c.AFTER_UNSTABLE
         ),
-    ),
-    goes_into(
-        "snow",
-        "Latent heats of vaporisation and sublimation",
-        key="4",
-        outputs=only(
-            "SUEWS.SWE",
-            "SUEWS.MeltWStore",
-            "SUEWS.SnowCh",
-            "SUEWS.SnowRPaved",
-            "SUEWS.SnowRBldgs",
-            "snow.SWE_*",
-            "snow.fr_*",
-            "snow.MwStore_*",
-            "snow.DensSnow_*",
-            "DailyState.DensSnow_*",
-            "SUEWS.QM",
-            "SUEWS.QMFreeze",
-            "snow.Qm_*",
-            "snow.QmFr_*",
+        link("Temp_C", outputs=NONE, key="after ordinary").under(
+            both(c.FORCING_LEVEL, c.CO2_ENABLED), c.AFTER
         ),
+        link(FIRST_T2, outputs=NONE).under(c.PROFILE_LEVEL, c.START),
     ),
-    goes_into(
+    *into(
         "snow",
-        "Humidity, pressure, air density and heat capacity",
-        key="5",
-        outputs=only(
-            "SUEWS.SWE",
-            "SUEWS.MeltWStore",
-            "SUEWS.SnowCh",
-            "SUEWS.SnowRPaved",
-            "SUEWS.SnowRBldgs",
-            "snow.SWE_*",
-            "snow.fr_*",
-            "snow.MwStore_*",
-            "snow.DensSnow_*",
-            "DailyState.DensSnow_*",
-        ),
+        link(OBSERVED_COVER, outputs=NONE).under(c.OBSERVED_QN, c.FIRST),
+        link(SNOW_AGE_TEMP, outputs=o.SNOW_ALBEDO).under(timing=c.PACK),
+        link("Temp_C, Precip", outputs=o.SNOW_BUDGET),
+        link(LATENT_HEATS, outputs=o.SNOW_MELT),
+        link(AIR_PROPERTIES, outputs=o.SNOW_STORES),
     ),
     goes_into("soil_moisture.observed", "sm", at=SETUP, outputs=NONE),
-    goes_into(
+    *into(
         "stability",
-        "U, Temp_C, av_density, av_cp (state of the air)",
-        key="1",
-        outputs=UNNARROWED,
+        link(AIR_STATE, outputs=UNNARROWED, key="same pass"),
+        link(AIR_STATE, outputs=UNNARROWED, key="after").under(timing=c.AFTER_UNSTABLE),
     ),
-    goes_into(
-        "stability",
-        "U, Temp_C, av_density, av_cp (state of the air)",
-        key="1/after-the-passes",
-        at=AFTER_THE_PASSES,
-        during="QH times z_l positive",
-        outputs=UNNARROWED,
-    ),
-    goes_into(
+    *into(
         "surface_conductance",
-        "kdown, dq",
-        key="1",
-        when=VEGETATION,
-        during="daylight",
-        outputs=only("SUEWS.RS", "debug.RS"),
+        link("kdown, dq", outputs=o.RS, key="daylight").under(c.VEGETATION, c.LIGHT),
+        link("kdown, dq", outputs=o.RS, key="daylight, unstable").under(
+            c.VEGETATION, c.AFTER_LIGHT_UNSTABLE
+        ),
+        link("kdown, dq", outputs=o.LIGHT_DEFICIT, key="ordinary"),
+        link("kdown, dq", outputs=o.LIGHT_DEFICIT, key="unstable").under(
+            timing=c.AFTER_UNSTABLE
+        ),
+        link(OBSERVED_COVER, outputs=NONE).under(
+            both(c.OBSERVED_QN, c.VEGETATION), c.FIRST
+        ),
     ),
-    goes_into(
-        "surface_conductance",
-        "kdown, dq",
-        key="1/after-the-passes",
-        when=VEGETATION,
-        at=AFTER_THE_PASSES,
-        during="daylight, QH times z_l positive",
-        outputs=only("SUEWS.RS", "debug.RS"),
-    ),
-    goes_into(
-        "surface_conductance",
-        "kdown, dq",
-        key="2",
-        outputs=only("debug.g_kdown", "debug.g_dq"),
-    ),
-    goes_into(
-        "surface_conductance",
-        "kdown, dq",
-        key="2/after-the-passes",
-        at=AFTER_THE_PASSES,
-        during="QH times z_l positive",
-        outputs=only("debug.g_kdown", "debug.g_dq"),
-    ),
-    goes_into(
-        "surface_conductance",
-        "Observed snow fraction",
-        key="3",
-        when=both(OBSERVED_NET_RADIATION, VEGETATION),
-        at=FIRST_PASS,
-        outputs=NONE,
-    ),
-    goes_into(
+    *into(
         "surface_water",
-        "pin",
-        key="1",
-        when=SNOW_SCHEME_LAND,
-        during="land outside SnowCalc",
-        outputs=only(
-            "SUEWS.RO",
-            "SUEWS.SurfCh",
-            "SUEWS.State",
-            "SUEWS.NWtrState",
-            "SUEWS.StPaved",
-            "SUEWS.StBldgs",
-            "SUEWS.StEveTr",
-            "SUEWS.StDecTr",
-            "SUEWS.StGrass",
-            "SUEWS.StBSoil",
-            "debug.st_*_next",
+        link("pin", outputs=o.LAND_STORES, key="land stores").under(
+            c.SNOW_SCHEME_LAND, c.NO_SNOW
+        ),
+        link("pin", outputs=o.WATER_BALANCE, key="water balance").under(
+            both(c.WATER_RECEIVES, c.SNOW_ON, c.LAND), c.PIPE
+        ),
+        link("pin", outputs=o.PIPE_STORES, key="pipe stores").under(c.SNOW_FREE_LAND),
+        link("pin", outputs=o.VEG_RUNOFF, key="snow pervious").under(
+            c.SNOW_PERVIOUS, c.PIPE
+        ),
+        link("pin", outputs=o.IMP_RUNOFF, key="snow impervious").under(
+            both(c.SNOW_ON, c.IMPERVIOUS_LAND), c.PIPE
+        ),
+        link("pin on open water", outputs=o.WATER_RUNOFF).under(
+            c.OPEN_WATER_WITHOUT_SNOW
+        ),
+        link("pin on land", outputs=o.WATER_STATE).under(
+            both(c.WATER_RECEIVES, c.SNOW_OFF, c.ORDINARY_LAND), c.PIPE
+        ),
+        link("pin", outputs=o.VEG_RUNOFF, key="ordinary pervious").under(
+            both(c.SNOW_OFF, c.ORDINARY_PERVIOUS), c.PIPE
+        ),
+        link("pin", outputs=o.IMP_RUNOFF, key="ordinary impervious").under(
+            both(c.SNOW_OFF, c.ORDINARY_IMPERVIOUS), c.PIPE
         ),
     ),
-    goes_into(
-        "surface_water",
-        "pin",
-        key="2",
-        when=both(both(WATER_BODY_TAKES_RUNOFF, SNOW_ON), LAND),
-        during="excess pipe flow",
-        outputs=only(
-            "SUEWS.ROWater",
-            "SUEWS.StWater",
-            "SUEWS.State",
-            "SUEWS.SurfCh",
-            "debug.st_*_next",
-        ),
-    ),
-    goes_into(
-        "surface_water",
-        "pin",
-        key="3",
-        when=SNOW_FREE_LAND,
-        outputs=only(
-            "SUEWS.RO",
-            "SUEWS.SurfCh",
-            "SUEWS.State",
-            "SUEWS.NWtrState",
-            "SUEWS.StPaved",
-            "SUEWS.StBldgs",
-            "SUEWS.StEveTr",
-            "SUEWS.StDecTr",
-            "SUEWS.StGrass",
-            "SUEWS.StBSoil",
-            "SUEWS.ROPipe",
-            "debug.st_*_next",
-        ),
-    ),
-    goes_into(
-        "surface_water.facets",
-        "pin",
-        when=BUILDINGS,
-        outputs=only("EHC.St_Roof_*", "EHC.SS_Roof_*"),
-    ),
-    goes_into(
-        "water_use",
-        "Wu_mm_paved, Wu_mm_bldgs, Wu_mm_evetr, Wu_mm_dectr, Wu_mm_grass, Wu_mm_bsoil, Wu_mm_water",
-        when=OBSERVED_WATER_USE,
-        outputs=only(
-            "SUEWS.Irr",
-            "SUEWS.WUInt",
-            "SUEWS.WUEveTr",
-            "SUEWS.WUDecTr",
-            "SUEWS.WUGrass",
-            "debug.wu_*",
-        ),
-    ),
-    goes_into(
+    goes_into("surface_water.facets", "pin", when=c.BUILDINGS, outputs=o.ROOF_STORES),
+    goes_into("water_use", WATER_USE, when=c.OBSERVED_WU, outputs=o.IRRIGATION),
+    *into(
         "beers",
-        "kdown, Temp_C, RH, pres",
-        key="1",
-        when=STEBBS_WITHOUT_SPARTACUS,
-        at=AFTER_THE_PASSES,
-        outputs=only("STEBBS.Kroof_in", "STEBBS.Lroof_in"),
-    ),
-    goes_into(
-        "beers",
-        "kdown, Temp_C, RH, pres",
-        key="2",
-        when=BUILDINGS,
-        at=AFTER_THE_PASSES,
-        outputs=only(
-            "BEERS.DiffuseRad",
-            "BEERS.DirectRad",
-            "BEERS.Kdown2d",
-            "BEERS.Kup2d",
-            "BEERS.Ksouth",
-            "BEERS.Kwest",
-            "BEERS.Knorth",
-            "BEERS.Keast",
-            "BEERS.Ldown2d",
-            "BEERS.Lup2d",
-            "BEERS.Lsouth",
-            "BEERS.Lwest",
-            "BEERS.Lnorth",
-            "BEERS.Least",
-            "BEERS.Tmrt",
-            "BEERS.I0",
-            "BEERS.CI",
-            "BEERS.Emis_Sky",
-            "BEERS.Tg",
-            "BEERS.Tw",
+        link(
+            "kdown, Temp_C, RH, pres", outputs=o.ROOF_RADIATION, key="roof radiation"
+        ).under(c.STEBBS_WITHOUT_SPARTACUS, c.AFTER),
+        link("kdown, Temp_C, RH, pres", outputs=o.BEERS_SKY, key="beers sky").under(
+            c.BUILDINGS, c.AFTER
         ),
     ),
-    goes_into(
-        "local_time",
-        "Year, day of year, hour and minute",
-        at=BEFORE_THE_PASSES,
-        outputs=only(
-            "datetime.Year",
-            "datetime.DOY",
-            "datetime.Hour",
-            "datetime.Min",
-            "datetime.Dectime",
-        ),
-    ),
-    goes_into("stebbs", "pres, RH, av_cp", key="1", outputs=UNNARROWED),
-    goes_into("stebbs", "U", key="2", at=START_OF_A_RUN, outputs=UNNARROWED),
-    goes_into(
-        "surface_water",
-        "pin",
-        key="4",
-        when=SNOW_SCHEME_PERVIOUS,
-        during="excess pipe flow",
-        outputs=only("SUEWS.ROVeg"),
-    ),
-    goes_into(
-        "surface_water",
-        "pin",
-        key="5",
-        when=both(SNOW_ON, IMPERVIOUS_LAND),
-        during="excess pipe flow",
-        outputs=only("SUEWS.ROImp"),
-    ),
-    goes_into(
-        "surface_water",
-        "pin on open water",
-        key="6",
-        when=OPEN_WATER_WITHOUT_SNOW,
-        outputs=only(
-            "SUEWS.StWater",
-            "SUEWS.ROWater",
-            "SUEWS.RO",
-            "SUEWS.State",
-            "SUEWS.SurfCh",
-            "debug.st_*_next",
-        ),
-    ),
-    goes_into(
-        "surface_water",
-        "pin on land",
-        key="7",
-        when=both(both(WATER_BODY_TAKES_RUNOFF, SNOW_OFF), ORDINARY_LAND),
-        during="excess pipe flow",
-        outputs=only(
-            "SUEWS.StWater",
-            "SUEWS.ROWater",
-            "SUEWS.State",
-            "SUEWS.SurfCh",
-            "debug.st_*_next",
-        ),
-    ),
-    goes_into(
-        "surface_water",
-        "pin",
-        key="8",
-        when=both(SNOW_OFF, ORDINARY_PERVIOUS_RECEIVER),
-        during="excess pipe flow",
-        outputs=only("SUEWS.ROVeg"),
-    ),
-    goes_into(
-        "surface_water",
-        "pin",
-        key="9",
-        when=both(SNOW_OFF, ORDINARY_IMPERVIOUS),
-        during="excess pipe flow",
-        outputs=only("SUEWS.ROImp"),
+    goes_into("local_time", TIMESTAMP, at=BEFORE_THE_PASSES, outputs=o.CLOCK),
+    *into(
+        "stebbs",
+        link("pres, RH, av_cp", outputs=UNNARROWED),
+        link("U", outputs=UNNARROWED).under(timing=c.START),
     ),
 )
 
-OUTPUT_FILES_OUTPUTS = ()
 OUTPUT_FILES_LINKS = ()
 
-LOCAL_TIME_OUTPUTS = (
-    "output.datetime.Year",
-    "output.datetime.DOY",
-    "output.datetime.Hour",
-    "output.datetime.Min",
-    "output.datetime.Dectime",
-)
+PROFILE_CLOCK = "Profile time and day type"
+DELIVERY_CLOCK = "Delivery day of year and weekday"
+LOCAL_CLOCK = "Local hour, minute and weekday"
+METABOLIC_CLOCK = "Metabolic profile time and day type"
+HEAT_DAY_TYPE = "Observed heat day type"
+SNOW_CLOCK = "Clearing hour, minute, intervals per hour and day type"
+INTERNAL_NSH = "nsh_real for internal demand"
+PROFILE_NSH = "NSH for profile integration"
+
 LOCAL_TIME_LINKS = (
-    goes_into(
-        "net_radiation.spartacus",
-        "id (day of year)",
-        when=PEREZ_REINDL_OR_FORCED_SPLIT,
-        during="daylight and calculated split",
-        outputs=only(
-            "SPARTACUS.alb",
-            "SPARTACUS.KTopDnDir",
-            "SPARTACUS.KTopDnDif",
-            "SPARTACUS.Kup",
-            "SPARTACUS.Qn",
-            "SPARTACUS.KTopNet",
-            "SPARTACUS.KDnDir_Grnd",
-            "SPARTACUS.KVtlDif_Grnd",
-            "SPARTACUS.KNet_Grnd",
-            "SPARTACUS.KIn_Roof_*",
-            "SPARTACUS.KInDir_Roof_*",
-            "SPARTACUS.KInDiff_Roof_*",
-            "SPARTACUS.KNet_Roof_*",
-            "SPARTACUS.KIn_Wall_*",
-            "SPARTACUS.KInDir_Wall_*",
-            "SPARTACUS.KInDiff_Wall_*",
-            "SPARTACUS.KNet_Wall_*",
-            "SPARTACUS.KCAAbs_*",
-            "SPARTACUS.GrndDnSWSpc",
-            "SPARTACUS.KFluxDnLayerTop_*",
-            "SPARTACUS.KFluxUpLayerTop_*",
-            "SPARTACUS.KFluxDnLayerBase_*",
-            "SPARTACUS.KFluxUpLayerBase_*",
-            "SPARTACUS.KVegAbs_*",
+    goes_into("drainage", "nsh_real", outputs=o.DRAINAGE).under(c.LAND_DRAINS, c.DRAIN),
+    goes_into("surface_water", "nsh_real", outputs=o.RATE_BALANCE),
+    goes_into("surface_water.facets", "nsh_real", outputs=o.FACET_STORES).under(
+        c.BUILDINGS
+    ),
+    goes_into("net_radiation.spartacus", "id (day of year)", outputs=o.SW_DIRECT).under(
+        SPLIT_METHODS, c.LIGHT_MODEL
+    ),
+    goes_into("storage_heat.ehc.implicit", "dectime", outputs=o.DEEP_TEMP).under(
+        both(c.NON_BUILDING_AREA, either(WARMER, COOLER)), c.COLUMN
+    ),
+    *into(
+        "storage_heat.ohm",
+        link("dt_since_start", outputs=o.QN_TREND, key="qn trend").under(
+            c.STATIC_GROUND_OHM
+        ),
+        link("dt_since_start", outputs=NONE, key="internal").under(c.DYOHM_GROUND),
+    ),
+    *into(
+        "storage_heat.ohm.dynamic",
+        link("dt_since_start", outputs=o.OHM_BUILDING, key="ohm building").under(
+            c.DYNAMIC_BUILDING_OHM, c.RENEW
+        ),
+        link("dt_since_start", outputs=NONE, key="internal").under(
+            c.STEBBS_STORAGE, c.RENEW
         ),
     ),
-    goes_into(
-        "storage_heat.ehc.implicit",
-        "dectime",
-        when=both(NON_BUILDING_AREA, SEASONAL_TEMPERATURE),
-        during="valid thermal column",
-        outputs=only("EHC.T_Deep_EHC"),
+    goes_into("sun_position", "iy, dectime, tz_solar", outputs=o.SUN).under(
+        timing=c.BEFORE
     ),
-    goes_into(
-        "storage_heat.ohm",
-        "dt_since_start",
-        key="1",
-        when=STATIC_GROUND_OHM,
-        outputs=only("debug.dqndt"),
+    goes_into("anthropogenic_co2", PROFILE_CLOCK, outputs=o.CARBON),
+    *into(
+        "anthropogenic_heat",
+        link(METABOLIC_CLOCK, outputs=o.QF, key="qf").under(DETAILED_HEAT),
+        link(METABOLIC_CLOCK, outputs=o.QF_BLDG, key="qf bldg").under(
+            c.SIMPLE_HEAT_WITH_EHC
+        ),
+        link(HEAT_DAY_TYPE, outputs=o.QF_BLDG).under(EHC_OBSERVED_HEAT),
     ),
-    goes_into(
-        "storage_heat.ohm",
-        "tstep",
-        key="2",
-        when=STATIC_GROUND_OHM,
-        outputs=only("debug.dqndt"),
-    ),
-    goes_into(
-        "storage_heat.ohm",
-        "dt_since_start",
-        key="3",
-        when=DYNAMIC_GROUND_PROFILE,
-        outputs=NONE,
-    ),
-    goes_into(
-        "storage_heat.ohm", "tstep", key="4", when=DYNAMIC_GROUND_PROFILE, outputs=NONE
-    ),
-    goes_into(
-        "storage_heat.ohm.dynamic",
-        "tstep",
-        key="1",
-        when=DYNAMIC_BUILDING_OHM,
-        outputs=only("DailyState.a?_bldg"),
-    ),
-    goes_into(
-        "storage_heat.ohm.dynamic", "tstep", key="2", when=STEBBS_STORAGE, outputs=NONE
-    ),
-    goes_into(
-        "storage_heat.ohm.dynamic",
-        "dt_since_start",
-        key="3",
-        when=DYNAMIC_BUILDING_OHM,
-        during="daily renewal after a full day",
-        outputs=only("DailyState.a?_bldg"),
-    ),
-    goes_into(
-        "storage_heat.ohm.dynamic",
-        "dt_since_start",
-        key="4",
-        when=STEBBS_STORAGE,
-        during="daily renewal after a full day",
-        outputs=NONE,
-    ),
-    goes_into(
-        "sun_position",
-        "iy, dectime, tstep, tz_solar",
-        at=BEFORE_THE_PASSES,
-        outputs=only(
-            "SUEWS.Zenith", "SUEWS.Azimuth", "BEERS.azimuth", "BEERS.altitude"
+    goes_into("anthropogenic_heat.detailed", TRAFFIC_CLOCK, outputs=NONE),
+    goes_into("anthropogenic_heat.j11", HEAT_CLOCK, outputs=NONE),
+    goes_into("anthropogenic_heat.l11", HEAT_CLOCK, outputs=NONE),
+    goes_into("anthropogenic_heat.l11_updated", HEAT_CLOCK, outputs=NONE),
+    *into(
+        "daily_weather",
+        link("nsh_real", outputs=o.DAYLIGHT),
+        link("dt_since_start, elapsed_sec_of_day", outputs=o.DEGREE_DAYS).under(
+            timing=c.CLOSE
+        ),
+        link("dayofWeek_day", outputs=o.HEATING, key="heating").under(
+            c.MODELLED_EMISSIONS
+        ),
+        link("dayofWeek_day", outputs=o.COOLING, key="cooling").under(
+            c.J11_OR_UPDATED_L11
         ),
     ),
-    goes_into(
-        "anthropogenic_co2",
-        "Profile time and day type",
-        outputs=only("SUEWS.FcMetab", "SUEWS.FcBuild", "SUEWS.FcTraff"),
+    goes_into("leaf_area.growth", "id_day (day of the year)", outputs=o.GROWTH).under(
+        timing=c.CLOSE
     ),
-    goes_into(
-        "anthropogenic_heat",
-        "Metabolic profile time and day type",
-        key="1",
-        when=DETAILED_HEAT,
-        outputs=only("SUEWS.QF"),
-    ),
-    goes_into(
-        "anthropogenic_heat",
-        "Metabolic profile time and day type",
-        key="2",
-        when=SIMPLE_HEAT_WITH_EHC,
-        outputs=only("EHC.QF_Bldg"),
-    ),
-    goes_into(
-        "anthropogenic_heat",
-        "Observed heat day type",
-        key="3",
-        when=EHC_OBSERVED_HEAT,
-        outputs=only("EHC.QF_Bldg"),
-    ),
-    goes_into(
-        "anthropogenic_heat.detailed",
-        "it_st, imin_st, DLS, dayofWeek_id_st (TraffDorNorT, PopDorNorT, day type)",
-        outputs=NONE,
-    ),
-    goes_into(
-        "anthropogenic_heat.j11",
-        "it_st, imin_st, DLS, dayofWeek_id_st (AHDorNorT, day type)",
-        outputs=NONE,
-    ),
-    goes_into(
-        "anthropogenic_heat.l11",
-        "it_st, imin_st, DLS, dayofWeek_id_st (AHDorNorT, day type)",
-        outputs=NONE,
-    ),
-    goes_into(
-        "anthropogenic_heat.l11_updated",
-        "it_st, imin_st, DLS, dayofWeek_id_st (AHDorNorT, day type)",
-        outputs=NONE,
-    ),
-    goes_into("daily_weather", "nsh_real", key="1", outputs=only("DailyState.DLHrs")),
-    goes_into(
-        "daily_weather",
-        "tstep, dt_since_start, elapsed_sec_of_day",
-        key="2",
-        during="day close",
-        outputs=only(
-            "DailyState.HDD_daily",
-            "DailyState.CDD_daily",
-            "DailyState.Tmean",
-            "DailyState.Tmean_5d",
-        ),
-    ),
-    goes_into(
-        "daily_weather",
-        "dayofWeek_day",
-        key="3",
-        when=MODELLED_EMISSIONS,
-        outputs=only("DailyState.HDD_daily"),
-    ),
-    goes_into(
-        "daily_weather",
-        "dayofWeek_day",
-        key="4",
-        when=J11_OR_UPDATED_L11,
-        outputs=only("DailyState.CDD_daily"),
-    ),
-    goes_into(
-        "leaf_area.growth",
-        "id_day (day of the year)",
-        during="day close",
-        outputs=only("DailyState.GDD_*", "DailyState.SDD_*"),
-    ),
-    goes_into(
+    *into(
         "snow",
-        "Clearing hour, minute, intervals per hour and day type",
-        key="1",
-        when=IMPERVIOUS_LAND,
-        during="scheduled clearing hour above snow limit",
-        outputs=only(
-            "SUEWS.SWE",
-            "SUEWS.MeltWStore",
-            "SUEWS.SnowCh",
-            "SUEWS.SnowRPaved",
-            "SUEWS.SnowRBldgs",
-            "snow.SWE_*",
-            "snow.fr_*",
-            "snow.MwStore_*",
-        ),
+        link(SNOW_CLOCK, outputs=o.SNOW_RAIN).under(c.IMPERVIOUS_LAND, c.CLEARING),
+        link("nsh_real", outputs=UNNARROWED),
     ),
-    goes_into("snow", "tstep and intervals per hour", key="2", outputs=UNNARROWED),
-    goes_into(
+    *into(
         "water_use",
-        "clock%it_st, clock%imin_st, clock%DLS, clock%deliv_dow_st",
-        key="1",
-        when=IRRIGATION_ENABLED,
-        outputs=only(
-            "SUEWS.Irr",
-            "SUEWS.WUInt",
-            "SUEWS.WUEveTr",
-            "SUEWS.WUDecTr",
-            "SUEWS.WUGrass",
-            "debug.wu_*",
+        link(DELIVERY_TIME, outputs=o.IRRIGATION).under(IRRIGATION_ENABLED),
+        link(INTERNAL_NSH, outputs=o.IRRIGATION).under(
+            either(POSITIVE_INTERNAL_USE, NEGATIVE_INTERNAL_USE)
         ),
+        link(PROFILE_NSH, outputs=o.IRRIGATION).under(IRRIGATION_ENABLED),
     ),
-    goes_into(
-        "water_use",
-        "nsh_real for internal demand",
-        key="2",
-        when=INTERNAL_WATER_USE,
-        outputs=only(
-            "SUEWS.Irr",
-            "SUEWS.WUInt",
-            "SUEWS.WUEveTr",
-            "SUEWS.WUDecTr",
-            "SUEWS.WUGrass",
-            "debug.wu_*",
-        ),
+    goes_into("water_use.modelled", DELIVERY_CLOCK, outputs=o.WATER_DEMAND).under(
+        c.WATERING_DAY, c.IRRIGATION_DAY
     ),
-    goes_into(
-        "water_use",
-        "NSH for profile integration",
-        key="3",
-        when=IRRIGATION_ENABLED,
-        outputs=only(
-            "SUEWS.Irr",
-            "SUEWS.WUInt",
-            "SUEWS.WUEveTr",
-            "SUEWS.WUDecTr",
-            "SUEWS.WUGrass",
-            "debug.wu_*",
-        ),
-    ),
-    goes_into(
-        "water_use.modelled",
-        "Delivery day of year and weekday",
-        when=WATERING_DAY,
-        during="eligible irrigation day opens in season",
-        outputs=only("DailyState.WU_*"),
-    ),
-    goes_into(
+    *into(
         "beers",
-        "iy_st, id_st, dectime_st",
-        key="1",
-        when=STEBBS_WITHOUT_SPARTACUS,
-        at=AFTER_THE_PASSES,
-        outputs=only("STEBBS.Kroof_in", "STEBBS.Lroof_in"),
-    ),
-    goes_into(
-        "beers",
-        "iy_st, id_st, dectime_st",
-        key="2",
-        when=BUILDINGS,
-        at=AFTER_THE_PASSES,
-        outputs=only(
-            "BEERS.DiffuseRad",
-            "BEERS.DirectRad",
-            "BEERS.Kdown2d",
-            "BEERS.Kup2d",
-            "BEERS.Ksouth",
-            "BEERS.Kwest",
-            "BEERS.Knorth",
-            "BEERS.Keast",
-            "BEERS.Ldown2d",
-            "BEERS.Lup2d",
-            "BEERS.Lsouth",
-            "BEERS.Lwest",
-            "BEERS.Lnorth",
-            "BEERS.Least",
-            "BEERS.Tmrt",
-            "BEERS.I0",
-            "BEERS.CI",
-            "BEERS.Tg",
-            "BEERS.Tw",
+        link(
+            "iy_st, id_st, dectime_st", outputs=o.ROOF_RADIATION, key="roof radiation"
+        ).under(c.STEBBS_WITHOUT_SPARTACUS, c.AFTER),
+        link("iy_st, id_st, dectime_st", outputs=o.BEERS_FLUX, key="beers flux").under(
+            c.BUILDINGS, c.AFTER
         ),
     ),
-    goes_into("stebbs", "Local hour, minute and weekday", key="1", outputs=UNNARROWED),
-    goes_into("stebbs", "Day of year", key="3", outputs=UNNARROWED),
-    goes_into("stebbs", "Step length", key="4", outputs=UNNARROWED),
+    *into(
+        "stebbs",
+        link(LOCAL_CLOCK, outputs=UNNARROWED),
+        link("Day of year", outputs=UNNARROWED),
+        link("dt_since_start", outputs=UNNARROWED).under(timing=c.START),
+    ),
 )
 
-DAILY_WEATHER_OUTPUTS = (
-    "output.DailyState.HDD_daily",
-    "output.DailyState.CDD_daily",
-    "output.DailyState.Tmean",
-    "output.DailyState.Tmean_5d",
-    "output.DailyState.Rain_daily",
-    "output.DailyState.DaysSinceRain",
-    "output.DailyState.Tmin",
-    "output.DailyState.Tmax",
-    "output.DailyState.DLHrs",
-)
 DAILY_WEATHER_LINKS = (
-    goes_into(
+    *into(
         "storage_heat.ohm",
-        "HDD_id(10)",
-        key="1",
-        during="day close",
-        outputs=only("DailyState.a1", "DailyState.a2", "DailyState.a3"),
+        link("HDD_id(10)", outputs=o.OHM, key="current").under(timing=c.CLOSE),
+        link("HDD_id(10)", outputs=o.OHM, key="previous").under(timing=c.PREV_BETWEEN),
     ),
-    goes_into(
-        "storage_heat.ohm",
-        "HDD_id(10)",
-        key="2",
-        step=1,
-        during="between daily updates",
-        outputs=only("DailyState.a1", "DailyState.a2", "DailyState.a3"),
-    ),
-    goes_into(
+    *into(
         "anthropogenic_heat.j11",
-        "HDD_id(7:8)",
-        key="1",
-        during="day close",
-        outputs=NONE,
+        link("HDD_id(7:8)", outputs=NONE, key="current").under(timing=c.CLOSE),
+        link("HDD_id(7:8)", outputs=NONE, key="previous").under(timing=c.PREV_BETWEEN),
     ),
-    goes_into(
-        "anthropogenic_heat.j11",
-        "HDD_id(7:8)",
-        key="2",
-        step=1,
-        during="between daily updates",
-        outputs=NONE,
-    ),
-    goes_into(
+    *into(
         "anthropogenic_heat.l11_updated",
-        "HDD_id(10)",
-        key="1",
-        during="day close",
-        outputs=NONE,
+        link("HDD_id(10)", outputs=NONE, key="current").under(timing=c.CLOSE),
+        link("HDD_id(10)", outputs=NONE, key="previous").under(timing=c.PREV_BETWEEN),
     ),
     goes_into(
-        "anthropogenic_heat.l11_updated",
-        "HDD_id(10)",
-        key="2",
-        step=1,
-        during="between daily updates",
-        outputs=NONE,
+        "leaf_area.growth", "Tmin_id, Tmax_id", during="day close", outputs=o.GROWTH
     ),
-    goes_into(
-        "leaf_area.growth",
-        "Tmin_id, Tmax_id",
-        during="day close",
-        outputs=only("DailyState.GDD_*", "DailyState.SDD_*"),
-    ),
-    goes_into(
+    *into(
         "water_use",
-        "HDD_id(11), daily rain",
-        key="1",
-        when=IRRIGATION_ENABLED,
-        during="day close and rain permits watering",
-        outputs=only(
-            "SUEWS.Irr",
-            "SUEWS.WUInt",
-            "SUEWS.WUEveTr",
-            "SUEWS.WUDecTr",
-            "SUEWS.WUGrass",
-            "debug.wu_*",
+        link("HDD_id(11), daily rain", outputs=o.IRRIGATION, key="current").under(
+            IRRIGATION_ENABLED, c.CLOSE_DRY
+        ),
+        link("HDD_id(11), daily rain", outputs=o.IRRIGATION, key="previous").under(
+            IRRIGATION_ENABLED, c.PREV_BETWEEN_DRY
         ),
     ),
     goes_into(
-        "water_use",
-        "HDD_id(11), daily rain",
-        key="2",
-        when=IRRIGATION_ENABLED,
-        step=1,
-        during="between updates and rain permits watering",
-        outputs=only(
-            "SUEWS.Irr",
-            "SUEWS.WUInt",
-            "SUEWS.WUEveTr",
-            "SUEWS.WUDecTr",
-            "SUEWS.WUGrass",
-            "debug.wu_*",
-        ),
-    ),
-    goes_into(
-        "water_use.modelled",
-        "HDD_id(9), HDD_id(12)",
-        when=WATERING_DAY,
-        step=1,
-        during="eligible irrigation day opens in season",
-        outputs=only("DailyState.WU_*"),
-    ),
+        "water_use.modelled", "HDD_id(9), HDD_id(12)", outputs=o.WATER_DEMAND
+    ).under(c.WATERING_DAY, c.PREV_IRRIGATION_DAY),
 )

@@ -5,6 +5,9 @@ process of the model (see "The processes" below). The activation
 graph (``validation.read_conditions``) compiles the declarations, follows them in
 both directions and derives from them when each field is read. The shipped
 ``read_when`` stays in charge; the derived condition is compared with it.
+Declare an unchanged value (including a copy, rename, real cast or array size)
+on its field for each user, and link processes only for calculated quantities.
+
 
 Stored form (plain data in ``json_schema_extra``)::
 
@@ -116,6 +119,7 @@ __all__ = [
     "UNNARROWED",
     "OutputScope",
     "Process",
+    "Timing",
     "Transfer",
     "always_runs",
     "demanded_for",
@@ -174,6 +178,15 @@ def only(*patterns: str) -> OutputScope:
 
 
 @dataclass(frozen=True)
+class Timing:
+    """When the receiver takes the quantity."""
+
+    at: str = SAME_PASS
+    step: int = 0
+    during: str | None = None
+
+
+@dataclass(frozen=True)
 class Transfer:
     """A quantity received in a particular step and phase."""
 
@@ -186,9 +199,25 @@ class Transfer:
     during: str | None
     key: str
 
+    def under(self, condition=None, timing=Timing()) -> Transfer:
+        """Qualify an otherwise unconditional receipt, preserving validation."""
+        if self.when != always() or self.step or self.at != SAME_PASS or self.during:
+            raise ValueError("transfer already qualified")
+        return goes_into(
+            self.process,
+            *self.quantities,
+            outputs=self.outputs,
+            key=self.key,
+            when=condition,
+            step=timing.step,
+            at=timing.at,
+            during=timing.during,
+        )
+
     def address(self, source: str) -> str:
         """Stable key in dev-ref/process-links.json."""
-        return f"{source}>{self.process}" + (f"#{self.key}" if self.key else "")
+        address = f"{source}>{self.process}:" + ",".join(self.quantities)
+        return address + (f"#{self.key}" if self.key else "")
 
 
 def goes_into(
@@ -250,7 +279,10 @@ def replacing(entries: list[dict], *removed: Mapping[str, Any]) -> list[dict]:
 PUBLISHED_NAMES = {
     "StebbsPhysics.enabled": {"stebbs": "stebbs.capacitance"},
     "ModelPhysics.stebbs": {"stebbs": "stebbs.capacitance"},
-    "ModelPhysics.stability": {"roughness": "roughness_length_momentum"},
+    # These published roughness labels have no direct use in the graph.
+    "ModelPhysics.stability": {
+        None: ("roughness_length_momentum", "roughness_length_heat")
+    },
     "ModelPhysics.emissions": {"storage_heat.ohm": "ohm_inc_qf"},
     "ModelPhysics.ohm_inc_qf": {"storage_heat": "storage_heat"},
 }
@@ -260,7 +292,7 @@ def without_graph_entries(extra: dict[str, Any], owner: type, field_name: str) -
     """Publish plain names and field-specific exceptions in declaration order."""
     extra.pop(PROVIDES_TO_FIELDS_KEY, None)
     labels = PUBLISHED_NAMES.get(f"{owner.__name__}.{field_name}", {})
-    names = []
+    names = list(labels.get(None, ()))
     for entry in extra.pop(PROVIDES_TO_KEY, ()):
         if isinstance(entry, str):
             names.append(labels.get(entry, entry))

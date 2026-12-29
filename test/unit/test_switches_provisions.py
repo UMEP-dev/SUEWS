@@ -132,10 +132,10 @@ TAKEN = {
         PHYSICS, "stability", "roughness_length_heat", "roughness_length_momentum"
     )
     | _under(PHYSICS, "stability", "snow_use", "storage_heat", "ehc_surface_coupling"),
-    "roughness": _under(PHYSICS, "roughness_length_momentum", "stability")
+    "roughness": _under(PHYSICS, "roughness_length_momentum")
     | _under(PHYSICS, "frontal_area_index"),
     "roughness_length_heat": _under(
-        PHYSICS, "roughness_length_heat", "roughness_length_momentum", "stability"
+        PHYSICS, "roughness_length_heat", "roughness_length_momentum"
     ),
     "roughness_sublayer": _under(PHYSICS, "roughness_sublayer", "stability"),
     "roughness_sublayer_level": _under(
@@ -145,6 +145,7 @@ TAKEN = {
     "water_use": _under(PHYSICS, "water_use"),
     "surface_water": _under(PHYSICS, "snow_use"),
     "evaporation": _under(PHYSICS, "evapmethod", "storage_heat", "ehc_surface_coupling")
+    | _under(LAYERS, "nlayer")
     | _facets("state_limit", "wet_threshold"),
     "surface_water.facets": _FACET_WATER,
     "soil_moisture": _under(PHYSICS, "soil_moisture") | _FACET_WATER,
@@ -157,6 +158,20 @@ TAKEN = {
     | _under(PHYSICS, "stebbs.setpoint")
     | _under(LAYERS, "nlayer", "height"),
 }
+for process in (
+    "energy_balance",
+    "evaporation",
+    "daily_weather",
+    "surface_temperature",
+    "storage_heat.ehc",
+    "sun_position",
+    "snow",
+    "storage_heat.ohm",
+    "storage_heat.ohm.dynamic",
+    "stebbs",
+    "soil_moisture",
+):
+    TAKEN[process] = TAKEN.get(process, set()) | _under(CONTROL, "tstep")
 
 #: Values that no calculation takes, though a run stops without them.
 DEMANDED_ONLY = _under(LAYERS, "ndepth")

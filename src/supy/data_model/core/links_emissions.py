@@ -1,313 +1,115 @@
 """Emissions process links and outputs."""
 
-from .links_shared import (
-    EHC,
-    EHC_IMPLICIT,
-    EXPLICIT_COUPLING,
-    EXPLICIT_FACETS,
-    EXPLICIT_SLAB_EHC,
-    IMPLICIT_FACETS,
-    LAND,
-    SIMPLE_HEAT,
-    SIMPLE_HEAT_WITH_EHC,
-    SNOW_OFF,
-    SNOW_ON,
-    STATIC_GROUND_OHM,
-    WITHOUT_EHC,
-    WITHOUT_SPARTACUS,
-    both,
-    either,
-)
-from .provides_to import AFTER_THE_PASSES, FIRST_PASS, NONE, goes_into, only
-from .read_when import gt, is_in, read_when
+from . import links_outputs as o, links_shared as c
+from .links_shared import both, either, into, link
+from .provides_to import AFTER_THE_PASSES, FIRST_PASS, NONE, goes_into
+from .read_when import gt, read_when
 
-OHM_INCLUDES_ANTHROPOGENIC_HEAT = read_when(
-    is_in("model.physics.ohm_inc_qf", "include")
-)
-HOLIDAY_POPULATION = read_when(
-    gt(
-        [
-            "sites.*.properties.anthropogenic_emissions.heat.popdensnighttime",
-            "sites.*.properties.anthropogenic_emissions.heat.popdensdaytime.holiday",
-        ],
-        0.0,
+OHM_INCLUDES_ANTHROPOGENIC_HEAT = c.scheme("ohm_inc_qf", "include")
+QF_HEAT = "QF_SAHP_base, QF_SAHP_heating"
+QF_HEAT_COOL = QF_HEAT + ", QF_SAHP_cooling"
+_HEAT = "sites.*.properties.anthropogenic_emissions.heat"
+POPULATED_DAY = either(
+    *(
+        read_when(
+            gt([f"{_HEAT}.popdensnighttime", f"{_HEAT}.popdensdaytime.{day}"], 0.0)
+        )
+        for day in ("holiday", "working_day")
     )
 )
-WORKING_DAY_POPULATION = read_when(
-    gt(
-        [
-            "sites.*.properties.anthropogenic_emissions.heat.popdensnighttime",
-            "sites.*.properties.anthropogenic_emissions.heat.popdensdaytime.working_day",
-        ],
-        0.0,
-    )
-)
-POPULATED_DAY = either(HOLIDAY_POPULATION, WORKING_DAY_POPULATION)
-
-ANTHROPOGENIC_HEAT_OUTPUTS = ("output.SUEWS.QF", "output.EHC.QF_Bldg")
 ANTHROPOGENIC_HEAT_LINKS = (
-    goes_into(
+    *into(
         "energy_balance",
-        "qf",
-        key="1",
-        when=WITHOUT_EHC,
-        outputs=only(
-            "SUEWS.QH",
-            "SUEWS.QHresis",
-            "SUEWS.Ts",
-            "SUEWS.Ts_Paved",
-            "SUEWS.Ts_Bldgs",
-            "SUEWS.Ts_EveTr",
-            "SUEWS.Ts_DecTr",
-            "SUEWS.Ts_Grass",
-            "SUEWS.Ts_BSoil",
-            "SUEWS.Ts_Water",
-            "debug.Ts_*",
-            "debug.QH_*",
-            "debug.iter",
+        link("qf", outputs=o.LAND_BALANCE, key="land balance").under(c.NO_EHC),
+        link("qf", outputs=o.FACET_BALANCE, key="facet balance").under(c.EXPLICIT_SLAB),
+        link("qf", outputs=o.AIR_FACETS, key="air facets").under(
+            both(c.EHC_IMPLICIT, c.NO_SPARTACUS)
         ),
+        link("qf", outputs=o.EHC_BALANCE, key="ehc balance").under(c.EXPLICIT_FACETS),
+        link("qf", outputs=o.AIR_HEAT, key="air heat").under(c.IMPLICIT_FACETS),
     ),
-    goes_into(
-        "energy_balance",
-        "qf",
-        key="2",
-        when=EXPLICIT_SLAB_EHC,
-        outputs=only(
-            "SUEWS.QH",
-            "SUEWS.QHresis",
-            "SUEWS.Ts",
-            "SUEWS.Ts_Paved",
-            "SUEWS.Ts_Bldgs",
-            "SUEWS.Ts_EveTr",
-            "SUEWS.Ts_DecTr",
-            "SUEWS.Ts_Grass",
-            "SUEWS.Ts_BSoil",
-            "SUEWS.Ts_Water",
-            "debug.Ts_*",
-            "EHC.Ts_Paved",
-            "EHC.Ts_Bldgs",
-            "EHC.Ts_EveTr",
-            "EHC.Ts_DecTr",
-            "EHC.Ts_Grass",
-            "EHC.Ts_BSoil",
-            "EHC.Ts_Water",
-            "debug.QH_*",
-            "debug.iter",
-            "EHC.QF_Air",
-            "EHC.QH_Roof_*",
-            "EHC.QH_Wall_*",
-        ),
+    goes_into("lumps", "qf", at=FIRST_PASS, outputs=o.LUMPS),
+    goes_into("storage_heat.ohm", "qf", outputs=o.QN_TREND).under(
+        both(OHM_INCLUDES_ANTHROPOGENIC_HEAT, c.STATIC_GROUND_OHM)
     ),
-    goes_into(
-        "energy_balance",
-        "qf",
-        key="3",
-        when=both(EHC_IMPLICIT, WITHOUT_SPARTACUS),
-        outputs=only(
-            "SUEWS.QH", "SUEWS.QHresis", "EHC.QF_Air", "EHC.QH_Roof_*", "EHC.QH_Wall_*"
-        ),
-    ),
-    goes_into(
-        "energy_balance",
-        "qf",
-        key="4",
-        when=EXPLICIT_FACETS,
-        outputs=only(
-            "SUEWS.QH",
-            "SUEWS.QHresis",
-            "SUEWS.Ts",
-            "SUEWS.Ts_Paved",
-            "SUEWS.Ts_Bldgs",
-            "SUEWS.Ts_EveTr",
-            "SUEWS.Ts_DecTr",
-            "SUEWS.Ts_Grass",
-            "SUEWS.Ts_BSoil",
-            "SUEWS.Ts_Water",
-            "debug.Ts_*",
-            "EHC.Ts_Paved",
-            "EHC.Ts_Bldgs",
-            "EHC.Ts_EveTr",
-            "EHC.Ts_DecTr",
-            "EHC.Ts_Grass",
-            "EHC.Ts_BSoil",
-            "EHC.Ts_Water",
-            "debug.QH_*",
-            "debug.iter",
-            "EHC.QF_Air",
-        ),
-    ),
-    goes_into(
-        "energy_balance",
-        "qf",
-        key="5",
-        when=IMPLICIT_FACETS,
-        outputs=only("SUEWS.QH", "SUEWS.QHresis", "EHC.QF_Air"),
-    ),
-    goes_into(
-        "lumps", "qf", at=FIRST_PASS, outputs=only("SUEWS.QHlumps", "SUEWS.QElumps")
-    ),
-    goes_into(
-        "storage_heat.ohm",
-        "qf",
-        when=both(OHM_INCLUDES_ANTHROPOGENIC_HEAT, STATIC_GROUND_OHM),
-        outputs=only("debug.dqndt"),
-    ),
-    goes_into(
+    *into(
         "evaporation",
-        "QF",
-        key="1",
-        when=both(SNOW_OFF, either(LAND, either(EXPLICIT_COUPLING, WITHOUT_EHC))),
-        outputs=only(
-            "SUEWS.QE",
-            "SUEWS.Evap",
-            "debug.ev_*",
-            "debug.QE_*",
-            "debug.QE0_*",
-            "debug.ev0_*",
+        link("QF", outputs=o.EVAP_LAND, key="evap land").under(
+            both(c.SNOW_OFF, either(c.LAND, either(c.EXPLICIT, c.NO_EHC)))
         ),
-    ),
-    goes_into(
-        "evaporation",
-        "QF",
-        key="2",
-        when=SNOW_ON,
-        during="exposed surface",
-        outputs=only("SUEWS.QE", "SUEWS.Evap"),
+        link("QF", outputs=o.EVAP, key="evap").under(c.SNOW_ON, c.EXPOSED),
     ),
 )
 
-ANTHROPOGENIC_HEAT_L11_OUTPUTS = ()
 ANTHROPOGENIC_HEAT_L11_LINKS = (
-    goes_into(
-        "anthropogenic_co2", "QF_SAHP_heating", key="1", outputs=only("SUEWS.FcBuild")
-    ),
-    goes_into(
-        "anthropogenic_co2", "QF_SAHP_base", key="2", outputs=only("SUEWS.FcBuild")
-    ),
-    goes_into(
+    *into(
         "anthropogenic_co2",
-        "QF_SAHP_base",
-        key="3",
-        when=SIMPLE_HEAT,
-        outputs=only("SUEWS.FcTraff"),
+        link("QF_SAHP_heating", outputs=o.BUILDING_CO2),
+        link("QF_SAHP_base", outputs=o.BUILDING_CO2, key="building co2"),
+        link("QF_SAHP_base", outputs=o.TRAFFIC_CO2, key="traffic co2").under(
+            c.SIMPLE_HEAT
+        ),
     ),
-    goes_into(
+    *into(
         "anthropogenic_heat",
-        "QF_SAHP_base, QF_SAHP_heating",
-        key="1",
-        when=SIMPLE_HEAT,
-        outputs=only("SUEWS.QF"),
+        link(QF_HEAT, outputs=o.QF, key="qf").under(c.SIMPLE_HEAT),
+        link(QF_HEAT, outputs=o.QF_BLDG, key="qf bldg").under(c.SIMPLE_HEAT_WITH_EHC),
     ),
-    goes_into(
-        "anthropogenic_heat",
-        "QF_SAHP_base, QF_SAHP_heating",
-        key="2",
-        when=SIMPLE_HEAT_WITH_EHC,
-        outputs=only("EHC.QF_Bldg"),
-    ),
-    goes_into(
-        "anthropogenic_heat.detailed",
-        "QF_build_percap",
-        when=POPULATED_DAY,
-        during="populated day type",
-        outputs=NONE,
+    goes_into("anthropogenic_heat.detailed", "QF_build_percap", outputs=NONE).under(
+        POPULATED_DAY, c.POPULATED
     ),
 )
 
-ANTHROPOGENIC_HEAT_J11_OUTPUTS = ()
 ANTHROPOGENIC_HEAT_J11_LINKS = (
-    goes_into(
-        "anthropogenic_co2", "QF_SAHP_heating", key="1", outputs=only("SUEWS.FcBuild")
-    ),
-    goes_into(
-        "anthropogenic_co2", "QF_SAHP_base", key="2", outputs=only("SUEWS.FcBuild")
-    ),
-    goes_into(
+    *into(
         "anthropogenic_co2",
-        "QF_SAHP_base",
-        key="3",
-        when=SIMPLE_HEAT,
-        outputs=only("SUEWS.FcTraff"),
+        link("QF_SAHP_heating", outputs=o.BUILDING_CO2),
+        link("QF_SAHP_base", outputs=o.BUILDING_CO2, key="building co2"),
+        link("QF_SAHP_base", outputs=o.TRAFFIC_CO2, key="traffic co2").under(
+            c.SIMPLE_HEAT
+        ),
     ),
-    goes_into(
+    *into(
         "anthropogenic_heat",
-        "QF_SAHP_base, QF_SAHP_heating, QF_SAHP_cooling",
-        key="1",
-        when=SIMPLE_HEAT,
-        outputs=only("SUEWS.QF"),
+        link(QF_HEAT_COOL, outputs=o.QF, key="qf").under(c.SIMPLE_HEAT),
+        link(QF_HEAT_COOL, outputs=o.QF_BLDG, key="qf bldg").under(
+            c.SIMPLE_HEAT_WITH_EHC
+        ),
     ),
-    goes_into(
-        "anthropogenic_heat",
-        "QF_SAHP_base, QF_SAHP_heating, QF_SAHP_cooling",
-        key="2",
-        when=SIMPLE_HEAT_WITH_EHC,
-        outputs=only("EHC.QF_Bldg"),
-    ),
-    goes_into(
-        "anthropogenic_heat.detailed",
-        "QF_build_percap",
-        when=POPULATED_DAY,
-        during="populated day type",
-        outputs=NONE,
+    goes_into("anthropogenic_heat.detailed", "QF_build_percap", outputs=NONE).under(
+        POPULATED_DAY, c.POPULATED
     ),
 )
 
-ANTHROPOGENIC_HEAT_L11_UPDATED_OUTPUTS = ()
 ANTHROPOGENIC_HEAT_L11_UPDATED_LINKS = (
-    goes_into(
-        "anthropogenic_co2", "QF_SAHP_heating", key="1", outputs=only("SUEWS.FcBuild")
-    ),
-    goes_into(
-        "anthropogenic_co2", "QF_SAHP_base", key="2", outputs=only("SUEWS.FcBuild")
-    ),
-    goes_into(
+    *into(
         "anthropogenic_co2",
-        "QF_SAHP_base",
-        key="3",
-        when=SIMPLE_HEAT,
-        outputs=only("SUEWS.FcTraff"),
+        link("QF_SAHP_heating", outputs=o.BUILDING_CO2),
+        link("QF_SAHP_base", outputs=o.BUILDING_CO2, key="building co2"),
+        link("QF_SAHP_base", outputs=o.TRAFFIC_CO2, key="traffic co2").under(
+            c.SIMPLE_HEAT
+        ),
     ),
-    goes_into(
+    *into(
         "anthropogenic_heat",
-        "QF_SAHP_base, QF_SAHP_heating, QF_SAHP_cooling",
-        key="1",
-        when=SIMPLE_HEAT,
-        outputs=only("SUEWS.QF"),
+        link(QF_HEAT_COOL, outputs=o.QF, key="qf").under(c.SIMPLE_HEAT),
+        link(QF_HEAT_COOL, outputs=o.QF_BLDG, key="qf bldg").under(
+            c.SIMPLE_HEAT_WITH_EHC
+        ),
     ),
-    goes_into(
-        "anthropogenic_heat",
-        "QF_SAHP_base, QF_SAHP_heating, QF_SAHP_cooling",
-        key="2",
-        when=SIMPLE_HEAT_WITH_EHC,
-        outputs=only("EHC.QF_Bldg"),
-    ),
-    goes_into(
-        "anthropogenic_heat.detailed",
-        "QF_build_percap",
-        when=POPULATED_DAY,
-        during="populated day type",
-        outputs=NONE,
+    goes_into("anthropogenic_heat.detailed", "QF_build_percap", outputs=NONE).under(
+        POPULATED_DAY, c.POPULATED
     ),
 )
 
-ANTHROPOGENIC_HEAT_DETAILED_OUTPUTS = ()
 ANTHROPOGENIC_HEAT_DETAILED_LINKS = (
-    goes_into(
-        "anthropogenic_heat", "QF_traff, QF_build", key="1", outputs=only("SUEWS.QF")
-    ),
-    goes_into(
-        "anthropogenic_heat", "QF_build", key="2", when=EHC, outputs=only("EHC.QF_Bldg")
+    *into(
+        "anthropogenic_heat",
+        link("QF_traff, QF_build", outputs=o.QF),
+        link("QF_build", outputs=o.QF_BLDG).under(c.EHC),
     ),
 )
 
-ANTHROPOGENIC_CO2_OUTPUTS = (
-    "output.SUEWS.FcMetab",
-    "output.SUEWS.FcTraff",
-    "output.SUEWS.FcBuild",
-    "output.SUEWS.FcPoint",
-)
 ANTHROPOGENIC_CO2_LINKS = (
-    goes_into(
-        "biogenic_co2", "Fc_anthro", at=AFTER_THE_PASSES, outputs=only("SUEWS.Fc")
-    ),
+    goes_into("biogenic_co2", "Fc_anthro", at=AFTER_THE_PASSES, outputs=o.FC),
 )

@@ -109,7 +109,7 @@ def _read_alone(owner: type[BaseModel], name: str, raw: Any) -> Any:
     info = owner.model_fields[name]
     try:
         value = TypeAdapter(Annotated[info.annotation, info]).validate_python(raw)
-    except ValidationError:
+    except (ValidationError, OverflowError):
         return REFUSED
     return value.value if isinstance(value, RefValue) else value
 
@@ -134,7 +134,7 @@ def _read_source_uncached(pattern: str, raw: Any) -> Any:
         parent.__pydantic_validator__.validate_assignment(
             parent.model_construct(), block, placed
         )
-    except ValidationError:
+    except (ValidationError, OverflowError):  # a whole number too large for a float
         return REFUSED
     except AttributeError:
         # A check of the block reads the values beside this one.

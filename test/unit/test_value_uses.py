@@ -23,6 +23,7 @@ from supy.data_model.core.site import SPARTACUSParams, VegetatedSurfacePropertie
 from supy.data_model.core.state import InitialStateVeg
 from supy.data_model.core.value_use import Each, ValueUse
 from supy.data_model.validation.catalogue import ValidationContext
+from supy.data_model.validation.expectations import _rests_on
 from supy.data_model.validation.read_conditions import (
     ALWAYS,
     Atom,
@@ -121,8 +122,12 @@ def test_the_graph_holds_what_the_classes_declare_and_nothing_else():
         ),
     }
     graph = compile_activation_graph()
-    related = {e.judged for e in graph.expectations.values()}
-    related |= {limit for e in graph.expectations.values() for limit in e.limits}
+    related = {
+        address
+        for expected in graph.expectations.values()
+        for read in expected.reads
+        for address in _rests_on(graph, read)
+    }
     for_the_run = states | highest | beam | canopy | {block + "mean_albedo"}
     assert for_the_run <= set(graph.uses)
     # The others are totals and limits that a relation between values asks for.

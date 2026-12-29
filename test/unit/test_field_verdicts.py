@@ -28,9 +28,9 @@ LAYERS = {
 }
 
 
-def _verdicts(edits):
+def _verdicts(edits, saved=None):
     document = flatten_physics_in_config(sample_with(edits))
-    values = _UsableValues(document, graph=compile_activation_graph())
+    values = _UsableValues(document, saved, graph=compile_activation_graph())
     return {v.path: v for v in judge_fields(values)}
 
 
@@ -62,9 +62,62 @@ def test_a_value_that_the_run_does_not_read_is_not_judged(wrong):
 
 def test_a_number_out_of_range_matters_where_it_is_needed_and_nan_where_it_is_read():
     snow = STATE + "grass.snowfrac"
-    assert _states({snow: 1.5}) == {}
+    assert _states({snow: 1.5}) == _states({snow: "1.5"}) == {}
     assert _states({snow: 1.5, **SNOW}) == {snow: "refused"}
     assert _states({snow: float("nan")}) == {snow: "refused"}
+
+
+@pytest.mark.parametrize("field", ["dectr.alb_max", "grass.sfr"])
+def test_a_whole_number_too_large_for_a_float_is_refused(field):
+    assert _states({COVER + field: 10**400})[COVER + field] == "refused"
+
+
+@pytest.mark.parametrize(("given", "state"), [("maybe", "refused"), (None, "missing")])
+def test_the_choice_of_strict_starting_limits_is_judged(given, state):
+    field = "strict_initial_state_bounds"
+    assert _states({field: given}) == {field: state}
+
+
+def _saved(**grass):
+    trees = {"soilstore": 150.0, "lai_id": 2.0, "alb_id": 0.12, "snowfrac": 0.0}
+    grass = {"soilstore": 150.0, "lai_id": 2.0, "alb_id": 0.19, "snowfrac": 0.0} | grass
+    plain = {"soilstore": 150.0, "snowfrac": 0.0}
+    return {
+        1: {
+            **dict.fromkeys(("paved", "bldgs", "bsoil"), plain),
+            "evetr": trees,
+            "dectr": trees | {"porosity_id": 0.4},
+            "grass": grass,
+        }
+    }
+
+
+@pytest.mark.parametrize("field", ["lai_id", "soilstore", "alb_id"])
+@pytest.mark.parametrize(
+    "edits", [{}, {PHYSICS + "leaf_area_index": "observed"}, {COVER + "grass.sfr": 0.0}]
+)
+def test_a_saved_value_that_is_no_number_is_refused(field, edits):
+    assert _verdicts(edits, _saved()) == {}
+    (verdict,) = _verdicts(edits, _saved(**{field: None})).values()
+    assert (verdict.state, verdict.source) == ("refused", f"{STATE}grass.{field}@saved")
+
+
+def test_a_site_that_the_saved_state_does_not_have_is_one_finding():
+    (verdict,) = _verdicts({}, {2: _saved()[1]}).values()
+    assert (verdict.path, verdict.state) == (STATE.rstrip("."), "missing")
+
+
+@pytest.mark.parametrize("wrong", ["text", 5, {"alb": 0.1}])
+def test_a_list_of_blocks_that_is_no_list_is_refused(wrong):
+    walls = SITE + "vertical_layers.walls"
+    assert _states({**LAYERS, walls: wrong})[walls] == "refused"
+    assert _states({walls: wrong}) == {}
+
+
+@pytest.mark.parametrize("wrong", ["nan", float("nan")])
+def test_a_list_of_numbers_with_one_that_is_none_is_refused(wrong):
+    height = SITE + "vertical_layers.height"
+    assert _states({**LAYERS, height: [0.0, wrong, 20.0, 30.0]})[height] == "refused"
 
 
 @pytest.mark.parametrize("gap", [None, LEFT_OUT])

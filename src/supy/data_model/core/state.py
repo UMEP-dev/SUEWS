@@ -856,7 +856,6 @@ _EXCESS_STAYS_BELOW_BUILDINGS = (
     [not_in(STORAGE_HEAT, "ehc")],
     [not_in(NET_RADIATION, *SPARTACUS_NET_RADIATION)],
 )
-_EXCESS_STAYS_BELOW_SNOW = ([is_in(SNOW_USE, "enabled"), gt(".snowfrac", 1.0 - 1e-9)],)
 #: Below this store in mm a soil starts dry.
 _DRY_START = 10.0
 _LEAVES = "sites.*.properties.land_cover.{name}.lai"
@@ -865,15 +864,35 @@ _HAS_AREA = gt(land_cover_sfr("{name}"), 0.0)
 
 
 def _started_soil_store() -> ValueUse:
+    return _started_as_given(".soilstore")
+
+
+def _started_as_given(path: str) -> ValueUse:
     return started(
-        ".soilstore",
-        fresh=".soilstore",
+        path,
+        fresh=path,
         at="src/suews_bridge/src/sim.rs:apply_and_validate_checkpoint",
         provides_to=(),
     )
 
 
-def _expected_soil_store(*excess_stays: list[Any]) -> tuple[Expect, ...]:
+def _soil_store_under_snow() -> tuple[ValueUse, ...]:
+    return (
+        _started_soil_store(),
+        _started_as_given(".snowfrac"),
+        ValueUse(
+            "@water_kept_under_snow",
+            {"store": ".soilstore@start", "snow_cover": ".snowfrac@start"},
+            by="sums:water_kept_under_snow",
+            when=read_when([is_in(SNOW_USE, "enabled"), _HAS_AREA]),
+            at="src/suews/src/suews_phys_waterdist.f95:cal_water_storage",
+        ),
+    )
+
+
+def _expected_soil_store(
+    *excess_stays: list[Any], store: str = ".soilstore@start"
+) -> tuple[Expect, ...]:
     """Expect a soil store within its capacity, where the model does not see to that.
 
     A configured store is held to more than one that a run has left behind.
@@ -888,10 +907,11 @@ def _expected_soil_store(*excess_stays: list[Any]) -> tuple[Expect, ...]:
             check="land_cover",
         ),
         Expect(
-            ".soilstore@start",
+            store,
             "<=",
             capacity,
             when=read_when(*([_HAS_AREA, *way] for way in excess_stays)),
+            names=".soilstore" if store[0] == "@" else None,
             check="land_cover",
         ),
         Expect(
@@ -1024,13 +1044,8 @@ class InitialStateVeg(SurfaceInitialState):
             needed=True,
             at="src/suews_bridge/src/yaml_config.rs:require_numeric",
         ),
-        _started_soil_store(),
-        started(
-            ".lai_id",
-            fresh=".lai_id",
-            at="src/suews_bridge/src/sim.rs:apply_and_validate_checkpoint",
-            provides_to=(),
-        ),
+        *_soil_store_under_snow(),
+        _started_as_given(".lai_id"),
     )
 
     # Files converted from the old tables may start outside the limits.
@@ -1048,7 +1063,7 @@ class InitialStateVeg(SurfaceInitialState):
         )
         for strict in (True, False)
     ) + (
-        *_expected_soil_store(*_EXCESS_STAYS_BELOW_SNOW),
+        *_expected_soil_store([], store="@water_kept_under_snow"),
         Expect(
             ".lai_id@start",
             ">=",
@@ -1509,9 +1524,9 @@ class InitialStateGrass(InitialStateVeg):
 
 class InitialStateBsoil(SurfaceInitialState):
     model_config = ConfigDict(title="Bare Soil Surface Initial State")
-    value_uses: ClassVar[tuple[ValueUse, ...]] = (_started_soil_store(),)
+    value_uses: ClassVar[tuple[ValueUse, ...]] = _soil_store_under_snow()
     expects: ClassVar[tuple[Expect, ...]] = _expected_soil_store(
-        *_EXCESS_STAYS_BELOW_SNOW
+        [], store="@water_kept_under_snow"
     )
     tsfc: FlexibleRefValue(float) = _land_cover_tsfc_field()
     _surface_type: Literal[SurfaceType.BSOIL] = SurfaceType.BSOIL

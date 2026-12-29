@@ -55,6 +55,19 @@ def _is_multiple(value: float, step: float) -> bool:
     return step != 0 and value % step == 0
 
 
+def _is_empty(entry: Any) -> bool:
+    """Return whether *entry* holds no value at any depth."""
+    if isinstance(entry, RefValue):
+        return entry.value is None
+    if isinstance(entry, BaseModel):
+        entry = dict(entry)
+    if isinstance(entry, Mapping):
+        return all(_is_empty(held) for key, held in entry.items() if key != "ref")
+    if isinstance(entry, (list, tuple)):
+        return all(_is_empty(held) for held in entry)
+    return entry is None or entry is _OMITTED
+
+
 _HOLDS: Mapping[str, Callable[..., bool]] = MappingProxyType({
     "<": operator.lt,
     "<=": operator.le,
@@ -449,6 +462,8 @@ def _presence(
         return Verdict(node, path, "held", held_by=open_)
     there = [
         values._written(_parse_path(address)[0], pattern) is not None
+        if pattern in values.graph.value_fields
+        else not _is_empty(values._walk(_parse_path(address)[0]))
         for address, pattern in fields
     ]
     holds = _HOLDS[node.declared.op](*there)
@@ -470,7 +485,10 @@ def _option(
     held_by = tuple(dict.fromkeys((*open_, *unknown)))
     if held_by:
         return Verdict(node, path, "held", held_by=held_by)
-    value = values._walk(_parse_path(at(node.judged))[0])
+    segments = _parse_path(at(node.judged))[0]
+    if _is_empty(values._walk(segments[:-1])):
+        return Verdict(node, path, "off")  # That the block is missing is one finding.
+    value = values._walk(segments)
     if isinstance(value, Mapping):
         value = value.get("value")
     elif isinstance(value, RefValue):

@@ -16,7 +16,10 @@ verdict names the outermost such block and lists the fields that the run needs.
 
 Relations between fields are judged by ``expectations``. A list of numbers is one
 value. The entries of a daily profile are not looked at here, nor the fields that
-describe the file (its name and version) and not the run.
+describe the file and not the run: its name, description and version.
+
+A run that continues from a saved state starts from the values in it, so one that is
+not a number is refused as well. Such a verdict names the saved value in ``source``.
 """
 
 from __future__ import annotations
@@ -33,7 +36,8 @@ from pydantic import BaseModel
 from ..core.model import REQUIRED_PHYSICS_OPTIONS
 from ..core.physics_stebbs import REQUIRED_STEBBS_SWITCHES
 from ..core.type import RefValue
-from .expectations import _needed as _when_needed
+from ..core.value_use import SAVED
+from .expectations import _is_empty, _needed as _when_needed
 from .read_conditions import _leaf_kind, holds_model_list
 from .source_values import REFUSED, _default, _read_alone
 from .value_uses import _OMITTED, _at, _label
@@ -50,7 +54,8 @@ class FieldVerdict:
     """A field or block that is not in order at one place of a configuration.
 
     ``fields`` lists what the run needs from a missing block, and ``held_by``
-    the values that leave open whether it needs a missing field.
+    the values that leave open whether it needs a missing field. ``source`` is the
+    saved value that is meant, if it is not the one in the configuration.
     """
 
     path: str
@@ -58,6 +63,7 @@ class FieldVerdict:
     state: Literal["missing", "refused", "held"]
     fields: tuple[str, ...] = ()
     held_by: tuple[str, ...] = ()
+    source: str | None = None
 
 
 @cache
@@ -72,22 +78,12 @@ _WRITTEN = frozenset({
 })
 
 
+_DESCRIBES_THE_FILE = frozenset({"name", "schema_version", "description"})
+
+
 @cache
 def _is_list(owner: type[BaseModel], name: str) -> bool:
     return _leaf_kind(owner.model_fields[name].annotation)[0] == "other"
-
-
-def _is_empty(entry: Any) -> bool:
-    """Return whether *entry* holds no value at any depth."""
-    if isinstance(entry, RefValue):
-        return entry.value is None
-    if isinstance(entry, BaseModel):
-        entry = dict(entry)
-    if isinstance(entry, Mapping):
-        return all(_is_empty(held) for key, held in entry.items() if key != "ref")
-    if isinstance(entry, (list, tuple)):
-        return all(_is_empty(held) for held in entry)
-    return entry is None or entry is _OMITTED
 
 
 def _holds_no_number(entry: Any) -> bool:
@@ -95,6 +91,16 @@ def _holds_no_number(entry: Any) -> bool:
     if isinstance(entry, (list, tuple)):
         return any(_holds_no_number(held) for held in entry)
     return isinstance(entry, float) and not math.isfinite(entry)
+
+
+def _is_finite_number(raw: Any) -> bool:
+    """Return whether *raw* is a finite number, or the text of one."""
+    if isinstance(raw, int):
+        return True  # It may be too large for a float.
+    try:
+        return isinstance(raw, (float, str)) and math.isfinite(float(raw))
+    except ValueError:
+        return False
 
 
 class _Fields:
@@ -195,25 +201,30 @@ class _Fields:
             elif needed is None:
                 self.found[path] = FieldVerdict(path, pattern, "held", held_by=open_)
             return
+        segments = _at(pattern, indices).split(".")
         if pattern not in self.values.graph.value_fields:
+            # A list of blocks that is no list.
+            if (
+                _read_alone(node.owner, node.name, entry) is REFUSED
+                and self.values._holds(node.condition, segments)[0] is not False
+            ):
+                self.found[path] = FieldVerdict(path, pattern, "refused")
             return
         raw = entry.value if isinstance(entry, RefValue) else entry
         if isinstance(raw, Mapping) and "value" in raw:
             raw = raw["value"]
         if _is_list(node.owner, node.name):
             # The block may check its lists together; this looks at one alone.
-            refused = _holds_no_number(raw) or (
-                _read_alone(node.owner, node.name, raw) is REFUSED
-            )
+            held = _read_alone(node.owner, node.name, raw)
+            refused = held is REFUSED or _holds_no_number(held)
         else:
-            self.values._written(_at(pattern, indices).split("."), pattern)
+            self.values._written(segments, pattern)
             refused = path in self.values.refused
         # A number out of range does no harm where the run does not need it. Text or
         # NaN does wherever it is read: NaN spreads through a mean over all surfaces.
         condition = node.condition
-        if isinstance(raw, (int, float)) and math.isfinite(raw):
+        if _is_finite_number(raw):
             condition = _when_needed(self.values.graph, pattern)
-        segments = _at(pattern, indices).split(".")
         if refused and self.values._holds(condition, segments)[0] is not False:
             self.found[path] = FieldVerdict(path, pattern, "refused")
 
@@ -237,6 +248,37 @@ class _Fields:
             and self.values._holds(node.condition, segments)[0] is not False
         )
 
+    def judge_saved(self) -> None:
+        """Judge the values that a continued run takes from the saved state."""
+        values = self.values
+        gone: set[str] = set()
+        for address in values.graph.uses:
+            pattern, _, result = address.partition("@")
+            if result != "start":
+                continue
+            node = self.nodes[pattern]
+            for indices in values.places(pattern):
+                segments = _at(pattern, indices).split(".")
+                source = f"{_label(segments)}@{SAVED}"
+                if (
+                    values.outcome(source).state == "value"
+                    or values._holds(node.condition, segments)[0] is False
+                ):
+                    continue
+                if not values.has_saved(indices[0]):
+                    gone.add(indices[0])  # Nothing is known of the whole site.
+                    continue
+                path = _label(segments)
+                self.found[source] = FieldVerdict(
+                    path, pattern, "refused", source=source
+                )
+        for site in sorted(gone):
+            block = "sites.*.initial_states"
+            path = _label(_at(block, [site]).split("."))
+            self.found[f"{path}@{SAVED}"] = FieldVerdict(
+                path, block, "missing", source=f"{path}@{SAVED}"
+            )
+
     def _outermost(self, verdict: FieldVerdict) -> tuple[str, str]:
         """Return the outermost empty block around a missing field, or the field."""
         indices = re.findall(r"\[(\d+)\]", verdict.path)
@@ -252,7 +294,7 @@ class _Fields:
         """Yield the verdicts, those on the fields of an empty block as one."""
         blocks: dict[str, tuple[str, list[str]]] = {}
         for found in self.found.values():
-            if found.state == "missing":
+            if found.state == "missing" and not found.source:
                 path, pattern = self._outermost(found)
                 blocks.setdefault(path, (pattern, []))[1].append(found.path)
 
@@ -260,7 +302,7 @@ class _Fields:
             return any(path == b or path.startswith((f"{b}.", f"{b}[")) for b in blocks)
 
         for found in self.found.values():
-            if found.state == "refused":
+            if found.state == "refused" or found.source:
                 yield found
             elif found.state == "held" and not (
                 within(found.path) or all(map(within, found.held_by))
@@ -277,12 +319,14 @@ def judge_fields(values: _UsableValues) -> tuple[FieldVerdict, ...]:
     fields = _Fields(values)
     lists = _lists(graph)
     for pattern in (*lists, *graph.value_fields):
-        if not pattern.startswith(("model.", "sites")):
-            continue  # It describes the file.
+        if pattern in _DESCRIBES_THE_FILE:
+            continue
         for indices in values.places(pattern):
             if pattern in lists and values._count(_at(pattern, indices)):
                 continue  # Its entries are judged one by one.
             fields.judge(pattern, indices)
+    if values.saved is not None:
+        fields.judge_saved()
     return tuple(fields.gathered())
 
 

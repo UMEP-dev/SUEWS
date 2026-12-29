@@ -27,6 +27,7 @@ pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")
 PHYSICS = "model.physics."
 COVER = "sites[0].properties.land_cover."
 STATE = "sites[0].initial_states."
+LEFT_OUT = ...
 SITE = "sites[0].properties."
 
 
@@ -62,6 +63,12 @@ def _states(judgement, check):
 #: A configuration that breaks each relation, the check that knows it, the
 #: field to correct and whether it is only a warning.
 BROKEN = {
+    "drainage settings": (
+        "drainage_blocks_present",
+        {COVER + "paved.storage_drain_params": LEFT_OUT},
+        COVER + "paved.storage_drain_params",
+        False,
+    ),
     "albedo limits": (
         "vegetation_albedo_range",
         {COVER + "grass.alb_min": 0.4, COVER + "grass.alb_max": 0.3},
@@ -672,6 +679,30 @@ def test_a_saved_soil_store_is_not_held_to_what_a_fresh_start_needs(stored, stat
         for f in failures
         if f.path == STATE + "grass.soilstore"
     } == states
+
+
+@pytest.mark.parametrize(("configured", "saved_cover"), [(1.0, 0.0), (0.0, 1.0)])
+def test_the_saved_snow_decides_whether_the_soil_below_keeps_its_water(
+    configured, saved_cover
+):
+    saved = {1: {name: {"soilstore": 150.0, "snowfrac": 0.0} for name in LAND}}
+    saved[1]["grass"] = {"soilstore": 400.0, "snowfrac": saved_cover}
+    judgement = _judged({**SNOW, STATE + "grass.snowfrac": configured}, saved)
+    paths = [v.path for v in judgement.failures if v.expected.declared.op == "<="]
+    # Without a full cover the model moves the excess to runoff.
+    assert paths == [STATE + "grass.soilstore"] * (saved_cover == 1.0)
+
+
+@pytest.mark.parametrize("block", [LEFT_OUT, {}, None, {"ref": {"desc": "none"}}])
+def test_a_surface_without_drainage_settings_has_one_fault(block):
+    field = COVER + "paved.storage_drain_params"
+    (failure,) = _judged({field: block}).failures
+    assert (failure.path, failure.expected.declared.warns) == (field, False)
+
+
+def test_a_whole_number_too_large_for_a_float_is_refused():
+    fields = {COVER + "dectr.alb_max", SITE + "timezone"}
+    assert set(_judged(dict.fromkeys(fields, 10**400)).refused) == fields
 
 
 def test_each_site_is_judged_by_its_own_values():

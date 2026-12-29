@@ -447,10 +447,17 @@ class RunValues:
             return Outcome("blocked", blocked_by=(address,))
         return Outcome("value", number)
 
+    def _saved_site(self, index: str) -> Any:
+        grid = self._number(self._written(["sites", index, "gridiv"], "sites.*.gridiv"))
+        return None if grid is None else (self.saved or {}).get(int(grid))
+
+    def has_saved(self, index: str) -> bool:
+        """Return whether the saved state has the site at *index*."""
+        return self._saved_site(index) is not None
+
     def _saved(self, address: str, segments: tuple[str, ...]) -> Outcome:
         _, index, _, *names = segments
-        grid = self._number(self._written(["sites", index, "gridiv"], "sites.*.gridiv"))
-        here: Any = None if grid is None else (self.saved or {}).get(int(grid))
+        here = self._saved_site(index)
         for name in names:
             here = here.get(name) if isinstance(here, Mapping) else None
         if not is_finite_real_number(here):

@@ -117,6 +117,13 @@ def expected_water() -> tuple[Expect, ...]:
                 "storage_drain_params.drain_coef_2",
             )
         ),
+        # The model has no default for how a surface drains.
+        Expect(
+            ".storage_drain_params",
+            "given",
+            when=read_when(gt(".sfr", 0.0)),
+            check="drainage_blocks_present",
+        ),
         # Without an equation the water stays on the surface.
         Expect(
             ".storage_drain_params.drain_eq",

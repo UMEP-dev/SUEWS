@@ -89,7 +89,7 @@ def test_scope_required_and_owned():
 def test_scope_known_empty_or_unnarrowed(links):
     empty = [e for e in links if e.transfer.outputs == NONE]
     open_scope = [e for e in links if e.transfer.outputs == UNNARROWED]
-    assert len(empty) == 89 and all(not e.outputs for e in empty)
+    assert len(empty) == 87 and all(not e.outputs for e in empty)
     assert len(open_scope) == 28
     assert all(not e.transfer.key.isdecimal() for e in links)
     assert all(e.outputs == PROCESSES[e.target].outputs for e in open_scope)
@@ -195,7 +195,7 @@ def test_evidence(links):
         (ROOT / "dev-ref/process-links.json").read_text(encoding="utf-8"),
         object_pairs_hook=_unique,
     )
-    assert len(links) == len(evidence) == 581
+    assert len(links) == len(evidence) == 580
     assert {e.declared for e in links} == evidence.keys()
     assert (
         len({

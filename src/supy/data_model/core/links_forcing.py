@@ -332,6 +332,11 @@ INTERNAL_NSH = "nsh_real for internal demand"
 PROFILE_NSH = "NSH for profile integration"
 
 LOCAL_TIME_LINKS = (
+    goes_into("drainage", "nsh_real", outputs=o.DRAINAGE).under(c.LAND_DRAINS, c.DRAIN),
+    goes_into("surface_water", "nsh_real", outputs=o.RATE_BALANCE),
+    goes_into("surface_water.facets", "nsh_real", outputs=o.FACET_STORES).under(
+        c.BUILDINGS
+    ),
     goes_into("net_radiation.spartacus", "id (day of year)", outputs=o.SW_DIRECT).under(
         SPLIT_METHODS, c.LIGHT_MODEL
     ),
@@ -343,16 +348,10 @@ LOCAL_TIME_LINKS = (
         link("dt_since_start", outputs=o.QN_TREND, key="qn trend").under(
             c.STATIC_GROUND_OHM
         ),
-        link("tstep", outputs=o.QN_TREND, key="qn trend").under(c.STATIC_GROUND_OHM),
         link("dt_since_start", outputs=NONE, key="internal").under(c.DYOHM_GROUND),
-        link("tstep", outputs=NONE, key="internal").under(c.DYOHM_GROUND),
     ),
     *into(
         "storage_heat.ohm.dynamic",
-        link("tstep", outputs=o.OHM_BUILDING, key="ohm building").under(
-            c.DYNAMIC_BUILDING_OHM
-        ),
-        link("tstep", outputs=NONE, key="internal").under(c.STEBBS_STORAGE),
         link("dt_since_start", outputs=o.OHM_BUILDING, key="ohm building").under(
             c.DYNAMIC_BUILDING_OHM, c.RENEW
         ),
@@ -360,7 +359,7 @@ LOCAL_TIME_LINKS = (
             c.STEBBS_STORAGE, c.RENEW
         ),
     ),
-    goes_into("sun_position", "iy, dectime, tstep, tz_solar", outputs=o.SUN).under(
+    goes_into("sun_position", "iy, dectime, tz_solar", outputs=o.SUN).under(
         timing=c.BEFORE
     ),
     goes_into("anthropogenic_co2", PROFILE_CLOCK, outputs=o.CARBON),
@@ -379,7 +378,7 @@ LOCAL_TIME_LINKS = (
     *into(
         "daily_weather",
         link("nsh_real", outputs=o.DAYLIGHT),
-        link("tstep, dt_since_start, elapsed_sec_of_day", outputs=o.DEGREE_DAYS).under(
+        link("dt_since_start, elapsed_sec_of_day", outputs=o.DEGREE_DAYS).under(
             timing=c.CLOSE
         ),
         link("dayofWeek_day", outputs=o.HEATING, key="heating").under(
@@ -395,7 +394,7 @@ LOCAL_TIME_LINKS = (
     *into(
         "snow",
         link(SNOW_CLOCK, outputs=o.SNOW_RAIN).under(c.IMPERVIOUS_LAND, c.CLEARING),
-        link("tstep and intervals per hour", outputs=UNNARROWED),
+        link("nsh_real", outputs=UNNARROWED),
     ),
     *into(
         "water_use",
@@ -421,7 +420,7 @@ LOCAL_TIME_LINKS = (
         "stebbs",
         link(LOCAL_CLOCK, outputs=UNNARROWED),
         link("Day of year", outputs=UNNARROWED),
-        link("Step length", outputs=UNNARROWED),
+        link("dt_since_start", outputs=UNNARROWED).under(timing=c.START),
     ),
 )
 

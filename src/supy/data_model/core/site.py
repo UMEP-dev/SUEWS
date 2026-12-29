@@ -5845,7 +5845,7 @@ class SiteProperties(DataModelBase):
             "unit": "m",
             "display_name": "Forcing height",
             "provides_to": [
-                goes_into("stability"),
+                goes_into("roughness"),
                 goes_into("roughness_sublayer"),
                 # The wind at the buildings in the first step.
                 goes_into("stebbs"),

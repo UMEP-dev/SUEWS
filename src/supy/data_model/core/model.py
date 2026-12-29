@@ -1770,7 +1770,10 @@ _MODEL_PHYSICS_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
     Process(
         "daily_weather",
         "Degree days, mean temperatures and rain of each day",
-        at=("src/suews/src/suews_phys_dailystate.f95:update_HDD",),
+        at=(
+            "src/suews/src/suews_phys_dailystate.f95:update_HDD",
+            "src/suews/src/suews_phys_dailystate.f95:update_DailyState_Day",
+        ),
         feeds=links_forcing.DAILY_WEATHER_LINKS,
         outputs=links_outputs.DAILY_WEATHER_OUTPUTS,
     ),
@@ -2600,8 +2603,6 @@ class ModelPhysics(DataModelBase):
             "authored_when": always(),
             "unit": None,
             "provides_to": [
-                "roughness",
-                "roughness_length_heat",
                 "roughness_sublayer",
                 goes_into("stability"),
             ],
@@ -3451,7 +3452,27 @@ class ModelControl(DataModelBase):
         gt=0,
         json_schema_extra={
             # The forcing files are brought to the time step as they are read.
-            "provides_to": [goes_into("local_time"), goes_into("input.forcing")]
+            "provides_to": [
+                goes_into("local_time"),
+                goes_into("input.forcing"),
+                goes_into(
+                    "energy_balance",
+                    when=read_when([
+                        is_in(STORAGE_HEAT, "ehc"),
+                        is_in(EHC_SURFACE_COUPLING, "explicit"),
+                    ]),
+                ),
+                goes_into("evaporation"),
+                goes_into("daily_weather"),
+                goes_into("surface_temperature"),
+                goes_into("storage_heat.ehc"),
+                goes_into("sun_position"),
+                goes_into("snow"),
+                goes_into("storage_heat.ohm"),
+                goes_into("storage_heat.ohm.dynamic"),
+                goes_into("stebbs"),
+                goes_into("soil_moisture", when=read_when(is_in(SNOW_USE, "disabled"))),
+            ]
         },
     )
     forcing: ForcingControl = Field(

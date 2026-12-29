@@ -1560,10 +1560,13 @@ _BUILDINGS = gt(land_cover_sfr("bldgs"), 0.0)
 #: their temperatures decide with the others when the iteration ends.
 _FACETS_CONDUCT = read_when(_SPARTACUS)
 #: The soil under the buildings is what the roofs and walls hold.
-_IN_SOIL_MOISTURE = goes_into(
-    "soil_moisture",
-    when=read_when([_EHC, _SPARTACUS, is_in(SNOW_USE, "disabled"), _BUILDINGS]),
-)
+_FACET_HYDROLOGY = read_when([
+    _EHC,
+    _SPARTACUS,
+    is_in(SNOW_USE, "disabled"),
+    _BUILDINGS,
+])
+_IN_SOIL_MOISTURE = goes_into("soil_moisture", when=_FACET_HYDROLOGY)
 #: The bridge asks for the water and the layers of roofs and walls in EHC.
 _DEMANDED_FOR_FACETS = demanded_for(
     "input.configuration", when=read_when([_EHC, _SPARTACUS])
@@ -2801,6 +2804,7 @@ class VerticalLayers(DataModelBase):
             "provides_to": [
                 *_building_shape_provides_to(_WITH_BUILDINGS, _WITH_TREES),
                 _LAYERS_FOR_STEBBS,
+                goes_into("evaporation", when=_FACET_HYDROLOGY),
             ],
         },
         ge=1,

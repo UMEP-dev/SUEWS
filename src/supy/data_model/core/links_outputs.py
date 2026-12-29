@@ -115,6 +115,9 @@ RUNOFF_STORES = only(
     ),
     "debug.st_*_next",
 )
+RATE_BALANCE = only(
+    *RUNOFF_STORES.patterns, "SUEWS.ROImp", "SUEWS.StWater", "SUEWS.ROWater"
+)
 SURFACE_WATER_OUTPUTS = owned(
     *columns(
         "SUEWS",
@@ -145,7 +148,8 @@ SOIL_MOISTURE_OUTPUTS = owned(
 # surface_water.facets
 ROOF_STORES = only(*layers("EHC", "St_Roof SS_Roof"))
 WALL_STORES = only(*layers("EHC", "St_Wall SS_Wall"))
-SURFACE_WATER_FACETS_OUTPUTS = owned(*ROOF_STORES.patterns, *WALL_STORES.patterns)
+FACET_STORES = only(*ROOF_STORES.patterns, *WALL_STORES.patterns)
+SURFACE_WATER_FACETS_OUTPUTS = owned(*FACET_STORES.patterns)
 
 # water_use.modelled
 WATER_DEMAND = only("DailyState.WU_*")

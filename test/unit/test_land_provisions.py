@@ -160,8 +160,7 @@ TAKEN = {
         if name != "ref"
     },
     # Wind and roughness
-    "roughness": _at(PLACE, "surfacearea", "z0m_in", "zdm_in"),
-    "stability": _at(PLACE, "z"),
+    "roughness": _at(PLACE, "z", "surfacearea", "z0m_in", "zdm_in"),
     "roughness_sublayer": _at(
         PLACE, "z", "z0m_in", "surfacearea", "h_std", "n_buildings"
     ),

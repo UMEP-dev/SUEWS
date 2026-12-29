@@ -37,6 +37,7 @@ from .read_when import (
 )
 from .value_use import ValueUse, at_least, at_most
 from .water_provides_to import (
+    beers_entry,
     drainage_entries,
     field_capacity_entries,
     irrigated_part_entries,
@@ -402,8 +403,8 @@ def paved_radiation_provides_to() -> dict[str, list[dict]]:
     BEERS takes it for the ground between the buildings.
     """
     return {
-        "alb": [*_albedo_provides_to(), goes_into("beers")],
-        "emis": [*_emissivity_provides_to(), goes_into("beers")],
+        "alb": [*_albedo_provides_to(), beers_entry()],
+        "emis": [*_emissivity_provides_to(), beers_entry()],
     }
 
 
@@ -419,14 +420,14 @@ def building_radiation_provides_to() -> dict[str, list[dict]]:
             goes_into(
                 "net_radiation.spartacus", when=covered_ground("bldgs"), directly=True
             ),
-            goes_into("beers"),
+            beers_entry(),
             goes_into("bulk_albedo", when=surface_present()),
             demanded_for("input.starting_values"),
         ],
         "emis": [
             goes_into("net_radiation.narp"),
             goes_into("net_radiation.spartacus", when=covered_ground("bldgs")),
-            goes_into("beers"),
+            beers_entry(),
             goes_into(
                 "storage_heat.ehc.implicit",
                 when=read_when([

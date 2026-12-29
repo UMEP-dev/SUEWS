@@ -148,6 +148,83 @@ def _enum_description(enum_class: type[Enum]) -> str:
     return summary
 
 
+#: What each method for the heat starts. An option of ``EmissionsMethod`` that also has a
+#: method for the carbon dioxide ends with the name of its method for the heat.
+_HEAT_STARTS = {
+    "L11": ["anthropogenic_heat.l11"],
+    "J11": ["anthropogenic_heat.j11"],
+    "L11_UPDATED": ["anthropogenic_heat.l11_updated"],
+    "L11_DETAILED": ["anthropogenic_heat.l11", "anthropogenic_heat.detailed"],
+    "J11_DETAILED": ["anthropogenic_heat.j11", "anthropogenic_heat.detailed"],
+    "L11_UPDATED_DETAILED": [
+        "anthropogenic_heat.l11_updated",
+        "anthropogenic_heat.detailed",
+    ],
+}
+
+
+@owns(
+    Process(
+        "anthropogenic_heat.l11",
+        "Heat that rises as the air gets colder (L11)",
+        at=("src/suews/src/suews_phys_anthro.f95:AnthropogenicEmissions",),
+        feeds=("anthropogenic_heat", "anthropogenic_co2"),
+    ),
+    Process(
+        "anthropogenic_heat.j11",
+        "Heat from the population and the degree days (J11)",
+        at=("src/suews/src/suews_phys_anthro.f95:AnthropogenicEmissions",),
+        feeds=("anthropogenic_heat", "anthropogenic_co2"),
+    ),
+    Process(
+        "anthropogenic_heat.l11_updated",
+        "Heat that rises as the air gets colder or warmer (updated L11)",
+        at=("src/suews/src/suews_phys_anthro.f95:AnthropogenicEmissions",),
+        feeds=("anthropogenic_heat", "anthropogenic_co2"),
+    ),
+    Process(
+        "anthropogenic_heat.detailed",
+        "Heat of traffic, buildings and metabolism, each by itself",
+        at=("src/suews/src/suews_phys_anthro.f95:AnthropogenicEmissions",),
+        feeds=("anthropogenic_heat",),
+    ),
+    Process(
+        "anthropogenic_co2",
+        "Carbon dioxide from people, buildings and traffic",
+        at=("src/suews/src/suews_phys_anthro.f95:AnthropogenicEmissions",),
+        feeds=outputs("Fc", "FcMetab", "FcTraff", "FcBuild", "FcPoint"),
+    ),
+    Process(
+        "biogenic_co2",
+        "Carbon dioxide that plants and soil take up and give off",
+        at=(
+            "src/suews/src/suews_phys_biogenco2.f95:CO2_biogen",
+            "src/suews/src/suews_ctrl_driver.f95:SUEWS_cal_BiogenCO2",
+        ),
+        feeds=outputs("Fc", "FcPhoto", "FcRespi"),
+    ),
+)
+@starts(
+    OBSERVED=[],
+    L11=_HEAT_STARTS["L11"],
+    J11=_HEAT_STARTS["J11"],
+    L11_UPDATED=_HEAT_STARTS["L11_UPDATED"],
+    J19=_HEAT_STARTS["L11_DETAILED"],
+    J19_UPDATED=_HEAT_STARTS["J11_DETAILED"],
+    L11_UPDATED_DETAILED=_HEAT_STARTS["L11_UPDATED_DETAILED"],
+    # Takes the heat from the buildings; the switch of STEBBS starts those.
+    STEBBS=[],
+    **{
+        f"{co2}_{heat}": [*started, "anthropogenic_co2", "biogenic_co2"]
+        for co2 in (
+            "BIOGEN_RECT",
+            "BIOGEN_BELLUCCO_LOCAL",
+            "BIOGEN_BELLUCCO_GENERAL",
+            "BIOGEN_CONDUCTANCE",
+        )
+        for heat, started in _HEAT_STARTS.items()
+    },
+)
 class EmissionsMethod(Enum):
     """
     Method for calculating anthropogenic heat flux (QF) and CO2 emissions.
@@ -638,6 +715,15 @@ class StabilityMethod(Enum):
         return str(self.value)
 
 
+@owns(
+    Process(
+        "soil_moisture.observed",
+        "Turning measured soil moisture into a deficit",
+        at=("src/supy/util/_forcing.py:convert_observed_soil_moisture",),
+        feeds=("surface_conductance", "soil_moisture"),
+    ),
+)
+@starts(MODELLED=[], OBSERVED=["soil_moisture.observed"])
 class SMDMethod(Enum):
     """Soil moisture source: modelled water balance or observed liquid content."""
 
@@ -651,6 +737,15 @@ class SMDMethod(Enum):
         return str(self.value)
 
 
+@owns(
+    Process(
+        "water_use.modelled",
+        "Daily irrigation from the calendar, the temperature and the rain",
+        at=("src/suews/src/suews_phys_dailystate.f95:update_WaterUse",),
+        feeds=("water_use",),
+    ),
+)
+@starts(MODELLED=["water_use.modelled"], OBSERVED=[])
 class WaterUseMethod(Enum):
     """
     Method for determining external water use (irrigation).
@@ -669,6 +764,15 @@ class WaterUseMethod(Enum):
         return str(self.value)
 
 
+@owns(
+    Process(
+        "leaf_area.growth",
+        "Growth and fall of the leaves with the degree days",
+        at=("src/suews/src/suews_phys_lai.f95:update_gddlai",),
+        feeds=("leaf_area", *outputs("GDD_DecTr", "SDD_DecTr")),
+    ),
+)
+@starts(OBSERVED=[], MODELLED=["leaf_area.growth"])
 class LAIMethod(Enum):
     """
     Method for determining leaf area index (LAI).
@@ -687,6 +791,23 @@ class LAIMethod(Enum):
         return str(self.value)
 
 
+@owns(
+    Process(
+        "roughness_sublayer.canopy",
+        "Profiles that follow the height and the cover of the buildings and trees",
+        at=(
+            "src/suews/src/suews_phys_rslprof.f95:RSL_cal_prms",
+            "src/suews/src/suews_phys_rslprof.f95:setup_RSL_heights",
+        ),
+        feeds=("roughness_sublayer",),
+    ),
+)
+@starts(
+    MOST=[],
+    HF08=["roughness_sublayer.canopy"],
+    # Where enough buildings and trees stand; the fields say so.
+    VARIABLE=["roughness_sublayer.canopy"],
+)
 class RSLMethod(Enum):
     """
     Roughness Sublayer (RSL) method for calculating near-surface meteorological diagnostics (2m temperature, 2m humidity, 10m wind speed).
@@ -1146,8 +1267,136 @@ def classify_inactive_stebbs_switch(field_name: str, raw: Any) -> tuple[Inactive
         ),
         feeds=("stebbs.envelope.conduction",),
     ),
+    Process(
+        "stebbs.envelope.geometry",
+        "Areas and volumes of the building",
+        at=("src/suews/src/suews_phys_stebbs.f95:gen_building",),
+        feeds=(
+            "stebbs.envelope.radiation",
+            "stebbs.envelope.conduction",
+            "stebbs.envelope.convection",
+            "stebbs.services.ventilation",
+            "stebbs",
+        ),
+    ),
+    Process(
+        "stebbs.envelope.radiation",
+        "Radiation on and between the walls, the roof and the windows",
+        at=(
+            "src/suews/src/suews_phys_stebbs.f95:tstep",
+            "src/suews/src/suews_phys_stebbs.f95:windowInsolation",
+            "src/suews/src/suews_phys_stebbs.f95:wallInsolation",
+            "src/suews/src/suews_phys_stebbs.f95:lwoutdoorRadiativeHeatTransfer",
+            "src/suews/src/suews_phys_stebbs.f95:find_layer",
+        ),
+        feeds=("stebbs",),
+    ),
+    Process(
+        "stebbs.envelope.conduction",
+        "Heat through the walls, the roof, the windows and the floor",
+        at=(
+            "src/suews/src/suews_phys_stebbs.f95:tstep",
+            "src/suews/src/suews_phys_stebbs.f95:wallConduction",
+            "src/suews/src/suews_phys_stebbs.f95:windowConduction",
+        ),
+        feeds=("stebbs",),
+    ),
+    Process(
+        "stebbs.envelope.convection",
+        "Heat between the surfaces of the building and the air",
+        at=(
+            "src/suews/src/suews_phys_stebbs.f95:tstep",
+            "src/suews/src/suews_phys_stebbs.f95:ext_conv_coeff",
+            "src/suews/src/suews_phys_stebbs.f95:int_conv_coeff",
+            "src/suews/src/suews_phys_stebbs.f95:indoorConvectionHeatTransfer",
+        ),
+        feeds=("stebbs",),
+    ),
+    Process(
+        "stebbs.rooms.internal_gains",
+        "Heat from people and appliances in the building",
+        at=(
+            "src/suews/src/suews_phys_stebbs.f95:tstep",
+            "src/suews/src/suews_phys_stebbs.f95:stebbsonlinecouple",
+            "src/suews/src/suews_phys_stebbs.f95:internalOccupancyGains",
+        ),
+        feeds=("stebbs",),
+    ),
+    Process(
+        "stebbs.services.lighting",
+        "Electric light, and daylight that replaces it",
+        at=("src/suews/src/suews_phys_stebbs.f95:stebbsonlinecouple",),
+        feeds=("stebbs.rooms.internal_gains",),
+    ),
+    Process(
+        "stebbs.services.heating_cooling",
+        "Heating and cooling towards the set temperatures",
+        at=(
+            "src/suews/src/suews_phys_stebbs.f95:stebbsonlinecouple",
+            "src/suews/src/suews_phys_stebbs.f95:tstep",
+            "src/suews/src/suews_phys_stebbs.f95:heating",
+            "src/suews/src/suews_phys_stebbs.f95:cooling",
+            "src/suews/src/suews_phys_stebbs.f95:additionalSystemHeatingEnergy",
+            "src/suews/src/suews_phys_stebbs.f95:additionalSystemCoolingEnergy",
+        ),
+        feeds=("stebbs",),
+    ),
+    Process(
+        "stebbs.services.ventilation",
+        "Heat that leaves and enters with the air",
+        at=(
+            "src/suews/src/suews_phys_stebbs.f95:tstep",
+            "src/suews/src/suews_phys_stebbs.f95:ventilationHeatTransfer",
+            "src/suews/src/suews_phys_stebbs.f95:gen_building",
+        ),
+        feeds=("stebbs",),
+    ),
+    Process(
+        "stebbs.services.hot_water",
+        "Hot water in the tank, in use and down the drain",
+        at=(
+            "src/suews/src/suews_phys_stebbs.f95:tstep",
+            "src/suews/src/suews_phys_stebbs.f95:waterUseEnergyLossToDrains",
+            "src/suews/src/suews_phys_stebbs.f95:cal_mainsWaterTemperature",
+            "src/suews/src/suews_phys_stebbs.f95:timeStepCalculation",
+            "src/suews/src/suews_phys_stebbs.f95:gen_building",
+        ),
+        feeds=("stebbs",),
+    ),
+    Process(
+        "stebbs.start.temperatures",
+        "Temperatures of the building and of its hot water at the start",
+        at=(
+            "src/suews/src/suews_phys_stebbs.f95:gen_building",
+            "src/suews/src/suews_phys_stebbs.f95:stebbsonlinecouple",
+            "src/suews_bridge/src/yaml_config.rs:apply_state_overrides",
+        ),
+        feeds=(
+            "stebbs.envelope.radiation",
+            "stebbs.envelope.conduction",
+            "stebbs.envelope.convection",
+            "stebbs.services.heating_cooling",
+            "stebbs.services.ventilation",
+            "stebbs.services.hot_water",
+        ),
+    ),
 )
-@starts(enabled=["stebbs", "stebbs.capacitance"])
+@starts(
+    enabled=[
+        "stebbs",
+        "stebbs.capacitance",
+        "stebbs.envelope.geometry",
+        "stebbs.envelope.radiation",
+        "stebbs.envelope.conduction",
+        "stebbs.envelope.convection",
+        "stebbs.rooms.internal_gains",
+        "stebbs.services.lighting",
+        "stebbs.services.heating_cooling",
+        "stebbs.services.ventilation",
+        "stebbs.services.hot_water",
+        "stebbs.start.temperatures",
+    ]
+)
 class StebbsPhysics(DataModelBase):
     """
     STEBBS (Surface Temperature Energy Balance Based Scheme) physics switches.
@@ -1653,6 +1902,16 @@ _MODEL_PHYSICS_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
         at=("src/suews/src/suews_phys_narp.f95:NARP_update_SunPosition",),
         feeds=("net_radiation", "beers", *outputs("Zenith", "Azimuth")),
     ),
+    # The driver calls it in every run. Without buildings it writes missing values only.
+    Process(
+        "beers",
+        "Radiation at a point among the buildings (BEERS)",
+        at=("src/suews/src/suews_phys_beers.f95:BEERS_cal_main",),
+        feeds=(
+            "stebbs.envelope.radiation",
+            *outputs("Tmrt", "Kdown2d", "Kup2d", "Ldown2d", "Lup2d"),
+        ),
+    ),
     Process(
         "atmospheric_state",
         "Density, humidity and latent heat of the air",
@@ -1725,6 +1984,12 @@ _MODEL_PHYSICS_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
             "surface_water",
             *outputs("Irr", "WUInt", "WUEveTr", "WUDecTr", "WUGrass"),
         ),
+    ),
+    Process(
+        "drainage",
+        "Water that drains from each surface",
+        at=("src/suews/src/suews_phys_waterdist.f95:drainage",),
+        feeds=("water_routing", *outputs("Drainage")),
     ),
     Process(
         "water_routing",

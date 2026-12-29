@@ -286,16 +286,19 @@ def test_the_derived_conditions_differ_from_the_shipped_ones_only_where_known():
 
 
 def test_a_removed_declaration_is_reported(changed):
-    graph = changed(ModelPhysics, "frontal_area_index", None)
-    assert PHYSICS + "frontal_area_index" in graph.undeclared
+    # No condition of another field asks for this method, so nothing else declares it.
+    graph = changed(ModelPhysics, "surface_conductance", None)
+    assert graph.undeclared == (PHYSICS + "surface_conductance",)
 
 
 def test_an_output_setting_without_its_class_declaration_is_reported(monkeypatch):
     monkeypatch.delitem(OutputControl.model_config["json_schema_extra"], "provides_to")
     graph = compile_activation_graph.__wrapped__()
-    assert TAKEN["output_files"] & set(graph.undeclared) == {
-        path for path in TAKEN["output_files"] if path.startswith(OUTPUT)
-    }
+    settings = {path for path in TAKEN["output_files"] if path.startswith(OUTPUT)}
+    assert not settings & _taken(graph)["output_files"]
+    # The time zone of the site goes into the files with some choices of this one.
+    named_by_the_site = {OUTPUT + "timestamp_reference"}
+    assert TAKEN["output_files"] & set(graph.undeclared) == settings - named_by_the_site
 
 
 def test_one_removed_entry_among_several_is_noticed(changed):

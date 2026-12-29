@@ -26,7 +26,6 @@ from pydantic import BaseModel
 
 from ..core.model import ModelPhysics
 from ..core.physics_families import canonical_physics_name
-from ..core.processes import BY_HAND
 from ..core.provides_to import (
     OUTPUT_PREFIX,
     PROVIDES_TO_FIELDS_KEY,
@@ -287,7 +286,7 @@ def _both(first: Iterable[_Way], second: Iterable[_Way]) -> list[_Way]:
 class _Processes:
     """Collects the processes of the settings *physics* and works out where they run."""
 
-    def __init__(self, physics: type[BaseModel], path: str, by_hand: Iterable[Process]):
+    def __init__(self, physics: type[BaseModel], path: str):
         self.switches = {switch.path: switch for switch in _switches(physics, path)}
         self.schemes = dict.fromkeys(s.scheme for s in self.switches.values())
         always_run = getattr(physics, "_always_runs", ())
@@ -295,7 +294,6 @@ class _Processes:
         #: Where each process is declared.
         self.places: dict[str, str] = {}
         self.declared(always_run, "the processes that always run")
-        self.declared(by_hand, "the processes with a condition by hand", by_hand=True)
         #: The processes that a scheme declares.
         self.owned: set[str] = set()
         for scheme in self.schemes:
@@ -323,9 +321,7 @@ class _Processes:
 
     # --- what is declared
 
-    def declared(
-        self, processes: Iterable[Process], place: str, *, by_hand: bool = False
-    ) -> None:
+    def declared(self, processes: Iterable[Process], place: str) -> None:
         """Take in the *processes* that *place* declares."""
         for process in processes:
             name = process.name
@@ -334,7 +330,7 @@ class _Processes:
                     f"process {name!r} is declared twice: in {self.places[name]} and "
                     f"in {place}"
                 )
-            if process.runs_when != always() and not by_hand:
+            if process.runs_when != always():
                 raise ReadConditionError(
                     f"process {name!r}, in {place}, says when it runs; leave runs_when "
                     "out, the options that start it say that"
@@ -399,11 +395,6 @@ class _Processes:
         """Return the ways in which the process *name* runs."""
         if name in self.ways:
             return self.ways[name]
-        if name not in self.owned:
-            raise ReadConditionError(
-                f"process {name!r} still has a condition by hand, but an option starts "
-                "a part of it; move it to its scheme first"
-            )
         if name not in self.started:
             raise ReadConditionError(
                 f"process {name!r} is declared beside {self.places[name]}, but no "
@@ -473,9 +464,7 @@ class _Processes:
         )
 
 
-def collect_processes(
-    physics: type[BaseModel], path: str, by_hand: Iterable[Process] = ()
-) -> dict[str, Process]:
+def collect_processes(physics: type[BaseModel], path: str) -> dict[str, Process]:
     """Return every process that the settings declare, with where it runs worked out.
 
     Parameters
@@ -484,8 +473,6 @@ def collect_processes(
         The class that holds the schemes and lists the processes that always run.
     path : str
         Where it stands in the configuration, such as ``model.physics``.
-    by_hand : iterable of Process
-        Processes that still state ``runs_when`` themselves.
 
     Raises
     ------
@@ -494,13 +481,11 @@ def collect_processes(
         among those that always run, or that is both; for an unknown name; and for an
         extra condition that does not belong there. The message says what to change.
     """
-    return _Processes(physics, path, by_hand).found
+    return _Processes(physics, path).found
 
 
 #: Every process of the model, by name.
-PROCESSES: Mapping[str, Process] = collect_processes(
-    ModelPhysics, "model.physics", BY_HAND
-)
+PROCESSES: Mapping[str, Process] = collect_processes(ModelPhysics, "model.physics")
 
 
 class _Compiler:

@@ -8,6 +8,7 @@ import sys
 
 import pytest
 
+from supy.data_model.core.site import SPARTACUSParams
 from supy.data_model.validation.read_conditions import compile_activation_graph
 
 pytestmark = [pytest.mark.tooling, pytest.mark.contract("C-TOOLING")]
@@ -56,13 +57,22 @@ def test_the_counts_cover_every_field_of_the_choice(script, monkeypatch, capsys)
 def test_the_missing_fields_are_listed_apart_from_those_of_a_calculation(
     script, monkeypatch, capsys
 ):
-    lines = _run(script, monkeypatch, capsys, "--missing", "BldgsProperties")
+    # Without the declarations on the fields themselves, the calculations of the direct
+    # albedo still take the first and nothing takes the second.
+    for name in ("ground_albedo_dir_mult_fact", "air_ssa_lw"):
+        extra = SPARTACUSParams.model_fields[name].json_schema_extra
+        monkeypatch.delitem(extra, "provides_to")
+    graph = compile_activation_graph.__wrapped__()
+    monkeypatch.setattr(script, "compile_activation_graph", lambda: graph)
+    lines = _run(script, monkeypatch, capsys, "--missing", "SPARTACUSParams")
     split = next(
         n for n, line in enumerate(lines) if line.endswith("calculation alone:")
     )
-    alb = "sites.*.properties.land_cover.bldgs.alb"
-    assert alb in lines[split:] and alb not in lines[:split]
-    assert set(lines[: split - 2]) <= {*compile_activation_graph().undeclared, ""}
+    factor = "sites.*.properties.spartacus.ground_albedo_dir_mult_fact"
+    missing = "sites.*.properties.spartacus.air_ssa_lw"
+    assert factor in lines[split:] and factor not in lines[:split]
+    assert missing in lines[:split] and missing not in lines[split:]
+    assert set(lines[: split - 2]) <= {*graph.undeclared, ""}
 
 
 def test_an_unknown_choice_stops(script, monkeypatch):

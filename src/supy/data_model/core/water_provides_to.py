@@ -110,12 +110,23 @@ def _irrigated(*tests: Test) -> dict[str, Any]:
 # The land cover
 
 
+def beers_entry() -> dict[str, Any]:
+    """Entry of a value that BEERS takes, whichever surface or site value it is.
+
+    The whole calculation stands behind a test on the area of the buildings, also for
+    what it takes of the paved surface (``BEERS_cal_main``).
+    """
+    return goes_into("beers", when=any_surface_present("bldgs"))
+
+
 def _area(surface: str) -> Entries:
     """Return what the area of *surface* goes into, as a weight.
 
     It also decides whether many processes do anything for a surface at all; the
     conditions on the entries say that.
     """
+    # The model loops over the surfaces of the land and skips those without an area.
+    land = any_surface_present(*NON_WATER_SURFACES)
     entries = [
         # Every surface has a share in the balance of the grid cell.
         goes_into("net_radiation.narp"),
@@ -131,11 +142,9 @@ def _area(surface: str) -> Entries:
         # runs off.
         goes_into("water_routing", when=read_when(_NO_SNOW)),
         # The means of the land divide by its area, one less that of water.
-        goes_into("drainage"),
+        goes_into("drainage", when=land),
         goes_into("soil_moisture"),
-        goes_into(
-            "soil_moisture.exchange", when=any_surface_present(*NON_WATER_SURFACES)
-        ),
+        goes_into("soil_moisture.exchange", when=land),
         goes_into("snow.melt"),
         goes_into("snow.water_balance"),
         # The buildings and trees through the area they cover, the others through
@@ -171,7 +180,7 @@ def _area(surface: str) -> Entries:
         )
     if surface in {"paved", "bldgs"}:
         entries += [
-            goes_into("beers"),
+            beers_entry(),
             goes_into("snow.removal", when=any_surface_present("paved", "bldgs")),
         ]
     if surface == "bldgs":

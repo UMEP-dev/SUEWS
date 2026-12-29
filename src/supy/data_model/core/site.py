@@ -121,7 +121,11 @@ from .read_when import (
     surface_present,
 )
 from .value_use import Each, ValueUse, at_least, at_most
-from .water_provides_to import irrigation_coefficient_entries, land_cover_entries
+from .water_provides_to import (
+    beers_entry,
+    irrigation_coefficient_entries,
+    land_cover_entries,
+)
 from ..._env import logger_supy
 from ...constants import C2K
 from .surface import (
@@ -5763,6 +5767,15 @@ def _rsl_may_run_read_when() -> dict:
     )
 
 
+def _canopy_entry() -> dict:
+    """Entry of a value that shapes the profiles between the buildings and trees.
+
+    With the variable method the profiles follow them only where they cover enough of
+    the ground (``RSLProfile``).
+    """
+    return goes_into("roughness_sublayer.canopy", when=_rsl_may_run_read_when())
+
+
 def _land_present_read_when(*also: dict) -> dict:
     """Condition: some surface other than water is there, and all tests in *also* hold."""
     return read_when(
@@ -5783,7 +5796,7 @@ def _timezone_provides_to() -> list[dict]:
     return [
         goes_into("local_time", when=read_when(utc)),
         goes_into("sun_position", when=read_when(local)),
-        goes_into("beers"),
+        beers_entry(),
         goes_into(
             "output_files",
             when=read_when(
@@ -5826,7 +5839,7 @@ class SiteProperties(DataModelBase):
             "display_name": "Latitude",
             "provides_to": [
                 goes_into("sun_position"),
-                goes_into("beers"),
+                beers_entry(),
                 goes_into("leaf_area.growth"),
                 # The hemisphere of the irrigation season and of the coldest day.
                 goes_into("water_use.modelled", when=_SOME_DAY_ON),
@@ -5842,7 +5855,7 @@ class SiteProperties(DataModelBase):
         json_schema_extra={
             "unit": "degree",
             "display_name": "Longitude",
-            "provides_to": [goes_into("sun_position"), goes_into("beers")],
+            "provides_to": [goes_into("sun_position"), beers_entry()],
         },
         default=None,
     )
@@ -5852,7 +5865,7 @@ class SiteProperties(DataModelBase):
         json_schema_extra={
             "unit": "m",
             "display_name": "Altitude",
-            "provides_to": [goes_into("sun_position"), goes_into("beers")],
+            "provides_to": [goes_into("sun_position"), beers_entry()],
         },
         default=None,
     )
@@ -5883,7 +5896,7 @@ class SiteProperties(DataModelBase):
                         gt(land_cover_sfr("bldgs"), 0.0),
                     ]),
                 ),
-                goes_into("roughness_sublayer.canopy"),
+                _canopy_entry(),
                 goes_into("anthropogenic_co2"),
                 demanded_for("input.site"),
             ],
@@ -5900,7 +5913,7 @@ class SiteProperties(DataModelBase):
                 goes_into("stability"),
                 goes_into("aerodynamic_resistance"),
                 goes_into("roughness_sublayer"),
-                goes_into("roughness_sublayer.canopy"),
+                _canopy_entry(),
                 # The wind at the buildings in the first step.
                 goes_into("stebbs.envelope.convection"),
             ],
@@ -6069,7 +6082,7 @@ class SiteProperties(DataModelBase):
             "unit": "1",
             "display_name": "N Buildings",
             "read_when": _rsl_may_run_read_when(),
-            "provides_to": [goes_into("roughness_sublayer.canopy")],
+            "provides_to": [_canopy_entry()],
         },
     )
 
@@ -6080,7 +6093,7 @@ class SiteProperties(DataModelBase):
             "unit": "m",
             "display_name": "H Std",
             "read_when": _rsl_may_run_read_when(),
-            "provides_to": [goes_into("roughness_sublayer.canopy")],
+            "provides_to": [_canopy_entry()],
         },
     )
 

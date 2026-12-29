@@ -20,17 +20,26 @@ from supy.data_model.core.provides_to import (
 )
 from supy.data_model.core.read_when import (
     EHC_SURFACE_COUPLING,
+    EMISSIONS,
+    LAI_METHOD,
     NET_RADIATION,
     NON_WATER_SURFACES,
+    ROUGHNESS_SUBLAYER,
     SNOW_USE,
+    SOIL_MOISTURE,
     SPARTACUS_NET_RADIATION,
     STEBBS_ENABLED,
     STORAGE_HEAT,
+    WATER_USE,
     always,
     any_surface_present,
+    emissions_family,
+    emissions_heat,
+    f32,
     gt,
     is_in,
     land_cover_sfr,
+    lt,
     not_in,
     read_when,
 )
@@ -89,8 +98,8 @@ def _physics(*owned, always=(), observed=(), ohm=(), ehc=(), snow=(), stebbs=())
     return Physics
 
 
-def _collected(physics, *by_hand):
-    return collect_processes(physics, "model.physics", by_hand)
+def _collected(physics):
+    return collect_processes(physics, "model.physics")
 
 
 def _runs(name, physics):
@@ -255,13 +264,6 @@ def test_what_does_not_fit_together_is_refused(physics, message):
         _collected(physics)
 
 
-def test_a_part_cannot_move_to_its_scheme_before_the_whole():
-    by_hand = _process(OHM.name, runs_when=read_when(is_in(STORAGE_HEAT, "ohm")))
-    physics = _physics(OHM_SNOW, snow=[OHM_SNOW.name])
-    with pytest.raises(ReadConditionError, match=r"ohm' still has a condition"):
-        _collected(physics, by_hand)
-
-
 @pytest.mark.parametrize(
     ("declare", "message"),
     [
@@ -369,6 +371,15 @@ _NARP = not_in(NET_RADIATION, "observed", *SPARTACUS_NET_RADIATION)
 _SNOW = is_in(SNOW_USE, "enabled")
 _OHM = is_in(STORAGE_HEAT, "ohm", "dyohm", "stebbs", "dyohm_building")
 _EHC = is_in(STORAGE_HEAT, "ehc")
+_STEBBS = is_in(STEBBS_ENABLED, True)
+
+
+def _heat(*digits):
+    """The emission methods whose code ends with one of *digits*."""
+    return is_in(EMISSIONS, *emissions_heat(*digits))
+
+
+_CO2 = is_in(EMISSIONS, *emissions_family(1, 2, 3, 4))
 
 
 def _compiled(graph, raw):
@@ -391,7 +402,26 @@ def _compiled(graph, raw):
         ),
         ("snow.removal", read_when(_SNOW)),
         ("soil_moisture.exchange", read_when(is_in(SNOW_USE, "disabled"))),
-        ("stebbs.capacitance", read_when(is_in(STEBBS_ENABLED, True))),
+        ("stebbs", read_when(_STEBBS)),
+        ("stebbs.capacitance", read_when(_STEBBS)),
+        ("stebbs.envelope.radiation", read_when(_STEBBS)),
+        ("stebbs.services.hot_water", read_when(_STEBBS)),
+        ("stebbs.start.temperatures", read_when(_STEBBS)),
+        ("anthropogenic_heat.l11", read_when(_heat(1, 4))),
+        ("anthropogenic_heat.j11", read_when(_heat(2, 5))),
+        ("anthropogenic_heat.l11_updated", read_when(_heat(3, 6))),
+        ("anthropogenic_heat.detailed", read_when(_heat(4, 5, 6))),
+        ("anthropogenic_co2", read_when(_CO2)),
+        ("biogenic_co2", read_when(_CO2)),
+        ("water_use.modelled", read_when(is_in(WATER_USE, "modelled"))),
+        ("soil_moisture.observed", read_when(is_in(SOIL_MOISTURE, "observed"))),
+        ("leaf_area.growth", read_when(is_in(LAI_METHOD, "modelled"))),
+        (
+            "roughness_sublayer.canopy",
+            read_when(is_in(ROUGHNESS_SUBLAYER, "hf08", "variable")),
+        ),
+        ("beers", always()),
+        ("drainage", always()),
     ],
 )
 def test_the_derived_conditions_are_those_of_the_driver(name, expected):
@@ -404,19 +434,32 @@ def test_the_derived_conditions_are_those_of_the_driver(name, expected):
     assert found.relation == "equal", found
 
 
+#: Where the variable method follows the buildings and trees (``RSLProfile``).
+_ENOUGH_CANOPY = [
+    gt([land_cover_sfr(s) for s in ("bldgs", "evetr", "dectr")], f32(0.1)),
+    lt(land_cover_sfr("bldgs"), f32(0.68)),
+]
+
+
 @pytest.mark.parametrize(
-    ("name", "surfaces"),
+    ("name", "area"),
     [
-        ("surface_water.facets", ("bldgs",)),
-        ("snow.removal", ("paved", "bldgs")),
-        ("snow.cover", NON_WATER_SURFACES),
-        ("soil_moisture.exchange", NON_WATER_SURFACES),
+        ("beers", any_surface_present("bldgs")),
+        ("drainage", any_surface_present(*NON_WATER_SURFACES)),
+        ("surface_water.facets", any_surface_present("bldgs")),
+        ("snow.removal", any_surface_present("paved", "bldgs")),
+        ("snow.cover", any_surface_present(*NON_WATER_SURFACES)),
+        ("soil_moisture.exchange", any_surface_present(*NON_WATER_SURFACES)),
+        (
+            "roughness_sublayer.canopy",
+            read_when(is_in(ROUGHNESS_SUBLAYER, "hf08"), _ENOUGH_CANOPY),
+        ),
     ],
 )
-def test_the_area_stands_on_every_field_of_a_process_that_has_none(name, surfaces):
+def test_the_area_stands_on_every_field_of_a_process_that_has_none(name, area):
     """The process no longer says it, so a field without it would claim too much."""
     graph = compile_activation_graph()
-    area = _compiled(graph, any_surface_present(*surfaces))
+    area = _compiled(graph, area)
     links = [e for e in graph.provisions.by_target[name] if e.kind == "value"]
     assert links
     for link in links:

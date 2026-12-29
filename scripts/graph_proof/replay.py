@@ -24,6 +24,13 @@ from supy.data_model.core.physics_families import flatten_physics_in_config
 from supy.data_model.validation.expectations import _UsableValues, judge
 from supy.data_model.validation.field_verdicts import judge_fields
 
+#: A layer of an envelope, for a facet that an example wants to be there.
+LAYER = {
+    "thickness": 0.1,
+    "conductivity": 1.0,
+    "density": 1000.0,
+    "specific_heat_capacity": 1000.0,
+}
 SURFACES = ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water")
 
 
@@ -34,14 +41,15 @@ def sample_document() -> Any:
 
 
 def _put(document: Any, path: str, value: Any) -> bool:
-    """Write *value* at *path*, the first entry of each list; None leaves it empty."""
+    """Write *value* at *path*, in every entry of each list; None leaves it empty."""
     *way, name = path.split(".")
     here = document
-    for step, after in zip(way, [*way, name][1:], strict=True):
+    for i, (step, after) in enumerate(zip(way, [*way, name][1:], strict=True)):
         if step == "*":
             if not here:
                 return False
-            here = here[0]
+            rest = ".".join([*way[i + 1 :], name])
+            return all([_put(entry, rest, value) for entry in here])
         else:
             if here.get(step) is None:
                 here[step] = [{}] if after == "*" else {}
@@ -66,7 +74,7 @@ def written(prover: Any, model: Any) -> tuple[Any, Any]:
         _put(document, path, None)
     for path, given in e.given.items():
         if z3.is_true(model.eval(given)) and ".envelope." in path:
-            _put(document, path, [{"thickness": 0.1}])
+            _put(document, path, [dict(LAYER)])
     for path, x in e.vars.items():
         if model[x] is None and not path.endswith(".sfr"):
             continue

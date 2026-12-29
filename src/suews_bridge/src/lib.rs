@@ -1057,7 +1057,7 @@ mod python_bindings {
         state_json: &str,
     ) -> PyResult<()> {
         match validate_checkpoint_for_config(config_yaml, state_json) {
-            Err(BridgeError::PreflightConfig { source, field }) => {
+            Err(BridgeError::ConfigRefused { source, field }) => {
                 let exc = PreflightConfigError::new_err(source.to_string());
                 exc.value(py).setattr("field", field)?;
                 Err(exc)

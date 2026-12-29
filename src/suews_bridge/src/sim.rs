@@ -37,7 +37,7 @@ use crate::suews_site::SuewsSite;
 use crate::suews_state::SuewsState;
 use crate::surf_store::surf_store_prm_from_ordered_values;
 use crate::timer::{SuewsTimer, SUEWS_TIMER_FLAT_LEN};
-use crate::yaml_config::{ehc_is_on, load_run_config_from_str, RunConfig};
+use crate::yaml_config::{ehc_is_on, field_named_in, load_run_config_from_str, RunConfig};
 use std::ffi::CStr;
 use std::marker::PhantomData;
 use std::os::raw::c_char;
@@ -755,6 +755,15 @@ fn simulation_error(message: impl Into<String>) -> BridgeError {
     }
 }
 
+/// An error about the configuration alone, so that a checkpoint preflight does
+/// not take it for a saved state that does not fit.
+fn config_refused(message: impl Into<String>, field: Option<String>) -> BridgeError {
+    BridgeError::ConfigRefused {
+        source: Box::new(simulation_error(message)),
+        field,
+    }
+}
+
 fn parse_time_cell(value: f64, label: &str) -> Result<i32, BridgeError> {
     if !value.is_finite() {
         return Err(simulation_error(format!("forcing `{label}` is not finite")));
@@ -910,6 +919,8 @@ fn validate_checkpoint_layer_count(run_cfg: &RunConfig) -> Result<(), BridgeErro
     Ok(())
 }
 
+/// Reads the configuration only, so every error here is a `ConfigRefused`.
+/// The document holds one site, hence `sites[0]` in the field paths.
 fn validate_dyohm_material_inputs(run_cfg: &RunConfig) -> Result<(), BridgeError> {
     let storage_heat_method = run_cfg.config.storage_heat_method;
     if !is_dyohm(storage_heat_method) {
@@ -919,16 +930,19 @@ fn validate_dyohm_material_inputs(run_cfg: &RunConfig) -> Result<(), BridgeError
     if storage_heat_method == StorageHeatMethod::Stebbs.as_i32()
         && !matches!(run_cfg.config.net_radiation_method, 1001..=1003)
     {
-        return Err(simulation_error(format!(
-            "STEBBS storage heat (method 7) requires SPARTACUS-Surface net radiation (1001, 1002, or 1003); got {}",
-            run_cfg.config.net_radiation_method
-        )));
+        return Err(config_refused(
+            format!(
+                "STEBBS storage heat (method 7) requires SPARTACUS-Surface net radiation (1001, 1002, or 1003); got {}",
+                run_cfg.config.net_radiation_method
+            ),
+            None,
+        ));
     }
 
     let ndepth = usize::try_from(run_cfg.ndepth)
         .ok()
         .filter(|&value| value > 0)
-        .ok_or_else(|| simulation_error("DyOHM requires a positive material-layer count"))?;
+        .ok_or_else(|| config_refused("DyOHM requires a positive material-layer count", None))?;
 
     // Methods 6 and 8 calculate building DyOHM coefficients, whose
     // parameterisation uses the building surface-to-plan-area ratio.
@@ -938,9 +952,10 @@ fn validate_dyohm_material_inputs(run_cfg: &RunConfig) -> Result<(), BridgeError
     ) {
         let lambda_c = run_cfg.site_scalars.lambda_c;
         if !lambda_c.is_finite() || lambda_c <= 0.0 {
-            return Err(simulation_error(format!(
-                "invalid site scalar for building DyOHM: lambda_c={lambda_c}"
-            )));
+            return Err(config_refused(
+                format!("invalid site scalar for building DyOHM: lambda_c={lambda_c}"),
+                Some("sites[0].properties.lambda_c".into()),
+            ));
         }
     }
 
@@ -964,21 +979,23 @@ fn validate_dyohm_material_inputs(run_cfg: &RunConfig) -> Result<(), BridgeError
         let dz = run_cfg.site.ehc.dz_surf.get(offset).copied().unwrap_or(0.0);
         let cp = run_cfg.site.ehc.cp_surf.get(offset).copied().unwrap_or(0.0);
         let k = run_cfg.site.ehc.k_surf.get(offset).copied().unwrap_or(0.0);
-        if !dz.is_finite()
-            || !cp.is_finite()
-            || !k.is_finite()
-            || dz <= 0.0
-            || cp <= 0.0
-            || k <= 0.0
-        {
+        let bad_layer = [("dz", dz), ("rho_cp", cp), ("k", k)]
+            .into_iter()
+            .find(|(_, value)| !value.is_finite() || *value <= 0.0);
+        if let Some((name, _)) = bad_layer {
             let surface_name = if surf_idx == BUILDING_SURFACE_INDEX {
                 "bldgs"
             } else {
                 surface_name
             };
-            return Err(simulation_error(format!(
-                "invalid outermost material layer for DyOHM surface `{surface_name}`: dz={dz}, rho_cp={cp}, k={k}"
-            )));
+            return Err(config_refused(
+                format!(
+                    "invalid outermost material layer for DyOHM surface `{surface_name}`: dz={dz}, rho_cp={cp}, k={k}"
+                ),
+                Some(format!(
+                    "sites[0].properties.land_cover.{surface_name}.thermal_layers.{name}"
+                )),
+            ));
         }
     }
 
@@ -1158,17 +1175,17 @@ fn apply_and_validate_checkpoint(
 }
 
 /// Validate a checkpoint JSON envelope against a single-grid configuration without stepping.
+///
+/// A fault of the configuration is a `ConfigRefused`; any other error says that
+/// the checkpoint cannot be read or does not fit.
 pub fn validate_checkpoint_for_config(
     config_yaml: &str,
     state_json: &str,
 ) -> Result<(), BridgeError> {
-    let mut run_cfg =
-        crate::yaml_config::load_preflight_config(config_yaml).map_err(|(err, field)| {
-            BridgeError::PreflightConfig {
-                source: Box::new(simulation_error(err)),
-                field,
-            }
-        })?;
+    let mut run_cfg = load_run_config_from_str(config_yaml).map_err(|message| {
+        let field = field_named_in(&message).map(str::to_string);
+        config_refused(message, field)
+    })?;
     apply_and_validate_checkpoint(&mut run_cfg, state_json)?;
     Ok(())
 }
@@ -1535,18 +1552,32 @@ mod tests {
     use crate::yaml_config::load_run_config_from_str;
 
     #[test]
-    fn preflight_tags_only_configuration_load_errors() {
+    fn preflight_tags_only_configuration_errors() {
         let err = super::validate_checkpoint_for_config("[", "{}").unwrap_err();
         let original = load_run_config_from_str("[").err().unwrap();
         assert_eq!(
             err.to_string(),
             super::simulation_error(original).to_string()
         );
-        assert!(matches!(err, super::BridgeError::PreflightConfig { .. }));
+        assert!(matches!(err, super::BridgeError::ConfigRefused { .. }));
 
         let yaml = crate::yaml_config::stebbs_fixture_yaml();
         let err = super::validate_checkpoint_for_config(yaml, "{}").unwrap_err();
-        assert!(!matches!(err, super::BridgeError::PreflightConfig { .. }));
+        assert!(!matches!(err, super::BridgeError::ConfigRefused { .. }));
+    }
+
+    #[test]
+    fn field_named_in_reads_only_a_leading_yaml_path() {
+        for (message, field) in [
+            ("`sites[gridiv=1].a.b` is null", Some("sites[gridiv=1].a.b")),
+            ("`model.physics.x` is missing", Some("model.physics.x")),
+            ("`holiday` is missing", None),
+            ("anohm needs `sites[gridiv=1].a`", None),
+            ("`sites[gridiv=1].a", None),
+            ("", None),
+        ] {
+            assert_eq!(super::field_named_in(message), field, "{message}");
+        }
     }
 
     fn fixture_run_config(storage_heat_method: i32) -> crate::yaml_config::RunConfig {
@@ -1917,9 +1948,19 @@ mod tests {
         run_cfg.site.ehc.k_surf[evetr_offset] = 0.0;
 
         let error = validate_dyohm_material_inputs(&run_cfg)
-            .expect_err("invalid evergreen-tree outermost layer should be rejected")
-            .to_string();
-        assert!(error.contains("evetr"), "unexpected error: {error}");
+            .expect_err("invalid evergreen-tree outermost layer should be rejected");
+        assert!(
+            error.to_string().contains("evetr"),
+            "unexpected error: {error}"
+        );
+        assert!(
+            matches!(
+                &error,
+                super::BridgeError::ConfigRefused { field: Some(field), .. }
+                    if field == "sites[0].properties.land_cover.evetr.thermal_layers.k"
+            ),
+            "unexpected error: {error:?}"
+        );
     }
 
     #[test]

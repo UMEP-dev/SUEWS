@@ -51,6 +51,7 @@ from .problem_codes import FIELD_MISSING, PARSE_FAILURE_CODES
 from .saved_state import SavedStates, read_saved_states, saved_field
 
 if TYPE_CHECKING:
+    from ..._run_rust import CheckpointExportError
     from ...suews_sim import SUEWSSimulation
     from ..core.config import SUEWSConfig
     from ..core.site import Site
@@ -271,7 +272,7 @@ def _check_checkpoint_tstep_json(ckpt: Any, expected_tstep: int | None) -> None:
 
 
 def _run_native_checkpoint_preflight(
-    config_obj: Any, ckpt: Any, export_errors: list[Exception] | None
+    config_obj: Any, ckpt: Any, export_errors: list[CheckpointExportError] | None
 ) -> bool:
     """Record configuration export failures and let checkpoint errors propagate."""
     if config_obj is None:
@@ -295,27 +296,29 @@ def _run_native_checkpoint_preflight(
     return False
 
 
-def _export_issues(error: Exception, phases: Sequence[PhaseReport]) -> list[Issue]:
-    """Keep the native diagnostic unless the same input already has an error."""
-    path = getattr(error, "yaml_path", None)
-    if path and any(
-        issue.yaml_path == path
-        and issue.severity == SEVERITY_ERROR
-        and issue.rule_id != "saved_state_values"
+def _export_issues(
+    error: CheckpointExportError, phases: Sequence[PhaseReport]
+) -> list[Issue]:
+    """Keep each native diagnostic unless the same input already has an error."""
+    reported = {
+        issue.yaml_path
         for phase in phases
         for issue in phase.issues
-    ):
-        return []
-    issue = Issue(
-        phase="C",
-        severity=SEVERITY_ERROR,
-        code="value.invalid",
-        message=str(error),
-        category="CONFIG_CONSISTENCY",
-        verdict="needs_input",
-        rule_id="pydantic_model",
-    )
-    return [issue]
+        if issue.severity == SEVERITY_ERROR and issue.rule_id != "saved_state_values"
+    }
+    return [
+        Issue(
+            phase="C",
+            severity=SEVERITY_ERROR,
+            code="value.invalid",
+            message=message,
+            category="CONFIG_CONSISTENCY",
+            verdict="needs_input",
+            rule_id="pydantic_model",
+        )
+        for message, path in error.faults
+        if path is None or path not in reported
+    ]
 
 
 def _resolve_config_model_with_error(raw_data: Any) -> tuple[Any | None, str | None]:
@@ -347,7 +350,7 @@ def _check_checkpoint_compatibility(
     tstep: int | None = None,
     config_obj: Any | None = None,
     duplicate_gridiv_reported: bool = False,
-    export_errors: list[Exception] | None = None,
+    export_errors: list[CheckpointExportError] | None = None,
 ) -> tuple[list[Issue], RuleEvaluationRecord]:
     """Validate an explicit checkpoint file or ``SUEWSCheckpoint`` against *cfg_data*.
 
@@ -924,7 +927,7 @@ def _evaluate_config_restart_readiness(
     checkpoint: Any,
     forcing_index: Any,
     tstep: int | None,
-    export_errors: list[Exception],
+    export_errors: list[CheckpointExportError],
     duplicate_gridiv_reported: bool = False,
 ) -> tuple[list[Issue], RuleEvaluationRecord]:
     """Evaluate grid-ID uniqueness, checkpoint compatibility, and streaming preflight."""
@@ -1014,7 +1017,7 @@ def evaluate_runtime_readiness_for_config(
     """
     issues: list[Issue] = []
     config_obj, config_err = _resolve_config_model_with_error(cfg_data)
-    export_errors: list[Exception] = []
+    export_errors: list[CheckpointExportError] = []
 
     def report_export_failure() -> None:
         if export_errors:
@@ -1270,7 +1273,7 @@ def _check_sim_restart(
     *,
     duplicate_gridiv_reported: bool = False,
     missing_forcing_reason: EvaluationReason = "upstream_failed",
-    export_errors: list[Exception] | None = None,
+    export_errors: list[CheckpointExportError] | None = None,
 ) -> tuple[list[Issue], RuleEvaluationRecord]:
     """Validate initial state, unique site IDs, checkpoint preflight/continuity, and streaming output."""
     restart_issues: list[Issue] = []
@@ -1598,7 +1601,7 @@ def assess_simulation_readiness(
             config_obj.__dict__.pop("_engine_contract_findings", None)
 
     engine_failed = bool(runtime_issues)
-    export_errors: list[Exception] = []
+    export_errors: list[CheckpointExportError] = []
     duplicate_gridiv_reported = any(
         issue.rule_id == "site_gridiv_unique" for issue in report.issues
     )

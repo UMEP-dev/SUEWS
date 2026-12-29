@@ -1398,9 +1398,14 @@ def _check_chunk_grid_ids(
 
 
 class CheckpointExportError(ValueError):
-    """Preflight could not export the configuration or load it in the engine."""
+    """Preflight could not export the configuration, or the engine refused it.
 
-    yaml_path: str | None = None
+    ``faults`` holds the message of each fault and its YAML path, if known.
+    """
+
+    def __init__(self, faults: list[tuple[str, str | None]]) -> None:
+        super().__init__("; ".join(message for message, _ in faults))
+        self.faults = faults
 
 
 def validate_checkpoint_preflight(config: SUEWSConfig, checkpoint: Any) -> None:
@@ -1415,24 +1420,28 @@ def validate_checkpoint_preflight(config: SUEWSConfig, checkpoint: Any) -> None:
     try:
         list_gridiv, list_config_jsons = _grid_config_jsons(config)
     except Exception as exc:
-        raise CheckpointExportError(str(exc)) from exc
+        raise CheckpointExportError([(str(exc), None)]) from exc
     preflight_fn = getattr(rust_module, "validate_checkpoint_preflight", None)
     if preflight_fn is None:
         raise RuntimeError(
             "Compiled Rust bridge is missing validate_checkpoint_preflight; rebuild supy."
         )
-    # Older extensions cannot distinguish the two steps. Preserve their refusal.
+    # Older extensions cannot tell a fault of the configuration from a state that
+    # does not fit. Preserve their refusal.
     config_error = getattr(rust_module, "PreflightConfigError", ())
+    faults: list[tuple[str, str | None]] = []
+    # Go through every site, so that a state that does not fit is found also
+    # after a site whose configuration is refused.
     for index, (grid_id, config_json) in enumerate(zip(list_gridiv, list_config_jsons)):
         try:
             preflight_fn(config_json, checkpoint.grid_states[grid_id])
         except config_error as exc:
-            error = CheckpointExportError(str(exc))
             field = exc.field
             if field and field.startswith("sites["):
                 field = f"sites[{index}]" + field.partition("]")[2]
-            error.yaml_path = field
-            raise error from exc
+            faults.append((str(exc), field))
+    if faults:
+        raise CheckpointExportError(faults)
 
 
 def _iter_suews_rust_chunks(

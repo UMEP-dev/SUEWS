@@ -1356,6 +1356,58 @@ def test_native_fraction_refusal_preserves_message(sample_state, other_error):
     assert any("sum to 1.000100" in i.message for i in report.errors)
 
 
+@pytest.mark.parametrize("name", ["dz", "rho_cp", "k"])
+@pytest.mark.parametrize("live", [False, True])
+def test_dyohm_layer_error_keeps_saved_values(sample_state, tmp_path, name, live):
+    # The engine finds this fault after it has read the saved state.
+    data = _config({}, {})
+    data["model"]["physics"]["storage_heat"] = "dyohm"
+    for site in data["sites"]:
+        site["properties"]["lambda_c"] = 1.5
+    state = _state(sample_state, {}, BOTH)
+    field = COVER + "paved.thermal_layers." + name
+    if live:
+        sim = SUEWSSimulation.from_checkpoint(data, state)
+        sim.update_forcing(FORCING)
+        layers = sim.config.sites[1].properties.land_cover.paved.thermal_layers
+        getattr(layers, name).value[0] = 0.0
+        report = sim.check_readiness(
+            start_date="2012-01-02 01:05:00", end_date="2012-01-02 02:00:00"
+        )
+    else:
+        land_cover = data["sites"][1]["properties"]["land_cover"]
+        land_cover["paved"]["thermal_layers"][name]["value"][0] = 0.0
+        report = _forced_report(tmp_path, data, state)
+    _assert_export_block(report, 1)
+    assert _config_errors(report) == [("thermal_layers_positive", f"sites[1].{field}")]
+
+
+@pytest.mark.parametrize("bad_first", [False, True])
+def test_unfit_state_wins_over_a_refused_configuration(sample_state, bad_first):
+    # The native check of layers fails for one site, the configuration of the other.
+    changes = [{COVER + "paved.soil_depth": math.nan}, {}]
+    changes[1]["properties.vertical_layers.nlayer"] = 2
+    if not bad_first:
+        changes.reverse()
+    report = _report(_config(*changes), _state(sample_state, BOTH, BOTH))
+    _assert_upstream_block(report, "saved_state_values")
+    assert any(
+        i.rule_id == "restart_readiness" and "nlayer" in i.message
+        for i in report.errors
+    )
+
+
+def test_every_site_the_engine_refuses_is_reported(sample_state):
+    change = {COVER + "paved.sfr": 0.4301}
+    report = _report(_config(change, change), _state(sample_state, {}, BOTH))
+    _assert_export_block(report, 1)
+    messages = [i.message for i in report.errors if i.rule_id == "pydantic_model"]
+    assert len(messages) == 2
+    for number, message in enumerate(messages, start=1):
+        assert f"sites[gridiv={number}]" in message
+        assert "sum to 1.000100" in message
+
+
 def test_native_layer_check_waits_for_accepted_configuration(sample_state):
     data = _config({
         "properties.vertical_layers.nlayer": 2,

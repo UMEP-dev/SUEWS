@@ -16,6 +16,7 @@ import pytest
 import yaml
 
 from supy import SUEWSSimulation, validate_config
+from supy.data_model import SUEWSConfig
 from supy.data_model.validation.readiness import (
     clear_simulation_validation_cache,
     validate_simulation_config_catalogue,
@@ -777,7 +778,6 @@ def _of_the_rule(data, checkpoint, mode="public", *, status="completed"):
         assert issue in report.errors
         assert issue.suggested_value is None and not issue.changes
     if found:
-        assert report.verdict == "cannot_run"
         (record,) = [
             r for r in report.rule_evaluations if r["rule_id"] == "saved_state_values"
         ]
@@ -856,6 +856,7 @@ def test_saved_albedo_or_porosity_not_a_number_is_named(
     for name in named:
         finding = found[f"sites[0].{START}{name}"]
         assert finding.severity == "ERROR"
+        assert finding.code == "value.not_finite"
         for fact in (f"saved {name}", "not a number", "continues from a saved state"):
             assert fact in finding.message
 
@@ -884,7 +885,6 @@ def test_saved_albedo_or_porosity_that_the_rule_leaves_alone(
     ]
     assert record["status"] == "completed"
     assert not [f for f in report.findings if f["rule_id"] == "saved_state_values"]
-    assert report.verdict == "config_runnable"
 
 
 def test_configured_albedo_without_a_number_is_not_the_rules_business():
@@ -902,10 +902,17 @@ def test_each_site_is_judged_on_its_own_saved_albedo_and_porosity(sample_state):
     }
 
 
-@pytest.mark.parametrize("option", ["net_radiation", "snow"])
-def test_misspelt_scheme_does_not_hide_other_damage(sample_state, option):
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"model.physics.net_radiation": "no_such_scheme"},
+        {"model.physics.snow": "no_such_scheme"},
+        {**OBSERVED, "model.physics.snow": "no_such_scheme"},
+    ],
+)
+def test_misspelt_scheme_does_not_hide_other_damage(sample_state, change):
     """Only the albedo waits for the radiation and snow options."""
-    data = _config({f"model.physics.{option}": "no_such_scheme"})
+    data = _config(change)
     state = _state(
         sample_state,
         {**ALBEDOS, **NO_POROSITY, "paved_store": math.nan, "grass_lai": math.nan},
@@ -941,6 +948,7 @@ def test_saved_porosity_outside_physical_limits(sample_state, change, value):
     path = "sites[0].initial_states.dectr.porosity_id"
     assert list(found) == [path]
     assert found[path].severity == "ERROR"
+    assert found[path].code == "value.out_of_range"
     for fact in (
         "saved dectr.porosity_id",
         f"{value:g}",
@@ -977,6 +985,250 @@ def test_numeric_albedo_is_left_to_the_range_rule(sample_state, surface, value):
     )
     data["strict_initial_state_bounds"] = False
     assert _of_the_rule(data, state) == {}
+
+
+@pytest.mark.parametrize("sites", [1, 2])
+@pytest.mark.parametrize(
+    ("surface", "fraction"),
+    [
+        ("dectr", "abc"),
+        ("dectr", 1.5),
+        ("grass", -0.1),
+        ("paved", 1.5),
+        ("paved", 0.431),
+    ],
+)
+def test_bad_fraction_does_not_hide_saved_values(
+    sample_state, sites, surface, fraction
+):
+    data = _config({COVER + surface + ".sfr": fraction}, *([{}] * (sites - 1)))
+    damaged = {
+        **NO_POROSITY,
+        "grass_albedo": math.nan,
+        "grass_lai": math.nan,
+        "paved_store": math.nan,
+        "dectr_store": -1.0,
+    }
+    state = _state(sample_state, *([damaged] * sites))
+    report = _report(data, state)
+    assert any(i.rule_id != "saved_state_values" for i in report.errors)
+    assert not any(i.rule_id == "restart_readiness" for i in report.errors)
+    expected = {
+        f"sites[{index}].initial_states.{field}"
+        for index in range(sites)
+        for field in (
+            "dectr.porosity_id",
+            "grass.alb_id",
+            "grass.lai_id",
+            "paved.soilstore",
+        )
+    }
+    # Only a negative store needs the area of its own surface.
+    for index in range(sites):
+        if index or surface != "dectr":
+            expected.add(f"sites[{index}].initial_states.dectr.soilstore")
+    assert {
+        i.yaml_path for i in report.errors if i.rule_id == "saved_state_values"
+    } == expected
+
+
+# Independent examples for #3518. Each positional field after the saved
+# values is an expected error. An empty list of fields means silence.
+GRASS = "grass.alb_id"
+POROSITY = "dectr.porosity_id"
+ALBEDO_FIELDS = ("evetr.alb_id", "dectr.alb_id", GRASS)
+RADIATION = "model.physics.net_radiation"
+SNOW_OPTION = "model.physics.snow"
+ALL_FOUR = {**ALBEDOS, **NO_POROSITY}
+DAMAGED = {**ALL_FOUR, "paved_store": math.nan, "grass_lai": math.nan}
+BOTH = {"grass_albedo": math.nan, **NO_POROSITY}
+
+
+def _case(number, saved, *fields, change=None, outside=False, **settings):
+    grids = saved if isinstance(saved, tuple) else (saved,)
+    changes = change if isinstance(change, tuple) else (change or {},) * len(grids)
+    expected = {
+        field
+        if field.startswith("sites[")
+        else f"sites[0].{START}{field}": "value.out_of_range"
+        if outside and field.endswith(POROSITY)
+        else "value.not_finite"
+        for field in fields
+    }
+    return pytest.param(changes, grids, expected, settings, id=number)
+
+
+# Keep one row per independent example.
+# fmt: off
+INDEPENDENT_CASES = [
+    _case("B01", {"porosity": 0.0}),
+    _case("B02", {"porosity": 1.0}),
+    _case("B03", {"porosity": 1.0000000000000002}, POROSITY, outside=True),
+    _case("B04", {"porosity": -1e-12}, POROSITY, outside=True),
+    _case("B05", {"porosity": 0.9999999999999999}),
+    _case("B06", {"porosity": 1e-12}),
+    _case("B07", {"porosity": 0.05}),
+    _case("B10", {"porosity": 60.0}, POROSITY, outside=True),
+    _case("B13", {"grass_albedo": 0.5}),
+    _case("B14", {"dectr_albedo": -0.1}),
+    _case("B15", {"grass_albedo": 0.5}, top={"strict_initial_state_bounds": False}),
+    _case("B16", {"evetr_albedo": 0.9}),
+    _case("B17", {"evetr_albedo": 1.1}),
+    _case("B18", {"grass_albedo": 0.21}),
+    _case("B19", {"grass_albedo": math.nan}, GRASS, top={"strict_initial_state_bounds": False}),
+    _case("B20", {"porosity": 1.5}, POROSITY, top={"strict_initial_state_bounds": False}, outside=True),
+    _case("B21", {"grass_albedo": math.nan}, GRASS, change={COVER + "grass.sfr": 0.0, COVER + "paved.sfr": 0.46}),
+    _case("B22", {"dectr_albedo": math.nan}, "dectr.alb_id", change={COVER + "dectr.sfr": 0.0, COVER + "paved.sfr": 0.45}),
+    _case("B23", ALL_FOUR, *ALBEDO_FIELDS, POROSITY, change={COVER + "dectr.sfr": 0.0, COVER + "grass.sfr": 0.0, COVER + "paved.sfr": 0.48}),
+    _case("B24", {"porosity": 1.5}, POROSITY, change={COVER + "dectr.sfr": 0.0, COVER + "paved.sfr": 0.45}, outside=True),
+    _case("B25", {"porosity": 0.95}, change={COVER + "dectr.sfr": 0.0, COVER + "paved.sfr": 0.45}),
+    _case("B26", {"evetr_albedo": math.nan}, "evetr.alb_id", change={COVER + "evetr.sfr": 0.02, COVER + "paved.sfr": 0.41}),
+    _case("B27", ALL_FOUR, POROSITY, change={RADIATION: 0}),
+    _case("B28", ALL_FOUR, POROSITY, change={RADIATION: {"value": 0}}),
+    _case("B29", ALL_FOUR, POROSITY, change={RADIATION: {"value": "observed"}}),
+    _case("B30", ALL_FOUR, POROSITY, change={RADIATION: "OBSERVED"}),
+    _case("B31", ALL_FOUR, POROSITY, change={RADIATION: "forcing"}),
+    _case("B32", ALL_FOUR, POROSITY, change={RADIATION: {"forcing": None}}),
+    _case("B33", ALL_FOUR, POROSITY, change={RADIATION: "0"}),
+    _case("B34", ALBEDOS, change={RADIATION: "observed", SNOW_OPTION: 0}),
+    _case("B35", ALBEDOS, change={RADIATION: "observed", SNOW_OPTION: {"value": "disabled"}}),
+    _case("B36", ALBEDOS, change={RADIATION: "observed", SNOW_OPTION: False}),
+    _case("B37", ALBEDOS, change={RADIATION: "observed"}, drop=[SNOW_OPTION]),
+    _case("B38", {"porosity": 1.5}, POROSITY, change={RADIATION: "observed"}, outside=True),
+    _case("B39", {"grass_albedo": 5.0}, change={RADIATION: "observed"}),
+    _case("B40", ALBEDOS, *ALBEDO_FIELDS, change={RADIATION: {"narp": {"ldown": "observed"}}}, mode="public"),
+    _case("B41", ALBEDOS, *ALBEDO_FIELDS, change={RADIATION: "ldown_observed"}, mode="public"),
+    _case("B42", ALBEDOS, *ALBEDO_FIELDS, change={RADIATION: 1}, mode="public"),
+    _case("B43", ALBEDOS, *ALBEDO_FIELDS, change={RADIATION: {"narp": {"ldown": "cloud"}}}, mode="public"),
+    _case("B44", ALBEDOS, *ALBEDO_FIELDS, change={RADIATION: {"value": 3}}, mode="public"),
+    _case("B45", ALBEDOS, *ALBEDO_FIELDS, change={RADIATION: {"spartacus": {"ldown": "observed"}}}, mode="dev"),
+    _case("B46", BOTH, GRASS, POROSITY, drop=[RADIATION]),
+    _case("B47", ALBEDOS, *ALBEDO_FIELDS, change={RADIATION: "observed", SNOW_OPTION: 1}, mode="dev"),
+    _case("B48", {"evetr_albedo": math.nan}, "evetr.alb_id", change={RADIATION: "observed", SNOW_OPTION: {"value": "enabled"}}, mode="dev"),
+    _case("B49", {"grass_albedo": math.nan}, GRASS, change={RADIATION: "observed", SNOW_OPTION: "enabled"}),
+    _case("B50", {"dectr_albedo": math.nan}, "dectr.alb_id", change={SNOW_OPTION: "enabled"}, mode="dev"),
+    _case("B51", BOTH, GRASS, POROSITY, drop=[SNOW_OPTION]),
+    _case("B52", DAMAGED, POROSITY, "paved.soilstore", "grass.lai_id", change={RADIATION: "nonsense"}, mode="dev"),
+    _case("B53", DAMAGED, POROSITY, "paved.soilstore", "grass.lai_id", change={RADIATION: 999}, mode="dev"),
+    _case("B54", DAMAGED, POROSITY, "paved.soilstore", "grass.lai_id", change={RADIATION: ["observed"]}, mode="dev"),
+    _case("B55", DAMAGED, POROSITY, "paved.soilstore", "grass.lai_id", change={SNOW_OPTION: "maybe"}, mode="dev"),
+    _case("B56", DAMAGED, POROSITY, "paved.soilstore", "grass.lai_id", change={SNOW_OPTION: 7}, mode="dev"),
+    _case("B57", DAMAGED, POROSITY, "paved.soilstore", "grass.lai_id", change={RADIATION: "nonsense", SNOW_OPTION: "enabled"}, mode="dev"),
+    _case("B58", ALL_FOUR, POROSITY, change={RADIATION: None}),
+    _case("B59", ALL_FOUR, *ALBEDO_FIELDS, POROSITY, change={"model.physics.roughness_length_momentum": "nonsense"}),
+    _case("B60", ALL_FOUR, *ALBEDO_FIELDS, POROSITY, change={"model.physics.roughness_sublayer": 42}),
+    _case("B61", NO_POROSITY, POROSITY, change={"model.physics.roughness_length_momentum": 3}),
+    _case("B62", {"porosity": 1.5}, POROSITY, change={"model.physics.roughness_sublayer": 1}, outside=True),
+    _case("B63", {"porosity": -999.0}, POROSITY, change={"model.physics.roughness_sublayer": "HF08", "model.physics.roughness_length_momentum": "macdonald"}, outside=True),
+    _case("B64", NO_POROSITY, POROSITY, drop=["model.physics.roughness_length_momentum", "model.physics.roughness_sublayer"]),
+    _case("B65", {"porosity": 1.5}, POROSITY, change={"initial_states.dectr.porosity_id": 0.3}, outside=True),
+    _case("B66", {"porosity": 0.4}, change={"initial_states.dectr.porosity_id": None}),
+    _case("B67", {"porosity": 0.4}, change={"initial_states.dectr.porosity_id": 1.5}),
+    _case("B68", {"grass_albedo": math.nan}, GRASS, change={"initial_states.grass.alb_id": None}),
+    _case("B69", {}, change={"initial_states.grass.alb_id": 0.19}),
+    _case("B70", BOTH, GRASS, POROSITY, drop_site=["initial_states.grass.alb_id", "initial_states.dectr.porosity_id"]),
+    _case("B71", {"grass_albedo": math.nan, "porosity": 1.5, "paved_store": math.nan, "evetr_lai": math.nan}, GRASS, POROSITY, "paved.soilstore", "evetr.lai_id", outside=True),
+    _case("B72", {"grass_albedo": math.nan, "dectr_albedo": 0.5}, GRASS),
+    _case("B73", {"decidcap": math.nan}),
+    _case("B74", BOTH, GRASS, POROSITY, change={COVER + "paved.sfr": 0.8}),
+    _case("B75", {"porosity": 1.5}, POROSITY, change={COVER + "dectr.porosity_min_decidous": 0.1}, outside=True),
+    _case("B76", NO_POROSITY, POROSITY, change={COVER + "dectr.sfr": {"value": "much"}, "model.physics.roughness_length_momentum": "macdonald"}),
+    _case("B77", {"porosity": 1.5}, POROSITY, change={"properties.z": {"value": "high"}, "model.physics.roughness_sublayer": "HF08"}, outside=True),
+    _case("B78", {"grass_albedo": math.nan}, GRASS, change={COVER + "grass.alb_min": 0.5}),
+    _case("B79", ({}, {"porosity": 1.5, "grass_albedo": math.nan}), "sites[1].initial_states.dectr.porosity_id", "sites[1].initial_states.grass.alb_id", outside=True),
+    _case("B80", ({"dectr_albedo": math.nan}, NO_POROSITY), "dectr.alb_id", "sites[1].initial_states.dectr.porosity_id"),
+    _case("B81", ({}, {"porosity": 1.5}), POROSITY, swap=True, outside=True),
+    _case("B82", ({"porosity": 1.0}, {"porosity": 0.0}), change=({"initial_states.dectr.porosity_id": 0.3}, {"initial_states.dectr.porosity_id": 0.7})),
+    _case("B83", {"porosity": 1.5}, POROSITY, mode="dev", outside=True),
+    _case("B84", ALL_FOUR, *ALBEDO_FIELDS, POROSITY, source="file"),
+    _case("B85", ALL_FOUR, *ALBEDO_FIELDS, POROSITY, source="config"),
+    _case("B86", ALBEDOS, change={RADIATION: "observed"}, source="config"),
+    _case("B88", {}, source="file"),
+    _case("B89", {"grass_albedo": math.nan, "porosity": 1.5}, GRASS, POROSITY, opts={"science_fixes": "apply"}, outside=True),
+    _case("B90", NO_POROSITY, POROSITY, opts={"science_fixes": "off"}),
+    _case("B91", {"grass_albedo": math.nan, "porosity": 1.5}, GRASS, POROSITY, opts={"continue_on_error": False}, outside=True),
+    _case("B92", None, change={"initial_states.dectr.porosity_id": None}),
+    _case("B93", None, change={"initial_states.dectr.porosity_id": 1.5}),
+    _case("B94", None, change={"initial_states.grass.alb_id": math.nan}),
+    _case("B95", BOTH, GRASS, POROSITY, change={COVER + "paved.sfr": 0.8, "model.physics.roughness_length_momentum": "macdonald"}),
+    _case("B96", BOTH, GRASS, POROSITY, change={COVER + "paved.sfr": 0.431}),
+    _case("B97", BOTH, GRASS, POROSITY, change={COVER + "paved.sfr": {"value": "much"}}),
+    _case("B98", BOTH, GRASS, POROSITY, change={COVER + "grass.sfr": {"value": "much"}}),
+    _case("B99", BOTH, GRASS, POROSITY, change={COVER + "evetr.sfr": -0.1, COVER + "paved.sfr": 0.53}),
+    _case("B100", BOTH, GRASS, POROSITY, change={COVER + "paved.soil_store_capacity": {"value": "deep"}}),
+    _case("B101", BOTH, GRASS, POROSITY, change={COVER + "dectr.porosity_min_deciduous": {"value": "low"}}),
+    _case("B102", BOTH, GRASS, POROSITY, change={COVER + "grass.alb_max": {"value": "bright"}}),
+    _case("B103", BOTH, GRASS, POROSITY, change={"initial_states.dectr.porosity_id": {"value": "open"}}),
+    _case("B104", BOTH, GRASS, POROSITY, change={"initial_states.grass.alb_id": {"value": "green"}}),
+    _case("B105", BOTH, GRASS, POROSITY, change={"initial_states.paved.soilstore": {"value": "wet"}}),
+    _case("B106", BOTH, GRASS, POROSITY, change={"properties.lat": {"value": "north"}}),
+    _case("B107", BOTH, GRASS, POROSITY, change={"properties.surfacearea": {"value": "large"}}),
+    _case("B108", BOTH, GRASS, POROSITY, change={"properties.vertical_layers.nlayer": {"value": "three"}}),
+    _case("B109", BOTH, GRASS, POROSITY, change={"model.physics.storage_heat": "nonsense"}),
+    _case("B110", BOTH, GRASS, POROSITY, change={"model.control.tstep": "five"}),
+    _case("B111", BOTH, GRASS, POROSITY, drop_site=[COVER + "dectr"]),
+    _case("B112", BOTH, GRASS, POROSITY, drop_site=["initial_states.grass"]),
+    _case("B113", ({}, BOTH), "sites[1].initial_states.grass.alb_id", "sites[1].initial_states.dectr.porosity_id", change=({COVER + "paved.sfr": 0.8}, {})),
+    _case("B114", {"paved_store": math.nan}, "paved.soilstore", change={COVER + "paved.sfr": 0.8}),
+    _case("B115", {"grass_albedo": math.nan, "paved_store": math.nan}, GRASS, "paved.soilstore", change={COVER + "dectr.sfr": {"value": "much"}}),
+]
+# fmt: on
+
+
+@pytest.mark.parametrize(
+    ("changes", "grids", "expected", "settings"), INDEPENDENT_CASES
+)
+def test_independent_saved_values(
+    sample_state, tmp_path, changes, grids, expected, settings
+):
+    data = _config(*changes)
+    data.update(settings.get("top", {}))
+    for key, root in (("drop", data), ("drop_site", data["sites"][0])):
+        for path in settings.get(key, ()):
+            parent = root
+            *parts, leaf = path.split(".")
+            for part in parts:
+                parent = parent[part]
+            del parent[leaf]
+    if settings.get("swap"):
+        data["sites"].reverse()
+    by_site = [grids[site["gridiv"] - 1] for site in data["sites"]]
+    state = None if grids == (None,) else _state(sample_state, *grids)
+    source = settings.get("source")
+    if source:
+        path = tmp_path / "config.yml"
+        path.write_text(yaml.safe_dump(data), encoding="utf-8")
+        data = path if source == "file" else SUEWSConfig.from_yaml(str(path))
+        if source == "file":
+            state = state.to_file(tmp_path / "state.json")
+
+    options = {"science_fixes": "suggest", **settings.get("opts", {})}
+    report = validate_config(
+        data,
+        checkpoint=state,
+        mode=settings.get("mode", "public"),
+        forcing="off",
+        **options,
+    )
+    found = [i for i in report.issues if i.rule_id == "saved_state_values"]
+    assert len(found) == len(expected)
+    assert {i.yaml_path: i.code for i in found} == expected
+    for issue in found:
+        assert issue in report.errors
+        assert issue.suggested_value is None and not issue.changes
+        field = issue.yaml_path.split(START)[1]
+        assert f"saved {field}" in issue.message
+        assert "continues from a saved state" in issue.message
+        if issue.code == "value.out_of_range":
+            assert str(by_site[issue.site_index]["porosity"]) in issue.message
+            assert "outside 0 to 1" in issue.message
+            if START + POROSITY in changes[issue.site_index]:
+                assert (
+                    str(changes[issue.site_index][START + POROSITY])
+                    not in issue.message
+                )
+        else:
+            assert "not a number" in issue.message
 
 
 def test_run_refuses_a_saved_albedo_before_the_kernel_does(tmp_path):

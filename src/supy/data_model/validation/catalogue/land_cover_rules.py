@@ -800,15 +800,15 @@ _SAVED_LAND_FIELDS = ("soilstore", "lai_id", "alb_id", "porosity_id")
 def _saved_value_parts(_site, _view):
     """Only the saved albedo depends on the radiation and snow options."""
     yield (
-        "site",
-        (
-            *property_paths("land_cover.<land>.sfr"),
-            *field_paths(
-                "sites.*.initial_states.<land>.soilstore",
-                "sites.*.initial_states.<vegetated>.lai_id",
-            ),
+        "values",
+        field_paths(
+            "sites.*.initial_states.<land>.soilstore",
+            "sites.*.initial_states.<vegetated>.lai_id",
         ),
     )
+    # Only the lower bound on a soil store needs its own surface fraction.
+    for surface in NON_WATER_SURFACE_NAMES:
+        yield surface, property_paths(f"land_cover.{surface}.sfr")
     yield "albedo", field_paths("model.physics.{net_radiation,snow_use}")
 
 
@@ -901,7 +901,6 @@ def validate_saved_state_values(context) -> list[ValidationResult]:
     results: list[ValidationResult] = []
     view = context.view
     held_back = context.blocked_instances
-    albedo_used = _reads_saved_albedo(view)
     bounds = InitialStateDectr.model_fields["porosity_id"].metadata
     lower = next(item.ge for item in bounds if hasattr(item, "ge"))
     upper = next(item.le for item in bounds if hasattr(item, "le"))
@@ -925,7 +924,9 @@ def validate_saved_state_values(context) -> list[ValidationResult]:
     for site in view.sites:
         if not context.judges_saved(site):
             continue
-        judge_albedo = albedo_used and (site.index, "albedo") not in held_back
+        judge_albedo = (site.index, "albedo") not in held_back and _reads_saved_albedo(
+            view
+        )
         for surface in NON_WATER_SURFACE_NAMES:
             saved = site.initial_states[surface]
             store = saved["soilstore"]
@@ -937,7 +938,11 @@ def validate_saved_state_values(context) -> list[ValidationResult]:
                     "value.not_finite",
                     "is not a number (NaN)",
                 )
-            elif store < 0.0 and (site.surface_sfr(surface) or 0.0) > 0.0:
+            elif (
+                store < 0.0
+                and (site.index, surface) not in held_back
+                and (site.surface_sfr(surface) or 0.0) > 0.0
+            ):
                 refuse(
                     site,
                     surface,
@@ -966,7 +971,7 @@ def validate_saved_state_values(context) -> list[ValidationResult]:
                         surface,
                         field,
                         "value.out_of_range",
-                        f"is {value:g}, outside {lower:g} to {upper:g}",
+                        f"is {value}, outside {lower:g} to {upper:g}",
                     )
     return results
 

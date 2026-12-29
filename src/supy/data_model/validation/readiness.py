@@ -32,6 +32,7 @@ import numpy as np
 import pandas as pd
 from pydantic import BaseModel
 
+from ..core.field_errors import StructuredRuleError
 from .catalogue.rules_core import (
     ConfigVerdict,
     EvaluationReason,
@@ -269,10 +270,10 @@ def _check_checkpoint_tstep_json(ckpt: Any, expected_tstep: int | None) -> None:
             )
 
 
-def _run_native_checkpoint_preflight(config_obj: Any, ckpt: Any) -> None:
-    """Invoke the shared Rust checkpoint preflight when the compiled backend is available."""
+def _run_native_checkpoint_preflight(config_obj: Any, ckpt: Any) -> bool:
+    """Run native preflight if available and return whether export was blocked."""
     if config_obj is None:
-        return
+        return False
     from ..._run_rust import (  # noqa: PLC0415
         _check_rust_available,
         validate_checkpoint_preflight,
@@ -281,8 +282,16 @@ def _run_native_checkpoint_preflight(config_obj: Any, ckpt: Any) -> None:
     try:
         _check_rust_available()
     except Exception:
-        return
-    validate_checkpoint_preflight(config_obj, ckpt)
+        return False
+    try:
+        validate_checkpoint_preflight(config_obj, ckpt)
+    except StructuredRuleError as exc:
+        # Engine export checks fractions before decoding any grid. The
+        # catalogue reports these configuration errors under land_cover.
+        if all(finding.rule_id == "land_cover" for finding in exc.findings):
+            return True
+        raise
+    return False
 
 
 def _resolve_config_model_with_error(raw_data: Any) -> tuple[Any | None, str | None]:
@@ -352,7 +361,7 @@ def _check_checkpoint_compatibility(
         if config_obj is not None
         else _resolve_config_model_from_raw(cfg_data)
     )
-    duplicate_gridids_failed = False
+    preflight_blocked = False
     try:
         _validate_unique_site_gridids(resolved_config, cfg_data)
     except Exception as exc:
@@ -360,9 +369,9 @@ def _check_checkpoint_compatibility(
             return _restart_error_result(
                 "runtime.restart_invalid", str(exc), yaml_path="sites"
             )
-        duplicate_gridids_failed = True
+        preflight_blocked = True
 
-    if not duplicate_gridids_failed:
+    if not preflight_blocked:
         expected_grids = (
             [
                 int(getattr(site.gridiv, "value", site.gridiv))
@@ -396,12 +405,12 @@ def _check_checkpoint_compatibility(
             and expected_tstep is not None
         ):
             validate_checkpoint_continuity(ckpt, forcing_index[0], expected_tstep)
-        if not duplicate_gridids_failed:
-            _run_native_checkpoint_preflight(resolved_config, ckpt)
+        if not preflight_blocked:
+            preflight_blocked = _run_native_checkpoint_preflight(resolved_config, ckpt)
     except Exception as exc:
         return _restart_error_result("runtime.restart_invalid", str(exc))
 
-    if duplicate_gridids_failed:
+    if preflight_blocked:
         return [], RuleEvaluationRecord(
             rule_id="restart_readiness", status="blocked", reason="upstream_failed"
         )
@@ -442,10 +451,12 @@ def fitting_saved_states(
         saved = read_saved_states(checkpoint)
     except Exception:
         return {}
-    issues, record = _check_checkpoint_compatibility(
+    issues, _ = _check_checkpoint_compatibility(
         checkpoint, raw_data, tstep=tstep, config_obj=config_obj
     )
-    return saved if not issues and record.status == "completed" else {}
+    # Here duplicate grids are always reported as issues. If configuration
+    # export was blocked, the decoded values can still be judged by grid.
+    return {} if issues else saved
 
 
 def _saved_states_for_config(checkpoint: Any, config: Any) -> SavedStates | None:
@@ -834,12 +845,8 @@ def _check_config_engine_contract(
         else:
             config_obj.validate_for_engine()
     except Exception as exc:
-        from ..core.field_errors import StructuredRuleError
-
         findings = (
-            exc.findings
-            if isinstance(exc, StructuredRuleError)
-            else tuple(recorded)
+            exc.findings if isinstance(exc, StructuredRuleError) else tuple(recorded)
         )
         if findings:
             return [
@@ -1222,11 +1229,11 @@ def _check_sim_restart(
             )
         )
 
-    gridids_valid = True
+    preflight_blocked = False
     try:
         _validate_unique_site_gridids(config_obj)
     except Exception as exc:
-        gridids_valid = False
+        preflight_blocked = True
         if not duplicate_gridiv_reported:
             restart_issues.append(
                 _make_restart_issue(
@@ -1251,8 +1258,10 @@ def _check_sim_restart(
             _check_checkpoint_tstep_json(checkpoint, tstep_int)
             if df_forcing_slice is not None:
                 sim._validate_continuation_forcing(df_forcing_slice)
-            if gridids_valid:
-                _run_native_checkpoint_preflight(config_obj, checkpoint)
+            if not preflight_blocked:
+                preflight_blocked = _run_native_checkpoint_preflight(
+                    config_obj, checkpoint
+                )
         except Exception as exc:
             restart_issues.append(
                 _make_restart_issue(
@@ -1271,7 +1280,7 @@ def _check_sim_restart(
             )
         )
 
-    if not gridids_valid and checkpoint is not None and not restart_issues:
+    if preflight_blocked and checkpoint is not None and not restart_issues:
         return (
             restart_issues,
             RuleEvaluationRecord(
@@ -1499,12 +1508,8 @@ def assess_simulation_readiness(
     try:
         config_obj.validate_for_engine()
     except Exception as exc:
-        from ..core.field_errors import StructuredRuleError
-
         findings = (
-            exc.findings
-            if isinstance(exc, StructuredRuleError)
-            else tuple(recorded_rt)
+            exc.findings if isinstance(exc, StructuredRuleError) else tuple(recorded_rt)
         )
         if findings:
             runtime_issues.extend(

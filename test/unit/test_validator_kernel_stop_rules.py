@@ -1393,10 +1393,10 @@ _MACDONALD_CASES = _params(
         "no-buildings-or-trees",
         {_MOMENTUM: "macdonald", **_cover(paved=0.86, water=0.14)},
     ),
+    # A fraction that is not given is reported by surface_inputs_present.
     Case(
         "null-building-fraction",
         {_MOMENTUM: "macdonald", **_cover(bldgs=None)},
-        status="blocked",
     ),
 )
 
@@ -1519,7 +1519,6 @@ _TREE_FRONT_CASES = _params(
             f"{_LAND}dectr.sfr.value": None,
             f"{_LAND}grass.sfr.value": 0.05,
         },
-        status="blocked",
     ),
     Case(
         "fixed-with-excessive-values",
@@ -1579,12 +1578,12 @@ _CANOPY_CASES = _params(
         },
         (_RSL,),
     ),
-    # Unsettled in the text of #2901; the check does what the model reads.
+    # A fraction that is not given is reported by surface_inputs_present.
     Case(
         "null-building-fraction",
         {_RSL: "hf08", **_cover(paved=0.5, bldgs=None, grass=0.5)},
-        status="blocked",
     ),
+    # Unsettled in the text of #2901; the check does what the model reads.
     Case(
         "null-paved-fraction",
         {_RSL: "hf08", **_cover(paved=None, grass=0.5)},

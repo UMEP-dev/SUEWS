@@ -907,13 +907,13 @@ def _bioco2_read_when(*alternatives: str) -> dict:
 _ENHANCED_BIOCO2 = ("alpha_enh_bioco2", "beta_enh_bioco2")
 
 
-def _enhanced_bioco2_fallback(*absent_before: str, surface: str) -> dict:
-    """Per-child entries for the enhanced pair on a non-evergreen surface."""
+def _enhanced_bioco2_read(*absent_before: str, surface: str) -> dict[str, dict]:
+    """Read conditions of the enhanced pair on a non-evergreen surface, by field."""
     condition = read_when([
         *(is_in(land_cover_sfr(s), 0.0) for s in absent_before),
         gt(land_cover_sfr(surface), 0.0),
     ])
-    return {"read_when_fields": dict.fromkeys(_ENHANCED_BIOCO2, condition)}
+    return dict.fromkeys(_ENHANCED_BIOCO2, condition)
 
 
 def _bioco2_extra(unit: str, display_name: str, *alternatives: str) -> dict:
@@ -2079,6 +2079,22 @@ _BUILDING_SOIL_READ = (
 )
 
 
+def _emissivity_read(*, buildings_too: bool = False) -> dict[str, Any]:
+    """Where the model reads the emissivity of a surface.
+
+    NARP and SPARTACUS read it, and so does the snow scheme, which calls NARP
+    under observed net radiation too. With *buildings_too* also BEERS, which
+    runs at every site with buildings.
+    """
+    conditions = [
+        not_in(NET_RADIATION, "observed"),
+        is_in(SNOW_USE, "enabled"),
+    ]
+    if buildings_too:
+        conditions.append(gt(land_cover_sfr("bldgs"), 0.0))
+    return read_when(*conditions)
+
+
 class LandCover(DataModelBase):
     """Surface properties for the seven SUEWS land cover types.
 
@@ -2096,6 +2112,7 @@ class LandCover(DataModelBase):
         description="Properties for paved surfaces like roads and pavements",
         json_schema_extra={
             "read_when_fields": {
+                "emis": _emissivity_read(buildings_too=True),
                 "ohm_threshold_wet_dry": never(),
                 "irrigation_fraction": never(),  # only vegetation is irrigated
             },
@@ -2106,6 +2123,7 @@ class LandCover(DataModelBase):
         description="Properties for building surfaces including roofs and walls",
         json_schema_extra={
             "read_when_fields": {
+                "emis": _emissivity_read(buildings_too=True),
                 "ohm_threshold_wet_dry": never(),
                 "irrigation_fraction": never(),
                 # Under DyOHM with STEBBS (7) STEBBS supplies the building
@@ -2134,27 +2152,44 @@ class LandCover(DataModelBase):
     evetr: EvetrProperties = Field(
         default_factory=EvetrProperties,
         description="Properties for evergreen trees and vegetation",
+        json_schema_extra={"read_when_fields": {"emis": _emissivity_read()}},
     )
     dectr: DectrProperties = Field(
         default_factory=DectrProperties,
         description="Properties for deciduous trees and vegetation",
-        json_schema_extra=_enhanced_bioco2_fallback("evetr", surface="dectr"),
+        json_schema_extra={
+            "read_when_fields": {
+                "emis": _emissivity_read(),
+                **_enhanced_bioco2_read("evetr", surface="dectr"),
+            }
+        },
     )
     grass: GrassProperties = Field(
         default_factory=GrassProperties,
         description="Properties for grass surfaces",
-        json_schema_extra=_enhanced_bioco2_fallback("evetr", "dectr", surface="grass"),
+        json_schema_extra={
+            "read_when_fields": {
+                "emis": _emissivity_read(),
+                **_enhanced_bioco2_read("evetr", "dectr", surface="grass"),
+            }
+        },
     )
     bsoil: BsoilProperties = Field(
         default_factory=BsoilProperties,
         description="Properties for bare soil surfaces",
-        json_schema_extra={"read_when_fields": {"irrigation_fraction": never()}},
+        json_schema_extra={
+            "read_when_fields": {
+                "emis": _emissivity_read(),
+                "irrigation_fraction": never(),
+            }
+        },
     )
     water: WaterProperties = Field(
         default_factory=WaterProperties,
         description="Properties for water surfaces like lakes and ponds",
         json_schema_extra={
             "read_when_fields": {
+                "emis": _emissivity_read(),
                 "ohm_threshold_wet_dry": never(),
                 "irrigation_fraction": never(),
                 "snowpack_limit": never(),

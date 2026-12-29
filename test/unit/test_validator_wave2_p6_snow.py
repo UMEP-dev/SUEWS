@@ -33,11 +33,12 @@ def document():
             {
                 "gridiv": "007",
                 "properties": {
+                    "land_cover": {"paved": {"sfr": 1.0}},
                     "snow": {
                         "temperature_rain_snow_threshold": "2",
                         "snow_density_min": 100,
                         "snow_density_max": 400,
-                    }
+                    },
                 },
             }
         ],
@@ -118,7 +119,7 @@ def test_null_snow_and_water_only_profile(document):
     props["snow"] = {"snow_profile_24hr": None}
     props["land_cover"] = {key: {"sfr": "0"} for key in NON_WATER_SURFACES}
     assert not _run(document)[0][BLOCK]
-    props["land_cover"]["grass"] = {}
+    props["land_cover"]["grass"] = {"sfr": "0.1"}
     assert _run(document)[0][BLOCK]
 
 
@@ -145,7 +146,7 @@ def test_capacity_omitted_max(document, value):
     [
         ({}, False),
         (None, False),
-        ({"snowpack_limit": None}, True),
+        ({"snowpack_limit": None}, False),
         ({"sfr": None, "snowpack_limit": None}, False),
         ({"sfr": "0", "snowpack_limit": None}, False),
         ({"sfr": "0.1", "snowpack_limit": {"value": None}}, True),

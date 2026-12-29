@@ -64,7 +64,7 @@ def _site_label(site) -> str:
 
 
 def _surface(site, name: str) -> Mapping[str, Any] | None:
-    # Omitted and ``{}`` surfaces are model-default surfaces (sfr = 1/7).
+    # An omitted surface reads as ``{}``, one without any value.
     return site.model_surface(name)
 
 

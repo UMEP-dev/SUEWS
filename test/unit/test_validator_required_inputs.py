@@ -11,11 +11,15 @@ import pytest
 
 from supy import validate_config
 from supy.data_model.core.config import SUEWSConfig
+from supy.data_model.core.site import LandCover
 from supy.data_model.validation.catalogue.required_input_rules import (
     REQUIRED_INPUT_RULES,
 )
 from supy.data_model.validation.model_judge import judge_model
-from supy.data_model.validation.required_fields import CONDUCTANCE_REQUIRED
+from supy.data_model.validation.required_fields import (
+    CONDUCTANCE_REQUIRED,
+    LAND_COVER_SURFACES,
+)
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
 
@@ -459,6 +463,75 @@ def test_a_surface_with_an_area_needs_its_soil(surface):
     assert reported == (set(removed) if active["value"] else set())
 
 
+SURFACES = ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water")
+WITHOUT_LEAVES = ("paved", "bldgs", "bsoil", "water")
+
+
+def _covered_by(shares):
+    """Return the edits that give the site these area fractions, and 0 elsewhere."""
+    return {
+        f"{SITE}.land_cover.{surface}.sfr": shares.get(surface, 0.0)
+        for surface in SURFACES
+    }
+
+
+@pytest.mark.parametrize("written", [..., None, {"value": None}])
+@pytest.mark.parametrize("surface", SURFACES)
+def test_the_fraction_of_every_surface_is_asked_for(surface, written):
+    """An absent surface says 0: no fraction is assumed for one that is left out."""
+    path = f"{SITE}.land_cover.{surface}.sfr"
+    data = sample_with({path: written})
+    assert ("surface_inputs_present", path) in _errors(data)
+    # The sum is not judged as well: it would blame the fractions that are given.
+    assert not [rule for rule, _ in _errors(data) if rule == "land_cover"]
+    with pytest.raises(ValueError, match=f"land_cover.{surface}.sfr"):
+        SUEWSConfig.from_dict(data)
+
+
+@pytest.mark.parametrize("written", [..., None])
+@pytest.mark.parametrize(
+    ("surface", "field"),
+    [
+        *((surface, "emis") for surface in SURFACES),
+        *((surface, "alb") for surface in WITHOUT_LEAVES),
+        ("water", "state_limit"),
+    ],
+)
+def test_a_surface_with_an_area_needs_what_describes_it(surface, field, written):
+    path = f"{SITE}.land_cover.{surface}.{field}"
+    half = {surface: 0.5, "grass" if surface != "grass" else "paved": 0.5}
+    data = sample_with({**_covered_by(half), path: written})
+    assert ("surface_inputs_present", path) in _errors(data)
+    with pytest.raises(ValueError, match=f"land_cover.{surface}.{field}"):
+        SUEWSConfig.from_dict(data)
+
+    # The same gap is no fault where the surface has no area.
+    elsewhere = _covered_by({"grass" if surface != "grass" else "paved": 1.0})
+    asked = {place for _, place in _errors(sample_with({**elsewhere, path: ...}))}
+    assert path not in asked
+
+
+@pytest.mark.parametrize("field", ["emis", "alb"])
+def test_the_ground_between_buildings_is_taken_to_be_paved(field):
+    """The model reads these values of ``paved`` wherever there are buildings."""
+    path = f"{SITE}.land_cover.paved.{field}"
+    data = sample_with({**_covered_by({"bldgs": 0.4, "grass": 0.6}), path: ...})
+    assert ("surface_inputs_present", path) in _errors(data)
+
+
+def test_a_missing_value_stays_missing_through_the_state_table():
+    """The table holds NaN for it, and reading it back finds no number either."""
+    before = LandCover()
+    assert before.paved.sfr is before.paved.emis is before.water.state_limit is None
+    state = before.to_df_state(1)
+    # The table of a whole site has each column once, that of a block may not.
+    state = state.loc[:, ~state.columns.duplicated()]
+    for column in (("sfr_surf", "(0,)"), ("emis", "(0,)"), ("statelimit_surf", "(6,)")):
+        assert state[column].isna().all(), column
+    after = type(before).from_df_state(state, 1)
+    assert after.paved.sfr is after.paved.emis is after.water.state_limit is None
+
+
 @pytest.mark.parametrize("name", COUNTER_EXAMPLES)
 def test_examples_written_from_the_issue(name):
     edits, expected = COUNTER_EXAMPLES[name]
@@ -501,9 +574,7 @@ def test_a_reference_alone_is_not_a_coefficient_set_to_null(block):
 def test_a_file_without_land_cover_loads_but_does_not_run():
     data = {"sites": [{"properties": BARE_SITE}]}
     assert _errors(data)
-    with pytest.raises(
-        ValueError, match=r"land_cover\.paved\.soil_depth needs a number"
-    ):
+    with pytest.raises(ValueError, match="land_cover.paved.sfr needs a number"):
         SUEWSConfig.from_dict(data).validate_for_engine()
 
 
@@ -520,6 +591,9 @@ def test_each_site_is_judged_for_itself():
 
 def test_a_model_built_in_python_is_judged_at_the_handoff():
     config = SUEWSConfig(sites=[{"properties": BARE_SITE}])
+    land_cover = config.sites[0].properties.land_cover
+    for name in LAND_COVER_SURFACES:
+        getattr(land_cover, name).sfr = {"paved": 0.4, "grass": 0.6}.get(name, 0.0)
     assert {f.rule_id for f in judge_model(config, REQUIRED_INPUT_RULES)} >= {
         "surface_inputs_present",
         "conductance_parameters_present",
@@ -530,6 +604,7 @@ def test_a_model_built_in_python_is_judged_at_the_handoff():
     ):
         config.validate_for_engine()
     # A state export asks only for the blocks that the input declares.
+    config = SUEWSConfig(sites=[{"properties": BARE_SITE}])
     config.validate_for_engine(require_land_cover=False)
 
 

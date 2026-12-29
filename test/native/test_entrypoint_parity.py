@@ -1061,8 +1061,7 @@ class TestFiveWayEntryPointPositiveParity:
         # (lawfully optional under modelled soil moisture soil_moisture=0)
         sparse = copy.deepcopy(sample_dict)
         paved = sparse["sites"][0]["properties"]["land_cover"]["paved"]
-        del paved["emis"]
-        del paved["alb"]
+        del paved["wet_threshold"]
         paved.pop("soil_field_capacity", None)
         del sparse["sites"][0]["properties"]["lumps"]
         yaml_path = _write_yaml(tmp_path / "sparse_defaults.yml", sparse)
@@ -1083,11 +1082,8 @@ class TestFiveWayEntryPointPositiveParity:
         assert is_valid, f"validate_single_file rejected sparse defaults: {errors}"
         ref_engine = _normalise_engine_dict(config_to_engine_yaml(cfg_yaml))
         assert _get_yaml_path(
-            ref_engine, "sites[0].properties.land_cover.paved.emis"
-        ) == pytest.approx(0.95)
-        assert _get_yaml_path(
-            ref_engine, "sites[0].properties.land_cover.paved.alb"
-        ) == pytest.approx(0.1)
+            ref_engine, "sites[0].properties.land_cover.paved.wet_threshold"
+        ) == pytest.approx(0.5)
         assert (
             _get_yaml_path(
                 ref_engine, "sites[0].properties.land_cover.paved.soil_field_capacity"
@@ -1429,41 +1425,32 @@ class TestFiveWayEntryPointNegativeParity:
     ):
         """``from_dict(sample minus land_cover)`` cannot slip into the Rust bridge.
 
-        With ``roughness_sublayer=2`` (sample default), ``rsl_building_frontal_area``
-        rejects the missing ``land_cover`` at parse time. With
-        ``roughness_sublayer=0``, omitting ``land_cover`` bypasses
-        ``_yaml_raw``-gated checks at parse time (so sparse metadata fixtures
-        still load), while Pydantic default factories materialise all 7
-        surfaces with ``sfr = 1/7`` and ``None`` required fields. Execution
-        boundaries must reject that sparse config before Rust runs.
+        A file may leave the block out and still load, so that sparse metadata
+        fixtures can be completed later. The seven surfaces then have no
+        fraction, and none is assumed. Execution boundaries must reject that
+        sparse config before Rust runs.
         """
-        # ARRANGE 1: default roughness_sublayer=2 is already rejected at from_dict
+        # ARRANGE: loading accepts the gap...
         df_short = short_sample_forcing(SHORT_RUN_STEPS)
-        no_lc_rsl2 = copy.deepcopy(compact_valid_dict)
-        del no_lc_rsl2["sites"][0]["properties"]["land_cover"]
-        with pytest.raises(ValueError, match=r"faibldg|bldgh"):
-            SUEWSConfig.from_dict(copy.deepcopy(no_lc_rsl2))
-
-        # ARRANGE 2: roughness_sublayer=0 with default initial_states bypasses
-        # _yaml_raw site checks at parse time...
-        no_lc = copy.deepcopy(no_lc_rsl2)
-        no_lc["model"]["physics"]["roughness_sublayer"] = {"value": "most"}
+        no_lc = copy.deepcopy(compact_valid_dict)
+        del no_lc["sites"][0]["properties"]["land_cover"]
         no_lc["sites"][0].pop("initial_states", None)
+        missing = r"land_cover\.paved\.sfr needs a number"
         yaml_path = _write_yaml(tmp_path / "no_land_cover.yml", no_lc)
 
         sparse_cfg = SUEWSConfig.from_dict(copy.deepcopy(no_lc))
         # ...but every engine execution/export handoff rejects it immediately.
-        with pytest.raises(ValueError, match="bldgh"):
+        with pytest.raises(ValueError, match=missing):
             config_to_engine_yaml(sparse_cfg)
-        with pytest.raises(ValueError, match="bldgh"):
+        with pytest.raises(ValueError, match=missing):
             _grid_config_jsons(sparse_cfg)
-        with pytest.raises(ValueError, match="bldgh"):
+        with pytest.raises(ValueError, match=missing):
             SUEWSSimulation().update_config(sparse_cfg, auto_load_forcing=False)
 
         # Even if loaded via sparse YAML path for incremental patching, run() blocks it.
         sim = SUEWSSimulation().update_config(str(yaml_path), auto_load_forcing=False)
         sim.update_forcing(df_short)
-        with pytest.raises(ValueError, match="bldgh"):
+        with pytest.raises(ValueError, match=missing):
             sim.run(end_date=df_short.index[-1])
 
 

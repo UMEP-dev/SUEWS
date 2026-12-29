@@ -818,7 +818,6 @@ def validate_rsl_building_frontal_area(context) -> list[ValidationResult]:
     results: list[ValidationResult] = []
     for site in view.sites:
         path = f"sites[{site.index}].properties.land_cover.bldgs.faibldg"
-        # Omitted and ``{}`` bldgs are model-default surfaces (sfr = 1/7).
         bldgs = site.model_surface("bldgs")
         if bldgs is None or not context.needs(path, apart_from=_FRONTAL_AREA_INDEX):
             continue

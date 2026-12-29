@@ -23,7 +23,7 @@ import warnings
 # between releases bumps the dev counter instead of consuming a new
 # CalVer label. The 2026.5 cycle (dev1..dev14) was collapsed to the
 # plain `2026.5` label in the 2026.6.5 release PR.
-CURRENT_SCHEMA_VERSION = "2026.6.dev34"
+CURRENT_SCHEMA_VERSION = "2026.6.dev35"
 
 # Schema version history and descriptions.
 #
@@ -470,6 +470,15 @@ SCHEMA_VERSIONS: dict[str, str] = {
         "(#2933), where the layers carry the building's water: EHC storage "
         "heat with SPARTACUS radiation and snow off. No field changes. The "
         "2026.6.dev33 -> 2026.6.dev34 migration changes no value."
+    ),
+    "2026.6.dev35": (
+        "The values that describe a land cover have no default: sfr of all "
+        "seven surfaces, emis, alb of paved, bldgs, bsoil and water, and "
+        "state_limit of water. Before, a file that left them out ran with "
+        "1/7, 0.95, 0.1 and 10 mm. The sfr is needed in every run, the others "
+        "where the run uses them; without one, validation, loading and a run "
+        "stop and name it. No field changes. The 2026.6.dev34 -> 2026.6.dev35 "
+        "migration changes no value and fills in none."
     ),
 }
 

@@ -2697,9 +2697,7 @@ class SUEWSConfig(DataModelBase):
         has_issues = False
 
         # Get surface fraction value
-        sfr_value = 0
-        if hasattr(surface, "sfr") and surface.sfr is not None:
-            sfr_value = getattr(surface.sfr, "value", surface.sfr)
+        sfr_value = _unwrap_value(getattr(surface, "sfr", None)) or 0
 
         # Only validate if surface fraction > 0
         if sfr_value > 0:
@@ -3303,17 +3301,28 @@ class SUEWSConfig(DataModelBase):
                 fractions[surface_type] = 0.0
         return fractions
 
+    @staticmethod
+    def _lacks_a_land_cover_fraction(land_cover: Any) -> bool:
+        """Return whether one of the seven surfaces has no fraction."""
+        return any(
+            _unwrap_value(getattr(getattr(land_cover, name, None), "sfr", None)) is None
+            for name, _ in _LAND_COVER_SURFACE_TYPES
+        )
+
     def validate_land_cover_fractions(self) -> None:
         """Raise ``ValueError`` unless the surface fractions of each site sum to 1.0.
 
         The limit is ``LAND_COVER_SUM_PASS_TOL``, room for computer rounding only.
-        The configuration is not changed.
+        A site that lacks a fraction has no sum to judge: a run refuses it for
+        the missing fraction. The configuration is not changed.
         """
         findings: list[RuleFinding] = []
         for idx, site in enumerate(getattr(self, "sites", None) or []):
             props = getattr(site, "properties", None)
             land_cover = getattr(props, "land_cover", None) if props is not None else None
             if land_cover is None:
+                continue
+            if self._lacks_a_land_cover_fraction(land_cover):
                 continue
             fractions = self._extract_land_cover_fractions(land_cover)
             sum_check = check_land_cover_fraction_sum(fractions)
@@ -4019,9 +4028,7 @@ class SUEWSConfig(DataModelBase):
                 surface = getattr(land_cover, surface_type)
                 if surface:
                     # Get surface fraction
-                    sfr_value = 0
-                    if hasattr(surface, "sfr") and surface.sfr is not None:
-                        sfr_value = getattr(surface.sfr, "value", surface.sfr)
+                    sfr_value = _unwrap_value(getattr(surface, "sfr", None)) or 0
 
                     if sfr_value > 0:
                         path = (
@@ -4089,6 +4096,8 @@ class SUEWSConfig(DataModelBase):
                                 has_issues = True
 
         # Check land cover fractions sum to 1.0 via shared kernel.
+        if self._lacks_a_land_cover_fraction(land_cover):
+            return
         fractions = self._extract_land_cover_fractions(land_cover)
         sum_check = check_land_cover_fraction_sum(fractions)
         if sum_check.band != "pass" and sum_check.violation is not None:

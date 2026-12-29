@@ -347,27 +347,6 @@ LEFT_OUT = [
         0.0,
     ),
     (
-        "veg_albedo",
-        (site.GrassProperties, f"{_COVER}.grass", "sfr"),
-        {"sites[0].initial_states.grass.alb_id": None},
-        0.0,
-    ),
-    (
-        "soil_depth_capacity",
-        (site.GrassProperties, f"{_COVER}.grass", "sfr"),
-        {f"{_COVER}.grass.soil_depth": 0.0},
-        0.0,
-    ),
-    (
-        "option_dependencies",
-        (surface.BldgsProperties, f"{_COVER}.bldgs", "sfr"),
-        {
-            "model.physics.net_radiation": {"spartacus": {"ldown": "air"}},
-            "model.physics.storage_heat": "ohm",
-        },
-        0.0,
-    ),
-    (
         "dyohm_storage_inputs",
         (site.SiteProperties, _SITE, "lambda_c"),
         {"model.physics.storage_heat": "dyohm"},
@@ -485,8 +464,8 @@ def _with_text_for_a_reference(value):
 #: and the rule that reports it. None: the data model alone does.
 BAD = [
     (f"{_COVER}.paved", "bad", {}, "land_cover"),
-    (f"{_COVER}.paved.alb", None, {}, "land_cover"),
-    (f"{_COVER}.paved.emis", {"ref": {"desc": "survey"}}, {}, "land_cover"),
+    (f"{_COVER}.paved.alb", None, {}, "surface_inputs_present"),
+    (f"{_COVER}.paved.emis", {"ref": {"desc": "survey"}}, {}, None),
     (f"{_DECTR}.alb_min", None, {}, "land_cover"),
     (f"{_COVER}.grass.lai.lai_max", None, {}, "surface_inputs_present"),
     (f"{_COVER}.paved.waterdist.to_bldgs", None, {}, "water_distribution_routing"),

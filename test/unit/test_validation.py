@@ -3805,7 +3805,7 @@ class TestSparseYmlCriticalMissing:
             config = SUEWSConfig.from_yaml(str(sample_path))
         assert config._check_critical_null_site_params() == []
 
-    def test_partial_land_cover_still_checks_omitted_active_defaults(self, tmp_path):
+    def test_partial_land_cover_asks_for_the_omitted_surfaces(self, tmp_path):
         """Omitted surfaces in an explicit land_cover block must not bypass checks."""
         config_yaml = """
 name: partial_land_cover
@@ -3881,10 +3881,10 @@ sites:
             SUEWSConfig.from_yaml(str(config_path))
 
         message = str(exc_info.value)
-        assert "conductance needs numbers for g_max" in message
-        assert "land_cover.dectr.lai needs numbers for lai_max" in message
-        assert "land_cover.evetr.lai needs numbers for lai_max" in message
-        assert "land_cover.grass.lai needs numbers for lai_max" in message
+        for surface in ("evetr", "dectr", "grass", "bsoil", "water"):
+            assert f"land_cover.{surface}.sfr needs a number in every run" in message
+        for surface in ("paved", "bldgs"):
+            assert f"land_cover.{surface}.emis needs a number" in message
 
     def test_fai_simple_scheme_allows_missing_explicit_fai(self, tmp_path):
         """FAI should not be required when the simple scheme derives it."""
@@ -3946,6 +3946,7 @@ sites:
           saturated_hydraulic_conductivity: {value: 0.0005}
           state_limit: {value: 0.48}
           alb: {value: 0.08}
+          emis: {value: 0.95}
         bldgs:
           sfr: {value: 0.5}
           soil_depth: {value: 350.0}
@@ -3953,6 +3954,7 @@ sites:
           saturated_hydraulic_conductivity: {value: 0.0005}
           state_limit: {value: 0.25}
           alb: {value: 0.15}
+          emis: {value: 0.95}
           bldgh: {value: 3.5}
         dectr:
           sfr: {value: 0.0}
@@ -4054,6 +4056,7 @@ sites:
           sfr: {value: 0.0}
         grass:
           sfr: {value: 1.0}
+          emis: {value: 0.95}
           soil_depth: {value: 350.0}
           soil_store_capacity: {value: 150.0}
           saturated_hydraulic_conductivity: {value: 0.0005}

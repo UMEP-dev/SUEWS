@@ -356,10 +356,6 @@ def read_list(container: Mapping, key: str, kind: Kind | None = None) -> FieldRe
     return FieldRead("value", numbers, raw)
 
 
-# ``sfr`` default of every land-cover surface model (``core/surface.py``).
-MODEL_DEFAULT_SFR = 1.0 / 7.0
-
-
 def model_number(value: Any, *, allow_bool: bool = False) -> Any:
     """Coerce finite numbers and preserve invalid inputs for kernel diagnostics."""
     number = as_float(value, allow_bool=allow_bool)
@@ -367,8 +363,8 @@ def model_number(value: Any, *, allow_bool: bool = False) -> Any:
 
 
 def surface_fraction(props: Mapping[str, Any]) -> float | None:
-    """Apply the model's equal-area default only to an omitted fraction."""
-    return read_field(props, "sfr", default=MODEL_DEFAULT_SFR).or_none()
+    """Return the area fraction, or ``None`` where it is left out or unusable."""
+    return read_field(props, "sfr").or_none()
 
 
 def model_land_cover_fractions(
@@ -384,8 +380,6 @@ def model_land_cover_fractions(
         if model_mapping(props) is None:
             fraction = FieldRead("null" if props is None else "malformed", raw=props)
             props = _EMPTY_MAPPING
-        elif "sfr" not in props:
-            fraction = FieldRead("value", MODEL_DEFAULT_SFR)
         else:
             fraction = read_field(props, "sfr")
         out.append((name, fraction, props))
@@ -798,8 +792,8 @@ class SiteView:
 
         An omitted surface (or an omitted or empty ``land_cover``) and an empty
         ``{}`` surface are both built by ``LandCover`` from the surface's field
-        defaults, including ``sfr = 1/7``, so both read as ``{}``; explicit
-        ``null`` stays ``None``. Read fields with :meth:`surface_field`.
+        defaults, so both read as ``{}``; explicit ``null`` stays ``None``.
+        ``sfr`` has no default. Read fields with :meth:`surface_field`.
         """
         return read_section(
             self.raw, "properties", "land_cover", surface_name

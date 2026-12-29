@@ -595,9 +595,8 @@ surface can hardly lose heat to the air and becomes far too hot.
 
 - Any building fraction above zero is accepted: the paper gives no lower
   limit. Trees do not count as buildings.
-- An omitted ``bldgs`` or ``bldgs.sfr`` takes the model default, which is
-  above zero. A null, negative or non-numeric fraction is left to its own
-  checks.
+- A fraction that is left out, null, negative or non-numeric is left to its
+  own checks.
 
 .. container:: rulebook-refs
 

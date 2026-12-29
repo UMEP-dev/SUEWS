@@ -235,7 +235,7 @@ def test_profile_empty_dict_uniform_authored_and_in_place_edit(tmp_path: Path) -
 def test_update_config_wholesale_same_length_site_replacement_preserves_authorship() -> None:
     """Replacing sites or a facet list with a same-length list preserves authored defaults and nulls."""
     raw = _load_sample_dict()
-    raw["sites"][0]["properties"]["land_cover"]["bldgs"].pop("alb", None)
+    raw["sites"][0]["properties"]["land_cover"]["bldgs"].pop("wet_threshold", None)
     evetr_orig_wd = raw["sites"][0]["properties"]["land_cover"]["evetr"].get(
         "waterdist", {}
     )
@@ -249,9 +249,9 @@ def test_update_config_wholesale_same_length_site_replacement_preserves_authorsh
     sim = SUEWSSimulation(deepcopy(raw))
 
     new_site = deepcopy(raw["sites"][0])
-    # 0.1 is the inherited SurfaceProperties.alb default (not 0.12) so this
+    # 0.5 is the inherited SurfaceProperties.wet_threshold default, so this
     # strictly requires model_fields_set survival rather than value-diff fallback.
-    new_site["properties"]["land_cover"]["bldgs"]["alb"] = {"value": 0.1}
+    new_site["properties"]["land_cover"]["bldgs"]["wet_threshold"] = {"value": 0.5}
     new_site["properties"]["land_cover"]["evetr"]["waterdist"] = {
         "to_paved": 0.6,
         "to_soilstore": None,
@@ -266,9 +266,12 @@ def test_update_config_wholesale_same_length_site_replacement_preserves_authorsh
     fresh_cfg = SUEWSConfig.from_dict(merged_doc)
     fresh_prov = capture_provenance_from_model(fresh_cfg)
     assert _buckets(patched_prov) == _buckets(fresh_prov)
-    assert "sites[0].properties.land_cover.bldgs.alb" in patched_prov.user_set_paths
     assert (
-        "sites[0].properties.land_cover.bldgs.alb"
+        "sites[0].properties.land_cover.bldgs.wet_threshold"
+        in patched_prov.user_set_paths
+    )
+    assert (
+        "sites[0].properties.land_cover.bldgs.wet_threshold"
         in patched_prov.authored_default_paths
     )
     assert (
@@ -298,7 +301,7 @@ def test_update_config_wholesale_same_length_site_replacement_preserves_authorsh
 def test_update_config_does_not_promote_factory_defaults_or_metadata_edits() -> None:
     """Unrelated update_config and ref-only patches do not promote omitted factory defaults."""
     raw = _load_sample_dict()
-    raw["sites"][0]["properties"]["land_cover"]["bldgs"].pop("alb", None)
+    raw["sites"][0]["properties"]["land_cover"]["bldgs"].pop("wet_threshold", None)
     raw["sites"][0]["properties"]["land_cover"]["paved"].pop("waterdist", None)
     raw["sites"][0]["properties"]["land_cover"]["evetr"].pop("waterdist", None)
     raw["sites"][0]["properties"]["land_cover"]["evetr"]["sfr"] = {"value": 0.0}
@@ -314,9 +317,9 @@ def test_update_config_does_not_promote_factory_defaults_or_metadata_edits() -> 
     before = capture_provenance_from_model(sim.config)
     wd_prefix = "sites[0].properties.land_cover.paved.waterdist"
     ev_wd_prefix = "sites[0].properties.land_cover.evetr.waterdist"
-    alb_path = "sites[0].properties.land_cover.bldgs.alb"
+    threshold_path = "sites[0].properties.land_cover.bldgs.wet_threshold"
     assert not any(p.startswith(wd_prefix) for p in before.user_set_paths)
-    assert alb_path not in before.user_set_paths
+    assert threshold_path not in before.user_set_paths
 
     sim.update_config({"sites": {0: {"properties": {"lat": 51.55}}}})
     after = capture_provenance_from_model(sim.config)
@@ -330,7 +333,7 @@ def test_update_config_does_not_promote_factory_defaults_or_metadata_edits() -> 
             0: {
                 "properties": {
                     "land_cover": {
-                        "bldgs": {"alb": {"ref": {"desc": "alb note"}}},
+                        "bldgs": {"wet_threshold": {"ref": {"desc": "note"}}},
                         "evetr": {
                             "waterdist": {
                                 "to_soilstore": {"ref": {"desc": "wd note"}}
@@ -342,8 +345,8 @@ def test_update_config_does_not_promote_factory_defaults_or_metadata_edits() -> 
         }
     })
     after_ref = capture_provenance_from_model(sim.config)
-    assert alb_path not in after_ref.user_set_paths
-    assert alb_path in after_ref.metadata_only_paths
+    assert threshold_path not in after_ref.user_set_paths
+    assert threshold_path in after_ref.metadata_only_paths
     assert f"{ev_wd_prefix}.to_soilstore" not in after_ref.user_set_paths
     assert f"{ev_wd_prefix}.to_soilstore" in after_ref.metadata_only_paths
     # Sibling factory fractions must remain intact and omitted (not None/explicit_null).

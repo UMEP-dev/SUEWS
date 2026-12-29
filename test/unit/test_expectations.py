@@ -200,6 +200,7 @@ OBSERVED_SOIL = {
     **{COVER + f"{name}.soil_depth": 350.0 for name in LAND},
     **{COVER + f"{name}.soil_field_capacity": 0.5 for name in LAND},
 }
+TRAFFIC = SITE + "anthropogenic_emissions.co2.type_traffic_rate"
 SOIL = SITE + "soil_observation."
 DAYS = SITE + "anthropogenic_emissions."
 LOW_FORCING = {SITE + "z": 14.5, SITE + "zdm_in": 14.0, SITE + "z0m_in": 1.0}
@@ -320,6 +321,48 @@ BROKEN_AMONG_OTHERS = {
         SOIL + "layer_top",
         False,
     ),
+    "traffic counted in an unknown way": (
+        "traffic_rate_basis",
+        {PHYSICS + "emissions": "biogen_rect_j11_detailed", TRAFFIC: 7},
+        TRAFFIC,
+        False,
+    ),
+    "water that cannot drain": (
+        "drainage_equation",
+        {COVER + "paved.storage_drain_params.drain_eq": 0},
+        COVER + "paved.storage_drain_params.drain_eq",
+        True,
+    ),
+    "trees without height": (
+        "morphology",
+        {COVER + "dectr.height_deciduous_tree": 0.0},
+        COVER + "dectr.height_deciduous_tree",
+        False,
+    ),
+    "buildings without a front": (
+        "morphology",
+        {PHYSICS + "frontal_area_index": "observed", COVER + "bldgs.faibldg": 0.0},
+        COVER + "bldgs.faibldg",
+        False,
+    ),
+    "a switch that is neither on nor off": (
+        "daylight_control",
+        {**STEBBS, SITE + "stebbs.daylight_control": 3},
+        SITE + "stebbs.daylight_control",
+        False,
+    ),
+    "radiation without streams": (
+        "spartacus_inputs_present",
+        {**STEBBS, SITE + "spartacus.n_stream_sw_urban": 0},
+        SITE + "spartacus.n_stream_sw_urban",
+        False,
+    ),
+    "three kinds of tree region": (
+        "spartacus_inputs_present",
+        {**STEBBS, SITE + "spartacus.n_vegetation_region_urban": 3},
+        SITE + "spartacus.n_vegetation_region_urban",
+        False,
+    ),
     "observed soil without depth": (
         "soil_observation_consistency",
         {
@@ -398,6 +441,18 @@ BARE_GRASS = {
 }
 #: Configurations close to a broken one that are in order, for the same check.
 SOUND = {
+    "the frontal area is calculated": (
+        "morphology",
+        {PHYSICS + "frontal_area_index": "modelled", COVER + "bldgs.faibldg": 0.0},
+    ),
+    "tree regions without trees": (
+        "spartacus_inputs_present",
+        {
+            **STEBBS,
+            **_without("evetr", "dectr"),
+            SITE + "spartacus.n_vegetation_region_urban": 3,
+        },
+    ),
     "the given roughness lengths are not used": (
         "forcing_height_above_roughness",
         {

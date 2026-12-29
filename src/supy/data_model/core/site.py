@@ -149,6 +149,7 @@ from .surface import (
     _water_distribution_fields,
     _water_distribution_provides_to,
     building_radiation_provides_to,
+    expected_shape,
     crowns_as_given,
     ohm_provides_to,
     paved_radiation_provides_to,
@@ -1486,6 +1487,7 @@ class EvetrProperties(VegetatedSurfaceProperties):  # TODO: Move waterdist VWD h
     )
     expects: ClassVar[tuple[Expect, ...]] = (
         _expected_crown_area(".fai_evergreen_tree"),
+        *expected_shape(".height_evergreen_tree", ".fai_evergreen_tree"),
         *expected_water(),
     )
     fai_evergreen_tree: Optional[FlexibleRefValue(float)] = Field(
@@ -1626,6 +1628,7 @@ class DectrProperties(VegetatedSurfaceProperties):
             check="deciduous_porosity_range",
         ),
         _expected_crown_area(".fai_deciduous_tree"),
+        *expected_shape(".height_deciduous_tree", ".fai_deciduous_tree"),
         *expected_water(),
     )
     fai_deciduous_tree: Optional[FlexibleRefValue(float)] = Field(
@@ -4284,6 +4287,10 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={"read_when": read_when(is_in(STEBBS_ENABLED, True))},
     )
 
+    expects: ClassVar[tuple[Expect, ...]] = (
+        Expect(".daylight_control", "one of", (0, 1), check="daylight_control"),
+    )
+
     # gh#1334: Fortran/Rust bridge DataFrame columns (see
     # `src/supy/_var_metadata.py`) keep the pre-gh#1334 fused-lowercase
     # spellings (`dhwwatervolume`, `coolingsystemcop`, etc.). Renaming the
@@ -5247,6 +5254,22 @@ class SPARTACUSParams(DataModelBase):
         *(
             Expect(f".{name}", ">=", 0.0, check="numbers_not_negative")
             for name in ("air_ext_lw", "air_ext_sw")
+        ),
+        *(
+            Expect(f".n_stream_{band}", ">=", 1, check="spartacus_inputs_present")
+            for band in ("sw_urban", "lw_urban", "sw_forest", "lw_forest")
+        ),
+        *(
+            Expect(
+                f".n_vegetation_region_{column}",
+                "one of",
+                (1, 2),
+                when=read_when(
+                    gt([land_cover_sfr("evetr"), land_cover_sfr("dectr")], 1e-12)
+                ),
+                check="spartacus_inputs_present",
+            )
+            for column in ("urban", "forest")
         ),
     )
 

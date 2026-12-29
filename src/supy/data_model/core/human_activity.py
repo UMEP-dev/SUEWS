@@ -1897,6 +1897,7 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
             for name in ("emission_factor_co2_vehicle", "traffic_rate")
             for day in ("working_day", "holiday")
         ),
+        Expect(".type_traffic_rate", "one of", (1, 2), check="traffic_rate_basis"),
     )
 
     _emissions_validation_active: bool = PrivateAttr(default=True)

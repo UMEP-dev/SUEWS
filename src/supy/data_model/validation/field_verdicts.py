@@ -33,6 +33,7 @@ from pydantic import BaseModel
 from ..core.model import REQUIRED_PHYSICS_OPTIONS
 from ..core.physics_stebbs import REQUIRED_STEBBS_SWITCHES
 from ..core.type import RefValue
+from .expectations import _needed as _when_needed
 from .read_conditions import _leaf_kind, holds_model_list
 from .source_values import REFUSED, _default, _read_alone
 from .value_uses import _OMITTED, _at, _label
@@ -197,9 +198,9 @@ class _Fields:
         if pattern not in self.values.graph.value_fields:
             return
         raw = entry.value if isinstance(entry, RefValue) else entry
+        if isinstance(raw, Mapping) and "value" in raw:
+            raw = raw["value"]
         if _is_list(node.owner, node.name):
-            if isinstance(raw, Mapping) and "value" in raw:
-                raw = raw["value"]
             # The block may check its lists together; this looks at one alone.
             refused = _holds_no_number(raw) or (
                 _read_alone(node.owner, node.name, raw) is REFUSED
@@ -207,9 +208,13 @@ class _Fields:
         else:
             self.values._written(_at(pattern, indices).split("."), pattern)
             refused = path in self.values.refused
-        # A value that the run does not read does no harm.
+        # A number out of range does no harm where the run does not need it. Text or
+        # NaN does wherever it is read: NaN spreads through a mean over all surfaces.
+        condition = node.condition
+        if isinstance(raw, (int, float)) and math.isfinite(raw):
+            condition = _when_needed(self.values.graph, pattern)
         segments = _at(pattern, indices).split(".")
-        if refused and self.values._holds(node.condition, segments)[0] is not False:
+        if refused and self.values._holds(condition, segments)[0] is not False:
             self.found[path] = FieldVerdict(path, pattern, "refused")
 
     def _to_be_written(self, node: FieldNode, indices: list[str]) -> bool:

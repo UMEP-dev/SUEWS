@@ -117,6 +117,15 @@ def expected_water() -> tuple[Expect, ...]:
                 "storage_drain_params.drain_coef_2",
             )
         ),
+        # Without an equation the water stays on the surface.
+        Expect(
+            ".storage_drain_params.drain_eq",
+            "one of",
+            (1, 2, 3),
+            when=read_when(gt(".sfr", 0.0)),
+            warns=True,
+            check="drainage_equation",
+        ),
         Expect(".soil_store_capacity", ">=", 0.0, check="land_cover"),
         # An observed soil moisture is one value for the whole depth of the soil, and
         # the store has to fit into what the soil holds at field capacity.

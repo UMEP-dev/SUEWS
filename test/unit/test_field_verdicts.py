@@ -19,6 +19,7 @@ pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")
 PHYSICS = "model.physics."
 SITE = "sites[0].properties."
 COVER = SITE + "land_cover."
+STATE = "sites[0].initial_states."
 LEFT_OUT = ...
 SNOW = {PHYSICS + "snow": "enabled"}
 LAYERS = {
@@ -59,6 +60,13 @@ def test_a_value_that_the_run_does_not_read_is_not_judged(wrong):
     assert _states({field: wrong}) == {}
 
 
+def test_a_number_out_of_range_matters_where_it_is_needed_and_nan_where_it_is_read():
+    snow = STATE + "grass.snowfrac"
+    assert _states({snow: 1.5}) == {}
+    assert _states({snow: 1.5, **SNOW}) == {snow: "refused"}
+    assert _states({snow: float("nan")}) == {snow: "refused"}
+
+
 @pytest.mark.parametrize("gap", [None, LEFT_OUT])
 def test_an_empty_block_is_one_gap_with_all_that_is_needed_in_it(gap):
     (verdict,) = _verdicts({SITE + "conductance": gap}).values()
@@ -76,7 +84,7 @@ def test_a_default_stands_in_for_a_value():
 
 
 def test_a_value_that_the_model_works_out_is_not_missing():
-    assert _states({"sites[0].initial_states.grass.alb_id": LEFT_OUT}) == {}
+    assert _states({STATE + "grass.alb_id": LEFT_OUT}) == {}
 
 
 def test_what_depends_on_a_choice_that_is_not_made_is_not_reported_with_it():

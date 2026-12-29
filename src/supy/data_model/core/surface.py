@@ -2150,6 +2150,21 @@ class BuildingLayer(
         return cls(**params)
 
 
+def expected_shape(height: str, frontal_area: str) -> tuple[Expect, ...]:
+    """Expect buildings or trees that cover ground to stand above it."""
+    here = gt(".sfr", 0.0)
+    return (
+        Expect(height, ">", 0.0, when=read_when(here), check="morphology"),
+        Expect(
+            frontal_area,
+            ">",
+            0.0,
+            when=read_when([here, is_in(FRONTAL_AREA_INDEX, "observed")]),
+            check="morphology",
+        ),
+    )
+
+
 class BldgsProperties(
     NonVegetatedSurfaceProperties
 ):  # May need to move VWD for waterdist to here for referencing
@@ -2162,7 +2177,10 @@ class BldgsProperties(
 
     model_config = ConfigDict(title="Buildings")
     value_uses: ClassVar[tuple[ValueUse, ...]] = water_uses("bldgs")
-    expects: ClassVar[tuple[Expect, ...]] = expected_water()
+    expects: ClassVar[tuple[Expect, ...]] = (
+        *expected_shape(".bldgh", ".faibldg"),
+        *expected_water(),
+    )
     _surface_type: Literal[SurfaceType.BLDGS] = SurfaceType.BLDGS
     faibldg: Optional[FlexibleRefValue(float)] = Field(
         ge=0,

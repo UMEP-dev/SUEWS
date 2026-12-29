@@ -37,8 +37,14 @@ from ..core.model import REQUIRED_PHYSICS_OPTIONS
 from ..core.physics_stebbs import REQUIRED_STEBBS_SWITCHES
 from ..core.type import RefValue
 from ..core.value_use import SAVED
-from .expectations import _is_empty, _needed as _when_needed
-from .read_conditions import _leaf_kind, holds_model_list
+from .expectations import (
+    _holds_no_number,
+    _is_empty,
+    _needed as _when_needed,
+    held_by_model,
+    is_list,
+)
+from .read_conditions import holds_model_list
 from .source_values import REFUSED, _default, _read_alone
 from .value_uses import _OMITTED, _at, _label
 
@@ -81,18 +87,6 @@ _WRITTEN = frozenset({
 _DESCRIBES_THE_FILE = frozenset({"name", "schema_version", "description"})
 
 
-@cache
-def _is_list(owner: type[BaseModel], name: str) -> bool:
-    return _leaf_kind(owner.model_fields[name].annotation)[0] == "other"
-
-
-def _holds_no_number(entry: Any) -> bool:
-    """Return whether a list holds a number that is not finite, at any depth."""
-    if isinstance(entry, (list, tuple)):
-        return any(_holds_no_number(held) for held in entry)
-    return isinstance(entry, float) and not math.isfinite(entry)
-
-
 def _is_finite_number(raw: Any) -> bool:
     """Return whether *raw* is a finite number, or the text of one."""
     if isinstance(raw, int):
@@ -101,6 +95,13 @@ def _is_finite_number(raw: Any) -> bool:
         return isinstance(raw, (float, str)) and math.isfinite(float(raw))
     except ValueError:
         return False
+
+
+def _inside(entry: Any, path: str) -> Any:
+    """Return what *entry* holds at *path*, None where a block on the way is empty."""
+    for name in path.split("."):
+        entry = getattr(entry, name, None)
+    return entry
 
 
 class _Fields:
@@ -134,8 +135,9 @@ class _Fields:
             held = self.values._walk(_at(block, indices).split("."))
             if held is _OMITTED or held is None:
                 return None
-            if block not in self.nodes:  # an entry of a list
-                if not isinstance(held, (Mapping, BaseModel)):
+            if block not in self.nodes:  # an entry of a list, or of a list in it
+                kind = (list, tuple) if parts[depth] == "*" else (Mapping, BaseModel)
+                if not isinstance(held, kind):
                     return block
                 continue
             holder = self.nodes[block]
@@ -159,7 +161,7 @@ class _Fields:
             if held is _OMITTED and _default(holder.owner, holder.name) is None:
                 return None  # The model leaves the whole block out.
             block = holder.parent
-        return _default(node.owner, node.name)
+        return self.values._filled_in(_at(node.path, indices).split("."), node)
 
     def _needed(
         self, node: FieldNode, indices: list[str]
@@ -187,11 +189,16 @@ class _Fields:
             self.found[path] = FieldVerdict(path, block, "refused")
             return
         entry = self._entry(node, indices)
+        if self._default_lacks(pattern, indices):
+            # A list left out stands for entries that lack what the run needs.
+            self.found[path] = FieldVerdict(path, pattern, "missing")
+            return
         if _is_empty(entry) or self._to_be_written(node, indices):
             needed, open_ = self._needed(node, indices)
             if (
                 f"{pattern}@configured" in self.values.graph.uses  # is worked out
                 or pattern in self.related
+                or self._replaced(pattern, indices)
             ):
                 needed = False
             if needed:
@@ -213,9 +220,8 @@ class _Fields:
         raw = entry.value if isinstance(entry, RefValue) else entry
         if isinstance(raw, Mapping) and "value" in raw:
             raw = raw["value"]
-        if _is_list(node.owner, node.name):
-            # The block may check its lists together; this looks at one alone.
-            held = _read_alone(node.owner, node.name, raw)
+        if is_list(node.owner, node.name):
+            held = held_by_model(node, raw)
             refused = held is REFUSED or _holds_no_number(held)
         else:
             self.values._written(segments, pattern)
@@ -227,6 +233,35 @@ class _Fields:
             condition = _when_needed(self.values.graph, pattern)
         if refused and self.values._holds(condition, segments)[0] is not False:
             self.found[path] = FieldVerdict(path, pattern, "refused")
+
+    def _default_lacks(self, pattern: str, indices: list[str]) -> bool:
+        """Return whether the default entries of a list left out lack a value."""
+        node = self.nodes[pattern]
+        written = self.values._walk(_at(pattern, indices).split("."))
+        entries = _default(node.owner, node.name) if written is _OMITTED else None
+        if not isinstance(entries, (list, tuple)):
+            return False
+        inside = f"{pattern}.*."
+        for path in self.values.graph.value_fields:
+            if not path.startswith(inside) or path in self.related:
+                continue
+            for n, entry in enumerate(entries):
+                here = [*indices, str(n)]
+                if (
+                    _is_empty(_inside(entry, path[len(inside) :]))
+                    and self._needed(self.nodes[path], here)[0]
+                    and not self._replaced(path, here)
+                ):
+                    return True
+        return False
+
+    def _replaced(self, pattern: str, indices: list[str]) -> bool:
+        """Return whether the run takes the field from elsewhere, or is meant to."""
+        return any(
+            self.values.outcome(_label(_at(address, indices).split("."))).state != "off"
+            for address, use in self.values.graph.uses.items()
+            if pattern in use.replaces
+        )
 
     def _to_be_written(self, node: FieldNode, indices: list[str]) -> bool:
         """Return whether a physics option is left out: its default is not taken."""

@@ -72,9 +72,13 @@ class Expect:
     names : str, optional
         Address of the field that a finding names, where that is not the value
         judged: an option that does not suit the site, or a field that a result
-        is worked out from.
+        is worked out from. That field then counts as refused, as the value does.
+    asks : bool
+        The relation itself asks for the field named, in runs where nothing else
+        needs it. Otherwise it applies only where that field is needed.
     tolerance : float
-        For ``=``, the largest difference that still counts as equal.
+        For ``=``, ``<=`` and ``>=``, the largest difference that still counts as
+        equal.
     """
 
     value: str
@@ -84,4 +88,5 @@ class Expect:
     when: Mapping[str, Any] = field(default_factory=always, kw_only=True)
     warns: bool = field(default=False, kw_only=True)
     names: str | None = field(default=None, kw_only=True)
+    asks: bool = field(default=False, kw_only=True)
     tolerance: float = field(default=0.0, kw_only=True)

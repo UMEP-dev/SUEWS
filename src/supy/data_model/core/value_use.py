@@ -19,6 +19,11 @@ Addresses
 ``sites.*.properties.land_cover.{name}.alb_max``
     A field elsewhere in the same site. ``{name}`` is the name of the field
     that holds the class here, such as ``dectr``.
+``.roofs.*.alb``
+    The field in every entry of a list of the class. The calculation gets a tuple,
+    with a tuple in it for each further ``*``, or None where the list is left out.
+``.roofs``
+    A list of blocks: a tuple with the position of each entry.
 ``.alb_id@start``
     The result ``start`` that a use gives for a field.
 ``.alb_id@saved``
@@ -73,7 +78,10 @@ class ValueUse:
         Address of each input, by argument name.
     by : str, optional
         The calculation, as ``module:function`` in ``validation.rules``.
-        Without one the single input is passed on.
+        Without one the single input is passed on. A list is handed over as a
+        tuple, the hours of a day as a mapping, an option as its code or, where it
+        has none, its name. It returns a number or a name, or None where there is
+        no such value.
     picks : bool
         The calculation returns the name of the input to pass on.
     select : {"given", "continued"}, optional
@@ -88,6 +96,13 @@ class ValueUse:
         Arguments that are not read from the configuration.
     optional : tuple of str
         Arguments the calculation can do without; it then gets ``None``.
+    given : tuple of str
+        Fields that count only where the configuration gives them, because the
+        run does not take the default of one left out. Without one, or one entry of
+        a list of blocks, there is no result; one that is also ``optional`` is None.
+    replaces : tuple of str
+        Fields that need no value of their own where this result exists, because
+        the run takes them from its inputs. What is wrong with those is said there.
     needed : bool
         The run needs the result. A validator also makes a result required.
     provides_to : tuple
@@ -108,6 +123,8 @@ class ValueUse:
     each: tuple[str, ...] = ()
     fixed: Mapping[str, str] = field(default_factory=dict)
     optional: tuple[str, ...] = ()
+    given: tuple[str, ...] = ()
+    replaces: tuple[str, ...] = ()
     needed: bool = False
     provides_to: tuple[str | Mapping[str, Any], ...] = ()
     at: str = ""

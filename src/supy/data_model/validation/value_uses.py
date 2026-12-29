@@ -11,15 +11,17 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
-from functools import cached_property
+from enum import Enum
+from functools import cache, cached_property
 from importlib import import_module
 from inspect import signature
+from itertools import accumulate
 import re
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
-from ..core.type import is_finite_real_number
+from ..core.type import RefValue, is_finite_real_number
 from ..core.value_use import SAVED, Each, ValueUse
 from .read_conditions import (
     ALWAYS,
@@ -38,11 +40,13 @@ from .read_conditions import (
     _positions,
     _resolve,
     _sources_of,
+    holds_model_list,
     pattern_of,
 )
+from .source_values import _default
 
 if TYPE_CHECKING:
-    from .read_conditions import ActivationGraph
+    from .read_conditions import ActivationGraph, FieldNode
     from .saved_state import SavedStates
 
 __all__ = ["BoundRead", "BoundUse", "Outcome", "RunValues", "compile_uses", "implies"]
@@ -69,6 +73,7 @@ class BoundUse:
     condition: Condition
     fixed: Mapping[str, str]
     calculate: Callable[..., Any] | None
+    replaces: tuple[str, ...] = ()
 
     @property
     def asks(self) -> frozenset[str]:
@@ -80,14 +85,22 @@ class BoundUse:
 # --- compiling -----------------------------------------------------------
 
 
-def _declared(cls: type[BaseModel]) -> dict[str, ValueUse]:
-    """Return the uses of *cls* by result; a subclass may replace one it inherits."""
-    found: dict[str, ValueUse] = {}
+def _declared(cls: type[BaseModel]) -> dict[str, tuple[ValueUse, str | None]]:
+    """Return the uses of *cls* by result, each with the member it is stated for.
+
+    A subclass may replace one it inherits.
+    """
+    found: dict[str, tuple[ValueUse, str | None]] = {}
     for base in reversed(cls.__mro__):
-        own = vars(base).get("value_uses", ())
-        found |= {use.gives: use for use in own}
-        if len({use.gives for use in own}) != len(own):
+        own = [
+            (use, member)
+            for use in vars(base).get("value_uses", ())
+            for member in use.each or (None,)
+        ]
+        by_result = {_filled_in(u.gives, {"each": m or ""}): (u, m) for u, m in own}
+        if len(by_result) != len(own):
             raise ReadConditionError(f"{base.__name__}: a result is declared twice")
+        found |= by_result
     return found
 
 
@@ -142,40 +155,71 @@ class _Compiler:
     def bind(self, cls: type[BaseModel], owner: str) -> Iterator[BoundUse]:
         # The name of the field that holds the class, not the index in a list.
         name = next((s for s in reversed(owner.split(".")) if s != "*"), "")
-        for use in _declared(cls).values():
-            for member in use.each or (None,):
-                names = {"name": name} | ({"each": member} if member else {})
-                where = f"{cls.__name__}.value_uses[{_filled_in(use.gives, names)}]"
-                calculate = None
-                if use.select is not None:
-                    expected = _SELECTIONS.get(use.select)
-                    if (
-                        not expected
-                        or set(use.reads) != set(expected)
-                        or any(
-                            isinstance(source, Each) for source in use.reads.values()
-                        )
-                    ):
-                        raise ReadConditionError(
-                            f"{where}: {use.select} needs {expected}"
-                        )
-                if use.by is not None:
-                    calculate = _kernel(use.by, where)
-                    try:
-                        signature(calculate).bind(**use.reads, **use.fixed)
-                    except TypeError as error:
-                        raise ReadConditionError(f"{where}: {error}") from None
-                elif use.select is None and len(use.reads) != 1:
-                    raise ReadConditionError(f"{where}: passes on one input only")
-                yield BoundUse(
-                    owner + _filled_in(use.gives, names),
-                    use,
-                    owner,
-                    tuple(self.reads(use, owner, names, where)),
-                    self.condition(use.when, owner, names, where),
-                    _filled_in(use.fixed, names),
-                    calculate,
-                )
+        for use, member in _declared(cls).values():
+            names = {"name": name} | ({"each": member} if member else {})
+            where = f"{cls.__name__}.value_uses[{_filled_in(use.gives, names)}]"
+            calculate = None
+            if use.select is not None:
+                expected = _SELECTIONS.get(use.select)
+                if (
+                    not expected
+                    or set(use.reads) != set(expected)
+                    or any(
+                        isinstance(source, Each) for source in use.reads.values()
+                    )
+                ):
+                    raise ReadConditionError(
+                        f"{where}: {use.select} needs {expected}"
+                    )
+            if use.by is not None:
+                calculate = _kernel(use.by, where)
+                try:
+                    signature(calculate).bind(**use.reads, **use.fixed)
+                except TypeError as error:
+                    raise ReadConditionError(f"{where}: {error}") from None
+            elif use.select is None and len(use.reads) != 1:
+                raise ReadConditionError(f"{where}: passes on one input only")
+            yield BoundUse(
+                owner + _filled_in(use.gives, names),
+                use,
+                owner,
+                tuple(self.reads(use, owner, names, where)),
+                self.condition(use.when, owner, names, where),
+                _filled_in(use.fixed, names),
+                calculate,
+                tuple(
+                    owner + field if field[0] == "." else field
+                    for field in _filled_in(list(use.replaces), names)
+                ),
+            )
+
+
+def _where_read(graph: ActivationGraph, use: BoundUse) -> BoundUse:
+    """Return *use*, which takes place only where the run reads its fields.
+
+    What it can do without says nothing of that, nor does a field that only a check
+    looks at. Of a group only the members that are read take part.
+    """
+
+    def read_there(address: str) -> Condition:
+        node = graph.nodes.get(address)
+        if node is None or node.condition == NEVER:
+            return ALWAYS
+        inside = any(
+            s.count("*") > use.owner.count("*") for s in _sources_of(node.condition)
+        )
+        return ALWAYS if inside else node.condition
+
+    condition, reads = use.condition, []
+    for read in use.reads:
+        if read.member is not None:
+            member = _and(read.condition, read_there(read.address))
+            reads.append(replace(read, condition=member))
+            continue
+        reads.append(read)
+        if read.argument not in use.declared.optional and not use.declared.select:
+            condition = _and(condition, read_there(read.address))
+    return replace(use, condition=condition, reads=tuple(reads))
 
 
 def compile_uses(graph: ActivationGraph) -> dict[str, BoundUse]:
@@ -197,8 +241,11 @@ def compile_uses(graph: ActivationGraph) -> dict[str, BoundUse]:
     for use in uses.values():
         for read in use.reads:
             _check_read(graph, uses, use, read)
+        for field in use.replaces:
+            if field not in graph.nodes:
+                raise ReadConditionError(f"{use.address}: there is no {field!r}")
     for address in _in_order(uses):
-        use = uses[address]
+        use = uses[address] = _where_read(graph, uses[address])
         for read in use.reads if not use.declared.select else ():
             # A use takes place only where the results that it cannot do without do.
             source = uses.get(read.address)
@@ -222,9 +269,11 @@ def _check_read(
         known = path in graph.nodes and saved_field(path) is not None
     else:
         known = read.address in (uses if result else graph.nodes)
+    if read.argument in use.declared.given and result:
+        raise ReadConditionError(f"{use.address}: {read.address!r} is no field")
     if not known:
         raise ReadConditionError(f"{use.address}: there is no {read.address!r}")
-    if path.count("*") > use.owner.count("*"):
+    if path.count("*") > use.owner.count("*") and (result or not use.calculate):
         raise ReadConditionError(f"{use.address}: {read.address!r} has an index more")
     if not result and f"{path}@configured" in uses and use.declared.select != "given":
         raise ReadConditionError(
@@ -281,11 +330,16 @@ def implies(narrow: Condition, wide: Condition) -> bool:
 # --- evaluating ----------------------------------------------------------
 
 
+#: A number, a text, a list, a profile by hour, or None where a list has a gap.
+Value = float | str | tuple[Any, ...] | Mapping[str, Any]
+
+
 @dataclass(frozen=True)
 class Outcome:
     """What one use, or one field, gives in a run.
 
-    ``value`` holds a number. ``off`` means that the use does not take place.
+    ``value`` holds a number, or for a field also a text, a list or a day profile.
+    ``off`` means that the use does not take place, or that there is no such value.
     ``blocked`` means that it does, or may, and that every address in
     ``blocked_by`` stands in its way. ``read`` holds the addresses read,
     ``asked`` those that decided what to read, ``passed`` the input whose value
@@ -295,7 +349,7 @@ class Outcome:
     """
 
     state: Literal["value", "off", "blocked"]
-    value: float | None = None
+    value: Value | None = None
     read: tuple[str, ...] = ()
     asked: tuple[str, ...] = ()
     passed: str | None = None
@@ -305,6 +359,23 @@ class Outcome:
 
 
 _OMITTED = object()
+
+
+_block_default = cache(_default)
+
+
+@cache
+def _empty_block(block: type[BaseModel]) -> BaseModel | None:
+    """Return what an empty mapping loads as."""
+    try:
+        return block()
+    except ValidationError:
+        return None
+
+
+def _holds_numbers(owner: type[BaseModel], name: str) -> bool:
+    """Return whether the field is a list or profile of numbers, not of text."""
+    return "float" in str(owner.model_fields[name].annotation)
 
 
 class RunValues:
@@ -341,14 +412,29 @@ class RunValues:
 
     @cached_property
     def addresses(self) -> tuple[str, ...]:
-        """Every use of the run, at the sites that the configuration has."""
-        sites = self._walk(["sites"])
-        count = len(sites) if isinstance(sites, (list, tuple)) else 0
+        """Every use of the run, at the places that the configuration has."""
         return tuple(
-            address.replace("sites.*", f"sites[{i}]", 1)
-            for i in range(count)
-            for address in self.graph.uses
+            _label(_at(address, indices).split("."))
+            for address, use in self.graph.uses.items()
+            for indices in self.places(use.owner)
         )
+
+    def places(self, pattern: str) -> Iterator[list[str]]:
+        """Yield the list indices of each place that *pattern* has here."""
+        found: list[list[str]] = [[]]
+        segments = pattern.split(".")
+        for i in [i for i, segment in enumerate(segments) if segment == "*"]:
+            found = [
+                [*indices, str(n)]
+                for indices in found
+                for n in range(self._count(_at(".".join(segments[:i]), indices)))
+            ]
+        yield from found
+
+    def _count(self, path: str) -> int:
+        """Return how many entries are written; ``_entries`` also counts defaults."""
+        held = self._walk(path.split("."))
+        return len(held) if isinstance(held, (list, tuple)) else 0
 
     def outcome(self, address: str) -> Outcome:
         """Return what the use or field at *address* gives, such as ``...alb_id@start``."""
@@ -409,14 +495,37 @@ class RunValues:
 
         segments = list(segments)
         entry = self._walk(segments)
+        node = self.graph.nodes[pattern]
+        info = node.owner.model_fields[node.name]
         if entry is _OMITTED:
-            node = self.graph.nodes[pattern]
-            info = node.owner.model_fields[node.name]
-            entry = info.get_default(call_default_factory=True)
+            entry = self._filled_in(segments, node)
         elif self._filled_on_loading(segments) is not None:
             return None
+        if _leaf_kind(info.annotation)[0] == "other":
+            entry = entry.get("value", entry) if isinstance(entry, Mapping) else entry
+            entry = entry.value if isinstance(entry, RefValue) else entry
+            if isinstance(entry, (list, tuple, Mapping)):
+                return entry
         found = classify_entry(entry)
         return found.or_none() if found.state in {"value", "null"} else found
+
+    def _filled_in(self, segments: Iterable[str], node: FieldNode) -> Any:
+        """Return what the model takes for a field left out, None if nothing.
+
+        That is its default, or its value in the default of the block around it where
+        the block is left out as well, as in a profile that is even over the day.
+        """
+        *above, name = segments
+        if node.parent and not above[-1].isdigit():
+            block = self._walk(above)
+            holder = self.graph.nodes[node.parent]
+            if block is _OMITTED:
+                block = _block_default(holder.owner, holder.name)
+            elif block == {} and node.owner.model_fields[name].is_required():
+                block = _empty_block(node.owner)
+            if isinstance(block, node.owner) and name in type(block).model_fields:
+                return getattr(block, name)
+        return _default(node.owner, name)
 
     def _filled_on_loading(self, segments: list[str]) -> float | None:
         """Return the fallback that loading the model put into the field, if it did."""
@@ -431,7 +540,8 @@ class RunValues:
 
         if isinstance(self.config, Mapping):
             return as_float(raw, allow_bool=True)
-        return float(raw) if is_finite_real_number(raw) else None
+        is_number = isinstance(raw, bool) or is_finite_real_number(raw)
+        return float(raw) if is_number else None
 
     def _look(self, _config: Any, segments: list[str]) -> Any:
         """Look a value up for a condition."""
@@ -441,11 +551,92 @@ class RunValues:
         kind, _ = _leaf_kind(node.owner.model_fields[node.name].annotation)
         return self._number(raw) if kind == "number" else raw
 
+    def _is_left_out(self, segments: Iterable[str], pattern: str) -> bool:
+        """Return whether the configuration does not give the field at all."""
+        *block, name = segments
+        held = self._walk(block)
+        if not isinstance(held, BaseModel) or name in held.model_fields_set:
+            return self._walk([*block, name]) is _OMITTED
+        # A list can be changed in place, which the model does not notice.
+        info = self.graph.nodes[pattern].owner.model_fields[name]
+        return getattr(held, name) == info.get_default(call_default_factory=True)
+
     def _field(self, address: str, segments: Iterable[str], pattern: str) -> Outcome:
-        number = self._number(self._written(segments, pattern))
-        if number is None:
+        node = self.graph.nodes[pattern]
+        if holds_model_list(node.owner.model_fields[node.name].annotation):
+            indices = [s for s in segments if s.isdigit()]
+            count = self._entries(pattern, indices)
+            if count is None and node.presence_condition != NEVER:
+                return Outcome("blocked", blocked_by=(address,))
+            return Outcome("value", None if count is None else tuple(range(count)))
+        value = self._usable(self._written(segments, pattern), pattern)
+        if value is None:
             return Outcome("blocked", blocked_by=(address,))
-        return Outcome("value", number)
+        return Outcome("value", value)
+
+    def _usable(self, raw: Any, pattern: str) -> Value | None:
+        """Return what a calculation gets of *raw*, None if it cannot be used."""
+        node = self.graph.nodes[pattern]
+        if _leaf_kind(node.owner.model_fields[node.name].annotation)[0] == "number":
+            return self._number(raw)
+        if isinstance(raw, Enum):
+            raw = raw.value
+        if isinstance(raw, str):
+            return raw
+        if not isinstance(raw, (list, tuple, Mapping)):
+            return self._number(raw)
+        entries = raw.values() if isinstance(raw, Mapping) else raw
+        if _holds_numbers(node.owner, node.name):
+            entries = [None if v is None else (self._number(v), v) for v in entries]
+            if any(entry is not None and entry[0] is None for entry in entries):
+                return None
+            entries = [entry and entry[0] for entry in entries]
+        if isinstance(raw, Mapping):
+            return dict(zip(map(str, raw), entries, strict=True))
+        return tuple(entries)
+
+    def _gathered(
+        self, pattern: str, indices: list[str]
+    ) -> tuple[Outcome, tuple[str, ...]]:
+        """Return the value at *pattern*, with the addresses read for it.
+
+        One with more list indices than given is read for every entry of the list.
+        The result is then a tuple, with None for each entry that cannot be used, or
+        None as a whole where the list is left out.
+        """
+        if pattern.count("*") <= len(indices):
+            address = _label(_at(pattern, indices).split("."))
+            return self.outcome(address), (address,)
+        block = ".*".join(pattern.split(".*")[: len(indices) + 1])
+        count = self._entries(block, indices)
+        if count is None:
+            return Outcome("value"), ()
+        found = [self._gathered(pattern, [*indices, str(n)]) for n in range(count)]
+        blocked_by = tuple(by for outcome, _ in found for by in outcome.blocked_by)
+        return (
+            Outcome(
+                "blocked" if blocked_by else "value",
+                tuple(outcome.value for outcome, _ in found),
+                blocked_by=blocked_by,
+            ),
+            tuple(address for _, read in found for address in read),
+        )
+
+    def _entries(self, pattern: str, indices: Iterable[str]) -> int | None:
+        """Return how many entries a list of blocks has, None if there is no list."""
+        held = self._walk(_at(pattern, indices).split("."))
+        if held is _OMITTED:
+            for path in accumulate(pattern.split("."), "{}.{}".format):
+                node = self.graph.nodes.get(path)
+                if node is None:
+                    continue
+                info = node.owner.model_fields[node.name]
+                default = info.get_default(call_default_factory=True)
+                here = self._walk(_at(path, indices).split("."))
+                if here is _OMITTED and default is None:
+                    return None  # The model leaves the block around it out.
+            held = default
+        return len(held) if isinstance(held, (list, tuple)) else None
 
     def _saved_site(self, index: str) -> Any:
         grid = self._number(self._written(["sites", index, "gridiv"], "sites.*.gridiv"))
@@ -500,14 +691,14 @@ class RunValues:
             return self._selected(use, indices)
         inputs, stops = self._inputs(use, place, indices)
         without: list[str] = []
-        for item, address, found in inputs:
+        for item, _, found in inputs:
             if found.state == "blocked" and item.argument in use.declared.optional:
-                without.append(address)
+                without += found.blocked_by
             else:
                 stops += found.blocked_by
         base = Outcome(
             "off",
-            read=tuple(dict.fromkeys(address for _, address, _ in inputs)),
+            read=tuple(dict.fromkeys(a for _, addresses, _ in inputs for a in addresses)),
             asked=asked,
             without=tuple(without),
         )
@@ -521,23 +712,29 @@ class RunValues:
 
     def _inputs(
         self, use: BoundUse, place: list[str], indices: list[str]
-    ) -> tuple[list[tuple[BoundRead, str, Outcome]], list[str]]:
+    ) -> tuple[list[tuple[BoundRead, tuple[str, ...], Outcome]], list[str]]:
         """Return the inputs that this run reads, and what leaves others open."""
-        inputs: list[tuple[BoundRead, str, Outcome]] = []
+        inputs: list[tuple[BoundRead, tuple[str, ...], Outcome]] = []
         stops: list[str] = []
         for item in use.reads:
             holds, open_ = self._holds(item.condition, place)
             stops += open_
             if holds:
-                address = _label(_at(item.address, indices).split("."))
-                inputs.append((item, address, self.outcome(address)))
+                found, addresses = self._gathered(item.address, indices)
+                if item.argument in use.declared.given and any(
+                    self._is_left_out(_parse_path(address)[0], item.address)
+                    for address in addresses
+                ):
+                    optional = item.argument in use.declared.optional
+                    found = Outcome("value" if optional else "off")
+                inputs.append((item, addresses, found))
         return inputs, stops
 
     @staticmethod
     def _calculated(
         target: str,
         use: BoundUse,
-        inputs: list[tuple[BoundRead, str, Outcome]],
+        inputs: list[tuple[BoundRead, tuple[str, ...], Outcome]],
         base: Outcome,
     ) -> Outcome:
         """Return *base* with the result of the calculation, or the input passed on."""
@@ -554,10 +751,14 @@ class RunValues:
             chosen = result or inputs[0][0].argument
             value, passed = next(
                 (found.value, address)
-                for item, address, found in inputs
+                for item, (address,), found in inputs
                 if item.argument == chosen
             )
             return replace(base, state="value", value=value, passed=passed)
+        if result is None:
+            return base  # Nothing here has such a value.
+        if isinstance(result, str):
+            return replace(base, state="value", value=result)
         if not is_finite_real_number(result):
             return replace(base, state="blocked", blocked_by=(target,))
         return replace(base, state="value", value=float(result))

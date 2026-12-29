@@ -20,7 +20,8 @@ Two things follow from the graph and are declared nowhere:
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import cache
 import math
 import operator
 from types import MappingProxyType
@@ -36,16 +37,17 @@ from .read_conditions import (
     Condition,
     ReadConditionError,
     _and,
+    _leaf_kind,
     _or,
     _parse_path,
     _positions,
     _sources_of,
 )
-from .source_values import REFUSED, read_source
+from .source_values import REFUSED, _read_alone, read_source
 from .value_uses import _OMITTED, Outcome, RunValues, _at, _Compiler, _filled_in, _label
 
 if TYPE_CHECKING:
-    from .read_conditions import ActivationGraph
+    from .read_conditions import ActivationGraph, FieldNode
     from .saved_state import SavedStates
 
 __all__ = ["BoundExpectation", "Judgement", "Verdict", "compile_expectations", "judge"]
@@ -66,6 +68,32 @@ def _is_empty(entry: Any) -> bool:
     if isinstance(entry, (list, tuple)):
         return all(_is_empty(held) for held in entry)
     return entry is None or entry is _OMITTED
+
+
+def _holds_no_number(entry: Any) -> bool:
+    """Return whether there is a number that is not finite, at any depth."""
+    if isinstance(entry, Mapping):
+        entry = tuple(entry.values())
+    if isinstance(entry, (list, tuple)):
+        return any(_holds_no_number(held) for held in entry)
+    return isinstance(entry, float) and not math.isfinite(entry)
+
+
+@cache
+def is_list(owner: type[BaseModel], name: str) -> bool:
+    """Return whether the field holds neither a number nor an option."""
+    return _leaf_kind(owner.model_fields[name].annotation)[0] == "other"
+
+
+def held_by_model(node: FieldNode, raw: Any) -> Any:
+    """Return the value that the model holds for *raw*, or ``REFUSED``.
+
+    The block may check its lists together, which relations state; so a list is
+    judged by its own field alone.
+    """
+    if is_list(node.owner, node.name):
+        return _read_alone(node.owner, node.name, raw)
+    return read_source(node.path, raw)
 
 
 _HOLDS: Mapping[str, Callable[..., bool]] = MappingProxyType({
@@ -91,7 +119,9 @@ class BoundExpectation:
 
     ``owner`` is the place, ``judged`` the address of the value judged,
     ``limits`` holds what it is held against, and ``condition`` when it applies.
-    ``met_by`` is the condition that ``one of`` states.
+    ``met_by`` is the condition that ``one of`` states. ``refused`` holds what a
+    failure makes unusable: the value judged, and the field that is named where the
+    value is worked out from it.
     """
 
     address: str
@@ -102,6 +132,7 @@ class BoundExpectation:
     names: str
     condition: Condition
     met_by: Condition | None = None
+    refused: tuple[str, ...] = ()
 
     @property
     def reads(self) -> tuple[str, ...]:
@@ -204,13 +235,21 @@ def _bind(
             if isinstance(address, str):
                 condition = _and(condition, _needed(graph, address))
     names = absolute(stated.names) if stated.names else judged.partition("@")[0]
+    if not stated.asks and names in _rests_on(graph, judged, asks=False) - {judged}:
+        # The run needs what is worked out from a field only where it needs the
+        # field, unless the declaration says otherwise.
+        condition = _and(condition, _needed(graph, names))
     joined = (", " if met_by is not None else " and ").join(map(str, limits))
     address = f"{judged} {stated.op} {joined}".rstrip()
     if stated.warns:
         address += " (warning)"
-    return BoundExpectation(
+    bound = BoundExpectation(
         address, owner, stated, judged, limits, names, condition, met_by
     )
+    if not bound.refuses:
+        return bound
+    named = {names} & _rests_on(graph, judged, asks=False)
+    return replace(bound, refused=tuple(dict.fromkeys((judged, *named))))
 
 
 def compile_expectations(graph: ActivationGraph) -> dict[str, BoundExpectation]:
@@ -236,8 +275,13 @@ def compile_expectations(graph: ActivationGraph) -> dict[str, BoundExpectation]:
     return _in_order(graph, found)
 
 
-def _rests_on(graph: ActivationGraph, address: str) -> frozenset[str]:
-    """Return *address* and every field and result that its value is made from."""
+def _rests_on(
+    graph: ActivationGraph, address: str, *, asks: bool = True
+) -> frozenset[str]:
+    """Return *address* and every field and result that its value is made from.
+
+    With *asks* also the fields that decide how it is made.
+    """
     seen: set[str] = set()
     todo = [address]
     while todo:
@@ -246,7 +290,7 @@ def _rests_on(graph: ActivationGraph, address: str) -> frozenset[str]:
             seen.add(here)
             use = graph.uses.get(here)
             todo += (r.address for r in use.reads) if use else ()
-            todo += use.asks if use else ()
+            todo += use.asks if use and asks else ()
     return frozenset(seen)
 
 
@@ -255,34 +299,44 @@ def _in_order(
 ) -> dict[str, BoundExpectation]:
     """Put each expectation after those that can refuse a value it rests on.
 
-    Of several that judge the same value, the first declared comes first.
+    Of several that judge the same value, the first declared comes first. That also
+    holds for calculations that take the same fields and each name another of them.
     """
-    judges: dict[str, list[str]] = {}
+    judges: dict[str, dict[str, bool]] = {}
     for bound in found.values():
-        if bound.refuses:
-            judges.setdefault(bound.judged, []).append(bound.address)
+        for judged in bound.refused:
+            direct = judged == bound.judged
+            judges.setdefault(judged, {})[bound.address] = direct
     place = {address: i for i, address in enumerate(found)}
     done: dict[str, BoundExpectation] = {}
 
-    def visit(address: str, trail: tuple[str, ...]) -> None:
+    def visit(address: str, trail: dict[str, bool], direct: bool = True) -> None:
+        """Place *address*; *trail* leads there, each with how it was reached."""
         if address in done:
             return
         if address in trail:
-            cycle = " -> ".join((*trail[trail.index(address) :], address))
+            names = list(trail)
+            loop = names[names.index(address) :]
+            if not direct or not all(trail[name] for name in loop[1:]):
+                return
+            cycle = " -> ".join((*loop, address))
             raise ReadConditionError(f"expectations wait for each other: {cycle}")
         bound = found[address]
         values = {
             value
             for read in (*bound.reads, *bound.asks)
             for value in _rests_on(graph, read)
-        } - {bound.judged}
-        others = {o for value in values for o in judges.get(value, ())}
+        } - {bound.judged, *bound.refused}
+        others: dict[str, bool] = {}
+        for value in values:
+            for other, by_value in judges.get(value, {}).items():
+                others[other] = others.get(other, False) or by_value
         for other in sorted(others, key=place.__getitem__):
-            visit(other, (*trail, address))
-        done[address] = bound
+            visit(other, {**trail, address: direct}, others[other])
+        done.setdefault(address, bound)
 
     for address in found:
-        visit(address, ())
+        visit(address, {})
     return done
 
 
@@ -344,29 +398,14 @@ class _UsableValues(RunValues):
         entry = self._walk(segments)
         if entry is _OMITTED or self._filled_on_loading(segments) is not None:
             return super()._written(segments, pattern)
-        held = read_source(
-            pattern, entry.value if isinstance(entry, RefValue) else entry
+        held = held_by_model(
+            self.graph.nodes[pattern],
+            entry.value if isinstance(entry, RefValue) else entry,
         )
-        if held is REFUSED or (isinstance(held, float) and not math.isfinite(held)):
+        if held is REFUSED or _holds_no_number(held):
             self.refuse(address)
             return REFUSED
         return held
-
-    def places(self, pattern: str) -> Iterator[list[str]]:
-        """Yield the list indices of each place that *pattern* has here."""
-        found: list[list[str]] = [[]]
-        segments = pattern.split(".")
-        for i in [i for i, segment in enumerate(segments) if segment == "*"]:
-            found = [
-                [*indices, str(n)]
-                for indices in found
-                for n in range(self._count(_at(".".join(segments[:i]), indices)))
-            ]
-        yield from found
-
-    def _count(self, path: str) -> int:
-        held = self._walk(path.split("."))
-        return len(held) if isinstance(held, (list, tuple)) else 0
 
 
 @dataclass(frozen=True)
@@ -397,7 +436,7 @@ def judge(
     nodes = tuple(graph.expectations.values())
     asked = (a for node in nodes for a in (*node.reads, *node.asks))
     fields = (field for a in asked for field in _rests_on(graph, a) if "@" not in field)
-    for pattern in dict.fromkeys(fields):
+    for pattern in dict.fromkeys(f for f in fields if f in graph.value_fields):
         for indices in values.places(pattern):
             values._written(_at(pattern, indices).split("."), pattern)
     refused = tuple(values.refused)
@@ -437,16 +476,18 @@ def _verdict(
         return Verdict(node, path, "held", held_by=tuple(dict.fromkeys(held_by)))
     value = found[node.judged].value
     limits = tuple(found[a].value if isinstance(a, str) else a for a in node.limits)
-    if node.declared.op == "=":
-        holds = abs(value - limits[0]) <= node.declared.tolerance
-    else:
-        holds = _HOLDS[node.declared.op](value, *limits)
+    # A tolerance only widens a relation that allows equal values.
+    holds = _HOLDS[node.declared.op](value, *limits) or (
+        node.declared.tolerance > 0
+        and abs(value - limits[0]) <= node.declared.tolerance
+    )
     if holds:
         return Verdict(node, path, "holds", value, limits)
     origin = values.origin(at(node.judged))
     source = origin if origin != path else None
     if node.refuses:
-        values.refuse(at(node.judged))
+        for address in node.refused:
+            values.refuse(at(address))
     return Verdict(node, path, "fails", value, limits, source=source)
 
 

@@ -495,6 +495,16 @@ fn read_surface_emissivity(lc_root: &Value, at: &str, used: bool) -> Result<f64,
         .unwrap_or(UNUSED_SURFACE_EMISSIVITY))
 }
 
+/// Marks a limit of the albedo, porosity or storage capacity of plants that a
+/// surface without area leaves out. `update_Veg` skips such a surface.
+const PLANT_LIMIT_ABSENT: f64 = -999.0;
+
+/// Read one seasonal limit of a vegetated surface, which must be given where it
+/// has an area.
+fn read_plant_limit(lc_root: &Value, key: &str, at: &str, sfr: f64) -> Result<f64, String> {
+    Ok(require_if_active_numeric(lc_root, &[key], at, sfr > 0.0)?.unwrap_or(PLANT_LIMIT_ABSENT))
+}
+
 /// Read a required surface area fraction (`0.0 <= sfr <= 1.0`).
 fn require_surface_sfr(site_root: &Value, surface_name: &str, at: &str) -> Result<f64, String> {
     validate_optional_mapping(site_root, &["properties", "land_cover"], at)?;
@@ -3085,8 +3095,9 @@ fn apply_irrigation_overrides(
 /// - `faibldg`, `fai_evergreen_tree`, `fai_deciduous_tree`: active when
 ///   `fai_method == 0` and their own surface has `sfr > 0`.
 /// - `alb_min`, `alb_max` (vegetated) and `porosity_*`, `capacity_*`
-///   (`dectr`): active unconditionally in `update_Veg`
-///   (`suews_phys_dailystate.f95`).
+///   (`dectr`): active when that vegetated surface has `sfr > 0`
+///   (`update_Veg`, `suews_phys_dailystate.f95`). Elsewhere an omitted value
+///   becomes `PLANT_LIMIT_ABSENT`.
 /// - `max_conductance` (vegetated): active when that vegetated surface has
 ///   `sfr > 0` (`SurfaceResistance` cycles on `sfr == 0`).
 fn apply_land_cover_overrides(
@@ -3225,8 +3236,8 @@ fn apply_land_cover_overrides(
         if let Some(v) = require_if_active_numeric(lc_root, &["evetreeh"], &at, evetr_sfr > 0.0)? {
             site.lc_evetr.height_evergreen_tree = v;
         }
-        site.lc_evetr.alb_min = require_numeric(lc_root, &["alb_min"], &at)?;
-        site.lc_evetr.alb_max = require_numeric(lc_root, &["alb_max"], &at)?;
+        site.lc_evetr.alb_min = read_plant_limit(lc_root, "alb_min", &at, evetr_sfr)?;
+        site.lc_evetr.alb_max = read_plant_limit(lc_root, "alb_max", &at, evetr_sfr)?;
         if let Some(v) = require_if_active_numeric(lc_root, &["statelimit"], &at, false)? {
             site.lc_evetr.state_limit = v;
         }
@@ -3291,12 +3302,12 @@ fn apply_land_cover_overrides(
         if let Some(v) = require_if_active_numeric(lc_root, &["dectreeh"], &at, dectr_sfr > 0.0)? {
             site.lc_dectr.height_deciduous_tree = v;
         }
-        site.lc_dectr.porosity_min_deciduous = require_numeric(lc_root, &["pormin_dec"], &at)?;
-        site.lc_dectr.porosity_max_deciduous = require_numeric(lc_root, &["pormax_dec"], &at)?;
-        site.lc_dectr.capacity_max_deciduous = require_numeric(lc_root, &["capmax_dec"], &at)?;
-        site.lc_dectr.capacity_min_deciduous = require_numeric(lc_root, &["capmin_dec"], &at)?;
-        site.lc_dectr.alb_min = require_numeric(lc_root, &["alb_min"], &at)?;
-        site.lc_dectr.alb_max = require_numeric(lc_root, &["alb_max"], &at)?;
+        site.lc_dectr.porosity_min_deciduous = read_plant_limit(lc_root, "pormin_dec", &at, dectr_sfr)?;
+        site.lc_dectr.porosity_max_deciduous = read_plant_limit(lc_root, "pormax_dec", &at, dectr_sfr)?;
+        site.lc_dectr.capacity_max_deciduous = read_plant_limit(lc_root, "capmax_dec", &at, dectr_sfr)?;
+        site.lc_dectr.capacity_min_deciduous = read_plant_limit(lc_root, "capmin_dec", &at, dectr_sfr)?;
+        site.lc_dectr.alb_min = read_plant_limit(lc_root, "alb_min", &at, dectr_sfr)?;
+        site.lc_dectr.alb_max = read_plant_limit(lc_root, "alb_max", &at, dectr_sfr)?;
         if let Some(v) = require_if_active_numeric(lc_root, &["statelimit"], &at, false)? {
             site.lc_dectr.state_limit = v;
         }
@@ -3350,8 +3361,8 @@ fn apply_land_cover_overrides(
         let at = format!("{site_at}.properties.land_cover.grass");
         site.lc_grass.sfr = grass_sfr;
         site.lc_grass.emis = read_surface_emissivity(lc_root, &at, emis_all && grass_sfr > 0.0)?;
-        site.lc_grass.alb_min = require_numeric(lc_root, &["alb_min"], &at)?;
-        site.lc_grass.alb_max = require_numeric(lc_root, &["alb_max"], &at)?;
+        site.lc_grass.alb_min = read_plant_limit(lc_root, "alb_min", &at, grass_sfr)?;
+        site.lc_grass.alb_max = read_plant_limit(lc_root, "alb_max", &at, grass_sfr)?;
         if let Some(v) = require_if_active_numeric(lc_root, &["statelimit"], &at, false)? {
             site.lc_grass.state_limit = v;
         }
@@ -5070,10 +5081,9 @@ fn apply_state_overrides(
             &site_at,
         )?;
         // No result depends on the albedo of a surface without area, except that
-        // `BEERS` takes the ground between buildings to be paved. The albedo of
-        // vegetation is an initial state, which every run must give.
-        let alb_unused = !matches!(surface_name, "evetr" | "dectr" | "grass")
-            && sfr_surf[surface_idx] <= 0.0
+        // `BEERS` takes the ground between buildings to be paved. Vegetation
+        // with an area must give its albedo as an initial state.
+        let alb_unused = sfr_surf[surface_idx] <= 0.0
             && !(surface_name == "paved" && sfr_surf[1] > 0.0);
         let alb_filled = alb_unused.then_some(UNUSED_SURFACE_ALBEDO);
         let resolved_alb = init_alb_id.or(init_alb).or(lc_alb).or(alb_filled).ok_or_else(|| {
@@ -10658,6 +10668,8 @@ mod tests {
                     "height_evergreen_tree",
                     "fai_evergreen_tree",
                     "max_conductance",
+                    "alb_min",
+                    "alb_max",
                 ],
             ),
             (
@@ -10669,6 +10681,12 @@ mod tests {
                     "height_deciduous_tree",
                     "fai_deciduous_tree",
                     "max_conductance",
+                    "alb_min",
+                    "alb_max",
+                    "porosity_min_deciduous",
+                    "porosity_max_deciduous",
+                    "capacity_max_deciduous",
+                    "capacity_min_deciduous",
                 ],
             ),
             (
@@ -10678,6 +10696,8 @@ mod tests {
                     "state_limit",
                     "irrigation_fraction",
                     "max_conductance",
+                    "alb_min",
+                    "alb_max",
                 ],
             ),
             ("bsoil", vec!["emis", "state_limit", "irrigation_fraction"]),
@@ -10694,8 +10714,10 @@ mod tests {
                 map.remove(Value::String(key.to_string()));
             }
         }
-        read_run_config(&mut inactive.clone())
+        let parsed = read_run_config(&mut inactive.clone())
             .expect("inactive land-cover fields should be omissible");
+        assert_eq!(parsed.site.lc_dectr.porosity_min_deciduous, PLANT_LIMIT_ABSENT);
+        assert_eq!(parsed.site.lc_grass.alb_max, PLANT_LIMIT_ABSENT);
 
         // Inactive placeholder non-numeric value is ignored (#2363), while
         // non-finite IEEE input still fails with the canonical path.

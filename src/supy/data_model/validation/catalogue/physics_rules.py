@@ -1519,8 +1519,6 @@ def seasonal_dectr_porosities(site) -> tuple[float, ...]:
     otherwise the initial porosity, kept within the limits, is the only one.
     Empty without deciduous trees or without usable limits.
     """
-    from ...core.site import LAIParams  # ruff: ignore[import-outside-top-level]
-
     dectr = site.model_surface("dectr")
     if not isinstance(dectr, Mapping) or not (site.surface_sfr("dectr") or 0.0) > 0.0:
         return ()
@@ -1533,8 +1531,7 @@ def seasonal_dectr_porosities(site) -> tuple[float, ...]:
     lowest, highest = max(lowest, 0.1), min(highest, 0.9)
     lai = read_section(dectr, "lai").mapping or {}
     lai_min, lai_max = (
-        read_field(lai, key, default=LAIParams.model_fields[key].default).or_none()
-        for key in ("lai_min", "lai_max")
+        read_field(lai, key).or_none() for key in ("lai_min", "lai_max")
     )
     if lai_min is not None and lai_max is not None and lai_max <= lai_min:
         kept = min(max(initial_dectr_porosity(site), lowest), highest)

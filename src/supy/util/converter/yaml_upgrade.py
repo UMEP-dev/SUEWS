@@ -3480,7 +3480,12 @@ def _is_observed_lai_mode(cfg: Mapping) -> bool:
 
 
 def _advise_lai_daily_increment_phenology(cfg: dict) -> dict:
-    """Log a non-mutating advisory for modelled-LAI configs upgraded to dev23."""
+    """State "no threshold" and log an advisory for modelled LAI upgraded to dev23.
+
+    The degree-day thresholds ``gdd_base`` and ``sdd_base`` came with dev23, so an
+    older file cannot give them. Zero says what such a file means: leaf growth and
+    leaf fall wait for no threshold.
+    """
     if _is_observed_lai_mode(cfg):
         return cfg
 
@@ -3499,11 +3504,11 @@ def _advise_lai_daily_increment_phenology(cfg: dict) -> dict:
         if isinstance(land_cover, Mapping):
             for surf in ("evetr", "dectr", "grass"):
                 surf_cfg = land_cover.get(surf)
-                if isinstance(surf_cfg, Mapping) and isinstance(
-                    surf_cfg.get("lai"), Mapping
-                ):
+                lai = surf_cfg.get("lai") if isinstance(surf_cfg, Mapping) else None
+                if isinstance(lai, Mapping):
                     has_lai_cfg = True
-                    break
+                    lai.setdefault("gdd_base", 0.0)
+                    lai.setdefault("sdd_base", 0.0)
 
         has_nonzero_sdd = False
         if isinstance(init_states, Mapping):
@@ -3524,11 +3529,12 @@ def _advise_lai_daily_increment_phenology(cfg: dict) -> dict:
                 f"[yaml-upgrade] {_format_site_label(index, site)}: schema "
                 "2026.6.dev23 computes modelled LAI from daily GDD/SDD "
                 "increments within fixed growth/senescence seasons (DOY 15 / "
-                "196, swapped in the southern hemisphere). Values were left "
-                "unchanged; existing lai_power coefficients (and any non-zero "
+                "196, swapped in the southern hemisphere). Given values were "
+                "left unchanged and gdd_base and sdd_base are written as 0, which "
+                "means no threshold; existing lai_power coefficients (and any non-zero "
                 "initial sdd_id) need retuning for the daily-increment "
                 "formulation, and legacy gdd_full/sdd_full/lai_type fields "
-                "are now ignored (use gdd_base/sdd_base for onset thresholds)."
+                "are now ignored (set gdd_base/sdd_base for onset thresholds)."
             )
 
     return cfg
@@ -4892,6 +4898,16 @@ for (_source, _target), _handler in list(_HANDLERS.items()):
         _HANDLERS[_source, "2026.6.dev34"] = _handler
 for _target in ("2026.6.dev34", CURRENT_SCHEMA_VERSION):
     _HANDLERS["2026.6.dev34", _target] = _HANDLERS[
+        CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION
+    ]
+
+# dev36 has no default for the values that describe the vegetation. As for dev35,
+# the shape stays and nothing is filled in.
+for (_source, _target), _handler in list(_HANDLERS.items()):
+    if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
+        _HANDLERS[_source, "2026.6.dev35"] = _handler
+for _target in ("2026.6.dev35", CURRENT_SCHEMA_VERSION):
+    _HANDLERS["2026.6.dev35", _target] = _HANDLERS[
         CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION
     ]
 

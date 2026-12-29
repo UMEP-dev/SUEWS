@@ -107,7 +107,6 @@ def test_all_core_models_inherit_data_model_base():
 _NON_OPTIONAL_CASES = [
     (("properties", "land_cover", "paved"), "wet_threshold", 0.5),
     (("properties", "land_cover", "paved"), "state_limit", 10.0),
-    (("properties", "land_cover", "grass"), "max_conductance", 0.5),
     (("properties", "land_cover", "water"), "flowchange", 0.0),
     (("initial_states", "grass"), "sdd_id", 0.0),
     (("initial_states",), "snowalb", 0.5),

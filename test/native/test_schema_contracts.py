@@ -74,6 +74,7 @@ from supy.data_model.validation.required_fields import (
     HEAT_METABOLISM_SCALARS,
     LAI_CALCULATED_ONLY_REQUIRED,
     LAI_POWER_REQUIRED,
+    LAI_REQUIRED,
     OHM_COEF_TERMS,
     SNOW_ACTIVE_REQUIRED_FIELDS,
     SOIL_OBSERVED_REQUIRED,
@@ -380,7 +381,7 @@ def _make_lai_spec(field: str, *, modelled_only: bool) -> RequiredRuleSpec:
             _set_surface_fractions(d, paved=0.75, grass=0.25)
             d["model"]["physics"]["leaf_area_index"] = "observed"
         else:
-            # Inactive vegetation does not require lai_max.
+            # Inactive vegetation requires no limits of the leaf area.
             _set_surface_fractions(d, paved=1.0)
         d["sites"][0]["properties"]["land_cover"]["grass"]["lai"].pop(field, None)
         return d
@@ -748,17 +749,28 @@ def _make_soil_required_spec(
     )
 
 
+VEGETATION_VALUES = ("sfr", "emis", "alb_min", "alb_max", "max_conductance")
 # (model documented, surface that stands for it, fields without a default).
 # ``bsoil`` and ``grass`` stand for the shared base models.
 SURFACE_VALUE_RULES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("SurfaceProperties", "bsoil", ("sfr", "emis")),
     ("NonVegetatedSurfaceProperties", "bsoil", ("sfr", "emis", "alb")),
-    ("VegetatedSurfaceProperties", "grass", ("sfr", "emis")),
+    ("VegetatedSurfaceProperties", "grass", VEGETATION_VALUES),
     ("PavedProperties", "paved", ("sfr", "emis", "alb")),
     ("BldgsProperties", "bldgs", ("sfr", "emis", "alb")),
-    ("EvetrProperties", "evetr", ("sfr", "emis")),
-    ("DectrProperties", "dectr", ("sfr", "emis")),
-    ("GrassProperties", "grass", ("sfr", "emis")),
+    ("EvetrProperties", "evetr", VEGETATION_VALUES),
+    (
+        "DectrProperties",
+        "dectr",
+        (
+            *VEGETATION_VALUES,
+            "porosity_min_deciduous",
+            "porosity_max_deciduous",
+            "capacity_min_deciduous",
+            "capacity_max_deciduous",
+        ),
+    ),
+    ("GrassProperties", "grass", VEGETATION_VALUES),
     ("BsoilProperties", "bsoil", ("sfr", "emis", "alb")),
     ("WaterProperties", "water", ("sfr", "emis", "alb", "state_limit")),
 )
@@ -1379,7 +1391,7 @@ def _make_co2_scalar_spec(
 ACTIVE_FROM_YAML_SPECS: tuple[RequiredRuleSpec, ...] = (
     *(_routing_spec(surface, field) for surface, field in ROUTING_RULES),
     *(_make_conductance_spec(field) for field in CONDUCTANCE_REQUIRED),
-    _make_lai_spec("lai_max", modelled_only=False),
+    *(_make_lai_spec(field, modelled_only=False) for field in LAI_REQUIRED),
     *(
         _make_lai_spec(field, modelled_only=True)
         for field in LAI_CALCULATED_ONLY_REQUIRED

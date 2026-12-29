@@ -181,6 +181,10 @@ def generate_json_schema(
     if Version(version) < Version("2026.6.dev35"):
         _restore_historical_land_cover_defaults(schema["$defs"])
 
+    # The values that describe the vegetation lost theirs in dev36.
+    if Version(version) < Version("2026.6.dev36"):
+        _restore_historical_vegetation_defaults(schema["$defs"])
+
     # Add examples
     schema["examples"] = [_get_minimal_example(version)]
 
@@ -339,6 +343,24 @@ def _restore_historical_land_cover_defaults(definitions: Dict[str, Any]) -> None
         "WaterProperties": {"alb": 0.1, "state_limit": 10.0},
     }.items():
         _restore_defaults(definitions, model, every | own)
+
+
+def _restore_historical_vegetation_defaults(definitions: Dict[str, Any]) -> None:
+    """Restore the pre-dev36 defaults of the values that describe the vegetation."""
+    every = {"alb_min": 0.2, "alb_max": 0.3, "max_conductance": 0.5}
+    trees = {
+        "porosity_min_deciduous": 0.2,
+        "porosity_max_deciduous": 0.6,
+        "capacity_max_deciduous": 100.0,
+        "capacity_min_deciduous": 10.0,
+    }
+    for model, defaults in {
+        "EvetrProperties": every,
+        "DectrProperties": every | trees,
+        "GrassProperties": every,
+        "LAIParams": {"lai_min": 0.1, "gdd_base": 0.0, "sdd_base": 0.0},
+    }.items():
+        _restore_defaults(definitions, model, defaults)
 
 
 def _restore_defaults(

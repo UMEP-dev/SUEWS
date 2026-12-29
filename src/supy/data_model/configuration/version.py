@@ -23,7 +23,7 @@ import warnings
 # between releases bumps the dev counter instead of consuming a new
 # CalVer label. The 2026.5 cycle (dev1..dev14) was collapsed to the
 # plain `2026.5` label in the 2026.6.5 release PR.
-CURRENT_SCHEMA_VERSION = "2026.6.dev35"
+CURRENT_SCHEMA_VERSION = "2026.6.dev36"
 
 # Schema version history and descriptions.
 #
@@ -479,6 +479,17 @@ SCHEMA_VERSIONS: dict[str, str] = {
         "where the run uses them; without one, validation, loading and a run "
         "stop and name it. No field changes. The 2026.6.dev34 -> 2026.6.dev35 "
         "migration changes no value and fills in none."
+    ),
+    "2026.6.dev36": (
+        "The values that describe the vegetation have no default: alb_min, "
+        "alb_max, max_conductance, lai.lai_min, lai.gdd_base and lai.sdd_base of "
+        "evetr, dectr and grass, and the porosity and storage capacity limits of "
+        "dectr. Before, a file that left them out ran with 0.2, 0.3, 0.5 mm s-1, "
+        "0.1, 0, 0, 0.2 to 0.6 and 10 to 100 mm. They are needed where the "
+        "surface has an area, the two degree-day thresholds only with modelled "
+        "leaf area; without one, validation, loading and a run stop and name it. "
+        "No field changes. The 2026.6.dev35 -> 2026.6.dev36 migration changes no "
+        "value and fills in none."
     ),
 }
 

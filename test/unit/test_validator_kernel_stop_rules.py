@@ -359,7 +359,7 @@ _ALBEDO_CASES = _params(
             ("winter-only", {"model.control.end_time": "2012-01-31"}, 5.0, True),
         )
     ),
-    # A null among the inputs holds the rule back until it is corrected.
+    # Without the highest albedo the one that the run starts with still counts.
     Case(
         "null-grass-albedo",
         {
@@ -368,8 +368,8 @@ _ALBEDO_CASES = _params(
             _SITE + "land_cover.grass.alb_max.value": None,
             f"{_GROUND}.value": 10.5,
         },
+        (_GROUND,),
         mode="dev",
-        status="blocked",
     ),
     Case(
         "second-site-plain-multiplier",
@@ -479,11 +479,11 @@ _LAI_CASES = _params(
             ),
         )
     ),
-    # The missing minimum is reported first; the rule waits for it.
+    # The missing minimum is asked for; the start is too small whatever it is.
     Case(
         "tiny-lai-start-with-null-minimum",
         {**_TINY_GRASS, f"{_LAI_MIN.format('grass')}.value": None},
-        status="blocked",
+        (_LAI_ID.format("grass"),),
     ),
     Case(
         "tiny-lai-without-cover",
@@ -638,7 +638,7 @@ _LAI_CASES = _params(
             f"{_LAI_MIN.format('dectr')}.value": None,
             f"{_LAI_ID.format('dectr')}.value": 0.0,
         },
-        status="blocked",
+        (_LAI_ID.format("dectr"),),
     ),
     Case(
         "second-site",

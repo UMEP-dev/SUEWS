@@ -153,8 +153,10 @@ def test_default_emission_parity_via_suews_config_and_engine(
             if (surf, key) != ("water", "state_limit"):
                 lc[surf].pop(key, None)
     for surf in _VEG_SURFACES:
-        for key in ("alb_min", "alb_max", "max_conductance"):
-            lc[surf].pop(key, None)
+        # Of the plants only grass has an area below, and needs these values.
+        if surf != "grass":
+            for key in ("alb_min", "alb_max", "max_conductance"):
+                lc[surf].pop(key, None)
         site["initial_states"][surf]["alb_id"] = {"value": 0.25}
     for key in (
         "porosity_min_deciduous",

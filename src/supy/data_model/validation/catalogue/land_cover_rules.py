@@ -207,9 +207,6 @@ def validate_vegetation_albedo_range(context) -> list[ValidationResult]:
     list of ValidationResult
         One result per finding (empty when nothing is reported).
     """
-    from ...core.site import VegetatedSurfaceProperties  # ruff: ignore[import-outside-top-level]
-
-    fields = VegetatedSurfaceProperties.model_fields
     view = _view(context)
     strict = read_field(view.raw, "strict_initial_state_bounds", default=True).or_none()
     results: list[ValidationResult] = []
@@ -237,12 +234,8 @@ def validate_vegetation_albedo_range(context) -> list[ValidationResult]:
                 site_name=site_name,
                 surface=surface,
                 description=description,
-                alb_min=read_field(
-                    props, "alb_min", default=fields["alb_min"].default
-                ).for_kernel(),
-                alb_max=read_field(
-                    props, "alb_max", default=fields["alb_max"].default
-                ).for_kernel(),
+                alb_min=read_field(props, "alb_min").for_kernel(),
+                alb_max=read_field(props, "alb_max").for_kernel(),
                 alb_id=alb_id,
                 strict_initial_state_bounds=bool(strict),
                 has_area=surface_fraction(props) != 0,
@@ -306,9 +299,6 @@ def validate_deciduous_porosity_range(context) -> list[ValidationResult]:
     list of ValidationResult
         One result per finding (empty when nothing is reported).
     """
-    from ...core.site import DectrProperties  # ruff: ignore[import-outside-top-level]
-
-    fields = DectrProperties.model_fields
     view = _view(context)
     results: list[ValidationResult] = []
     for site in view.sites:
@@ -319,16 +309,8 @@ def validate_deciduous_porosity_range(context) -> list[ValidationResult]:
             continue
         violations = check_deciduous_porosity_range(
             site_name=site.model_name,
-            pormin=read_field(
-                props,
-                "porosity_min_deciduous",
-                default=fields["porosity_min_deciduous"].default,
-            ).for_kernel(),
-            pormax=read_field(
-                props,
-                "porosity_max_deciduous",
-                default=fields["porosity_max_deciduous"].default,
-            ).for_kernel(),
+            pormin=read_field(props, "porosity_min_deciduous").for_kernel(),
+            pormax=read_field(props, "porosity_max_deciduous").for_kernel(),
         )
         results.extend(_from_violation(v, site) for v in violations)
     return results
@@ -709,7 +691,6 @@ def validate_vegetation_lai_min_positive(context) -> list[ValidationResult]:
     the scientific fixes replaces ``lai_id`` by the value for the season, so the
     value is only announced then.
     """
-    from ...core.site import LAIParams  # ruff: ignore[import-outside-top-level]
     from ...core.state import InitialStateVeg  # ruff: ignore[import-outside-top-level]
 
     seasonal_values_set = (
@@ -735,9 +716,7 @@ def validate_vegetation_lai_min_positive(context) -> list[ValidationResult]:
         )
         power = read_section(lai, "lai_power").mapping or {}
         state = read_section(site.initial_states, surface).mapping or {}
-        lai_min = read_field(
-            lai, "lai_min", default=LAIParams.model_fields["lai_min"].default
-        ).or_none()
+        lai_min = read_field(lai, "lai_min").or_none()
         found = check_veg_lai_exponents(
             site_label=_site_label(site),
             surface=surface,
@@ -1187,7 +1166,6 @@ def check_land_cover_lai_ranges(context) -> list[ValidationResult]:
     Missing land-cover parameters on active surfaces are errors of the
     ``land_cover`` rule and are not repeated here.
     """
-    from ...core.site import LAIParams  # ruff: ignore[import-outside-top-level]
 
     view = _view(context)
     results: list[ValidationResult] = []
@@ -1206,10 +1184,7 @@ def check_land_cover_lai_ranges(context) -> list[ValidationResult]:
             for msg in check_lai_ranges(
                 site_name=site_name,
                 surface=surface,
-                # An omitted lai_min takes the LAIParams default (0.1).
-                lai_min=read_field(
-                    lai, "lai_min", default=LAIParams.model_fields["lai_min"].default
-                ).for_kernel(),
+                lai_min=read_field(lai, "lai_min").for_kernel(),
                 lai_max=read_field(lai, "lai_max").for_kernel(),
             ):
                 results.append(

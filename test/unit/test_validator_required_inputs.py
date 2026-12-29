@@ -32,7 +32,14 @@ DETAILED = {
     "model.physics.emissions": {"heat": "J11", "co2": {"anthropogenic": "detailed"}}
 }
 SOIL = ("soil_depth", "soil_store_capacity", "saturated_hydraulic_conductivity")
-LAI = ("lai_max", "base_temperature", "base_temperature_senescence")
+LAI = (
+    "lai_max",
+    "lai_min",
+    "base_temperature",
+    "base_temperature_senescence",
+    "gdd_base",
+    "sdd_base",
+)
 BARE_SITE = {
     "lat": 51.5,
     "lng": -0.1,
@@ -238,14 +245,14 @@ COUNTER_EXAMPLES = {
         {
             "surface_inputs_present": [
                 f"{COVER}.dectr.lai",
-                *_fields(f"{COVER}.grass.lai", LAI[1:]),
+                *_fields(f"{COVER}.grass.lai", LAI[2:4]),
             ]
         },
     ),
-    "observed leaf area reads lai_max only": (
+    "observed leaf area reads the limits only": (
         {
             "model.physics.leaf_area_index": "observed",
-            **dict.fromkeys(_fields(f"{COVER}.dectr.lai", LAI[1:])),
+            **dict.fromkeys(_fields(f"{COVER}.dectr.lai", LAI[2:])),
             f"{COVER}.grass.lai.lai_max": NULL,
         },
         {"surface_inputs_present": [f"{COVER}.grass.lai.lai_max"]},
@@ -509,6 +516,60 @@ def test_a_surface_with_an_area_needs_what_describes_it(surface, field, written)
     elsewhere = _covered_by({"grass" if surface != "grass" else "paved": 1.0})
     asked = {place for _, place in _errors(sample_with({**elsewhere, path: ...}))}
     assert path not in asked
+
+
+PLANTS = ("evetr", "dectr", "grass")
+#: What describes the vegetation, and whether only modelled leaf area reads it.
+OF_PLANTS = [
+    *(
+        (surface, field, False)
+        for surface in PLANTS
+        for field in ("alb_min", "alb_max", "max_conductance", "lai.lai_min")
+    ),
+    *(
+        (surface, field, True)
+        for surface in PLANTS
+        for field in ("lai.gdd_base", "lai.sdd_base")
+    ),
+    *(
+        ("dectr", field, False)
+        for field in (
+            "porosity_min_deciduous",
+            "porosity_max_deciduous",
+            "capacity_min_deciduous",
+            "capacity_max_deciduous",
+        )
+    ),
+]
+
+
+@pytest.mark.parametrize(("surface", "field", "modelled_only"), OF_PLANTS)
+def test_vegetation_with_an_area_needs_what_describes_it(surface, field, modelled_only):
+    path = f"{SITE}.land_cover.{surface}.{field}"
+    present = _covered_by({surface: 0.5, "paved": 0.5})
+    for written in (..., None):
+        data = sample_with({**present, path: written})
+        assert ("surface_inputs_present", path) in _errors(data)
+        with pytest.raises(ValueError, match=f"land_cover.{surface}.{field}"):
+            SUEWSConfig.from_dict(data)
+
+    observed = {**present, "model.physics.leaf_area_index": "observed", path: ...}
+    asked = {place for _, place in _errors(sample_with(observed))}
+    assert (path not in asked) is modelled_only
+
+
+def test_a_site_without_plants_need_not_describe_them():
+    data = sample_with({
+        **_covered_by({"paved": 1.0}),
+        **{f"{SITE}.land_cover.{s}.{field}": ... for s, field, _ in OF_PLANTS},
+    })
+    assert _errors(data) == []
+    config = SUEWSConfig.from_dict(data)
+    config.validate_for_engine()
+    trees = SUEWSConfig.from_df_state(config.to_df_state())
+    trees = trees.sites[0].properties.land_cover.dectr
+    assert trees.alb_min is trees.max_conductance is trees.lai.lai_min is None
+    assert trees.porosity_min_deciduous is trees.capacity_max_deciduous is None
 
 
 @pytest.mark.parametrize("field", ["emis", "alb"])
@@ -979,7 +1040,7 @@ def test_a_null_lai_block_is_one_error_where_only_one_value_is_read():
 
 
 def test_a_block_with_only_a_wrong_value_nobody_asks_for_is_one_error():
-    data = sample_with({f"{COVER}.grass.lai": {"lai_min": "x"}})
+    data = sample_with({f"{COVER}.grass.lai": {"gdd_full": "x"}})
     named = [path for rule, path in _errors(data) if rule == "surface_inputs_present"]
     assert named == [f"{COVER}.grass.lai"]
 

@@ -25,7 +25,7 @@ import yaml
 
 import supy
 from supy.data_model.core.config import SUEWSConfig
-from supy.data_model.core.site import DectrProperties, GrassProperties
+from supy.data_model.core.site import DectrProperties
 from supy.data_model.validation.pipeline.patches import (
     plan_land_cover_fraction_patches,
 )
@@ -558,9 +558,9 @@ def test_document_albedo_bounds(off, on):
         assert hits == [severity]
 
 
-@pytest.mark.parametrize("state", ["omitted", "null", "default"])
+@pytest.mark.parametrize("state", ["omitted", "null", "given"])
 @pytest.mark.parametrize(
-    "rule,key,default,other,value",
+    "rule,key,given,other,value",
     [
         ("vegetation_albedo_range", "alb_min", 0.2, "alb_max", 0.1),
         ("vegetation_albedo_range", "alb_max", 0.3, "alb_min", 0.4),
@@ -580,25 +580,24 @@ def test_document_albedo_bounds(off, on):
         ),
     ],
 )
-def test_a_range_with_a_left_out_end_uses_its_default(
-    state, rule, key, default, other, value
+def test_a_range_with_a_left_out_end_is_not_judged(
+    state, rule, key, given, other, value
 ):
+    """The missing end is asked for, and no number stands in for it."""
     data = _sample()
     props = _land_cover(data)["dectr"]
     props[other] = value
     props.pop(key, None)
     if state != "omitted":
-        props[key] = None if state == "null" else default
+        props[key] = None if state == "null" else given
     report = _validate(data)
     messages = _messages(report, rule)
     refusal = _model_refusal(data)
-    if state == "null":
+    if state != "given":
         assert key in refusal
         assert messages == []
-        record = _evaluation(report, rule)
-        assert record["status"] == "blocked"
-        assert record["reason"] == "invalid_input"
-        assert any(key in p for p in record.get("blocked_by", ()))
+        assert _evaluation(report, rule)["status"] == "completed"
+        assert any(key in m for m in _messages(report, "surface_inputs_present"))
     else:
         assert messages and messages[0] in refusal
 
@@ -619,31 +618,14 @@ def _bare_surface(data: dict[str, Any], surface: str, state: str) -> None:
 
 
 @pytest.mark.parametrize("state", ["bare", "null"])
-def test_default_grass_has_albedo_bounds(state: str) -> None:
-    """A default grass surface carries the [0.2, 0.3] albedo bounds."""
+def test_bare_grass_has_no_albedo_bounds(state: str) -> None:
+    """Grass that gives only its fraction is asked for its limits, not judged."""
     data = _sample()
     _bare_surface(data, "grass", state)
     data["sites"][0]["initial_states"]["grass"]["alb_id"] = {"value": 0.9}
     messages = _messages(_validate(copy.deepcopy(data)), "vegetation_albedo_range")
-    refusal = _model_refusal(data)
-    if state == "null":
-        assert not messages and "grass" in refusal
-        return
-    # The model refuses the default grass first for its missing LAI and soil
-    # inputs, so compare with the kernel run on the model's own default surface.
-    grass = GrassProperties()
-    violations, _ = check_vegetation_albedo_range(
-        site_name="KCL",
-        surface="grass",
-        description="grass",
-        alb_min=getattr(grass.alb_min, "value", grass.alb_min),
-        alb_max=getattr(grass.alb_max, "value", grass.alb_max),
-        alb_id=0.9,
-        strict_initial_state_bounds=True,
-    )
-    assert "land_cover.grass" in refusal
-    assert messages == [v.message for v in violations]
-    assert "[0.2, 0.3]" in messages[0]
+    assert not messages
+    assert "land_cover.grass" in _model_refusal(data)
 
 
 @pytest.mark.parametrize("state", ["bare", "null"])
@@ -660,19 +642,16 @@ def test_observed_soil_covers_default_surfaces(state: str) -> None:
         assert messages[0] in refusal
 
 
-def test_left_out_lai_min_takes_its_default() -> None:
-    """An omitted lai_min takes the schema default 0.1 against a smaller lai_max."""
+def test_left_out_lai_min_is_asked_for() -> None:
+    """No minimum is assumed, so the order of the limits is not judged."""
     data = _sample()
     lai = _land_cover(data)["grass"]["lai"]
     lai.pop("lai_min")
     lai["lai_max"] = {"value": 0.05}
-    messages = _messages(
-        _validate(copy.deepcopy(data)), "land_cover_parameters_present"
-    )
-    assert len(messages) == 1 and "lai_min" in messages[0]
-    cfg = SUEWSConfig.from_dict(copy.deepcopy(data))
-    assert "LAI range validation" in cfg._validation_summary["issue_types"]
-    assert messages[0] in cfg._validation_summary["detailed_messages"]
+    report = _validate(copy.deepcopy(data))
+    assert not _messages(report, "land_cover_parameters_present")
+    assert any("lai_min" in m for m in _messages(report, "surface_inputs_present"))
+    assert "land_cover.grass.lai.lai_min" in _model_refusal(data)
 
 
 _LEFT_OUT = {

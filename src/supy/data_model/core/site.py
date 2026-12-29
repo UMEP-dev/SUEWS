@@ -626,8 +626,8 @@ class LAIParams(DataModelBase):
             "read_when": never(),
         },
     )
-    lai_min: FlexibleRefValue(float) = Field(
-        default=0.1,
+    lai_min: Optional[FlexibleRefValue(float)] = Field(
+        default=None,
         ge=LAI_PHYSICAL_MIN,
         le=LAI_PHYSICAL_MAX,
         description=(
@@ -665,31 +665,33 @@ class LAIParams(DataModelBase):
             "display_name": "LAI Calculation Method",
         },
     )
-    gdd_base: FlexibleRefValue(float) = Field(
-        default=0.0,
+    gdd_base: Optional[FlexibleRefValue(float)] = Field(
+        default=None,
         ge=0.0,
         description=(
             "Growing degree days (GDD) that must accumulate in the growth half "
-            "of the year before leaf growth starts. The default of 0 means no "
+            "of the year before leaf growth starts. A value of 0 means no "
             "threshold: growth may start on the first day with positive GDD."
         ),
         json_schema_extra={
             "unit": "K d",
             "display_name": "Growing Degree Days to Start Leaf Growth",
+            "required_when": read_when(is_in(LAI_METHOD, "modelled")),
         },
     )
-    sdd_base: FlexibleRefValue(float) = Field(
-        default=0.0,
+    sdd_base: Optional[FlexibleRefValue(float)] = Field(
+        default=None,
         le=0.0,
         description=(
             "Senescence degree days (SDD, negative by convention) that must "
             "accumulate in the senescence half of the year before leaf off "
-            "starts. The default of 0 means no threshold: leaf off may start on "
+            "starts. A value of 0 means no threshold: leaf off may start on "
             "the first day with negative SDD."
         ),
         json_schema_extra={
             "unit": "K d",
             "display_name": "Senescence Degree Days to Start Leaf Off",
+            "required_when": read_when(is_in(LAI_METHOD, "modelled")),
         },
     )
 
@@ -749,17 +751,8 @@ class LAIParams(DataModelBase):
             "base_temperature_senescence",
             "sdd_full",
         }
-        defaults = {
-            "base_temperature": float("nan"),
-            "gdd_full": float("nan"),
-            "base_temperature_senescence": float("nan"),
-            "sdd_full": float("nan"),
-            # An omitted lai_max is written as missing, never as a
-            # stand-in value: the engine bridge requires a real one for
-            # all three vegetated surfaces (gh#2575).
-            "lai_max": float("nan"),
-            "lai_type": 0,
-        }
+        # A value that is left out is written as missing, never as a stand-in
+        # (gh#2575).
         cols = {("gridiv", "0"): grid_id}
         for field_name in lai_field_names:
             value = getattr(self, field_name)
@@ -768,7 +761,7 @@ class LAIParams(DataModelBase):
                 if val is None and field_name in nan_if_none:
                     val = float("nan")
             else:
-                val = defaults.get(field_name, 0.0)
+                val = 0 if field_name == "lai_type" else float("nan")
             col_name = col_by_field.get(field_name, field_name)
             cols[(col_name, f"({veg_idx},)")] = val
         if self.lai_power:
@@ -834,26 +827,14 @@ class LAIParams(DataModelBase):
             get_df_value(col_by_field.get("lai_type", "lai_type"), (veg_idx,))
         )
         # Degree-day onset thresholds: older df_state tables predate these
-        # columns, so fall back to the field defaults when they are absent.
+        # columns, from a model without a threshold, which is what 0 says.
         for key in ("gdd_base", "sdd_base"):
-            if (key, str((veg_idx,))) in df.columns:
-                lai_params[key] = get_df_value(key, (veg_idx,))
+            given = (key, str((veg_idx,))) in df.columns
+            lai_params[key] = get_df_value(key, (veg_idx,)) if given else 0.0
 
-        # Convert scalar parameters to RefValue, preserving NaN as None for
-        # optional phenology fields and for an omitted lai_max (gh#2575).
-        optional_lai_fields = {
-            "base_temperature",
-            "gdd_full",
-            "base_temperature_senescence",
-            "sdd_full",
-            "lai_max",
-        }
+        # Convert scalar parameters to RefValue; NaN is one that is missing.
         lai_params = {
-            key: (
-                None
-                if key in optional_lai_fields and pd.isna(value)
-                else RefValue(value)
-            )
+            key: None if pd.isna(value) else RefValue(value)
             for key, value in lai_params.items()
         }
 
@@ -941,20 +922,25 @@ def _irrigation_coefficient_extra(display_name: str) -> dict:
     }
 
 
+def _ref_or_none(cell: Any) -> Optional[RefValue]:
+    """Return the value of a state table cell, None where it is missing."""
+    return None if pd.isna(cell) else RefValue(cell)
+
+
 class VegetatedSurfaceProperties(SurfaceProperties):
-    alb_min: FlexibleRefValue(float) = Field(
+    alb_min: Optional[FlexibleRefValue(float)] = Field(
         ge=0,
         le=1,
         description="Minimum albedo (trees: leaf-off; grass: full-leaf)",
         json_schema_extra={"unit": "1", "display_name": "Minimum Albedo"},
-        default=0.2,
+        default=None,
     )
-    alb_max: FlexibleRefValue(float) = Field(
+    alb_max: Optional[FlexibleRefValue(float)] = Field(
         ge=0,
         le=1,
         description="Maximum albedo (trees: leaf-on; grass: sparse or senesced)",
         json_schema_extra={"unit": "1", "display_name": "Maximum Albedo"},
-        default=0.3,
+        default=None,
     )
     beta_bio_co2: Optional[FlexibleRefValue(float)] = Field(
         default=None,
@@ -1005,8 +991,8 @@ class VegetatedSurfaceProperties(SurfaceProperties):
             "1", "Biogenic CO2 Theta Parameter", "bellucco"
         ),
     )
-    max_conductance: FlexibleRefValue(float) = Field(
-        default=0.5,
+    max_conductance: Optional[FlexibleRefValue(float)] = Field(
+        default=None,
         description="Maximum surface conductance",
         json_schema_extra={"unit": "mm s-1", "display_name": "Maximum Conductance"},
     )
@@ -1033,17 +1019,26 @@ class VegetatedSurfaceProperties(SurfaceProperties):
 
     ref: Optional[Reference] = None
 
+    def _albedo_limit_cells(self, name: str) -> dict[tuple[str, str], object]:
+        """Return the state table cells of the albedo limits, NaN where missing."""
+        cells: dict[tuple[str, str], object] = {}
+        for column, limit in (("albmin", self.alb_min), ("albmax", self.alb_max)):
+            value = limit.value if isinstance(limit, RefValue) else limit
+            cells[f"{column}_{name}", "0"] = float("nan") if value is None else value
+        return cells
+
     def _to_df_state_items(self, grid_id: int) -> list[tuple[tuple[str, str], object]]:
 
         items = super()._to_df_state_items(grid_id)
         surf_idx = self.get_surface_index()
         col_by_field = bridge_columns("VegetatedSurfaceProperties")
-        optional_bioco2_attrs = {
+        optional_attrs = {
             "beta_bio_co2",
             "alpha_bio_co2",
             "resp_a",
             "resp_b",
             "theta_bio_co2",
+            "max_conductance",
         }
         veg_fields = (
             "beta_bio_co2",
@@ -1063,10 +1058,10 @@ class VegetatedSurfaceProperties(SurfaceProperties):
             field_val = getattr(self, attr)
             if field_val is not None:
                 val = field_val.value if isinstance(field_val, RefValue) else field_val
-                if val is None and attr in optional_bioco2_attrs:
+                if val is None and attr in optional_attrs:
                     val = float("nan")
             else:
-                val = float("nan") if attr in optional_bioco2_attrs else 0.0
+                val = float("nan") if attr in optional_attrs else 0.0
             items.append(((col_name, f"({surf_idx - 2},)"), val))
         items.extend(self.lai._to_df_state_cols(grid_id, surf_idx).items())
         items.sort(key=lambda kv: kv[0])
@@ -1088,12 +1083,13 @@ class VegetatedSurfaceProperties(SurfaceProperties):
         """Reconstruct vegetated surface properties from DataFrame state format."""
         instance = super().from_df_state(df, grid_id, surf_idx)
         # add ordinary float properties
-        optional_bioco2_attrs = {
+        optional_attrs = {
             "beta_bio_co2",
             "alpha_bio_co2",
             "resp_a",
             "resp_b",
             "theta_bio_co2",
+            "max_conductance",
         }
 
         col_by_field = bridge_columns("VegetatedSurfaceProperties")
@@ -1116,7 +1112,7 @@ class VegetatedSurfaceProperties(SurfaceProperties):
             setattr(
                 instance,
                 new_attr,
-                None if new_attr in optional_bioco2_attrs and pd.isna(raw) else RefValue(raw),
+                None if new_attr in optional_attrs and pd.isna(raw) else RefValue(raw),
             )
 
         instance.lai = LAIParams.from_df_state(df, grid_id, surf_idx)
@@ -1199,12 +1195,7 @@ class EvetrProperties(VegetatedSurfaceProperties):  # TODO: Move waterdist VWD h
             field_val = getattr(self, attr)
             val = field_val.value if isinstance(field_val, RefValue) else field_val
             updates[(col_name, "0")] = float("nan") if val is None else val
-        updates[("albmin_evetr", "0")] = (
-            self.alb_min.value if isinstance(self.alb_min, RefValue) else self.alb_min
-        )
-        updates[("albmax_evetr", "0")] = (
-            self.alb_max.value if isinstance(self.alb_max, RefValue) else self.alb_max
-        )
+        updates.update(self._albedo_limit_cells("evetr"))
         items = [
             kv for kv in super()._to_df_state_items(grid_id) if kv[0] not in updates
         ]
@@ -1238,8 +1229,8 @@ class EvetrProperties(VegetatedSurfaceProperties):  # TODO: Move waterdist VWD h
         instance.fai_evergreen_tree = None if pd.isna(fai_val) else RefValue(fai_val)
         instance.height_evergreen_tree = None if pd.isna(h_val) else RefValue(h_val)
 
-        instance.alb_min = RefValue(df.loc[grid_id, ("albmin_evetr", "0")])
-        instance.alb_max = RefValue(df.loc[grid_id, ("albmax_evetr", "0")])
+        instance.alb_min = _ref_or_none(df.loc[grid_id, ("albmin_evetr", "0")])
+        instance.alb_max = _ref_or_none(df.loc[grid_id, ("albmax_evetr", "0")])
 
         return instance
 
@@ -1272,33 +1263,33 @@ class DectrProperties(VegetatedSurfaceProperties):
         description="Deciduous tree height",
         json_schema_extra={"unit": "m", "display_name": "Deciduous Tree Height"},
     )
-    porosity_min_deciduous: FlexibleRefValue(float) = Field(
+    porosity_min_deciduous: Optional[FlexibleRefValue(float)] = Field(
         ge=0.1,
         le=0.9,
-        default=0.2,
+        default=None,
         description="Minimum porosity",
         json_schema_extra={
             "unit": "1",
             "display_name": "Deciduous Minimum Porosity",
         },
     )  # porosity_min_deciduous cannot be less than 0.1 and greater than 0.9
-    porosity_max_deciduous: FlexibleRefValue(float) = Field(
+    porosity_max_deciduous: Optional[FlexibleRefValue(float)] = Field(
         ge=0.1,
         le=0.9,
-        default=0.6,
+        default=None,
         description="Maximum porosity",
         json_schema_extra={
             "unit": "1",
             "display_name": "Deciduous Maximum Porosity",
         },
     )  # porosity_max_deciduous cannot be less than 0.1 and greater than 0.9
-    capacity_max_deciduous: FlexibleRefValue(float) = Field(
-        default=100.0,
+    capacity_max_deciduous: Optional[FlexibleRefValue(float)] = Field(
+        default=None,
         description="Maximum water capacity",
         json_schema_extra={"unit": "kg m-2", "display_name": "Deciduous Maximum Capacity"},
     )
-    capacity_min_deciduous: FlexibleRefValue(float) = Field(
-        default=10.0,
+    capacity_min_deciduous: Optional[FlexibleRefValue(float)] = Field(
+        default=None,
         description="Minimum water capacity",
         json_schema_extra={"unit": "kg m-2", "display_name": "Deciduous Minimum Capacity"},
     )
@@ -1335,15 +1326,8 @@ class DectrProperties(VegetatedSurfaceProperties):
             col_name = col_by_field.get(attr, attr)
             field_val = getattr(self, attr)
             val = field_val.value if isinstance(field_val, RefValue) else field_val
-            if val is None and attr in ("fai_deciduous_tree", "height_deciduous_tree"):
-                val = float("nan")
-            updates[(col_name, "0")] = val
-        updates[("albmin_dectr", "0")] = (
-            self.alb_min.value if isinstance(self.alb_min, RefValue) else self.alb_min
-        )
-        updates[("albmax_dectr", "0")] = (
-            self.alb_max.value if isinstance(self.alb_max, RefValue) else self.alb_max
-        )
+            updates[(col_name, "0")] = float("nan") if val is None else val
+        updates.update(self._albedo_limit_cells("dectr"))
         items = [
             kv for kv in super()._to_df_state_items(grid_id) if kv[0] not in updates
         ]
@@ -1383,10 +1367,10 @@ class DectrProperties(VegetatedSurfaceProperties):
             "capacity_min_deciduous",
         ):
             col_name = col_by_field.get(attr, attr)
-            setattr(instance, attr, RefValue(df.loc[grid_id, (col_name, "0")]))
+            setattr(instance, attr, _ref_or_none(df.loc[grid_id, (col_name, "0")]))
 
-        instance.alb_min = RefValue(df.loc[grid_id, ("albmin_dectr", "0")])
-        instance.alb_max = RefValue(df.loc[grid_id, ("albmax_dectr", "0")])
+        instance.alb_min = _ref_or_none(df.loc[grid_id, ("albmin_dectr", "0")])
+        instance.alb_max = _ref_or_none(df.loc[grid_id, ("albmax_dectr", "0")])
 
         return instance
 
@@ -1416,18 +1400,7 @@ class GrassProperties(VegetatedSurfaceProperties):
     )
 
     def _to_df_state_items(self, grid_id: int) -> list[tuple[tuple[str, str], object]]:
-        updates: dict[tuple[str, str], object] = {
-            ("albmin_grass", "0"): (
-                self.alb_min.value
-                if isinstance(self.alb_min, RefValue)
-                else self.alb_min
-            ),
-            ("albmax_grass", "0"): (
-                self.alb_max.value
-                if isinstance(self.alb_max, RefValue)
-                else self.alb_max
-            ),
-        }
+        updates: dict[tuple[str, str], object] = self._albedo_limit_cells("grass")
         items = [
             kv for kv in super()._to_df_state_items(grid_id) if kv[0] not in updates
         ]
@@ -1452,8 +1425,8 @@ class GrassProperties(VegetatedSurfaceProperties):
         surf_idx = 4
         instance = super().from_df_state(df, grid_id, surf_idx)
 
-        instance.alb_min = RefValue(df.loc[grid_id, ("albmin_grass", "0")])
-        instance.alb_max = RefValue(df.loc[grid_id, ("albmax_grass", "0")])
+        instance.alb_min = _ref_or_none(df.loc[grid_id, ("albmin_grass", "0")])
+        instance.alb_max = _ref_or_none(df.loc[grid_id, ("albmax_grass", "0")])
 
         return instance
 

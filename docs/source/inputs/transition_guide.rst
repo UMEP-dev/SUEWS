@@ -343,8 +343,8 @@ cover. If a run needs one and your file leaves it out, the run stops and
   snow is off. Earlier versions used 0.95.
 - ``alb`` of ``paved``, ``bldgs``, ``bsoil`` and ``water``, where the surface has
   an area. Earlier versions used 0.1.
-- ``state_limit`` of ``water``, where there is open water. Earlier versions used
-  10 mm.
+- ``state_limit`` of ``water`` (``statelimit`` in files from release 2026.4.3 or
+  earlier), where there is open water. Earlier versions used 10 mm.
 
 At a site with buildings, ``bldgs`` and ``paved`` need ``emis`` and ``alb`` even if
 the ``sfr`` of ``paved`` is 0 or net radiation is ``observed``. In this version BEERS
@@ -356,7 +356,8 @@ in the sections below may. The seven ``sfr`` must sum to 1 (see
 
 The migration does not fill in a value that is missing. ``suews schema migrate``
 then names it and writes no file. Add each value it names to your file, chosen for
-your own site, and run the command again until it writes the migrated file:
+your own site and under the name that your file uses for it, and run the command
+again until it writes the migrated file:
 
 .. code-block:: bash
 
@@ -1222,8 +1223,9 @@ also stop on later-schema checks for
 :ref:`unknown keys and direct fractions that differ between sites (dev25) <schema_dev25_strict_loader>`,
 :ref:`site properties left out (dev29) <schema_dev29_site_values>`,
 :ref:`the retired AnOHM method (dev30) <schema_dev30_anohm_retired>`,
-:ref:`two different values of a site air temperature (dev32) <schema_dev32_site_air_temperatures>`
-and :ref:`option codes without a method (dev33) <schema_dev33_named_options>`.
+:ref:`two different values of a site air temperature (dev32) <schema_dev32_site_air_temperatures>`,
+:ref:`option codes without a method (dev33) <schema_dev33_named_options>`
+and :ref:`land cover values left out (dev35) <schema_dev35_land_cover_values>`.
 
 Check each site and surface named in a validation error. An inapplicable
 non-zero fraction needs a decision about where that water should go. Within

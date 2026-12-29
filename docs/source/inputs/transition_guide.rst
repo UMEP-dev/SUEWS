@@ -328,27 +328,6 @@ once the forcing it names is in place and covers the run period.
 If your file carries an unambiguous ``schema_version`` line,
 ``suews schema migrate`` upgrades it directly, as shown in the sections below.
 
-.. _schema_dev35_lumps_rain:
-
-Upgrading to Schema 2026.6.dev35
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-``2026.6.dev35`` removes three settings from ``properties.lumps``:
-``raincover``, ``rainmaxres`` and ``drainrt``. SUEWS read them, but no result
-depended on them, so an upgraded file gives the same results. ``veg_type`` is
-the only setting left in the block.
-
-Upgrade a file with:
-
-.. code-block:: bash
-
-   suews convert -i old_config.yml -o new_config.yml
-
-The converter removes the three settings and reports each one. A file labelled
-``2026.6.dev35`` that still has them is refused, so delete them if you edit the
-label by hand. Older tables and saved states that have them can still be read;
-SUEWS ignores the values and says so.
-
 .. _schema_dev34_building_water:
 
 Upgrading to Schema 2026.6.dev34

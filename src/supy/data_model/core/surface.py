@@ -1864,7 +1864,7 @@ class BuildingLayer(
             "display_name": "Soil Store Capacity",
             "required_when": read_when(is_in(STORAGE_HEAT, "ehc")),
             "provides_to": [
-                goes_into("surface_water.facets"),
+                goes_into("surface_water.facets", when=read_when(_BUILDINGS)),
                 _IN_SOIL_MOISTURE,
                 _DEMANDED_FOR_FACETS,
             ],
@@ -2393,7 +2393,7 @@ def _building_shape_provides_to(*ways: dict | list[dict]) -> list[dict]:
             "storage_heat.ehc.implicit", when=read_when([_SPARTACUS, _BUILDINGS])
         ),
         goes_into("energy_balance", when=read_when([_EHC, _SPARTACUS, _BUILDINGS])),
-        goes_into("surface_water.facets"),
+        goes_into("surface_water.facets", when=read_when(_BUILDINGS)),
         _IN_SOIL_MOISTURE,
         _DEMANDED_FOR_LAYERS,
     ]

@@ -1,7 +1,7 @@
 """Declare what a field provides to (``provides_to`` on the data model).
 
 ``read_when`` says when a field is read. ``provides_to`` says what reads it: a
-process of the model, named in the registry ``core.processes``. The activation
+process of the model (see "The processes" below). The activation
 graph (``validation.read_conditions``) compiles the declarations, follows them in
 both directions and derives from them when each field is read. The shipped
 ``read_when`` stays in charge; the derived condition is compared with it.
@@ -48,25 +48,77 @@ Not declared here
 - What an option or an area switches on. The conditions of the processes and of the
   entries name it, and the graph takes it from there.
 - An input of a calculation in ``value_uses``: that declaration names it.
+
+The processes
+-------------
+A process is a part of the model that a modeller would name and that takes values
+from the configuration: OHM storage heat, snow melt, the daily leaf area update,
+the reading of the starting values. It either always runs, or an option starts it.
+Each is written once, as a ``Process``, in ``core.model``:
+
+``@owns(Process(...), ...)`` on the option class of a scheme
+    The processes that its options start. One that several schemes start stands
+    beside the scheme it is named after, and the others only name it.
+``@starts(OBSERVED=[], EHC=["storage_heat.ehc", ...])`` on the same class
+    What runs with each option, by the name of the option in the class. Every option
+    has an entry; one that starts nothing has an empty list. On a class that holds
+    a true/false switch, the name is that of the field, and the list is what *true*
+    starts: ``@starts(enabled=["stebbs", ...])``.
+``@always_runs(Process(...), ...)`` on ``ModelPhysics``
+    The processes that no option starts.
+
+Nobody writes when a process runs. ``validation.provisions`` works it out and refuses
+what does not fit together:
+
+- with any of the options that start it, in one scheme or in several;
+- only where the process that its name makes it a part of runs, so
+  ``storage_heat.ehc.implicit`` needs ``storage_heat.ehc`` and nobody says so again;
+- and with the tests in ``also_needs``, for a process that takes several switches
+  together. They ask about other switches only.
+
+An area is no reason for a process to run. It says which values matter, so it belongs
+on the fields: ``goes_into("snow.removal", when=...)``.
+
+Names go from the general to the particular (``storage_heat.ohm``). A field names the
+most particular process that takes it. Some options also name processes in the
+documentation (``storage_heat``, ``energy_balance``, ...); those names stay valid. A
+name of two words must not look like a problem code of the validator
+(``validation.problem_codes``), which users see in reports: ``stebbs.ventilation``
+does, ``stebbs.services.ventilation`` does not. A test refuses such a name.
+
+To add a process: is it a step that a modeller would name, and do some fields belong
+to it and to no other process here? A narrower condition alone is no reason for a new
+one: write ``when`` on the entry of the field.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field
 from typing import Any
 
+from .read_when import always
+
 __all__ = [
+    "OUTPUT_PREFIX",
     "PROVIDES_TO_FIELDS_KEY",
     "PROVIDES_TO_KEY",
+    "Process",
+    "always_runs",
     "demanded_for",
     "documented_names",
     "goes_into",
     "nothing",
+    "outputs",
+    "owns",
+    "starts",
     "without_graph_entries",
 ]
 
 PROVIDES_TO_KEY = "provides_to"
 PROVIDES_TO_FIELDS_KEY = "provides_to_fields"
+#: Start of the name of an output variable among the things a process feeds.
+OUTPUT_PREFIX = "output."
 
 
 def goes_into(
@@ -81,7 +133,7 @@ def goes_into(
     Parameters
     ----------
     process : str
-        Name in ``core.processes``.
+        Name of the ``Process``.
     when : mapping, optional
         Condition (``read_when``) that narrows the one of the process.
     directly : bool
@@ -126,3 +178,65 @@ def without_graph_entries(extra: dict[str, Any]) -> None:
         extra[PROVIDES_TO_KEY] = documented_names(extra[PROVIDES_TO_KEY])
         if not extra[PROVIDES_TO_KEY]:
             del extra[PROVIDES_TO_KEY]
+
+
+@dataclass(frozen=True)
+class Process:
+    """A named part of the model.
+
+    Attributes
+    ----------
+    name : str
+        Lower-case, dotted, from the general to the particular.
+    title : str
+        What it does, in a few words.
+    at : tuple of str
+        Where the model does it, as ``path:symbol``, the main place first. The
+        symbol is a routine, function or class of that file.
+    feeds : tuple of str
+        Processes and output variables (``output.QH``) that take its result.
+        Empty where the result stays with it: a reader, a writer, a message.
+    runs_when : mapping
+        Condition under which it runs, in the form of ``read_when`` with full
+        paths. Worked out from the options; not to be written.
+    also_needs : tuple of mapping
+        Tests on further switches that must all hold, beside the option that
+        starts it: ``is_in(SNOW_USE, "disabled")``.
+    """
+
+    name: str
+    title: str
+    at: tuple[str, ...]
+    feeds: tuple[str, ...]
+    runs_when: Mapping[str, Any] = field(default_factory=always)
+    also_needs: tuple[Mapping[str, Any], ...] = ()
+
+
+def outputs(*names: str) -> tuple[str, ...]:
+    """Return the output variables *names* as things that a process feeds."""
+    return tuple(OUTPUT_PREFIX + name for name in names)
+
+
+def owns(*processes: Process) -> Callable[[type], type]:
+    """Declare *processes* beside the scheme that starts them."""
+    return _with("_owns", processes)
+
+
+def starts(**options: Iterable[str]) -> Callable[[type], type]:
+    """Declare, for each option of a scheme, the names of the processes it starts."""
+    return _with("_starts", options)
+
+
+def always_runs(*processes: Process) -> Callable[[type], type]:
+    """Declare the *processes* that no option starts."""
+    return _with("_always_runs", processes)
+
+
+def _with(name: str, value: Any) -> Callable[[type], type]:
+    """Attach *value* to a class, where neither its fields nor its schema show it."""
+
+    def declare(cls: type) -> type:
+        setattr(cls, name, value)
+        return cls
+
+    return declare

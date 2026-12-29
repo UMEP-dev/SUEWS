@@ -107,6 +107,7 @@ from .read_when import (
     STEBBS_SETPOINT,
     STORAGE_HEAT,
     always,
+    any_surface_present,
     emissions_family,
     f32,
     gt,
@@ -1883,7 +1884,7 @@ class SnowParams(DataModelBase):
             # Only paved surfaces and buildings are cleared, but the model asks
             # for the profile wherever there is a land surface.
             "provides_to": [
-                goes_into("snow.removal"),
+                goes_into("snow.removal", when=any_surface_present("paved", "bldgs")),
                 demanded_for(
                     "input.site",
                     when=read_when(
@@ -5871,7 +5872,10 @@ class SiteProperties(DataModelBase):
             "unit": "m2",
             "display_name": "Surface area",
             "provides_to": [
-                goes_into("soil_moisture.exchange"),
+                goes_into(
+                    "soil_moisture.exchange",
+                    when=any_surface_present(*NON_WATER_SURFACES),
+                ),
                 goes_into(
                     "frontal_area_index",
                     when=read_when([

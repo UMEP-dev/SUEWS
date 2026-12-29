@@ -30,6 +30,7 @@ from .read_when import (
     SPARTACUS_NET_RADIATION,
     STORAGE_HEAT,
     WATER_USE,
+    any_surface_present,
     gt,
     is_in,
     land_cover_sfr,
@@ -112,8 +113,8 @@ def _irrigated(*tests: Test) -> dict[str, Any]:
 def _area(surface: str) -> Entries:
     """Return what the area of *surface* goes into, as a weight.
 
-    It also decides whether many processes run for the surface at all; their
-    conditions say that.
+    It also decides whether many processes do anything for a surface at all; the
+    conditions on the entries say that.
     """
     entries = [
         # Every surface has a share in the balance of the grid cell.
@@ -132,7 +133,9 @@ def _area(surface: str) -> Entries:
         # The means of the land divide by its area, one less that of water.
         goes_into("drainage"),
         goes_into("soil_moisture"),
-        goes_into("soil_moisture.exchange"),
+        goes_into(
+            "soil_moisture.exchange", when=any_surface_present(*NON_WATER_SURFACES)
+        ),
         goes_into("snow.melt"),
         goes_into("snow.water_balance"),
         # The buildings and trees through the area they cover, the others through
@@ -167,10 +170,13 @@ def _area(surface: str) -> Entries:
             )
         )
     if surface in {"paved", "bldgs"}:
-        entries += [goes_into("beers"), goes_into("snow.removal")]
+        entries += [
+            goes_into("beers"),
+            goes_into("snow.removal", when=any_surface_present("paved", "bldgs")),
+        ]
     if surface == "bldgs":
         entries += [
-            goes_into("surface_water.facets"),
+            goes_into("surface_water.facets", when=any_surface_present("bldgs")),
             # STEBBS gives both per area of the building (``SUEWS_cal_Qs``).
             goes_into("storage_heat", when=read_when(is_in(STORAGE_HEAT, "stebbs"))),
             goes_into("anthropogenic_heat", when=read_when(is_in(EMISSIONS, "stebbs"))),
@@ -319,9 +325,7 @@ def drainage_entries(kind: str = "land") -> dict[str, Entries]:
         entries = [goes_into("drainage", when=_own(kind, [_PRESENT, *tests]))]
         if kind == "bldgs":
             entries.append(
-                goes_into(
-                    "surface_water.facets", when=read_when(*tests) if tests else None
-                )
+                goes_into("surface_water.facets", when=read_when([_PRESENT, *tests]))
             )
         return entries
 

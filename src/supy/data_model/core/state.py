@@ -1693,9 +1693,12 @@ def _facet_provides_to() -> dict:
             gt(land_cover_sfr("bldgs"), 0.0),
         ]),
     )
+    layers = goes_into(
+        "surface_water.facets", when=read_when(gt(land_cover_sfr("bldgs"), 0.0))
+    )
     return {
-        "soilstore": [goes_into("surface_water.facets"), asked],
-        "state": [goes_into("surface_water.facets"), wetness, asked],
+        "soilstore": [layers, asked],
+        "state": [layers, wetness, asked],
         **dict.fromkeys(
             _SNOW_STATES, nothing("roofs and walls hold no snow of their own")
         ),

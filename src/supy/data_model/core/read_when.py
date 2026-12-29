@@ -253,6 +253,11 @@ def own_surface_present() -> dict[str, Any]:
     return read_when(gt(land_cover_sfr("{surface}"), 0.0))
 
 
+def any_surface_present(*surfaces: str) -> dict[str, Any]:
+    """Condition of an entry in ``provides_to``: one of *surfaces* is present."""
+    return read_when(*(gt(land_cover_sfr(surface), 0.0) for surface in surfaces))
+
+
 def _short_path(path: str) -> str:
     for prefix in ("model.physics.", "sites.*.properties.", "sites.*."):
         if path.startswith(prefix):

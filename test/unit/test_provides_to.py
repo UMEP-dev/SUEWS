@@ -8,8 +8,8 @@ from pydantic import BaseModel, ConfigDict, Field
 import pytest
 
 from supy.data_model.core import SUEWSConfig
-from supy.data_model.core.processes import Process
 from supy.data_model.core.provides_to import (
+    Process,
     demanded_for,
     documented_names,
     goes_into,

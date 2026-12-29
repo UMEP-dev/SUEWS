@@ -2,9 +2,12 @@
 
 ``ActivationGraph.provisions`` holds the result: the edges from the fields to the
 processes and calculations that take them, and from those to what they feed. The
-declarations are described in ``core.provides_to``, the processes in
-``core.processes``. The inputs of the calculations come from the declared uses
-(``core.value_use``), so nobody writes those a second time.
+declarations, those of the processes included, are described in ``core.provides_to``.
+The inputs of the calculations come from the declared uses (``core.value_use``), so
+nobody writes those a second time.
+
+``PROCESSES`` holds every process by name, collected from the option classes and from
+``ModelPhysics``, with the condition under which it runs.
 
 The compiler refuses a declaration that names a process that does not exist, that
 can never apply, or that says a thing which another declaration says already.
@@ -13,19 +16,25 @@ can never apply, or that says a thing which another declaration says already.
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+import difflib
 from functools import cached_property
-from itertools import pairwise
+from itertools import pairwise, product
 from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel
 
-from ..core.processes import OUTPUT_PREFIX, PROCESSES, Process
+from ..core.model import ModelPhysics
+from ..core.physics_families import canonical_physics_name
+from ..core.processes import BY_HAND
 from ..core.provides_to import (
+    OUTPUT_PREFIX,
     PROVIDES_TO_FIELDS_KEY,
     PROVIDES_TO_KEY,
+    Process,
     goes_into,
 )
+from ..core.read_when import always, is_in, read_when
 from ..core.type import SurfaceType
 from .read_conditions import (
     NEVER,
@@ -33,6 +42,7 @@ from .read_conditions import (
     ReadConditionError,
     _and,
     _extra,
+    _held_model,
     _leaf_kind,
     _parse,
     _positions,
@@ -47,7 +57,14 @@ if TYPE_CHECKING:
     from .read_conditions import ActivationGraph
     from .value_uses import BoundUse
 
-__all__ = ["Edge", "Provisions", "compile_provisions", "derived_condition"]
+__all__ = [
+    "PROCESSES",
+    "Edge",
+    "Provisions",
+    "collect_processes",
+    "compile_provisions",
+    "derived_condition",
+]
 
 
 @dataclass(frozen=True)
@@ -205,6 +222,287 @@ def _check_kept(cls: type[BaseModel], name: str) -> None:
                     )
 
 
+# --- the processes and where they run
+
+#: The accepted choices of each switch that has a say. All of them must fit.
+_Way = Mapping[str, frozenset[Any]]
+
+
+@dataclass(frozen=True)
+class _Switch:
+    """An option field or a true/false field of the physics settings.
+
+    ``choices`` holds its values as a configuration writes them, by their name in the
+    declaration of ``scheme``.
+    """
+
+    path: str
+    scheme: type
+    choices: Mapping[str, Any]
+
+    @property
+    def starts(self) -> Mapping[str, Iterable[str]]:
+        declared = getattr(self.scheme, "_starts", {})
+        return {name: declared[name] for name in self.choices if name in declared}
+
+
+def _switches(cls: type[BaseModel], path: str) -> Iterator[_Switch]:
+    """Yield the switches among the fields of *cls*, which stands at *path*."""
+    for name, info in cls.model_fields.items():
+        here = f"{path}.{name}"
+        kind, options = _leaf_kind(info.annotation)
+        held, _ = _held_model(info.annotation)
+        if kind == "enum":
+            names = {o.name: canonical_physics_name(name, o.value) for o in options}
+            yield _Switch(here, options, names)
+        elif kind == "bool":
+            yield _Switch(here, cls, {name: True, f"not {name}": False})
+        elif held is not None:
+            yield from _switches(held, here)
+
+
+def _did_you_mean(name: str, known: Iterable[str]) -> str:
+    near = difflib.get_close_matches(name, list(known), n=1)
+    return f"; did you mean {near[0]!r}?" if near else "; core.model declares them"
+
+
+def _whole(name: str, known: Iterable[str]) -> str | None:
+    """Return the process that *name* makes it a part of, if there is one."""
+    while "." in name:
+        name = name.rpartition(".")[0]
+        if name in known:
+            return name
+    return None
+
+
+def _both(first: Iterable[_Way], second: Iterable[_Way]) -> list[_Way]:
+    """Return the ways in which a way of *first* and one of *second* hold together."""
+    joined = (
+        {p: one.get(p, other.get(p)) & other.get(p, one.get(p)) for p in one | other}
+        for one, other in product(first, second)
+    )
+    return [way for way in joined if all(way.values())]
+
+
+class _Processes:
+    """Collects the processes of the settings *physics* and works out where they run."""
+
+    def __init__(self, physics: type[BaseModel], path: str, by_hand: Iterable[Process]):
+        self.switches = {switch.path: switch for switch in _switches(physics, path)}
+        self.schemes = dict.fromkeys(s.scheme for s in self.switches.values())
+        always_run = getattr(physics, "_always_runs", ())
+        self.found: dict[str, Process] = {}
+        #: Where each process is declared.
+        self.places: dict[str, str] = {}
+        self.declared(always_run, "the processes that always run")
+        self.declared(by_hand, "the processes with a condition by hand", by_hand=True)
+        #: The processes that a scheme declares.
+        self.owned: set[str] = set()
+        for scheme in self.schemes:
+            owned = getattr(scheme, "_owns", ())
+            self.declared(owned, scheme.__name__)
+            self.owned |= {process.name for process in owned}
+            self.check_options(scheme)
+        #: The choices that start each process, by switch.
+        self.started: dict[str, dict[str, frozenset[Any]]] = {}
+        for switch in self.switches.values():
+            for option, names in switch.starts.items():
+                for name in names:
+                    self.start(name, switch, option)
+        self.ways: dict[str, list[_Way]] = {p.name: [{}] for p in always_run}
+        for name in self.ways:
+            whole = _whole(name, self.found)
+            if whole is not None and whole not in self.ways:
+                raise ReadConditionError(
+                    f"process {name!r} is among the processes that always run, but it "
+                    f"is a part of {whole!r}, which does not; an option has to start it"
+                )
+        for name in self.owned:
+            process, ways = self.found[name], self.runs(name)
+            self.found[name] = replace(process, runs_when=self.written(ways))
+
+    # --- what is declared
+
+    def declared(
+        self, processes: Iterable[Process], place: str, *, by_hand: bool = False
+    ) -> None:
+        """Take in the *processes* that *place* declares."""
+        for process in processes:
+            name = process.name
+            if name in self.found:
+                raise ReadConditionError(
+                    f"process {name!r} is declared twice: in {self.places[name]} and "
+                    f"in {place}"
+                )
+            if process.runs_when != always() and not by_hand:
+                raise ReadConditionError(
+                    f"process {name!r}, in {place}, says when it runs; leave runs_when "
+                    "out, the options that start it say that"
+                )
+            self.found[name], self.places[name] = process, place
+
+    def check_options(self, scheme: type) -> None:
+        """Check that *scheme* says for each of its options what it starts."""
+        if "_starts" not in vars(scheme):
+            return
+        declared = scheme._starts
+        options = [
+            name
+            for switch in self.switches.values()
+            if switch.scheme is scheme
+            for name, choice in switch.choices.items()
+            if choice is not False
+        ]
+        for name, processes in declared.items():
+            where = f"{scheme.__name__}.{name}"
+            if name not in options:
+                raise ReadConditionError(
+                    f"{where}: @starts names it, but it is no option or true/false "
+                    f"field there{_did_you_mean(name, options)}"
+                )
+            if isinstance(processes, str) or len(set(processes)) != len(processes):
+                raise ReadConditionError(
+                    f"{where}: @starts needs a list of different processes, not "
+                    f"{processes!r}"
+                )
+        for name in options:
+            if name not in declared and not issubclass(scheme, BaseModel):
+                raise ReadConditionError(
+                    f"{scheme.__name__}.{name}: @starts does not say what it starts; "
+                    f"add {name}=[...], or {name}=[] if no process of its own runs "
+                    "with it"
+                )
+
+    def start(self, name: str, switch: _Switch, option: str) -> None:
+        """Note that *option* of *switch* starts the process *name*."""
+        where = f"{switch.scheme.__name__}.{option}"
+        if name not in self.found:
+            hint = _did_you_mean(name, self.found)
+            raise ReadConditionError(f"{where} starts no process {name!r}{hint}")
+        if name not in self.owned:
+            raise ReadConditionError(
+                f"{where} starts {name!r}, which is among {self.places[name]}; keep "
+                "one of the two"
+            )
+        if switch.choices[option] is None:
+            raise ReadConditionError(
+                f"{where} starts {name!r}, but no configuration can choose that "
+                "option: it has no name in physics_families"
+            )
+        by_switch = self.started.setdefault(name, {})
+        others = by_switch.get(switch.path, frozenset())
+        by_switch[switch.path] = others | {switch.choices[option]}
+
+    # --- what follows from it
+
+    def runs(self, name: str) -> list[_Way]:
+        """Return the ways in which the process *name* runs."""
+        if name in self.ways:
+            return self.ways[name]
+        if name not in self.owned:
+            raise ReadConditionError(
+                f"process {name!r} still has a condition by hand, but an option starts "
+                "a part of it; move it to its scheme first"
+            )
+        if name not in self.started:
+            raise ReadConditionError(
+                f"process {name!r} is declared beside {self.places[name]}, but no "
+                "option starts it. Name it in @starts, or move it to @always_runs"
+            )
+        whole = _whole(name, self.found)
+        around = [{}] if whole is None else self.runs(whole)
+        ways = []
+        for path, choices in self.started[name].items():
+            for choice in sorted(choices, key=str):
+                if not _both([{path: frozenset({choice})}], around):
+                    raise ReadConditionError(
+                        f"{path}: {choice!r} starts {name!r}, a part of {whole!r}, "
+                        "which never runs with it"
+                    )
+            ways += _both([{path: choices}], around)
+        self.ways[name] = _both(ways, [self.also_needed(name, ways)])
+        return self.ways[name]
+
+    def also_needed(self, name: str, ways: list[_Way]) -> _Way:
+        """Return what the extra tests ask for, after checking that they belong there."""
+        where = f"process {name!r}: also_needs"
+        settled = {path for way in ways for path in way}
+        extra: dict[str, frozenset[Any]] = {}
+        for test in self.found[name].also_needs:
+            path = test.get("path", " + ".join(test.get("sum", ())))
+            if path not in self.switches or not {"in", "not_in"} & set(test):
+                raise ReadConditionError(
+                    f"{where} asks about {path!r}, which is no switch of the physics "
+                    "settings. An area or another number of the site belongs on the "
+                    f"fields that it matters to: goes_into({name!r}, when=...)"
+                )
+            if path in settled:
+                raise ReadConditionError(
+                    f"{where} asks about {path!r}, but the options that start the "
+                    "process, or the process that it is a part of, say that already"
+                )
+            if path in extra:
+                raise ReadConditionError(f"{where} asks about {path!r} twice")
+            choices = frozenset(self.switches[path].choices.values()) - {None}
+            named = frozenset(test.get("in", test.get("not_in")))
+            if not named <= choices:
+                unknown = ", ".join(sorted(map(repr, named - choices)))
+                raise ReadConditionError(f"{where}: {path!r} has no choice {unknown}")
+            extra[path] = named if "in" in test else choices - named
+            if extra[path] == choices:
+                raise ReadConditionError(f"{where} accepts every choice of {path!r}")
+        return extra
+
+    def written(self, ways: Iterable[_Way]) -> dict[str, Any]:
+        """Return *ways* in the form of ``read_when``."""
+        return read_when(
+            *(
+                [
+                    is_in(
+                        path,
+                        *(
+                            choice
+                            for choice in self.switches[path].choices.values()
+                            if choice in accepted
+                        ),
+                    )
+                    for path, accepted in way.items()
+                ]
+                for way in ways
+            )
+        )
+
+
+def collect_processes(
+    physics: type[BaseModel], path: str, by_hand: Iterable[Process] = ()
+) -> dict[str, Process]:
+    """Return every process that the settings declare, with where it runs worked out.
+
+    Parameters
+    ----------
+    physics : type of BaseModel
+        The class that holds the schemes and lists the processes that always run.
+    path : str
+        Where it stands in the configuration, such as ``model.physics``.
+    by_hand : iterable of Process
+        Processes that still state ``runs_when`` themselves.
+
+    Raises
+    ------
+    ReadConditionError
+        For a process that is declared twice, that no option starts and that is not
+        among those that always run, or that is both; for an unknown name; and for an
+        extra condition that does not belong there. The message says what to change.
+    """
+    return _Processes(physics, path, by_hand).found
+
+
+#: Every process of the model, by name.
+PROCESSES: Mapping[str, Process] = collect_processes(
+    ModelPhysics, "model.physics", BY_HAND
+)
+
+
 class _Compiler:
     def __init__(self, graph: ActivationGraph, processes: Mapping[str, Process]):
         self.graph, self.processes = graph, processes
@@ -244,7 +542,7 @@ class _Compiler:
                 hint = (
                     "; the calculation names its own inputs in value_uses"
                     if "@" in process
-                    else "; core.processes lists them"
+                    else _did_you_mean(process, self.processes)
                 )
                 raise ReadConditionError(f"{where}: no process {process!r}{hint}")
             if (process, entry["kind"]) in seen:

@@ -1,4 +1,4 @@
-"""The registry of the processes that the fields provide to (``core.processes``)."""
+"""The processes that the fields provide to."""
 
 from __future__ import annotations
 
@@ -8,12 +8,13 @@ import re
 
 import pytest
 
-from supy.data_model.core.processes import OUTPUT_PREFIX, PROCESSES
+from supy.data_model.core.provides_to import OUTPUT_PREFIX
 from supy.data_model.output import OUTPUT_REGISTRY
 from supy.data_model.validation.condition_logic import (
     allowed_values,
     compare_conditions,
 )
+from supy.data_model.validation.provisions import PROCESSES
 from supy.data_model.validation.read_conditions import compile_activation_graph
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]

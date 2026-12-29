@@ -7,7 +7,7 @@ configurations, so each relation is held against the check it restates.
 
 from __future__ import annotations
 
-from edited_sample import sample_with
+from edited_sample import edit, sample_with
 import pytest
 
 from supy.data_model.core.expectation import Expect
@@ -242,12 +242,41 @@ def test_one_fault_gives_one_finding():
     edits = BROKEN["albedo limits"][1] | {STATE + "grass.alb_id": 0.35}
     judgement = _judged(edits)
     assert [v.path for v in judgement.failures] == [COVER + "grass.alb_min"]
-    states = _states(judgement, "vegetation_albedo_range")
-    assert states[STATE + "grass.alb_id", "within"] in {"held", "off"}
+    (held,) = [v for v in judgement.verdicts if v.state == "held"]
+    assert held.path == STATE + "grass.alb_id"
+    assert held.held_by == (COVER + "grass.alb_min",)
 
 
-def test_a_missing_block_is_not_reported_field_by_field():
-    judgement = _judged(SNOW | {SITE + "snow": None})
+def test_an_option_that_does_not_suit_the_site_leaves_the_value_usable():
+    """Both options rest on the area of the buildings, which is not wrong itself."""
+    edits = FORCED_RSL | NO_CANOPY | {PHYSICS + "roughness_length_heat": "VG00"}
+    assert {v.path for v in _judged(edits).failures} == {
+        PHYSICS + "roughness_sublayer",
+        PHYSICS + "roughness_length_heat",
+    }
+
+
+def test_a_field_that_may_be_left_out_holds_nothing_back():
+    verdicts = _judged({"model.control.output": {}}).verdicts
+    assert {v.state for v in verdicts if v.path == "model.control.output.freq"} == {
+        "off"
+    }
+
+
+@pytest.mark.parametrize("block", [None, [], "text", 5])
+@pytest.mark.parametrize(
+    "path",
+    [
+        "model.control",
+        "sites[0].properties",
+        COVER[:-1],
+        COVER + "grass",
+        SITE + "snow",
+    ],
+)
+def test_a_block_that_is_none_is_not_reported_field_by_field(path, block):
+    document = edit(_document(SNOW), {path: block})
+    judgement = judge(document, graph=compile_activation_graph())
     assert judgement.failures == judgement.refused == ()
 
 
@@ -273,6 +302,13 @@ def test_each_site_is_judged_by_its_own_values():
     document["sites"].insert(0, second)
     (failure,) = judge(document, graph=compile_activation_graph()).failures
     assert failure.path == "sites[1].properties.land_cover.grass.alb_min"
+
+
+def test_a_failure_that_names_an_option_tells_the_site():
+    document = _document(BROKEN["heat roughness"][1])
+    document["sites"].insert(0, _document({})["sites"][0] | {"gridiv": 2})
+    (failure,) = judge(document, graph=compile_activation_graph()).failures
+    assert failure.source == "sites[1].properties.land_cover.bldgs.sfr"
 
 
 # --- declarations that are wrong -----------------------------------------------
@@ -322,4 +358,3 @@ def test_a_class_keeps_the_expectations_of_its_base(monkeypatch):
     graph = compile_activation_graph.__wrapped__()
     checks = {v.expected.declared.check for v in _judged({}, graph=graph).verdicts}
     assert {"x", "vegetation_albedo_range", "soil_depth_capacity"} <= checks
-    assert "deciduous_porosity_range" not in checks

@@ -35,6 +35,7 @@ from .read_conditions import (
     Condition,
     ReadConditionError,
     _and,
+    _parse_path,
     _positions,
     _sources_of,
 )
@@ -205,6 +206,7 @@ def _in_order(
     for bound in found.values():
         if bound.refuses:
             judges.setdefault(bound.judged, []).append(bound.address)
+    place = {address: i for i, address in enumerate(found)}
     done: dict[str, BoundExpectation] = {}
 
     def visit(address: str, trail: tuple[str, ...]) -> None:
@@ -219,7 +221,8 @@ def _in_order(
             for read in (*bound.reads, *bound.asks)
             for value in _rests_on(graph, read)
         } - {bound.judged}
-        for other in sorted({o for value in values for o in judges.get(value, ())}):
+        others = {o for value in values for o in judges.get(value, ())}
+        for other in sorted(others, key=place.__getitem__):
             visit(other, (*trail, address))
         done[address] = bound
 
@@ -267,6 +270,13 @@ class _UsableValues(RunValues):
         """Leave the value at *address* out from here on."""
         self.refused[address] = None
 
+    def left_out(self, address: str, pattern: str) -> bool:
+        """Return whether the field holds nothing, and never has to."""
+        return (
+            self.graph.nodes[pattern].presence_condition == NEVER
+            and self._written(_parse_path(address)[0], pattern) is None
+        )
+
     def _written(self, segments: Iterable[str], pattern: str) -> Any:
         """Return the entry as the model holds it, and refuse what it refuses."""
         segments = list(segments)
@@ -274,8 +284,8 @@ class _UsableValues(RunValues):
         if address in self.refused:
             return REFUSED
         block = self._walk(segments[:-1])
-        if block is None or isinstance(block, (list, tuple)):
-            return None  # No block, or one written as a list: its own field judges it.
+        if block is not _OMITTED and not isinstance(block, (Mapping, BaseModel)):
+            return None  # The field that should hold the block judges that.
         entry = self._walk(segments)
         if entry is _OMITTED or self._filled_on_loading(segments) is not None:
             return super()._written(segments, pattern)
@@ -356,6 +366,8 @@ def _verdict(
     applies, open_ = values._holds(node.condition, _at(node.owner, indices).split("."))
     if applies is False:
         return Verdict(node, path, "off")
+    if any(values.left_out(at(a), a) for a in node.reads if "@" not in a):
+        return Verdict(node, path, "off")
     found = {a: values.outcome(at(a)) for a in node.reads}
     if any(outcome.state == "off" for outcome in found.values()):
         return Verdict(node, path, "off")
@@ -367,7 +379,7 @@ def _verdict(
     if _HOLDS[node.declared.op](value, *limits):
         return Verdict(node, path, "holds", value, limits)
     origin = values.origin(at(node.judged))
+    source = origin if origin != path else None
     if node.refuses:
         values.refuse(at(node.judged))
-    source = origin if "@" in origin else None
     return Verdict(node, path, "fails", value, limits, source=source)

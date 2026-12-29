@@ -388,13 +388,15 @@ class RunValues:
     def _walk(self, segments: Iterable[str]) -> Any:
         here = self.config
         for segment in segments:
-            if isinstance(here, (list, tuple)):
+            if isinstance(here, (list, tuple)) and segment.isdigit():
                 index = int(segment)
                 here = here[index] if index < len(here) else _OMITTED
             elif isinstance(here, Mapping):
                 here = here.get(segment, _OMITTED)
-            else:
+            elif isinstance(here, BaseModel):
                 here = getattr(here, segment, _OMITTED)
+            else:
+                return None  # A list or a plain value stands where a block belongs.
             if here is None or here is _OMITTED:
                 break
         return here

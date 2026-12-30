@@ -8,7 +8,7 @@ Land cover checks
 
 Scheduled checks covering ``sites[*].properties.land_cover`` and related surface-level inputs.
 
-.. list-table:: Land cover checks (30 rules)
+.. list-table:: Land cover checks (31 rules)
    :header-rows: 1
    :widths: 28 58 14
    :class: rulebook-table
@@ -42,6 +42,9 @@ Scheduled checks covering ``sites[*].properties.land_cover`` and related surface
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`DyOHM building inputs <validation-rule-dyohm-storage-inputs>`
      - Require the building inputs of building DyOHM storage heat.
+     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
+   * - :ref:`Inputs of roofs, walls and vertical layers <validation-rule-layer-inputs-present>`
+     - Require what SPARTACUS reads of the roofs, walls and vertical layers.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
      - Validate land-cover fractions and the parameters of active surfaces.
@@ -367,6 +370,43 @@ layers and the building surface-to-plan-area ratio, so every site needs a
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].properties.land_cover.bldgs.thermal_layers.dz <thermallayers.dz>`, :input:option:`sites[*].properties.land_cover.bldgs.thermal_layers.k <thermallayers.k>`, :input:option:`sites[*].properties.land_cover.bldgs.thermal_layers.rho_cp <thermallayers.rho_cp>`, :input:option:`sites[*].properties.lambda_c <siteproperties.lambda_c>`
 
+.. _validation-rule-layer-inputs-present:
+
+Inputs of roofs, walls and vertical layers
+------------------------------------------
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``layer_inputs_present``
+
+*Applies when:* net_radiation selects SPARTACUS.
+
+Require what SPARTACUS reads of the roofs, walls and vertical layers.
+
+With SPARTACUS radiation a run needs the layer boundaries ``height`` and the
+``building_frac`` of each layer. A site with buildings also needs
+``building_scale``, and the albedo and emissivity of each roof and wall. A
+site with evergreen or deciduous trees needs ``veg_frac`` and ``veg_scale``;
+with buildings too, it needs ``spartacus.veg_contact_fraction_const``.
+``spartacus.veg_fsd_const`` is needed where the vegetation of a layer has two
+regions (``n_vegetation_region_urban`` at a site with buildings,
+``n_vegetation_region_forest`` elsewhere). With EHC storage heat the lists
+``roofs`` and ``walls`` are needed at a site without buildings too. None of
+these has a default. If the site has none of the values that it needs in
+``vertical_layers``, the block is reported once.
+
+- EHC storage heat without SPARTACUS needs none of them: no result depends on
+  the layers there.
+- A list of the wrong length and a null inside a list are left to
+  ``vertical_layer_dimensions``, the thermal layers and the soil store of a
+  roof or wall to ``ehc_facet_inputs_present``.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].properties.land_cover.bldgs.sfr <bldgsproperties.sfr>`, :input:option:`sites[*].properties.land_cover.dectr.sfr <dectrproperties.sfr>`, :input:option:`sites[*].properties.land_cover.evetr.sfr <evetrproperties.sfr>`, :input:option:`sites[*].properties.spartacus.n_vegetation_region_forest <spartacusparams.n_vegetation_region_forest>`, :input:option:`sites[*].properties.spartacus.n_vegetation_region_urban <spartacusparams.n_vegetation_region_urban>`, :input:option:`sites[*].properties.spartacus.veg_contact_fraction_const <spartacusparams.veg_contact_fraction_const>`, :input:option:`sites[*].properties.spartacus.veg_fsd_const <spartacusparams.veg_fsd_const>`, :input:option:`sites[*].properties.vertical_layers <siteproperties.vertical_layers>` (9 settings)
+
 .. _validation-rule-land-cover:
 
 Land cover fractions and parameters
@@ -428,9 +468,8 @@ chosen schemes read: ``surface_inputs_present``, ``ohm_coefficients_present``,
   10 mm, unless it comes from a saved state.
 - With SPARTACUS on, the building and the tree cover are compared with the
   lowest entry of ``building_frac`` and ``veg_frac`` in
-  ``vertical_layers``; a difference is a non-blocking warning. A
-  ``veg_frac`` that is left out is compared with the tree cover at its
-  default of zeros, as if it were written out (#3081).
+  ``vertical_layers``; a difference is a non-blocking warning. A list that
+  is left out is not compared.
 
 *Continued runs:* when a run continues from a saved state, the starting
 values judged are :ref:`those of the saved state
@@ -718,6 +757,9 @@ SPARTACUS inputs
 *Applies when:* SPARTACUS active or non-finite SPARTACUS input.
 
 Require finite SPARTACUS inputs and valid stream and vegetation counts.
+
+``layer_inputs_present`` asks for ``veg_contact_fraction_const`` and
+``veg_fsd_const``, which have no default, where the run needs them.
 
 .. container:: rulebook-refs
 

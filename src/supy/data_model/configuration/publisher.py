@@ -195,6 +195,10 @@ def generate_json_schema(
         for model, defaults in _BUILDING_DEFAULTS_BEFORE_DEV37.items():
             _restore_defaults(schema["$defs"], model, defaults, nullable=True)
 
+    # The values of the roofs, walls and vertical layers lost theirs in dev39.
+    if Version(version) < Version("2026.6.dev39"):
+        _restore_historical_layer_defaults(schema["$defs"])
+
     # Add examples
     schema["examples"] = [_get_minimal_example(version)]
 
@@ -477,10 +481,36 @@ def _restore_historical_emissions_defaults(definitions: Dict[str, Any]) -> None:
         co2.get(name, {}).pop("default", None)
 
 
+def _restore_historical_layer_defaults(definitions: Dict[str, Any]) -> None:
+    """Restore the pre-dev39 defaults of roofs, walls and vertical layers."""
+    for model, defaults in {
+        "RoofLayer": {"alb": 0.1, "emis": 0.95},
+        "WallLayer": {"alb": 0.1, "emis": 0.95},
+        "SPARTACUSParams": {
+            "veg_contact_fraction_const": 0.5,
+            "veg_fsd_const": 0.5,
+        },
+        "VerticalLayers": {
+            "height": [0.0, 10.0, 20.0, 30.0],
+            "building_frac": [0.4, 0.3, 0.2],
+            "building_scale": [10.0, 10.0, 10.0],
+            "veg_frac": [0.0, 0.0, 0.0],
+            "veg_scale": [1.0, 1.0, 1.0],
+            "roofs": None,
+            "walls": None,
+        },
+    }.items():
+        _restore_defaults(definitions, model, defaults)
+    # The three default roofs and walls were never written in the schema.
+    layers = definitions.get("VerticalLayers", {}).get("properties", {})
+    for name in ("roofs", "walls"):
+        layers.get(name, {}).pop("default", None)
+
+
 def _restore_defaults(
     definitions: Dict[str, Any],
     model: str,
-    defaults: Dict[str, float],
+    defaults: Dict[str, Any],
     *,
     nullable: bool = False,
 ) -> None:

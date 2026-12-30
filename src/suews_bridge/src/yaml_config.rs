@@ -1235,8 +1235,9 @@ fn ensure_len_with_default(values: &mut Vec<f64>, len: usize, default_value: f64
 }
 
 /// Marks a value the kernel does not read under the selected options: the
-/// per-layer building fraction when not given outside SPARTACUS and storage
-/// heat method 5, roof and wall emissivity when not given without SPARTACUS,
+/// per-layer building fraction when not given without SPARTACUS (storage heat
+/// method 5 turns it into facet areas that no result depends on), roof and wall
+/// emissivity when not given without SPARTACUS,
 /// and any list entry given as `null` or as a non-finite number that the
 /// kernel does not read. Other missing or short lists still keep their
 /// allocated values. It is "absent", not a substitute: any use would show as
@@ -2121,6 +2122,12 @@ fn apply_bioco2_overrides(
     Ok(())
 }
 
+/// Read `properties.spartacus`. Under SPARTACUS every value is required but the
+/// two that describe the edges and the density of the vegetation, which the
+/// kernel (`suews_phys_spartacus.f95`) uses only at some sites:
+/// `veg_contact_fraction_const` where trees stand between buildings, and
+/// `veg_fsd_const` where the trees have a second vegetation region. A site
+/// without buildings is a forest column, with a region count of its own.
 fn apply_spartacus_overrides(
     site: &mut SuewsSite,
     root: &Value,
@@ -2128,6 +2135,7 @@ fn apply_spartacus_overrides(
     spartacus_on: bool,
     kdown_split_method: i32,
     use_sw_direct_albedo: bool,
+    sfr_surf: &[f64; NSURF],
 ) -> Result<(), String> {
     let site_at = site_yaml_at(site_root);
     let read_f = |key: &str| -> Result<Option<f64>, String> {
@@ -2224,10 +2232,27 @@ fn apply_spartacus_overrides(
     if let Some(v) = read_f("use_sw_direct_albedo")? {
         site.spartacus.use_sw_direct_albedo = v;
     }
-    if let Some(v) = read_f("veg_contact_fraction_const")? {
+    let buildings = sfr_surf[1] > 0.0;
+    let trees = spartacus_on && sfr_surf[2] + sfr_surf[3] > 0.0;
+    let regions = if buildings {
+        site.spartacus.n_vegetation_region_urban
+    } else {
+        site.spartacus.n_vegetation_region_forest
+    };
+    if let Some(v) = require_if_active_numeric(
+        site_root,
+        &["properties", "spartacus", "veg_contact_fraction_const"],
+        &site_at,
+        trees && buildings,
+    )? {
         site.spartacus.veg_contact_fraction_const = v;
     }
-    if let Some(v) = read_f("veg_fsd_const")? {
+    if let Some(v) = require_if_active_numeric(
+        site_root,
+        &["properties", "spartacus", "veg_fsd_const"],
+        &site_at,
+        trees && regions > 1,
+    )? {
         site.spartacus.veg_fsd_const = v;
     }
     if let Some(v) = read_f("veg_ssa_lw")? {
@@ -2294,17 +2319,18 @@ fn snow_ohm_is_read(snow_use: i32, storage_heat_method: i32) -> bool {
 }
 
 /// Read `properties.vertical_layers`. Where the kernel reads the building
-/// layer geometry (`vertical_layers_are_read`), the cumulative building
-/// fraction per layer is required as a whole list, and the entries the
-/// kernel reads in `height`, `building_frac` and `building_scale` must be
-/// finite; the vegetation lists are checked the same way only under
-/// SPARTACUS (`vegetation_layers_are_read`). A null or non-finite number in
-/// an entry the kernel does not read is carried as absent
-/// (`LAYER_VALUE_ABSENT`). A missing or
-/// short `height`, `building_scale` or vegetation list still leaves the
-/// allocated values in place; requiring those is left to the block-by-block
-/// conversion. Each roof and wall layer's `emis` is required when SPARTACUS
-/// is on.
+/// layer geometry (`vertical_layers_are_read`), the entries it reads in a
+/// given `height`, `building_frac` or `building_scale` must be finite; the
+/// vegetation lists are checked the same way only under SPARTACUS
+/// (`vegetation_layers_are_read`). A null or non-finite number in an entry
+/// the kernel does not read is carried as absent (`LAYER_VALUE_ABSENT`).
+///
+/// Only SPARTACUS needs a list: `height` and `building_frac` at every site,
+/// `building_scale` where there are buildings, `veg_frac` and `veg_scale` where
+/// there are trees. Elsewhere a missing one leaves the allocated values in
+/// place, on which no result depends. The roofs and walls are needed under
+/// SPARTACUS where there are buildings, each with its `alb` and `emis`, or
+/// where EHC solves the heat conduction in them.
 fn apply_vertical_layers_overrides(
     site: &mut SuewsSite,
     site_root: &Value,
@@ -2317,9 +2343,20 @@ fn apply_vertical_layers_overrides(
     let nspec = site.spartacus_layer.nspec;
     let layers_read = vertical_layers_are_read(storage_heat_method, spartacus_on);
     let veg_read = vegetation_layers_are_read(spartacus_on);
+    let buildings = site.lc_bldg.sfr > 0.0;
+    let trees = site.lc_evetr.sfr + site.lc_dectr.sfr > 0.0;
 
-    let read_layer_seq = |key: &str, required: usize| -> Result<Option<Vec<f64>>, String> {
+    // `required` is the number of entries the kernel reads of a given list, and
+    // `needed` says whether a result depends on them.
+    let read_layer_seq = |key: &str,
+                          required: usize,
+                          needed: bool|
+     -> Result<Option<Vec<f64>>, String> {
         let path = ["properties", "vertical_layers", key];
+        let given = get_path(site_root, &path).and_then(given_value);
+        if !needed && matches!(given, None | Some(Value::Null)) {
+            return Ok(None);
+        }
         if required > 0 {
             require_sized_numeric_sequence(site_root, &[&path], &site_at, required).map(Some)
         } else {
@@ -2332,7 +2369,7 @@ fn apply_vertical_layers_overrides(
     } else {
         0
     };
-    if let Some(height_values) = read_layer_seq("height", height_req)? {
+    if let Some(height_values) = read_layer_seq("height", height_req, spartacus_on)? {
         if site.spartacus.height.len() == height_values.len() || !site.spartacus.height.is_empty() {
             assign_prefix(
                 site.spartacus.height.as_mut_slice(),
@@ -2343,7 +2380,8 @@ fn apply_vertical_layers_overrides(
 
     let building_frac_at = format!("{site_at}.properties.vertical_layers.building_frac");
     let layer_req = if layers_read && nlayer > 0 { nlayer } else { 0 };
-    if let Some(building_frac) = read_layer_seq("building_frac", layer_req).map_err(|e| {
+    let building_frac_given = read_layer_seq("building_frac", layer_req, spartacus_on);
+    if let Some(building_frac) = building_frac_given.map_err(|e| {
         if layer_req > 0 && e.contains("is missing") {
             format!(
                 "`{building_frac_at}` is missing; it must be a list of nlayer = {nlayer} numbers"
@@ -2359,29 +2397,43 @@ fn apply_vertical_layers_overrides(
     }
 
     let veg_req = if veg_read && nlayer > 0 { nlayer } else { 0 };
-    if let Some(veg_frac) = read_layer_seq("veg_frac", veg_req)? {
+    if let Some(veg_frac) = read_layer_seq("veg_frac", veg_req, veg_read && trees)? {
         assign_prefix(
             site.spartacus_layer.veg_frac.as_mut_slice(),
             veg_frac.as_slice(),
         );
     }
-    if let Some(building_scale) = read_layer_seq("building_scale", layer_req)? {
+    if let Some(building_scale) = read_layer_seq("building_scale", layer_req, spartacus_on && buildings)? {
         assign_prefix(
             site.spartacus_layer.building_scale.as_mut_slice(),
             building_scale.as_slice(),
         );
     }
-    if let Some(veg_scale) = read_layer_seq("veg_scale", veg_req)? {
+    if let Some(veg_scale) = read_layer_seq("veg_scale", veg_req, veg_read && trees)? {
         assign_prefix(
             site.spartacus_layer.veg_scale.as_mut_slice(),
             veg_scale.as_slice(),
         );
     }
-    if let Some(veg_ext) = read_layer_seq("veg_ext", veg_req)? {
+    if let Some(veg_ext) = read_layer_seq("veg_ext", veg_req, veg_read)? {
         assign_prefix(
             site.spartacus_layer.veg_ext.as_mut_slice(),
             veg_ext.as_slice(),
         );
+    }
+
+    // Without buildings no area-weighted result depends on the roofs and walls,
+    // but the kernel works through them, so the numbers have to be usable.
+    if spartacus_on && !buildings {
+        let layers = &mut site.spartacus_layer;
+        for (values, unused) in [
+            (&mut layers.alb_roof, UNUSED_SURFACE_ALBEDO),
+            (&mut layers.alb_wall, UNUSED_SURFACE_ALBEDO),
+            (&mut layers.emis_roof, UNUSED_SURFACE_EMISSIVITY),
+            (&mut layers.emis_wall, UNUSED_SURFACE_EMISSIVITY),
+        ] {
+            values.fill(unused);
+        }
     }
 
     // A short or missing roof/wall list is reported as such before naming
@@ -2391,7 +2443,7 @@ fn apply_vertical_layers_overrides(
             let facet_at = format!("{site_at}.properties.vertical_layers.{facet}");
             match read_sequence(site_root, &["properties", "vertical_layers", facet]) {
                 Some(items) => require_list_length(items.len(), nlayer, &facet_at)?,
-                None if nlayer > 0 => {
+                None if nlayer > 0 && (buildings || ehc_is_on(storage_heat_method)) => {
                     return Err(format!(
                         "`{facet_at}` is missing; SPARTACUS (net_radiation > 1000) needs \
                          nlayer = {nlayer} {facet}, each with an emissivity"
@@ -2406,7 +2458,8 @@ fn apply_vertical_layers_overrides(
         for (layer_idx, roof_root) in roofs.iter().enumerate() {
             let roof_at = format!("{site_at}.properties.vertical_layers.roofs[{layer_idx}]");
             let active_facet = spartacus_on && layer_idx < nlayer;
-            let alb = if active_facet {
+            let radiation_needed = active_facet && buildings;
+            let alb = if radiation_needed {
                 require_numeric(roof_root, &["alb"], &roof_at).map(Some)?
             } else {
                 parse_optional_numeric(roof_root, &["alb"], &roof_at)?
@@ -2416,7 +2469,7 @@ fn apply_vertical_layers_overrides(
                     *slot = v;
                 }
             }
-            let emissivity = if active_facet {
+            let emissivity = if radiation_needed {
                 read_finite_numeric(roof_root, &["emis"]).map_err(|reason| {
                     format!(
                         "`{roof_at}.emis` is {reason}; \
@@ -2454,7 +2507,8 @@ fn apply_vertical_layers_overrides(
         for (layer_idx, wall_root) in walls.iter().enumerate() {
             let wall_at = format!("{site_at}.properties.vertical_layers.walls[{layer_idx}]");
             let active_facet = spartacus_on && layer_idx < nlayer;
-            let alb = if active_facet {
+            let radiation_needed = active_facet && buildings;
+            let alb = if radiation_needed {
                 require_numeric(wall_root, &["alb"], &wall_at).map(Some)?
             } else {
                 parse_optional_numeric(wall_root, &["alb"], &wall_at)?
@@ -2464,7 +2518,7 @@ fn apply_vertical_layers_overrides(
                     *slot = v;
                 }
             }
-            let emissivity = if active_facet {
+            let emissivity = if radiation_needed {
                 read_finite_numeric(wall_root, &["emis"]).map_err(|reason| {
                     format!(
                         "`{wall_at}.emis` is {reason}; \
@@ -4955,6 +5009,7 @@ fn apply_site_overrides(
         spartacus_on,
         kdown_split_method,
         use_sw_direct_albedo,
+        sfr_surf,
     )?;
     resize_site_variable_arrays(site, nlayer);
     apply_land_cover_overrides(site, site_root, config, sfr_surf)?;
@@ -9504,19 +9559,192 @@ mod tests {
     }
 
     #[test]
-    fn building_frac_is_required_under_storage_heat_method_5() {
-        let err = fixture_with_options(3, 5, |site| {
-            remove_key(
-                get_path_mut(site, &["properties", "vertical_layers"]).unwrap(),
-                "building_frac",
-            )
+    fn layer_lists_are_not_needed_under_lumped_ehc() {
+        // Storage heat method 5 without SPARTACUS turns the layer geometry into
+        // facet areas that no result depends on.
+        for key in [
+            "height",
+            "building_frac",
+            "building_scale",
+            "veg_frac",
+            "veg_scale",
+            "roofs",
+            "walls",
+        ] {
+            let path = format!("properties.vertical_layers.{key}");
+            for value in ["null", "{value: null}"] {
+                fixture_with_options(3, 5, |site| set_site_path(site, &path, value))
+                    .unwrap_or_else(|e| panic!("{key} = {value}: {e}"));
+            }
+            fixture_with_options(3, 5, |site| {
+                remove_key(
+                    get_path_mut(site, &["properties", "vertical_layers"]).unwrap(),
+                    key,
+                )
+            })
+            .unwrap_or_else(|e| panic!("{key} left out: {e}"));
+        }
+    }
+
+    /// Give the land-cover fractions of `sfr`, and take away the values at `paths`:
+    /// left out (`None`) or written as the given YAML.
+    fn spartacus_fixture_without(
+        storage_heat: i32,
+        sfr: &[(&str, f64)],
+        paths: &[&str],
+        written: Option<&str>,
+    ) -> Result<RunConfig, String> {
+        fixture_with_options(1003, storage_heat, |site| {
+            for (surface, fraction) in sfr {
+                let path = format!("properties.land_cover.{surface}.sfr");
+                set_site_path(site, &path, &format!("{{value: {fraction}}}"));
+            }
+            for path in paths {
+                match written {
+                    Some(value) => set_site_path(site, path, value),
+                    None => remove_site_path(site, path),
+                }
+            }
         })
-        .expect_err("EHC reads the building fraction");
-        assert!(
-            err.contains("`sites[gridiv=1].properties.vertical_layers.building_frac` is missing"),
-            "{err}"
-        );
-        assert!(err.contains("nlayer = 3"), "{err}");
+    }
+
+    /// Remove the key at the dotted `path` (list indices as numbers) below a site.
+    fn remove_site_path(site: &mut Value, path: &str) {
+        let (block, key) = path.rsplit_once('.').unwrap();
+        let mut target = site;
+        for step in block.split('.') {
+            target = match step.parse::<usize>() {
+                Ok(index) => &mut target.as_sequence_mut().unwrap()[index],
+                Err(_) => target.get_mut(step).unwrap(),
+            };
+        }
+        remove_key(target, key);
+    }
+
+    const NO_BUILDINGS: [(&str, f64); 7] = [
+        ("paved", 0.4),
+        ("bldgs", 0.0),
+        ("evetr", 0.1),
+        ("dectr", 0.1),
+        ("grass", 0.2),
+        ("bsoil", 0.1),
+        ("water", 0.1),
+    ];
+    const NO_TREES: [(&str, f64); 7] = [
+        ("paved", 0.2),
+        ("bldgs", 0.4),
+        ("evetr", 0.0),
+        ("dectr", 0.0),
+        ("grass", 0.2),
+        ("bsoil", 0.1),
+        ("water", 0.1),
+    ];
+    const BOTH: [(&str, f64); 7] = [
+        ("paved", 0.1),
+        ("bldgs", 0.4),
+        ("evetr", 0.1),
+        ("dectr", 0.1),
+        ("grass", 0.1),
+        ("bsoil", 0.1),
+        ("water", 0.1),
+    ];
+
+    #[test]
+    fn spartacus_asks_for_a_layer_value_only_where_it_reads_it() {
+        // (path, asked at a site without buildings, asked at a site without trees)
+        let cases = [
+            ("vertical_layers.height", true, true),
+            ("vertical_layers.building_frac", true, true),
+            ("vertical_layers.building_scale", false, true),
+            ("vertical_layers.veg_frac", true, false),
+            ("vertical_layers.veg_scale", true, false),
+            ("vertical_layers.roofs", false, true),
+            ("vertical_layers.walls", false, true),
+            ("vertical_layers.roofs.1.alb", false, true),
+            ("vertical_layers.roofs.1.emis", false, true),
+            ("vertical_layers.walls.1.alb", false, true),
+            ("vertical_layers.walls.1.emis", false, true),
+            ("spartacus.veg_contact_fraction_const", false, false),
+        ];
+        for (field, without_buildings, without_trees) in cases {
+            let path = format!("properties.{field}");
+            let named = field.replace(".1.", "[1].");
+            for written in [None, Some("null"), Some("{value: null}")] {
+                for (site, sfr, asked) in [
+                    ("both", &BOTH, true),
+                    ("no buildings", &NO_BUILDINGS, without_buildings),
+                    ("no trees", &NO_TREES, without_trees),
+                ] {
+                    let case = format!("{field} {written:?} {site}");
+                    let read = spartacus_fixture_without(1, sfr, &[&path], written);
+                    if asked {
+                        let err = read.expect_err(&case);
+                        assert!(err.contains(&named), "{case}: {err}");
+                    } else {
+                        read.unwrap_or_else(|e| panic!("{case}: {e}"));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn roofs_and_walls_are_needed_under_ehc_without_buildings() {
+        for facet in ["roofs", "walls"] {
+            let path = format!("properties.vertical_layers.{facet}");
+            let err = spartacus_fixture_without(5, &NO_BUILDINGS, &[&path], None)
+                .expect_err("EHC solves the conduction in each layer");
+            assert!(err.contains(&format!("{facet}` is missing")), "{err}");
+        }
+    }
+
+    #[test]
+    fn unused_roofs_and_walls_carry_usable_numbers() {
+        let paths = [
+            "properties.vertical_layers.roofs.0.alb",
+            "properties.vertical_layers.roofs.0.emis",
+            "properties.vertical_layers.walls.2.alb",
+            "properties.vertical_layers.walls.2.emis",
+        ];
+        let run_cfg = spartacus_fixture_without(5, &NO_BUILDINGS, &paths, None).unwrap();
+        let layers = &run_cfg.site.spartacus_layer;
+        assert_eq!(layers.alb_roof[0], UNUSED_SURFACE_ALBEDO);
+        assert_eq!(layers.emis_roof[0], UNUSED_SURFACE_EMISSIVITY);
+        assert_eq!(layers.alb_wall[2], UNUSED_SURFACE_ALBEDO);
+        assert_eq!(layers.emis_wall[2], UNUSED_SURFACE_EMISSIVITY);
+    }
+
+    #[test]
+    fn veg_fsd_const_is_needed_for_two_vegetation_regions() {
+        // A site without buildings is a forest column with a count of its own.
+        for (sfr, urban, forest, asked) in [
+            (&BOTH, 2, 1, true),
+            (&BOTH, 1, 2, false),
+            (&NO_BUILDINGS, 1, 2, true),
+            (&NO_BUILDINGS, 2, 1, false),
+            (&NO_TREES, 2, 2, false),
+        ] {
+            let read = fixture_with_options(1003, 1, |site| {
+                for (surface, fraction) in sfr.iter() {
+                    let path = format!("properties.land_cover.{surface}.sfr");
+                    set_site_path(site, &path, &fraction.to_string());
+                }
+                for (key, value) in [
+                    ("n_vegetation_region_urban", urban.to_string()),
+                    ("n_vegetation_region_forest", forest.to_string()),
+                    ("veg_fsd_const", "null".to_string()),
+                ] {
+                    set_site_path(site, &format!("properties.spartacus.{key}"), &value);
+                }
+            });
+            let case = format!("urban {urban}, forest {forest}, {sfr:?}");
+            if asked {
+                let err = read.expect_err(&case);
+                assert!(err.contains("spartacus.veg_fsd_const"), "{case}: {err}");
+            } else {
+                read.unwrap_or_else(|e| panic!("{case}: {e}"));
+            }
+        }
     }
 
     #[test]

@@ -32,7 +32,7 @@ the structure and format of the configuration file:
   compatibility matrix.
 
 Schema version is distinct from the SUEWS model version. A line such as
-``schema_version: "2026.6.dev38"`` describes the shape of the configuration
+``schema_version: "2026.6.dev39"`` describes the shape of the configuration
 file, while the SUEWS version you installed (for example
 ``2026.4.3``) describes the model code. One schema may validate many
 model releases.
@@ -45,7 +45,7 @@ Add the ``schema_version`` field to the top level of your configuration:
 .. code-block:: yaml
 
    name: my_urban_config
-   schema_version: "2026.6.dev38"
+   schema_version: "2026.6.dev39"
    description: Urban climate simulation for central London
    model:
      # ... model configuration ...
@@ -169,7 +169,20 @@ the schema that shipped with it in the model-version registry,
 ``src/supy/_model_registry/registry.yaml`` (queryable with
 ``supy.schema_for``; see :ref:`benchmark_drift`).
 
-**Schema 2026.6.dev38** (current development version)
+**Schema 2026.6.dev39** (current development version)
+
+   The layers that SPARTACUS reads have no default any more. In
+   ``vertical_layers``: ``height``, ``building_frac``, ``building_scale``,
+   ``veg_frac``, ``veg_scale``, the lists ``roofs`` and ``walls``, and ``alb`` and
+   ``emis`` of each roof and wall. In ``spartacus``: ``veg_contact_fraction_const``
+   and ``veg_fsd_const``. Before, a file that left them out ran with three layers of
+   10 m and fixed numbers. With SPARTACUS on, ``height`` and ``building_frac`` are
+   always needed, the others where there are buildings or trees that they describe;
+   the lists are also needed with EHC storage heat. Where one is missing,
+   validation, loading and a run stop and name it. No field changes. The
+   ``2026.6.dev38 -> 2026.6.dev39`` migration changes no value and fills in none.
+
+**Schema 2026.6.dev38**
 
    The heat, population and traffic values of ``anthropogenic_emissions`` have no
    default any more. In ``heat``: ``baset_heating``, ``baset_cooling``, ``qf_a``,

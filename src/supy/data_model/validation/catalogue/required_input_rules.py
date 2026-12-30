@@ -35,20 +35,24 @@ from ..required_fields import (
     EMISSIVITY_REQUIRED,
     EVERGREEN_REQUIRED,
     EVERGREEN_REQUIRED_PROVIDED_FAI,
+    FACET_RADIATION_REQUIRED,
     FRACTION_REQUIRED,
     HEAT_METABOLISM_SCALARS,
     LAI_CALCULATED_ONLY_REQUIRED,
     LAI_REQUIRED,
     LAND_COVER_SURFACES,
+    LAYER_REQUIRED,
     NON_WATER_SURFACES,
     OHM_COEF_SEASONS,
     OHM_COEF_TERMS,
     SOIL_REQUIRED,
+    SPARTACUS_VEGETATION_REQUIRED,
     VEGETATION_REQUIRED,
     WATER_REQUIRED,
 )
 from ..rules.typed_view import (
     classify_entry,
+    model_mapping,
     storage_method,
     surface_fraction,
 )
@@ -58,7 +62,7 @@ from .rules_core import RulesRegistry, ValidationResult
 from .waiting import what_decides
 
 #: What the model asks these rules about: missing inputs of present surfaces,
-#: of the storage heat scheme and of the emissions scheme.
+#: of the storage heat scheme, of the emissions scheme and of SPARTACUS.
 REQUIRED_INPUT_RULES = (
     "surface_inputs_present",
     "conductance_parameters_present",
@@ -67,6 +71,7 @@ REQUIRED_INPUT_RULES = (
     "storage_capacity_present",
     "anthropogenic_heat_inputs_present",
     "co2_parameters_present",
+    "layer_inputs_present",
 )
 
 _ABSENT = object()
@@ -134,10 +139,13 @@ def _section(parent: Mapping[str, Any], name: str) -> Mapping[str, Any] | None:
 
 
 def _finding(
-    site, path: str, when: str | None, fix: str, *, fields=()
+    site, path: str, when: str | None, fix: str, *, fields=(), what="a number"
 ) -> ValidationResult:
-    """Report the value at *path*, needed *when* so, or in every run if None."""
-    needs = f"needs numbers for {', '.join(fields)}" if fields else "needs a number"
+    """Report the value at *path*, needed *when* so, or in every run if None.
+
+    It is *what*, or for a block its *fields*.
+    """
+    needs = f"needs numbers for {', '.join(fields)}" if fields else f"needs {what}"
     condition = "in every run" if when is None else f"when {when}"
     return ValidationResult(
         status="ERROR",
@@ -146,6 +154,8 @@ def _finding(
             if path.startswith("anthropogenic_emissions")
             else "CONDUCTANCE"
             if path.startswith("conductance")
+            else "PHYSICS"
+            if path.startswith(("vertical_layers", "spartacus"))
             else "LAND_COVER"
         ),
         parameter=path,
@@ -768,4 +778,142 @@ def validate_co2_parameters_present(context) -> list[ValidationResult]:
             )
             for name in _missing(context, co2, fields)
         )
+    return results
+
+
+_FACETS = ("roofs", "walls")
+_LAYER_INPUTS = property_paths(
+    "spartacus.{veg_contact_fraction_const,veg_fsd_const}",
+    "vertical_layers.{building_frac,building_scale,height,roofs,veg_frac,"
+    "veg_scale,walls}",
+    "vertical_layers.{roofs,walls}.*.{alb,emis}",
+)
+
+
+def _layer_reader(site, field: str) -> str:
+    """Say why the run needs *field* of the vertical layers or of SPARTACUS."""
+    built = site.surface_sfr("bldgs") or 0
+    trees = (site.surface_sfr("evetr") or 0) + (site.surface_sfr("dectr") or 0)
+    buildings, vegetation = f"bldgs.sfr is {built:g}", f"trees cover {trees:g}"
+    if field in {"height", "building_frac"}:
+        return "SPARTACUS runs"
+    if field in {"veg_frac", "veg_scale"}:
+        return f"SPARTACUS runs and {vegetation}"
+    if field == "veg_contact_fraction_const":
+        return f"SPARTACUS runs, {vegetation} and {buildings}"
+    if field == "veg_fsd_const":
+        return f"SPARTACUS runs, {vegetation} and their vegetation has two regions"
+    if field in _FACETS and not built:
+        return "SPARTACUS runs and EHC resolves the roofs and walls"
+    return f"SPARTACUS runs and {buildings}"
+
+
+@RulesRegistry.add_rule(
+    "layer_inputs_present",
+    title="Inputs of roofs, walls and vertical layers",
+    category="PHYSICS",
+    blocking_class="invariant",
+    reads=(
+        *field_paths(
+            "sites.*.{name,gridiv}", "model.physics.{net_radiation,storage_heat}"
+        ),
+        *property_paths(
+            "land_cover.{bldgs,dectr,evetr}.sfr",
+            "spartacus.{n_vegetation_region_forest,n_vegetation_region_urban}",
+        ),
+    ),
+    needs=_LAYER_INPUTS,
+    judges_alone=property_paths("spartacus", "vertical_layers"),
+    when_description="net_radiation selects SPARTACUS.",
+    codes=_CODES,
+)
+def validate_layer_inputs_present(context) -> list[ValidationResult]:
+    """Require what SPARTACUS reads of the roofs, walls and vertical layers.
+
+    With SPARTACUS radiation a run needs the layer boundaries ``height`` and the
+    ``building_frac`` of each layer. A site with buildings also needs
+    ``building_scale``, and the albedo and emissivity of each roof and wall. A
+    site with evergreen or deciduous trees needs ``veg_frac`` and ``veg_scale``;
+    with buildings too, it needs ``spartacus.veg_contact_fraction_const``.
+    ``spartacus.veg_fsd_const`` is needed where the vegetation of a layer has two
+    regions (``n_vegetation_region_urban`` at a site with buildings,
+    ``n_vegetation_region_forest`` elsewhere). With EHC storage heat the lists
+    ``roofs`` and ``walls`` are needed at a site without buildings too. None of
+    these has a default. If the site has none of the values that it needs in
+    ``vertical_layers``, the block is reported once.
+
+    Notes
+    -----
+    - EHC storage heat without SPARTACUS needs none of them: no result depends on
+      the layers there.
+    - A list of the wrong length and a null inside a list are left to
+      ``vertical_layer_dimensions``, the thermal layers and the soil store of a
+      roof or wall to ``ehc_facet_inputs_present``.
+    """
+    results = []
+    for site in context.view.sites:
+        for name, table in (
+            ("vertical_layers", LAYER_REQUIRED),
+            ("spartacus", SPARTACUS_VEGETATION_REQUIRED),
+        ):
+            section = read_section(site.properties, name)
+            # The checks of the block itself report one that is null or no block.
+            if section.state in {"null", "malformed"}:
+                continue
+            block = section.mapping or {}
+            needed = _needed(context, site, name, table)
+            missing = _missing(context, block, needed)
+            if name == "vertical_layers" and 1 < len(missing) == len(needed):
+                results.append(
+                    _finding(
+                        site,
+                        name,
+                        "SPARTACUS runs",
+                        f"Add these fields to {name}",
+                        fields=missing,
+                    )
+                )
+                continue
+            results.extend(
+                _finding(
+                    site,
+                    f"{name}.{field}",
+                    _layer_reader(site, field),
+                    needed[field][1],
+                    what=(
+                        "a number"
+                        if name == "spartacus"
+                        else "one entry per layer"
+                        if field in _FACETS
+                        else "a list of numbers"
+                    ),
+                )
+                for field in missing
+            )
+        results.extend(_facet_findings(context, site))
+    return results
+
+
+def _facet_findings(context, site) -> list[ValidationResult]:
+    """Report the albedo and the emissivity that a roof or wall lacks."""
+    layers = _section(site.properties, "vertical_layers") or {}
+    results = []
+    for kind in _FACETS:
+        facets = layers.get(kind)
+        if not isinstance(facets, (list, tuple)):
+            continue
+        needed = _needed(
+            context, site, f"vertical_layers.{kind}.*", FACET_RADIATION_REQUIRED
+        )
+        for index, facet in enumerate(facets):
+            block = model_mapping(facet)
+            if block is None:
+                continue
+            path = f"vertical_layers.{kind}[{index}]"
+            results.extend(
+                _finding(
+                    site, f"{path}.{field}", _layer_reader(site, field), needed[field][1]
+                )
+                for field in _missing(context, block, needed)
+            )
     return results

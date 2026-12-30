@@ -501,6 +501,61 @@ FACET_SOIL_REQUIRED: RequirementTable = {
     ),
 }
 
+# What SPARTACUS reads of the vertical layers and has no default. The fields say
+# when: the albedo and emissivity of roofs and walls and the diameter of the
+# buildings only where there are buildings, the vegetation only where there are
+# trees. Checked by the rule layer_inputs_present.
+FACET_RADIATION_REQUIRED: RequirementTable = {
+    "alb": (
+        "Albedo is required for each roof and wall layer of a site with buildings",
+        "Add the shortwave albedo of this layer (0 to 1)",
+    ),
+    "emis": (
+        "Emissivity is required for each roof and wall layer of a site with buildings",
+        "Add the longwave emissivity of this layer (0 to 1)",
+    ),
+}
+LAYER_REQUIRED: RequirementTable = {
+    "height": (
+        "Layer boundaries are required for SPARTACUS",
+        "Add the heights of the layer boundaries in m, from 0 upward (nlayer + 1)",
+    ),
+    "building_frac": (
+        "Building fractions are required for SPARTACUS",
+        "Add the building plan area fraction of each layer, 0 where it has none",
+    ),
+    "building_scale": (
+        "Building diameters are required for a site with buildings",
+        "Add the building diameter in m of each layer",
+    ),
+    "veg_frac": (
+        "Vegetation fractions are required for a site with trees",
+        "Add the vegetation plan area fraction of each layer, 0 where it has none",
+    ),
+    "veg_scale": (
+        "Vegetation scales are required for a site with trees",
+        "Add the horizontal vegetation scale in m of each layer",
+    ),
+    "roofs": (
+        "Roof properties are required for each layer",
+        "Add one entry per layer to roofs, from the lowest layer upward",
+    ),
+    "walls": (
+        "Wall properties are required for each layer",
+        "Add one entry per layer to walls, from the lowest layer upward",
+    ),
+}
+SPARTACUS_VEGETATION_REQUIRED: RequirementTable = {
+    "veg_contact_fraction_const": (
+        "The contact fraction is required for a site with trees and buildings",
+        "Add the fraction of the vegetation edge that touches walls (0 to 1)",
+    ),
+    "veg_fsd_const": (
+        "The variability of the vegetation is required for two vegetation regions",
+        "Add the fractional standard deviation of the vegetation extinction",
+    ),
+}
+
 # Non-water land covers carry an active soil store in the water-balance kernel
 # (suews_phys_waterdist.f95 loops over 1..nsurf-1 and excludes WaterSurf).
 # Checked by the rule surface_inputs_present (gh#2077, gh#2001).
@@ -875,6 +930,16 @@ def _fai_condition(present: str, rsl_applies: bool = False) -> str:
     return f"{present} and {_PROVIDED_FAI}"
 
 
+_SPARTACUS_ON = "``model.physics.net_radiation`` selects ``spartacus``"
+_TREES_PRESENT = (
+    "trees are present (``land_cover.evetr.sfr`` or ``land_cover.dectr.sfr`` "
+    "above zero)"
+)
+_FACETS_READ = (
+    f"{_SPARTACUS_ON} and either {_BUILDINGS_PRESENT} or "
+    f"{_option('storage_heat', 'ehc')}"
+)
+
 # Reader-facing conditions, keyed by the model class that declares the field.
 # Consumed by the documentation generator; see docs/generate_datamodel_rst.py.
 DOC_REQUIRED_WHEN: dict[str, dict[str, str]] = {
@@ -982,8 +1047,32 @@ DOC_REQUIRED_WHEN: dict[str, dict[str, str]] = {
     # Roof and wall layers share the base model's field, so the condition is
     # recorded on all three reference pages (gh#2575).
     **{
-        model_name: dict.fromkeys(FACET_SOIL_REQUIRED, _FACETS_RESOLVED)
+        model_name: {
+            **dict.fromkeys(
+                FACET_RADIATION_REQUIRED, f"{_SPARTACUS_ON} and {_BUILDINGS_PRESENT}"
+            ),
+            **dict.fromkeys(FACET_SOIL_REQUIRED, _FACETS_RESOLVED),
+        }
         for model_name in ("BuildingLayer", "RoofLayer", "WallLayer")
+    },
+    "VerticalLayers": {
+        "height": _SPARTACUS_ON,
+        "building_frac": _SPARTACUS_ON,
+        "building_scale": f"{_SPARTACUS_ON} and {_BUILDINGS_PRESENT}",
+        "veg_frac": f"{_SPARTACUS_ON} and {_TREES_PRESENT}",
+        "veg_scale": f"{_SPARTACUS_ON} and {_TREES_PRESENT}",
+        "roofs": _FACETS_READ,
+        "walls": _FACETS_READ,
+    },
+    "SPARTACUSParams": {
+        "veg_contact_fraction_const": (
+            f"{_SPARTACUS_ON}, {_TREES_PRESENT} and {_BUILDINGS_PRESENT}"
+        ),
+        "veg_fsd_const": (
+            f"{_SPARTACUS_ON}, {_TREES_PRESENT} and their vegetation has two regions: "
+            "``n_vegetation_region_urban`` is ``2`` where "
+            f"{_BUILDINGS_PRESENT}, ``n_vegetation_region_forest`` is ``2`` elsewhere"
+        ),
     },
     "OHMCoefficients": dict.fromkeys(OHM_COEF_TERMS, _OHM_COEF_CONDITION),
     "SnowParams": dict.fromkeys(SNOW_ACTIVE_REQUIRED_FIELDS, _SNOW_ENABLED),

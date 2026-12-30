@@ -1287,8 +1287,10 @@ def check_required_parameters(context):
     blocking_class="invariant",
     reads=field_paths(
         "sites.*.{name,gridiv}",
+        "model.physics.{net_radiation,storage_heat}",
         "model.physics.stebbs.{enabled,same_albedo_roof,same_albedo_wall,"
         "same_emissivity_roof,same_emissivity_wall}",
+        "sites.*.properties.land_cover.bldgs.sfr",
         "sites.*.properties.building_archetype.ratio_window_to_wall",
     ),
     judges_alone=property_paths(
@@ -1347,16 +1349,13 @@ def check_required_parameters(context):
 def check_uniform_surfaces(context):
     """Require the same albedo or emissivity in all wall or roof layers and the archetype.
 
-    For each ``same_albedo_*`` or ``same_emissivity_*`` switch that is on, all
-    layers have one value, which equals the external reflectivity or emissivity
-    of the wall or roof in the building archetype. A missing archetype value that
-    the run needs is left to ``stebbs_required_parameters``.
+    For each ``same_albedo_*`` or ``same_emissivity_*`` switch that is on, there
+    are layers, and all that have a value have the same one, which equals the
+    external reflectivity or emissivity of the wall or roof in the building
+    archetype. A missing archetype value that the run needs is left to
+    ``stebbs_required_parameters``. ``layer_inputs_present`` asks for a value, or a
+    list of layers, that is missing and that the run needs.
     """
-    from ...core.surface import (  # ruff: ignore[import-outside-top-level]
-        DEFAULT_FACET_LAYER_COUNT,
-        BuildingLayer,
-    )
-
     view = context.view
     results = []
     for key, (layers, field, attr, prop) in _SURFACES.items():
@@ -1365,14 +1364,13 @@ def check_uniform_surfaces(context):
         for site in view.sites:
             if read_section(site.raw, "properties").rejected:
                 continue
+            values = site.facet_layer_raw_values(layers, field)
+            if values is None and context.needs(
+                f"sites[{site.index}].properties.vertical_layers.{layers}"
+            ):
+                continue
             violations = checks.check_same_surface_property(
-                site.facet_layer_raw_values(
-                    layers,
-                    field,
-                    BuildingLayer.model_fields[field].default,
-                    # An omitted list takes the model's default layers.
-                    omitted_layers=DEFAULT_FACET_LAYER_COUNT,
-                ),
+                values,
                 _parameter(site, "building_archetype", attr),
                 site_name=site.model_name,
                 layers_attr=layers,

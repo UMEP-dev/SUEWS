@@ -489,7 +489,8 @@ the tallest tree.
 - EHC storage heat without SPARTACUS does not read these arrays.
 - A null, a text that is no number or an array of the wrong length is left
   to ``vertical_layer_dimensions``.
-- An omitted array is judged at its schema default.
+- An array that is left out is not judged; ``layer_inputs_present`` asks for
+  it where the run needs it.
 
 .. container:: rulebook-refs
 
@@ -550,16 +551,18 @@ Uniform wall and roof layers
 
 Require the same albedo or emissivity in all wall or roof layers and the archetype.
 
-For each ``same_albedo_*`` or ``same_emissivity_*`` switch that is on, all
-layers have one value, which equals the external reflectivity or emissivity
-of the wall or roof in the building archetype. A missing archetype value that
-the run needs is left to ``stebbs_required_parameters``.
+For each ``same_albedo_*`` or ``same_emissivity_*`` switch that is on, there
+are layers, and all that have a value have the same one, which equals the
+external reflectivity or emissivity of the wall or roof in the building
+archetype. A missing archetype value that the run needs is left to
+``stebbs_required_parameters``. ``layer_inputs_present`` asks for a value, or a
+list of layers, that is missing and that the run needs.
 
 .. container:: rulebook-refs
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`building.same_value_archetype_differs`, :term:`building.same_value_layers_differ`, :term:`building.same_value_no_layers`, :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics <model.physics>` (5 settings), :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>` (5 settings), :input:option:`sites[*].properties.vertical_layers.roofs.*.alb <rooflayer.alb>`, :input:option:`sites[*].properties.vertical_layers.roofs.*.emis <rooflayer.emis>`, :input:option:`sites[*].properties.vertical_layers.walls.*.alb <walllayer.alb>`, :input:option:`sites[*].properties.vertical_layers.walls.*.emis <walllayer.emis>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics <model.physics>` (7 settings), :input:option:`sites[*].properties.land_cover.bldgs.sfr <bldgsproperties.sfr>`, :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>` (5 settings), :input:option:`sites[*].properties.vertical_layers.roofs.*.alb <rooflayer.alb>`, :input:option:`sites[*].properties.vertical_layers.roofs.*.emis <rooflayer.emis>`, :input:option:`sites[*].properties.vertical_layers.walls.*.alb <walllayer.alb>`, :input:option:`sites[*].properties.vertical_layers.walls.*.emis <walllayer.emis>`
 
 .. _validation-rule-building-tree-heights-agree:
 
@@ -591,17 +594,16 @@ not stopped.
   non-positive ``archetype_height``, ``bldgh`` or tree height leaves that
   comparison out.
 - The tree comparison is left out when no layer holds vegetation:
-  ``spartacus.lowest_layer_mismatch`` reports a ``veg_frac`` of zeros,
-  written or left to its schema default. It is also left out when the
-  tree is above the whole domain (``spartacus_geometry`` reports that).
+  ``spartacus.lowest_layer_mismatch`` reports a ``veg_frac`` of zeros. It is
+  also left out when the tree is above the whole domain
+  (``spartacus_geometry`` reports that).
   Trees below the vegetated layers are reported by ``spartacus_geometry``.
 - Where a field holds a value it never allows (a wrong type, a null or a
   number, such as a null in ``building_frac`` or a ``bldgh`` of -999), the
   whole rule waits for that site until the value is corrected. An error
   that depends on other fields or on the scheme (such as arrays of
   mismatched length) does not hold the rule back.
-- An omitted ``vertical_layers`` array is compared at its schema default, and
-  the message says so.
+- An omitted ``archetype_height`` or ``vertical_layers`` array is not compared.
 
 .. container:: rulebook-refs
 

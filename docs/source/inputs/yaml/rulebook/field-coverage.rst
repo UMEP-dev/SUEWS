@@ -577,13 +577,13 @@ Rules on the block itself: :ref:`Site fields needed by schemes <validation-rule-
 Fields of ``sites[*].properties.vertical_layers``
 -------------------------------------------------
 
-Rules on the block itself: :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`.
+Rules on the block itself: :ref:`Inputs of roofs, walls and vertical layers <validation-rule-layer-inputs-present>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`.
 
-Rules on ``roofs``: :ref:`Uniform wall and roof layers <validation-rule-same-surface-property-uniform>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`.
+Rules on ``roofs``: :ref:`Inputs of roofs, walls and vertical layers <validation-rule-layer-inputs-present>`, :ref:`Uniform wall and roof layers <validation-rule-same-surface-property-uniform>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`.
 
 Rules on ``{roofs,walls}[*].thermal_layers``: :ref:`EHC facet and layer inputs <validation-rule-ehc-facet-inputs-present>`.
 
-Rules on ``walls``: :ref:`Uniform wall and roof layers <validation-rule-same-surface-property-uniform>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`.
+Rules on ``walls``: :ref:`Inputs of roofs, walls and vertical layers <validation-rule-layer-inputs-present>`, :ref:`Uniform wall and roof layers <validation-rule-same-surface-property-uniform>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`.
 
 .. list-table:: Fields of sites[*].properties.vertical_layers (26 fields)
    :header-rows: 1
@@ -608,17 +608,17 @@ Rules on ``walls``: :ref:`Uniform wall and roof layers <validation-rule-same-sur
    * - ``height``
      - list (number)
      - storage_heat is ehc; or net_radiation is spartacus
-     - :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
+     - :ref:`Inputs of roofs, walls and vertical layers <validation-rule-layer-inputs-present>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
      - :ref:`Building and tree heights agree <validation-rule-building-tree-heights-agree>`, :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`SPARTACUS geometry <validation-rule-spartacus-geometry>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
    * - ``veg_frac``
      - list (number)
      - net_radiation is spartacus
-     - :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
+     - :ref:`Inputs of roofs, walls and vertical layers <validation-rule-layer-inputs-present>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
      - :ref:`Building and tree heights agree <validation-rule-building-tree-heights-agree>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`SPARTACUS geometry <validation-rule-spartacus-geometry>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
    * - ``veg_scale``
      - list (number)
      - net_radiation is spartacus
-     - :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
+     - :ref:`Inputs of roofs, walls and vertical layers <validation-rule-layer-inputs-present>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
      - :ref:`SPARTACUS geometry <validation-rule-spartacus-geometry>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
    * - ``veg_ext``
      - list (number) (worked out)
@@ -628,22 +628,22 @@ Rules on ``walls``: :ref:`Uniform wall and roof layers <validation-rule-same-sur
    * - ``building_frac``
      - list (number)
      - storage_heat is ehc; or net_radiation is spartacus
-     - :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
+     - :ref:`Inputs of roofs, walls and vertical layers <validation-rule-layer-inputs-present>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
      - :ref:`Building and tree heights agree <validation-rule-building-tree-heights-agree>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`SPARTACUS geometry <validation-rule-spartacus-geometry>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
    * - ``building_scale``
      - list (number)
      - storage_heat is ehc; or net_radiation is spartacus
-     - :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
+     - :ref:`Inputs of roofs, walls and vertical layers <validation-rule-layer-inputs-present>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
      - :ref:`SPARTACUS geometry <validation-rule-spartacus-geometry>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
    * - ``walls[*].alb``
      - number: ``>= 0`` and ``<= 1``
      - net_radiation is spartacus
-     - :ref:`Uniform wall and roof layers <validation-rule-same-surface-property-uniform>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
+     - :ref:`Inputs of roofs, walls and vertical layers <validation-rule-layer-inputs-present>`, :ref:`Uniform wall and roof layers <validation-rule-same-surface-property-uniform>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
      - :ref:`Uniform wall and roof layers <validation-rule-same-surface-property-uniform>`
    * - ``{walls,roofs}[*].emis``
      - number: ``>= 0`` and ``<= 1``
      - net_radiation is spartacus
-     - :ref:`Uniform wall and roof layers <validation-rule-same-surface-property-uniform>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
+     - :ref:`Inputs of roofs, walls and vertical layers <validation-rule-layer-inputs-present>`, :ref:`Uniform wall and roof layers <validation-rule-same-surface-property-uniform>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
      - :ref:`Uniform wall and roof layers <validation-rule-same-surface-property-uniform>`
    * - ``{walls,roofs}[*].state_limit``
      - number (worked out)
@@ -683,7 +683,7 @@ Rules on ``walls``: :ref:`Uniform wall and roof layers <validation-rule-same-sur
    * - ``roofs[*].alb``
      - number: ``>= 0`` and ``<= 1``
      - net_radiation is spartacus
-     - :ref:`Uniform wall and roof layers <validation-rule-same-surface-property-uniform>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
+     - :ref:`Inputs of roofs, walls and vertical layers <validation-rule-layer-inputs-present>`, :ref:`Uniform wall and roof layers <validation-rule-same-surface-property-uniform>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
      - :ref:`Uniform wall and roof layers <validation-rule-same-surface-property-uniform>`, :ref:`Direct-beam albedo multipliers <validation-rule-spartacus-direct-albedo>`
    * - ``roofs[*].roof_albedo_dir_mult_fact``
      - number: ``>= 0``
@@ -2528,7 +2528,7 @@ Rules on ``profile_flow_hot_water``: :ref:`Required STEBBS inputs <validation-ru
 Fields of ``sites[*].properties.spartacus``
 -------------------------------------------
 
-Rules on the block itself: :ref:`SPARTACUS inputs <validation-rule-spartacus-inputs-present>`.
+Rules on the block itself: :ref:`Inputs of roofs, walls and vertical layers <validation-rule-layer-inputs-present>`, :ref:`SPARTACUS inputs <validation-rule-spartacus-inputs-present>`.
 
 .. list-table:: Fields of sites[*].properties.spartacus (16 fields)
    :header-rows: 1
@@ -2602,13 +2602,13 @@ Rules on the block itself: :ref:`SPARTACUS inputs <validation-rule-spartacus-inp
      - -
    * - ``veg_contact_fraction_const``
      - number
-     - net_radiation is spartacus
-     - :ref:`SPARTACUS inputs <validation-rule-spartacus-inputs-present>`
+     - net_radiation is spartacus, and land_cover.bldgs.sfr > 0, and land_cover.evetr.sfr + land_cover.dectr.sfr > 0
+     - :ref:`Inputs of roofs, walls and vertical layers <validation-rule-layer-inputs-present>`, :ref:`SPARTACUS inputs <validation-rule-spartacus-inputs-present>`
      - -
    * - ``veg_fsd_const``
      - number
-     - net_radiation is spartacus
-     - :ref:`SPARTACUS inputs <validation-rule-spartacus-inputs-present>`
+     - net_radiation is spartacus, and land_cover.evetr.sfr + land_cover.dectr.sfr > 0, and (land_cover.bldgs.sfr > 0, and spartacus.n_vegetation_region_urban > 1; or land_cover.bldgs.sfr is 0, and spartacus.n_vegetation_region_forest > 1)
+     - :ref:`Inputs of roofs, walls and vertical layers <validation-rule-layer-inputs-present>`, :ref:`SPARTACUS inputs <validation-rule-spartacus-inputs-present>`
      - -
    * - ``veg_ssa_lw``
      - number: ``>= 0`` and ``<= 1``

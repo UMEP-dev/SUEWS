@@ -227,10 +227,13 @@ def test_given_veg_ext_of_another_length_is_still_refused(anchors, count):
 
 
 @pytest.mark.parametrize("field_name", ["veg_frac", "veg_scale"])
-def test_other_omitted_vegetation_lists_keep_the_length_check(anchors, field_name):
+def test_other_omitted_vegetation_lists_are_asked_for(anchors, field_name):
+    """Only ``veg_ext`` can be left out where SPARTACUS runs and there are trees."""
     data = _without_veg_ext(anchors, SPARTACUS, 4)
     del _vertical_layers(data)[field_name]
-    assert _length_errors(data, field_name)
+    assert _length_errors(data, field_name) == []
+    with pytest.raises(ValueError, match=f"{field_name} needs a list of numbers"):
+        SUEWSConfig.from_dict(data)
 
 
 # --- initial_states.hdd_id ---------------------------------------------------

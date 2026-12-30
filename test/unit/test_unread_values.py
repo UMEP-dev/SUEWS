@@ -917,9 +917,9 @@ FIELD_CHANGES = [
     ("implicit EHC", f"{PHYSICS}.resistance_ehc_indoor_roof", -1.0, True),
     ("implicit EHC", f"{PHYSICS}.resistance_ehc_indoor_roof.value", None, True),
     ("SPARTACUS", f"{SITE}.spartacus.n_stream_sw_urban", None, True),
-    ("SPARTACUS", f"{LAYERS}.veg_frac", None, True),
-    ("SPARTACUS", f"{LAYERS}.roofs[0].alb", None, True),
-    ("SPARTACUS", f"{LAYERS}.roofs[0].alb.value", None, True),
+    ("SPARTACUS", f"{LAYERS}.veg_frac", None, False),
+    ("SPARTACUS", f"{LAYERS}.roofs[0].alb", None, False),
+    ("SPARTACUS", f"{LAYERS}.roofs[0].alb.value", None, False),
     ("SPARTACUS", f"{LAYERS}.roofs[0].alb", -0.5, False),
     ("SPARTACUS", f"{STATE}.roofs[2].temperature", None, True),
     ("emissions", f"{PEOPLE}.heat.popdensnighttime", None, False),
@@ -1051,6 +1051,14 @@ def test_a_change_after_loading_follows_the_switch(scheme, path, value, at_once,
             config.validate_for_engine()
 
 
+# What a run needs of a roof or a wall, but for the albedo.
+FACET = {
+    "emis": 0.9,
+    "soil_store_capacity": 0.2,
+    "thermal_layers": {"dz": [0.1] * 5, "k": [1.0] * 5, "rho_cp": [1e6] * 5},
+}
+
+
 @pytest.mark.parametrize(
     ("scheme", "place", "block", "field", "words"),
     [
@@ -1085,16 +1093,16 @@ def test_a_change_after_loading_follows_the_switch(scheme, path, value, at_once,
         (
             "SPARTACUS",
             f"{LAYERS}.roofs",
-            [RoofLayer(), RoofLayer(), RoofLayer()],
+            [RoofLayer(alb=0.1, **FACET) for _ in range(3)],
             "[0].alb",
-            r"roofs\[0\]\.alb needs a number; null is not accepted",
+            r"roofs\[0\]\.alb needs a number when SPARTACUS runs",
         ),
         (
             "SPARTACUS",
             f"{LAYERS}.walls",
-            [WallLayer(), WallLayer(), WallLayer()],
+            [WallLayer(alb=0.1, **FACET) for _ in range(3)],
             "[2].alb",
-            r"walls\[2\]\.alb needs a number; null is not accepted",
+            r"walls\[2\]\.alb needs a number when SPARTACUS runs",
         ),
         (
             "SPARTACUS",

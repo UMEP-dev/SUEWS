@@ -277,21 +277,23 @@ def test_update_config_wholesale_same_length_site_replacement_preserves_authorsh
         in patched_prov.explicit_null_paths
     )
     # Ordinary nested facet-list same-length replacement preserves newly authored default.
-    raw["sites"][0]["properties"]["vertical_layers"]["roofs"][0].pop("alb", None)
+    raw["sites"][0]["properties"]["vertical_layers"]["roofs"][0].pop(
+        "roof_albedo_dir_mult_fact", None
+    )
     sim_roof = SUEWSSimulation(deepcopy(raw))
     repl_roofs = deepcopy(raw["sites"][0]["properties"]["vertical_layers"]["roofs"])
-    repl_roofs[0]["alb"] = {"value": 0.1}
+    repl_roofs[0]["roof_albedo_dir_mult_fact"] = {"value": 1.0}
     sim_roof.update_config(
         {"sites": {0: {"properties": {"vertical_layers": {"roofs": repl_roofs}}}}}
     )
     assert sim_roof.config is not None
     roof_prov = capture_provenance_from_model(sim_roof.config)
     assert (
-        "sites[0].properties.vertical_layers.roofs[0].alb"
+        "sites[0].properties.vertical_layers.roofs[0].roof_albedo_dir_mult_fact"
         in roof_prov.user_set_paths
     )
     assert (
-        "sites[0].properties.vertical_layers.roofs[0].alb"
+        "sites[0].properties.vertical_layers.roofs[0].roof_albedo_dir_mult_fact"
         in roof_prov.authored_default_paths
     )
 
@@ -597,11 +599,11 @@ def test_unchecked_capture_omits_default_root_fields_and_doc_only_normalises_con
 def test_in_place_clear_of_omitted_model_sequence_is_recorded() -> None:
     """Clearing an omitted default model sequence records the container as changed."""
     raw = _load_sample_dict()
-    raw["sites"][0]["properties"]["vertical_layers"].pop("walls", None)
+    raw["sites"][0]["initial_states"].pop("walls", None)
     cfg = SUEWSConfig.from_dict(deepcopy(raw))
-    walls_path = "sites[0].properties.vertical_layers.walls"
+    walls_path = "sites[0].initial_states.walls"
     assert walls_path not in capture_provenance_from_model(cfg).container_paths
-    cfg.sites[0].properties.vertical_layers.walls.clear()
+    cfg.sites[0].initial_states.walls.clear()
     prov = capture_provenance_from_model(cfg)
     assert walls_path in prov.container_paths
     assert walls_path not in prov.user_set_paths

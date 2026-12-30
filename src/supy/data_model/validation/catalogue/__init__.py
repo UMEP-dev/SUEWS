@@ -73,6 +73,7 @@ DEFAULT_RULE_ORDER = (
     "anthropogenic_heat_inputs_present",
     "traffic_rate_basis",
     "co2_parameters_present",
+    "layer_inputs_present",
     "biogenic_co2_inputs_present",
     "geographic",
     "snow_block_present",

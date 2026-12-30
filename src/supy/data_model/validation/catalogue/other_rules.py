@@ -615,9 +615,8 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
       10 mm, unless it comes from a saved state.
     - With SPARTACUS on, the building and the tree cover are compared with the
       lowest entry of ``building_frac`` and ``veg_frac`` in
-      ``vertical_layers``; a difference is a non-blocking warning. A
-      ``veg_frac`` that is left out is compared with the tree cover at its
-      default of zeros, as if it were written out (#3081).
+      ``vertical_layers``; a difference is a non-blocking warning. A list that
+      is left out is not compared.
     """
     view = getattr(context, "view", None) or TypedConfigView.from_mapping(
         context.yaml_data
@@ -776,7 +775,6 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                     site,
                     sfr_tol=SFR_FRACTION_TOL,
                     spartacus_active=spartacus_enabled,
-                    user_set_paths=getattr(context, "user_set_paths", None),
                 )
             )
 

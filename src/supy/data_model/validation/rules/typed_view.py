@@ -846,21 +846,11 @@ class SiteView:
                     found.append(val)
         return found
 
-    def facet_layer_raw_values(
-        self,
-        layers_key: str,
-        field: str,
-        default: Any = None,
-        *,
-        omitted_layers: int = 0,
-    ) -> list[Any] | None:
+    def facet_layer_raw_values(self, layers_key: str, field: str) -> list[Any] | None:
         """Collect per-layer values of *field* preserving ``None`` entries and indices.
 
-        An omitted ``vertical_layers.<layers_key>`` (or an omitted or ``{}``
-        ``vertical_layers`` block) yields *omitted_layers* copies of *default*
-        (the model's default layer list); explicit ``null`` for either the
-        block or the list gives ``None`` and ``[]`` gives ``[]``. A ``{}``
-        layer reads *default*, as the model builds it from the field defaults.
+        ``None`` where ``vertical_layers`` or its *layers_key* list is missing,
+        and ``[]`` for an empty list. A layer without the value gives ``None``.
         """
         section = read_section(self.raw, "properties", "vertical_layers")
         if section.rejected_at == ("properties",):
@@ -868,8 +858,6 @@ class SiteView:
         vertical_layers = section.or_default()
         if vertical_layers is None:
             return None
-        if layers_key not in vertical_layers:
-            return [default] * omitted_layers if omitted_layers else None
         layers = vertical_layers.get(layers_key)
         if layers is None:
             return None
@@ -879,11 +867,10 @@ class SiteView:
             return None
         out: list[Any] = []
         for raw_layer in layers:
-            # ``{}`` builds a layer from its field defaults; ``null`` does not.
             layer = model_mapping(raw_layer)
             if isinstance(layer, Mapping):
                 out.append(
-                    read_field(layer, field, Kind.FLOAT, default=default).for_kernel()
+                    read_field(layer, field, Kind.FLOAT, default=None).for_kernel()
                 )
             else:
                 out.append(None)

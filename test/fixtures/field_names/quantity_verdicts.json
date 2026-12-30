@@ -69,14 +69,14 @@
   },
   {
    "release": "source",
-   "lineage_point": "2026.6.dev38",
-   "commit": "f936c4f",
-   "label": "2026.6.dev38",
+   "lineage_point": "2026.6.dev39",
+   "commit": "0107f5e",
+   "label": "2026.6.dev39",
    "supy": "0+unknown",
    "pydantic": "2.14.4",
    "pypi_cutoff": null,
    "schema_from": "export",
-   "schema_sha256": "b09dfff5aae71e2c95d145929f39fa02253ab3ebcddd33ab7cd66a8aebf30ae3",
+   "schema_sha256": "30c58344e9ef6ccd6bda38255b0bbda26d6ecc6b1c138bc213065ea48f3cee9b",
    "models": 59,
    "fields": 760
   }
@@ -4665,7 +4665,7 @@
    "to": "source",
    "counts": {
     "added": 84,
-    "default": 121,
+    "default": 134,
     "enum": 2,
     "removed": 62,
     "type": 5,
@@ -7515,8 +7515,20 @@
     [
      "RoofLayer",
      "alb",
+     "default",
+     "0.1 -> null"
+    ],
+    [
+     "RoofLayer",
+     "alb",
      "unit notation",
      "dimensionless -> 1"
+    ],
+    [
+     "RoofLayer",
+     "emis",
+     "default",
+     "0.95 -> null"
     ],
     [
      "RoofLayer",
@@ -7647,8 +7659,20 @@
     [
      "SPARTACUSParams",
      "veg_contact_fraction_const",
+     "default",
+     "0.5 -> null"
+    ],
+    [
+     "SPARTACUSParams",
+     "veg_contact_fraction_const",
      "unit notation",
      "dimensionless -> 1"
+    ],
+    [
+     "SPARTACUSParams",
+     "veg_fsd_const",
+     "default",
+     "0.5 -> null"
     ],
     [
      "SPARTACUSParams",
@@ -8481,8 +8505,26 @@
     [
      "VerticalLayers",
      "building_frac",
+     "default",
+     "[0.4, 0.3, 0.2] -> null"
+    ],
+    [
+     "VerticalLayers",
+     "building_frac",
      "unit notation",
      "- -> 1"
+    ],
+    [
+     "VerticalLayers",
+     "building_scale",
+     "default",
+     "[10.0, 10.0, 10.0] -> null"
+    ],
+    [
+     "VerticalLayers",
+     "height",
+     "default",
+     "[0.0, 10.0, 20.0, 30.0] -> null"
     ],
     [
      "VerticalLayers",
@@ -8498,9 +8540,21 @@
     ],
     [
      "VerticalLayers",
+     "roofs",
+     "default",
+     "none -> null"
+    ],
+    [
+     "VerticalLayers",
      "veg_ext",
      "added",
      "array[number]"
+    ],
+    [
+     "VerticalLayers",
+     "veg_frac",
+     "default",
+     "[0.0, 0.0, 0.0] -> null"
     ],
     [
      "VerticalLayers",
@@ -8511,14 +8565,38 @@
     [
      "VerticalLayers",
      "veg_scale",
+     "default",
+     "[1.0, 1.0, 1.0] -> null"
+    ],
+    [
+     "VerticalLayers",
+     "veg_scale",
      "unit notation",
      "dimensionless -> 1"
+    ],
+    [
+     "VerticalLayers",
+     "walls",
+     "default",
+     "none -> null"
+    ],
+    [
+     "WallLayer",
+     "alb",
+     "default",
+     "0.1 -> null"
     ],
     [
      "WallLayer",
      "alb",
      "unit notation",
      "dimensionless -> 1"
+    ],
+    [
+     "WallLayer",
+     "emis",
+     "default",
+     "0.95 -> null"
     ],
     [
      "WallLayer",

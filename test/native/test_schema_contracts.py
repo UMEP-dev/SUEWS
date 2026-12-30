@@ -71,14 +71,17 @@ from supy.data_model.validation.required_fields import (
     DOC_REQUIRED_WHEN,
     DRAINAGE_COEFFICIENTS_REQUIRED,
     DYOHM_BUILDING_LAYERS_REQUIRED,
+    FACET_RADIATION_REQUIRED,
     HEAT_METABOLISM_SCALARS,
     LAI_CALCULATED_ONLY_REQUIRED,
     LAI_POWER_REQUIRED,
     LAI_REQUIRED,
+    LAYER_REQUIRED,
     OHM_COEF_TERMS,
     SNOW_ACTIVE_REQUIRED_FIELDS,
     SOIL_OBSERVED_REQUIRED,
     SOIL_REQUIRED,
+    SPARTACUS_VEGETATION_REQUIRED,
     WATER_DISTRIBUTION_REQUIRED,
 )
 from supy.data_model.core.physics_written import respell_options
@@ -1165,6 +1168,64 @@ def _make_facet_soil_spec(model_name: str, facet: str) -> RequiredRuleSpec:
     )
 
 
+def _make_layer_spec(model_name: str, place: str, field: str) -> RequiredRuleSpec:
+    """Build active/inactive/valid YAML cases for a value that SPARTACUS reads.
+
+    *place* is the block of the site that holds the field, or the list of roofs
+    or walls, of which the first is changed.
+    """
+    sample_props = _unwrap_refs(_raw_sample_dict())["sites"][0]["properties"]
+
+    def _build(
+        base: dict[str, Any], radiation: Any, *, given: bool, **cover: float
+    ) -> dict[str, Any]:
+        # The shared templates null these blocks; restore the sample's.
+        d = copy.deepcopy(base)
+        props = d["sites"][0]["properties"]
+        for key in ("building_archetype", "stebbs", "vertical_layers", "spartacus"):
+            props[key] = copy.deepcopy(sample_props[key])
+        props["spartacus"]["n_vegetation_region_urban"] = 2
+        d["model"]["physics"]["net_radiation"] = radiation
+        d["model"]["physics"]["storage_heat"] = "ehc"
+        if cover:
+            _set_surface_fractions(d, **cover)
+        if not given:
+            block = props
+            for name in place.split("."):
+                block = block[name]
+            (block[0] if isinstance(block, list) else block).pop(field, None)
+        return d
+
+    on, off = {"spartacus": {"ldown": "air"}}, {"narp": {"ldown": "air"}}
+    # A list of roofs or walls is needed with EHC whatever is built.
+    unread_cover = {
+        "building_scale": {"paved": 0.6, "dectr": 0.4},
+        "alb": {"paved": 0.6, "dectr": 0.4},
+        "emis": {"paved": 0.6, "dectr": 0.4},
+        "veg_frac": {"paved": 0.6, "bldgs": 0.4},
+        "veg_scale": {"paved": 0.6, "bldgs": 0.4},
+        "veg_contact_fraction_const": {"paved": 0.6, "bldgs": 0.4},
+        "veg_fsd_const": {"paved": 0.6, "bldgs": 0.4},
+    }.get(field)
+    where = f"{place}[0]" if place.endswith(("roofs", "walls")) else place
+    return RequiredRuleSpec(
+        case_id=f"{model_name}.{field}",
+        model_name=model_name,
+        field_name=field,
+        active_method="net_radiation=1003 (SPARTACUS)",
+        error_pattern=rf"{re.escape(f'{where}.{field}')} needs ",
+        build_active_missing=lambda base: _build(base, on, given=False),
+        build_inactive_missing=lambda base: _build(base, off, given=False),
+        build_active_valid=lambda base: _build(base, on, given=True),
+        build_alt_inactive_missing=(
+            (lambda base: _build(base, on, given=False, **unread_cover))
+            if unread_cover
+            else None
+        ),
+        use_full_sample=True,
+    )
+
+
 def _set_all_daywat(d: dict[str, Any], value: float) -> None:
     daywat = d["sites"][0]["properties"]["irrigation"]["daywat"]
     for day in (
@@ -1608,6 +1669,23 @@ ACTIVE_FROM_YAML_SPECS: tuple[RequiredRuleSpec, ...] = (
     _make_facet_soil_spec("BuildingLayer", "roofs"),
     _make_facet_soil_spec("RoofLayer", "roofs"),
     _make_facet_soil_spec("WallLayer", "walls"),
+    *(
+        _make_layer_spec(model_name, f"vertical_layers.{facet}", field)
+        for model_name, facet in (
+            ("BuildingLayer", "roofs"),
+            ("RoofLayer", "roofs"),
+            ("WallLayer", "walls"),
+        )
+        for field in FACET_RADIATION_REQUIRED
+    ),
+    *(
+        _make_layer_spec("VerticalLayers", "vertical_layers", field)
+        for field in LAYER_REQUIRED
+    ),
+    *(
+        _make_layer_spec("SPARTACUSParams", "spartacus", field)
+        for field in SPARTACUS_VEGETATION_REQUIRED
+    ),
     *(_make_snow_ohm_coef_spec(term) for term in OHM_COEF_TERMS),
     *(_make_land_cover_ohm_coef_spec(term) for term in OHM_COEF_TERMS),
     *(

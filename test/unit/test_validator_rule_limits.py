@@ -1335,6 +1335,7 @@ NO_LIMITS = {
     "physics_params",
     "physics_scheme_fields_present",
     "rsl_building_frontal_area",
+    "layer_inputs_present",
     "same_albedo",
     "same_emissivity",
     # Its limits are for a saved state, see ``test/native/test_saved_state_checks.py``.

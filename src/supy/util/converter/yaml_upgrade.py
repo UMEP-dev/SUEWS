@@ -4901,10 +4901,15 @@ for _target in ("2026.6.dev34", CURRENT_SCHEMA_VERSION):
     ]
 
 # dev36 has no default for the values that describe the vegetation, dev37 none
-# for those that describe a building, and dev38 none for heat, population and
-# traffic. As for dev35, the shape stays and nothing is
-# filled in.
-for _previous in ("2026.6.dev35", "2026.6.dev36", "2026.6.dev37"):
+# for those that describe a building, dev38 none for heat, population and
+# traffic, and dev39 none for the layers of SPARTACUS. As for dev35, the shape
+# stays and nothing is filled in.
+for _previous in (
+    "2026.6.dev35",
+    "2026.6.dev36",
+    "2026.6.dev37",
+    "2026.6.dev38",
+):
     for (_source, _target), _handler in list(_HANDLERS.items()):
         if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
             _HANDLERS[_source, _previous] = _handler

@@ -22,7 +22,7 @@ import pandas as pd
 from pydantic import BaseModel
 
 from ..core.field_errors import InvalidFieldValue, RuleFinding
-from ..core.hydro import StorageDrainParams
+from ..core.hydro import BaseStorageParams
 from ..core.surface import VerticalLayers
 from ..core.type import RefValue
 from .catalogue import RulesRegistry, ValidationContext, ValidationResult
@@ -189,7 +189,7 @@ class _LiveDocument:
                 self.read(item, wanted["*"], f"{path}[{index}]")
                 for index, item in enumerate(value)
             ]
-        if isinstance(value, StorageDrainParams) and value.is_placeholder():
+        if isinstance(value, BaseStorageParams) and value.is_placeholder():
             # The file has no such block; its defaults are not values of the user.
             return {}
         if wanted:

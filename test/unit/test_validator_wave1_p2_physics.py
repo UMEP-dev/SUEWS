@@ -130,7 +130,7 @@ def test_dyohm_kernel_reports_missing_bldgs() -> None:
         6, bldgs_present=False, thermal_layers=None, site_name="S", site_index=None
     )
     assert [v.message for v in violations] == [
-        "S: storage_heat_method 6 (building DyOHM) selected -> missing "
+        "S: model.physics.storage_heat: dyohm selected -> missing "
         "properties.land_cover.bldgs"
     ]
 
@@ -151,7 +151,7 @@ def test_dyohm_kernel_reports_non_finite_layer(bad) -> None:
 def test_dyohm_kernel_reports_unset_lambda_c(lambda_c) -> None:
     violations = check_dyohm_ratio(6, lambda_c, "S", None)
     assert [v.message for v in violations] == [
-        "S: storage_heat_method 6 (DyOHM building) selected -> "
+        "S: model.physics.storage_heat: dyohm selected -> "
         "properties.lambda_c must be set and non-null"
     ]
 
@@ -162,8 +162,8 @@ def test_dyohm_kernel_lambda_c_positive() -> None:
     (violation,) = check_dyohm_lambda_c_positive(8, 0.0, site_label=label, site_index=0)
     assert violation.message == (
         "sites[0] (KCL, gridiv=1): properties.lambda_c (0.0) must be greater "
-        "than 0 when DyOHM storage heat (storage_heat 8) computes building "
-        "coefficients"
+        "than 0 when DyOHM storage heat (model.physics.storage_heat: "
+        "dyohm_building) computes building coefficients"
     )
     assert violation.parameter == "sites[0].properties.lambda_c"
     assert check_dyohm_lambda_c_positive(8, 1.1, site_label=label) == []
@@ -287,7 +287,7 @@ def test_dyohm_lambda_c_adapter_matches_rule_and_report_carries_it_once() -> Non
         SUEWSConfig(**data).validate_for_engine()
     expected = (
         "properties.lambda_c (0.0) must be greater than 0 when DyOHM storage heat "
-        "(storage_heat 6) computes building coefficients"
+        "(model.physics.storage_heat: dyohm) computes building coefficients"
     )
     assert expected in str(excinfo.value)
 
@@ -315,9 +315,9 @@ def test_dyohm_inputs_adapter_and_rule_agree_on_omitted_layer() -> None:
         i.message for i in report.issues if i.rule_id == "dyohm_storage_inputs"
     ]
     assert rule_hits == [
-        "KCL: storage_heat_method 6 selected -> properties.land_cover.bldgs."
-        "thermal_layers.dz must be a non-empty list of finite numeric values "
-        "(no nulls, NaN, or infinities)"
+        "KCL: model.physics.storage_heat: dyohm selected -> "
+        "properties.land_cover.bldgs.thermal_layers.dz must be a non-empty list "
+        "of finite numeric values (no nulls, NaN, or infinities)"
     ]
     assert any(line.startswith(rule_hits[0]) for line in model_lines), model_lines
 
@@ -426,15 +426,19 @@ def test_document_nonfinite_resistance(method):
     assert any(i.code == "value.not_finite" for i in report.issues)
 
 
-def test_document_rsl_default_fraction():
+def test_document_rsl_missing_fraction():
+    """Whether the frontal area is needed waits for the fraction, which is asked for."""
+
     def mutate(data):
         _drop_faibldg(data)
         del _props(data)["land_cover"]["bldgs"]["sfr"]
 
-    assert any(
-        i.rule_id == "rsl_building_frontal_area" and i.code == "field.missing"
-        for i in _validate(mutate).issues
-    )
+    issues = _validate(mutate).issues
+    assert not [i for i in issues if i.rule_id == "rsl_building_frontal_area"]
+    (missing,) = [
+        i for i in issues if i.code == "field.missing" and i.severity == "ERROR"
+    ]
+    assert missing.yaml_path == "sites[0].properties.land_cover.bldgs.sfr"
 
 
 @pytest.mark.parametrize("grid", [{}, {"gridiv": "01"}])
@@ -459,7 +463,7 @@ def test_document_critical_null_text():
 
 
 def _default_bldgs(state: str) -> Callable[[dict[str, Any]], None]:
-    """Replace bldgs by a model-default surface, keeping the fractions summing to 1."""
+    """Leave bldgs without any value; the other fractions sum to 6/7."""
 
     def mutate(data: dict[str, Any]) -> None:
         land_cover = _props(data)["land_cover"]
@@ -476,10 +480,8 @@ def _default_bldgs(state: str) -> Callable[[dict[str, Any]], None]:
 
 
 @pytest.mark.parametrize("state", ["empty", "omitted", "null"])
-def test_roughness_sublayer_needs_the_frontal_area_of_default_buildings(
-    state: str,
-) -> None:
-    """``bldgs: {}`` and an omitted bldgs are default surfaces (sfr = 1/7)."""
+def test_buildings_without_a_fraction_are_refused(state: str) -> None:
+    """``bldgs: {}`` and an omitted bldgs have no fraction, and none is assumed."""
     data = _sample()
     _default_bldgs(state)(data)
     report = supy.validate_config(copy.deepcopy(data), mode="dev")
@@ -492,8 +494,10 @@ def test_roughness_sublayer_needs_the_frontal_area_of_default_buildings(
         assert not hits
         assert "bldgs" in str(caught.value)
     else:
-        assert len(hits) == 1 and "bldgs.faibldg must be set" in hits[0]
-        assert hits[0] in str(caught.value)
+        assert not hits
+        asked = "land_cover.bldgs.sfr needs a number in every run"
+        assert [i.message for i in report.issues if asked in i.message]
+        assert asked in str(caught.value)
 
 
 @pytest.mark.parametrize("frozen", [True, False])

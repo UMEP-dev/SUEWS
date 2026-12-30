@@ -53,7 +53,7 @@ def _option(field: str, aliases: dict[str, str]) -> dict:
         "field": field,
         "keys": [field, *(key for key, name in aliases.items() if name == field)],
         "forms": {
-            str(code): written._flow(form)
+            str(code): written.as_yaml(form)
             for code, form in written.WRITTEN_FORMS[field].items()
             if code not in refused
         },
@@ -61,7 +61,7 @@ def _option(field: str, aliases: dict[str, str]) -> dict:
             str(code): _loader_message(field, code)
             for code in sorted({*refused, *UNNAMED_CODES.get(field, ())})
         },
-        "valid_names": str(families._valid_names(field)),
+        "valid_names": families._valid_names(field),
         "families": {
             family: sorted(codes)
             for family, codes in PHYSICS_FAMILIES.get(field, {}).items()

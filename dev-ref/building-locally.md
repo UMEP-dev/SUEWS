@@ -10,7 +10,8 @@ If you want to build SUEWS from source for local development, this guide covers 
 
 - **Python `>= 3.12`**
 - **`gfortran` compiler (`>= 9.3.0`)**:
-  - macOS: `brew install gcc`
+  - macOS on Apple Silicon: `brew install gcc`
+  - macOS on Intel: the packages from conda-forge, as in the [installation guide](https://docs.suews.io/latest/installation.html#intel-macs); Homebrew would compile gcc for hours
   - Ubuntu/Debian: `sudo apt-get install gfortran`
   - Windows (MSYS2 UCRT64): `pacman -S mingw-w64-ucrt-x86_64-gcc-fortran`
 - **Rust toolchain (`rustup` / `cargo`)**:

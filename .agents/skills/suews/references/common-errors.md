@@ -44,9 +44,13 @@ the fix.
 - **Forcing time axis irregular** -- gaps or duplicate rows in the time
   index. Fix: resample to the model timestep before running.
 - **Land cover does not sum to 1** -- the seven `sfr` values must sum to
-  1.0 (within 1e-6). A difference of up to 1e-4 gives a warning, a larger one an
-  error. Fix: rebalance, usually by absorbing the residual into the largest
-  fraction.
+  1.0 (within 1e-6); any larger difference is an error. Fix: for a difference
+  of up to 1e-4, write the value that the message gives for one surface, or
+  accept only that suggestion with `suews validate --accept "NAME" config.yml`,
+  where NAME follows `Accept as:` in `report_config.txt`; the corrected copy is
+  `updated_config.yml` (`--science-fixes apply` also makes every other
+  suggested change). For a larger one, rebalance, usually by absorbing the
+  residual into the largest fraction.
 
 ## Unit errors
 

@@ -465,16 +465,21 @@ def normalise_ten_minute_profile_keys_in_raw_config(
     )
 
 
+def _is_null_profile_payload(val: Any) -> bool:
+    """Return True for null, also as the value of a mapping with a source."""
+    return val is None or (
+        isinstance(val, Mapping)
+        and "value" in val
+        and val["value"] is None
+        and set(val.keys()) <= {"value", "ref"}
+    )
+
+
 class DayProfile(DataModelBase):
     """Scalar values keyed by ``working_day`` and ``holiday``.
 
-    The field defaults (``working_day=1.0``, ``holiday=0.0``) are asymmetric
-    compatibility placeholders, not calibrated site parameters. Omitting a
-    ``DayProfile`` field or omitting either key falls back to these values;
-    under active modelled emissions (``model.physics.emissions`` other than
-    ``observed`` or ``stebbs``),
-    ``SUEWSConfig.from_yaml`` and ``SUEWSConfig.from_dict`` emit a
-    ``UserWarning`` when active ``AnthropogenicHeat`` fields rely on them.
+    Neither value has a default. A run that reads the field needs both and
+    stops without them; elsewhere they can be left out.
 
     See :doc:`/inputs/yaml/temporal-profiles` for day selection and field uses.
     """
@@ -482,35 +487,22 @@ class DayProfile(DataModelBase):
     model_config = ConfigDict(title="Daily Profile")
 
     working_day: Optional[float] = Field(
-        default=1.0,
-        description=(
-            "Scalar value applied on working days (Monday to Friday). "
-            "The default 1.0 is a compatibility placeholder, not a calibrated "
-            "site parameter."
-        ),
-        json_schema_extra={
-            "display_name": "Working Day",
-            "default_description": (
-                "Compatibility placeholder default: 1.0 (not a calibrated site value); "
-                "specify explicitly for active parameters."
-            ),
-        },
+        default=None,
+        description="Scalar value applied on working days (Monday to Friday).",
+        json_schema_extra={"display_name": "Working Day"},
     )
     holiday: Optional[float] = Field(
-        default=0.0,
+        default=None,
         description=(
-            "Scalar value applied on holidays/weekends (Saturday and Sunday). "
-            "The default 0.0 is an asymmetric compatibility placeholder, not a "
-            "calibrated site parameter."
+            "Scalar value applied on holidays/weekends (Saturday and Sunday)."
         ),
-        json_schema_extra={
-            "display_name": "Holiday",
-            "default_description": (
-                "Compatibility placeholder default: 0.0 (asymmetric with working_day=1.0; "
-                "not a calibrated site value); specify explicitly for active parameters."
-            ),
-        },
+        json_schema_extra={"display_name": "Holiday"},
     )
+
+    @field_validator("working_day", "holiday", mode="before")
+    @classmethod
+    def _read_null_day(cls, v: object) -> object:
+        return None if _is_null_profile_payload(v) else v
 
     ref: Optional[Reference] = None
 
@@ -566,7 +558,8 @@ class DayProfile(DataModelBase):
         for day, idx in day_map.items():
             col = (param_name, f"({idx},)")
             if col in df.columns:
-                params[day] = df.loc[grid_id, col]
+                value = df.loc[grid_id, col]
+                params[day] = None if _is_missing_cell(value) else value
             else:
                 raise KeyError(f"Column {col} not found in DataFrame")
 
@@ -685,10 +678,9 @@ class HourlyProfile(DataModelBase):
     (``working_day``) and one for holidays (``holiday``). Each set is a
     mapping keyed by the hour, ``"1"`` to ``"24"``, where ``"1"`` is the
     first hour of the day, starting at 00:00; all 24 keys must be present.
-    The two sets are given together. A generic profile left out of the
-    configuration takes a uniform 1/24 in both sets; ``popprof_24hr`` and
-    ``profile_human_activity_24hr`` instead default to a uniform 1.0 (night
-    level) on their ``[1.0, 2.0]`` transition scale.
+    The two sets are given together. A snow or irrigation profile left out of
+    the configuration takes a uniform 1/24 in both sets. The four profiles of
+    the anthropogenic emissions have no default: a run that reads one needs it.
 
     Used by the snow, irrigation, anthropogenic-heat, population, traffic
     and human-activity profiles: ``snow_profile_24hr``, ``wuprofa_24hr``,
@@ -891,15 +883,6 @@ class DayNightHourlyProfile(HourlyProfile):
             for hour in range(24)
         }
         return cls(working_day=working_day, holiday=holiday)
-
-
-def default_day_night_hourly_profile() -> DayNightHourlyProfile:
-    """Return a uniform 1.0 (night-level) 24-hour profile on the ``[1.0, 2.0]`` scale."""
-    hourly_values = {str(hour): DAY_NIGHT_PROFILE_DEFAULT for hour in range(1, 25)}
-    return DayNightHourlyProfile(
-        working_day=hourly_values.copy(),
-        holiday=hourly_values.copy(),
-    )
 
 
 def validate_day_night_hourly_profile(

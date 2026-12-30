@@ -260,6 +260,67 @@ class TestFromFileOverlap:
             SUEWSForcing.from_file(list(conflicting_files), tstep_mod=None)
 
 
+@pytest.mark.parametrize(
+    "units, observed",
+    [(None, 100.11), ({"pres": "kPa"}, 100.11), ({"pres": "hPa"}, 1001.1)],
+)
+def test_pressure_marker_yields_to_observation(tmp_path, units, observed):
+    with SAMPLE.open(encoding="utf-8") as stream:
+        raw = pd.read_csv(stream, sep=r"\s+", nrows=9)
+    raw["pres"] = observed
+    first, second = tmp_path / "early.txt", tmp_path / "late.txt"
+    # Dropping the repeated row leaves a gap in the source row labels.
+    early = raw.iloc[[0, 0, 1, 2, 3, 4, 5]].rename(columns={"pres": "PRES"})
+    early.loc[5, "PRES"] = -999
+    early.to_csv(first, sep=" ", index=False, encoding="utf-8")
+    raw.iloc[5:].to_csv(second, sep=" ", index=False, encoding="utf-8")
+
+    shared = pd.Timestamp("2012-01-01 06:00")
+    for paths in ([first, second], [second, first]):
+        merged = SUEWSForcing.from_file(paths, tstep_mod=3600, units=units)
+        assert merged.df.at[shared, "pres"] == pytest.approx(1001.1)
+        assert merged.validate().is_valid
+
+    single = SUEWSForcing.from_file(first, tstep_mod=3600, units=units)
+    assert single.df.at[shared, "pres"] == FORCING_OPTIONAL_FILL
+    assert single.completeness()["pres"] == pytest.approx(100 * 5 / 6)
+    assert any("pres" in error for error in single.validate().errors)
+
+
+def test_pressure_missing_in_both_files(tmp_path):
+    with SAMPLE.open(encoding="utf-8") as stream:
+        raw = pd.read_csv(stream, sep=r"\s+", nrows=3)
+    raw["pres"] = [100.11, np.nan, -999]
+    paths = [tmp_path / "a.txt", tmp_path / "b.txt"]
+    for path in paths:
+        raw.to_csv(path, sep=" ", index=False, na_rep="NaN", encoding="utf-8")
+
+    merged = SUEWSForcing.from_file(paths, tstep_mod=3600)
+    assert np.isnan(merged.df["pres"].iloc[1])
+    assert merged.df["pres"].iloc[2] == FORCING_OPTIONAL_FILL
+    assert any("pres" in error for error in merged.validate().errors)
+
+
+@pytest.mark.parametrize(
+    "unit, observed, other",
+    [("kPa", 100.11, 101.0), ("hPa", 1001.1, -9990), ("Pa", 100110, -999000)],
+)
+def test_pressure_conflict_after_unit_conversion(tmp_path, unit, observed, other):
+    """A value that converts to -999 kPa was still supplied by the source."""
+    with SAMPLE.open(encoding="utf-8") as stream:
+        raw = pd.read_csv(stream, sep=r"\s+", nrows=3)
+    first, second = tmp_path / "a.txt", tmp_path / "b.txt"
+    raw["pres"] = observed
+    raw.to_csv(first, sep=" ", index=False, encoding="utf-8")
+    raw.loc[1, "pres"] = other
+    raw.to_csv(second, sep=" ", index=False, encoding="utf-8")
+
+    with pytest.raises(ForcingConflictError, match="pres"):
+        SUEWSForcing.from_file(
+            [first, second], tstep_mod=3600, units={"pres": unit}
+        )
+
+
 class TestLowerLevelLoaders:
     def test_yaml_loader_rejects_conflicts(self, conflicting_files):
         with pytest.raises(ForcingConflictError):

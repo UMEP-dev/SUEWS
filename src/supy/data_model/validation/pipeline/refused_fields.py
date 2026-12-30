@@ -16,12 +16,12 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping, Sequence
 import dataclasses
 from functools import lru_cache
-import logging
 import re
 from typing import Any
 
 from pydantic import ValidationError
 
+from ...._env import logger_supy
 from ...core._yaml_io import detached_copy
 from ..catalogue.required_input_rules import REQUIRED_INPUT_RULES
 from ..catalogue.rules_core import RulesRegistry, ValidationContext
@@ -33,8 +33,6 @@ from ..required_fields import (
     BIOGENIC_CO2_SURFACES,
 )
 from .report_schema import SEVERITY_ERROR, Issue
-
-logger_supy = logging.getLogger("SuPy.data_model.validation")
 
 #: Setting a field aside can bring up another refusal: an outdated name whose
 #: value is also wrong, or a block that cannot do without the field.

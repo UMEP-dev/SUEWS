@@ -10,6 +10,7 @@ from .._load import (
     BASELINE_FORCING_COLUMNS,
     FORCING_OPTIONAL_FILL,
     load_SUEWS_Forcing_met_df_pattern,
+    load_SUEWS_Forcing_met_df_yaml,
     resample_forcing_met,
     set_index_dt,
 )
@@ -99,6 +100,22 @@ def read_forcing(
 
     df_forcing_raw = load_SUEWS_Forcing_met_df_pattern(
         path_input, str_pattern, on_conflict=on_conflict, source_contract=source_contract, units=units
+    )
+    return resample_forcing_df(df_forcing_raw, tstep_mod=tstep_mod)
+
+
+def _read_exact_forcing_file(
+    path: Path,
+    *,
+    tstep_mod: int | None,
+    on_conflict: str,
+    source_contract: str | None = None,
+    units: Mapping[str, str] | None = None,
+) -> pd.DataFrame:
+    """Read one named forcing file without applying wildcard or ESTM filters."""
+    # A bare directory would make the YAML loader read all its contents.
+    df_forcing_raw = load_SUEWS_Forcing_met_df_yaml(
+        [path], on_conflict=on_conflict, source_contract=source_contract, units=units
     )
     return resample_forcing_df(df_forcing_raw, tstep_mod=tstep_mod)
 

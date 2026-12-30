@@ -257,8 +257,10 @@ REFUSED = {
     "a block that is text": ("abc", True),
 }
 #: The model check, too, calls a value of the site with only a ref missing, and a
-#: snow block that is text is no snow block.
+#: snow block that is text is no snow block. An ``ohm_coef`` block may hold a ref,
+#: so one with only a ref is accepted and lacks all its numbers.
 CALLED_MISSING = {
+    ("ohm_coefficients_present", "only a ref"),
     ("site_required_scheme_fields", "only a ref"),
     ("snow_block_present", "text"),
     ("snow_block_present", "a block that is text"),
@@ -312,7 +314,9 @@ def test_a_refused_value_is_not_called_missing(rule_id, written):
         }
         # What a refused block holds is refused with it.
         places = {
-            p for p in places if not any(p.startswith(f"{other}.") for other in places)
+            p
+            for p in places
+            if not any(p.startswith((f"{other}.", f"{other}[")) for other in places)
         }
         for path in sorted(places):
             block, key = place(config, path)

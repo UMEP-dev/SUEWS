@@ -124,7 +124,8 @@ def test_abc_science_fixes_policy_preserves_bare_and_ref_metadata(
         ],
     )
 
-    assert result.exit_code == 0, result.output
+    # Fractions that do not sum to 1 stop the run unless they are corrected.
+    assert result.exit_code == (0 if science_fixes == "apply" else 1), result.output
     updated = _load_yaml(tmp_path / "updated_sample_config.yml")
     updated_lc = updated["sites"][0]["properties"]["land_cover"]
     assert isinstance(updated_lc["bldgs"]["sfr"], (int, float))
@@ -144,12 +145,20 @@ def test_abc_science_fixes_policy_preserves_bare_and_ref_metadata(
     )
     findings = sidecar["findings"]
     if science_fixes == "suggest":
-        assert "## SUGGESTED UPDATES" in report_text
         assert "## APPLIED UPDATES" not in report_text
-        # The report says that nothing was written, and how to have it written.
-        assert "- These suggestions were not written to the updated YAML." in report_text
-        assert "- Re-run with --science-fixes apply to apply them" in report_text
-        assert any(issue["severity"] == "SUGGESTION" for issue in findings)
+        # The error says what to write, and how to have it written.
+        assert "Suggested fix (--science-fixes apply can make it)" in report_text
+        assert [
+            (change["yaml_path"], change["suggested_value"])
+            for issue in findings
+            if issue["severity"] == "ERROR"
+            for change in issue["changes"]
+        ] == [
+            (
+                "sites[0].properties.land_cover.paved.sfr",
+                pytest.approx(paved_val + 0.00005),
+            )
+        ]
     elif science_fixes == "apply":
         assert "## APPLIED UPDATES" in report_text
         assert any(issue["severity"] == "APPLIED_FIX" for issue in findings)

@@ -1397,6 +1397,21 @@ def _check_chunk_grid_ids(
         _check_state_grid_ids(initial_state_json_by_grid, list_gridiv, "Checkpoint")
 
 
+class CheckpointExportError(ValueError):
+    """Preflight could not export the configuration, or the engine refused it.
+
+    ``faults`` holds the message of each fault and its YAML path, if known.
+    ``misfit`` is the error of a saved state that does not fit at another site.
+    """
+
+    def __init__(
+        self, faults: list[tuple[str, str | None]], misfit: Exception | None = None
+    ) -> None:
+        super().__init__("; ".join(message for message, _ in faults))
+        self.faults = faults
+        self.misfit = misfit
+
+
 def validate_checkpoint_preflight(config: SUEWSConfig, checkpoint: Any) -> None:
     """Run the native Rust checkpoint preflight against *config* without stepping.
 
@@ -1406,14 +1421,36 @@ def validate_checkpoint_preflight(config: SUEWSConfig, checkpoint: Any) -> None:
     """
     rust_module = _check_rust_available()
     _check_chunk_grid_ids(config, checkpoint.grid_states)
-    list_gridiv, list_config_jsons = _grid_config_jsons(config)
+    try:
+        list_gridiv, list_config_jsons = _grid_config_jsons(config)
+    except Exception as exc:
+        raise CheckpointExportError([(str(exc), None)]) from exc
     preflight_fn = getattr(rust_module, "validate_checkpoint_preflight", None)
     if preflight_fn is None:
         raise RuntimeError(
             "Compiled Rust bridge is missing validate_checkpoint_preflight; rebuild supy."
         )
-    for grid_id, config_json in zip(list_gridiv, list_config_jsons):
-        preflight_fn(config_json, checkpoint.grid_states[grid_id])
+    # Older extensions cannot tell a fault of the configuration from a state that
+    # does not fit. Preserve their refusal.
+    config_error = getattr(rust_module, "PreflightConfigError", ())
+    # Go through every site: one whose configuration is refused must not hide a
+    # state that does not fit at another, nor the reverse.
+    faults: list[tuple[str, str | None]] = []
+    misfit: Exception | None = None
+    for index, (grid_id, config_json) in enumerate(zip(list_gridiv, list_config_jsons)):
+        try:
+            preflight_fn(config_json, checkpoint.grid_states[grid_id])
+        except config_error as exc:
+            field = exc.field
+            if field and field.startswith("sites["):
+                field = f"sites[{index}]" + field.partition("]")[2]
+            faults.append((str(exc), field))
+        except Exception as exc:
+            misfit = misfit or exc
+    if faults:
+        raise CheckpointExportError(faults, misfit)
+    if misfit is not None:
+        raise misfit
 
 
 def _iter_suews_rust_chunks(

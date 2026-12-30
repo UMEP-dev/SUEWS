@@ -1323,6 +1323,7 @@ LIMITS: dict[tuple[str, str, str], dict[str, str]] = {
 #: Rules that set no limit. They look whether a value is there, or at names and codes;
 #: ``NEEDED`` shows for which of them the surface has to have a share.
 NO_LIMITS = {
+    "anthropogenic_heat_inputs_present",
     "building_envelope_unused",
     "co2_parameters_present",
     "conductance_parameters_present",
@@ -1334,6 +1335,7 @@ NO_LIMITS = {
     "physics_params",
     "physics_scheme_fields_present",
     "rsl_building_frontal_area",
+    "layer_inputs_present",
     "same_albedo",
     "same_emissivity",
     # Its limits are for a saved state, see ``test/native/test_saved_state_checks.py``.
@@ -1400,7 +1402,7 @@ NEEDED = {
         "land_cover",
         "field.missing",
         "observed",
-    ): "land_cover.water.emis",
+    ): "land_cover.water.wet_threshold",
     (
         "land_cover",
         "field.needed_by_scheme",
@@ -1477,7 +1479,6 @@ ABOUT_LAND = {
     "drainage_coefficients",
     "drainage_equation",
     "soil_depth_capacity",
-    "surface_inputs_present",
 }
 ABOUT_VEGETATION = {
     "biogenic_co2_inputs_present",

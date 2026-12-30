@@ -1259,6 +1259,8 @@ def _render_reading_page(
         "",
         "If the grids, time step or number of layers do not match, the restart",
         "check refuses the saved state and these rules skip the starting values.",
+        "The restart check compares the number of layers only once the engine",
+        "accepts the configuration.",
         "",
         "These rules report only errors about a saved value. Their warnings and notes",
         "are left out, because an earlier run reached the value, and so are the fixes",

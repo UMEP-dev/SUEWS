@@ -313,8 +313,8 @@ def test_cli_phase_a_sparse_omitted_defaults_roundtrip(
     """Sparse input omitting defaulted blocks survives CLI Phase A cleanly."""
     sparse = copy.deepcopy(sample_yaml_dict)
     paved = sparse["sites"][0]["properties"]["land_cover"]["paved"]
-    del paved["emis"]
-    del paved["alb"]
+    del paved["wet_threshold"]
+    del paved["ohm_threshold_summer_winter"]
     paved.pop("soil_field_capacity", None)
     del sparse["sites"][0]["properties"]["lumps"]
 

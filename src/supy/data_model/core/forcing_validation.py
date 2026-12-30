@@ -13,6 +13,7 @@ from enum import Enum
 from typing import Any
 
 from ..forcing import FORCING_REGISTRY
+from .physics_written import model_physics_setting
 
 _PHYSICS_REQUIRED_FORCING = FORCING_REGISTRY.current_requirements
 
@@ -234,7 +235,9 @@ def validate_forcing_columns_against_physics(
         matched = matching_requirement_conditions(physics, rule.conditions)
         if matched is None:
             continue
-        condition = " and ".join(f"{name}={value}" for name, value in matched.items())
+        condition = " and ".join(
+            model_physics_setting(name, value) for name, value in matched.items()
+        )
         required_cols = tuple(name.casefold() for name in rule.alternatives[0])
         for col in required_cols:
             if col.lower() == "lai":

@@ -136,7 +136,11 @@ def _reports_block(_site, path):
     ),
 )
 def validate_spartacus_inputs(context):
-    """Require finite SPARTACUS inputs and valid stream and vegetation counts."""
+    """Require finite SPARTACUS inputs and valid stream and vegetation counts.
+
+    ``layer_inputs_present`` asks for ``veg_contact_fraction_const`` and
+    ``veg_fsd_const``, which have no default, where the run needs them.
+    """
     return [
         _result(site, finding, "PHYSICS")
         for site in context.view.sites
@@ -206,7 +210,8 @@ def validate_geometry(context):
     - EHC storage heat without SPARTACUS does not read these arrays.
     - A null, a text that is no number or an array of the wrong length is left
       to ``vertical_layer_dimensions``.
-    - An omitted array is judged at its schema default.
+    - An array that is left out is not judged; ``layer_inputs_present`` asks for
+      it where the run needs it.
     """
     view = context.view
     results = []
@@ -305,21 +310,20 @@ def validate_heights_agree(context):
     -----
     - A null or ``-999`` entry in ``vertical_layers.height`` or
       ``building_frac``, arrays of mismatched length, or ``building_frac[0]``
-      not above 0 leave the building profile uncompared. A null, ``-999`` or
+      not above 0 leave the building profile uncompared. A missing, ``-999`` or
       non-positive ``archetype_height``, ``bldgh`` or tree height leaves that
       comparison out.
     - The tree comparison is left out when no layer holds vegetation:
-      ``spartacus.lowest_layer_mismatch`` reports a ``veg_frac`` of zeros,
-      written or left to its schema default. It is also left out when the
-      tree is above the whole domain (``spartacus_geometry`` reports that).
+      ``spartacus.lowest_layer_mismatch`` reports a ``veg_frac`` of zeros. It is
+      also left out when the tree is above the whole domain
+      (``spartacus_geometry`` reports that).
       Trees below the vegetated layers are reported by ``spartacus_geometry``.
     - Where a field holds a value it never allows (a wrong type, a null or a
       number, such as a null in ``building_frac`` or a ``bldgh`` of -999), the
       whole rule waits for that site until the value is corrected. An error
       that depends on other fields or on the scheme (such as arrays of
       mismatched length) does not hold the rule back.
-    - An omitted ``vertical_layers`` array or ``archetype_height`` is compared
-      at its schema default, and the message says so.
+    - An omitted ``archetype_height`` or ``vertical_layers`` array is not compared.
     """
     view = context.view
     layers, stebbs, sp = _reads_layers(view), _stebbs(view), _spartacus(view)
@@ -533,6 +537,13 @@ _THERMAL_INPUTS = (
     title="EHC facet and layer inputs",
     category="PHYSICS",
     blocking_class="invariant",
+    when_description=(
+        "always. The boundary temperature (``tin``) check applies at each site with "
+        "``storage_heat: ehc`` and ``ehc_surface_coupling: explicit``. Check the land "
+        "covers with area. With SPARTACUS, check each roof and wall in place of "
+        "the lumped building, including roofs with no exposed area. A restart "
+        "still reads this boundary from the configuration"
+    ),
     reads=(
         *field_paths(
             "sites.*.{name,gridiv}",
@@ -571,10 +582,10 @@ def validate_thermal_inputs(context):
     or wall, and those of ``bldgs`` with ``ehc`` without SPARTACUS, can be left out
     where the run takes them from ``building_archetype.envelope``.
 
-    A null temperature is an error where its field needs a value. The ``tin`` is
-    needed with ``ehc`` and ``ehc_surface_coupling: explicit``: that of the surfaces
-    that have area, and with SPARTACUS that of the roofs and walls instead of
-    ``bldgs``.
+    A null temperature is an error where its field needs a value.
+
+    When explicit EHC needs a boundary temperature (`tin`), supply a temperature
+    in degrees Celsius. The missing value flag `-999` is an error, just like `null`.
     """
     return [
         _result(site, finding, "PHYSICS")

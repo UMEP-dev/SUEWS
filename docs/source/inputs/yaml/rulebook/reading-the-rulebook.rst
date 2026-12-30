@@ -35,7 +35,7 @@ Counts include both configuration checks and diagnostics.
      - Blocks in ``dev``
    * - :bdg-danger:`Required`
      - Must hold in every mode; violations would crash or invalidate a run.
-     - 101
+     - 103
      - yes
      - yes
    * - :bdg-warning:`Experimental`
@@ -113,6 +113,8 @@ beneath the paving exceeds the configured soil store capacity.
 
 If the grids, time step or number of layers do not match, the restart
 check refuses the saved state and these rules skip the starting values.
+The restart check compares the number of layers only once the engine
+accepts the configuration.
 
 These rules report only errors about a saved value. Their warnings and notes
 are left out, because an earlier run reached the value, and so are the fixes

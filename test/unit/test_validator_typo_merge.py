@@ -241,6 +241,46 @@ def test_a_misspelt_key_is_one_finding_of_a_validation() -> None:
     assert blocking["geographic"]["issue_count"] == 0
 
 
+@pytest.mark.parametrize("case", ["renamed", "extra", "two-typos", "typo-and-unknown"])
+def test_model_counts_each_unknown_key_once(tmp_path: Path, case: str) -> None:
+    """A suggested rename still counts as one blocking error in the report."""
+    data = sample_with({})
+    props = data["sites"][0]["properties"]
+    buildings = props["land_cover"]["bldgs"]
+    height = f"{PLACE}.land_cover.bldgs.bldhg"
+    expected: dict[str, str | None]
+    if case == "extra":
+        buildings["bldhg"] = copy.deepcopy(buildings["bldgh"])
+        expected = {height: None}
+    else:
+        buildings["bldhg"] = buildings.pop("bldgh")
+        expected = {height: "Rename 'bldhg' to 'bldgh'"}
+    if case == "two-typos":
+        conductance = props["conductance"]
+        conductance["g_mxa"] = conductance.pop("g_max")
+        expected[f"{PLACE}.conductance.g_mxa"] = "Rename 'g_mxa' to 'g_max'"
+    elif case == "typo-and-unknown":
+        data["model"]["control"]["zzz_note"] = 1
+        expected["model.control.zzz_note"] = None
+    source = tmp_path / "config.yml"
+    source.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+    report = validate_config(
+        source, mode="public", forcing="off", science_fixes="suggest"
+    ).to_dict()
+
+    findings = [f for f in report["findings"] if f["rule_id"] == "pydantic_model"]
+    assert {f["yaml_path"]: f["suggested_value"] for f in findings} == expected
+    for finding in findings:
+        assert (finding["code"], finding["severity"]) == ("field.unknown", "ERROR")
+    (record,) = [
+        r for r in report["rule_evaluations"] if r["rule_id"] == "pydantic_model"
+    ]
+    assert report["verdict"] == "cannot_run"
+    assert record["blocks"] is True
+    assert record["issue_count"] == len(findings) == len(expected)
+
+
 def test_a_misspelt_schema_version_is_listed_with_its_name() -> None:
     data = sample_with({"schema_version": ..., "schema_versio": "2026.6"})
     text = render_text_report(validate_config(data, forcing="off"))

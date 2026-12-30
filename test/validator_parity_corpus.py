@@ -110,6 +110,7 @@ OPTIONS: dict[str, tuple[dict[str, str], tuple[str, ...]]] = {
             "stebbs_on",
             "missing_bldgs",
             "roof_temperature_item",
+            "typo_and_sfr",
             "legacy_spellings",
             "release_2026.6.5",
         ),

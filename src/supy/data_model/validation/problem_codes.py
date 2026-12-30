@@ -142,11 +142,11 @@ _CODES: dict[str, str] = {
         "All seven land-cover surface fractions are zero or missing."
     ),
     "land_cover.fraction_drift": (
-        "Land-cover surface fractions deviate slightly from 1.0 within the "
-        "normalisable drift tolerance."
+        "Land-cover surface fractions do not sum to 1.0, by so little that a "
+        "corrected value for one surface is proposed."
     ),
     "land_cover.fraction_sum": (
-        "Land-cover surface fractions do not sum to 1.0 within tolerance."
+        "Land-cover surface fractions do not sum to 1.0."
     ),
     "land_cover.frontal_area": (
         "Frontal area index is inconsistent with building or tree plan geometry."

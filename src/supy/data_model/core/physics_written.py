@@ -27,6 +27,7 @@ from .physics_families import (
     STEBBS_PUBLIC_KEY_ALIASES,
     UNNAMED_CODES,
     coerce_nested_to_flat,
+    public_model_physics_key,
 )
 from .physics_orthogonal import (
     _EMISSIONS_ANTHROPOGENIC_OFFSETS,
@@ -124,6 +125,11 @@ def readable_forms(field: str) -> dict[int, Any]:
     }
 
 
+def boolean_states(field: str) -> tuple[bool, ...]:
+    """Return the boolean switch states accepted for a named physics option."""
+    return _BOOLEAN_STATES.get(field, ())
+
+
 def _settings(form: Any, path: str) -> dict[str, Any]:
     """Return each setting in the nested *form* by its dotted path."""
     if not isinstance(form, Mapping):
@@ -169,7 +175,7 @@ def _copy_form(form: Any) -> Any:
     )
 
 
-def _flow(value: Any) -> str:
+def as_yaml(value: Any) -> str:
     """Write *value* on one line as YAML."""
     text = yaml.safe_dump(value, default_flow_style=True, sort_keys=False, width=1000)
     return text.removesuffix("...\n").strip()
@@ -177,7 +183,26 @@ def _flow(value: Any) -> str:
 
 def option_text(field: str, code: int) -> str:
     """Return the written form of an option on one line, as YAML."""
-    return _flow(WRITTEN_FORMS[field][code])
+    return as_yaml(WRITTEN_FORMS[field][code])
+
+
+def option_name(field: str, code: int) -> str:
+    """Return the one word that a file names an option by, without its settings.
+
+    ``{spartacus: {ldown: air}}`` is ``spartacus``. An option without a word of its
+    own keeps its whole written form, and one without that its code.
+    """
+    form = WRITTEN_FORMS[field].get(code, str(code))
+    if isinstance(form, str):
+        return form
+    (word, *_) = form
+    return word if word in PHYSICS_FAMILIES.get(field, ()) else as_yaml(form)
+
+
+def model_physics_setting(field: str, code: int) -> str:
+    """Pair the public field path with its YAML value or an unknown code."""
+    value = option_text(field, code) if code in WRITTEN_FORMS[field] else str(code)
+    return f"model.physics.{public_model_physics_key(field)}: {value}"
 
 
 def _fields_of(block: Mapping, names, aliases: Mapping[str, str]):
@@ -449,7 +474,7 @@ def find_numeric_option_codes(document: Any) -> list[InvalidFieldValue]:
         InvalidFieldValue(
             path,
             f"{key!r} is given as {_shown(number)}; option codes are no longer read. "
-            f"Write the option by name, `{key}: {_flow(form)}`, or run "
+            f"Write the option by name, `{key}: {as_yaml(form)}`, or run "
             f"{command} on the file to rewrite every code.",
             code=_UNKNOWN_NAME,
         )
@@ -493,7 +518,7 @@ def refuse_numeric_option_codes(document: Any, *, is_patch: bool = False) -> Non
     if not found:
         return
     lines = [
-        f"  {path}: {_shown(number)} -> `{key}: {_flow(form)}`"
+        f"  {path}: {_shown(number)} -> `{key}: {as_yaml(form)}`"
         for path, key, number, form in found
     ]
     remedy = (

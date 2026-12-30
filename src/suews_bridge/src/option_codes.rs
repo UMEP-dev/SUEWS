@@ -111,31 +111,6 @@ impl TryFrom<i32> for OhmIncQf {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(i32)]
-pub enum DiagFlag {
-    Off = 0,
-    On = 1,
-}
-
-impl DiagFlag {
-    pub const fn as_i32(self) -> i32 {
-        self as i32
-    }
-}
-
-impl TryFrom<i32> for DiagFlag {
-    type Error = i32;
-
-    fn try_from(code: i32) -> Result<Self, Self::Error> {
-        match code {
-            0 => Ok(Self::Off),
-            1 => Ok(Self::On),
-            _ => Err(code),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(i32)]
 pub enum StebbsMethod {
     None = 0,
     Default = 1,
@@ -569,20 +544,6 @@ mod tests {
         for code in [i32::MIN, -999, -1, 2, 3, 4, 5, 6, 7, 8, 9, i32::MAX] {
             if !variants.iter().any(|(_, known)| *known == code) {
                 assert_eq!(OhmIncQf::try_from(code), Err(code));
-            }
-        }
-    }
-
-    #[test]
-    fn diag_flag_round_trip_and_reject_unknown() {
-        let variants = [(DiagFlag::Off, 0), (DiagFlag::On, 1)];
-        for (variant, code) in variants {
-            assert_eq!(variant.as_i32(), code);
-            assert_eq!(DiagFlag::try_from(code), Ok(variant));
-        }
-        for code in [i32::MIN, -999, -1, 2, 3, 4, 5, 6, 7, 8, 9, i32::MAX] {
-            if !variants.iter().any(|(_, known)| *known == code) {
-                assert_eq!(DiagFlag::try_from(code), Err(code));
             }
         }
     }

@@ -317,57 +317,6 @@ _STEBBS = {f"{_SWITCHES}.enabled": True}
 #: matters: with another value in the field the rule says something else.
 LEFT_OUT = [
     (
-        "vegetation_albedo_range",
-        (site.GrassProperties, f"{_COVER}.grass", "alb_min"),
-        {f"{_COVER}.grass.alb_max": 0.19},
-        0.1,
-    ),
-    (
-        "vegetation_albedo_range",
-        (site.GrassProperties, f"{_COVER}.grass", "alb_max"),
-        {f"{_COVER}.grass.alb_min": 0.35},
-        0.4,
-    ),
-    (
-        "deciduous_porosity_range",
-        (site.DectrProperties, f"{_COVER}.dectr", "porosity_min_deciduous"),
-        {f"{_COVER}.dectr.porosity_max_deciduous": 0.15},
-        0.12,
-    ),
-    (
-        "deciduous_porosity_range",
-        (site.DectrProperties, f"{_COVER}.dectr", "porosity_max_deciduous"),
-        {f"{_COVER}.dectr.porosity_min_deciduous": 0.65},
-        0.8,
-    ),
-    (
-        "vegetation_lai_min_positive",
-        (site.LAIParams, f"{_COVER}.grass.lai", "lai_min"),
-        {f"{_COVER}.grass.lai.lai_power.growth_lai": -1},
-        0.0,
-    ),
-    (
-        "veg_albedo",
-        (site.GrassProperties, f"{_COVER}.grass", "sfr"),
-        {"sites[0].initial_states.grass.alb_id": None},
-        0.0,
-    ),
-    (
-        "soil_depth_capacity",
-        (site.GrassProperties, f"{_COVER}.grass", "sfr"),
-        {f"{_COVER}.grass.soil_depth": 0.0},
-        0.0,
-    ),
-    (
-        "option_dependencies",
-        (surface.BldgsProperties, f"{_COVER}.bldgs", "sfr"),
-        {
-            "model.physics.net_radiation": {"spartacus": {"ldown": "air"}},
-            "model.physics.storage_heat": "ohm",
-        },
-        0.0,
-    ),
-    (
         "dyohm_storage_inputs",
         (site.SiteProperties, _SITE, "lambda_c"),
         {"model.physics.storage_heat": "dyohm"},
@@ -485,9 +434,9 @@ def _with_text_for_a_reference(value):
 #: and the rule that reports it. None: the data model alone does.
 BAD = [
     (f"{_COVER}.paved", "bad", {}, "land_cover"),
-    (f"{_COVER}.paved.alb", None, {}, "land_cover"),
-    (f"{_COVER}.paved.emis", {"ref": {"desc": "survey"}}, {}, "land_cover"),
-    (f"{_DECTR}.alb_min", None, {}, "land_cover"),
+    (f"{_COVER}.paved.alb", None, {}, "surface_inputs_present"),
+    (f"{_COVER}.paved.emis", {"ref": {"desc": "survey"}}, {}, None),
+    (f"{_DECTR}.alb_min", None, {}, "surface_inputs_present"),
     (f"{_COVER}.grass.lai.lai_max", None, {}, "surface_inputs_present"),
     (f"{_COVER}.paved.waterdist.to_bldgs", None, {}, "water_distribution_routing"),
     (f"{_COVER}.bldgs.waterdist.to_paved", 2, {}, "water_distribution_routing"),

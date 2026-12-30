@@ -908,10 +908,12 @@ def test_run_site_longitude_source_boundary(
     site longitude key must fail even when a valid canonical key is present.
     Native numerical execution is covered separately, not repeated here.
     """
+    import pandas as pd
     import yaml
     from supy._env import trv_supy_module
     from supy._run_rust import config_to_engine_yaml
     from supy.cmd.suews_cli import cli, main
+    from supy.suews_output import SUEWSOutput
     from supy.suews_sim import SUEWSSimulation
 
     sample_dir = trv_supy_module / "sample_data"
@@ -932,6 +934,9 @@ def test_run_site_longitude_source_boundary(
 
     def capture_engine_input(simulation):
         engine_inputs.append(yaml.safe_load(config_to_engine_yaml(simulation.config)))
+        index = simulation.forcing.index
+        actual = {"start": index[0].isoformat(), "end": index[-1].isoformat()}
+        return SUEWSOutput(pd.DataFrame(), None, metadata={"actual": actual})
 
     monkeypatch.setattr(SUEWSSimulation, "run", capture_engine_input)
     monkeypatch.setattr(SUEWSSimulation, "save", lambda self, **kwargs: [])

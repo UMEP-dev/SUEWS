@@ -601,6 +601,57 @@ def test_convert_table_avoids_escaping_symlink_inside_to_dir(
     assert _snapshot_dir_bytes(outside_victim) == victim_before
 
 
+@pytest.mark.parametrize("output_path", ["./Output/", "../results/site A/daily/"])
+def test_convert_to_yaml_resolves_relative_output_from_original_runcontrol(
+    tmp_path, output_path
+):
+    """A temporary table upgrade must preserve the original output destination."""
+    src_dir = tmp_path / "site" / "run"
+    _build_run_dir(
+        "2020a",
+        src_dir,
+        tables_dir=src_dir / "Input",
+        file_input_path="./Input/",
+        file_output_path=output_path,
+    )
+    out_yml = tmp_path / "new" / "config.yml"
+    out_yml.parent.mkdir()
+
+    convert_to_yaml(
+        str(src_dir / "RunControl.nml"),
+        str(out_yml),
+        from_ver="2020a",
+        validate_profiles=False,
+    )
+
+    payload = yaml.safe_load(out_yml.read_text(encoding="utf-8"))
+    recorded = Path(payload["model"]["control"]["output"]["dir"])
+    assert not recorded.is_absolute()
+    assert (out_yml.parent / recorded).resolve() == (src_dir / output_path).resolve()
+
+
+@pytest.mark.parametrize("entry_point", ["cli", "direct", "staged"])
+def test_current_tables_keep_output_beside_runcontrol(tmp_path, entry_point):
+    """CLI staging and direct Python reads must agree on the output folder."""
+    src_dir = tmp_path / "run"
+    shutil.copytree(_FIXTURE_ROOT.parent / "legacy_format" / "2025a", src_dir)
+    control = src_dir / "RunControl.nml"
+    out_yml = src_dir / "new" / "config.yml"
+    out_yml.parent.mkdir()
+
+    if entry_point == "cli":
+        result = CliRunner().invoke(
+            cli, ["convert", "-i", str(control), "-o", str(out_yml)]
+        )
+        assert result.exit_code == 0, result.output
+    else:
+        from_ver = "2025a" if entry_point == "staged" else None
+        convert_to_yaml(str(control), str(out_yml), from_ver=from_ver)
+
+    payload = yaml.safe_load(out_yml.read_text(encoding="utf-8"))
+    assert Path(payload["model"]["control"]["output"]["dir"]) == Path("../Output")
+
+
 def test_convert_to_yaml_preserves_absolute_fileoutputpath_and_source_tables(tmp_path):
     """convert_to_yaml keeps source tables untouched and preserves FileOutputPath."""
     src_dir = tmp_path / "yamlrun"

@@ -106,7 +106,8 @@ class ForcingVariable(BaseModel):
         This is the one place the file-to-memory unit boundary is applied
         (pressure: kPa in a forcing file, hPa in memory and in the kernel).
         ``values`` may be a scalar, an array or a pandas object; it is scaled
-        as given, sentinels included, as the loader always has.
+        as given, sentinels included. Callers must mask any sentinels
+        they need to preserve.
         """
         return values * self.runtime_scale
 

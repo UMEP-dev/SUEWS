@@ -5,8 +5,7 @@
 Temporal Profiles
 =================
 
-SUEWS (Surface Urban Energy and Water Balance Scheme) uses the following
-profile containers in its YAML configuration.
+SUEWS uses the following profile containers in its YAML configuration.
 The container determines the keys; the consuming calculation determines
 whether values are weights, physical quantities or switches.
 
@@ -62,8 +61,9 @@ Paths below are relative to ``sites[].properties``.
 ``anthropogenic_emissions.co2``.
 Defaults are the data-model values when the containing block is present and
 the field is omitted, not recommended site parameters.
-``1 / 0`` means ``working_day: 1.0`` and ``holiday: 0.0``;
-other defaults apply to every entry in both day types, or all seven weekdays.
+``none`` means that there is no default: where the run uses the field, SUEWS stops
+if it is missing.
+A default applies to every entry in both day types, or all seven weekdays.
 Former names are shown in brackets once.
 
 .. include:: _generated/temporal_profiles_table.rst.inc
@@ -71,27 +71,18 @@ Former names are shown in brackets once.
 Defaults
 --------
 
-The asymmetric ``DayProfile`` default is ``working_day: 1.0`` and
-``holiday: 0.0``; similarly, ``heat.popdensnighttime`` defaults to ``10.0``
-people per hectare.
-These are backward-compatibility placeholders rather than calibrated site
-parameters: omitting an active ``AnthropogenicHeat`` field (or omitting
-``working_day`` or ``holiday`` inside such a ``DayProfile``) applies those
-placeholder values and emits a ``UserWarning`` when loaded via
-``SUEWSConfig.from_yaml`` or ``SUEWSConfig.from_dict`` when
-``model.physics.emissions`` is neither ``observed`` nor ``stebbs``.
-Specify site-specific working-day, holiday, and night-time population density
-values explicitly for active emissions runs.
+The ``heat`` and ``co2`` fields have no default, because every site has its own.
+Each is needed only where the chosen emissions method uses it; see
+:ref:`the values for each method <schema_dev37_heat_values>`.
 
-The uniform ``HourlyProfile`` default is 1/24 in both day types.
-It becomes a constant multiplier of 1 for mean-normalised profiles and equal
-hourly weights for irrigation, and never enables the exactly-1 snow-clearing
-switch.
-``heat.popprof_24hr`` and ``co2.profile_human_activity_24hr`` override that
-default to uniform ``1.0`` (night level) on their validated ``[1.0, 2.0]``
-transition scale, and the shipped configurations supply canonical ``[1.0, 2.0]``
-diurnal schedules (legacy ``801``/``802`` for population and ``55663``/``55664``
-for human activity).
+The uniform ``HourlyProfile`` default of 1/24 in both day types holds for the
+snow and irrigation profiles.
+It gives equal hourly weights for irrigation, and never enables the exactly-1
+snow-clearing switch.
+For ``heat.popprof_24hr`` and ``co2.profile_human_activity_24hr``, on the
+``[1.0, 2.0]`` transition scale, the shipped configurations supply diurnal
+schedules (legacy ``801``/``802`` for population and ``55663``/``55664`` for human
+activity).
 Choose values for the consuming calculation: the generic 1/144 ten-minute
 default is read raw, while heating and cooling setpoint defaults are 0 and
 100 degrees Celsius respectively.

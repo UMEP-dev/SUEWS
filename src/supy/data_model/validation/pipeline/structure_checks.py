@@ -3,7 +3,9 @@ from ...core.field_names import (
     legacy_soil_selectors as _legacy_soil_selectors,
 )
 from supy.data_model.core.field_names import fold_targets
-from collections.abc import Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from copy import deepcopy
 import io
 from pathlib import Path
@@ -14,6 +16,7 @@ from pydantic import BaseModel, ValidationError
 from pydantic_core import PydanticUndefined
 import yaml
 
+from ...._env import _mute_supy_logs
 from ...core._yaml_io import load_user_yaml, safe_dump_yaml
 from ...core.model import (
     DEPRECATED_STEBBS_SWITCHES,
@@ -45,7 +48,6 @@ from ...core.profile import (
     normalise_ten_minute_profile_keys_in_raw_config,
     normalise_ten_minute_profile_mapping,
 )
-from .document import read_raw_tokens as _read_raw_tokens
 
 PHYSICS_OPTIONS = {
     *REQUIRED_PHYSICS_OPTIONS,
@@ -638,235 +640,89 @@ def is_legacy_soil_path(param_path: str) -> bool:
     )
 
 
-def find_section_position(lines, section_name, start_pos=0):
-    """Find the position of a section in the YAML lines, starting from start_pos."""
-    for i, line in enumerate(lines[start_pos:], start_pos):
-        stripped = line.strip()
-        if stripped == f"{section_name}:" or stripped.endswith(f":{section_name}:"):
-            return i
-    return None
+class _PhysicsInsertionLoader(yaml.SafeLoader):
+    """Keep the written locations of blocks before resolving YAML merges."""
 
+    def __init__(self, stream: str) -> None:
+        super().__init__(stream)
+        self.parents: dict[yaml.Node, yaml.Node | None] = {}
+        self.alias_targets: set[yaml.Node] = set()
+        self.block_starts: dict[yaml.MappingNode, yaml.error.Mark] = {}
 
-def find_array_section_position(lines, array_name, array_index, start_pos=0):
-    """Find the position of a specific array item, starting from start_pos."""
-    array_section_start = None
-    array_indent = None
-
-    # Find the array section
-    for i, line in enumerate(lines[start_pos:], start_pos):
-        stripped = line.strip()
-        if stripped == f"{array_name}:" or stripped.endswith(f":{array_name}:"):
-            array_section_start = i
-            array_indent = len(line) - len(line.lstrip())
-            break
-
-    if array_section_start is None:
-        return None
-
-    # Find the specific array item
-    current_item = -1
-    for i in range(array_section_start + 1, len(lines)):
-        line = lines[i]
-        if not line.strip():
-            continue
-        line_indent = len(line) - len(line.lstrip())
-
-        if line.strip().startswith("-") and line_indent == array_indent and ":" in line:
-            current_item += 1
-            if current_item == array_index:
-                return i
-
-        elif (
-            line_indent <= array_indent
-            and line.strip()
-            and not line.strip().startswith("-")
-        ):
-            break
-
-    return None
-
-
-def find_insertion_point(lines, path_parts):
-    if len(path_parts) < 2:
-        return None
-
-    parent_section = path_parts[-2]
-
-    if "[" in parent_section and "]" in parent_section:
-        array_name = parent_section.split("[")[0]
-        array_index = int(parent_section.split("[")[1].split("]")[0])
-        return find_array_item_insertion_point(
-            lines, path_parts, array_name, array_index
-        )
-
-    # Find the correct parent section by following the full path
-    section_indent = None
-    section_start = None
-    current_position = 0
-
-    # Navigate through the path parts to find the exact section
-    for path_part in path_parts[:-2]:  # Exclude the parameter name and immediate parent
-        if "[" in path_part and "]" in path_part:
-            array_name = path_part.split("[")[0]
-            array_index = int(path_part.split("[")[1].split("]")[0])
-            current_position = find_array_section_position(
-                lines, array_name, array_index, current_position
-            )
+    def compose_node(
+        self, parent: yaml.Node | None, index: yaml.Node | int | None
+    ) -> yaml.Node:
+        """Record each node's original parent, even when an alias reuses it."""
+        event = self.peek_event()
+        node = super().compose_node(parent, index)
+        if isinstance(event, yaml.AliasEvent):
+            self.alias_targets.add(node)
         else:
-            current_position = find_section_position(lines, path_part, current_position)
+            self.parents[node] = parent
+            if isinstance(event, yaml.MappingStartEvent) and not event.flow_style:
+                # After tags and anchors, including any explicit '?'.
+                self.block_starts[node] = event.end_mark
+        return node
 
-        if current_position is None:
+    def is_shared(self, node: yaml.Node | None) -> bool:
+        """A merge can hide an aliased ancestor of the block being edited."""
+        while node is not None:
+            if node in self.alias_targets:
+                return True
+            node = self.parents[node]
+        return False
+
+    def entry(
+        self, node: yaml.Node | None, name: str
+    ) -> tuple[yaml.ScalarNode, yaml.Node] | None:
+        """Find the effective pair in PyYAML's construction order."""
+        if not isinstance(node, yaml.MappingNode) or node not in self.block_starts:
             return None
-
-    # Now find the immediate parent section from the current position
-    for i, line in enumerate(lines[current_position:], current_position):
-        stripped = line.strip()
-        if stripped == f"{parent_section}:" or stripped.endswith(f":{parent_section}:"):
-            section_indent = len(line) - len(line.lstrip())
-            section_start = i
-            break
-    if section_start is None:
-        return None
-    child_indent = section_indent + 2
-    last_parameter_end = section_start
-
-    for i in range(section_start + 1, len(lines)):
-        line = lines[i]
-        if not line.strip():
-            continue
-        line_indent = len(line) - len(line.lstrip())
-
-        if line_indent <= section_indent and line.strip():
-            break
-
-        if line_indent == child_indent and not line.strip().startswith("#"):
-            last_parameter_end = i
-
-            for j in range(i + 1, len(lines)):
-                next_line = lines[j]
-                if not next_line.strip():
-                    continue
-                next_indent = len(next_line) - len(next_line.lstrip())
-
-                if next_indent <= child_indent and next_line.strip():
-                    if next_indent == child_indent and not next_line.strip().startswith(
-                        "#"
-                    ):
-                        break
-                    elif next_indent <= section_indent:
-                        break
-                else:
-                    last_parameter_end = j
-
-    return last_parameter_end + 1
-
-
-def find_array_item_insertion_point(lines, path_parts, array_name, array_index):
-    """Find insertion point for a parameter within a specific array item."""
-    array_section_start = None
-    for i, line in enumerate(lines):
-        stripped = line.strip()
-        if stripped == f"{array_name}:" or stripped.endswith(f":{array_name}:"):
-            array_section_start = i
-            array_indent = len(line) - len(line.lstrip())
-            break
-
-    if array_section_start is None:
+        self.flatten_mapping(node)
+        # PyYAML prepends inherited pairs, then the last assignment wins.
+        for key, child in reversed(node.value):
+            if isinstance(key, yaml.ScalarNode) and key.value == name:
+                return key, child
         return None
 
-    current_item = -1
-    item_start = None
-    item_indent = None
 
-    for i in range(array_section_start + 1, len(lines)):
-        line = lines[i]
-        if not line.strip():
-            continue
-        line_indent = len(line) - len(line.lstrip())
+def _physics_insertion_site(
+    loader: _PhysicsInsertionLoader,
+    node: yaml.Node | None,
+    path: Sequence[str],
+    lines: Sequence[str],
+) -> tuple[int, str] | None:
+    """Locate the first sibling of a missing option in the original text."""
+    key = None
+    for part in path[:-1]:
+        entry = loader.entry(node, part)
+        if entry is None:
+            return None
+        key, node = entry
 
-        if line.strip().startswith("-") and line_indent == array_indent and ":" in line:
-            current_item += 1
-            if current_item == array_index:
-                item_start = i
-                item_indent = line_indent
-                break
-
-        elif (
-            line_indent <= array_indent
-            and line.strip()
-            and not line.strip().startswith("-")
-        ):
-            break
-
-    if item_start is None:
+    if key is None or loader.is_shared(node):
         return None
-
-    last_parameter_end = item_start
-    for i in range(item_start + 1, len(lines)):
-        line = lines[i]
-        if not line.strip():
-            continue
-        line_indent = len(line) - len(line.lstrip())
-
-        if line_indent <= item_indent and line.strip():
-            if line.strip().startswith("-") or line_indent <= array_indent:
-                break
-
-        if line_indent > item_indent:
-            last_parameter_end = i
-
-    return last_parameter_end + 1
-
-
-def get_section_indent(lines, position, target_indent_level=None):
-    if target_indent_level is not None:
-        return " " * target_indent_level
-
-    for i in range(position - 1, -1, -1):
-        line = lines[i]
-        if line.strip() and not line.strip().startswith("#"):
-            return line[: len(line) - len(line.lstrip())]
-    return ""
-
-
-def calculate_array_item_indent(lines, insert_position, array_name):
-    """Calculate the correct indentation for a parameter within an array item."""
-    for i in range(insert_position - 1, -1, -1):
-        line = lines[i]
-        if "#wetthresh:" in line:
-            return line[: len(line) - len(line.lstrip())]
-
-    for i in range(insert_position - 1, -1, -1):
-        line = lines[i]
-        stripped = line.strip()
-
-        if not stripped or stripped.startswith("#"):
-            continue
-
-        if stripped.startswith("-"):
-            continue
-
-        line_indent = len(line) - len(line.lstrip())
-
-        if stripped.endswith(":") and not stripped.startswith("value:"):
-            for j in range(i + 1, min(len(lines), i + 5)):
-                if (
-                    j < len(lines)
-                    and lines[j].strip()
-                    and not lines[j].strip().startswith("#")
-                ):
-                    next_indent = len(lines[j]) - len(lines[j].lstrip())
-                    if next_indent > line_indent:
-                        return " " * line_indent
-                    break
-
-    for i, line in enumerate(lines):
-        stripped = line.strip()
-        if stripped == f"{array_name}:" or stripped.endswith(f":{array_name}:"):
-            array_indent = len(line) - len(line.lstrip())
-            return " " * (array_indent + 2)
-
-    return ""
+    if isinstance(node, yaml.MappingNode) and node in loader.block_starts:
+        # A null value can be reported as missing even when its key is present.
+        if loader.entry(node, path[-1]) is not None:
+            return None
+        first = loader.block_starts[node]
+        indent = lines[first.line][:first.column]
+        # In ': snow: disabled', inserting before the line would split the
+        # explicit key from its value.
+        if indent.strip():
+            return None
+        return first.line, indent
+    # A bare 'physics:' has no entries. Indent one step from its parent block.
+    if (
+        isinstance(node, yaml.ScalarNode)
+        and node.start_mark.index == node.end_mark.index
+        and node.start_mark.line == key.end_mark.line
+    ):
+        parent = loader.parents[node]
+        if isinstance(parent, yaml.MappingNode) and parent in loader.block_starts:
+            return key.end_mark.line + 1, " " * (loader.block_starts[parent].column + 2)
+    return None
 
 
 def format_yaml_key(key):
@@ -1430,7 +1286,6 @@ def _validate_single_forcing_file(
     - Error messages are cleaned and contextualized with file information.
     """
     import re
-    import logging
 
     forcing_errors = []
 
@@ -1462,12 +1317,7 @@ def _validate_single_forcing_file(
 
     # Run check_forcing validation (suppress logger output)
     try:
-        # Temporarily disable SuPy logger
-        logger_supy = logging.getLogger("SuPy")
-        original_level = logger_supy.level
-        logger_supy.setLevel(logging.CRITICAL + 1)  # Disable all logging
-
-        try:
+        with _mute_supy_logs():
             issues = check_forcing(df_forcing, fix=False, physics=physics)
             if issues:
                 # Clean up error messages: remove extra whitespace and newlines, clarify indices
@@ -1501,9 +1351,6 @@ def _validate_single_forcing_file(
                     cleaned_issues.append(cleaned_with_context)
 
                 forcing_errors.extend(cleaned_issues)
-        finally:
-            # Restore logger level
-            logger_supy.setLevel(original_level)
     except Exception as e:
         forcing_errors.append(
             f"In '{forcing_path.name}': Forcing validation failed: {str(e)}"
@@ -1576,28 +1423,64 @@ def _control_tstep(control: dict) -> int | None:
     return tstep if tstep is not None and tstep > 0 else None
 
 
-def _load_forcing_index(forcing_file_path, yaml_dir: Path, tstep: int | None):
-    """Load the forcing as ``SUEWSSimulation`` does and return its time index.
+_ForcingKey = tuple[Path | tuple[Path, ...], int | None]
+_FORCING_FRAMES: ContextVar[dict[_ForcingKey, pd.DataFrame] | None] = ContextVar(
+    "supy_validation_forcing", default=None
+)
 
-    ``forcing_file_path`` is one path or a list of paths, already unwrapped
-    from any RefValue; relative paths resolve against ``yaml_dir``. Without a
-    ``tstep`` the rows stay as they are in the files.
+
+@contextmanager
+def _share_forcing_frames() -> Generator[None, None, None]:
+    """Give each validation, including a re-entrant call, its own frames."""
+    token = _FORCING_FRAMES.set({})
+    try:
+        yield
+    finally:
+        _FORCING_FRAMES.reset(token)
+
+
+def _load_forcing_frame(
+    forcing_file_path: str | Path | list[str | Path],
+    yaml_dir: Path,
+    tstep: int | None,
+) -> pd.DataFrame:
+    """Prepare forcing as ``SUEWSSimulation`` does. Treat the result as read-only.
+
+    Resolve unwrapped paths relative to the YAML file. A single path and
+    a list containing it use different loaders. Only successful preparations
+    are shared, and only within one validation. Without a ``tstep`` the rows
+    stay as in the files.
     """
     from supy.suews_sim import SUEWSSimulation
 
-    def _resolve(item) -> Path:
+    def _resolve(item: str | Path) -> Path:
         path = Path(item).expanduser()
         return path if path.is_absolute() else yaml_dir / path
 
-    if isinstance(forcing_file_path, list):
+    paths = (
+        tuple(_resolve(item) for item in forcing_file_path)
+        if isinstance(forcing_file_path, list)
+        else _resolve(forcing_file_path)
+    )
+    key = (paths, tstep)
+    frames = _FORCING_FRAMES.get()
+    if frames is not None and key in frames:
+        return frames[key]
+
+    if isinstance(paths, tuple):
         df_forcing = SUEWSSimulation._load_forcing_from_list(
-            [_resolve(item) for item in forcing_file_path], tstep_mod=tstep
+            list(paths), tstep_mod=tstep
         )
     else:
-        df_forcing = SUEWSSimulation._load_forcing_file(
-            _resolve(forcing_file_path), tstep_mod=tstep
-        )
-    return df_forcing.index
+        df_forcing = SUEWSSimulation._load_forcing_file(paths, tstep_mod=tstep)
+    if frames is not None:
+        frames[key] = df_forcing
+    return df_forcing
+
+
+def _load_forcing_index(forcing_file_path, yaml_dir: Path, tstep: int | None):
+    """Return the time index of the prepared forcing."""
+    return _load_forcing_frame(forcing_file_path, yaml_dir, tstep).index
 
 
 def forcing_date_bounds(
@@ -1839,90 +1722,49 @@ def _is_hourly_profile_member_path(param_path: str) -> bool:
 
 
 def create_uptodate_yaml_with_missing_params(
-    yaml_content,
-    missing_params,
-    extra_params=None,
-    mode="public",
-    *,
-    publication_data=None,
+    yaml_content, missing_params, extra_params=None, mode="public"
 ):
-    """Create clean YAML with missing parameters added but no inline comments."""
-    clean_yaml_content = yaml_content
-    # Note: Extra parameters are now preserved in both public and dev mode
-    # In public mode, they will be reported as ACTION NEEDED items in the report
-
-    if not missing_params:
-        header = create_uptodate_yaml_header()
-        return header + clean_yaml_content
-
-    lines = clean_yaml_content.split("\n")
-    missing_params.sort(key=lambda x: x[0].count("."), reverse=True)
-
-    for param_path, standard_value, is_physics in missing_params:
-        # Never pad omitted optional/defaulted fields with speculative `null`
-        # placeholders: Pydantic supplies their defaults, and padding pollutes
-        # updated YAMLs. Only critical missing physics options receive a null
-        # placeholder so the user sees where to declare an explicit choice.
-        if not is_physics:
-            continue
-        # Never pad missing 24-hour profile hour slots or day-type blocks with
-        # `null` placeholders: doing so would mask incomplete profiles from
-        # downstream strict completeness validation across Phase A -> C.
-        if _is_hourly_profile_member_path(param_path):
-            continue
-        path_parts = param_path.split(".")
-        # A null value still has a key, possibly inherited through a YAML merge.
-        if publication_data is None:
-            publication_data = load_user_yaml(yaml_content)
-        if _read_raw_tokens(publication_data, path_parts, _MISSING) is not _MISSING:
-            continue
-        param_name = path_parts[-1]
-        insert_position = find_insertion_point(lines, path_parts)
-        if insert_position is not None:
-            parent_section = path_parts[-2] if len(path_parts) >= 2 else None
-            if parent_section:
-                if "[" in parent_section and "]" in parent_section:
-                    array_name = parent_section.split("[")[0]
-                    indent = calculate_array_item_indent(
-                        lines, insert_position, array_name
-                    )
-                else:
-                    for i, line in enumerate(lines):
-                        stripped = line.strip()
-                        if stripped == f"{parent_section}:" or stripped.endswith(
-                            f":{parent_section}:"
-                        ):
-                            parent_indent = len(line) - len(line.lstrip())
-                            child_indent_level = parent_indent + 2
-                            indent = get_section_indent(
-                                lines, insert_position, child_indent_level
-                            )
-                            break
-                    else:
-                        indent = get_section_indent(lines, insert_position)
-            else:
-                indent = get_section_indent(lines, insert_position)
-
-            annotation_lines = create_clean_missing_param_annotation(
-                param_name,
-                standard_value,
-                skip_null_rejected=not is_physics,
-            )
-            indented_lines = []
-            for line in annotation_lines:
-                if line.strip():
-                    indented_lines.append(indent + line)
-                else:
-                    indented_lines.append(line)
-
-            for i, annotation_line in enumerate(reversed(indented_lines)):
-                lines.insert(insert_position, annotation_line)
-
+    """Add missing physics options alongside the user's existing choices."""
     header = create_uptodate_yaml_header()
-    content_with_lines = "\n".join(lines)
+    # Leave optional fields to their defaults. Padding hourly profiles would
+    # hide incomplete profiles from the later checks.
+    options = [
+        (path.split("."), value)
+        for path, value, is_physics in missing_params or ()
+        if is_physics and not _is_hourly_profile_member_path(path)
+    ]
+    if not options:
+        return header + yaml_content
 
-    clean_content = header + content_with_lines
-    return clean_content
+    lines = yaml_content.splitlines(keepends=True)
+    additions: dict[int, list[str]] = {}
+    loader = _PhysicsInsertionLoader(yaml_content)
+    try:
+        root = loader.get_single_node()
+        for path, value in options:
+            site = _physics_insertion_site(loader, root, path, lines)
+            if site is None:
+                continue
+            position, indent = site
+            annotation = create_clean_missing_param_annotation(
+                path[-1], value, skip_null_rejected=False
+            )
+            additions.setdefault(position, []).extend(
+                indent + line for line in annotation
+            )
+    finally:
+        loader.dispose()
+
+    # Work upwards so insertions in one block leave the other marks valid.
+    for position in sorted(additions, reverse=True):
+        block = "\n".join(additions[position])
+        if position == len(lines) and not yaml_content.endswith(
+            ("\n", "\r", "\x85", "\u2028", "\u2029")
+        ):
+            lines.append("\n" + block)
+        else:
+            lines.insert(position, block + "\n")
+    return header + "".join(lines)
 
 
 def prepare_structure_document(
@@ -2090,7 +1932,7 @@ def render_structure_document(
         )
         text = _dump_yaml_text(dump_target, source_text=text)
     return create_uptodate_yaml_with_missing_params(
-        text, missing_params, extra_params, mode, publication_data=publication_data
+        text, missing_params, extra_params, mode
     )
 
 

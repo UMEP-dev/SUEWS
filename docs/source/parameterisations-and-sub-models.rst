@@ -363,7 +363,7 @@ With implicit coupling and SPARTACUS-Surface radiation, open water is one mixed 
 The layer is as deep as the water on the surface (``state``), up to 1 m, and its temperature is the surface temperature of the water.
 It takes the place of the first configured thermal layer; the other four layers lie beneath it and conduct heat as in other surfaces.
 Give these four layers the properties of what lies below the mixed layer: the bed and the ground of a shallow pond, or water where it is deeper than 1 m.
-Give the depth of the water at the start in mm as ``initial_states.water.state``, and set ``land_cover.water.state_limit`` (10 mm by default) at least as large, because water above that limit runs off.
+Give the depth of the water at the start in mm as ``initial_states.water.state``, and set ``land_cover.water.state_limit``, which has no default, at least as large, because water above that limit runs off.
 The depth then changes with rain, evaporation, water from other surfaces, water supplied through the forcing column ``wuh_water``, and ``land_cover.water.flowchange`` (mm |h^-1|).
 The initial ``state`` is 0 by default. Without water there is no mixed layer, and the surface is the top of the second thermal layer.
 Water below 1 m only conducts heat, with the properties given for these layers; mixing below 1 m, layered lakes and ice are not represented.
@@ -631,7 +631,9 @@ SUEWS-SS Characteristics
 
 -  As tree fraction increases towards 1 it is assumed that the tree crown merges when calculating tree perimeters.
 
--  Representing horizontal heterogeneity in the tree crowns is optional. When represented it is assumed that heterogeneity in leaf area index is between the core and periphery of the tree, not between trees.
+-  Representing horizontal heterogeneity in the tree crowns is optional. When represented it is assumed that heterogeneity in leaf area index is between the core and periphery of the tree, not between trees. Its strength is ``veg_fsd_const``, which has no default: a site with trees has to give it where the number of vegetation regions is 2.
+
+-  The share of the tree edges that touches walls is ``veg_contact_fraction_const``. It has no default either: a site with trees and buildings has to give it.
 
 -  When calculating building perimeters it is assumed that buildings do not touch (analogous to crown shyness) as building fraction increases towards 1.
 

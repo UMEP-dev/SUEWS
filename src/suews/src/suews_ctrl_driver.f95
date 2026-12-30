@@ -2492,7 +2492,6 @@ CONTAINS
             Diagnose => config%Diagnose, &
             SnowUse => config%SnowUse, &
             EmissionsMethod => config%EmissionsMethod, &
-            DiagQS => config%DiagQS, &
             qs_obs => forcing%qs_obs, &
             qf => heatState%qf, &
             qn => heatState%qn, &
@@ -2830,7 +2829,7 @@ CONTAINS
                            ws_rav, qn_rav, &
                            dz_surf, cp_surf, k_surf, &
                            lambda_c, &
-                           StorageHeatMethod, DiagQS, clock, &
+                           StorageHeatMethod, clock, &
                            a1_bldg, a2_bldg, a3_bldg, &
                            a1_paved, a2_paved, a3_paved, &
                            a1_evetr, a2_evetr, a3_evetr, &

@@ -71,7 +71,7 @@ def test_live_repository_passes(capsys) -> None:
     captured = capsys.readouterr()
 
     assert rc == 0, captured.err
-    assert "192 roots / 347 effective (new, old) alias pairs match" in captured.out
+    assert "189 roots / 344 effective (new, old) alias pairs match" in captured.out
     assert "all use canonical identifiers" in captured.out
     assert not captured.err
 

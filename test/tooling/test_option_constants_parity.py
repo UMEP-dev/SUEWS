@@ -15,7 +15,6 @@ FAMILIES = (
     ("NETRAD", "NetRadiationMethod", "NetRadiationMethod"),
     ("SHM", "StorageHeatMethod", "StorageHeatMethod"),
     ("OHM_QF", "OhmIncQf", "OhmIncQf"),
-    ("DIAG", "DiagFlag", ("ModelControl", "diag_qs", {"off": "ge", "on": "le"})),
     ("STEBBS", "StebbsMethod", "StebbsMethod"),
     ("RC", "RcMethod", "RCMethod"),
     ("SETPOINT", "SetpointMethod", "SetpointMethod"),

@@ -2733,21 +2733,10 @@ class ModelControl(DataModelBase):
         description="Level of diagnostic output (0=none, 1=basic, 2=detailed)",
         json_schema_extra={"internal_only": True},
     )
-    # Run-only debugging switches the Rust bridge reads from
-    # ``model.control`` (gh#1991). They are emitted so the bridge never has
-    # to supply a value of its own; the defaults are what the kernel has
-    # always received. Integers rather than booleans because the bridge
-    # reads both keys as integers.
-    diag_qs: FlexibleRefValue(int) = Field(
-        default=0,
-        description=(
-            "Debugging switch for diagnostic printing in the storage heat "
-            "(QS) module: 0 = off, 1 = on. Not used by the current kernel."
-        ),
-        ge=0,
-        le=1,
-        json_schema_extra={"internal_only": True},
-    )
+    # Run-only debugging switch the Rust bridge reads from ``model.control``
+    # (gh#1991). It is emitted so the bridge never has to supply a value of its
+    # own; the default is what the kernel has always received. An integer
+    # rather than a boolean because the bridge reads the key as an integer.
     flag_test: FlexibleRefValue(int) = Field(
         default=0,
         description=(

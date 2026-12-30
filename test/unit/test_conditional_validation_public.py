@@ -152,6 +152,7 @@ REFUSED = {
         {"model.physics.stebbs.enabled": False},
         (
             "model.physics.stebbs.enabled",
+            f"{STORAGE_HEAT}: stebbs uses STEBBS storage heat and "
             "requires STEBBS to be enabled. Set model.physics.stebbs.enabled",
         ),
     ),
@@ -163,12 +164,12 @@ REFUSED = {
     "SPARTACUS with OHM": (
         SPARTACUS,
         {STORAGE_HEAT: {"ohm": {"include_qf": False}}},
-        (STORAGE_HEAT, "StorageHeatMethod=1 is not supported"),
+        (STORAGE_HEAT, f"{STORAGE_HEAT}: ohm is not supported"),
     ),
     "SPARTACUS with dynamic OHM": (
         SPARTACUS,
         {STORAGE_HEAT: "dyohm"},
-        (STORAGE_HEAT, "StorageHeatMethod=6 is not supported"),
+        (STORAGE_HEAT, f"{STORAGE_HEAT}: dyohm is not supported"),
     ),
     "SPARTACUS with dynamic OHM of buildings": (
         SPARTACUS,
@@ -181,7 +182,7 @@ REFUSED = {
     "SPARTACUS with observed heat": (
         SPARTACUS | NO_BUILDINGS,
         {STORAGE_HEAT: "observed"},
-        (STORAGE_HEAT, "Observed storage heat fluxes (StorageHeatMethod=0) are not"),
+        (STORAGE_HEAT, f"Observed storage heat fluxes ({STORAGE_HEAT}: observed) are not"),
     ),
     "buildings above the layers": (
         SPARTACUS,
@@ -235,6 +236,7 @@ def test_loading_refuses_what_a_scheme_cannot_use(
     place, text = said
     refused = str(refusal.value)
     assert text in refused
+    assert "StorageHeatMethod=" not in refused
     site, kind = r"^(sites\[gridiv=1\]\.properties\.)?", r"(\.(RefValue|literal)\[.*)?"
     at_place = rf"{site}{re.escape(place)}{kind}(,|$)"
     assert re.search(at_place, refused, re.MULTILINE), refused

@@ -239,7 +239,7 @@ class SUEWSForcing:
         ... )
         """
         from ._load import merge_forcing_frames
-        from .util._io import read_forcing
+        from .util._io import _read_exact_forcing_file
 
         # Handle list of paths
         if isinstance(path, list):
@@ -252,8 +252,12 @@ class SUEWSForcing:
                 file_path = Path(p).expanduser().resolve()
                 if not file_path.exists():
                     raise FileNotFoundError(f"Forcing file not found: {file_path}")
-                df = read_forcing(
-                    str(file_path), tstep_mod=tstep_mod, on_conflict=on_conflict, source_contract=source_contract, units=units
+                df = _read_exact_forcing_file(
+                    file_path,
+                    tstep_mod=tstep_mod,
+                    on_conflict=on_conflict,
+                    source_contract=source_contract,
+                    units=units,
                 )
                 dfs.append(df)
                 sources.append(str(file_path))
@@ -269,7 +273,13 @@ class SUEWSForcing:
         if not file_path.exists():
             raise FileNotFoundError(f"Forcing file not found: {file_path}")
 
-        df = read_forcing(str(file_path), tstep_mod=tstep_mod, on_conflict=on_conflict, source_contract=source_contract, units=units)
+        df = _read_exact_forcing_file(
+            file_path,
+            tstep_mod=tstep_mod,
+            on_conflict=on_conflict,
+            source_contract=source_contract,
+            units=units,
+        )
         df_main, extras = cls._split_per_landcover_columns(df)
         instance = cls(df_main, source=str(file_path))
         instance._extras = extras

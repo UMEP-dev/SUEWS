@@ -1,12 +1,13 @@
 """The configuration must be a readable UTF-8 file named ``.yml`` or ``.yaml``.
 
-The cases are the examples of the ``read_error`` rule on gh#2874, and further
-ones written from that text alone by a reviewer who had not seen the code.
-Each looks only at this rule's own findings.
+The admission cases cover the examples of the ``read_error`` rule on gh#2874
+and further ones written from that text alone by an independent reviewer.
+The link publication cases check the files left beside an admitted target.
 """
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from importlib.resources import files
 import json
 import os
@@ -20,6 +21,7 @@ from supy.cmd.validate_config import cli, validate_single_file
 from supy.cmd.validate_render import envelope_code
 from supy.data_model.core._yaml_io import safe_dump_yaml, safe_load_yaml
 from supy.data_model.core.config import SUEWSConfig
+from supy.data_model.validation.pipeline import orchestrator
 
 pytestmark = [
     pytest.mark.unit,
@@ -655,6 +657,254 @@ def test_counter_example_cx9_a_link_to_a_shared_sample_is_admitted(
         return
     _code, payload = _json_run(["--format", "json", link])
     assert _admission_errors(payload) == []
+
+
+def _link_outputs(
+    link: Path, updated: Path | None, report: Path, *, exit_code: int = 0
+) -> dict[Path, bytes]:
+    """Check the paths and report returned by the command and save the files."""
+    code, answer = _json_run(["--format", "json", "--forcing", "off", link])
+    assert code == exit_code, answer["errors"]
+    data = answer["data"]
+    assert data["updated_yaml"] == (str(updated) if updated else None)
+    assert data["report_file"] == str(report)
+    sidecar = report.with_suffix(".json")
+    assert json.loads(sidecar.read_bytes()) == data["validation_report"]
+    return {
+        path: path.read_bytes() for path in (updated, report, sidecar) if path is not None
+    }
+
+
+@pytest.mark.os_compat
+@pytest.mark.parametrize(
+    ("name", "updated_name", "report_name"),
+    [
+        ("dataset", "updated-dataset.yml", "report-dataset.txt"),
+        ("case.txt", "updated-case.txt.yml", "report-case.txt.txt"),
+        ("stored.yml", "updated_stored.yml", "report_stored.txt"),
+        ("stored.YAML", "updated_stored.YAML", "report_stored.txt"),
+    ],
+)
+def test_updated_yaml_from_a_link_reopens(
+    tmp_path: Path, name: str, updated_name: str, report_name: str
+) -> None:
+    """The returned path is an accepted YAML name beside the resolved target."""
+    case = (tmp_path / "case").resolve()
+    target = _write(case / name)
+    original = target.read_bytes()
+    link = _link(tmp_path / "site.yml", Path("case") / name)
+    siblings = {
+        _write(case / output, b"another configuration")
+        for output in ("updated_dataset.yml", "report_dataset.txt", "report_dataset.json")
+    }
+
+    updated = case / updated_name
+    first = _link_outputs(link, updated, case / report_name)
+    if name == "dataset":
+        # An earlier set can contain user edits, so even a repeat gets fresh names.
+        updated = case / "updated-dataset-2.yml"
+        _link_outputs(link, updated, case / "report-dataset-2.txt")
+        assert {path: path.read_bytes() for path in first} == first
+    code, reopened = _json_run(["--format", "json", "--forcing", "off", updated])
+    assert code == 0, reopened["errors"]
+    assert target.read_bytes() == original
+    assert link.is_symlink() and link.resolve() == target
+    assert all(path.read_bytes() == b"another configuration" for path in siblings)
+
+
+@pytest.mark.os_compat
+def test_corrected_link_target_after_a_headerless_copy(tmp_path: Path) -> None:
+    """A spelling clash can publish the source verbatim, without a header."""
+    folder = tmp_path.resolve()
+    data = safe_load_yaml(_SAMPLE.decode("utf-8"))
+    data["schema_version"] = "unreadable"
+    data["model"]["physics"]["snow_use"] = "enabled"
+    source = safe_dump_yaml(data, sort_keys=False).encode("utf-8")
+    target = _write(folder / "dataset", source)
+    link = _link(folder / "site.yml", target)
+    updated = folder / "updated-dataset.yml"
+    first = _link_outputs(link, updated, folder / "report-dataset.txt", exit_code=1)
+    assert first[updated] == source
+
+    _write(target)
+    _link_outputs(link, folder / "updated-dataset-2.yml", folder / "report-dataset-2.txt")
+    assert {path: path.read_bytes() for path in first} == first
+
+
+@pytest.mark.os_compat
+def test_link_recheck_preserves_edits_under_the_generated_header(tmp_path: Path) -> None:
+    folder = tmp_path.resolve()
+    link = _link(folder / "site.yml", _write(folder / "dataset"))
+    updated = folder / "updated-dataset.yml"
+    first = _link_outputs(link, updated, folder / "report-dataset.txt")
+    first[updated] += b"\n# Keep this edit\n"
+    _write(updated, first[updated])
+
+    report = supy.validate_config(link, write_outputs=True)
+
+    assert report.is_valid
+    assert {phase.text_report_path for phase in report.phases} == {
+        str(folder / "report-dataset-2.txt")
+    }
+    assert {phase.json_report_path for phase in report.phases} == {
+        str(folder / "report-dataset-2.json")
+    }
+    assert {phase.yaml_out for phase in report.phases if phase.yaml_out} == {
+        str(folder / "updated-dataset-2.yml")
+    }
+    assert {path: path.read_bytes() for path in first} == first
+
+
+@pytest.mark.os_compat
+def test_link_refused_without_a_document_keeps_the_previous_set(tmp_path: Path) -> None:
+    folder = tmp_path.resolve()
+    target = _write(folder / "dataset")
+    link = _link(folder / "site.yml", target)
+    first = _link_outputs(
+        link, folder / "updated-dataset.yml", folder / "report-dataset.txt"
+    )
+
+    _write(target, b"model: &m\n  self: *m\n")
+    _link_outputs(link, None, folder / "report-dataset-2.txt", exit_code=1)
+
+    assert not (folder / "updated-dataset-2.yml").exists()
+    assert {path: path.read_bytes() for path in first} == first
+
+
+@pytest.mark.os_compat
+@pytest.mark.parametrize(
+    ("occupied", "kind"),
+    [
+        ("updated-dataset.yml", "notes"),
+        ("report-dataset.txt", "notes"),
+        ("report-dataset.json", "notes"),
+        ("updated-dataset.yml", "link"),
+        ("report-dataset.txt", "link"),
+        ("report-dataset.json", "link"),
+        ("report-dataset.json", "dangling"),
+        ("report-dataset.txt", "directory"),
+    ],
+)
+def test_link_output_collision_leaves_the_whole_set_alone(
+    tmp_path: Path, occupied: str, kind: str
+) -> None:
+    """One existing entry reserves all three names, even for a dangling link."""
+    folder = tmp_path.resolve()
+    target = _write(folder / "dataset")
+    link = _link(folder / "site.yml", target)
+    destination = folder / occupied
+    other = folder / "other"
+    if kind == "directory":
+        destination.mkdir()
+    elif kind in {"link", "dangling"}:
+        if kind == "link":
+            _write(other, b"user notes")
+        _link(destination, Path(other.name))
+    else:
+        _write(destination, b"user notes")
+    before = set(folder.iterdir())
+
+    new = _link_outputs(
+        link, folder / "updated-dataset-2.yml", folder / "report-dataset-2.txt"
+    )
+
+    assert set(folder.iterdir()) == before | set(new)
+    assert link.is_symlink() and link.read_bytes() == _SAMPLE
+    if kind in {"link", "dangling"}:
+        assert destination.readlink() == Path(other.name)
+    if kind in {"notes", "link"}:
+        assert destination.read_bytes() == b"user notes"
+    elif kind == "directory":
+        assert destination.is_dir()
+    else:
+        assert not other.exists()
+
+
+@pytest.mark.os_compat
+def test_updated_yaml_cannot_replace_the_input_link(tmp_path: Path) -> None:
+    folder = tmp_path.resolve()
+    link = _link(folder / "updated-dataset.yml", _write(folder / "dataset"))
+
+    _link_outputs(link, folder / "updated-dataset-2.yml", folder / "report-dataset-2.txt")
+
+    assert link.is_symlink() and link.read_bytes() == _SAMPLE
+    assert not list(folder.glob("report-dataset.*"))
+
+
+@pytest.mark.os_compat
+def test_link_publishers_choose_names_under_the_same_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another publisher takes the first set while this one waits for the lock."""
+    folder = tmp_path.resolve()
+    link = _link(folder / "site.yml", _write(folder / "dataset"))
+    other = _link(folder / "other.yml", _write(folder / "dataset-2"))
+    keys = []
+    lock = orchestrator._abc_publication_lock
+    claimed = folder / "report-dataset.txt"
+
+    @contextmanager
+    def competing_publisher(key: Path):
+        if not keys:
+            _write(claimed, b"other run")
+        keys.append(key)
+        with lock(key):
+            yield
+
+    monkeypatch.setattr(orchestrator, "_abc_publication_lock", competing_publisher)
+    first = _link_outputs(
+        link, folder / "updated-dataset-2.yml", folder / "report-dataset-2.txt"
+    )
+    _link_outputs(
+        other, folder / "updated-dataset-2-2.yml", folder / "report-dataset-2-2.txt"
+    )
+
+    assert len(set(keys)) == 1
+    assert claimed.read_bytes() == b"other run"
+    assert {path: path.read_bytes() for path in first} == first
+
+
+@pytest.mark.os_compat
+@pytest.mark.parametrize("stage", ["last file", "lock release"])
+def test_interrupted_link_publication_uses_the_selected_set(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str
+) -> None:
+    folder = tmp_path.resolve()
+    link = _link(folder / "site.yml", _write(folder / "dataset"))
+    notes = _write(folder / "report-dataset.txt", b"notes")
+    earlier = _write(folder / "updated-dataset-2.yml", b"edits")
+    updated = folder / "updated-dataset-3.yml"
+    report = folder / "report-dataset-3.txt"
+    sidecar = report.with_suffix(".json")
+    replace = os.replace
+    lock = orchestrator._abc_publication_lock
+
+    def stop_on_sidecar(source: Path, destination: Path) -> None:
+        if destination == sidecar:
+            raise KeyboardInterrupt
+        replace(source, destination)
+
+    @contextmanager
+    def stop_on_release(key: Path):
+        with lock(key):
+            yield
+        raise KeyboardInterrupt
+
+    if stage == "last file":
+        monkeypatch.setattr(os, "replace", stop_on_sidecar)
+    else:
+        monkeypatch.setattr(orchestrator, "_abc_publication_lock", stop_on_release)
+    with pytest.raises(KeyboardInterrupt) as stopped:
+        supy.validate_config(link, write_outputs=True)
+
+    assert notes.read_bytes() == b"notes"
+    assert earlier.read_bytes() == b"edits"
+    if stage == "last file":
+        assert stopped.value.outputs_left == "unchanged"
+        assert not any(path.exists() for path in (updated, report, sidecar))
+    else:
+        assert stopped.value.published == (report, updated)
+        assert all(path.is_file() for path in (updated, report, sidecar))
 
 
 def test_counter_example_cx10_a_mapping_or_loaded_configuration_is_not_a_path(

@@ -36,7 +36,6 @@ from pathlib import Path
 import re
 import shutil
 
-from click.testing import CliRunner
 from conftest import build_year_crossing_sim
 import numpy as np
 import pandas as pd
@@ -52,7 +51,7 @@ from supy._run_rust import (
 )
 import supy._save as save_module
 from supy._save import StreamedTextFiles, save_df_output
-from supy.cmd.SUEWS import SUEWS as run_cmd
+from supy.cmd.suews_cli import cli
 from supy.data_model.core.model import ModelControl, OutputControl, OutputFormat
 import supy.suews_sim as suews_sim_module
 
@@ -63,7 +62,6 @@ pytestmark = [
 
 GROUPS = ["SUEWS", "DailyState", "RSL", "debug"]
 GROUPS_NO_DAILY = ["SUEWS", "RSL", "debug"]
-SAMPLE_FORCING_ROWS_PER_DAY = 24  # the sample forcing file is hourly
 TSTEP_S = 300  # the short sample's model timestep
 STEPS_PER_HOUR = 3600 // TSTEP_S
 STEPS_PER_DAY = 24 * STEPS_PER_HOUR
@@ -2241,17 +2239,13 @@ def test_groups_the_model_does_not_write_are_rejected(short_sample_sim, tmp_path
     assert not (tmp_path / "out").exists()
 
 
-def test_cli_run_streams_each_file_once(tmp_path, monkeypatch):
+def test_cli_run_streams_each_file_once(
+    tmp_path, monkeypatch, cli_runner, write_cli_sample
+):
     """``suews run`` honours stream_chunk, writes each file once and records itself."""
-    sim = SUEWSSimulation.from_sample_data()
-    src = sim._config_path.parent
-    cfg_text = (src / "sample_config.yml").read_text(encoding="utf-8")
-    forcing_name = sim.config.model.control.forcing.file.value
-    lines = (src / forcing_name).read_text(encoding="utf-8").splitlines(keepends=True)
-    # Two days of the hourly sample forcing, so the CLI run stays quick.
-    (tmp_path / forcing_name).write_text(
-        "".join(lines[: 2 * SAMPLE_FORCING_ROWS_PER_DAY + 1]), encoding="utf-8"
-    )
+    # Keep a third day of forcing beyond the two requested chunks.
+    cfg_path = write_cli_sample(forcing_days=3)
+    cfg_text = cfg_path.read_text(encoding="utf-8")
     assert 'end_time: "2012-12-31"' in cfg_text
     cfg_text = cfg_text.replace('end_time: "2012-12-31"', 'end_time: "2012-01-02"')
     assert "      timestamp_reference: follow\n" in cfg_text
@@ -2260,7 +2254,6 @@ def test_cli_run_streams_each_file_once(tmp_path, monkeypatch):
         "      timestamp_reference: follow\n      stream_chunk: 1\n",
         1,
     )
-    cfg_path = tmp_path / "case.yml"
     cfg_path.write_text(cfg_text, encoding="utf-8")
 
     calls = []
@@ -2272,7 +2265,7 @@ def test_cli_run_streams_each_file_once(tmp_path, monkeypatch):
         return paths
 
     monkeypatch.setattr(SUEWSSimulation, "_write_output_frame", staticmethod(spy))
-    result = CliRunner().invoke(run_cmd, [str(cfg_path)])
+    result = cli_runner.invoke(cli, ["run", str(cfg_path)])
     assert result.exit_code == 0, result.output
 
     # Two one-day chunks, written by the run itself rather than again by save().
@@ -2292,3 +2285,7 @@ def test_cli_run_streams_each_file_once(tmp_path, monkeypatch):
     assert prov["run"]["interface"] == "cli"
     assert prov["run"]["command"] == "suews run case.yml"
     assert prov["run"]["stream_chunk"] == 1
+    actual = prov["period"]["actual"]
+    start, end = pd.Timestamp(actual["start"]), pd.Timestamp(actual["end"])
+    assert result.stdout.count("Simulation period:") == 1
+    assert f"Simulation period:\n{start} - {end}\n" in result.stdout

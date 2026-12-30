@@ -17,6 +17,7 @@ from ._load import (
 )
 from ._run_period import _forcing_step
 from .data_model.core.forcing_validation import matching_requirement_conditions
+from .data_model.core.physics_written import model_physics_setting
 from .data_model.forcing import FORCING_REGISTRY
 
 LAI_VEG_COLUMNS = FORCING_REGISTRY.per_landcover_columns["lai"]
@@ -323,8 +324,9 @@ def _check_observed_lai_nonneg(
     if n_invalid > len(sample_rows):
         sample_note += f", ... (+{n_invalid - len(sample_rows)} more)"
 
+    setting = model_physics_setting("laimethod", 0)
     str_issue = (
-        f"Physics option 'laimethod=0' requires every '{lai_col}' forcing value "
+        f"Physics option '{setting}' requires every '{lai_col}' forcing value "
         f"to be a non-missing, non-negative observation (>= 0); "
         f"NaN, -999 and other sentinels are not permitted on this path. "
         f"Found {n_invalid} invalid row(s): "
@@ -536,8 +538,9 @@ def check_forcing(
                         lai_source_invalid = False
                         if missing_lai:
                             str_issue = (
-                                "Physics option 'laimethod=0' requires an "
-                                "effective LAI source for every vegetation "
+                                "Physics option "
+                                f"'{model_physics_setting(option_name, option_value)}' "
+                                "requires an effective LAI source for every vegetation "
                                 "class (lai_evetr, lai_dectr, lai_grass), "
                                 "using a per-vegetation column when present "
                                 "and bulk 'lai' otherwise. Missing source(s): "
@@ -637,6 +640,30 @@ def check_forcing(
             return df_forcing
 
 
+def _uses_heat_of_people(state: pd.Series) -> bool:
+    """Return whether the run of one grid uses the heat of human metabolism.
+
+    It does with modelled CO2, with a detailed method, and with any modelled heat
+    under the storage heat scheme EHC. A table that does not say is taken to.
+    """
+    from supy.data_model.core.field_names import bridge_columns  # ruff: ignore[import-outside-top-level]
+
+    columns = bridge_columns("ModelPhysics")
+    codes = []
+    for option in ("emissions", "storage_heat"):
+        found = state.get(columns[option])
+        code = found.iloc[0] if isinstance(found, pd.Series) else found
+        if isinstance(code, bool) or not isinstance(code, (int, float, np.number)):
+            code = np.nan
+        codes.append(float(code))
+    emissions, storage_heat = codes
+    if emissions in {0.0, 7.0}:
+        return False
+    return emissions not in {1.0, 2.0, 3.0} or storage_heat == 5.0 or np.isnan(
+        storage_heat
+    )
+
+
 def check_state(df_state: pd.DataFrame, fix=True) -> List:
     from supy.data_model.core.field_names import bridge_columns  # ruff: ignore[import-outside-top-level]
 
@@ -691,25 +718,18 @@ def check_state(df_state: pd.DataFrame, fix=True) -> List:
             pass
         if val["logic"] == "range":
             for ind in df_var.index:
-                ser_var = df_var.loc[ind].rename(var)
-                if var in ("popprof_24hr", bridge_columns("CO2Params")["profile_human_activity_24hr"]) and (
-                    bridge_columns("ModelPhysics")["emissions"] in col_df_state
-                ):
-                    em_row = df_state[bridge_columns("ModelPhysics")["emissions"]].loc[ind]
-                    em_val = (
-                        em_row.iloc[0] if isinstance(em_row, pd.Series) else em_row
-                    )
-                    if (
-                        isinstance(em_val, (int, float, np.number))
-                        and not isinstance(em_val, bool)
-                        and bool(np.isfinite(em_val))
-                        and float(em_val) == 0.0
-                    ):
-                        # When anthropogenic emissions are disabled (emissionsmethod=0),
-                        # permit NaN and exact -999 inactive sentinels while still
-                        # rejecting +/-inf and any finite value outside [1, 2].
-                        from .util._missing import SUEWS_MISSING  # noqa: PLC0415
+                # A value that the grid does not give is None in the table.
+                ser_var = df_var.loc[ind].rename(var).astype(float)
+                if var in {
+                    "popprof_24hr",
+                    bridge_columns("CO2Params")["profile_human_activity_24hr"],
+                }:
+                    # A run without the heat of human metabolism may leave these
+                    # profiles out (NaN, or -999 in an older table). A number
+                    # outside [1, 2], +/-inf included, is refused in every run.
+                    from .util._missing import SUEWS_MISSING  # noqa: PLC0415
 
+                    if not _uses_heat_of_people(df_state.loc[ind]):
                         ser_var = ser_var.loc[
                             ser_var.notna() & (ser_var != SUEWS_MISSING)
                         ]

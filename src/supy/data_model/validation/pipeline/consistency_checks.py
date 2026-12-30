@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
-import logging
 import numbers
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
+from ...._env import _mute_supy_logs
 from ...core.field_errors import SELECTOR_ERRORS
 from ...core.field_names import folded_leaves
 from ...core.model import REQUIRED_PHYSICS_OPTIONS, REQUIRED_STEBBS_SWITCHES
@@ -40,7 +40,7 @@ from .document import (
     unwrap_entry,
 )
 from .refused_fields import missing_values_behind
-from .report_schema import SEVERITY_ERROR, SEVERITY_INFO, SEVERITY_WARNING, Issue
+from .report_schema import SEVERITY_ERROR, SEVERITY_INFO, Issue
 
 # Use unified report title for all validation phases
 REPORT_TITLE = "SUEWS Validation Report"
@@ -477,20 +477,18 @@ def _collect_land_cover_sum_issues(
     config: Any,
     gridid_map: Mapping[int, Any],
 ) -> list[Issue]:
-    """Validate per-site land-cover fraction sums using the shared three-band kernel.
+    """Validate per-site land-cover fraction sums using the shared kernel.
 
     Raw ``SUEWSConfig`` loading intentionally admits off-sum ``sfr`` values so
-    callers can inspect or normalise configurations before engine handoff.
-    Phase C enforces the shared kernel here so C-only CLI/API validation and
-    Phase C ``--dry-run`` reject ``|sum(sfr) - 1.0| > 1e-4`` consistently with
-    Phase B and ``SUEWSConfig.validate_for_engine()``.
+    callers can inspect or repair configurations before engine handoff. The
+    check here refuses them as ``SUEWSConfig.validate_for_engine()`` does.
     """
     issues: list[Issue] = []
     sites = getattr(config, "sites", None) or ()
     for site_idx, site in enumerate(sites):
         props = getattr(site, "properties", None)
         land_cover = getattr(props, "land_cover", None) if props is not None else None
-        if land_cover is None:
+        if land_cover is None or config._lacks_a_land_cover_fraction(land_cover):
             continue
         fractions = config._extract_land_cover_fractions(land_cover)
         sum_check = check_land_cover_fraction_sum(fractions)
@@ -501,11 +499,10 @@ def _collect_land_cover_sum_issues(
         # ``Issue`` places it under ``sites[site_idx]`` as the catalogue route
         # does, so the two reports of one fault share a key (gh#2871).
         yaml_path = sum_check.violation.finding_path
-        severity = SEVERITY_ERROR if sum_check.band == "error" else SEVERITY_WARNING
         issues.append(
             Issue(
                 phase="C",
-                severity=severity,
+                severity=SEVERITY_ERROR,
                 code=sum_check.violation.code,
                 message=sum_check.violation.message,
                 yaml_path=yaml_path,
@@ -513,7 +510,7 @@ def _collect_land_cover_sum_issues(
                 site_index=site_idx,
                 site_gridid=site_gridid,
                 suggested_value=sum_check.violation.suggested_value,
-                verdict="needs_input" if severity == SEVERITY_ERROR else "notice",
+                verdict="needs_input",
                 rule_id="land_cover_sum_kernel",
             )
         )
@@ -603,10 +600,6 @@ def validate_phase_c(
         )
 
     gridid_map = site_gridid_map(loaded)
-    supy_logger = logging.getLogger("SuPy")
-    original_level = supy_logger.level
-    supy_logger.setLevel(logging.CRITICAL)
-
     prepared: dict[str, Any] | None = None
     had_signature = "schema_version" in loaded
     model_input = loaded
@@ -615,10 +608,11 @@ def validate_phase_c(
         # input is copied, so the published document stays without the key.
         model_input = {**loaded, "_source_schema_version": source_label}
     try:
-        prepared, had_signature = SUEWSConfig._prepare_raw_input(
-            model_input, yaml_path=yaml_path, _entry_prepared=True
-        )
-        config = SUEWSConfig._validate_raw_mapping(prepared)
+        with _mute_supy_logs():
+            prepared, had_signature = SUEWSConfig._prepare_raw_input(
+                model_input, yaml_path=yaml_path, _entry_prepared=True
+            )
+            config = SUEWSConfig._validate_raw_mapping(prepared)
     except ValidationError as exc:
         from ...core.field_errors import (
             InvalidFieldValue,
@@ -790,12 +784,12 @@ def validate_phase_c(
                 )
             )
         reported = {(issue.yaml_path, issue.rule_id) for issue in issues}
-        for issue in missing_values_behind(
-            model_input,
-            exc,
-            missing_paths,
-            yaml_path=yaml_path,
-        ):
+        # A refused field can require a second model build on a copy.
+        with _mute_supy_logs():
+            behind = missing_values_behind(
+                model_input, exc, missing_paths, yaml_path=yaml_path
+            )
+        for issue in behind:
             if (issue.yaml_path, issue.rule_id) not in reported:
                 issue.site_gridid = gridid_map.get(issue.site_index)
                 issues.append(issue)
@@ -939,8 +933,6 @@ def validate_phase_c(
                 ),
             ],
         )
-    finally:
-        supy_logger.setLevel(original_level)
 
     critical_physics_issues = collect_critical_physics_issues(loaded)
     issues.extend(critical_physics_issues)

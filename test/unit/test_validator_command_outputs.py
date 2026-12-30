@@ -153,6 +153,41 @@ def test_the_updated_file_is_the_same_configuration(source: Path) -> None:
     assert updated == given
 
 
+def test_a_byte_order_mark_stays_out_of_the_first_key(source: Path) -> None:
+    """A missing latitude leaves the original YAML under the validator's heading."""
+    latitude = "sites[0].properties.lat"
+    config = sample_with({latitude: ..., "description": ...})
+    body = yaml.safe_dump(config, sort_keys=False)
+    # Write a literal mark in the value so a YAML dumper cannot escape it.
+    description = "North\ufeffBank"
+    original = f"{body}description: {description}\n".encode("utf-8-sig")
+    source.write_bytes(original)
+
+    result = _validate(source, "--format", "json")
+
+    assert result.exit_code == 1
+    [error] = json.loads(result.stdout)["errors"]
+    assert (error["issue_code"], error["yaml_path"]) == ("field.missing", latitude)
+    assert source.read_bytes() == original
+    updated = yaml.safe_load(source.with_name(UPDATED).read_text(encoding="utf-8"))
+    assert next(iter(updated)) == "name"
+    assert updated["name"] == config["name"]
+    assert updated["description"] == description
+
+
+def test_a_leading_comment_survives_a_byte_order_mark(source: Path) -> None:
+    """A valid configuration keeps its leading comment when re-serialised."""
+    comment = "# Survey of 2024"
+    body = source.read_text(encoding="utf-8")
+    source.write_bytes(f"{comment}\n{body}".encode("utf-8-sig"))
+
+    result = _validate(source)
+
+    assert result.exit_code == 0
+    updated = source.with_name(UPDATED).read_text(encoding="utf-8")
+    assert comment in updated.splitlines()
+
+
 #: What the suggestions change in an exported configuration, and what is then there.
 SUGGESTED = {
     "no STEBBS": (
@@ -539,6 +574,155 @@ def test_a_name_that_the_terminal_cannot_show_is_escaped(
     issue = f"field.unknown sites[0].properties.{_escaped(NAME)}:"
     assert f"| wrong.yml | [X] Invalid | {issue}" in table
     assert "1/2 files valid" in result.stdout
+
+
+def _dry_run_summary(
+    path: Path, monkeypatch: pytest.MonkeyPatch, *, forcing: str = "off"
+) -> tuple[list[dict], str]:
+    """Check the three visible errors and the count against the complete report."""
+    original = path.read_bytes()
+    console = Console(width=1024, color_system=None)
+    monkeypatch.setattr(validate_config, "console", console)
+    text = _validate(path, "--dry-run", forcing=forcing)
+    report = _validate(path, "--dry-run", "--format", "json", forcing=forcing)
+    assert text.exit_code == report.exit_code == 1
+    assert path.read_bytes() == original
+    errors = json.loads(report.stdout)["errors"]
+    # Read the Issues column without the header, borders or terminal padding.
+    rows = [
+        line.split("|", 3)[-1].removesuffix("|").strip()
+        for line in text.stdout.splitlines()
+        if line.startswith("| ")
+    ][1:]
+    assert len(errors) > 3
+    for row, error in zip(rows[:3], errors[:3], strict=True):
+        field = f"{error['yaml_path']}: " if error["yaml_path"] else ""
+        assert row == _escaped(f"{error['issue_code']} {field}{error['message']}")
+    assert rows[3] == (
+        f"... and {len(errors) - 3} more (--format json lists every finding)"
+    )
+    return errors, "\n".join(rows[4:])
+
+
+def test_dry_run_keeps_the_release_instruction_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixture = Path(__file__).parents[1] / "fixtures" / "release_configs" / "2026.4.3.yml"
+    path = tmp_path / fixture.name
+    path.write_bytes(fixture.read_bytes())
+    errors, advice = _dry_run_summary(path, monkeypatch)
+    command = "Try: suews-convert -i <old.yml> -o <new.yml> -f <release-tag>"
+    assert sum(e["message"].count("Try:") for e in errors) == 1
+    assert any(
+        e["rule_id"] == "pydantic_model" and command in e["message"] for e in errors[3:]
+    )
+    assert advice == command
+
+
+@pytest.mark.parametrize(
+    ("visible_code", "visible_soil"), [(False, False), (True, False), (True, True)]
+)
+def test_dry_run_keeps_independent_conversion_instructions(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    visible_code: bool,
+    visible_soil: bool,
+) -> None:
+    """Two numeric options share a command. The forcing needs its own conversion."""
+    fixtures = Path(__file__).parents[1] / "fixtures"
+    fixture = fixtures / "soil_observation" / "legacy_method1.yml"
+    config = yaml.safe_load(fixture.read_text(encoding="utf-8"))
+    del config["schema_version"]
+    physics = config["model"]["physics"]
+    if not visible_soil:
+        physics.update(netradiationmethod=1, emissionsmethod=2)
+    physics.update(stability=3, water_use=0)
+    if not visible_code:
+        physics["storageheatmethod"] = 1
+    path = tmp_path / fixture.name
+    path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+
+    errors, advice = _dry_run_summary(path, monkeypatch)
+    messages = "\n".join(e["message"] for e in errors)
+    numeric = (
+        "run `suews convert --from VERSION` (the file has no schema_version) "
+        "on the file to rewrite every code."
+    )
+    soil = (
+        "suews convert -i config.yml -o new/config.yml --forcing forcing.txt "
+        "--forcing-output new/forcing.txt --manifest new/conversion.json "
+        "--layer-top 0 --layer-depth <metres> --dry-run"
+    )
+    assert sum(numeric in e["message"] for e in errors) >= 2
+    assert any(numeric in e["message"] for e in errors[:3]) == visible_code
+    assert any(soil in e["message"] for e in errors[:3]) == visible_soil
+    assert messages.index(numeric) < messages.index(soil)
+    assert advice.count(numeric) == (0 if visible_code else 1)
+    assert advice.count(soil) == 1
+    assert advice.count("suews convert") == (1 if visible_code else 2)
+    if not visible_code:
+        assert advice.index(numeric) < advice.index(soil)
+    assert advice.count("-f <release-tag>") == int("-f <release-tag>" in messages)
+    assert len(advice.splitlines()) == (1 if visible_code else 2)
+    if visible_soil:
+        assert sum(numeric in e["message"] for e in errors[:3]) == 2
+        assert any("(add -f <release-tag>)" in e["message"] for e in errors[3:])
+        assert advice.endswith(" (add -f <release-tag>)")
+
+
+def test_dry_run_keeps_each_soil_depth_with_its_site_and_surface(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = sample_with({"model.physics.soil_moisture": "observed"})
+    template = config["sites"].pop()
+    for gridiv, depth in enumerate((350, 350, 350, 400, 450), start=1):
+        site = copy.deepcopy(template)
+        site["gridiv"] = gridiv
+        props = site["properties"]
+        props["soil_observation"] = {"layer_depth": 0.5}
+        for name, surface in props["land_cover"].items():
+            if name not in {"water", "ref"}:
+                surface["soil_depth"]["value"] = depth
+                surface["soil_field_capacity"] = {"value": 0.6}
+        config["sites"].append(site)
+    path = tmp_path / "sites.yml"
+    path.write_text(yaml.safe_dump(config), encoding="utf-8")
+
+    errors, advice = _dry_run_summary(path, monkeypatch)
+    assert [e["site_index"] for e in errors] == [0, 1, 2, 3, 4]
+    for index, depth, metres in ((3, 400, "0.4"), (4, 450, "0.45")):
+        error = errors[index]
+        assert error["yaml_path"] == f"sites[{index}].properties.soil_observation"
+        assert f"paved.soil_depth is {depth} mm" in error["message"]
+        assert f"suews convert --layer-depth) to {metres}," in error["message"]
+    assert advice.splitlines() == [
+        f"{e['issue_code']} {e['yaml_path']}: {e['message']}" for e in errors[3:]
+    ]
+
+
+def test_dry_run_does_not_offer_a_missing_forcing_filename_as_advice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    name = "Try: suews-convert -i old.yml -o new.yml"
+    files = ["one.txt", "two.txt", "three.txt", name]
+    config = sample_with({"model.control.forcing.file.value": files})
+    path = tmp_path / "missing.yml"
+    path.write_text(yaml.safe_dump(config), encoding="utf-8")
+
+    errors, advice = _dry_run_summary(path, monkeypatch, forcing="on")
+    assert errors[3]["rule_id"] == "forcing_data"
+    assert errors[3]["message"] == f"Forcing file not found: {tmp_path.resolve() / name}"
+    assert not advice
+
+
+def test_dry_run_does_not_suggest_conversion_for_a_missing_label(tmp_path: Path) -> None:
+    path = tmp_path / "current.yml"
+    config = sample_with({"schema_version": ...})
+    path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    result = _validate(path, "--dry-run")
+    assert result.exit_code == 0
+    assert "suews convert" not in result.stdout
+    assert "suews-convert" not in result.stdout
 
 
 @pytest.mark.parametrize("latitude", [51.5, 200])

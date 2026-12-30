@@ -72,6 +72,7 @@ from .applicability import (
     thaw_for_source_view,
 )
 from .closest_release import read_as_closest_release
+from .deciding_rules import rules_decide
 from .core.yaml_helpers import (
     _is_stebbs_nested_block,
     _legacy_stebbs_master_value,
@@ -2905,10 +2906,13 @@ class ValidationEngine:
         conversion_issues = list(entry.notice)
         load_error = refusal if entry.document is None else None
         clashes = entry.clashes
-        if want_document and source_label is not None and entry_text:
-            entry_text[0] = render(
-                phase_a._dump_yaml_text, raw_data, source_text=entry_text[0]
-            )
+        if want_document and entry_text:
+            # A header would move the byte order mark into the first key.
+            entry_text[0] = entry_text[0].removeprefix("\ufeff")
+            if source_label is not None:
+                entry_text[0] = render(
+                    phase_a._dump_yaml_text, raw_data, source_text=entry_text[0]
+                )
         refused_document = (
             PublishedDocument(entry_text[0], (first_phase,))
             if want_document and clashes and entry_text and document_error is None
@@ -3332,6 +3336,7 @@ class _RunContext:
         )
 
 
+@phase_a._share_forcing_frames()
 def validate(
     source: str | Path | Mapping[str, Any] | SUEWSConfig,
     options: ValidationOptions = ValidationOptions(),
@@ -3349,9 +3354,10 @@ def validate(
     Raises
     ------
     ValueError
-        If an option is not one of its accepted values, ``render_document``
-        or ``structural_schema`` is set for a source that is not a file
-        path, or both are set.
+        If an option or the environment variable ``SUEWS_VALIDATOR`` is not
+        one of its accepted values, ``render_document`` or
+        ``structural_schema`` is set for a source that is not a file path, or
+        both are set.
     TypeError
         If *source* is of an unsupported type, or ``structural_schema`` is
         neither a mapping nor a version string.
@@ -3362,6 +3368,7 @@ def validate(
     forcing_norm = _normalise_forcing_arg(options.forcing)
     fixes_norm = _normalise_science_fixes_arg(options.science_fixes)
     accept = _normalise_accept_arg(options.accept, fixes_norm)
+    rules_decide()  # Refuses a setting that is no choice, as for an argument.
     is_path = isinstance(source, (str, Path))
     if not is_path and not isinstance(
         source, (Mapping, SUEWSConfig)
@@ -3628,9 +3635,10 @@ def validate_config(
     Raises
     ------
     ValueError
-        If an option is not one of its accepted values, *accept* is given
-        with another *science_fixes* than ``"suggest"``, or *write_outputs*
-        is set for a source that is not a file path.
+        If an option or the environment variable ``SUEWS_VALIDATOR`` is not
+        one of its accepted values, *accept* is given with another
+        *science_fixes* than ``"suggest"``, or *write_outputs* is set for a
+        source that is not a file path.
     TypeError
         If *source* is of an unsupported type.
     Exception

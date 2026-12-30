@@ -150,16 +150,6 @@
         "src/suews_bridge/tests/capi_field_observer.rs"
       ]
     },
-    "gddfull": {
-      "native_receiver": "retired_required_when_active_zero_when_inactive",
-      "native_member": "SuewsSite.lc_{evetr,dectr,grass}.lai.gdd_full",
-      "observed_by": [
-        "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
-        "src/suews_bridge/tests/yaml_jacobian.rs",
-        "src/suews_bridge/tests/capi_field_observer.rs",
-        "test/e2e/test_engine_bioco2_ohm_lai_guards.py"
-      ]
-    },
     "k_roof": {
       "native_receiver": "retired_ehc_empty_when_nlayer0_zero_when_allocated",
       "native_member": "SuewsSite.ehc.k_roof",
@@ -245,16 +235,6 @@
         "src/suews_bridge/tests/capi_field_observer.rs",
         "test/native/test_soil_params_required.py",
         "test/native/test_zero_soil_depth_rejected.py"
-      ]
-    },
-    "sddfull": {
-      "native_receiver": "retired_required_when_active_zero_when_inactive",
-      "native_member": "SuewsSite.lc_{evetr,dectr,grass}.lai.sdd_full",
-      "observed_by": [
-        "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
-        "src/suews_bridge/tests/yaml_jacobian.rs",
-        "src/suews_bridge/tests/capi_field_observer.rs",
-        "test/e2e/test_engine_bioco2_ohm_lai_guards.py"
       ]
     },
     "snowdensmax": {

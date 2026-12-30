@@ -533,11 +533,6 @@ def resample_forcing_met(
     data_met_raw = data_met_raw.copy()
     data_met_raw = to_nan(data_met_raw)
     data_met_raw.loc[:, wuh_columns] = data_wuh_raw
-    # this line is kept for occasional debugging:
-    if logger_supy.level < 20:
-        p_data_met_raw = "data_met_raw.pkl"
-        data_met_raw.to_pickle(p_data_met_raw)
-        logger_supy.debug(f"{p_data_met_raw} has been generated!")
 
     # Check if interpolation is needed
     # When tstep_in equals tstep_mod, no interpolation is required
@@ -1152,6 +1147,21 @@ def _convert_forcing_units(
     return df_result
 
 
+def _scale_forcing_to_runtime(
+    canonical: pd.DataFrame, source: pd.DataFrame, header_groups: dict[str, list[str]]
+) -> None:
+    """Scale canonical columns in place, preserving markers in the original file."""
+    for variable in FORCING_REGISTRY.runtime_scaled_variables:
+        # Check before unit conversion because -9990 hPa also gives -999 kPa.
+        original = _coalesce_case_variant_columns(
+            source, header_groups[variable.name.lower()]
+        )
+        scaled = variable.to_runtime_unit(canonical[variable.name])
+        canonical[variable.name] = scaled.mask(
+            original.eq(FORCING_OPTIONAL_FILL), FORCING_OPTIONAL_FILL
+        )
+
+
 def _apply_named_column_matching(
     df_forcing_met: pd.DataFrame, *, units: Optional[Mapping[str, str]] = None
 ) -> pd.DataFrame:
@@ -1169,7 +1179,8 @@ def _apply_named_column_matching(
 
     from .util._forcing import LEGACY_PLACEHOLDER_ATTR, accept_legacy_soil_placeholder
 
-    df_forcing_met = _convert_forcing_units(df_forcing_met, units)
+    df_source = df_forcing_met
+    df_forcing_met = _convert_forcing_units(df_source, units)
     df_forcing_met = accept_legacy_soil_placeholder(df_forcing_met)
     legacy_placeholder = bool(df_forcing_met.attrs.get(LEGACY_PLACEHOLDER_ATTR))
 
@@ -1231,13 +1242,14 @@ def _apply_named_column_matching(
             )
 
     # 4) Assemble the canonical 24-column DataFrame; fill missing optionals.
-    n_rows = len(df_forcing_met)
     out_cols: dict[str, np.ndarray] = {}
     for canon in ORDERED_CANONICAL_FORCING_COLUMNS:
         if canon in canonical_present:
             out_cols[canon] = canonical_present[canon].to_numpy()
         else:
-            out_cols[canon] = np.full(n_rows, FORCING_OPTIONAL_FILL, dtype=np.float64)
+            out_cols[canon] = np.full(
+                len(df_forcing_met), FORCING_OPTIONAL_FILL, dtype=np.float64
+            )
     df_canonical = pd.DataFrame(out_cols, index=df_forcing_met.index)
 
     # 5) Append per-landcover extras (preserved as float).
@@ -1246,12 +1258,7 @@ def _apply_named_column_matching(
 
     # 6) Existing post-processing.
     _validate_wuh_values(df_canonical)
-    # File units -> in-memory units (pressure: kPa -> hPa), as declared by the
-    # forcing registry rather than repeated here (gh#1547).
-    for variable in FORCING_REGISTRY.runtime_scaled_variables:
-        df_canonical[variable.name] = variable.to_runtime_unit(
-            df_canonical[variable.name]
-        )
+    _scale_forcing_to_runtime(df_canonical, df_source, header_groups)
     df_canonical["isec"] = 0
     complete_dt_columns = list(BASELINE_DATETIME_FORCING_COLUMNS) + ["isec"]
     _validate_integer_timestamp_columns(df_canonical, complete_dt_columns)
@@ -2229,11 +2236,11 @@ def add_veg_init_df(df_init):
     veg_sfr_sum = veg_sfr.sum(axis=1)
     has_veg = veg_sfr_sum > 0
     # gdd_0:
-    x_gddfull = df_init[bridge_columns("LAIParams")["gdd_full"]].T.reset_index(drop=True).T
+    x_gddfull = df_init["gddfull"].T.reset_index(drop=True).T
     gdd_0 = (veg_sfr * x_gddfull).sum(axis=1) / veg_sfr_sum
     df_init[("gdd_0", "0")] = gdd_0.where(has_veg, 0.0)
     # sdd_0:
-    x_sddfull = df_init[bridge_columns("LAIParams")["sdd_full"]].T.reset_index(drop=True).T
+    x_sddfull = df_init["sddfull"].T.reset_index(drop=True).T
     sdd_0 = (veg_sfr * x_sddfull).sum(axis=1) / veg_sfr_sum
     df_init[("sdd_0", "0")] = sdd_0.where(has_veg, 0.0)
     # const

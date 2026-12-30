@@ -40,10 +40,10 @@ def _value(x):
     return x
 
 
-def test_defaults_are_zero_thresholds():
+def test_thresholds_have_no_default():
     lai = LAIParams()
-    assert _value(lai.gdd_base) == 0.0
-    assert _value(lai.sdd_base) == 0.0
+    assert lai.gdd_base is None
+    assert lai.sdd_base is None
 
 
 @pytest.mark.parametrize(

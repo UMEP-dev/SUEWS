@@ -474,7 +474,7 @@ def test_python_simulation_rejects_invalid_observed_qf_for_emissions_zero(
         )
     msg = str(exc.value)
     assert "forcing column 'qf'" in msg, f"{case}: {msg}"
-    assert "emissions=0" in msg, f"{case}: {msg}"
+    assert "emissions: observed" in msg, f"{case}: {msg}"
 
 
 @pytest.mark.e2e

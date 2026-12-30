@@ -1,5 +1,8 @@
 """Test schema versioning functionality for YAML configs."""
 
+import json
+
+import jsonschema
 import pytest
 import yaml
 import tempfile
@@ -854,6 +857,34 @@ def test_ambiguity_names_the_convert_command(tmp_path):
     retry = runner.invoke(cli, ["schema", "migrate", "-f", "2025.10.15", "--dry-run", str(source)])
     assert retry.exit_code == 0, retry.output
     assert not source.with_suffix(".migrated.yml").exists()
+
+
+def test_exported_schema_validates_sample_and_preserves_metadata(
+    cli_runner: CliRunner, tmp_path: Path, sample_yaml_path: Path
+) -> None:
+    """Export a usable JSON Schema and retain metadata for older schemas too."""
+    output = tmp_path / "schema.json"
+    result = cli_runner.invoke(cli, ["schema", "export", "-o", str(output)])
+    assert result.exit_code == 0, result.output
+    exported = json.loads(output.read_text(encoding="utf-8"))
+    sample = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+
+    jsonschema.validate(sample, exported)
+    sample["model"]["control"]["tstep"] = "abc"
+    with pytest.raises(jsonschema.ValidationError) as caught:
+        jsonschema.validate(sample, exported)
+    assert list(caught.value.path) == ["model", "control", "tstep"]
+
+    older_version = "2026.5"
+    internal = generate_json_schema(older_version, include_internal=True)
+    jsonschema.Draft202012Validator.check_schema(internal)
+    for schema, version in (
+        (exported, CURRENT_SCHEMA_VERSION),
+        (internal, older_version),
+    ):
+        metadata = json.loads(schema["$comment"])
+        assert metadata.keys() == {"generator", "suews_version", "schema_version"}
+        assert metadata["schema_version"] == schema["version"] == version
 
 
 def test_dev29_minimal_example_validates_with_suews_config():

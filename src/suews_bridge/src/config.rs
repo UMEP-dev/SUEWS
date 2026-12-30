@@ -4,8 +4,8 @@ use crate::ffi;
 use crate::option_codes::{EhcStabilityControl, EhcSurfaceCoupling};
 use std::collections::BTreeMap;
 
-pub const SUEWS_CONFIG_FLAT_LEN: usize = 29;
-pub const SUEWS_CONFIG_SCHEMA_VERSION: u32 = 5;
+pub const SUEWS_CONFIG_FLAT_LEN: usize = 28;
+pub const SUEWS_CONFIG_SCHEMA_VERSION: u32 = 6;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SuewsConfig {
@@ -23,7 +23,6 @@ pub struct SuewsConfig {
     pub snow_use: i32,
     pub use_sw_direct_albedo: bool,
     pub ohm_inc_qf: i32,
-    pub diag_qs: i32,
     pub evap_method: i32,
     pub lai_method: i32,
     pub rsl_level: i32,
@@ -57,7 +56,6 @@ impl Default for SuewsConfig {
             snow_use: 0,
             use_sw_direct_albedo: false,
             ohm_inc_qf: 0,
-            diag_qs: 0,
             evap_method: 0,
             lai_method: 0,
             rsl_level: 0,
@@ -96,16 +94,16 @@ fn decode_int(value: f64) -> Result<i32, BridgeError> {
 impl SuewsConfig {
     pub fn from_flat(flat: &[f64]) -> Result<Self, BridgeError> {
         validate_flat_len(flat, SUEWS_CONFIG_FLAT_LEN)?;
-        if flat[26..28].iter().any(|v| !v.is_finite() || *v < 0.0) {
+        if flat[25..27].iter().any(|v| !v.is_finite() || *v < 0.0) {
             return Err(BridgeError::BadState);
         }
-        let ehc_surface_coupling = flat[24];
+        let ehc_surface_coupling = flat[23];
         if ehc_surface_coupling != f64::from(EhcSurfaceCoupling::Explicit.as_i32())
             && ehc_surface_coupling != f64::from(EhcSurfaceCoupling::Implicit.as_i32())
         {
             return Err(BridgeError::BadState);
         }
-        let control_ehc_stability = decode_int(flat[28])?;
+        let control_ehc_stability = decode_int(flat[27])?;
         if EhcStabilityControl::try_from(control_ehc_stability).is_err() {
             return Err(BridgeError::BadState);
         }
@@ -125,20 +123,19 @@ impl SuewsConfig {
             snow_use: decode_int(flat[11])?,
             use_sw_direct_albedo: flat[12] >= 0.5,
             ohm_inc_qf: decode_int(flat[13])?,
-            diag_qs: decode_int(flat[14])?,
-            evap_method: decode_int(flat[15])?,
-            lai_method: decode_int(flat[16])?,
-            rsl_level: decode_int(flat[17])?,
-            stebbs_method: decode_int(flat[18])?,
-            rc_method: decode_int(flat[19])?,
-            setpoint_method: decode_int(flat[20])?,
-            flag_test: flat[21] >= 0.5,
-            kdown_split_method: decode_int(flat[22])?,
-            forcing_timestamp_reference: decode_int(flat[23])?,
-            ehc_surface_coupling: decode_int(flat[24])?,
-            control_ehc_initial_profile: flat[25] >= 0.5,
-            resistance_ehc_indoor_roof: flat[26],
-            resistance_ehc_indoor_wall: flat[27],
+            evap_method: decode_int(flat[14])?,
+            lai_method: decode_int(flat[15])?,
+            rsl_level: decode_int(flat[16])?,
+            stebbs_method: decode_int(flat[17])?,
+            rc_method: decode_int(flat[18])?,
+            setpoint_method: decode_int(flat[19])?,
+            flag_test: flat[20] >= 0.5,
+            kdown_split_method: decode_int(flat[21])?,
+            forcing_timestamp_reference: decode_int(flat[22])?,
+            ehc_surface_coupling: decode_int(flat[23])?,
+            control_ehc_initial_profile: flat[24] >= 0.5,
+            resistance_ehc_indoor_roof: flat[25],
+            resistance_ehc_indoor_wall: flat[26],
             control_ehc_stability,
         })
     }
@@ -159,7 +156,6 @@ impl SuewsConfig {
             self.snow_use as f64,
             if self.use_sw_direct_albedo { 1.0 } else { 0.0 },
             self.ohm_inc_qf as f64,
-            self.diag_qs as f64,
             self.evap_method as f64,
             self.lai_method as f64,
             self.rsl_level as f64,
@@ -232,7 +228,6 @@ pub fn suews_config_field_names() -> Vec<String> {
         "snow_use".to_string(),
         "use_sw_direct_albedo".to_string(),
         "ohm_inc_qf".to_string(),
-        "diag_qs".to_string(),
         "evap_method".to_string(),
         "lai_method".to_string(),
         "rsl_level".to_string(),
@@ -327,7 +322,7 @@ mod tests {
             -999.0, -1.0, 2.0, 0.5, 1.5, 1.0000000001, f64::NAN, f64::INFINITY,
         ] {
             let mut flat = SuewsConfig::default().to_flat();
-            flat[24] = value;
+            flat[23] = value;
             assert_eq!(
                 SuewsConfig::from_flat(&flat).unwrap_err(),
                 BridgeError::BadState
@@ -335,7 +330,7 @@ mod tests {
         }
         for value in [0, 1] {
             let mut flat = SuewsConfig::default().to_flat();
-            flat[24] = value as f64;
+            flat[23] = value as f64;
             assert_eq!(
                 SuewsConfig::from_flat(&flat).unwrap().ehc_surface_coupling,
                 value
@@ -347,7 +342,7 @@ mod tests {
     fn stability_control_rejects_invalid_flat_values() {
         for value in [-999.0, -1.0, 3.0, 1.5, f64::NAN, f64::INFINITY] {
             let mut flat = SuewsConfig::default().to_flat();
-            flat[28] = value;
+            flat[27] = value;
             assert_eq!(
                 SuewsConfig::from_flat(&flat).unwrap_err(),
                 BridgeError::BadState
@@ -355,7 +350,7 @@ mod tests {
         }
         for value in [0, 1, 2] {
             let mut flat = SuewsConfig::default().to_flat();
-            flat[28] = value as f64;
+            flat[27] = value as f64;
             assert_eq!(
                 SuewsConfig::from_flat(&flat).unwrap().control_ehc_stability,
                 value
@@ -365,7 +360,7 @@ mod tests {
 
     #[test]
     fn indoor_resistance_rejects_invalid_flat_values() {
-        for index in [26, 27] {
+        for index in [25, 26] {
             for value in [-1.0, -999.0, f64::NAN, f64::INFINITY] {
                 let mut flat = SuewsConfig::default().to_flat();
                 flat[index] = value;
@@ -380,7 +375,7 @@ mod tests {
         // An invalid layer count is a sentinel immediately after the buffer
         // checks: a full config reaches BAD_STATE, a short one must not.
         // All backing buffers are valid; the early guard reads none of them.
-        for config_len in 25..=SUEWS_CONFIG_FLAT_LEN {
+        for config_len in 24..=SUEWS_CONFIG_FLAT_LEN {
             let timer = [0.0; crate::timer::SUEWS_TIMER_FLAT_LEN];
             let config = SuewsConfig::default().to_flat();
             let scalars = [0.0; crate::sim::SUEWS_CAPI_SITE_SCALARS_LEN];

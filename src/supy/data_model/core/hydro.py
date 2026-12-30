@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import ClassVar, Optional
 
 import numpy as np
 import pandas as pd
@@ -504,20 +504,23 @@ DRAINAGE_COEFFICIENT_REQUIREMENT = (
 )
 
 
-class StorageDrainParams(DataModelBase):
-    """Parameters for surface water storage drainage."""
+class BaseStorageParams(DataModelBase):
+    """Water storage of a surface, the part that every surface carries."""
 
-    model_config = ConfigDict(title="Drainage Parameters")
+    model_config = ConfigDict(title="Surface Water Storage")
 
-    store_min: FlexibleRefValue(float) = Field(
-        ge=0,
-        default=0.0,
-        description=(
-            "Minimum storage capacity, kept for compatibility with the legacy "
-            "tables. The model does not read it."
-        ),
-        json_schema_extra={"unit": "kg m-2", "display_name": "Minimum Storage"},
+    #: The rows of the state table's storage block, in the kernel's order. A
+    #: name that the class does not carry is a value the model does not use for
+    #: that surface: its row is written as 0 and not read back (gh#3556).
+    _DF_STATE_ROWS: ClassVar[tuple[str, ...]] = (
+        "store_min",
+        "drain_eq",
+        "drain_coef_1",
+        "drain_coef_2",
+        "store_max",
+        "store_cap",
     )
+
     store_max: Optional[FlexibleRefValue(float)] = Field(
         ge=0,
         default=None,
@@ -548,6 +551,151 @@ class StorageDrainParams(DataModelBase):
             "display_name": "Storage Capacity",
         },
     )
+    ref: Optional[Reference] = None
+
+    def is_placeholder(self) -> bool:
+        """Return whether the block provides no physical input beyond factory defaults."""
+        for name, field in type(self).model_fields.items():
+            if name == "ref":
+                continue
+            value = getattr(self, name)
+            if isinstance(value, RefValue):
+                value = value.value
+            if value is not None and (
+                name in self.model_fields_set or value != field.default
+            ):
+                return False
+        return True
+
+    def _current_store_cap(self):
+        """Resolve the capacity from the current inputs without changing them."""
+        capacity = self.store_cap
+        if (capacity.value if isinstance(capacity, RefValue) else capacity) is None:
+            maximum = self.store_max
+            value = maximum.value if isinstance(maximum, RefValue) else maximum
+            if value is not None:
+                return RefValue(value)
+        return capacity
+
+    @model_serializer(mode="wrap")
+    def _dump_storage(self, handler, info):
+        if not isinstance(self, BaseStorageParams):
+            # Pydantic hands over whatever was assigned to the field, null too.
+            # The check of the field refuses it, once it has been written out.
+            return handler(self)
+        if self.is_placeholder():
+            # Preserve supplied metadata and nulls without emitting factory values.
+            supplied = {
+                k: v for k, v in handler(self).items() if k in self.model_fields_set
+            }
+            if info.round_trip:
+                # Dropping the value key leaves a wrapped null unreadable as a RefValue.
+                for name, leaf in supplied.items():
+                    if name != "ref" and isinstance(leaf, dict):
+                        leaf.setdefault("value", None)
+            return supplied
+        # Saved YAML and partial updates must preserve the original input.
+        # A resolved engine dump needs the capacity even when it was omitted.
+        if info.round_trip or info.exclude_unset:
+            return handler(self)
+        capacity = self._current_store_cap()
+        if capacity is self.store_cap:
+            return handler(self)
+        return handler(self.model_copy(update={"store_cap": capacity}))
+
+    def _to_df_state_cols(self, grid_id: int, surf_idx: int) -> dict:
+        drain_col = bridge_columns("SurfaceProperties").get(
+            "storage_drain_params", "storage_drain_params"
+        )
+        # An all-missing block is a partial-configuration marker, not an
+        # implicit equation/zero coefficient. Retain it across DF round-trips.
+        if self.is_placeholder():
+            return {
+                (drain_col, f"({i}, {surf_idx})"): float("nan")
+                for i in range(len(self._DF_STATE_ROWS))
+            }
+        cols = {}
+        for i, var in enumerate(self._DF_STATE_ROWS):
+            if var not in type(self).model_fields:
+                # The model reads no such value for this surface.
+                cols[(drain_col, f"({i}, {surf_idx})")] = 0.0
+                continue
+            if var == "store_cap":
+                field_val = self._current_store_cap()
+            else:
+                field_val = getattr(self, var)
+            if field_val is not None:
+                val = field_val.value if isinstance(field_val, RefValue) else field_val
+            else:
+                # Missing coefficients must not become executable zeros.
+                val = float("nan") if var in ("drain_coef_1", "drain_coef_2") else 0.0
+            cols[(drain_col, f"({i}, {surf_idx})")] = (
+                float("nan") if val is None else float(val)
+            )
+        return cols
+
+    def to_df_state(self, grid_id: int, surf_idx: int) -> pd.DataFrame:
+        """Convert storage and drain parameters to DataFrame state format.
+
+        Args:
+            grid_id: Grid ID for the DataFrame index
+            surf_idx: Surface index (0=paved, 1=bldgs, 2=dectr, 3=evetr, 4=grass, 5=bsoil, 6=water)
+
+        Returns:
+            pd.DataFrame: DataFrame containing storage and drain parameters with MultiIndex columns
+        """
+        cols = self._to_df_state_cols(grid_id, surf_idx)
+        columns = pd.MultiIndex.from_tuples(cols.keys(), names=["var", "ind_dim"])
+        return pd.DataFrame(
+            index=pd.Index([grid_id], name="grid"),
+            columns=columns,
+            data=[list(cols.values())],
+            dtype=float,
+        )
+
+    @classmethod
+    def from_df_state(
+        cls, df: pd.DataFrame, grid_id: int, surf_idx: int
+    ) -> "BaseStorageParams":
+        """
+        Reconstruct the storage parameters from DataFrame state format.
+
+        Args:
+            df: DataFrame containing storage and drain parameters.
+            grid_id: Grid ID for the DataFrame index.
+            surf_idx: Surface index (0=paved, 1=bldgs, 2=dectr, 3=evetr, 4=grass, 5=bsoil, 6=water).
+
+        Returns:
+            BaseStorageParams: Instance of the class called.
+        """
+        drain_col = bridge_columns("SurfaceProperties").get(
+            "storage_drain_params", "storage_drain_params"
+        )
+        # Extract the values from the DataFrame
+        params = {
+            param: df.loc[grid_id, (drain_col, f"({idx}, {surf_idx})")]
+            for idx, param in enumerate(cls._DF_STATE_ROWS)
+            if param in cls.model_fields
+        }
+
+        if all(pd.isna(value) for value in params.values()):
+            return cls()
+        # Missing coefficients stay absent; declared finite zeros stay values.
+        params = {
+            key: None if key in ("drain_coef_1", "drain_coef_2") and pd.isna(value)
+            else RefValue(value)
+            for key, value in params.items()
+        }
+
+        # Create an instance using the extracted parameters
+        return cls(**params)
+
+
+class StorageDrainParams(BaseStorageParams):
+    """Parameters for surface water storage and drainage of a land surface."""
+
+    model_config = ConfigDict(title="Drainage Parameters")
+
     drain_eq: FlexibleRefValue(int) = Field(
         default=0,
         description=(
@@ -701,154 +849,8 @@ class StorageDrainParams(DataModelBase):
         },
     )
 
-    ref: Optional[Reference] = None
 
-    def is_placeholder(self) -> bool:
-        """Return whether the block provides no physical input beyond factory defaults."""
-        for name, field in type(self).model_fields.items():
-            if name == "ref":
-                continue
-            value = getattr(self, name)
-            if isinstance(value, RefValue):
-                value = value.value
-            if value is not None and (
-                name in self.model_fields_set or value != field.default
-            ):
-                return False
-        return True
+class WaterStorageParams(BaseStorageParams):
+    """Parameters for surface water storage of the water surface, which does not drain."""
 
-    def _current_store_cap(self):
-        """Resolve the capacity from the current inputs without changing them."""
-        capacity = self.store_cap
-        if (capacity.value if isinstance(capacity, RefValue) else capacity) is None:
-            maximum = self.store_max
-            value = maximum.value if isinstance(maximum, RefValue) else maximum
-            if value is not None:
-                return RefValue(value)
-        return capacity
-
-    @model_serializer(mode="wrap")
-    def _dump_storage(self, handler, info):
-        if not isinstance(self, StorageDrainParams):
-            # Pydantic hands over whatever was assigned to the field, null too.
-            # The check of the field refuses it, once it has been written out.
-            return handler(self)
-        if self.is_placeholder():
-            # Preserve supplied metadata and nulls without emitting factory values.
-            supplied = {
-                k: v for k, v in handler(self).items() if k in self.model_fields_set
-            }
-            if info.round_trip:
-                # Dropping the value key leaves a wrapped null unreadable as a RefValue.
-                for name, leaf in supplied.items():
-                    if name != "ref" and isinstance(leaf, dict):
-                        leaf.setdefault("value", None)
-            return supplied
-        # Saved YAML and partial updates must preserve the original input.
-        # A resolved engine dump needs the capacity even when it was omitted.
-        if info.round_trip or info.exclude_unset:
-            return handler(self)
-        capacity = self._current_store_cap()
-        if capacity is self.store_cap:
-            return handler(self)
-        return handler(self.model_copy(update={"store_cap": capacity}))
-
-    def _to_df_state_cols(self, grid_id: int, surf_idx: int) -> dict:
-        field_names = [
-            "store_min",
-            "drain_eq",
-            "drain_coef_1",
-            "drain_coef_2",
-            "store_max",
-            "store_cap",
-        ]
-
-        drain_col = bridge_columns("SurfaceProperties").get(
-            "storage_drain_params", "storage_drain_params"
-        )
-        # An all-missing block is a partial-configuration marker, not an
-        # implicit equation/zero coefficient. Retain it across DF round-trips.
-        if self.is_placeholder():
-            return {
-                (drain_col, f"({i}, {surf_idx})"): float("nan")
-                for i in range(len(field_names))
-            }
-        cols = {}
-        for i, var in enumerate(field_names):
-            field_val = (
-                self._current_store_cap() if var == "store_cap" else getattr(self, var)
-            )
-            if field_val is not None:
-                val = field_val.value if isinstance(field_val, RefValue) else field_val
-            else:
-                # Missing coefficients must not become executable zeros.
-                val = float("nan") if var in ("drain_coef_1", "drain_coef_2") else 0.0
-            cols[(drain_col, f"({i}, {surf_idx})")] = (
-                float("nan") if val is None else float(val)
-            )
-        return cols
-
-    def to_df_state(self, grid_id: int, surf_idx: int) -> pd.DataFrame:
-        """Convert storage and drain parameters to DataFrame state format.
-
-        Args:
-            grid_id: Grid ID for the DataFrame index
-            surf_idx: Surface index (0=paved, 1=bldgs, 2=dectr, 3=evetr, 4=grass, 5=bsoil, 6=water)
-
-        Returns:
-            pd.DataFrame: DataFrame containing storage and drain parameters with MultiIndex columns
-        """
-        cols = self._to_df_state_cols(grid_id, surf_idx)
-        columns = pd.MultiIndex.from_tuples(cols.keys(), names=["var", "ind_dim"])
-        return pd.DataFrame(
-            index=pd.Index([grid_id], name="grid"),
-            columns=columns,
-            data=[list(cols.values())],
-            dtype=float,
-        )
-
-    @classmethod
-    def from_df_state(
-        cls, df: pd.DataFrame, grid_id: int, surf_idx: int
-    ) -> "StorageDrainParams":
-        """
-        Reconstruct StorageDrainParams from DataFrame state format.
-
-        Args:
-            df: DataFrame containing storage and drain parameters.
-            grid_id: Grid ID for the DataFrame index.
-            surf_idx: Surface index (0=paved, 1=bldgs, 2=dectr, 3=evetr, 4=grass, 5=bsoil, 6=water).
-
-        Returns:
-            StorageDrainParams: Instance of StorageDrainParams.
-        """
-        # Define the parameter names and their indices
-        param_map = {
-            "store_min": 0,
-            "drain_eq": 1,
-            "drain_coef_1": 2,
-            "drain_coef_2": 3,
-            "store_max": 4,
-            "store_cap": 5,
-        }
-
-        drain_col = bridge_columns("SurfaceProperties").get(
-            "storage_drain_params", "storage_drain_params"
-        )
-        # Extract the values from the DataFrame
-        params = {
-            param: df.loc[grid_id, (drain_col, f"({idx}, {surf_idx})")]
-            for param, idx in param_map.items()
-        }
-
-        if all(pd.isna(value) for value in params.values()):
-            return cls()
-        # Missing coefficients stay absent; declared finite zeros stay values.
-        params = {
-            key: None if key in ("drain_coef_1", "drain_coef_2") and pd.isna(value)
-            else RefValue(value)
-            for key, value in params.items()
-        }
-
-        # Create an instance using the extracted parameters
-        return cls(**params)
+    model_config = ConfigDict(title="Water Storage Parameters")

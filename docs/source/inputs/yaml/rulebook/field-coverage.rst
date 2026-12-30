@@ -1875,22 +1875,22 @@ Rules on ``profile_setpoint_temperature_heating_air``: :ref:`Heating and cooling
      - -
    * - ``thickness_wall_outer``
      - number: ``> 0``
-     - stebbs.enabled is true
+     - stebbs.capacitance is parameterise, and stebbs.enabled is true
      - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`, :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`
      - -
    * - ``conductivity_wall_outer``
      - number: ``> 0``
-     - stebbs.enabled is true
+     - stebbs.capacitance is parameterise, and stebbs.enabled is true
      - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`, :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`
      - -
    * - ``density_wall_outer``
      - number: ``> 0``
-     - stebbs.enabled is true
+     - stebbs.capacitance is parameterise, and stebbs.enabled is true
      - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`, :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`
      - -
    * - ``specific_heat_capacity_wall_outer``
      - number: ``> 0``
-     - stebbs.enabled is true
+     - stebbs.capacitance is parameterise, and stebbs.enabled is true
      - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`, :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`
      - -
    * - ``fraction_heat_capacity_wall_external``
@@ -1945,22 +1945,22 @@ Rules on ``profile_setpoint_temperature_heating_air``: :ref:`Heating and cooling
      - -
    * - ``thickness_roof_outer``
      - number: ``> 0``
-     - stebbs.enabled is true
+     - stebbs.capacitance is parameterise, and stebbs.enabled is true
      - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`, :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`
      - -
    * - ``conductivity_roof_outer``
      - number: ``> 0``
-     - stebbs.enabled is true
+     - stebbs.capacitance is parameterise, and stebbs.enabled is true
      - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`, :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`
      - -
    * - ``density_roof_outer``
      - number: ``> 0``
-     - stebbs.enabled is true
+     - stebbs.capacitance is parameterise, and stebbs.enabled is true
      - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`, :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`
      - -
    * - ``specific_heat_capacity_roof_outer``
      - number: ``> 0``
-     - stebbs.enabled is true
+     - stebbs.capacitance is parameterise, and stebbs.enabled is true
      - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`, :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`
      - -
    * - ``fraction_heat_capacity_roof_external``
@@ -2310,17 +2310,17 @@ Rules on ``profile_flow_hot_water``: :ref:`Required STEBBS inputs <validation-ru
      - -
    * - ``reduction_factor_shading``
      - number: ``>= 0`` and ``<= 1``
-     - stebbs.enabled is true
+     - stebbs.enabled is true, and stebbs.internal_shading is 1 or 2
      - :ref:`Internal window shading <validation-rule-internal-shading>`
      - -
    * - ``temperature_threshold_shading``
      - number: ``> -273.15``
-     - stebbs.enabled is true
+     - stebbs.enabled is true, and stebbs.internal_shading is 2
      - :ref:`Internal window shading <validation-rule-internal-shading>`
      - -
    * - ``radiation_threshold_shading``
      - number: ``>= 0``
-     - stebbs.enabled is true
+     - stebbs.enabled is true, and stebbs.internal_shading is 2
      - :ref:`Internal window shading <validation-rule-internal-shading>`
      - -
    * - ``threshold_lighting_illuminance``

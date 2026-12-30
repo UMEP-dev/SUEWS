@@ -171,7 +171,7 @@ the schema that shipped with it in the model-version registry,
 
 **Schema 2026.6.dev39** (current development version)
 
-   17 more values that no calculation uses are removed. Results do not change.
+   17 more values that no calculation uses are removed (#3561). Results do not change.
 
    - ``snow.ohm_coef``: ``summer_dry``, ``summer_wet`` and ``winter_dry``, with
      ``a1``, ``a2`` and ``a3`` each. The model takes ``winter_wet`` for snow at any

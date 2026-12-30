@@ -29,7 +29,12 @@ from supy.data_model.validation.deciding_rules import (
 )
 from supy.data_model.validation.model_judge import judge_model
 from supy.data_model.validation.readiness import validate_simulation_config_catalogue
-from supy.data_model.validation.rule_check import Finding, NotChecked, Report
+from supy.data_model.validation.rule_check import (
+    Finding,
+    Judged,
+    NotChecked,
+    Report,
+)
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
 
@@ -53,8 +58,14 @@ GOOD = [0, 11, 15, 23]
 OVERFULL = {f"{COVER}.paved.sfr": 0.9}
 
 
+@pytest.fixture(autouse=True)
+def _not_set(monkeypatch):
+    """Start without the setting, also where the shell has it."""
+    monkeypatch.delenv(SETTING, raising=False)
+
+
 @pytest.fixture
-def graph(monkeypatch):
+def graph(monkeypatch, _not_set):
     monkeypatch.setenv(SETTING, "graph")
 
 
@@ -122,6 +133,18 @@ def _written(folder: Any, edits: Mapping[str, Any]) -> str:
     return str(path)
 
 
+SURFACES = ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water")
+
+
+def _with_sites(*edits: Mapping[str, Any]) -> dict[str, Any]:
+    """Return the sample with one site for each of *edits*."""
+    document, *others = [sample_with(each) for each in edits]
+    for number, other in enumerate(others, start=2):
+        site = {**other["sites"][0], "name": f"Site {number}", "gridiv": number}
+        document["sites"].append(copy.deepcopy(site))
+    return document
+
+
 # --- what counts -------------------------------------------------------------
 
 
@@ -170,9 +193,7 @@ def test_what_no_rule_stands_beside_stays(monkeypatch):
 
 @pytest.mark.usefixtures("graph")
 def test_the_message_names_the_site_where_there_are_several():
-    document = sample_with(OVERFULL)
-    other = copy.deepcopy(sample_with({})["sites"][0])
-    document["sites"].append({**other, "name": "Second", "gridiv": 2})
+    document = _with_sites(OVERFULL, {})
     said = [
         m for severity, m in _said_on(document, "land_cover") if severity == "ERROR"
     ]
@@ -182,13 +203,60 @@ def test_the_message_names_the_site_where_there_are_several():
 
 @pytest.mark.usefixtures("graph")
 def test_a_site_that_cannot_be_judged_does_not_hide_another():
-    document = sample_with(OVERFULL)
-    other = copy.deepcopy(sample_with({f"{COVER}.paved.sfr": None})["sites"][0])
-    document["sites"].append({**other, "name": "Second", "gridiv": 2})
+    document = _with_sites(OVERFULL, {f"{COVER}.paved.sfr": None})
     findings = engine.validate(document).findings
     said = {f["message"] for f in findings if f["severity"] == "ERROR"}
     assert any(m.startswith("Site 'KCL': The land cover") for m in said)
     assert any("paved" in m and "KCL" not in m for m in said)
+
+
+#: SPARTACUS with a storage heat method that gives no temperatures of roofs and walls.
+FACETS = {"model.physics.net_radiation": {"spartacus": {"ldown": "air"}}}
+BARE = {f"{COVER}.bldgs.sfr": 0.0, f"{COVER}.paved.sfr": 0.81}
+
+
+@pytest.mark.parametrize("sites", [1, 2])
+def test_the_function_speaks_where_its_rule_does_not_apply(sites, monkeypatch):
+    # The rule is on sites with buildings. The function also refuses observed storage
+    # heat without them.
+    storage = {"model.physics.storage_heat": "observed"}
+    document = _with_sites(*([FACETS | storage | BARE] * sites))
+    before = _said_on(document, "option_dependencies")
+    assert [severity for severity, _ in before] == ["ERROR"]
+    monkeypatch.setenv(SETTING, "graph")
+    assert _said_on(document, "option_dependencies") == before
+    with pytest.raises(ValueError, match="Observed storage heat"):
+        SUEWSConfig(**document)
+
+
+def test_a_finding_keeps_the_place_and_the_code_of_the_function(monkeypatch):
+    storage = {
+        "model.physics.storage_heat": "ohm",
+        "model.physics.ohm_inc_qf": "exclude",
+    }
+    documents = [
+        _with_sites(FACETS | storage, FACETS | storage | BARE),
+        sample_with({f"{COVER}.{name}.sfr": 0.0 for name in SURFACES}),
+    ]
+    subjects = ("option_dependencies", "land_cover")
+
+    def places():
+        return [
+            [
+                (found["yaml_path"], found["code"])
+                for found in engine.validate(document).findings
+                if found["severity"] == "ERROR"
+            ]
+            for document in documents
+        ]
+
+    before = places()
+    monkeypatch.setenv(SETTING, "graph")
+    assert places() == before
+    for document, subject in zip(documents, subjects, strict=True):
+        assert _said_on(document, subject)
+    assert before[0] == [("model.physics.storage_heat", "scheme.incompatible")]
+    assert [code for _, code in before[1]] == ["land_cover.all_fractions_zero"]
 
 
 @pytest.mark.parametrize(
@@ -264,16 +332,21 @@ def _decided(report: Report, site: int | None = 0) -> list[str]:
 HELD = NotChecked("land_cover_sum", (f"{COVER}.paved.sfr",))
 HELD_BY_METHOD = NotChecked("land_cover_sum", ("model.physics.net_radiation",))
 HELD_AT_1 = NotChecked("land_cover_sum", (HELD.needs[0].replace("[0]", "[1]"),))
+JUDGED = Judged("land_cover_sum", 0)
 FOUND = Finding("cannot run", (f"{COVER}.paved.sfr",), "New words", "land_cover_sum")
 
 
 @pytest.mark.parametrize(
     ("report", "site", "expected"),
     [
-        (Report((), (), ()), 0, ["Other"]),
+        (Report((), (), (), (JUDGED,)), 0, ["Other"]),
+        (Report((), (), (), (JUDGED,)), None, ["Other"]),
+        (Report((), (), (), ()), 0, [_WORDS, "Other"]),
+        (Report((), (), (), ()), None, [_WORDS, "Other"]),
+        (Report((), (), (), (JUDGED,)), 1, [_WORDS, "Other"]),
         (Report((FOUND,), (), ()), 0, ["New words", "Other"]),
         (Report((), (HELD,), ()), 0, [_WORDS, "Other"]),
-        (Report((), (HELD,), ()), 1, ["Other"]),
+        (Report((), (HELD_AT_1,), (), (JUDGED,)), 0, ["Other"]),
         (Report((FOUND,), (HELD,), ()), 0, ["New words", "Other"]),
         (Report((FOUND,), (HELD_BY_METHOD,), ()), 0, ["New words", "Other"]),
         (Report((FOUND,), (HELD_AT_1,), ()), None, ["New words", _WORDS, "Other"]),
@@ -282,6 +355,10 @@ FOUND = Finding("cannot run", (f"{COVER}.paved.sfr",), "New words", "land_cover_
     ],
     ids=[
         "met",
+        "met-no-site",
+        "does-not-apply",
+        "does-not-apply-no-site",
+        "met-elsewhere",
         "failed",
         "held",
         "held-elsewhere",
@@ -358,6 +435,12 @@ def test_a_correction_of_the_function_is_still_made(options, monkeypatch):
         report.findings
         == engine.validate_config(sample_with(DRIFT), **options).findings
     )
+    assert report.is_config_runnable
+
+
+@pytest.mark.usefixtures("graph")
+def test_a_correction_is_made_at_each_site():
+    report = engine.validate_config(_with_sites(DRIFT, DRIFT), science_fixes="apply")
     assert report.is_config_runnable
 
 

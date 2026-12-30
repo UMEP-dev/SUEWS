@@ -3,8 +3,8 @@
 The checks written as Python functions (``catalogue``) decide by default. With
 ``SUEWS_VALIDATOR=graph`` in the environment, a rule kept as data decides wherever it
 stands beside something that a function says (:data:`STANDS_BESIDE`). Everything else
-the functions say stays, also where a rule could not be judged, so that no check is
-lost by the choice. The registry of the functions asks here, so the choice holds for
+the functions say stays, also where a rule could not be judged or does not apply, so
+that no check is lost by the choice. The registry of the functions asks here, so the choice holds for
 ``suews validate``, for loading a configuration and for the check before a run alike.
 The sum of the land cover fractions is also held to the same limit outside the
 registry, where the model is handed over to the run.
@@ -40,7 +40,7 @@ class Beside(NamedTuple):
 
     ``rule`` is the id of the function in the catalogue, ``words`` a regular expression
     for its message there, as one function can say several things, and ``code`` the
-    problem code that it gives.
+    problem code of a finding where the function itself says nothing.
     """
 
     rule: str
@@ -173,6 +173,7 @@ class DecidingRules:
         These are the findings of the rules beside the function, and those *results*
         that no rule stands beside. A result on the same subject and site also stays
 
+        - where no rule on the subject was judged, as none applies there,
         - where a rule was held back and no other rule on the subject found anything,
         - where it brings a correction, which a rule cannot do.
         """
@@ -202,24 +203,37 @@ class DecidingRules:
                 old = said.get(key) or said.get((key[0], None), [])
                 yield from (self._result(key, finding, old) for finding in findings)
 
-        open_ = {
-            (beside[held.rule], site_of(path))
-            for held in self._report.not_checked
-            if held.rule in beside
-            for path in held.needs
-        } - set(found)
         for key, old in said.items():
-            # None stands for all sites, in what was said and in what was held back.
-            open_here = {
-                site
-                for subject, site in open_
-                if subject == key[0] and (site == key[1] or None in {site, key[1]})
-            }
-            if key in kept or (open_here and key not in found):
+            if key in kept or self._leaves_open(key, found):
                 yield from old
         yield from others
         if failure is not None:
             raise failure
+
+    def _leaves_open(self, key: _Subject, found: Collection[_Subject]) -> bool:
+        """Return whether the rules on a subject do not settle it at its site.
+
+        None stands for all sites, in what a function says and in what holds a rule
+        back.
+        """
+        subject, site = key
+        report = self._report
+        judged = {
+            done.site for done in report.judged if STANDS_BESIDE[done.rule] == subject
+        }
+        held = {
+            site_of(path)
+            for rule in report.not_checked
+            if STANDS_BESIDE[rule.rule] == subject
+            for path in rule.needs
+        }
+        failed = {at for about, at in found if about == subject}
+        if site is None:
+            every = {each.index for each in self._context.view.sites}
+            return bool(held - failed) or not (failed or every <= judged)
+        return not failed & {site, None} and bool(
+            held & {site, None} or site not in judged
+        )
 
     def _result(
         self, key: _Subject, finding: Finding, old: list[ValidationResult]
@@ -242,7 +256,7 @@ class DecidingRules:
             site_index=index,
             site_gridid=site.gridid if site else None,
             message=named + finding.message,
-            code=subject.code,
+            code=old[0].code if len(old) == 1 else subject.code,
             verdict="needs_input" if finding.gives == "cannot run" else "notice",
         )
 

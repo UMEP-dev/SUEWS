@@ -328,6 +328,93 @@ once the forcing it names is in place and covers the run period.
 If your file carries an unambiguous ``schema_version`` line,
 ``suews schema migrate`` upgrades it directly, as shown in the sections below.
 
+.. _schema_dev39_unused_values:
+
+Upgrading to Schema 2026.6.dev39
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``2026.6.dev39`` removes 17 more values that no calculation used, held in 11 fields.
+**Results do not change**, and there is nothing to replace them with.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 46 54
+
+   * - Removed field
+     - Why it had no effect
+   * - ``ohm_coef.summer_dry``, ``ohm_coef.summer_wet`` and ``ohm_coef.winter_dry`` of
+       ``snow``
+     - Snow always uses its ``winter_wet`` coefficients, which stay. The land covers
+       keep all four sets.
+   * - ``storage_drain_params.drain_coef_1`` and ``storage_drain_params.drain_coef_2`` of
+       ``water``
+     - Open water does not drain. The other land covers keep them.
+   * - ``lai.gdd_full`` and ``lai.sdd_full`` of ``evetr``, ``dectr`` and ``grass``
+     - Leaf growth and leaf fall follow ``gdd_base`` and ``sdd_base`` within fixed
+       seasons (see :ref:`schema_dev23_lai_daily_increment`).
+
+``suews schema migrate`` and ``suews convert`` drop these fields from an older file and
+name each one with its place. A file that is already labelled ``2026.6.dev39`` and still
+has one of them is refused with the message ``Extra inputs are not permitted``. Delete
+the field that the message names, with the indented lines below it.
+
+If you build a configuration in Python, use ``SnowOHMCoefficients`` (in
+``supy.data_model``) for ``ohm_coef`` of ``snow``. Before, this was ``OHM_Coefficient_season_wetness``.
+
+.. _schema_dev38_unused_values:
+
+Upgrading to Schema 2026.6.dev38
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``2026.6.dev38`` removes 24 fields that no calculation used. **Results do not change.**
+You have nothing to replace them with; a value that you gave there never had an effect.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 46 54
+
+   * - Removed field
+     - Why it had no effect
+   * - ``snowfrac``, ``snowpack``, ``icefrac``, ``snowwater`` and ``snowdens`` of
+       ``initial_states.walls``
+     - The model puts no snow on walls. The land covers keep these fields.
+       ``initial_states.roofs`` keeps them too, but the model does not read them there.
+   * - ``ohm_threshold_wet_dry`` of ``paved``, ``bldgs`` and ``water``
+     - It compares soil moisture, which chooses the storage heat coefficients only for
+       vegetation and bare soil. Those four land covers keep it.
+   * - ``ohm_threshold_summer_winter`` and ``ohm_threshold_wet_dry`` of ``snow``
+     - Snow always uses its ``winter_wet`` coefficients.
+   * - ``snowpack_limit`` of ``water``
+     - Snow on water is either full cover or none. The other land covers keep it.
+   * - ``storage_drain_params.drain_eq`` of ``water``
+     - Open water does not drain. The other land covers keep it.
+   * - ``irrigation_fraction`` of ``water``
+     - Modelled irrigation gives no water to open water. The other land covers keep it.
+   * - ``storage_drain_params.store_min`` of all seven land covers
+     - No calculation read it. ``store_cap`` gives the capacity. For ``dectr`` the
+       capacity follows the leaves, between ``capacity_min_deciduous`` and
+       ``capacity_max_deciduous``.
+   * - ``lai.lai_type`` of ``evetr``, ``dectr`` and ``grass``
+     - It chose between two leaf area equations, and only one is left.
+   * - ``diag_qs`` of ``model.control``
+     - It only printed the storage heat flux to the screen.
+
+``suews schema migrate`` and ``suews convert`` drop these fields from an older file and
+name each one with its place:
+
+.. code-block:: bash
+
+   suews schema migrate site.yml
+
+A file that is already labelled ``2026.6.dev38`` and still has one of them is refused
+with the message ``Extra inputs are not permitted``. Delete the field that the message
+names, with the indented lines below it.
+
+If you build a configuration in Python, use ``WallInitialState`` (in
+``supy.data_model.core.state``) for the entries of ``initial_states.walls`` and
+``WaterStorageParams`` (in ``supy.data_model``) for the ``storage_drain_params`` of
+``water``. Before, these were ``SurfaceInitialState`` and ``StorageDrainParams``.
+
 .. _schema_dev37_site_values:
 
 Upgrading to Schema 2026.6.dev37
@@ -1019,10 +1106,10 @@ onset on ``gdd_base`` and ``sdd_base``:
   with ``sdd_id: -450.0`` begin below ``sdd_base`` and will trigger immediate
   early-January senescence before the DOY 15 winter reset unless reset to
   ``0.0`` (matching the updated sample configuration).
-- **Ignored legacy compatibility fields**: ``gdd_full``, ``sdd_full``, and
-  ``lai_type`` remain accepted for compatibility prior to removal, but are
-  ignored by the model kernel. Validation still requires ``gdd_full`` and
-  ``sdd_full`` for active vegetation when LAI is modelled.
+- **Fields without effect**: ``gdd_full``, ``sdd_full`` and ``lai_type`` are ignored by
+  the model kernel. ``lai_type`` was removed in ``2026.6.dev38`` (see
+  :ref:`schema_dev38_unused_values`), ``gdd_full`` and ``sdd_full`` in
+  ``2026.6.dev39`` (see :ref:`schema_dev39_unused_values`).
 
 ``suews schema migrate`` keeps the values in your file. For sites using modelled LAI,
 it writes 0 (no threshold) for a ``gdd_base`` or ``sdd_base`` that is missing, and

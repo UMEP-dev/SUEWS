@@ -76,7 +76,8 @@ class NotChecked:
 class Report:
     """What the check gives for one configuration.
 
-    ``checked`` names the fields that the rules are about.
+    ``checked`` names the fields in the conditions of the rules, not those behind a
+    calculated value nor those that only say where a rule applies.
     """
 
     findings: tuple[Finding, ...] = ()
@@ -118,8 +119,8 @@ class Report:
         if self.checked:
             yield ""
             yield (
-                f"These checks are only about {', '.join(self.checked)}. Other values "
-                "may still be missing or wrong."
+                "These checks look only at some values so far, such as "
+                f"{', '.join(self.checked)}. Others may still be missing or wrong."
             )
 
 

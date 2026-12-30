@@ -26,9 +26,9 @@ METHOD = "model.physics.roughness_length_momentum"
 SUBLAYER = "model.physics.roughness_sublayer"
 STOPS = "cannot run"
 SPARTACUS = {"model.physics.net_radiation": {"spartacus": {"ldown": "air"}}}
-ONLY_ABOUT = (
-    "These checks are only about z, land_cover.bldgs.sfr, storage_heat, z0m_in, "
-    "zdm_in. Other values may still be missing or wrong."
+ONLY_SOME = (
+    "These checks look only at some values so far, such as z, land_cover.bldgs.sfr, "
+    "storage_heat, z0m_in, zdm_in. Others may still be missing or wrong."
 )
 
 
@@ -54,7 +54,7 @@ def test_the_sample_has_no_problem():
         (),
         (),
     )
-    assert str(report) == ("No problem found.\n\n" + ONLY_ABOUT)
+    assert str(report) == ("No problem found.\n\n" + ONLY_SOME)
 
 
 def test_an_unusual_value_is_a_doubt():
@@ -415,5 +415,5 @@ def test_the_text_says_what_to_correct_and_what_was_not_checked():
         f"     In the file: {Z}, {COVER}.bldgs.bldgh, {COVER}.bldgs.sfr\n"
         "\n"
         "2 more checks can be made once this is corrected.\n"
-        "\n" + ONLY_ABOUT
+        "\n" + ONLY_SOME
     )

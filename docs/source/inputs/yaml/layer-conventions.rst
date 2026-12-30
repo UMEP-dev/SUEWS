@@ -333,6 +333,11 @@ of the roof and wall facets:
 If SPARTACUS-Surface is not selected, the height-dependent roof and wall
 optical properties do not control the standard aggregate radiation calculation.
 
+The geometry and ``alb`` and ``emis`` have no default. If a run with
+SPARTACUS-Surface needs one that is missing, it stops and names it.
+The transition guide lists :ref:`what is needed <schema_dev37_layer_values>` at a
+site with buildings or trees.
+
 Related reference pages
 -----------------------
 

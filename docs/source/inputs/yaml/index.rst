@@ -242,6 +242,10 @@ Examples
 Urban Site Configuration
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
+This example shows the structure of a file. It leaves out many values that a run
+needs, such as the coefficients of the ``J11`` heat method, so SUEWS refuses it as it
+stands. To make a file that runs, start from the sample configuration.
+
 .. code-block:: yaml
 
    name: "London Urban"

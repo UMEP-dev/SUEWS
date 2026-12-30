@@ -631,7 +631,9 @@ SUEWS-SS Characteristics
 
 -  As tree fraction increases towards 1 it is assumed that the tree crown merges when calculating tree perimeters.
 
--  Representing horizontal heterogeneity in the tree crowns is optional. When represented it is assumed that heterogeneity in leaf area index is between the core and periphery of the tree, not between trees.
+-  Representing horizontal heterogeneity in the tree crowns is optional. When represented it is assumed that heterogeneity in leaf area index is between the core and periphery of the tree, not between trees. Its strength is ``veg_fsd_const``, which has no default: a site with trees has to give it where the number of vegetation regions is 2.
+
+-  The share of the tree edges that touches walls is ``veg_contact_fraction_const``. It has no default either: a site with trees and buildings has to give it.
 
 -  When calculating building perimeters it is assumed that buildings do not touch (analogous to crown shyness) as building fraction increases towards 1.
 

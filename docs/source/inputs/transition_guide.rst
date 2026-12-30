@@ -328,6 +328,173 @@ once the forcing it names is in place and covers the run period.
 If your file carries an unambiguous ``schema_version`` line,
 ``suews schema migrate`` upgrades it directly, as shown in the sections below.
 
+.. _schema_dev37_site_values:
+
+Upgrading to Schema 2026.6.dev37
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+From ``2026.6.dev37``, SUEWS no longer assumes the values that describe your
+buildings, the heat of people and traffic, and the layers of buildings and trees.
+Before, a file that left one out ran with a fixed number, such as a building 10 m high
+or a roof 20 m thick. If a run needs a value that your file leaves out, it now stops
+and ``suews validate`` names the value.
+
+Which of the three lists below matters for you depends on the options of your run:
+
+- ``model.physics.stebbs.enabled`` is ``true``:
+  :ref:`buildings and hot water <schema_dev37_building_values>`;
+- ``model.physics.emissions`` models heat or CO2:
+  :ref:`heat, population and traffic <schema_dev37_heat_values>`;
+- ``model.physics.net_radiation`` is ``spartacus``:
+  :ref:`layers of buildings and trees <schema_dev37_layer_values>`.
+
+With ``storage_heat`` set to ``ehc``, a run can need three more values, also where none of
+the options above applies:
+
+- ``area_footprint`` and ``area_wall_external`` of ``building_archetype``, where
+  ``ehc`` takes the walls and the roof from ``building_archetype.envelope`` and
+  SPARTACUS is off;
+- ``qf0_beu`` of ``anthropogenic_emissions.heat``, with ``observed`` heat.
+
+The migration does not fill in a value that is missing. ``suews schema migrate`` then
+names it and writes no file, as described
+:ref:`for the land cover values <schema_dev35_land_cover_values>`. Expect this for a
+file with STEBBS on from release 2026.4.3 or earlier: some of these values, such as
+``area_internal_mass``, did not exist then. Add such a value under the name that the
+message gives, and name the release of your file with ``--from``, because its version can
+no longer be recognised from its fields:
+
+.. code-block:: bash
+
+   suews schema migrate site.yml --from 2026.4.3
+
+The sample configuration gives all of these values and shows where each one goes. They
+describe the sample site, and the numbers that earlier versions assumed describe no
+real one, so take the values of your own site. To see the numbers that schema dev36
+used for buildings, hot water and layers, for example to explain older results, run the
+command below and look for ``default`` in the file it writes:
+
+.. code-block:: bash
+
+   suews schema export --version 2026.6.dev36 -o old-schema.json
+
+The function ``supy.util.get_spinup_state`` runs each surface at full cover in turn.
+With SPARTACUS it needs the layer values for buildings and for trees at every site.
+
+.. _schema_dev37_building_values:
+
+**Buildings and hot water**
+
+Most field names join the property and the part, such as ``thickness_roof``,
+``density_wall_outer`` or ``emissivity_window_external``. ``capacitance`` is an option in
+``model.physics.stebbs``; everything else named here belongs to the site.
+
+In ``building_archetype`` of the site a run with STEBBS needs:
+
+- the building: ``occupants``, ``archetype_height``, ``area_footprint``,
+  ``area_wall_external`` and ``ratio_window_to_wall``;
+- the internal mass: ``area_internal_mass``, ``ratio_internal_mass_volume``,
+  ``density_internal_mass`` and ``specific_heat_capacity_internal_mass``;
+- ``thickness``, ``conductivity``, ``density`` and ``specific_heat_capacity`` of
+  ``roof`` and ``ground_floor``; of ``window`` where ``ratio_window_to_wall`` is above
+  0; and of ``roof_outer`` and ``wall_outer`` where ``capacitance`` is
+  ``parameterise``;
+- the same four of ``wall``. If the walls are all window, ``wall`` needs no
+  conductivity, and the other three only where ``capacitance`` is
+  ``parameterise``;
+- ``emissivity`` and ``absorptivity`` of the external side of the roof, and of the walls
+  unless they are all window;
+- ``emissivity``, ``absorptivity`` and ``transmissivity`` of the external side of the
+  windows, where ``ratio_window_to_wall`` is above 0;
+- ``max_power_heating_system_air``, ``max_power_heating_system_water`` and
+  ``volume_hot_water_tank``;
+- ``setpoint_temperature_heating_air`` and ``setpoint_temperature_cooling_air``, each
+  only where that system has power and the setpoint does not come from a profile.
+
+In ``stebbs`` of the site it needs:
+
+- ``thermal_conductivity_ground``, ``rate_ventilation``, ``power_density_lighting`` and
+  ``max_power_cooling_system_air``;
+- the efficiency of each system that has power;
+- the hot water values: ``setpoint_temperature_heating_water``,
+  ``rate_flow_hot_water``, ``volume_hot_water``, ``surface_area_hot_water``,
+  ``surface_area_hot_water_tank``, and the thickness, conductivity, density, specific
+  heat capacity and emissivity of the walls of the tank and the vessel;
+- ``reduction_factor_shading`` where ``internal_shading`` is 1 or 2, and
+  ``temperature_threshold_shading`` and ``radiation_threshold_shading`` where it is 2.
+
+.. _schema_dev37_heat_values:
+
+**Heat, population and traffic**
+
+Before, a value left out was 1 on working days and 0 on days off, 10 people per
+hectare at night, or a flat profile over the day.
+
+Which values a run needs depends on the options in ``model.physics.emissions``; below,
+``co2.anthropogenic`` and ``co2.biogenic`` mean options there. The values themselves
+belong in ``anthropogenic_emissions`` of the site. In its ``heat`` block:
+
+- ``baset_heating``: with every method that models heat (all except ``observed`` and
+  ``stebbs``);
+- ``baset_cooling``: with ``J11`` and ``L11_UPDATED``;
+- ``qf_a``, ``qf_b`` and ``qf_c``: with ``J11``;
+- ``ah_min`` and ``ah_slope_heating``: with ``L11`` and ``L11_UPDATED``;
+- ``ah_slope_cooling``: with ``L11_UPDATED``;
+- ``ahprof_24hr``: with every method that models heat, except where
+  ``co2.anthropogenic`` is ``detailed`` and no ``co2.biogenic`` method is chosen;
+- ``popdensdaytime`` and ``popdensnighttime``: with ``J11``, and where the heat of
+  people is used (see below);
+- ``popprof_24hr`` and ``qf0_beu``: where the heat of people is used. ``qf0_beu`` is
+  also needed with ``observed`` heat if ``storage_heat`` is ``ehc``.
+
+In its ``co2`` block:
+
+- ``traffic_rate`` and ``profile_traffic_24hr``: where ``co2.anthropogenic`` is
+  ``detailed``;
+- ``emission_factor_co2_vehicle``: where a ``co2.biogenic`` method is chosen;
+- ``profile_human_activity_24hr``: where the heat of people is used.
+
+The heat of people is used where ``co2.anthropogenic`` is ``detailed``, where a
+``co2.biogenic`` method is chosen, and with any modelled heat if ``storage_heat`` is
+``ehc``.
+
+With ``observed`` or ``stebbs`` heat a run does not need the two base temperatures, and
+with ``L11`` or ``L11_UPDATED`` alone it does not need the population values. You can
+leave them out or set them to ``null``, which earlier versions refused.
+
+.. _schema_dev37_layer_values:
+
+**Layers of buildings and trees**
+
+Before, a file that left the layers out ran with three layers of 10 m, with buildings on
+40, 30 and 20 % of the area and no trees. Each roof and wall had an albedo of 0.1 and an
+emissivity of 0.95.
+
+In ``vertical_layers`` a run with SPARTACUS needs:
+
+- ``height`` and ``building_frac``, at every site;
+- ``building_scale``, ``roofs`` and ``walls``, with ``alb`` and ``emis`` of each roof
+  and wall, at a site with buildings;
+- ``veg_frac`` and ``veg_scale``, at a site with evergreen or deciduous trees.
+
+At a site without buildings, ``roofs`` and ``walls`` are still needed if
+``storage_heat`` is ``ehc``, but without ``alb`` and ``emis``.
+
+In ``spartacus`` it needs:
+
+- ``veg_contact_fraction_const``, at a site with both trees and buildings;
+- ``veg_fsd_const``, at a site with trees, where ``n_vegetation_region_urban`` (with
+  buildings) or ``n_vegetation_region_forest`` (without) is ``2``.
+
+The options ``same_albedo_roof``, ``same_albedo_wall``, ``same_emissivity_roof`` and
+``same_emissivity_wall`` of STEBBS need the ``roofs`` or ``walls`` that they compare,
+also without SPARTACUS.
+
+A run with ``ehc`` but without SPARTACUS does not need ``height`` and
+``building_frac``, because no result depends on them there.
+
+:ref:`layer_conventions` explains the layers.
+
 .. _schema_dev36_vegetation_values:
 
 Upgrading to Schema 2026.6.dev36
@@ -808,9 +975,10 @@ without normalisation):
   ``popprof_24hr`` and ``profile_human_activity_24hr`` (values below ``1.0``
   previously produced negative daytime weights ``(x - 1)`` and could drive
   metabolic fluxes negative).
-- **Updated default when omitted**: omitting either profile now defaults to
+- **Updated default when omitted**: omitting either profile defaults to
   uniform ``1.0`` (night level) rather than the generic ``1/24`` hourly
-  default.
+  default. This held until ``2026.6.dev37``, which has
+  :ref:`no default <schema_dev37_heat_values>` for them.
 - **Shipped configurations updated**: the shipped sample and benchmark
   configurations replace the off-scale London QF profile (legacy ``661``/``662``)
   with the canonical ``[1.0, 2.0]`` legacy population (``801``/``802``) and UK
@@ -1285,8 +1453,9 @@ also stop on later-schema checks for
 :ref:`the retired AnOHM method (dev30) <schema_dev30_anohm_retired>`,
 :ref:`two different values of a site air temperature (dev32) <schema_dev32_site_air_temperatures>`,
 :ref:`option codes without a method (dev33) <schema_dev33_named_options>`,
-:ref:`land cover values left out (dev35) <schema_dev35_land_cover_values>`
-and :ref:`vegetation values left out (dev36) <schema_dev36_vegetation_values>`.
+:ref:`land cover values left out (dev35) <schema_dev35_land_cover_values>`,
+:ref:`vegetation values left out (dev36) <schema_dev36_vegetation_values>`
+and :ref:`values of buildings, heat, traffic and layers left out (dev37) <schema_dev37_site_values>`.
 
 Check each site and surface named in a validation error. An inapplicable
 non-zero fraction needs a decision about where that water should go. Within
@@ -1539,11 +1708,10 @@ Schema ``2026.6.dev4`` adds optional shading and space-heating controls under
   and ``2`` enables shading when both temperature and radiation thresholds
   are met.
 - ``reduction_factor_shading`` is the retained fraction of transmitted solar
-  gain. It defaults to ``1.0`` and must be supplied explicitly for modes
-  ``1`` and ``2``.
+  gain. It must be supplied explicitly for modes ``1`` and ``2``.
 - ``temperature_threshold_shading`` (degrees Celsius) and
-  ``radiation_threshold_shading`` (W |m^-2|) default to ``0.0`` while inactive
-  and must both be supplied explicitly for mode ``2``.
+  ``radiation_threshold_shading`` (W |m^-2|) must both be supplied explicitly for
+  mode ``2``.
 - ``destination_waste_heat`` defaults to ``0`` (indoor air); ``1`` directs
   space-heating system losses outdoors.
 - ``fraction_convective_heating`` defaults to ``1.0`` (all useful heating to
@@ -1785,7 +1953,9 @@ the following deltas:
   selected, use the new ``HeatingSetpointTemperatureProfile`` and
   ``CoolingSetpointTemperatureProfile`` siblings.
 - New daylight-control and lighting/metabolism fields are available
-  as optional additions -- they default to sensible values if absent.
+  as optional additions -- they default to sensible values if absent. From
+  ``2026.6.dev37``, ``power_density_lighting`` has no default and is needed
+  :ref:`with STEBBS on <schema_dev37_building_values>`.
 
 For a file that carries ``schema_version: "2025.10"``, ``"2025.11"``,
 ``"2025.12"`` or ``"2026.1"``, apply these changes and continue through to the
@@ -1842,10 +2012,11 @@ you are moving from the ``"2025.10"`` or ``"2025.11"`` shape (2025.10.15 or
   upgrade copies ``Wallx1`` to both ``WallOuterCapFrac`` and
   ``RoofOuterCapFrac`` (when ``Roofx1`` is absent) with an explicit
   ``[yaml-upgrade]`` log line; the remaining ``Wall*`` properties carry
-  to the wall fields only while roof fields take their defaults, and the
+  to the wall fields only, and the
   two initial surface temperatures are removed with the other
-  runtime-state slots below. Set the remaining roof values yourself after
-  upgrading if you need them to match the walls.
+  runtime-state slots below. From ``2026.6.dev37`` the roof values have no
+  default: with STEBBS on, add them to your file before you migrate it, as
+  described :ref:`for schema dev37 <schema_dev37_site_values>`.
 - Initial temperature fields renamed: ``IndoorAirStartTemperature`` ->
   ``InitialIndoorTemperature``; ``OutdoorAirStartTemperature`` ->
   ``InitialOutdoorTemperature``.

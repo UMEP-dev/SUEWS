@@ -302,11 +302,11 @@
       "status": "out_of_scope:single_field",
       "reason": "Refuses internal radiation memory input."
     },
-    "state.py:SurfaceInitialState._contextualise_snow_initial_state": {
+    "state.py:BaseInitialState._contextualise_snow_initial_state": {
       "status": "out_of_scope:setter",
       "reason": "Restores inactive snow and EHC states."
     },
-    "state.py:SurfaceInitialState._reject_non_finite_snow_states": {
+    "state.py:BaseInitialState._reject_non_finite_snow_states": {
       "status": "out_of_scope:single_field",
       "reason": "Unconditional per-state non-finite rejection."
     },

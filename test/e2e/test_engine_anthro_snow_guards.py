@@ -14,7 +14,6 @@ import yaml
 
 from supy import SUEWSSimulation
 from supy.data_model import SUEWSConfig
-from supy.data_model.core.human_activity import AnthropogenicHeat
 from supy.data_model.core.site import SnowParams
 from supy.data_model.core.physics_written import respell_options
 
@@ -36,18 +35,6 @@ _SNOW_DEFAULT_KEYS = (
     "tau_refreezing_snow",
     "temperature_melt_factor",
     "radiation_melt_factor",
-)
-_ANTHRO_HEAT_DAY_PROFILES = (
-    "qf0_beu",
-    "qf_a",
-    "qf_b",
-    "qf_c",
-    "baset_cooling",
-    "baset_heating",
-    "ah_min",
-    "ah_slope_cooling",
-    "ah_slope_heating",
-    "popdensdaytime",
 )
 
 pytestmark = [
@@ -151,10 +138,10 @@ def _read_arrow_df(arrow_path: Path) -> pd.DataFrame:
         return reader.read_all().to_pandas()
 
 
-def test_data_model_emits_required_snow_and_anthro_heat_defaults(
+def test_data_model_emits_required_snow_defaults(
     tmp_path: Path, suews_engine_bin: Path, _anthro_snow_base: dict
 ):
-    """Data model emits authoritative Snow and AnthropogenicHeat defaults when omitted (#2001)."""
+    """Data model emits authoritative Snow defaults when omitted (#2001)."""
     sample_raw = deepcopy(_anthro_snow_base["raw_cfg"])
     sample_raw["model"]["control"]["output"]["dir"] = str(tmp_path)
     sample_raw["model"]["control"]["start_time"] = None
@@ -167,13 +154,6 @@ def test_data_model_emits_required_snow_and_anthro_heat_defaults(
     for key in _SNOW_DEFAULT_KEYS:
         props["snow"].pop(key, None)
     props["snow"].pop("snow_profile_24hr", None)
-    for key in _ANTHRO_HEAT_DAY_PROFILES:
-        props["anthropogenic_emissions"]["heat"].pop(key, None)
-    props["anthropogenic_emissions"]["heat"].pop("popdensnighttime", None)
-    props["anthropogenic_emissions"]["heat"].pop("ahprof_24hr", None)
-    props["anthropogenic_emissions"]["heat"].pop("popprof_24hr", None)
-    props["anthropogenic_emissions"]["co2"].pop("profile_traffic_24hr", None)
-    props["anthropogenic_emissions"]["co2"].pop("profile_human_activity_24hr", None)
 
     resolved_text = _run_rust.config_to_engine_yaml(SUEWSConfig.from_dict(sample_raw))
     resolved_props = _load_yaml(resolved_text)["sites"][0]["properties"]
@@ -185,47 +165,11 @@ def test_data_model_emits_required_snow_and_anthro_heat_defaults(
             _unwrap(getattr(snow_defaults, key))
         )
 
-    heat_defaults = AnthropogenicHeat()
-    resolved_heat = resolved_props["anthropogenic_emissions"]["heat"]
-    for key in _ANTHRO_HEAT_DAY_PROFILES:
-        dp = getattr(heat_defaults, key)
-        assert _unwrap(resolved_heat[key]["working_day"]) == pytest.approx(
-            _unwrap(dp.working_day)
-        )
-        assert _unwrap(resolved_heat[key]["holiday"]) == pytest.approx(
-            _unwrap(dp.holiday)
-        )
-    assert _unwrap(resolved_heat["popdensnighttime"]) == pytest.approx(
-        heat_defaults.popdensnighttime
-    )
-
-    resolved_co2 = resolved_props["anthropogenic_emissions"]["co2"]
-    for profile_node, label, expected_val in (
-        (
-            resolved_props["snow"]["snow_profile_24hr"],
-            "snow.snow_profile_24hr",
-            1.0 / 24.0,
-        ),
-        (resolved_heat["ahprof_24hr"], "heat.ahprof_24hr", 1.0 / 24.0),
-        (resolved_heat["popprof_24hr"], "heat.popprof_24hr", 1.0),
-        (
-            resolved_co2["profile_traffic_24hr"],
-            "co2.profile_traffic_24hr",
-            1.0 / 24.0,
-        ),
-        (
-            resolved_co2["profile_human_activity_24hr"],
-            "co2.profile_human_activity_24hr",
-            1.0,
-        ),
-    ):
-        for day_key in ("working_day", "holiday"):
-            assert day_key in profile_node, (
-                f"{label}.{day_key} missing from engine YAML"
-            )
-            assert len(profile_node[day_key]) == 24
-            for hour in range(1, 25):
-                assert profile_node[day_key][str(hour)] == pytest.approx(expected_val)
+    snow_profile = resolved_props["snow"]["snow_profile_24hr"]
+    for day_key in ("working_day", "holiday"):
+        assert len(snow_profile[day_key]) == 24
+        for hour in range(1, 25):
+            assert snow_profile[day_key][str(hour)] == pytest.approx(1.0 / 24.0)
 
     forcing_name = _anthro_snow_base["forcing_name"]
     (tmp_path / forcing_name).write_text(
@@ -242,7 +186,7 @@ def test_data_model_emits_required_snow_and_anthro_heat_defaults(
         check=False,
     )
     assert result.returncode == 0, (
-        f"default-emitted snow/anthro config failed ({result.returncode}): {result.stderr}"
+        f"default-emitted snow config failed ({result.returncode}): {result.stderr}"
     )
     assert (tmp_path / "suews_output.arrow").is_file()
 
@@ -444,6 +388,8 @@ def test_engine_accepts_omitted_inactive_snow_and_observed_anthro(
             "ah_min",
             "ah_slope_cooling",
             "ah_slope_heating",
+            "baset_cooling",
+            "baset_heating",
             "popdensdaytime",
             "popdensnighttime",
             "ahprof_24hr",
@@ -650,7 +596,6 @@ def test_engine_vegetated_snow_without_paved_or_bldgs_runs_without_inactive_limi
         site["properties"]["snow"].pop("snow_depth_limit_building", None)
         lc["paved"].pop("snowpack_limit", None)
         lc["bldgs"].pop("snowpack_limit", None)
-        lc["water"].pop("snowpack_limit", None)
 
     ctrl_dir = tmp_path / "ctrl_veg_snow"
     ctrl_dir.mkdir()

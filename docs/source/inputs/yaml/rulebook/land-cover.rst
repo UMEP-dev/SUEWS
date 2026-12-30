@@ -8,7 +8,7 @@ Land cover checks
 
 Scheduled checks covering ``sites[*].properties.land_cover`` and related surface-level inputs.
 
-.. list-table:: Land cover checks (29 rules)
+.. list-table:: Land cover checks (31 rules)
    :header-rows: 1
    :widths: 28 58 14
    :class: rulebook-table
@@ -16,6 +16,9 @@ Scheduled checks covering ``sites[*].properties.land_cover`` and related surface
    * - Rule
      - What it checks
      - Level
+   * - :ref:`Area, radiation, soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
+     - Require the area of each surface and the values that a present one reads.
+     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Biogenic CO2 inputs <validation-rule-biogenic-co2-inputs-present>`
      - Check photosynthesis, respiration and LAI powers above their area thresholds.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
@@ -39,6 +42,9 @@ Scheduled checks covering ``sites[*].properties.land_cover`` and related surface
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`DyOHM building inputs <validation-rule-dyohm-storage-inputs>`
      - Require the building inputs of building DyOHM storage heat.
+     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
+   * - :ref:`Inputs of roofs, walls and vertical layers <validation-rule-layer-inputs-present>`
+     - Require what SPARTACUS reads of the roofs, walls and vertical layers.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
      - Validate land-cover fractions and the parameters of active surfaces.
@@ -67,8 +73,8 @@ Scheduled checks covering ``sites[*].properties.land_cover`` and related surface
    * - :ref:`Snow settings present <validation-rule-snow-block-present>`
      - Require a snow block on every site, and a snow profile where land has an area.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
-   * - :ref:`Soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
-     - Require the soil, height and leaf area values that a present surface reads.
+   * - :ref:`Soil water and vegetation in a saved state <validation-rule-saved-state-values>`
+     - Refuse a saved state whose soil water or vegetation cannot be used.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`SPARTACUS inputs <validation-rule-spartacus-inputs-present>`
      - Require finite SPARTACUS inputs and valid stream and vegetation counts.
@@ -77,7 +83,7 @@ Scheduled checks covering ``sites[*].properties.land_cover`` and related surface
      - Require the surface conductance parameters of a site with vegetation.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`
-     - For each site, sums the surface fractions (``sfr``) under ``properties.land_cover``.
+     - The seven surface fractions (``sfr``) of a site must sum to 1.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Usable scheme site values <validation-rule-site-scheme-scalars-present>`
      - Refuse scheme-gated site scalars the engine cannot use.
@@ -98,11 +104,51 @@ Scheduled checks covering ``sites[*].properties.land_cover`` and related surface
      - Warn when a land surface has no drainage equation.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
    * - :ref:`Surface fraction rounding fix <validation-rule-land-cover-fraction-fix>` :bdg-success-line:`auto-fix; Can apply a unique non-physics fix automatically. Check applied_fix.`
-     - When a site's surface fractions sum to within 1e-4 of 1.0 but not within 1e-6, proposes adding the remainder to the ``sfr`` of the largest surface whose adjustment does not cross a building- or canopy-fraction threshold, so that the fractions sum to exactly 1.0.
+     - When a site's surface fractions do not sum to 1.0 but the difference is no more than 1e-4, proposes adding the remainder to the ``sfr`` of the largest surface whose adjustment does not cross a building- or canopy-fraction threshold, so that the fractions sum to exactly 1.0.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
    * - :ref:`Tree frontal area for the MacDonald method <validation-rule-macdonald-tree-frontal-area>`
      - Warn where the frontal area index of trees is too large for their cover.
      - :bdg-info:`Advisory; Guidance only. Errors do not block either mode.`
+
+.. _validation-rule-surface-inputs-present:
+
+Area, radiation, soil, height and leaf area inputs
+--------------------------------------------------
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``surface_inputs_present``
+
+Require the area of each surface and the values that a present one reads.
+
+Each of the seven surfaces needs its fraction ``sfr``; one that the site does
+not have is given 0. A surface with a fraction above zero needs its
+emissivity, unless net radiation is observed and snow is off, and, where it
+has no vegetation, its albedo. At a site with buildings the ground between
+them counts as paved, so there ``paved`` needs both also with a fraction of
+zero. Open water needs its ``state_limit``.
+
+A surface other than water with a fraction above zero needs its soil store
+capacity and, for the exchange of water between soils, its soil depth and
+saturated hydraulic conductivity. That exchange does not run with snow on,
+and buildings need none of the three where their roof and wall layers carry
+the water. Observed soil moisture needs the depth and the capacity of each.
+Buildings and trees also need their height, and their frontal area index where
+``frontal_area_index`` takes it from the file.
+
+Vegetation needs the limits of its albedo (``alb_min``, ``alb_max``) and leaf
+area (``lai.lai_min``, ``lai.lai_max``), its ``max_conductance`` and, unless
+leaf area is observed, the base temperatures and degree days that start its
+growing season and its leaf fall. Deciduous trees also need the limits of
+their porosity and storage capacity. These have no default: left out or null, there is
+nothing to run with. If a surface has none of its ``lai`` values, the block
+is reported once.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics <model.physics>` (6 settings), :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (74 settings)
 
 .. _validation-rule-biogenic-co2-inputs-present:
 
@@ -267,7 +313,7 @@ engine handoff check refuses it before a run.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (42 settings)
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (36 settings)
 
 .. _validation-rule-drainage-blocks-present:
 
@@ -291,7 +337,7 @@ refused before a run. The values inside a supplied block are checked by
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (42 settings)
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (36 settings)
 
 .. _validation-rule-dyohm-storage-inputs:
 
@@ -324,6 +370,43 @@ layers and the building surface-to-plan-area ratio, so every site needs a
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].properties.land_cover.bldgs.thermal_layers.dz <thermallayers.dz>`, :input:option:`sites[*].properties.land_cover.bldgs.thermal_layers.k <thermallayers.k>`, :input:option:`sites[*].properties.land_cover.bldgs.thermal_layers.rho_cp <thermallayers.rho_cp>`, :input:option:`sites[*].properties.lambda_c <siteproperties.lambda_c>`
 
+.. _validation-rule-layer-inputs-present:
+
+Inputs of roofs, walls and vertical layers
+------------------------------------------
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``layer_inputs_present``
+
+*Applies when:* net_radiation selects SPARTACUS.
+
+Require what SPARTACUS reads of the roofs, walls and vertical layers.
+
+With SPARTACUS radiation a run needs the layer boundaries ``height`` and the
+``building_frac`` of each layer. A site with buildings also needs
+``building_scale``, and the albedo and emissivity of each roof and wall. A
+site with evergreen or deciduous trees needs ``veg_frac`` and ``veg_scale``;
+with buildings too, it needs ``spartacus.veg_contact_fraction_const``.
+``spartacus.veg_fsd_const`` is needed where the vegetation of a layer has two
+regions (``n_vegetation_region_urban`` at a site with buildings,
+``n_vegetation_region_forest`` elsewhere). With EHC storage heat the lists
+``roofs`` and ``walls`` are needed at a site without buildings too. None of
+these has a default. If the site has none of the values that it needs in
+``vertical_layers``, the block is reported once.
+
+- EHC storage heat without SPARTACUS needs none of them: no result depends on
+  the layers there.
+- A list of the wrong length and a null inside a list are left to
+  ``vertical_layer_dimensions``, the thermal layers and the soil store of a
+  roof or wall to ``ehc_facet_inputs_present``.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].properties.land_cover.bldgs.sfr <bldgsproperties.sfr>`, :input:option:`sites[*].properties.land_cover.dectr.sfr <dectrproperties.sfr>`, :input:option:`sites[*].properties.land_cover.evetr.sfr <evetrproperties.sfr>`, :input:option:`sites[*].properties.spartacus.n_vegetation_region_forest <spartacusparams.n_vegetation_region_forest>`, :input:option:`sites[*].properties.spartacus.n_vegetation_region_urban <spartacusparams.n_vegetation_region_urban>`, :input:option:`sites[*].properties.spartacus.veg_contact_fraction_const <spartacusparams.veg_contact_fraction_const>`, :input:option:`sites[*].properties.spartacus.veg_fsd_const <spartacusparams.veg_fsd_const>`, :input:option:`sites[*].properties.vertical_layers <siteproperties.vertical_layers>` (9 settings)
+
 .. _validation-rule-land-cover:
 
 Land cover fractions and parameters
@@ -346,13 +429,14 @@ chosen schemes read: ``surface_inputs_present``, ``ohm_coefficients_present``,
 ``biogenic_co2_inputs_present``, ``irrigation_engine_inputs_present`` and
 ``snow_engine_inputs_present``.
 
-- Fractions are read as the model builds them: an omitted surface, an
-  empty ``{}`` surface or a surface without ``sfr`` contributes the
-  model default 1/7, while an explicit ``null`` surface or ``sfr: null``
-  contributes nothing.
-- A fraction sum within 1e-6 of 1.0 passes; a deviation up to 1e-4 is
-  a non-blocking warning that ``--science-fixes apply`` can normalise;
-  a larger deviation, or all fractions zero or missing, is an error.
+- A fraction that is left out or null is asked for by
+  ``surface_inputs_present``. Until it is given, the sum of the others is
+  an error only above 1.0.
+- The fractions must sum to 1.0. Only a difference that computer rounding
+  can cause (up to 1e-6) is accepted. When the difference is no more than
+  1e-4, the error gives the corrected value for one surface, and
+  ``--science-fixes apply`` writes it. All fractions zero is also an
+  error.
 - A null or empty parameter of a surface with ``sfr > 0`` is an error,
   unless no scheme reads it or another rule judges it.
 - When a surface has ``sfr == 0`` and carries parameters beyond ``sfr``,
@@ -384,9 +468,8 @@ chosen schemes read: ``surface_inputs_present``, ``ohm_coefficients_present``,
   10 mm, unless it comes from a saved state.
 - With SPARTACUS on, the building and the tree cover are compared with the
   lowest entry of ``building_frac`` and ``veg_frac`` in
-  ``vertical_layers``; a difference is a non-blocking warning. A
-  ``veg_frac`` that is left out is compared with the tree cover at its
-  default of zeros, as if it were written out (#3081).
+  ``vertical_layers``; a difference is a non-blocking warning. A list that
+  is left out is not compared.
 
 *Continued runs:* when a run continues from a saved state, the starting
 values judged are :ref:`those of the saved state
@@ -396,7 +479,7 @@ values judged are :ref:`those of the saved state
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`initial_state.soil_dry_start`, :term:`land_cover.all_fractions_zero`, :term:`land_cover.fraction_drift`, :term:`land_cover.fraction_sum`, :term:`land_cover.surface_inactive`, :term:`spartacus.lowest_layer_mismatch`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics <model.physics>` (7 settings), :input:option:`sites[*].initial_states <site.initial_states>` (10 settings), :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (394 settings), :input:option:`sites[*].properties.soil_observation <siteproperties.soil_observation>`, :input:option:`sites[*].properties.vertical_layers.building_frac <verticallayers.building_frac>`, :input:option:`sites[*].properties.vertical_layers.veg_frac <verticallayers.veg_frac>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics <model.physics>` (7 settings), :input:option:`sites[*].initial_states <site.initial_states>` (10 settings), :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (370 settings), :input:option:`sites[*].properties.soil_observation <siteproperties.soil_observation>`, :input:option:`sites[*].properties.vertical_layers.building_frac <verticallayers.building_frac>`, :input:option:`sites[*].properties.vertical_layers.veg_frac <verticallayers.veg_frac>`
 
 .. _validation-rule-soil-depth-capacity:
 
@@ -617,36 +700,50 @@ Require a snow block on every site, and a snow profile where land has an area.
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.snow_use <modelphysics.snow_use>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (7 settings), :input:option:`sites[*].properties.snow.snow_profile_24hr <snowparams.snow_profile_24hr>`
 
-.. _validation-rule-surface-inputs-present:
+.. _validation-rule-saved-state-values:
 
-Soil, height and leaf area inputs
----------------------------------
+Soil water and vegetation in a saved state
+------------------------------------------
 
 .. container:: rulebook-meta
 
-   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``surface_inputs_present``
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``saved_state_values``
 
-*Applies when:* A surface other than water has an area (sfr > 0).
+*Applies when:* Runs that continue from a saved state, whatever the area of the vegetation. Albedo: always, except where net radiation is observed (``model.physics.net_radiation: observed``) and snow is off (``model.physics.snow: disabled``). Such a run does not use the saved albedo. Porosity: always. Every run uses it, also with a fixed roughness length, so the rule gives the same error with every ``model.physics.roughness_length_momentum`` and ``model.physics.roughness_sublayer``.
 
-Require the soil, height and leaf area values that a present surface reads.
+Refuse a saved state whose soil water or vegetation cannot be used.
 
-A surface other than water with a fraction above zero needs its soil store
-capacity and, for the exchange of water between soils, its soil depth and
-saturated hydraulic conductivity. That exchange does not run with snow on,
-and buildings need none of the three where their roof and wall layers carry
-the water. Observed soil moisture needs the depth and the capacity of each.
-Buildings and trees also need their height, and their frontal area index where
-``frontal_area_index`` takes it from the file. Vegetation needs
-``lai.lai_max`` and, unless leaf area is observed, the two base temperatures
-of its growing season. These have no default: left out or null, there is
-nothing to run with. If a surface has none of its ``lai`` values, the block
-is reported once.
+A run that continues from a saved state starts from the soil store
+(``soilstore``), leaf area (``lai_id``), albedo (``alb_id``) and deciduous
+porosity (``porosity_id``) in it. A soil store that is not a number is an
+error for every land cover except water, whatever its fraction: the soil
+moisture deficit of the whole site would not be a number either. A negative
+one is an error where the land cover has area. A leaf area that is not a
+number is an error for every vegetated land cover, whatever its fraction.
+This holds for observed leaf area too: the run starts from the saved one and
+takes the observation at the end of each day.
+
+When a run continues from a saved state, the saved albedo of evergreen
+trees, deciduous trees and grass (``alb_id``) and the saved porosity of
+deciduous trees (``porosity_id``) must be numbers wherever the run uses
+them. The saved porosity must also lie from 0 to 1, which the configuration
+already requires of a starting ``porosity_id``. The message names each value
+that is refused.
+
+A soil store of 0 mm is accepted. With modelled leaf area, a negative leaf
+area is reported by ``vegetation_lai_min_positive``. A store above the
+capacity is reported by ``land_cover`` where the model does not move the
+excess to runoff. The soil stores of roofs and walls are not judged.
+
+*Continued runs:* when a run continues from a saved state, the starting
+values judged are :ref:`those of the saved state
+<validation-rulebook-saved-states>`.
 
 .. container:: rulebook-refs
 
-   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`value.not_finite`, :term:`value.out_of_range`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics <model.physics>` (6 settings), :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (39 settings)
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.snow_use <modelphysics.snow_use>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (6 settings), :input:option:`sites[*].initial_states <site.initial_states>` (13 settings)
 
 .. _validation-rule-spartacus-inputs-present:
 
@@ -660,6 +757,9 @@ SPARTACUS inputs
 *Applies when:* SPARTACUS active or non-finite SPARTACUS input.
 
 Require finite SPARTACUS inputs and valid stream and vegetation counts.
+
+``layer_inputs_present`` asks for ``veg_contact_fraction_const`` and
+``veg_fsd_const``, which have no default, where the run needs them.
 
 .. container:: rulebook-refs
 
@@ -701,10 +801,11 @@ Surface fractions sum to one
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``land_cover_sum_kernel``
 
-For each site, sums the surface fractions (``sfr``) under
-``properties.land_cover``. A total within 1e-6 of 1.0 passes, a total within
-1e-4 is a non-blocking warning, and a larger difference is a blocking error.
-All-zero, non-finite or out-of-range fractions are also blocking errors.
+The seven surface fractions (``sfr``) of a site must sum to 1. Only a
+difference that computer rounding can cause (up to 0.000001) is accepted. When
+the difference is no more than 0.0001, the message gives the corrected value
+for one surface. All-zero, non-finite or out-of-range fractions are also
+blocking errors.
 
 .. container:: rulebook-refs
 
@@ -796,7 +897,7 @@ not run.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.evapmethod <modelphysics.evapmethod>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (28 settings)
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.evapmethod <modelphysics.evapmethod>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (27 settings)
 
 .. _validation-rule-building-facet-water-agree:
 
@@ -897,7 +998,7 @@ is not stopped.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`land_cover.no_drainage_equation`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (42 settings)
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (36 settings)
 
 .. _validation-rule-land-cover-fraction-fix:
 
@@ -908,12 +1009,12 @@ Surface fraction rounding fix
 
    :bdg-info:`Advisory; Guidance only. Errors do not block either mode.` :bdg-success-line:`auto-fix; Can apply a unique non-physics fix automatically. Check applied_fix.`  Rule ID: ``land_cover_fraction_fix``
 
-*Applies when:* land-cover sum drift within 1e-4.
+*Applies when:* surface fractions off by no more than 1e-4.
 
-When a site's surface fractions sum to within 1e-4 of 1.0 but not within 1e-6,
-proposes adding the remainder to the ``sfr`` of the largest surface whose
-adjustment does not cross a building- or canopy-fraction threshold, so that the
-fractions sum to exactly 1.0.
+When a site's surface fractions do not sum to 1.0 but the difference is no more
+than 1e-4, proposes adding the remainder to the ``sfr`` of the largest surface
+whose adjustment does not cross a building- or canopy-fraction threshold, so
+that the fractions sum to exactly 1.0.
 
 .. container:: rulebook-refs
 

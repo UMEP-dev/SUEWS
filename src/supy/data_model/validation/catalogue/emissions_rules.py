@@ -5,11 +5,7 @@ from contextlib import suppress
 
 from ...core.field_names import spellings_of
 from ...core.model import LAIMethod
-from ...core.profile import (
-    CANONICAL_HOUR_KEYS,
-    DAY_NIGHT_HOURLY_PROFILE_NAMES,
-    DAY_NIGHT_PROFILE_DEFAULT,
-)
+from ...core.profile import CANONICAL_HOUR_KEYS
 from ...core.type import resolve_emissions_code
 from ..pipeline.document import unwrap_entry
 from ..read_conditions import absent_field_code
@@ -57,20 +53,25 @@ def _result(site, path, message, code, *, fix=None):
     )
 
 
-def _profile(raw, path, *, as_typed=False):
-    """Return the days of a profile, text turned into numbers unless *as_typed*."""
+def holds_nothing(profile):
+    """Return whether an hourly profile is null or empty."""
+    return unwrap_entry(profile) is None or (
+        isinstance(profile, Mapping) and not profile
+    )
+
+
+def _profile(raw, *, as_typed=False):
+    """Return the days of a profile, text turned into numbers unless *as_typed*.
+
+    An empty snow or irrigation profile has the default hours.
+    """
     if raw is None:
         return None
     if not isinstance(raw, Mapping):
         return raw
     # HourlyProfile supplies both days only when called with no arguments.
     if not raw:
-        value = (
-            DAY_NIGHT_PROFILE_DEFAULT
-            if path in DAY_NIGHT_HOURLY_PROFILE_NAMES
-            else 1 / 24
-        )
-        return {day: dict.fromkeys(CANONICAL_HOUR_KEYS, value) for day in DAYS}
+        return {day: dict.fromkeys(CANONICAL_HOUR_KEYS, 1 / 24) for day in DAYS}
     days = {}
     for day in DAYS:
         slots = raw.get(day)
@@ -113,13 +114,16 @@ def _profiles(context, site, *, emissions_only=False):
             ):
                 continue
             raw = model_block(block, field) if owner == "snow" else block.get(field, {})
+            # anthropogenic_heat_inputs_present owns a missing emissions profile.
+            if owner.startswith("anthropogenic_emissions.") and holds_nothing(raw):
+                continue
             # Omitted and {} both construct complete, finite profiles.
             # snow_block_present owns the absent profile and its severity.
             if owner == "snow" and raw is None:
                 continue
             needed = context.needs(f"sites[{site.index}].properties.{path}")
             if needed or raw:
-                yield path, _profile(raw, path, as_typed=as_typed), needed
+                yield path, _profile(raw, as_typed=as_typed), needed
 
 
 def _hourly_errors(context, site, path, days, needed):
@@ -186,12 +190,11 @@ def _judges_profile(site, path):
 def validate_hourly_profile_complete(context):
     """Check hourly coverage, slot values and day/night bounds for the four owners.
 
-    Omitted profile blocks and empty mappings (``{}``) default to complete
-    profiles. For anthropogenic emissions and irrigation, an active 24-hour
-    profile block set explicitly to null reports its read-condition absent-field
-    code (``field.needed_by_scheme``) rather than ``profile.incomplete``. The
-    traffic profile is asked for with detailed emissions only, and the human
-    activity profile where the output shows the heat of human metabolism. A
+    A snow or irrigation profile that is left out or empty (``{}``) defaults to a
+    complete one. An irrigation profile set to null while modelled irrigation
+    reads it reports ``field.needed_by_scheme`` rather than
+    ``profile.incomplete``. A profile of the anthropogenic emissions has no
+    default: ``anthropogenic_heat_inputs_present`` names one that is missing. A
     non-mapping profile value, missing day mapping, or incomplete or malformed
     profile stays ``profile.incomplete`` (or ``profile.bad_keys``). For
     ``snow.snow_profile_24hr``, ``snow_block_present`` owns absent or
@@ -278,7 +281,11 @@ def _reports_density(_site, path):
     ),
 )
 def validate_anthropogenic_emission_inputs(context):
-    """Check population, fossil fuel fractions and emissions profile finiteness."""
+    """Check population, fossil fuel fractions and emissions profile finiteness.
+
+    A missing value is left to ``anthropogenic_heat_inputs_present`` and
+    ``co2_parameters_present``, except that the ``co2`` block may not be null.
+    """
     return [
         _result(site, path, error, code)
         for site in context.view.sites

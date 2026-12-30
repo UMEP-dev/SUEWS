@@ -25,11 +25,13 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from supy import SUEWSSimulation
+from supy import SUEWSForcing, SUEWSSimulation
 from supy._check import FORCING_REQUIREMENTS, check_forcing
-from supy.data_model.core.model import LAIMethod
+from supy.data_model.core.model import LAIMethod, ModelPhysics
 
 pytestmark = [pytest.mark.physics, pytest.mark.contract("C-FORCING", "C-BIND")]
+
+OBSERVED_LAI = "leaf_area_index: observed"
 
 
 @pytest.fixture(scope="module")
@@ -105,7 +107,24 @@ class TestLAIMethodValidator:
         """laimethod=0 with an all-missing lai column emits an issue."""
         df_forcing = _base_forcing_df()
         issues = check_forcing(df_forcing, fix=False, physics={"laimethod": 0})
-        assert any("laimethod=0" in issue and "lai" in issue for issue in issues)
+        assert any(OBSERVED_LAI in issue and "'lai'" in issue for issue in issues)
+        assert not any("laimethod" in issue for issue in issues)
+
+    @staticmethod
+    @pytest.mark.parametrize(
+        ("lai", "reason"), [(None, "Missing source(s)"), (-5.0, "non-negative")]
+    )
+    def test_invalid_lai_source_names_the_observed_option(lai, reason):
+        """Missing and negative LAI both identify the setting in the file."""
+        frame = _base_forcing_df()
+        forcing = SUEWSForcing(
+            frame.drop(columns="lai") if lai is None else frame.assign(lai=lai)
+        )
+        result = forcing.validate(physics=ModelPhysics(leaf_area_index="observed"))
+        assert any(
+            OBSERVED_LAI in issue and reason in issue for issue in result.errors
+        )
+        assert not any("laimethod" in issue for issue in result.errors)
 
     def test_laimethod_0_passes_with_valid_lai(self):
         """laimethod=0 with a valid lai column passes the requirement check."""
@@ -114,7 +133,7 @@ class TestLAIMethodValidator:
         issues = check_forcing(df_forcing, fix=False, physics={"laimethod": 0})
         if issues:
             assert not any(
-                "laimethod=0" in issue and "lai" in issue for issue in issues
+                OBSERVED_LAI in issue or "laimethod=0" in issue for issue in issues
             )
 
     def test_laimethod_0_passes_with_full_per_vegetation_lai(self):
@@ -129,7 +148,7 @@ class TestLAIMethodValidator:
 
         if issues:
             assert not any(
-                "laimethod=0" in issue and "non-negative" in issue for issue in issues
+                OBSERVED_LAI in issue or "laimethod=0" in issue for issue in issues
             ), issues
 
     def test_laimethod_0_rejects_single_invalid_per_vegetation_lai(self):
@@ -143,7 +162,7 @@ class TestLAIMethodValidator:
         issues = check_forcing(df_forcing, fix=False, physics={"laimethod": 0})
 
         assert any(
-            "laimethod=0" in issue and "lai_dectr" in issue and "non-negative" in issue
+            OBSERVED_LAI in issue and "lai_dectr" in issue and "non-negative" in issue
             for issue in issues
         ), issues
 
@@ -156,7 +175,7 @@ class TestLAIMethodValidator:
         issues = check_forcing(df_forcing, fix=False, physics={"laimethod": 0})
 
         assert any(
-            "laimethod=0" in issue and "lai" in issue and "non-negative" in issue
+            OBSERVED_LAI in issue and "'lai'" in issue and "non-negative" in issue
             for issue in issues
         ), issues
 
@@ -166,7 +185,7 @@ class TestLAIMethodValidator:
         issues = check_forcing(df_forcing, fix=False, physics={"laimethod": 1})
         if issues:
             assert not any(
-                "laimethod=0" in issue and "lai" in issue for issue in issues
+                OBSERVED_LAI in issue or "laimethod=0" in issue for issue in issues
             )
 
     def test_handles_dict_with_value_key(self):
@@ -175,7 +194,7 @@ class TestLAIMethodValidator:
         issues = check_forcing(
             df_forcing, fix=False, physics={"laimethod": {"value": 0}}
         )
-        assert any("laimethod=0" in issue and "lai" in issue for issue in issues)
+        assert any(OBSERVED_LAI in issue and "'lai'" in issue for issue in issues)
 
 
 class TestLAIMethodNegativeRejected:
@@ -202,8 +221,9 @@ class TestLAIMethodNegativeRejected:
         df_forcing["lai"] = -5.0
         issues = check_forcing(df_forcing, fix=False, physics={"laimethod": 0})
         assert any(
-            "laimethod=0" in issue and "non-negative" in issue for issue in issues
+            OBSERVED_LAI in issue and "non-negative" in issue for issue in issues
         ), issues
+        assert not any("laimethod" in issue for issue in issues)
 
     def test_validator_rejects_missing_sentinel(self):
         """``lai == -999`` is not a permitted fallback under laimethod=0."""
@@ -214,7 +234,7 @@ class TestLAIMethodNegativeRejected:
         matching = [
             issue
             for issue in issues
-            if "laimethod=0" in issue and "non-negative" in issue
+            if OBSERVED_LAI in issue and "non-negative" in issue
         ]
         assert len(matching) == 1, (
             f"Expected one non-negative issue; got {len(matching)}: {issues}"
@@ -230,7 +250,7 @@ class TestLAIMethodNegativeRejected:
         matching = [
             issue
             for issue in issues
-            if "laimethod=0" in issue and "non-negative" in issue
+            if OBSERVED_LAI in issue and "non-negative" in issue
         ]
         assert matching, issues
         # Invalid-row count in the message should reflect the 3 sentinels.
@@ -245,7 +265,7 @@ class TestLAIMethodNegativeRejected:
         matching = [
             issue
             for issue in issues
-            if "laimethod=0" in issue and "missing/NaN" in issue
+            if OBSERVED_LAI in issue and "missing/NaN" in issue
         ]
         assert matching, issues
 
@@ -454,8 +474,9 @@ class TestLAIMethodRuntime:
         sim._df_state_init = sim._config.to_df_state()
         sim.update_forcing(df_forcing)
 
-        with pytest.raises(ValueError, match="laimethod=0"):
+        with pytest.raises(ValueError, match=OBSERVED_LAI) as error:
             sim.run(end_date=df_forcing.index[-1])
+        assert "laimethod" not in str(error.value)
 
     @staticmethod
     def _set_lai_bounds(sim, laimin: float, laimax: float) -> None:
@@ -526,7 +547,7 @@ class TestLAIMethodRuntime:
         sim._df_state_init = sim._config.to_df_state()
         sim.update_forcing(df_forcing)
 
-        with pytest.raises(ValueError, match="laimethod=0"):
+        with pytest.raises(ValueError, match=OBSERVED_LAI):
             sim.run(end_date=df_forcing.index[-1])
 
     def test_nan_lai_gap_rejected(self, lai_sample_inputs):
@@ -543,7 +564,7 @@ class TestLAIMethodRuntime:
         sim._df_state_init = sim._config.to_df_state()
         sim.update_forcing(df_forcing)
 
-        with pytest.raises(ValueError, match="laimethod=0"):
+        with pytest.raises(ValueError, match=OBSERVED_LAI):
             sim.run(end_date=df_forcing.index[-1])
 
 

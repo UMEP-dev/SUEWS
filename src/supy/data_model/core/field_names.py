@@ -106,6 +106,10 @@ replay still treats its origin spellings as names, and a field that arrives
 with its class has no event at all (``ForcingControl.file``, which the
 ``forcing_file`` fold creates), so :func:`rank` calls it unknown. No reader
 asks about such fields yet; the first one that does settles them.
+A class split from another one (``WallInitialState`` from
+``SurfaceInitialState`` at 2026.6.dev38) arrives with that class's fields: they
+get no ``add``, and one that the new class leaves out is a ``retire`` whose
+source is ``class split: <the other class>``.
 
 ``owner`` also covers the model classes that inherit from it: the views of
 ``GrassProperties`` include the ``SurfaceProperties`` events. A class that
@@ -135,9 +139,8 @@ Not recorded:
   those stay in the handlers.
 - Nested physics-family input forms (``storage_heat.ohm.include_qf``); they
   are value forms read by ``physics_families``.
-- Fields still accepted but ignored ahead of removal (``gdd_full``,
-  ``sdd_full``, ``lai_type`` at ``2026.6.dev23``); they get a ``retire`` when
-  a schema drops them.
+- Fields still accepted but ignored ahead of removal; they get a ``retire``
+  when a schema drops them.
 """
 
 from collections.abc import Mapping

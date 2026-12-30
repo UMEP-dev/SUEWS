@@ -285,7 +285,7 @@ def test_loader_refuses_a_code(sample, field, wrapped, tmp_path):
             load()
         message = str(error.value)
         assert f"{field}: {code}" in message
-        assert written._flow(FORMS[field][code]) in message
+        assert written.as_yaml(FORMS[field][code]) in message
         assert "`suews convert`" in message
 
 
@@ -334,6 +334,38 @@ def test_unknown_name_message_lists_only_names_the_model_takes(field, refused):
     with pytest.raises(ValueError, match="valid names") as error:
         ModelPhysics(**{field: "nonsense"})
     assert f"'{refused}'" not in str(error.value)
+
+
+def test_unknown_net_radiation_name_shows_the_forms_to_write(sample):
+    """An unknown name or code lists YAML values that select the stated options."""
+    _set(sample, "net_radiation", "not_a_scheme")
+    report = validate_config(sample, mode="public", forcing="off")
+    (error,) = [
+        e for e in report.errors if e.yaml_path == "model.physics.net_radiation"
+    ]
+    assert error.code == "scheme.unknown_name"
+    with pytest.raises(ValueError, match="unknown scheme name") as refused:
+        SUEWSConfig.from_dict(sample)
+    with pytest.raises(
+        ValueError, match="got 999, which is not one of its options"
+    ) as unknown_code:
+        ModelPhysics(net_radiation=999)
+
+    listed = re.findall(r"`([^`]+)`", error.message)
+    assert "observed" in listed
+    assert "{narp: {ldown: air}}" in listed
+    assert "{narp: {ldown: air, variant: surface}}" in listed
+    assert "{narp: {ldown: air, variant: zenith}}" in listed
+    assert "{spartacus: {ldown: air}}" in listed
+    for message in (error.message, str(refused.value), str(unknown_code.value)):
+        assert "ldown_" not in message
+        assert "Orthogonal decomposed mappings" not in message
+        assert re.findall(r"`([^`]+)`", message) == listed
+
+    forms = [yaml.safe_load(text) for text in listed]
+    assert {
+        _code({"net_radiation": form}, "net_radiation"): form for form in forms
+    } == written.readable_forms("net_radiation")
 
 
 def test_message_names_the_version_option_for_an_unlabelled_file(sample):
@@ -435,6 +467,73 @@ def test_update_config_converts_a_mapping_with_an_older_label(sample):
 
 
 # -- The published JSON schema ---------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def named_schema():
+    return jsonschema.Draft202012Validator(generate_json_schema())
+
+
+@pytest.mark.parametrize(
+    ("path", "value", "accepted"),
+    [
+        ("storage_heat", True, False),
+        ("ohm_inc_qf", True, False),
+        ("net_radiation", True, False),
+        ("net_radiation", {"narp": {"ldown": True}}, False),
+        ("net_radiation", {"narp": {"ldown": "air", "variant": True}}, False),
+        ("net_radiation", {"spartacus": {"ldown": True}}, False),
+        ("net_radiation", {"narp": {"ldown": "AIR", "variant": "standard"}}, True),
+        ("net_radiation", {"forcing": {}}, True),
+        ("kdown_split_method", {"constant": {"sw_dn_direct_frac": 0.45}}, True),
+        ("emissions", {"value": True}, False),
+        ("emissions", {"heat": True}, False),
+        ("emissions", {"heat": False}, False),
+        ("emissions", {"heat": 1}, False),
+        ("emissions", {"heat": None}, False),
+        ("emissions", {"heat": {"value": "J11"}}, False),
+        ("emissions", {"heat": "J11", "co2": True}, False),
+        ("emissions", {"heat": "J11", "co2": {"anthropogenic": True}}, False),
+        (
+            "emissions",
+            {"heat": "J11", "co2": {"anthropogenic": "detailed", "biogenic": True}},
+            False,
+        ),
+        (
+            "emissions",
+            {"heat": "J11", "co2": {"anthropogenic": "none", "biogenic": "none"}},
+            True,
+        ),
+        ("leaf_area_index", {"value": False, "ref": REF}, False),
+        ("stebbs.capacitance", False, False),
+        ("stebbs.same_albedo_wall", {"value": True}, True),
+        ("control_ehc_stability", True, False),
+        ("control_ehc_stability", {"value": True}, False),
+        ("control_ehc_stability", False, True),
+        ("control_ehc_stability", {"value": False}, True),
+        ("control_ehc_stability", {"value": 0}, False),
+        ("control_ehc_stability", "relax", True),
+        ("control_ehc_stability", "secant", True),
+        ("snow", False, True),
+        ("snow", {"value": True, "ref": REF}, True),
+        ("snow_use", True, True),
+        ("snow_use", {"value": 1}, False),
+    ],
+)
+def test_json_schema_switch_states(sample, named_schema, path, value, accepted):
+    """A boolean can name a switch state but cannot select a method."""
+    keys = path.split(".")
+    _set(sample, keys[-1], value)
+    assert [list(e.path) for e in named_schema.iter_errors(sample)] == (
+        [] if accepted else [["model", "physics", *keys]]
+    )
+
+
+def test_json_schema_offers_only_the_available_switch_states(named_schema):
+    props = named_schema.schema["$defs"]["ModelPhysics"]["properties"]
+    offered = props["control_ehc_stability"]["anyOf"][0]["enum"]
+    assert offered == ["off", "relax", "secant", False]
+    assert props["snow"]["anyOf"][0]["enum"] == ["disabled", "enabled", False, True]
 
 
 @pytest.mark.parametrize(

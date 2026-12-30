@@ -101,6 +101,12 @@ A valid SUEWS configuration requires many parameters beyond this minimal example
              sfr: 0.2
            dectr:
              sfr: 0.1
+           evetr:
+             sfr: 0.0                 # Give all seven; 0 for a surface you do not have
+           bsoil:
+             sfr: 0.0
+           water:
+             sfr: 0.0
 
 .. note::
 
@@ -248,6 +254,10 @@ Examples
 Urban Site Configuration
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
+This example shows the structure of a file. It leaves out many values that a run
+needs, such as the coefficients of the ``J11`` heat method, so SUEWS refuses it as it
+stands. To make a file that runs, start from the sample configuration.
+
 .. code-block:: yaml
 
    name: "London Urban"
@@ -292,6 +302,12 @@ Urban Site Configuration
              sfr: 0.15
            dectr:
              sfr: 0.10
+           evetr:
+             sfr: 0.0                 # Give all seven; 0 for a surface you do not have
+           bsoil:
+             sfr: 0.0
+           water:
+             sfr: 0.0
        initial_states:
          dectr:
            lai_id: 4.5                  # Initial LAI (an initial state, not a parameter)

@@ -18,9 +18,10 @@ import sys
 from pathlib import Path
 from typing import Optional
 
-from .version import CURRENT_SCHEMA_VERSION, SCHEMA_VERSIONS
 from ..core import SUEWSConfig
+from .publisher import _describe_named_physics_options
 from .registry import SchemaRegistry
+from .version import CURRENT_SCHEMA_VERSION, SCHEMA_VERSIONS
 
 logger = logging.getLogger(__name__)
 
@@ -113,6 +114,7 @@ def export_schema(
 
     # Generate schema from Pydantic model
     schema = SUEWSConfig.model_json_schema()
+    _describe_named_physics_options(schema["$defs"])
 
     # Add JSON Schema metadata
     schema["$schema"] = "https://json-schema.org/draft/2020-12/schema"

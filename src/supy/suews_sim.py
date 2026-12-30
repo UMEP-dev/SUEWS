@@ -75,7 +75,7 @@ from .suews_output import (
     _variable_groups,
     streamed_output_error,
 )
-from .util._io import prepare_dataframe_forcing, read_forcing
+from .util._io import _read_exact_forcing_file, prepare_dataframe_forcing, read_forcing
 
 if TYPE_CHECKING:  # pragma: no cover - annotation-only import (lazy at runtime)
     from .data_model.validation.pipeline.report_schema import ValidationReport
@@ -1006,7 +1006,9 @@ class SUEWSSimulation:
                     "Directories are not allowed in lists."
                 )
 
-            df = read_forcing(str(path), tstep_mod=tstep_mod, on_conflict=on_conflict, units=units)
+            df = _read_exact_forcing_file(
+                path, tstep_mod=tstep_mod, on_conflict=on_conflict, units=units
+            )
             dfs.append(df)
             sources.append(str(path))
 
@@ -1046,8 +1048,8 @@ class SUEWSSimulation:
                 dfs, [str(f) for f in forcing_files], on_conflict=on_conflict
             )
         else:
-            return read_forcing(
-                str(forcing_path), tstep_mod=tstep_mod, on_conflict=on_conflict, units=units
+            return _read_exact_forcing_file(
+                forcing_path, tstep_mod=tstep_mod, on_conflict=on_conflict, units=units
             )
 
     def check_readiness(

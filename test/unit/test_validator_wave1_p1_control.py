@@ -199,6 +199,10 @@ def test_radiation_applies_reports(filename):
     radiation = {"narp": {"ldown": "observed"}}
     message = check_observed_ldown_sample_forcing(1, filename)
     assert message and "observed Ldown" in message
+    assert "model.physics.net_radiation: {narp: {ldown: observed}}" in message
+    assert "NetRadiationMethod" not in message
+    assert "net_radiation: {narp: {ldown: air}}" in message
+    assert "renaming the file" in message
     with pytest.warns(UserWarning, match="observed Ldown") as caught:
         SUEWSConfig(
             sites=[_MINIMAL_SITE],

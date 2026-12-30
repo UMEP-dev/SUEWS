@@ -323,8 +323,16 @@ beside the input file:
   It is identical to ``data.validation_report`` in the ``--format json`` output
   of the same command (see `JSON Output`_)
 
-The names follow the input: ``updated_<file name>`` and
-``report_<file stem>.txt`` / ``.json``.
+The usual names are ``updated_<file name>``, ``report_<file stem>.txt`` and
+``report_<file stem>.json``. For a symbolic link they follow the target and
+the files are written beside it.
+
+If the target has no YAML extension, the updated copy gets one so you can
+validate or run it directly. For example, a link from ``config.yml`` to
+``dataset`` gives ``updated-dataset.yml``, ``report-dataset.txt`` and
+``report-dataset.json``. If any of those names is taken, all three get the
+first available suffix before the extension, starting with ``-2``. Use the
+path printed by the command or ``data.updated_yaml`` in the JSON output.
 
 Some failures leave files out:
 
@@ -334,7 +342,9 @@ Some failures leave files out:
   not read them as the result of this one.
 - When the file is read but refused as a whole, for example because its
   ``schema_version`` is unknown or it cannot be converted, only the two reports are
-  written, and an earlier ``updated_config.yml`` is removed.
+  written, and an earlier ``updated_config.yml`` is removed. For a link to a
+  target without a YAML extension, earlier copies stay in place. In either
+  case ``data.updated_yaml`` is ``null``.
 - When a name given with ``--accept`` matches no suggestion, nothing is written
   and files from an earlier run stay as they were. This also holds when the file is
   refused as a whole.

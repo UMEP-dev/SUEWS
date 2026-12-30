@@ -350,23 +350,6 @@
       "reason": "Read only with snow."
     },
     {
-      "id": "snow-ohm-coef-unconsumed-regimes-inactive",
-      "anchors": [
-        "snow_cold"
-      ],
-      "path_patterns": [
-        "properties.snow.ohm_coef.(summer_dry|summer_wet|winter_dry).*"
-      ],
-      "mutations": {
-        "omit": "dropped",
-        "wrapped_null": "dropped",
-        "bare_null": "dropped"
-      },
-      "category": "inactive_optional",
-      "owner_issue": "#2083",
-      "reason": "The heat storage of snow always uses the coefficients for a wet winter day."
-    },
-    {
       "id": "stebbs-roof-and-outer-null-inactive-capacitance0",
       "anchors": [
         "spartacus_ehc_stebbs"

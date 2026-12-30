@@ -435,14 +435,14 @@ def _snow_mappings() -> list[dict[str, Any]]:
         entries.append(
             _scalar_entry((col, "0"), f"sites[0].properties.snow.{field}", "#2101")
         )
-    for s_idx, season in enumerate(OHM_SEASONS):
-        for c_idx, coef in enumerate(OHM_COEFS):
-            entries.append(
-                _scalar_entry(
-                    ("ohm_coef", f"(7, {s_idx}, {c_idx})"),
-                    f"sites[0].properties.snow.ohm_coef.{season}.{coef}",
-                )
+    winter_wet = OHM_SEASONS.index("winter_wet")
+    for c_idx, coef in enumerate(OHM_COEFS):
+        entries.append(
+            _scalar_entry(
+                ("ohm_coef", f"(7, {winter_wet}, {c_idx})"),
+                f"sites[0].properties.snow.ohm_coef.winter_wet.{coef}",
             )
+        )
     return entries
 
 
@@ -497,7 +497,7 @@ def _single_surface_mappings(surf_idx: int, surf_name: str) -> list[dict[str, An
     for i, field in enumerate(
         ("drain_eq", "drain_coef_1", "drain_coef_2", "store_max", "store_cap"), start=1
     ):
-        if (surf_name, field) == ("water", "drain_eq"):
+        if surf_name == "water" and field.startswith("drain_"):
             continue
         entries.append(
             _scalar_entry(
@@ -618,9 +618,7 @@ def _vegetation_and_morphology_mappings() -> list[dict[str, Any]]:
             )
         for col, field, owner in (
             ("baset", "base_temperature", "#2001"),
-            ("gddfull", "gdd_full", "#2001"),
             ("basete", "base_temperature_senescence", "#2001"),
-            ("sddfull", "sdd_full", "#2001"),
             ("laimin", "lai_min", "#2309"),
             ("laimax", "lai_max", "#2575"),
         ):
@@ -1584,7 +1582,7 @@ class TestDfStateEngineYamlParityRatchet:
         accounting = baseline["native_receiver_accounting"]
         # Every root is retired since gh#2575, so the gaps list is empty and
         # any divergence the sparse config shows below is a regression.
-        assert len(accounting) == 35
+        assert len(accounting) == 33
 
         valid_gap_statuses = {
             "native_zero_fallback",
@@ -1696,8 +1694,6 @@ class TestDfStateEngineYamlParityRatchet:
         lc["evetr"]["lai"].update({
             "base_temperature": {"value": 5.0},
             "base_temperature_senescence": {"value": 10.0},
-            "gdd_full": {"value": 300.0},
-            "sdd_full": {"value": -450.0},
             "lai_max": {"value": 5.0},
             "lai_power": {
                 "growth_lai": {"value": 0.04},
@@ -2137,8 +2133,6 @@ class TestDfStateEngineYamlParityRatchet:
                     "resp_b",
                     "baset",
                     "basete",
-                    "gddfull",
-                    "sddfull",
                 )
             ),
             *(
@@ -2182,8 +2176,6 @@ class TestDfStateEngineYamlParityRatchet:
                 (
                     "base_temperature",
                     "base_temperature_senescence",
-                    "gdd_full",
-                    "sdd_full",
                 ),
             ),
             (lc.evetr.lai.lai_power, ("growth_lai",)),

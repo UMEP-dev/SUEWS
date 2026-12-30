@@ -44,6 +44,7 @@ from .core import (
     StorageDrainParams,
     WaterStorageParams,
     OHM_Coefficient_season_wetness,
+    SnowOHMCoefficients,
     # Profiles
     DayProfile,
     WeeklyProfile,
@@ -95,6 +96,7 @@ __all__ = [
     "StorageDrainParams",
     "WaterStorageParams",
     "OHM_Coefficient_season_wetness",
+    "SnowOHMCoefficients",
     # Profiles
     "DayProfile",
     "WeeklyProfile",

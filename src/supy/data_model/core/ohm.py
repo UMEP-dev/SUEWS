@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import ClassVar, Optional
 import pandas as pd
 from pydantic import ConfigDict, Field
 from .type import DataModelBase, RefValue, Reference, FlexibleRefValue, df_from_cols
@@ -177,4 +177,44 @@ class OHM_Coefficient_season_wetness(DataModelBase):
             summer_wet=summer_wet,
             winter_dry=winter_dry,
             winter_wet=winter_wet,
+        )
+
+
+class SnowOHMCoefficients(DataModelBase):
+    """OHM coefficients of snow, which always stores heat as in a wet winter."""
+
+    model_config = ConfigDict(title="Snow OHM Coefficients")
+
+    #: Index of ``winter_wet`` among the four sets of the state table.
+    _DF_STATE_WINTER_WET: ClassVar[int] = 2
+    #: What the state table holds in the other three sets of snow's row. No
+    #: calculation reads them and they are not read back.
+    _DF_STATE_UNUSED_SET: ClassVar[tuple[float, ...]] = (0.25, 0.6, -30.0)
+
+    winter_wet: OHMCoefficients = Field(
+        description="OHM coefficients that the model uses for snow in every season",
+        default_factory=OHMCoefficients,
+        json_schema_extra={"display_name": "Winter Wet Coefficients"},
+    )
+
+    ref: Optional[Reference] = None
+
+    def _to_df_state_cols(self, grid_id: int, surf_idx: int) -> dict:
+        cols = self.winter_wet._to_df_state_cols(
+            grid_id, surf_idx, self._DF_STATE_WINTER_WET
+        )
+        for idx_s in {0, 1, 2, 3} - {self._DF_STATE_WINTER_WET}:
+            for idx_a, value in enumerate(self._DF_STATE_UNUSED_SET):
+                cols["ohm_coef", f"({surf_idx}, {idx_s}, {idx_a})"] = value
+        return cols
+
+    @classmethod
+    def from_df_state(
+        cls, df: pd.DataFrame, grid_id: int, surf_idx: int
+    ) -> "SnowOHMCoefficients":
+        """Reconstruct the coefficients of snow from DataFrame state format."""
+        return cls(
+            winter_wet=OHMCoefficients.from_df_state(
+                df, grid_id, surf_idx, cls._DF_STATE_WINTER_WET
+            )
         )

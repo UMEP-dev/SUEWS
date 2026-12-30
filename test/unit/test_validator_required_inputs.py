@@ -67,12 +67,6 @@ QUIET = {
         f"{GRASS_DRAIN}.store_max.value": 2.0,
         f"{GRASS_DRAIN}.store_cap": ...,
     },
-    "growing-season totals": {
-        f"{SITE}.land_cover.grass.lai.gdd_full": None,
-        f"{SITE}.land_cover.grass.lai.sdd_full": {"value": None},
-        f"{SITE}.land_cover.dectr.lai.gdd_full": ...,
-        f"{SITE}.land_cover.dectr.lai.sdd_full": ...,
-    },
     "heat of human metabolism without detail, CO2 and EHC": {
         METABOLISM: None,
         f"{SITE}.anthropogenic_emissions.co2.emission_heat_metabolism_max": ...,
@@ -237,7 +231,6 @@ COUNTER_EXAMPLES = {
             f"{COVER}.bsoil.soil_store_capacity": None,
             f"{COVER}.water.soil_depth": None,
             f"{COVER}.water.saturated_hydraulic_conductivity": None,
-            f"{WATER_DRAIN}.drain_coef_1": None,
         },
         {},
     ),
@@ -1213,7 +1206,7 @@ def test_values_named_one_by_one_keep_the_name_of_their_site(name):
             "water",
             {
                 "model.physics.evapmethod": 1,
-                f"{COVER}.water.storage_drain_params.drain_coef_1": {"value": "abc"},
+                f"{COVER}.water.state_limit": {"value": "abc"},
             },
         ),
     ],
@@ -1243,7 +1236,10 @@ def test_a_null_lai_block_is_one_error_where_only_one_value_is_read():
 
 
 def test_a_block_with_only_a_wrong_value_nobody_asks_for_is_one_error():
-    data = sample_with({f"{COVER}.grass.lai": {"gdd_full": "x"}})
+    data = sample_with({
+        "model.physics.leaf_area_index": "observed",
+        f"{COVER}.grass.lai": {"base_temperature": "x"},
+    })
     named = [path for rule, path in _errors(data) if rule == "surface_inputs_present"]
     assert named == [f"{COVER}.grass.lai"]
 

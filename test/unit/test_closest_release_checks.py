@@ -550,8 +550,9 @@ def test_no_faulty_field_stops_the_conversion_of_the_copy(release):
 
     copy = read_as_closest_release(document, refusal)
 
-    # Each is held, but for the few that have been retired since.
-    assert len(copy.held) > 0.9 * len(faults) > 700
+    # Each is held, but for those that have been retired since.
+    still_there = [fault for fault in faults if fields.today(fault.steps)]
+    assert len(copy.held) >= len(still_there) > 700
 
 
 @pytest.mark.parametrize("release", LABELS)

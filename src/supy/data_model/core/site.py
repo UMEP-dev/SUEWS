@@ -137,7 +137,7 @@ from .surface import (
     ohm_threshold_wet_dry_field,
     snowpack_limit_field,
 )
-from .ohm import OHMCoefficients, OHM_Coefficient_season_wetness
+from .ohm import OHMCoefficients, SnowOHMCoefficients
 from .human_activity import (
     AnthropogenicEmissions,
     IrrigationParams,
@@ -601,18 +601,6 @@ class LAIParams(DataModelBase):
             "required_when": read_when(is_in(LAI_METHOD, "modelled")),
         },
     )
-    gdd_full: Optional[FlexibleRefValue(float)] = Field(
-        default=None,
-        description=(
-            "Legacy compatibility field retained prior to removal; ignored by the "
-            "fixed-season daily-increment LAI phenology formulation (see gdd_base)."
-        ),
-        json_schema_extra={
-            "unit": "K d",
-            "display_name": "Growing Degree Days for Full LAI",
-            "read_when": never(),
-        },
-    )
     base_temperature_senescence: Optional[FlexibleRefValue(float)] = Field(
         default=None,
         description="Base temperature for initiating senescence degree days (SDD) for leaf off",
@@ -620,18 +608,6 @@ class LAIParams(DataModelBase):
             "unit": "degC",
             "display_name": "Base Temperature for Senescence Degree Days",
             "required_when": read_when(is_in(LAI_METHOD, "modelled")),
-        },
-    )
-    sdd_full: Optional[FlexibleRefValue(float)] = Field(
-        default=None,
-        description=(
-            "Legacy compatibility field retained prior to removal; ignored by the "
-            "fixed-season daily-increment LAI phenology formulation (see sdd_base)."
-        ),
-        json_schema_extra={
-            "unit": "K d",
-            "display_name": "Senescence Degree Days for Leaf Off",
-            "read_when": never(),
         },
     )
     lai_min: Optional[FlexibleRefValue(float)] = Field(
@@ -733,9 +709,7 @@ class LAIParams(DataModelBase):
         veg_idx = surf_idx - 2
         lai_field_names = (
             "base_temperature",
-            "gdd_full",
             "base_temperature_senescence",
-            "sdd_full",
             "lai_min",
             "lai_max",
             "gdd_base",
@@ -744,9 +718,10 @@ class LAIParams(DataModelBase):
         # A value that is left out, or null, is written as missing, never as a
         # stand-in (gh#2575).
         cols = {("gridiv", "0"): grid_id}
-        # The kernel's table still has this column; no calculation reads it
-        # and it is not read back (gh#3556).
-        cols["laitype", f"({veg_idx},)"] = 0
+        # The kernel's table still has these columns; no calculation reads them
+        # and they are not read back (gh#3556).
+        for column, value in (("laitype", 0), ("gddfull", 0.0), ("sddfull", 0.0)):
+            cols[column, f"({veg_idx},)"] = value
         for field_name in lai_field_names:
             value = getattr(self, field_name)
             val = value.value if isinstance(value, RefValue) else value
@@ -806,9 +781,7 @@ class LAIParams(DataModelBase):
             field_name: get_df_value(col_by_field.get(field_name, field_name), (veg_idx,))
             for field_name in (
                 "base_temperature",
-                "gdd_full",
                 "base_temperature_senescence",
-                "sdd_full",
                 "lai_min",
                 "lai_max",
             )
@@ -1458,16 +1431,10 @@ class GrassProperties(VegetatedSurfaceProperties):
         return instance
 
 
-def _default_snow_ohm_coef() -> "OHM_Coefficient_season_wetness":
+def _default_snow_ohm_coef() -> SnowOHMCoefficients:
     """Canonical snow OHM coefficients (the row shipped in every sample
-    SUEWS_OHMCoefficients.txt), applied to all four season/wetness states."""
-    snow_row = {"a1": 0.25, "a2": 0.6, "a3": -30.0}
-    return OHM_Coefficient_season_wetness(
-        summer_dry=OHMCoefficients(**snow_row),
-        summer_wet=OHMCoefficients(**snow_row),
-        winter_dry=OHMCoefficients(**snow_row),
-        winter_wet=OHMCoefficients(**snow_row),
-    )
+    SUEWS_OHMCoefficients.txt)."""
+    return SnowOHMCoefficients(winter_wet=OHMCoefficients(a1=0.25, a2=0.6, a3=-30.0))
 
 
 class SnowParams(DataModelBase):
@@ -1705,14 +1672,13 @@ class SnowParams(DataModelBase):
             "display_name": "Radiation Melt Factor",
         },
     )
-    ohm_coef: Optional[OHM_Coefficient_season_wetness] = Field(
+    ohm_coef: Optional[SnowOHMCoefficients] = Field(
         default_factory=_default_snow_ohm_coef,
         description="OHM coefficients for the snow surface (df_state surface index 7)",
         json_schema_extra={
             "display_name": "OHM Coefficients (Snow)",
             # Snow stores heat by the coefficients of one season, where QS calls OHM.
             "required_when_fields": {
-                **dict.fromkeys(("summer_dry", "summer_wet", "winter_dry"), never()),
                 "winter_wet": read_when(
                     is_in(STORAGE_HEAT, "ohm", "dyohm", "stebbs", "dyohm_building")
                 ),
@@ -2034,8 +2000,8 @@ class SnowParams(DataModelBase):
 
         # Snow's OHM parameters live at surface index 7 (df_state convention).
         ohm_params = {}
-        if ("ohm_coef", "(7, 0, 0)") in df.columns:
-            ohm_params["ohm_coef"] = OHM_Coefficient_season_wetness.from_df_state(
+        if ("ohm_coef", "(7, 2, 0)") in df.columns:
+            ohm_params["ohm_coef"] = SnowOHMCoefficients.from_df_state(
                 df, grid_id, 7
             )
 

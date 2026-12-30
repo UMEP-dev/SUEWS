@@ -342,10 +342,10 @@ def scan_surface(surface_props, surface_type, *, physics=None, soil_included=Tru
             if key in skip or key in ("sfr", "ref"):
                 continue
             if (
-                prefix in {"", "lai"}
+                not prefix
                 and classify_entry(value).state == "null"
                 and (
-                    key in {"soil_density", "gdd_full", "sdd_full"}
+                    key == "soil_density"
                     or (
                         surface_type == "water"
                         and key
@@ -487,7 +487,7 @@ def _specialist_errors(context, view):
         "land_cover.<vegetated>.lai",
         "land_cover.<vegetated>.lai.lai_power",
         "land_cover.<surface>.ohm_coef.{summer_dry,summer_wet,winter_dry,winter_wet}",
-        "land_cover.<surface>.storage_drain_params.{drain_coef_1,drain_coef_2}",
+        "land_cover.<land>.storage_drain_params.{drain_coef_1,drain_coef_2}",
         "land_cover.<surface>.storage_drain_params.{store_cap,store_max}",
         "land_cover.<surface>.thermal_layers.{dz,k,rho_cp}",
         "land_cover.<surface>.{emis,ohm_threshold_summer_winter,sfr,state_limit,"
@@ -499,7 +499,7 @@ def _specialist_errors(context, view):
         "land_cover.<vegetated>.lai.lai_power.{growth_gdd,growth_lai,senescence_lai,"
         "senescence_sdd}",
         "land_cover.<vegetated>.lai.{base_temperature,base_temperature_senescence,"
-        "gdd_base,gdd_full,lai_max,lai_min,sdd_base,sdd_full}",
+        "gdd_base,lai_max,lai_min,sdd_base}",
         "land_cover.<vegetated>.{alb_max,alb_min,alpha_bio_co2,alpha_enh_bioco2,"
         "beta_bio_co2,beta_enh_bioco2,ie_a,ie_m,max_conductance,min_res_bioco2,resp_a,"
         "resp_b,theta_bio_co2}",

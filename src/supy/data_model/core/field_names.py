@@ -139,9 +139,8 @@ Not recorded:
   those stay in the handlers.
 - Nested physics-family input forms (``storage_heat.ohm.include_qf``); they
   are value forms read by ``physics_families``.
-- Fields still accepted but ignored ahead of removal (``gdd_full`` and
-  ``sdd_full`` since ``2026.6.dev23``); they get a ``retire`` when a schema
-  drops them.
+- Fields still accepted but ignored ahead of removal; they get a ``retire``
+  when a schema drops them.
 """
 
 from collections.abc import Mapping

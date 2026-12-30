@@ -409,7 +409,7 @@ def test_engine_accepts_omitted_inactive_fields_across_daily_update(tmp_path: Pa
     )
     assert (tmp_path / "suews_output.arrow").is_file()
 
-    # Observed LAI leaves the four degree-day fields unread and emissions=2
+    # Observed LAI leaves the two base temperatures unread and emissions=2
     # the CO2-only parameters (#2363): omitting the former and nulling the
     # latter runs with output identical to the run that keeps them.
     def drop_degree_days_null_co2(doc: dict):
@@ -443,9 +443,7 @@ def test_engine_accepts_omitted_inactive_fields_across_daily_update(tmp_path: Pa
 
 _LAI_DEGREE_DAY_KEYS = (
     "base_temperature",
-    "gdd_full",
     "base_temperature_senescence",
-    "sdd_full",
 )
 # Read by the kernel only under calc_co2 (emissions >= 11); the energy
 # emission factor also under a detailed QF method (emissions % 10 in 4..6).

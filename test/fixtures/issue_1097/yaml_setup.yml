@@ -1721,12 +1721,8 @@ sites:
         lai:
           base_temperature:
             value: 7.0
-          gdd_full:
-            value: 300.0
           base_temperature_senescence:
             value: 11.0
-          sdd_full:
-            value: -450.0
           lai_min:
             value: 6.66
           lai_max:
@@ -1875,12 +1871,8 @@ sites:
         lai:
           base_temperature:
             value: 11.0
-          gdd_full:
-            value: 182.0
           base_temperature_senescence:
             value: 21.0
-          sdd_full:
-            value: -999.0
           lai_min:
             value: 1.0
           lai_max:
@@ -2037,12 +2029,8 @@ sites:
         lai:
           base_temperature:
             value: 8.0
-          gdd_full:
-            value: 50.0
           base_temperature_senescence:
             value: 12.5
-          sdd_full:
-            value: -900.0
           lai_min:
             value: 2.5
           lai_max:
@@ -2213,10 +2201,6 @@ sites:
             value: 0.5
           store_cap:
             value: 0.5
-          drain_coef_1:
-            value: -999.0
-          drain_coef_2:
-            value: -999.0
         thermal_layers:
           dz:
             value:

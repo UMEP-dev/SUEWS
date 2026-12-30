@@ -511,8 +511,7 @@ class BaseStorageParams(DataModelBase):
 
     #: The rows of the state table's storage block, in the kernel's order. A
     #: name that the class does not carry is a value the model does not use for
-    #: that surface: its row is written as 0, or as missing for the two
-    #: coefficients, and not read back (gh#3556).
+    #: that surface: its row is written as 0 and not read back (gh#3556).
     _DF_STATE_ROWS: ClassVar[tuple[str, ...]] = (
         "store_min",
         "drain_eq",

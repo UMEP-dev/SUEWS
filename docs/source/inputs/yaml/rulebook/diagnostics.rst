@@ -305,12 +305,15 @@ Invalid field value
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``invalid_field_value``
 
-*Applies when:* a read or gating field has an invalid value.
+*Applies when:* a read or gating field has an invalid value. The finite number check for irrigation coefficients applies at a site when ``water_use`` is ``modelled`` and at least one ``daywat`` flag is 1.
 
 Reports when a field's own value cannot be read or resolved (for example an
 unknown physics scheme name, wrong type, non-finite number, or disallowed
 null). Reported once per field while rules that depend on that field are marked
-as ``blocked`` and listed in ``blocked_rules`` on this finding.
+as ``blocked`` and listed in ``blocked_rules`` on this finding. For example,
+all six irrigation coefficients (``ie_a`` and ``ie_m`` on evergreen trees,
+deciduous trees and grass) must be finite when used. Each vegetation type
+supplies a term of the same equation, even when its area is zero.
 
 .. container:: rulebook-refs
 

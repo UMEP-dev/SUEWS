@@ -401,16 +401,15 @@ def test_anthro_guards_reject_corrupted_grid_and_timestamps(
         _assert_distinct_scenarios_contract(corrupted, anthro_expected_index)
 
 
-def test_day_night_profile_defaults_and_shipped_scale_metabolic_bounds(
+def test_day_night_profile_night_and_shipped_scale_metabolic_bounds(
     sample_forcing_parsed,
 ):
-    """Omitted and shipped day-night profiles yield physically bounded metabolic CO2 (#2043).
+    """Flat and shipped day-night profiles yield physically bounded metabolic CO2 (#2043).
 
-    Under ``emissions=12`` (J11 heat + anthropogenic CO2), omitting
-    ``popprof_24hr`` and ``profile_human_activity_24hr`` defaults to uniform
-    ``1.0`` (night level), so ``FcMetab`` equals the exact nighttime metabolic
-    flux ``PopDensNighttime * MinFCMetab / 10000`` at every timestep (instead
-    of turning negative under the former ``1/24`` default). With the shipped
+    Under ``emissions=12`` (J11 heat + anthropogenic CO2), a uniform ``1.0``
+    (night level) for ``popprof_24hr`` and ``profile_human_activity_24hr``
+    makes ``FcMetab`` equal the exact nighttime metabolic flux
+    ``PopDensNighttime * MinFCMetab / 10000`` at every timestep. With the shipped
     ``[1.0, 2.0]`` profiles (801/802 and 55663/55664), ``FcMetab`` transitions
     between the nighttime minimum and full daytime maximum
     ``PopDensDaytime * MaxFCMetab / 10000``.
@@ -443,26 +442,27 @@ def test_day_night_profile_defaults_and_shipped_scale_metabolic_bounds(
     assert fc_metab_shipped.min() == pytest.approx(expected_fc_night, rel=1e-6)
     assert fc_metab_shipped.max() == pytest.approx(expected_fc_day, rel=1e-6)
 
-    # 2. Omitted profiles default to uniform 1.0 (pure night baseline, never negative).
-    raw_default = yaml.safe_load(
+    # 2. Uniform 1.0 is the pure night baseline.
+    raw_night = yaml.safe_load(
         files("supy")
         .joinpath("sample_data/sample_config.yml")
         .read_text(encoding="utf-8")
     )
-    raw_default["model"]["physics"]["emissions"] = {"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "rectangular"}}
-    raw_default["sites"][0]["properties"]["anthropogenic_emissions"]["heat"].pop(
-        "popprof_24hr", None
-    )
-    raw_default["sites"][0]["properties"]["anthropogenic_emissions"]["co2"].pop(
-        "profile_human_activity_24hr", None
-    )
-    sim_default = SUEWSSimulation(SUEWSConfig.from_dict(raw_default))
-    sim_default.update_forcing(df_forcing_2d)
-    fc_metab_default = sim_default.run(
+    raw_night["model"]["physics"]["emissions"] = {"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "rectangular"}}
+    night = {str(hour): 1.0 for hour in range(1, 25)}
+    anthro_n = raw_night["sites"][0]["properties"]["anthropogenic_emissions"]
+    for block, profile in (
+        ("heat", "popprof_24hr"),
+        ("co2", "profile_human_activity_24hr"),
+    ):
+        anthro_n[block][profile] = {"working_day": night, "holiday": night}
+    sim_night = SUEWSSimulation(SUEWSConfig.from_dict(raw_night))
+    sim_night.update_forcing(df_forcing_2d)
+    fc_metab_night = sim_night.run(
         start_date=start_date, end_date=end_date
     ).df["SUEWS"]["FcMetab"].to_numpy(dtype=float)
     np.testing.assert_allclose(
-        fc_metab_default, expected_fc_night, rtol=1e-6, atol=1e-12
+        fc_metab_night, expected_fc_night, rtol=1e-6, atol=1e-12
     )
 
 

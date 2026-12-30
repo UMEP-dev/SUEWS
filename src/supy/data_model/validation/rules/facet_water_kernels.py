@@ -12,7 +12,6 @@ from typing import Any
 
 from ..required_fields import EHC_STORAGE_HEAT_METHOD
 from .spartacus_ehc_kernels import (
-    _DEFAULT_FACETS,
     FACETS,
     Finding,
     LayerSite,
@@ -151,7 +150,7 @@ def settle(site: LayerSite, field: str) -> Settlement | None:
 
     layers, inheriting, values = [], [], []
     for kind in FACETS:
-        facets = _value(site.vertical.get(kind, _DEFAULT_FACETS))
+        facets = _value(site.vertical.get(kind))
         if not isinstance(facets, (list, tuple)) or len(facets) < site.count:
             return None
         for index in range(site.count):

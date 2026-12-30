@@ -10,12 +10,17 @@ from edited_sample import sample_with
 import pytest
 
 from supy import validate_config
+from supy._check import check_state
 from supy.data_model.core.config import SUEWSConfig
+from supy.data_model.core.site import LandCover
 from supy.data_model.validation.catalogue.required_input_rules import (
     REQUIRED_INPUT_RULES,
 )
 from supy.data_model.validation.model_judge import judge_model
-from supy.data_model.validation.required_fields import CONDUCTANCE_REQUIRED
+from supy.data_model.validation.required_fields import (
+    CONDUCTANCE_REQUIRED,
+    LAND_COVER_SURFACES,
+)
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
 
@@ -28,7 +33,14 @@ DETAILED = {
     "model.physics.emissions": {"heat": "J11", "co2": {"anthropogenic": "detailed"}}
 }
 SOIL = ("soil_depth", "soil_store_capacity", "saturated_hydraulic_conductivity")
-LAI = ("lai_max", "base_temperature", "base_temperature_senescence")
+LAI = (
+    "lai_max",
+    "lai_min",
+    "base_temperature",
+    "base_temperature_senescence",
+    "gdd_base",
+    "sdd_base",
+)
 BARE_SITE = {
     "lat": 51.5,
     "lng": -0.1,
@@ -54,12 +66,6 @@ QUIET = {
         f"{GRASS_DRAIN}.drain_eq.value": 1,
         f"{GRASS_DRAIN}.store_max.value": 2.0,
         f"{GRASS_DRAIN}.store_cap": ...,
-    },
-    "growing-season totals": {
-        f"{SITE}.land_cover.grass.lai.gdd_full": None,
-        f"{SITE}.land_cover.grass.lai.sdd_full": {"value": None},
-        f"{SITE}.land_cover.dectr.lai.gdd_full": ...,
-        f"{SITE}.land_cover.dectr.lai.sdd_full": ...,
     },
     "heat of human metabolism without detail, CO2 and EHC": {
         METABOLISM: None,
@@ -178,10 +184,14 @@ EHC_SPARTACUS = {
 
 
 def _capacity(surface, equation, store_cap, store_max):
-    """Return the edits that give *surface* a drainage equation and its capacities."""
+    """Return the edits that give *surface* a drainage equation and its capacities.
+
+    Water does not drain and has no field for the equation.
+    """
     block = f"{COVER}.{surface}.storage_drain_params"
+    drains = {} if surface == "water" else {f"{block}.drain_eq": {"value": equation}}
     return {
-        f"{block}.drain_eq": {"value": equation},
+        **drains,
         f"{block}.store_cap": store_cap,
         f"{block}.store_max": store_max,
     }
@@ -221,7 +231,6 @@ COUNTER_EXAMPLES = {
             f"{COVER}.bsoil.soil_store_capacity": None,
             f"{COVER}.water.soil_depth": None,
             f"{COVER}.water.saturated_hydraulic_conductivity": None,
-            f"{WATER_DRAIN}.drain_coef_1": None,
         },
         {},
     ),
@@ -234,14 +243,14 @@ COUNTER_EXAMPLES = {
         {
             "surface_inputs_present": [
                 f"{COVER}.dectr.lai",
-                *_fields(f"{COVER}.grass.lai", LAI[1:]),
+                *_fields(f"{COVER}.grass.lai", LAI[2:4]),
             ]
         },
     ),
-    "observed leaf area reads lai_max only": (
+    "observed leaf area reads the limits only": (
         {
             "model.physics.leaf_area_index": "observed",
-            **dict.fromkeys(_fields(f"{COVER}.dectr.lai", LAI[1:])),
+            **dict.fromkeys(_fields(f"{COVER}.dectr.lai", LAI[2:])),
             f"{COVER}.grass.lai.lai_max": NULL,
         },
         {"surface_inputs_present": [f"{COVER}.grass.lai.lai_max"]},
@@ -397,7 +406,15 @@ COUNTER_EXAMPLES = {
             "model.physics.storage_heat": "ehc",
             CO2: {"emission_co2_point_source": {"value": 0.0}},
         },
-        {"co2_parameters_present": [METABOLISM, f"{CO2}.emission_heat_metabolism_max"]},
+        {
+            "anthropogenic_heat_inputs_present": [
+                f"{CO2}.profile_human_activity_24hr"
+            ],
+            "co2_parameters_present": [
+                METABOLISM,
+                f"{CO2}.emission_heat_metabolism_max",
+            ],
+        },
     ),
     "blocks of a wrong type": (
         {f"{COVER}.water.ohm_coef": "0.5", f"{COVER}.grass.lai": [1.0, 2.0]},
@@ -459,6 +476,319 @@ def test_a_surface_with_an_area_needs_its_soil(surface):
     assert reported == (set(removed) if active["value"] else set())
 
 
+SURFACES = ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water")
+WITHOUT_LEAVES = ("paved", "bldgs", "bsoil", "water")
+
+
+def _covered_by(shares):
+    """Return the edits that give the site these area fractions, and 0 elsewhere."""
+    return {
+        f"{SITE}.land_cover.{surface}.sfr": shares.get(surface, 0.0)
+        for surface in SURFACES
+    }
+
+
+@pytest.mark.parametrize("written", [..., None, {"value": None}])
+@pytest.mark.parametrize("surface", SURFACES)
+def test_the_fraction_of_every_surface_is_asked_for(surface, written):
+    """An absent surface says 0: no fraction is assumed for one that is left out."""
+    path = f"{SITE}.land_cover.{surface}.sfr"
+    data = sample_with({path: written})
+    assert ("surface_inputs_present", path) in _errors(data)
+    # The sum is not judged as well: it would blame the fractions that are given.
+    assert not [rule for rule, _ in _errors(data) if rule == "land_cover"]
+    with pytest.raises(ValueError, match=f"land_cover.{surface}.sfr"):
+        SUEWSConfig.from_dict(data)
+
+
+@pytest.mark.parametrize("written", [..., None])
+@pytest.mark.parametrize(
+    ("surface", "field"),
+    [
+        *((surface, "emis") for surface in SURFACES),
+        *((surface, "alb") for surface in WITHOUT_LEAVES),
+        ("water", "state_limit"),
+    ],
+)
+def test_a_surface_with_an_area_needs_what_describes_it(surface, field, written):
+    path = f"{SITE}.land_cover.{surface}.{field}"
+    half = {surface: 0.5, "grass" if surface != "grass" else "paved": 0.5}
+    data = sample_with({**_covered_by(half), path: written})
+    assert ("surface_inputs_present", path) in _errors(data)
+    with pytest.raises(ValueError, match=f"land_cover.{surface}.{field}"):
+        SUEWSConfig.from_dict(data)
+
+    # The same gap is no fault where the surface has no area.
+    elsewhere = _covered_by({"grass" if surface != "grass" else "paved": 1.0})
+    asked = {place for _, place in _errors(sample_with({**elsewhere, path: ...}))}
+    assert path not in asked
+
+
+PLANTS = ("evetr", "dectr", "grass")
+#: What describes the vegetation, and whether only modelled leaf area reads it.
+OF_PLANTS = [
+    *(
+        (surface, field, False)
+        for surface in PLANTS
+        for field in ("alb_min", "alb_max", "max_conductance", "lai.lai_min")
+    ),
+    *(
+        (surface, field, True)
+        for surface in PLANTS
+        for field in ("lai.gdd_base", "lai.sdd_base")
+    ),
+    *(
+        ("dectr", field, False)
+        for field in (
+            "porosity_min_deciduous",
+            "porosity_max_deciduous",
+            "capacity_min_deciduous",
+            "capacity_max_deciduous",
+        )
+    ),
+]
+
+
+@pytest.mark.parametrize(("surface", "field", "modelled_only"), OF_PLANTS)
+def test_vegetation_with_an_area_needs_what_describes_it(surface, field, modelled_only):
+    path = f"{SITE}.land_cover.{surface}.{field}"
+    present = _covered_by({surface: 0.5, "paved": 0.5})
+    for written in (..., None):
+        data = sample_with({**present, path: written})
+        assert ("surface_inputs_present", path) in _errors(data)
+        with pytest.raises(ValueError, match=f"land_cover.{surface}.{field}"):
+            SUEWSConfig.from_dict(data)
+
+    observed = {**present, "model.physics.leaf_area_index": "observed", path: ...}
+    asked = {place for _, place in _errors(sample_with(observed))}
+    assert (path not in asked) is modelled_only
+
+
+@pytest.mark.parametrize("missing", [..., {"value": None}], ids=["omitted", "null"])
+def test_a_site_without_plants_need_not_describe_them(missing):
+    data = sample_with({
+        **_covered_by({"paved": 1.0}),
+        **{f"{SITE}.land_cover.{s}.{field}": missing for s, field, _ in OF_PLANTS},
+        **{f"sites[0].initial_states.{s}.alb_id": ... for s, _, _ in OF_PLANTS},
+    })
+    assert _errors(data) == []
+    config = SUEWSConfig.from_dict(data)
+    config.validate_for_engine()
+    table = config.to_df_state()
+    for column in ("laimin", "gdd_base", "sdd_base"):
+        assert table[column].dtypes.eq(float).all(), column
+    trees = SUEWSConfig.from_df_state(table)
+    trees = trees.sites[0].properties.land_cover.dectr
+    assert trees.alb_min is trees.max_conductance is trees.lai.lai_min is None
+    assert trees.porosity_min_deciduous is trees.capacity_max_deciduous is None
+
+
+@pytest.mark.parametrize("field", ["emis", "alb"])
+def test_the_ground_between_buildings_is_taken_to_be_paved(field):
+    """The model reads these values of ``paved`` wherever there are buildings."""
+    path = f"{SITE}.land_cover.paved.{field}"
+    data = sample_with({**_covered_by({"bldgs": 0.4, "grass": 0.6}), path: ...})
+    assert ("surface_inputs_present", path) in _errors(data)
+
+
+def _heat_from(method, anthropogenic=None, *, storage_heat="ohm"):
+    """Return the options of a run by its heat method and its modelled CO2."""
+    emissions = {"heat": method}
+    if anthropogenic:
+        emissions["co2"] = {"anthropogenic": anthropogenic}
+        if anthropogenic == "qf_linked":
+            emissions["co2"]["biogenic"] = "rectangular"
+    return {
+        "model.physics.emissions": emissions,
+        "model.physics.storage_heat": storage_heat,
+    }
+
+
+PER_PERSON = {"qf_a", "qf_b", "qf_c", "baset_cooling"}
+PER_AREA = {"ah_min", "ah_slope_heating"}
+COOLED = PER_AREA | {"ah_slope_cooling", "baset_cooling"}
+PEOPLE = {"popdensdaytime", "popdensnighttime"}
+OF_PEOPLE = PEOPLE | {"qf0_beu", "popprof_24hr", "profile_human_activity_24hr"}
+TRAFFIC = {"traffic_rate", "profile_traffic_24hr"}
+VEHICLES = {"emission_factor_co2_vehicle"}
+#: The options of a run, and what it needs of the heat, population and traffic.
+#: All that model heat need baset_heating too.
+HEAT_NEEDS = {
+    "observed": (_heat_from("observed"), set()),
+    "observed, EHC": (_heat_from("observed", storage_heat="ehc"), {"qf0_beu"}),
+    "STEBBS": (_heat_from("stebbs", storage_heat="stebbs"), set()),
+    "L11": (_heat_from("L11"), PER_AREA | {"ahprof_24hr"}),
+    "L11, EHC": (
+        _heat_from("L11", storage_heat="ehc"),
+        PER_AREA | OF_PEOPLE | {"ahprof_24hr"},
+    ),
+    "J11": (_heat_from("J11"), PER_PERSON | PEOPLE | {"ahprof_24hr"}),
+    "L11_UPDATED": (_heat_from("L11_UPDATED"), COOLED | {"ahprof_24hr"}),
+    "L11, detailed": (
+        _heat_from("L11", "detailed"),
+        PER_AREA | OF_PEOPLE | TRAFFIC,
+    ),
+    "J11, detailed": (
+        _heat_from("J11", "detailed"),
+        PER_PERSON | OF_PEOPLE | TRAFFIC,
+    ),
+    "L11_UPDATED, CO2": (
+        _heat_from("L11_UPDATED", "qf_linked"),
+        COOLED | OF_PEOPLE | VEHICLES | {"ahprof_24hr"},
+    ),
+    "J11, CO2": (
+        _heat_from("J11", "qf_linked"),
+        PER_PERSON | OF_PEOPLE | VEHICLES | {"ahprof_24hr"},
+    ),
+}
+HEAT_BLOCK = f"{SITE}.anthropogenic_emissions.heat"
+ONE_VALUE = {"popdensnighttime": 1.0}
+
+
+def _asked_of_emissions(data):
+    """Return the paths below the emissions that the rule reports."""
+    return {
+        path.removeprefix(f"{SITE}.anthropogenic_emissions.")
+        for rule, path in _errors(data)
+        if rule == "anthropogenic_heat_inputs_present"
+    }
+
+
+@pytest.mark.parametrize(("options", "needed"), HEAT_NEEDS.values(), ids=HEAT_NEEDS)
+def test_a_run_needs_the_heat_and_traffic_values_that_it_uses(options, needed):
+    if options["model.physics.emissions"]["heat"] not in {"observed", "stebbs"}:
+        needed = {*needed, "baset_heating"}
+    # One value is left, so that each of the others is named.
+    asked = _asked_of_emissions(sample_with({**options, HEAT_BLOCK: ONE_VALUE, CO2: {}}))
+    assert {path.partition(".")[2] for path in asked} == needed - set(ONE_VALUE)
+    alone = _asked_of_emissions(
+        sample_with({**options, f"{HEAT_BLOCK}.popdensnighttime": ...})
+    )
+    assert alone == {f"heat.{field}" for field in needed & set(ONE_VALUE)}
+
+
+BY_DAY = "baset_heating"
+WAYS_TO_LEAVE_OUT = [..., None, {"value": None}]
+
+
+@pytest.mark.parametrize(
+    ("path", "written"),
+    [
+        *(
+            (path, written)
+            for path in (
+                f"{HEAT_BLOCK}.{BY_DAY}.holiday",
+                f"{HEAT_BLOCK}.popdensnighttime",
+            )
+            for written in WAYS_TO_LEAVE_OUT
+        ),
+        *(
+            (path, written)
+            for path in (
+                f"{HEAT_BLOCK}.{BY_DAY}",
+                f"{HEAT_BLOCK}.ahprof_24hr",
+                f"{HEAT_BLOCK}.popprof_24hr",
+                f"{CO2}.traffic_rate",
+                f"{CO2}.emission_factor_co2_vehicle",
+                f"{CO2}.profile_traffic_24hr",
+                f"{CO2}.profile_human_activity_24hr",
+            )
+            for written in (*WAYS_TO_LEAVE_OUT, {})
+        ),
+        *((HEAT_BLOCK, written) for written in (..., None, {})),
+    ],
+)
+def test_report_loading_and_handoff_agree_on_a_missing_emissions_value(path, written):
+    """However it is left out, it is refused where it is used and nowhere else."""
+    # These options read every value that the cases leave out.
+    used = {
+        "model.physics.emissions": {
+            "heat": "J11",
+            "co2": {"anthropogenic": "detailed", "biogenic": "rectangular"},
+        },
+        f"{CO2}.emission_co2_point_source": 0.0,
+    }
+    named = path.removeprefix(f"{SITE}.")
+    whole = SUEWSConfig.from_dict(sample_with(used))
+    whole.validate_for_engine()
+
+    data = sample_with({**used, path: written})
+    assert ("anthropogenic_heat_inputs_present", path) in _errors(data)
+    with pytest.raises(ValueError, match=re.escape(f"{named} needs ")) as error:
+        SUEWSConfig.from_dict(data)
+    assert "schema drift" not in str(error.value)
+
+    *way, last = named.split(".")
+    holder = whole.sites[0].properties
+    for step in way:
+        holder = getattr(holder, step)
+    setattr(holder, last, None)
+    with pytest.raises(ValueError, match=re.escape(f"{named} needs ")):
+        whole.validate_for_engine()
+
+    unused = sample_with({"model.physics.emissions": "observed", path: written})
+    assert not _errors(unused)
+    config = SUEWSConfig.from_dict(unused)
+    config.validate_for_engine()
+    again = SUEWSConfig.from_df_state(config.to_df_state())
+    again.validate_for_engine()
+    holder = again.sites[0].properties
+    for step in way:
+        holder = getattr(holder, step)
+    if last not in {"heat", BY_DAY, "traffic_rate", "emission_factor_co2_vehicle"}:
+        assert getattr(holder, last) is None
+
+    setattr(holder, last, None)
+    again.validate_for_engine()
+    again.to_df_state()
+
+
+def test_the_message_names_both_options_that_read_a_value():
+    """``L11`` alone does not read the population; it does with ``ehc``."""
+    data = sample_with({
+        "model.physics.emissions": {"heat": "L11"},
+        "model.physics.storage_heat": "ehc",
+        f"{HEAT_BLOCK}.popprof_24hr": None,
+        f"{HEAT_BLOCK}.ah_min": None,
+    })
+    report = validate_config(data, forcing="off")
+    message = {i.yaml_path: i.message for i in report.errors}
+    method, storage = "{heat: L11}", " with model.physics.storage_heat: ehc"
+    assert f"{method}{storage} reads it" in message[f"{HEAT_BLOCK}.popprof_24hr"]
+    assert f"{method} reads it" in message[f"{HEAT_BLOCK}.ah_min"]
+
+
+def test_the_table_check_takes_a_table_with_missing_values():
+    """``check_state`` lists what it finds in a table without the CO2 values."""
+    data = sample_with({"model.physics.emissions": "observed", CO2: {}})
+    table = SUEWSConfig.from_dict(data).to_df_state()
+    issues = check_state(table, fix=False)
+    assert not [issue for issue in issues if "traf" in issue and "at index" in issue]
+
+
+def test_a_file_without_emissions_loads_but_does_not_run():
+    """As without a land cover: a file may be completed after it is loaded."""
+    block = f"{SITE}.anthropogenic_emissions"
+    data = sample_with({block: ...})
+    assert ("anthropogenic_heat_inputs_present", f"{block}.heat") in _errors(data)
+    config = SUEWSConfig.from_dict(data)
+    with pytest.raises(ValueError, match=r"anthropogenic_emissions\.heat needs numbers"):
+        config.validate_for_engine()
+
+
+def test_a_missing_value_stays_missing_through_the_state_table():
+    """The table holds NaN for it, and reading it back finds no number either."""
+    before = LandCover()
+    assert before.paved.sfr is before.paved.emis is before.water.state_limit is None
+    state = before.to_df_state(1)
+    # The table of a whole site has each column once, that of a block may not.
+    state = state.loc[:, ~state.columns.duplicated()]
+    for column in (("sfr_surf", "(0,)"), ("emis", "(0,)"), ("statelimit_surf", "(6,)")):
+        assert state[column].isna().all(), column
+    after = type(before).from_df_state(state, 1)
+    assert after.paved.sfr is after.paved.emis is after.water.state_limit is None
+
+
 @pytest.mark.parametrize("name", COUNTER_EXAMPLES)
 def test_examples_written_from_the_issue(name):
     edits, expected = COUNTER_EXAMPLES[name]
@@ -501,9 +831,7 @@ def test_a_reference_alone_is_not_a_coefficient_set_to_null(block):
 def test_a_file_without_land_cover_loads_but_does_not_run():
     data = {"sites": [{"properties": BARE_SITE}]}
     assert _errors(data)
-    with pytest.raises(
-        ValueError, match=r"land_cover\.paved\.soil_depth needs a number"
-    ):
+    with pytest.raises(ValueError, match="land_cover.paved.sfr needs a number"):
         SUEWSConfig.from_dict(data).validate_for_engine()
 
 
@@ -520,6 +848,9 @@ def test_each_site_is_judged_for_itself():
 
 def test_a_model_built_in_python_is_judged_at_the_handoff():
     config = SUEWSConfig(sites=[{"properties": BARE_SITE}])
+    land_cover = config.sites[0].properties.land_cover
+    for name in LAND_COVER_SURFACES:
+        getattr(land_cover, name).sfr = {"paved": 0.4, "grass": 0.6}.get(name, 0.0)
     assert {f.rule_id for f in judge_model(config, REQUIRED_INPUT_RULES)} >= {
         "surface_inputs_present",
         "conductance_parameters_present",
@@ -530,6 +861,7 @@ def test_a_model_built_in_python_is_judged_at_the_handoff():
     ):
         config.validate_for_engine()
     # A state export asks only for the blocks that the input declares.
+    config = SUEWSConfig(sites=[{"properties": BARE_SITE}])
     config.validate_for_engine(require_land_cover=False)
 
 
@@ -874,7 +1206,7 @@ def test_values_named_one_by_one_keep_the_name_of_their_site(name):
             "water",
             {
                 "model.physics.evapmethod": 1,
-                f"{COVER}.water.storage_drain_params.drain_eq": {"value": "abc"},
+                f"{COVER}.water.state_limit": {"value": "abc"},
             },
         ),
     ],
@@ -886,10 +1218,10 @@ def test_one_option_that_reads_the_capacity_is_enough(surface, edits):
     assert ("storage_capacity_present", path) in _errors(data)
 
 
-def test_a_capacity_left_out_is_named_beside_another_wrong_drainage_value():
+def test_a_capacity_left_out_is_named_beside_another_wrong_entry_of_its_block():
     data = sample_with({
         **_capacity("grass", 1, ..., ...),
-        f"{COVER}.grass.storage_drain_params.store_min": {"value": "x"},
+        f"{COVER}.grass.storage_drain_params.ref": {"desc": [1]},
     })
     path = f"{COVER}.grass.storage_drain_params.store_cap"
     assert ("storage_capacity_present", path) in _errors(data)
@@ -904,7 +1236,10 @@ def test_a_null_lai_block_is_one_error_where_only_one_value_is_read():
 
 
 def test_a_block_with_only_a_wrong_value_nobody_asks_for_is_one_error():
-    data = sample_with({f"{COVER}.grass.lai": {"lai_min": "x"}})
+    data = sample_with({
+        "model.physics.leaf_area_index": "observed",
+        f"{COVER}.grass.lai": {"base_temperature": "x"},
+    })
     named = [path for rule, path in _errors(data) if rule == "surface_inputs_present"]
     assert named == [f"{COVER}.grass.lai"]
 

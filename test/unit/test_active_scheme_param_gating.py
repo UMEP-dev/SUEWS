@@ -159,7 +159,6 @@ ACCEPT_INACTIVE = [
         {"leaf_area_index": "observed"},
         f"{LC}.grass.lai.lai_power.growth_gdd",
     ),
-    ("ohm-threshold-wd-paved", {SH: {"value": 1}}, f"{LC}.paved.ohm_threshold_wet_dry"),
 ]
 
 

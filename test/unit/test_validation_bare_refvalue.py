@@ -48,7 +48,7 @@ def test_get_ref_or_bare():
 
 
 def _zero_other_surfaces(*kept):
-    """Zero the surfaces a fixture omits, which the model gives ``sfr = 1/7``."""
+    """Zero the surfaces a fixture omits, whose fraction would be missing."""
     surfaces = ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water")
     return {name: {"sfr": 0.0} for name in surfaces if name not in kept}
 
@@ -93,7 +93,7 @@ def test_validate_land_cover_consistency_bare_and_ref():
     )
     bad_results = validate_land_cover_consistency(bad_ctx)
     assert any(
-        r.status == "ERROR" and r.parameter == "paved.sfr" and "0.8000" in r.message
+        r.status == "ERROR" and r.parameter == "paved.sfr" and "sum to 0.8," in r.message
         for r in bad_results
     )
 
@@ -102,14 +102,19 @@ def test_scan_surface_handles_bare_and_ref_nulls():
     """``scan_surface`` catches bare and RefValue nulls."""
     props = {
         "sfr": 0.5,
-        "alb": None,
-        "emis": {"value": None},
+        "wet_threshold": None,
+        "snowpack_limit": {"value": None},
         "thermal_layers": {"dz": [0.2, None], "k": {"value": [1.0, ""]}},
         "valid_bare": 0.15,
         "valid_ref": {"value": 0.95},
     }
     missing, _, _ = scan_surface(props, "paved")
-    assert set(missing) == {"alb", "emis", "thermal_layers.dz", "thermal_layers.k"}
+    assert set(missing) == {
+        "wet_threshold",
+        "snowpack_limit",
+        "thermal_layers.dz",
+        "thermal_layers.k",
+    }
 
 
 def test_stebbs_radiation_sum_handles_null_refvalue():

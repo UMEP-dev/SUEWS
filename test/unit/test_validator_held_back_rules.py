@@ -32,6 +32,7 @@ pytestmark = [
 
 PIECEWISE = {
     "active_scheme_nulls",
+    "anthropogenic_heat_inputs_present",
     "deciduous_porosity_range",
     "drainage_blocks_present",
     "dyohm_storage_inputs",
@@ -180,12 +181,13 @@ CASES: dict[
     ),
     "a surface that is left out": (
         (UNKNOWN_SCHEME, _set(PAVED, ...)),
-        [DRAINAGE],
+        [],
         {},
     ),
-    "an empty surface": ((UNKNOWN_SCHEME, _set(PAVED, {})), [DRAINAGE], {}),
-    "a surface without values": (
-        (UNKNOWN_SCHEME, _set(PAVED, {"ref": None})),
+    "an empty surface": ((UNKNOWN_SCHEME, _set(PAVED, {})), [], {}),
+    "a surface without values": ((UNKNOWN_SCHEME, _set(PAVED, {"ref": None})), [], {}),
+    "a surface with nothing but its fraction": (
+        (UNKNOWN_SCHEME, _set(PAVED, {"sfr": 0.43})),
         [DRAINAGE],
         {},
     ),
@@ -375,11 +377,12 @@ CASES: dict[
             NULL_MONDAY,
             _set(f"{HEAT}.baset_cooling.working_day", None),
         ),
-        [
-            ("active_scheme_nulls", f"{HEAT}.baset_cooling.working_day"),
-            ("active_scheme_nulls", f"{WATER}.daywat.monday"),
-        ],
-        _held("model.physics.emissions", "hourly_profile_complete"),
+        [("active_scheme_nulls", f"{WATER}.daywat.monday")],
+        _held(
+            "model.physics.emissions",
+            "anthropogenic_heat_inputs_present",
+            "hourly_profile_complete",
+        ),
     ),
     "the water use": (
         (
@@ -387,7 +390,7 @@ CASES: dict[
             NULL_MONDAY,
             _set(f"{HEAT}.baset_cooling.working_day", None),
         ),
-        [("active_scheme_nulls", f"{HEAT}.baset_cooling.working_day")],
+        [("anthropogenic_heat_inputs_present", f"{HEAT}.baset_cooling.working_day")],
         _held(
             "model.physics.water_use",
             "active_scheme_nulls",
@@ -402,11 +405,12 @@ CASES: dict[
             _set(f"{HEAT}.baset_cooling.working_day", None),
         ),
         [
-            ("active_scheme_nulls", f"{HEAT}.baset_cooling.working_day"),
+            ("anthropogenic_heat_inputs_present", f"{HEAT}.baset_cooling.working_day"),
             ("active_scheme_nulls", f"{WATER}.daywat.monday"),
         ],
         _held(
             "model.physics.storage_heat",
+            "anthropogenic_heat_inputs_present",
             "dyohm_storage_inputs",
             "hourly_profile_complete",
         ),
@@ -417,9 +421,10 @@ CASES: dict[
             _set(f"{PAVED}.ohm_threshold_summer_winter", None),
             _set(f"{HEAT}.baset_cooling.working_day", None),
         ),
-        [("active_scheme_nulls", f"{HEAT}.baset_cooling.working_day")],
+        [("anthropogenic_heat_inputs_present", f"{HEAT}.baset_cooling.working_day")],
         _held(
             "model.physics.storage_heat",
+            "anthropogenic_heat_inputs_present",
             "active_scheme_nulls",
             "dyohm_storage_inputs",
             "hourly_profile_complete",
@@ -432,8 +437,8 @@ CASES: dict[
             _set(f"{HEAT}.baset_heating.working_day", None),
         ),
         [
-            ("active_scheme_nulls", f"{HEAT}.baset_cooling.holiday"),
-            ("active_scheme_nulls", f"{HEAT}.baset_heating.working_day"),
+            ("anthropogenic_heat_inputs_present", f"{HEAT}.baset_cooling.holiday"),
+            ("anthropogenic_heat_inputs_present", f"{HEAT}.baset_heating.working_day"),
         ],
         {},
     ),
@@ -533,10 +538,11 @@ CASES: dict[
             _set("model.physics.storage_heat", "estm"),
             _set(f"{HEAT}.qf0_beu.working_day", None),
         ),
-        [("active_scheme_nulls", f"{HEAT}.qf0_beu.working_day")],
-        # It decides whether the human activity profile must be complete.
+        [],
+        # It decides whether the run uses the heat of people.
         _held(
             "model.physics.storage_heat",
+            "anthropogenic_heat_inputs_present",
             "dyohm_storage_inputs",
             "hourly_profile_complete",
         ),
@@ -550,7 +556,7 @@ CASES: dict[
             ),
             _set(f"{CO2}.profile_human_activity_24hr", None),
         ),
-        [("hourly_profile_complete", f"{CO2}.profile_human_activity_24hr")],
+        [("anthropogenic_heat_inputs_present", f"{CO2}.profile_human_activity_24hr")],
         _held("model.physics.storage_heat", "dyohm_storage_inputs"),
     ),
     "a coefficient that evergreens with an area need alone": (
@@ -581,12 +587,12 @@ CASES: dict[
     ),
     # Limits of vegetation.
     "a lowest albedo": (
-        (_set("land_cover.dectr.alb_min", None),),
+        (_set("land_cover.dectr.alb_min", "bad"),),
         [],
         _held("land_cover.dectr.alb_min", "vegetation_albedo_range"),
     ),
     "a lowest porosity": (
-        (_set("land_cover.dectr.porosity_min_deciduous", None),),
+        (_set("land_cover.dectr.porosity_min_deciduous", "bad"),),
         [],
         _held("land_cover.dectr.porosity_min_deciduous", "deciduous_porosity_range"),
     ),
@@ -606,10 +612,7 @@ CASES: dict[
             _set(EVERGREEN, ...),
             _set("sites[0].initial_states.evetr.alb_id", 0.9),
         ),
-        [
-            ("drainage_blocks_present", f"{EVERGREEN}.storage_drain_params"),
-            ("vegetation_albedo_range", "sites[0].initial_states.evetr.alb_id"),
-        ],
+        [],
         {},
     ),
     # Times.
@@ -1205,7 +1208,7 @@ def test_a_configuration_without_a_part_is_refused(name: str) -> None:
 
 def test_the_check_before_a_run_stops_at_the_first_problem() -> None:
     config = SUEWSConfig.from_dict(_sample(WRONG_SUM, NO_DRAINAGE))
-    with pytest.raises(ValueError, match=r"Surface fractions sum to 1\.1000") as error:
+    with pytest.raises(ValueError, match=r"Surface fractions sum to 1\.1, should") as error:
         config.validate_for_engine()
     assert "drainage" not in str(error.value)
 

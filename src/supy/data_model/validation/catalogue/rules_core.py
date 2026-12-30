@@ -1386,11 +1386,11 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         rule_id="land_cover_sum_kernel",
         title="Surface fractions sum to one",
         description=(
-            "For each site, sums the surface fractions (``sfr``) under "
-            "``properties.land_cover``. A total within 1e-6 of 1.0 passes, a total "
-            "within 1e-4 is a non-blocking warning, and a larger difference is a "
-            "blocking error. All-zero, non-finite or out-of-range fractions are "
-            "also blocking errors."
+            "The seven surface fractions (``sfr``) of a site must sum to 1. Only a "
+            "difference that computer rounding can cause (up to 0.000001) is "
+            "accepted. When the difference is no more than 0.0001, the message "
+            "gives the corrected value for one surface. All-zero, non-finite or "
+            "out-of-range fractions are also blocking errors."
         ),
         category="LAND_COVER",
         blocking_class="invariant",
@@ -1416,8 +1416,8 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         rule_id="land_cover_fraction_fix",
         title="Surface fraction rounding fix",
         description=(
-            "When a site's surface fractions sum to within 1e-4 of 1.0 but not "
-            "within 1e-6, proposes adding the remainder to the ``sfr`` of the "
+            "When a site's surface fractions do not sum to 1.0 but the difference "
+            "is no more than 1e-4, proposes adding the remainder to the ``sfr`` of the "
             "largest surface whose adjustment does not cross a building- or "
             "canopy-fraction threshold, so that the fractions sum to exactly 1.0."
         ),
@@ -1430,7 +1430,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         judges_together=property_paths("land_cover.<surface>.sfr"),
         writes=("sites.*.properties.land_cover",),
         depends_on=("land_cover",),
-        when_description="land-cover sum drift within 1e-4",
+        when_description="surface fractions off by no more than 1e-4",
         level="config_runnable",
         codes=("land_cover.fraction_drift", "validator.fix_oscillation"),
     ),
@@ -1961,12 +1961,20 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
             "example an unknown physics scheme name, wrong type, non-finite "
             "number, or disallowed null). Reported once per field while rules "
             "that depend on that field are marked as ``blocked`` and listed in "
-            "``blocked_rules`` on this finding."
+            "``blocked_rules`` on this finding.\n\n"
+            "For example, all six irrigation coefficients (``ie_a`` and ``ie_m`` "
+            "on evergreen trees, deciduous trees and grass) must be finite when "
+            "used. Each vegetation type supplies a term of the same equation, "
+            "even when its area is zero."
         ),
         category="VALIDATOR",
         blocking_class="invariant",
         fix="none",
-        when_description="a read or gating field has an invalid value",
+        when_description=(
+            "a read or gating field has an invalid value. The finite number "
+            "check for irrigation coefficients applies at a site when "
+            "``water_use`` is ``modelled`` and at least one ``daywat`` flag is 1"
+        ),
         level="config_runnable",
         kind="diagnostic",
         codes=(
@@ -2897,6 +2905,14 @@ class RulesRegistry:
                         blocks=True,
                         issue_count=1,
                         error=f"{type(exc).__name__}: {exc}",
+                    )
+                )
+                continue
+
+            if rule_id == "saved_state_values" and context.saved_states == {}:
+                evaluation_records.append(
+                    RuleEvaluationRecord(
+                        rule_id=rule_id, status="blocked", reason="upstream_failed"
                     )
                 )
                 continue

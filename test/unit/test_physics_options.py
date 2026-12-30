@@ -993,8 +993,7 @@ def test_stebbs_heat_config_accepts_no_legacy_sources(
 ):
     """STEBBS QF must not require inputs of the SUEWS anthropogenic emissions model."""
     anthro = stebbs_qf_config["sites"][0]["properties"]["anthropogenic_emissions"]
-    heat = anthro["heat"]
-    anthro["heat"] = {key: heat[key] for key in ("baset_heating", "baset_cooling")}
+    anthro.pop("heat")
     anthro.pop("co2", None)
     if input_form == "dict":
         config = SUEWSConfig.from_dict(stebbs_qf_config)

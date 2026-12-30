@@ -5,7 +5,7 @@ module module_type_waterdist
     implicit none
 
     TYPE, PUBLIC :: SURF_STORE_PRM
-       REAL(KIND(1D0)) :: store_min = 0.0D0 ! Minimum storage capacity [mm]
+       REAL(KIND(1D0)) :: store_min = 0.0D0 ! Not used: minimum storage capacity, kept for the position [mm]
        REAL(KIND(1D0)) :: store_max = 0.0D0 ! Maximum storage capacity [mm]
        REAL(KIND(1D0)) :: store_cap = 0.0D0 ! Current storage capacity [mm]
        INTEGER :: drain_eq = 0 ! Drainage equation choice [-]

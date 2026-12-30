@@ -233,12 +233,12 @@ class TestCsvFileConversion:
             ("porosity_min_deciduous", pormin),
             ("porosity_max_deciduous", pormax),
         ):
-            value_out = dectr[field_name]["value"]
+            value_out = dectr.get(field_name, {}).get("value")
             if np.isfinite(value_in):
                 assert value_out == pytest.approx(value_in)
             else:
-                # The YAML writer has no NaN or infinity: it writes either
-                # as a missing value, never as a physical bound
+                # The YAML writer has no NaN or infinity: it leaves either
+                # missing, never as a physical bound
                 assert value_out is None
         assert list_warnings == []
 

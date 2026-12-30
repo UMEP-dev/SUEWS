@@ -48,8 +48,14 @@ _WATER_USE_STRING_CODES: dict[str, int] = {
     "modeled": 0,
     "observed": 1,
 }
+# How far the surface fractions of a site may be from 1.0: room for computer
+# rounding only (gh#3524). The Rust bridge has the same limit.
 LAND_COVER_SUM_PASS_TOL: float = 1e-6
+# Up to this difference an error comes with a corrected value for one surface.
 LAND_COVER_SUM_AUTO_FIX_TOL: float = 1e-4
+# Added to both limits, so that the last bit of a sum such as 1.000001 or 1.0001
+# does not decide. The Rust bridge has the same margin.
+LAND_COVER_SUM_MARGIN: float = 1e-9
 
 # Surface-fraction regime thresholds that auto-normalisation must not cross
 # (gh#2667): mirrors ``type.py`` / ``site.py`` (single-precision RSL and water
@@ -331,10 +337,13 @@ def check_same_surface_property(
 
     Checks that:
     - ``vertical_layers.<layers_attr>`` is non-empty;
-    - every layer provides a numeric ``<layer_field>`` and all layers agree
+    - every ``<layer_field>`` that is given is a number, and all of them agree
       within ``tol``;
     - ``properties.building_archetype.<archetype_attr>`` is present, numeric,
       and agrees with the common layer value within ``tol``.
+
+    A layer without a value (None) is passed over: whether the run needs one is
+    for another check to say. If no layer has one, there is nothing to compare.
     """
     violations: list[InvariantViolation] = []
 
@@ -352,22 +361,12 @@ def check_same_surface_property(
         )
         return violations
 
+    if all(raw is None for raw in layer_values):
+        return violations
+
     vals: list[tuple[int, float]] = []
     for idx, raw in enumerate(layer_values):
         if raw is None:
-            violations.append(
-                InvariantViolation(
-                    code=absent_field_code(
-                        f"vertical_layers.{layers_attr}[{idx}].{layer_field}"
-                    ),
-                    category="MODEL_OPTIONS",
-                    parameter=f"vertical_layers.{layers_attr}[{idx}].{layer_field}",
-                    message=(
-                        f"{site_name}: {param_name}=1, so {layers_attr}[{idx}].{layer_field} "
-                        "must be set"
-                    ),
-                )
-            )
             continue
         parsed_val = finite_float(raw)
         if parsed_val is None:
@@ -970,7 +969,11 @@ def check_dls_doy_pair(
 
 @dataclass(frozen=True)
 class LandCoverSumResult:
-    """Outcome of checking land-cover surface fractions against tolerance bands."""
+    """Outcome of checking that land-cover surface fractions sum to 1.0.
+
+    ``band`` is ``pass`` or ``error``. An error with a ``correction`` can be
+    repaired by adding it to ``max_surface``.
+    """
 
     band: str
     severity: str
@@ -995,16 +998,15 @@ def coerce_land_cover_fraction(raw: Any) -> float | None:
 def check_land_cover_fraction_sum(
     fractions: Mapping[str, Any],
 ) -> LandCoverSumResult:
-    """Validate land-cover fraction sum using the shared three-band policy.
+    """Check that the surface fractions of a site sum to 1.0.
 
-    Bands evaluated on finite per-surface fractions in ``[0.0, 1.0]``:
+    - ``abs(sum - 1.0) <= LAND_COVER_SUM_PASS_TOL``: ``pass``.
+    - A larger difference, all fractions zero, or a value that is not a number
+      from 0.0 to 1.0: ``error``.
 
-    - ``abs(sum - 1.0) <= LAND_COVER_SUM_PASS_TOL`` (``1e-6``): ``pass``.
-    - ``1e-6 < abs(sum - 1.0) <= LAND_COVER_SUM_AUTO_FIX_TOL`` (``1e-4``):
-      ``auto_fix`` (``WARNING``, non-blocking; auto-normalisable under
-      ``--science-fixes apply``).
-    - ``abs(sum - 1.0) > LAND_COVER_SUM_AUTO_FIX_TOL`` or zero/invalid input:
-      ``error`` (``ERROR``, blocking).
+    An error of up to ``LAND_COVER_SUM_AUTO_FIX_TOL`` carries a ``correction``
+    for ``max_surface``, the largest surface that can take it without crossing
+    a threshold the model uses. ``--science-fixes apply`` makes that correction.
     """
     if not isinstance(fractions, Mapping) or not fractions:
         return LandCoverSumResult(
@@ -1102,7 +1104,7 @@ def check_land_cover_fraction_sum(
             ),
         )
 
-    if difference <= LAND_COVER_SUM_PASS_TOL:
+    if difference <= LAND_COVER_SUM_PASS_TOL + LAND_COVER_SUM_MARGIN:
         return LandCoverSumResult(
             band="pass",
             severity="PASS",
@@ -1111,66 +1113,32 @@ def check_land_cover_fraction_sum(
             max_surface=max_surface,
         )
 
-    surface_list = ", ".join(f"{surf}={val:.4f}" for surf, val in ordered_clean)
-    if difference <= LAND_COVER_SUM_AUTO_FIX_TOL:
+    message = (
+        f"Surface fractions sum to {total:.9g}, should equal 1.0 (current: "
+        + ", ".join(f"{surf}={val:.6g}" for surf, val in ordered_clean)
+        + ")"
+    )
+    if difference <= LAND_COVER_SUM_AUTO_FIX_TOL + LAND_COVER_SUM_MARGIN:
         correction = 1.0 - total
-        target_surface = next(
-            (
-                surf
-                for surf, _ in sorted(ordered_clean, key=lambda item: -item[1])
-                if _is_threshold_safe_sfr_adjustment(clean, surf, correction)
-            ),
-            None,
-        )
-        if target_surface is not None:
+        for surf, val in sorted(ordered_clean, key=lambda item: -item[1]):
+            if not _is_threshold_safe_sfr_adjustment(clean, surf, correction):
+                continue
+            advice = f"Set {surf}.sfr to {val + correction:.9g}"
             return LandCoverSumResult(
-                band="auto_fix",
-                severity="WARNING",
+                band="error",
+                severity="ERROR",
                 total=total,
                 difference=difference,
-                max_surface=target_surface,
+                max_surface=surf,
                 correction=correction,
                 violation=InvariantViolation(
                     code="land_cover.fraction_drift",
                     category="LAND_COVER",
-                    parameter=f"{target_surface}.sfr",
-                    message=(
-                        f"Surface fractions sum to {total:.6f} (difference "
-                        f"{difference:.2e} within auto-normalisation tolerance "
-                        f"{LAND_COVER_SUM_AUTO_FIX_TOL:.1e}: {surface_list}). "
-                        f"Re-run with --science-fixes apply to auto-normalise "
-                        f"{target_surface}.sfr."
-                    ),
-                    suggested_value=(
-                        f"Normalise {target_surface}.sfr (or adjust surface fractions) "
-                        "so they sum to 1.0"
-                    ),
+                    parameter=f"{surf}.sfr",
+                    message=f"{message}. {advice}.",
+                    suggested_value=advice,
                 ),
             )
-        return LandCoverSumResult(
-            band="auto_fix",
-            severity="WARNING",
-            total=total,
-            difference=difference,
-            max_surface=max_surface,
-            correction=None,
-            violation=InvariantViolation(
-                code="land_cover.fraction_drift",
-                category="LAND_COVER",
-                parameter=f"{max_surface}.sfr",
-                message=(
-                    f"Surface fractions sum to {total:.6f} (difference "
-                    f"{difference:.2e} within auto-normalisation tolerance "
-                    f"{LAND_COVER_SUM_AUTO_FIX_TOL:.1e}: {surface_list}), "
-                    "but no single surface can absorb the remainder without "
-                    "crossing a regime threshold; adjust surface fractions manually."
-                ),
-                suggested_value=(
-                    "Adjust surface fractions manually so they sum to 1.0 "
-                    "without crossing a building- or canopy-fraction threshold"
-                ),
-            ),
-        )
 
     return LandCoverSumResult(
         band="error",
@@ -1182,14 +1150,10 @@ def check_land_cover_fraction_sum(
             code="land_cover.fraction_sum",
             category="LAND_COVER",
             parameter=f"{max_surface}.sfr",
-            message=(
-                f"Surface fractions sum to {total:.4f}, should equal 1.0 "
-                f"(auto-normalisation range: 1.0 +/- "
-                f"{LAND_COVER_SUM_AUTO_FIX_TOL:.1e}, current: {surface_list})"
-            ),
+            message=message,
             suggested_value=(
                 f"Adjust {max_surface}.sfr or other surface fractions so they "
-                f"sum to 1.0 (within {LAND_COVER_SUM_AUTO_FIX_TOL:.1e})"
+                "sum to 1.0"
             ),
         ),
     )

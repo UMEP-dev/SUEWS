@@ -12,6 +12,7 @@ Covers:
 """
 
 from copy import deepcopy
+from importlib.resources import files
 import json
 from pathlib import Path
 
@@ -146,9 +147,9 @@ def test_dev3_stebbs_controls_upgrade_preserves_content(
     config = SUEWSConfig.from_yaml(str(output))
     expected = controls if explicit_controls else {
         "internal_shading": 0,
-        "reduction_factor_shading": 1.0,
-        "temperature_threshold_shading": 0.0,
-        "radiation_threshold_shading": 0.0,
+        "reduction_factor_shading": None,
+        "temperature_threshold_shading": None,
+        "radiation_threshold_shading": None,
         "destination_waste_heat": 0,
         "fraction_convective_heating": 1.0,
     }
@@ -1190,7 +1191,7 @@ class TestSoilSchemaMigration:
         from supy.data_model.configuration.migration import SchemaMigrator
         cfg = {
             "schema_version": "2026.6.dev5",
-            "model": {"physics": {"soil_moisture_deficit": method}},
+            "model": {"physics": {"soil_moisture_deficit": method, "emissions": 0}},
             "sites": [
                 {
                     "properties": {
@@ -2554,6 +2555,62 @@ def test_dev28_to_dev29_migration_preserves_complete_and_rejects_omitted_coordin
     assert not dst_bad.exists()
 
 
+@pytest.mark.parametrize(
+    "missing",
+    [
+        ("bsoil", "sfr"),
+        ("paved", "emis"),
+        ("bldgs", "alb"),
+        ("water", "alb"),
+        ("grass", "alb_max"),
+        ("dectr", "porosity_min_deciduous"),
+    ],
+)
+def test_dev34_upgrade_fills_in_no_value_of_a_land_cover(
+    sample_yaml_path, tmp_path, missing
+):
+    """A complete file changes in its label only; one that used a default stops."""
+    complete = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    land_cover = complete["sites"][0]["properties"]["land_cover"]
+    land_cover["water"]["sfr"] = 0.01
+    land_cover["paved"]["sfr"] = land_cover["paved"]["sfr"]["value"] - 0.01
+    complete["schema_version"] = "2026.6.dev34"
+    source, target = tmp_path / "old.yml", tmp_path / "new.yml"
+    source.write_text(yaml.safe_dump(complete, sort_keys=False), encoding="utf-8")
+    upgrade_yaml(source, target)
+    upgraded = yaml.safe_load(target.read_text(encoding="utf-8"))
+    assert upgraded == {**complete, "schema_version": CURRENT_SCHEMA_VERSION}
+
+    surface, field = missing
+    del land_cover[surface][field]
+    source.write_text(yaml.safe_dump(complete, sort_keys=False), encoding="utf-8")
+    refused = tmp_path / "refused.yml"
+    with pytest.raises(ValueError, match=rf"land_cover\.{surface}\.{field}"):
+        upgrade_yaml(source, refused)
+    assert not refused.exists()
+
+
+@pytest.mark.parametrize(("version", "written"), [("dev22", 0.0), ("dev23", None)])
+def test_only_a_file_older_than_the_leaf_thresholds_is_given_none(
+    sample_yaml_path, tmp_path, version, written
+):
+    """They came with dev23: before, no file could say that it has no threshold."""
+    old = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    old["schema_version"] = f"2026.6.{version}"
+    lai = old["sites"][0]["properties"]["land_cover"]["grass"]["lai"]
+    del lai["gdd_base"], lai["sdd_base"]
+    source, target = tmp_path / "old.yml", tmp_path / "new.yml"
+    source.write_text(yaml.safe_dump(old, sort_keys=False), encoding="utf-8")
+    if written is None:
+        with pytest.raises(ValueError, match=r"land_cover\.grass\.lai\.gdd_base"):
+            upgrade_yaml(source, target)
+        return
+    upgrade_yaml(source, target)
+    upgraded = yaml.safe_load(target.read_text(encoding="utf-8"))
+    lai = upgraded["sites"][0]["properties"]["land_cover"]["grass"]["lai"]
+    assert lai["gdd_base"] == lai["sdd_base"] == written
+
+
 @pytest.mark.parametrize("alias", ["rst", " T19 ", " rSt\t", "t19"])
 @pytest.mark.parametrize("wrapped", [False, True])
 def test_dev31_upgrade_rewrites_only_the_roughness_sublayer_value(
@@ -2897,3 +2954,24 @@ def test_dev24_file_is_refused_like_its_neighbours(sample_yaml_path, tmp_path):
             to_current_schema(document)
         with pytest.raises(YamlUpgradeError, match="explicit null is disallowed"):
             upgrade_yaml(source, tmp_path / "upgraded.yml")
+
+
+def test_converter_judges_nothing_from_an_area_that_is_not_given(capsys) -> None:
+    """The missing fraction is for the validator to ask for, not one to assume."""
+    # ARRANGE
+    sample = files("supy") / "sample_data" / "sample_config.yml"
+    cfg = yaml.safe_load(sample.read_text(encoding="utf-8"))
+    cfg["schema_version"] = "2026.6.dev34"
+    grass = cfg["sites"][0]["properties"]["land_cover"]["grass"]
+    del grass["sfr"]
+    capsys.readouterr()
+
+    # ACT
+    with pytest.raises(ValueError, match=r"grass\.sfr needs a number in every run"):
+        SchemaMigrator().migrate(deepcopy(cfg), to_version=CURRENT_SCHEMA_VERSION)
+    messages = capsys.readouterr().err
+
+    # ASSERT
+    assert "Surface fractions sum to" not in messages
+    grass["soil_depth"] = {"value": 0.0}
+    yaml_upgrade.validate_active_soil_depth_raw(cfg)

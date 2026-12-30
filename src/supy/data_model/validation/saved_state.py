@@ -168,9 +168,9 @@ def _field_to_change(surface: str, field: str, site: Any) -> str:
         alb_id = read_field(site.initial_states[surface], "alb_id").or_none()
         if None not in {alb_min, alb_id} and alb_id < alb_min:
             field = "alb_min"
-    if field in {"soilstore", "lai_id"}:
+    if field in {"soilstore", "lai_id", "alb_id"}:
         held = site.initial_states[surface][field]
-        if held is None or held < 0.0:
+        if held is None or (field != "alb_id" and held < 0.0):
             # No field of the configuration allows such a value.
             return f"sites[{site.index}].initial_states.{surface}.{field}"
     return f"sites[{site.index}].{_COUNTERPART[field].format(surface=surface)}"

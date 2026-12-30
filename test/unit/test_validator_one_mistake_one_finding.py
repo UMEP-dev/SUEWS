@@ -32,7 +32,7 @@ HEIGHT = f"{SITE}.land_cover.bldgs.bldgh"
         # Each form of the field complained.
         pytest.param(HEIGHT, "x", "value.wrong_type", id="text for a number"),
         pytest.param("model.control.forcing.file", 5, "value.wrong_type", id="file"),
-        pytest.param(f"{GRASS}.emis", {"ref": {"desc": "x"}}, "field.missing", id="only a ref"),
+        pytest.param(f"{GRASS}.emis", {"ref": {"desc": "x"}}, "field.needed_by_scheme", id="only a ref"),
         # A rule and the model check refused the same value under two codes.
         pytest.param(f"{GRASS}.lai.lai_max", -1, "value.out_of_range", id="leaf area"),
         pytest.param(

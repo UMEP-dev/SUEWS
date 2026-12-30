@@ -304,8 +304,8 @@ def validate_site_required_scheme_fields(
     Notes
     -----
     - Omitted site blocks (``lumps``, ``conductance``, ``irrigation``,
-      ``anthropogenic_emissions``, ``land_cover``) take their model defaults
-      and are not reported; ``{}`` is a block built from its defaults.
+      ``anthropogenic_emissions``, ``land_cover``) are not reported here, nor is
+      ``{}``. The rules for the values of a block name those that the run needs.
     - Site scalars without defaults (``alt``, ``surfacearea``, ``z``, and
       when active ``z0m_in``, ``zdm_in``, ``pipecapacity``, ``runofftowater``)
       are reported when omitted or null.
@@ -865,9 +865,8 @@ def validate_heat_roughness_without_buildings(
     -----
     - Any building fraction above zero is accepted: the paper gives no lower
       limit. Trees do not count as buildings.
-    - An omitted ``bldgs`` or ``bldgs.sfr`` takes the model default, which is
-      above zero. A null, negative or non-numeric fraction is left to its own
-      checks.
+    - A fraction that is left out, null, negative or non-numeric is left to its
+      own checks.
     """
     return [
         _warning(

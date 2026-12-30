@@ -19,7 +19,6 @@ import pytest
 import yaml
 
 import supy
-from supy.data_model import SUEWSConfig
 
 pytestmark = [
     pytest.mark.unit,
@@ -119,9 +118,9 @@ _CASES = [
         ((_BLDGH, ("30 m", "22 m", "8 m")),),
     ),
     Case(
-        "F5-default-archetype",
+        # The check for required inputs names the height that is missing.
+        "F5-archetype-left-out",
         _STEBBS,
-        ((_BLDGH, ("22 m", "10 m", "12 m", "schema default")),),
         remove=(_ARCHETYPE,),
     ),
     Case(
@@ -243,53 +242,16 @@ _COUNTER_EXAMPLES = [
     Case(
         "C8-no-vertical-layers",
         _SPARTACUS,
-        (
-            (
-                _BLDGH,
-                ("22 m", "22.5 m", "0.5 m", "building_frac are the schema default"),
-            ),
-        ),
         remove=(_SITE + "vertical_layers",),
     ),
     Case(
-        "C9-default-fractions",
-        {**_SPARTACUS, _DECTR: {"value": 20.0}},
-        (
-            (
-                _BLDGH,
-                (
-                    "22 m",
-                    "26.775 m",
-                    "4.775 m",
-                    "; vertical_layers.building_frac is the schema default",
-                ),
-            ),
-        ),
+        "C9-no-fractions",
+        {**_SPARTACUS, _BLDGH: {"value": 30.0}, _DECTR: {"value": 20.0}},
         remove=(_LAYERS + "building_frac", _LAYERS + "veg_frac"),
     ),
     Case(
-        "C10-default-boundaries",
-        _SPARTACUS,
-        (
-            (
-                _BLDGH,
-                (
-                    "22 m",
-                    "18.155 m",
-                    "3.845 m",
-                    "; vertical_layers.height is the schema default",
-                ),
-            ),
-            (
-                _DECTR,
-                (
-                    "13.1 m",
-                    "= 10 m",
-                    "3.1 m",
-                    "; vertical_layers.height is the schema default",
-                ),
-            ),
-        ),
+        "C10-no-boundaries",
+        {**_SPARTACUS, _BLDGH: {"value": 30.0}, _DECTR: {"value": 20.0}},
         remove=(_LAYERS + "height",),
     ),
     Case(
@@ -388,11 +350,6 @@ _COUNTER_EXAMPLES = [
             (_DECTR, ("10.5 m", "= 10 m", "is 0.5 m")),
         ),
     ),
-    Case(
-        "C20-default-agrees",
-        {**_STEBBS, _BLDGH: {"value": 10.0}},
-        remove=(_ARCHETYPE,),
-    ),
 ]
 
 # Values the issue leaves open: the comparison that needs them is left out.
@@ -429,8 +386,7 @@ def test_rule_gives_each_example_its_stated_outcome(case: Case) -> None:
 
     assert sorted(i.yaml_path for i in hits) == sorted(p for p, _ in case.findings)
     for issue in hits:
-        named = any("schema default" in f for _, facts in case.findings for f in facts)
-        assert named or "default" not in issue.message
+        assert "default" not in issue.message
         assert issue.severity == "WARNING"
         assert issue.suggested_value is None and not issue.applied_fix
     for path, facts in case.findings:
@@ -442,33 +398,6 @@ def test_rule_gives_each_example_its_stated_outcome(case: Case) -> None:
     (record,) = [r for r in report.rule_evaluations if r["rule_id"] == RULE]
     assert record["status"] == case.status
     assert record["blocks"] is False
-
-
-@pytest.mark.parametrize(
-    ("switches", "path"),
-    [(_STEBBS, _ARCHETYPE), (_SPARTACUS, _LAYERS + "height")],
-    ids=["archetype_height", "vertical_layers.height"],
-)
-@pytest.mark.parametrize("omitted", [True, False], ids=["omitted", "set"])
-@pytest.mark.parametrize("loaded", [False, True], ids=["document", "loaded"])
-def test_default_label_agrees_with_the_resolution_record(
-    switches: dict, path: str, omitted: bool, loaded: bool
-) -> None:
-    """The message names a default exactly where the record has no user value.
-
-    A loaded configuration holds its defaults as values, so only the record
-    tells them from what the user wrote.
-    """
-    edits = {**switches, _BLDGH: {"value": 30.0}}
-    remove = (path,) if omitted else ()
-    config = _edited(edits, remove)
-    if loaded:
-        config = SUEWSConfig.from_dict(config)
-    report = supy.validate_config(config, **_DEFAULTS)
-    recorded = any(p.startswith(path) for p in report.resolution_report.user_set_paths)
-    messages = [i.message for i in _hits(report) if i.yaml_path == _BLDGH]
-    assert len(messages) == 1
-    assert ("schema default" not in messages[0]) == recorded == (not omitted)
 
 
 @pytest.mark.parametrize("mode", ["public", "dev"])
@@ -516,17 +445,3 @@ def test_rule_waits_only_for_the_values_it_reads(
     (record,) = [r for r in report.rule_evaluations if r["rule_id"] == RULE]
     assert record["status"] == status
     assert [i.yaml_path for i in _hits(report)] == [_DECTR] * (status == "completed")
-
-
-def test_default_label_survives_an_applied_fix() -> None:
-    """The rules run again after a fix, with the same record of user-set fields."""
-    timezone = _SITE + "timezone"
-    edits = {**_STEBBS, timezone: {"value": 5}}
-    config = SUEWSConfig.from_dict(_edited(edits, (_ARCHETYPE,)))
-    report = supy.validate_config(
-        config, mode="dev", forcing="off", science_fixes="apply"
-    )
-    applied = {i.yaml_path for i in report.issues if i.severity == "APPLIED_FIX"}
-    assert timezone in applied
-    (issue,) = _hits(report)
-    assert "archetype_height is the schema default" in issue.message

@@ -618,8 +618,10 @@ class BaseStorageParams(DataModelBase):
         cols = {}
         for i, var in enumerate(self._DF_STATE_ROWS):
             if var not in type(self).model_fields:
-                field_val = None
-            elif var == "store_cap":
+                # The model reads no such value for this surface.
+                cols[(drain_col, f"({i}, {surf_idx})")] = 0.0
+                continue
+            if var == "store_cap":
                 field_val = self._current_store_cap()
             else:
                 field_val = getattr(self, var)

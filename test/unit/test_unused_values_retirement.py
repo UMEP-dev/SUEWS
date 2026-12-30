@@ -241,6 +241,8 @@ def test_the_state_table_keeps_its_layout_and_ignores_the_freed_positions() -> N
     old = state.copy()
     for column in FREED_COLUMNS:
         assert column in state.columns, column
+        # The final state of a run carries these positions on, so no gap here.
+        assert pd.notna(state[column]).all(), column
         old[column] = 0.123
 
     restored = SUEWSConfig.from_df_state(old).to_df_state()

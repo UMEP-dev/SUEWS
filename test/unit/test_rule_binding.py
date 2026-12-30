@@ -187,7 +187,7 @@ def test_an_example_is_placed_as_in_the_file():
 
 
 def test_nothing_else_in_the_package_imports_the_rules():
-    own = {"rule", "rule_file", "rule_binding"}
+    own = {"rule", "rule_file", "rule_binding", "rule_check"}
     users = set()
     for path in SOURCE.rglob("*.py"):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):

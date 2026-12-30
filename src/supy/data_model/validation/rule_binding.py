@@ -20,7 +20,7 @@ from ..core.physics_families import (
 from ..core.rule import RuleError
 from ..core.rule_file import read_rules
 from .read_conditions import compile_activation_graph, schema_unit
-from .value_uses import _kind
+from .value_uses import field_kind
 
 if TYPE_CHECKING:
     from ..core.rule import Rule
@@ -58,7 +58,7 @@ def _address(name: str) -> str:
         if path[at] == "."
         and (address := f"{path[:at]}@{path[at + 1 :]}") in graph.uses
     ]
-    if path in graph.nodes and _kind(graph, path)[0] == "number":
+    if path in graph.nodes and field_kind(graph, path)[0] == "number":
         found.append(path)
     if len(found) > 1:
         raise RuleError(f"{name!r} stands for {' and '.join(found)}")

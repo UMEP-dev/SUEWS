@@ -192,3 +192,25 @@ def test_a_condition_is_worked_out(condition, holds):
 def test_any_other_condition_is_refused(condition):
     with pytest.raises(RuleError, match="is not a value, one of < <= > >=, and"):
         Comparison.read(condition)
+
+
+@pytest.mark.parametrize(
+    ("condition", "z", "limit", "shown"),
+    [
+        # A limit that z has to exceed, or stay below, is one that z can take.
+        ("z > a", 24.0, 29.215007502500626, "24 29.22"),
+        ("z >= a", 23.999912, 24.000011, "23.99 24.01"),
+        ("z <= a", 200.0, 109.99999, "200 109.9"),
+        ("a < z", 24.0, 29.215007502500626, "24 29.22"),
+        # A number is not rounded where it is short, nor before its decimal point.
+        ("z > a", 40.123, 40.1239, "40.123 40.1239"),
+        ("z > a", 1234567.0, 12345678.9, "1234567 12345679"),
+        ("z >= a", 0.0, 1e-300, "0 1e-300"),
+    ],
+)
+def test_a_number_in_a_message_can_be_used_as_shown(condition, z, limit, shown):
+    rule = Rule(**{**RULE, "condition": condition, "message": "{z} {a}"})
+    assert not rule.comparison.holds({"z": z, "a": limit})
+    assert rule.tell({"z": z, "a": limit}) == shown
+    as_shown = dict(zip("za", map(float, shown.split()), strict=True))
+    assert not rule.comparison.holds(as_shown)

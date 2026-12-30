@@ -5032,8 +5032,9 @@ def _canopy_reads(*surfaces: str) -> dict[str, str | Each]:
     ground the group of heights says nothing.
     """
     return {
-        "fractions": Each(f"{_LAND}.{{each}}.sfr", surfaces),
+        # A report names the first few of these; the heights are most often wrong.
         "heights": Each(f"{_LAND}.{{each}}@height", _ROUGHNESS_ELEMENTS),
+        "fractions": Each(f"{_LAND}.{{each}}.sfr", surfaces),
         "porosity": Each(
             f"{_LAND}.dectr@porosity.{{each}}", ("start", "lowest", "highest")
         ),

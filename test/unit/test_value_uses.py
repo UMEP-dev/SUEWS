@@ -17,6 +17,7 @@ import sys
 from types import ModuleType
 from typing import Any, ClassVar
 
+from edited_sample import sample_with
 from pydantic import BaseModel, Field, PrivateAttr
 import pytest
 
@@ -765,3 +766,26 @@ def test_every_field_of_the_real_schema_can_be_looked_up():
     for path in graph.nodes:
         if "*" not in path.removeprefix("sites.*"):
             values._entry(path.replace("*", "0").split("."))
+
+
+@pytest.mark.parametrize(
+    ("path", "written", "value"),
+    [("sites[0].properties.z", -3.0, -3.0), (METHOD, ..., 2)],
+)
+def test_only_strict_values_leave_out_what_a_file_has_to_give_otherwise(
+    path, written, value
+):
+    config = sample_with({path: written})
+    found = RunValues(config).outcome(path)
+    assert (found.state, found.value) == ("value", value)
+    assert RunValues(config, strict=True).outcome(path) == Outcome(
+        "blocked", blocked_by=(path,)
+    )
+
+
+def test_what_is_written_at_a_place_can_be_asked_for():
+    cover, z = "sites[0].properties.land_cover", "sites[0].properties.z"
+    values = RunValues(sample_with({cover: None, z: {"value": "high"}}))
+    assert values.written(z) == (None, "high")
+    assert values.written(cover) == (None, None)
+    assert values.written(f"{cover}.bldgs.sfr") == (cover, None)

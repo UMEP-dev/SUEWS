@@ -204,6 +204,7 @@ py.install_sources(
             'data_model/validation/read_conditions.py',
             'data_model/validation/source_values.py',
             'data_model/validation/rule_binding.py',
+            'data_model/validation/rule_check.py',
             'data_model/validation/value_uses.py',
             'data_model/validation/readiness.py',
             'data_model/validation/engine_contract.py',

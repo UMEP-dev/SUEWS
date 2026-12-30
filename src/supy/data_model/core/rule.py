@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from decimal import ROUND_CEILING, ROUND_FLOOR, Context, Decimal
 from functools import cached_property
 import math
 import operator
@@ -30,10 +31,23 @@ _CONDITION = re.compile(
 )
 #: A value that a message shows, such as ``{z}`` or ``{usual_height.above_mean.lowest}``.
 _SHOWN = re.compile(rf"\{{({_NAME})\}}", re.ASCII)
+#: A number is shown with this many digits, unless it is written with a few more.
+_DIGITS, _WRITTEN = 4, 7
 
 
 class RuleError(ValueError):
     """A rule that cannot be read, or that names what the data model does not have."""
+
+
+def _rounded(number: float, rounding: str) -> str:
+    """Write a number, rounded where it is long."""
+    text = f"{number:.{_WRITTEN}g}"
+    if float(text) == number:  # ruff: ignore[float-equality-comparison]
+        return text
+    exact = Decimal(number)
+    digits = max(_DIGITS, exact.adjusted() + 1)
+    rounded = Context(prec=digits, rounding=rounding).create_decimal(exact)
+    return f"{float(rounded):.{digits}g}"
 
 
 @dataclass(frozen=True)
@@ -135,3 +149,20 @@ class Rule:
     def comparison(self) -> Comparison:
         """The condition, read."""
         return Comparison.read(self.condition)
+
+    def tell(self, values: Mapping[str, float]) -> str:
+        """Return the message with the numbers of a site in it.
+
+        A long number is rounded so that the other value can take the number shown: a
+        limit of 29.215007 that ``z`` has to exceed is shown as 29.22, not as 29.21.
+        So the value that has to be the smaller one is rounded up, the other down, and
+        a condition that failed still fails with the numbers as shown.
+        """
+        condition = self.comparison
+        lower = condition.right if condition.sign in {">", ">="} else condition.left
+
+        def shown(name: re.Match[str]) -> str:
+            rounding = ROUND_CEILING if name[1] == lower else ROUND_FLOOR
+            return _rounded(values[name[1]], rounding)
+
+        return _SHOWN.sub(shown, self.message)

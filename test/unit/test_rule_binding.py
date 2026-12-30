@@ -332,8 +332,9 @@ def test_nothing_else_in_the_package_imports_the_rules():
                 modules = {*names, getattr(node, "module", None) or ""}
                 if own & {module.rpartition(".")[2] for module in modules}:
                     users.add(path.stem)
-    # The hidden option of ``suews validate`` that compares them with its report.
-    assert users <= own | {"check_differences"}
+    # The hidden option of ``suews validate`` that compares them with its report, and
+    # the setting that lets them decide, which imports them only where it is chosen.
+    assert users <= own | {"check_differences", "deciding_rules"}
 
 
 def test_the_build_installs_every_rule_file():

@@ -6,21 +6,29 @@ stands beside something that a function says (:data:`STANDS_BESIDE`). Everything
 the functions say stays, also where a rule could not be judged, so that no check is
 lost by the choice. The registry of the functions asks here, so the choice holds for
 ``suews validate``, for loading a configuration and for the check before a run alike.
+The sum of the land cover fractions is also held to the same limit outside the
+registry, where the model is handed over to the run.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Mapping
-from functools import cached_property
+from collections.abc import Collection, Iterable, Iterator, Mapping
 import os
 import re
 from typing import TYPE_CHECKING, NamedTuple
 
 if TYPE_CHECKING:
     from .catalogue.rules_core import ValidationContext, ValidationResult
-    from .rule_check import Finding, Report
+    from .rule_check import Finding
 
-__all__ = ["SETTING", "STANDS_BESIDE", "Beside", "DecidingRules", "rules_decide"]
+__all__ = [
+    "SETTING",
+    "STANDS_BESIDE",
+    "Beside",
+    "DecidingRules",
+    "judge_rules",
+    "rules_decide",
+]
 
 #: The environment variable that says which checks decide.
 SETTING = "SUEWS_VALIDATOR"
@@ -96,6 +104,12 @@ STANDS_BESIDE: Mapping[str, Beside] = {
 }
 
 
+_STATUS = {"cannot run": "ERROR", "doubt": "WARNING"}
+
+#: What is judged, and the index of the site.
+_Subject = tuple[Beside, "int | None"]
+
+
 def rules_decide() -> bool:
     """Return whether the environment lets the rules kept as data decide.
 
@@ -113,6 +127,14 @@ def rules_decide() -> bool:
     return chosen == _GRAPH
 
 
+def judge_rules(
+    context: ValidationContext, functions: Collection[str]
+) -> DecidingRules | None:
+    """Judge the rules on *context*, if one of them stands beside *functions*."""
+    beside = {subject.rule for subject in STANDS_BESIDE.values()}
+    return None if beside.isdisjoint(functions) else DecidingRules(context)
+
+
 def says(message: str, words: str) -> bool:
     """Return whether the *message* of a function has the *words* of a rule beside it."""
     # The name of a site is the user's own text.
@@ -126,28 +148,22 @@ def site_of(*paths: str) -> int | None:
 
 
 class DecidingRules:
-    """The rules kept as data, judged once on the configuration of *context*."""
+    """What the rules kept as data say on the configuration of *context*."""
 
     def __init__(self, context: ValidationContext):
-        self._context = context
-
-    @cached_property
-    def _report(self) -> Report:
         from .rule_check import check_config  # ruff: ignore[import-outside-top-level]
 
+        self._context = context
         # A model stands for itself: its document holds what some functions read only.
-        model = self._context.model
-        return check_config(self._context.yaml_data if model is None else model)
+        judged = context.yaml_data if context.model is None else context.model
+        self._report = check_config(judged)
 
-    def _findings(self, rule_id: str) -> list[Finding]:
-        names = {
-            name for name, beside in STANDS_BESIDE.items() if beside.rule == rule_id
-        }
-        return [f for f in self._report.findings if f.rule in names] if names else []
-
-    def find(self, rule_id: str) -> bool:
+    def speaks_beside(self, rule_id: str) -> bool:
         """Return whether a rule beside the function *rule_id* is not met somewhere."""
-        return bool(self._findings(rule_id))
+        return any(
+            finding.rule and STANDS_BESIDE[finding.rule].rule == rule_id
+            for finding in self._report.findings
+        )
 
     def decide(
         self, rule_id: str, results: Iterable[ValidationResult]
@@ -155,69 +171,82 @@ class DecidingRules:
         """Yield what counts where the function *rule_id* gives *results*.
 
         These are the findings of the rules beside the function, and those *results*
-        that no rule stands beside. A result also stays where a rule beside it was held
-        back at that site and no other rule about the same words found anything there.
-        """
-        from .catalogue.rules_core import (  # ruff: ignore[import-outside-top-level]
-            ValidationResult,
-        )
+        that no rule stands beside. A result on the same subject and site also stays
 
+        - where a rule was held back and no other rule on the subject found anything,
+        - where it brings a correction, which a rule cannot do.
+        """
         beside = {n: b for n, b in STANDS_BESIDE.items() if b.rule == rule_id}
-        if not beside:
-            yield from results
-            return
-        sites = {site.index: site for site in self._context.view.sites}
-        told: set[tuple[Beside, int | None]] = set()
-        for finding in self._findings(rule_id):
-            place, site = beside[finding.rule], site_of(*finding.paths)
-            told.add((place, site))
-            stops = finding.gives == "cannot run"
-            named = (
-                f"Site '{sites[site].name}': "
-                if site in sites and len(sites) > 1
-                else ""
-            )
-            yield ValidationResult(
-                status="ERROR" if stops else "WARNING",
-                category=self._category(rule_id),
-                parameter=finding.paths[0],
-                site_index=site,
-                site_gridid=sites[site].gridid if site in sites else None,
-                message=named + finding.message,
-                code=place.code,
-                verdict="needs_input" if stops else "notice",
-            )
+        subjects = dict.fromkeys(beside.values())
+        others: list[ValidationResult] = []
+        said: dict[_Subject, list[ValidationResult]] = {}
+        failure: Exception | None = None
+        try:
+            for result in results:
+                words = [b for b in subjects if says(result.message, b.words)]
+                if words and (_corrects(result) or result.status in _STATUS.values()):
+                    said.setdefault((words[0], result.site_index), []).append(result)
+                else:
+                    others.append(result)
+        except Exception as exc:  # What was said before it failed counts too.
+            failure = exc
+
+        kept = {key for key, old in said.items() if any(map(_corrects, old))}
+        found: dict[_Subject, list[Finding]] = {}
+        for finding in self._report.findings:
+            if finding.rule in beside:
+                key = (beside[finding.rule], site_of(*finding.paths))
+                found.setdefault(key, []).append(finding)
+        for key, findings in found.items():
+            if key not in kept:
+                old = said.get(key) or said.get((key[0], None), [])
+                yield from (self._result(key, finding, old) for finding in findings)
+
         open_ = {
             (beside[held.rule], site_of(path))
             for held in self._report.not_checked
             if held.rule in beside
             for path in held.needs
-        }
-        for result in results:
-            places = {b for b in beside.values() if says(result.message, b.words)}
-            decided = places and result.status in {"ERROR", "WARNING"}
-            if decided and not any(
-                self._left(place, result, told, open_) for place in places
-            ):
-                continue
-            yield result
+        } - set(found)
+        for key, old in said.items():
+            # None stands for all sites, in what was said and in what was held back.
+            open_here = {
+                site
+                for subject, site in open_
+                if subject == key[0] and (site == key[1] or None in {site, key[1]})
+            }
+            if key in kept or (open_here and key not in found):
+                yield from old
+        yield from others
+        if failure is not None:
+            raise failure
 
-    @staticmethod
-    def _left(
-        place: Beside,
-        result: ValidationResult,
-        told: set[tuple[Beside, int | None]],
-        open_: set[tuple[Beside, int | None]],
-    ) -> bool:
-        """Return whether *result* is left to the function, as no rule could decide."""
-        site = result.site_index
-        waiting = {s for b, s in open_ if b == place}
-        if site is None:
-            return bool(waiting - {s for b, s in told if b == place})
-        return (place, site) not in told and bool({site, None} & waiting)
+    def _result(
+        self, key: _Subject, finding: Finding, old: list[ValidationResult]
+    ) -> ValidationResult:
+        """Return *finding* as a result, at the place of the one that it replaces."""
+        from .catalogue.rules_core import (  # ruff: ignore[import-outside-top-level]
+            RulesRegistry,
+            ValidationResult,
+        )
 
-    @staticmethod
-    def _category(rule_id: str) -> str:
-        from .catalogue import RulesRegistry  # ruff: ignore[import-outside-top-level]
+        subject, index = key
+        sites = self._context.view.sites
+        site = next((site for site in sites if site.index == index), None)
+        named = f"Site '{site.name}': " if site and len(sites) > 1 else ""
+        return ValidationResult(
+            status=_STATUS[finding.gives],
+            category=RulesRegistry.get_metadata(subject.rule).category,
+            parameter=old[0].parameter if len(old) == 1 else finding.paths[0],
+            path=old[0].path if len(old) == 1 else None,
+            site_index=index,
+            site_gridid=site.gridid if site else None,
+            message=named + finding.message,
+            code=subject.code,
+            verdict="needs_input" if finding.gives == "cannot run" else "notice",
+        )
 
-        return RulesRegistry.get_metadata(rule_id).category
+
+def _corrects(result: ValidationResult) -> bool:
+    """Return whether *result* brings a correction, offered or about to be made."""
+    return bool(result.patches) or result.verdict == "auto_fix"

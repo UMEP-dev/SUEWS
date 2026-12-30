@@ -61,7 +61,7 @@ from ..read_conditions import absent_field_code, compile_activation_graph
 from ..rules.site_kernels import switch_value_code
 from ..pipeline.document import ConfigPatch, deep_freeze, thaw_copy
 from ..saved_state import is_saved_number, name_saved_values, with_saved_states
-from ..deciding_rules import DecidingRules, rules_decide
+from ..deciding_rules import judge_rules, rules_decide
 from .field_paths import STEBBS_PARAMETER_PATHS, field_paths, property_paths
 from .waiting import WaitsFor, need_part
 
@@ -2876,8 +2876,6 @@ class RulesRegistry:
         covered_switches: set[str] = set()
         applicability_map: dict[str, RuleApplicability] = {}
         predicate_crashes: dict[str, BaseException] = {}
-        deciding = DecidingRules(context) if rules_decide() else None
-        found_by_rules: set[str] = set()
         has_start_date = getattr(context, "start_date", None) is not None
         for rule_id, _, scope in planned_items:
             meta = self.get_metadata(rule_id)
@@ -2890,10 +2888,20 @@ class RulesRegistry:
                     invalid_out=invalid_fields,
                 )
                 applicability_map[rule_id] = scope.decision(decision)
-                if deciding is not None and deciding.find(rule_id):
-                    found_by_rules.add(rule_id)
             except Exception as exc:
                 predicate_crashes[rule_id] = exc
+
+        deciding = None
+        by_rules = rules_decide()  # A setting that is no choice is no fault in here.
+        try:
+            if by_rules:
+                planned_ids = {rule_id for rule_id, _, _ in planned_items}
+                deciding = judge_rules(context, planned_ids)
+        except Exception as exc:
+            # The functions still speak, but nothing passes without the rules.
+            logger.debug("The check of the rules kept as data failed", exc_info=True)
+            what = "check of the rules kept as data"
+            validation_results.append(rule_crash_result(what, "rule_check", exc))
 
         for rule_id, rule_fn, scope in planned_items:
             meta = self.get_metadata(rule_id)
@@ -2936,7 +2944,7 @@ class RulesRegistry:
                 continue
 
             applies = decision.value != "does_not_apply"
-            if not applies and rule_id not in found_by_rules:
+            if not applies and not (deciding and deciding.speaks_beside(rule_id)):
                 evaluation_records.append(
                     RuleEvaluationRecord(
                         rule_id=rule_id,

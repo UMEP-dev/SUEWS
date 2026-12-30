@@ -3332,9 +3332,10 @@ def validate(
     Raises
     ------
     ValueError
-        If an option is not one of its accepted values, ``render_document``
-        or ``structural_schema`` is set for a source that is not a file
-        path, or both are set.
+        If an option or the environment variable ``SUEWS_VALIDATOR`` is not
+        one of its accepted values, ``render_document`` or
+        ``structural_schema`` is set for a source that is not a file path, or
+        both are set.
     TypeError
         If *source* is of an unsupported type, or ``structural_schema`` is
         neither a mapping nor a version string.
@@ -3612,9 +3613,10 @@ def validate_config(
     Raises
     ------
     ValueError
-        If an option is not one of its accepted values, *accept* is given
-        with another *science_fixes* than ``"suggest"``, or *write_outputs*
-        is set for a source that is not a file path.
+        If an option or the environment variable ``SUEWS_VALIDATOR`` is not
+        one of its accepted values, *accept* is given with another
+        *science_fixes* than ``"suggest"``, or *write_outputs* is set for a
+        source that is not a file path.
     TypeError
         If *source* is of an unsupported type.
     Exception

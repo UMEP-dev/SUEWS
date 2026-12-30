@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from contextlib import nullcontext
 import copy
 import os
 import subprocess
@@ -23,15 +24,16 @@ from supy.data_model.validation.catalogue.rules_core import (
 )
 from supy.data_model.validation.deciding_rules import (
     SETTING,
-    STANDS_BESIDE,
     DecidingRules,
     rules_decide,
 )
+from supy.data_model.validation.model_judge import judge_model
 from supy.data_model.validation.readiness import validate_simulation_config_catalogue
 from supy.data_model.validation.rule_check import Finding, NotChecked, Report
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
 
+RULE_CHECK = "supy.data_model.validation.rule_check"
 SITE = "sites[0].properties"
 COVER = f"{SITE}.land_cover"
 
@@ -45,6 +47,8 @@ LAYERS = {
     f"{SITE}.z": 60,
     f"{SITE}.vertical_layers.height": [0, 11, 5, 21],
 }
+
+GOOD = [0, 11, 15, 23]
 
 OVERFULL = {f"{COVER}.paved.sfr": 0.9}
 
@@ -88,6 +92,8 @@ def test_another_value_is_refused(monkeypatch, tmp_path):
     monkeypatch.setenv(SETTING, "grpah")
     with pytest.raises(ValueError, match="SUEWS_VALIDATOR is 'grpah'"):
         engine.validate(sample_with({}))
+    with pytest.raises(ValueError, match="SUEWS_VALIDATOR is 'grpah'"):
+        SUEWSConfig(**sample_with({}))
     path = _written(tmp_path, {})
     result = CliRunner().invoke(cli, ["--dry-run", path])
     assert result.exit_code == 2
@@ -174,20 +180,45 @@ def test_the_message_names_the_site_where_there_are_several():
     assert said[0].startswith("Site 'KCL': The land cover fractions add up")
 
 
+@pytest.mark.usefixtures("graph")
+def test_a_site_that_cannot_be_judged_does_not_hide_another():
+    document = sample_with(OVERFULL)
+    other = copy.deepcopy(sample_with({f"{COVER}.paved.sfr": None})["sites"][0])
+    document["sites"].append({**other, "name": "Second", "gridiv": 2})
+    findings = engine.validate(document).findings
+    said = {f["message"] for f in findings if f["severity"] == "ERROR"}
+    assert any(m.startswith("Site 'KCL': The land cover") for m in said)
+    assert any("paved" in m and "KCL" not in m for m in said)
+
+
 @pytest.mark.parametrize(
-    ("edits", "loads", "loads_with_rules"),
-    [(SWAP, False, True), (LAYERS, False, False)],
+    ("edits", "function_says", "rule_says"),
+    [
+        (SWAP, "must be less than", None),
+        (LAYERS, "must be above", "has no thickness"),
+    ],
     ids=["milder", "both-stop"],
 )
-def test_loading_follows_the_setting(edits, loads, loads_with_rules, monkeypatch):
-    for value, expected in (("functions", loads), ("graph", loads_with_rules)):
+def test_loading_follows_the_setting(edits, function_says, rule_says, monkeypatch):
+    for value, words in (("functions", function_says), ("graph", rule_says)):
         monkeypatch.setenv(SETTING, value)
-        try:
+        stops = pytest.raises(ValueError, match=words) if words else nullcontext()
+        with stops:
             SUEWSConfig(**sample_with(edits))
-        except ValueError:
-            assert not expected
-        else:
-            assert expected
+
+
+@pytest.mark.usefixtures("graph")
+def test_a_changed_model_is_judged_by_its_live_values():
+    config = SUEWSConfig(
+        **sample_with(LAYERS | {f"{SITE}.vertical_layers.height": GOOD})
+    )
+    config.sites[0].properties.vertical_layers.height[2] = 5.0
+    (found,) = judge_model(config, ["spartacus_geometry"], at_handoff=True)
+    assert "has no thickness" in found.message
+    # The document of the context may hold only what the functions asked for read.
+    assert DecidingRules(ValidationContext({}, model=config)).speaks_beside(
+        found.rule_id
+    )
 
 
 def test_the_check_before_a_run_follows_the_setting(monkeypatch):
@@ -208,8 +239,9 @@ _WORDS = "Surface fractions sum to 1.4, should equal 1.0"
 
 def _decided(report: Report, site: int | None = 0) -> list[str]:
     context = ValidationContext(sample_with({}))
-    rules = DecidingRules(context)
-    rules.__dict__["_report"] = report
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(f"{RULE_CHECK}.check_config", lambda _: report)
+        rules = DecidingRules(context)
     old = ValidationResult(
         "ERROR",
         "LAND_COVER",
@@ -231,6 +263,7 @@ def _decided(report: Report, site: int | None = 0) -> list[str]:
 
 HELD = NotChecked("land_cover_sum", (f"{COVER}.paved.sfr",))
 HELD_BY_METHOD = NotChecked("land_cover_sum", ("model.physics.net_radiation",))
+HELD_AT_1 = NotChecked("land_cover_sum", (HELD.needs[0].replace("[0]", "[1]"),))
 FOUND = Finding("cannot run", (f"{COVER}.paved.sfr",), "New words", "land_cover_sum")
 
 
@@ -241,24 +274,91 @@ FOUND = Finding("cannot run", (f"{COVER}.paved.sfr",), "New words", "land_cover_
         (Report((FOUND,), (), ()), 0, ["New words", "Other"]),
         (Report((), (HELD,), ()), 0, [_WORDS, "Other"]),
         (Report((), (HELD,), ()), 1, ["Other"]),
+        (Report((FOUND,), (HELD,), ()), 0, ["New words", "Other"]),
+        (Report((FOUND,), (HELD_BY_METHOD,), ()), 0, ["New words", "Other"]),
+        (Report((FOUND,), (HELD_AT_1,), ()), None, ["New words", _WORDS, "Other"]),
         (Report((), (HELD,), ()), None, [_WORDS, "Other"]),
         (Report((), (HELD_BY_METHOD,), ()), 0, [_WORDS, "Other"]),
     ],
-    ids=["met", "failed", "held", "held-elsewhere", "no-site", "held-by-a-method"],
+    ids=[
+        "met",
+        "failed",
+        "held",
+        "held-elsewhere",
+        "held-and-failed",
+        "failed-and-held-by-a-method",
+        "no-site-one-held",
+        "no-site",
+        "held-by-a-method",
+    ],
 )
 def test_the_function_speaks_where_no_rule_could_decide(report, site, expected):
     assert _decided(report, site) == expected
 
 
-@pytest.mark.usefixtures("graph")
-def test_a_failure_of_the_rule_check_is_an_error(monkeypatch):
+def test_a_failure_of_the_rule_check_is_one_error_and_the_functions_speak(monkeypatch):
     def fail(document):
         raise RuntimeError("broken")
 
-    monkeypatch.setattr("supy.data_model.validation.rule_check.check_config", fail)
+    before = _said(OVERFULL, "land_cover")
+    monkeypatch.setenv(SETTING, "graph")
+    monkeypatch.setattr(f"{RULE_CHECK}.check_config", fail)
     report = engine.validate(sample_with({}))
-    failed = {f["rule_id"] for f in report.findings if "broken" in f["message"]}
-    assert failed == {beside.rule for beside in STANDS_BESIDE.values()}
+    assert not report.is_config_runnable
+    assert len([f for f in report.findings if "broken" in f["message"]]) == 1
+    assert _said(OVERFULL, "land_cover") == before
+    with pytest.raises(ValueError, match="broken"):
+        SUEWSConfig(**sample_with({}))
+
+
+@pytest.mark.usefixtures("graph")
+def test_a_rule_speaks_where_its_function_does_not_apply(monkeypatch):
+    # The sample does not use the layers, so the function on them is not asked.
+    heights = f"{SITE}.vertical_layers.height"
+    found = Finding("cannot run", (heights,), "New words", "layer_heights_rise")
+    monkeypatch.setattr(f"{RULE_CHECK}.check_config", lambda _: Report((found,)))
+    assert _said({}, "spartacus_geometry") == [("ERROR", "New words")]
+
+
+def test_what_a_function_said_before_it_failed_counts():
+    def results():
+        yield ValidationResult(
+            "INFO",
+            "LAND_COVER",
+            "land_cover",
+            0,
+            message="Said",
+            code="land_cover.surface_inactive",
+        )
+        raise RuntimeError("broken")
+
+    decided = DecidingRules(ValidationContext(sample_with({}))).decide(
+        "land_cover", results()
+    )
+    assert next(decided).message == "Said"
+    with pytest.raises(RuntimeError, match="broken"):
+        next(decided)
+
+
+# --- corrections, which a rule cannot make ---------------------------------------
+
+DRIFT = {f"{COVER}.paved.sfr": 0.43005}
+
+
+@pytest.mark.usefixtures("graph")
+@pytest.mark.parametrize(
+    "options",
+    [{"science_fixes": "apply"}, {"accept": (f"{COVER}.paved.sfr",)}],
+    ids=["apply", "accept"],
+)
+def test_a_correction_of_the_function_is_still_made(options, monkeypatch):
+    report = engine.validate_config(sample_with(DRIFT), **options)
+    monkeypatch.delenv(SETTING)
+    assert (
+        report.findings
+        == engine.validate_config(sample_with(DRIFT), **options).findings
+    )
+    assert report.is_config_runnable
 
 
 # --- the command -----------------------------------------------------------------

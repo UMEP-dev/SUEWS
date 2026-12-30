@@ -282,10 +282,6 @@
       "status": "out_of_scope:single_field",
       "reason": "Refuses internal water-use memory input."
     },
-    "state.py:InitialStates._clear_building_surface_snow": {
-      "status": "out_of_scope:setter",
-      "reason": "Clears building surface snow values."
-    },
     "state.py:InitialStates._contextualise_lumped_ehc_facet_states": {
       "status": "out_of_scope:setter",
       "reason": "Restores inactive facet thermal states and binds context."

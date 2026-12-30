@@ -1323,6 +1323,7 @@ LIMITS: dict[tuple[str, str, str], dict[str, str]] = {
 #: Rules that set no limit. They look whether a value is there, or at names and codes;
 #: ``NEEDED`` shows for which of them the surface has to have a share.
 NO_LIMITS = {
+    "anthropogenic_heat_inputs_present",
     "building_envelope_unused",
     "co2_parameters_present",
     "conductance_parameters_present",

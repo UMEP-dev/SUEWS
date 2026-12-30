@@ -111,7 +111,7 @@ def compact_valid_dict(sample_dict: dict[str, Any]) -> dict[str, Any]:
 
     Omits optional defaulted blocks not exercised by the test (disabled STEBBS
     and building-archetype 10-minute schedules, optional irrigation/LUMPS/SPARTACUS
-    blocks, 24-hour sub-profiles, and ``ref`` citation metadata) and uses a valid
+    blocks, the snow profile, and ``ref`` citation metadata) and uses a valid
     2-layer vertical profile so real public YAML parsing, schema checks, and
     Pydantic validation run without repeatedly parsing 1,456 lines of unused
     10-minute schedules.
@@ -122,17 +122,6 @@ def compact_valid_dict(sample_dict: dict[str, Any]) -> dict[str, Any]:
         props.pop(opt_block, None)
     if isinstance(props.get("snow"), dict):
         props["snow"].pop("snow_profile_24hr", None)
-    ae = props.get("anthropogenic_emissions")
-    if isinstance(ae, dict):
-        ae.pop("heat", None)
-        if isinstance(ae.get("co2"), dict):
-            for key in (
-                "profile_traffic_24hr",
-                "profile_human_activity_24hr",
-                "emission_factor_co2_vehicle",
-                "traffic_rate",
-            ):
-                ae["co2"].pop(key, None)
     vl = props["vertical_layers"]
     vl["nlayer"] = {"value": 2}
     vl["height"] = {"value": [0.0, 10.0, 20.0]}

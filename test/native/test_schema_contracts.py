@@ -242,10 +242,6 @@ def full_sample_dict() -> dict[str, Any]:
     if isinstance(irrigation, dict):
         irrigation.pop("wuprofa_24hr", None)
         irrigation.pop("wuprofm_24hr", None)
-    co2 = props.get("anthropogenic_emissions", {}).get("co2")
-    if isinstance(co2, dict):
-        co2.pop("profile_traffic_24hr", None)
-        co2.pop("profile_human_activity_24hr", None)
     return raw
 
 
@@ -268,9 +264,6 @@ def compact_sample_dict(full_sample_dict: dict[str, Any]) -> dict[str, Any]:
     raw = copy.deepcopy(full_sample_dict)
     props = raw["sites"][0]["properties"]
     props["snow"] = None
-    anthro = props.get("anthropogenic_emissions")
-    if isinstance(anthro, dict):
-        anthro.pop("heat", None)
     lc = props.get("land_cover")
     if isinstance(lc, dict):
         for surf in ("paved", "bldgs", "dectr", "evetr", "grass", "bsoil", "water"):
@@ -1445,7 +1438,74 @@ def _make_co2_scalar_spec(
     )
 
 
+#: The emissions code that reads each heat, population and traffic value, and one
+#: that does not.
+_HEAT_INPUT_CODES = {
+    "heat": {
+        "ah_min": (1, 2),
+        "ah_slope_cooling": (3, 1),
+        "ah_slope_heating": (1, 2),
+        "ahprof_24hr": (2, 5),
+        "baset_cooling": (2, 1),
+        "baset_heating": (1, 0),
+        "popdensdaytime": (2, 1),
+        "popdensnighttime": (2, 1),
+        "popprof_24hr": (5, 2),
+        "qf0_beu": (5, 2),
+        "qf_a": (2, 1),
+        "qf_b": (2, 1),
+        "qf_c": (2, 1),
+    },
+    "co2": {
+        "emission_factor_co2_vehicle": (12, 5),
+        "profile_human_activity_24hr": (5, 2),
+        "profile_traffic_24hr": (5, 2),
+        "traffic_rate": (5, 2),
+    },
+}
+
+
+def _make_heat_input_spec(
+    block: str, field: str, *, day: str | None = None
+) -> RequiredRuleSpec:
+    """Build active/inactive/valid YAML cases for a heat or traffic value, or one *day*."""
+    active_em, inactive_em = _HEAT_INPUT_CODES[block][field]
+
+    def _with(base: dict[str, Any], em_code: int, *, given: bool) -> dict[str, Any]:
+        d = copy.deepcopy(base)
+        d["model"]["physics"]["emissions"] = {"value": em_code}
+        respell_options(d)
+        emissions = d["sites"][0]["properties"]["anthropogenic_emissions"]
+        emissions["co2"]["emission_co2_point_source"] = {"value": 0.0}
+        if not given and day:
+            del emissions[block][field][day]
+        elif not given:
+            del emissions[block][field]
+        return d
+
+    model_name = {"heat": "AnthropogenicHeat", "co2": "CO2Params"}[block]
+    path = f"{field}.{day}" if day else field
+    return RequiredRuleSpec(
+        case_id=f"{block}.{path}",
+        model_name="DayProfile" if day else model_name,
+        field_name=day or field,
+        active_method=f"model.physics.emissions={active_em}",
+        error_pattern=rf"anthropogenic_emissions\.{block}\.{path} needs (a )?number",
+        build_active_missing=lambda base: _with(base, active_em, given=False),
+        build_inactive_missing=lambda base: _with(base, inactive_em, given=False),
+        build_active_valid=lambda base: _with(base, active_em, given=True),
+        use_full_sample=True,
+    )
+
+
 ACTIVE_FROM_YAML_SPECS: tuple[RequiredRuleSpec, ...] = (
+    *(
+        _make_heat_input_spec(block, field)
+        for block, fields in _HEAT_INPUT_CODES.items()
+        for field in fields
+    ),
+    _make_heat_input_spec("heat", "baset_heating", day="working_day"),
+    _make_heat_input_spec("heat", "baset_heating", day="holiday"),
     *(_routing_spec(surface, field) for surface, field in ROUTING_RULES),
     *(_make_conductance_spec(field) for field in CONDUCTANCE_REQUIRED),
     *(_make_lai_spec(field, modelled_only=False) for field in LAI_REQUIRED),

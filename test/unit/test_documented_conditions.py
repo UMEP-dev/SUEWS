@@ -39,6 +39,8 @@ WITHOUT_TEXT = {
     "store_cap": "either it or store_max will do",
     "store_max": "either it or store_cap will do",
     "soil_observation": "a block; its description says when it is needed",
+    "working_day": "the field that is given by day says when it is needed",
+    "holiday": "the field that is given by day says when it is needed",
 }
 
 
@@ -65,14 +67,18 @@ def _sources(paths: list[str]) -> set[str]:
 
 
 #: Each value that has a text, and those that the text or the field ties to areas.
+#: The text of a day value points to the parameter given by day, whose own text
+#: names the options.
 DOCUMENTED = [
     pytest.param(model, field, id=f"{model}.{field}")
     for model, fields in DOC_REQUIRED_WHEN.items()
+    if model != "DayProfile"
     for field in fields
 ]
 BY_SURFACE = [
     pytest.param(model, field, id=f"{model}.{field}")
     for model, fields in DOC_REQUIRED_WHEN.items()
+    if model != "DayProfile"
     for field, text in fields.items()
     if "sfr" in text
     or any(s.endswith(".sfr") for s in _sources(_positions(model, field)))

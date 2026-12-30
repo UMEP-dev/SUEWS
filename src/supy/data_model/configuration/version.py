@@ -23,7 +23,7 @@ import warnings
 # between releases bumps the dev counter instead of consuming a new
 # CalVer label. The 2026.5 cycle (dev1..dev14) was collapsed to the
 # plain `2026.5` label in the 2026.6.5 release PR.
-CURRENT_SCHEMA_VERSION = "2026.6.dev37"
+CURRENT_SCHEMA_VERSION = "2026.6.dev38"
 
 # Schema version history and descriptions.
 #
@@ -503,6 +503,17 @@ SCHEMA_VERSIONS: dict[str, str] = {
         "without SPARTACUS, takes the walls and the roof from envelope. No field "
         "changes. The 2026.6.dev36 -> 2026.6.dev37 migration changes no value and "
         "fills in none."
+    ),
+    "2026.6.dev38": (
+        "Heat, population and traffic values of anthropogenic_emissions have no "
+        "default: 13 of heat (base temperatures, the coefficients of the heat "
+        "methods, population densities, the share of buildings and two hourly "
+        "profiles) and 4 of co2 (traffic rate, its emission factor and the profiles "
+        "of traffic and human activity). Before, a file that left one out ran with "
+        "1 on working days and 0 on days off, 10 people per hectare or a flat "
+        "profile. Each is needed where the chosen emissions method uses it; without "
+        "one, validation and a run stop and name it. No field changes. The "
+        "2026.6.dev37 -> 2026.6.dev38 migration changes no value and fills in none."
     ),
 }
 

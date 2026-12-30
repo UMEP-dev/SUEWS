@@ -152,6 +152,11 @@ def generate_json_schema(
         ):
             schema["$defs"].pop(def_name, None)
 
+    # The heat, population and traffic values lost their defaults in dev38. This
+    # comes before the older forms of the same fields.
+    if Version(version) < Version("2026.6.dev38"):
+        _restore_historical_emissions_defaults(schema["$defs"])
+
     # DayNightHourlyProfile [1.0, 2.0] bounds were introduced in dev24.
     if version in SCHEMA_VERSIONS and Version(version) < Version("2026.6.dev24"):
         _restore_historical_day_night_profiles(schema["$defs"])
@@ -444,6 +449,32 @@ _BUILDING_DEFAULTS_BEFORE_DEV37 = {
         "power_density_lighting": 2,
     },
 }
+
+
+def _restore_historical_emissions_defaults(definitions: Dict[str, Any]) -> None:
+    """Restore the pre-dev38 defaults of the anthropogenic heat and traffic values."""
+    day = {"working_day": 1.0, "holiday": 0.0}
+    _restore_defaults(definitions, "DayProfile", day, nullable=True)
+    _restore_defaults(definitions, "AnthropogenicHeat", {"popdensnighttime": 10.0})
+    # A block or profile was built from its own defaults, which a schema does not
+    # say, and could not be null in the block of heat.
+    heat = definitions.get("AnthropogenicHeat", {}).get("properties", {})
+    emissions = definitions.get("AnthropogenicEmissions", {}).get("properties", {})
+    fields = [
+        field for name, field in heat.items() if name not in {"ref", "popdensnighttime"}
+    ]
+    if "heat" in emissions:
+        fields.append(emissions["heat"])
+    for field in fields:
+        arms = [arm for arm in field.get("anyOf", ()) if arm != {"type": "null"}]
+        if arms:
+            field["anyOf"] = arms
+        if len(arms) == 1:
+            field.update(field.pop("anyOf")[0])
+        field.pop("default", None)
+    co2 = definitions.get("CO2Params", {}).get("properties", {})
+    for name in ("profile_traffic_24hr", "profile_human_activity_24hr"):
+        co2.get(name, {}).pop("default", None)
 
 
 def _restore_defaults(

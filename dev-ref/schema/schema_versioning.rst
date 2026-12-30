@@ -32,7 +32,7 @@ the structure and format of the configuration file:
   compatibility matrix.
 
 Schema version is distinct from the SUEWS model version. A line such as
-``schema_version: "2026.6.dev37"`` describes the shape of the configuration
+``schema_version: "2026.6.dev38"`` describes the shape of the configuration
 file, while the SUEWS version you installed (for example
 ``2026.4.3``) describes the model code. One schema may validate many
 model releases.
@@ -45,7 +45,7 @@ Add the ``schema_version`` field to the top level of your configuration:
 .. code-block:: yaml
 
    name: my_urban_config
-   schema_version: "2026.6.dev37"
+   schema_version: "2026.6.dev38"
    description: Urban climate simulation for central London
    model:
      # ... model configuration ...
@@ -169,7 +169,22 @@ the schema that shipped with it in the model-version registry,
 ``src/supy/_model_registry/registry.yaml`` (queryable with
 ``supy.schema_for``; see :ref:`benchmark_drift`).
 
-**Schema 2026.6.dev37** (current development version)
+**Schema 2026.6.dev38** (current development version)
+
+   The heat, population and traffic values of ``anthropogenic_emissions`` have no
+   default any more. In ``heat``: ``baset_heating``, ``baset_cooling``, ``qf_a``,
+   ``qf_b``, ``qf_c``, ``ah_min``, ``ah_slope_heating``, ``ah_slope_cooling``,
+   ``qf0_beu``, ``popdensdaytime``, ``popdensnighttime``, ``ahprof_24hr`` and
+   ``popprof_24hr``. In ``co2``: ``traffic_rate``, ``emission_factor_co2_vehicle``,
+   ``profile_traffic_24hr`` and ``profile_human_activity_24hr``. Before, a file that
+   left one out ran with 1 on working days and 0 on days off, 10 people per hectare
+   or a flat profile. Each is needed where the method in ``model.physics.emissions``
+   uses it, ``qf0_beu`` also with observed heat and ``ehc``, whose output shows the
+   share of buildings. Where one is missing, validation and a run stop and name it.
+   No field changes. The ``2026.6.dev37 -> 2026.6.dev38`` migration changes no value
+   and fills in none.
+
+**Schema 2026.6.dev37**
 
    The values that describe a building for STEBBS have no default any more: 45 of
    ``building_archetype`` (geometry, materials, radiative properties, heating

@@ -69,14 +69,14 @@
   },
   {
    "release": "source",
-   "lineage_point": "2026.6.dev37",
-   "commit": "148b5b2",
-   "label": "2026.6.dev37",
+   "lineage_point": "2026.6.dev38",
+   "commit": "f936c4f",
+   "label": "2026.6.dev38",
    "supy": "0+unknown",
    "pydantic": "2.14.4",
    "pypi_cutoff": null,
    "schema_from": "export",
-   "schema_sha256": "67a6e4a0096b6a79ba6e70f23495579ee2fdf2a79426153ea6fa504a08f73680",
+   "schema_sha256": "b09dfff5aae71e2c95d145929f39fa02253ab3ebcddd33ab7cd66a8aebf30ae3",
    "models": 59,
    "fields": 760
   }
@@ -4665,7 +4665,7 @@
    "to": "source",
    "counts": {
     "added": 84,
-    "default": 116,
+    "default": 121,
     "enum": 2,
     "removed": 62,
     "type": 5,
@@ -4719,6 +4719,12 @@
     [
      "AnthropogenicHeat",
      "ahprof_24hr",
+     "default",
+     "none -> null"
+    ],
+    [
+     "AnthropogenicHeat",
+     "ahprof_24hr",
      "unit notation",
      "dimensionless -> 1"
     ],
@@ -4736,9 +4742,21 @@
     ],
     [
      "AnthropogenicHeat",
+     "popdensnighttime",
+     "default",
+     "10.0 -> null"
+    ],
+    [
+     "AnthropogenicHeat",
      "popprof_24hr",
      "type",
      "object:HourlyProfile -> object:DayNightHourlyProfile"
+    ],
+    [
+     "AnthropogenicHeat",
+     "popprof_24hr",
+     "default",
+     "none -> null"
     ],
     [
      "AnthropogenicHeat",
@@ -5855,6 +5873,18 @@
      "working_day",
      "added",
      "map[number]"
+    ],
+    [
+     "DayProfile",
+     "holiday",
+     "default",
+     "0.0 -> null"
+    ],
+    [
+     "DayProfile",
+     "working_day",
+     "default",
+     "1.0 -> null"
     ],
     [
      "DectrProperties",
@@ -27439,7 +27469,7 @@
        "enum": [],
        "unit": "1",
        "unit_key": "si:(0, 0, 0, 0, 0, 0):1:0",
-       "default": null
+       "default": "null"
       }
      }
     },
@@ -28244,7 +28274,7 @@
        "enum": [],
        "unit": "1",
        "unit_key": "si:(0, 0, 0, 0, 0, 0):1:0",
-       "default": null
+       "default": "null"
       }
      }
     },

@@ -1191,7 +1191,7 @@ class TestSoilSchemaMigration:
         from supy.data_model.configuration.migration import SchemaMigrator
         cfg = {
             "schema_version": "2026.6.dev5",
-            "model": {"physics": {"soil_moisture_deficit": method}},
+            "model": {"physics": {"soil_moisture_deficit": method, "emissions": 0}},
             "sites": [
                 {
                     "properties": {

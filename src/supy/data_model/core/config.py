@@ -696,56 +696,6 @@ def _prefixed_line_errors(error: ValidationError, prefix: tuple) -> list[dict]:
     return line_errors
 
 
-_ANTHRO_HEAT_COMMON_DAY_PROFILES: tuple[str, ...] = (
-    "popdensdaytime",
-    "qf0_beu",
-)
-
-# Active AnthropogenicHeat DayProfile fields keyed by emissions method % 10
-# (matching src/suews/src/suews_phys_anthro.f95 and suews_phys_dailystate.f95).
-_ANTHRO_HEAT_ACTIVE_DAY_PROFILES: dict[int, tuple[str, ...]] = {
-    1: (*_ANTHRO_HEAT_COMMON_DAY_PROFILES, "ah_min", "ah_slope_heating", "baset_heating"),
-    2: (
-        *_ANTHRO_HEAT_COMMON_DAY_PROFILES,
-        "qf_a",
-        "qf_b",
-        "qf_c",
-        "baset_heating",
-        "baset_cooling",
-    ),
-    3: (
-        *_ANTHRO_HEAT_COMMON_DAY_PROFILES,
-        "ah_min",
-        "ah_slope_heating",
-        "ah_slope_cooling",
-        "baset_heating",
-        "baset_cooling",
-    ),
-    4: (*_ANTHRO_HEAT_COMMON_DAY_PROFILES, "ah_min", "ah_slope_heating", "baset_heating"),
-    5: (
-        *_ANTHRO_HEAT_COMMON_DAY_PROFILES,
-        "qf_a",
-        "qf_b",
-        "qf_c",
-        "baset_heating",
-        "baset_cooling",
-    ),
-    6: (
-        *_ANTHRO_HEAT_COMMON_DAY_PROFILES,
-        "ah_min",
-        "ah_slope_heating",
-        "ah_slope_cooling",
-        "baset_heating",
-        "baset_cooling",
-    ),
-}
-
-_DAY_PROFILE_KEY_DEFAULTS: tuple[tuple[str, float], ...] = (
-    ("working_day", 1.0),
-    ("holiday", 0.0),
-)
-
-
 def _warn_deprecated_strict_false(method_name: str, *, stacklevel: int) -> None:
     """Emit a deprecation warning when ``strict=False`` is passed to a config loader."""
     warnings.warn(
@@ -757,89 +707,6 @@ def _warn_deprecated_strict_false(method_name: str, *, stacklevel: int) -> None:
         DeprecationWarning,
         stacklevel=stacklevel,
     )
-
-
-def _warn_anthropogenic_heat_defaults(
-    config: "SUEWSConfig",
-    raw_config: object,
-    *,
-    stacklevel: int,
-) -> None:
-    """Warn when an active emissions config omits AnthropogenicHeat defaults.
-
-    Emits a single ``UserWarning`` when ``model.physics.emissions`` selects a
-    modelled emissions method (non-zero) and user-supplied YAML/dict input
-    relies on compatibility placeholder defaults (``popdensnighttime=10.0`` or
-    ``DayProfile(working_day=1.0, holiday=0.0)``) for active heat fields.
-    """
-    if not isinstance(raw_config, Mapping) or not getattr(config, "sites", None):
-        return
-
-    physics = getattr(getattr(config, "model", None), "physics", None)
-    method = getattr(physics, "emissions", None)
-    method = getattr(method, "value", method)
-    method = getattr(method, "value", method)
-    if not isinstance(method, int) or method == 0:
-        return
-
-    active_day_profiles = _ANTHRO_HEAT_ACTIVE_DAY_PROFILES.get(method % 10)
-    if active_day_profiles is None:
-        return
-
-    raw_sites = raw_config.get("sites")
-    if not isinstance(raw_sites, list):
-        raw_sites = []
-
-    site_notes: list[str] = []
-    for idx, site in enumerate(config.sites):
-        raw_site = raw_sites[idx] if idx < len(raw_sites) else None
-        raw_props = (
-            raw_site.get("properties") if isinstance(raw_site, Mapping) else None
-        )
-        raw_anthro = (
-            raw_props.get("anthropogenic_emissions")
-            if isinstance(raw_props, Mapping)
-            else None
-        )
-        raw_heat = (
-            raw_anthro.get("heat") if isinstance(raw_anthro, Mapping) else None
-        )
-        if not isinstance(raw_heat, Mapping):
-            raw_heat = {}
-
-        omitted: list[str] = []
-        if "popdensnighttime" not in raw_heat:
-            omitted.append("popdensnighttime (default 10.0 ha-1)")
-
-        for field_name in active_day_profiles:
-            if field_name not in raw_heat:
-                omitted.append(
-                    f"{field_name} (DayProfile default working_day=1.0, holiday=0.0)"
-                )
-                continue
-            raw_profile = raw_heat[field_name]
-            if isinstance(raw_profile, Mapping):
-                for key, default_val in _DAY_PROFILE_KEY_DEFAULTS:
-                    if key not in raw_profile:
-                        omitted.append(
-                            f"{field_name}.{key} (DayProfile default {default_val})"
-                        )
-
-        if omitted:
-            site_name = getattr(site, "name", f"site[{idx}]")
-            site_notes.append(f"sites[{idx}] ({site_name}): {', '.join(omitted)}")
-
-    if site_notes:
-        warnings.warn(
-            f"Active anthropogenic emissions method ({method}) is using "
-            "compatibility placeholder default(s) for omitted "
-            "anthropogenic_emissions.heat field(s): "
-            + "; ".join(site_notes)
-            + ". These defaults are not calibrated site values; specify "
-            "site-specific values explicitly in YAML.",
-            UserWarning,
-            stacklevel=stacklevel,
-        )
 
 
 def _strip_internal_fields(data, model_cls):
@@ -3123,8 +2990,8 @@ class SUEWSConfig(DataModelBase):
 
         - loading refuses a missing CO2 point source, OHM coefficients and
           emissions scalars that are set to null, and the other values where
-          the file has the ``land_cover`` block. It accepts a missing storage
-          capacity;
+          the file has the ``land_cover`` or ``anthropogenic_emissions`` block
+          that they belong to. It accepts a missing storage capacity;
         - a state export (``declared_only``) judges only the sites that declare
           the block the value belongs to.
 
@@ -4723,7 +4590,6 @@ class SUEWSConfig(DataModelBase):
             use_conditional_validation=use_conditional_validation,
             auto_generate_annotated=auto_generate_annotated,
             yaml_path=path,
-            _caller_stacklevel=4,
         )
 
     @classmethod
@@ -4856,7 +4722,6 @@ class SUEWSConfig(DataModelBase):
             use_conditional_validation=use_conditional_validation,
             auto_generate_annotated=auto_generate_annotated,
             yaml_path=yaml_path,
-            _caller_stacklevel=4,
         )
 
     @classmethod
@@ -4867,7 +4732,6 @@ class SUEWSConfig(DataModelBase):
         use_conditional_validation: bool = True,
         auto_generate_annotated: bool = False,
         yaml_path: str | None = None,
-        _caller_stacklevel: int = 3,
         _entry_prepared: bool = False,
     ) -> "SUEWSConfig":
         """Shared validated dict loader backing ``from_dict`` and ``from_yaml``."""
@@ -4900,11 +4764,6 @@ class SUEWSConfig(DataModelBase):
                 raise cls._build_drift_error(
                     e, config_data, had_signature=had_signature
                 ) from e
-            _warn_anthropogenic_heat_defaults(
-                config,
-                getattr(config, "_yaml_raw", None),
-                stacklevel=_caller_stacklevel,
-            )
             return config
         else:
             # Optional checks may be bypassed, but observed soil geometry and

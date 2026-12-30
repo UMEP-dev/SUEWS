@@ -627,7 +627,7 @@ def _option_blocks(page: str) -> dict[str, str]:
 
 
 def test_every_parameter_entry_states_its_status(generated_reference) -> None:
-    """Each parameter carries exactly one status; nested groups link instead."""
+    """Each parameter has one status; of the nested groups, those a run may need."""
     # ARRANGE
     output_dir, doc_data = generated_reference
     nested = {
@@ -635,6 +635,7 @@ def test_every_parameter_entry_states_its_status(generated_reference) -> None:
         for model_name, model_doc in doc_data["models"].items()
         for field in model_doc.get("fields", [])
         if field.get("nested_model")
+        and field["name"] not in DOC_REQUIRED_WHEN.get(model_name, {})
     }
     pages = sorted(output_dir.glob("*.rst"))
 

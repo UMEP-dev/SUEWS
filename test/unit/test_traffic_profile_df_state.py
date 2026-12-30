@@ -7,9 +7,8 @@ nulls every slot of ``co2.profile_traffic_24hr`` under emissions 1, 2 and 3
 the profile). In
 ``df_state`` an all-NaN day encodes ``day=None``, so such a day used to be
 refused at export, and ``SUEWSSimulation`` could not load the repaired
-configuration. Where the profile is unread, a fully null day is now exported as
-the default uniform profile; where it is read, or with no scheme context, the
-export stays strict.
+configuration. Where the profile is unread, a fully null day is exported as a
+missing day; where it is read, or with no scheme context, the export stays strict.
 """
 
 import copy
@@ -62,8 +61,8 @@ def _null_day() -> dict:
 
 
 @pytest.mark.parametrize("emissions", [1, 2, 3, 12])
-def test_unread_all_null_days_export_as_default(sample_dict, emissions):
-    """Units digit 1-3: both fully null days export as the uniform default and read back."""
+def test_unread_all_null_days_export_as_missing(sample_dict, emissions):
+    """Units digit 1-3: a profile of two fully null days is a missing profile."""
     # ARRANGE
     data = _with_traffic(sample_dict, emissions, {d: _null_day() for d in DAYS})
     cfg = SUEWSConfig.from_dict(data)
@@ -71,26 +70,20 @@ def test_unread_all_null_days_export_as_default(sample_dict, emissions):
     # ACT
     df_state = cfg.to_df_state()
 
-    # ASSERT: no NaN reaches df_state, every slot is the default, and it reads back
+    # ASSERT: no number is made up for it, and it reads back as missing
     traffic = df_state["traffprof_24hr"].iloc[0]
     assert len(traffic) == 48
-    assert traffic.notna().all()
-    assert (traffic == UNIFORM).all()
+    assert traffic.isna().all()
     source = cfg.sites[0].properties.anthropogenic_emissions.co2.profile_traffic_24hr
     for day in DAYS:  # the export does not fill the configuration in place
         assert all(v is None for v in getattr(source, day).values())
     reread = SUEWSConfig.from_df_state(df_state)
-    profile = reread.sites[
-        0
-    ].properties.anthropogenic_emissions.co2.profile_traffic_24hr
-    for day in DAYS:
-        assert getattr(profile, day) == pytest.approx({
-            str(h): UNIFORM for h in range(1, 25)
-        })
+    co2 = reread.sites[0].properties.anthropogenic_emissions.co2
+    assert co2.profile_traffic_24hr is None
 
 
 def test_unread_single_null_day_keeps_the_other_day(sample_dict):
-    """Only the fully null day is replaced; the given day is exported unchanged."""
+    """Only the fully null day is missing; the given day is exported unchanged."""
     # ARRANGE
     holiday = {str(h): 0.5 for h in range(1, 25)}
     data = _with_traffic(
@@ -101,12 +94,12 @@ def test_unread_single_null_day_keeps_the_other_day(sample_dict):
     traffic = SUEWSConfig.from_dict(data).to_df_state()["traffprof_24hr"].iloc[0]
 
     # ASSERT
-    assert all(traffic[f"({h}, 0)"] == pytest.approx(UNIFORM) for h in range(24))
+    assert all(traffic.isna()[f"({h}, 0)"] for h in range(24))
     assert all(traffic[f"({h}, 1)"] == pytest.approx(0.5) for h in range(24))
 
 
 def test_unread_partial_null_day_is_not_filled(sample_dict):
-    """A day with only some slots null is not a fully null day and is exported as given."""
+    """A day with only some slots null is exported as given."""
     # ARRANGE
     data = copy.deepcopy(sample_dict)
     data["model"]["physics"]["emissions"] = {"heat": "J11"}
@@ -123,7 +116,7 @@ def test_unread_partial_null_day_is_not_filled(sample_dict):
     assert traffic["(7, 0)"] == pytest.approx(float(expected["8"]))
 
 
-def test_export_without_unread_default_stays_strict():
+def test_export_of_a_read_profile_stays_strict():
     """With no scheme context the helper still refuses a fully null day."""
     # ARRANGE
     profile = HourlyProfile.model_construct(
@@ -135,23 +128,22 @@ def test_export_without_unread_default_stays_strict():
         _hourly_profile_to_df_state_cols(profile, 1, "traffprof_24hr")
 
 
-def test_unread_default_fills_null_day_in_helper():
-    """``unread_default`` replaces a ``None`` day and an all-null day with the default's days."""
+def test_unread_null_days_are_missing_in_helper():
+    """A ``None`` day and an all-null day of an unread profile are both missing."""
     # ARRANGE
     profile = HourlyProfile.model_construct(working_day=None, holiday=_null_day())
 
     # ACT
     cols = _hourly_profile_to_df_state_cols(
-        profile, 1, "traffprof_24hr", unread_default=HourlyProfile()
+        profile, 1, "traffprof_24hr", unread=True
     )
 
     # ASSERT
     values = [v for k, v in cols.items() if k[0] == "traffprof_24hr"]
-    assert len(values) == 48
-    assert all(v == UNIFORM for v in values)
+    assert values == [None] * 48
 
 
-def test_unread_default_does_not_fill_an_incomplete_day():
+def test_unread_incomplete_day_is_refused():
     """A day with missing hour keys is refused even when the profile is unread."""
     # ARRANGE
     profile = HourlyProfile.model_construct(
@@ -161,7 +153,7 @@ def test_unread_default_does_not_fill_an_incomplete_day():
     # ACT / ASSERT
     with pytest.raises(ValueError, match=r"incomplete traffprof_24hr\.working_day"):
         _hourly_profile_to_df_state_cols(
-            profile, 1, "traffprof_24hr", unread_default=HourlyProfile()
+            profile, 1, "traffprof_24hr", unread=True
         )
 
 
@@ -206,8 +198,8 @@ def test_detached_co2_export_stays_strict():
 
 
 @pytest.mark.parametrize("emissions", [2, 12])
-def test_co2_export_fills_where_unread_while_active(sample_dict, emissions):
-    """The same direct CO2 export fills the day when the traffic profile is unread."""
+def test_co2_export_leaves_out_an_unread_day_while_active(sample_dict, emissions):
+    """The same direct CO2 export has a missing day when the traffic profile is unread."""
     # ARRANGE
     data = copy.deepcopy(sample_dict)
     data["model"]["physics"]["emissions"] = {"value": emissions}
@@ -220,11 +212,12 @@ def test_co2_export_fills_where_unread_while_active(sample_dict, emissions):
     traffic = co2.to_df_state(1)["traffprof_24hr"].iloc[0]
 
     # ASSERT
-    assert list(traffic) == pytest.approx([UNIFORM] * 48)
+    assert all(traffic.isna()[f"({h}, 0)"] for h in range(24))
+    assert all(traffic[f"({h}, 1)"] == pytest.approx(UNIFORM) for h in range(24))
 
 
-def test_unread_default_does_not_fill_a_day_with_extra_keys():
-    """A null day carrying a key beyond 1..24 is refused rather than replaced."""
+def test_unread_day_with_extra_keys_is_refused():
+    """A null day carrying a key beyond 1..24 is refused rather than left out."""
     # ARRANGE
     working_day = {**_null_day(), "25": 0.5}
     profile = HourlyProfile.model_construct(
@@ -234,23 +227,23 @@ def test_unread_default_does_not_fill_a_day_with_extra_keys():
     # ACT / ASSERT
     with pytest.raises(ValueError, match=r"all-null traffprof_24hr\.working_day"):
         _hourly_profile_to_df_state_cols(
-            profile, 1, "traffprof_24hr", unread_default=HourlyProfile()
+            profile, 1, "traffprof_24hr", unread=True
         )
 
 
-def test_unread_default_fills_two_none_days_in_helper():
-    """Both days ``None`` used to be refused; with ``unread_default`` both take the default."""
+def test_two_none_days_are_a_missing_profile_only_where_unread():
+    """Of a profile that is read the export refuses two ``None`` days."""
     # ARRANGE
     profile = HourlyProfile.model_construct(working_day=None, holiday=None)
 
     # ACT
     cols = _hourly_profile_to_df_state_cols(
-        profile, 1, "traffprof_24hr", unread_default=HourlyProfile()
+        profile, 1, "traffprof_24hr", unread=True
     )
 
     # ASSERT
     values = [v for k, v in cols.items() if k[0] == "traffprof_24hr"]
-    assert values == pytest.approx([UNIFORM] * 48)
+    assert values == [None] * 48
     with pytest.raises(ValueError, match="both working_day=None and holiday=None"):
         _hourly_profile_to_df_state_cols(profile, 1, "traffprof_24hr")
 
@@ -278,7 +271,7 @@ class _ParentStub:
     ],
 )
 def test_traffic_unread_predicate_by_emissions_code(emissions, unread):
-    """The export substitutes only where emissions are on and the units digit is 1-3."""
+    """The export leaves days out only where emissions are on and the units digit is 1-3."""
     # ARRANGE
     parent = _ParentStub(emissions)
     co2 = CO2Params()
@@ -288,11 +281,11 @@ def test_traffic_unread_predicate_by_emissions_code(emissions, unread):
     assert co2._is_traffic_profile_unread_while_active() is unread
 
 
-def test_unread_default_keeps_a_none_profile_null():
-    """A whole ``profile=None`` is still written as 48 nulls, even with ``unread_default``."""
+def test_unread_none_profile_is_null():
+    """A whole ``profile=None`` is written as 48 nulls."""
     # ACT
     cols = _hourly_profile_to_df_state_cols(
-        None, 1, "traffprof_24hr", unread_default=HourlyProfile()
+        None, 1, "traffprof_24hr", unread=True
     )
 
     # ASSERT

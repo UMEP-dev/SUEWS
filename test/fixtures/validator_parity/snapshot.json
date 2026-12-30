@@ -211,7 +211,6 @@
     "ERROR|field.missing|sites[0].properties.land_cover.grass.lai.lai_power.growth_lai",
     "ERROR|field.missing|sites[0].properties.land_cover.grass.lai.lai_power.senescence_lai",
     "ERROR|field.missing|sites[0].properties.land_cover.grass.lai.lai_power.senescence_sdd",
-    "ERROR|profile.incomplete|sites[0].properties.anthropogenic_emissions.heat.popprof_24hr",
     "ERROR|value.invalid|",
     "WARNING|field.missing|schema_version",
     "WARNING|field.missing|sites[0].properties.land_cover.dectr.capacity_max_deciduous",

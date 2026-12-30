@@ -11,7 +11,7 @@ Scheduled checks for each site entry. Unless stated otherwise, all paths on this
 ``properties``
 --------------
 
-.. list-table:: properties (12 rules)
+.. list-table:: properties (13 rules)
    :header-rows: 1
    :widths: 28 58 14
    :class: rulebook-table
@@ -30,6 +30,9 @@ Scheduled checks for each site entry. Unless stated otherwise, all paths on this
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Forcing measurement height <validation-rule-forcing-height>`
      - Validate the forcing height against building and effective RSL canopy height.
+     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
+   * - :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`
+     - Require the heat, population and traffic values that the emissions option reads.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Metabolism, vehicle and CO2 values <validation-rule-co2-parameters-present>` :bdg-secondary-line:`run-ready; Also checks forcing data, run period, or backend availability.`
      - Require the heat and CO2 parameters that the emissions option reads.
@@ -66,6 +69,9 @@ Anthropogenic emission inputs
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``anthropogenic_emission_inputs_present``
 
 Check population, fossil fuel fractions and emissions profile finiteness.
+
+A missing value is left to ``anthropogenic_heat_inputs_present`` and
+``co2_parameters_present``, except that the ``co2`` block may not be null.
 
 .. container:: rulebook-refs
 
@@ -185,6 +191,44 @@ values judged are :ref:`those of the saved state
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.roughness_sublayer <modelphysics.roughness_sublayer>`, :input:option:`sites[*].properties.z <siteproperties.z>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (10 settings), :input:option:`sites[*].initial_states.dectr.porosity_id <initialstatedectr.porosity_id>`, :input:option:`sites[*].properties.building_archetype.archetype_height <archetypeproperties.archetype_height>`, :input:option:`sites[*].properties.vertical_layers.height <verticallayers.height>`
 
+.. _validation-rule-anthropogenic-heat-inputs-present:
+
+Heat, population and traffic inputs
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``anthropogenic_heat_inputs_present``
+
+*Applies when:* emissions models heat, or is observed with storage_heat ehc.
+
+Require the heat, population and traffic values that the emissions option reads.
+
+None has a default: two sites with the same options differ in them. Those
+given by day need both ``working_day`` and ``holiday``, and those given by
+the hour need their profile.
+
+Every option that models heat needs ``baset_heating``. ``heat: J11`` also
+needs ``qf_a``, ``qf_b``, ``qf_c``, ``baset_cooling`` and the population
+densities; ``heat: L11`` needs ``ah_min`` and ``ah_slope_heating``; and
+``heat: L11_UPDATED`` needs these two, ``ah_slope_cooling`` and
+``baset_cooling``. ``ahprof_24hr`` is needed unless traffic and buildings are
+modelled in detail without CO2.
+
+The options that model CO2 or work in detail, and storage heat ``ehc``, use
+the heat of people and split the heat. They need the population densities,
+``popprof_24hr``, ``profile_human_activity_24hr`` and ``qf0_beu``, of which
+``ehc`` needs ``qf0_beu`` with observed heat too. ``traffic_rate`` and
+``profile_traffic_24hr`` are needed in detail, and
+``emission_factor_co2_vehicle`` with CO2. If a site has none of the needed
+values of ``heat``, the block is reported once.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.emissions <modelphysics.emissions>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].properties.anthropogenic_emissions <siteproperties.anthropogenic_emissions>` (29 settings)
+
 .. _validation-rule-co2-parameters-present:
 
 Metabolism, vehicle and CO2 values
@@ -258,10 +302,8 @@ Every site needs ``alt``, ``surfacearea``, ``z``, ``lumps``,
 is present and ``runofftowater`` when such surfaces drain to open water.
 
 - Omitted site blocks (``lumps``, ``conductance``, ``irrigation``,
-  ``anthropogenic_emissions``) take their model defaults and are not
-  reported; ``{}`` is a block built from its defaults. Of an omitted
-  ``land_cover``, ``surface_inputs_present`` reports the values that
-  the run needs.
+  ``anthropogenic_emissions``, ``land_cover``) are not reported here, nor is
+  ``{}``. The rules for the values of a block name those that the run needs.
 - Site scalars without defaults (``alt``, ``surfacearea``, ``z``, and
   when active ``z0m_in``, ``zdm_in``, ``pipecapacity``, ``runofftowater``)
   are reported when omitted or null.
@@ -437,12 +479,11 @@ Complete hourly profiles
 
 Check hourly coverage, slot values and day/night bounds for the four owners.
 
-Omitted profile blocks and empty mappings (``{}``) default to complete
-profiles. For anthropogenic emissions and irrigation, an active 24-hour
-profile block set explicitly to null reports its read-condition absent-field
-code (``field.needed_by_scheme``) rather than ``profile.incomplete``. The
-traffic profile is asked for with detailed emissions only, and the human
-activity profile where the output shows the heat of human metabolism. A
+A snow or irrigation profile that is left out or empty (``{}``) defaults to a
+complete one. An irrigation profile set to null while modelled irrigation
+reads it reports ``field.needed_by_scheme`` rather than
+``profile.incomplete``. A profile of the anthropogenic emissions has no
+default: ``anthropogenic_heat_inputs_present`` names one that is missing. A
 non-mapping profile value, missing day mapping, or incomplete or malformed
 profile stays ``profile.incomplete`` (or ``profile.bad_keys``). For
 ``snow.snow_profile_24hr``, ``snow_block_present`` owns absent or
@@ -466,8 +507,8 @@ Empty values read by active schemes
 
 Check for explicit nulls that an active scheme reads.
 
-A null on a defaulted land-cover parameter, or on a day of an
-anthropogenic emissions or irrigation profile, is dropped from the engine
+A null on a defaulted land-cover parameter, or on a day of an irrigation
+profile, is dropped from the engine
 input instead of keeping the default, so the run is refused (gh#2087,
 gh#2309).
 
@@ -475,7 +516,7 @@ gh#2309).
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.emissions <modelphysics.emissions>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`model.physics.water_use <modelphysics.water_use>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (40 settings), :input:option:`sites[*].properties.anthropogenic_emissions <siteproperties.anthropogenic_emissions>` (24 settings), :input:option:`sites[*].properties.irrigation <siteproperties.irrigation>` (14 settings)
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.emissions <modelphysics.emissions>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`model.physics.water_use <modelphysics.water_use>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (40 settings), :input:option:`sites[*].properties.irrigation <siteproperties.irrigation>` (14 settings)
 
 .. _validation-rule-irrigation:
 

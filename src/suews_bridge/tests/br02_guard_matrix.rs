@@ -76,11 +76,12 @@ fn lumps_missing_fields_are_rejected_across_all_public_readers() {
 
 #[test]
 fn anthro_snow_retired_leaf_cases_are_rejected_with_canonical_paths() {
-    // 1. emissions=0 still requires heat.baset_heating.working_day for DailyState.
+    // 1. emissions=1 requires heat.baset_heating.working_day for DailyState; with
+    //    observed heat no result uses the degree days.
     {
         let mut root: Value = serde_yaml::from_str(SAMPLE_YAML).unwrap();
         *get_path_mut(&mut root, &["model", "physics", "emissions"]) =
-            serde_yaml::from_str("observed").unwrap();
+            serde_yaml::from_str("{heat: L11}").unwrap();
         let baset = get_path_mut(
             first_site_mut(&mut root),
             &[
@@ -91,14 +92,18 @@ fn anthro_snow_retired_leaf_cases_are_rejected_with_canonical_paths() {
             ],
         );
         remove_key(baset, "working_day");
+        let mut observed = root.clone();
         let err = load_run_config_from_value(&mut root)
-            .expect_err("emissions=0 must require baset_heating.working_day");
+            .expect_err("emissions=1 must require baset_heating.working_day");
         assert!(
             err.contains(
                 "`sites[gridiv=1].properties.anthropogenic_emissions.heat.baset_heating.working_day`"
             ),
             "{err}"
         );
+        *get_path_mut(&mut observed, &["model", "physics", "emissions"]) =
+            serde_yaml::from_str("observed").unwrap();
+        load_run_config_from_value(&mut observed).expect("emissions=0 needs no baset_heating");
     }
 
     // 2. emissions=1 requires heat.ah_slope_heating.holiday.

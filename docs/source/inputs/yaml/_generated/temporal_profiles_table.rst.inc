@@ -11,52 +11,52 @@
    * - ``heat.qf0_beu``
      - DayProfile
      - Raw fraction allocating base anthropogenic heat to buildings.
-     - 1 / 0
+     - none
    * - ``heat.qf_a``
      - DayProfile
      - Raw base coefficient in the degree-day heat calculation.
-     - 1 / 0
+     - none
    * - ``heat.qf_b``
      - DayProfile
      - Raw cooling-degree-day coefficient.
-     - 1 / 0
+     - none
    * - ``heat.qf_c``
      - DayProfile
      - Raw heating-degree-day coefficient.
-     - 1 / 0
+     - none
    * - ``heat.baset_cooling``
      - DayProfile
      - Raw cooling base temperature (degrees Celsius).
-     - 1 / 0
+     - none
    * - ``heat.baset_heating``
      - DayProfile
      - Raw heating base temperature (degrees Celsius).
-     - 1 / 0
+     - none
    * - ``heat.ah_min``
      - DayProfile
      - Raw temperature-independent heat flux (W |m^-2|).
-     - 1 / 0
+     - none
    * - ``heat.ah_slope_cooling``
      - DayProfile
      - Raw heat-flux slope per degree of cooling demand.
-     - 1 / 0
+     - none
    * - ``heat.ah_slope_heating``
      - DayProfile
      - Raw heat-flux slope per degree of heating demand.
-     - 1 / 0
+     - none
    * - ``heat.popdensdaytime``
      - DayProfile
      - Raw daytime population density (people per hectare).
-     - 1 / 0
+     - none
    * - ``co2.emission_factor_co2_vehicle`` (``fcef_v_kgkm``)
      - DayProfile
      - Raw vehicle carbon dioxide emission factor (kg per vehicle km).
-     - 1 / 0
+     - none
    * - ``co2.traffic_rate`` (``trafficrate``)
      - DayProfile
      - Raw daily traffic activity; per-area or per-capita basis selected by
        ``type_traffic_rate``.
-     - 1 / 0
+     - none
    * - ``irrigation.daywat``
      - WeeklyProfile
      - Watering permission switch: 1 enables the daily calculation, 0 disables
@@ -71,22 +71,22 @@
    * - ``heat.ahprof_24hr``
      - HourlyProfile
      - Anthropogenic heat multiplier; normalised to daily mean 1.
-     - 1/24
+     - none
    * - ``co2.profile_traffic_24hr`` (``traffprof_24hr``)
      - HourlyProfile
      - Traffic heat and carbon dioxide multiplier; normalised to daily mean 1.
-     - 1/24
+     - none
    * - ``heat.popprof_24hr``
      - DayNightHourlyProfile
      - Raw population transition in metabolic emissions and, for the detailed
        emission methods, building heat: 1=night, 2=day, validated in ``[1.0,
        2.0]``.
-     - 1
+     - none
    * - ``co2.profile_human_activity_24hr`` (``humactivity_24hr``)
      - DayNightHourlyProfile
      - Raw activity transition in metabolic emissions: 1=night, 2=day,
        validated in ``[1.0, 2.0]``.
-     - 1
+     - none
    * - ``irrigation.wuprofa_24hr``
      - HourlyProfile
      - Automatic irrigation weights; normalised to daily sum 1.

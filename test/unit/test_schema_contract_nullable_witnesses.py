@@ -602,7 +602,7 @@ def _day_profile(key: str) -> list[Case]:
         )
 
     cases: list[Case] = []
-    # Degree-day base temperatures: read under every emissions method (0 and 7 included).
+    # Degree-day base temperatures: read where heat is modelled.
     for field in ("baset_cooling", "baset_heating"):
         cases += [
             _case(
@@ -611,7 +611,7 @@ def _day_profile(key: str) -> list[Case]:
                 "emissions 0",
                 BASE,
                 _physics(emissions={"value": "observed"}),
-                True,
+                False,
             ),
             _case("heat", field, "emissions 2", BASE, None, True),
             _case(
@@ -620,13 +620,21 @@ def _day_profile(key: str) -> list[Case]:
                 "emissions 7 (STEBBS)",
                 EHC_SPARTACUS,
                 _physics(emissions={"value": "stebbs"}, storage_heat={"value": "stebbs"}),
-                True,
+                False,
             ),
         ]
-    # Read under every emissions method except 0 and 7.
+    # Read with the heat of human metabolism; the population density with J11 too.
     for field in ("qf0_beu", "popdensdaytime"):
         cases += [
-            _case("heat", field, "emissions 2", BASE, None, True),
+            _case(
+                "heat",
+                field,
+                "emissions 5 (J11 detailed)",
+                BASE,
+                _physics(emissions={"heat": "J11", "co2": {"anthropogenic": "detailed"}}),
+                True,
+            ),
+            _case("heat", field, "emissions 2", BASE, None, field == "popdensdaytime"),
             _case(
                 "heat",
                 field,
@@ -962,11 +970,6 @@ WITNESS_GROUPS: dict[str, tuple[str, Callable[[str], list[Case]], bool]] = {
         _stebbs_cases,
         True,
     ),
-    "nullable_day_profile_gated": (
-        "optional_plain_with_default",
-        _day_profile,
-        True,
-    ),
     "nullable_weekly_profile_gated": (
         "optional_plain_with_default",
         _weekly_profile,
@@ -992,6 +995,10 @@ UNUSED_WHEN_OMITTED_WITNESSES: dict[str, Callable[[str], list[Case]]] = {
 }
 
 
+#: The two values of a day profile have no default, so no ledger holds them.
+DAY_VALUES = ("DayProfile.holiday", "DayProfile.working_day")
+
+
 def _ledger_members() -> dict[str, list[str]]:
     """Return the ledger keys of each witnessed group."""
     baseline = json.loads(BASELINE_PATH.read_text(encoding="utf-8"))
@@ -1011,6 +1018,8 @@ def _all_cases() -> list[Case]:
             cases.extend(builder(key))
     for key, builder in sorted(UNUSED_WHEN_OMITTED_WITNESSES.items()):
         cases.extend(builder(key))
+    for key in DAY_VALUES:
+        cases.extend(_day_profile(key))
     return cases
 
 

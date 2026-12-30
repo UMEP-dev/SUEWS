@@ -600,8 +600,8 @@ WaterStorageParams	2026.6.dev39	retire	drain_coef_2			water does not drain (#356
 SnowOHMCoefficients	2026.6.dev39	retire	summer_dry			snow always uses the winter_wet OHM coefficients (#3561)	#3561	class split: OHM_Coefficient_season_wetness	
 SnowOHMCoefficients	2026.6.dev39	retire	summer_wet			snow always uses the winter_wet OHM coefficients (#3561)	#3561	class split: OHM_Coefficient_season_wetness	
 SnowOHMCoefficients	2026.6.dev39	retire	winter_dry			snow always uses the winter_wet OHM coefficients (#3561)	#3561	class split: OHM_Coefficient_season_wetness	
-RoofInitialState	2026.6.dev40	retire	snowfrac			the model calculates no snow on roof layers; the snow on buildings is that of initial_states.bldgs (#3556)	#3556	class split: SurfaceInitialState	
-RoofInitialState	2026.6.dev40	retire	snowpack			the model calculates no snow on roof layers; the snow on buildings is that of initial_states.bldgs (#3556)	#3556	class split: SurfaceInitialState	
-RoofInitialState	2026.6.dev40	retire	icefrac			the model calculates no snow on roof layers; the snow on buildings is that of initial_states.bldgs (#3556)	#3556	class split: SurfaceInitialState	
-RoofInitialState	2026.6.dev40	retire	snowwater			the model calculates no snow on roof layers; the snow on buildings is that of initial_states.bldgs (#3556)	#3556	class split: SurfaceInitialState	
-RoofInitialState	2026.6.dev40	retire	snowdens			the model calculates no snow on roof layers; the snow on buildings is that of initial_states.bldgs (#3556)	#3556	class split: SurfaceInitialState	
+RoofInitialState	2026.6.dev40	retire	snowfrac			the model calculates no snow on roof layers; the snow on buildings is that of initial_states.bldgs (#3572)	#3572	class split: SurfaceInitialState	
+RoofInitialState	2026.6.dev40	retire	snowpack			the model calculates no snow on roof layers; the snow on buildings is that of initial_states.bldgs (#3572)	#3572	class split: SurfaceInitialState	
+RoofInitialState	2026.6.dev40	retire	icefrac			the model calculates no snow on roof layers; the snow on buildings is that of initial_states.bldgs (#3572)	#3572	class split: SurfaceInitialState	
+RoofInitialState	2026.6.dev40	retire	snowwater			the model calculates no snow on roof layers; the snow on buildings is that of initial_states.bldgs (#3572)	#3572	class split: SurfaceInitialState	
+RoofInitialState	2026.6.dev40	retire	snowdens			the model calculates no snow on roof layers; the snow on buildings is that of initial_states.bldgs (#3572)	#3572	class split: SurfaceInitialState	

@@ -1,7 +1,7 @@
 """Removal of the fields that no calculation used (gh#3556).
 
 Schema ``2026.6.dev38`` drops 24 values, ``2026.6.dev39`` another 17
-(gh#3561) and ``2026.6.dev40`` the five of snow on roofs (gh#3556).
+(gh#3561) and ``2026.6.dev40`` the five of snow on roofs (gh#3572).
 Older files lose them on upgrade with a log line that names the place, a file
 labelled current that still has one is refused, fields of the same name stay on
 the surfaces that use them, and the state table keeps its layout with a fixed

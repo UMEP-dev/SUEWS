@@ -662,7 +662,8 @@ class SurfaceInitialState(BaseInitialState):
 # as it always has, and the snow on buildings is that of ``bldgs``. If snow on roofs
 # or walls is to come back, design it as a whole first (what a layer holds, how it
 # gains, melts and sheds snow, how that adds up to ``bldgs``) and only then add input
-# fields here: the earlier ones had no effect (gh#3556).
+# fields here: the earlier ones had no effect (gh#3556, gh#3572). Decided by the
+# software maintainer, 30 December 2026.
 class RoofInitialState(BaseInitialState):
     """Initial state of a roof layer, on which the model calculates no snow"""
 

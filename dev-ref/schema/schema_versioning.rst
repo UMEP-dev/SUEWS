@@ -171,7 +171,7 @@ the schema that shipped with it in the model-version registry,
 
 **Schema 2026.6.dev40** (current development version)
 
-   The five snow values of ``initial_states.roofs`` are removed (#3556):
+   The five snow values of ``initial_states.roofs`` are removed (#3572):
    ``snowfrac``, ``snowpack``, ``icefrac``, ``snowwater`` and ``snowdens`` of each
    roof layer. They were emptied on load, so results do not change. The snow on
    buildings at the start is that of ``initial_states.bldgs``, which stays.

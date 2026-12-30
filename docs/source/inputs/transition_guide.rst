@@ -328,6 +328,29 @@ once the forcing it names is in place and covers the run period.
 If your file carries an unambiguous ``schema_version`` line,
 ``suews schema migrate`` upgrades it directly, as shown in the sections below.
 
+.. _schema_dev40_roof_snow:
+
+Upgrading to Schema 2026.6.dev40
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``2026.6.dev40`` removes the five snow values of each roof layer in
+``initial_states.roofs``: ``snowfrac``, ``snowpack``, ``icefrac``, ``snowwater`` and
+``snowdens``. **Results do not change.** The model keeps snow for each land cover, not
+for each roof layer, and SUEWS emptied these values when it loaded a file.
+
+If you want a run to start with snow on the buildings, set ``model.physics.snow`` to
+``enabled`` and give the snow in ``initial_states.bldgs``. The seven land covers keep
+all five fields.
+
+``suews schema migrate`` and ``suews convert`` drop these fields from an older file and
+name each one with its place. A file that is already labelled ``2026.6.dev40`` and still
+has one of them is refused with the message ``Extra inputs are not permitted``. Delete
+the field that the message names, with the indented lines below it.
+
+If you build a configuration in Python, use ``RoofInitialState`` (in
+``supy.data_model.core.state``) for the entries of ``initial_states.roofs``. Before,
+this was ``SurfaceInitialState``.
+
 .. _schema_dev39_unused_values:
 
 Upgrading to Schema 2026.6.dev39
@@ -377,8 +400,9 @@ You have nothing to replace them with; a value that you gave there never had an 
      - Why it had no effect
    * - ``snowfrac``, ``snowpack``, ``icefrac``, ``snowwater`` and ``snowdens`` of
        ``initial_states.walls``
-     - The model puts no snow on walls. The land covers keep these fields.
-       ``initial_states.roofs`` keeps them too, but the model does not read them there.
+     - The model puts no snow on walls. The land covers keep these fields. Those of
+       ``initial_states.roofs`` were removed in ``2026.6.dev40`` (see
+       :ref:`schema_dev40_roof_snow`).
    * - ``ohm_threshold_wet_dry`` of ``paved``, ``bldgs`` and ``water``
      - It compares soil moisture, which chooses the storage heat coefficients only for
        vegetation and bare soil. Those four land covers keep it.

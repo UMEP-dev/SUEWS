@@ -2998,8 +2998,6 @@ class SUEWSConfig(DataModelBase):
         """
 
         def counts(finding: RuleFinding) -> bool:
-            if finding.site_index is None:  # A check that failed itself.
-                return True
             props = self.sites[finding.site_index].properties
             field = finding.path.partition(".properties.")[2]
             emissions = field.startswith("anthropogenic_emissions.")

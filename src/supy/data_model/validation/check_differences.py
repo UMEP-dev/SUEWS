@@ -2,8 +2,8 @@
 
 Only the hidden option ``--list-rule-check-differences`` of ``suews validate --dry-run``
 imports this module, until the rules take over from the present checks. The present
-report decides; nothing here changes it (``deciding_rules`` can). A finding of the present check that no rule
-stands beside is counted, not compared.
+report decides; nothing here changes it (``deciding_rules`` can). A finding of the
+present check that no rule stands beside is counted, not compared.
 """
 
 from __future__ import annotations

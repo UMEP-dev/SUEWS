@@ -4,10 +4,10 @@ The checks written as Python functions (``catalogue``) decide by default. With
 ``SUEWS_VALIDATOR=graph`` in the environment, a rule kept as data decides wherever it
 stands beside something that a function says (:data:`STANDS_BESIDE`). Everything else
 the functions say stays, also where a rule could not be judged or does not apply, so
-that no check is lost by the choice. The registry of the functions asks here, so the choice holds for
-``suews validate``, for loading a configuration and for the check before a run alike.
-The sum of the land cover fractions is also held to the same limit outside the
-registry, where the model is handed over to the run.
+that no check is lost by the choice. The registry of the functions asks here, so the
+choice holds for ``suews validate``, for loading a configuration and for the check
+before a run alike. The sum of the land cover fractions is also held to the same limit
+outside the registry, where the model is handed over to the run.
 """
 
 from __future__ import annotations
@@ -200,6 +200,7 @@ class DecidingRules:
                 found.setdefault(key, []).append(finding)
         for key, findings in found.items():
             if key not in kept:
+                # What is said once for all sites has the place in the file too.
                 old = said.get(key) or said.get((key[0], None), [])
                 yield from (self._result(key, finding, old) for finding in findings)
 

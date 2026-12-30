@@ -19,6 +19,7 @@ from supy.cmd.validate_config import cli
 from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.validation import engine
 from supy.data_model.validation.catalogue.rules_core import (
+    RulesRegistry,
     ValidationContext,
     ValidationResult,
 )
@@ -176,6 +177,41 @@ def test_a_rule_can_be_stricter_than_the_function(monkeypatch):
     assert _said(low, rule) == []
     monkeypatch.setenv(SETTING, "graph")
     assert [severity for severity, _ in _said(low, rule)] == ["ERROR"]
+
+
+@pytest.mark.usefixtures("graph")
+def test_a_finding_where_the_function_is_silent_is_complete():
+    close = {f"{SITE}.z": 24.0, f"{SITE}.z0m_in": 9.7, f"{SITE}.zdm_in": 14.2}
+    document = _with_sites({}, close)
+    context = ValidationContext(document)
+    rule = "forcing_height_above_roughness"
+    (found,) = DecidingRules(context).decide(rule, [])
+    assert found.message.startswith("Site 'Site 2': ")
+    assert (found.status, found.code, found.verdict) == (
+        "ERROR",
+        "value.wrong_order",
+        "needs_input",
+    )
+    assert (found.site_index, found.site_gridid) == (1, 2)
+    assert found.parameter == "sites[1].properties.z"
+    assert found.category == RulesRegistry.get_metadata(rule).category
+
+
+def test_a_rule_that_is_met_does_not_speak_for_one_held_back(monkeypatch):
+    # Two rules on one subject: that on the canopy waits for lai_max, and the one on
+    # the mean building height is met.
+    tall = {
+        f"{SITE}.z": 23.0,
+        "model.physics.roughness_sublayer": "HF08",
+        f"{COVER}.evetr.height_evergreen_tree": 60.0,
+        f"{COVER}.evetr.sfr": 0.3,
+        f"{COVER}.paved.sfr": 0.13,
+        f"{COVER}.dectr.lai.lai_max": None,
+    }
+    (before,) = _said(tall, "forcing_height")
+    assert "must exceed effective RSL canopy height" in before[1]
+    monkeypatch.setenv(SETTING, "graph")
+    assert before in _said(tall, "forcing_height")
 
 
 def test_what_no_rule_stands_beside_stays(monkeypatch):

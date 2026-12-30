@@ -175,6 +175,8 @@ the schema that shipped with it in the model-version registry,
    ``snowfrac``, ``snowpack``, ``icefrac``, ``snowwater`` and ``snowdens`` of each
    roof layer. They were emptied on load, so results do not change. The snow on
    buildings at the start is that of ``initial_states.bldgs``, which stays.
+   In Python, a roof layer is a ``RoofInitialState``; ``SurfaceInitialState`` is for
+   land covers only, and its ``tsfc`` needs a number.
 
    The ``2026.6.dev39 -> 2026.6.dev40`` migration drops the values and names each
    field. A file labelled dev40 that still has one is refused.

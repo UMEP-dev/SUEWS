@@ -1195,12 +1195,10 @@ class SUEWSConfig(DataModelBase):
 
     @classmethod
     def _resolve_reused_schema_label(cls, values):
-        """Resolve explicit non-current labels before current-schema validators run.
+        """Give current-schema validators a private mapping to normalise in place.
 
-        Any read-only mapping (``MappingProxyType`` and other
-        ``collections.abc.Mapping`` types), at any depth, is read as a plain
-        ``dict`` first, so it takes the same route as the equivalent
-        dictionary.
+        The converter already detaches older documents. Keep live configurations
+        intact for assignment and revalidation.
         """
         # _prepare_raw_input already bounded and converted the user document.
         # Its internal _yaml_raw snapshot must not consume the allowance again.
@@ -1211,15 +1209,17 @@ class SUEWSConfig(DataModelBase):
             and values.get("_yaml_raw") is snapshot
         ):
             return values
-        values = plain_mapping_data(values)
-        if not isinstance(values, dict):
-            return values
-        raw_label = values.get("schema_version")
+        is_mapping = isinstance(values, Mapping)
+        raw_label = values.get("schema_version") if is_mapping else None
         # Direct model validation reports a null site list as ``list_type``;
         # the file and mapping loaders refuse it during migration instead.
-        if "sites" in values and values["sites"] is None:
-            return values
-        if raw_label is not None and raw_label != CURRENT_SCHEMA_VERSION:
+        convert = (
+            raw_label is not None
+            and values.get("sites", _MISSING) is not None
+            and raw_label != CURRENT_SCHEMA_VERSION
+        )
+        values = plain_mapping_data(values, detach=is_mapping and not convert)
+        if convert:
             return _mapping_to_current_schema(values, None)
         return values
 

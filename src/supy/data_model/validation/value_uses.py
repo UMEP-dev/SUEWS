@@ -630,6 +630,8 @@ class RunValues:
             by_step = {str(step): number for step, number in held.items()}
             names = [str(n + 1) for n in range(steps)]
             held = [by_step[n] for n in names] if set(names) == {*by_step} else None
+        elif steps and isinstance(held, (list, tuple)) and len(held) != steps:
+            held = None  # The steps of the other day would not have their numbers.
         if isinstance(held, (list, tuple)) and held:
             numbers = tuple(None if n is None else as_float(n) for n in held)
             if all(

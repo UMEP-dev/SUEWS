@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from contextlib import nullcontext
 import copy
+from dataclasses import replace
+from functools import partial
 import os
 import re
 import subprocess
@@ -18,6 +20,7 @@ import yaml
 
 from supy.cmd.validate_config import cli
 from supy.data_model.core.config import SUEWSConfig
+from supy.data_model.core.rule_file import read_rules
 from supy.data_model.validation import engine
 from supy.data_model.validation.catalogue.rules_core import (
     RulesRegistry,
@@ -32,11 +35,13 @@ from supy.data_model.validation.deciding_rules import (
 )
 from supy.data_model.validation.model_judge import judge_model
 from supy.data_model.validation.readiness import validate_simulation_config_catalogue
+from supy.data_model.validation.rule_binding import bind_rules
 from supy.data_model.validation.rule_check import (
     Finding,
     Judged,
     NotChecked,
     Report,
+    check_config,
 )
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
@@ -507,6 +512,92 @@ def test_what_no_rule_stands_beside_stays(monkeypatch):
     assert others == [x for x in after if x != new]
 
 
+HOT_WATER = "stebbs.profile_flow_hot_water"
+
+
+@pytest.mark.usefixtures("graph")
+def test_all_wrong_steps_of_a_daily_profile_are_told_of():
+    edits = {
+        "model.physics.stebbs.enabled": True,
+        f"{SITE}.{HOT_WATER}.working_day": {
+            str(n): 2 * (n == 9) for n in range(1, 145)
+        },
+        f"{SITE}.{HOT_WATER}.holiday": {str(n): 1.5 for n in range(1, 145)},
+    }
+    findings = engine.validate(sample_with(edits)).findings
+    ((path, message),) = (
+        (f["yaml_path"], f["message"])
+        for f in findings
+        if f["rule_id"] == "stebbs_props"
+    )
+    assert path == f"{SITE}.{HOT_WATER}.working_day.9"
+    assert message.startswith(f"{HOT_WATER}.working_day.9 is 2, but ")
+    assert message.endswith("145 steps: 1 of working_day and 144 of holiday.")
+
+
+@pytest.mark.usefixtures("graph")
+def test_steps_in_the_order_of_their_text_are_told_at_the_step_of_the_message():
+    steps = {str(n): {5: 1.5, 100: 2.0}.get(n, 0.0) for n in range(1, 145)}
+    edits = {
+        "model.physics.stebbs.enabled": True,
+        f"{SITE}.{HOT_WATER}.working_day": dict(sorted(steps.items())),
+        f"{SITE}.{HOT_WATER}.holiday": dict.fromkeys(steps, 0.0),
+    }
+    findings = engine.validate(sample_with(edits)).findings
+    ((path, message),) = (
+        (f["yaml_path"], f["message"])
+        for f in findings
+        if f["rule_id"] == "stebbs_props"
+    )
+    assert path == f"{SITE}.{HOT_WATER}.working_day.5"
+    assert message.startswith(f"{HOT_WATER}.working_day.5 is 1.5, but ")
+
+
+@pytest.mark.parametrize("day", [[0, 0], [0, 2]])
+def test_a_day_that_is_a_short_list_is_left_to_the_function(day, monkeypatch):
+    edits = {
+        "model.physics.stebbs.enabled": True,
+        f"{SITE}.{HOT_WATER}.working_day": day,
+        f"{SITE}.{HOT_WATER}.holiday": {str(n): 1.5 for n in range(1, 145)},
+    }
+    said = []
+    for setting in ("functions", "graph"):
+        monkeypatch.setenv(SETTING, setting)
+        said.append(_said_on(sample_with(edits), "stebbs_props"))
+    assert said[0]
+    assert said[0] == said[1]
+
+
+@pytest.mark.usefixtures("graph")
+@pytest.mark.parametrize(
+    ("edits", "advice"),
+    [
+        (
+            {"storage_heat": {"ohm": {"include_qf": True}}},
+            {"storage_heat": {"ohm": {"include_qf": False}}},
+        ),
+        (
+            {"storage_heat": "ohm", "ohm_inc_qf": "include"},
+            {"ohm_inc_qf": "exclude"},
+        ),
+        (
+            {"storage_heat": "dyohm_building", "ohm_inc_qf": "include"},
+            {"ohm_inc_qf": "exclude"},
+        ),
+    ],
+)
+def test_the_advice_on_qf_can_be_followed(edits, advice):
+    def told(choice):
+        physics = {f"model.physics.{name}": value for name, value in choice.items()}
+        document = sample_with({f"{SITE}.lambda_c": 2.5, **physics})
+        assert SUEWSConfig(**copy.deepcopy(document)).sites
+        return [m for _, m in _said_on(document, "option_dependencies") if "QF" in m]
+
+    (message,) = told(edits)
+    assert "include_qf to false, or ohm_inc_qf to exclude" in message
+    assert told({**edits, **advice}) == []
+
+
 @pytest.mark.usefixtures("graph")
 def test_the_message_names_the_site_where_there_are_several():
     document = _with_sites(OVERFULL, {})
@@ -531,10 +622,24 @@ FACETS = {"model.physics.net_radiation": {"spartacus": {"ldown": "air"}}}
 BARE = {f"{COVER}.bldgs.sfr": 0.0, f"{COVER}.paved.sfr": 0.81}
 
 
+def _narrow(monkeypatch, name: str) -> None:
+    """Let the rule called *name* apply only to sites with buildings."""
+    buildings = "land_cover.bldgs.sfr > 0"
+    rules = [
+        replace(rule, when=f"{rule.when} and {buildings}")
+        if rule.name == name
+        else rule
+        for rule in read_rules()
+    ]
+    judge = partial(check_config, rules=bind_rules(rules))
+    monkeypatch.setattr(f"{RULE_CHECK}.check_config", judge)
+
+
 @pytest.mark.parametrize("sites", [1, 2])
 def test_the_function_speaks_where_its_rule_does_not_apply(sites, monkeypatch):
-    # The rule is on sites with buildings. The function also refuses observed storage
-    # heat without them.
+    # Here the rule is only on sites with buildings. The function also refuses observed
+    # storage heat without them.
+    _narrow(monkeypatch, "spartacus_without_observed_storage_heat")
     storage = {"model.physics.storage_heat": "observed"}
     document = _with_sites(*([FACETS | storage | BARE] * sites))
     before = _said_on(document, "option_dependencies")

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import replace
+from itertools import product
 import json
 import math
 from pathlib import Path
@@ -43,6 +44,10 @@ ARCHETYPE = f"{SITE}.building_archetype"
 LAYERS = {"model.physics.net_radiation": {"spartacus": {"ldown": "air"}}}
 IN_LAYERS = {**LAYERS, "model.physics.storage_heat": "ehc", "sites[0].properties.z": 60}
 SUBLAYER = "model.physics.roughness_sublayer"
+STABILITY = "model.physics.stability"
+STORAGE = "model.physics.storage_heat"
+STEBBS = {"model.physics.stebbs.enabled": True}
+RATIO = "sites[0].properties.lambda_c"
 ROUGHNESS = "model.physics.roughness_length_momentum"
 ROUGH = "sites[0] forcing_height_above_given_roughness"
 LOW = "sites[0] forcing_height_low_for_mean_building"
@@ -233,8 +238,59 @@ def test_every_rule_stands_beside_a_rule_of_the_present_check():
         # The present check stops here too, with buildings or without.
         pytest.param(
             {**LAYERS, **BARE, "model.physics.storage_heat": "observed"},
-            {("spartacus_needs_facet_storage_heat", "cannot run", "nothing")},
+            set(),
             id="observed-storage-heat-without-buildings",
+        ),
+        pytest.param(
+            {**LAYERS, **BARE},
+            set(),
+            id="both-allow-ohm-with-spartacus-without-buildings",
+        ),
+        *(
+            pytest.param(
+                {STABILITY: stability, SUBLAYER: sublayer},
+                set(),
+                id=f"both-judge-{stability}-with-{sublayer}",
+            )
+            for stability in ("hoegstrom", "CN98", "BH71")
+            for sublayer in ("most", "HF08", "variable")
+        ),
+        *(
+            pytest.param(
+                {STORAGE: storage, "model.physics.ohm_inc_qf": choice, RATIO: 2.5},
+                set(),
+                id=f"both-judge-{storage}-with-ohm-inc-qf-{choice}",
+            )
+            for storage in ("ohm", "ehc", "dyohm", "dyohm_building", "observed")
+            for choice in ("include", "exclude")
+        ),
+        *(
+            pytest.param(
+                {STORAGE: storage, RATIO: ratio},
+                set(),
+                id=f"both-judge-{storage}-with-a-surface-ratio-{ratio}",
+            )
+            for storage in ("ohm", "dyohm", "dyohm_building")
+            for ratio in (0, 1e-9, None, ..., -1)
+        ),
+        *(
+            pytest.param(
+                {
+                    **STEBBS,
+                    "model.physics.emissions": emissions,
+                    STORAGE: storage,
+                    "model.physics.net_radiation": radiation,
+                },
+                set(),
+                id=f"both-judge-stebbs-{number}",
+            )
+            for number, (emissions, storage, radiation) in enumerate(
+                product(
+                    ("stebbs", {"heat": "J11"}),
+                    ("stebbs", "ehc", "ohm"),
+                    ({"spartacus": {"ldown": "air"}}, {"narp": {"ldown": "air"}}),
+                )
+            )
         ),
         pytest.param(
             {f"{SITE}.z": 10.0, "model.physics.net_radiation": "foo"},
@@ -704,3 +760,138 @@ def test_the_new_check_is_not_imported_without_the_option(low_forcing):
 def test_the_option_is_not_in_the_help():
     assert OPTION not in _run("--help").output
     assert OPTION in {o for p in validate_config.cli.params for o in p.opts}
+
+
+@pytest.mark.parametrize(
+    "example",
+    [
+        pytest.param(
+            {"stebbs.enabled": True, "stebbs.daylight_control": -1},
+            id="daylight-control-off-or-on-0",
+        ),
+        pytest.param(
+            {"stebbs.enabled": True, "stebbs.daylight_control": 0.5},
+            id="daylight-control-off-or-on-1",
+        ),
+        pytest.param(
+            {"stebbs.enabled": True, "stebbs.daylight_control": None},
+            id="daylight-control-off-or-on-2",
+        ),
+        pytest.param(
+            {"stebbs.enabled": True, "building_archetype.occupants": 0},
+            id="metabolism-needs-occupants-3",
+        ),
+        pytest.param(
+            {
+                "stebbs.enabled": True,
+                "building_archetype.occupants": 1e-07,
+                "building_archetype.profile_metabolism": 100,
+            },
+            id="metabolism-needs-occupants-4",
+        ),
+        pytest.param(
+            {
+                "stebbs.enabled": True,
+                "building_archetype.occupants": None,
+                "building_archetype.profile_metabolism": 100,
+            },
+            id="metabolism-needs-occupants-5",
+        ),
+        pytest.param(
+            {"stebbs.enabled": True, "stebbs.profile_flow_hot_water": 1.0000001},
+            id="hot-water-share-within-limits-6",
+        ),
+        pytest.param(
+            {"stebbs.enabled": True, "stebbs.profile_flow_hot_water.holiday.144": None},
+            id="hot-water-share-within-limits-7",
+        ),
+        pytest.param(
+            {
+                "stebbs.enabled": True,
+                "stebbs.setpoint": "scheduled",
+                "building_archetype.profile_setpoint_temperature_heating_air": 30,
+            },
+            id="heating-setpoint-scheduled-30",
+        ),
+        pytest.param(
+            {
+                "stebbs.enabled": True,
+                "stebbs.setpoint": "scheduled",
+                "building_archetype.profile_setpoint_temperature_heating_air": 29.999999,
+            },
+            id="heating-setpoint-scheduled-29.999999",
+        ),
+        pytest.param(
+            {
+                "stebbs.enabled": True,
+                "stebbs.setpoint": "scheduled",
+                "building_archetype.profile_setpoint_temperature_cooling_air": 15,
+            },
+            id="cooling-setpoint-scheduled-15",
+        ),
+        pytest.param(
+            {
+                "stebbs.enabled": True,
+                "stebbs.setpoint": "scheduled",
+                "building_archetype.profile_setpoint_temperature_cooling_air": 15.000001,
+            },
+            id="cooling-setpoint-scheduled-15.000001",
+        ),
+        pytest.param(
+            {
+                "stebbs.enabled": True,
+                "stebbs.setpoint": "constant",
+                "building_archetype.profile_setpoint_temperature_heating_air": 30,
+            },
+            id="heating-setpoint-constant-30",
+        ),
+        pytest.param(
+            {
+                "stebbs.enabled": True,
+                "stebbs.setpoint": "constant",
+                "building_archetype.profile_setpoint_temperature_heating_air": 29.999999,
+            },
+            id="heating-setpoint-constant-29.999999",
+        ),
+        pytest.param(
+            {
+                "stebbs.enabled": True,
+                "stebbs.setpoint": "constant",
+                "building_archetype.profile_setpoint_temperature_cooling_air": 15,
+            },
+            id="cooling-setpoint-constant-15",
+        ),
+        pytest.param(
+            {
+                "stebbs.enabled": True,
+                "stebbs.setpoint": "constant",
+                "building_archetype.profile_setpoint_temperature_cooling_air": 15.000001,
+            },
+            id="cooling-setpoint-constant-15.000001",
+        ),
+        pytest.param(
+            {"stebbs.enabled": True, "stebbs.capacitance": "provided"},
+            id="capacitance-provided",
+        ),
+        pytest.param(
+            {
+                "stebbs.enabled": True,
+                "stebbs.setpoint": "dependent",
+                "building_archetype.profile_setpoint_temperature_heating_air": 35,
+            },
+            id="heating-setpoint-dependent",
+        ),
+        pytest.param(
+            {
+                "stebbs.enabled": True,
+                "stebbs.capacitance": "parameterise",
+                "building_archetype.thickness_roof_outer": None,
+            },
+            id="capacitance-parameterise-with-a-gap",
+        ),
+    ],
+)
+def test_at_the_edges_of_a_rule_both_checks_agree(example):
+    found, _ = _compare_document(sample_for(example))
+    # What is said of a value alone is left to the check of each value.
+    assert [d for d in found if d.about.startswith("sites[0] ")] == []

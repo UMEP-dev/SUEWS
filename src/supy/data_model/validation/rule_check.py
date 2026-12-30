@@ -406,20 +406,27 @@ def _failure(
     places: Mapping[str, str],
     cases: list[Mapping[str, Any]],
 ) -> Finding:
-    """Return the finding on *cases* in which a rule is not met, told by the first."""
+    """Return the finding on *cases* in which a rule is not met.
+
+    It is told by the first, whose place comes first. For a daily profile the number of
+    steps is added, by day.
+    """
     paths = dict.fromkeys(
         path
         for case in cases
         for name, address in places.items()
         for path in _behind_entry(values, name, address, case.get("i"))
     )
+    count: dict[str, int] = {}
     for address in places.values():
         steps = _steps(values, address)
         for day in dict.fromkeys(step.partition(".")[0] for step in steps):
-            own = [f"{address}.{step}" for step in steps if step.startswith(day)]
-            if paths.keys() >= {*own}:  # The day in place of all its steps.
-                kept = (path for path in paths if path not in own)
-                paths = dict.fromkeys((f"{address}.{day}", *kept))
+            own = {f"{address}.{step}" for step in steps if step.startswith(day)}
+            if failed := len(paths.keys() & own):
+                count[day] = failed
+            if paths.keys() >= own:  # The day in place of all its steps.
+                whole = f"{address}.{day}"
+                paths = dict.fromkeys(whole if p in own else p for p in paths)
     if bound.is_for_all_sites:
         paths = _that_differ(values, paths)
     entry = {}
@@ -434,6 +441,9 @@ def _failure(
         # A file has no ``lowest.dz``, which is the lowest of ``dz``.
         entry["called"] = subject.replace(f"{result.partition('.')[0]}.", "", 1)
     message = bound.rule.tell({**cases[0], **entry})
+    if (total := sum(count.values())) > 1:
+        days = " and ".join(f"{n} of {day}" for day, n in count.items())
+        message = f"{message} In all, this is so for {total} steps: {days}."
     return Finding(bound.rule.gives, tuple(paths), message, bound.rule.name)
 
 

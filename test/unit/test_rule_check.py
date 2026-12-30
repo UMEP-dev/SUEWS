@@ -31,9 +31,7 @@ LAYERS = f"{SITE}.vertical_layers"
 SPARTACUS = {"model.physics.net_radiation": {"spartacus": {"ldown": "air"}}}
 ONLY_SOME = (
     "Each value that the run uses was held against its own limits. Only some were "
-    "checked against each other so far, such as z, land_cover.bldgs.sfr, "
-    "storage_heat, z0m_in, zdm_in, vertical_layers.height, "
-    "vertical_layers.building_frac, vertical_layers.veg_frac, vertical_layers.nlayer."
+    f"checked against each other so far, such as {', '.join(check_config({}).checked)}."
 )
 
 
@@ -60,6 +58,22 @@ def test_the_sample_has_no_problem():
         (),
     )
     assert str(report) == ("No problem found.\n\n" + ONLY_SOME)
+
+
+def test_the_text_names_the_first_value_of_every_rule():
+    named = {
+        "roughness_length_below_displacement",
+        "spartacus_needs_facet_storage_heat",
+        "hoegstrom_needs_most",
+    }
+    rules = tuple(bound for bound in compile_rules() if bound.rule.name in named)
+    report = check_config(sample_with({}), rules=rules)
+    assert set(report.checked) == {
+        "storage_heat",
+        "roughness_sublayer",
+        "z0m_in",
+        "zdm_in",
+    }
 
 
 def test_an_unusual_value_is_a_doubt():
@@ -285,8 +299,11 @@ def test_without_the_options_each_that_a_rule_reads_is_missing(edits):
     assert {found.paths for found in report.findings} >= {
         (METHOD,),
         (SUBLAYER,),
+        ("model.physics.emissions",),
         ("model.physics.net_radiation",),
         ("model.physics.roughness_length_heat",),
+        ("model.physics.stability",),
+        ("model.physics.storage_heat",),
     }
     assert all(found.rule is None for found in report.findings)
     assert report.outcome == STOPS
@@ -512,7 +529,11 @@ def test_plants_can_be_left_out_where_there_are_no_trees():
 def test_without_spartacus_no_rule_is_judged_on_the_layers():
     faults = {f"{LAYERS}.height": [0, 24, 13.1], f"{LAYERS}.veg_frac": [0.9, 0, 0]}
     for method in ("ehc", "ohm"):
-        report = _check({**faults, "model.physics.storage_heat": method})
+        methods = {
+            "model.physics.storage_heat": method,
+            "model.physics.ohm_inc_qf": "exclude",
+        }
+        report = _check(faults | methods)
         assert _rules(report) <= {None}
         assert not report.not_checked
 
@@ -687,13 +708,25 @@ def test_a_daily_profile_is_judged_step_by_step():
         f"{water}.holiday.144": -1,
     }
     paths = (f"{SITE}.{water}.working_day.3", f"{SITE}.{water}.holiday.144")
+    first = f"{water}.working_day.3 is 1.5."
     assert _told(_judge(example, **asked)) == [
-        (f"{water}.working_day.3 is 1.5.", paths)
+        (
+            f"{first} In all, this is so for 2 steps: 1 of working_day and 1 of "
+            "holiday.",
+            paths,
+        )
     ]
     assert _judge({**example, "stebbs.enabled": False}, **asked).judged == ()
     # A day of which every step fails is named as a whole.
-    ((_, paths),) = _told(_judge({**example, f"{water}.holiday": 2}, **asked))
-    assert {*paths} == {f"{SITE}.{water}.holiday", f"{SITE}.{water}.working_day.3"}
+    ((message, paths),) = _told(_judge({**example, f"{water}.holiday": 2}, **asked))
+    assert message.startswith(first)
+    assert message.endswith("145 steps: 1 of working_day and 144 of holiday.")
+    # The place of the step that the message is about comes first.
+    assert paths == (f"{SITE}.{water}.working_day.3", f"{SITE}.{water}.holiday")
+    one = {"stebbs.enabled": True, water: 0.5, f"{water}.holiday.9": 2}
+    assert _told(_judge(one, **asked)) == [
+        (f"{water}.holiday.9 is 2.", (f"{SITE}.{water}.holiday.9",))
+    ]
 
 
 @pytest.mark.parametrize(

@@ -2191,6 +2191,14 @@ def _render_consistency_document(
     return restamp_yaml_header(previous)
 
 
+def _leaves_corrections(found: ValidationResult | Issue) -> bool:
+    """Return whether an error is that a value is missing, as a rule kept as data says.
+
+    It does not make the corrections of other values wrong.
+    """
+    return found.rule_id == ON_VALUES and found.code in ABSENT_FIELD_CODES
+
+
 def _run_phase_b_in_memory(
     working_data: Any,
     *,
@@ -2432,7 +2440,9 @@ def _run_phase_b_in_memory(
         eval_records = [*eval_records, *planner_records]
     if adjustment_errors:
         validation_results = [*validation_results, *adjustment_errors]
-    has_blocking_result = any(r.status == "ERROR" for r in validation_results)
+    has_blocking_result = any(
+        r.status == "ERROR" and not _leaves_corrections(r) for r in validation_results
+    )
     has_blocking_eval = any(
         rec.status == "incomplete"
         or (
@@ -3100,7 +3110,14 @@ class ValidationEngine:
             )
             phase_a.combine_vertical_checks(phase_a_report, phase_b_report)
             phases.append(phase_b_report)
-            if not phase_b_report.has_errors:
+            if not (
+                phase_b_report.has_incomplete
+                or phase_b_report.has_blocking_evaluations
+                or any(
+                    issue.severity == SEVERITY_ERROR and not _leaves_corrections(issue)
+                    for issue in phase_b_report.issues
+                )
+            ):
                 working_data = phase_b_out
                 if want_document and not has_errors and not clashes:
                     document = render(

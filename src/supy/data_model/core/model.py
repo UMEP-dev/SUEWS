@@ -2468,6 +2468,9 @@ class OutputControl(DataModelBase):
 
     model_config = ConfigDict(title="Output Control")
 
+    #: What stands beside a field of this class when the field is tried by itself.
+    tried_beside: ClassVar[dict[str, Any]] = {"include_provisional": True}
+
     format: OutputFormat = Field(
         default=OutputFormat.TXT,
         description="Output file format. Options: 'txt' for traditional text files (one per year/grid/group), 'parquet' for single Parquet file containing all data (with 'stream_chunk', a folder holding one Parquet file per chunk)",

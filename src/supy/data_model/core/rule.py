@@ -159,6 +159,8 @@ class Comparison:
         if found[1].strip() == found[3].strip():
             raise RuleError(f"in {text!r} a value is held against itself")
         right = found[3] if _terms(found[3]) else sum(_worth(found[3], {}))
+        if not isinstance(right, str) and not math.isfinite(right):
+            raise RuleError(f"in {text!r} a number is too large")
         return cls(found[1], found[2], right)
 
     @property

@@ -617,7 +617,7 @@ class DecidingRules:
         if old:
             # With this mark the report makes one of a length that it is told twice.
             made._layer_check = old[0]._layer_check
-        if len(old) == 1:
+        if len({(result.path, result.parameter, result.code) for result in old}) == 1:
             made.code = old[0].code
             # Of the steps of a profile a function can name another one first.
             if not _STEP.search(place) or not _STEP.search(old[0].path or ""):

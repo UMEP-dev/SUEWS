@@ -13,6 +13,7 @@ import re
 import subprocess
 import sys
 from typing import Any
+import warnings
 
 from click.testing import CliRunner
 from edited_sample import sample_for, sample_with
@@ -21,6 +22,7 @@ import yaml
 
 from supy.cmd.validate_config import cli
 from supy.data_model.core.config import SUEWSConfig
+from supy.data_model.core.field_errors import RuleFinding
 from supy.data_model.core.rule_file import read_rules
 from supy.data_model.validation import engine
 from supy.data_model.validation.catalogue.rules_core import (
@@ -312,6 +314,103 @@ def test_a_missing_block_is_told_once(monkeypatch):
     assert len(before) == 1
 
 
+def test_warnings_stay_where_the_block_around_them_is_missing(monkeypatch):
+    document = sample_with({f"{SITE}.anthropogenic_emissions": ...})
+    said = []
+    for setting in ("functions", "graph"):
+        monkeypatch.setenv(SETTING, setting)
+        found = engine.validate(document).findings
+        said.append({
+            (f["severity"], f["yaml_path"])
+            for f in found
+            if f["severity"] in {"ERROR", "WARNING"}
+        })
+    assert said[0] == said[1]
+    assert len(said[0]) > 10
+
+
+@pytest.mark.parametrize("written", ["maybe", 5])
+def test_a_wrong_part_of_an_option_is_told_once(written, graph):
+    path = "model.physics.storage_heat.ohm.include_qf"
+    assert _errors(
+        sample_with({"model.physics.storage_heat": {"ohm": {"include_qf": written}}})
+    ) == {path}
+
+
+def test_a_value_that_cannot_be_filled_in_holds_no_correction_back(monkeypatch):
+    document = sample_with({"sites[0].initial_states.grass.lai_id": None})
+    made = []
+    for setting in ("functions", "graph"):
+        monkeypatch.setenv(SETTING, setting)
+        report = engine.validate_config(document, science_fixes="apply")
+        assert report.verdict == "cannot_run", setting
+        made.append(sum(f["severity"] == "INFO" for f in report.findings))
+    assert made[0] == made[1]
+
+
+@pytest.mark.parametrize("missing", ["grass.lai_id", "paved.state"])
+def test_the_written_file_holds_the_corrections_that_the_report_names(
+    missing, tmp_path, monkeypatch
+):
+    starts = "sites[0].initial_states"
+    edits = {f"{starts}.{missing}": None, f"{starts}.paved.soilstore": 900}
+    source = tmp_path / "a.yml"
+    source.write_text(yaml.safe_dump(sample_with(edits)), encoding="utf-8")
+    written = []
+    for setting in ("functions", "graph"):
+        monkeypatch.setenv(SETTING, setting)
+        report = engine.validate_config(
+            source, science_fixes="apply", forcing="off", write_outputs=True
+        )
+        assert any(f["severity"] == "APPLIED_FIX" for f in report.findings), setting
+        written.append(
+            yaml.safe_load((tmp_path / "updated_a.yml").read_text(encoding="utf-8"))
+        )
+    assert written[0] == written[1]
+    paved = written[1]["sites"][0]["initial_states"]["paved"]
+    assert paved["soilstore"] == 150
+
+
+def test_a_wrong_value_at_the_second_site_names_that_site(graph):
+    rules = DecidingRules(ValidationContext(yaml_data=_with_sites({}, {})))
+    path = "sites[1].properties.runofftowater"
+    rules._report = Report((Finding("cannot run", (path,), "It is wrong."),))
+    (said,) = rules.on_values([])
+    assert (said.path or said.parameter, said.site_index) == (path, 1)
+    assert said.message == "Site 'Site 2': It is wrong."
+
+
+def test_a_function_that_only_warns_does_not_keep_a_value_back(graph):
+    document = sample_with({})
+    context = ValidationContext(yaml_data=document)
+    rules = DecidingRules(context)
+    path = f"{SITE}.runofftowater"
+    fault = Finding("cannot run", (path,), "It is wrong.")
+    rules._report = Report((fault,))
+    for status, count in (("WARNING", 1), ("ERROR", 0)):
+        said = ValidationResult(
+            status=status,
+            category="SITE",
+            parameter=path,
+            message="Look at it.",
+            code="value.invalid",
+        )
+        assert len(list(rules.on_values([said]))) == count, status
+
+
+def test_a_site_is_named_once_before_a_run(graph):
+    config = SUEWSConfig(**sample_with({}))
+    name = config.sites[0].name
+    finding = RuleFinding(
+        rule_id="any",
+        message=f"Site '{name}': something.",
+        code="value.invalid",
+        path=f"{SITE}.lat",
+        site_index=0,
+    )
+    assert config._message_with_site(finding) == finding.message
+
+
 def _errors(document: dict[str, Any]) -> set[str]:
     found = engine.validate(document).findings
     return {f["yaml_path"] for f in found if f["severity"] == "ERROR"}
@@ -504,6 +603,44 @@ def test_water_without_heat_capacity_is_told_once(columns, place):
     report = engine.validate(sample_for(edits))
     errors = [f["yaml_path"] for f in report.findings if f["severity"] == "ERROR"]
     assert errors == [f"{COVER}.water.thermal_layers.{place}"]
+
+
+@pytest.mark.usefixtures("graph")
+def test_water_with_a_heat_capacity_left_out_is_not_told_of_its_highest():
+    layers = {"land_cover.water.thermal_layers.rho_cp": [None, 0, 0, 0, 0]}
+    edits = {**ROOFS_AND_WALLS, "ehc_surface_coupling": "explicit", **layers}
+    messages = [f["message"] for f in engine.validate(sample_for(edits)).findings]
+    assert not [m for m in messages if "No material layer of the water" in m]
+
+
+@pytest.mark.parametrize("setting", ["functions", "graph"])
+def test_a_warning_is_shown_once_however_often_a_file_is_loaded(setting, monkeypatch):
+    monkeypatch.setenv(SETTING, setting)
+    document = sample_with({"model.control.output.groups": ["SUEWS", "EHC"]})
+    with warnings.catch_warnings(record=True) as shown:
+        warnings.simplefilter("default")
+        for _ in range(3):
+            SUEWSConfig(**copy.deepcopy(document))
+    assert len([w for w in shown if "provisional" in str(w.message)]) == 1
+
+
+def test_a_clock_is_told_at_the_same_place_for_two_sites(monkeypatch):
+    clock = {
+        f"{SITE}.timezone": 0,
+        "model.control.output.timestamp_reference": "local_standard_time",
+    }
+    document = _with_sites(clock, clock)
+    found = []
+    for setting in ("functions", "graph"):
+        monkeypatch.setenv(SETTING, setting)
+        findings = engine.validate(document).findings
+        found.append([
+            f["yaml_path"]
+            for f in findings
+            if f["code"] == "output.timestamp_reference"
+        ])
+    assert found[0]
+    assert found[0] == found[1]
 
 
 @pytest.mark.usefixtures("graph")
@@ -935,6 +1072,18 @@ def test_a_day_that_is_no_number_is_not_told_as_left_out(name, day):
     assert "Only one of the two" not in str(errors)
 
 
+@pytest.mark.usefixtures("graph")
+def test_a_day_given_as_an_empty_block_is_left_out():
+    place = f"{SITE}.anthropogenic_emissions"
+    edits = {f"{place}.startdls": {}, f"{place}.enddls": 302}
+    # At a place without such days nothing is filled in. The last fault keeps the file
+    # from being loaded, where the pair is told as well.
+    edits |= {f"{SITE}.{name}": n for name, n in {"lat": 1.3, "lng": 103.8}.items()}
+    document = sample_with(edits | {f"{SITE}.timezone": 8, f"{SITE}.runofftowater": 2})
+    found = engine.validate_config(document).findings
+    assert [f["yaml_path"] for f in found if "startdls" in str(f)] == [place]
+
+
 @pytest.mark.parametrize("frequency", [-300, -1, 0])
 def test_a_frequency_that_is_not_above_zero_has_no_rest(frequency, monkeypatch):
     output = {"output.freq": frequency, "output.stream_chunk": 30, "tstep": 3600}
@@ -981,8 +1130,11 @@ def test_a_basis_beside_a_whole_number_is_none_of_the_choices():
 )
 def test_output_in_chunks_is_on_the_clock_of_the_forcing(clock, count):
     output = {"stream_chunk": 24, "timestamp_reference": clock}
-    document = sample_with({f"model.control.output.{n}": v for n, v in output.items()})
-    assert len([m for m in _refusals(document) if "clock of the forcing" in m]) == count
+    edits = {f"model.control.output.{n}": v for n, v in output.items()}
+    # The forcing is on local standard time, also where the file does not name its clock.
+    for forcing in ({}, {"model.control.forcing.timestamp_reference": ...}):
+        told = _refusals(sample_with(edits | forcing))
+        assert len([m for m in told if "clock of the forcing" in m]) == count
 
 
 # --- the command -----------------------------------------------------------------

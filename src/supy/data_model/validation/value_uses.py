@@ -19,7 +19,6 @@ from inspect import signature
 import operator
 import re
 from typing import TYPE_CHECKING, Any, Literal, get_args, get_origin
-import warnings
 
 from pydantic import BaseModel, ValidationError
 
@@ -446,12 +445,11 @@ def _fits(graph: ActivationGraph, pattern: str, entry: Any) -> bool:
         return isinstance(entry, (list, tuple))
     if node.owner is graph.root:  # Its own checks would call this one again.
         return False
-    empty = node.owner.model_construct()
+    # Silencing warnings here instead would show those of the whole process again.
+    empty = node.owner.model_construct(**getattr(node.owner, "tried_beside", {}))
     try:
-        with warnings.catch_warnings():  # The rest of the block is not there to judge.
-            warnings.simplefilter("ignore")
-            validator = node.owner.__pydantic_validator__
-            validator.validate_assignment(empty, node.name, entry)
+        validator = node.owner.__pydantic_validator__
+        validator.validate_assignment(empty, node.name, entry)
     except ValidationError:
         return False
     count = entries_of(graph, pattern)
@@ -678,12 +676,13 @@ class RunValues:
         """Return whether the file has a value, or a block with one, at an address.
 
         What stands in the place of a number and is none counts too: it is not left out.
+        An empty block does not count.
         """
         entry = self._in_file(address)
         pattern = pattern_of(address)
         nodes = self.graph.nodes
         if pattern in nodes and field_kind(self.graph, pattern)[0] == "number":
-            return classify_entry(entry).state != "null"
+            return classify_entry(entry).state not in {"null", "placeholder"}
         return _holds_value(entry)
 
     def _in_file(self, address: str) -> Any:

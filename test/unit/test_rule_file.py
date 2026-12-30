@@ -74,6 +74,8 @@ def test_every_entry_is_needed(entry):
         ({"condition": "each of z, z > 1"}, "each of names 'z' twice"),
         ({"condition": "z is one of 1e400, 2"}, "a number is too large"),
         ({"condition": "z is between -1e400 and 1"}, "a number is too large"),
+        ({"condition": "z >= 1e200 * 1e200"}, "a number is too large"),
+        ({"condition": "z <= 1e308 + 1e308"}, "a number is too large"),
         ({"condition": "z > z"}, "a value is held against itself"),
         ({"condition": "z is given", "message": "{value}"}, "shows 'value', which"),
         ({"gives": "error"}, "gives is 'error', not 'cannot run' or 'doubt'"),

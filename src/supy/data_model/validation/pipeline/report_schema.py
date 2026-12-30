@@ -264,6 +264,10 @@ class Issue:
     #: Schema-version drift hint attached to an unknown-field finding so
     #: severity promotion and merging keep it without parsing message text.
     _drift_hint: Optional[str] = field(default=None, repr=False, compare=False)
+    #: What this finding on a single value took the place of, each with its phase.
+    _stands_for: list[tuple[PhaseReport, Issue]] = field(
+        default_factory=list, repr=False, compare=False
+    )
 
     def __setattr__(self, name: str, value: Any) -> None:
         if name == "code" and not is_known_problem_code(value):
@@ -1365,7 +1369,8 @@ def _leave_values_to_the_other_checks(phases: Sequence[PhaseReport]) -> None:
     """Drop what the rules kept as data say on a value that another check refuses.
 
     They speak only with ``SUEWS_VALIDATOR=graph``. The check of the loaded model
-    comes after them, so what it says is known only here.
+    comes after them, so what it says is known only here. A milder finding that such
+    a finding took the place of in an earlier merge comes back when it goes.
     """
     issues = [issue for phase in phases for issue in phase.issues]
     if all(issue.rule_id != ON_VALUES for issue in issues):
@@ -1376,16 +1381,20 @@ def _leave_values_to_the_other_checks(phases: Sequence[PhaseReport]) -> None:
         if issue.severity == SEVERITY_ERROR and issue.rule_id != ON_VALUES
     ]
     seen: set[str | None] = set()
+    back: list[tuple[PhaseReport, Issue]] = []
     for phase in phases:
         kept = []
         for issue in phase.issues:
             place = issue.yaml_path
             if issue.rule_id == ON_VALUES:
                 if place in seen or is_told(place, issue.code, told):
+                    back.extend(issue._stands_for)
                     continue
                 seen.add(place)
             kept.append(issue)
         phase.issues = kept
+    for phase, issue in back:
+        phase.issues.append(issue)
 
 
 def merge_phase_findings(
@@ -1497,6 +1506,8 @@ def merge_phase_findings(
                 ]
                 if _promote_duplicate_targets(matching or winner_issues, issue):
                     promoted_rules.setdefault(winner_key[0], set()).add(winner_key[1])
+                if winner_key[1] == ON_VALUES and issue.severity != SEVERITY_ERROR:
+                    winner_issues[0]._stands_for.append((phases[loser_key[0]], issue))
                 _mark_dropped(loser_key[0], issue, absorbed_error=True)
 
     for phase_idx, dropped_ids in dropped_ids_by_phase.items():

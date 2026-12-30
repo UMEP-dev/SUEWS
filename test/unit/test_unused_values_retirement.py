@@ -1,9 +1,10 @@
 """Removal of the fields that no calculation used (gh#3556).
 
-Schema ``2026.6.dev38`` drops 24 fields and ``2026.6.dev39`` another 17. Older files lose them on upgrade with a
-log line that names the place, a file labelled current that still has one is
-refused, fields of the same name stay on the surfaces that use them, and the
-state table keeps its layout with a fixed value at the freed positions.
+Schema ``2026.6.dev38`` drops 24 values and ``2026.6.dev39`` another 17
+(gh#3561). Older files lose them on upgrade with a log line that names the
+place, a file labelled current that still has one is refused, fields of the
+same name stay on the surfaces that use them, and the state table keeps its
+layout with a fixed value at the freed positions.
 """
 
 from __future__ import annotations

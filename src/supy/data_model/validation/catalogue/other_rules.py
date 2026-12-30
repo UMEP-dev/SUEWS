@@ -387,12 +387,9 @@ def scan_surface(surface_props, surface_type, *, physics=None, soil_included=Tru
                 )
             if missing:
                 elsewhere = path in _ABSENCE_JUDGED_ELSEWHERE or (
-                    # The run reads no drainage value of water.
+                    # Water does not drain, so it may lack the whole block.
                     surface_type == "water"
-                    and (
-                        path in WATER_REQUIRED
-                        or path.startswith("storage_drain_params")
-                    )
+                    and (path in WATER_REQUIRED or path == "storage_drain_params")
                 )
                 bucket = (
                     deferred

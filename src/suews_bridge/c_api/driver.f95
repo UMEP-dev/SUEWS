@@ -1320,21 +1320,21 @@ subroutine unpack_config(flat, n_flat, config, err)
       return
    end if
 
-   if (.not. ieee_is_finite(flat(25)) .or. &
-       (flat(25)/=real(EHC_COUPLING_EXPLICIT, c_double) .and. &
-        flat(25)/=real(EHC_COUPLING_IMPLICIT, c_double))) then
+   if (.not. ieee_is_finite(flat(24)) .or. &
+       (flat(24)/=real(EHC_COUPLING_EXPLICIT, c_double) .and. &
+        flat(24)/=real(EHC_COUPLING_IMPLICIT, c_double))) then
       err = SUEWS_CAPI_BAD_STATE
       return
    end if
-   if (.not. ieee_is_finite(flat(27)) .or. flat(27)<0.0_c_double .or. &
-       .not. ieee_is_finite(flat(28)) .or. flat(28)<0.0_c_double) then
+   if (.not. ieee_is_finite(flat(26)) .or. flat(26)<0.0_c_double .or. &
+       .not. ieee_is_finite(flat(27)) .or. flat(27)<0.0_c_double) then
       err = SUEWS_CAPI_BAD_STATE
       return
    end if
-   if (.not. ieee_is_finite(flat(29)) .or. &
-       (flat(29)/=real(EHC_STABILITY_OFF, c_double) .and. &
-        flat(29)/=real(EHC_STABILITY_RELAX, c_double) .and. &
-        flat(29)/=real(EHC_STABILITY_SECANT, c_double))) then
+   if (.not. ieee_is_finite(flat(28)) .or. &
+       (flat(28)/=real(EHC_STABILITY_OFF, c_double) .and. &
+        flat(28)/=real(EHC_STABILITY_RELAX, c_double) .and. &
+        flat(28)/=real(EHC_STABILITY_SECANT, c_double))) then
       err = SUEWS_CAPI_BAD_STATE
       return
    end if
@@ -1353,21 +1353,20 @@ subroutine unpack_config(flat, n_flat, config, err)
    config%SnowUse = int(nint(flat(12)))
    config%use_sw_direct_albedo = flat(13)>=0.5_c_double
    config%ohmIncQF = int(nint(flat(14)))
-   config%DiagQS = int(nint(flat(15)))
-   config%EvapMethod = int(nint(flat(16)))
-   config%LAImethod = int(nint(flat(17)))
-   config%RSLLevel = int(nint(flat(18)))
-   config%stebbsmethod = int(nint(flat(19)))
-   config%rcmethod = int(nint(flat(20)))
-   config%setpointmethod = int(nint(flat(21)))
-   config%flag_test = flat(22)>=0.5_c_double
-   config%KdownSplitMethod = int(nint(flat(23)))
-   config%ForcingTimestampReference = int(nint(flat(24)))
-   config%EHCSurfaceCoupling = int(nint(flat(25)))
-   config%control_ehc_initial_profile = flat(26)>=0.5_c_double
-   config%resistance_ehc_indoor_roof = flat(27)
-   config%resistance_ehc_indoor_wall = flat(28)
-   config%control_ehc_stability = int(nint(flat(29)))
+   config%EvapMethod = int(nint(flat(15)))
+   config%LAImethod = int(nint(flat(16)))
+   config%RSLLevel = int(nint(flat(17)))
+   config%stebbsmethod = int(nint(flat(18)))
+   config%rcmethod = int(nint(flat(19)))
+   config%setpointmethod = int(nint(flat(20)))
+   config%flag_test = flat(21)>=0.5_c_double
+   config%KdownSplitMethod = int(nint(flat(22)))
+   config%ForcingTimestampReference = int(nint(flat(23)))
+   config%EHCSurfaceCoupling = int(nint(flat(24)))
+   config%control_ehc_initial_profile = flat(25)>=0.5_c_double
+   config%resistance_ehc_indoor_roof = flat(26)
+   config%resistance_ehc_indoor_wall = flat(27)
+   config%control_ehc_stability = int(nint(flat(28)))
 
    err = SUEWS_CAPI_OK
 

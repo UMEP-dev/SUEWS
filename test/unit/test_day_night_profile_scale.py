@@ -105,20 +105,24 @@ def _get(config: dict[str, Any], path: str) -> Any:
 # ---------------------------------------------------------------------------
 
 
-def test_a_profile_that_is_left_out_is_night_all_day() -> None:
-    """These two are; the profiles that share out a daily total are 1/24."""
+def test_a_profile_that_is_left_out_is_missing() -> None:
+    """No hours are assumed; a run without the heat of people does without them."""
     heat, co2 = AnthropogenicHeat(), CO2Params()
-    for profile, value in (
-        (heat.popprof_24hr, 1.0),
-        (co2.profile_human_activity_24hr, 1.0),
-        (heat.ahprof_24hr, 1 / 24),
-        (co2.profile_traffic_24hr, 1 / 24),
-    ):
-        assert profile.working_day == profile.holiday == _hours([value] * 24)
+    assert heat.popprof_24hr is co2.profile_human_activity_24hr is None
+    assert heat.ahprof_24hr is co2.profile_traffic_24hr is None
 
-    config = SUEWSConfig.from_dict(sample_with({POPULATION: ..., ACTIVITY: ...}))
+    without = {POPULATION: ..., ACTIVITY: ...}
+    config = SUEWSConfig.from_dict(sample_with(without))
     emitted = yaml.safe_load(config_to_engine_yaml(config, for_file_output=False))
-    assert _get(emitted, POPULATION) == _get(emitted, ACTIVITY) == _profile(1.0)
+    for path in (POPULATION, ACTIVITY):
+        block, key = place(emitted, path)
+        assert block.get(key) is None
+
+    detailed = {"heat": "J11", "co2": {"anthropogenic": "detailed"}}
+    with pytest.raises(ValueError, match=r"(?s)popprof_24hr.*human_activity_24hr"):
+        SUEWSConfig.from_dict(
+            sample_with({"model.physics.emissions": detailed, **without})
+        )
 
 
 def test_the_sample_has_the_profiles_of_the_legacy_tables() -> None:
@@ -497,7 +501,7 @@ def state() -> pd.DataFrame:
 def test_the_check_of_a_state_names_a_value_off_the_scale(
     state: pd.DataFrame, column: str
 ) -> None:
-    """Without anthropogenic emissions a value may be missing, but not wrong."""
+    """Without the heat of people a value may be missing, but not wrong."""
 
     def named(value: float, emissions: int) -> bool:
         changed = state.copy()
@@ -507,11 +511,13 @@ def test_the_check_of_a_state_names_a_value_off_the_scale(
 
     assert not named(1.5, emissions=2)
     for value in (0.5, 2.5, inf, -inf):
-        assert named(value, emissions=2)
-        assert named(value, emissions=0)
+        for emissions in (0, 2, 4, 12):
+            assert named(value, emissions)
     for value in (-999.0, nan):
-        assert named(value, emissions=2)
-        assert not named(value, emissions=0)
+        for emissions in (4, 12):
+            assert named(value, emissions)
+        for emissions in (0, 2):
+            assert not named(value, emissions)
 
 
 @pytest.mark.parametrize("value", [inf, -inf])
@@ -719,12 +725,12 @@ def test_a_table_of_profiles_that_cannot_be_read_is_left_alone(
 @pytest.mark.parametrize(
     ("block", "field", "may_be_null"),
     [
-        ("AnthropogenicHeat", "popprof_24hr", False),
-        ("CO2Params", "profile_human_activity_24hr", True),
+        ("AnthropogenicHeat", "popprof_24hr", {CURRENT_SCHEMA_VERSION}),
+        ("CO2Params", "profile_human_activity_24hr", {OLD, CURRENT_SCHEMA_VERSION}),
     ],
 )
 def test_the_json_schema_has_the_scale_since_it_is_checked(
-    block: str, field: str, may_be_null: bool
+    block: str, field: str, may_be_null: set[str]
 ) -> None:
     """Older ones take any number; so do the profiles that share out a total."""
     schemas = {
@@ -740,7 +746,7 @@ def test_the_json_schema_has_the_scale_since_it_is_checked(
     other = "ahprof_24hr" if block == "AnthropogenicHeat" else "profile_traffic_24hr"
     for version in schemas:
         assert takes(version, field, _profile(1.0, 2.0))
-        assert takes(version, field, None) is may_be_null
+        assert takes(version, field, None) is (version in may_be_null)
         assert not takes(version, field, 1.0)
         for value in (0.5, 2.5):
             for days in ((value, 1.5), (1.5, value)):

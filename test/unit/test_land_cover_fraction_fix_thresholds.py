@@ -1,11 +1,10 @@
 """Threshold-preserving land-cover auto-normalisation and multi-round planner convergence (gh#2667).
 
 Verifies:
-1. When ``sum(sfr)`` lies within the ``1e-4`` auto-fix band and ``bldgs.sfr``
-   is within the correction of ``0.68`` (``rslmethod == 2`` RST boundary) or
-   ``0.35`` (forcing-height lower-multiple boundary), ``validate_config``
-   returns the same verdict under ``science_fixes="suggest"`` and
-   ``science_fixes="apply"`` in both crossing directions.
+1. When ``sum(sfr)`` is off by no more than ``1e-4`` and ``bldgs.sfr`` is within
+   the correction of ``0.68`` (``rslmethod == 2`` RST boundary) or ``0.35``
+   (forcing-height lower-multiple boundary), another surface takes the
+   correction, so that ``bldgs.sfr`` stays on its side of the threshold.
 2. When ``bldgs.sfr`` is far from regime thresholds, ``bldgs.sfr`` remains the
    normalisation target when it is the largest fraction.
 3. Multi-round planner convergence without monkeypatching the system under
@@ -91,7 +90,7 @@ def _updated_yaml_path(source_path: Path) -> Path:
     ],
     ids=["above_0p68_runnable", "below_0p68_cannot_run"],
 )
-def test_land_cover_fix_preserves_verdict_across_rsl_0p68_threshold(
+def test_land_cover_fix_keeps_buildings_on_their_side_of_0p68(
     tmp_path: Path,
     bldgs_sfr: float,
     paved_sfr: float,
@@ -113,17 +112,16 @@ def test_land_cover_fix_preserves_verdict_across_rsl_0p68_threshold(
         write_outputs=(expected_verdict == "config_runnable"),
     )
 
-    assert suggest_report.verdict == expected_verdict, suggest_report.to_text()
-    assert apply_report.verdict == suggest_report.verdict, apply_report.to_text()
+    assert suggest_report.verdict == "cannot_run", suggest_report.to_text()
+    assert apply_report.verdict == expected_verdict, apply_report.to_text()
+    assert any(
+        i.yaml_path == "sites[0].properties.land_cover.paved.sfr"
+        and i.code == "land_cover.fraction_drift"
+        and i.suggested_value == pytest.approx(1.0 - bldgs_sfr, abs=1e-12)
+        for i in suggest_report.errors
+    ), suggest_report.issues
 
     if expected_verdict == "config_runnable":
-        assert any(
-            i.yaml_path == "sites[0].properties.land_cover.paved.sfr"
-            and i.code == "land_cover.fraction_drift"
-            and i.suggested_value == pytest.approx(0.31996, abs=1e-12)
-            and "land_cover_fraction_fix" in (i.rule_id, *i.also_reported_by)
-            for i in suggest_report.issues
-        ), suggest_report.issues
         assert any(
             i.yaml_path == "sites[0].properties.land_cover.paved.sfr" and i.severity == "APPLIED_FIX"
             for i in apply_report.issues
@@ -157,7 +155,7 @@ def test_land_cover_fix_preserves_verdict_across_rsl_0p68_threshold(
     ],
     ids=["above_0p35_clean", "below_0p35_warning"],
 )
-def test_land_cover_fix_preserves_verdict_across_forcing_height_0p35_threshold(
+def test_land_cover_fix_keeps_buildings_on_their_side_of_0p35(
     tmp_path: Path,
     bldgs_sfr: float,
     paved_sfr: float,
@@ -180,8 +178,8 @@ def test_land_cover_fix_preserves_verdict_across_forcing_height_0p35_threshold(
         write_outputs=True,
     )
 
-    assert suggest_report.verdict == "config_runnable", suggest_report.to_text()
-    assert apply_report.verdict == suggest_report.verdict, apply_report.to_text()
+    assert suggest_report.verdict == "cannot_run", suggest_report.to_text()
+    assert apply_report.verdict == "config_runnable", apply_report.to_text()
 
     def _has_forcing_warning(report) -> bool:
         return any(
@@ -197,8 +195,7 @@ def test_land_cover_fix_preserves_verdict_across_forcing_height_0p35_threshold(
         i.yaml_path == "sites[0].properties.land_cover.paved.sfr"
         and i.code == "land_cover.fraction_drift"
         and i.suggested_value == expected_paved
-        and "land_cover_fraction_fix" in (i.rule_id, *i.also_reported_by)
-        for i in suggest_report.issues
+        for i in suggest_report.errors
     ), suggest_report.issues
     assert any(
         i.yaml_path == "sites[0].properties.land_cover.paved.sfr" and i.severity == "APPLIED_FIX"
@@ -227,7 +224,7 @@ def test_land_cover_fix_still_targets_bldgs_away_from_thresholds() -> None:
         "bsoil": 0.0,
         "water": 0.0,
     })
-    assert result.band == "auto_fix"
+    assert result.band == "error"
     assert result.max_surface == "bldgs"
     assert result.correction == pytest.approx(-0.00008)
 
@@ -237,7 +234,7 @@ def test_land_cover_fix_skips_threshold_crossing_surfaces_for_next_safe_surface(
 ):
     # Near 1.0 with only bldgs active (far from 0.68/0.35), bldgs absorbs +5e-5.
     result_single = check_land_cover_fraction_sum({"bldgs": 0.99995, "paved": 0.0})
-    assert result_single.band == "auto_fix"
+    assert result_single.band == "error"
     assert result_single.max_surface == "bldgs"
     assert result_single.correction == pytest.approx(0.00005)
 
@@ -249,9 +246,50 @@ def test_land_cover_fix_skips_threshold_crossing_surfaces_for_next_safe_surface(
         "water": barely_active_water,
         "paved": 1.00008 - 0.68004 - barely_active_water,
     })
-    assert result_guarded.band == "auto_fix"
+    assert result_guarded.band == "error"
     assert result_guarded.max_surface == "paved"
     assert result_guarded.correction == pytest.approx(-0.00008)
+
+
+@pytest.mark.parametrize(
+    "fractions,band",
+    [
+        ((0.083571, 0.022433, 0.157951, 0.016259, 0.141259, 0.247856, 0.330672), "pass"),
+        ((0.083571, 0.022433, 0.157951, 0.016259, 0.141259, 0.247856, 0.33067), "pass"),
+        ((0.283629, 0.250188, 0.032174, 0.184466, 0.115764, 0.103459, 0.030321), "pass"),
+        ((0.283629, 0.250188, 0.032174, 0.184466, 0.115764, 0.103459, 0.030319), "pass"),
+        ((0.283629, 0.250188, 0.032174, 0.184466, 0.115764, 0.103459, 0.0303211), "error"),
+        ((0.283629, 0.250188, 0.032174, 0.184466, 0.115764, 0.103459, 0.0303189), "error"),
+    ],
+)
+def test_the_limit_of_the_sum(fractions, band):
+    """A sum of 1.000001 or 0.999999 is accepted and the next step is not.
+
+    The engine gives the same answers: see ``land_cover_sfr_sum_contract_enforced_at_native_boundary`` in
+    ``yaml_config.rs`` for the same cases.
+    """
+    fractions = dict(zip(_SURFACES, fractions, strict=True))
+    result = check_land_cover_fraction_sum(fractions)
+    assert result.band == band
+    if band == "error":
+        # The sum is not shown as one that is accepted.
+        assert "sum to 1.0000011," in result.violation.message or (
+            "sum to 0.9999989," in result.violation.message
+        )
+
+
+@pytest.mark.parametrize("total", [1.0001, 0.9999])
+def test_every_sum_that_is_off_by_one_in_the_fourth_decimal_gets_a_value(total):
+    """The last bit of the sum does not decide whether the error proposes a value."""
+    for paved in range(1000, 5000, 7):
+        fractions = {
+            "paved": paved / 1e4,
+            "water": 0.1234,
+            "grass": round(total - paved / 1e4 - 0.1234, 4),
+        }
+        result = check_land_cover_fraction_sum(fractions)
+        assert result.band == "error"
+        assert result.correction is not None, fractions
 
 
 def test_run_fix_recheck_loop_reaches_no_change_round_when_first_fix_enables_second_planner() -> (
@@ -418,7 +456,7 @@ def test_wrapped_fraction_container_withholds_site(container):
     assert not plan_land_cover_fraction_patches(cfg).patches
 
 
-def test_soilstore_proposal_uses_the_default_fraction():
+def test_soilstore_proposal_needs_a_fraction():
     cfg = _load_sample_raw()
     site = cfg["sites"][0]
     paved = site["properties"]["land_cover"]["paved"]
@@ -433,9 +471,9 @@ def test_soilstore_proposal_uses_the_default_fraction():
         ]
 
     del paved["sfr"]
-    omitted = proposals()
+    assert proposals() == []
     paved["sfr"] = 1 / 7
-    assert omitted == proposals() == [50]
+    assert proposals() == [50]
     for unsafe in (None, {"value": None}, {}, {"typo": 1}, "bad", 0):
         paved["sfr"] = unsafe
         assert proposals() == []
@@ -469,7 +507,7 @@ def test_placeholder_fraction_needs_input(placeholder):
 def test_wrapped_container_withholds_the_soilstore_proposal(path):
     cfg = _load_sample_raw()
     site = cfg["sites"][0]
-    site["properties"]["land_cover"]["paved"] = {"soil_store_capacity": 100}
+    site["properties"]["land_cover"]["paved"] = {"sfr": 0.43, "soil_store_capacity": 100}
     site["initial_states"]["paved"]["soilstore"] = None
 
     def proposed():

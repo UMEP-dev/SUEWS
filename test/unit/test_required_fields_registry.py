@@ -21,12 +21,15 @@ from supy import SUEWSSimulation
 from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.core.human_activity import (
     AnthropogenicEmissions,
+    AnthropogenicHeat,
     CO2Params,
     IrrigationParams,
 )
 from supy.data_model.core.hydro import StorageDrainParams, WaterDistribution
 from supy.data_model.core.ohm import OHMCoefficients
+from supy.data_model.core.profile import DayProfile
 from supy.data_model.core.site import (
+    ArchetypeProperties,
     Conductance,
     DectrProperties,
     EvetrProperties,
@@ -35,6 +38,7 @@ from supy.data_model.core.site import (
     LAIPowerCoefficients,
     SiteProperties,
     SnowParams,
+    SPARTACUSParams,
     StebbsProperties,
     VegetatedSurfaceProperties,
 )
@@ -47,7 +51,9 @@ from supy.data_model.core.surface import (
     RoofLayer,
     SurfaceProperties,
     ThermalLayers,
+    VerticalLayers,
     WallLayer,
+    WaterProperties,
 )
 from supy.data_model.core.type import RefValue, SurfaceType
 from supy.data_model.validation.read_conditions import compile_activation_graph
@@ -67,15 +73,19 @@ from supy.data_model.validation.required_fields import (
     DYOHM_BUILDING_LAYERS_REQUIRED,
     EVERGREEN_REQUIRED,
     EVERGREEN_REQUIRED_PROVIDED_FAI,
+    FACET_RADIATION_REQUIRED,
     FACET_SOIL_REQUIRED,
     HEAT_METABOLISM_SCALARS,
     LAI_CALCULATED_ONLY_REQUIRED,
     LAI_POWER_REQUIRED,
     LAI_REQUIRED,
+    LAYER_REQUIRED,
     OHM_COEF_TERMS,
     SNOW_ACTIVE_REQUIRED_FIELDS,
     SOIL_OBSERVED_REQUIRED,
     SOIL_REQUIRED,
+    SPARTACUS_VEGETATION_REQUIRED,
+    VEGETATION_REQUIRED,
     WATER_DISTRIBUTION_REQUIRED,
     required_when,
 )
@@ -83,6 +93,7 @@ from supy.data_model.validation.required_fields import (
 pytestmark = [pytest.mark.unit, pytest.mark.contract("C-SCHEMA", "C-VALID")]
 
 MODELS = {
+    "ArchetypeProperties": ArchetypeProperties,
     "Conductance": Conductance,
     "LAIParams": LAIParams,
     "LAIPowerCoefficients": LAIPowerCoefficients,
@@ -99,15 +110,20 @@ MODELS = {
     "RoofLayer": RoofLayer,
     "WallLayer": WallLayer,
     "AnthropogenicEmissions": AnthropogenicEmissions,
+    "AnthropogenicHeat": AnthropogenicHeat,
+    "DayProfile": DayProfile,
     "CO2Params": CO2Params,
     "OHMCoefficients": OHMCoefficients,
     "SiteProperties": SiteProperties,
+    "SPARTACUSParams": SPARTACUSParams,
     "SnowParams": SnowParams,
     "StorageDrainParams": StorageDrainParams,
     "ThermalLayers": ThermalLayers,
+    "VerticalLayers": VerticalLayers,
     "StebbsProperties": StebbsProperties,
     "IrrigationParams": IrrigationParams,
     "WaterDistribution": WaterDistribution,
+    "WaterProperties": WaterProperties,
 }
 
 # Field lists the validators consume, keyed by the model that declares them.
@@ -133,9 +149,12 @@ RULE_FIELDS_BY_MODEL = {
         *HEAT_METABOLISM_SCALARS,
     ),
     "ThermalLayers": DYOHM_BUILDING_LAYERS_REQUIRED,
-    "BuildingLayer": tuple(FACET_SOIL_REQUIRED),
-    "RoofLayer": tuple(FACET_SOIL_REQUIRED),
-    "WallLayer": tuple(FACET_SOIL_REQUIRED),
+    **{
+        name: (*FACET_RADIATION_REQUIRED, *FACET_SOIL_REQUIRED)
+        for name in ("BuildingLayer", "RoofLayer", "WallLayer")
+    },
+    "VerticalLayers": tuple(LAYER_REQUIRED),
+    "SPARTACUSParams": tuple(SPARTACUS_VEGETATION_REQUIRED),
     "StebbsProperties": (
         "reduction_factor_shading",
         "temperature_threshold_shading",
@@ -159,10 +178,31 @@ ALL_TABLES = (
     CO2_POINT_SOURCE_REQUIRED,
     SOIL_REQUIRED,
     FACET_SOIL_REQUIRED,
+    FACET_RADIATION_REQUIRED,
+    LAYER_REQUIRED,
+    SPARTACUS_VEGETATION_REQUIRED,
 )
 
 EXPECTED_TABLES = {
+    "VEGETATION_REQUIRED": {
+        "alb_min": (
+            "The lowest albedo is required for active vegetation",
+            "Add the lowest albedo the surface has in a year (0 to 1)",
+        ),
+        "alb_max": (
+            "The highest albedo is required for active vegetation",
+            "Add the highest albedo the surface has in a year (0 to 1)",
+        ),
+        "max_conductance": (
+            "The maximum surface conductance is required for active vegetation",
+            "Add the maximum surface conductance in mm s-1",
+        ),
+    },
     "LAI_REQUIRED": {
+        "lai_min": (
+            "Minimum LAI is required for active vegetation",
+            "Add the leaf area index of the leaf-off season",
+        ),
         "lai_max": (
             "Maximum LAI is required for active vegetation",
             "Add maximum leaf area index for full leaf-on conditions",
@@ -176,6 +216,15 @@ EXPECTED_TABLES = {
         "base_temperature_senescence": (
             "Senescence base temperature is required for active vegetation",
             "Add the base temperature for senescence degree day accumulation",
+        ),
+        "gdd_base": (
+            "The growing degree days that start leaf growth are required",
+            "Add the growing degree days at which leaves start to grow (0 for no threshold)",
+        ),
+        "sdd_base": (
+            "The senescence degree days that start leaf off are required",
+            "Add the senescence degree days at which leaves start to fall "
+            "(0 for no threshold, otherwise negative)",
         ),
     },
     "CONDUCTANCE_REQUIRED": {
@@ -253,6 +302,22 @@ EXPECTED_TABLES = {
             "Deciduous tree height is required when deciduous vegetation is active",
             "Add deciduous tree height in meters",
         ),
+        "porosity_min_deciduous": (
+            "The lowest porosity is required when deciduous vegetation is active",
+            "Add the porosity of the trees in full leaf (0.1 to 0.9)",
+        ),
+        "porosity_max_deciduous": (
+            "The highest porosity is required when deciduous vegetation is active",
+            "Add the porosity of the trees without leaves (0.1 to 0.9)",
+        ),
+        "capacity_max_deciduous": (
+            "The largest storage capacity is required when deciduous vegetation is active",
+            "Add the water the trees hold in full leaf, in mm",
+        ),
+        "capacity_min_deciduous": (
+            "The smallest storage capacity is required when deciduous vegetation is active",
+            "Add the water the trees hold without leaves, in mm",
+        ),
     },
     "DECIDUOUS_REQUIRED_PROVIDED_FAI": {
         "fai_deciduous_tree": (
@@ -285,6 +350,56 @@ EXPECTED_TABLES = {
             "Soil store capacity is required for each roof and wall layer when "
             "EHC resolves the facets",
             "Add the maximum water storage capacity of this layer in kg m-2",
+        ),
+    },
+    "FACET_RADIATION_REQUIRED": {
+        "alb": (
+            "Albedo is required for each roof and wall layer of a site with buildings",
+            "Add the shortwave albedo of this layer (0 to 1)",
+        ),
+        "emis": (
+            "Emissivity is required for each roof and wall layer of a site with buildings",
+            "Add the longwave emissivity of this layer (0 to 1)",
+        ),
+    },
+    "LAYER_REQUIRED": {
+        "height": (
+            "Layer boundaries are required for SPARTACUS",
+            "Add the heights of the layer boundaries in m, from 0 upward (nlayer + 1)",
+        ),
+        "building_frac": (
+            "Building fractions are required for SPARTACUS",
+            "Add the building plan area fraction of each layer, 0 where it has none",
+        ),
+        "building_scale": (
+            "Building diameters are required for a site with buildings",
+            "Add the building diameter in m of each layer",
+        ),
+        "veg_frac": (
+            "Vegetation fractions are required for a site with trees",
+            "Add the vegetation plan area fraction of each layer, 0 where it has none",
+        ),
+        "veg_scale": (
+            "Vegetation scales are required for a site with trees",
+            "Add the horizontal vegetation scale in m of each layer",
+        ),
+        "roofs": (
+            "Roof properties are required for each layer",
+            "Add one entry per layer to roofs, from the lowest layer upward",
+        ),
+        "walls": (
+            "Wall properties are required for each layer",
+            "Add one entry per layer to walls, from the lowest layer upward",
+        ),
+    },
+    "SPARTACUS_VEGETATION_REQUIRED": {
+        "veg_contact_fraction_const": (
+            "The contact fraction is required for a site with trees and buildings",
+            "Add the fraction of the vegetation edge that touches walls (0 to 1)",
+        ),
+        "veg_fsd_const": (
+            "The variability of the vegetation is required for two vegetation regions",
+            "Add the fractional standard deviation of the vegetation extinction",
         ),
     },
 }
@@ -981,15 +1096,14 @@ def test_shading_conditions_follow_the_fields() -> None:
     """Documented shading modes are the ones with which the fields are needed."""
     # ARRANGE / ACT / ASSERT
     block = "sites.*.properties.stebbs"
-    for field, condition in DOC_REQUIRED_WHEN["StebbsProperties"].items():
+    for field in RULE_FIELDS_BY_MODEL["StebbsProperties"]:
         modes = compile_activation_graph().choices_that_need(
             f"{block}.{field}", f"{block}.internal_shading"
         )
         assert modes
-        assert condition.startswith(
+        assert required_when("StebbsProperties", field).endswith(
             "``internal_shading`` is "
             + " or ".join(f"``{mode:g}``" for mode in sorted(modes))
-            + ";"
         )
 
 
@@ -997,6 +1111,7 @@ def test_message_strings_are_frozen() -> None:
     """Pin every user-facing annotated-YAML message and fix string."""
     # ARRANGE
     actual_tables = {
+        "VEGETATION_REQUIRED": VEGETATION_REQUIRED,
         "LAI_REQUIRED": LAI_REQUIRED,
         "LAI_CALCULATED_ONLY_REQUIRED": LAI_CALCULATED_ONLY_REQUIRED,
         "CONDUCTANCE_REQUIRED": CONDUCTANCE_REQUIRED,
@@ -1009,6 +1124,9 @@ def test_message_strings_are_frozen() -> None:
         "CO2_POINT_SOURCE_REQUIRED": CO2_POINT_SOURCE_REQUIRED,
         "SOIL_REQUIRED": SOIL_REQUIRED,
         "FACET_SOIL_REQUIRED": FACET_SOIL_REQUIRED,
+        "FACET_RADIATION_REQUIRED": FACET_RADIATION_REQUIRED,
+        "LAYER_REQUIRED": LAYER_REQUIRED,
+        "SPARTACUS_VEGETATION_REQUIRED": SPARTACUS_VEGETATION_REQUIRED,
     }
 
     # ACT / ASSERT
@@ -1054,7 +1172,10 @@ def _load_config(path_yaml: Path, clock: str, **dls: float) -> SUEWSConfig:
                 }
             }
         ],
-        "model": {"control": {"output": {"timestamp_reference": clock}}},
+        "model": {
+            "control": {"output": {"timestamp_reference": clock}},
+            "physics": {"emissions": "observed"},
+        },
     }
     path_yaml.write_text(_dump_yaml(config), encoding="utf-8")
     return SUEWSConfig.from_yaml(str(path_yaml))

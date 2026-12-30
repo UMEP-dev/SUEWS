@@ -1471,7 +1471,6 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         verdict="cannot_run",
         yaml_path="sites[0].properties.land_cover.bldgs.bldgh",
         applies_quiet=_QUIET_DEFAULT,
-        off=(_shift_sfr_to("water", _NON_WATER_SURFACES),),
     ),
     "numbers_not_negative": RuleCaseSpec(
         reports=_run_in_memory(_set(("conductance", "g_max"), {"value": -3.5}, _props)),
@@ -1781,8 +1780,11 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     ),
     # --- Scientific fix planners (suggest mode) -----------------------------
     "land_cover_fraction_fix": RuleCaseSpec(
-        reports=_run_in_memory(_bump_paved_sfr(5e-5)),
-        severity="SUGGESTION",
+        # In suggest mode the error of ``land_cover`` carries the proposal.
+        reports=_run_in_memory(
+            _bump_paved_sfr(5e-5), kwargs={"science_fixes": "apply"}
+        ),
+        severity="APPLIED_FIX",
         code="land_cover.fraction_drift",
         verdict="config_runnable",
         yaml_path="sites[0].properties.land_cover.paved.sfr",
@@ -1911,6 +1913,17 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         # Observed emissions do not read the density.
         applies_quiet=_run_in_memory(_negative_density_unread),
     ),
+    "anthropogenic_heat_inputs_present": RuleCaseSpec(
+        reports=_run_in_memory(
+            _set(("anthropogenic_emissions", "heat", "baset_cooling"), None, _props)
+        ),
+        severity="ERROR",
+        code="field.needed_by_scheme",
+        verdict="cannot_run",
+        yaml_path="sites[0].properties.anthropogenic_emissions.heat.baset_cooling",
+        applies_quiet=_QUIET_DEFAULT,
+        off=(_OBSERVED_EMISSIONS,),
+    ),
     "co2_parameters_present": RuleCaseSpec(
         reports=_run_in_memory(
             _beside_unknown_scheme(
@@ -1930,6 +1943,20 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         ),
         applies_quiet=_run_in_memory(_beside_unknown_scheme(_DETAILED_EMISSIONS)),
         off=(_OBSERVED_EMISSIONS,),
+        not_applicable=_QUIET_DEFAULT,
+    ),
+    "layer_inputs_present": RuleCaseSpec(
+        reports=_run_in_memory(_set(("vertical_layers", "height"), None, _props))
+        .then(_enable_spartacus)
+        .then(_UNKNOWN_CONDUCTANCE_SCHEME),
+        severity="ERROR",
+        code="field.needed_by_scheme",
+        verdict="cannot_run",
+        yaml_path="sites[0].properties.vertical_layers.height",
+        applies_quiet=_run_in_memory(_enable_spartacus).then(
+            _UNKNOWN_CONDUCTANCE_SCHEME
+        ),
+        off=(_set(("net_radiation",), {"narp": {"ldown": "air"}}, _physics),),
         not_applicable=_QUIET_DEFAULT,
     ),
     "biogenic_co2_inputs_present": RuleCaseSpec(
@@ -2472,7 +2499,7 @@ def _diag_senescence_state_error(cfg: Any, _monkeypatch: pytest.MonkeyPatch) -> 
 
 
 def _diag_non_null_value_error(cfg: Any, _monkeypatch: pytest.MonkeyPatch) -> None:
-    object.__setattr__(cfg.sites[0].properties.land_cover.paved.sfr, "value", None)
+    object.__setattr__(cfg.sites[0].properties.land_cover.paved.wet_threshold, "value", None)
 
 
 def _diag_simulation_bounds(data: dict[str, Any]) -> None:

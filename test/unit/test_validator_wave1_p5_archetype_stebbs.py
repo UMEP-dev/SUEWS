@@ -307,9 +307,12 @@ def test_document_stebbs_defaults(document, active, key):
     assert key in _one(_run(document)[0], rule).message
     del props["stebbs"]
     results, _ = _run(document)
-    assert BLOCKS not in [r.rule_id for r in results] and REQUIRED not in [
-        r.rule_id for r in results
-    ]
+    assert BLOCKS not in [r.rule_id for r in results]
+    # The block has defaults, but not for what describes the building.
+    if active:
+        assert "rate_ventilation" in _one(results, REQUIRED).message
+    else:
+        assert REQUIRED not in [r.rule_id for r in results]
     props["stebbs"] = None
     assert BLOCKS in [r.rule_id for r in _run(document)[0]]
 
@@ -341,18 +344,15 @@ def test_document_shared_temperature_type(document, bad):
 )
 @pytest.mark.parametrize("side", ["layer", "archetype"])
 @pytest.mark.parametrize("state", ["omitted", "null", "default"])
-def test_same_surface_rule_uses_the_default_of_a_left_out_value(document, facet, prop, field, attr, side, state):
+def test_same_surface_rule_and_a_left_out_value(document, facet, prop, field, attr, side, state):
+    """A value that is left out is passed over, unless the run needs it."""
     key = f"same_{prop}_{facet}"
     document["model"]["physics"]["stebbs"] = {"enabled": True, key: "enabled"}
     props = document["sites"][0]["properties"]
     arch_key = f"{attr}_{facet}_external"
     arch = props["building_archetype"]
     layers = props["vertical_layers"][f"{facet}s"]
-    default = (
-        (0.1 if field == "alb" else 0.95)
-        if side == "layer"
-        else (0.2 if field == "alb" else 0.9)
-    )
+    default = 0.2 if field == "alb" else 0.9
     arch[arch_key] = default
     for layer in layers:
         layer[field] = default
@@ -362,10 +362,18 @@ def test_same_surface_rule_uses_the_default_of_a_left_out_value(document, facet,
     elif state == "null":
         block[name] = None
     findings = RulesRegistry.rules[SURFACES](ValidationContext(document))
-    if state == "null":
-        assert findings[0].code == "field.needed_by_scheme"
+    left_out = state == "omitted" and field == "emis"
+    if side == "archetype" and (state == "null" or left_out):
+        # The emissivity has no default. The check for required inputs names both.
+        assert not findings
+        required = RulesRegistry.rules[REQUIRED](ValidationContext(document))
+        assert any(arch_key in finding.message for finding in required)
     else:
         assert not findings
+    if side == "layer":
+        layers[1][field] = default / 2
+        findings = RulesRegistry.rules[SURFACES](ValidationContext(document))
+        assert "building.same_value_layers_differ" in [f.code for f in findings]
 
 
 @pytest.mark.parametrize("profile", [{}, {"working_day": {}}, None])
@@ -437,8 +445,8 @@ _all_findings = _run
         ("emissivity", "emis", "emissivity", 0.95),
     ],
 )
-def test_empty_layers_take_the_default_surface_values(document, mode, state, facet, prop, field, attr, default):
-    """``{}`` layers and an omitted list take the BuildingLayer defaults."""
+def test_same_surface_rule_needs_layers(document, mode, state, facet, prop, field, attr, default):
+    """Layers without a value leave nothing to compare; without layers it is refused."""
     key = f"same_{prop}_{facet}"
     layers = f"{facet}s"
     document["model"]["physics"]["stebbs"].update(enabled=True, **{key: "enabled"})
@@ -457,7 +465,7 @@ def test_empty_layers_take_the_default_surface_values(document, mode, state, fac
     assert _one(records, SURFACES).status == "completed"
     surface_findings = [r for r in results if r.rule_id == SURFACES]
     model_error = _model_error(document)
-    if state in {"empty_layers", "omitted"}:
+    if state == "empty_layers":
         assert surface_findings == []
         assert not [
             r for r in results if r.status == "ERROR" and layers in (r.parameter or "")
@@ -1003,7 +1011,7 @@ _EXAMPLES = {
         {
             f"{_ST}.depth_ground.value": -999,
             f"{_ST}.temperature_mains_water.value": "10.0",
-            f"{_ST}.thermal_conductivity_ground": REMOVE,
+            f"{_ST}.ratio_latent_sensible": REMOVE,
         },
         REQUIRED,
         None,
@@ -1234,12 +1242,12 @@ _HEAT_OF_A_BUILDING = {
     "share_left_out": (
         {f"{_ARCH}.reflectivity_wall_external": REMOVE},
         _SHARES,
-        ["Facet wall", "0.855"],
+        ["reflectivity_wall_external = 0.2 (left out, so the default)", "0.855"],
     ),
-    "other_share_left_out": (
+    "absorptivity_left_out": (
         {f"{_ARCH}.absorptivity_wall_external": REMOVE},
         _SHARES,
-        ["absorptivity_wall_external = 0.8 (left out, so the default)", "1.145"],
+        None,
     ),
     "profile_left_out": ({**_EMPTY, _METABOLISM: REMOVE}, _PEOPLE, ["working_day.1="]),
     "profile_empty": ({**_EMPTY, _METABOLISM: {}}, _PEOPLE, ["working_day.1="]),
@@ -1337,7 +1345,7 @@ def test_loading_and_the_report_agree_on_the_heat_of_a_building(document, name):
 
 def test_a_refused_sum_points_at_the_share_that_was_left_out(document):
     """The file does not show that field, so the error must."""
-    name = "absorptivity_wall_external"
+    name = "reflectivity_wall_external"
     data = _example(document, {f"{_ARCH}.{name}": REMOVE})
     (error,) = supy.validate_config(data, mode="dev", forcing="off").errors
     assert error.yaml_path == f"sites[0].properties.building_archetype.{name}"

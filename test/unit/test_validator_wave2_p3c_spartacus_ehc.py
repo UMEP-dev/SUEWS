@@ -120,14 +120,14 @@ def test_applies_reports_matches_model(active, rule, field, bad):
 
 
 @pytest.mark.parametrize(
-    "props",
+    ("props", "facets"),
     [
-        {},
-        {"spartacus": {}, "vertical_layers": {}},
-        {"vertical_layers": {"roofs": [{}, {}, {}], "walls": [{}, {}, {}]}},
+        ({}, 0),
+        ({"spartacus": {}, "vertical_layers": {}}, 0),
+        ({"vertical_layers": {"roofs": [{}, {}, {}], "walls": [{}, {}, {}]}}, 6),
     ],
 )
-def test_default_layers_and_empty_blocks(props):
+def test_missing_layers_and_empty_blocks(props, facets):
     data = {
         "model": {"physics": {"net_radiation": 1003, "storage_heat": 5}},
         "sites": [{"name": "test site", "properties": props}],
@@ -135,10 +135,10 @@ def test_default_layers_and_empty_blocks(props):
     for rule in (SP, GEO, DIM):
         assert not _run(rule, data)
     assert checks.LayerSite(0, "test site", props, {}).count == 3
-    # Thermal layers of 7 surfaces, 3 roofs and 3 walls; soil stores of the last two.
+    # Thermal layers of 7 surfaces, the roofs and the walls; soil stores of the last two.
     found = [result.path for result in _run(EHC, data)]
-    assert len(found) == 13 * 3 + 6
-    assert sum("soil_store_capacity" in path for path in found) == 6
+    assert len(found) == (7 + facets) * 3 + facets
+    assert sum("soil_store_capacity" in path for path in found) == facets
 
 
 STORAGE = "model.physics.storage_heat"
@@ -202,9 +202,11 @@ def test_null_block_is_not_defaulted(field, rule):
     "field", ["nlayer", "height", "veg_frac", "roofs", "walls", "building_scale"]
 )
 def test_explicit_null_layer_input(field):
+    """A null list is missing, which ``layer_inputs_present`` reports."""
     site = checks.LayerSite(0, "site", {"vertical_layers": {field: None}}, {})
     found = checks.layer_inputs(site, spartacus=True)
-    assert [f.path for f in found] == [f"properties.vertical_layers.{field}"]
+    paths = [f"properties.vertical_layers.{field}"] if field == "nlayer" else []
+    assert [f.path for f in found] == paths
 
 
 @pytest.mark.parametrize("bad", [None, "NaN", "inf", "TBD"])
@@ -219,7 +221,7 @@ def test_temperature_entries_and_null_lists(active, bad):
     assert not _run(EHC, data)
 
 
-def test_string_coercion_and_default_tree_fraction(active):
+def test_string_coercion_and_tree_fraction(active):
     data = deepcopy(active)
     site = data["sites"][0]
     props = site["properties"]
@@ -231,7 +233,7 @@ def test_string_coercion_and_default_tree_fraction(active):
     site["initial_states"]["paved"]["temperature"] = ["15"] * 5
     for rule in RULES:
         assert not _run(rule, data)
-    props["land_cover"] = {"dectr": {}, "evetr": {"sfr": "0"}}
+    props["land_cover"] = {"dectr": {"sfr": "0.1"}, "evetr": {"sfr": "0"}}
     props["spartacus"]["n_vegetation_region_urban"] = 3
     assert "must be 1 or 2" in _run(SP, data)[0].message
     props["land_cover"]["dectr"]["sfr"] = "0"
@@ -271,6 +273,7 @@ def test_geometry_and_soil_use_numeric_strings_and_model_identity():
         "gridiv": "09",
         "properties": {
             "vertical_layers": {
+                "height": ["0", "10", "20", "30"],
                 "building_frac": ["0.9", "0.1", "0"],
                 "veg_frac": ["0.3", "0", "0"],
             },
@@ -439,8 +442,11 @@ ROOF_T = "sites[0].initial_states.roofs[1].temperature"
         # A value that the model check refuses is left to it.
         ({GRASS_K: "x"}, {(MODEL, GRASS_K)}),
         ({GRASS_T: [1.0, 2.0, "x", 4.0, 5.0]}, {(MODEL, f"{GRASS_T}[2]")}),
-        # It holds back the same value of the other roofs.
-        ({SOIL.format(0): "x", SOIL.format(1): None}, {(MODEL, SOIL.format(0))}),
+        # The same value missing from another roof is still named.
+        (
+            {SOIL.format(0): "x", SOIL.format(1): None},
+            {(MODEL, SOIL.format(0)), (EHC, SOIL.format(1))},
+        ),
         # Without a layer count nothing says how many soil stores a roof needs.
         ({COUNT: "x", SOIL.format(0): None}, {(DIM, COUNT)}),
         # EHC checks a supplied list of a roof that it does not resolve.

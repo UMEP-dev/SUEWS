@@ -121,6 +121,9 @@ def test_canonical_observations_across_storage_schema_bump(tmp_path, schema):
         props = site["properties"]
         for name in SITE_AIR_TEMPERATURE_FIELDS:
             props[name] = props["stebbs"].pop(name)
+        # The degree-day thresholds came with dev23: 0 is no threshold, as before.
+        for surface in ("evetr", "dectr", "grass"):
+            props["land_cover"][surface]["lai"] |= {"gdd_base": 0.0, "sdd_base": 0.0}
     assert yaml.safe_load(output.read_text(encoding="utf-8")) == raw
     assert output_forcing.read_bytes() == forcing.read_bytes()
 

@@ -276,7 +276,11 @@ def _all_close(values: list[float]) -> bool:
 
 def _format_default(instance: object, path: str) -> str:
     """Derive the human-readable table default string from a live profile instance."""
+    if instance is None:
+        return "none"
     if isinstance(instance, profile.DayProfile):
+        if instance.working_day is None and instance.holiday is None:
+            return "none"
         if instance.working_day is None or instance.holiday is None:
             raise ValueError(f"{path}: DayProfile default must not contain None")
         if math.isclose(
@@ -409,7 +413,7 @@ def render_temporal_profiles_table() -> str:
     for path, meta in _PROFILE_FIELD_DOCS.items():
         cls, field_default = introspected[path]
         live_value = _resolve_live_value(site_default, path)
-        if type(live_value) is not cls:
+        if live_value is not None and type(live_value) is not cls:
             raise TypeError(
                 f"{path}: live SiteProperties() value has type {type(live_value).__name__}, "
                 f"expected {cls.__name__}"

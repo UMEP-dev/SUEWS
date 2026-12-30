@@ -72,6 +72,7 @@ from .applicability import (
     thaw_for_source_view,
 )
 from .closest_release import read_as_closest_release
+from .deciding_rules import rules_decide
 from .core.yaml_helpers import (
     _is_stebbs_nested_block,
     _legacy_stebbs_master_value,
@@ -3331,9 +3332,10 @@ def validate(
     Raises
     ------
     ValueError
-        If an option is not one of its accepted values, ``render_document``
-        or ``structural_schema`` is set for a source that is not a file
-        path, or both are set.
+        If an option or the environment variable ``SUEWS_VALIDATOR`` is not
+        one of its accepted values, ``render_document`` or
+        ``structural_schema`` is set for a source that is not a file path, or
+        both are set.
     TypeError
         If *source* is of an unsupported type, or ``structural_schema`` is
         neither a mapping nor a version string.
@@ -3344,6 +3346,7 @@ def validate(
     forcing_norm = _normalise_forcing_arg(options.forcing)
     fixes_norm = _normalise_science_fixes_arg(options.science_fixes)
     accept = _normalise_accept_arg(options.accept, fixes_norm)
+    rules_decide()  # Refuses a setting that is no choice, as for an argument.
     is_path = isinstance(source, (str, Path))
     if not is_path and not isinstance(
         source, (Mapping, SUEWSConfig)
@@ -3610,9 +3613,10 @@ def validate_config(
     Raises
     ------
     ValueError
-        If an option is not one of its accepted values, *accept* is given
-        with another *science_fixes* than ``"suggest"``, or *write_outputs*
-        is set for a source that is not a file path.
+        If an option or the environment variable ``SUEWS_VALIDATOR`` is not
+        one of its accepted values, *accept* is given with another
+        *science_fixes* than ``"suggest"``, or *write_outputs* is set for a
+        source that is not a file path.
     TypeError
         If *source* is of an unsupported type.
     Exception

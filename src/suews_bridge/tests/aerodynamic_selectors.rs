@@ -171,7 +171,7 @@ fn aerodynamic_selectors_asymmetric_valid_alternatives_reach_proper_receivers() 
                 assert_eq!(flat[3], f64::from(exp_mom), "{label}: flat[3]");
                 assert_eq!(flat[2], f64::from(exp_heat), "{label}: flat[2]");
                 assert_eq!(flat[0], f64::from(exp_rsl), "{label}: flat[0]");
-                assert_eq!(flat[17], f64::from(exp_lvl), "{label}: flat[17]");
+                assert_eq!(flat[16], f64::from(exp_lvl), "{label}: flat[16]");
             }
         }
     }

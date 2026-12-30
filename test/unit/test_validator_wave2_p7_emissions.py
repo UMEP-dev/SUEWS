@@ -3,6 +3,7 @@
 import pytest
 
 from supy.data_model import SUEWSConfig
+from supy.data_model.core.profile import HourlyProfile
 from supy.data_model.validation.applicability import decide_rule_applicability
 from supy.data_model.validation.catalogue import RulesRegistry, ValidationContext
 from supy.data_model.validation.rules.emissions import (
@@ -14,6 +15,7 @@ pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")
 
 HOURLY = "hourly_profile_complete"
 HEAT = "anthropogenic_emission_inputs_present"
+INPUTS = "anthropogenic_heat_inputs_present"
 CO2 = "co2_parameters_present"
 BIO = "biogenic_co2_inputs_present"
 ANTHRO = "anthropogenic_emissions"
@@ -77,16 +79,20 @@ def test_hourly_applies_reports_and_quiet(path):
     def context(value, **physics):
         props = _props(path, value)
         props.setdefault("irrigation", {})["daywat"] = {"monday": "1.0"}
+        props.setdefault("land_cover", {}).setdefault("paved", {})["sfr"] = 1.0
         return _context(props, **physics)
 
-    def check(value):
+    def check(value, rule=HOURLY):
         return _findings(
-            HOURLY,
+            rule,
             context(
                 value,
                 snow="enabled",
                 water_use="modelled",
-                emissions={"heat": "L11", "co2": {"anthropogenic": "detailed"}},
+                emissions={
+                    "heat": "L11",
+                    "co2": {"anthropogenic": "detailed", "biogenic": "rectangular"},
+                },
             ),
         )
 
@@ -101,6 +107,11 @@ def test_hourly_applies_reports_and_quiet(path):
         unread = context(raw, emissions="observed", water_use="observed")
         assert not _findings(HOURLY, unread)
         issues = check(raw)
+        if path.startswith(ANTHRO) and raw is None:
+            # These have no default; the rule for missing inputs owns them.
+            assert not issues
+            assert path in {issue.parameter for issue in check(raw, INPUTS)}
+            continue
         if path == "snow.snow_profile_24hr" and not isinstance(raw, dict):
             assert not issues  # snow_block_present owns these two.
             continue
@@ -116,7 +127,8 @@ def test_hourly_omitted_and_live_normalisation():
     unread = {"properties": {**_SITE_SCALARS, **_props(AH, None)}}
     SUEWSConfig(model={"physics": {"emissions": "observed"}}, sites=[unread])
     cfg = SUEWSConfig(sites=[_MINIMAL_SITE])
-    profile = cfg.sites[0].properties.anthropogenic_emissions.heat.ahprof_24hr
+    profile = HourlyProfile()
+    cfg.sites[0].properties.anthropogenic_emissions.heat.ahprof_24hr = profile
     profile.working_day["01"] = profile.working_day.pop("1")
     cfg.validate_hourly_profile_hours()
     assert list(profile.working_day) == [str(i) for i in range(1, 25)]
@@ -166,17 +178,17 @@ def test_not_applicable(rule, method):
 
 def test_hourly_day_night_and_traffic_digits():
     path = f"{ANTHRO}.heat.popprof_24hr"
-    assert (
-        "[1.0, 2.0]"
-        in _findings(HOURLY, _context(_props(path, _days("2.1"))))[0].message
-    )
+    detailed = {"heat": "L11", "co2": {"anthropogenic": "detailed"}}
+    high = _context(_props(path, _days("2.1")), emissions=detailed)
+    assert "[1.0, 2.0]" in _findings(HOURLY, high)[0].message
     assert (
         "plain numbers"
         in _findings(HOURLY, _context(_props(AH, _days(True))))[0].message
     )
     props = _props(TRAFFIC, _days(None))
     assert not _findings(HOURLY, _context(props, emissions={"heat": "J11"}))
-    assert "are null" in _findings(HOURLY, _context(props, emissions={"heat": "L11", "co2": {"anthropogenic": "detailed"}}))[0].message
+    found = _findings(HOURLY, _context(props, emissions=detailed))
+    assert "are null" in found[0].message
 
 
 @pytest.mark.parametrize(
@@ -197,7 +209,22 @@ def test_inactive_nonfinite_profile(path, rule):
     ]
 
 
-@pytest.mark.parametrize("value", [None, "-1", float("nan"), float("inf")])
+def _missing_inputs(context):
+    """Return the values that the rule for missing inputs reports."""
+    return {issue.parameter for issue in _findings(INPUTS, context)}
+
+
+def test_a_null_density_is_a_missing_input():
+    path = f"{ANTHRO}.heat.popdensnighttime"
+    values = {"qf_a": {"working_day": 0.1, "holiday": 0.1}}
+    for value, reported in ((None, True), ("0.5", False)):
+        heat = {**values, "popdensnighttime": value}
+        found = _missing_inputs(_context({ANTHRO: {"heat": heat}}))
+        assert (path in found) is reported
+        assert not _findings(HEAT, _context({ANTHRO: {"heat": heat}}))
+
+
+@pytest.mark.parametrize("value", ["-1", float("nan"), float("inf")])
 def test_heat_applies_reports(value):
     path = f"{ANTHRO}.heat.popdensnighttime"
     assert _findings(HEAT, _context(_props(path, value)))
@@ -212,11 +239,16 @@ def test_heat_applies_reports(value):
 def test_traffic_profile_is_asked_for_with_detailed_emissions_only(profile):
     detailed = {"heat": "J11", "co2": {"anthropogenic": "detailed"}}
     props = _props(TRAFFIC, profile)
-    assert _findings(HOURLY, _context(props, emissions=detailed))
-    site = {"properties": {**_SITE_SCALARS, **props}}
+    rule = INPUTS if profile is None else HOURLY
+    found = _findings(rule, _context(props, emissions=detailed))
+    assert {issue.parameter for issue in found} == {TRAFFIC}
     for unread in ({"heat": "J11"}, "observed"):
-        assert not _findings(HOURLY, _context(props, emissions=unread))
-        SUEWSConfig(model={"physics": {"emissions": unread}}, sites=[site])
+        unread_by = _context(props, emissions=unread)
+        assert not _findings(HOURLY, unread_by)
+        if unread != "observed":
+            assert TRAFFIC not in _missing_inputs(unread_by)
+    site = {"properties": {**_SITE_SCALARS, **props}}
+    SUEWSConfig(model={"physics": {"emissions": "observed"}}, sites=[site])
 
 
 @pytest.mark.parametrize("field", ["profile_traffic_24hr", "profile_human_activity_24hr"])
@@ -247,10 +279,10 @@ def test_scalar_model_parity():
     )
 
 
-@pytest.mark.parametrize("surface", [{}, {"sfr": "0.02"}, {"sfr": {"value": "0.02"}}])
-def test_biogenic_surface_defaults_and_thresholds(surface):
+@pytest.mark.parametrize("surface", [{"sfr": "0.02"}, {"sfr": {"value": "0.02"}}])
+def test_biogenic_values_are_asked_for_where_a_surface_has_an_area(surface):
     ctx = _context(
-        {"land_cover": {"grass": surface, "evetr": {"sfr": 0}}},
+        {"land_cover": {"grass": surface, "evetr": {"sfr": 0}, "dectr": {"sfr": 0.1}}},
         emissions={"heat": "J11", "co2": {"anthropogenic": "qf_linked", "biogenic": "rectangular"}},
         leaf_area_index="observed",
     )
@@ -309,7 +341,8 @@ def test_lai_power_is_read_whatever_the_emissions():
     results = _findings(
         BIO,
         _context(
-            {"land_cover": {"grass": {}, "dectr": None, "evetr": None}}, emissions="observed"
+            {"land_cover": {"grass": {"sfr": 0.3}, "dectr": None, "evetr": None}},
+            emissions="observed",
         ),
     )
     assert {r.parameter.rpartition(".")[2] for r in results} == {
@@ -341,7 +374,7 @@ def test_co2_null_block_is_distinct_from_empty_and_omitted():
     )
 
 
-def test_inactive_snow_over_water_and_default_non_water_surface():
+def test_inactive_snow_over_water_and_active_on_a_non_water_surface():
     props = {
         "snow": {"snow_profile_24hr": None},
         "land_cover": {
@@ -350,7 +383,7 @@ def test_inactive_snow_over_water_and_default_non_water_surface():
         },
     }
     assert not _findings(HOURLY, _context(props, snow="enabled"))
-    props["land_cover"]["paved"] = {}
+    props["land_cover"]["paved"] = {"sfr": "0.1"}
     ctx = _context(props, snow="enabled")
     assert not _findings(HOURLY, ctx)
     assert "snow.snow_profile_24hr" in _findings("snow_block_present", ctx)[0].message

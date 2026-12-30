@@ -164,9 +164,7 @@
       "model": "LAIParams",
       "field_map": {
         "BaseT": "base_temperature",
-        "BaseTe": "base_temperature_senescence",
-        "GDDFull": "gdd_full",
-        "SDDFull": "sdd_full"
+        "BaseTe": "base_temperature_senescence"
       },
       "records": [
         {
@@ -184,9 +182,7 @@
           "reference_id": "90240015",
           "values": {
             "BaseT": 5,
-            "BaseTe": 10,
-            "GDDFull": 300,
-            "SDDFull": -450
+            "BaseTe": 10
           }
         },
         {
@@ -204,9 +200,7 @@
           "reference_id": "90240002",
           "values": {
             "BaseT": 6,
-            "BaseTe": 11,
-            "GDDFull": 300,
-            "SDDFull": -450
+            "BaseTe": 11
           }
         }
       ]
@@ -1341,7 +1335,6 @@
       "sheet": "Water Storage",
       "model": "StorageDrainParams",
       "field_map": {
-        "StorageMin": "store_min",
         "StorageMax": "store_max"
       },
       "records": [
@@ -1355,7 +1348,6 @@
           ],
           "reference_id": "90240054",
           "values": {
-            "StorageMin": 0.48,
             "StorageMax": 0.48
           },
           "models": [
@@ -1373,7 +1365,6 @@
           ],
           "reference_id": "90240054",
           "values": {
-            "StorageMin": 0.25,
             "StorageMax": 0.25
           },
           "models": [
@@ -1391,7 +1382,6 @@
           ],
           "reference_id": "ward2018",
           "values": {
-            "StorageMin": 0.48,
             "StorageMax": 0.48
           },
           "models": [
@@ -1409,7 +1399,6 @@
           ],
           "reference_id": "ward2018",
           "values": {
-            "StorageMin": 0.25,
             "StorageMax": 0.25
           },
           "models": [
@@ -1427,7 +1416,6 @@
           ],
           "reference_id": "ward2018",
           "values": {
-            "StorageMin": 0.8,
             "StorageMax": 0.8
           },
           "models": [
@@ -1445,7 +1433,6 @@
           ],
           "reference_id": "ward2018",
           "values": {
-            "StorageMin": 1.3,
             "StorageMax": 1.3
           },
           "models": [
@@ -1463,7 +1450,6 @@
           ],
           "reference_id": "ward2018",
           "values": {
-            "StorageMin": 0.3,
             "StorageMax": 0.8
           },
           "models": [
@@ -1481,7 +1467,6 @@
           ],
           "reference_id": "ward2018",
           "values": {
-            "StorageMin": 1.9,
             "StorageMax": 1.9
           },
           "models": [
@@ -1499,11 +1484,10 @@
           ],
           "reference_id": "ward2018",
           "values": {
-            "StorageMin": 0.5,
             "StorageMax": 0.5
           },
           "models": [
-            "StorageDrainParams"
+            "WaterStorageParams"
           ],
           "description": "Water"
         }
@@ -2278,7 +2262,6 @@
       "sheet": "Leaf Area Index",
       "model": "LAIParams",
       "field_map": {
-        "LAIEq": "lai_type",
         "LAIMin": "lai_min",
         "LAIMax": "lai_max"
       },
@@ -2293,7 +2276,6 @@
           ],
           "reference_id": "90240054",
           "values": {
-            "LAIEq": 0,
             "LAIMin": 4,
             "LAIMax": 5.1
           },
@@ -2312,7 +2294,6 @@
           ],
           "reference_id": "90240054",
           "values": {
-            "LAIEq": 0,
             "LAIMin": 1,
             "LAIMax": 5.5
           },
@@ -2367,7 +2348,6 @@
           ],
           "reference_id": "90240054",
           "values": {
-            "LAIEq": 0,
             "LAIMin": 1.6,
             "LAIMax": 5.9
           },
@@ -2386,7 +2366,6 @@
           ],
           "reference_id": "90240066",
           "values": {
-            "LAIEq": 1,
             "LAIMin": 1.6,
             "LAIMax": 5.9
           },

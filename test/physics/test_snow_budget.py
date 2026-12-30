@@ -454,10 +454,10 @@ def test_snow_falling_on_a_patchy_pack_does_not_remove_it():
     def patchy_melt(cfg: SUEWSConfig) -> None:
         cfg.model.physics.net_radiation = NetRadiationMethod(13)
         cfg.model.physics.storage_heat = StorageHeatMethod.EHC
+        land_cover = cfg.sites[0].properties.land_cover
         for surface in LAND_COVER_KEYS.values():
-            getattr(
-                cfg.sites[0].properties.land_cover, surface
-            ).snowpack_limit.value = 10.0
+            if surface != "water":
+                getattr(land_cover, surface).snowpack_limit.value = 10.0
 
     run = SnowRun(
         configure=patchy_melt,

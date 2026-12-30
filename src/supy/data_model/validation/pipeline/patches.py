@@ -97,8 +97,8 @@ SOILSTORE_SOURCE = (
 )
 
 LAND_COVER_SOURCE = (
-    "Land-cover fractions must sum to 1.0 for SUEWS runtime consistency; this "
-    f"suggestion only covers rounding drift within {LAND_COVER_SUM_AUTO_FIX_TOL:g}."
+    "Land-cover fractions must sum to 1.0, because the model does not rescale "
+    f"them; this suggestion covers differences up to {LAND_COVER_SUM_AUTO_FIX_TOL:g}."
 )
 
 SURFACE_TYPES: tuple[str, ...] = (
@@ -1037,12 +1037,15 @@ def _site_properties(site):
 def land_cover_drift_patch(
     site_idx: int, fractions, sum_check: LandCoverSumResult
 ) -> ConfigPatch | None:
-    """Return the write that removes a rounding drift in one site's *fractions*.
+    """Return the write that makes one site's *fractions* sum to 1.0.
 
     *fractions* is what ``model_land_cover_fractions`` returns. ``None`` when
-    *sum_check* names no surface that can absorb the drift.
+    *sum_check* offers no correction, or when a fraction is not given: that one
+    may be what the sum lacks.
     """
-    if sum_check.band != "auto_fix" or sum_check.correction is None:
+    if sum_check.correction is None or any(
+        entry.state in {"missing", "null"} for _, entry, _ in fractions
+    ):
         return None
     surface = sum_check.max_surface
     entry, props = next(
@@ -1060,7 +1063,7 @@ def land_cover_drift_patch(
 
 @_guard_science_plan
 def plan_land_cover_fraction_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
-    """Plan auto-correction patches for small floating-point ``sfr`` sum drift."""
+    """Plan the patches that make surface fractions off by up to 1e-4 sum to 1.0."""
     plan = PatchPlan()
 
     for site_idx, site in _indexed_sites(yaml_data):
@@ -1072,8 +1075,7 @@ def plan_land_cover_fraction_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
             continue
         gid = site_gridid(site)
 
-        # Judge the same total the ``land_cover`` rule and the model see,
-        # including default fractions of omitted surfaces.
+        # Judge the same total the ``land_cover`` rule and the model see.
         fractions = model_land_cover_fractions(land_cover) or ()
         if any(entry.state in {"malformed", "placeholder"} for _, entry, _ in fractions):
             continue
@@ -1099,7 +1101,7 @@ def plan_land_cover_fraction_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
                 new_value=f"{patch.new_value:.6f}",
                 reason=(
                     f"Adjust {max_surface}.sfr so that the surface fractions sum "
-                    f"to 1.0, not {sum_check.total:.6f} (rounding drift)"
+                    f"to 1.0, not {sum_check.total:.9g}"
                 ),
                 physics=False,
                 destructive=False,

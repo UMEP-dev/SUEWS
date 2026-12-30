@@ -53,7 +53,6 @@ def _run_paved_threshold_drainage(store_max: float, store_cap: Optional[float]):
     sdp.drain_eq.value = 1
     sdp.drain_coef_1.value = 10.0
     sdp.drain_coef_2.value = 3.0
-    sdp.store_min.value = STORE_LOW_MM
     sdp.store_max.value = store_max
     if store_cap is None:
         data = sdp.model_dump(exclude={"store_cap"})

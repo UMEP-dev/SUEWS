@@ -377,7 +377,7 @@ def test_beside_a_stray_entry_among_the_sites_it_stays_a_warning(
     [
         (COVER, "bldgs", "bldg", "bldgh"),
         (COVER, "evetr", "evergreen", "height_evergreen_tree"),
-        (COVER, "bsoil", "bare_soil", "soil_depth"),
+        (COVER, "bsoil", "bare_soil", "soil_store_capacity"),
         (SITE, "conductance", "conductnce", "g_max"),
     ],
 )

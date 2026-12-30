@@ -16,6 +16,7 @@ from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from functools import cache, wraps
+from itertools import pairwise
 import math
 import numbers
 import os
@@ -81,6 +82,7 @@ from ...data_model.core.profile import (
 )
 from ...data_model.core.state import HDD_ID, validate_sdd_id
 from ...data_model.validation.required_fields import (
+    LAND_COVER_SURFACES,
     NON_WATER_SURFACES,
     WATER_DISTRIBUTION_REQUIRED,
 )
@@ -539,10 +541,9 @@ def _split_profile_fields(building_archetype: dict) -> bool:
     scalar field carries a single temperature and the schedule moves to a new
     `*Profile` sibling. This function keeps the user's hourly values intact by
     relocating them and synthesising a scalar from the earliest working-day
-    bin (falling back to a schema-default if the profile is absent).
+    bin (falling back to a fixed number if the profile gives none).
     An empty mapping, which release 2026.1.28 read as its default profile,
-    is materialised as that profile first and keeps the schema-default
-    scalar.
+    is materialised as that profile first and takes the same fixed number.
 
     Returns True iff at least one profile-shaped field was actually relocated
     into a `*Profile` sibling. Callers use this signal to decide whether the
@@ -587,7 +588,7 @@ def _split_profile_fields(building_archetype: dict) -> bool:
         scalar = default_scalar
         working_day = old.get("working_day")
         # A materialised default profile holds no setpoint the user chose;
-        # the scalar fallback keeps the valid schema default instead of 1/144.
+        # the scalar takes the fixed number instead of 1/144.
         if not materialised and isinstance(working_day, dict) and working_day:
             # Keep the original profile for path-specific validation later.
             try:
@@ -1863,9 +1864,11 @@ def _migrate_2026_6_dev8_to_2026_6_dev9(cfg: dict, *, migration_context=None) ->
         _clear_narp_trans_site_for_candidate(candidate)
         _clear_stebbs_parameters_for_candidate(candidate)
         _clear_anohm_parameters_for_candidate(candidate)
-        # Moved in dev32, after the dev30 drops.
+        # Moved in dev32, after the dev30 drops; removed in dev38 and dev39.
         with capture_upgrade_log():
             _move_site_air_temperatures(candidate)
+            for step in pairwise(_UNUSED_VALUE_VERSIONS):
+                _drop_unused_values(candidate, *step)
         candidate["schema_version"] = CURRENT_SCHEMA_VERSION
         from pydantic import ValidationError
 
@@ -1992,7 +1995,10 @@ def _positive_soil_capacity(surface: dict) -> float | None:
 
 
 def _active_surface_sfr(surface: dict) -> float | None:
-    """Return finite positive surface fraction for *surface*, or None when inactive."""
+    """Return finite positive surface fraction for *surface*, or None when inactive.
+
+    An omitted fraction counts as 1/7, which the model used before 2026.6.dev35.
+    """
     raw_sfr = (
         _unwrap_scalar(surface.get("sfr")) if "sfr" in surface else (1.0 / 7.0)
     )
@@ -2069,7 +2075,8 @@ def validate_active_soil_depth_raw(cfg: dict) -> None:
         site_label = _format_site_label(site_idx, site)
         for surface_name in NON_WATER_SURFACES:
             surface = land_cover.get(surface_name)
-            if not isinstance(surface, dict):
+            # A missing area is asked for by the validator, not judged here.
+            if not isinstance(surface, dict) or "sfr" not in surface:
                 continue
             sfr_value = _active_surface_sfr(surface)
             if sfr_value is None:
@@ -3295,18 +3302,18 @@ def _advise_land_cover_and_dst_policy(cfg: dict) -> dict:
                     fractions[str(surface_name)] = sfr_val
             if fractions:
                 sum_check = check_land_cover_fraction_sum(fractions)
-                if sum_check.band == "error" and sum_check.violation is not None:
+                violation = sum_check.violation
+                # What the sum lacks may be the fraction that is not given.
+                judged = (
+                    len(fractions) == len(LAND_COVER_SURFACES)
+                    or sum_check.total > 1.0
+                    or (violation and not violation.code.startswith("land_cover."))
+                )
+                if judged and violation is not None:
                     _advise(
                         f"[yaml-upgrade] sites[{index}].properties.land_cover: "
-                        f"{sum_check.violation.message}. Schema 2026.6.dev21 rejects "
-                        "land-cover surface fraction sum deviations exceeding 1e-4 "
-                        "in the validator, SUEWSConfig.validate_for_engine(), "
-                        "and SUEWSSimulation.run()."
-                    )
-                elif sum_check.band == "auto_fix" and sum_check.violation is not None:
-                    _advise(
-                        f"[yaml-upgrade] sites[{index}].properties.land_cover: "
-                        f"{sum_check.violation.message}"
+                        f"{violation.message.rstrip('.')}. The validator "
+                        "and the engine refuse these fractions."
                     )
 
         anthro = props.get("anthropogenic_emissions")
@@ -3475,7 +3482,12 @@ def _is_observed_lai_mode(cfg: Mapping) -> bool:
 
 
 def _advise_lai_daily_increment_phenology(cfg: dict) -> dict:
-    """Log a non-mutating advisory for modelled-LAI configs upgraded to dev23."""
+    """State "no threshold" and log an advisory for modelled LAI upgraded to dev23.
+
+    The degree-day thresholds ``gdd_base`` and ``sdd_base`` came with dev23, so an
+    older file cannot give them. Zero says what such a file means: leaf growth and
+    leaf fall wait for no threshold.
+    """
     if _is_observed_lai_mode(cfg):
         return cfg
 
@@ -3494,11 +3506,11 @@ def _advise_lai_daily_increment_phenology(cfg: dict) -> dict:
         if isinstance(land_cover, Mapping):
             for surf in ("evetr", "dectr", "grass"):
                 surf_cfg = land_cover.get(surf)
-                if isinstance(surf_cfg, Mapping) and isinstance(
-                    surf_cfg.get("lai"), Mapping
-                ):
+                lai = surf_cfg.get("lai") if isinstance(surf_cfg, Mapping) else None
+                if isinstance(lai, Mapping):
                     has_lai_cfg = True
-                    break
+                    lai.setdefault("gdd_base", 0.0)
+                    lai.setdefault("sdd_base", 0.0)
 
         has_nonzero_sdd = False
         if isinstance(init_states, Mapping):
@@ -3519,11 +3531,13 @@ def _advise_lai_daily_increment_phenology(cfg: dict) -> dict:
                 f"[yaml-upgrade] {_format_site_label(index, site)}: schema "
                 "2026.6.dev23 computes modelled LAI from daily GDD/SDD "
                 "increments within fixed growth/senescence seasons (DOY 15 / "
-                "196, swapped in the southern hemisphere). Values were left "
-                "unchanged; existing lai_power coefficients (and any non-zero "
+                "196, swapped in the southern hemisphere). Given values were "
+                "left unchanged and gdd_base and sdd_base are written as 0, which "
+                "means no threshold; existing lai_power coefficients (and any non-zero "
                 "initial sdd_id) need retuning for the daily-increment "
-                "formulation, and legacy gdd_full/sdd_full/lai_type fields "
-                "are now ignored (use gdd_base/sdd_base for onset thresholds)."
+                "formulation, and the model ignores the legacy fields "
+                "gdd_full, sdd_full and lai_type (set gdd_base/sdd_base for "
+                "onset thresholds)."
             )
 
     return cfg
@@ -4878,6 +4892,82 @@ for _target in ("2026.6.dev33", CURRENT_SCHEMA_VERSION):
     _HANDLERS["2026.6.dev33", _target] = _HANDLERS[
         CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION
     ]
+
+# dev35 has no default for the values that describe a land cover. Its shape is
+# that of dev34, and nothing is filled in: a file that leaves out a value which
+# its run needs is refused after the conversion, and names it.
+for (_source, _target), _handler in list(_HANDLERS.items()):
+    if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
+        _HANDLERS[_source, "2026.6.dev34"] = _handler
+for _target in ("2026.6.dev34", CURRENT_SCHEMA_VERSION):
+    _HANDLERS["2026.6.dev34", _target] = _HANDLERS[
+        CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION
+    ]
+
+# dev36 has no default for the values that describe the vegetation, and dev37 none
+# for those of buildings, of heat, population and traffic, and of the layers of
+# SPARTACUS. As for dev35, the shape stays and nothing is filled in.
+for _previous in ("2026.6.dev35", "2026.6.dev36"):
+    for (_source, _target), _handler in list(_HANDLERS.items()):
+        if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
+            _HANDLERS[_source, _previous] = _handler
+    for _target in (_previous, CURRENT_SCHEMA_VERSION):
+        _HANDLERS[_previous, _target] = _HANDLERS[
+            CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION
+        ]
+
+
+# Each version after the first dropped values without effect.
+_UNUSED_VALUE_VERSIONS = ("2026.6.dev37", "2026.6.dev38", "2026.6.dev39")
+# The classes that lost one.
+_UNUSED_VALUE_OWNERS = _LAND_COVER | frozenset({
+    "LAIParams",
+    "ModelControl",
+    "SnowOHMCoefficients",
+    "SnowParams",
+    "StorageDrainParams",
+    "WallInitialState",
+    "WaterStorageParams",
+})
+
+
+def _drop_unused_values(cfg: dict, previous: str, version: str) -> None:
+    """Drop the values without effect that *version* retired from a detached document.
+
+    Each log line names the place, because fields of the same name stay on the
+    surfaces that use them.
+    """
+    for cls, where, node in _ledger_containers(cfg, _UNUSED_VALUE_OWNERS):
+        for name, reason in ledger.retired_between(cls, previous, version):
+            _drop_obsolete_field(node, name, f"{where}: {reason}", cls, where)
+
+
+def _with_unused_values_drop_delta(handler, previous, version):
+    @wraps(handler)
+    def migrate(cfg, *, migration_context=None):
+        cfg = apply_migration_handler(
+            handler, _detached(cfg), migration_context=migration_context
+        )
+        _drop_unused_values(cfg, previous, version)
+        return cfg
+
+    return migrate
+
+
+# No file of the version that retired a value ever carried it, so a file already
+# labelled with that version converts as before and the loader refuses it there.
+for _previous, _version in pairwise(_UNUSED_VALUE_VERSIONS):
+    for (_source, _target), _handler in list(_HANDLERS.items()):
+        if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
+            _HANDLERS[_source, _previous] = _handler
+            _HANDLERS[_source, _target] = _with_unused_values_drop_delta(
+                _handler, _previous, _version
+            )
+    _prev_same_version = _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION]
+    _HANDLERS[_previous, _previous] = _prev_same_version
+    _HANDLERS[_previous, CURRENT_SCHEMA_VERSION] = _with_unused_values_drop_delta(
+        _prev_same_version, _previous, _version
+    )
 
 
 def _propagate_2025_10_wallx1_to_roof(cfg: dict) -> dict:

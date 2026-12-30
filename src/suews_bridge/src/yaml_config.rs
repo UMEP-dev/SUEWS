@@ -52,7 +52,8 @@
 //!   (`apply_stebbs_overrides`, `apply_building_archetype_overrides`): each
 //!   YAML key goes through `normalise_field_name` and `set_mapped_value`
 //!   onto the Rust field names. A new field needs no code here, but a key
-//!   that matches no field is **silently ignored**.
+//!   that matches no field is **silently ignored**. A field without a default
+//!   in the data model also goes into `require_stebbs_inputs`.
 //!
 //! Adding a parameter end to end: `dev-ref/RUST_BRIDGE_ADD_PARAMETER.md`.
 
@@ -65,8 +66,8 @@ use crate::field_renames::{normalize_field_names, FIELD_RENAMES};
 use crate::option_codes::{
     emissions_biogenic, emissions_has_co2, emissions_is_packed, emissions_qf_basis,
     emissions_qf_detailed, is_dyohm, BioCo2, EhcSurfaceCoupling, EvapMethod, FaiMethod, LaiMethod,
-    MomentumRoughnessMethod, QfHeat, RslMethod, SnowUse, StebbsMethod, StorageHeatMethod,
-    WaterUseMethod, EMISSIONS_OBSERVED, EMISSIONS_STEBBS,
+    MomentumRoughnessMethod, QfHeat, RcMethod, RslMethod, SetpointMethod, SnowUse, StebbsMethod,
+    StorageHeatMethod, WaterUseMethod, EMISSIONS_OBSERVED, EMISSIONS_STEBBS,
 };
 use crate::run_period::{parse_run_period, RunPeriod};
 use crate::sim::SiteScalars;
@@ -118,9 +119,11 @@ const SURFACE_YAML_ORDER: [(&str, usize); 7] = [
 
 const VEG_SURFACE_YAML_ORDER: [(&str, usize); 3] = [("evetr", 0), ("dectr", 1), ("grass", 2)];
 
-/// Hard-invariant tolerance for the sum of the seven land-cover area fractions,
-/// matching `LAND_COVER_SUM_AUTO_FIX_TOL` in `hard_invariants.py`.
-const LAND_COVER_SUM_AUTO_FIX_TOL: f64 = 1.0e-4;
+/// How far the seven land-cover area fractions may be from a sum of 1.0: room for
+/// computer rounding only, as `LAND_COVER_SUM_PASS_TOL` in `hard_invariants.py`.
+const LAND_COVER_SUM_PASS_TOL: f64 = 1.0e-6;
+/// Keeps the last bit of a sum such as 1.000001 from deciding, as in `hard_invariants.py`.
+const LAND_COVER_SUM_MARGIN: f64 = 1.0e-9;
 
 const OHM_SEASONS: [&str; 4] = ["summer_dry", "summer_wet", "winter_dry", "winter_wet"];
 
@@ -314,8 +317,8 @@ fn given_value(value: &Value) -> Option<&Value> {
 /// `ArchetypeProperties` names reordered at dev12, e.g. `depth_ground` ->
 /// `GroundDepth`), this shows the `FIELD_RENAMES` name, which is a superseded
 /// spelling (`ground_depth`). The Rust tables do not record which of the
-/// names is current, so the read sites for those blocks, when they move to
-/// the required readers (#1991), must name such keys themselves.
+/// names is current, so the read sites for those blocks name such keys
+/// themselves (`BuildingInput`).
 fn yaml_path_display(at: &str, path: &[&str]) -> String {
     let keys = path.iter().map(|key| {
         let mut current = FIELD_RENAMES
@@ -332,6 +335,13 @@ fn yaml_path_display(at: &str, path: &[&str]) -> String {
         .chain(keys)
         .collect::<Vec<_>>()
         .join(".")
+}
+
+/// The YAML path a loader message starts with, as `yaml_path_display` shows
+/// it between backticks. `None` where the message names no field first.
+pub(crate) fn field_named_in(message: &str) -> Option<&str> {
+    let (path, _) = message.strip_prefix('`')?.split_once('`')?;
+    (path.starts_with("sites[") || path.starts_with("model.")).then_some(path)
 }
 
 /// The value at `path` below `root` (`at` is the YAML path of `root`),
@@ -467,6 +477,33 @@ fn require_if_active_numeric(
         },
         Some(_) => Ok(None),
     }
+}
+
+/// Emissivity and albedo given to the kernel for a surface that leaves its own
+/// out because no area-weighted result depends on it (its area is zero, or no
+/// scheme that is on reads it). Only the output columns of that one surface,
+/// such as `QN_Water` and `Ts_Water`, show a number computed from it.
+///
+/// `NARP` works through all seven surfaces and divides by the emissivity before
+/// it multiplies by the area, so the number has to be finite and above zero. It
+/// is no default for a surface that is present: that one is refused.
+const UNUSED_SURFACE_EMISSIVITY: f64 = 0.95;
+const UNUSED_SURFACE_ALBEDO: f64 = 0.1;
+
+/// Read the emissivity of one land-cover surface, which must be given where `used`.
+fn read_surface_emissivity(lc_root: &Value, at: &str, used: bool) -> Result<f64, String> {
+    Ok(require_if_active_numeric(lc_root, &["emis"], at, used)?
+        .unwrap_or(UNUSED_SURFACE_EMISSIVITY))
+}
+
+/// Marks a limit of the albedo, porosity or storage capacity of plants that a
+/// surface without area leaves out. `update_Veg` skips such a surface.
+const PLANT_LIMIT_ABSENT: f64 = -999.0;
+
+/// Read one seasonal limit of a vegetated surface, which must be given where it
+/// has an area.
+fn read_plant_limit(lc_root: &Value, key: &str, at: &str, sfr: f64) -> Result<f64, String> {
+    Ok(require_if_active_numeric(lc_root, &[key], at, sfr > 0.0)?.unwrap_or(PLANT_LIMIT_ABSENT))
 }
 
 /// Read a required surface area fraction (`0.0 <= sfr <= 1.0`).
@@ -1198,8 +1235,9 @@ fn ensure_len_with_default(values: &mut Vec<f64>, len: usize, default_value: f64
 }
 
 /// Marks a value the kernel does not read under the selected options: the
-/// per-layer building fraction when not given outside SPARTACUS and storage
-/// heat method 5, roof and wall emissivity when not given without SPARTACUS,
+/// per-layer building fraction when not given without SPARTACUS (storage heat
+/// method 5 turns it into facet areas that no result depends on), roof and wall
+/// emissivity when not given without SPARTACUS,
 /// and any list entry given as `null` or as a non-finite number that the
 /// kernel does not read. Other missing or short lists still keep their
 /// allocated values. It is "absent", not a substitute: any use would show as
@@ -1307,9 +1345,10 @@ fn set_ohm_coef_for_season(target: &mut crate::ohm_coef_lc::OhmCoefLc, season: &
 ///   needs no value; its coefficients then stay at zero.
 /// - On an active surface `ohm_threshold_summer_winter` is required, and
 ///   `ohm_threshold_wet_dry` on soil-wetness surfaces (`evetr`, `dectr`,
-///   `grass`, `bsoil`; skipped for `paved`, `bldgs`, `water`) only when
-///   `soil_store_capacity > 0.0` (matching `SoilStoreCap(is) > 0.0D0` in
-///   `OHM_coef_surface`).
+///   `grass`, `bsoil`) only when `soil_store_capacity > 0.0` (matching
+///   `SoilStoreCap(is) > 0.0D0` in `OHM_coef_surface`). `paved`, `bldgs` and
+///   `water` have no such input (#3556): their struct member stays at its
+///   default, which the kernel does not read.
 /// - Static `ohm_coef` (all 12 season/coefficient entries) is required on an
 ///   active surface under the same methods (`6` and `7` use
 ///   them until their running means cover a full day and only then overwrite
@@ -1340,9 +1379,7 @@ fn apply_ohm_overrides(
                 | StorageHeatMethod::Stebbs
                 | StorageHeatMethod::DyohmBuilding)
         );
-    let wet_dry_thresh_required = ohm_thresh_required
-        && matches!(surface_name, "evetr" | "dectr" | "grass" | "bsoil")
-        && soil_store_capacity > 0.0;
+    let has_wet_dry_threshold = matches!(surface_name, "evetr" | "dectr" | "grass" | "bsoil");
     let static_coef_required = ohm_thresh_required;
     // STEBBS supplies the building storage heat under method 7 and `OHM`
     // zeroes the building row, so the building's OHM inputs are unread there.
@@ -1355,10 +1392,11 @@ fn apply_ohm_overrides(
     {
         ohm.ohm_threshold_summer_winter = v;
     }
-    if let Some(v) =
-        require_if_active_numeric(lc_root, &["ohm_threshwd"], at, wet_dry_thresh_required)?
-    {
-        ohm.ohm_threshold_wet_dry = v;
+    if has_wet_dry_threshold {
+        let required = ohm_thresh_required && soil_store_capacity > 0.0;
+        if let Some(v) = require_if_active_numeric(lc_root, &["ohm_threshwd"], at, required)? {
+            ohm.ohm_threshold_wet_dry = v;
+        }
     }
 
     validate_optional_mapping(lc_root, &["ohm_coef"], at)?;
@@ -1380,17 +1418,20 @@ fn apply_ohm_overrides(
     Ok(())
 }
 
-/// Read the 14 snow OHM fields (`properties.snow.ohm_threshold_*` and
-/// `properties.snow.ohm_coef.*.*`) into `site.snow.ohm` (#2109).
+/// Read the snow OHM coefficients (`properties.snow.ohm_coef.winter_wet.*`)
+/// into `site.snow.ohm` (#2109).
 ///
 /// `SUEWS_cal_Qs` (`suews_ctrl_driver.f95`) invokes `OHM` when
 /// `StorageHeatMethod` is in `{1, 6, 7, 8}`, and `OHM` (`suews_phys_ohm.f95`) reads
 /// `OHM_coef(nsurf + 1, 3, 1:3)` (`winter_wet` `a1`/`a2`/`a3`) when
-/// `SnowUse == 1`. Those three active coefficients must therefore be finite
+/// `SnowUse == 1`. Those three coefficients must therefore be finite
 /// numbers whenever `snow_ohm_is_read(snow_use, storage_heat_method)` holds
-/// (BR-02). Unused snow OHM keys may be absent, null, or carry non-numeric
+/// (BR-02). Otherwise they may be absent, null, or carry non-numeric
 /// placeholders (BR-03, #2363), while non-finite IEEE inputs (`NaN`/`Inf`)
-/// and malformed structural parent mappings still fail cleanly.
+/// and malformed structural parent mappings still fail cleanly. Snow has no
+/// other sets of coefficients and no thresholds (#3556): `OHM` never selects a
+/// season or a wetness for it, so those struct members stay at their defaults,
+/// which the kernel does not read.
 fn apply_snow_ohm_overrides(
     ohm: &mut crate::ohm_prm::OhmPrm,
     site_root: &Value,
@@ -1398,45 +1439,16 @@ fn apply_snow_ohm_overrides(
     storage_heat_method: i32,
 ) -> Result<(), String> {
     let site_at = site_yaml_at(site_root);
-    let winter_wet_active = snow_ohm_is_read(snow_use, storage_heat_method);
+    let required = snow_ohm_is_read(snow_use, storage_heat_method);
+    let set = ["properties", "snow", "ohm_coef", "winter_wet"];
 
-    validate_optional_mapping(site_root, &["properties", "snow", "ohm_coef"], &site_at)?;
-    for season in OHM_SEASONS {
-        validate_optional_mapping(
-            site_root,
-            &["properties", "snow", "ohm_coef", season],
-            &site_at,
-        )?;
-    }
+    validate_optional_mapping(site_root, &set[..3], &site_at)?;
+    validate_optional_mapping(site_root, &set, &site_at)?;
 
-    if let Some(v) = require_if_active_numeric(
-        site_root,
-        &["properties", "snow", "ohm_threshsw"],
-        &site_at,
-        false,
-    )? {
-        ohm.ohm_threshold_summer_winter = v;
-    }
-    if let Some(v) = require_if_active_numeric(
-        site_root,
-        &["properties", "snow", "ohm_threshwd"],
-        &site_at,
-        false,
-    )? {
-        ohm.ohm_threshold_wet_dry = v;
-    }
-
-    for (coef_index, coef_key) in [(0_usize, "a1"), (1_usize, "a2"), (2_usize, "a3")] {
-        for season in OHM_SEASONS {
-            let required = winter_wet_active && season == "winter_wet";
-            if let Some(v) = require_if_active_numeric(
-                site_root,
-                &["properties", "snow", "ohm_coef", season, coef_key],
-                &site_at,
-                required,
-            )? {
-                set_ohm_coef_for_season(&mut ohm.ohm_coef_lc[coef_index], season, v);
-            }
+    for (coef_lc, coef_key) in ohm.ohm_coef_lc.iter_mut().zip(["a1", "a2", "a3"]) {
+        let path = [set[0], set[1], set[2], set[3], coef_key];
+        if let Some(v) = require_if_active_numeric(site_root, &path, &site_at, required)? {
+            coef_lc.winter_wet = v;
         }
     }
     Ok(())
@@ -1632,14 +1644,14 @@ fn validate_water_surface_has_no_waterdist(lc_root: &Value, at: &str) -> Result<
     Ok(())
 }
 
-/// Reproduce CPython 3.12-3.15 `sum` for validated water fractions.
+/// Reproduce CPython 3.12-3.15 `sum` for validated land-cover or water fractions.
 ///
 /// The owning Python validator converts each value to float and sums in its
-/// canonical destination order. Neumaier compensation preserves that rounding
+/// canonical surface or destination order. Neumaier compensation preserves that rounding
 /// policy; exact summation (`math.fsum`) can change acceptance at the tolerance.
 /// The caller supplies at most seven finite values in [0, 1], so neither
 /// overflow nor general-purpose non-finite summation needs handling here.
-fn sum_water_fractions(values: &[f64]) -> f64 {
+fn sum_fractions(values: &[f64]) -> f64 {
     let mut hi = 0.0_f64;
     let mut lo = 0.0_f64;
     for &value in values {
@@ -1762,7 +1774,7 @@ fn apply_waterdist_overrides(
         }
     }
 
-    let total = sum_water_fractions(&values[..count]);
+    let total = sum_fractions(&values[..count]);
     if active {
         if (total - 1.0).abs() > WATERDIST_SUM_TOL * total.abs().max(1.0) {
             return Err(format!(
@@ -1799,12 +1811,11 @@ fn check_lai_physical_bounds(value: f64, path: &[&str], at: &str) -> Result<(), 
 const LAI_BOUND_ABSENT: f64 = -999.0;
 
 /// What `calculate_lai` reads besides the bounds.
-const LAI_PHENOLOGY_KEYS: [&[&str]; 9] = [
+const LAI_PHENOLOGY_KEYS: [&[&str]; 8] = [
     &["lai", "baset"],
     &["lai", "basete"],
     &["lai", "gdd_base"],
     &["lai", "sdd_base"],
-    &["lai", "laitype"],
     &["lai", "laipower", "growth_lai"],
     &["lai", "laipower", "growth_gdd"],
     &["lai", "laipower", "senescence_lai"],
@@ -1821,21 +1832,20 @@ const LAI_PHENOLOGY_KEYS: [&[&str]; 9] = [
 ///   straight after `observed_lai`, and `SUEWS_cal_DailyState` copies the
 ///   phenology parameters only inside `IF (LAICalcYes /= 0)`, so omission and
 ///   null are accepted there and the Fortran defaults stay unread (#2363, BR-03).
-/// - `gdd_full` and `sdd_full` are carried in the parameter type but read by no
-///   kernel routine, so they are never required (#3363). A value that reaches
-///   this reader still has to be finite.
+/// - `gdd_full` and `sdd_full` of the parameter type are no input (#3556): no
+///   kernel routine reads them, so they stay at their default.
 /// - `lai_min` and `lai_max` are required on a surface that has an area, under
 ///   modelled and observed LAI alike, and `lai_max` must be above zero there
 ///   (#2149, #2083). An explicit `lai_max == 0.0` on `sfr == 0.0` is permitted.
-/// - `lai_power` (all four entries) and integer `lai_type` are only read inside
+/// - `lai_power` (all four entries) is only read inside
 ///   `calculate_lai` when `laimethod != 0`; when they are not read, omission,
 ///   null, and non-numeric scalar placeholders are accepted (leaving defaults;
 ///   #2363), while non-finite IEEE inputs (`NaN`/`Inf`) and malformed structural
 ///   parent mappings still fail cleanly.
 /// - `gdd_base` and `sdd_base` (the degree-day thresholds for the onset of
-///   leaf growth and leaf off) follow the same gate as `lai_power` in resolved
-///   YAML (Python `config_to_engine_yaml` supplies the `0.0` default for older
-///   user YAMLs), and enforce `gdd_base >= 0.0` and `sdd_base <= 0.0` whenever
+///   leaf growth and leaf off) follow the same gate as `lai_power` (for files
+///   and state tables that predate them, the Python converter writes `0.0`, no
+///   threshold), and enforce `gdd_base >= 0.0` and `sdd_base <= 0.0` whenever
 ///   provided (BR-02 / BR-03).
 /// - A surface without area needs none of these values: its leaf area enters no
 ///   flux. With every value given, the kernel evolves a diagnostic LAI for it.
@@ -1860,15 +1870,9 @@ fn apply_lai_overrides(
     {
         lai.base_temperature = v;
     }
-    if let Some(v) = require_if_active_numeric(lc_root, &["lai", "gddfull"], at, false)? {
-        lai.gdd_full = v;
-    }
     if let Some(v) = require_if_active_numeric(lc_root, &["lai", "basete"], at, phenology_required)?
     {
         lai.base_temperature_senescence = v;
-    }
-    if let Some(v) = require_if_active_numeric(lc_root, &["lai", "sddfull"], at, false)? {
-        lai.sdd_full = v;
     }
     let absent = |path: &&[&str]| {
         !matches!(
@@ -1929,9 +1933,6 @@ fn apply_lai_overrides(
         phenology_required,
     )? {
         lai.lai_power[3] = v;
-    }
-    if let Some(v) = require_if_active_i32(lc_root, &["lai", "laitype"], at, phenology_required)? {
-        lai.lai_type = v;
     }
     if let Some(v) =
         require_if_active_numeric(lc_root, &["lai", "gdd_base"], at, phenology_required)?
@@ -2084,6 +2085,12 @@ fn apply_bioco2_overrides(
     Ok(())
 }
 
+/// Read `properties.spartacus`. Under SPARTACUS every value is required but the
+/// two that describe the edges and the density of the vegetation, which the
+/// kernel (`suews_phys_spartacus.f95`) uses only at some sites:
+/// `veg_contact_fraction_const` where trees stand between buildings, and
+/// `veg_fsd_const` where the trees have a second vegetation region. A site
+/// without buildings is a forest column, with a region count of its own.
 fn apply_spartacus_overrides(
     site: &mut SuewsSite,
     root: &Value,
@@ -2091,6 +2098,7 @@ fn apply_spartacus_overrides(
     spartacus_on: bool,
     kdown_split_method: i32,
     use_sw_direct_albedo: bool,
+    sfr_surf: &[f64; NSURF],
 ) -> Result<(), String> {
     let site_at = site_yaml_at(site_root);
     let read_f = |key: &str| -> Result<Option<f64>, String> {
@@ -2187,10 +2195,27 @@ fn apply_spartacus_overrides(
     if let Some(v) = read_f("use_sw_direct_albedo")? {
         site.spartacus.use_sw_direct_albedo = v;
     }
-    if let Some(v) = read_f("veg_contact_fraction_const")? {
+    let buildings = sfr_surf[1] > 0.0;
+    let trees = spartacus_on && sfr_surf[2] + sfr_surf[3] > 0.0;
+    let regions = if buildings {
+        site.spartacus.n_vegetation_region_urban
+    } else {
+        site.spartacus.n_vegetation_region_forest
+    };
+    if let Some(v) = require_if_active_numeric(
+        site_root,
+        &["properties", "spartacus", "veg_contact_fraction_const"],
+        &site_at,
+        trees && buildings,
+    )? {
         site.spartacus.veg_contact_fraction_const = v;
     }
-    if let Some(v) = read_f("veg_fsd_const")? {
+    if let Some(v) = require_if_active_numeric(
+        site_root,
+        &["properties", "spartacus", "veg_fsd_const"],
+        &site_at,
+        trees && regions > 1,
+    )? {
         site.spartacus.veg_fsd_const = v;
     }
     if let Some(v) = read_f("veg_ssa_lw")? {
@@ -2257,17 +2282,22 @@ fn snow_ohm_is_read(snow_use: i32, storage_heat_method: i32) -> bool {
 }
 
 /// Read `properties.vertical_layers`. Where the kernel reads the building
-/// layer geometry (`vertical_layers_are_read`), the cumulative building
-/// fraction per layer is required as a whole list, and the entries the
-/// kernel reads in `height`, `building_frac` and `building_scale` must be
-/// finite; the vegetation lists are checked the same way only under
-/// SPARTACUS (`vegetation_layers_are_read`). A null or non-finite number in
-/// an entry the kernel does not read is carried as absent
-/// (`LAYER_VALUE_ABSENT`). A missing or
-/// short `height`, `building_scale` or vegetation list still leaves the
-/// allocated values in place; requiring those is left to the block-by-block
-/// conversion. Each roof and wall layer's `emis` is required when SPARTACUS
-/// is on.
+/// layer geometry (`vertical_layers_are_read`), the entries it reads in a
+/// given `height`, `building_frac` or `building_scale` must be finite; the
+/// vegetation lists are checked the same way only under SPARTACUS
+/// (`vegetation_layers_are_read`). A null or non-finite number in an entry
+/// the kernel does not read is carried as absent (`LAYER_VALUE_ABSENT`).
+///
+/// Only SPARTACUS needs a list: `height` and `building_frac` at every site,
+/// `building_scale` where there are buildings, `veg_frac` and `veg_scale` where
+/// there are trees. Elsewhere a missing one leaves the allocated values in
+/// place. No result depends on them where `building_frac` agrees with the land
+/// cover; at a site without buildings whose `building_frac` is above zero, which
+/// the validation report warns about, the facet areas and the EHC terms weighted
+/// by them (`dUdt_EHC`, `QBot_EHC`, `QIndoor_EHC`) use the allocated scale. The
+/// roofs and walls are needed under SPARTACUS where there are buildings, each with
+/// its `alb` and `emis`, and also without buildings where EHC runs too and solves
+/// the heat conduction in them.
 fn apply_vertical_layers_overrides(
     site: &mut SuewsSite,
     site_root: &Value,
@@ -2280,9 +2310,20 @@ fn apply_vertical_layers_overrides(
     let nspec = site.spartacus_layer.nspec;
     let layers_read = vertical_layers_are_read(storage_heat_method, spartacus_on);
     let veg_read = vegetation_layers_are_read(spartacus_on);
+    let buildings = site.lc_bldg.sfr > 0.0;
+    let trees = site.lc_evetr.sfr + site.lc_dectr.sfr > 0.0;
 
-    let read_layer_seq = |key: &str, required: usize| -> Result<Option<Vec<f64>>, String> {
+    // `required` is the number of entries the kernel reads of a given list, and
+    // `needed` says whether a result depends on them.
+    let read_layer_seq = |key: &str,
+                          required: usize,
+                          needed: bool|
+     -> Result<Option<Vec<f64>>, String> {
         let path = ["properties", "vertical_layers", key];
+        let given = get_path(site_root, &path).and_then(given_value);
+        if !needed && matches!(given, None | Some(Value::Null)) {
+            return Ok(None);
+        }
         if required > 0 {
             require_sized_numeric_sequence(site_root, &[&path], &site_at, required).map(Some)
         } else {
@@ -2295,7 +2336,7 @@ fn apply_vertical_layers_overrides(
     } else {
         0
     };
-    if let Some(height_values) = read_layer_seq("height", height_req)? {
+    if let Some(height_values) = read_layer_seq("height", height_req, spartacus_on)? {
         if site.spartacus.height.len() == height_values.len() || !site.spartacus.height.is_empty() {
             assign_prefix(
                 site.spartacus.height.as_mut_slice(),
@@ -2306,7 +2347,8 @@ fn apply_vertical_layers_overrides(
 
     let building_frac_at = format!("{site_at}.properties.vertical_layers.building_frac");
     let layer_req = if layers_read && nlayer > 0 { nlayer } else { 0 };
-    if let Some(building_frac) = read_layer_seq("building_frac", layer_req).map_err(|e| {
+    let building_frac_given = read_layer_seq("building_frac", layer_req, spartacus_on);
+    if let Some(building_frac) = building_frac_given.map_err(|e| {
         if layer_req > 0 && e.contains("is missing") {
             format!(
                 "`{building_frac_at}` is missing; it must be a list of nlayer = {nlayer} numbers"
@@ -2322,29 +2364,43 @@ fn apply_vertical_layers_overrides(
     }
 
     let veg_req = if veg_read && nlayer > 0 { nlayer } else { 0 };
-    if let Some(veg_frac) = read_layer_seq("veg_frac", veg_req)? {
+    if let Some(veg_frac) = read_layer_seq("veg_frac", veg_req, veg_read && trees)? {
         assign_prefix(
             site.spartacus_layer.veg_frac.as_mut_slice(),
             veg_frac.as_slice(),
         );
     }
-    if let Some(building_scale) = read_layer_seq("building_scale", layer_req)? {
+    if let Some(building_scale) = read_layer_seq("building_scale", layer_req, spartacus_on && buildings)? {
         assign_prefix(
             site.spartacus_layer.building_scale.as_mut_slice(),
             building_scale.as_slice(),
         );
     }
-    if let Some(veg_scale) = read_layer_seq("veg_scale", veg_req)? {
+    if let Some(veg_scale) = read_layer_seq("veg_scale", veg_req, veg_read && trees)? {
         assign_prefix(
             site.spartacus_layer.veg_scale.as_mut_slice(),
             veg_scale.as_slice(),
         );
     }
-    if let Some(veg_ext) = read_layer_seq("veg_ext", veg_req)? {
+    if let Some(veg_ext) = read_layer_seq("veg_ext", veg_req, veg_read)? {
         assign_prefix(
             site.spartacus_layer.veg_ext.as_mut_slice(),
             veg_ext.as_slice(),
         );
+    }
+
+    // Without buildings no flux of the site depends on the roofs and walls, but
+    // the kernel works through them, so the numbers have to be usable.
+    if spartacus_on && !buildings {
+        let layers = &mut site.spartacus_layer;
+        for (values, unused) in [
+            (&mut layers.alb_roof, UNUSED_SURFACE_ALBEDO),
+            (&mut layers.alb_wall, UNUSED_SURFACE_ALBEDO),
+            (&mut layers.emis_roof, UNUSED_SURFACE_EMISSIVITY),
+            (&mut layers.emis_wall, UNUSED_SURFACE_EMISSIVITY),
+        ] {
+            values.fill(unused);
+        }
     }
 
     // A short or missing roof/wall list is reported as such before naming
@@ -2354,7 +2410,7 @@ fn apply_vertical_layers_overrides(
             let facet_at = format!("{site_at}.properties.vertical_layers.{facet}");
             match read_sequence(site_root, &["properties", "vertical_layers", facet]) {
                 Some(items) => require_list_length(items.len(), nlayer, &facet_at)?,
-                None if nlayer > 0 => {
+                None if nlayer > 0 && (buildings || ehc_is_on(storage_heat_method)) => {
                     return Err(format!(
                         "`{facet_at}` is missing; SPARTACUS (net_radiation > 1000) needs \
                          nlayer = {nlayer} {facet}, each with an emissivity"
@@ -2369,7 +2425,8 @@ fn apply_vertical_layers_overrides(
         for (layer_idx, roof_root) in roofs.iter().enumerate() {
             let roof_at = format!("{site_at}.properties.vertical_layers.roofs[{layer_idx}]");
             let active_facet = spartacus_on && layer_idx < nlayer;
-            let alb = if active_facet {
+            let radiation_needed = active_facet && buildings;
+            let alb = if radiation_needed {
                 require_numeric(roof_root, &["alb"], &roof_at).map(Some)?
             } else {
                 parse_optional_numeric(roof_root, &["alb"], &roof_at)?
@@ -2379,7 +2436,7 @@ fn apply_vertical_layers_overrides(
                     *slot = v;
                 }
             }
-            let emissivity = if active_facet {
+            let emissivity = if radiation_needed {
                 read_finite_numeric(roof_root, &["emis"]).map_err(|reason| {
                     format!(
                         "`{roof_at}.emis` is {reason}; \
@@ -2417,7 +2474,8 @@ fn apply_vertical_layers_overrides(
         for (layer_idx, wall_root) in walls.iter().enumerate() {
             let wall_at = format!("{site_at}.properties.vertical_layers.walls[{layer_idx}]");
             let active_facet = spartacus_on && layer_idx < nlayer;
-            let alb = if active_facet {
+            let radiation_needed = active_facet && buildings;
+            let alb = if radiation_needed {
                 require_numeric(wall_root, &["alb"], &wall_at).map(Some)?
             } else {
                 parse_optional_numeric(wall_root, &["alb"], &wall_at)?
@@ -2427,7 +2485,7 @@ fn apply_vertical_layers_overrides(
                     *slot = v;
                 }
             }
-            let emissivity = if active_facet {
+            let emissivity = if radiation_needed {
                 read_finite_numeric(wall_root, &["emis"]).map_err(|reason| {
                     format!(
                         "`{wall_at}.emis` is {reason}; \
@@ -2795,8 +2853,12 @@ fn apply_snow_overrides(
             &["properties", "land_cover", surface_name],
             &site_at,
         )?;
-        let snowpack_limit_required =
-            snow_active && surface_name != "water" && non_water_sfr[surface_idx] > 0.0;
+        // Water has no limit (#3556): its member stays at the default, which the
+        // kernel does not read.
+        if surface_name == "water" {
+            continue;
+        }
+        let snowpack_limit_required = snow_active && non_water_sfr[surface_idx] > 0.0;
         if let Some(v) = require_if_active_numeric(
             site_root,
             &["properties", "land_cover", surface_name, "snowpacklimit"],
@@ -3036,10 +3098,11 @@ fn apply_irrigation_overrides(
 /// non-numeric scalar placeholders (#2363) while rejecting non-finite IEEE
 /// inputs (`NaN`/`Inf`) and malformed parent mappings with the canonical YAML
 /// path:
-/// - `emis`: active across all 7 surfaces when `net_radiation_method > 0`
+/// - `emis`: active for a surface with `sfr > 0` when `net_radiation_method > 0`
 ///   (`NARP`) or `snow_use != 0` (`NARP` snow branch); `paved.emis` and
 ///   `bldgs.emis` are also read by `BEERS_cal_main`
-///   whenever `bldgs.sfr > 0`.
+///   whenever `bldgs.sfr > 0`, at any `paved.sfr`. Elsewhere an omitted value
+///   becomes `UNUSED_SURFACE_EMISSIVITY`.
 /// - `state_limit`: active only for `water` when `water.sfr > 0`
 ///   (`suews_phys_waterdist.f95`, `suews_phys_snow.f95`); non-water
 ///   `state_limit` values are unread dummies in Fortran.
@@ -3058,8 +3121,9 @@ fn apply_irrigation_overrides(
 /// - `faibldg`, `fai_evergreen_tree`, `fai_deciduous_tree`: active when
 ///   `fai_method == 0` and their own surface has `sfr > 0`.
 /// - `alb_min`, `alb_max` (vegetated) and `porosity_*`, `capacity_*`
-///   (`dectr`): active unconditionally in `update_Veg`
-///   (`suews_phys_dailystate.f95`).
+///   (`dectr`): active when that vegetated surface has `sfr > 0`
+///   (`update_Veg`, `suews_phys_dailystate.f95`). Elsewhere an omitted value
+///   becomes `PLANT_LIMIT_ABSENT`.
 /// - `max_conductance` (vegetated): active when that vegetated surface has
 ///   `sfr > 0` (`SurfaceResistance` cycles on `sfr == 0`).
 fn apply_land_cover_overrides(
@@ -3087,7 +3151,6 @@ fn apply_land_cover_overrides(
             ("grass", grass_sfr),
         ],
     );
-    let emis_paved_bldg = emis_all || bldg_sfr > 0.0;
     let irrfrac_active = config.water_use_method == WaterUseMethod::Modelled.as_i32();
     let fai_provided = config.fai_method == FaiMethod::Observed.as_i32();
     let snow_off = config.snow_use == SnowUse::Disabled.as_i32();
@@ -3101,9 +3164,13 @@ fn apply_land_cover_overrides(
         let lc_root = require_mapping(site_root, &["properties", "land_cover", "paved"], &site_at)?;
         let at = format!("{site_at}.properties.land_cover.paved");
         site.lc_paved.sfr = paved_sfr;
-        if let Some(v) = require_if_active_numeric(lc_root, &["emis"], &at, emis_paved_bldg)? {
-            site.lc_paved.emis = v;
-        }
+        // `BEERS` takes the ground between buildings to be paved, also where
+        // the site has no paved surface.
+        site.lc_paved.emis = read_surface_emissivity(
+            lc_root,
+            &at,
+            (emis_all && paved_sfr > 0.0) || bldg_sfr > 0.0,
+        )?;
         if let Some(v) = require_if_active_numeric(lc_root, &["statelimit"], &at, false)? {
             site.lc_paved.state_limit = v;
         }
@@ -3139,9 +3206,7 @@ fn apply_land_cover_overrides(
         let lc_root = require_mapping(site_root, &["properties", "land_cover", "bldgs"], &site_at)?;
         let at = format!("{site_at}.properties.land_cover.bldgs");
         site.lc_bldg.sfr = bldg_sfr;
-        if let Some(v) = require_if_active_numeric(lc_root, &["emis"], &at, emis_paved_bldg)? {
-            site.lc_bldg.emis = v;
-        }
+        site.lc_bldg.emis = read_surface_emissivity(lc_root, &at, bldg_sfr > 0.0)?;
         if let Some(v) =
             require_if_active_numeric(lc_root, &["faibldg"], &at, fai_provided && bldg_sfr > 0.0)?
         {
@@ -3185,9 +3250,7 @@ fn apply_land_cover_overrides(
         let lc_root = require_mapping(site_root, &["properties", "land_cover", "evetr"], &site_at)?;
         let at = format!("{site_at}.properties.land_cover.evetr");
         site.lc_evetr.sfr = evetr_sfr;
-        if let Some(v) = require_if_active_numeric(lc_root, &["emis"], &at, emis_all)? {
-            site.lc_evetr.emis = v;
-        }
+        site.lc_evetr.emis = read_surface_emissivity(lc_root, &at, emis_all && evetr_sfr > 0.0)?;
         if let Some(v) = require_if_active_numeric(
             lc_root,
             &["faievetree"],
@@ -3199,8 +3262,8 @@ fn apply_land_cover_overrides(
         if let Some(v) = require_if_active_numeric(lc_root, &["evetreeh"], &at, evetr_sfr > 0.0)? {
             site.lc_evetr.height_evergreen_tree = v;
         }
-        site.lc_evetr.alb_min = require_numeric(lc_root, &["alb_min"], &at)?;
-        site.lc_evetr.alb_max = require_numeric(lc_root, &["alb_max"], &at)?;
+        site.lc_evetr.alb_min = read_plant_limit(lc_root, "alb_min", &at, evetr_sfr)?;
+        site.lc_evetr.alb_max = read_plant_limit(lc_root, "alb_max", &at, evetr_sfr)?;
         if let Some(v) = require_if_active_numeric(lc_root, &["statelimit"], &at, false)? {
             site.lc_evetr.state_limit = v;
         }
@@ -3253,9 +3316,7 @@ fn apply_land_cover_overrides(
         let lc_root = require_mapping(site_root, &["properties", "land_cover", "dectr"], &site_at)?;
         let at = format!("{site_at}.properties.land_cover.dectr");
         site.lc_dectr.sfr = dectr_sfr;
-        if let Some(v) = require_if_active_numeric(lc_root, &["emis"], &at, emis_all)? {
-            site.lc_dectr.emis = v;
-        }
+        site.lc_dectr.emis = read_surface_emissivity(lc_root, &at, emis_all && dectr_sfr > 0.0)?;
         if let Some(v) = require_if_active_numeric(
             lc_root,
             &["faidectree"],
@@ -3267,12 +3328,12 @@ fn apply_land_cover_overrides(
         if let Some(v) = require_if_active_numeric(lc_root, &["dectreeh"], &at, dectr_sfr > 0.0)? {
             site.lc_dectr.height_deciduous_tree = v;
         }
-        site.lc_dectr.porosity_min_deciduous = require_numeric(lc_root, &["pormin_dec"], &at)?;
-        site.lc_dectr.porosity_max_deciduous = require_numeric(lc_root, &["pormax_dec"], &at)?;
-        site.lc_dectr.capacity_max_deciduous = require_numeric(lc_root, &["capmax_dec"], &at)?;
-        site.lc_dectr.capacity_min_deciduous = require_numeric(lc_root, &["capmin_dec"], &at)?;
-        site.lc_dectr.alb_min = require_numeric(lc_root, &["alb_min"], &at)?;
-        site.lc_dectr.alb_max = require_numeric(lc_root, &["alb_max"], &at)?;
+        site.lc_dectr.porosity_min_deciduous = read_plant_limit(lc_root, "pormin_dec", &at, dectr_sfr)?;
+        site.lc_dectr.porosity_max_deciduous = read_plant_limit(lc_root, "pormax_dec", &at, dectr_sfr)?;
+        site.lc_dectr.capacity_max_deciduous = read_plant_limit(lc_root, "capmax_dec", &at, dectr_sfr)?;
+        site.lc_dectr.capacity_min_deciduous = read_plant_limit(lc_root, "capmin_dec", &at, dectr_sfr)?;
+        site.lc_dectr.alb_min = read_plant_limit(lc_root, "alb_min", &at, dectr_sfr)?;
+        site.lc_dectr.alb_max = read_plant_limit(lc_root, "alb_max", &at, dectr_sfr)?;
         if let Some(v) = require_if_active_numeric(lc_root, &["statelimit"], &at, false)? {
             site.lc_dectr.state_limit = v;
         }
@@ -3325,11 +3386,9 @@ fn apply_land_cover_overrides(
         let lc_root = require_mapping(site_root, &["properties", "land_cover", "grass"], &site_at)?;
         let at = format!("{site_at}.properties.land_cover.grass");
         site.lc_grass.sfr = grass_sfr;
-        if let Some(v) = require_if_active_numeric(lc_root, &["emis"], &at, emis_all)? {
-            site.lc_grass.emis = v;
-        }
-        site.lc_grass.alb_min = require_numeric(lc_root, &["alb_min"], &at)?;
-        site.lc_grass.alb_max = require_numeric(lc_root, &["alb_max"], &at)?;
+        site.lc_grass.emis = read_surface_emissivity(lc_root, &at, emis_all && grass_sfr > 0.0)?;
+        site.lc_grass.alb_min = read_plant_limit(lc_root, "alb_min", &at, grass_sfr)?;
+        site.lc_grass.alb_max = read_plant_limit(lc_root, "alb_max", &at, grass_sfr)?;
         if let Some(v) = require_if_active_numeric(lc_root, &["statelimit"], &at, false)? {
             site.lc_grass.state_limit = v;
         }
@@ -3382,9 +3441,7 @@ fn apply_land_cover_overrides(
         let lc_root = require_mapping(site_root, &["properties", "land_cover", "bsoil"], &site_at)?;
         let at = format!("{site_at}.properties.land_cover.bsoil");
         site.lc_bsoil.sfr = bsoil_sfr;
-        if let Some(v) = require_if_active_numeric(lc_root, &["emis"], &at, emis_all)? {
-            site.lc_bsoil.emis = v;
-        }
+        site.lc_bsoil.emis = read_surface_emissivity(lc_root, &at, emis_all && bsoil_sfr > 0.0)?;
         if let Some(v) = require_if_active_numeric(lc_root, &["statelimit"], &at, false)? {
             site.lc_bsoil.state_limit = v;
         }
@@ -3420,9 +3477,7 @@ fn apply_land_cover_overrides(
         let lc_root = require_mapping(site_root, &["properties", "land_cover", "water"], &site_at)?;
         let at = format!("{site_at}.properties.land_cover.water");
         site.lc_water.sfr = water_sfr;
-        if let Some(v) = require_if_active_numeric(lc_root, &["emis"], &at, emis_all)? {
-            site.lc_water.emis = v;
-        }
+        site.lc_water.emis = read_surface_emissivity(lc_root, &at, emis_all && water_sfr > 0.0)?;
         if let Some(v) = require_if_active_numeric(lc_root, &["statelimit"], &at, water_sfr > 0.0)?
         {
             site.lc_water.state_limit = v;
@@ -3431,9 +3486,6 @@ fn apply_land_cover_overrides(
             require_if_active_numeric(lc_root, &["wetthresh"], &at, snow_off || water_sfr > 0.0)?
         {
             site.lc_water.wet_threshold = v;
-        }
-        if let Some(v) = require_if_active_numeric(lc_root, &["irrfrac"], &at, false)? {
-            site.lc_water.irrfracwater = v;
         }
         apply_soil_overrides(&mut site.lc_water.soil, lc_root, &at, SoilUse::NONE)?;
         apply_ohm_overrides(
@@ -3520,24 +3572,29 @@ fn apply_conductance_overrides(
 ///   `AnthropogenicEmissions`'s `ge=1` schema where `None` disables DLS);
 ///   supplying only one, a non-integer value, or an out-of-range DOY is rejected
 ///   cleanly.
-/// - `heat.baset_heating` and `heat.baset_cooling` are read unconditionally on
-///   every timestep by `update_DailyState_Day` (for `HDD_id(1)` / `HDD_id(2)`),
-///   so both `working_day` and `holiday` are always required regardless of
-///   `EmissionsMethod`.
-/// - When `EmissionsMethod` is 0 or 7, `AnthropogenicEmissions` is never called,
-///   so all other `heat.*` and `co2.*` fields are inactive. Method 7 supplies
+/// - When `EmissionsMethod` is 0 or 7, `AnthropogenicEmissions` is never called
+///   and `degree_day_activity` turns the degree days off, so the `heat.*` and
+///   `co2.*` fields are inactive. The one exception is `heat.qf0_beu` with
+///   observed heat under storage heat method EHC, whose output shows the share
+///   of buildings in it. Method 7 supplies
 ///   anthropogenic heat flux calculated by STEBBS (`SUEWS_cal_Qs`), and
 ///   `SUEWS_cal_AnthropogenicEmission` returns before reading any of them.
 /// - For legacy modelled emissions (heat digit `sub = emissions_heat(EmissionsMethod)`
 ///   in `1..=6`, read in code through `emissions_qf_basis` and
 ///   `emissions_qf_detailed`):
-///   - `popdensdaytime`, `popdensnighttime`, and `qf0_beu` are required across
-///     all modelled methods (`1..=6`, `11..=46`).
+///   - `baset_heating` is required across all modelled methods (`1..=6`,
+///     `11..=46`), and `baset_cooling` for J11 and L11_UPDATED (`sub` in
+///     `{2, 3, 5, 6}`), whose cooling degree days the kernel accumulates.
+///   - `popdensdaytime` and `popdensnighttime` scale the heat of J11 and the
+///     metabolic heat, so they are required for `sub` in `{2, 5}` and where the
+///     metabolic heat is. `qf0_beu` splits the heat of buildings off and is
+///     required where the split shows: `sub` in `4..=6`, `EmissionsMethod >= 11`
+///     and EHC. Elsewhere only the check behind `ErrorHint(69)` sees them.
 ///   - Heat basis: `qf_a`/`qf_b`/`qf_c` are required for J11 (`sub` in
 ///     `{2, 5}`); `ah_min`/`ah_slope_heating` for L11 and L11_UPDATED (`sub` in
 ///     `{1, 3, 4, 6}`); `ah_slope_cooling` for L11_UPDATED (`sub` in `{3, 6}`).
-///   - Metabolic heat (`MinQFMetab`, `MaxQFMetab`) and the human activity
-///     profile set `QF_metab`. It is part of the QF sum on `sub` in `4..=6`
+///   - Metabolic heat (`MinQFMetab`, `MaxQFMetab`), the human activity profile
+///     and the population profile set `QF_metab`. It is part of the QF sum on `sub` in `4..=6`
 ///     and of the traffic share of CO2 for `EmissionsMethod >= 11`. On `sub` in
 ///     `1..=3` without CO2 it only sets `QF_build`, which only the output of
 ///     storage heat method EHC shows, and the check behind `ErrorHint(69)`.
@@ -3552,10 +3609,11 @@ fn apply_conductance_overrides(
 ///     it (#2363, BR-03).
 ///   - `EnEF_v_Jkm` is copied only under `use_detailed_qf .OR. calc_co2`, so it
 ///     is required for `sub` in `{4, 5, 6}` or `EmissionsMethod >= 11`.
-///   - Hourly profiles: `AnthropogenicEmissions` reads `heat.ahprof_24hr` and
-///     `heat.popprof_24hr` whenever `EmissionsMethod != 0`, so those two require
-///     complete finite `working_day` and `holiday` mappings when active, and
-///     `co2.profile_human_activity_24hr` where metabolic heat is used.
+///   - Hourly profiles: a required one needs complete finite `working_day` and
+///     `holiday` mappings. `heat.ahprof_24hr` scales the heat of every method
+///     except those with `sub` in `4..=6` and no CO2, which replace that heat.
+///     `heat.popprof_24hr` and `co2.profile_human_activity_24hr` are required
+///     where metabolic heat is used.
 ///     `co2.profile_traffic_24hr` (`TraffProf_24hr`) is read only under
 ///     `use_detailed_qf` (`sub` in `{4, 5, 6}`); on `sub` in `{1, 2, 3}` the
 ///     kernel sets `TraffDorNorT = 0` without reading it, so it may be
@@ -3589,8 +3647,13 @@ fn apply_anthro_emis_overrides(
     // Mirrors `calc_co2` and `use_detailed_qf` in `AnthropogenicEmissions`.
     let co2_on = emissions_has_co2(emissions_method);
     let enef_on = detailed_method || co2_on;
+    let ehc_on = ehc_is_on(storage_heat_method);
     // Where `QF_metab` shows in the output.
-    let metabolism_on = enef_on || (anthro_on && ehc_is_on(storage_heat_method));
+    let metabolism_on = enef_on || (anthro_on && ehc_on);
+    let population_on = j11_method || metabolism_on;
+    // EHC also splits observed heat, but not that of STEBBS.
+    let split_on = metabolism_on || (emissions_method == EMISSIONS_OBSERVED && ehc_on);
+    let heat_profile_on = anthro_on && (!detailed_method || co2_on);
 
     // --- top-level DLS pair ---
     let startdls = require_optional_doy_i32(site_root, &[base[0], base[1], "startdls"], &site_at)?;
@@ -3648,7 +3711,7 @@ fn apply_anthro_emis_overrides(
     read_day_profile(
         "heat",
         "qf0_beu",
-        anthro_on,
+        split_on,
         &mut h.qf0_beu_working,
         &mut h.qf0_beu_holiday,
     )?;
@@ -3676,14 +3739,14 @@ fn apply_anthro_emis_overrides(
     read_day_profile(
         "heat",
         "baset_cooling",
-        true,
+        j11_method || l11_updated,
         &mut h.baset_cooling_working,
         &mut h.baset_cooling_holiday,
     )?;
     read_day_profile(
         "heat",
         "baset_heating",
-        true,
+        anthro_on,
         &mut h.baset_heating_working,
         &mut h.baset_heating_holiday,
     )?;
@@ -3711,7 +3774,7 @@ fn apply_anthro_emis_overrides(
     read_day_profile(
         "heat",
         "popdensdaytime",
-        anthro_on,
+        population_on,
         &mut h.popdensdaytime_working,
         &mut h.popdensdaytime_holiday,
     )?;
@@ -3720,7 +3783,7 @@ fn apply_anthro_emis_overrides(
         site_root,
         &[base[0], base[1], "heat", "popdensnighttime"],
         &site_at,
-        anthro_on,
+        population_on,
     )? {
         h.popdensnighttime = v;
     }
@@ -3732,7 +3795,7 @@ fn apply_anthro_emis_overrides(
         &site_at,
         &mut h.ahprof_24hr_working,
         &mut h.ahprof_24hr_holiday,
-        anthro_on,
+        heat_profile_on,
     )?;
     apply_hourly_profile_overrides_with_bounds(
         site_root,
@@ -3740,7 +3803,7 @@ fn apply_anthro_emis_overrides(
         &site_at,
         &mut h.popprof_24hr_working,
         &mut h.popprof_24hr_holiday,
-        anthro_on,
+        metabolism_on,
         Some((1.0, 2.0)),
     )?;
 
@@ -3946,7 +4009,6 @@ fn apply_config_overrides(
         }
     }
     config.flag_test = require_i32(root, &["model", "control", "flag_test"], "")? != 0;
-    config.diag_qs = require_i32(root, &["model", "control", "diag_qs"], "")?;
     config.kdown_split_method = require_option(root, "kdown_split_method", "kdown_split_method")?;
     let ehc_on = ehc_is_on(config.storage_heat_method);
     // These two are checked whenever they are given, read or not.
@@ -4458,6 +4520,256 @@ fn apply_ehc_overrides(
     Ok(())
 }
 
+/// The name in the YAML file of a STEBBS or building value, and the key it has
+/// after `normalize_field_names` and `normalise_field_name`. Error messages
+/// need the first: `yaml_path_display` does not know it for these blocks.
+type BuildingInput = (&'static str, &'static str);
+
+/// Values of `properties.building_archetype` that every run with STEBBS reads.
+const ARCHETYPE_INPUTS: &[BuildingInput] = &[
+    ("occupants", "occupants"),
+    ("archetype_height", "stebbs_height"),
+    ("area_footprint", "footprint_area"),
+    ("area_wall_external", "wall_external_area"),
+    ("ratio_internal_mass_volume", "ratio_internal_volume"),
+    ("area_internal_mass", "internal_mass_area"),
+    ("ratio_window_to_wall", "wwr"),
+    ("density_internal_mass", "internal_mass_density"),
+    ("specific_heat_capacity_internal_mass", "internal_mass_cp"),
+    ("emissivity_roof_external", "roof_external_emissivity"),
+    ("absorptivity_roof_external", "roof_absorbtivity"),
+    ("max_power_heating_system_air", "max_heating_power"),
+    ("volume_hot_water_tank", "water_tank_water_volume"),
+    (
+        "max_power_heating_system_water",
+        "maximum_hot_water_heating_power",
+    ),
+    ("thickness_roof", "roof_thickness"),
+    ("conductivity_roof", "roof_effective_conductivity"),
+    ("density_roof", "roof_density"),
+    ("specific_heat_capacity_roof", "roof_cp"),
+    ("thickness_ground_floor", "floor_thickness"),
+    (
+        "conductivity_ground_floor",
+        "ground_floor_effective_conductivity",
+    ),
+    ("density_ground_floor", "ground_floor_density"),
+    ("specific_heat_capacity_ground_floor", "ground_floor_cp"),
+];
+
+/// Read where the building has walls: `ratio_window_to_wall` is below 1.
+const ARCHETYPE_WALL_INPUTS: &[BuildingInput] = &[
+    ("conductivity_wall", "wall_effective_conductivity"),
+    ("emissivity_wall_external", "wall_external_emissivity"),
+    ("absorptivity_wall_external", "wall_absorbtivity"),
+];
+
+/// Read where the building has walls, and by `calculate_x1` when the split of
+/// the heat capacity is worked out.
+const ARCHETYPE_WALL_BULK_INPUTS: &[BuildingInput] = &[
+    ("thickness_wall", "wall_thickness"),
+    ("density_wall", "wall_density"),
+    ("specific_heat_capacity_wall", "wall_cp"),
+];
+
+/// Read where the building has windows: `ratio_window_to_wall` is above 0.
+const ARCHETYPE_WINDOW_INPUTS: &[BuildingInput] = &[
+    ("emissivity_window_external", "window_external_emissivity"),
+    ("absorptivity_window_external", "window_absorbtivity"),
+    ("transmissivity_window_external", "window_transmissivity"),
+    ("thickness_window", "window_thickness"),
+    ("conductivity_window", "window_effective_conductivity"),
+    ("density_window", "window_density"),
+    ("specific_heat_capacity_window", "window_cp"),
+];
+
+/// Read by `calculate_x1` when the split of the heat capacity is worked out.
+const ARCHETYPE_OUTER_LAYER_INPUTS: &[BuildingInput] = &[
+    ("thickness_wall_outer", "wallext_thickness"),
+    ("conductivity_wall_outer", "wallext_effective_conductivity"),
+    ("density_wall_outer", "wallext_density"),
+    ("specific_heat_capacity_wall_outer", "wallext_cp"),
+    ("thickness_roof_outer", "roofext_thickness"),
+    ("conductivity_roof_outer", "roofext_effective_conductivity"),
+    ("density_roof_outer", "roofext_density"),
+    ("specific_heat_capacity_roof_outer", "roofext_cp"),
+];
+
+/// Values of `properties.stebbs` that every run with STEBBS reads.
+const STEBBS_INPUTS: &[BuildingInput] = &[
+    ("thermal_conductivity_ground", "externalgroundconductivity"),
+    ("max_power_cooling_system_air", "max_cooling_power"),
+    ("rate_ventilation", "ventilation_rate"),
+    ("thickness_hot_water_tank_wall", "watertankwallthickness"),
+    ("surface_area_hot_water_tank", "water_tank_surface_area"),
+    (
+        "setpoint_temperature_heating_water",
+        "hot_water_heating_setpoint_temperature",
+    ),
+    (
+        "emissivity_hot_water_tank_wall",
+        "hotwatertankwallemissivity",
+    ),
+    ("thickness_hot_water_vessel_wall", "dhwvesselwallthickness"),
+    ("volume_hot_water", "dhwwatervolume"),
+    ("surface_area_hot_water", "dhwsurface_area"),
+    ("rate_flow_hot_water", "hot_water_flow_rate"),
+    (
+        "specific_heat_capacity_hot_water_tank_wall",
+        "hotwatertankspecificheatcapacity",
+    ),
+    (
+        "specific_heat_capacity_hot_water_vessel_wall",
+        "dhwvesselspecificheatcapacity",
+    ),
+    ("density_hot_water_tank_wall", "hotwatertankwalldensity"),
+    ("density_hot_water_vessel_wall", "dhwvesseldensity"),
+    (
+        "conductivity_hot_water_tank_wall",
+        "hotwatertankwallconductivity",
+    ),
+    (
+        "conductivity_hot_water_vessel_wall",
+        "dhwvesselwallconductivity",
+    ),
+    (
+        "emissivity_hot_water_vessel_wall",
+        "dhwvesselwallemissivity",
+    ),
+    ("power_density_lighting", "lighting_power_density"),
+];
+
+/// The number of one building value, which must be given and finite.
+fn require_building_input(
+    block: Option<&Value>,
+    at: &str,
+    (name, key): BuildingInput,
+) -> Result<f64, String> {
+    let compact = key.replace('_', "");
+    let entry = block.and_then(Value::as_mapping).and_then(|map| {
+        map.iter()
+            .find(|(given, _)| {
+                given
+                    .as_str()
+                    .is_some_and(|raw| normalise_field_name(raw).replace('_', "") == compact)
+            })
+            .and_then(|(_, value)| given_value(value))
+    });
+    match entry {
+        None => Err(format!(
+            "`{at}.{name}` is missing; the bridge does not fill in a value, give it in the YAML"
+        )),
+        Some(Value::Number(n)) => match n.as_f64() {
+            Some(v) if v.is_finite() => Ok(v),
+            _ => Err(format!(
+                "`{at}.{name}` is non-finite; it must be a finite number"
+            )),
+        },
+        Some(other) => Err(format!(
+            "`{at}.{name}` is {}; it must be a number",
+            yaml_kind(other)
+        )),
+    }
+}
+
+/// Refuse a site that lacks a building value which this run with STEBBS reads.
+///
+/// The conditions are those of `required_when` in the data model
+/// (`ArchetypeProperties` and `StebbsProperties`):
+///
+/// - wall values only with walls, window values only with windows
+///   (`wall_surface_active` and `window_surface_active` in `gen_building`);
+/// - the outer layers, with the bulk of the wall, for
+///   `capacitance: parameterise`;
+/// - a fixed setpoint and an efficiency only for a system with power:
+///   `heating` and `cooling` give 0 without it. `setpoint: scheduled` takes the
+///   profiles;
+/// - the shading values by the mode of `internal_shading`.
+fn require_stebbs_inputs(site_root: &Value, config: &SuewsConfig) -> Result<(), String> {
+    let site_at = site_yaml_at(site_root);
+    let archetype_at = format!("{site_at}.properties.building_archetype");
+    let stebbs_at = format!("{site_at}.properties.stebbs");
+    let archetype_block = get_path(site_root, &["properties", "building_archetype"]);
+    let stebbs_block = get_path(site_root, &["properties", "stebbs"]);
+    let archetype = |name, key| require_building_input(archetype_block, &archetype_at, (name, key));
+    let stebbs = |name, key| require_building_input(stebbs_block, &stebbs_at, (name, key));
+
+    for &(name, key) in ARCHETYPE_INPUTS {
+        archetype(name, key)?;
+    }
+    for &(name, key) in STEBBS_INPUTS {
+        stebbs(name, key)?;
+    }
+
+    let window_ratio = archetype("ratio_window_to_wall", "wwr")?;
+    let parameterised = config.rc_method == RcMethod::Parameterise.as_i32();
+    for (inputs, read) in [
+        (ARCHETYPE_WALL_INPUTS, window_ratio < 1.0),
+        (
+            ARCHETYPE_WALL_BULK_INPUTS,
+            window_ratio < 1.0 || parameterised,
+        ),
+        (ARCHETYPE_WINDOW_INPUTS, window_ratio > 0.0),
+        (ARCHETYPE_OUTER_LAYER_INPUTS, parameterised),
+    ] {
+        if read {
+            for &(name, key) in inputs {
+                archetype(name, key)?;
+            }
+        }
+    }
+
+    let fixed_setpoint = config.setpoint_method != SetpointMethod::Scheduled.as_i32();
+    if archetype("max_power_heating_system_air", "max_heating_power")? > 0.0 {
+        stebbs("efficiency_heating_system_air", "heating_system_efficiency")?;
+        if fixed_setpoint {
+            archetype(
+                "setpoint_temperature_heating_air",
+                "heating_setpoint_temperature",
+            )?;
+        }
+    }
+    if stebbs("max_power_cooling_system_air", "max_cooling_power")? > 0.0 {
+        stebbs("efficiency_cooling_system_air", "cooling_system_cop")?;
+        if fixed_setpoint {
+            archetype(
+                "setpoint_temperature_cooling_air",
+                "cooling_setpoint_temperature",
+            )?;
+        }
+    }
+    if archetype(
+        "max_power_heating_system_water",
+        "maximum_hot_water_heating_power",
+    )? > 0.0
+    {
+        stebbs(
+            "efficiency_heating_system_water",
+            "hot_water_heating_efficiency",
+        )?;
+    }
+
+    // A mode that is left out is 0: no shading.
+    let shading = stebbs_block
+        .and_then(|block| read_normalized_numeric_from_mapping(block, "internal_shading"))
+        .unwrap_or(0.0);
+    if shading > 0.0 {
+        stebbs("reduction_factor_shading", "reduction_factor_shading")?;
+    }
+    if shading == 2.0 {
+        stebbs(
+            "temperature_threshold_shading",
+            "temperature_threshold_shading",
+        )?;
+        stebbs("radiation_threshold_shading", "radiation_threshold_shading")?;
+    }
+    Ok(())
+}
+
+/// Efficiency given to the kernel for a system without power that leaves its own
+/// out. The kernel divides by it, and what it divides is 0.
+const UNUSED_SYSTEM_EFFICIENCY: f64 = 1.0;
+
 /// Apply `properties.building_archetype` parameter and 10-minute profile
 /// overrides to `site.building_archtype` when STEBBS is active
 /// (`STEBBSmethod != 0`).
@@ -4560,6 +4872,13 @@ fn apply_stebbs_overrides(
     };
 
     let mut mapped = stebbs_prm_to_map(&site.stebbs);
+    for system in [
+        "heating_system_efficiency",
+        "cooling_system_cop",
+        "hot_water_heating_efficiency",
+    ] {
+        set_mapped_value(&mut mapped, system, UNUSED_SYSTEM_EFFICIENCY);
+    }
     let mut archetype_mapped = building_archetype_prm_to_map(&site.building_archtype);
 
     for (field_key, field_value) in stebbs_map {
@@ -4657,6 +4976,7 @@ fn apply_site_overrides(
         spartacus_on,
         kdown_split_method,
         use_sw_direct_albedo,
+        sfr_surf,
     )?;
     resize_site_variable_arrays(site, nlayer);
     apply_land_cover_overrides(site, site_root, config, sfr_surf)?;
@@ -4676,6 +4996,9 @@ fn apply_site_overrides(
         config.emissions_method,
         storage_heat_method,
     )?;
+    if stebbs_active {
+        require_stebbs_inputs(site_root, config)?;
+    }
     apply_building_archetype_overrides(site, site_root, stebbs_active)?;
     apply_stebbs_overrides(site, site_root, stebbs_active)?;
     apply_ehc_overrides(
@@ -4693,10 +5016,11 @@ fn apply_site_overrides(
 // (#1991, #2002, #2145).
 //
 // Active-consumer gating (matches Fortran `StoreDrainPrm(6, nsurf)` reads):
-// - `[0]` (`store_min`) and `[4]` (`store_max`): unread in Fortran; optional
-//   when absent/null/non-numeric placeholder (#2363), validated as finite
-//   numbers when numeric (rejecting NaN/Inf). `store_min` retains the legacy
-//   fallback to `state_limit` when still `0.0`.
+// - `[0]`: the former `store_min`, which is no input any more (#3556); it stays
+//   at `0.0`, which Fortran does not read. So do `[1]` to `[3]` (drainage) of water.
+// - `[4]` (`store_max`): unread in Fortran; optional when absent/null/
+//   non-numeric placeholder (#2363), validated as a finite number when numeric
+//   (rejecting NaN/Inf).
 // - `[1]` (`drain_eq`), `[2]` (`drain_coef_1`), `[3]` (`drain_coef_2`), and
 //   `[5]` (`store_cap`): `SUEWS_cal_Water` (`suews_ctrl_driver.f95`) enters the
 //   non-water drainage loop whenever `NonWaterFraction /= 0`, where
@@ -4705,12 +5029,13 @@ fn apply_site_overrides(
 //   `drainage` in `suews_phys_waterdist.f95` deterministically initialising
 //   `drain_is = 0.0D0`). Any explicitly supplied non-null value on a non-water
 //   surface while `(1.0 - water.sfr) != 0.0` (including zero-area non-water
-//   surfaces and `water.sfr` drift within the sum tolerance, e.g. `0.99995`)
+//   surfaces and `water.sfr` drift within the sum tolerance, e.g. `0.9999995`)
 //   is still validated conservatively (`parse_optional_i32` for `drain_eq`,
 //   `parse_optional_numeric` for coefficients and `store_cap`), while omitted
 //   or `null` leaves on zero-area surfaces remain permitted. Non-numeric
-//   placeholders on these four leaves relax only on `water` or exact
-//   `water.sfr == 1.0` (where `NaN`/`Inf` remain rejected).
+//   placeholders on these four leaves relax only at exact `water.sfr == 1.0`
+//   (where `NaN`/`Inf` remain rejected). On `water` itself only `[4]` and `[5]`
+//   are read, and there `store_cap` relaxes in the same way.
 //   - `[1]` (`drain_eq`): required explicit integer selector on every active
 //     non-water surface (`sfr > 0`, `require_i32`) so placeholder-only blocks
 //     cannot silently retain selector 0.
@@ -4749,7 +5074,6 @@ fn apply_drainage_overrides(
         if active
             && !drainage.is_some_and(|block| {
                 [
-                    "store_min",
                     "drain_eq",
                     "drain_coef_1",
                     "drain_coef_2",
@@ -4771,22 +5095,19 @@ fn apply_drainage_overrides(
         validate_optional_mapping(site_root, &sdp_path, &site_at)?;
         // Read storedrainprm from land_cover for this surface.
         // Index i fills Fortran row i+1 of StoreDrainPrm(6, nsurf), in the
-        // same order supy uses (StorageDrainParams.to_df_state):
-        //   [0] store_min, [1] drain_eq, [2] drain_coef_1,
+        // same order supy uses (BaseStorageParams.to_df_state):
+        //   [0] not an input, [1] drain_eq, [2] drain_coef_1,
         //   [3] drain_coef_2, [4] store_max, [5] store_cap
         // The kernel reads row 6 (store_cap) as the current storage
         // capacity: the drainage threshold for drain_eq 1 and the Rutter
         // evaporation capacity. Row 6 is reassigned daily only for deciduous
         // trees.
         if let Some(sdp_root @ Value::Mapping(_)) = drainage {
-            if let Some(v) = require_if_active_numeric(sdp_root, &["store_min"], &sdp_at, false)? {
-                state.phenology_state.store_drain_prm[surface_idx][0] = v;
-            }
             if active {
                 // Python declares an integer selector. Every active non-water
                 // surface must supply an explicit integer `drain_eq` so neither
                 // a fractional input nor a placeholder-only block (e.g.
-                // `{store_min: TBD}`) can silently retain selector 0 and bypass
+                // `{store_max: TBD}`) can silently retain selector 0 and bypass
                 // coefficient checks. Whole floats remain valid.
                 state.phenology_state.store_drain_prm[surface_idx][1] =
                     require_i32(sdp_root, &["drain_eq"], &sdp_at)? as f64;
@@ -4800,17 +5121,23 @@ fn apply_drainage_overrides(
                 if let Some(v) = parse_optional_i32(sdp_root, &["drain_eq"], &sdp_at)? {
                     state.phenology_state.store_drain_prm[surface_idx][1] = v as f64;
                 }
-            } else if let Some(v) =
-                require_if_active_numeric(sdp_root, &["drain_eq"], &sdp_at, false)?
-            {
-                state.phenology_state.store_drain_prm[surface_idx][1] = v;
+            } else if surface_name != "water" {
+                if let Some(v) = require_if_active_numeric(sdp_root, &["drain_eq"], &sdp_at, false)?
+                {
+                    state.phenology_state.store_drain_prm[surface_idx][1] = v;
+                }
             }
             let required = active
                 && matches!(
                     state.phenology_state.store_drain_prm[surface_idx][1],
                     1.0 | 2.0 | 3.0
                 );
-            for (key, slot) in [("drain_coef_1", 2), ("drain_coef_2", 3)] {
+            let coefficients: &[(&str, usize)] = if surface_name == "water" {
+                &[]
+            } else {
+                &[("drain_coef_1", 2), ("drain_coef_2", 3)]
+            };
+            for &(key, slot) in coefficients {
                 let value = if required {
                     Some(require_numeric(sdp_root, &[key], &sdp_at)?)
                 } else if strict_non_water_drainage {
@@ -4847,17 +5174,6 @@ fn apply_drainage_overrides(
         if let Some(v) = store_cap {
             state.phenology_state.store_drain_prm[surface_idx][5] = v;
         }
-        // Fallback: use statelimit for store_min if not yet populated
-        if state.phenology_state.store_drain_prm[surface_idx][0] == 0.0 {
-            if let Some(v) = require_if_active_numeric(
-                site_root,
-                &["properties", "land_cover", surface_name, "statelimit"],
-                &site_at,
-                false,
-            )? {
-                state.phenology_state.store_drain_prm[surface_idx][0] = v;
-            }
-        }
     }
     Ok(())
 }
@@ -4889,6 +5205,7 @@ fn apply_state_overrides(
     storage_heat_method: i32,
     net_radiation_method: i32,
     snow_use: i32,
+    sfr_surf: &[f64; NSURF],
 ) -> Result<(), String> {
     let snow_on = snow_use != SnowUse::Disabled.as_i32();
     let spartacus_on = net_radiation_method > 1000;
@@ -5050,7 +5367,13 @@ fn apply_state_overrides(
             &["properties", "land_cover", surface_name, "alb"],
             &site_at,
         )?;
-        let resolved_alb = init_alb_id.or(init_alb).or(lc_alb).ok_or_else(|| {
+        // No result depends on the albedo of a surface without area, except that
+        // `BEERS` takes the ground between buildings to be paved. Vegetation
+        // with an area must give its albedo as an initial state.
+        let alb_unused = sfr_surf[surface_idx] <= 0.0
+            && !(surface_name == "paved" && sfr_surf[1] > 0.0);
+        let alb_filled = alb_unused.then_some(UNUSED_SURFACE_ALBEDO);
+        let resolved_alb = init_alb_id.or(init_alb).or(lc_alb).or(alb_filled).ok_or_else(|| {
             if matches!(surface_name, "evetr" | "dectr" | "grass") {
                 format!(
                     "`{initial_at}.{surface_name}.alb_id` is missing; the bridge does not fill in a value, give it in the YAML"
@@ -5140,12 +5463,23 @@ fn apply_state_overrides(
         require_numeric(initial_states_root, &["dectr", "porosity_id"], &initial_at)?;
     state.phenology_state.decidcap_id =
         require_numeric(initial_states_root, &["dectr", "decidcap_id"], &initial_at)?;
-    state.phenology_state.alb_dectr_id =
-        require_numeric(initial_states_root, &["dectr", "alb_id"], &initial_at)?;
-    state.phenology_state.alb_evetr_id =
-        require_numeric(initial_states_root, &["evetr", "alb_id"], &initial_at)?;
-    state.phenology_state.alb_grass_id =
-        require_numeric(initial_states_root, &["grass", "alb_id"], &initial_at)?;
+    // `alb` above holds the stand-in of a surface without area.
+    let read_plant_albedo = |surface_name: &str, surface_idx: usize| -> Result<f64, String> {
+        let used = sfr_surf[surface_idx] > 0.0;
+        let given = require_if_active_numeric(
+            initial_states_root,
+            &[surface_name, "alb_id"],
+            &initial_at,
+            used,
+        )?;
+        Ok(given.unwrap_or(state.phenology_state.alb[surface_idx]))
+    };
+    let alb_evetr_id = read_plant_albedo("evetr", 2)?;
+    let alb_dectr_id = read_plant_albedo("dectr", 3)?;
+    let alb_grass_id = read_plant_albedo("grass", 4)?;
+    state.phenology_state.alb_evetr_id = alb_evetr_id;
+    state.phenology_state.alb_dectr_id = alb_dectr_id;
+    state.phenology_state.alb_grass_id = alb_grass_id;
     state.phenology_state.tmin_id =
         require_numeric(initial_states_root, &["tmin_id"], &initial_at)?;
     state.phenology_state.tmax_id =
@@ -5431,10 +5765,12 @@ fn apply_site_scalar_overrides(
         require_mapping(site_root, &["properties", "land_cover", surface_name], &at)?;
         site_scalars.sfr_surf[idx] = require_surface_sfr(site_root, surface_name, &at)?;
     }
-    let sfr_total: f64 = site_scalars.sfr_surf.iter().sum();
-    if !sfr_total.is_finite() || (sfr_total - 1.0).abs() > LAND_COVER_SUM_AUTO_FIX_TOL {
+    let sfr_total = sum_fractions(&site_scalars.sfr_surf);
+    if !sfr_total.is_finite()
+        || (sfr_total - 1.0).abs() > LAND_COVER_SUM_PASS_TOL + LAND_COVER_SUM_MARGIN
+    {
         return Err(format!(
-            "`{at}.properties.land_cover.*.sfr` sum to {sfr_total:.6}, which differs from 1.0 by more than {LAND_COVER_SUM_AUTO_FIX_TOL:.1e}; adjust surface fractions to sum to 1.0"
+            "`{at}.properties.land_cover.*.sfr` sum to {sfr_total:.9}, which differs from 1.0 by more than {LAND_COVER_SUM_PASS_TOL:.1e}; adjust surface fractions to sum to 1.0"
         ));
     }
 
@@ -5753,6 +6089,7 @@ fn read_run_config(root: &mut Value) -> Result<RunConfig, String> {
         config.storage_heat_method,
         config.net_radiation_method,
         config.snow_use,
+        &site_scalars.sfr_surf,
     )?;
 
     let forcing_timestamp_reference = read_forcing_timestamp_reference(root)?;
@@ -6487,6 +6824,175 @@ mod tests {
                 < 1.0e-12
         );
         assert!((run_cfg.state.stebbs_state.mains_water_temperature - 10.0).abs() < 1.0e-12);
+    }
+
+    /// The STEBBS fixture with every choice on that makes the model read more, and
+    /// these building values changed (`None` leaves one out).
+    fn stebbs_with(edits: &[(&str, &str, Option<&str>)]) -> Value {
+        let mut root: Value = serde_yaml::from_str(stebbs_fixture_yaml()).unwrap();
+        let site = first_site_mut(&mut root).unwrap();
+        let shading = [
+            ("stebbs", "internal_shading", Some("2")),
+            ("stebbs", "reduction_factor_shading", Some("0.4")),
+            ("stebbs", "temperature_threshold_shading", Some("24.0")),
+            ("stebbs", "radiation_threshold_shading", Some("200.0")),
+        ];
+        for (block, name, written) in shading.iter().chain(edits) {
+            let Some(Value::Mapping(map)) = get_path_mut(site, &["properties", block]) else {
+                panic!("fixture should define {block}");
+            };
+            map.remove(Value::String((*name).into()));
+            if let Some(text) = written {
+                map.insert(
+                    Value::String((*name).into()),
+                    serde_yaml::from_str(text).unwrap(),
+                );
+            }
+        }
+        root
+    }
+
+    fn set_stebbs_option(root: &mut Value, option: &str, written: &str) {
+        let Some(Value::Mapping(map)) = get_path_mut(root, &["model", "physics", "stebbs"]) else {
+            panic!("fixture should define the STEBBS options");
+        };
+        map.insert(
+            Value::String(option.into()),
+            serde_yaml::from_str(written).unwrap(),
+        );
+    }
+
+    /// Every building value without a default, by block.
+    fn building_inputs() -> Vec<(&'static str, &'static str)> {
+        let archetype = [
+            ARCHETYPE_INPUTS,
+            ARCHETYPE_WALL_INPUTS,
+            ARCHETYPE_WALL_BULK_INPUTS,
+            ARCHETYPE_WINDOW_INPUTS,
+            ARCHETYPE_OUTER_LAYER_INPUTS,
+        ]
+        .concat();
+        let mut inputs: Vec<_> = archetype
+            .iter()
+            .map(|(name, _)| ("building_archetype", *name))
+            .collect();
+        inputs.push(("building_archetype", "setpoint_temperature_heating_air"));
+        inputs.push(("building_archetype", "setpoint_temperature_cooling_air"));
+        inputs.extend(STEBBS_INPUTS.iter().map(|(name, _)| ("stebbs", *name)));
+        for name in [
+            "efficiency_heating_system_air",
+            "efficiency_cooling_system_air",
+            "efficiency_heating_system_water",
+            "reduction_factor_shading",
+            "temperature_threshold_shading",
+            "radiation_threshold_shading",
+        ] {
+            inputs.push(("stebbs", name));
+        }
+        inputs
+    }
+
+    #[test]
+    fn building_values_are_needed_where_stebbs_reads_them() {
+        read_run_config(&mut stebbs_with(&[])).expect("the fixture gives every value");
+        let inputs = building_inputs();
+        assert_eq!(inputs.len(), 70);
+        for &(block, name) in &inputs {
+            for written in [None, Some("null"), Some("{value: null}")] {
+                let err = read_run_config(&mut stebbs_with(&[(block, name, written)]))
+                    .expect_err(&format!("{block}.{name} must be asked for"));
+                assert!(
+                    err.contains(&format!("properties.{block}.{name}`")),
+                    "{block}.{name}: {err}"
+                );
+            }
+        }
+
+        // Without STEBBS the model reads none of them.
+        let all: Vec<_> = inputs.iter().map(|&(b, n)| (b, n, None)).collect();
+        let mut root = stebbs_with(&all);
+        set_stebbs_option(&mut root, "enabled", "{value: false}");
+        read_run_config(&mut root).expect("no building value is needed without STEBBS");
+    }
+
+    #[test]
+    fn building_values_that_stebbs_does_not_read_may_be_left_out() {
+        let without = |tables: &[&[BuildingInput]], ratio| {
+            let mut edits = vec![("building_archetype", "ratio_window_to_wall", Some(ratio))];
+            for (name, _) in tables.concat() {
+                edits.push(("building_archetype", name, None));
+            }
+            stebbs_with(&edits)
+        };
+        let mut no_windows = without(&[ARCHETYPE_WINDOW_INPUTS], "0.0");
+        read_run_config(&mut no_windows).expect("a building without windows");
+
+        let mut no_walls = without(
+            &[
+                ARCHETYPE_WALL_INPUTS,
+                ARCHETYPE_WALL_BULK_INPUTS,
+                ARCHETYPE_OUTER_LAYER_INPUTS,
+            ],
+            "1.0",
+        );
+        set_stebbs_option(&mut no_walls, "capacitance", "default");
+        read_run_config(&mut no_walls).expect("a building without walls");
+
+        // A system without power has no setpoint and no efficiency.
+        let mut no_power = stebbs_with(&[
+            (
+                "building_archetype",
+                "max_power_heating_system_air",
+                Some("0.0"),
+            ),
+            (
+                "building_archetype",
+                "max_power_heating_system_water",
+                Some("0.0"),
+            ),
+            ("stebbs", "max_power_cooling_system_air", Some("0.0")),
+            (
+                "building_archetype",
+                "setpoint_temperature_heating_air",
+                None,
+            ),
+            (
+                "building_archetype",
+                "setpoint_temperature_cooling_air",
+                None,
+            ),
+            ("stebbs", "efficiency_heating_system_air", None),
+            ("stebbs", "efficiency_cooling_system_air", None),
+            ("stebbs", "efficiency_heating_system_water", None),
+        ]);
+        let site = read_run_config(&mut no_power)
+            .expect("a building without systems")
+            .site;
+        // The kernel divides by the efficiencies all the same.
+        assert_eq!(
+            site.stebbs.heating_system_efficiency,
+            UNUSED_SYSTEM_EFFICIENCY
+        );
+        assert_eq!(site.stebbs.cooling_system_cop, UNUSED_SYSTEM_EFFICIENCY);
+        assert_eq!(
+            site.stebbs.hot_water_heating_efficiency,
+            UNUSED_SYSTEM_EFFICIENCY
+        );
+
+        let mut scheduled = stebbs_with(&[
+            (
+                "building_archetype",
+                "setpoint_temperature_heating_air",
+                None,
+            ),
+            (
+                "building_archetype",
+                "setpoint_temperature_cooling_air",
+                None,
+            ),
+        ]);
+        set_stebbs_option(&mut scheduled, "setpoint", "scheduled");
+        read_run_config(&mut scheduled).expect("profiles give the setpoints");
     }
 
     #[test]
@@ -7552,13 +8058,14 @@ mod tests {
 
     #[test]
     fn storage_drain_rows_follow_the_kernel_order() {
-        // supy writes store_min, store_max and store_cap under
+        // supy writes store_max and store_cap under
         // land_cover.<surface>.storage_drain_params; StoreDrainPrm holds
-        // store_min in row 1 and store_max in row 5, and the kernel reads
-        // row 6 as the current storage capacity (store_cap). Index i of
+        // store_max in row 5, and the kernel reads row 6 as the current
+        // storage capacity (store_cap). Row 1 has no input and stays 0, also
+        // where a file still gives the former store_min (#3556). Index i of
         // store_drain_prm reaches Fortran row i+1. Distinct values, none
         // equal to the fixture's 0.48, show each key lands in its own slot.
-        let (store_min, store_max, store_cap) = (0.11, 2.2, 0.77);
+        let (former_store_min, store_max, store_cap) = (0.11, 2.2, 0.77);
         let mut root = stebbs_fixture_root();
         {
             let site = first_site_mut(&mut root).expect("fixture should contain a first site");
@@ -7571,7 +8078,7 @@ mod tests {
                 panic!("paved storage_drain_params should be a mapping");
             };
             for (key, value) in [
-                ("store_min", store_min),
+                ("store_min", former_store_min),
                 ("store_max", store_max),
                 ("store_cap", store_cap),
             ] {
@@ -7584,7 +8091,7 @@ mod tests {
         let run_cfg = load_run_config_from_value(&mut root).expect("run config should parse");
         let paved = run_cfg.state.phenology_state.store_drain_prm[0];
         for (slot, name, expected) in [
-            (0, "store_min", store_min),
+            (0, "nothing", 0.0),
             (4, "store_max", store_max),
             (5, "store_cap", store_cap),
         ] {
@@ -7853,10 +8360,9 @@ mod tests {
         // While `NonWaterFraction /= 0`, explicitly supplied malformed
         // kernel-read drainage leaves (`drain_eq`, `drain_coef_1`,
         // `drain_coef_2`, `store_cap`) on a zero-area non-water surface are
-        // still rejected conservatively, while unread `store_min`/`store_max`
-        // relax placeholders (#2363) and all leaves reject non-finite IEEE inputs.
+        // still rejected conservatively, while the unread `store_max` relaxes
+        // placeholders (#2363) and all leaves reject non-finite IEEE inputs.
         for (slot_idx, field, kernel_read) in [
-            (0, "store_min", false),
             (1, "drain_eq", true),
             (2, "drain_coef_1", true),
             (3, "drain_coef_2", true),
@@ -7897,16 +8403,14 @@ mod tests {
                 let parsed = load_run_config_from_value(&mut placeholder).unwrap_or_else(|e| {
                     panic!("unread drainage field {field} placeholder must not fail (#2363): {e}")
                 });
-                if field != "store_min" {
-                    assert_eq!(
-                        parsed.state.phenology_state.store_drain_prm[2][slot_idx], 0.0,
-                        "placeholder unread {field} should keep default 0.0"
-                    );
-                }
+                assert_eq!(
+                    parsed.state.phenology_state.store_drain_prm[2][slot_idx], 0.0,
+                    "placeholder unread {field} should keep default 0.0"
+                );
             }
 
-            // On `water` (never passed to `drainage`), placeholder strings on
-            // all six leaves are accepted while non-finite values still fail.
+            // `water` is never passed to `drainage`: a placeholder string there is
+            // accepted for the two capacities, and the other three names are not read.
             let mut water_placeholder: Value = serde_yaml::from_str(sample_fixture_yaml()).unwrap();
             let water_site = first_site_mut(&mut water_placeholder).unwrap();
             get_path_mut(
@@ -7924,12 +8428,10 @@ mod tests {
                 load_run_config_from_value(&mut water_placeholder).unwrap_or_else(|e| {
                     panic!("water placeholder {field} must not fail (#2363): {e}")
                 });
-            if field != "store_min" {
-                assert_eq!(
-                    parsed_water.state.phenology_state.store_drain_prm[6][slot_idx], 0.0,
-                    "water placeholder {field} should keep default 0.0"
-                );
-            }
+            assert_eq!(
+                parsed_water.state.phenology_state.store_drain_prm[6][slot_idx], 0.0,
+                "water placeholder {field} should keep default 0.0"
+            );
 
             for bad in [".nan", ".inf"] {
                 let mut root = stebbs_fixture_root();
@@ -8001,8 +8503,8 @@ mod tests {
         }
 
         // Fraction-sum drift regression: all six non-water fractions 0.0 with
-        // `water.sfr = 0.99995` passes the 1e-4 sum check without normalising,
-        // so `NonWaterFraction = 1 - 0.99995 != 0` remains active and malformed
+        // `water.sfr = 0.9999995` passes the 1e-6 sum check without normalising,
+        // so `NonWaterFraction = 1 - 0.9999995 != 0` remains active and malformed
         // supplied selectors/coefficients on zero-area non-water surfaces are
         // still rejected.
         for (block_yaml, expected_field) in [
@@ -8020,7 +8522,7 @@ mod tests {
                     .as_mapping_mut()
                     .unwrap();
                 let sfr = if surface_name == "water" {
-                    "0.99995"
+                    "0.9999995"
                 } else {
                     "0.0"
                 };
@@ -8037,7 +8539,7 @@ mod tests {
             *get_path_mut(site, &["initial_states", "evetr", "state"]).unwrap() =
                 serde_yaml::from_str("{value: 1.0}").unwrap();
             let err = load_run_config_from_value(&mut drift_water).expect_err(&format!(
-                "drifted water.sfr=0.99995 with wet zero-area evetr {block_yaml} must fail"
+                "drifted water.sfr=0.9999995 with wet zero-area evetr {block_yaml} must fail"
             ));
             assert!(
                 err.contains(&format!(
@@ -8070,7 +8572,7 @@ mod tests {
                 &["properties", "land_cover", "evetr", "storage_drain_params"],
             )
             .unwrap() = serde_yaml::from_str(
-                "{store_min: TBD, drain_eq: TBD, drain_coef_1: TBD, drain_coef_2: TBD, store_max: TBD, store_cap: TBD}",
+                "{drain_eq: TBD, drain_coef_1: TBD, drain_coef_2: TBD, store_max: TBD, store_cap: TBD}",
             )
             .unwrap();
             load_run_config_from_value(&mut all_water)
@@ -8082,10 +8584,10 @@ mod tests {
         // than retaining selector 0 and bypassing drainage coefficient checks,
         // while zero-area surfaces and water remain accepted.
         for block_yaml in [
-            "{store_min: TBD}",
-            "{store_min: 0.5}",
-            "{store_min: TBD, drain_eq: null}",
-            "{store_min: TBD, drain_eq: TBD}",
+            "{store_max: TBD}",
+            "{store_max: 0.5}",
+            "{store_max: TBD, drain_eq: null}",
+            "{store_max: TBD, drain_eq: TBD}",
         ] {
             let mut active_root: Value = serde_yaml::from_str(sample_fixture_yaml()).unwrap();
             let site = first_site_mut(&mut active_root).unwrap();
@@ -8122,7 +8624,7 @@ mod tests {
             }
             lc.insert(
                 Value::String("storage_drain_params".into()),
-                serde_yaml::from_str("{store_min: TBD}").unwrap(),
+                serde_yaml::from_str("{store_max: TBD}").unwrap(),
             );
             if inactive_surface == "evetr" {
                 rebalance_sfr(site, "paved");
@@ -8130,28 +8632,6 @@ mod tests {
             load_run_config_from_value(&mut inactive_root).unwrap_or_else(|e| {
                 panic!("inactive {inactive_surface} placeholder-only drainage block must succeed: {e}")
             });
-        }
-
-        // Fallback: omitting store_min falls back to state_limit.
-        {
-            let mut root = stebbs_fixture_root();
-            let site = first_site_mut(&mut root).unwrap();
-            let paved = get_path_mut(site, &["properties", "land_cover", "paved"])
-                .unwrap()
-                .as_mapping_mut()
-                .unwrap();
-            paved.insert(
-                Value::String("state_limit".into()),
-                serde_yaml::from_str("12.5").unwrap(),
-            );
-            paved
-                .get_mut(Value::String("storage_drain_params".into()))
-                .unwrap()
-                .as_mapping_mut()
-                .unwrap()
-                .remove(Value::String("store_min".into()));
-            let cfg = load_run_config_from_value(&mut root).unwrap();
-            assert!((cfg.state.phenology_state.store_drain_prm[0][0] - 12.5).abs() < 1.0e-12);
         }
     }
 
@@ -9013,19 +9493,192 @@ mod tests {
     }
 
     #[test]
-    fn building_frac_is_required_under_storage_heat_method_5() {
-        let err = fixture_with_options(3, 5, |site| {
-            remove_key(
-                get_path_mut(site, &["properties", "vertical_layers"]).unwrap(),
-                "building_frac",
-            )
+    fn layer_lists_are_not_needed_under_lumped_ehc() {
+        // Storage heat method 5 without SPARTACUS turns the layer geometry into
+        // facet areas that no result depends on.
+        for key in [
+            "height",
+            "building_frac",
+            "building_scale",
+            "veg_frac",
+            "veg_scale",
+            "roofs",
+            "walls",
+        ] {
+            let path = format!("properties.vertical_layers.{key}");
+            for value in ["null", "{value: null}"] {
+                fixture_with_options(3, 5, |site| set_site_path(site, &path, value))
+                    .unwrap_or_else(|e| panic!("{key} = {value}: {e}"));
+            }
+            fixture_with_options(3, 5, |site| {
+                remove_key(
+                    get_path_mut(site, &["properties", "vertical_layers"]).unwrap(),
+                    key,
+                )
+            })
+            .unwrap_or_else(|e| panic!("{key} left out: {e}"));
+        }
+    }
+
+    /// Give the land-cover fractions of `sfr`, and take away the values at `paths`:
+    /// left out (`None`) or written as the given YAML.
+    fn spartacus_fixture_without(
+        storage_heat: i32,
+        sfr: &[(&str, f64)],
+        paths: &[&str],
+        written: Option<&str>,
+    ) -> Result<RunConfig, String> {
+        fixture_with_options(1003, storage_heat, |site| {
+            for (surface, fraction) in sfr {
+                let path = format!("properties.land_cover.{surface}.sfr");
+                set_site_path(site, &path, &format!("{{value: {fraction}}}"));
+            }
+            for path in paths {
+                match written {
+                    Some(value) => set_site_path(site, path, value),
+                    None => remove_site_path(site, path),
+                }
+            }
         })
-        .expect_err("EHC reads the building fraction");
-        assert!(
-            err.contains("`sites[gridiv=1].properties.vertical_layers.building_frac` is missing"),
-            "{err}"
-        );
-        assert!(err.contains("nlayer = 3"), "{err}");
+    }
+
+    /// Remove the key at the dotted `path` (list indices as numbers) below a site.
+    fn remove_site_path(site: &mut Value, path: &str) {
+        let (block, key) = path.rsplit_once('.').unwrap();
+        let mut target = site;
+        for step in block.split('.') {
+            target = match step.parse::<usize>() {
+                Ok(index) => &mut target.as_sequence_mut().unwrap()[index],
+                Err(_) => target.get_mut(step).unwrap(),
+            };
+        }
+        remove_key(target, key);
+    }
+
+    const NO_BUILDINGS: [(&str, f64); 7] = [
+        ("paved", 0.4),
+        ("bldgs", 0.0),
+        ("evetr", 0.1),
+        ("dectr", 0.1),
+        ("grass", 0.2),
+        ("bsoil", 0.1),
+        ("water", 0.1),
+    ];
+    const NO_TREES: [(&str, f64); 7] = [
+        ("paved", 0.2),
+        ("bldgs", 0.4),
+        ("evetr", 0.0),
+        ("dectr", 0.0),
+        ("grass", 0.2),
+        ("bsoil", 0.1),
+        ("water", 0.1),
+    ];
+    const BOTH: [(&str, f64); 7] = [
+        ("paved", 0.1),
+        ("bldgs", 0.4),
+        ("evetr", 0.1),
+        ("dectr", 0.1),
+        ("grass", 0.1),
+        ("bsoil", 0.1),
+        ("water", 0.1),
+    ];
+
+    #[test]
+    fn spartacus_asks_for_a_layer_value_only_where_it_reads_it() {
+        // (path, asked at a site without buildings, asked at a site without trees)
+        let cases = [
+            ("vertical_layers.height", true, true),
+            ("vertical_layers.building_frac", true, true),
+            ("vertical_layers.building_scale", false, true),
+            ("vertical_layers.veg_frac", true, false),
+            ("vertical_layers.veg_scale", true, false),
+            ("vertical_layers.roofs", false, true),
+            ("vertical_layers.walls", false, true),
+            ("vertical_layers.roofs.1.alb", false, true),
+            ("vertical_layers.roofs.1.emis", false, true),
+            ("vertical_layers.walls.1.alb", false, true),
+            ("vertical_layers.walls.1.emis", false, true),
+            ("spartacus.veg_contact_fraction_const", false, false),
+        ];
+        for (field, without_buildings, without_trees) in cases {
+            let path = format!("properties.{field}");
+            let named = field.replace(".1.", "[1].");
+            for written in [None, Some("null"), Some("{value: null}")] {
+                for (site, sfr, asked) in [
+                    ("both", &BOTH, true),
+                    ("no buildings", &NO_BUILDINGS, without_buildings),
+                    ("no trees", &NO_TREES, without_trees),
+                ] {
+                    let case = format!("{field} {written:?} {site}");
+                    let read = spartacus_fixture_without(1, sfr, &[&path], written);
+                    if asked {
+                        let err = read.expect_err(&case);
+                        assert!(err.contains(&named), "{case}: {err}");
+                    } else {
+                        read.unwrap_or_else(|e| panic!("{case}: {e}"));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn roofs_and_walls_are_needed_under_ehc_without_buildings() {
+        for facet in ["roofs", "walls"] {
+            let path = format!("properties.vertical_layers.{facet}");
+            let err = spartacus_fixture_without(5, &NO_BUILDINGS, &[&path], None)
+                .expect_err("EHC solves the conduction in each layer");
+            assert!(err.contains(&format!("{facet}` is missing")), "{err}");
+        }
+    }
+
+    #[test]
+    fn unused_roofs_and_walls_carry_usable_numbers() {
+        let paths = [
+            "properties.vertical_layers.roofs.0.alb",
+            "properties.vertical_layers.roofs.0.emis",
+            "properties.vertical_layers.walls.2.alb",
+            "properties.vertical_layers.walls.2.emis",
+        ];
+        let run_cfg = spartacus_fixture_without(5, &NO_BUILDINGS, &paths, None).unwrap();
+        let layers = &run_cfg.site.spartacus_layer;
+        assert_eq!(layers.alb_roof[0], UNUSED_SURFACE_ALBEDO);
+        assert_eq!(layers.emis_roof[0], UNUSED_SURFACE_EMISSIVITY);
+        assert_eq!(layers.alb_wall[2], UNUSED_SURFACE_ALBEDO);
+        assert_eq!(layers.emis_wall[2], UNUSED_SURFACE_EMISSIVITY);
+    }
+
+    #[test]
+    fn veg_fsd_const_is_needed_for_two_vegetation_regions() {
+        // A site without buildings is a forest column with a count of its own.
+        for (sfr, urban, forest, asked) in [
+            (&BOTH, 2, 1, true),
+            (&BOTH, 1, 2, false),
+            (&NO_BUILDINGS, 1, 2, true),
+            (&NO_BUILDINGS, 2, 1, false),
+            (&NO_TREES, 2, 2, false),
+        ] {
+            let read = fixture_with_options(1003, 1, |site| {
+                for (surface, fraction) in sfr.iter() {
+                    let path = format!("properties.land_cover.{surface}.sfr");
+                    set_site_path(site, &path, &fraction.to_string());
+                }
+                for (key, value) in [
+                    ("n_vegetation_region_urban", urban.to_string()),
+                    ("n_vegetation_region_forest", forest.to_string()),
+                    ("veg_fsd_const", "null".to_string()),
+                ] {
+                    set_site_path(site, &format!("properties.spartacus.{key}"), &value);
+                }
+            });
+            let case = format!("urban {urban}, forest {forest}, {sfr:?}");
+            if asked {
+                let err = read.expect_err(&case);
+                assert!(err.contains("spartacus.veg_fsd_const"), "{case}: {err}");
+            } else {
+                read.unwrap_or_else(|e| panic!("{case}: {e}"));
+            }
+        }
     }
 
     #[test]
@@ -9530,14 +10183,15 @@ mod tests {
 
     #[test]
     fn irrigated_fraction_is_asked_for_where_the_kernel_irrigates() {
-        let surfaces = ["paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water"];
+        // Water has no such input (#3556).
+        let surfaces = ["paved", "bldgs", "evetr", "dectr", "grass", "bsoil"];
         let load = |water_use: &str, area: f64, surface: &str, fraction: &str| {
             let mut root: Value =
                 serde_yaml::from_str(sample_fixture_yaml()).expect("fixture should parse");
             root["model"]["physics"]["water_use"] = Value::from(water_use);
             let site = first_site_mut(&mut root).expect("fixture has site");
             let land_cover = get_path_mut(site, &["properties", "land_cover"]).unwrap();
-            for name in surfaces {
+            for name in surfaces.into_iter().chain(["water"]) {
                 land_cover[name]["sfr"] = Value::from(0.0);
             }
             let rest = if surface == "paved" { "bsoil" } else { "paved" };
@@ -9567,19 +10221,6 @@ mod tests {
                 assert!(err.contains("irrigation_fraction"), "{case}: {err}");
             }
         }
-    }
-
-    #[test]
-    fn growing_season_totals_are_never_asked_for() {
-        let mut root: Value =
-            serde_yaml::from_str(sample_fixture_yaml()).expect("fixture should parse");
-        let site = first_site_mut(&mut root).expect("fixture has site");
-        for surface in ["evetr", "dectr", "grass"] {
-            let lai = get_path_mut(site, &["properties", "land_cover", surface, "lai"]).unwrap();
-            remove_key(lai, "gdd_full");
-            remove_key(lai, "sdd_full");
-        }
-        load_run_config_from_value(&mut root).expect("the kernel reads neither");
     }
 
     #[test]
@@ -9815,7 +10456,7 @@ mod tests {
     }
 
     #[test]
-    fn stebbs_qf_omits_legacy_anthro_inputs_but_keeps_daily_base_temperatures() {
+    fn stebbs_qf_needs_none_of_the_anthropogenic_heat_inputs() {
         let mut root: Value = serde_yaml::from_str(stebbs_fixture_yaml()).unwrap();
         *get_path_mut(&mut root, &["model", "physics", "emissions"]).unwrap() =
             serde_yaml::from_str("{value: 7}").unwrap();
@@ -9824,8 +10465,7 @@ mod tests {
             &["properties", "anthropogenic_emissions"],
         )
         .unwrap();
-        let heat = ae["heat"].as_mapping_mut().unwrap();
-        heat.retain(|key, _| matches!(key.as_str(), Some("baset_heating" | "baset_cooling")));
+        remove_key(ae, "heat");
         remove_key(ae, "co2");
         remove_key(ae, "startdls");
         remove_key(ae, "enddls");
@@ -9834,19 +10474,6 @@ mod tests {
         );
         assert_eq!(cfg.config.emissions_method, 7);
         assert_eq!(cfg.config.to_flat()[1], 7.0);
-
-        for base_temperature in ["baset_heating", "baset_cooling"] {
-            let mut missing = root.clone();
-            let heat = get_path_mut(
-                first_site_mut(&mut missing).unwrap(),
-                &["properties", "anthropogenic_emissions", "heat"],
-            )
-            .unwrap();
-            remove_key(heat, base_temperature);
-            let err = read_run_config(&mut missing)
-                .expect_err("DailyState still needs heating/cooling base temperatures");
-            assert!(err.contains(base_temperature), "{err}");
-        }
     }
 
     #[test]
@@ -10629,6 +11256,8 @@ mod tests {
                     "height_evergreen_tree",
                     "fai_evergreen_tree",
                     "max_conductance",
+                    "alb_min",
+                    "alb_max",
                 ],
             ),
             (
@@ -10640,6 +11269,12 @@ mod tests {
                     "height_deciduous_tree",
                     "fai_deciduous_tree",
                     "max_conductance",
+                    "alb_min",
+                    "alb_max",
+                    "porosity_min_deciduous",
+                    "porosity_max_deciduous",
+                    "capacity_max_deciduous",
+                    "capacity_min_deciduous",
                 ],
             ),
             (
@@ -10649,10 +11284,12 @@ mod tests {
                     "state_limit",
                     "irrigation_fraction",
                     "max_conductance",
+                    "alb_min",
+                    "alb_max",
                 ],
             ),
             ("bsoil", vec!["emis", "state_limit", "irrigation_fraction"]),
-            ("water", vec!["emis", "state_limit", "irrigation_fraction"]),
+            ("water", vec!["emis", "state_limit"]),
         ] {
             let map = get_path_mut(
                 first_site_mut(&mut inactive).unwrap(),
@@ -10665,8 +11302,10 @@ mod tests {
                 map.remove(Value::String(key.to_string()));
             }
         }
-        read_run_config(&mut inactive.clone())
+        let parsed = read_run_config(&mut inactive.clone())
             .expect("inactive land-cover fields should be omissible");
+        assert_eq!(parsed.site.lc_dectr.porosity_min_deciduous, PLANT_LIMIT_ABSENT);
+        assert_eq!(parsed.site.lc_grass.alb_max, PLANT_LIMIT_ABSENT);
 
         // Inactive placeholder non-numeric value is ignored (#2363), while
         // non-finite IEEE input still fails with the canonical path.
@@ -10706,6 +11345,101 @@ mod tests {
         );
     }
 
+    /// The sample site with these area fractions, NARP on, and `field` left out
+    /// of `surface`.
+    fn sample_without(shares: &[(&str, f64)], surface: &str, field: &str) -> Value {
+        let mut root: Value = serde_yaml::from_str(sample_fixture_yaml()).unwrap();
+        let site = first_site_mut(&mut root).unwrap();
+        for name in ["paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water"] {
+            let share = shares.iter().find(|(given, _)| *given == name);
+            *get_path_mut(site, &["properties", "land_cover", name, "sfr"]).unwrap() =
+                Value::from(share.map_or(0.0, |(_, share)| *share));
+        }
+        // The initial states may carry the albedo too, and come first.
+        let states = get_path_mut(site, &["initial_states", surface]).unwrap();
+        if let (Some(states), "alb") = (states.as_mapping_mut(), field) {
+            states.remove(Value::String("alb".into()));
+            states.remove(Value::String("alb_id".into()));
+        }
+        remove_key(
+            get_path_mut(site, &["properties", "land_cover", surface]).unwrap(),
+            field,
+        );
+        root
+    }
+
+    #[test]
+    fn radiation_properties_are_needed_where_the_run_depends_on_them() {
+        // A surface with an area needs both, and nothing is filled in.
+        for surface in ["paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water"] {
+            for field in ["emis", "alb"] {
+                if field == "alb" && matches!(surface, "evetr" | "dectr" | "grass") {
+                    continue; // an initial state of vegetation
+                }
+                let mut root = sample_without(&[(surface, 1.0)], surface, field);
+                let err = read_run_config(&mut root)
+                    .expect_err(&format!("{surface}.{field} must be asked for"));
+                assert!(err.contains(surface) && err.contains(field), "{surface}.{field}: {err}");
+            }
+        }
+
+        // `BEERS` takes the ground between buildings to be paved.
+        for field in ["emis", "alb"] {
+            let mut root = sample_without(&[("bldgs", 0.4), ("grass", 0.6)], "paved", field);
+            let err = read_run_config(&mut root)
+                .expect_err(&format!("paved.{field} must be asked for beside buildings"));
+            assert!(err.contains("paved") && err.contains(field), "paved.{field}: {err}");
+        }
+    }
+
+    #[test]
+    fn a_surface_nothing_depends_on_gets_a_finite_stand_in() {
+        // NARP divides by the emissivity before it multiplies by the area.
+        for surface in ["bldgs", "bsoil", "water"] {
+            let mut root = sample_without(&[("paved", 0.5), ("grass", 0.5)], surface, "emis");
+            let site = read_run_config(&mut root)
+                .unwrap_or_else(|err| panic!("{surface}: {err}"))
+                .site;
+            let emis = match surface {
+                "bldgs" => site.lc_bldg.emis,
+                "bsoil" => site.lc_bsoil.emis,
+                _ => site.lc_water.emis,
+            };
+            assert_eq!(emis, UNUSED_SURFACE_EMISSIVITY, "{surface}");
+
+            let mut root = sample_without(&[("paved", 0.5), ("grass", 0.5)], surface, "alb");
+            let state = read_run_config(&mut root)
+                .unwrap_or_else(|err| panic!("{surface}: {err}"))
+                .state;
+            let index = ["bldgs", "bsoil", "water"].iter().position(|name| *name == surface);
+            let alb = state.phenology_state.alb[[1, 5, 6][index.unwrap()]];
+            assert_eq!(alb, UNUSED_SURFACE_ALBEDO, "{surface}");
+        }
+    }
+
+    #[test]
+    fn plants_without_area_need_no_initial_albedo() {
+        for (index, surface) in [(2, "evetr"), (3, "dectr"), (4, "grass")] {
+            let bare = &[("paved", 0.5), ("bsoil", 0.5)];
+            let mut root = sample_without(bare, surface, "alb_min");
+            let site = first_site_mut(&mut root).unwrap();
+            remove_key(get_path_mut(site, &["initial_states", surface]).unwrap(), "alb_id");
+            let state = read_run_config(&mut root)
+                .unwrap_or_else(|err| panic!("{surface}: {err}"))
+                .state
+                .phenology_state;
+            let id = [state.alb_evetr_id, state.alb_dectr_id, state.alb_grass_id][index - 2];
+            assert_eq!(id, UNUSED_SURFACE_ALBEDO, "{surface}");
+            assert_eq!(state.alb[index], UNUSED_SURFACE_ALBEDO, "{surface}");
+
+            let mut root = sample_without(&[("paved", 0.5), (surface, 0.5)], "bsoil", "alb");
+            let site = first_site_mut(&mut root).unwrap();
+            remove_key(get_path_mut(site, &["initial_states", surface]).unwrap(), "alb_id");
+            let err = read_run_config(&mut root).expect_err(surface);
+            assert!(err.contains(&format!("initial_states.{surface}.alb_id")), "{err}");
+        }
+    }
+
     #[test]
     fn config_dims_and_state_overrides_enforce_required_and_option_gated_inputs() {
         // Active config switches and dimensions (stebbs fixture: SPARTACUS + STEBBS active).
@@ -10721,7 +11455,6 @@ mod tests {
             (&["model", "control", "tstep"][..], "model.control.tstep"),
             (&["model", "control", "diagnose"][..], "model.control.diagnose"),
             (&["model", "control", "flag_test"][..], "model.control.flag_test"),
-            (&["model", "control", "diag_qs"][..], "model.control.diag_qs"),
         ] {
             let mut missing = base.clone();
             let (parent, leaf) = path.split_at(path.len() - 1);
@@ -11403,7 +12136,7 @@ mod tests {
             );
         }
 
-        // SnowUse == 1 permits omitting snowpack_limit on water and on sfr == 0 surfaces
+        // SnowUse == 1 permits omitting snowpack_limit on sfr == 0 surfaces
         // (and depth limits when paved/bldgs sfr == 0), while rejecting missing/null sfr.
         {
             let mut root = with_snow_on();
@@ -11423,7 +12156,7 @@ mod tests {
                 get_path_mut(site, &["properties", "snow"]).unwrap(),
                 "snow_depth_limit_building",
             );
-            for surface in ["paved", "bldgs", "evetr", "water"] {
+            for surface in ["paved", "bldgs", "evetr"] {
                 remove_key(
                     get_path_mut(site, &["properties", "land_cover", surface]).unwrap(),
                     "snowpack_limit",
@@ -11431,7 +12164,7 @@ mod tests {
             }
             let mut veg_only_missing_prof = root.clone();
             read_run_config(&mut root)
-                .expect("snow_use=1 allows omitting water and sfr=0 snow limits");
+                .expect("snow_use=1 allows omitting sfr=0 snow limits");
 
             // Even with paved.sfr=bldgs.sfr=0, SnowCalc still evaluates SnowProf_24hr(it, iu)
             // on active vegetated/bsoil surfaces, so snow_profile_24hr remains required.
@@ -11465,10 +12198,6 @@ mod tests {
             }
             *get_path_mut(site_w, &["properties", "land_cover", "water", "sfr"]).unwrap() =
                 serde_yaml::from_str("{value: 1.0}").unwrap();
-            remove_key(
-                get_path_mut(site_w, &["properties", "land_cover", "water"]).unwrap(),
-                "snowpack_limit",
-            );
             let snow_w = get_path_mut(site_w, &["properties", "snow"]).unwrap();
             remove_key(snow_w, "snow_depth_limit_paved");
             remove_key(snow_w, "snow_depth_limit_building");
@@ -11628,8 +12357,8 @@ mod tests {
             );
         }
 
-        // EmissionsMethod == 0: baset_heating and baset_cooling remain required (DailyState),
-        // while all other heat and co2 scalars may be omitted; malformed inactive values fail.
+        // EmissionsMethod == 0: every heat and co2 value may be omitted, except the share
+        // of buildings with EHC, whose output shows it; malformed inactive values fail.
         {
             let mut root = with_emissions(0);
             let site = first_site_mut(&mut root).expect("fixture has site");
@@ -11647,6 +12376,8 @@ mod tests {
                 "popdensnighttime",
                 "ahprof_24hr",
                 "popprof_24hr",
+                "baset_heating",
+                "baset_cooling",
             ] {
                 remove_key(heat, key);
             }
@@ -11670,27 +12401,21 @@ mod tests {
                 remove_key(co2, key);
             }
             read_run_config(&mut root.clone())
-                .expect("emissions=0 allows omitting heat/co2 scalars and hourly profiles other than baset_*");
+                .expect("emissions=0 allows omitting every heat and co2 value");
 
-            remove_key(
-                get_path_mut(
-                    first_site_mut(&mut root).unwrap(),
-                    &[
-                        "properties",
-                        "anthropogenic_emissions",
-                        "heat",
-                        "baset_heating",
-                    ],
-                )
-                .unwrap(),
-                "holiday",
-            );
-            let err = read_run_config(&mut root)
-                .expect_err("emissions=0 must still require baset_heating for DailyState");
+            let site_root = first_site_mut(&mut root).unwrap().clone();
+            let site_at = site_yaml_at(&site_root);
+            let err = apply_anthro_emis_overrides(
+                &mut suews_site_default_from_fortran().unwrap(),
+                &site_root,
+                EMISSIONS_OBSERVED,
+                StorageHeatMethod::Ehc.as_i32(),
+            )
+            .expect_err("EHC splits the heat of buildings off observed heat");
             assert!(
-                err.contains(
-                    "`sites[gridiv=1].properties.anthropogenic_emissions.heat.baset_heating.holiday`"
-                ),
+                err.contains(&format!(
+                    "`{site_at}.properties.anthropogenic_emissions.heat.qf0_beu.working_day`"
+                )),
                 "{err}"
             );
 
@@ -11721,6 +12446,50 @@ mod tests {
                 "heat.qf_a.working_day",
             ),
             (2, "heat", "popdensnighttime", None, "heat.popdensnighttime"),
+            (
+                12,
+                "heat",
+                "popdensdaytime",
+                Some("holiday"),
+                "heat.popdensdaytime.holiday",
+            ),
+            (4, "heat", "popdensnighttime", None, "heat.popdensnighttime"),
+            (
+                1,
+                "heat",
+                "baset_heating",
+                Some("holiday"),
+                "heat.baset_heating.holiday",
+            ),
+            (
+                2,
+                "heat",
+                "baset_cooling",
+                Some("working_day"),
+                "heat.baset_cooling.working_day",
+            ),
+            (
+                3,
+                "heat",
+                "baset_cooling",
+                Some("holiday"),
+                "heat.baset_cooling.holiday",
+            ),
+            (
+                11,
+                "heat",
+                "qf0_beu",
+                Some("holiday"),
+                "heat.qf0_beu.holiday",
+            ),
+            (
+                5,
+                "heat",
+                "qf0_beu",
+                Some("working_day"),
+                "heat.qf0_beu.working_day",
+            ),
+            (14, "heat", "ahprof_24hr", None, "heat.ahprof_24hr"),
             (1, "heat", "ah_min", Some("holiday"), "heat.ah_min.holiday"),
             (
                 1,
@@ -11837,7 +12606,7 @@ mod tests {
             ),
             (2, "heat", "ahprof_24hr", None, "heat.ahprof_24hr"),
             (
-                2,
+                12,
                 "heat",
                 "popprof_24hr",
                 Some("working_day"),
@@ -12158,6 +12927,49 @@ mod tests {
                 .expect("emissions=2 does not require L11 slopes or detailed traffic fields");
         }
 
+        // What a method does not use may be omitted: the cooling base temperature with
+        // L11, the population density without J11, CO2, detail and EHC, the share of
+        // buildings and the population profile without the last three, and the heat
+        // profile with detail and no CO2.
+        for (code, unused) in [
+            (
+                1,
+                &[
+                    "baset_cooling",
+                    "popdensdaytime",
+                    "popdensnighttime",
+                    "popprof_24hr",
+                    "qf0_beu",
+                ][..],
+            ),
+            (2, &["popprof_24hr", "qf0_beu"][..]),
+            (
+                3,
+                &[
+                    "popdensdaytime",
+                    "popdensnighttime",
+                    "popprof_24hr",
+                    "qf0_beu",
+                ][..],
+            ),
+            (4, &["ahprof_24hr", "baset_cooling"][..]),
+            (5, &["ahprof_24hr"][..]),
+            (6, &["ahprof_24hr"][..]),
+            (11, &["baset_cooling"][..]),
+        ] {
+            let mut root = with_emissions(code);
+            let heat = get_path_mut(
+                first_site_mut(&mut root).unwrap(),
+                &["properties", "anthropogenic_emissions", "heat"],
+            )
+            .unwrap();
+            for key in unused {
+                remove_key(heat, key);
+            }
+            read_run_config(&mut root)
+                .unwrap_or_else(|err| panic!("em={code} must run without {unused:?}: {err}"));
+        }
+
         // L11 (emissions=1) does not read qf_a/b/c, ah_slope_cooling, or detailed traffic
         // fields; detailed J11 (emissions=5) does not read L11 ah_*; CO2 method 12 does not
         // read detailed traffic_rate / type_traffic_rate.
@@ -12231,7 +13043,7 @@ mod tests {
     fn ohm_overrides_enforce_option_gated_requirements() {
         // Under StorageHeatMethod = 1 (OHM), active surfaces require static OHM
         // fields; active soil-wetness surfaces also require ohm_threshold_wet_dry,
-        // while paved/bldgs/water allow ohm_threshold_wet_dry to be omitted/null.
+        // which paved/bldgs/water do not have.
         for (surface, key, canonical) in [
             (
                 "paved",
@@ -12283,44 +13095,20 @@ mod tests {
             );
         }
 
-        // Paved/bldgs/water do not read ohm_threshold_wet_dry in OHM_coef_surface,
-        // so omitting it succeeds; malformed non-null still fails cleanly.
+        // Paved/bldgs/water have no ohm_threshold_wet_dry (#3556): a value that a
+        // file still gives there does not reach the kernel.
         {
             let mut root: Value =
                 serde_yaml::from_str(sample_fixture_yaml()).expect("fixture should parse");
             let site = first_site_mut(&mut root).expect("fixture has site");
             for surface in ["paved", "bldgs", "water"] {
-                let lc = get_path_mut(site, &["properties", "land_cover", surface]).unwrap();
-                remove_key(lc, "ohm_threshold_wet_dry");
+                get_path_mut(site, &["properties", "land_cover", surface]).unwrap()
+                    ["ohm_threshold_wet_dry"] = Value::from(0.77);
             }
-            read_run_config(&mut root).expect("paved/bldgs/water may omit ohm_threshold_wet_dry");
-
-            let mut placeholder_root: Value =
-                serde_yaml::from_str(sample_fixture_yaml()).expect("fixture should parse");
-            let site = first_site_mut(&mut placeholder_root).expect("fixture has site");
-            *get_path_mut(
-                site,
-                &["properties", "land_cover", "paved", "ohm_threshold_wet_dry"],
-            )
-            .unwrap() = serde_yaml::from_str("\"bad\"").unwrap();
-            let parsed = read_run_config(&mut placeholder_root)
-                .expect("placeholder inactive ohm_threshold_wet_dry must not fail (#2363)");
-            assert_eq!(parsed.site.lc_paved.ohm.ohm_threshold_wet_dry, 0.0);
-
-            let mut nan_root: Value =
-                serde_yaml::from_str(sample_fixture_yaml()).expect("fixture should parse");
-            let site = first_site_mut(&mut nan_root).expect("fixture has site");
-            *get_path_mut(
-                site,
-                &["properties", "land_cover", "paved", "ohm_threshold_wet_dry"],
-            )
-            .unwrap() = serde_yaml::from_str(".nan").unwrap();
-            let err = read_run_config(&mut nan_root)
-                .expect_err("non-finite inactive ohm_threshold_wet_dry must still fail");
-            assert!(
-                err.contains("`sites[gridiv=1].properties.land_cover.paved.ohm_threshold_wet_dry`"),
-                "{err}"
-            );
+            let site = read_run_config(&mut root).expect("fixture should load").site;
+            for ohm in [&site.lc_paved.ohm, &site.lc_bldg.ohm, &site.lc_water.ohm] {
+                assert_eq!(ohm.ohm_threshold_wet_dry, 0.0);
+            }
         }
 
         // Soil-wetness surfaces skip ohm_threshold_wet_dry in OHM_coef_surface when
@@ -12393,7 +13181,7 @@ mod tests {
 
             let site = first_site_mut(&mut root).expect("fixture has site");
             *get_path_mut(site, &["properties", "land_cover", "evetr", "sfr"]).unwrap() =
-                serde_yaml::from_str("{value: 0.00005}").unwrap();
+                serde_yaml::from_str("{value: 0.0000005}").unwrap();
             let err = read_run_config(&mut root)
                 .expect_err("StorageHeatMethod=1 must require OHM fields of a present surface");
             assert!(
@@ -12458,11 +13246,7 @@ mod tests {
                 serde_yaml::from_str(&format!("{{value: {method}}}")).unwrap();
             let site = first_site_mut(&mut root_off).expect("fixture has site");
             let paved = get_path_mut(site, &["properties", "land_cover", "paved"]).unwrap();
-            for key in [
-                "ohm_threshold_summer_winter",
-                "ohm_threshold_wet_dry",
-                "ohm_coef",
-            ] {
+            for key in ["ohm_threshold_summer_winter", "ohm_coef"] {
                 remove_key(paved, key);
             }
             read_run_config(&mut root_off)
@@ -12491,7 +13275,6 @@ mod tests {
                 vec!["lai_power", "senescence_sdd"],
                 "lai.lai_power.senescence_sdd",
             ),
-            (vec!["lai_type"], "lai.lai_type"),
             (vec!["gdd_base"], "lai.gdd_base"),
             (vec!["sdd_base"], "lai.sdd_base"),
         ] {
@@ -12516,27 +13299,8 @@ mod tests {
             );
         }
 
-        // Non-integer lai_type is rejected by require_i32.
-        {
-            let mut root: Value =
-                serde_yaml::from_str(sample_fixture_yaml()).expect("fixture should parse");
-            let site = first_site_mut(&mut root).expect("fixture has site");
-            *get_path_mut(
-                site,
-                &["properties", "land_cover", "grass", "lai", "lai_type"],
-            )
-            .unwrap() = serde_yaml::from_str("{value: 1.5}").unwrap();
-            let err =
-                read_run_config(&mut root).expect_err("non-integer lai_type must be rejected");
-            assert!(
-                err.contains("`sites[gridiv=1].properties.land_cover.grass.lai.lai_type`")
-                    && err.contains("must be an integer"),
-                "{err}"
-            );
-        }
-
         // Observed LAI (laimethod = 0) skips calculate_lai and the degree-day
-        // accumulation, so lai_power, lai_type and the four degree-day fields
+        // accumulation, so lai_power and the four degree-day fields
         // may be omitted/null (while explicit non-finite values still fail),
         // whereas lai_min/lai_max remain required on a surface that has an area.
         {
@@ -12554,20 +13318,17 @@ mod tests {
                 let lc_lai =
                     get_path_mut(site, &["properties", "land_cover", surface, "lai"]).unwrap();
                 remove_key(lc_lai, "lai_power");
-                remove_key(lc_lai, "lai_type");
                 remove_key(lc_lai, "gdd_base");
                 remove_key(lc_lai, "sdd_base");
             }
             read_run_config(&mut root.clone())
-                .expect("laimethod=0 allows omitted lai_power, lai_type, gdd_base and sdd_base");
+                .expect("laimethod=0 allows omitted lai_power, gdd_base and sdd_base");
 
             // The degree-day fields are not read under laimethod=0 (#2363):
             // omitted and null both load, and the kernel keeps its default.
             for degree_day_key in [
                 "base_temperature",
-                "gdd_full",
                 "base_temperature_senescence",
-                "sdd_full",
             ] {
                 let mut omitted = root.clone();
                 let mut nulled = root.clone();
@@ -12593,9 +13354,7 @@ mod tests {
                     let lai = &parsed.site.lc_grass.lai;
                     let value = match degree_day_key {
                         "base_temperature" => lai.base_temperature,
-                        "gdd_full" => lai.gdd_full,
-                        "base_temperature_senescence" => lai.base_temperature_senescence,
-                        _ => lai.sdd_full,
+                        _ => lai.base_temperature_senescence,
                     };
                     assert_eq!(value, 0.0, "{label} {degree_day_key} keeps the default");
                 }
@@ -12634,43 +13393,6 @@ mod tests {
                 );
             }
 
-            // Placeholder lai_type under laimethod=0 is skipped (#2363), while
-            // non-finite input still fails cleanly.
-            let mut placeholder = root.clone();
-            let grass_lai = get_path_mut(
-                first_site_mut(&mut placeholder).unwrap(),
-                &["properties", "land_cover", "grass", "lai"],
-            )
-            .unwrap();
-            if let Value::Mapping(map) = grass_lai {
-                map.insert(
-                    Value::String("lai_type".to_string()),
-                    serde_yaml::from_str("\"bad\"").unwrap(),
-                );
-            }
-            let parsed = read_run_config(&mut placeholder)
-                .expect("placeholder inactive lai_type under laimethod=0 must not fail (#2363)");
-            assert_eq!(parsed.site.lc_grass.lai.lai_type, 0);
-
-            let mut bad = root;
-            let grass_lai = get_path_mut(
-                first_site_mut(&mut bad).unwrap(),
-                &["properties", "land_cover", "grass", "lai"],
-            )
-            .unwrap();
-            if let Value::Mapping(map) = grass_lai {
-                map.insert(
-                    Value::String("lai_type".to_string()),
-                    serde_yaml::from_str(".nan").unwrap(),
-                );
-            }
-            let err = read_run_config(&mut bad).expect_err(
-                "non-finite inactive lai_type under laimethod=0 must still be rejected",
-            );
-            assert!(
-                err.contains("`sites[gridiv=1].properties.land_cover.grass.lai.lai_type`"),
-                "{err}"
-            );
         }
 
         // Sign validation on gdd_base (>= 0) and sdd_base (<= 0), plus non-zero propagation.
@@ -12766,7 +13488,6 @@ mod tests {
             &["lai", "base_temperature_senescence"],
             &["lai", "gdd_base"],
             &["lai", "sdd_base"],
-            &["lai", "lai_type"],
             &["lai", "lai_power", "growth_lai"],
             &["lai", "lai_power", "growth_gdd"],
             &["lai", "lai_power", "senescence_lai"],
@@ -14216,14 +14937,14 @@ mod tests {
                 .unwrap();
         for (values, expected_bits) in &cases {
             assert_eq!(
-                sum_water_fractions(values).to_bits(),
+                sum_fractions(values).to_bits(),
                 *expected_bits,
                 "{values:?}"
             );
         }
         fn permutations(values: &mut [f64], offset: usize, expected: u64) -> usize {
             if offset == values.len() {
-                assert_eq!(sum_water_fractions(values).to_bits(), expected);
+                assert_eq!(sum_fractions(values).to_bits(), expected);
                 return 1;
             }
             let mut count = 0;
@@ -14608,32 +15329,21 @@ mod tests {
 
         let snow = &mut root["sites"][0]["properties"]["snow"];
 
-        *get_path_mut(snow, &["ohm_threshold_summer_winter"]).unwrap() =
-            serde_yaml::from_str("{value: 11.25}").unwrap();
-        *get_path_mut(snow, &["ohm_threshold_wet_dry"]).unwrap() =
-            serde_yaml::from_str("{value: 0.77}").unwrap();
-
-        let distinct = [
-            ("summer_dry", [0.11, 0.21, -11.0]),
-            ("summer_wet", [0.12, 0.22, -12.0]),
-            ("winter_dry", [0.13, 0.23, -13.0]),
-            ("winter_wet", [0.14, 0.24, -14.0]),
-        ];
-        for (season, vals) in distinct {
-            for (coef, val) in ["a1", "a2", "a3"].into_iter().zip(vals) {
-                *get_path_mut(snow, &["ohm_coef", season, coef]).unwrap() =
-                    serde_yaml::from_str(&format!("{{value: {val}}}")).unwrap();
-            }
+        let distinct = [0.14, 0.24, -14.0];
+        for (coef, val) in ["a1", "a2", "a3"].into_iter().zip(distinct) {
+            *get_path_mut(snow, &["ohm_coef", "winter_wet", coef]).unwrap() =
+                serde_yaml::from_str(&format!("{{value: {val}}}")).unwrap();
         }
 
         let run_cfg = read_run_config(&mut root).expect("distinct snow OHM must load");
-        assert!((run_cfg.site.snow.ohm.ohm_threshold_summer_winter - 11.25).abs() < 1.0e-12);
-        assert!((run_cfg.site.snow.ohm.ohm_threshold_wet_dry - 0.77).abs() < 1.0e-12);
+        // Snow has one set of coefficients and no thresholds (#3556).
+        assert_eq!(run_cfg.site.snow.ohm.ohm_threshold_summer_winter, 0.0);
+        assert_eq!(run_cfg.site.snow.ohm.ohm_threshold_wet_dry, 0.0);
         for (i, coef_lc) in run_cfg.site.snow.ohm.ohm_coef_lc.iter().enumerate() {
-            assert!((coef_lc.summer_dry - distinct[0].1[i]).abs() < 1.0e-12);
-            assert!((coef_lc.summer_wet - distinct[1].1[i]).abs() < 1.0e-12);
-            assert!((coef_lc.winter_dry - distinct[2].1[i]).abs() < 1.0e-12);
-            assert!((coef_lc.winter_wet - distinct[3].1[i]).abs() < 1.0e-12);
+            assert_eq!(coef_lc.summer_dry, 0.0);
+            assert_eq!(coef_lc.summer_wet, 0.0);
+            assert_eq!(coef_lc.winter_dry, 0.0);
+            assert!((coef_lc.winter_wet - distinct[i]).abs() < 1.0e-12);
         }
 
         // Active snow OHM (snow_use = 1, storage_heat in {1, 6, 7, 8}) rejects
@@ -14698,13 +15408,13 @@ mod tests {
                 serde_yaml::from_str(&format!("{{value: {snow_use}}}")).unwrap();
             *get_path_mut(&mut malformed, &["model", "physics", "storage_heat"]).unwrap() =
                 serde_yaml::from_str(&format!("{{value: {storage_heat}}}")).unwrap();
-            malformed["sites"][0]["properties"]["snow"]["ohm_threshold_summer_winter"] =
+            malformed["sites"][0]["properties"]["snow"]["ohm_coef"]["winter_wet"]["a1"] =
                 serde_yaml::from_str(".nan").unwrap();
             let err = read_run_config(&mut malformed)
-                .expect_err("explicit non-finite snow OHM threshold must fail even when inactive");
+                .expect_err("explicit non-finite snow OHM input must fail even when inactive");
             assert!(
-                err.contains("properties.snow.ohm_threshold_summer_winter"),
-                "error should name canonical threshold key: {err}"
+                err.contains("properties.snow.ohm_coef.winter_wet.a1"),
+                "error should name canonical key: {err}"
             );
         }
     }
@@ -14862,13 +15572,13 @@ mod tests {
         )
         .expect("paved.sfr");
 
-        // 1. Drift outside 1e-4 (+0.0002) is rejected across value, str, and file entry points.
+        // 1. A difference of 1e-5 is rejected across value, str, and file entry points.
         let mut drift_bad = base_root.clone();
         *get_path_mut(
             first_site_mut(&mut drift_bad).unwrap(),
             &["properties", "land_cover", "paved", "sfr"],
         )
-        .unwrap() = Value::from(paved_sfr + 0.0002);
+        .unwrap() = Value::from(paved_sfr + 1.0e-5);
         let bad_yaml = serde_yaml::to_string(&drift_bad).expect("serialise bad YAML");
         let tmp_dir = std::env::temp_dir().join(format!(
             "suews_sfr_sum_contract_{}",
@@ -14883,7 +15593,7 @@ mod tests {
             ("str", load_run_config_from_str(&bad_yaml)),
             ("file", load_run_config(&bad_file)),
         ] {
-            let err = res.expect_err(&format!("{label}: drift > 1e-4 must be rejected"));
+            let err = res.expect_err(&format!("{label}: a difference of 1e-5 must be rejected"));
             assert!(
                 err.contains("land_cover") && err.contains("sfr") && err.contains("1.0"),
                 "{label}: unexpected error: {err}"
@@ -14907,15 +15617,40 @@ mod tests {
             "unexpected all-zero error: {err_zero}"
         );
 
-        // 3. Small drift within 1e-4 (+5e-5) remains accepted.
+        // 3. A difference of rounding size is accepted.
         let mut drift_ok = base_root.clone();
         *get_path_mut(
             first_site_mut(&mut drift_ok).unwrap(),
             &["properties", "land_cover", "paved", "sfr"],
         )
-        .unwrap() = Value::from(paved_sfr + 5.0e-5);
+        .unwrap() = Value::from(paved_sfr + 5.0e-7);
         load_run_config_from_value(&mut drift_ok)
-            .expect("drift within 1e-4 should remain accepted at native boundary");
+            .expect("a difference of rounding size should be accepted at the native boundary");
+
+        // 4. A sum of 1.000001 or 0.999999 is accepted whichever way its last bit falls, and
+        // the next step is not. The same cases are in `test_the_limit_of_the_sum`
+        // (test/unit/test_land_cover_fraction_fix_thresholds.py).
+        for (fractions, accepted) in [
+            ([0.083571, 0.022433, 0.157951, 0.016259, 0.141259, 0.247856, 0.330672], true),
+            ([0.083571, 0.022433, 0.157951, 0.016259, 0.141259, 0.247856, 0.33067], true),
+            ([0.283629, 0.250188, 0.032174, 0.184466, 0.115764, 0.103459, 0.030321], true),
+            ([0.283629, 0.250188, 0.032174, 0.184466, 0.115764, 0.103459, 0.030319], true),
+            ([0.283629, 0.250188, 0.032174, 0.184466, 0.115764, 0.103459, 0.0303211], false),
+            ([0.283629, 0.250188, 0.032174, 0.184466, 0.115764, 0.103459, 0.0303189], false),
+        ] {
+            let mut at_limit = base_root.clone();
+            for ((surf, _), sfr) in SURFACE_YAML_ORDER.iter().zip(fractions) {
+                *get_path_mut(
+                    first_site_mut(&mut at_limit).unwrap(),
+                    &["properties", "land_cover", surf, "sfr"],
+                )
+                .unwrap() = Value::from(sfr);
+            }
+            let sum_error = load_run_config_from_value(&mut at_limit)
+                .err()
+                .filter(|err| err.contains("land_cover.*.sfr` sum to"));
+            assert_eq!(sum_error.is_none(), accepted, "{fractions:?}: {sum_error:?}");
+        }
     }
 
     #[test]

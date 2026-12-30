@@ -689,10 +689,10 @@ def test_what_the_soil_holds_at_the_start(capacity, start, proposed, code):
 
 # Settings that five rules propose to change, and with STEBBS three more.
 MANY = {
-    "sites[0].properties.land_cover.paved.sfr": 0.42995,
     "sites[0].properties.timezone": 5,
     STORE: None,
 }
+OFF_SUM = {"sites[0].properties.land_cover.paved.sfr": 0.42995}
 MORE = {
     **MANY,
     "model.physics.stebbs.enabled": True,
@@ -720,7 +720,7 @@ EIGHT = {
         ("suggest", MANY, FIVE),
         (
             "apply",
-            {**MANY, f"{EMISSIONS}.enddls": None},
+            {**MANY, **OFF_SUM, f"{EMISSIONS}.enddls": None},
             FIVE,
         ),
         (
@@ -766,6 +766,7 @@ def test_a_proposal_changes_nothing_by_itself():
     config = normalise_config(
         sample_with({
             **MORE,
+            **OFF_SUM,
             "model.physics.stebbs.setpoint": "constant",
             f"{ARCHETYPE}.ratio_window_to_wall": 0.0,
         })

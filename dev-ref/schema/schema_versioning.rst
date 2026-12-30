@@ -32,7 +32,7 @@ the structure and format of the configuration file:
   compatibility matrix.
 
 Schema version is distinct from the SUEWS model version. A line such as
-``schema_version: "2026.6.dev34"`` describes the shape of the configuration
+``schema_version: "2026.6.dev39"`` describes the shape of the configuration
 file, while the SUEWS version you installed (for example
 ``2026.4.3``) describes the model code. One schema may validate many
 model releases.
@@ -45,7 +45,7 @@ Add the ``schema_version`` field to the top level of your configuration:
 .. code-block:: yaml
 
    name: my_urban_config
-   schema_version: "2026.6.dev34"
+   schema_version: "2026.6.dev39"
    description: Urban climate simulation for central London
    model:
      # ... model configuration ...
@@ -169,7 +169,114 @@ the schema that shipped with it in the model-version registry,
 ``src/supy/_model_registry/registry.yaml`` (queryable with
 ``supy.schema_for``; see :ref:`benchmark_drift`).
 
-**Schema 2026.6.dev34** (current development version)
+**Schema 2026.6.dev39** (current development version)
+
+   17 more values that no calculation uses are removed (#3561). Results do not change.
+
+   - ``snow.ohm_coef``: ``summer_dry``, ``summer_wet`` and ``winter_dry``, with
+     ``a1``, ``a2`` and ``a3`` each. The model takes ``winter_wet`` for snow at any
+     time of the year, and that set stays.
+   - ``land_cover.water.storage_drain_params``: ``drain_coef_1`` and
+     ``drain_coef_2``. Water does not drain.
+   - ``lai.gdd_full`` and ``lai.sdd_full`` of ``evetr``, ``dectr`` and ``grass``.
+     The fixed growing seasons use ``gdd_base`` and ``sdd_base``.
+
+   Fields of the same name stay on the surfaces that use them. The
+   ``2026.6.dev38 -> 2026.6.dev39`` migration drops the 17 values and names each
+   field. A file labelled dev39 that still has one is refused.
+
+**Schema 2026.6.dev38**
+
+   24 fields that no calculation uses are removed (#3556). Results do not change.
+
+   - ``initial_states.walls``: ``snowfrac``, ``snowpack``, ``icefrac``,
+     ``snowwater`` and ``snowdens`` of each wall. The model calculates no snow on
+     walls; the roofs keep these fields.
+   - ``land_cover``: ``ohm_threshold_wet_dry`` of ``paved``, ``bldgs`` and
+     ``water``; ``snowpack_limit``, ``irrigation_fraction`` and
+     ``storage_drain_params.drain_eq`` of ``water``;
+     ``storage_drain_params.store_min`` of all seven surfaces; ``lai.lai_type`` of
+     ``evetr``, ``dectr`` and ``grass``.
+   - ``snow``: ``ohm_threshold_summer_winter`` and ``ohm_threshold_wet_dry``.
+   - ``model.control.diag_qs``, together with the debugging print it switched.
+
+   Fields of the same name stay on the surfaces that use them. The
+   ``2026.6.dev37 -> 2026.6.dev38`` migration drops the 24 fields and names each
+   one. A file labelled dev38 that still has one is refused.
+
+**Schema 2026.6.dev37**
+
+   The values that describe the buildings, the heat of people and the layers of a
+   site have no default any more. Before, a file that left one out ran with a fixed
+   number and did not say so. Each is needed where the chosen scheme uses it. Where
+   one is missing, validation and a run stop and name it; loading does so too, but
+   not for a site without the block ``anthropogenic_emissions``.
+
+   - **Buildings and hot water**, needed where STEBBS is on and its options read
+     them: 45 values of ``building_archetype`` (geometry, materials, radiative
+     properties, heating power and setpoints) and 25 of ``stebbs`` (ventilation,
+     lighting, cooling, shading, efficiencies and hot water). The window values are
+     needed only with windows, the outer layers only with
+     ``capacitance: parameterise``, the wall values with walls or (all but the
+     conductivity) with that option, a setpoint or an efficiency only for a system
+     with power, and the shading values by ``internal_shading``. Before, the
+     height was 10 m and a roof 20 m thick. As before, ``area_footprint`` and
+     ``area_wall_external`` are also needed without STEBBS where EHC storage heat,
+     without SPARTACUS, takes the walls and the roof from ``envelope``. Values that
+     came after an old release, such as ``power_density_lighting``, have to be added
+     too where STEBBS is on.
+   - **Heat, population and traffic**, needed where the method in
+     ``model.physics.emissions`` uses them. In ``heat``: ``baset_heating``,
+     ``baset_cooling``, ``qf_a``, ``qf_b``, ``qf_c``, ``ah_min``,
+     ``ah_slope_heating``, ``ah_slope_cooling``, ``qf0_beu``, ``popdensdaytime``,
+     ``popdensnighttime``, ``ahprof_24hr`` and ``popprof_24hr``. In ``co2``:
+     ``traffic_rate``, ``emission_factor_co2_vehicle``, ``profile_traffic_24hr`` and
+     ``profile_human_activity_24hr``. Before, they were 1 on working days and 0 on
+     days off, 10 people per hectare or a flat profile. ``qf0_beu`` is also needed
+     with observed heat and ``ehc``, whose output shows the share of buildings.
+   - **Layers of SPARTACUS**, needed only where SPARTACUS is on. In
+     ``vertical_layers``: ``height`` and ``building_frac`` always; ``building_scale``,
+     the lists ``roofs`` and ``walls``, and ``alb`` and ``emis`` of each roof and wall
+     with buildings; ``veg_frac`` and ``veg_scale`` with trees. In ``spartacus``:
+     ``veg_contact_fraction_const`` with trees and buildings, and ``veg_fsd_const``
+     with trees whose vegetation has two regions. With EHC storage heat as well, the
+     two lists are needed also without buildings. Before, there were three layers of
+     10 m with fixed numbers.
+
+   No field changes. The ``2026.6.dev36 -> 2026.6.dev37`` migration changes no value
+   and fills in none.
+
+**Schema 2026.6.dev36**
+
+   The values that describe the vegetation have no default any more: ``alb_min``,
+   ``alb_max``, ``max_conductance``, ``lai.lai_min``, ``lai.gdd_base`` and
+   ``lai.sdd_base`` of ``evetr``, ``dectr`` and ``grass``, and the limits of the
+   porosity and the storage capacity of ``dectr``. Before, a file that left them
+   out ran with 0.2, 0.3, 0.5 mm s-1, 0.1, 0, 0, 0.2 to 0.6 and 10 to 100 mm and
+   did not say so. A surface with an area needs them, ``gdd_base`` and
+   ``sdd_base`` only where the leaf area is modelled. Where one is missing,
+   validation, loading and a run stop and name it. No field changes. The
+   ``2026.6.dev35 -> 2026.6.dev36`` migration changes no value and fills in none.
+   ``gdd_base`` and ``sdd_base`` came with dev23, so a file older than that
+   cannot give them: its migration to dev23 now writes 0, which means no
+   threshold, as such a file ran before.
+
+**Schema 2026.6.dev35**
+
+   The values that describe a land cover have no default any more: ``sfr`` of
+   all seven surfaces, ``emis`` of all seven, ``alb`` of ``paved``, ``bldgs``,
+   ``bsoil`` and ``water``, and ``state_limit`` of ``water``. Before, a file that
+   left them out ran with 1/7, 0.95, 0.1 and 10 mm and did not say so. ``sfr`` is
+   needed in every run; the others where the run uses them, so a surface
+   without an area can leave them out. Where one is missing, validation,
+   loading and a run stop and name it. At a site with buildings ``paved`` needs
+   its ``emis`` and ``alb`` also with an area of zero, because the model takes
+   the ground between buildings to be paved. No field changes. The
+   ``2026.6.dev34 -> 2026.6.dev35`` migration changes no value and fills in
+   none: as with the site values of dev29, the author adds those that are
+   missing.
+
+**Schema 2026.6.dev34**
 
    A roof or wall layer without its own ``state_limit`` or ``wet_threshold``
    takes the value of ``land_cover.bldgs`` (#2933). Before, it took a fixed

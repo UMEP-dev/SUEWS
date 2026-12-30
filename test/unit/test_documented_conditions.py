@@ -39,6 +39,8 @@ WITHOUT_TEXT = {
     "store_cap": "either it or store_max will do",
     "store_max": "either it or store_cap will do",
     "soil_observation": "a block; its description says when it is needed",
+    "working_day": "the field that is given by day says when it is needed",
+    "holiday": "the field that is given by day says when it is needed",
 }
 
 
@@ -65,14 +67,18 @@ def _sources(paths: list[str]) -> set[str]:
 
 
 #: Each value that has a text, and those that the text or the field ties to areas.
+#: The text of a day value points to the parameter given by day, whose own text
+#: names the options.
 DOCUMENTED = [
     pytest.param(model, field, id=f"{model}.{field}")
     for model, fields in DOC_REQUIRED_WHEN.items()
+    if model != "DayProfile"
     for field in fields
 ]
 BY_SURFACE = [
     pytest.param(model, field, id=f"{model}.{field}")
     for model, fields in DOC_REQUIRED_WHEN.items()
+    if model != "DayProfile"
     for field, text in fields.items()
     if "sfr" in text
     or any(s.endswith(".sfr") for s in _sources(_positions(model, field)))
@@ -100,7 +106,8 @@ def _words(form: Any) -> Iterator[str]:
 
 def _named_choices(text: str, option: str) -> frozenset[int]:
     """Return the choices of *option* that *text* names or does not rule out."""
-    forms = {code: set(_words(form)) for code, form in WRITTEN_FORMS[option].items()}
+    written = WRITTEN_FORMS[option.rpartition(".")[2]]
+    forms = {code: set(_words(form)) for code, form in written.items()}
     named: set[int] = set()
     for part in text.split(f"``{PHYSICS}")[1:]:
         name, _, rest = part.partition("``")
@@ -123,9 +130,6 @@ def test_text_names_the_options_of_the_field(model: str, field: str) -> None:
     text = DOC_REQUIRED_WHEN[model][field]
     paths = _positions(model, field)
     expected = {s for s in _sources(paths) if s.startswith(PHYSICS)}
-    if model == "StebbsProperties":
-        # Its page is about STEBBS: the texts take for granted that it is on.
-        expected.remove(f"{PHYSICS}stebbs.enabled")
 
     # ACT
     named = set(re.findall(rf"``({re.escape(PHYSICS)}[\w.]+)", text))
@@ -142,7 +146,7 @@ def test_text_names_the_choices_of_the_field(model: str, field: str) -> None:
     text = DOC_REQUIRED_WHEN[model][field]
     paths = _positions(model, field)
 
-    for option in sorted(set(re.findall(rf"``{re.escape(PHYSICS)}(\w+)", text))):
+    for option in sorted(set(re.findall(rf"``{re.escape(PHYSICS)}([\w.]+)``", text))):
         # ACT
         needed = frozenset().union(
             *(GRAPH.choices_that_need(path, f"{PHYSICS}{option}") for path in paths)

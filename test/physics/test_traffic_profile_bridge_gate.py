@@ -7,8 +7,9 @@ bridge used to require the profile whenever emissions was not 0, so the repaired
 configuration was refused at the native handoff. These witnesses hand a null
 traffic profile to the bridge and check that it is unread there: restoring the
 profile leaves every output unchanged. The public ``SUEWSSimulation`` path also
-builds ``df_state``, where a fully null day used to be refused; it now carries
-the default profile there, so the repaired file loads, runs and round-trips.
+builds ``df_state``, where a fully null day used to be refused; it stays missing
+there, because the profile has no default, and the repaired file loads, runs and
+round-trips.
 """
 
 import copy
@@ -161,7 +162,7 @@ def test_repaired_config_loads_through_public_simulation(sample, tmp_path, emiss
     """``validate --science-fixes apply``, then ``SUEWSSimulation`` loads the file.
 
     Loading builds ``df_state``, where the fully null days used to be refused;
-    they now carry the default profile, which reads back as a configuration.
+    they stay missing there, which reads back as a configuration.
     The run itself is witnessed once, under emissions 2, below.
     """
     # ARRANGE
@@ -173,8 +174,12 @@ def test_repaired_config_loads_through_public_simulation(sample, tmp_path, emiss
 
     # ASSERT
     df_state = sim.state_init
-    assert df_state["traffprof_24hr"].notna().all(axis=None)
-    SUEWSConfig.from_df_state(df_state)
+    assert df_state["traffprof_24hr"].isna().all(axis=None)
+    site = SUEWSConfig.from_df_state(df_state).sites[0].properties
+    profile = site.anthropogenic_emissions.co2.profile_traffic_24hr
+    for day in DAYS:
+        slots = getattr(profile, day, None)
+        assert slots is None or all(value is None for value in slots.values())
 
 
 def test_repaired_config_runs_through_public_simulation(sample, tmp_path):

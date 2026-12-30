@@ -577,13 +577,13 @@ Rules on the block itself: :ref:`Site fields needed by schemes <validation-rule-
 Fields of ``sites[*].properties.vertical_layers``
 -------------------------------------------------
 
-Rules on the block itself: :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`.
+Rules on the block itself: :ref:`Inputs of roofs, walls and vertical layers <validation-rule-layer-inputs-present>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`.
 
-Rules on ``roofs``: :ref:`Uniform wall and roof layers <validation-rule-same-surface-property-uniform>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`.
+Rules on ``roofs``: :ref:`Inputs of roofs, walls and vertical layers <validation-rule-layer-inputs-present>`, :ref:`Uniform wall and roof layers <validation-rule-same-surface-property-uniform>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`.
 
 Rules on ``{roofs,walls}[*].thermal_layers``: :ref:`EHC facet and layer inputs <validation-rule-ehc-facet-inputs-present>`.
 
-Rules on ``walls``: :ref:`Uniform wall and roof layers <validation-rule-same-surface-property-uniform>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`.
+Rules on ``walls``: :ref:`Inputs of roofs, walls and vertical layers <validation-rule-layer-inputs-present>`, :ref:`Uniform wall and roof layers <validation-rule-same-surface-property-uniform>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`.
 
 .. list-table:: Fields of sites[*].properties.vertical_layers (26 fields)
    :header-rows: 1
@@ -608,17 +608,17 @@ Rules on ``walls``: :ref:`Uniform wall and roof layers <validation-rule-same-sur
    * - ``height``
      - list (number)
      - storage_heat is ehc; or net_radiation is spartacus
-     - :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
+     - :ref:`Inputs of roofs, walls and vertical layers <validation-rule-layer-inputs-present>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
      - :ref:`Building and tree heights agree <validation-rule-building-tree-heights-agree>`, :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`SPARTACUS geometry <validation-rule-spartacus-geometry>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
    * - ``veg_frac``
      - list (number)
      - net_radiation is spartacus
-     - :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
+     - :ref:`Inputs of roofs, walls and vertical layers <validation-rule-layer-inputs-present>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
      - :ref:`Building and tree heights agree <validation-rule-building-tree-heights-agree>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`SPARTACUS geometry <validation-rule-spartacus-geometry>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
    * - ``veg_scale``
      - list (number)
      - net_radiation is spartacus
-     - :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
+     - :ref:`Inputs of roofs, walls and vertical layers <validation-rule-layer-inputs-present>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
      - :ref:`SPARTACUS geometry <validation-rule-spartacus-geometry>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
    * - ``veg_ext``
      - list (number) (worked out)
@@ -628,22 +628,22 @@ Rules on ``walls``: :ref:`Uniform wall and roof layers <validation-rule-same-sur
    * - ``building_frac``
      - list (number)
      - storage_heat is ehc; or net_radiation is spartacus
-     - :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
+     - :ref:`Inputs of roofs, walls and vertical layers <validation-rule-layer-inputs-present>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
      - :ref:`Building and tree heights agree <validation-rule-building-tree-heights-agree>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`SPARTACUS geometry <validation-rule-spartacus-geometry>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
    * - ``building_scale``
      - list (number)
      - storage_heat is ehc; or net_radiation is spartacus
-     - :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
+     - :ref:`Inputs of roofs, walls and vertical layers <validation-rule-layer-inputs-present>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
      - :ref:`SPARTACUS geometry <validation-rule-spartacus-geometry>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
    * - ``walls[*].alb``
      - number: ``>= 0`` and ``<= 1``
      - net_radiation is spartacus
-     - :ref:`Uniform wall and roof layers <validation-rule-same-surface-property-uniform>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
+     - :ref:`Inputs of roofs, walls and vertical layers <validation-rule-layer-inputs-present>`, :ref:`Uniform wall and roof layers <validation-rule-same-surface-property-uniform>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
      - :ref:`Uniform wall and roof layers <validation-rule-same-surface-property-uniform>`
    * - ``{walls,roofs}[*].emis``
      - number: ``>= 0`` and ``<= 1``
      - net_radiation is spartacus
-     - :ref:`Uniform wall and roof layers <validation-rule-same-surface-property-uniform>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
+     - :ref:`Inputs of roofs, walls and vertical layers <validation-rule-layer-inputs-present>`, :ref:`Uniform wall and roof layers <validation-rule-same-surface-property-uniform>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
      - :ref:`Uniform wall and roof layers <validation-rule-same-surface-property-uniform>`
    * - ``{walls,roofs}[*].state_limit``
      - number (worked out)
@@ -683,7 +683,7 @@ Rules on ``walls``: :ref:`Uniform wall and roof layers <validation-rule-same-sur
    * - ``roofs[*].alb``
      - number: ``>= 0`` and ``<= 1``
      - net_radiation is spartacus
-     - :ref:`Uniform wall and roof layers <validation-rule-same-surface-property-uniform>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
+     - :ref:`Inputs of roofs, walls and vertical layers <validation-rule-layer-inputs-present>`, :ref:`Uniform wall and roof layers <validation-rule-same-surface-property-uniform>`, :ref:`Vertical layer dimensions <validation-rule-vertical-layer-dimensions>`
      - :ref:`Uniform wall and roof layers <validation-rule-same-surface-property-uniform>`, :ref:`Direct-beam albedo multipliers <validation-rule-spartacus-direct-albedo>`
    * - ``roofs[*].roof_albedo_dir_mult_fact``
      - number: ``>= 0``
@@ -1525,13 +1525,39 @@ Rules on the block itself: :ref:`Site fields needed by schemes <validation-rule-
 
 Rules on ``co2``: :ref:`Anthropogenic emission inputs <validation-rule-anthropogenic-emission-inputs-present>`.
 
-Rules on ``co2.profile_human_activity_24hr``: :ref:`Complete hourly profiles <validation-rule-hourly-profile-complete>`.
+Rules on ``co2.emission_factor_co2_vehicle``: :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`.
 
-Rules on ``co2.profile_traffic_24hr``: :ref:`Complete hourly profiles <validation-rule-hourly-profile-complete>`.
+Rules on ``co2.profile_human_activity_24hr``: :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`, :ref:`Complete hourly profiles <validation-rule-hourly-profile-complete>`.
 
-Rules on ``heat.ahprof_24hr``: :ref:`Complete hourly profiles <validation-rule-hourly-profile-complete>`.
+Rules on ``co2.profile_traffic_24hr``: :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`, :ref:`Complete hourly profiles <validation-rule-hourly-profile-complete>`.
 
-Rules on ``heat.popprof_24hr``: :ref:`Complete hourly profiles <validation-rule-hourly-profile-complete>`.
+Rules on ``co2.traffic_rate``: :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`.
+
+Rules on ``heat``: :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`.
+
+Rules on ``heat.ah_min``: :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`.
+
+Rules on ``heat.ah_slope_cooling``: :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`.
+
+Rules on ``heat.ah_slope_heating``: :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`.
+
+Rules on ``heat.ahprof_24hr``: :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`, :ref:`Complete hourly profiles <validation-rule-hourly-profile-complete>`.
+
+Rules on ``heat.baset_cooling``: :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`.
+
+Rules on ``heat.baset_heating``: :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`.
+
+Rules on ``heat.popdensdaytime``: :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`.
+
+Rules on ``heat.popprof_24hr``: :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`, :ref:`Complete hourly profiles <validation-rule-hourly-profile-complete>`.
+
+Rules on ``heat.qf0_beu``: :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`.
+
+Rules on ``heat.qf_a``: :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`.
+
+Rules on ``heat.qf_b``: :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`.
+
+Rules on ``heat.qf_c``: :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`.
 
 .. list-table:: Fields of sites[*].properties.anthropogenic_emissions (45 fields)
    :header-rows: 1
@@ -1616,12 +1642,12 @@ Rules on ``heat.popprof_24hr``: :ref:`Complete hourly profiles <validation-rule-
    * - ``co2.{traffic_rate,emission_factor_co2_vehicle}.{working_day,holiday}``
      - number
      - emissions is not observed or stebbs
-     - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
+     - :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``heat.popdensnighttime``
      - number: ``>= 0``
      - emissions is not observed or stebbs
-     - :ref:`Anthropogenic emission inputs <validation-rule-anthropogenic-emission-inputs-present>`
+     - :ref:`Anthropogenic emission inputs <validation-rule-anthropogenic-emission-inputs-present>`, :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`
      - -
    * - ``heat.popprof_24hr.{working_day,holiday}``
      - one entry per time of day (number): each ``>= 1`` and ``<= 2``
@@ -1631,27 +1657,27 @@ Rules on ``heat.popprof_24hr``: :ref:`Complete hourly profiles <validation-rule-
    * - ``heat.{popdensdaytime,ah_min,qf_a}.{working_day,holiday}``
      - number
      - emissions is not observed or stebbs
-     - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
+     - :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``heat.ahprof_24hr.{working_day,holiday}``
      - one entry per time of day (number)
      - emissions is not observed or stebbs
      - :ref:`Anthropogenic emission inputs <validation-rule-anthropogenic-emission-inputs-present>`, :ref:`Complete hourly profiles <validation-rule-hourly-profile-complete>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
-   * - ``heat.{ah_slope_heating,ah_slope_cooling,qf_c,qf_b}.{working_day,holiday}``
+   * - ``heat.{ah_slope_heating,ah_slope_cooling,baset_heating,qf_c,qf_b}.{working_day,holiday}``
      - number
      - emissions is not observed or stebbs
-     - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`
+     - :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`
      - -
-   * - ``heat.{baset_heating,baset_cooling}.{working_day,holiday}``
+   * - ``heat.baset_cooling.{working_day,holiday}``
      - number
-     - always
-     - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`
+     - emissions.heat is J11 or L11_UPDATED
+     - :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`
      - -
    * - ``heat.qf0_beu.{working_day,holiday}``
      - number
      - emissions is not observed or stebbs; or emissions is observed, and storage_heat is ehc
-     - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`
+     - :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`
      - -
 
 Fields of ``sites[*].properties.irrigation``
@@ -1875,22 +1901,22 @@ Rules on ``profile_setpoint_temperature_heating_air``: :ref:`Heating and cooling
      - -
    * - ``thickness_wall_outer``
      - number: ``> 0``
-     - stebbs.enabled is true
+     - stebbs.capacitance is parameterise, and stebbs.enabled is true
      - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`, :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`
      - -
    * - ``conductivity_wall_outer``
      - number: ``> 0``
-     - stebbs.enabled is true
+     - stebbs.capacitance is parameterise, and stebbs.enabled is true
      - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`, :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`
      - -
    * - ``density_wall_outer``
      - number: ``> 0``
-     - stebbs.enabled is true
+     - stebbs.capacitance is parameterise, and stebbs.enabled is true
      - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`, :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`
      - -
    * - ``specific_heat_capacity_wall_outer``
      - number: ``> 0``
-     - stebbs.enabled is true
+     - stebbs.capacitance is parameterise, and stebbs.enabled is true
      - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`, :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`
      - -
    * - ``fraction_heat_capacity_wall_external``
@@ -1945,22 +1971,22 @@ Rules on ``profile_setpoint_temperature_heating_air``: :ref:`Heating and cooling
      - -
    * - ``thickness_roof_outer``
      - number: ``> 0``
-     - stebbs.enabled is true
+     - stebbs.capacitance is parameterise, and stebbs.enabled is true
      - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`, :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`
      - -
    * - ``conductivity_roof_outer``
      - number: ``> 0``
-     - stebbs.enabled is true
+     - stebbs.capacitance is parameterise, and stebbs.enabled is true
      - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`, :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`
      - -
    * - ``density_roof_outer``
      - number: ``> 0``
-     - stebbs.enabled is true
+     - stebbs.capacitance is parameterise, and stebbs.enabled is true
      - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`, :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`
      - -
    * - ``specific_heat_capacity_roof_outer``
      - number: ``> 0``
-     - stebbs.enabled is true
+     - stebbs.capacitance is parameterise, and stebbs.enabled is true
      - :ref:`Material inputs for heat capacity <validation-rule-rcmethod>`, :ref:`Heat capacity outside the insulation <validation-rule-stebbs-outer-capacity-share>`
      - -
    * - ``fraction_heat_capacity_roof_external``
@@ -2310,17 +2336,17 @@ Rules on ``profile_flow_hot_water``: :ref:`Required STEBBS inputs <validation-ru
      - -
    * - ``reduction_factor_shading``
      - number: ``>= 0`` and ``<= 1``
-     - stebbs.enabled is true
+     - stebbs.enabled is true, and stebbs.internal_shading is 1 or 2
      - :ref:`Internal window shading <validation-rule-internal-shading>`
      - -
    * - ``temperature_threshold_shading``
      - number: ``> -273.15``
-     - stebbs.enabled is true
+     - stebbs.enabled is true, and stebbs.internal_shading is 2
      - :ref:`Internal window shading <validation-rule-internal-shading>`
      - -
    * - ``radiation_threshold_shading``
      - number: ``>= 0``
-     - stebbs.enabled is true
+     - stebbs.enabled is true, and stebbs.internal_shading is 2
      - :ref:`Internal window shading <validation-rule-internal-shading>`
      - -
    * - ``threshold_lighting_illuminance``
@@ -2502,7 +2528,7 @@ Rules on ``profile_flow_hot_water``: :ref:`Required STEBBS inputs <validation-ru
 Fields of ``sites[*].properties.spartacus``
 -------------------------------------------
 
-Rules on the block itself: :ref:`SPARTACUS inputs <validation-rule-spartacus-inputs-present>`.
+Rules on the block itself: :ref:`Inputs of roofs, walls and vertical layers <validation-rule-layer-inputs-present>`, :ref:`SPARTACUS inputs <validation-rule-spartacus-inputs-present>`.
 
 .. list-table:: Fields of sites[*].properties.spartacus (16 fields)
    :header-rows: 1
@@ -2576,13 +2602,13 @@ Rules on the block itself: :ref:`SPARTACUS inputs <validation-rule-spartacus-inp
      - -
    * - ``veg_contact_fraction_const``
      - number
-     - net_radiation is spartacus
-     - :ref:`SPARTACUS inputs <validation-rule-spartacus-inputs-present>`
+     - net_radiation is spartacus, and land_cover.bldgs.sfr > 0, and land_cover.evetr.sfr + land_cover.dectr.sfr > 0
+     - :ref:`Inputs of roofs, walls and vertical layers <validation-rule-layer-inputs-present>`, :ref:`SPARTACUS inputs <validation-rule-spartacus-inputs-present>`
      - -
    * - ``veg_fsd_const``
      - number
-     - net_radiation is spartacus
-     - :ref:`SPARTACUS inputs <validation-rule-spartacus-inputs-present>`
+     - net_radiation is spartacus, and land_cover.evetr.sfr + land_cover.dectr.sfr > 0, and (land_cover.bldgs.sfr > 0, and spartacus.n_vegetation_region_urban > 1; or land_cover.bldgs.sfr is 0, and spartacus.n_vegetation_region_forest > 1)
+     - :ref:`Inputs of roofs, walls and vertical layers <validation-rule-layer-inputs-present>`, :ref:`SPARTACUS inputs <validation-rule-spartacus-inputs-present>`
      - -
    * - ``veg_ssa_lw``
      - number: ``>= 0`` and ``<= 1``

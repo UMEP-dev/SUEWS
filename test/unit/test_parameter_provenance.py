@@ -205,25 +205,23 @@ def test_profile_empty_dict_uniform_authored_and_in_place_edit(tmp_path: Path) -
     assert empty_t.model_dump(exclude_unset=True) == {}
 
     raw_empty = _load_sample_dict()
-    heat = raw_empty["sites"][0]["properties"]["anthropogenic_emissions"]["heat"]
-    heat["ahprof_24hr"] = {}
+    raw_empty["sites"][0]["properties"]["snow"]["snow_profile_24hr"] = {}
     cfg_empty, prov_empty = _assert_full_parity(raw_empty, tmp_path)
-    prefix = "sites[0].properties.anthropogenic_emissions.heat.ahprof_24hr"
+    prefix = "sites[0].properties.snow.snow_profile_24hr"
     assert prefix in prov_empty.container_paths
     assert not any(p.startswith(f"{prefix}.") for p in prov_empty.user_set_paths)
 
-    cfg_empty.sites[0].properties.anthropogenic_emissions.heat.ahprof_24hr.working_day[
-        "1"
-    ] = 0.5
+    cfg_empty.sites[0].properties.snow.snow_profile_24hr.working_day["1"] = 0.5
     prov_edited = capture_provenance_from_model(cfg_empty)
     assert f"{prefix}.working_day.1" in prov_edited.user_set_paths
     assert f"{prefix}.working_day.2" not in prov_edited.user_set_paths
 
     uniform = {str(h): 1.0 / 24.0 for h in range(1, 25)}
     raw_uniform = _load_sample_dict()
-    raw_uniform["sites"][0]["properties"]["anthropogenic_emissions"]["heat"][
-        "ahprof_24hr"
-    ] = {"working_day": dict(uniform), "holiday": dict(uniform)}
+    raw_uniform["sites"][0]["properties"]["snow"]["snow_profile_24hr"] = {
+        "working_day": dict(uniform),
+        "holiday": dict(uniform),
+    }
     _, prov_uniform = _assert_full_parity(raw_uniform, tmp_path)
     for day in ("working_day", "holiday"):
         for hour in range(1, 25):
@@ -279,21 +277,23 @@ def test_update_config_wholesale_same_length_site_replacement_preserves_authorsh
         in patched_prov.explicit_null_paths
     )
     # Ordinary nested facet-list same-length replacement preserves newly authored default.
-    raw["sites"][0]["properties"]["vertical_layers"]["roofs"][0].pop("alb", None)
+    raw["sites"][0]["properties"]["vertical_layers"]["roofs"][0].pop(
+        "roof_albedo_dir_mult_fact", None
+    )
     sim_roof = SUEWSSimulation(deepcopy(raw))
     repl_roofs = deepcopy(raw["sites"][0]["properties"]["vertical_layers"]["roofs"])
-    repl_roofs[0]["alb"] = {"value": 0.1}
+    repl_roofs[0]["roof_albedo_dir_mult_fact"] = {"value": 1.0}
     sim_roof.update_config(
         {"sites": {0: {"properties": {"vertical_layers": {"roofs": repl_roofs}}}}}
     )
     assert sim_roof.config is not None
     roof_prov = capture_provenance_from_model(sim_roof.config)
     assert (
-        "sites[0].properties.vertical_layers.roofs[0].alb"
+        "sites[0].properties.vertical_layers.roofs[0].roof_albedo_dir_mult_fact"
         in roof_prov.user_set_paths
     )
     assert (
-        "sites[0].properties.vertical_layers.roofs[0].alb"
+        "sites[0].properties.vertical_layers.roofs[0].roof_albedo_dir_mult_fact"
         in roof_prov.authored_default_paths
     )
 
@@ -309,9 +309,7 @@ def test_update_config_does_not_promote_factory_defaults_or_metadata_edits() -> 
     raw["sites"][0]["properties"]["land_cover"]["bldgs"]["sfr"] = {"value": 0.1}
     for surf in ("dectr", "grass", "bsoil", "water"):
         raw["sites"][0]["properties"]["land_cover"][surf]["sfr"] = {"value": 0.0}
-    raw["sites"][0]["properties"]["anthropogenic_emissions"]["heat"].pop(
-        "ahprof_24hr", None
-    )
+    raw["sites"][0]["properties"]["snow"].pop("snow_profile_24hr", None)
     sim = SUEWSSimulation(deepcopy(raw))
     assert sim.config is not None
     before = capture_provenance_from_model(sim.config)
@@ -601,11 +599,11 @@ def test_unchecked_capture_omits_default_root_fields_and_doc_only_normalises_con
 def test_in_place_clear_of_omitted_model_sequence_is_recorded() -> None:
     """Clearing an omitted default model sequence records the container as changed."""
     raw = _load_sample_dict()
-    raw["sites"][0]["properties"]["vertical_layers"].pop("walls", None)
+    raw["sites"][0]["initial_states"].pop("walls", None)
     cfg = SUEWSConfig.from_dict(deepcopy(raw))
-    walls_path = "sites[0].properties.vertical_layers.walls"
+    walls_path = "sites[0].initial_states.walls"
     assert walls_path not in capture_provenance_from_model(cfg).container_paths
-    cfg.sites[0].properties.vertical_layers.walls.clear()
+    cfg.sites[0].initial_states.walls.clear()
     prov = capture_provenance_from_model(cfg)
     assert walls_path in prov.container_paths
     assert walls_path not in prov.user_set_paths

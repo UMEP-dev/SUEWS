@@ -152,6 +152,11 @@ def generate_json_schema(
         ):
             schema["$defs"].pop(def_name, None)
 
+    # The heat, population and traffic values lost their defaults in dev37. This
+    # comes before the older forms of the same fields.
+    if Version(version) < Version("2026.6.dev37"):
+        _restore_historical_emissions_defaults(schema["$defs"])
+
     # DayNightHourlyProfile [1.0, 2.0] bounds were introduced in dev24.
     if version in SCHEMA_VERSIONS and Version(version) < Version("2026.6.dev24"):
         _restore_historical_day_night_profiles(schema["$defs"])
@@ -184,6 +189,13 @@ def generate_json_schema(
     # The values that describe the vegetation lost theirs in dev36.
     if Version(version) < Version("2026.6.dev36"):
         _restore_historical_vegetation_defaults(schema["$defs"])
+
+    # The values of buildings and of the roof, wall and vertical layers lost theirs
+    # in dev37, as the heat, population and traffic values above.
+    if Version(version) < Version("2026.6.dev37"):
+        for model, defaults in _BUILDING_DEFAULTS_BEFORE_DEV37.items():
+            _restore_defaults(schema["$defs"], model, defaults, nullable=True)
+        _restore_historical_layer_defaults(schema["$defs"])
 
     # Add examples
     schema["examples"] = [_get_minimal_example(version)]
@@ -363,10 +375,147 @@ def _restore_historical_vegetation_defaults(definitions: Dict[str, Any]) -> None
         _restore_defaults(definitions, model, defaults)
 
 
+_BUILDING_DEFAULTS_BEFORE_DEV37 = {
+    "ArchetypeProperties": {
+        "occupants": 1,
+        "archetype_height": 10.0,
+        "area_footprint": 64.0,
+        "area_wall_external": 80.0,
+        "ratio_internal_mass_volume": 0.01,
+        "area_internal_mass": 100,
+        "ratio_window_to_wall": 0.2,
+        "thickness_wall": 0.2,
+        "conductivity_wall": 0.6,
+        "density_wall": 1600.0,
+        "specific_heat_capacity_wall": 850.0,
+        "thickness_wall_outer": 20.0,
+        "conductivity_wall_outer": 60.0,
+        "density_wall_outer": 1600.0,
+        "specific_heat_capacity_wall_outer": 850.0,
+        "emissivity_wall_external": 0.9,
+        "absorptivity_wall_external": 0.8,
+        "thickness_roof": 20.0,
+        "conductivity_roof": 60.0,
+        "density_roof": 1600.0,
+        "specific_heat_capacity_roof": 850.0,
+        "thickness_roof_outer": 20.0,
+        "conductivity_roof_outer": 60.0,
+        "density_roof_outer": 1600.0,
+        "specific_heat_capacity_roof_outer": 850.0,
+        "emissivity_roof_external": 0.9,
+        "absorptivity_roof_external": 0.8,
+        "thickness_ground_floor": 0.2,
+        "conductivity_ground_floor": 0.15,
+        "density_ground_floor": 500.0,
+        "specific_heat_capacity_ground_floor": 1500.0,
+        "thickness_window": 0.015,
+        "conductivity_window": 1.0,
+        "density_window": 2500.0,
+        "specific_heat_capacity_window": 840.0,
+        "emissivity_window_external": 0.9,
+        "transmissivity_window_external": 0.9,
+        "absorptivity_window_external": 0.01,
+        "density_internal_mass": 1000.0,
+        "specific_heat_capacity_internal_mass": 1000.0,
+        "max_power_heating_system_air": 0.0,
+        "volume_hot_water_tank": 0.15,
+        "max_power_heating_system_water": 3000.0,
+        "setpoint_temperature_heating_air": 0.0,
+        "setpoint_temperature_cooling_air": 26.0,
+    },
+    "StebbsProperties": {
+        "thermal_conductivity_ground": 0.193,
+        "reduction_factor_shading": 1.0,
+        "temperature_threshold_shading": 0.0,
+        "radiation_threshold_shading": 0.0,
+        "efficiency_heating_system_air": 0.9,
+        "max_power_cooling_system_air": 0.0,
+        "efficiency_cooling_system_air": 3.4,
+        "rate_ventilation": 0.0,
+        "thickness_hot_water_tank_wall": 0.01,
+        "surface_area_hot_water_tank": 2.0,
+        "setpoint_temperature_heating_water": 60.0,
+        "emissivity_hot_water_tank_wall": 0.0,
+        "thickness_hot_water_vessel_wall": 0.005,
+        "volume_hot_water": 0.05,
+        "surface_area_hot_water": 0.5,
+        "rate_flow_hot_water": 0.0,
+        "specific_heat_capacity_hot_water_tank_wall": 500.0,
+        "specific_heat_capacity_hot_water_vessel_wall": 500.0,
+        "density_hot_water_tank_wall": 2500.0,
+        "density_hot_water_vessel_wall": 2500.0,
+        "conductivity_hot_water_tank_wall": 0.5,
+        "conductivity_hot_water_vessel_wall": 0.5,
+        "emissivity_hot_water_vessel_wall": 0.9,
+        "efficiency_heating_system_water": 0.9,
+        "power_density_lighting": 2,
+    },
+}
+
+
+def _restore_historical_emissions_defaults(definitions: Dict[str, Any]) -> None:
+    """Restore the pre-dev37 defaults of the anthropogenic heat and traffic values."""
+    day = {"working_day": 1.0, "holiday": 0.0}
+    _restore_defaults(definitions, "DayProfile", day, nullable=True)
+    _restore_defaults(definitions, "AnthropogenicHeat", {"popdensnighttime": 10.0})
+    # A block or profile was built from its own defaults, which a schema does not
+    # say, and could not be null in the block of heat.
+    heat = definitions.get("AnthropogenicHeat", {}).get("properties", {})
+    emissions = definitions.get("AnthropogenicEmissions", {}).get("properties", {})
+    fields = [
+        field for name, field in heat.items() if name not in {"ref", "popdensnighttime"}
+    ]
+    if "heat" in emissions:
+        fields.append(emissions["heat"])
+    for field in fields:
+        arms = [arm for arm in field.get("anyOf", ()) if arm != {"type": "null"}]
+        if arms:
+            field["anyOf"] = arms
+        if len(arms) == 1:
+            field.update(field.pop("anyOf")[0])
+        field.pop("default", None)
+    co2 = definitions.get("CO2Params", {}).get("properties", {})
+    for name in ("profile_traffic_24hr", "profile_human_activity_24hr"):
+        co2.get(name, {}).pop("default", None)
+
+
+def _restore_historical_layer_defaults(definitions: Dict[str, Any]) -> None:
+    """Restore the pre-dev37 defaults of roofs, walls and vertical layers."""
+    for model, defaults in {
+        "RoofLayer": {"alb": 0.1, "emis": 0.95},
+        "WallLayer": {"alb": 0.1, "emis": 0.95},
+        "SPARTACUSParams": {
+            "veg_contact_fraction_const": 0.5,
+            "veg_fsd_const": 0.5,
+        },
+        "VerticalLayers": {
+            "height": [0.0, 10.0, 20.0, 30.0],
+            "building_frac": [0.4, 0.3, 0.2],
+            "building_scale": [10.0, 10.0, 10.0],
+            "veg_frac": [0.0, 0.0, 0.0],
+            "veg_scale": [1.0, 1.0, 1.0],
+            "roofs": None,
+            "walls": None,
+        },
+    }.items():
+        _restore_defaults(definitions, model, defaults)
+    # The three default roofs and walls were never written in the schema.
+    layers = definitions.get("VerticalLayers", {}).get("properties", {})
+    for name in ("roofs", "walls"):
+        layers.get(name, {}).pop("default", None)
+
+
 def _restore_defaults(
-    definitions: Dict[str, Any], model: str, defaults: Dict[str, float]
+    definitions: Dict[str, Any],
+    model: str,
+    defaults: Dict[str, Any],
+    *,
+    nullable: bool = False,
 ) -> None:
-    """Give the fields of *model* these *defaults* again, and refuse null."""
+    """Give the fields of *model* these *defaults* again.
+
+    They refuse null, unless they were *nullable* then as well.
+    """
     definition = definitions.get(model)
     if not isinstance(definition, dict):
         return
@@ -375,7 +524,7 @@ def _restore_defaults(
         field = props.get(name)
         if not isinstance(field, dict):
             continue
-        if isinstance(field.get("anyOf"), list):
+        if not nullable and isinstance(field.get("anyOf"), list):
             field["anyOf"] = [
                 branch for branch in field["anyOf"] if branch != {"type": "null"}
             ]

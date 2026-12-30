@@ -31,13 +31,17 @@ FRACTIONS = ("fraction_fossil_fuel_heating", "fraction_fossil_fuel_non_heating")
 def emission_errors(site, heat, co2, *, read):
     """Check population and fuel fractions, retaining inactive finiteness checks.
 
+    A missing value is not judged here.
+
     *read* says whether the run reads a field below ``anthropogenic_emissions``.
     """
     errors = {}
     if heat is not None:
-        pop = heat.get("popdensnighttime", 10.0)
-        if read("heat.popdensnighttime") and (
-            not is_finite_real_number(pop) or pop < 0
+        pop = heat.get("popdensnighttime")
+        if (
+            pop is not None
+            and read("heat.popdensnighttime")
+            and (not is_finite_real_number(pop) or pop < 0)
         ):
             errors["heat.popdensnighttime"] = f"({pop!r}) must be finite and >= 0"
         elif is_non_finite_value(pop):
@@ -73,8 +77,7 @@ def emission_error_code(key, heat, co2):
     if not name:
         return absent_field_code(path)
     source = heat if block == "heat" else co2
-    default = 10.0 if name == "popdensnighttime" else None
-    return scalar_value_code((source or {}).get(name, default), path)
+    return scalar_value_code((source or {}).get(name), path)
 
 
 def profile_finiteness(profile, label):

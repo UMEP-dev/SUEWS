@@ -52,7 +52,8 @@
 //!   (`apply_stebbs_overrides`, `apply_building_archetype_overrides`): each
 //!   YAML key goes through `normalise_field_name` and `set_mapped_value`
 //!   onto the Rust field names. A new field needs no code here, but a key
-//!   that matches no field is **silently ignored**.
+//!   that matches no field is **silently ignored**. A field without a default
+//!   in the data model also goes into `require_stebbs_inputs`.
 //!
 //! Adding a parameter end to end: `dev-ref/RUST_BRIDGE_ADD_PARAMETER.md`.
 
@@ -65,8 +66,8 @@ use crate::field_renames::{normalize_field_names, FIELD_RENAMES};
 use crate::option_codes::{
     emissions_biogenic, emissions_has_co2, emissions_is_packed, emissions_qf_basis,
     emissions_qf_detailed, is_dyohm, BioCo2, EhcSurfaceCoupling, EvapMethod, FaiMethod, LaiMethod,
-    MomentumRoughnessMethod, QfHeat, RslMethod, SnowUse, StebbsMethod, StorageHeatMethod,
-    WaterUseMethod, EMISSIONS_OBSERVED, EMISSIONS_STEBBS,
+    MomentumRoughnessMethod, QfHeat, RcMethod, RslMethod, SetpointMethod, SnowUse, StebbsMethod,
+    StorageHeatMethod, WaterUseMethod, EMISSIONS_OBSERVED, EMISSIONS_STEBBS,
 };
 use crate::run_period::{parse_run_period, RunPeriod};
 use crate::sim::SiteScalars;
@@ -316,8 +317,8 @@ fn given_value(value: &Value) -> Option<&Value> {
 /// `ArchetypeProperties` names reordered at dev12, e.g. `depth_ground` ->
 /// `GroundDepth`), this shows the `FIELD_RENAMES` name, which is a superseded
 /// spelling (`ground_depth`). The Rust tables do not record which of the
-/// names is current, so the read sites for those blocks, when they move to
-/// the required readers (#1991), must name such keys themselves.
+/// names is current, so the read sites for those blocks name such keys
+/// themselves (`BuildingInput`).
 fn yaml_path_display(at: &str, path: &[&str]) -> String {
     let keys = path.iter().map(|key| {
         let mut current = FIELD_RENAMES
@@ -1234,8 +1235,9 @@ fn ensure_len_with_default(values: &mut Vec<f64>, len: usize, default_value: f64
 }
 
 /// Marks a value the kernel does not read under the selected options: the
-/// per-layer building fraction when not given outside SPARTACUS and storage
-/// heat method 5, roof and wall emissivity when not given without SPARTACUS,
+/// per-layer building fraction when not given without SPARTACUS (storage heat
+/// method 5 turns it into facet areas that no result depends on), roof and wall
+/// emissivity when not given without SPARTACUS,
 /// and any list entry given as `null` or as a non-finite number that the
 /// kernel does not read. Other missing or short lists still keep their
 /// allocated values. It is "absent", not a substitute: any use would show as
@@ -2120,6 +2122,12 @@ fn apply_bioco2_overrides(
     Ok(())
 }
 
+/// Read `properties.spartacus`. Under SPARTACUS every value is required but the
+/// two that describe the edges and the density of the vegetation, which the
+/// kernel (`suews_phys_spartacus.f95`) uses only at some sites:
+/// `veg_contact_fraction_const` where trees stand between buildings, and
+/// `veg_fsd_const` where the trees have a second vegetation region. A site
+/// without buildings is a forest column, with a region count of its own.
 fn apply_spartacus_overrides(
     site: &mut SuewsSite,
     root: &Value,
@@ -2127,6 +2135,7 @@ fn apply_spartacus_overrides(
     spartacus_on: bool,
     kdown_split_method: i32,
     use_sw_direct_albedo: bool,
+    sfr_surf: &[f64; NSURF],
 ) -> Result<(), String> {
     let site_at = site_yaml_at(site_root);
     let read_f = |key: &str| -> Result<Option<f64>, String> {
@@ -2223,10 +2232,27 @@ fn apply_spartacus_overrides(
     if let Some(v) = read_f("use_sw_direct_albedo")? {
         site.spartacus.use_sw_direct_albedo = v;
     }
-    if let Some(v) = read_f("veg_contact_fraction_const")? {
+    let buildings = sfr_surf[1] > 0.0;
+    let trees = spartacus_on && sfr_surf[2] + sfr_surf[3] > 0.0;
+    let regions = if buildings {
+        site.spartacus.n_vegetation_region_urban
+    } else {
+        site.spartacus.n_vegetation_region_forest
+    };
+    if let Some(v) = require_if_active_numeric(
+        site_root,
+        &["properties", "spartacus", "veg_contact_fraction_const"],
+        &site_at,
+        trees && buildings,
+    )? {
         site.spartacus.veg_contact_fraction_const = v;
     }
-    if let Some(v) = read_f("veg_fsd_const")? {
+    if let Some(v) = require_if_active_numeric(
+        site_root,
+        &["properties", "spartacus", "veg_fsd_const"],
+        &site_at,
+        trees && regions > 1,
+    )? {
         site.spartacus.veg_fsd_const = v;
     }
     if let Some(v) = read_f("veg_ssa_lw")? {
@@ -2293,17 +2319,22 @@ fn snow_ohm_is_read(snow_use: i32, storage_heat_method: i32) -> bool {
 }
 
 /// Read `properties.vertical_layers`. Where the kernel reads the building
-/// layer geometry (`vertical_layers_are_read`), the cumulative building
-/// fraction per layer is required as a whole list, and the entries the
-/// kernel reads in `height`, `building_frac` and `building_scale` must be
-/// finite; the vegetation lists are checked the same way only under
-/// SPARTACUS (`vegetation_layers_are_read`). A null or non-finite number in
-/// an entry the kernel does not read is carried as absent
-/// (`LAYER_VALUE_ABSENT`). A missing or
-/// short `height`, `building_scale` or vegetation list still leaves the
-/// allocated values in place; requiring those is left to the block-by-block
-/// conversion. Each roof and wall layer's `emis` is required when SPARTACUS
-/// is on.
+/// layer geometry (`vertical_layers_are_read`), the entries it reads in a
+/// given `height`, `building_frac` or `building_scale` must be finite; the
+/// vegetation lists are checked the same way only under SPARTACUS
+/// (`vegetation_layers_are_read`). A null or non-finite number in an entry
+/// the kernel does not read is carried as absent (`LAYER_VALUE_ABSENT`).
+///
+/// Only SPARTACUS needs a list: `height` and `building_frac` at every site,
+/// `building_scale` where there are buildings, `veg_frac` and `veg_scale` where
+/// there are trees. Elsewhere a missing one leaves the allocated values in
+/// place. No result depends on them where `building_frac` agrees with the land
+/// cover; at a site without buildings whose `building_frac` is above zero, which
+/// the validation report warns about, the facet areas and the EHC terms weighted
+/// by them (`dUdt_EHC`, `QBot_EHC`, `QIndoor_EHC`) use the allocated scale. The
+/// roofs and walls are needed under SPARTACUS where there are buildings, each with
+/// its `alb` and `emis`, and also without buildings where EHC runs too and solves
+/// the heat conduction in them.
 fn apply_vertical_layers_overrides(
     site: &mut SuewsSite,
     site_root: &Value,
@@ -2316,9 +2347,20 @@ fn apply_vertical_layers_overrides(
     let nspec = site.spartacus_layer.nspec;
     let layers_read = vertical_layers_are_read(storage_heat_method, spartacus_on);
     let veg_read = vegetation_layers_are_read(spartacus_on);
+    let buildings = site.lc_bldg.sfr > 0.0;
+    let trees = site.lc_evetr.sfr + site.lc_dectr.sfr > 0.0;
 
-    let read_layer_seq = |key: &str, required: usize| -> Result<Option<Vec<f64>>, String> {
+    // `required` is the number of entries the kernel reads of a given list, and
+    // `needed` says whether a result depends on them.
+    let read_layer_seq = |key: &str,
+                          required: usize,
+                          needed: bool|
+     -> Result<Option<Vec<f64>>, String> {
         let path = ["properties", "vertical_layers", key];
+        let given = get_path(site_root, &path).and_then(given_value);
+        if !needed && matches!(given, None | Some(Value::Null)) {
+            return Ok(None);
+        }
         if required > 0 {
             require_sized_numeric_sequence(site_root, &[&path], &site_at, required).map(Some)
         } else {
@@ -2331,7 +2373,7 @@ fn apply_vertical_layers_overrides(
     } else {
         0
     };
-    if let Some(height_values) = read_layer_seq("height", height_req)? {
+    if let Some(height_values) = read_layer_seq("height", height_req, spartacus_on)? {
         if site.spartacus.height.len() == height_values.len() || !site.spartacus.height.is_empty() {
             assign_prefix(
                 site.spartacus.height.as_mut_slice(),
@@ -2342,7 +2384,8 @@ fn apply_vertical_layers_overrides(
 
     let building_frac_at = format!("{site_at}.properties.vertical_layers.building_frac");
     let layer_req = if layers_read && nlayer > 0 { nlayer } else { 0 };
-    if let Some(building_frac) = read_layer_seq("building_frac", layer_req).map_err(|e| {
+    let building_frac_given = read_layer_seq("building_frac", layer_req, spartacus_on);
+    if let Some(building_frac) = building_frac_given.map_err(|e| {
         if layer_req > 0 && e.contains("is missing") {
             format!(
                 "`{building_frac_at}` is missing; it must be a list of nlayer = {nlayer} numbers"
@@ -2358,29 +2401,43 @@ fn apply_vertical_layers_overrides(
     }
 
     let veg_req = if veg_read && nlayer > 0 { nlayer } else { 0 };
-    if let Some(veg_frac) = read_layer_seq("veg_frac", veg_req)? {
+    if let Some(veg_frac) = read_layer_seq("veg_frac", veg_req, veg_read && trees)? {
         assign_prefix(
             site.spartacus_layer.veg_frac.as_mut_slice(),
             veg_frac.as_slice(),
         );
     }
-    if let Some(building_scale) = read_layer_seq("building_scale", layer_req)? {
+    if let Some(building_scale) = read_layer_seq("building_scale", layer_req, spartacus_on && buildings)? {
         assign_prefix(
             site.spartacus_layer.building_scale.as_mut_slice(),
             building_scale.as_slice(),
         );
     }
-    if let Some(veg_scale) = read_layer_seq("veg_scale", veg_req)? {
+    if let Some(veg_scale) = read_layer_seq("veg_scale", veg_req, veg_read && trees)? {
         assign_prefix(
             site.spartacus_layer.veg_scale.as_mut_slice(),
             veg_scale.as_slice(),
         );
     }
-    if let Some(veg_ext) = read_layer_seq("veg_ext", veg_req)? {
+    if let Some(veg_ext) = read_layer_seq("veg_ext", veg_req, veg_read)? {
         assign_prefix(
             site.spartacus_layer.veg_ext.as_mut_slice(),
             veg_ext.as_slice(),
         );
+    }
+
+    // Without buildings no flux of the site depends on the roofs and walls, but
+    // the kernel works through them, so the numbers have to be usable.
+    if spartacus_on && !buildings {
+        let layers = &mut site.spartacus_layer;
+        for (values, unused) in [
+            (&mut layers.alb_roof, UNUSED_SURFACE_ALBEDO),
+            (&mut layers.alb_wall, UNUSED_SURFACE_ALBEDO),
+            (&mut layers.emis_roof, UNUSED_SURFACE_EMISSIVITY),
+            (&mut layers.emis_wall, UNUSED_SURFACE_EMISSIVITY),
+        ] {
+            values.fill(unused);
+        }
     }
 
     // A short or missing roof/wall list is reported as such before naming
@@ -2390,7 +2447,7 @@ fn apply_vertical_layers_overrides(
             let facet_at = format!("{site_at}.properties.vertical_layers.{facet}");
             match read_sequence(site_root, &["properties", "vertical_layers", facet]) {
                 Some(items) => require_list_length(items.len(), nlayer, &facet_at)?,
-                None if nlayer > 0 => {
+                None if nlayer > 0 && (buildings || ehc_is_on(storage_heat_method)) => {
                     return Err(format!(
                         "`{facet_at}` is missing; SPARTACUS (net_radiation > 1000) needs \
                          nlayer = {nlayer} {facet}, each with an emissivity"
@@ -2405,7 +2462,8 @@ fn apply_vertical_layers_overrides(
         for (layer_idx, roof_root) in roofs.iter().enumerate() {
             let roof_at = format!("{site_at}.properties.vertical_layers.roofs[{layer_idx}]");
             let active_facet = spartacus_on && layer_idx < nlayer;
-            let alb = if active_facet {
+            let radiation_needed = active_facet && buildings;
+            let alb = if radiation_needed {
                 require_numeric(roof_root, &["alb"], &roof_at).map(Some)?
             } else {
                 parse_optional_numeric(roof_root, &["alb"], &roof_at)?
@@ -2415,7 +2473,7 @@ fn apply_vertical_layers_overrides(
                     *slot = v;
                 }
             }
-            let emissivity = if active_facet {
+            let emissivity = if radiation_needed {
                 read_finite_numeric(roof_root, &["emis"]).map_err(|reason| {
                     format!(
                         "`{roof_at}.emis` is {reason}; \
@@ -2453,7 +2511,8 @@ fn apply_vertical_layers_overrides(
         for (layer_idx, wall_root) in walls.iter().enumerate() {
             let wall_at = format!("{site_at}.properties.vertical_layers.walls[{layer_idx}]");
             let active_facet = spartacus_on && layer_idx < nlayer;
-            let alb = if active_facet {
+            let radiation_needed = active_facet && buildings;
+            let alb = if radiation_needed {
                 require_numeric(wall_root, &["alb"], &wall_at).map(Some)?
             } else {
                 parse_optional_numeric(wall_root, &["alb"], &wall_at)?
@@ -2463,7 +2522,7 @@ fn apply_vertical_layers_overrides(
                     *slot = v;
                 }
             }
-            let emissivity = if active_facet {
+            let emissivity = if radiation_needed {
                 read_finite_numeric(wall_root, &["emis"]).map_err(|reason| {
                     format!(
                         "`{wall_at}.emis` is {reason}; \
@@ -3549,24 +3608,29 @@ fn apply_conductance_overrides(
 ///   `AnthropogenicEmissions`'s `ge=1` schema where `None` disables DLS);
 ///   supplying only one, a non-integer value, or an out-of-range DOY is rejected
 ///   cleanly.
-/// - `heat.baset_heating` and `heat.baset_cooling` are read unconditionally on
-///   every timestep by `update_DailyState_Day` (for `HDD_id(1)` / `HDD_id(2)`),
-///   so both `working_day` and `holiday` are always required regardless of
-///   `EmissionsMethod`.
-/// - When `EmissionsMethod` is 0 or 7, `AnthropogenicEmissions` is never called,
-///   so all other `heat.*` and `co2.*` fields are inactive. Method 7 supplies
+/// - When `EmissionsMethod` is 0 or 7, `AnthropogenicEmissions` is never called
+///   and `degree_day_activity` turns the degree days off, so the `heat.*` and
+///   `co2.*` fields are inactive. The one exception is `heat.qf0_beu` with
+///   observed heat under storage heat method EHC, whose output shows the share
+///   of buildings in it. Method 7 supplies
 ///   anthropogenic heat flux calculated by STEBBS (`SUEWS_cal_Qs`), and
 ///   `SUEWS_cal_AnthropogenicEmission` returns before reading any of them.
 /// - For legacy modelled emissions (heat digit `sub = emissions_heat(EmissionsMethod)`
 ///   in `1..=6`, read in code through `emissions_qf_basis` and
 ///   `emissions_qf_detailed`):
-///   - `popdensdaytime`, `popdensnighttime`, and `qf0_beu` are required across
-///     all modelled methods (`1..=6`, `11..=46`).
+///   - `baset_heating` is required across all modelled methods (`1..=6`,
+///     `11..=46`), and `baset_cooling` for J11 and L11_UPDATED (`sub` in
+///     `{2, 3, 5, 6}`), whose cooling degree days the kernel accumulates.
+///   - `popdensdaytime` and `popdensnighttime` scale the heat of J11 and the
+///     metabolic heat, so they are required for `sub` in `{2, 5}` and where the
+///     metabolic heat is. `qf0_beu` splits the heat of buildings off and is
+///     required where the split shows: `sub` in `4..=6`, `EmissionsMethod >= 11`
+///     and EHC. Elsewhere only the check behind `ErrorHint(69)` sees them.
 ///   - Heat basis: `qf_a`/`qf_b`/`qf_c` are required for J11 (`sub` in
 ///     `{2, 5}`); `ah_min`/`ah_slope_heating` for L11 and L11_UPDATED (`sub` in
 ///     `{1, 3, 4, 6}`); `ah_slope_cooling` for L11_UPDATED (`sub` in `{3, 6}`).
-///   - Metabolic heat (`MinQFMetab`, `MaxQFMetab`) and the human activity
-///     profile set `QF_metab`. It is part of the QF sum on `sub` in `4..=6`
+///   - Metabolic heat (`MinQFMetab`, `MaxQFMetab`), the human activity profile
+///     and the population profile set `QF_metab`. It is part of the QF sum on `sub` in `4..=6`
 ///     and of the traffic share of CO2 for `EmissionsMethod >= 11`. On `sub` in
 ///     `1..=3` without CO2 it only sets `QF_build`, which only the output of
 ///     storage heat method EHC shows, and the check behind `ErrorHint(69)`.
@@ -3581,10 +3645,11 @@ fn apply_conductance_overrides(
 ///     it (#2363, BR-03).
 ///   - `EnEF_v_Jkm` is copied only under `use_detailed_qf .OR. calc_co2`, so it
 ///     is required for `sub` in `{4, 5, 6}` or `EmissionsMethod >= 11`.
-///   - Hourly profiles: `AnthropogenicEmissions` reads `heat.ahprof_24hr` and
-///     `heat.popprof_24hr` whenever `EmissionsMethod != 0`, so those two require
-///     complete finite `working_day` and `holiday` mappings when active, and
-///     `co2.profile_human_activity_24hr` where metabolic heat is used.
+///   - Hourly profiles: a required one needs complete finite `working_day` and
+///     `holiday` mappings. `heat.ahprof_24hr` scales the heat of every method
+///     except those with `sub` in `4..=6` and no CO2, which replace that heat.
+///     `heat.popprof_24hr` and `co2.profile_human_activity_24hr` are required
+///     where metabolic heat is used.
 ///     `co2.profile_traffic_24hr` (`TraffProf_24hr`) is read only under
 ///     `use_detailed_qf` (`sub` in `{4, 5, 6}`); on `sub` in `{1, 2, 3}` the
 ///     kernel sets `TraffDorNorT = 0` without reading it, so it may be
@@ -3618,8 +3683,13 @@ fn apply_anthro_emis_overrides(
     // Mirrors `calc_co2` and `use_detailed_qf` in `AnthropogenicEmissions`.
     let co2_on = emissions_has_co2(emissions_method);
     let enef_on = detailed_method || co2_on;
+    let ehc_on = ehc_is_on(storage_heat_method);
     // Where `QF_metab` shows in the output.
-    let metabolism_on = enef_on || (anthro_on && ehc_is_on(storage_heat_method));
+    let metabolism_on = enef_on || (anthro_on && ehc_on);
+    let population_on = j11_method || metabolism_on;
+    // EHC also splits observed heat, but not that of STEBBS.
+    let split_on = metabolism_on || (emissions_method == EMISSIONS_OBSERVED && ehc_on);
+    let heat_profile_on = anthro_on && (!detailed_method || co2_on);
 
     // --- top-level DLS pair ---
     let startdls = require_optional_doy_i32(site_root, &[base[0], base[1], "startdls"], &site_at)?;
@@ -3677,7 +3747,7 @@ fn apply_anthro_emis_overrides(
     read_day_profile(
         "heat",
         "qf0_beu",
-        anthro_on,
+        split_on,
         &mut h.qf0_beu_working,
         &mut h.qf0_beu_holiday,
     )?;
@@ -3705,14 +3775,14 @@ fn apply_anthro_emis_overrides(
     read_day_profile(
         "heat",
         "baset_cooling",
-        true,
+        j11_method || l11_updated,
         &mut h.baset_cooling_working,
         &mut h.baset_cooling_holiday,
     )?;
     read_day_profile(
         "heat",
         "baset_heating",
-        true,
+        anthro_on,
         &mut h.baset_heating_working,
         &mut h.baset_heating_holiday,
     )?;
@@ -3740,7 +3810,7 @@ fn apply_anthro_emis_overrides(
     read_day_profile(
         "heat",
         "popdensdaytime",
-        anthro_on,
+        population_on,
         &mut h.popdensdaytime_working,
         &mut h.popdensdaytime_holiday,
     )?;
@@ -3749,7 +3819,7 @@ fn apply_anthro_emis_overrides(
         site_root,
         &[base[0], base[1], "heat", "popdensnighttime"],
         &site_at,
-        anthro_on,
+        population_on,
     )? {
         h.popdensnighttime = v;
     }
@@ -3761,7 +3831,7 @@ fn apply_anthro_emis_overrides(
         &site_at,
         &mut h.ahprof_24hr_working,
         &mut h.ahprof_24hr_holiday,
-        anthro_on,
+        heat_profile_on,
     )?;
     apply_hourly_profile_overrides_with_bounds(
         site_root,
@@ -3769,7 +3839,7 @@ fn apply_anthro_emis_overrides(
         &site_at,
         &mut h.popprof_24hr_working,
         &mut h.popprof_24hr_holiday,
-        anthro_on,
+        metabolism_on,
         Some((1.0, 2.0)),
     )?;
 
@@ -4487,6 +4557,256 @@ fn apply_ehc_overrides(
     Ok(())
 }
 
+/// The name in the YAML file of a STEBBS or building value, and the key it has
+/// after `normalize_field_names` and `normalise_field_name`. Error messages
+/// need the first: `yaml_path_display` does not know it for these blocks.
+type BuildingInput = (&'static str, &'static str);
+
+/// Values of `properties.building_archetype` that every run with STEBBS reads.
+const ARCHETYPE_INPUTS: &[BuildingInput] = &[
+    ("occupants", "occupants"),
+    ("archetype_height", "stebbs_height"),
+    ("area_footprint", "footprint_area"),
+    ("area_wall_external", "wall_external_area"),
+    ("ratio_internal_mass_volume", "ratio_internal_volume"),
+    ("area_internal_mass", "internal_mass_area"),
+    ("ratio_window_to_wall", "wwr"),
+    ("density_internal_mass", "internal_mass_density"),
+    ("specific_heat_capacity_internal_mass", "internal_mass_cp"),
+    ("emissivity_roof_external", "roof_external_emissivity"),
+    ("absorptivity_roof_external", "roof_absorbtivity"),
+    ("max_power_heating_system_air", "max_heating_power"),
+    ("volume_hot_water_tank", "water_tank_water_volume"),
+    (
+        "max_power_heating_system_water",
+        "maximum_hot_water_heating_power",
+    ),
+    ("thickness_roof", "roof_thickness"),
+    ("conductivity_roof", "roof_effective_conductivity"),
+    ("density_roof", "roof_density"),
+    ("specific_heat_capacity_roof", "roof_cp"),
+    ("thickness_ground_floor", "floor_thickness"),
+    (
+        "conductivity_ground_floor",
+        "ground_floor_effective_conductivity",
+    ),
+    ("density_ground_floor", "ground_floor_density"),
+    ("specific_heat_capacity_ground_floor", "ground_floor_cp"),
+];
+
+/// Read where the building has walls: `ratio_window_to_wall` is below 1.
+const ARCHETYPE_WALL_INPUTS: &[BuildingInput] = &[
+    ("conductivity_wall", "wall_effective_conductivity"),
+    ("emissivity_wall_external", "wall_external_emissivity"),
+    ("absorptivity_wall_external", "wall_absorbtivity"),
+];
+
+/// Read where the building has walls, and by `calculate_x1` when the split of
+/// the heat capacity is worked out.
+const ARCHETYPE_WALL_BULK_INPUTS: &[BuildingInput] = &[
+    ("thickness_wall", "wall_thickness"),
+    ("density_wall", "wall_density"),
+    ("specific_heat_capacity_wall", "wall_cp"),
+];
+
+/// Read where the building has windows: `ratio_window_to_wall` is above 0.
+const ARCHETYPE_WINDOW_INPUTS: &[BuildingInput] = &[
+    ("emissivity_window_external", "window_external_emissivity"),
+    ("absorptivity_window_external", "window_absorbtivity"),
+    ("transmissivity_window_external", "window_transmissivity"),
+    ("thickness_window", "window_thickness"),
+    ("conductivity_window", "window_effective_conductivity"),
+    ("density_window", "window_density"),
+    ("specific_heat_capacity_window", "window_cp"),
+];
+
+/// Read by `calculate_x1` when the split of the heat capacity is worked out.
+const ARCHETYPE_OUTER_LAYER_INPUTS: &[BuildingInput] = &[
+    ("thickness_wall_outer", "wallext_thickness"),
+    ("conductivity_wall_outer", "wallext_effective_conductivity"),
+    ("density_wall_outer", "wallext_density"),
+    ("specific_heat_capacity_wall_outer", "wallext_cp"),
+    ("thickness_roof_outer", "roofext_thickness"),
+    ("conductivity_roof_outer", "roofext_effective_conductivity"),
+    ("density_roof_outer", "roofext_density"),
+    ("specific_heat_capacity_roof_outer", "roofext_cp"),
+];
+
+/// Values of `properties.stebbs` that every run with STEBBS reads.
+const STEBBS_INPUTS: &[BuildingInput] = &[
+    ("thermal_conductivity_ground", "externalgroundconductivity"),
+    ("max_power_cooling_system_air", "max_cooling_power"),
+    ("rate_ventilation", "ventilation_rate"),
+    ("thickness_hot_water_tank_wall", "watertankwallthickness"),
+    ("surface_area_hot_water_tank", "water_tank_surface_area"),
+    (
+        "setpoint_temperature_heating_water",
+        "hot_water_heating_setpoint_temperature",
+    ),
+    (
+        "emissivity_hot_water_tank_wall",
+        "hotwatertankwallemissivity",
+    ),
+    ("thickness_hot_water_vessel_wall", "dhwvesselwallthickness"),
+    ("volume_hot_water", "dhwwatervolume"),
+    ("surface_area_hot_water", "dhwsurface_area"),
+    ("rate_flow_hot_water", "hot_water_flow_rate"),
+    (
+        "specific_heat_capacity_hot_water_tank_wall",
+        "hotwatertankspecificheatcapacity",
+    ),
+    (
+        "specific_heat_capacity_hot_water_vessel_wall",
+        "dhwvesselspecificheatcapacity",
+    ),
+    ("density_hot_water_tank_wall", "hotwatertankwalldensity"),
+    ("density_hot_water_vessel_wall", "dhwvesseldensity"),
+    (
+        "conductivity_hot_water_tank_wall",
+        "hotwatertankwallconductivity",
+    ),
+    (
+        "conductivity_hot_water_vessel_wall",
+        "dhwvesselwallconductivity",
+    ),
+    (
+        "emissivity_hot_water_vessel_wall",
+        "dhwvesselwallemissivity",
+    ),
+    ("power_density_lighting", "lighting_power_density"),
+];
+
+/// The number of one building value, which must be given and finite.
+fn require_building_input(
+    block: Option<&Value>,
+    at: &str,
+    (name, key): BuildingInput,
+) -> Result<f64, String> {
+    let compact = key.replace('_', "");
+    let entry = block.and_then(Value::as_mapping).and_then(|map| {
+        map.iter()
+            .find(|(given, _)| {
+                given
+                    .as_str()
+                    .is_some_and(|raw| normalise_field_name(raw).replace('_', "") == compact)
+            })
+            .and_then(|(_, value)| given_value(value))
+    });
+    match entry {
+        None => Err(format!(
+            "`{at}.{name}` is missing; the bridge does not fill in a value, give it in the YAML"
+        )),
+        Some(Value::Number(n)) => match n.as_f64() {
+            Some(v) if v.is_finite() => Ok(v),
+            _ => Err(format!(
+                "`{at}.{name}` is non-finite; it must be a finite number"
+            )),
+        },
+        Some(other) => Err(format!(
+            "`{at}.{name}` is {}; it must be a number",
+            yaml_kind(other)
+        )),
+    }
+}
+
+/// Refuse a site that lacks a building value which this run with STEBBS reads.
+///
+/// The conditions are those of `required_when` in the data model
+/// (`ArchetypeProperties` and `StebbsProperties`):
+///
+/// - wall values only with walls, window values only with windows
+///   (`wall_surface_active` and `window_surface_active` in `gen_building`);
+/// - the outer layers, with the bulk of the wall, for
+///   `capacitance: parameterise`;
+/// - a fixed setpoint and an efficiency only for a system with power:
+///   `heating` and `cooling` give 0 without it. `setpoint: scheduled` takes the
+///   profiles;
+/// - the shading values by the mode of `internal_shading`.
+fn require_stebbs_inputs(site_root: &Value, config: &SuewsConfig) -> Result<(), String> {
+    let site_at = site_yaml_at(site_root);
+    let archetype_at = format!("{site_at}.properties.building_archetype");
+    let stebbs_at = format!("{site_at}.properties.stebbs");
+    let archetype_block = get_path(site_root, &["properties", "building_archetype"]);
+    let stebbs_block = get_path(site_root, &["properties", "stebbs"]);
+    let archetype = |name, key| require_building_input(archetype_block, &archetype_at, (name, key));
+    let stebbs = |name, key| require_building_input(stebbs_block, &stebbs_at, (name, key));
+
+    for &(name, key) in ARCHETYPE_INPUTS {
+        archetype(name, key)?;
+    }
+    for &(name, key) in STEBBS_INPUTS {
+        stebbs(name, key)?;
+    }
+
+    let window_ratio = archetype("ratio_window_to_wall", "wwr")?;
+    let parameterised = config.rc_method == RcMethod::Parameterise.as_i32();
+    for (inputs, read) in [
+        (ARCHETYPE_WALL_INPUTS, window_ratio < 1.0),
+        (
+            ARCHETYPE_WALL_BULK_INPUTS,
+            window_ratio < 1.0 || parameterised,
+        ),
+        (ARCHETYPE_WINDOW_INPUTS, window_ratio > 0.0),
+        (ARCHETYPE_OUTER_LAYER_INPUTS, parameterised),
+    ] {
+        if read {
+            for &(name, key) in inputs {
+                archetype(name, key)?;
+            }
+        }
+    }
+
+    let fixed_setpoint = config.setpoint_method != SetpointMethod::Scheduled.as_i32();
+    if archetype("max_power_heating_system_air", "max_heating_power")? > 0.0 {
+        stebbs("efficiency_heating_system_air", "heating_system_efficiency")?;
+        if fixed_setpoint {
+            archetype(
+                "setpoint_temperature_heating_air",
+                "heating_setpoint_temperature",
+            )?;
+        }
+    }
+    if stebbs("max_power_cooling_system_air", "max_cooling_power")? > 0.0 {
+        stebbs("efficiency_cooling_system_air", "cooling_system_cop")?;
+        if fixed_setpoint {
+            archetype(
+                "setpoint_temperature_cooling_air",
+                "cooling_setpoint_temperature",
+            )?;
+        }
+    }
+    if archetype(
+        "max_power_heating_system_water",
+        "maximum_hot_water_heating_power",
+    )? > 0.0
+    {
+        stebbs(
+            "efficiency_heating_system_water",
+            "hot_water_heating_efficiency",
+        )?;
+    }
+
+    // A mode that is left out is 0: no shading.
+    let shading = stebbs_block
+        .and_then(|block| read_normalized_numeric_from_mapping(block, "internal_shading"))
+        .unwrap_or(0.0);
+    if shading > 0.0 {
+        stebbs("reduction_factor_shading", "reduction_factor_shading")?;
+    }
+    if shading == 2.0 {
+        stebbs(
+            "temperature_threshold_shading",
+            "temperature_threshold_shading",
+        )?;
+        stebbs("radiation_threshold_shading", "radiation_threshold_shading")?;
+    }
+    Ok(())
+}
+
+/// Efficiency given to the kernel for a system without power that leaves its own
+/// out. The kernel divides by it, and what it divides is 0.
+const UNUSED_SYSTEM_EFFICIENCY: f64 = 1.0;
+
 /// Apply `properties.building_archetype` parameter and 10-minute profile
 /// overrides to `site.building_archtype` when STEBBS is active
 /// (`STEBBSmethod != 0`).
@@ -4589,6 +4909,13 @@ fn apply_stebbs_overrides(
     };
 
     let mut mapped = stebbs_prm_to_map(&site.stebbs);
+    for system in [
+        "heating_system_efficiency",
+        "cooling_system_cop",
+        "hot_water_heating_efficiency",
+    ] {
+        set_mapped_value(&mut mapped, system, UNUSED_SYSTEM_EFFICIENCY);
+    }
     let mut archetype_mapped = building_archetype_prm_to_map(&site.building_archtype);
 
     for (field_key, field_value) in stebbs_map {
@@ -4686,6 +5013,7 @@ fn apply_site_overrides(
         spartacus_on,
         kdown_split_method,
         use_sw_direct_albedo,
+        sfr_surf,
     )?;
     resize_site_variable_arrays(site, nlayer);
     apply_land_cover_overrides(site, site_root, config, sfr_surf)?;
@@ -4705,6 +5033,9 @@ fn apply_site_overrides(
         config.emissions_method,
         storage_heat_method,
     )?;
+    if stebbs_active {
+        require_stebbs_inputs(site_root, config)?;
+    }
     apply_building_archetype_overrides(site, site_root, stebbs_active)?;
     apply_stebbs_overrides(site, site_root, stebbs_active)?;
     apply_ehc_overrides(
@@ -6537,6 +6868,175 @@ mod tests {
                 < 1.0e-12
         );
         assert!((run_cfg.state.stebbs_state.mains_water_temperature - 10.0).abs() < 1.0e-12);
+    }
+
+    /// The STEBBS fixture with every choice on that makes the model read more, and
+    /// these building values changed (`None` leaves one out).
+    fn stebbs_with(edits: &[(&str, &str, Option<&str>)]) -> Value {
+        let mut root: Value = serde_yaml::from_str(stebbs_fixture_yaml()).unwrap();
+        let site = first_site_mut(&mut root).unwrap();
+        let shading = [
+            ("stebbs", "internal_shading", Some("2")),
+            ("stebbs", "reduction_factor_shading", Some("0.4")),
+            ("stebbs", "temperature_threshold_shading", Some("24.0")),
+            ("stebbs", "radiation_threshold_shading", Some("200.0")),
+        ];
+        for (block, name, written) in shading.iter().chain(edits) {
+            let Some(Value::Mapping(map)) = get_path_mut(site, &["properties", block]) else {
+                panic!("fixture should define {block}");
+            };
+            map.remove(Value::String((*name).into()));
+            if let Some(text) = written {
+                map.insert(
+                    Value::String((*name).into()),
+                    serde_yaml::from_str(text).unwrap(),
+                );
+            }
+        }
+        root
+    }
+
+    fn set_stebbs_option(root: &mut Value, option: &str, written: &str) {
+        let Some(Value::Mapping(map)) = get_path_mut(root, &["model", "physics", "stebbs"]) else {
+            panic!("fixture should define the STEBBS options");
+        };
+        map.insert(
+            Value::String(option.into()),
+            serde_yaml::from_str(written).unwrap(),
+        );
+    }
+
+    /// Every building value without a default, by block.
+    fn building_inputs() -> Vec<(&'static str, &'static str)> {
+        let archetype = [
+            ARCHETYPE_INPUTS,
+            ARCHETYPE_WALL_INPUTS,
+            ARCHETYPE_WALL_BULK_INPUTS,
+            ARCHETYPE_WINDOW_INPUTS,
+            ARCHETYPE_OUTER_LAYER_INPUTS,
+        ]
+        .concat();
+        let mut inputs: Vec<_> = archetype
+            .iter()
+            .map(|(name, _)| ("building_archetype", *name))
+            .collect();
+        inputs.push(("building_archetype", "setpoint_temperature_heating_air"));
+        inputs.push(("building_archetype", "setpoint_temperature_cooling_air"));
+        inputs.extend(STEBBS_INPUTS.iter().map(|(name, _)| ("stebbs", *name)));
+        for name in [
+            "efficiency_heating_system_air",
+            "efficiency_cooling_system_air",
+            "efficiency_heating_system_water",
+            "reduction_factor_shading",
+            "temperature_threshold_shading",
+            "radiation_threshold_shading",
+        ] {
+            inputs.push(("stebbs", name));
+        }
+        inputs
+    }
+
+    #[test]
+    fn building_values_are_needed_where_stebbs_reads_them() {
+        read_run_config(&mut stebbs_with(&[])).expect("the fixture gives every value");
+        let inputs = building_inputs();
+        assert_eq!(inputs.len(), 70);
+        for &(block, name) in &inputs {
+            for written in [None, Some("null"), Some("{value: null}")] {
+                let err = read_run_config(&mut stebbs_with(&[(block, name, written)]))
+                    .expect_err(&format!("{block}.{name} must be asked for"));
+                assert!(
+                    err.contains(&format!("properties.{block}.{name}`")),
+                    "{block}.{name}: {err}"
+                );
+            }
+        }
+
+        // Without STEBBS the model reads none of them.
+        let all: Vec<_> = inputs.iter().map(|&(b, n)| (b, n, None)).collect();
+        let mut root = stebbs_with(&all);
+        set_stebbs_option(&mut root, "enabled", "{value: false}");
+        read_run_config(&mut root).expect("no building value is needed without STEBBS");
+    }
+
+    #[test]
+    fn building_values_that_stebbs_does_not_read_may_be_left_out() {
+        let without = |tables: &[&[BuildingInput]], ratio| {
+            let mut edits = vec![("building_archetype", "ratio_window_to_wall", Some(ratio))];
+            for (name, _) in tables.concat() {
+                edits.push(("building_archetype", name, None));
+            }
+            stebbs_with(&edits)
+        };
+        let mut no_windows = without(&[ARCHETYPE_WINDOW_INPUTS], "0.0");
+        read_run_config(&mut no_windows).expect("a building without windows");
+
+        let mut no_walls = without(
+            &[
+                ARCHETYPE_WALL_INPUTS,
+                ARCHETYPE_WALL_BULK_INPUTS,
+                ARCHETYPE_OUTER_LAYER_INPUTS,
+            ],
+            "1.0",
+        );
+        set_stebbs_option(&mut no_walls, "capacitance", "default");
+        read_run_config(&mut no_walls).expect("a building without walls");
+
+        // A system without power has no setpoint and no efficiency.
+        let mut no_power = stebbs_with(&[
+            (
+                "building_archetype",
+                "max_power_heating_system_air",
+                Some("0.0"),
+            ),
+            (
+                "building_archetype",
+                "max_power_heating_system_water",
+                Some("0.0"),
+            ),
+            ("stebbs", "max_power_cooling_system_air", Some("0.0")),
+            (
+                "building_archetype",
+                "setpoint_temperature_heating_air",
+                None,
+            ),
+            (
+                "building_archetype",
+                "setpoint_temperature_cooling_air",
+                None,
+            ),
+            ("stebbs", "efficiency_heating_system_air", None),
+            ("stebbs", "efficiency_cooling_system_air", None),
+            ("stebbs", "efficiency_heating_system_water", None),
+        ]);
+        let site = read_run_config(&mut no_power)
+            .expect("a building without systems")
+            .site;
+        // The kernel divides by the efficiencies all the same.
+        assert_eq!(
+            site.stebbs.heating_system_efficiency,
+            UNUSED_SYSTEM_EFFICIENCY
+        );
+        assert_eq!(site.stebbs.cooling_system_cop, UNUSED_SYSTEM_EFFICIENCY);
+        assert_eq!(
+            site.stebbs.hot_water_heating_efficiency,
+            UNUSED_SYSTEM_EFFICIENCY
+        );
+
+        let mut scheduled = stebbs_with(&[
+            (
+                "building_archetype",
+                "setpoint_temperature_heating_air",
+                None,
+            ),
+            (
+                "building_archetype",
+                "setpoint_temperature_cooling_air",
+                None,
+            ),
+        ]);
+        set_stebbs_option(&mut scheduled, "setpoint", "scheduled");
+        read_run_config(&mut scheduled).expect("profiles give the setpoints");
     }
 
     #[test]
@@ -9063,19 +9563,192 @@ mod tests {
     }
 
     #[test]
-    fn building_frac_is_required_under_storage_heat_method_5() {
-        let err = fixture_with_options(3, 5, |site| {
-            remove_key(
-                get_path_mut(site, &["properties", "vertical_layers"]).unwrap(),
-                "building_frac",
-            )
+    fn layer_lists_are_not_needed_under_lumped_ehc() {
+        // Storage heat method 5 without SPARTACUS turns the layer geometry into
+        // facet areas that no result depends on.
+        for key in [
+            "height",
+            "building_frac",
+            "building_scale",
+            "veg_frac",
+            "veg_scale",
+            "roofs",
+            "walls",
+        ] {
+            let path = format!("properties.vertical_layers.{key}");
+            for value in ["null", "{value: null}"] {
+                fixture_with_options(3, 5, |site| set_site_path(site, &path, value))
+                    .unwrap_or_else(|e| panic!("{key} = {value}: {e}"));
+            }
+            fixture_with_options(3, 5, |site| {
+                remove_key(
+                    get_path_mut(site, &["properties", "vertical_layers"]).unwrap(),
+                    key,
+                )
+            })
+            .unwrap_or_else(|e| panic!("{key} left out: {e}"));
+        }
+    }
+
+    /// Give the land-cover fractions of `sfr`, and take away the values at `paths`:
+    /// left out (`None`) or written as the given YAML.
+    fn spartacus_fixture_without(
+        storage_heat: i32,
+        sfr: &[(&str, f64)],
+        paths: &[&str],
+        written: Option<&str>,
+    ) -> Result<RunConfig, String> {
+        fixture_with_options(1003, storage_heat, |site| {
+            for (surface, fraction) in sfr {
+                let path = format!("properties.land_cover.{surface}.sfr");
+                set_site_path(site, &path, &format!("{{value: {fraction}}}"));
+            }
+            for path in paths {
+                match written {
+                    Some(value) => set_site_path(site, path, value),
+                    None => remove_site_path(site, path),
+                }
+            }
         })
-        .expect_err("EHC reads the building fraction");
-        assert!(
-            err.contains("`sites[gridiv=1].properties.vertical_layers.building_frac` is missing"),
-            "{err}"
-        );
-        assert!(err.contains("nlayer = 3"), "{err}");
+    }
+
+    /// Remove the key at the dotted `path` (list indices as numbers) below a site.
+    fn remove_site_path(site: &mut Value, path: &str) {
+        let (block, key) = path.rsplit_once('.').unwrap();
+        let mut target = site;
+        for step in block.split('.') {
+            target = match step.parse::<usize>() {
+                Ok(index) => &mut target.as_sequence_mut().unwrap()[index],
+                Err(_) => target.get_mut(step).unwrap(),
+            };
+        }
+        remove_key(target, key);
+    }
+
+    const NO_BUILDINGS: [(&str, f64); 7] = [
+        ("paved", 0.4),
+        ("bldgs", 0.0),
+        ("evetr", 0.1),
+        ("dectr", 0.1),
+        ("grass", 0.2),
+        ("bsoil", 0.1),
+        ("water", 0.1),
+    ];
+    const NO_TREES: [(&str, f64); 7] = [
+        ("paved", 0.2),
+        ("bldgs", 0.4),
+        ("evetr", 0.0),
+        ("dectr", 0.0),
+        ("grass", 0.2),
+        ("bsoil", 0.1),
+        ("water", 0.1),
+    ];
+    const BOTH: [(&str, f64); 7] = [
+        ("paved", 0.1),
+        ("bldgs", 0.4),
+        ("evetr", 0.1),
+        ("dectr", 0.1),
+        ("grass", 0.1),
+        ("bsoil", 0.1),
+        ("water", 0.1),
+    ];
+
+    #[test]
+    fn spartacus_asks_for_a_layer_value_only_where_it_reads_it() {
+        // (path, asked at a site without buildings, asked at a site without trees)
+        let cases = [
+            ("vertical_layers.height", true, true),
+            ("vertical_layers.building_frac", true, true),
+            ("vertical_layers.building_scale", false, true),
+            ("vertical_layers.veg_frac", true, false),
+            ("vertical_layers.veg_scale", true, false),
+            ("vertical_layers.roofs", false, true),
+            ("vertical_layers.walls", false, true),
+            ("vertical_layers.roofs.1.alb", false, true),
+            ("vertical_layers.roofs.1.emis", false, true),
+            ("vertical_layers.walls.1.alb", false, true),
+            ("vertical_layers.walls.1.emis", false, true),
+            ("spartacus.veg_contact_fraction_const", false, false),
+        ];
+        for (field, without_buildings, without_trees) in cases {
+            let path = format!("properties.{field}");
+            let named = field.replace(".1.", "[1].");
+            for written in [None, Some("null"), Some("{value: null}")] {
+                for (site, sfr, asked) in [
+                    ("both", &BOTH, true),
+                    ("no buildings", &NO_BUILDINGS, without_buildings),
+                    ("no trees", &NO_TREES, without_trees),
+                ] {
+                    let case = format!("{field} {written:?} {site}");
+                    let read = spartacus_fixture_without(1, sfr, &[&path], written);
+                    if asked {
+                        let err = read.expect_err(&case);
+                        assert!(err.contains(&named), "{case}: {err}");
+                    } else {
+                        read.unwrap_or_else(|e| panic!("{case}: {e}"));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn roofs_and_walls_are_needed_under_ehc_without_buildings() {
+        for facet in ["roofs", "walls"] {
+            let path = format!("properties.vertical_layers.{facet}");
+            let err = spartacus_fixture_without(5, &NO_BUILDINGS, &[&path], None)
+                .expect_err("EHC solves the conduction in each layer");
+            assert!(err.contains(&format!("{facet}` is missing")), "{err}");
+        }
+    }
+
+    #[test]
+    fn unused_roofs_and_walls_carry_usable_numbers() {
+        let paths = [
+            "properties.vertical_layers.roofs.0.alb",
+            "properties.vertical_layers.roofs.0.emis",
+            "properties.vertical_layers.walls.2.alb",
+            "properties.vertical_layers.walls.2.emis",
+        ];
+        let run_cfg = spartacus_fixture_without(5, &NO_BUILDINGS, &paths, None).unwrap();
+        let layers = &run_cfg.site.spartacus_layer;
+        assert_eq!(layers.alb_roof[0], UNUSED_SURFACE_ALBEDO);
+        assert_eq!(layers.emis_roof[0], UNUSED_SURFACE_EMISSIVITY);
+        assert_eq!(layers.alb_wall[2], UNUSED_SURFACE_ALBEDO);
+        assert_eq!(layers.emis_wall[2], UNUSED_SURFACE_EMISSIVITY);
+    }
+
+    #[test]
+    fn veg_fsd_const_is_needed_for_two_vegetation_regions() {
+        // A site without buildings is a forest column with a count of its own.
+        for (sfr, urban, forest, asked) in [
+            (&BOTH, 2, 1, true),
+            (&BOTH, 1, 2, false),
+            (&NO_BUILDINGS, 1, 2, true),
+            (&NO_BUILDINGS, 2, 1, false),
+            (&NO_TREES, 2, 2, false),
+        ] {
+            let read = fixture_with_options(1003, 1, |site| {
+                for (surface, fraction) in sfr.iter() {
+                    let path = format!("properties.land_cover.{surface}.sfr");
+                    set_site_path(site, &path, &fraction.to_string());
+                }
+                for (key, value) in [
+                    ("n_vegetation_region_urban", urban.to_string()),
+                    ("n_vegetation_region_forest", forest.to_string()),
+                    ("veg_fsd_const", "null".to_string()),
+                ] {
+                    set_site_path(site, &format!("properties.spartacus.{key}"), &value);
+                }
+            });
+            let case = format!("urban {urban}, forest {forest}, {sfr:?}");
+            if asked {
+                let err = read.expect_err(&case);
+                assert!(err.contains("spartacus.veg_fsd_const"), "{case}: {err}");
+            } else {
+                read.unwrap_or_else(|e| panic!("{case}: {e}"));
+            }
+        }
     }
 
     #[test]
@@ -9865,7 +10538,7 @@ mod tests {
     }
 
     #[test]
-    fn stebbs_qf_omits_legacy_anthro_inputs_but_keeps_daily_base_temperatures() {
+    fn stebbs_qf_needs_none_of_the_anthropogenic_heat_inputs() {
         let mut root: Value = serde_yaml::from_str(stebbs_fixture_yaml()).unwrap();
         *get_path_mut(&mut root, &["model", "physics", "emissions"]).unwrap() =
             serde_yaml::from_str("{value: 7}").unwrap();
@@ -9874,8 +10547,7 @@ mod tests {
             &["properties", "anthropogenic_emissions"],
         )
         .unwrap();
-        let heat = ae["heat"].as_mapping_mut().unwrap();
-        heat.retain(|key, _| matches!(key.as_str(), Some("baset_heating" | "baset_cooling")));
+        remove_key(ae, "heat");
         remove_key(ae, "co2");
         remove_key(ae, "startdls");
         remove_key(ae, "enddls");
@@ -9884,19 +10556,6 @@ mod tests {
         );
         assert_eq!(cfg.config.emissions_method, 7);
         assert_eq!(cfg.config.to_flat()[1], 7.0);
-
-        for base_temperature in ["baset_heating", "baset_cooling"] {
-            let mut missing = root.clone();
-            let heat = get_path_mut(
-                first_site_mut(&mut missing).unwrap(),
-                &["properties", "anthropogenic_emissions", "heat"],
-            )
-            .unwrap();
-            remove_key(heat, base_temperature);
-            let err = read_run_config(&mut missing)
-                .expect_err("DailyState still needs heating/cooling base temperatures");
-            assert!(err.contains(base_temperature), "{err}");
-        }
     }
 
     #[test]
@@ -11785,8 +12444,8 @@ mod tests {
             );
         }
 
-        // EmissionsMethod == 0: baset_heating and baset_cooling remain required (DailyState),
-        // while all other heat and co2 scalars may be omitted; malformed inactive values fail.
+        // EmissionsMethod == 0: every heat and co2 value may be omitted, except the share
+        // of buildings with EHC, whose output shows it; malformed inactive values fail.
         {
             let mut root = with_emissions(0);
             let site = first_site_mut(&mut root).expect("fixture has site");
@@ -11804,6 +12463,8 @@ mod tests {
                 "popdensnighttime",
                 "ahprof_24hr",
                 "popprof_24hr",
+                "baset_heating",
+                "baset_cooling",
             ] {
                 remove_key(heat, key);
             }
@@ -11827,27 +12488,21 @@ mod tests {
                 remove_key(co2, key);
             }
             read_run_config(&mut root.clone())
-                .expect("emissions=0 allows omitting heat/co2 scalars and hourly profiles other than baset_*");
+                .expect("emissions=0 allows omitting every heat and co2 value");
 
-            remove_key(
-                get_path_mut(
-                    first_site_mut(&mut root).unwrap(),
-                    &[
-                        "properties",
-                        "anthropogenic_emissions",
-                        "heat",
-                        "baset_heating",
-                    ],
-                )
-                .unwrap(),
-                "holiday",
-            );
-            let err = read_run_config(&mut root)
-                .expect_err("emissions=0 must still require baset_heating for DailyState");
+            let site_root = first_site_mut(&mut root).unwrap().clone();
+            let site_at = site_yaml_at(&site_root);
+            let err = apply_anthro_emis_overrides(
+                &mut suews_site_default_from_fortran().unwrap(),
+                &site_root,
+                EMISSIONS_OBSERVED,
+                StorageHeatMethod::Ehc.as_i32(),
+            )
+            .expect_err("EHC splits the heat of buildings off observed heat");
             assert!(
-                err.contains(
-                    "`sites[gridiv=1].properties.anthropogenic_emissions.heat.baset_heating.holiday`"
-                ),
+                err.contains(&format!(
+                    "`{site_at}.properties.anthropogenic_emissions.heat.qf0_beu.working_day`"
+                )),
                 "{err}"
             );
 
@@ -11878,6 +12533,50 @@ mod tests {
                 "heat.qf_a.working_day",
             ),
             (2, "heat", "popdensnighttime", None, "heat.popdensnighttime"),
+            (
+                12,
+                "heat",
+                "popdensdaytime",
+                Some("holiday"),
+                "heat.popdensdaytime.holiday",
+            ),
+            (4, "heat", "popdensnighttime", None, "heat.popdensnighttime"),
+            (
+                1,
+                "heat",
+                "baset_heating",
+                Some("holiday"),
+                "heat.baset_heating.holiday",
+            ),
+            (
+                2,
+                "heat",
+                "baset_cooling",
+                Some("working_day"),
+                "heat.baset_cooling.working_day",
+            ),
+            (
+                3,
+                "heat",
+                "baset_cooling",
+                Some("holiday"),
+                "heat.baset_cooling.holiday",
+            ),
+            (
+                11,
+                "heat",
+                "qf0_beu",
+                Some("holiday"),
+                "heat.qf0_beu.holiday",
+            ),
+            (
+                5,
+                "heat",
+                "qf0_beu",
+                Some("working_day"),
+                "heat.qf0_beu.working_day",
+            ),
+            (14, "heat", "ahprof_24hr", None, "heat.ahprof_24hr"),
             (1, "heat", "ah_min", Some("holiday"), "heat.ah_min.holiday"),
             (
                 1,
@@ -11994,7 +12693,7 @@ mod tests {
             ),
             (2, "heat", "ahprof_24hr", None, "heat.ahprof_24hr"),
             (
-                2,
+                12,
                 "heat",
                 "popprof_24hr",
                 Some("working_day"),
@@ -12313,6 +13012,49 @@ mod tests {
             }
             read_run_config(&mut root)
                 .expect("emissions=2 does not require L11 slopes or detailed traffic fields");
+        }
+
+        // What a method does not use may be omitted: the cooling base temperature with
+        // L11, the population density without J11, CO2, detail and EHC, the share of
+        // buildings and the population profile without the last three, and the heat
+        // profile with detail and no CO2.
+        for (code, unused) in [
+            (
+                1,
+                &[
+                    "baset_cooling",
+                    "popdensdaytime",
+                    "popdensnighttime",
+                    "popprof_24hr",
+                    "qf0_beu",
+                ][..],
+            ),
+            (2, &["popprof_24hr", "qf0_beu"][..]),
+            (
+                3,
+                &[
+                    "popdensdaytime",
+                    "popdensnighttime",
+                    "popprof_24hr",
+                    "qf0_beu",
+                ][..],
+            ),
+            (4, &["ahprof_24hr", "baset_cooling"][..]),
+            (5, &["ahprof_24hr"][..]),
+            (6, &["ahprof_24hr"][..]),
+            (11, &["baset_cooling"][..]),
+        ] {
+            let mut root = with_emissions(code);
+            let heat = get_path_mut(
+                first_site_mut(&mut root).unwrap(),
+                &["properties", "anthropogenic_emissions", "heat"],
+            )
+            .unwrap();
+            for key in unused {
+                remove_key(heat, key);
+            }
+            read_run_config(&mut root)
+                .unwrap_or_else(|err| panic!("em={code} must run without {unused:?}: {err}"));
         }
 
         // L11 (emissions=1) does not read qf_a/b/c, ah_slope_cooling, or detailed traffic

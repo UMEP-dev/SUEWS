@@ -20,6 +20,9 @@ This module contains:
   thermal layers.
 - ``CO2_POINT_SOURCE_REQUIRED``, the CO2 point source demanded whenever the
   emissions method adds it to the CO2 flux.
+- ``ANTHROPOGENIC_HEAT_REQUIRED`` and ``ANTHROPOGENIC_TRAFFIC_REQUIRED``, the day
+  values, night population density and hourly profiles of the anthropogenic
+  emissions, consumed by the rule ``anthropogenic_heat_inputs_present``.
 - ``CO2_*``, ``HEAT_METABOLISM_SCALARS`` and ``OHM_COEF_*``, the anthropogenic
   CO2 scalars and land-cover OHM coefficients (gh#2309), described in
   ``DOC_REQUIRED_WHEN``.
@@ -56,11 +59,9 @@ This module contains:
 
 Only requirements that a configuration can fail are recorded. A parameter that
 carries a default never has to be supplied, so a validator that merely rejects
-an explicit null on it is not a requirement on the reader; the shading
-parameters are listed because ``StebbsProperties`` demands they be given
-explicitly even though they carry defaults. Every other parameter is described
-as optional when it carries a default, and otherwise as having no default and
-needing a value.
+an explicit null on it is not a requirement on the reader. Every other parameter
+is described as optional when it carries a default, and otherwise as having no
+default and needing a value.
 
 .. warning::
 
@@ -299,6 +300,96 @@ HEAT_METABOLISM_SCALARS: tuple[str, ...] = (
     "emission_heat_metabolism_min",
 )
 
+# Values of the anthropogenic emissions that differ between a working day and a
+# holiday or by the hour, and the population density. The fields say with which
+# methods suews_phys_anthro.f95 reads them. Checked by the rule
+# anthropogenic_heat_inputs_present.
+DAY_VALUES: tuple[str, ...] = ("working_day", "holiday")
+ANTHROPOGENIC_DAY_PROFILES: RequirementTable = {
+    "popdensdaytime": (
+        "Daytime population density is required when the emissions method uses it",
+        "Add the daytime population density in people per hectare",
+    ),
+    "baset_heating": (
+        "Heating base temperature is required when anthropogenic heat is modelled",
+        "Add the base temperature for heating degree days in degC",
+    ),
+    "baset_cooling": (
+        "Cooling base temperature is required when the heat method models cooling",
+        "Add the base temperature for cooling degree days in degC",
+    ),
+    "qf_a": (
+        "Base heat per person is required when the heat method is J11",
+        "Add the base heat flux per unit population density in W m-2 ha",
+    ),
+    "qf_b": (
+        "Cooling coefficient per person is required when the heat method is J11",
+        "Add the cooling coefficient per unit population density in W m-2 K-1 ha",
+    ),
+    "qf_c": (
+        "Heating coefficient per person is required when the heat method is J11",
+        "Add the heating coefficient per unit population density in W m-2 K-1 ha",
+    ),
+    "ah_min": (
+        "Base heat flux is required when the heat method is L11 or L11_UPDATED",
+        "Add the temperature-independent heat flux in W m-2",
+    ),
+    "ah_slope_heating": (
+        "Heating slope is required when the heat method is L11 or L11_UPDATED",
+        "Add the increase of heat per degree below baset_heating in W m-2 K-1",
+    ),
+    "ah_slope_cooling": (
+        "Cooling slope is required when the heat method is L11_UPDATED",
+        "Add the increase of heat per degree above baset_cooling in W m-2 K-1",
+    ),
+    "qf0_beu": (
+        "Building share of the base heat is required when the run splits heat",
+        "Add the fraction of the base heat that comes from buildings (0-1)",
+    ),
+    "traffic_rate": (
+        "Traffic rate is required when traffic is modelled in detail",
+        "Add the distance driven per day, on the basis of type_traffic_rate",
+    ),
+    "emission_factor_co2_vehicle": (
+        "Vehicle CO2 emission factor is required when CO2 is modelled",
+        "Add the CO2 emitted per distance driven in kg km-1",
+    ),
+}
+_HOURLY_FIX = "Add a number for each of the 24 hours of a working day and a holiday"
+ANTHROPOGENIC_HEAT_REQUIRED: RequirementTable = {
+    **{
+        name: row
+        for name, row in ANTHROPOGENIC_DAY_PROFILES.items()
+        if name not in {"traffic_rate", "emission_factor_co2_vehicle"}
+    },
+    "popdensnighttime": (
+        "Nighttime population density is required when the emissions method uses it",
+        "Add the nighttime population density in people per hectare",
+    ),
+    "ahprof_24hr": (
+        "Hourly heat profile is required when the emissions method uses it",
+        _HOURLY_FIX,
+    ),
+    "popprof_24hr": (
+        "Hourly population profile is required when the heat of people is used",
+        f"{_HOURLY_FIX}, from 1 (night) to 2 (day)",
+    ),
+}
+ANTHROPOGENIC_TRAFFIC_REQUIRED: RequirementTable = {
+    "traffic_rate": ANTHROPOGENIC_DAY_PROFILES["traffic_rate"],
+    "emission_factor_co2_vehicle": ANTHROPOGENIC_DAY_PROFILES[
+        "emission_factor_co2_vehicle"
+    ],
+    "profile_traffic_24hr": (
+        "Hourly traffic profile is required when traffic is modelled in detail",
+        _HOURLY_FIX,
+    ),
+    "profile_human_activity_24hr": (
+        "Hourly activity profile is required when the heat of people is used",
+        f"{_HOURLY_FIX}, from 1 (night) to 2 (day)",
+    ),
+}
+
 # Biogenic CO2 parameters of the vegetated surfaces (gh#2309). The fields say
 # with which emissions methods and surface fractions suews_phys_biogenco2.f95
 # reads them. Checked by the rule biogenic_co2_inputs_present.
@@ -407,6 +498,61 @@ FACET_SOIL_REQUIRED: RequirementTable = {
         "Soil store capacity is required for each roof and wall layer when "
         "EHC resolves the facets",
         "Add the maximum water storage capacity of this layer in kg m-2",
+    ),
+}
+
+# What SPARTACUS reads of the vertical layers and has no default. The fields say
+# when: the albedo and emissivity of roofs and walls and the diameter of the
+# buildings only where there are buildings, the vegetation only where there are
+# trees. Checked by the rule layer_inputs_present.
+FACET_RADIATION_REQUIRED: RequirementTable = {
+    "alb": (
+        "Albedo is required for each roof and wall layer of a site with buildings",
+        "Add the shortwave albedo of this layer (0 to 1)",
+    ),
+    "emis": (
+        "Emissivity is required for each roof and wall layer of a site with buildings",
+        "Add the longwave emissivity of this layer (0 to 1)",
+    ),
+}
+LAYER_REQUIRED: RequirementTable = {
+    "height": (
+        "Layer boundaries are required for SPARTACUS",
+        "Add the heights of the layer boundaries in m, from 0 upward (nlayer + 1)",
+    ),
+    "building_frac": (
+        "Building fractions are required for SPARTACUS",
+        "Add the building plan area fraction of each layer, 0 where it has none",
+    ),
+    "building_scale": (
+        "Building diameters are required for a site with buildings",
+        "Add the building diameter in m of each layer",
+    ),
+    "veg_frac": (
+        "Vegetation fractions are required for a site with trees",
+        "Add the vegetation plan area fraction of each layer, 0 where it has none",
+    ),
+    "veg_scale": (
+        "Vegetation scales are required for a site with trees",
+        "Add the horizontal vegetation scale in m of each layer",
+    ),
+    "roofs": (
+        "Roof properties are required for each layer",
+        "Add one entry per layer to roofs, from the lowest layer upward",
+    ),
+    "walls": (
+        "Wall properties are required for each layer",
+        "Add one entry per layer to walls, from the lowest layer upward",
+    ),
+}
+SPARTACUS_VEGETATION_REQUIRED: RequirementTable = {
+    "veg_contact_fraction_const": (
+        "The contact fraction is required for a site with trees and buildings",
+        "Add the fraction of the vegetation edge that touches walls (0 to 1)",
+    ),
+    "veg_fsd_const": (
+        "The variability of the vegetation is required for two vegetation regions",
+        "Add the fractional standard deviation of the vegetation extinction",
     ),
 }
 
@@ -637,6 +783,21 @@ _CO2_METHODS = _biogenic_methods(
     "rectangular", "bellucco_local", "bellucco_general", "conductance"
 )
 _DETAILED_EMISSIONS = "``co2.anthropogenic`` set to ``detailed``"
+_MODELLED_HEAT = (
+    "``model.physics.emissions`` models anthropogenic heat (any "
+    "method except ``observed`` and ``stebbs``)"
+)
+_METABOLIC_HEAT = (
+    f"{_MODELLED_HEAT} and {_option('storage_heat', 'ehc')}, or "
+    "``model.physics.emissions`` has ``co2.anthropogenic`` set to ``detailed`` or "
+    "``qf_linked``"
+)
+
+
+def _heat_methods(*names: str) -> str:
+    """Name the heat methods that trigger a requirement."""
+    listed = " or ".join(f"``{name}``" for name in names)
+    return f"``model.physics.emissions`` takes its heat from {listed}"
 
 
 def _biogenic_respiration_present(surface: str | None = None, label: str = "") -> str:
@@ -694,12 +855,43 @@ def _irrigation_condition(other_end: str) -> str:
     )
 
 
+_STEBBS_ON = "STEBBS is on (``model.physics.stebbs.enabled: true``)"
+_HAS_WALLS = "``ratio_window_to_wall`` is below 1"
+_PARAMETERISED = _option("stebbs.capacitance", "parameterise")
+_ENVELOPE_AREA = (
+    f"{_STEBBS_ON}; also, without SPARTACUS, at a site where EHC storage heat takes "
+    "the walls and the roof from ``envelope``"
+)
+
+
 def _shading_condition(modes: tuple[int, ...]) -> str:
-    """Describe the internal shading modes that need a field given explicitly."""
+    """Describe the internal shading modes that need a field."""
     choices = " or ".join(f"``{mode}``" for mode in modes)
-    return (
-        f"``internal_shading`` is {choices}; the default does not count, so give "
-        "a value explicitly"
+    return f"{_STEBBS_ON} and ``internal_shading`` is {choices}"
+
+
+def _with_power(power: str) -> str:
+    """Describe an input that is needed only where a system has power."""
+    return f"{_STEBBS_ON} and ``{power}`` is above 0"
+
+
+def _setpoint_condition(power: str) -> str:
+    """Describe when a fixed heating or cooling setpoint must be supplied."""
+    option = _option("stebbs.setpoint", "constant", "dependent")
+    return f"{_with_power(power)}, and {option}"
+
+
+def _materials(*elements: str) -> tuple[str, ...]:
+    """Name the four material values of each of the building *elements*."""
+    return tuple(
+        f"{quantity}_{element}"
+        for element in elements
+        for quantity in (
+            "thickness",
+            "conductivity",
+            "density",
+            "specific_heat_capacity",
+        )
     )
 
 
@@ -737,6 +929,16 @@ def _fai_condition(present: str, rsl_applies: bool = False) -> str:
         return f"{present} and either {_PROVIDED_FAI} or {_RSL_VARIABLE}"
     return f"{present} and {_PROVIDED_FAI}"
 
+
+_SPARTACUS_ON = "``model.physics.net_radiation`` selects ``spartacus``"
+_TREES_PRESENT = (
+    "trees are present (``land_cover.evetr.sfr`` or ``land_cover.dectr.sfr`` "
+    "above zero)"
+)
+_FACETS_READ = (
+    f"{_SPARTACUS_ON} and either {_BUILDINGS_PRESENT} or "
+    f"{_option('storage_heat', 'ehc')}"
+)
 
 # Reader-facing conditions, keyed by the model class that declares the field.
 # Consumed by the documentation generator; see docs/generate_datamodel_rst.py.
@@ -845,15 +1047,123 @@ DOC_REQUIRED_WHEN: dict[str, dict[str, str]] = {
     # Roof and wall layers share the base model's field, so the condition is
     # recorded on all three reference pages (gh#2575).
     **{
-        model_name: dict.fromkeys(FACET_SOIL_REQUIRED, _FACETS_RESOLVED)
+        model_name: {
+            **dict.fromkeys(
+                FACET_RADIATION_REQUIRED, f"{_SPARTACUS_ON} and {_BUILDINGS_PRESENT}"
+            ),
+            **dict.fromkeys(FACET_SOIL_REQUIRED, _FACETS_RESOLVED),
+        }
         for model_name in ("BuildingLayer", "RoofLayer", "WallLayer")
+    },
+    "VerticalLayers": {
+        "height": _SPARTACUS_ON,
+        "building_frac": _SPARTACUS_ON,
+        "building_scale": f"{_SPARTACUS_ON} and {_BUILDINGS_PRESENT}",
+        "veg_frac": f"{_SPARTACUS_ON} and {_TREES_PRESENT}",
+        "veg_scale": f"{_SPARTACUS_ON} and {_TREES_PRESENT}",
+        "roofs": _FACETS_READ,
+        "walls": _FACETS_READ,
+    },
+    "SPARTACUSParams": {
+        "veg_contact_fraction_const": (
+            f"{_SPARTACUS_ON}, {_TREES_PRESENT} and {_BUILDINGS_PRESENT}"
+        ),
+        "veg_fsd_const": (
+            f"{_SPARTACUS_ON}, {_TREES_PRESENT} and their vegetation has two regions: "
+            "``n_vegetation_region_urban`` is ``2`` where "
+            f"{_BUILDINGS_PRESENT}, ``n_vegetation_region_forest`` is ``2`` elsewhere"
+        ),
     },
     "OHMCoefficients": dict.fromkeys(OHM_COEF_TERMS, _OHM_COEF_CONDITION),
     "SnowParams": dict.fromkeys(SNOW_ACTIVE_REQUIRED_FIELDS, _SNOW_ENABLED),
     "StorageDrainParams": dict.fromkeys(
         DRAINAGE_COEFFICIENTS_REQUIRED, _DRAINAGE_COEF_CONDITION
     ),
+    "ArchetypeProperties": {
+        **dict.fromkeys(
+            (
+                "occupants",
+                "archetype_height",
+                "ratio_internal_mass_volume",
+                "area_internal_mass",
+                "ratio_window_to_wall",
+                *_materials("roof", "ground_floor"),
+                "emissivity_roof_external",
+                "absorptivity_roof_external",
+                "density_internal_mass",
+                "specific_heat_capacity_internal_mass",
+                "max_power_heating_system_air",
+                "volume_hot_water_tank",
+                "max_power_heating_system_water",
+            ),
+            _STEBBS_ON,
+        ),
+        **dict.fromkeys(("area_footprint", "area_wall_external"), _ENVELOPE_AREA),
+        **dict.fromkeys(
+            (
+                "conductivity_wall",
+                "emissivity_wall_external",
+                "absorptivity_wall_external",
+            ),
+            f"{_STEBBS_ON} and {_HAS_WALLS}",
+        ),
+        **dict.fromkeys(
+            STEBBS_PARAMETERISED_WALL_BULK_REQUIRED,
+            f"{_STEBBS_ON} and either {_HAS_WALLS} or {_PARAMETERISED}",
+        ),
+        **dict.fromkeys(
+            _materials("wall_outer", "roof_outer"),
+            f"{_STEBBS_ON} and {_PARAMETERISED}",
+        ),
+        **dict.fromkeys(
+            (
+                *_materials("window"),
+                "emissivity_window_external",
+                "absorptivity_window_external",
+                "transmissivity_window_external",
+            ),
+            f"{_STEBBS_ON} and ``ratio_window_to_wall`` is above 0",
+        ),
+        "setpoint_temperature_heating_air": _setpoint_condition(
+            "max_power_heating_system_air"
+        ),
+        "setpoint_temperature_cooling_air": _setpoint_condition(
+            "stebbs.max_power_cooling_system_air"
+        ),
+    },
     "StebbsProperties": {
+        **dict.fromkeys(
+            (
+                "thermal_conductivity_ground",
+                "max_power_cooling_system_air",
+                "rate_ventilation",
+                "power_density_lighting",
+                "setpoint_temperature_heating_water",
+                "rate_flow_hot_water",
+                "volume_hot_water",
+                "surface_area_hot_water",
+                "surface_area_hot_water_tank",
+                *(
+                    f"{quantity}_hot_water_{part}_wall"
+                    for part in ("tank", "vessel")
+                    for quantity in (
+                        "thickness",
+                        "conductivity",
+                        "density",
+                        "specific_heat_capacity",
+                        "emissivity",
+                    )
+                ),
+            ),
+            _STEBBS_ON,
+        ),
+        "efficiency_heating_system_air": _with_power(
+            "building_archetype.max_power_heating_system_air"
+        ),
+        "efficiency_cooling_system_air": _with_power("max_power_cooling_system_air"),
+        "efficiency_heating_system_water": _with_power(
+            "building_archetype.max_power_heating_system_water"
+        ),
         "reduction_factor_shading": _shading_condition((1, 2)),
         "temperature_threshold_shading": _shading_condition((2,)),
         "radiation_threshold_shading": _shading_condition((2,)),
@@ -884,11 +1194,39 @@ DOC_REQUIRED_WHEN: dict[str, dict[str, str]] = {
         ),
         **dict.fromkeys(
             HEAT_METABOLISM_SCALARS,
-            "``model.physics.emissions`` models anthropogenic heat (any "
-            "method except ``observed`` and ``stebbs``) and "
-            f"{_option('storage_heat', 'ehc')}, or ``model.physics.emissions`` has "
-            "``co2.anthropogenic`` set to ``detailed`` or ``qf_linked`` "
-            f"{_HANDOFF_OMISSION_NOTE}",
+            f"{_METABOLIC_HEAT} {_HANDOFF_OMISSION_NOTE}",
+        ),
+        **dict.fromkeys(
+            ("traffic_rate", "profile_traffic_24hr"),
+            f"``model.physics.emissions`` has {_DETAILED_EMISSIONS}",
+        ),
+        "emission_factor_co2_vehicle": _CO2_METHODS,
+        "profile_human_activity_24hr": _METABOLIC_HEAT,
+    },
+    "DayProfile": dict.fromkeys(
+        DAY_VALUES, "the parameter that is given by day is required"
+    ),
+    "AnthropogenicHeat": {
+        "baset_heating": _MODELLED_HEAT,
+        "baset_cooling": _heat_methods("J11", "L11_UPDATED"),
+        **dict.fromkeys(("qf_a", "qf_b", "qf_c"), _heat_methods("J11")),
+        **dict.fromkeys(
+            ("ah_min", "ah_slope_heating"), _heat_methods("L11", "L11_UPDATED")
+        ),
+        "ah_slope_cooling": _heat_methods("L11_UPDATED"),
+        **dict.fromkeys(
+            ("popdensdaytime", "popdensnighttime"),
+            f"{_METABOLIC_HEAT}, or takes its heat from ``J11``",
+        ),
+        "popprof_24hr": _METABOLIC_HEAT,
+        "ahprof_24hr": (
+            "``model.physics.emissions`` is not ``observed``, ``stebbs`` or a method "
+            f"with {_DETAILED_EMISSIONS}, or {_CO2_METHODS}"
+        ),
+        "qf0_beu": (
+            f"{_option('storage_heat', 'ehc')} and ``model.physics.emissions`` is "
+            "not ``stebbs``, or ``model.physics.emissions`` has "
+            "``co2.anthropogenic`` set to ``detailed`` or ``qf_linked``"
         ),
     },
     "AnthropogenicEmissions": {

@@ -75,6 +75,12 @@ _BUILDING_LAYER_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
 
 _ALL_THERMAL_LAYER_FIELDS: frozenset[str] = frozenset({"dz", "k", "rho_cp"})
 
+#: SPARTACUS runs, and with it what the vertical layers of a site hold: the
+#: buildings of its ``bldgs`` fraction and the trees (grass lies below them).
+SPARTACUS_ON = is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION)
+BUILDINGS_PRESENT = gt(land_cover_sfr("bldgs"), 0.0)
+TREES_PRESENT = gt([land_cover_sfr("evetr"), land_cover_sfr("dectr")], 0.0)
+
 
 def _land_cover_thermal_strict_fields(surface_type: str) -> frozenset[str]:
     """Return the land-cover ``thermal_layers`` fields read under the exported scheme.
@@ -1417,9 +1423,19 @@ class BuildingLayer(
         for field_name in type(self)._FACET_SPARTACUS_SCALAR_FIELDS:
             if field_name not in type(self).model_fields:
                 continue
-            current = getattr(self, field_name, None)
-            if isinstance(current, RefValue):
-                current._bind_non_optional(field_name, "number", guard=guard)
+            self._refuse_null_later(field_name, getattr(self, field_name, None), guard)
+
+    @classmethod
+    def _refuse_null_later(
+        cls, field_name: str, value: Any, guard: _SchemeActiveGuard
+    ) -> None:
+        """Let *value* refuse a later null, unless its field has no default.
+
+        Whether a run needs a value without a default depends on the site too,
+        so ``layer_inputs_present`` asks for it.
+        """
+        if isinstance(value, RefValue) and field_name in cls._non_optional_ref_fields:
+            value._bind_non_optional(field_name, "number", guard=guard)
 
     @model_validator(mode="after")
     def _restore_building_layer_inactive_fields(self) -> "BuildingLayer":
@@ -1461,19 +1477,16 @@ class BuildingLayer(
                     value, allow_null=True, allow_non_finite=False
                 )
                 if ok:
-                    if isinstance(normalised, RefValue):
-                        normalised._bind_non_optional(
-                            name, "number", guard=self._make_spartacus_guard()
-                        )
+                    self._refuse_null_later(
+                        name, normalised, self._make_spartacus_guard()
+                    )
                     object.__setattr__(self, name, normalised)
                     self.model_fields_set.add(name)
                     return
             super().__setattr__(name, value)
-            bound = getattr(self, name, None)
-            if isinstance(bound, RefValue):
-                bound._bind_non_optional(
-                    name, "number", guard=self._make_spartacus_guard()
-                )
+            self._refuse_null_later(
+                name, getattr(self, name, None), self._make_spartacus_guard()
+            )
             return
         if (
             name == "thermal_layers"
@@ -1532,19 +1545,27 @@ class BuildingLayer(
                     return stripped
         return values
 
-    alb: FlexibleRefValue(float) = Field(
+    alb: Optional[FlexibleRefValue(float)] = Field(
         ge=0,
         le=1,
         description="Surface albedo",
-        json_schema_extra={"unit": "1", "display_name": "Albedo"},
-        default=0.1,
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "Albedo",
+            "required_when": read_when([SPARTACUS_ON, BUILDINGS_PRESENT]),
+        },
+        default=None,
     )
-    emis: FlexibleRefValue(float) = Field(
+    emis: Optional[FlexibleRefValue(float)] = Field(
         ge=0,
         le=1,
         description="Surface emissivity",
-        json_schema_extra={"unit": "1", "display_name": "Emissivity"},
-        default=0.95,
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "Emissivity",
+            "required_when": read_when([SPARTACUS_ON, BUILDINGS_PRESENT]),
+        },
+        default=None,
     )
     thermal_layers: ThermalLayers = Field(
         default_factory=ThermalLayers,
@@ -1600,26 +1621,21 @@ class BuildingLayer(
         layer_idx: int,
         facet_type: Literal["roof", "wall"],
     ) -> list[tuple[tuple[str, str], object]]:
-        soil_cap_val = (
-            self.soil_store_capacity.value
-            if isinstance(self.soil_store_capacity, RefValue)
-            else self.soil_store_capacity
-        )
+        def number_or_nan(value: Any) -> Any:
+            inner = value.value if isinstance(value, RefValue) else value
+            return float("nan") if inner is None else inner
+
         cols = {
             ("gridiv", "0"): grid_id,
-            (f"alb_{facet_type}", f"({layer_idx},)"): (
-                self.alb.value if isinstance(self.alb, RefValue) else self.alb
-            ),
-            (f"emis_{facet_type}", f"({layer_idx},)"): (
-                self.emis.value if isinstance(self.emis, RefValue) else self.emis
-            ),
+            (f"alb_{facet_type}", f"({layer_idx},)"): number_or_nan(self.alb),
+            (f"emis_{facet_type}", f"({layer_idx},)"): number_or_nan(self.emis),
             (f"statelimit_{facet_type}", f"({layer_idx},)"): (
                 self.state_limit.value
                 if isinstance(self.state_limit, RefValue)
                 else self.state_limit
             ),
-            (f"soilstorecap_{facet_type}", f"({layer_idx},)"): (
-                float("nan") if soil_cap_val is None else soil_cap_val
+            (f"soilstorecap_{facet_type}", f"({layer_idx},)"): number_or_nan(
+                self.soil_store_capacity
             ),
             (f"wetthresh_{facet_type}", f"({layer_idx},)"): (
                 self.wet_threshold.value
@@ -1723,22 +1739,22 @@ class BuildingLayer(
         # deprecation shim.
         spartacus_inactive = _SPARTACUS_ACTIVE_CONTEXT.get() is False
 
-        def _read_facet_val(col_key: tuple[str, str]):
+        def _read_facet_val(
+            col_key: tuple[str, str], *, none_if_empty: bool = spartacus_inactive
+        ):
             raw = unwrap_df_state_cell(df.loc[grid_id, col_key])
-            if spartacus_inactive and (raw is None or pd.isna(raw)):
+            if none_if_empty and (raw is None or pd.isna(raw)):
                 return None
             return raw
 
-        raw_soil_cap = unwrap_df_state_cell(
-            df.loc[grid_id, (f"soilstorecap_{prefix}", layer_idx_str)]
-        )
+        def _read_without_default(column: str):
+            return _read_facet_val((column, layer_idx_str), none_if_empty=True)
+
         params = {
-            "alb": _read_facet_val((f"alb_{prefix}", layer_idx_str)),
-            "emis": _read_facet_val((f"emis_{prefix}", layer_idx_str)),
+            "alb": _read_without_default(f"alb_{prefix}"),
+            "emis": _read_without_default(f"emis_{prefix}"),
             "state_limit": _read_facet_val((f"statelimit_{prefix}", layer_idx_str)),
-            "soil_store_capacity": (
-                None if raw_soil_cap is None or pd.isna(raw_soil_cap) else raw_soil_cap
-            ),
+            "soil_store_capacity": _read_without_default(f"soilstorecap_{prefix}"),
             "wet_threshold": _read_facet_val((f"wetthresh_{prefix}", layer_idx_str)),
         }
 
@@ -2077,8 +2093,18 @@ class WallLayer(BuildingLayer):
         return serialise_relaxed_ref_float(value, handler)
 
 
-# Number of roof and wall facets in the default ``VerticalLayers`` lists.
-DEFAULT_FACET_LAYER_COUNT = 3
+def _facets_required() -> dict[str, Any]:
+    """Return when a run needs the roofs, or the walls, of the vertical layers.
+
+    SPARTACUS uses the albedo and the emissivity of those of buildings, and EHC
+    solves the heat conduction in each, whatever area it has.
+    """
+    return read_when(
+        [SPARTACUS_ON, BUILDINGS_PRESENT],
+        [SPARTACUS_ON, is_in(STORAGE_HEAT, "ehc")],
+    )
+
+
 #: ``veg_ext`` value that takes the extinction coefficient from the leaf area index.
 VEG_EXT_FROM_LAI = -999.0
 
@@ -2165,16 +2191,14 @@ class VerticalLayers(DataModelBase):
         object.__setattr__(self, "_ehc_active", ehc_active)
         vl_guard = self._make_vl_guard("vertical_layers")
         sp_guard = self._make_vl_guard("spartacus")
-        for field_name in (*type(self)._VL_INT_FIELDS, *type(self)._VL_GEOMETRY_LIST_FIELDS):
-            current = getattr(self, field_name, None)
-            if isinstance(current, RefValue):
-                expected_kind = type(self)._non_optional_ref_fields.get(field_name, "value")
-                current._bind_non_optional(field_name, expected_kind, guard=vl_guard)
+        for field_name in type(self)._VL_INT_FIELDS:
+            self._refuse_null_later(
+                field_name, getattr(self, field_name, None), vl_guard
+            )
         for field_name in type(self)._VL_VEG_LIST_FIELDS:
-            current = getattr(self, field_name, None)
-            if isinstance(current, RefValue):
-                expected_kind = type(self)._non_optional_ref_fields.get(field_name, "value")
-                current._bind_non_optional(field_name, expected_kind, guard=sp_guard)
+            self._refuse_null_later(
+                field_name, getattr(self, field_name, None), sp_guard
+            )
         for facet_attr in type(self)._VL_FACET_LIST_FIELDS:
             items = getattr(self, facet_attr, None)
             if isinstance(items, list):
@@ -2186,6 +2210,19 @@ class VerticalLayers(DataModelBase):
                             config=config,
                             rebind_owner=(config is not None),
                         )
+
+    @classmethod
+    def _refuse_null_later(
+        cls, field_name: str, value: Any, guard: _SchemeActiveGuard
+    ) -> None:
+        """Let *value* refuse a later null, unless its field has no default.
+
+        Whether a run needs a value without a default depends on the site too,
+        so ``layer_inputs_present`` asks for it.
+        """
+        kind = cls._non_optional_ref_fields.get(field_name)
+        if isinstance(value, RefValue) and kind is not None:
+            value._bind_non_optional(field_name, kind, guard=guard)
 
     @model_validator(mode="wrap")
     @classmethod
@@ -2378,19 +2415,10 @@ class VerticalLayers(DataModelBase):
                     value, allow_null=True, allow_null_items=True
                 )
                 if ok:
-                    if isinstance(normalised, RefValue):
-                        normalised._bind_non_optional(
-                            name, "value", guard=self._make_vl_guard("vertical_layers")
-                        )
                     object.__setattr__(self, name, normalised)
                     self.model_fields_set.add(name)
                     return
             super().__setattr__(name, value)
-            bound = getattr(self, name, None)
-            if isinstance(bound, RefValue):
-                bound._bind_non_optional(
-                    name, "value", guard=self._make_vl_guard("vertical_layers")
-                )
             return
         if name in type(self)._VL_VEG_LIST_FIELDS:
             if not self._is_spartacus_active():
@@ -2398,19 +2426,16 @@ class VerticalLayers(DataModelBase):
                     value, allow_null=True, allow_null_items=True
                 )
                 if ok:
-                    if isinstance(normalised, RefValue):
-                        normalised._bind_non_optional(
-                            name, "value", guard=self._make_vl_guard("spartacus")
-                        )
+                    self._refuse_null_later(
+                        name, normalised, self._make_vl_guard("spartacus")
+                    )
                     object.__setattr__(self, name, normalised)
                     self.model_fields_set.add(name)
                     return
             super().__setattr__(name, value)
-            bound = getattr(self, name, None)
-            if isinstance(bound, RefValue):
-                bound._bind_non_optional(
-                    name, "value", guard=self._make_vl_guard("spartacus")
-                )
+            self._refuse_null_later(
+                name, getattr(self, name, None), self._make_vl_guard("spartacus")
+            )
             return
         if name in type(self)._VL_FACET_LIST_FIELDS:
             sp_active = self._is_spartacus_active()
@@ -2454,9 +2479,9 @@ class VerticalLayers(DataModelBase):
             return
         if not vl_active:
             return
-        # Lumped EHC (vl_active=True, sp_active=False): enforce geometry + dims only.
+        # Lumped EHC (vl_active=True, sp_active=False): enforce the counts only.
         non_opt = type(self)._non_optional_ref_fields
-        for field_name in (*type(self)._VL_INT_FIELDS, *type(self)._VL_GEOMETRY_LIST_FIELDS):
+        for field_name in type(self)._VL_INT_FIELDS:
             val = getattr(self, field_name, None)
             field_path = f"{_path}.{field_name}" if _path else field_name
             expected_kind = non_opt.get(field_name, "value")
@@ -2494,8 +2519,10 @@ class VerticalLayers(DataModelBase):
         le=5,
         json_schema_extra={"unit": "1", "internal_only": True, "read_when": always()},
     )
-    height: FlexibleRefValue(List[float]) = Field(
-        default=[0.0, 10.0, 20.0, 30.0],
+    # EHC without SPARTACUS turns the building geometry into facet areas that it
+    # does not use, so a value given there is read, and none is needed.
+    height: Optional[FlexibleRefValue(List[float])] = Field(
+        default=None,
         description=(
             "Heights of the horizontal boundaries between vertical layers, "
             "ordered from ground upward; length must be nlayer+1"
@@ -2504,10 +2531,11 @@ class VerticalLayers(DataModelBase):
             "unit": "m",
             "display_name": "Layer Heights",
             "read_when": always(),
+            "required_when": read_when(SPARTACUS_ON),
         },
     )
-    veg_frac: FlexibleRefValue(List[float]) = Field(
-        default=[0.0, 0.0, 0.0],
+    veg_frac: Optional[FlexibleRefValue(List[float])] = Field(
+        default=None,
         description=(
             "Fraction of vegetation obstruction in each vertical layer, length must "
             "be nlayer. The lowest layer value may represent trunk or near-ground "
@@ -2516,15 +2544,20 @@ class VerticalLayers(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Vegetation Fraction",
+            "required_when": read_when([SPARTACUS_ON, TREES_PRESENT]),
         },
     )
-    veg_scale: FlexibleRefValue(List[float]) = Field(
-        default=[1.0, 1.0, 1.0],
+    veg_scale: Optional[FlexibleRefValue(List[float])] = Field(
+        default=None,
         description=(
             "Scaling factor for vegetation in each SPARTACUS vertical layer; "
             "length must be nlayer"
         ),
-        json_schema_extra={"unit": "1", "display_name": "Vegetation Scale"},
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "Vegetation Scale",
+            "required_when": read_when([SPARTACUS_ON, TREES_PRESENT]),
+        },
     )
     veg_ext: FlexibleRefValue(List[float]) = Field(
         default=[VEG_EXT_FROM_LAI] * 3,
@@ -2537,8 +2570,8 @@ class VerticalLayers(DataModelBase):
             "display_name": "Vegetation Extinction",
         },
     )
-    building_frac: FlexibleRefValue(List[float]) = Field(
-        default=[0.4, 0.3, 0.2],
+    building_frac: Optional[FlexibleRefValue(List[float])] = Field(
+        default=None,
         description=(
             "Cumulative grid building fraction at each SPARTACUS vertical layer, "
             "decreasing with height; length must be nlayer"
@@ -2547,10 +2580,11 @@ class VerticalLayers(DataModelBase):
             "unit": "1",
             "display_name": "Building Fraction",
             "read_when": always(),
+            "required_when": read_when(SPARTACUS_ON),
         },
     )
-    building_scale: FlexibleRefValue(List[float]) = Field(
-        default=[10.0, 10.0, 10.0],
+    building_scale: Optional[FlexibleRefValue(List[float])] = Field(
+        default=None,
         description=(
             "Diameter of buildings at each SPARTACUS vertical layer; length must "
             "be nlayer"
@@ -2559,24 +2593,31 @@ class VerticalLayers(DataModelBase):
             "unit": "m",
             "display_name": "Building Scale",
             "read_when": always(),
+            "required_when": read_when([SPARTACUS_ON, BUILDINGS_PRESENT]),
         },
     )
-    roofs: List[RoofLayer] = Field(
-        default_factory=lambda: [RoofLayer() for _ in range(DEFAULT_FACET_LAYER_COUNT)],
+    roofs: Optional[List[RoofLayer]] = Field(
+        default=None,
         description=(
             "Properties of horizontal roof facets at the upper boundary of "
             "each SPARTACUS vertical layer, ordered from the lowest layer upward; "
             "length must be nlayer"
         ),
-        json_schema_extra={"display_name": "Roofs"},
+        json_schema_extra={
+            "display_name": "Roofs",
+            "required_when": _facets_required(),
+        },
     )
-    walls: List[WallLayer] = Field(
-        default_factory=lambda: [WallLayer() for _ in range(DEFAULT_FACET_LAYER_COUNT)],
+    walls: Optional[List[WallLayer]] = Field(
+        default=None,
         description=(
             "Properties of vertical wall facets spanning each SPARTACUS vertical "
             "layer, ordered from the lowest layer upward; length must be nlayer"
         ),
-        json_schema_extra={"display_name": "Walls"},
+        json_schema_extra={
+            "display_name": "Walls",
+            "required_when": _facets_required(),
+        },
     )
 
     ref: Optional[Reference] = None
@@ -2746,13 +2787,15 @@ class VerticalLayers(DataModelBase):
         vl_inactive = _VERTICAL_LAYERS_ACTIVE_CONTEXT.get() is False
         sp_inactive = _SPARTACUS_ACTIVE_CONTEXT.get() is False
 
-        def _clean_list_or_none(vals: list, inactive: bool) -> list | None:
-            if not inactive:
-                return vals
+        def _clean_list_or_none(
+            vals: list, inactive: bool, *, has_default: bool = False
+        ) -> list | None:
+            vals = [unwrap_df_state_cell(v) for v in vals]
             cleaned = [None if (v is None or pd.isna(v)) else v for v in vals]
             if cleaned and all(v is None for v in cleaned):
-                return None
-            return cleaned
+                # A list without a default is missing, whatever the options say.
+                return vals if has_default and not inactive else None
+            return cleaned if inactive else vals
 
         # Extract heights for each layer boundary
         height = _clean_list_or_none(
@@ -2790,6 +2833,7 @@ class VerticalLayers(DataModelBase):
                 for i in range(nlayer)
             ],
             sp_inactive,
+            has_default=True,
         )
         building_frac = _clean_list_or_none(
             [
@@ -2807,7 +2851,7 @@ class VerticalLayers(DataModelBase):
         )
 
         def _all_facet_cols_null(facet_type: Literal["roof", "wall"]) -> bool:
-            if not sp_inactive or nlayer <= 0:
+            if nlayer <= 0:
                 return False
             opt_col = (
                 "roof_albedo_dir_mult_fact"
@@ -2823,10 +2867,14 @@ class VerticalLayers(DataModelBase):
                     f"soilstorecap_{facet_type}",
                     f"wetthresh_{facet_type}",
                 ):
-                    if not pd.isna(df.loc[grid_id, (prefix, idx_str)]):
+                    if not pd.isna(
+                        unwrap_df_state_cell(df.loc[grid_id, (prefix, idx_str)])
+                    ):
                         return False
                 opt_key = (opt_col, f"(0, {i})")
-                if opt_key in df.columns and not pd.isna(df.loc[grid_id, opt_key]):
+                if opt_key in df.columns and not pd.isna(
+                    unwrap_df_state_cell(df.loc[grid_id, opt_key])
+                ):
                     return False
                 for d in range(5):
                     for tprefix in (
@@ -2834,11 +2882,15 @@ class VerticalLayers(DataModelBase):
                         f"k_{facet_type}",
                         f"cp_{facet_type}",
                     ):
-                        if not pd.isna(df.loc[grid_id, (tprefix, f"({i}, {d})")]):
+                        if not pd.isna(
+                            unwrap_df_state_cell(
+                                df.loc[grid_id, (tprefix, f"({i}, {d})")]
+                            )
+                        ):
                             return False
             return True
 
-        # Reconstruct roof and wall properties for each layer (preserving None when inactive & all-null)
+        # Reconstruct roof and wall properties for each layer (None when all-null)
         roofs = (
             None
             if _all_facet_cols_null("roof")

@@ -69,14 +69,14 @@
   },
   {
    "release": "source",
-   "lineage_point": "2026.6.dev36",
-   "commit": "42887758735003348455ac6e2f489163219c76b9",
-   "label": "2026.6.dev36",
+   "lineage_point": "2026.6.dev37",
+   "commit": "c673a26222964963da31d9af0752e3385273e056",
+   "label": "2026.6.dev37",
    "supy": "0+unknown",
    "pydantic": "2.14.4",
    "pypi_cutoff": null,
    "schema_from": "export",
-   "schema_sha256": "aa31cdb90e3a746249b9e1e2e10f9f4c96a387c1e7f6348caa04ac34f0ec9930",
+   "schema_sha256": "b2eabb6190ba86a66a9d25c8f4962ca79bf2d863346307cfb16c3a6a9610c02c",
    "models": 59,
    "fields": 760
   }
@@ -4665,7 +4665,7 @@
    "to": "source",
    "counts": {
     "added": 84,
-    "default": 49,
+    "default": 134,
     "enum": 2,
     "removed": 62,
     "type": 5,
@@ -4719,6 +4719,12 @@
     [
      "AnthropogenicHeat",
      "ahprof_24hr",
+     "default",
+     "none -> null"
+    ],
+    [
+     "AnthropogenicHeat",
+     "ahprof_24hr",
      "unit notation",
      "dimensionless -> 1"
     ],
@@ -4736,9 +4742,21 @@
     ],
     [
      "AnthropogenicHeat",
+     "popdensnighttime",
+     "default",
+     "10.0 -> null"
+    ],
+    [
+     "AnthropogenicHeat",
      "popprof_24hr",
      "type",
      "object:HourlyProfile -> object:DayNightHourlyProfile"
+    ],
+    [
+     "AnthropogenicHeat",
+     "popprof_24hr",
+     "default",
+     "none -> null"
     ],
     [
      "AnthropogenicHeat",
@@ -4773,14 +4791,32 @@
     [
      "ArchetypeProperties",
      "absorptivity_roof_external",
+     "default",
+     "0.8 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "absorptivity_roof_external",
      "unit notation",
      "dimensionless -> 1"
     ],
     [
      "ArchetypeProperties",
      "absorptivity_wall_external",
+     "default",
+     "0.8 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "absorptivity_wall_external",
      "unit notation",
      "dimensionless -> 1"
+    ],
+    [
+     "ArchetypeProperties",
+     "absorptivity_window_external",
+     "default",
+     "0.01 -> null"
     ],
     [
      "ArchetypeProperties",
@@ -4826,9 +4862,27 @@
     ],
     [
      "ArchetypeProperties",
+     "archetype_height",
+     "default",
+     "10.0 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "area_footprint",
+     "default",
+     "64.0 -> null"
+    ],
+    [
+     "ArchetypeProperties",
      "area_footprint",
      "unit notation",
      "m^2 -> m2"
+    ],
+    [
+     "ArchetypeProperties",
+     "area_internal_mass",
+     "default",
+     "100 -> null"
     ],
     [
      "ArchetypeProperties",
@@ -4839,8 +4893,20 @@
     [
      "ArchetypeProperties",
      "area_wall_external",
+     "default",
+     "80.0 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "area_wall_external",
      "unit notation",
      "m^2 -> m2"
+    ],
+    [
+     "ArchetypeProperties",
+     "conductivity_ground_floor",
+     "default",
+     "0.15 -> null"
     ],
     [
      "ArchetypeProperties",
@@ -4851,8 +4917,20 @@
     [
      "ArchetypeProperties",
      "conductivity_roof",
+     "default",
+     "60.0 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "conductivity_roof",
      "unit notation",
      "W m^-1 K^-1 -> W m-1 K-1"
+    ],
+    [
+     "ArchetypeProperties",
+     "conductivity_roof_outer",
+     "default",
+     "60.0 -> null"
     ],
     [
      "ArchetypeProperties",
@@ -4863,8 +4941,20 @@
     [
      "ArchetypeProperties",
      "conductivity_wall",
+     "default",
+     "0.6 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "conductivity_wall",
      "unit notation",
      "W m^-1 K^-1 -> W m-1 K-1"
+    ],
+    [
+     "ArchetypeProperties",
+     "conductivity_wall_outer",
+     "default",
+     "60.0 -> null"
     ],
     [
      "ArchetypeProperties",
@@ -4875,8 +4965,20 @@
     [
      "ArchetypeProperties",
      "conductivity_window",
+     "default",
+     "1.0 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "conductivity_window",
      "unit notation",
      "W m^-1 K^-1 -> W m-1 K-1"
+    ],
+    [
+     "ArchetypeProperties",
+     "density_ground_floor",
+     "default",
+     "500.0 -> null"
     ],
     [
      "ArchetypeProperties",
@@ -4887,8 +4989,20 @@
     [
      "ArchetypeProperties",
      "density_internal_mass",
+     "default",
+     "1000.0 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "density_internal_mass",
      "unit notation",
      "kg m^-3 -> kg m-3"
+    ],
+    [
+     "ArchetypeProperties",
+     "density_roof",
+     "default",
+     "1600.0 -> null"
     ],
     [
      "ArchetypeProperties",
@@ -4899,8 +5013,20 @@
     [
      "ArchetypeProperties",
      "density_roof_outer",
+     "default",
+     "1600.0 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "density_roof_outer",
      "unit notation",
      "kg m^-3 -> kg m-3"
+    ],
+    [
+     "ArchetypeProperties",
+     "density_wall",
+     "default",
+     "1600.0 -> null"
     ],
     [
      "ArchetypeProperties",
@@ -4911,8 +5037,20 @@
     [
      "ArchetypeProperties",
      "density_wall_outer",
+     "default",
+     "1600.0 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "density_wall_outer",
      "unit notation",
      "kg m^-3 -> kg m-3"
+    ],
+    [
+     "ArchetypeProperties",
+     "density_window",
+     "default",
+     "2500.0 -> null"
     ],
     [
      "ArchetypeProperties",
@@ -4929,6 +5067,12 @@
     [
      "ArchetypeProperties",
      "emissivity_roof_external",
+     "default",
+     "0.9 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "emissivity_roof_external",
      "unit notation",
      "dimensionless -> 1"
     ],
@@ -4941,6 +5085,12 @@
     [
      "ArchetypeProperties",
      "emissivity_wall_external",
+     "default",
+     "0.9 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "emissivity_wall_external",
      "unit notation",
      "dimensionless -> 1"
     ],
@@ -4949,6 +5099,12 @@
      "emissivity_wall_internal",
      "unit notation",
      "dimensionless -> 1"
+    ],
+    [
+     "ArchetypeProperties",
+     "emissivity_window_external",
+     "default",
+     "0.9 -> null"
     ],
     [
      "ArchetypeProperties",
@@ -4988,6 +5144,24 @@
     ],
     [
      "ArchetypeProperties",
+     "max_power_heating_system_air",
+     "default",
+     "0.0 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "max_power_heating_system_water",
+     "default",
+     "3000.0 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "occupants",
+     "default",
+     "1 -> null"
+    ],
+    [
+     "ArchetypeProperties",
      "occupants",
      "unit notation",
      "dimensionless -> 1"
@@ -4995,8 +5169,20 @@
     [
      "ArchetypeProperties",
      "ratio_internal_mass_volume",
+     "default",
+     "0.01 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "ratio_internal_mass_volume",
      "unit notation",
      "dimensionless -> 1"
+    ],
+    [
+     "ArchetypeProperties",
+     "ratio_window_to_wall",
+     "default",
+     "0.2 -> null"
     ],
     [
      "ArchetypeProperties",
@@ -5024,9 +5210,33 @@
     ],
     [
      "ArchetypeProperties",
+     "setpoint_temperature_cooling_air",
+     "default",
+     "26.0 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "setpoint_temperature_heating_air",
+     "default",
+     "0.0 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "specific_heat_capacity_ground_floor",
+     "default",
+     "1500.0 -> null"
+    ],
+    [
+     "ArchetypeProperties",
      "specific_heat_capacity_ground_floor",
      "unit notation",
      "J kg^-1 K^-1 -> J kg-1 K-1"
+    ],
+    [
+     "ArchetypeProperties",
+     "specific_heat_capacity_internal_mass",
+     "default",
+     "1000.0 -> null"
     ],
     [
      "ArchetypeProperties",
@@ -5036,9 +5246,33 @@
     ],
     [
      "ArchetypeProperties",
+     "specific_heat_capacity_roof",
+     "default",
+     "850.0 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "specific_heat_capacity_roof_outer",
+     "default",
+     "850.0 -> null"
+    ],
+    [
+     "ArchetypeProperties",
      "specific_heat_capacity_roof_outer",
      "unit notation",
      "J kg^-1 K^-1 -> J kg-1 K-1"
+    ],
+    [
+     "ArchetypeProperties",
+     "specific_heat_capacity_wall",
+     "default",
+     "850.0 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "specific_heat_capacity_wall_outer",
+     "default",
+     "850.0 -> null"
     ],
     [
      "ArchetypeProperties",
@@ -5049,8 +5283,50 @@
     [
      "ArchetypeProperties",
      "specific_heat_capacity_window",
+     "default",
+     "840.0 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "specific_heat_capacity_window",
      "unit notation",
      "J kg^-1 K^-1 -> J kg-1 K-1"
+    ],
+    [
+     "ArchetypeProperties",
+     "thickness_ground_floor",
+     "default",
+     "0.2 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "thickness_roof",
+     "default",
+     "20.0 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "thickness_roof_outer",
+     "default",
+     "20.0 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "thickness_wall",
+     "default",
+     "0.2 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "thickness_wall_outer",
+     "default",
+     "20.0 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "thickness_window",
+     "default",
+     "0.015 -> null"
     ],
     [
      "ArchetypeProperties",
@@ -5067,8 +5343,20 @@
     [
      "ArchetypeProperties",
      "transmissivity_window_external",
+     "default",
+     "0.9 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "transmissivity_window_external",
      "unit notation",
      "dimensionless -> 1"
+    ],
+    [
+     "ArchetypeProperties",
+     "volume_hot_water_tank",
+     "default",
+     "0.15 -> null"
     ],
     [
      "ArchetypeProperties",
@@ -5585,6 +5873,18 @@
      "working_day",
      "added",
      "map[number]"
+    ],
+    [
+     "DayProfile",
+     "holiday",
+     "default",
+     "0.0 -> null"
+    ],
+    [
+     "DayProfile",
+     "working_day",
+     "default",
+     "1.0 -> null"
     ],
     [
      "DectrProperties",
@@ -7215,8 +7515,20 @@
     [
      "RoofLayer",
      "alb",
+     "default",
+     "0.1 -> null"
+    ],
+    [
+     "RoofLayer",
+     "alb",
      "unit notation",
      "dimensionless -> 1"
+    ],
+    [
+     "RoofLayer",
+     "emis",
+     "default",
+     "0.95 -> null"
     ],
     [
      "RoofLayer",
@@ -7347,8 +7659,20 @@
     [
      "SPARTACUSParams",
      "veg_contact_fraction_const",
+     "default",
+     "0.5 -> null"
+    ],
+    [
+     "SPARTACUSParams",
+     "veg_contact_fraction_const",
      "unit notation",
      "dimensionless -> 1"
+    ],
+    [
+     "SPARTACUSParams",
+     "veg_fsd_const",
+     "default",
+     "0.5 -> null"
     ],
     [
      "SPARTACUSParams",
@@ -7695,8 +8019,20 @@
     [
      "StebbsProperties",
      "conductivity_hot_water_tank_wall",
+     "default",
+     "0.5 -> null"
+    ],
+    [
+     "StebbsProperties",
+     "conductivity_hot_water_tank_wall",
      "unit notation",
      "W m^-1 K^-1 -> W m-1 K-1"
+    ],
+    [
+     "StebbsProperties",
+     "conductivity_hot_water_vessel_wall",
+     "default",
+     "0.5 -> null"
     ],
     [
      "StebbsProperties",
@@ -7791,8 +8127,20 @@
     [
      "StebbsProperties",
      "density_hot_water_tank_wall",
+     "default",
+     "2500.0 -> null"
+    ],
+    [
+     "StebbsProperties",
+     "density_hot_water_tank_wall",
      "unit notation",
      "kg m^-3 -> kg m-3"
+    ],
+    [
+     "StebbsProperties",
+     "density_hot_water_vessel_wall",
+     "default",
+     "2500.0 -> null"
     ],
     [
      "StebbsProperties",
@@ -7809,8 +8157,20 @@
     [
      "StebbsProperties",
      "efficiency_cooling_system_air",
+     "default",
+     "3.4 -> null"
+    ],
+    [
+     "StebbsProperties",
+     "efficiency_cooling_system_air",
      "unit notation",
      "dimensionless -> 1"
+    ],
+    [
+     "StebbsProperties",
+     "efficiency_heating_system_air",
+     "default",
+     "0.9 -> null"
     ],
     [
      "StebbsProperties",
@@ -7821,14 +8181,32 @@
     [
      "StebbsProperties",
      "efficiency_heating_system_water",
+     "default",
+     "0.9 -> null"
+    ],
+    [
+     "StebbsProperties",
+     "efficiency_heating_system_water",
      "unit notation",
      "dimensionless -> 1"
     ],
     [
      "StebbsProperties",
      "emissivity_hot_water_tank_wall",
+     "default",
+     "0.0 -> null"
+    ],
+    [
+     "StebbsProperties",
+     "emissivity_hot_water_tank_wall",
      "unit notation",
      "dimensionless -> 1"
+    ],
+    [
+     "StebbsProperties",
+     "emissivity_hot_water_vessel_wall",
+     "default",
+     "0.9 -> null"
     ],
     [
      "StebbsProperties",
@@ -7847,6 +8225,18 @@
      "internal_shading",
      "added",
      "enum:integer"
+    ],
+    [
+     "StebbsProperties",
+     "max_power_cooling_system_air",
+     "default",
+     "0.0 -> null"
+    ],
+    [
+     "StebbsProperties",
+     "power_density_lighting",
+     "default",
+     "2 -> null"
     ],
     [
      "StebbsProperties",
@@ -7875,8 +8265,20 @@
     [
      "StebbsProperties",
      "rate_flow_hot_water",
+     "default",
+     "0.0 -> null"
+    ],
+    [
+     "StebbsProperties",
+     "rate_flow_hot_water",
      "unit notation",
      "m^3 s^-1 -> m3 s-1"
+    ],
+    [
+     "StebbsProperties",
+     "rate_ventilation",
+     "default",
+     "0.0 -> null"
     ],
     [
      "StebbsProperties",
@@ -7898,9 +8300,21 @@
     ],
     [
      "StebbsProperties",
+     "setpoint_temperature_heating_water",
+     "default",
+     "60.0 -> null"
+    ],
+    [
+     "StebbsProperties",
      "specific_heat_capacity_hot_water",
      "unit notation",
      "J kg^-1 K^-1 -> J kg-1 K-1"
+    ],
+    [
+     "StebbsProperties",
+     "specific_heat_capacity_hot_water_tank_wall",
+     "default",
+     "500.0 -> null"
     ],
     [
      "StebbsProperties",
@@ -7911,14 +8325,32 @@
     [
      "StebbsProperties",
      "specific_heat_capacity_hot_water_vessel_wall",
+     "default",
+     "500.0 -> null"
+    ],
+    [
+     "StebbsProperties",
+     "specific_heat_capacity_hot_water_vessel_wall",
      "unit notation",
      "J kg^-1 K^-1 -> J kg-1 K-1"
     ],
     [
      "StebbsProperties",
      "surface_area_hot_water",
+     "default",
+     "0.5 -> null"
+    ],
+    [
+     "StebbsProperties",
+     "surface_area_hot_water",
      "unit notation",
      "m^2 -> m2"
+    ],
+    [
+     "StebbsProperties",
+     "surface_area_hot_water_tank",
+     "default",
+     "2.0 -> null"
     ],
     [
      "StebbsProperties",
@@ -7947,8 +8379,32 @@
     [
      "StebbsProperties",
      "thermal_conductivity_ground",
+     "default",
+     "0.193 -> null"
+    ],
+    [
+     "StebbsProperties",
+     "thermal_conductivity_ground",
      "unit notation",
      "W m^-1 K^-1 -> W m-1 K-1"
+    ],
+    [
+     "StebbsProperties",
+     "thickness_hot_water_tank_wall",
+     "default",
+     "0.01 -> null"
+    ],
+    [
+     "StebbsProperties",
+     "thickness_hot_water_vessel_wall",
+     "default",
+     "0.005 -> null"
+    ],
+    [
+     "StebbsProperties",
+     "volume_hot_water",
+     "default",
+     "0.05 -> null"
     ],
     [
      "StebbsProperties",
@@ -8049,8 +8505,26 @@
     [
      "VerticalLayers",
      "building_frac",
+     "default",
+     "[0.4, 0.3, 0.2] -> null"
+    ],
+    [
+     "VerticalLayers",
+     "building_frac",
      "unit notation",
      "- -> 1"
+    ],
+    [
+     "VerticalLayers",
+     "building_scale",
+     "default",
+     "[10.0, 10.0, 10.0] -> null"
+    ],
+    [
+     "VerticalLayers",
+     "height",
+     "default",
+     "[0.0, 10.0, 20.0, 30.0] -> null"
     ],
     [
      "VerticalLayers",
@@ -8066,9 +8540,21 @@
     ],
     [
      "VerticalLayers",
+     "roofs",
+     "default",
+     "none -> null"
+    ],
+    [
+     "VerticalLayers",
      "veg_ext",
      "added",
      "array[number]"
+    ],
+    [
+     "VerticalLayers",
+     "veg_frac",
+     "default",
+     "[0.0, 0.0, 0.0] -> null"
     ],
     [
      "VerticalLayers",
@@ -8079,14 +8565,38 @@
     [
      "VerticalLayers",
      "veg_scale",
+     "default",
+     "[1.0, 1.0, 1.0] -> null"
+    ],
+    [
+     "VerticalLayers",
+     "veg_scale",
      "unit notation",
      "dimensionless -> 1"
+    ],
+    [
+     "VerticalLayers",
+     "walls",
+     "default",
+     "none -> null"
+    ],
+    [
+     "WallLayer",
+     "alb",
+     "default",
+     "0.1 -> null"
     ],
     [
      "WallLayer",
      "alb",
      "unit notation",
      "dimensionless -> 1"
+    ],
+    [
+     "WallLayer",
+     "emis",
+     "default",
+     "0.95 -> null"
     ],
     [
      "WallLayer",
@@ -27037,7 +27547,7 @@
        "enum": [],
        "unit": "1",
        "unit_key": "si:(0, 0, 0, 0, 0, 0):1:0",
-       "default": null
+       "default": "null"
       }
      }
     },
@@ -27842,7 +28352,7 @@
        "enum": [],
        "unit": "1",
        "unit_key": "si:(0, 0, 0, 0, 0, 0):1:0",
-       "default": null
+       "default": "null"
       }
      }
     },

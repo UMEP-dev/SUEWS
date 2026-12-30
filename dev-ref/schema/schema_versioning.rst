@@ -32,7 +32,7 @@ the structure and format of the configuration file:
   compatibility matrix.
 
 Schema version is distinct from the SUEWS model version. A line such as
-``schema_version: "2026.6.dev36"`` describes the shape of the configuration
+``schema_version: "2026.6.dev37"`` describes the shape of the configuration
 file, while the SUEWS version you installed (for example
 ``2026.4.3``) describes the model code. One schema may validate many
 model releases.
@@ -45,7 +45,7 @@ Add the ``schema_version`` field to the top level of your configuration:
 .. code-block:: yaml
 
    name: my_urban_config
-   schema_version: "2026.6.dev36"
+   schema_version: "2026.6.dev37"
    description: Urban climate simulation for central London
    model:
      # ... model configuration ...
@@ -169,7 +169,49 @@ the schema that shipped with it in the model-version registry,
 ``src/supy/_model_registry/registry.yaml`` (queryable with
 ``supy.schema_for``; see :ref:`benchmark_drift`).
 
-**Schema 2026.6.dev36** (current development version)
+**Schema 2026.6.dev37** (current development version)
+
+   The values that describe the buildings, the heat of people and the layers of a
+   site have no default any more. Before, a file that left one out ran with a fixed
+   number and did not say so. Each is needed where the chosen scheme uses it. Where
+   one is missing, validation and a run stop and name it; loading does so too, but
+   not for a site without the block ``anthropogenic_emissions``.
+
+   - **Buildings and hot water**, needed where STEBBS is on and its options read
+     them: 45 values of ``building_archetype`` (geometry, materials, radiative
+     properties, heating power and setpoints) and 25 of ``stebbs`` (ventilation,
+     lighting, cooling, shading, efficiencies and hot water). The window values are
+     needed only with windows, the outer layers only with
+     ``capacitance: parameterise``, the wall values with walls or (all but the
+     conductivity) with that option, a setpoint or an efficiency only for a system
+     with power, and the shading values by ``internal_shading``. Before, the
+     height was 10 m and a roof 20 m thick. As before, ``area_footprint`` and
+     ``area_wall_external`` are also needed without STEBBS where EHC storage heat,
+     without SPARTACUS, takes the walls and the roof from ``envelope``. Values that
+     came after an old release, such as ``power_density_lighting``, have to be added
+     too where STEBBS is on.
+   - **Heat, population and traffic**, needed where the method in
+     ``model.physics.emissions`` uses them. In ``heat``: ``baset_heating``,
+     ``baset_cooling``, ``qf_a``, ``qf_b``, ``qf_c``, ``ah_min``,
+     ``ah_slope_heating``, ``ah_slope_cooling``, ``qf0_beu``, ``popdensdaytime``,
+     ``popdensnighttime``, ``ahprof_24hr`` and ``popprof_24hr``. In ``co2``:
+     ``traffic_rate``, ``emission_factor_co2_vehicle``, ``profile_traffic_24hr`` and
+     ``profile_human_activity_24hr``. Before, they were 1 on working days and 0 on
+     days off, 10 people per hectare or a flat profile. ``qf0_beu`` is also needed
+     with observed heat and ``ehc``, whose output shows the share of buildings.
+   - **Layers of SPARTACUS**, needed only where SPARTACUS is on. In
+     ``vertical_layers``: ``height`` and ``building_frac`` always; ``building_scale``,
+     the lists ``roofs`` and ``walls``, and ``alb`` and ``emis`` of each roof and wall
+     with buildings; ``veg_frac`` and ``veg_scale`` with trees. In ``spartacus``:
+     ``veg_contact_fraction_const`` with trees and buildings, and ``veg_fsd_const``
+     with trees whose vegetation has two regions. With EHC storage heat as well, the
+     two lists are needed also without buildings. Before, there were three layers of
+     10 m with fixed numbers.
+
+   No field changes. The ``2026.6.dev36 -> 2026.6.dev37`` migration changes no value
+   and fills in none.
+
+**Schema 2026.6.dev36**
 
    The values that describe the vegetation have no default any more: ``alb_min``,
    ``alb_max``, ``max_conductance``, ``lai.lai_min``, ``lai.gdd_base`` and

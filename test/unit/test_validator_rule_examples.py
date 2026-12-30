@@ -680,8 +680,9 @@ EXAMPLES: dict[str, tuple[str, list[Example]]] = {
                 {
                     "model.physics.emissions.heat": "L11",
                     f"{HEAT}.popdensdaytime.holiday": -999,
+                    f"{HEAT}.ah_min.holiday": -999,
                 },
-                (_negative(f"{HEAT}.popdensdaytime.holiday", "-999"),),
+                (_negative(f"{HEAT}.ah_min.holiday", "-999"),),
             ),
             Example(
                 "barely negative",
@@ -757,8 +758,9 @@ EXAMPLES: dict[str, tuple[str, list[Example]]] = {
                 {
                     "model.physics.emissions.co2.anthropogenic": "detailed",
                     f"{HOURS}.holiday.3": -0.46,
+                    f"{HEAT}.popdensdaytime.holiday": -999,
                 },
-                (_negative(f"{HOURS}.holiday", "-0.46 at 3"),),
+                (_negative(f"{HEAT}.popdensdaytime.holiday", "-999"),),
             ),
             Example("bare number", {G_MAX: -3.5}, (_negative(G_MAX, "-3.5"),)),
             Example("no number", _is("low", G_MAX), refused=G_MAX),

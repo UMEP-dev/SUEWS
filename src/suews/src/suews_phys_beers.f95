@@ -41,7 +41,7 @@ CONTAINS
       USE module_ctrl_type, ONLY: SUEWS_CONFIG, SUEWS_CLOCK, SUEWS_FORCING, SUEWS_SITE, &
                                PHENOLOGY_STATE, LC_PAVED_PRM, LC_BLDG_PRM, &
                                ROUGHNESS_STATE, HEAT_STATE, solar_State, &
-                               SUEWS_STATE, BldgSurf, STEBBS_STATE
+                               SUEWS_STATE, BldgSurf, PavSurf, STEBBS_STATE
 
       IMPLICIT NONE
       TYPE(SUEWS_CONFIG), INTENT(IN) :: config
@@ -84,6 +84,8 @@ CONTAINS
       REAL(KIND(1D0)) :: svf_ground, svf_roof
       REAL(KIND(1D0)) :: svf_veg
       REAL(KIND(1D0)) :: svf_aveg
+      REAL(KIND(1D0)) :: PAI_canyon  ! plan area index of the canyon (m2/m2)
+      REAL(KIND(1D0)) :: FAI_canyon  ! frontal area index of the canyon (m2/m2)
       ! REAL(KIND(1D0)) :: Kdown, Keast, Knorth, Ksouth, Kup2d, Kwest
       ! REAL(KIND(1D0)) :: Ldown2d, Least, Lnorth, Lsouth, Lup2d, Lwest
 
@@ -145,8 +147,7 @@ CONTAINS
             Press_hPa => forcing%pres, &
             LAI_id => phenState%LAI_id, &
             gfunc => phenState%g_func, &
-            PAI => roughnessState%PAI, &
-            FAI => roughnessState%FAI, &
+            fai_bldg_use => roughnessState%fai_bldg_use, &
             ldown => heatState%l_down, &
             TSfc_C => heatState%TSfc_C, &
             zenith_deg => solarState%zenith_deg, &
@@ -176,7 +177,14 @@ CONTAINS
             )
             IF (sfr_surf(BldgSurf) > 0) THEN
                ! do BEERS calculation
-               PAI = sfr_surf(2)/SUM(sfr_surf(1:2))
+
+               ! Compute PAI considering only bldg and paved (impervious) surface types
+               PAI_canyon = sfr_surf(BldgSurf)/(sfr_surf(PavSurf) + sfr_surf(BldgSurf))
+
+               ! Normalise the building FAI by the paved + bldg surface fractions,
+               ! so that computed relative to impervious surfaces only, rather than the whole grid
+               ! (for consistency with PAI above)
+               FAI_canyon = fai_bldg_use/(sfr_surf(PavSurf) + sfr_surf(BldgSurf))
 
                ASSOCIATE ( &
                   emis_ground => pavedPrm%emis, &
@@ -198,7 +206,7 @@ CONTAINS
                   ! Building azimuth offset from cardinal points in degrees
                   t = 0 !tilt
 
-                  HW = cal_ratio_height2width(PAI, FAI)
+                  HW = cal_ratio_height2width(PAI_canyon, FAI_canyon)
 
                   ! parameterisation using NYC building data
                   ! TODO: #5 which SVF should be used here? in python code, SVF_roof is used.

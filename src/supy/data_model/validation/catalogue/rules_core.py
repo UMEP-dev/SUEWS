@@ -3099,6 +3099,10 @@ class RulesRegistry:
             if exc.path not in covered_switches
         )
 
+        # Asked for a few functions, the registry answers for these alone.
+        if deciding is not None and self.rule_ids is None:
+            validation_results.extend(deciding.on_values(validation_results))
+
         for rid, graph_exc in unresolved_rule_errors:
             crash = rule_crash_result(f"rule '{rid}'", rid, graph_exc)
             validation_results.append(crash)

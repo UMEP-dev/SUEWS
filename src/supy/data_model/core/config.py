@@ -2794,7 +2794,11 @@ class SUEWSConfig(DataModelBase):
     def _validate_conditional_parameters(
         self, *, for_run: bool = True
     ) -> List[str]:
-        """Return what the catalogue refuses at the engine handoff, as messages."""
+        """Return what the catalogue refuses at the engine handoff, as messages.
+
+        *for_run* is False where the configuration may still be filled in. Then the
+        rules kept as data are not asked about single values.
+        """
         findings = self._collect_conditional_findings(at_handoff=True)
         schedule_findings = self._schedule_findings(at_handoff=True)
         named = {(finding.path, finding.code) for finding in schedule_findings}
@@ -2804,16 +2808,47 @@ class SUEWSConfig(DataModelBase):
             # Both groups look at the soil depth.
             if (finding.path, finding.code) not in named
         ]
+        value_findings = (
+            self._value_findings((*findings, *schedule_findings, *range_findings))
+            if for_run
+            else []
+        )
         if not schedule_findings:
             self._note_schedule_advice(only_labels=True)
         recorded = self.__dict__.get("_engine_contract_findings")
         if isinstance(recorded, list):
-            recorded.extend((*findings, *schedule_findings, *range_findings))
+            recorded.extend((
+                *findings,
+                *schedule_findings,
+                *range_findings,
+                *value_findings,
+            ))
         return [
             *(finding.message for finding in findings),
             *(self._message_with_site(finding) for finding in schedule_findings),
             *(finding.message for finding in range_findings),
+            *(self._message_with_site(finding) for finding in value_findings),
         ]
+
+    def _value_findings(self, others: Iterable[RuleFinding]) -> list[RuleFinding]:
+        """Return the single values that a run cannot use, by the rules kept as data.
+
+        They are none unless ``SUEWS_VALIDATOR=graph`` is set. What *others*, or the
+        checks for a missing value that follow at the handoff, refuse is left to them.
+        """
+        # Lazy: the validation imports the data model.
+        from ..validation.deciding_rules import refused_values, rules_decide
+
+        if not rules_decide():
+            return []
+        missing = [
+            _finding_from_issue_dict(issue["rule_id"], issue)
+            for issue in self._iter_critical_null_site_param_issues(
+                include_programmatic=True
+            )
+        ]
+        options = self._iter_critical_null_physics_findings()
+        return refused_values(self, (*others, *options, *missing))
 
     def _schedule_findings(self, *, at_handoff: bool = False) -> list[RuleFinding]:
         """Return what the catalogue refuses in schedules, dates and outputs.
@@ -3239,6 +3274,8 @@ class SUEWSConfig(DataModelBase):
             ``SUEWSSimulation.update_config(SUEWSConfig)`` passes ``False`` so
             configs that omit drainage blocks can still be updated before execution
             while preserving declared-drainage checks and ``require_land_cover``.
+            The same choice decides whether the rules kept as data are asked about
+            single values, which they are only with ``SUEWS_VALIDATOR=graph``.
 
         Raises
         ------

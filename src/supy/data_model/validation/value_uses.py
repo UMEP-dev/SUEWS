@@ -18,10 +18,12 @@ import operator
 import re
 from typing import TYPE_CHECKING, Any, Literal, get_args, get_origin
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from ..core.model import REQUIRED_PHYSICS_OPTIONS
+from ..core.profile import HourlyProfile, TenMinuteProfile
 from ..core.provenance import _same_physical_value
+from ..core.surface import ThermalLayers
 from ..core.type import is_finite_real_number
 from ..core.value_use import SAVED, Each, ValueUse
 from .read_conditions import (
@@ -40,6 +42,7 @@ from .read_conditions import (
     _resolve,
     _sources_of,
     compile_activation_graph,
+    holds_model_list,
     pattern_of,
 )
 from .rules.typed_view import as_float, classify_entry, model_bool, unwrap_entry
@@ -372,6 +375,46 @@ def list_length(graph: ActivationGraph, path: str) -> tuple[str, int] | None:
     return found and (f"{path.rpartition('.')[0]}.{found[0]}", found[1])
 
 
+def entries_of(graph: ActivationGraph, pattern: str) -> int | None:
+    """Return how many numbers a run needs where the declaration lets some be left out.
+
+    That is a day of a profile and a property of the material layers.
+    """
+    node = graph.nodes[pattern]
+    if issubclass(node.owner, HourlyProfile):
+        return 24
+    if issubclass(node.owner, TenMinuteProfile):
+        return 144
+    if issubclass(node.owner, ThermalLayers):
+        return 5
+    return None
+
+
+def _numbers_in(entry: Any) -> list[Any]:
+    """Return the numbers of a list, or of a day of a profile."""
+    return list(entry.values() if isinstance(entry, Mapping) else entry)
+
+
+def _fits(graph: ActivationGraph, pattern: str, entry: Any) -> bool:
+    """Return whether loading takes *entry* for a field, judged by itself.
+
+    Of a list of blocks only that it is a list: the values in it have their own fields.
+    A number of a day or of a list may still be null.
+    """
+    node = graph.nodes[pattern]
+    if holds_model_list(node.owner.model_fields[node.name].annotation):
+        return isinstance(entry, (list, tuple))
+    if node.owner is graph.root:  # Its own checks would call this one again.
+        return False
+    empty = node.owner.model_construct()
+    try:
+        node.owner.__pydantic_validator__.validate_assignment(empty, node.name, entry)
+    except ValidationError:
+        return False
+    count = entries_of(graph, pattern)
+    return not count or len(_numbers_in(entry)) == count
+
+
 class RunValues:
     """The values that the declared uses get in one run.
 
@@ -438,6 +481,61 @@ class RunValues:
             Outcome("off") if holds is False else Outcome("blocked", blocked_by=open_)
         )
 
+    def places(self, pattern: str) -> list[str]:
+        """Return the address at *pattern* for each entry of the lists it goes through."""
+        found = [""]
+        for part in pattern.split(".*"):
+            if found == [""]:
+                found = [part]
+                continue
+            found = [
+                f"{block}[{n}]{part}" for block in found for n in self._numbered(block)
+            ]
+        return found
+
+    def _numbered(self, path: str) -> range:
+        """Return the numbers of the entries of the list at *path*."""
+        entry = self._entry(_parse_path(path)[0])
+        return range(len(entry) if isinstance(entry, (list, tuple)) else 0)
+
+    def wrong(self, address: str) -> tuple[str, ...]:
+        """Return the values that are wrong or missing where the run uses a field.
+
+        That is the field itself, or what leaves open whether the run uses it. A field
+        that holds something else than one value or a list of numbers, such as a text
+        or a day of a profile, is held against its declaration as loading does.
+        """
+        segments, pattern = _parse_path(address)
+        block, _ = self.written(address)
+        if block is not None and self._is_other_form(block):
+            return ()
+        kind, _ = field_kind(self.graph, pattern)
+        if kind != "other":
+            found = self.outcome(address)
+            # How long a list has to be may be declared with its field alone.
+            if kind != "numbers" or found.state != "value":
+                return found.blocked_by
+        if (not_read := self._not_read(segments)) is not None:
+            return not_read.blocked_by
+        entry = unwrap_entry(self._entry(segments))
+        if entry is None or self._in_no_block(segments):
+            return self._missing(address, segments).blocked_by
+        fits = _fits(self.graph, pattern, entry)
+        if fits and entries_of(self.graph, pattern) and None in _numbers_in(entry):
+            # A number that is left out counts where the run needs the field.
+            return self._missing(address, segments).blocked_by
+        return () if fits else (address,)
+
+    def _is_other_form(self, path: str) -> bool:
+        """Return whether a block is not written as one, but in a way loading takes."""
+        segments, pattern = _parse_path(path)
+        entry = self._entry(segments)
+        return (
+            entry is not None
+            and pattern in self.graph.nodes
+            and _fits(self.graph, pattern, entry)
+        )
+
     # --- reading the configuration and the saved state
 
     def written(self, path: str) -> tuple[str | None, Any]:
@@ -450,9 +548,7 @@ class RunValues:
         for end in range(1, len(segments)):
             if self._entry(segments[: end + 1]) is _UNUSABLE:
                 return _label(segments[:end]), None
-        entry = self._entry(segments)
-        wrapped = isinstance(entry, Mapping) and "value" in entry
-        return None, entry["value"] if wrapped else entry
+        return None, unwrap_entry(self._entry(segments))
 
     def _entry(self, segments: Iterable[str]) -> Any:
         """Return what stands at a place, the model's default if it is left out."""
@@ -528,14 +624,34 @@ class RunValues:
             return None
         return held[0]
 
+    def _in_no_block(self, segments: tuple[str, ...]) -> bool:
+        """Return whether a block around the field is null or left out."""
+        ends = range(1, len(segments))
+        return any(self._entry(segments[:end]) is None for end in ends)
+
+    def _missing(self, address: str, segments: tuple[str, ...]) -> Outcome:
+        """Return the outcome of a field that is not given: whether the run needs it.
+
+        Not where loading works the value out from others, nor where a run does without
+        a pair of values and both are left out (``both_or_neither`` of the class).
+        """
+        node = self.graph.nodes[pattern_of(address)]
+        if f"_derived_{node.name}" in node.owner.__private_attributes__:
+            return Outcome("off")
+        pair = getattr(node.owner, "both_or_neither", ())
+        if node.name in pair and not any(
+            self._field((*segments[:-1], name))[0] for name in pair
+        ):
+            return Outcome("off")
+        needed, open_ = self._holds(node.presence_condition, list(segments))
+        if needed is False:
+            return Outcome("off")
+        return Outcome("blocked", blocked_by=open_ or (address,))
+
     def _given(self, address: str, segments: tuple[str, ...]) -> Outcome:
         is_given, value = self._field(segments)
-        if self.strict and not is_given:
-            node = self.graph.nodes[pattern_of(address)]
-            needed, open_ = self._holds(node.presence_condition, list(segments))
-            if needed is False:
-                return Outcome("off")
-            return Outcome("blocked", blocked_by=open_ or (address,))
+        if self.strict and (not is_given or self._in_no_block(segments)):
+            return self._missing(address, segments)
         if value is None:
             return Outcome("blocked", blocked_by=(address,))
         if self.strict and (length := list_length(self.graph, address)):

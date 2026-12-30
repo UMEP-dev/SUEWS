@@ -23,6 +23,7 @@ from supy.data_model.validation.catalogue.rules_core import (
     ValidationContext,
     ValidationResult,
 )
+from supy.data_model.validation.check_differences import is_on
 from supy.data_model.validation.deciding_rules import (
     SETTING,
     DecidingRules,
@@ -212,6 +213,127 @@ def test_a_rule_that_is_met_does_not_speak_for_one_held_back(monkeypatch):
     assert "must exceed effective RSL canopy height" in before[1]
     monkeypatch.setenv(SETTING, "graph")
     assert before in _said(tall, "forcing_height")
+
+
+def test_a_wrong_value_that_no_function_sees_counts(monkeypatch):
+    # The start of the run reads the snow, also where no snow is simulated.
+    path = "sites[0].initial_states.paved.snowfrac"
+    document = sample_with({path: 2.0})
+    assert _on(path, engine.validate(document)) == []
+    SUEWSConfig(**document).validate_for_engine()
+    monkeypatch.setenv(SETTING, "graph")
+    (found,) = _on(path, engine.validate(document))
+    assert found["severity"] == "ERROR"
+    assert "snowfrac (2.0) cannot be used" in found["message"]
+    # Loading takes a configuration that is still being filled in; a run does not.
+    loaded = SUEWSConfig(**document)
+    loaded.validate_for_serialisation()
+    with pytest.raises(ValueError, match=r"snowfrac \(2.0\) cannot be used"):
+        loaded.validate_for_engine()
+
+
+def test_single_values_do_not_hide_what_the_functions_say(monkeypatch):
+    # Both the first check and the loading of the model stop here, each for its own.
+    document = sample_with({f"{COVER}.paved.sfr": None, f"{SITE}.timezone": "x"})
+    before = _errors(document)
+    assert len(before) > 1
+    monkeypatch.setenv(SETTING, "graph")
+    assert before <= _errors(document)
+
+
+@pytest.mark.parametrize("missing", [("startdls", "enddls"), ("startdls",)])
+def test_a_site_without_daylight_saving_leaves_out_both_days(missing, monkeypatch):
+    days = f"{SITE}.anthropogenic_emissions"
+    document = sample_with({f"{days}.{day}": None for day in missing})
+    before = _errors(document)
+    monkeypatch.setenv(SETTING, "graph")
+    assert _errors(document) == before
+    assert len(before) == 2 - len(missing)
+
+
+def test_a_correction_still_fills_in_a_missing_value(monkeypatch):
+    path = "sites[0].initial_states.paved.tsfc"
+    document = sample_with({path: None})
+    for setting in ("functions", "graph"):
+        monkeypatch.setenv(SETTING, setting)
+        report = engine.validate_config(document, science_fixes="apply")
+        assert report.verdict == "config_runnable", setting
+        assert any(f["yaml_path"].startswith(path[:-5]) for f in report.findings)
+
+
+def test_suggestions_stay_beside_a_wrong_value(monkeypatch):
+    document = sample_with({"sites[0].initial_states.paved.snowfrac": 2.0})
+    said = []
+    for setting in ("functions", "graph"):
+        monkeypatch.setenv(SETTING, setting)
+        found = engine.validate(document).findings
+        said.append([f["yaml_path"] for f in found if f["severity"] == "SUGGESTION"])
+    assert said[0]
+    assert said[0] == said[1]
+
+
+@pytest.mark.parametrize(("needed", "count"), [(False, 0), (True, 1)])
+def test_a_gap_in_a_day_counts_where_the_run_needs_the_day(needed, count, monkeypatch):
+    # The sample has the population profile read, but not needed.
+    profile = "popprof_24hr" if not needed else "ahprof_24hr"
+    hour = f"{SITE}.anthropogenic_emissions.heat.{profile}.holiday.5"
+    document = sample_with({hour: None})
+    monkeypatch.setenv(SETTING, "graph")
+    assert len(_errors(document)) == count
+
+
+def test_the_check_before_a_run_names_a_value_once_and_its_site(monkeypatch):
+    path = f"{COVER}.paved.alb"
+    config = SUEWSConfig(**sample_with({}))
+    config.sites[0].properties.land_cover.paved.alb = None
+    config.sites[0].initial_states.paved.snowfrac = 2.0
+    monkeypatch.setenv(SETTING, "graph")
+    with pytest.raises(ValueError, match="Critical validation failed") as refused:
+        config.validate_for_engine()
+    *_, first, second = str(refused.value).splitlines()
+    assert "snowfrac (2.0) cannot be used" in first
+    assert first.startswith(config.sites[0].name)
+    assert path.partition("properties.")[2] in second
+    assert str(refused.value).count("paved.alb") == 1
+
+
+def test_a_missing_block_is_told_once(monkeypatch):
+    document = sample_with({f"{COVER}.grass.ohm_coef": ...})
+    before = _errors(document)
+    monkeypatch.setenv(SETTING, "graph")
+    assert _errors(document) == before
+    assert len(before) == 1
+
+
+def _errors(document: dict[str, Any]) -> set[str]:
+    found = engine.validate(document).findings
+    return {f["yaml_path"] for f in found if f["severity"] == "ERROR"}
+
+
+@pytest.mark.parametrize(
+    ("path", "written"),
+    [
+        (f"{SITE}.lat", 91.0),
+        (f"{SITE}.lat", None),
+        (f"{SITE}.runofftowater", None),
+        (f"{SITE}.runofftowater", "wrong"),
+        (f"{COVER}.bldgs.faibldg", ...),
+        (f"{COVER}.water.ohm_coef.summer_wet.a1", ...),
+        ("model.physics.snow", ...),
+        ("model.physics.storage_heat", "wrong"),
+    ],
+)
+def test_no_wrong_value_is_told_twice(path, written, monkeypatch):
+    document = sample_with({path: written})
+    before = _on(path, engine.validate(document))
+    monkeypatch.setenv(SETTING, "graph")
+    after = _on(path, engine.validate(document))
+    errors = [[f for f in told if f["severity"] == "ERROR"] for told in (before, after)]
+    assert [len(told) for told in errors] == [1, 1]
+
+
+def _on(path: str, report: Any) -> list[dict[str, Any]]:
+    return [f for f in report.findings if is_on(f["yaml_path"], f["message"], [path])]
 
 
 def test_what_no_rule_stands_beside_stays(monkeypatch):

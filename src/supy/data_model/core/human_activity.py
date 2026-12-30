@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 import math
-from typing import Any, Optional, Union
+from typing import Any, ClassVar, Optional, Union
 import warnings
 
 import numpy as np
@@ -2277,6 +2277,10 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
 
 class AnthropogenicEmissions(DataModelBase):
     model_config = ConfigDict(title="Anthropogenic Emissions")
+
+    #: A site without daylight saving leaves out both days. One of them alone is a
+    #: fault, and an output on the daylight-saving clock needs both.
+    both_or_neither: ClassVar[tuple[str, str]] = ("startdls", "enddls")
 
     _emissions_validation_active: bool = PrivateAttr(default=True)
     _parent_config_ref: _WeakConfigRef | None = PrivateAttr(default=None)

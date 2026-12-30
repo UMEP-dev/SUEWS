@@ -28,10 +28,10 @@ STOPS = "cannot run"
 LAYERS = f"{SITE}.vertical_layers"
 SPARTACUS = {"model.physics.net_radiation": {"spartacus": {"ldown": "air"}}}
 ONLY_SOME = (
-    "These checks look only at some values so far, such as z, land_cover.bldgs.sfr, "
+    "Each value that the run uses was held against its own limits. Only some were "
+    "checked against each other so far, such as z, land_cover.bldgs.sfr, "
     "storage_heat, z0m_in, zdm_in, vertical_layers.height, "
-    "vertical_layers.building_frac, vertical_layers.veg_frac. Others may still be "
-    "missing or wrong."
+    "vertical_layers.building_frac, vertical_layers.veg_frac."
 )
 
 
@@ -113,6 +113,67 @@ def test_what_one_rule_takes_for_right_is_stopped_by_no_other(bound):
         assert _check(edits).outcome != STOPS
 
 
+# --- every value that the run uses ----------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("path", "written", "said"),
+    [
+        # No rule names any of these.
+        (f"{SITE}.lat", None, "is missing"),
+        (f"{SITE}.lat", 91.0, "(91.0) cannot be used"),
+        (f"{SITE}.lat", "north", "(north) cannot be used"),
+        (f"{COVER}.paved.alb", 1.5, "(1.5) cannot be used"),
+        ("sites[0].initial_states.paved.state", "dry", "(dry) cannot be used"),
+    ],
+)
+def test_a_value_that_no_rule_names_is_held_against_its_limits(path, written, said):
+    (found,) = _check({path: written}).findings
+    assert (found.gives, found.paths, found.rule) == (STOPS, (path,), None)
+    assert said in found.message
+
+
+def test_a_value_that_the_run_does_not_use_is_left_alone():
+    # Only the snow part of a run reads these.
+    for written in (None, -5.0, "wrong"):
+        report = _check({f"{SITE}.snow.crwmax": written})
+        assert report.outcome == "no problem found"
+
+
+def test_the_default_of_a_block_counts_for_all_in_it():
+    report = _check({"model.physics.snow": "enabled", f"{SITE}.snow": ...})
+    # Only these have no default.
+    assert {found.paths for found in report.findings} == {
+        (f"{SITE}.snow.{name}",)
+        for name in (
+            "snow_density_max",
+            "snow_density_min",
+            "temperature_rain_snow_threshold",
+        )
+    }
+
+
+@pytest.mark.parametrize(
+    ("path", "written"),
+    [
+        (f"{COVER}.paved.thermal_layers.dz", [0.1] * 4),
+        (f"{COVER}.paved.thermal_layers.dz", [None, 0.1, 0.1, 0.1, 0.1]),
+        ("sites[0].initial_states.paved.temperature", [10.0] * 4),
+        (
+            f"{SITE}.anthropogenic_emissions.heat.ahprof_24hr.holiday",
+            {str(hour): 1.0 for hour in range(1, 24)},
+        ),
+        (
+            f"{SITE}.anthropogenic_emissions.heat.ahprof_24hr.holiday",
+            {str(hour): 1.0 if hour > 1 else None for hour in range(1, 25)},
+        ),
+    ],
+)
+def test_a_list_or_a_day_with_a_gap_is_wrong(path, written):
+    (found,) = _check(IN_LAYERS | {path: written}).findings
+    assert (found.gives, found.paths, found.rule) == (STOPS, (path,), None)
+
+
 # --- values that cannot be used -------------------------------------------------
 
 
@@ -142,7 +203,7 @@ def test_what_one_rule_takes_for_right_is_stopped_by_no_other(bound):
 def test_an_unusable_value_is_one_finding_and_holds_back_its_rules(written, said):
     report = _check({Z: written, f"{SITE}.z0m_in": 15.0})
     faults = [found for found in report.findings if found.rule is None]
-    assert faults == [Finding(STOPS, (Z,), said)]
+    assert faults == [Finding(STOPS, (Z,), said, missing=written is None)]
     # The rule that does without it is judged.
     assert _rules(report) == {None, "roughness_length_below_displacement"}
     assert report.outcome == STOPS
@@ -219,12 +280,13 @@ def test_an_option_that_the_file_has_to_state_is_missing_where_left_out(path):
 @pytest.mark.parametrize("edits", [{"model.physics": ...}, {"model": ...}])
 def test_without_the_options_each_that_a_rule_reads_is_missing(edits):
     report = _check(edits)
-    assert {found.paths for found in report.findings} == {
+    assert {found.paths for found in report.findings} >= {
         (METHOD,),
         (SUBLAYER,),
         ("model.physics.net_radiation",),
         ("model.physics.roughness_length_heat",),
     }
+    assert all(found.rule is None for found in report.findings)
     assert report.outcome == STOPS
 
 
@@ -233,12 +295,12 @@ def test_an_option_under_its_old_name_is_missing():
     assert [found.paths for found in report.findings] == [(METHOD,)]
 
 
-def test_an_option_that_no_rule_reads_can_be_left_out():
+def test_an_option_that_a_file_has_to_state_is_missing_though_no_rule_reads_it():
     # Only the methods that work out the roughness read the frontal area.
     path = "model.physics.frontal_area_index"
-    assert _check({path: ...}).outcome == "no problem found"
-    report = _check({path: ..., METHOD: "macdonald"})
-    assert [found.paths for found in report.findings] == [(path,)]
+    for method in ("fixed", "macdonald"):
+        report = _check({path: ..., METHOD: method})
+        assert [found.paths for found in report.findings] == [(path,)]
 
 
 @pytest.mark.parametrize(
@@ -290,8 +352,6 @@ def test_what_cannot_be_worked_out_names_what_it_is_made_from():
             f"{SITE}.z0m_in": 90.0,
             f"{SITE}.zdm_in": None,
         },
-        # Without the profile in the roughness sublayer no canopy height is asked for.
-        {SUBLAYER: "most", f"{COVER}.dectr.height_deciduous_tree": None},
         # Trees that cover no ground have no height.
         {
             f"{COVER}.evetr.sfr": 0.0,
@@ -340,14 +400,13 @@ def test_a_rule_waits_first_for_what_says_whether_it_applies(edits, needs):
     report = _check(SPARTACUS | edits)
     assert _held_back(report)["spartacus_needs_facet_storage_heat"] == (needs,)
     faults = {path for f in report.findings if f.rule is None for path in f.paths}
-    assert faults == {needs}
+    assert faults == {path for path, written in edits.items() if written in {None, ...}}
 
 
 def test_one_part_that_does_not_hold_is_enough():
     # Without SPARTACUS the storage heat and the buildings do not matter to the rule.
     report = _check({f"{COVER}.bldgs.sfr": None, "model.physics.storage_heat": ...})
     assert "spartacus_needs_facet_storage_heat" not in _held_back(report)
-    assert "model.physics.storage_heat" not in str(report.findings)
 
 
 # --- rules on the layers ---------------------------------------------------------
@@ -447,11 +506,12 @@ def test_plants_can_be_left_out_where_there_are_no_trees():
         assert (report.outcome, report.not_checked) == (STOPS, ())
 
 
-def test_without_spartacus_no_layer_is_judged():
+def test_without_spartacus_no_rule_is_judged_on_the_layers():
     faults = {f"{LAYERS}.height": [0, 24, 13.1], f"{LAYERS}.veg_frac": [0.9, 0, 0]}
     for method in ("ehc", "ohm"):
         report = _check({**faults, "model.physics.storage_heat": method})
-        assert report.outcome == "no problem found"
+        assert _rules(report) <= {None}
+        assert not report.not_checked
 
 
 # --- never in order while something was held back --------------------------------
@@ -498,12 +558,12 @@ def test_what_holds_a_rule_on_the_layers_back_is_always_a_finding(name, written)
 
 
 def _check_held_back(edits: dict[str, Any]) -> None:
-    """Check that what a rule waits for is reported, and nothing else is."""
+    """Check that what a rule waits for is reported, once."""
     report = _check(edits)
     reported = {path for f in report.findings if f.rule is None for path in f.paths}
     needed = {path for held in report.not_checked for path in held.needs}
-    assert needed == reported
-    assert (report.outcome == STOPS) or not needed
+    assert needed <= reported
+    assert (report.outcome == STOPS) or not reported
     assert len(set(report.findings)) == len(report.findings)
 
 

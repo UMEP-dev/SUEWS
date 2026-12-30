@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 from typing import Any, NamedTuple
 
+from .applicability import canonical_switch_path
 from .deciding_rules import STANDS_BESIDE, says, site_of
 from .rule_check import check_config
 
@@ -167,21 +168,27 @@ def _sites_of(
 
 
 def _is_on(finding: Mapping[str, Any], paths: Sequence[str]) -> bool:
-    """Return whether a present *finding* is about the value at one of *paths*.
-
-    Its place is that of the value or lies in it, as ``z.value`` does. A finding on a
-    block around the value has to name the value.
-    """
-    place = finding["yaml_path"]
-    if not place or finding["severity"] not in _SAYS:
+    """Return whether a present *finding* is about the value at one of *paths*."""
+    if finding["severity"] not in _SAYS:
         return False
-    return any(
+    return is_on(finding["yaml_path"], finding["message"], paths)
+
+
+def is_on(place: str | None, message: str, paths: Sequence[str]) -> bool:
+    """Return whether what is said about *place* is about the value at one of *paths*.
+
+    The place is that of the value or lies in it, as ``z.value`` does. What is said
+    about a block around the value has to name the value. An option can have two names,
+    such as ``snow`` and ``snow_use``.
+    """
+    place = canonical_switch_path(place or "")
+    return bool(place) and any(
         _lies_in(place, path)
         or (
             _lies_in(path, place)
-            and re.search(rf"\b{path.rpartition('.')[2]}\b", finding["message"])
+            and re.search(rf"\b{re.escape(path.rpartition('.')[2])}\b", message)
         )
-        for path in paths
+        for path in map(canonical_switch_path, paths)
     )
 
 

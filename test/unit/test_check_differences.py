@@ -374,34 +374,37 @@ def test_a_present_finding_for_all_sites_waits_with_the_rule():
 
 EXAMPLES = "docs/source/inputs/yaml/examples"
 CONFIGS = "test/fixtures"
-_NO_SITE = {("sites", "doubt", "cannot run")}
 
 
 @pytest.mark.parametrize(
     ("path", "expected"),
     [
-        ("benchmark/inputs/config_2026.6.5.yml", set()),
-        ("benchmark/inputs/UK-LO-KCL_Ward.yaml", set()),
-        (f"{CONFIGS}/release_configs/2026.4.3.yml", set()),
-        (f"{CONFIGS}/release_configs/saved/2025.11.20.yml", set()),
-        (f"{EXAMPLES}/forcing_single_file.yml", set()),
-        (f"{EXAMPLES}/output_config_txt.yml", set()),
-        (f"{CONFIGS}/nested_physics/nested.yml", _NO_SITE),
-        (f"{CONFIGS}/issue_1097/yaml_setup.yml", set()),
-        (f"{CONFIGS}/precheck_testcase/precheck_testcase2.yml", set()),
-        (f"{CONFIGS}/sparse_site.yml", set()),
+        ("benchmark/inputs/config_2026.6.5.yml", 0),
+        ("benchmark/inputs/UK-LO-KCL_Ward.yaml", 23),
+        (f"{CONFIGS}/release_configs/2026.4.3.yml", 23),
+        (f"{CONFIGS}/release_configs/saved/2025.11.20.yml", 0),
+        (f"{EXAMPLES}/forcing_single_file.yml", 16),
+        (f"{EXAMPLES}/output_config_txt.yml", 16),
+        (f"{CONFIGS}/nested_physics/nested.yml", 1),
+        (f"{CONFIGS}/issue_1097/yaml_setup.yml", 6),
+        (f"{CONFIGS}/precheck_testcase/precheck_testcase2.yml", 6),
+        (f"{CONFIGS}/sparse_site.yml", 28),
     ],
 )
 def test_the_configurations_in_the_repository(path, expected):
+    # They differ only where a value is missing that the present check has a doubt on.
     report = engine.validate(ROOT / path)
     *listed, count = list_differences(
         ROOT / path, report.findings, report.rule_evaluations
     )
-    assert len(listed) == len(expected)
-    for about, present, new in expected:
-        start = f"{about}: present {present}, new {new} ("
-        assert any(line.startswith(start) for line in listed)
-    assert count.startswith(f"differences: {len(expected)}; ")
+    assert len(listed) == expected
+    for line in listed:
+        assert ": present doubt, new cannot run (" in line
+        assert "is missing" in line or "There is no site" in line
+    assert count.startswith(f"differences: {expected}; ")
+    # The present check stops each of these files too, for other values.
+    stopped = any(finding["severity"] == "ERROR" for finding in report.findings)
+    assert stopped or not expected
 
 
 def test_nothing_is_compared_where_the_present_check_refused_the_file():

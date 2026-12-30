@@ -17,13 +17,16 @@ from ..core.physics_families import (
     PHYSICS_PUBLIC_KEY_ALIASES,
     public_model_physics_key,
 )
-from ..core.rule import RuleError
+from ..core.physics_written import WRITTEN_FORMS, option_name, readable_forms
+from ..core.rule import Choice, RuleError
 from ..core.rule_file import read_rules
 from .read_conditions import compile_activation_graph, schema_unit
 from .value_uses import field_kind
 
 if TYPE_CHECKING:
-    from ..core.rule import Rule
+    from collections.abc import Sequence
+
+    from ..core.rule import Comparison, Rule
 
 __all__ = ["BoundRule", "bind_rules", "compile_rules", "place_in_file"]
 
@@ -34,10 +37,14 @@ _PHYSICS = "model.physics"
 
 @dataclass(frozen=True)
 class BoundRule:
-    """A rule and the address of each value that it names, list indices still ``*``."""
+    """A rule and the address of each value that it names, list indices still ``*``.
+
+    ``reads`` holds those of the condition, ``applies`` those of ``when``.
+    """
 
     rule: Rule
     reads: Mapping[str, str]
+    applies: Mapping[str, str]
 
 
 def _is_option(name: str) -> bool:
@@ -45,6 +52,25 @@ def _is_option(name: str) -> bool:
     field = PHYSICS_PUBLIC_KEY_ALIASES.get(name, name)
     known = f"{_PHYSICS}.{field}" in compile_activation_graph().nodes
     return known and public_model_physics_key(field) == name
+
+
+def _chosen(choice: Choice) -> str:
+    """Return the address of the method that a rule asks for by its options."""
+    name = choice.method
+    if not _is_option(name):
+        raise RuleError(f"{name!r} is not one of the methods in {_PHYSICS}")
+    field = PHYSICS_PUBLIC_KEY_ALIASES.get(name, name)
+    path = f"{_PHYSICS}.{field}"
+    is_enum = field_kind(compile_activation_graph(), path)[0] == "enum"
+    if not is_enum or field not in WRITTEN_FORMS:
+        raise RuleError(f"{name!r} has no options to choose from")
+    names = dict.fromkeys(option_name(field, code) for code in readable_forms(field))
+    known = [option for option in names if option.isidentifier()]
+    if unknown := [option for option in choice.options if option not in known]:
+        raise RuleError(
+            f"{name!r} has no option {unknown[0]!r}, only {', '.join(known)}"
+        )
+    return path
 
 
 def _address(name: str) -> str:
@@ -104,14 +130,26 @@ def place_in_file(name: str) -> str:
     return f"{OWNER.replace('.*', '[0]')}.{name}"
 
 
+def _reads(conditions: Sequence[Comparison | Choice]) -> dict[str, str]:
+    """Return the address of each value that the conditions name."""
+    reads: dict[str, str] = {}
+    for condition in conditions:
+        if isinstance(condition, Choice):
+            reads[condition.method] = _chosen(condition)
+            continue
+        compared = {name: _address(name) for name in condition.names}
+        _check_units(compared)
+        reads |= compared
+    return reads
+
+
 def _bound(rule: Rule) -> BoundRule:
     """Return *rule* with the addresses of its values."""
-    reads = {name: _address(name) for name in rule.comparison.names}
-    _check_units(reads)
+    reads, applies = _reads([rule.requires]), _reads(rule.applies)
     for example in (*rule.passes, *rule.fails):
         for name in example:
             place_in_file(name)
-    return BoundRule(rule, reads)
+    return BoundRule(rule, reads, applies)
 
 
 def bind_rules(rules: Iterable[Rule]) -> tuple[BoundRule, ...]:
@@ -120,8 +158,9 @@ def bind_rules(rules: Iterable[Rule]) -> tuple[BoundRule, ...]:
     Raises
     ------
     RuleError
-        For an unknown name, a value that is not one number, and a comparison of
-        values with different units. The message starts with the name of the rule.
+        For an unknown name, a value that is not one number, an option that a method
+        does not have, and a comparison of values with different units. The message
+        starts with the name of the rule.
     """
     found = []
     for rule in rules:

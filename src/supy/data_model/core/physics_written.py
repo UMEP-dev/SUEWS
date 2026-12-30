@@ -186,6 +186,19 @@ def option_text(field: str, code: int) -> str:
     return as_yaml(WRITTEN_FORMS[field][code])
 
 
+def option_name(field: str, code: int) -> str:
+    """Return the one word that a file names an option by, without its settings.
+
+    ``{spartacus: {ldown: air}}`` is ``spartacus``. An option without a word of its
+    own keeps its whole written form, and one without that its code.
+    """
+    form = WRITTEN_FORMS[field].get(code, str(code))
+    if isinstance(form, str):
+        return form
+    (word, *_) = form
+    return word if word in PHYSICS_FAMILIES.get(field, ()) else as_yaml(form)
+
+
 def model_physics_setting(field: str, code: int) -> str:
     """Pair the public field path with its YAML value or an unknown code."""
     value = option_text(field, code) if code in WRITTEN_FORMS[field] else str(code)

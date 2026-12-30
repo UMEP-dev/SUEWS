@@ -2111,6 +2111,26 @@ class LandCover(DataModelBase):
     """
 
     model_config = ConfigDict(title="Land Cover")
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (
+        ValueUse(
+            "@area_total",
+            {"fractions": Each(".{each}.sfr", (*NON_WATER_SURFACES, "water"))},
+            by="land_cover_kernels:area_total",
+            at="src/suews_bridge/src/yaml_config.rs:LAND_COVER_SUM_PASS_TOL",
+            unit="1",
+        ),
+        ValueUse(
+            "@canopy_plan_area",
+            {
+                "fractions": Each(".{each}.sfr", ("bldgs", "evetr", "dectr")),
+                # Left out where there are no deciduous trees.
+                "porosity": Each(".dectr@porosity.{each}", ("start",)),
+            },
+            by="canopy_kernels:canopy_plan_area",
+            at="src/suews/src/suews_phys_resist.f95:SUEWS_cal_RoughnessParameters",
+            unit="1",
+        ),
+    )
 
     # Inputs a surface class carries but the model never reads for that
     # surface are declared never here, at the surface's position.

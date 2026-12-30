@@ -7,8 +7,12 @@ from pathlib import Path
 import pytest
 import yaml
 
-from supy.data_model.core.rule import Comparison, Rule, RuleError
+from supy.data_model.core.rule import ROUNDING, Choice, Comparison, Rule, RuleError
 from supy.data_model.core.rule_file import read_rules, rules_in
+from supy.data_model.validation.rules.hard_invariants import (
+    LAND_COVER_SUM_MARGIN,
+    LAND_COVER_SUM_PASS_TOL,
+)
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
 
@@ -44,7 +48,11 @@ def test_every_entry_is_needed(entry):
 @pytest.mark.parametrize(
     ("changed", "said"),
     [
-        ({"when": "z > 1"}, "there is no entry 'when'"),
+        ({"where": "z > 1"}, "there is no entry 'where'"),
+        ({"when": " "}, "when is empty"),
+        ({"when": 3}, "when has to be a text"),
+        ({"when": "z > 1 or z < 0"}, "'z > 1 or z < 0' is not a value, one of"),
+        ({"when": "z > 1 and"}, "is not a value, one of"),
         ({"message": " "}, "message is empty"),
         ({"message": 3}, "message has to be a text"),
         ({"message": "{lat} is low"}, "shows 'lat', which the condition does not"),
@@ -173,6 +181,8 @@ def test_a_file_that_is_no_rule_file_is_refused(tmp_path: Path, name, content):
         ("a > -3", True),
         ("c<-2.95e+1", True),
         (" b.d > a ", True),
+        ("a == 2", True),
+        ("a==b", False),
     ],
 )
 def test_a_condition_is_worked_out(condition, holds):
@@ -183,15 +193,62 @@ def test_a_condition_is_worked_out(condition, holds):
 @pytest.mark.parametrize(
     "condition",
     [
-        *("", "a", "a <", "a == 1", "a = 1", "1 < a", "1 < 2", "a < b < c"),
+        *("", "a", "a <", "a === 1", "a = 1", "1 < a", "1 < 2", "a < b < c"),
         *("a < b and b < c", "a < b + 1", "a < 2 * b", "a < b / 2", "a - b < 2"),
         *("a < -b", "a < max(b, c)", "a[0] < 2", "a. < 2", "a < 'b'", "a < b;"),
         *("a < 1e999", "a < -1e999", "a < 0x10"),
     ],
 )
 def test_any_other_condition_is_refused(condition):
-    with pytest.raises(RuleError, match="is not a value, one of < <= > >=, and"):
+    with pytest.raises(RuleError, match="is not a value, one of < <= > >= ==, and"):
         Comparison.read(condition)
+
+
+def test_equal_allows_for_rounding_as_the_model_does():
+    assert ROUNDING == LAND_COVER_SUM_PASS_TOL + LAND_COVER_SUM_MARGIN
+    equal = Comparison.read("a == 1")
+    # Seven fractions that add up to 1 on paper.
+    assert equal.holds({"a": sum([0.43, 0.38, 0.0, 0.02, 0.03, 0.0, 0.14])})
+    for off in (1e-6, -1e-6):
+        assert equal.holds({"a": 1 + off})
+        assert not equal.holds({"a": 1 + 1.01 * off})
+
+
+@pytest.mark.parametrize(
+    ("text", "options"),
+    [
+        ("m is ohm", ("ohm",)),
+        ("m is one of ehc, stebbs", ("ehc", "stebbs")),
+        (" m  is one of ehc,stebbs , ohm ", ("ehc", "stebbs", "ohm")),
+        ("m is one", ("one",)),
+    ],
+)
+def test_a_condition_can_ask_for_a_method(text, options):
+    choice = Choice.read(text)
+    assert choice == Choice("m", options)
+    assert choice.holds({"m": options[-1]})
+    assert not choice.holds({"m": "dyohm"})
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["m is", "m is one of ohm", "m is ohm, ehc", "m is 3", "m is not ohm", "m is a b"],
+)
+def test_any_other_choice_is_refused(text):
+    with pytest.raises(RuleError, match="nor a method with 'is' and an option"):
+        rules_in(_text(condition=text), "x.yml")
+
+
+def test_a_rule_can_say_where_it_applies():
+    (rule,) = rules_in(_text(when="m is ohm and a.b > 0"), "x.yml")
+    assert rule.applies == (Choice("m", ("ohm",)), Comparison("a.b", ">", 0))
+    assert Rule(**RULE).applies == ()
+
+
+def test_the_message_shows_the_method_chosen():
+    changed = {"condition": "m is one of ehc, stebbs", "message": "{m} does not."}
+    (rule,) = rules_in(_text(**changed), "x.yml")
+    assert rule.tell({"m": "ohm"}) == "ohm does not."
 
 
 @pytest.mark.parametrize(
@@ -206,11 +263,17 @@ def test_any_other_condition_is_refused(condition):
         ("z > a", 40.123, 40.1239, "40.123 40.1239"),
         ("z > a", 1234567.0, 12345678.9, "1234567 12345679"),
         ("z >= a", 0.0, 1e-300, "0 1e-300"),
+        # Where two have to be equal, so many digits that they are seen not to be.
+        ("z == a", 1.0000015, 1.0, "1.0000015 1"),
+        ("z == a", 0.98, 1.0, "0.98 1"),
+        ("z == a", 1.2345678, 1.0, "1.235 1"),
+        ("z == a", 1.00004, 1.00006, "1 1.0001"),
+        ("z == a", 1.234561, 1.234566, "1.23456 1.23457"),
     ],
 )
 def test_a_number_in_a_message_can_be_used_as_shown(condition, z, limit, shown):
     rule = Rule(**{**RULE, "condition": condition, "message": "{z} {a}"})
-    assert not rule.comparison.holds({"z": z, "a": limit})
+    assert not rule.requires.holds({"z": z, "a": limit})
     assert rule.tell({"z": z, "a": limit}) == shown
     as_shown = dict(zip("za", map(float, shown.split()), strict=True))
-    assert not rule.comparison.holds(as_shown)
+    assert not rule.requires.holds(as_shown)

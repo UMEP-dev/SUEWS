@@ -19,6 +19,7 @@ from .site_kernels import (
 __all__ = [
     "LOWEST_HEIGHT_RATIO",
     "canopy_height",
+    "canopy_plan_area",
     "computed_forcing_height",
     "crown_frontal_area",
     "forcing_height_limit",
@@ -74,6 +75,12 @@ def _solidity(porosity: float) -> dict[str, float]:
     return {"bldgs": 1.0, "evetr": 1.0 - POROSITY_EVETR, "dectr": 1.0 - porosity}
 
 
+def _plan_areas(fractions: Numbers, porosity: float) -> dict[str, float]:
+    """Return the ground that buildings and trees cover; open crowns count for less."""
+    solidity = _solidity(porosity)
+    return {name: max(fractions[name], 0.0) * solidity[name] for name in solidity}
+
+
 # --- the profile in the roughness sublayer ---------------------------------
 
 
@@ -81,8 +88,7 @@ def _canopy(
     method: float, fractions: Numbers, heights: Numbers, porosity: float
 ) -> float | None:
     """Return ``zH_RSL`` of the kernel, None where it uses no such profile."""
-    solidity = _solidity(porosity)
-    plan = {name: max(fractions[name], 0.0) * solidity[name] for name in solidity}
+    plan = _plan_areas(fractions, porosity)
     covered = min(sum(plan.values()), 1.0)
     if covered <= 0.0:
         return _LOWEST_CANOPY if method == _HF08 else None
@@ -92,6 +98,11 @@ def _canopy(
     ):
         return None
     return max(mean, _LOWEST_CANOPY)
+
+
+def canopy_plan_area(fractions: Numbers, porosity: Numbers) -> float:
+    """Return the ground that buildings and trees cover at the start of a run."""
+    return sum(_plan_areas(fractions, porosity.get("start", 0.0)).values())
 
 
 def canopy_height(

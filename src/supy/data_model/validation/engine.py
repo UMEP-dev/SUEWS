@@ -118,6 +118,7 @@ from .catalogue.rules_core import (
     invalid_field_result,
     start_failure_message,
 )
+from .deciding_rules import ON_VALUES
 from .pipeline.report_schema import (
     SEVERITY_ERROR,
     SEVERITY_WARNING,
@@ -2301,7 +2302,12 @@ def _run_phase_b_in_memory(
             ),
         )
 
-    critical_errors = [r for r in validation_results if r.status == "ERROR"]
+    # A correction may fill in a value that is missing; what is left then counts below.
+    critical_errors = [
+        r
+        for r in validation_results
+        if r.status == "ERROR" and r.rule_id != ON_VALUES
+    ]
     already_reported_paths = frozenset(
         r.path or r.parameter
         for r in validation_results

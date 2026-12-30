@@ -33,6 +33,7 @@ import re
 from typing import TYPE_CHECKING, Any, List, Literal, Optional, Union
 
 from ..catalogue.required_input_rules import REQUIRED_INPUT_RULES
+from ..deciding_rules import ON_VALUES, Told, is_told
 from ..problem_codes import (
     ABSENT_FIELD_CODES,
     HOW_TO_ADD_A_CODE,
@@ -1360,6 +1361,33 @@ def _speak_of_a_refused_value_once(phases: Sequence[PhaseReport]) -> None:
                 setattr(issue, name, getattr(model, name))
 
 
+def _leave_values_to_the_other_checks(phases: Sequence[PhaseReport]) -> None:
+    """Drop what the rules kept as data say on a value that another check refuses.
+
+    They speak only with ``SUEWS_VALIDATOR=graph``. The check of the loaded model
+    comes after them, so what it says is known only here.
+    """
+    issues = [issue for phase in phases for issue in phase.issues]
+    if all(issue.rule_id != ON_VALUES for issue in issues):
+        return
+    told = [
+        Told(issue.yaml_path, issue.message, issue.code)
+        for issue in issues
+        if issue.severity == SEVERITY_ERROR and issue.rule_id != ON_VALUES
+    ]
+    seen: set[str | None] = set()
+    for phase in phases:
+        kept = []
+        for issue in phase.issues:
+            place = issue.yaml_path
+            if issue.rule_id == ON_VALUES:
+                if place in seen or is_told(place, issue.code, told):
+                    continue
+                seen.add(place)
+            kept.append(issue)
+        phase.issues = kept
+
+
 def merge_phase_findings(
     phases: Sequence[PhaseReport],
 ) -> None:
@@ -1376,6 +1404,7 @@ def merge_phase_findings(
     a phase merge severity and metadata before being dropped, and pathless
     findings never collapse across rules or phases.
     """
+    _leave_values_to_the_other_checks(phases)
     _speak_of_a_refused_value_once(phases)
     dropped_ids_by_phase: dict[int, set[int]] = {}
     dropped_by_phase_rule: dict[int, dict[str, int]] = {}

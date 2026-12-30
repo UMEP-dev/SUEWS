@@ -1,21 +1,25 @@
 """Judge the rules on a configuration and report whether it can run.
 
 :func:`check_config` gives one of three outcomes: ``cannot run``, ``runs with doubts``
-or ``no problem found``. Each rule is judged by itself at each site where it applies and
-the run uses all its values. A rule that fails holds back no other. A value that is
-missing or cannot be used is a finding, and holds back the rules that need it and no
-others. An option that a file has to state is missing where it is left out, whatever
-its default.
+or ``no problem found``. First every value that the run uses is held against its own
+field: one that is missing or cannot be used is a finding, whether a rule names it or
+not. A default counts, also that of a whole block. An option that a file has to state is
+missing where it is left out, whatever its default.
 
-Only the values that a rule needs are looked at, also those that a calculated value is
-made from. Holding every field against its own limits comes later. Public validation
-does not call this module, unless ``SUEWS_VALIDATOR=graph`` (``deciding_rules``).
+Then each rule is judged by itself at each site where it applies and the run uses all
+its values. A rule that fails holds back no other. A value that is wrong or missing holds
+back the rules that need it and no others. A rule never makes a value necessary: where
+one that the run does without is left out, the rule is not judged.
+
+Public validation calls this module only with ``SUEWS_VALIDATOR=graph``
+(``deciding_rules``).
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
+from functools import cache
 import re
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -31,9 +35,20 @@ from ..core.physics_written import (
 )
 from ..core.rule import in_list
 from .normalise import normalise_config
-from .read_conditions import pattern_of
+from .read_conditions import (
+    compile_activation_graph,
+    holds_model_list,
+    pattern_of,
+)
 from .rule_binding import compile_rules
-from .value_uses import RunValues, field_kind, field_limits, is_whole, list_length
+from .value_uses import (
+    RunValues,
+    entries_of,
+    field_kind,
+    field_limits,
+    is_whole,
+    list_length,
+)
 
 if TYPE_CHECKING:
     from .rule_binding import BoundRule
@@ -57,12 +72,14 @@ class Finding:
 
     ``paths`` holds the places in the file to look at. ``rule`` is the name of the
     rule that is not met, or None where a value itself is missing or cannot be used.
+    ``missing`` tells the first of these two from the second.
     """
 
     gives: Literal["cannot run", "doubt"]
     paths: tuple[str, ...]
     message: str
     rule: str | None = None
+    missing: bool = False
 
 
 @dataclass(frozen=True)
@@ -130,8 +147,9 @@ class Report:
         if self.checked:
             yield ""
             yield (
-                "These checks look only at some values so far, such as "
-                f"{', '.join(self.checked)}. Others may still be missing or wrong."
+                "Each value that the run uses was held against its own limits. Only some "
+                "were checked against each other so far, such as "
+                f"{', '.join(self.checked)}."
             )
 
 
@@ -152,6 +170,15 @@ def _fields_behind(values: RunValues, address: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(path for paths in behind for path in paths))
 
 
+def _wanted_form(values: RunValues, pattern: str) -> str:
+    """Say what a field has to hold that is no single value and no list of numbers."""
+    node = values.graph.nodes[pattern]
+    if holds_model_list(node.owner.model_fields[node.name].annotation):
+        return "a list of blocks"
+    count = entries_of(values.graph, pattern)
+    return f"{count} numbers" if count else "what its description says"
+
+
 def _wanted(values: RunValues, path: str) -> str:
     """Say what the value of a field has to be."""
     pattern = pattern_of(path)
@@ -161,8 +188,8 @@ def _wanted(values: RunValues, path: str) -> str:
         codes = readable_forms(option) if option in WRITTEN_FORMS else ()
         choices = [option_text(option, code) for code in codes]
         return f"one of: {', '.join(choices)}" if choices else "one of its choices"
-    if kind == "bool":
-        return "true or false"
+    if kind in {"bool", "other"}:
+        return "true or false" if kind == "bool" else _wanted_form(values, pattern)
     if kind == "numbers":
         length = list_length(values.graph, path)
         if length is None:
@@ -195,7 +222,7 @@ def _shown(written: Any) -> str:
 
 
 def _fault(values: RunValues, address: str) -> Finding:
-    """Return the finding on a value that stands in the way of a rule."""
+    """Return the finding on a value that is missing or cannot be used."""
     if "@" in address:
         paths = _fields_behind(values, address)
         names = ", ".join(map(_called, paths))
@@ -203,14 +230,44 @@ def _fault(values: RunValues, address: str) -> Finding:
         return Finding("cannot run", paths, said)
     no_block, written = values.written(address)
     if no_block is not None:
-        said = f"{_called(no_block)} is empty or is not the block that belongs there."
-        return Finding("cannot run", (no_block,), said)
+        missing = written is None
+        fault = "is missing or empty" if missing else "is not the block it has to be"
+        said = f"{_called(no_block)} {fault}."
+        return Finding("cannot run", (no_block,), said, missing=missing)
     path = _in_file(address)
     fault = "is missing"
     if written is not None:
         fault = f"({_shown(written)}) cannot be used"
     said = f"{_called(path)} {fault}. It has to be {_wanted(values, address)}."
-    return Finding("cannot run", (path,), said)
+    return Finding("cannot run", (path,), said, missing=written is None)
+
+
+@cache
+def _value_fields() -> tuple[str, ...]:
+    """Return the fields that hold a value, without texts that no run reads.
+
+    A list of blocks is among them, as it can be missing.
+    """
+    graph = compile_activation_graph()
+    blocks = {node.owner_path for node in graph.nodes.values()}
+    notes = re.compile(r"(^|\.)(ref|name|description|schema_version)(\.|$)")
+    return tuple(p for p in graph.nodes if p not in blocks and not notes.search(p))
+
+
+def _faults(values: RunValues) -> dict[str, Finding]:
+    """Return what is wrong with each value that the run uses, by its address.
+
+    A value left out that the run does without is not wrong, also where it leaves open
+    whether another is used.
+    """
+    wrong = (
+        address
+        for pattern in _value_fields()
+        for place in values.places(pattern)
+        for address in values.wrong(place)
+        if address == place or values.wrong(address)
+    )
+    return {address: _fault(values, address) for address in dict.fromkeys(wrong)}
 
 
 # --- judging -------------------------------------------------------------
@@ -309,7 +366,7 @@ def check_config(
     """
     rules = compile_rules() if rules is None else rules
     values = RunValues(normalise_config(document).data, strict=True)
-    faults: dict[str, Finding] = {}
+    faults = _faults(values)
     sites = _sites(values)
     results = [
         result

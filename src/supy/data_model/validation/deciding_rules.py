@@ -8,6 +8,11 @@ that no check is lost by the choice. The registry of the functions asks here, so
 choice holds for ``suews validate``, for loading a configuration and for the check
 before a run alike. The sum of the land cover fractions is also held to the same limit
 outside the registry, where the model is handed over to the run.
+
+A value that is missing or cannot be used in the run counts too, unless a function
+already stops the configuration for it. ``suews validate`` and the check before a run
+ask for that. Loading does not, as it takes a configuration that is still being filled
+in.
 """
 
 from __future__ import annotations
@@ -17,16 +22,25 @@ import os
 import re
 from typing import TYPE_CHECKING, NamedTuple
 
+from ..core.field_errors import RuleFinding
+from .problem_codes import ABSENT_FIELD_CODES
+from .read_conditions import absent_field_code
+
 if TYPE_CHECKING:
+    from ..core.config import SUEWSConfig
     from .catalogue.rules_core import ValidationContext, ValidationResult
     from .rule_check import Finding
 
 __all__ = [
+    "ON_VALUES",
     "SETTING",
     "STANDS_BESIDE",
     "Beside",
     "DecidingRules",
+    "Told",
+    "is_told",
     "judge_rules",
+    "refused_values",
     "rules_decide",
 ]
 
@@ -104,6 +118,8 @@ STANDS_BESIDE: Mapping[str, Beside] = {
 }
 
 
+#: The rule id of a finding on a single value.
+ON_VALUES = "value_in_use"
 _STATUS = {"cannot run": "ERROR", "doubt": "WARNING"}
 
 #: What is judged, and the index of the site.
@@ -145,6 +161,67 @@ def site_of(*paths: str) -> int | None:
     """Return the index of the site that *paths* lie in, None if all are outside."""
     inside = re.search(r"^sites\[(\d+)\]", "\n".join(paths), re.MULTILINE)
     return int(inside[1]) if inside else None
+
+
+class Told(NamedTuple):
+    """What a function says: the place, the message and the problem code."""
+
+    place: str | None
+    message: str
+    code: str
+
+
+def is_told(place: str, code: str, told: Iterable[Told]) -> bool:
+    """Return whether one of *told* is about the value at *place*.
+
+    What is missing in a block around the value may name the value by the block that it
+    is in, as ``summer_dry`` does for ``ohm_coef.summer_dry.a2``.
+    """
+    from .check_differences import is_on  # ruff: ignore[import-outside-top-level]
+
+    def names_its_block(other: Told) -> bool:
+        block, inside = f"{other.place}.", place
+        if not {code, other.code} <= ABSENT_FIELD_CODES or not inside.startswith(block):
+            return False
+        parts = inside.removeprefix(block).split(".")
+        return any(re.search(rf"\b{re.escape(p)}\b", other.message) for p in parts)
+
+    return any(
+        is_on(other.place, other.message, [place]) or names_its_block(other)
+        for other in told
+    )
+
+
+def _code_of(finding: Finding) -> str:
+    """Return the problem code of a *finding* on a single value."""
+    return absent_field_code(finding.paths[0]) if finding.missing else "value.invalid"
+
+
+def refused_values(
+    config: SUEWSConfig, others: Iterable[RuleFinding]
+) -> list[RuleFinding]:
+    """Return the values of *config* that are missing or cannot be used in the run.
+
+    A value that one of *others* is about is left to it. Without the setting there are
+    none: then only the functions speak.
+    """
+    if not rules_decide():
+        return []
+    from .rule_check import check_config  # ruff: ignore[import-outside-top-level]
+
+    told = [Told(other.path, other.message, other.code) for other in others]
+    return [
+        RuleFinding(
+            rule_id=ON_VALUES,
+            message=finding.message,
+            code=_code_of(finding),
+            path=finding.paths[0],
+            site_index=site_of(finding.paths[0]),
+        )
+        for finding in check_config(config).findings
+        if finding.rule is None
+        and not is_told(finding.paths[0], _code_of(finding), told)
+    ]
 
 
 class DecidingRules:
@@ -236,28 +313,60 @@ class DecidingRules:
             held & {site, None} or site not in judged
         )
 
+    def on_values(
+        self, results: Iterable[ValidationResult]
+    ) -> Iterator[ValidationResult]:
+        """Yield what counts on single values, after all functions gave *results*.
+
+        A value that one of them already stops the configuration for is left to it.
+        """
+        told = [
+            Told(result.path or result.parameter, result.message, result.code)
+            for result in results
+            if result.status == "ERROR"
+        ]
+        for finding in self._report.findings:
+            place, code = finding.paths[0], _code_of(finding)
+            if finding.rule is None and not is_told(place, code, told):
+                index = site_of(place)
+                yield self._made(finding, index, place, "MODEL_OPTIONS", code)
+
     def _result(
         self, key: _Subject, finding: Finding, old: list[ValidationResult]
     ) -> ValidationResult:
         """Return *finding* as a result, at the place of the one that it replaces."""
         from .catalogue.rules_core import (  # ruff: ignore[import-outside-top-level]
             RulesRegistry,
-            ValidationResult,
         )
 
         subject, index = key
+        category = RulesRegistry.get_metadata(subject.rule).category
+        made = self._made(finding, index, finding.paths[0], category, subject.code)
+        if len(old) == 1:
+            made.parameter, made.path = old[0].parameter, old[0].path
+            made.code = old[0].code
+        return made
+
+    def _made(
+        self, finding: Finding, index: int | None, place: str, category: str, code: str
+    ) -> ValidationResult:
+        """Return *finding* on the site of number *index* as a result at *place*."""
+        from .catalogue.rules_core import (  # ruff: ignore[import-outside-top-level]
+            ValidationResult,
+        )
+
         sites = self._context.view.sites
         site = next((site for site in sites if site.index == index), None)
         named = f"Site '{site.name}': " if site and len(sites) > 1 else ""
         return ValidationResult(
             status=_STATUS[finding.gives],
-            category=RulesRegistry.get_metadata(subject.rule).category,
-            parameter=old[0].parameter if len(old) == 1 else finding.paths[0],
-            path=old[0].path if len(old) == 1 else None,
+            category=category,
+            parameter=place,
             site_index=index,
             site_gridid=site.gridid if site else None,
             message=named + finding.message,
-            code=old[0].code if len(old) == 1 else subject.code,
+            code=code,
+            rule_id=None if finding.rule else ON_VALUES,
             verdict="needs_input" if finding.gives == "cannot run" else "notice",
         )
 

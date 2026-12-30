@@ -576,3 +576,27 @@ EnvelopeMaterial	2026.6.dev34	add		density			#3318	schema 2026.6.dev34
 EnvelopeLayer	2026.6.dev34	add		insulation			#3318	schema 2026.6.dev34	
 EnvelopeMaterial	2026.6.dev34	add		specific_heat_capacity			#3318	schema 2026.6.dev34	
 EnvelopeLayer	2026.6.dev34	add		thickness			#3318	schema 2026.6.dev34	
+ModelControl	2026.6.dev38	retire	diag_qs			only switched a debugging print, which is removed with it (#3556)	#3556	schema 2026.6.dev38	
+PavedProperties	2026.6.dev38	retire	ohm_threshold_wet_dry			the model compares the soil wetness with a threshold for vegetation and bare soil only (#3556)	#3556	schema 2026.6.dev38	
+BldgsProperties	2026.6.dev38	retire	ohm_threshold_wet_dry			the model compares the soil wetness with a threshold for vegetation and bare soil only (#3556)	#3556	schema 2026.6.dev38	
+WaterProperties	2026.6.dev38	retire	ohm_threshold_wet_dry			the model compares the soil wetness with a threshold for vegetation and bare soil only (#3556)	#3556	schema 2026.6.dev38	
+WaterProperties	2026.6.dev38	retire	irrigation_fraction			open water is not irrigated (#3556)	#3556	schema 2026.6.dev38	
+WaterProperties	2026.6.dev38	retire	snowpack_limit			the snow scheme treats water separately and reads no snowpack limit for it (#3556)	#3556	schema 2026.6.dev38	
+SnowParams	2026.6.dev38	retire	ohm_threshold_summer_winter			snow always uses the winter_wet OHM coefficients, so no threshold selects a season (#3556)	#3556	schema 2026.6.dev38	
+SnowParams	2026.6.dev38	retire	ohm_threshold_wet_dry			snow always uses the winter_wet OHM coefficients, so no threshold selects a wetness (#3556)	#3556	schema 2026.6.dev38	
+LAIParams	2026.6.dev38	retire	lai_type			the leaf area calculation has one form and reads no type (#3556)	#3556	schema 2026.6.dev38	
+StorageDrainParams	2026.6.dev38	retire	store_min			no calculation uses a minimum storage (#3556)	#3556	schema 2026.6.dev38	
+WaterStorageParams	2026.6.dev38	retire	drain_eq			water does not drain (#3556)	#3556	class split: StorageDrainParams	
+WaterStorageParams	2026.6.dev38	retire	store_min			no calculation uses a minimum storage (#3556)	#3556	class split: StorageDrainParams	
+WallInitialState	2026.6.dev38	retire	snowfrac			the model calculates no snow on walls (#3556)	#3556	class split: SurfaceInitialState	
+WallInitialState	2026.6.dev38	retire	snowpack			the model calculates no snow on walls (#3556)	#3556	class split: SurfaceInitialState	
+WallInitialState	2026.6.dev38	retire	icefrac			the model calculates no snow on walls (#3556)	#3556	class split: SurfaceInitialState	
+WallInitialState	2026.6.dev38	retire	snowwater			the model calculates no snow on walls (#3556)	#3556	class split: SurfaceInitialState	
+WallInitialState	2026.6.dev38	retire	snowdens			the model calculates no snow on walls (#3556)	#3556	class split: SurfaceInitialState	
+LAIParams	2026.6.dev39	retire	gdd_full			no calculation uses a season total of growing degree days; gdd_base sets the onset of leaf growth (#3561)	#3561	schema 2026.6.dev39	
+LAIParams	2026.6.dev39	retire	sdd_full			no calculation uses a season total of senescence degree days; sdd_base sets the onset of leaf fall (#3561)	#3561	schema 2026.6.dev39	
+WaterStorageParams	2026.6.dev39	retire	drain_coef_1			water does not drain (#3561)	#3561	schema 2026.6.dev39	
+WaterStorageParams	2026.6.dev39	retire	drain_coef_2			water does not drain (#3561)	#3561	schema 2026.6.dev39	
+SnowOHMCoefficients	2026.6.dev39	retire	summer_dry			snow always uses the winter_wet OHM coefficients (#3561)	#3561	class split: OHM_Coefficient_season_wetness	
+SnowOHMCoefficients	2026.6.dev39	retire	summer_wet			snow always uses the winter_wet OHM coefficients (#3561)	#3561	class split: OHM_Coefficient_season_wetness	
+SnowOHMCoefficients	2026.6.dev39	retire	winter_dry			snow always uses the winter_wet OHM coefficients (#3561)	#3561	class split: OHM_Coefficient_season_wetness	

@@ -13579,16 +13579,6 @@ pub const OBS_FIELDS_SUEWS_CONFIG: &[ObsFieldDescriptor] = &[
     },
     ObsFieldDescriptor {
         id: 16,
-        path: "DiagQS",
-        kind: ObsKind::Int,
-        rank: 0,
-        allocatable: false,
-        fixed_bounds: &[],
-        bridged: true,
-        unbridged_reason: None,
-    },
-    ObsFieldDescriptor {
-        id: 17,
         path: "EvapMethod",
         kind: ObsKind::Int,
         rank: 0,
@@ -13598,7 +13588,7 @@ pub const OBS_FIELDS_SUEWS_CONFIG: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 18,
+        id: 17,
         path: "LAImethod",
         kind: ObsKind::Int,
         rank: 0,
@@ -13608,7 +13598,7 @@ pub const OBS_FIELDS_SUEWS_CONFIG: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 19,
+        id: 18,
         path: "RSLLevel",
         kind: ObsKind::Int,
         rank: 0,
@@ -13618,7 +13608,7 @@ pub const OBS_FIELDS_SUEWS_CONFIG: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 20,
+        id: 19,
         path: "stebbsmethod",
         kind: ObsKind::Int,
         rank: 0,
@@ -13628,7 +13618,7 @@ pub const OBS_FIELDS_SUEWS_CONFIG: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 21,
+        id: 20,
         path: "rcmethod",
         kind: ObsKind::Int,
         rank: 0,
@@ -13638,7 +13628,7 @@ pub const OBS_FIELDS_SUEWS_CONFIG: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 22,
+        id: 21,
         path: "setpointmethod",
         kind: ObsKind::Int,
         rank: 0,
@@ -13648,7 +13638,7 @@ pub const OBS_FIELDS_SUEWS_CONFIG: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 23,
+        id: 22,
         path: "flag_test",
         kind: ObsKind::Logical,
         rank: 0,
@@ -13658,7 +13648,7 @@ pub const OBS_FIELDS_SUEWS_CONFIG: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 24,
+        id: 23,
         path: "ForcingTimestampReference",
         kind: ObsKind::Int,
         rank: 0,
@@ -13668,7 +13658,7 @@ pub const OBS_FIELDS_SUEWS_CONFIG: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 25,
+        id: 24,
         path: "EHCSurfaceCoupling",
         kind: ObsKind::Int,
         rank: 0,
@@ -13678,7 +13668,7 @@ pub const OBS_FIELDS_SUEWS_CONFIG: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 26,
+        id: 25,
         path: "control_ehc_stability",
         kind: ObsKind::Int,
         rank: 0,
@@ -13688,7 +13678,7 @@ pub const OBS_FIELDS_SUEWS_CONFIG: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 27,
+        id: 26,
         path: "control_ehc_initial_profile",
         kind: ObsKind::Logical,
         rank: 0,
@@ -13698,7 +13688,7 @@ pub const OBS_FIELDS_SUEWS_CONFIG: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 28,
+        id: 27,
         path: "resistance_ehc_indoor_roof",
         kind: ObsKind::Real,
         rank: 0,
@@ -13708,7 +13698,7 @@ pub const OBS_FIELDS_SUEWS_CONFIG: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 29,
+        id: 28,
         path: "resistance_ehc_indoor_wall",
         kind: ObsKind::Real,
         rank: 0,

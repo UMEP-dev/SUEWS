@@ -16,7 +16,12 @@ from supy.data_model.configuration.version import CURRENT_SCHEMA_VERSION
 from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.core.field_names import spellings_of
 from supy.data_model.core.human_activity import CO2Params
-from supy.data_model.core.hydro import StorageDrainParams, WaterDistribution
+from supy.data_model.core.hydro import (
+    BaseStorageParams,
+    StorageDrainParams,
+    WaterDistribution,
+    WaterStorageParams,
+)
 from supy.data_model.core.model import ModelControl, OutputControl
 from supy.data_model.core.physics_families import (
     PHYSICS_FAMILIES,
@@ -311,18 +316,36 @@ def test_model_page_does_not_add_redundant_parameters_label() -> None:
     assert ".. input:option:: example_field" in rendered
 
 
+_STEBBS_LINK = ":input:option:`stebbs <modelphysics.stebbs>`"
+_CAPACITANCE_LINK = ":input:option:`stebbs.capacitance <stebbsphysics.capacitance>`"
+
+
 def test_relationship_targets_ref_only_documented_fields() -> None:
     module = _load_generator_module()
 
     rendered = module.RSTGenerator._format_relationship_targets([
         "storage_heat",
         "energy_balance",
+        "stebbs",
         "stebbs.capacitance",
     ])
 
     assert ":ref:`storage_heat <storage_heat>`" in rendered
     assert "``energy_balance``" in rendered
-    assert "``stebbs.capacitance``" in rendered
+    assert _STEBBS_LINK in rendered
+    assert _CAPACITANCE_LINK in rendered
+
+
+def test_stebbs_relationships_link_from_their_fields(generated_reference) -> None:
+    """Check the field links independently of the method overview."""
+    output_dir, _ = generated_reference
+    model = (output_dir / "modelphysics.rst").read_text(encoding="utf-8")
+    stebbs = (output_dir / "stebbsphysics.rst").read_text(encoding="utf-8")
+    physics = _option_blocks(model)
+
+    assert _STEBBS_LINK in physics["storage_heat"]
+    for block in (physics["stebbs"], _option_blocks(stebbs)["enabled"]):
+        assert f"**Provides to:** {_CAPACITANCE_LINK}" in block
 
 
 def _documented_choice_rows(lines: list[str]) -> list[tuple[str, str]]:
@@ -609,7 +632,7 @@ def _option_blocks(page: str) -> dict[str, str]:
 
 
 def test_every_parameter_entry_states_its_status(generated_reference) -> None:
-    """Each parameter carries exactly one status; nested groups link instead."""
+    """Each parameter has one status; of the nested groups, those a run may need."""
     # ARRANGE
     output_dir, doc_data = generated_reference
     nested = {
@@ -617,6 +640,7 @@ def test_every_parameter_entry_states_its_status(generated_reference) -> None:
         for model_name, model_doc in doc_data["models"].items()
         for field in model_doc.get("fields", [])
         if field.get("nested_model")
+        and field["name"] not in DOC_REQUIRED_WHEN.get(model_name, {})
     }
     pages = sorted(output_dir.glob("*.rst"))
 
@@ -701,7 +725,9 @@ def test_recorded_derived_defaults_exist_and_resolve_at_runtime() -> None:
     """Every derived-default entry names a real field with runtime resolution."""
     # ARRANGE
     models = {
+        "BaseStorageParams": BaseStorageParams,
         "StorageDrainParams": StorageDrainParams,
+        "WaterStorageParams": WaterStorageParams,
         "InitialStateVeg": InitialStateVeg,
         "InitialStateEvetr": InitialStateEvetr,
         "InitialStateDectr": InitialStateDectr,
@@ -1170,8 +1196,8 @@ def test_parameter_example_catalogue_covers_reliable_scalar_tables() -> None:
     sheets = {example["source"]["sheet"] for example in examples}
 
     # ASSERT
-    assert len(index) == 87
-    assert len(examples) == 481
+    assert len(index) == 84
+    assert len(examples) == 464
     assert sheets == {
         "Albedo",
         "Biogen CO2",
@@ -1401,12 +1427,6 @@ def test_parameter_example_catalogue_excludes_unreferenced_database_records() ->
         assert expected_row in drain_coef_2_rendered
         assert f"{desc}; drain_eq=3" not in drain_coef_2_rendered
 
-    lai_type_rids = {
-        rid
-        for example in get_parameter_examples("LAIParams", "lai_type")
-        for rid in example["source"]["record_ids"]
-    }
-    assert not lai_type_rids & {31240044, 31240045}
     for rid, expected_min, expected_max in (
         (31240044, 4, 5.1),
         (31240045, 1, 5.5),

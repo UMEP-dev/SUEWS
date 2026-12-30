@@ -453,6 +453,20 @@ def test_shortened_read_conditions_mean_the_same() -> None:
         ("sites.*.properties.timezone", "always"),
         ("sites.*.properties.land_cover.paved.soil_density", "never"),
         (
+            "sites.*.properties.n_buildings",
+            "roughness_sublayer is HF08; or roughness_sublayer is variable, "
+            "and land_cover.bldgs.sfr < 0.6800000071525574, "
+            "and land_cover.bldgs.sfr + land_cover.evetr.sfr + "
+            "land_cover.dectr.sfr > 0.10000000149011612",
+        ),
+        (
+            "sites.*.properties.land_cover.grass.resp_a",
+            "emissions.co2.biogenic is rectangular, bellucco_local, "
+            "bellucco_general or conductance, and land_cover.evetr.sfr + "
+            "land_cover.dectr.sfr + own sfr > 0.009999999776482582, "
+            "and own sfr > 0.004999999888241291",
+        ),
+        (
             "sites.*.properties.land_cover.bsoil.ohm_threshold_wet_dry",
             "storage_heat is not observed or ehc, and own soil_store_capacity > 0",
         ),

@@ -169,6 +169,13 @@ def _parse_day_type_values(default_text: str) -> tuple[float, float]:
 def _assert_live_default_matches(
     live_prof: object, default_text: str, path: str
 ) -> None:
+    if default_text == "none":
+        days = isinstance(live_prof, profile.DayProfile)
+        assert live_prof is None or (
+            days and live_prof.working_day is live_prof.holiday is None
+        ), path
+        return
+
     if isinstance(live_prof, profile.DayProfile):
         expected_wd, expected_hol = _parse_day_type_values(default_text)
         assert live_prof.working_day == pytest.approx(expected_wd), path
@@ -278,7 +285,8 @@ def test_temporal_profiles_table_matches_data_model() -> None:
     for path, (cls_name, treatment, default_text) in parsed_rows.items():
         assert treatment, f"empty treatment text for {path}"
         live_prof = _resolve_site_attr(default_site, path)
-        assert type(live_prof).__name__ == cls_name
+        if live_prof is not None:
+            assert type(live_prof).__name__ == cls_name
         _assert_live_default_matches(live_prof, default_text, path)
 
 

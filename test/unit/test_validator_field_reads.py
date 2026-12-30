@@ -103,10 +103,10 @@ def test_a_misspelt_key_holds_back_checks_that_would_read_the_default():
     """A check must not judge the schema default in place of a misspelt value."""
     data = configurations()["ehc_spartacus"]
     layers = data["sites"][0]["properties"]["vertical_layers"]
-    layers["veg_scalex"] = layers.pop("veg_scale")
+    layers["veg_extx"] = layers.pop("veg_ext")
     held_by = _held_by(data)
-    assert held_by["spartacus_geometry"] == (
-        "sites[0].properties.vertical_layers.veg_scalex",
+    assert held_by["vertical_layer_dimensions"] == (
+        "sites[0].properties.vertical_layers.veg_extx",
     )
     # Reads other fields of the same block, none of them misspelt.
     assert "ehc_facet_inputs_present" not in held_by

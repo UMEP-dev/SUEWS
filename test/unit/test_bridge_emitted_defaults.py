@@ -129,7 +129,6 @@ def test_bridge_yaml_contains_resolved_storage_capacity(tmp_path):
 @pytest.mark.parametrize(
     ("path", "expected"),
     [
-        (("model", "control", "diag_qs"), 0),
         (("model", "control", "flag_test"), 0),
         (("model", "physics", "evapmethod"), 2),
         (("sites", 0, "properties", "vertical_layers", "ndepth"), 5),
@@ -149,7 +148,6 @@ def test_dump_carries_former_bridge_default(path, expected):
 @pytest.mark.parametrize(
     ("model_cls", "field", "bad"),
     [
-        (ModelControl, "diag_qs", 2),
         (ModelControl, "flag_test", -1),
         (ModelPhysics, "evapmethod", 3),
         (VerticalLayers, "ndepth", 4),
@@ -170,7 +168,6 @@ def test_internal_switches_stay_out_of_user_export(tmp_path):
     path_out = tmp_path / "clean.yml"
     SUEWSConfig(**data).to_yaml(str(path_out), include_internal=False)
     exported = yaml.safe_load(path_out.read_text(encoding="utf-8"))
-    assert "diag_qs" not in exported["model"]["control"]
     assert "flag_test" not in exported["model"]["control"]
     assert "evapmethod" not in exported["model"]["physics"]
     assert "ndepth" not in exported["sites"][0]["properties"]["vertical_layers"]

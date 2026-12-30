@@ -26,4 +26,8 @@ sites:
           sfr: {value: 0.0}
         water:
           sfr: {value: 1.0}
+          # Defaults until 2026.6.dev35.
+          emis: {value: 0.95}
+          alb: {value: 0.1}
+          state_limit: {value: 10.0}
           flowchange: {value: null}

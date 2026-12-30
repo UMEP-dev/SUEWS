@@ -25,7 +25,7 @@ The command, argument, option and default listings below are generated directly 
 YAML Validation and Output Directory for ``suews run``
 ------------------------------------------------------
 
-``suews run`` does not hand your YAML file to the physics engine as written. It first loads it through the SUEWS data model, the same path as :class:`~supy.SUEWSSimulation`: the configuration is validated, any parameter you leave out takes its documented data-model default, and the result is passed to the engine as a complete, resolved configuration. Errors in the YAML are therefore reported by the data model, naming the field concerned, before any simulation starts.
+``suews run`` does not hand your YAML file to the physics engine as written. It first loads it through the SUEWS data model, the same path as :class:`~supy.SUEWSSimulation`: the configuration is validated, a parameter you leave out takes its documented data-model default if it has one, and the result is passed to the engine as a complete, resolved configuration. If the run needs a value that you leave out and that has no default, the command stops. Errors in the YAML are therefore reported by the data model, naming the field concerned, before any simulation starts.
 
 Set ``model.control.output.dir`` in source YAML to choose where ``suews run`` writes results. The command uses the legacy ``model.control.output_file.path`` only when the ``model.control.output`` block is absent. If the selected directory is missing, null or an empty string, the command writes to the directory where you invoked it. A non-empty relative path starts from the source YAML file's directory. Use ``.`` to write beside the source file.
 

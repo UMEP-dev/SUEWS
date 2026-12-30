@@ -31,7 +31,7 @@ from supy.data_model.core.physics_written import (
     describe_options,
     readable_forms,
 )
-from supy.data_model.core.read_when import IRRIGATION_WEEKDAYS
+from supy.data_model.core.read_when import IRRIGATION_WEEKDAYS, format_threshold
 from supy.data_model.core.resolution import get_default_registry
 from supy.data_model.validation.catalogue import RuleMetadata
 from supy.data_model.validation.derived_fields import (
@@ -413,7 +413,8 @@ def _atom_parts(atom: Atom, field: str) -> tuple[str, str]:
         for path in atom.paths
     ]
     if atom.op in {"gt", "lt"}:
-        asked = f"{'>' if atom.op == 'gt' else '<'} {atom.operand:g}"
+        bound = format_threshold(atom.operand)
+        asked = f"{'>' if atom.op == 'gt' else '<'} {bound}"
     else:
         values = [
             str(value).lower() if atom.boolean else f"{value:g}"

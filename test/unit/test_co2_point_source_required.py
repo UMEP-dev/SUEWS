@@ -119,7 +119,9 @@ def test_dev6_upgrade_writes_the_point_source_the_model_used(
 
 
 @pytest.mark.parametrize("properties", [None, {}, {"anthropogenic_emissions": {}}])
-def test_dev6_upgrade_supplies_missing_parent_blocks(tmp_path, properties):
+def test_dev6_upgrade_supplies_missing_parent_blocks(
+    sample_dict, tmp_path, properties
+):
     """Sparse outgoing sites get missing CO2 parent blocks from the dev6 upgrade."""
     site = {"name": "sparse"}
     if properties is not None:
@@ -152,6 +154,11 @@ def test_dev6_upgrade_supplies_missing_parent_blocks(tmp_path, properties):
         "pipecapacity": 100.0,
         "runofftowater": 0.1,
     })
+    # The upgrade writes only the point source; the site gives the other values.
+    given = sample_dict["sites"][0]["properties"]["anthropogenic_emissions"]
+    emissions = site_props["anthropogenic_emissions"]
+    emissions["heat"] = given["heat"]
+    emissions["co2"] = {**given["co2"], FIELD: emissions["co2"][FIELD]}
     output.write_text(yaml.safe_dump(upgraded), encoding="utf-8")
 
     config = SUEWSConfig.from_yaml(str(output))

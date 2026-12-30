@@ -1808,21 +1808,11 @@ fn build_expected_receivers(
             );
         }
     }
-    b.expect_one(
-        "sites[0].properties.snow.ohm_threshold_summer_winter".into(),
-        "site.snow.ohm.ohm_threshsw".into(),
-    );
-    b.expect_one(
-        "sites[0].properties.snow.ohm_threshold_wet_dry".into(),
-        "site.snow.ohm.ohm_threshwd".into(),
-    );
     for (coef_idx, coef_key) in [(1_usize, "a1"), (2_usize, "a2"), (3_usize, "a3")] {
-        for season in ["summer_dry", "summer_wet", "winter_dry", "winter_wet"] {
-            b.expect_one(
-                format!("sites[0].properties.snow.ohm_coef.{season}.{coef_key}"),
-                format!("site.snow.ohm.ohm_coef_lc_{coef_idx}.{season}"),
-            );
-        }
+        b.expect_one(
+            format!("sites[0].properties.snow.ohm_coef.winter_wet.{coef_key}"),
+            format!("site.snow.ohm.ohm_coef_lc_{coef_idx}.winter_wet"),
+        );
     }
 
     // 6. Anthropogenic emissions scalars and all 192 24-hour profile slots.
@@ -2281,10 +2271,6 @@ fn build_expected_receivers(
                 "ohm_threshold_summer_winter",
                 format!("{site_lc}.ohm.ohm_threshsw"),
             ),
-            (
-                "ohm_threshold_wet_dry",
-                format!("{site_lc}.ohm.ohm_threshwd"),
-            ),
             ("soil_depth", format!("{site_lc}.soil.soildepth")),
             (
                 "soil_store_capacity",
@@ -2296,16 +2282,24 @@ fn build_expected_receivers(
             ),
             ("state_limit", format!("{site_lc}.statelimit")),
             ("wet_threshold", format!("{site_lc}.wetthresh")),
-            (
-                "snowpack_limit",
-                format!("site.snow.snowpacklimit.{codec_surf}"),
-            ),
-            (
-                "irrigation_fraction",
-                format!("{site_lc}.irrfrac{yaml_surf}"),
-            ),
         ] {
             b.expect_one(format!("{lc_prefix}.{yaml_field}"), target_slot);
+        }
+        if matches!(yaml_surf, "evetr" | "dectr" | "grass" | "bsoil") {
+            b.expect_one(
+                format!("{lc_prefix}.ohm_threshold_wet_dry"),
+                format!("{site_lc}.ohm.ohm_threshwd"),
+            );
+        }
+        if yaml_surf != "water" {
+            b.expect_one(
+                format!("{lc_prefix}.snowpack_limit"),
+                format!("site.snow.snowpacklimit.{codec_surf}"),
+            );
+            b.expect_one(
+                format!("{lc_prefix}.irrigation_fraction"),
+                format!("{site_lc}.irrfrac{yaml_surf}"),
+            );
         }
 
         if matches!(yaml_surf, "paved" | "bldgs" | "bsoil" | "water") {
@@ -2361,15 +2355,12 @@ fn build_expected_receivers(
                 ("resp_b", format!("{site_lc}.bioco2.resp_b")),
                 ("min_res_bioco2", format!("{site_lc}.bioco2.min_res_bioco2")),
                 ("lai.base_temperature", format!("{site_lc}.lai.baset")),
-                ("lai.gdd_full", format!("{site_lc}.lai.gddfull")),
                 (
                     "lai.base_temperature_senescence",
                     format!("{site_lc}.lai.basete"),
                 ),
-                ("lai.sdd_full", format!("{site_lc}.lai.sddfull")),
                 ("lai.lai_min", format!("{site_lc}.lai.laimin")),
                 ("lai.lai_max", format!("{site_lc}.lai.laimax")),
-                ("lai.lai_type", format!("{site_lc}.lai.laitype")),
                 ("lai.gdd_base", format!("{site_lc}.lai.gdd_base")),
                 ("lai.sdd_base", format!("{site_lc}.lai.sdd_base")),
                 (
@@ -2482,13 +2473,15 @@ fn build_expected_receivers(
         }
 
         for (field, row) in [
-            ("store_min", 1),
             ("drain_eq", 2),
             ("drain_coef_1", 3),
             ("drain_coef_2", 4),
             ("store_max", 5),
             ("store_cap", 6),
         ] {
+            if yaml_surf == "water" && field.starts_with("drain_") {
+                continue;
+            }
             b.expect_one(
                 format!("{lc_prefix}.storage_drain_params.{field}"),
                 format!("state.phenology_state.store_drain_prm.{codec_surf}.{row}"),
@@ -2770,16 +2763,17 @@ fn validate_sweep_report(
 ) -> Result<ValidationSummary, Vec<String>> {
     let mut violations = Vec::new();
 
-    // The six resolved anchors retain at least 2796 leaves after removing the
+    // The six resolved anchors retain at least 2764 leaves after removing the
     // 14 forbidden radiation-memory inputs (formerly 2854), the remaining 17
     // forbidden continuation-state leaves (formerly 2840), the 6 cross-facet
     // optical keys split off BuildingLayer under #2085 (formerly 2823), and the
     // 21 AnOHM land-cover keys (3 x 7 surfaces) retired with AnOHM under #2907
-    // (formerly 2817). Keep every remaining leaf in the sweep; no dead-key or
-    // profile allowance is relaxed.
-    if report.leaves_tested < 2796 {
+    // (formerly 2817), and the 19 and then 17 leaves of the unused values
+    // retired under #3556 (2800 leaves by then). Keep every remaining leaf in the sweep; no
+    // dead-key or profile allowance is relaxed.
+    if report.leaves_tested < 2764 {
         violations.push(format!(
-            "{fixture_label}: expected >= 2796 perturbed leaves (unthinned profiles + wrapped arrays), got {}",
+            "{fixture_label}: expected >= 2764 perturbed leaves (unthinned profiles + wrapped arrays), got {}",
             report.leaves_tested
         ));
     }
@@ -3443,7 +3437,6 @@ fn model_switches_and_structural_dims_wiring() {
     //    move ONLY its exact target slot by +1.0.
     let sample_switches: &[(&[&str], &str, i64)] = &[
         (&["model", "control", "diagnose"], "config.diagnose", 1),
-        (&["model", "control", "diag_qs"], "config.diag_qs", 1),
         (&["model", "control", "flag_test"], "config.flag_test", 1),
         (
             &["model", "physics", "net_radiation"],
@@ -4506,21 +4499,11 @@ fn nan_poison_completeness_across_all_six_anchors() {
         }
         // Snow OHM parameters (#2109): explicit non-null inputs reject `.nan`
         // across all anchors (and winter_wet is required when snow OHM is active).
-        strict_jobs.push((
-            anchor_idx,
-            "sites[0].properties.snow.ohm_threshold_summer_winter".into(),
-        ));
-        strict_jobs.push((
-            anchor_idx,
-            "sites[0].properties.snow.ohm_threshold_wet_dry".into(),
-        ));
-        for season in ["summer_dry", "summer_wet", "winter_dry", "winter_wet"] {
-            for coef in ["a1", "a2", "a3"] {
-                strict_jobs.push((
-                    anchor_idx,
-                    format!("sites[0].properties.snow.ohm_coef.{season}.{coef}"),
-                ));
-            }
+        for coef in ["a1", "a2", "a3"] {
+            strict_jobs.push((
+                anchor_idx,
+                format!("sites[0].properties.snow.ohm_coef.winter_wet.{coef}"),
+            ));
         }
     }
 

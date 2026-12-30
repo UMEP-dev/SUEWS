@@ -14,8 +14,8 @@ MODULE module_c_api_config
    PUBLIC :: SUEWS_CAPI_BAD_BUFFER
    PUBLIC :: SUEWS_CAPI_BAD_STATE
 
-   INTEGER(c_int), PARAMETER, PUBLIC :: SUEWS_CAPI_CONFIG_LEN = 29_c_int
-   INTEGER(c_int), PARAMETER, PUBLIC :: SUEWS_CAPI_CONFIG_SCHEMA_VERSION = 5_c_int
+   INTEGER(c_int), PARAMETER, PUBLIC :: SUEWS_CAPI_CONFIG_LEN = 28_c_int
+   INTEGER(c_int), PARAMETER, PUBLIC :: SUEWS_CAPI_CONFIG_SCHEMA_VERSION = 6_c_int
 
    TYPE :: suews_config_shadow
       INTEGER :: rsl_method = 0
@@ -32,7 +32,6 @@ MODULE module_c_api_config
       INTEGER :: snow_use = 0
       LOGICAL :: use_sw_direct_albedo = .FALSE.
       INTEGER :: ohm_inc_qf = 0
-      INTEGER :: diag_qs = 0
       INTEGER :: evap_method = 0
       INTEGER :: lai_method = 0
       INTEGER :: rsl_level = 0
@@ -120,21 +119,20 @@ CONTAINS
       flat(12) = REAL(state%snow_use, c_double)
       flat(13) = MERGE(1.0_c_double, 0.0_c_double, state%use_sw_direct_albedo)
       flat(14) = REAL(state%ohm_inc_qf, c_double)
-      flat(15) = REAL(state%diag_qs, c_double)
-      flat(16) = REAL(state%evap_method, c_double)
-      flat(17) = REAL(state%lai_method, c_double)
-      flat(18) = REAL(state%rsl_level, c_double)
-      flat(19) = REAL(state%stebbs_method, c_double)
-      flat(20) = REAL(state%rc_method, c_double)
-      flat(21) = REAL(state%setpoint_method, c_double)
-      flat(22) = MERGE(1.0_c_double, 0.0_c_double, state%flag_test)
-      flat(23) = REAL(state%kdown_split_method, c_double)
-      flat(24) = REAL(state%forcing_timestamp_reference, c_double)
-      flat(25) = REAL(state%ehc_surface_coupling, c_double)
-      flat(26) = MERGE(1.0_c_double, 0.0_c_double, state%control_ehc_initial_profile)
-      flat(27) = state%resistance_ehc_indoor_roof
-      flat(28) = state%resistance_ehc_indoor_wall
-      flat(29) = REAL(state%control_ehc_stability, c_double)
+      flat(15) = REAL(state%evap_method, c_double)
+      flat(16) = REAL(state%lai_method, c_double)
+      flat(17) = REAL(state%rsl_level, c_double)
+      flat(18) = REAL(state%stebbs_method, c_double)
+      flat(19) = REAL(state%rc_method, c_double)
+      flat(20) = REAL(state%setpoint_method, c_double)
+      flat(21) = MERGE(1.0_c_double, 0.0_c_double, state%flag_test)
+      flat(22) = REAL(state%kdown_split_method, c_double)
+      flat(23) = REAL(state%forcing_timestamp_reference, c_double)
+      flat(24) = REAL(state%ehc_surface_coupling, c_double)
+      flat(25) = MERGE(1.0_c_double, 0.0_c_double, state%control_ehc_initial_profile)
+      flat(26) = state%resistance_ehc_indoor_roof
+      flat(27) = state%resistance_ehc_indoor_wall
+      flat(28) = REAL(state%control_ehc_stability, c_double)
 
       err = SUEWS_CAPI_OK
 

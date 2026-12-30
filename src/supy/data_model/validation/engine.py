@@ -3313,6 +3313,7 @@ class _RunContext:
         )
 
 
+@phase_a._share_forcing_frames()
 def validate(
     source: str | Path | Mapping[str, Any] | SUEWSConfig,
     options: ValidationOptions = ValidationOptions(),

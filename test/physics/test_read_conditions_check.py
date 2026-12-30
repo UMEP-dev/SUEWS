@@ -5,9 +5,11 @@ once as it is and once with a wrong condition planted in the compiled schema.
 """
 
 from dataclasses import replace
+import logging
 from pathlib import Path
 import random
 import sys
+import warnings
 
 import pandas as pd
 import pytest
@@ -201,6 +203,55 @@ def test_a_facet_must_stay_constant_and_complete_in_both_runs(column, values):
     assert check.moved_columns(steady, steady + 1) == []
 
 
+@pytest.mark.parametrize(
+    ("column", "of_one_surface"),
+    [
+        ("SMDBldgs", True),
+        ("WUGrass", True),
+        ("Ts_Bldgs_dyohm", True),
+        ("Qn_GrassSnow", True),
+        ("ROWater", True),
+        ("SMDPaved", False),  # has an area
+        ("AddWater", False),  # of the whole site, like the others below
+        ("MeltWater", False),
+        ("Irr", False),
+        ("SMD", False),
+    ],
+)
+def test_only_columns_of_a_surface_without_area_may_move(column, of_one_surface):
+    before = pd.DataFrame({("SUEWS", column): [1.0] * 3})
+    named = [f"SUEWS.{column}"]
+    absent = {"Bldgs", "Grass", "Water"}
+    assert check.moved_columns(before, before + 1) == named
+    assert check.moved_columns(before, before + 1, absent) == (
+        [] if of_one_surface else named
+    )
+
+
+@pytest.mark.parametrize(("step", "expected"), [(3.6e-15, []), (1e-10, ["SUEWS.Fc"])])
+def test_rounding_is_no_change(step, expected):
+    before = pd.DataFrame({("SUEWS", "Fc"): [23.0, 0.0, float("nan")]})
+    assert check.moved_columns(before, before + step) == expected
+
+
+def test_a_change_from_zero_is_never_rounding():
+    before = pd.DataFrame({("SUEWS", "Fc"): [0.0, 0.0]})
+    assert check.moved_columns(before, before + 1e-15) == ["SUEWS.Fc"]
+
+
+@pytest.mark.parametrize(
+    ("column", "found"), [("SMDBldgs", False), ("SMDBSoil", True), ("SMD", True)]
+)
+def test_the_check_knows_which_surfaces_have_no_area(site, monkeypatch, column, found):
+    config, forcing, before = site
+    assert check.absent_surfaces(config) == set(sweep.OUTPUT_NAMES) - {"BSoil"}
+    after = before.copy()
+    after["SUEWS", column] += 1
+    monkeypatch.setattr(check, "run", lambda *_: after)
+    monkeypatch.setattr(check, "unread_fields", lambda *_: ["a"])
+    assert bool(check.check_configuration(config, forcing, before)) == found
+
+
 def _numbers(value):
     """Return the numbers that a value holds."""
     if isinstance(value, dict):
@@ -226,6 +277,35 @@ def test_every_value_changes_within_its_limits(site):
             unchanged.add(leaf.name)
     shares = {name for name in unchanged if name.startswith("to_")}
     assert unchanged - shares == CANNOT_CHANGE
+
+
+@pytest.mark.parametrize("audit", [sweep, check], ids=["random", "read"])
+def test_check_seed_preserves_caller_logging_and_warnings(audit, monkeypatch, caplog):
+    """A failed draw in the caller's process must not silence later messages."""
+
+    def refuse(seed, sample):
+        raise KeyError("example")
+
+    monkeypatch.setattr(sweep, "draw_configuration", refuse)
+    logger = logging.getLogger()
+    previous = logger.manager.disable
+    try:
+        caplog.set_level(logging.WARNING)
+        logging.disable(logging.INFO)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", UserWarning)
+            result = audit.check_seed(7)
+            threshold = logger.manager.disable
+            logger.warning("after the check")
+            warnings.warn("after the check", UserWarning, stacklevel=1)
+    finally:
+        logging.disable(previous)
+
+    assert result.seed == 7
+    assert result.failures == {"check stopped": "KeyError: 'example'"}
+    assert threshold == logging.INFO
+    assert "after the check" in caplog.messages
+    assert any(str(w.message) == "after the check" for w in caught)
 
 
 @pytest.mark.parametrize(

@@ -111,7 +111,7 @@ def compact_valid_dict(sample_dict: dict[str, Any]) -> dict[str, Any]:
 
     Omits optional defaulted blocks not exercised by the test (disabled STEBBS
     and building-archetype 10-minute schedules, optional irrigation/LUMPS/SPARTACUS
-    blocks, 24-hour sub-profiles, and ``ref`` citation metadata) and uses a valid
+    blocks, the snow profile, and ``ref`` citation metadata) and uses a valid
     2-layer vertical profile so real public YAML parsing, schema checks, and
     Pydantic validation run without repeatedly parsing 1,456 lines of unused
     10-minute schedules.
@@ -122,17 +122,6 @@ def compact_valid_dict(sample_dict: dict[str, Any]) -> dict[str, Any]:
         props.pop(opt_block, None)
     if isinstance(props.get("snow"), dict):
         props["snow"].pop("snow_profile_24hr", None)
-    ae = props.get("anthropogenic_emissions")
-    if isinstance(ae, dict):
-        ae.pop("heat", None)
-        if isinstance(ae.get("co2"), dict):
-            for key in (
-                "profile_traffic_24hr",
-                "profile_human_activity_24hr",
-                "emission_factor_co2_vehicle",
-                "traffic_rate",
-            ):
-                ae["co2"].pop(key, None)
     vl = props["vertical_layers"]
     vl["nlayer"] = {"value": 2}
     vl["height"] = {"value": [0.0, 10.0, 20.0]}
@@ -423,7 +412,7 @@ def _model_and_site_scalar_mappings() -> list[dict[str, Any]]:
 
 
 def _snow_mappings() -> list[dict[str, Any]]:
-    """Map snow scalars, thresholds, and OHM coefficients."""
+    """Map snow scalars and OHM coefficients."""
     entries: list[dict[str, Any]] = []
     for col, field in (
         ("crwmax", "water_holding_capacity_max"),
@@ -446,26 +435,14 @@ def _snow_mappings() -> list[dict[str, Any]]:
         entries.append(
             _scalar_entry((col, "0"), f"sites[0].properties.snow.{field}", "#2101")
         )
-    entries.append(
-        _scalar_entry(
-            ("ohm_threshsw", "(7,)"),
-            "sites[0].properties.snow.ohm_threshold_summer_winter",
-        )
-    )
-    entries.append(
-        _scalar_entry(
-            ("ohm_threshwd", "(7,)"),
-            "sites[0].properties.snow.ohm_threshold_wet_dry",
-        )
-    )
-    for s_idx, season in enumerate(OHM_SEASONS):
-        for c_idx, coef in enumerate(OHM_COEFS):
-            entries.append(
-                _scalar_entry(
-                    ("ohm_coef", f"(7, {s_idx}, {c_idx})"),
-                    f"sites[0].properties.snow.ohm_coef.{season}.{coef}",
-                )
+    winter_wet = OHM_SEASONS.index("winter_wet")
+    for c_idx, coef in enumerate(OHM_COEFS):
+        entries.append(
+            _scalar_entry(
+                ("ohm_coef", f"(7, {winter_wet}, {c_idx})"),
+                f"sites[0].properties.snow.ohm_coef.winter_wet.{coef}",
             )
+        )
     return entries
 
 
@@ -477,9 +454,6 @@ def _single_surface_mappings(surf_idx: int, surf_name: str) -> list[dict[str, An
         _scalar_entry(("emis", f"({surf_idx},)"), f"{base}.emis"),
         _scalar_entry(
             ("ohm_threshsw", f"({surf_idx},)"), f"{base}.ohm_threshold_summer_winter"
-        ),
-        _scalar_entry(
-            ("ohm_threshwd", f"({surf_idx},)"), f"{base}.ohm_threshold_wet_dry"
         ),
         _scalar_entry(("soildepth", f"({surf_idx},)"), f"{base}.soil_depth", "#2077"),
         _scalar_entry(
@@ -497,9 +471,21 @@ def _single_surface_mappings(surf_idx: int, surf_name: str) -> list[dict[str, An
         _scalar_entry(
             ("soildensity", f"({surf_idx},)"), f"{base}.soil_density", "#2575"
         ),
-        _scalar_entry(("snowpacklimit", f"({surf_idx},)"), f"{base}.snowpack_limit"),
-        _scalar_entry((f"irrfrac{surf_name}", "0"), f"{base}.irrigation_fraction"),
     ]
+    # Table positions the configuration has no field for hold a fixed value.
+    if surf_name not in {"paved", "bldgs", "water"}:
+        entries.append(
+            _scalar_entry(
+                ("ohm_threshwd", f"({surf_idx},)"), f"{base}.ohm_threshold_wet_dry"
+            )
+        )
+    if surf_name != "water":
+        entries.extend([
+            _scalar_entry(
+                ("snowpacklimit", f"({surf_idx},)"), f"{base}.snowpack_limit"
+            ),
+            _scalar_entry((f"irrfrac{surf_name}", "0"), f"{base}.irrigation_fraction"),
+        ])
     for s_idx, season in enumerate(OHM_SEASONS):
         for c_idx, coef in enumerate(OHM_COEFS):
             entries.append(
@@ -508,14 +494,11 @@ def _single_surface_mappings(surf_idx: int, surf_name: str) -> list[dict[str, An
                     f"{base}.ohm_coef.{season}.{coef}",
                 )
             )
-    for i, field in enumerate((
-        "store_min",
-        "drain_eq",
-        "drain_coef_1",
-        "drain_coef_2",
-        "store_max",
-        "store_cap",
-    )):
+    for i, field in enumerate(
+        ("drain_eq", "drain_coef_1", "drain_coef_2", "store_max", "store_cap"), start=1
+    ):
+        if surf_name == "water" and field.startswith("drain_"):
+            continue
         entries.append(
             _scalar_entry(
                 ("storedrainprm", f"({i}, {surf_idx})"),
@@ -635,12 +618,9 @@ def _vegetation_and_morphology_mappings() -> list[dict[str, Any]]:
             )
         for col, field, owner in (
             ("baset", "base_temperature", "#2001"),
-            ("gddfull", "gdd_full", "#2001"),
             ("basete", "base_temperature_senescence", "#2001"),
-            ("sddfull", "sdd_full", "#2001"),
             ("laimin", "lai_min", "#2309"),
             ("laimax", "lai_max", "#2575"),
-            ("laitype", "lai_type", "#2309"),
         ):
             entries.append(
                 _scalar_entry((col, f"({veg_idx},)"), f"{base}.lai.{field}", owner)
@@ -1061,8 +1041,7 @@ class TestFiveWayEntryPointPositiveParity:
         # (lawfully optional under modelled soil moisture soil_moisture=0)
         sparse = copy.deepcopy(sample_dict)
         paved = sparse["sites"][0]["properties"]["land_cover"]["paved"]
-        del paved["emis"]
-        del paved["alb"]
+        del paved["wet_threshold"]
         paved.pop("soil_field_capacity", None)
         del sparse["sites"][0]["properties"]["lumps"]
         yaml_path = _write_yaml(tmp_path / "sparse_defaults.yml", sparse)
@@ -1083,11 +1062,8 @@ class TestFiveWayEntryPointPositiveParity:
         assert is_valid, f"validate_single_file rejected sparse defaults: {errors}"
         ref_engine = _normalise_engine_dict(config_to_engine_yaml(cfg_yaml))
         assert _get_yaml_path(
-            ref_engine, "sites[0].properties.land_cover.paved.emis"
-        ) == pytest.approx(0.95)
-        assert _get_yaml_path(
-            ref_engine, "sites[0].properties.land_cover.paved.alb"
-        ) == pytest.approx(0.1)
+            ref_engine, "sites[0].properties.land_cover.paved.wet_threshold"
+        ) == pytest.approx(0.5)
         assert (
             _get_yaml_path(
                 ref_engine, "sites[0].properties.land_cover.paved.soil_field_capacity"
@@ -1429,41 +1405,32 @@ class TestFiveWayEntryPointNegativeParity:
     ):
         """``from_dict(sample minus land_cover)`` cannot slip into the Rust bridge.
 
-        With ``roughness_sublayer=2`` (sample default), ``rsl_building_frontal_area``
-        rejects the missing ``land_cover`` at parse time. With
-        ``roughness_sublayer=0``, omitting ``land_cover`` bypasses
-        ``_yaml_raw``-gated checks at parse time (so sparse metadata fixtures
-        still load), while Pydantic default factories materialise all 7
-        surfaces with ``sfr = 1/7`` and ``None`` required fields. Execution
-        boundaries must reject that sparse config before Rust runs.
+        A file may leave the block out and still load, so that sparse metadata
+        fixtures can be completed later. The seven surfaces then have no
+        fraction, and none is assumed. Execution boundaries must reject that
+        sparse config before Rust runs.
         """
-        # ARRANGE 1: default roughness_sublayer=2 is already rejected at from_dict
+        # ARRANGE: loading accepts the gap...
         df_short = short_sample_forcing(SHORT_RUN_STEPS)
-        no_lc_rsl2 = copy.deepcopy(compact_valid_dict)
-        del no_lc_rsl2["sites"][0]["properties"]["land_cover"]
-        with pytest.raises(ValueError, match=r"faibldg|bldgh"):
-            SUEWSConfig.from_dict(copy.deepcopy(no_lc_rsl2))
-
-        # ARRANGE 2: roughness_sublayer=0 with default initial_states bypasses
-        # _yaml_raw site checks at parse time...
-        no_lc = copy.deepcopy(no_lc_rsl2)
-        no_lc["model"]["physics"]["roughness_sublayer"] = {"value": "most"}
+        no_lc = copy.deepcopy(compact_valid_dict)
+        del no_lc["sites"][0]["properties"]["land_cover"]
         no_lc["sites"][0].pop("initial_states", None)
+        missing = r"land_cover\.paved\.sfr needs a number"
         yaml_path = _write_yaml(tmp_path / "no_land_cover.yml", no_lc)
 
         sparse_cfg = SUEWSConfig.from_dict(copy.deepcopy(no_lc))
         # ...but every engine execution/export handoff rejects it immediately.
-        with pytest.raises(ValueError, match="bldgh"):
+        with pytest.raises(ValueError, match=missing):
             config_to_engine_yaml(sparse_cfg)
-        with pytest.raises(ValueError, match="bldgh"):
+        with pytest.raises(ValueError, match=missing):
             _grid_config_jsons(sparse_cfg)
-        with pytest.raises(ValueError, match="bldgh"):
+        with pytest.raises(ValueError, match=missing):
             SUEWSSimulation().update_config(sparse_cfg, auto_load_forcing=False)
 
         # Even if loaded via sparse YAML path for incremental patching, run() blocks it.
         sim = SUEWSSimulation().update_config(str(yaml_path), auto_load_forcing=False)
         sim.update_forcing(df_short)
-        with pytest.raises(ValueError, match="bldgh"):
+        with pytest.raises(ValueError, match=missing):
             sim.run(end_date=df_short.index[-1])
 
 
@@ -1615,7 +1582,7 @@ class TestDfStateEngineYamlParityRatchet:
         accounting = baseline["native_receiver_accounting"]
         # Every root is retired since gh#2575, so the gaps list is empty and
         # any divergence the sparse config shows below is a regression.
-        assert len(accounting) == 35
+        assert len(accounting) == 33
 
         valid_gap_statuses = {
             "native_zero_fallback",
@@ -1727,8 +1694,6 @@ class TestDfStateEngineYamlParityRatchet:
         lc["evetr"]["lai"].update({
             "base_temperature": {"value": 5.0},
             "base_temperature_senescence": {"value": 10.0},
-            "gdd_full": {"value": 300.0},
-            "sdd_full": {"value": -450.0},
             "lai_max": {"value": 5.0},
             "lai_power": {
                 "growth_lai": {"value": 0.04},
@@ -2168,8 +2133,6 @@ class TestDfStateEngineYamlParityRatchet:
                     "resp_b",
                     "baset",
                     "basete",
-                    "gddfull",
-                    "sddfull",
                 )
             ),
             *(
@@ -2213,8 +2176,6 @@ class TestDfStateEngineYamlParityRatchet:
                 (
                     "base_temperature",
                     "base_temperature_senescence",
-                    "gdd_full",
-                    "sdd_full",
                 ),
             ),
             (lc.evetr.lai.lai_power, ("growth_lai",)),

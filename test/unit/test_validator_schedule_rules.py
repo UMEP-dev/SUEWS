@@ -252,7 +252,7 @@ def test_only_a_block_is_a_block_also_without_loading(path, value):
     for step in way:
         owner = getattr(owner, step)
     setattr(owner, last, value)
-    with pytest.raises(ValueError, match=f"{last}(.* is null| must be a block)"):
+    with pytest.raises(ValueError, match=f"{last}(.* is null| must be a block|.* needs a? ?number)"):
         config.validate_for_engine()
 
 

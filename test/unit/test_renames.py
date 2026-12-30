@@ -48,7 +48,7 @@ from supy.data_model.core.site import (
     SnowParams,
     StebbsProperties,
 )
-from supy.data_model.core.surface import SurfaceProperties
+from supy.data_model.core.surface import BsoilProperties, SurfaceProperties
 
 ALL_FIELD_RENAMES = bridge_renames(None)
 RAW_YAML_FIELD_RENAMES = unguarded_renames(None)
@@ -84,7 +84,8 @@ SURFACEPROPERTIES_ANOHM_RENAMES = {
 # (ModelClass, rename_dict) pairs covering every class that got renames.
 _RENAMED_CLASSES = [
     (ModelPhysics, MODELPHYSICS_RENAMES),
-    (SurfaceProperties, SURFACEPROPERTIES_RENAMES),
+    # Bare soil carries them all; water and the hard surfaces lack some (gh#3556).
+    (BsoilProperties, SURFACEPROPERTIES_RENAMES),
     (LAIParams, LAIPARAMS_RENAMES),
     (EvetrProperties, EVETRPROPERTIES_RENAMES),
     (DectrProperties, DECTRPROPERTIES_RENAMES),

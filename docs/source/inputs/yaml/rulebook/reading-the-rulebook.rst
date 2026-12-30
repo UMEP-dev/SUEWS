@@ -125,11 +125,12 @@ can hold, or it cannot be loaded: an ``alb_id`` between ``alb_min`` and
 ``alb_max``, for example.
 
 Some fields under ``initial_states`` still supply inputs at every time step.
-With ``storage_heat: ehc`` and ``ehc_surface_coupling: explicit``, keep the
-configured boundary temperatures unchanged when continuing the same
-simulation. If the first site has paving, changing the temperature below
-it (``sites[0].initial_states.paved.tin``) can change the sensible heat
-flux even when the verdict is ``run_ready``.
+With ``model.physics.storage_heat: ehc`` and
+``model.physics.ehc_surface_coupling: explicit``, keep the configured boundary
+temperatures unchanged when continuing the same simulation. If the first site
+has paving, changing the temperature below it
+(``sites[0].initial_states.paved.tin``) can change the sensible heat flux even
+when the verdict is ``run_ready``.
 
 ``suews validate`` takes no saved state, so it judges the run as one that
 starts from the values in the configuration. To check the continued run, give

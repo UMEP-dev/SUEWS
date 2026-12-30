@@ -217,12 +217,15 @@ period, and run from ``SUEWSSimulation.from_checkpoint(...)``. This does not loa
 the forcing file named in the configuration, so a run needs
 ``update_forcing(...)`` first.
 
-With ``storage_heat: ehc`` and ``ehc_surface_coupling: explicit``, keep the
-boundary temperatures (``tin``) under ``initial_states`` unchanged when resuming
-the same simulation. For paving, SUEWS starts the next time step with the
-surface and layer temperatures from the checkpoint in place of the configured
-``paved.tsfc`` and ``paved.temperature``. It still uses ``paved.tin`` from the
-configuration as the lower boundary temperature beneath the paving.
+With ``model.physics.storage_heat: ehc`` and
+``model.physics.ehc_surface_coupling: explicit``, keep the boundary temperatures
+(``tin``) under ``initial_states`` unchanged when resuming the same simulation.
+For paving at the first site, SUEWS starts the next time step with the surface
+and layer temperatures from the checkpoint in place of the configured
+``sites[0].initial_states.paved.tsfc`` and
+``sites[0].initial_states.paved.temperature``. It still uses
+``sites[0].initial_states.paved.tin`` from the configuration as the lower
+boundary temperature beneath the paving.
 
 State-only checkpoint schema version 1 lacks the elapsed timer metadata required for
 correct continuation, schema version 2 used the legacy ``[D 00:00, D 23:55]``

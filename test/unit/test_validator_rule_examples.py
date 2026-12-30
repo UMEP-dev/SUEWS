@@ -16,6 +16,7 @@ from edited_sample import edit, place, sample_with
 import pytest
 
 from supy.data_model.validation import validate_config
+from supy.data_model.validation.read_conditions import compile_activation_graph
 
 pytestmark = [
     pytest.mark.unit,
@@ -77,8 +78,8 @@ def _equation(surface: str, land: str = LAND) -> str:
     return f"{land}.{surface}.storage_drain_params.drain_eq"
 
 
-PAVED, BLDGS, EVETR, DECTR, GRASS, BSOIL, WATER = map(
-    _equation, ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water")
+PAVED, BLDGS, EVETR, DECTR, GRASS, BSOIL = map(
+    _equation, ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil")
 )
 PAVED_2 = _equation("paved", SECOND)
 DRAIN = f"{LAND}.paved.storage_drain_params"
@@ -202,8 +203,55 @@ NO_ROOF = (f"{ENVELOPE}.roof", "gives the wall but not the roof", "Give the roof
 NO_WALL = (f"{ENVELOPE}.wall", "gives the roof but not the wall", "Give the wall too")
 UNREAD = (ENVELOPE, "no scheme chosen for this run reads it")
 
+DAYWAT = "sites[0].properties.irrigation.daywat"
+MONDAY = f"{DAYWAT}.monday"
+
 #: Rule, the severity of its findings, and its examples.
 EXAMPLES: dict[str, tuple[str, list[Example]]] = {
+    "invalid_field_value": (  # gh#3492, non-finite irrigation coefficients
+        "ERROR",
+        [
+            Example(
+                "default automatic coefficient",
+                {MONDAY: 1, f"{LAND}.grass.ie_m": -1.0, f"{LAND}.evetr.ie_a": ...},
+            ),
+            Example(
+                "evergreen coefficient with no evergreen area",
+                {MONDAY: 1, f"{LAND}.evetr.ie_a.value": float("nan")},
+                ((f"{LAND}.evetr.ie_a", "finite number", "nan"),),
+            ),
+            Example("no watering days", {f"{LAND}.grass.ie_a.value": float("nan")}, applies=False),
+            Example(
+                "observed water use",
+                {"model.physics.water_use": "observed", MONDAY: 1, f"{LAND}.dectr.ie_m.value": float("inf")},
+                applies=False,
+            ),
+            # Independent examples.
+            Example(
+                "default manual coefficient and a negative fitted term",
+                {f"{DAYWAT}.tuesday": 1, f"{LAND}.grass.ie_a.value": -999, f"{LAND}.evetr.ie_m": ...},
+            ),
+            Example(
+                "one non-finite term per vegetation type",
+                {
+                    f"{DAYWAT}.friday": 1,
+                    f"{LAND}.evetr.ie_m.value": float("-inf"),
+                    f"{LAND}.dectr.ie_a.value": float("inf"),
+                    f"{LAND}.grass.ie_m.value": float("nan"),
+                },
+                (
+                    (f"{LAND}.evetr.ie_m", "finite number", "-inf"),
+                    (f"{LAND}.dectr.ie_a", "finite number", "inf"),
+                    (f"{LAND}.grass.ie_m", "finite number", "nan"),
+                ),
+            ),
+            Example(
+                "two unused infinities",
+                {f"{LAND}.evetr.ie_m.value": float("inf"), f"{LAND}.dectr.ie_a.value": float("-inf")},
+                applies=False,
+            ),
+        ],
+    ),
     "ehc_facet_inputs_present": (  # gh#3458, the boundary temperature
         "ERROR",
         [
@@ -282,10 +330,9 @@ EXAMPLES: dict[str, tuple[str, list[Example]]] = {
                 (_drains("is 0", BLDGS),),
             ),
             Example("no evergreen trees", _is(0, EVETR), applies=None),
-            Example("open water", _is(-999, WATER), applies=None),
             Example(
                 "none on any surface",
-                _is(0, PAVED, BLDGS, EVETR, DECTR, GRASS, BSOIL, WATER),
+                _is(0, PAVED, BLDGS, EVETR, DECTR, GRASS, BSOIL),
                 tuple(_drains("is 0", x) for x in (PAVED, BLDGS, DECTR, GRASS)),
             ),
             Example(
@@ -341,8 +388,6 @@ EXAMPLES: dict[str, tuple[str, list[Example]]] = {
             ),
             Example("null", _is(None), refused=PAVED),
             Example("no whole number", _is(2.5, GRASS), refused=GRASS),
-            Example("open water, zero", _is(0, WATER)),
-            Example("open water, left out", {WATER: ...}),
             Example(
                 "two surfaces without area",
                 {BSOIL: ..., **_is(-999, EVETR)},
@@ -401,9 +446,9 @@ EXAMPLES: dict[str, tuple[str, list[Example]]] = {
             ),
             Example(
                 "beside another wrong value",
-                {**_is(0), **_is("wet", f"{DRAIN}.store_min")},
+                {**_is(0), **_is("wet", f"{DRAIN}.drain_coef_1")},
                 (_drains("is 0"),),
-                refused=f"{DRAIN}.store_min",
+                refused=f"{DRAIN}.drain_coef_1",
             ),
         ],
     ),
@@ -632,8 +677,9 @@ EXAMPLES: dict[str, tuple[str, list[Example]]] = {
                 {
                     "model.physics.emissions.heat": "L11",
                     f"{HEAT}.popdensdaytime.holiday": -999,
+                    f"{HEAT}.ah_min.holiday": -999,
                 },
-                (_negative(f"{HEAT}.popdensdaytime.holiday", "-999"),),
+                (_negative(f"{HEAT}.ah_min.holiday", "-999"),),
             ),
             Example(
                 "barely negative",
@@ -709,8 +755,9 @@ EXAMPLES: dict[str, tuple[str, list[Example]]] = {
                 {
                     "model.physics.emissions.co2.anthropogenic": "detailed",
                     f"{HOURS}.holiday.3": -0.46,
+                    f"{HEAT}.popdensdaytime.holiday": -999,
                 },
-                (_negative(f"{HOURS}.holiday", "-0.46 at 3"),),
+                (_negative(f"{HEAT}.popdensdaytime.holiday", "-999"),),
             ),
             Example("bare number", {G_MAX: -3.5}, (_negative(G_MAX, "-3.5"),)),
             Example("no number", _is("low", G_MAX), refused=G_MAX),
@@ -1109,6 +1156,18 @@ def test_a_rule_gives_each_example_its_outcome(rule, severity, example):
     elsewhere = [i.yaml_path or "" for i in report.errors if i not in found]
     assert bool(elsewhere) == bool(example.refused), elsewhere
     assert all(path.startswith(example.refused) for path in elsewhere), elsewhere
+    if rule == "invalid_field_value":
+        # This diagnostic has no rule evaluation record. Its scope is the
+        # read condition of the individual coefficient.
+        graph = compile_activation_graph()
+        for path in example.changes:
+            if path.startswith(LAND):
+                assert graph.is_read(config, path.removesuffix(".value")) is example.applies
+        for issue in found:
+            assert issue.code == "value.not_finite"
+            assert issue.verdict == "needs_input"
+            assert not issue.applied_fix
+        return
     (record,) = [r for r in report.rule_evaluations if r["rule_id"] == rule]
     held_back = record["status"] == "blocked"
     assert example.refused or not held_back
@@ -1132,3 +1191,339 @@ def test_a_rule_gives_each_example_its_outcome(rule, severity, example):
             if path.endswith((".tin", ".tin.value")):
                 block, key = place(config, path)
                 assert block[key] == value
+
+
+# The examples of #3524: the fraction of paved surfaces, the mode of
+# ``--science-fixes``, the sum that the error states and the value it proposes. The
+# other fractions are those of the sample, which sum to 0.57.
+FRACTION_SUMS = [
+    pytest.param(0.4300005, "suggest", None, None, id="1 rounding"),
+    pytest.param(0.4301, "apply", None, 0.43, id="2 corrected"),
+    pytest.param(0.4301, "suggest", "1.0001", 0.43, id="3 sum 1.0001"),
+    pytest.param(0.4299, "suggest", "0.9999", 0.43, id="4 sum 0.9999"),
+    pytest.param(0.43001, "suggest", "1.00001", 0.43, id="5 sum 1.00001"),
+    pytest.param(0.431, "suggest", "1.001", None, id="6 sum 1.001"),
+]
+
+
+@pytest.mark.parametrize("paved,mode,stated,proposed", FRACTION_SUMS)
+def test_surface_fractions_must_sum_to_one(paved, mode, stated, proposed):
+    path = f"{LAND}.paved.sfr"
+    config = sample_with({path: {"value": paved}})
+
+    report = validate_config(config, forcing="off", science_fixes=mode)
+
+    codes = {"land_cover.fraction_drift", "land_cover.fraction_sum"}
+    found = [i for i in report.issues if i.code in codes]
+    if stated is None and proposed is None:
+        assert not found
+        return
+    (issue,) = found
+    assert issue.yaml_path == path
+    assert issue.severity == ("ERROR" if stated else "APPLIED_FIX")
+    if stated:
+        assert f"sum to {stated}," in issue.message
+        assert ("Set paved.sfr to 0.43." in issue.message) is (proposed is not None)
+    if proposed is None:
+        assert not issue.changes
+    else:
+        assert issue.suggested_value == pytest.approx(proposed, abs=1e-12)
+
+
+# Further examples of #3524, written from the text of the issue alone: the changes, the
+# mode, whether the run may go ahead, words of the message, and the surface and value
+# that are proposed or written (at every site whose sum is off by up to 0.0001).
+MORE_FRACTION_SUMS = [
+    pytest.param(
+        _only(
+            paved=0.4533,
+            bldgs=0.0494,
+            evetr=0.1234,
+            dectr=0.1296,
+            grass=0.1013,
+            bsoil=0.1002,
+            water=0.0428,
+        ),
+        "suggest",
+        True,
+        (),
+        None,
+        id="sum one binary noise",
+    ),
+    pytest.param(
+        _only(paved=0.3333, bldgs=0.3333, water=0.3334),
+        "suggest",
+        True,
+        (),
+        None,
+        id="sum one thirds four decimals",
+    ),
+    pytest.param(_only(water=1.0), "suggest", True, (), None, id="all water"),
+    pytest.param(
+        _cover(paved=0.430001), "suggest", True, (), None, id="rounding limit above"
+    ),
+    pytest.param(
+        _only(
+            paved=0.0588,
+            bldgs=0.479399,
+            evetr=0.1279,
+            dectr=0.0403,
+            grass=0.0856,
+            bsoil=0.1093,
+            water=0.0987,
+        ),
+        "suggest",
+        True,
+        (),
+        None,
+        id="rounding limit below",
+    ),
+    pytest.param(
+        _only(
+            paved=0.142857,
+            bldgs=0.142857,
+            evetr=0.142857,
+            dectr=0.142857,
+            grass=0.142857,
+            bsoil=0.142857,
+            water=0.142857,
+        ),
+        "suggest",
+        True,
+        (),
+        None,
+        id="sevenths six decimals",
+    ),
+    pytest.param(
+        _cover(paved=0.4299995), "off", True, (), None, id="rounding below mode off"
+    ),
+    pytest.param(
+        _cover(paved=0.4300011),
+        "suggest",
+        False,
+        ("paved", "0.43"),
+        ("paved", 0.43),
+        id="just past rounding above",
+    ),
+    pytest.param(
+        _cover(paved=0.4299989),
+        "suggest",
+        False,
+        ("paved", "0.43"),
+        ("paved", 0.43),
+        id="just past rounding below",
+    ),
+    pytest.param(
+        _cover(paved=0.430002),
+        "apply",
+        True,
+        (),
+        ("paved", 0.43),
+        id="off by two millionths apply",
+    ),
+    pytest.param(
+        _only(paved=0.5368, bldgs=0.38, evetr=0.02, grass=0.024, water=0.0393),
+        "suggest",
+        False,
+        ("1.0001", "paved", "0.5367"),
+        ("paved", 0.5367),
+        id="issue background sample",
+    ),
+    pytest.param(
+        _only(paved=0.5368, bldgs=0.38, evetr=0.02, grass=0.024, water=0.0393),
+        "apply",
+        True,
+        (),
+        ("paved", 0.5367),
+        id="issue background sample apply",
+    ),
+    pytest.param(
+        _cover(bldgs=0.3801),
+        "suggest",
+        False,
+        ("1.0001", "paved", "0.4299"),
+        ("paved", 0.4299),
+        id="remainder goes to largest not to edited",
+    ),
+    pytest.param(
+        _cover(bsoil=0.0001),
+        "suggest",
+        False,
+        ("1.0001", "paved", "0.4299"),
+        ("paved", 0.4299),
+        id="zero surface given a trace",
+    ),
+    pytest.param(
+        _cover(grass=0.0299),
+        "apply",
+        True,
+        (),
+        ("paved", 0.4301),
+        id="small surface short apply",
+    ),
+    pytest.param(
+        _only(
+            paved=0.2113,
+            bldgs=0.4417,
+            evetr=0.0319,
+            dectr=0.0523,
+            grass=0.1127,
+            bsoil=0.0411,
+            water=0.1091,
+        ),
+        "suggest",
+        False,
+        ("1.0001", "bldgs", "0.4416"),
+        ("bldgs", 0.4416),
+        id="largest is bldgs",
+    ),
+    pytest.param(
+        _only(
+            paved=0.1236,
+            bldgs=0.1073,
+            evetr=0.0651,
+            dectr=0.1257,
+            grass=0.3853,
+            bsoil=0.0657,
+            water=0.1272,
+        ),
+        "suggest",
+        False,
+        ("0.9999", "grass", "0.3854"),
+        ("grass", 0.3854),
+        id="largest is grass",
+    ),
+    pytest.param(
+        _cover(paved=0.42995),
+        "suggest",
+        False,
+        ("paved", "0.43"),
+        ("paved", 0.43),
+        id="half of limit below",
+    ),
+    pytest.param(
+        _cover(paved=0.430101),
+        "suggest",
+        False,
+        (),
+        None,
+        id="just past fix limit above",
+    ),
+    pytest.param(
+        _cover(paved=0.42989),
+        "apply",
+        False,
+        (),
+        None,
+        id="just past fix limit below apply",
+    ),
+    pytest.param(
+        _cover(paved=0.431),
+        "apply",
+        False,
+        ("1.001",),
+        None,
+        id="off by a thousandth apply",
+    ),
+    pytest.param(
+        _cover(paved=0.429),
+        "off",
+        False,
+        ("0.999",),
+        None,
+        id="off by a thousandth mode off",
+    ),
+    pytest.param(
+        _only(
+            paved=0.1429,
+            bldgs=0.1429,
+            evetr=0.1429,
+            dectr=0.1429,
+            grass=0.1429,
+            bsoil=0.1429,
+            water=0.1429,
+        ),
+        "suggest",
+        False,
+        ("1.0003",),
+        None,
+        id="sevenths rounded up",
+    ),
+    pytest.param(
+        _only(paved=0.25, bldgs=0.25),
+        "suggest",
+        False,
+        ("0.5",),
+        None,
+        id="half the grid missing",
+    ),
+    pytest.param(
+        _only(water=0.9998),
+        "suggest",
+        False,
+        ("0.9998",),
+        None,
+        id="water only short by 0 0002",
+    ),
+    pytest.param(
+        {**_cover(paved=0.43), **_cover(SECOND, paved=0.4301)},
+        "suggest",
+        False,
+        ("1.0001", "paved", "0.43"),
+        ("paved", 0.43),
+        id="two sites only second off",
+    ),
+    pytest.param(
+        {**_cover(paved=0.4301), **_cover(SECOND, paved=0.4299)},
+        "suggest",
+        False,
+        ("1.0001", "0.9999", "paved", "0.43"),
+        ("paved", 0.43),
+        id="two sites errors cancel",
+    ),
+    pytest.param(
+        {**_cover(paved=0.4301), **_cover(SECOND, paved=0.4299)},
+        "apply",
+        True,
+        (),
+        ("paved", 0.43),
+        id="two sites both repaired",
+    ),
+    pytest.param(
+        {**_cover(paved=0.43), **_cover(SECOND, paved=0.431)},
+        "apply",
+        False,
+        ("1.001",),
+        None,
+        id="two sites second too far apply",
+    ),
+]
+
+
+@pytest.mark.parametrize("changes,mode,runs,words,proposed", MORE_FRACTION_SUMS)
+def test_surface_fractions_as_read_from_the_issue(changes, mode, runs, words, proposed):
+    second = {k: x for k, x in changes.items() if k.startswith(SECOND)}
+    config = sample_with({k: x for k, x in changes.items() if k not in second})
+    if second:
+        site = deepcopy(sample_with({})["sites"][0])
+        site.update(name="KCL2", gridiv=2)
+        config["sites"].append(site)
+        edit(config, second)
+
+    report = validate_config(config, forcing="off", science_fixes=mode)
+
+    codes = {"land_cover.fraction_drift", "land_cover.fraction_sum"}
+    found = [i for i in report.issues if i.code in codes]
+    errors = [i for i in found if i.severity == "ERROR"]
+    assert bool(errors) is not runs
+    message = " ".join(i.message for i in errors)
+    assert all(word in message for word in words), message
+    written = [change for i in found for change in i.changes]
+    if proposed is None:
+        assert not written
+    else:
+        surface, value = proposed
+        assert written
+        for change in written:
+            assert change["yaml_path"].endswith(f"land_cover.{surface}.sfr")
+            assert change["suggested_value"] == pytest.approx(value, abs=1e-9)

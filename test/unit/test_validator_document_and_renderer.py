@@ -300,13 +300,12 @@ def test_review_advised_renders_absorbed_land_cover_fix_when_value_matches_sum()
         severity=SEVERITY_WARNING,
         code="land_cover.fraction_drift",
         message=(
-            "Surface fractions sum to 0.999950 (difference 5.00e-05 within "
-            "auto-normalisation tolerance 1.0e-04: paved=0.9999, grass=0.0001). "
-            "Re-run with --science-fixes apply to auto-normalise paved.sfr."
+            "Surface fractions sum to 0.99995, should equal 1.0 (current: "
+            "paved=0.9999, grass=5e-05). Set paved.sfr to 0.99995."
         ),
         yaml_path="sites[0].properties.land_cover.paved.sfr",
         rule_id="land_cover",
-        suggested_value="Normalise paved.sfr (or adjust surface fractions) so they sum to 1.0",
+        suggested_value="Set paved.sfr to 0.99995",
     )
     suggestion = Issue(
         phase="B",

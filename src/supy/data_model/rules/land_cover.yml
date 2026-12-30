@@ -1,0 +1,74 @@
+# Rules on the seven land cover fractions, and on methods that depend on them.
+- name: land_cover_sum
+  condition: land_cover.area_total == 1
+  message: >-
+    The land cover fractions add up to {land_cover.area_total}, but have to add up
+    to 1. Correct the wrong ones; a surface that the site does not have gets 0.
+  gives: cannot run
+  source: >-
+    The seven surfaces cover the whole area. The run stops where the sum differs from
+    1 by more than 1e-6 (yaml_config.rs, gh#3524)
+  passes:
+  - {}
+  fails:
+  - land_cover.bldgs.sfr: 0.48
+
+- name: hf08_needs_canopy
+  condition: land_cover.canopy_plan_area > 0
+  when: roughness_sublayer is HF08
+  message: >-
+    roughness_sublayer HF08 needs buildings or trees, and at this site they cover no
+    ground. Choose another roughness_sublayer, or correct the fractions, or the
+    porosity of the deciduous trees where it is 1.
+  gives: cannot run
+  source: >-
+    RSL_cal_prms in suews_phys_rslprof.f95: the shortest canopy drag length divides by
+    the root of this area, and the run stops
+  passes:
+  - roughness_sublayer: HF08
+  fails:
+  - roughness_sublayer: HF08
+    land_cover.paved.sfr: 0.97
+    land_cover.bldgs.sfr: 0
+    land_cover.dectr.sfr: 0
+    land_cover.water.sfr: 0
+
+- name: vg00_suits_buildings
+  condition: land_cover.bldgs.sfr > 0
+  when: roughness_length_heat is VG00
+  message: >-
+    roughness_length_heat VG00 was worked out for a built-up area, and this site has no
+    buildings. On smooth open ground it makes the surface far too hot. B82, for
+    example, suits open ground better.
+  gives: doubt
+  source: >-
+    Voogt and Grimmond (2000), doi:10.1175/1520-0450-39.10.1679, p. 1696: 20 to 27 for
+    ln(z0m / z0h) in a light industrial area, which has less than 5 % vegetation (p.
+    1682). The model takes 20 (cal_z0V in suews_phys_resist.f95). Over vegetation most
+    values are 1 to 10 (p. 1689). The paper gives no least fraction of buildings
+  passes:
+  - roughness_length_heat: VG00
+  fails:
+  - roughness_length_heat: VG00
+    land_cover.paved.sfr: 0.81
+    land_cover.bldgs.sfr: 0
+
+- name: spartacus_needs_facet_storage_heat
+  condition: storage_heat is one of ehc, stebbs
+  when: net_radiation is spartacus and land_cover.bldgs.sfr > 0
+  message: >-
+    SPARTACUS radiation at a site with buildings needs a storage heat method that works
+    out the temperatures of roofs and walls, which {storage_heat} does not. Choose ehc
+    or stebbs, or another net_radiation.
+  gives: cannot run
+  source: >-
+    No paper. With dyohm the temperatures of the building surfaces run away (gh#1834).
+    SPARTACUS radiates at the temperatures of roofs and walls. Only STEBBS and EHC work
+    these out with the heat stored in them; under any other method they are worked back
+    from the sensible heat flux (cal_tsfc in suews_ctrl_driver.f95)
+  passes:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+  fails:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ohm

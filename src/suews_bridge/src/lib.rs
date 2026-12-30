@@ -1044,12 +1044,26 @@ mod python_bindings {
         ))
     }
 
+    #[cfg(feature = "physics")]
+    pyo3::create_exception!(suews_bridge, PreflightConfigError, PyRuntimeError);
+
     /// Validate a checkpoint JSON envelope against a single-grid configuration
     /// without stepping the kernel (decoder, timestep, DyOHM, EHC, and STEBBS checks).
     #[cfg(feature = "physics")]
     #[pyfunction(name = "validate_checkpoint_preflight")]
-    fn validate_checkpoint_preflight_py(config_yaml: &str, state_json: &str) -> PyResult<()> {
-        validate_checkpoint_for_config(config_yaml, state_json).map_err(map_bridge_error)
+    fn validate_checkpoint_preflight_py(
+        py: Python<'_>,
+        config_yaml: &str,
+        state_json: &str,
+    ) -> PyResult<()> {
+        match validate_checkpoint_for_config(config_yaml, state_json) {
+            Err(BridgeError::ConfigRefused { source, field }) => {
+                let exc = PreflightConfigError::new_err(source.to_string());
+                exc.value(py).setattr("field", field)?;
+                Err(exc)
+            }
+            other => other.map_err(map_bridge_error),
+        }
     }
 
     /// Continue a single-grid simulation from a schema-version-5 checkpoint
@@ -1622,7 +1636,13 @@ mod python_bindings {
         #[cfg(feature = "physics")]
         m.add_function(wrap_pyfunction!(run_suews_with_state_py, m)?)?;
         #[cfg(feature = "physics")]
-        m.add_function(wrap_pyfunction!(validate_checkpoint_preflight_py, m)?)?;
+        {
+            m.add(
+                "PreflightConfigError",
+                _py.get_type::<PreflightConfigError>(),
+            )?;
+            m.add_function(wrap_pyfunction!(validate_checkpoint_preflight_py, m)?)?;
+        }
         #[cfg(feature = "physics")]
         m.add_function(wrap_pyfunction!(run_suews_multi_py, m)?)?;
         #[cfg(feature = "physics")]

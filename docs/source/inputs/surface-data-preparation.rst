@@ -187,12 +187,9 @@ LAI and phenology derivation
    ``base_temperature_senescence``) and seasonal onset thresholds
    (``gdd_base`` >= 0, ``sdd_base`` <= 0) from local climate and observed
    green-up/senescence timing, then calibrate daily-increment ``lai_power``
-   coefficients for the growth and senescence half-years. Legacy
-   ``gdd_full``, ``sdd_full``, and ``lai_type`` fields do not affect the
-   daily-increment equations, though ``gdd_full`` and ``sdd_full`` remain
-   required compatibility placeholders for active modelled vegetation in
-   configuration validation and engine loading until they are removed in a
-   later schema version (see :ref:`schema_dev23_lai_daily_increment`).
+   coefficients for the growth and senescence half-years. There is no season
+   total to give: ``gdd_full`` and ``sdd_full`` were removed in schema
+   ``2026.6.dev39`` (see :ref:`schema_dev39_unused_values`).
 4. Check that the initial ``gdd_id`` and ``sdd_id`` values under
    ``sites.<site>.initial_states.<surface>`` are physically consistent for
    local vegetation types.

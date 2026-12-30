@@ -328,6 +328,363 @@ once the forcing it names is in place and covers the run period.
 If your file carries an unambiguous ``schema_version`` line,
 ``suews schema migrate`` upgrades it directly, as shown in the sections below.
 
+.. _schema_dev39_unused_values:
+
+Upgrading to Schema 2026.6.dev39
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``2026.6.dev39`` removes 17 more values that no calculation used, held in 11 fields.
+**Results do not change**, and there is nothing to replace them with.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 46 54
+
+   * - Removed field
+     - Why it had no effect
+   * - ``ohm_coef.summer_dry``, ``ohm_coef.summer_wet`` and ``ohm_coef.winter_dry`` of
+       ``snow``
+     - Snow always uses its ``winter_wet`` coefficients, which stay. The land covers
+       keep all four sets.
+   * - ``storage_drain_params.drain_coef_1`` and ``storage_drain_params.drain_coef_2`` of
+       ``water``
+     - Open water does not drain. The other land covers keep them.
+   * - ``lai.gdd_full`` and ``lai.sdd_full`` of ``evetr``, ``dectr`` and ``grass``
+     - Leaf growth and leaf fall follow ``gdd_base`` and ``sdd_base`` within fixed
+       seasons (see :ref:`schema_dev23_lai_daily_increment`).
+
+``suews schema migrate`` and ``suews convert`` drop these fields from an older file and
+name each one with its place. A file that is already labelled ``2026.6.dev39`` and still
+has one of them is refused with the message ``Extra inputs are not permitted``. Delete
+the field that the message names, with the indented lines below it.
+
+If you build a configuration in Python, use ``SnowOHMCoefficients`` (in
+``supy.data_model``) for ``ohm_coef`` of ``snow``. Before, this was ``OHM_Coefficient_season_wetness``.
+
+.. _schema_dev38_unused_values:
+
+Upgrading to Schema 2026.6.dev38
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``2026.6.dev38`` removes 24 fields that no calculation used. **Results do not change.**
+You have nothing to replace them with; a value that you gave there never had an effect.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 46 54
+
+   * - Removed field
+     - Why it had no effect
+   * - ``snowfrac``, ``snowpack``, ``icefrac``, ``snowwater`` and ``snowdens`` of
+       ``initial_states.walls``
+     - The model puts no snow on walls. The land covers keep these fields.
+       ``initial_states.roofs`` keeps them too, but the model does not read them there.
+   * - ``ohm_threshold_wet_dry`` of ``paved``, ``bldgs`` and ``water``
+     - It compares soil moisture, which chooses the storage heat coefficients only for
+       vegetation and bare soil. Those four land covers keep it.
+   * - ``ohm_threshold_summer_winter`` and ``ohm_threshold_wet_dry`` of ``snow``
+     - Snow always uses its ``winter_wet`` coefficients.
+   * - ``snowpack_limit`` of ``water``
+     - Snow on water is either full cover or none. The other land covers keep it.
+   * - ``storage_drain_params.drain_eq`` of ``water``
+     - Open water does not drain. The other land covers keep it.
+   * - ``irrigation_fraction`` of ``water``
+     - Modelled irrigation gives no water to open water. The other land covers keep it.
+   * - ``storage_drain_params.store_min`` of all seven land covers
+     - No calculation read it. ``store_cap`` gives the capacity. For ``dectr`` the
+       capacity follows the leaves, between ``capacity_min_deciduous`` and
+       ``capacity_max_deciduous``.
+   * - ``lai.lai_type`` of ``evetr``, ``dectr`` and ``grass``
+     - It chose between two leaf area equations, and only one is left.
+   * - ``diag_qs`` of ``model.control``
+     - It only printed the storage heat flux to the screen.
+
+``suews schema migrate`` and ``suews convert`` drop these fields from an older file and
+name each one with its place:
+
+.. code-block:: bash
+
+   suews schema migrate site.yml
+
+A file that is already labelled ``2026.6.dev38`` and still has one of them is refused
+with the message ``Extra inputs are not permitted``. Delete the field that the message
+names, with the indented lines below it.
+
+If you build a configuration in Python, use ``WallInitialState`` (in
+``supy.data_model.core.state``) for the entries of ``initial_states.walls`` and
+``WaterStorageParams`` (in ``supy.data_model``) for the ``storage_drain_params`` of
+``water``. Before, these were ``SurfaceInitialState`` and ``StorageDrainParams``.
+
+.. _schema_dev37_site_values:
+
+Upgrading to Schema 2026.6.dev37
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+From ``2026.6.dev37``, SUEWS no longer assumes the values that describe your
+buildings, the heat of people and traffic, and the layers of buildings and trees.
+Before, a file that left one out ran with a fixed number, such as a building 10 m high
+or a roof 20 m thick. If a run needs a value that your file leaves out, it now stops
+and ``suews validate`` names the value.
+
+Which of the three lists below matters for you depends on the options of your run:
+
+- ``model.physics.stebbs.enabled`` is ``true``:
+  :ref:`buildings and hot water <schema_dev37_building_values>`;
+- ``model.physics.emissions`` models heat or CO2:
+  :ref:`heat, population and traffic <schema_dev37_heat_values>`;
+- ``model.physics.net_radiation`` is ``spartacus``:
+  :ref:`layers of buildings and trees <schema_dev37_layer_values>`.
+
+With ``storage_heat`` set to ``ehc``, a run can need three more values, also where none of
+the options above applies:
+
+- ``area_footprint`` and ``area_wall_external`` of ``building_archetype``, where
+  ``ehc`` takes the walls and the roof from ``building_archetype.envelope`` and
+  SPARTACUS is off;
+- ``qf0_beu`` of ``anthropogenic_emissions.heat``, with ``observed`` heat.
+
+The migration does not fill in a value that is missing. ``suews schema migrate`` then
+names it and writes no file, as described
+:ref:`for the land cover values <schema_dev35_land_cover_values>`. Expect this for a
+file with STEBBS on from release 2026.4.3 or earlier: some of these values, such as
+``area_internal_mass``, did not exist then. Add such a value under the name that the
+message gives, and name the release of your file with ``--from``, because its version can
+no longer be recognised from its fields:
+
+.. code-block:: bash
+
+   suews schema migrate site.yml --from 2026.4.3
+
+The sample configuration gives all of these values and shows where each one goes. They
+describe the sample site, and the numbers that earlier versions assumed describe no
+real one, so take the values of your own site. To see the numbers that schema dev36
+used for buildings, hot water and layers, for example to explain older results, run the
+command below and look for ``default`` in the file it writes:
+
+.. code-block:: bash
+
+   suews schema export --version 2026.6.dev36 -o old-schema.json
+
+The function ``supy.util.get_spinup_state`` runs each surface at full cover in turn.
+With SPARTACUS it needs the layer values for buildings and for trees at every site.
+
+.. _schema_dev37_building_values:
+
+**Buildings and hot water**
+
+Most field names join the property and the part, such as ``thickness_roof``,
+``density_wall_outer`` or ``emissivity_window_external``. ``capacitance`` is an option in
+``model.physics.stebbs``; everything else named here belongs to the site.
+
+In ``building_archetype`` of the site a run with STEBBS needs:
+
+- the building: ``occupants``, ``archetype_height``, ``area_footprint``,
+  ``area_wall_external`` and ``ratio_window_to_wall``;
+- the internal mass: ``area_internal_mass``, ``ratio_internal_mass_volume``,
+  ``density_internal_mass`` and ``specific_heat_capacity_internal_mass``;
+- ``thickness``, ``conductivity``, ``density`` and ``specific_heat_capacity`` of
+  ``roof`` and ``ground_floor``; of ``window`` where ``ratio_window_to_wall`` is above
+  0; and of ``roof_outer`` and ``wall_outer`` where ``capacitance`` is
+  ``parameterise``;
+- the same four of ``wall``. If the walls are all window, ``wall`` needs no
+  conductivity, and the other three only where ``capacitance`` is
+  ``parameterise``;
+- ``emissivity`` and ``absorptivity`` of the external side of the roof, and of the walls
+  unless they are all window;
+- ``emissivity``, ``absorptivity`` and ``transmissivity`` of the external side of the
+  windows, where ``ratio_window_to_wall`` is above 0;
+- ``max_power_heating_system_air``, ``max_power_heating_system_water`` and
+  ``volume_hot_water_tank``;
+- ``setpoint_temperature_heating_air`` and ``setpoint_temperature_cooling_air``, each
+  only where that system has power and the setpoint does not come from a profile.
+
+In ``stebbs`` of the site it needs:
+
+- ``thermal_conductivity_ground``, ``rate_ventilation``, ``power_density_lighting`` and
+  ``max_power_cooling_system_air``;
+- the efficiency of each system that has power;
+- the hot water values: ``setpoint_temperature_heating_water``,
+  ``rate_flow_hot_water``, ``volume_hot_water``, ``surface_area_hot_water``,
+  ``surface_area_hot_water_tank``, and the thickness, conductivity, density, specific
+  heat capacity and emissivity of the walls of the tank and the vessel;
+- ``reduction_factor_shading`` where ``internal_shading`` is 1 or 2, and
+  ``temperature_threshold_shading`` and ``radiation_threshold_shading`` where it is 2.
+
+.. _schema_dev37_heat_values:
+
+**Heat, population and traffic**
+
+Before, a value left out was 1 on working days and 0 on days off, 10 people per
+hectare at night, or a flat profile over the day.
+
+Which values a run needs depends on the options in ``model.physics.emissions``; below,
+``co2.anthropogenic`` and ``co2.biogenic`` mean options there. The values themselves
+belong in ``anthropogenic_emissions`` of the site. In its ``heat`` block:
+
+- ``baset_heating``: with every method that models heat (all except ``observed`` and
+  ``stebbs``);
+- ``baset_cooling``: with ``J11`` and ``L11_UPDATED``;
+- ``qf_a``, ``qf_b`` and ``qf_c``: with ``J11``;
+- ``ah_min`` and ``ah_slope_heating``: with ``L11`` and ``L11_UPDATED``;
+- ``ah_slope_cooling``: with ``L11_UPDATED``;
+- ``ahprof_24hr``: with every method that models heat, except where
+  ``co2.anthropogenic`` is ``detailed`` and no ``co2.biogenic`` method is chosen;
+- ``popdensdaytime`` and ``popdensnighttime``: with ``J11``, and where the heat of
+  people is used (see below);
+- ``popprof_24hr`` and ``qf0_beu``: where the heat of people is used. ``qf0_beu`` is
+  also needed with ``observed`` heat if ``storage_heat`` is ``ehc``.
+
+In its ``co2`` block:
+
+- ``traffic_rate`` and ``profile_traffic_24hr``: where ``co2.anthropogenic`` is
+  ``detailed``;
+- ``emission_factor_co2_vehicle``: where a ``co2.biogenic`` method is chosen;
+- ``profile_human_activity_24hr``: where the heat of people is used.
+
+The heat of people is used where ``co2.anthropogenic`` is ``detailed``, where a
+``co2.biogenic`` method is chosen, and with any modelled heat if ``storage_heat`` is
+``ehc``.
+
+With ``observed`` or ``stebbs`` heat a run does not need the two base temperatures, and
+with ``L11`` or ``L11_UPDATED`` alone it does not need the population values. You can
+leave them out or set them to ``null``, which earlier versions refused.
+
+.. _schema_dev37_layer_values:
+
+**Layers of buildings and trees**
+
+Before, a file that left the layers out ran with three layers of 10 m, with buildings on
+40, 30 and 20 % of the area and no trees. Each roof and wall had an albedo of 0.1 and an
+emissivity of 0.95.
+
+In ``vertical_layers`` a run with SPARTACUS needs:
+
+- ``height`` and ``building_frac``, at every site;
+- ``building_scale``, ``roofs`` and ``walls``, with ``alb`` and ``emis`` of each roof
+  and wall, at a site with buildings;
+- ``veg_frac`` and ``veg_scale``, at a site with evergreen or deciduous trees.
+
+At a site without buildings, ``roofs`` and ``walls`` are still needed if
+``storage_heat`` is ``ehc``, but without ``alb`` and ``emis``.
+
+In ``spartacus`` it needs:
+
+- ``veg_contact_fraction_const``, at a site with both trees and buildings;
+- ``veg_fsd_const``, at a site with trees, where ``n_vegetation_region_urban`` (with
+  buildings) or ``n_vegetation_region_forest`` (without) is ``2``.
+
+The options ``same_albedo_roof``, ``same_albedo_wall``, ``same_emissivity_roof`` and
+``same_emissivity_wall`` of STEBBS need the ``roofs`` or ``walls`` that they compare,
+also without SPARTACUS.
+
+A run with ``ehc`` but without SPARTACUS does not need ``height`` and
+``building_frac``, because no result depends on them there.
+
+:ref:`layer_conventions` explains the layers.
+
+.. _schema_dev36_vegetation_values:
+
+Upgrading to Schema 2026.6.dev36
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+From ``2026.6.dev36``, SUEWS no longer assumes the following values of the plants
+at a site. A run needs them for each of ``evetr``, ``dectr`` and ``grass`` that has
+an area. If your file leaves one out, the run stops and ``suews validate`` names it.
+A plant surface with ``sfr`` 0 can leave them all out.
+
+- ``alb_min`` and ``alb_max``. Earlier versions used 0.2 and 0.3.
+- ``max_conductance``. Earlier versions used 0.5 mm |s^-1|.
+- ``lai.lai_min``. Earlier versions used 0.1 |m^2| |m^-2|.
+- ``lai.gdd_base`` and ``lai.sdd_base``, only where
+  ``model.physics.leaf_area_index`` is ``modelled``. Earlier versions used 0, which
+  means no threshold.
+- For ``dectr`` only: ``porosity_min_deciduous`` and ``porosity_max_deciduous``.
+  Earlier versions used 0.2 and 0.6.
+- For ``dectr`` only: ``capacity_min_deciduous`` and ``capacity_max_deciduous``.
+  Earlier versions used 10 mm and 100 mm.
+
+Files from release 2026.4.3 or earlier call some of these values
+``maxconductance``, ``laimin``, ``pormin_dec``, ``pormax_dec``, ``capmin_dec`` and
+``capmax_dec``.
+
+The migration does not fill in a value that is missing. ``suews schema migrate``
+then names it and writes no file, as described
+:ref:`for the land cover values <schema_dev35_land_cover_values>`. The one exception
+is a file older than ``2026.6.dev23``. It could not state ``gdd_base`` and
+``sdd_base``, so the migration writes 0 for both where ``leaf_area_index`` is
+``modelled``. See the :ref:`section on dev23 <schema_dev23_lai_daily_increment>` for
+choosing better values.
+
+To keep the values that earlier versions assumed, write them in your file, for
+example under ``land_cover.dectr``:
+
+.. code-block:: yaml
+
+   alb_min: {value: 0.2}
+   alb_max: {value: 0.3}
+   max_conductance: {value: 0.5}
+   porosity_min_deciduous: {value: 0.2}
+   porosity_max_deciduous: {value: 0.6}
+   capacity_min_deciduous: {value: 10.0}
+   capacity_max_deciduous: {value: 100.0}
+   lai:
+     lai_min: {value: 0.1}
+     gdd_base: {value: 0.0}
+     sdd_base: {value: 0.0}
+
+These numbers describe no particular site. ``max_conductance`` in particular is far
+below the values of the packaged sample, which are 7.4 to 33.1 mm |s^-1|. An initial
+albedo ``alb_id`` in your file must lie between ``alb_min`` and ``alb_max``.
+
+The function ``supy.util.get_spinup_state`` runs each of the seven surfaces at full
+cover in turn. It needs these values for all three plant surfaces, also for one that
+has no area at your site. Only the two porosity limits can be left out there, because
+the function sets its own.
+
+.. _schema_dev35_land_cover_values:
+
+Upgrading to Schema 2026.6.dev35
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+From ``2026.6.dev35``, SUEWS no longer assumes the following values of a land
+cover. If a run needs one and your file leaves it out, the run stops and
+``suews validate`` names it.
+
+- ``sfr`` of all seven surfaces, in every run. Write 0 for a surface that your
+  site does not have. Earlier versions used 1/7.
+- ``emis`` of a surface with an area, unless net radiation is ``observed`` and
+  snow is off. Earlier versions used 0.95.
+- ``alb`` of ``paved``, ``bldgs``, ``bsoil`` and ``water``, where the surface has
+  an area. Earlier versions used 0.1.
+- ``state_limit`` of ``water`` (``statelimit`` in files from release 2026.4.3 or
+  earlier), where there is open water. Earlier versions used 10 mm.
+
+At a site with buildings, ``bldgs`` and ``paved`` need ``emis`` and ``alb`` even if
+the ``sfr`` of ``paved`` is 0 or net radiation is ``observed``. In this version BEERS
+runs at every such site, and it takes the ground between the buildings as paved.
+
+This change does not affect a file that already gives these values, but the changes
+in the sections below may. The seven ``sfr`` must sum to 1 (see
+:ref:`schema_dev21_land_cover_sum_and_dst`).
+
+The migration does not fill in a value that is missing. ``suews schema migrate``
+then names it and writes no file. Add each value it names to your file, chosen for
+your own site and under the name that your file uses for it, and run the command
+again until it writes the migrated file:
+
+.. code-block:: bash
+
+   suews schema migrate site.yml
+   suews validate --dry-run site.migrated.yml
+
+To keep the values that earlier versions assumed, write them in your file (1/7 as
+0.142857), for example under ``land_cover.paved``:
+
+.. code-block:: yaml
+
+   emis: {value: 0.95}
+   alb: {value: 0.1}
+
 .. _schema_dev34_building_water:
 
 Upgrading to Schema 2026.6.dev34
@@ -705,9 +1062,10 @@ without normalisation):
   ``popprof_24hr`` and ``profile_human_activity_24hr`` (values below ``1.0``
   previously produced negative daytime weights ``(x - 1)`` and could drive
   metabolic fluxes negative).
-- **Updated default when omitted**: omitting either profile now defaults to
+- **Updated default when omitted**: omitting either profile defaults to
   uniform ``1.0`` (night level) rather than the generic ``1/24`` hourly
-  default.
+  default. This held until ``2026.6.dev37``, which has
+  :ref:`no default <schema_dev37_heat_values>` for them.
 - **Shipped configurations updated**: the shipped sample and benchmark
   configurations replace the off-scale London QF profile (legacy ``661``/``662``)
   with the canonical ``[1.0, 2.0]`` legacy population (``801``/``802``) and UK
@@ -748,13 +1106,14 @@ onset on ``gdd_base`` and ``sdd_base``:
   with ``sdd_id: -450.0`` begin below ``sdd_base`` and will trigger immediate
   early-January senescence before the DOY 15 winter reset unless reset to
   ``0.0`` (matching the updated sample configuration).
-- **Ignored legacy compatibility fields**: ``gdd_full``, ``sdd_full``, and
-  ``lai_type`` remain accepted for compatibility prior to removal, but are
-  ignored by the model kernel. Validation still requires ``gdd_full`` and
-  ``sdd_full`` for active vegetation when LAI is modelled.
+- **Fields without effect**: ``gdd_full``, ``sdd_full`` and ``lai_type`` are ignored by
+  the model kernel. ``lai_type`` was removed in ``2026.6.dev38`` (see
+  :ref:`schema_dev38_unused_values`), ``gdd_full`` and ``sdd_full`` in
+  ``2026.6.dev39`` (see :ref:`schema_dev39_unused_values`).
 
-``suews schema migrate`` preserves existing user values unchanged and logs an
-advisory for sites using modelled LAI:
+``suews schema migrate`` keeps the values in your file. For sites using modelled LAI,
+it writes 0 (no threshold) for a ``gdd_base`` or ``sdd_base`` that is missing, and
+logs an advisory:
 
 .. code-block:: bash
 
@@ -800,14 +1159,21 @@ pipeline and runtime engine handoff:
 
 - **Land-cover surface fraction sum policy**: the unified validator (including
   ``suews validate --dry-run``), ``SUEWSConfig.validate_for_engine()``,
-  and ``SUEWSSimulation.run()`` now share one three-band sum kernel.
-  Per-site ``sfr`` sums within ``1e-6`` of ``1.0`` pass, drift between
-  ``1e-6`` and ``1e-4`` is reported as a warning and can be auto-normalised on
-  the dominant surface via ``suews validate --science-fixes apply``, and
-  deviations exceeding ``1e-4`` (or all-zero/non-finite/out-of-range
-  fractions) are rejected. Raw ``SUEWSConfig`` loading continues to accept
-  off-sum configurations so callers can inspect or repair them before engine
-  handoff.
+  and ``SUEWSSimulation.run()`` apply one limit to the sum of the seven ``sfr``
+  values of each site. A sum within ``1e-6`` of ``1.0`` passes; any other sum
+  is an error, as are fractions that are all zero, not finite or outside 0 to 1.
+  When the sum is off by no more than ``1e-4``, the message normally gives the
+  corrected value of one surface. Write that value in your file. Or run
+  ``suews validate config.yml``, find the name after ``Accept as:`` in
+  ``report_config.txt``, and run
+  ``suews validate --accept "NAME" config.yml``, which writes a corrected copy,
+  ``updated_config.yml``. ``--science-fixes apply`` makes this correction
+  together with every other suggested change. Until 29 December 2026 SUEWS only
+  warned about a difference between ``1e-6`` and ``1e-4``, whatever the schema
+  of the file; a file that ran with that warning must be corrected before it
+  runs again. Raw
+  ``SUEWSConfig`` loading continues to accept off-sum configurations so callers
+  can inspect or repair them before engine handoff.
 - **Blocking half-specified daylight saving**: setting only one of
   ``anthropogenic_emissions.startdls`` or ``enddls`` is now a blocking Phase B
   error under ``--science-fixes suggest`` and ``--science-fixes off``. Under
@@ -1172,8 +1538,11 @@ also stop on later-schema checks for
 :ref:`unknown keys and direct fractions that differ between sites (dev25) <schema_dev25_strict_loader>`,
 :ref:`site properties left out (dev29) <schema_dev29_site_values>`,
 :ref:`the retired AnOHM method (dev30) <schema_dev30_anohm_retired>`,
-:ref:`two different values of a site air temperature (dev32) <schema_dev32_site_air_temperatures>`
-and :ref:`option codes without a method (dev33) <schema_dev33_named_options>`.
+:ref:`two different values of a site air temperature (dev32) <schema_dev32_site_air_temperatures>`,
+:ref:`option codes without a method (dev33) <schema_dev33_named_options>`,
+:ref:`land cover values left out (dev35) <schema_dev35_land_cover_values>`,
+:ref:`vegetation values left out (dev36) <schema_dev36_vegetation_values>`
+and :ref:`values of buildings, heat, traffic and layers left out (dev37) <schema_dev37_site_values>`.
 
 Check each site and surface named in a validation error. An inapplicable
 non-zero fraction needs a decision about where that water should go. Within
@@ -1426,11 +1795,10 @@ Schema ``2026.6.dev4`` adds optional shading and space-heating controls under
   and ``2`` enables shading when both temperature and radiation thresholds
   are met.
 - ``reduction_factor_shading`` is the retained fraction of transmitted solar
-  gain. It defaults to ``1.0`` and must be supplied explicitly for modes
-  ``1`` and ``2``.
+  gain. It must be supplied explicitly for modes ``1`` and ``2``.
 - ``temperature_threshold_shading`` (degrees Celsius) and
-  ``radiation_threshold_shading`` (W |m^-2|) default to ``0.0`` while inactive
-  and must both be supplied explicitly for mode ``2``.
+  ``radiation_threshold_shading`` (W |m^-2|) must both be supplied explicitly for
+  mode ``2``.
 - ``destination_waste_heat`` defaults to ``0`` (indoor air); ``1`` directs
   space-heating system losses outdoors.
 - ``fraction_convective_heating`` defaults to ``1.0`` (all useful heating to
@@ -1672,7 +2040,9 @@ the following deltas:
   selected, use the new ``HeatingSetpointTemperatureProfile`` and
   ``CoolingSetpointTemperatureProfile`` siblings.
 - New daylight-control and lighting/metabolism fields are available
-  as optional additions -- they default to sensible values if absent.
+  as optional additions -- they default to sensible values if absent. From
+  ``2026.6.dev37``, ``power_density_lighting`` has no default and is needed
+  :ref:`with STEBBS on <schema_dev37_building_values>`.
 
 For a file that carries ``schema_version: "2025.10"``, ``"2025.11"``,
 ``"2025.12"`` or ``"2026.1"``, apply these changes and continue through to the
@@ -1729,10 +2099,11 @@ you are moving from the ``"2025.10"`` or ``"2025.11"`` shape (2025.10.15 or
   upgrade copies ``Wallx1`` to both ``WallOuterCapFrac`` and
   ``RoofOuterCapFrac`` (when ``Roofx1`` is absent) with an explicit
   ``[yaml-upgrade]`` log line; the remaining ``Wall*`` properties carry
-  to the wall fields only while roof fields take their defaults, and the
+  to the wall fields only, and the
   two initial surface temperatures are removed with the other
-  runtime-state slots below. Set the remaining roof values yourself after
-  upgrading if you need them to match the walls.
+  runtime-state slots below. From ``2026.6.dev37`` the roof values have no
+  default: with STEBBS on, add them to your file before you migrate it, as
+  described :ref:`for schema dev37 <schema_dev37_site_values>`.
 - Initial temperature fields renamed: ``IndoorAirStartTemperature`` ->
   ``InitialIndoorTemperature``; ``OutdoorAirStartTemperature`` ->
   ``InitialOutdoorTemperature``.

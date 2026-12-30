@@ -481,9 +481,11 @@ def test_phase_b_stebbs_rules_fire_with_nested_enabled_form(registry):
                         "reflectivity_wall_external": {"value": 0.5},
                         "absorptivity_wall_external": {"value": 0.5},
                         "transmissivity_wall_external": {"value": 0.5},
+                        "max_power_heating_system_air": {"value": 12510.0},
                         "setpoint_temperature_heating_air": None,
                         "setpoint_temperature_cooling_air": None,
                     },
+                    "stebbs": {"max_power_cooling_system_air": {"value": 14595.0}},
                 },
             }
         ],
@@ -1098,6 +1100,7 @@ def test_validate_model_option_setpointmethod_0_or_1_missing_params(registry):
             "name": "site1",
             "properties": {
                 "building_archetype": {
+                    "max_power_heating_system_air": {"value": 12510.0},
                     "setpoint_temperature_heating_air": None,
                     "setpoint_temperature_cooling_air": {"value": 25.0},
                 }
@@ -3785,9 +3788,6 @@ class TestSparseYmlCriticalMissing:
         # LAI phenology fields on active vegetated surfaces (Tier 2).
         assert "lai_max" in message
         assert "base_temperature" in message
-        # The model reads neither of these totals.
-        assert "gdd_full" not in message
-        assert "sdd_full" not in message
 
     def test_sample_config_still_loads(self):
         """Packaged sample config is complete and must not trigger the new check."""
@@ -3805,7 +3805,7 @@ class TestSparseYmlCriticalMissing:
             config = SUEWSConfig.from_yaml(str(sample_path))
         assert config._check_critical_null_site_params() == []
 
-    def test_partial_land_cover_still_checks_omitted_active_defaults(self, tmp_path):
+    def test_partial_land_cover_asks_for_the_omitted_surfaces(self, tmp_path):
         """Omitted surfaces in an explicit land_cover block must not bypass checks."""
         config_yaml = """
 name: partial_land_cover
@@ -3881,10 +3881,10 @@ sites:
             SUEWSConfig.from_yaml(str(config_path))
 
         message = str(exc_info.value)
-        assert "conductance needs numbers for g_max" in message
-        assert "land_cover.dectr.lai needs numbers for lai_max" in message
-        assert "land_cover.evetr.lai needs numbers for lai_max" in message
-        assert "land_cover.grass.lai needs numbers for lai_max" in message
+        for surface in ("evetr", "dectr", "grass", "bsoil", "water"):
+            assert f"land_cover.{surface}.sfr needs a number in every run" in message
+        for surface in ("paved", "bldgs"):
+            assert f"land_cover.{surface}.emis needs a number" in message
 
     def test_fai_simple_scheme_allows_missing_explicit_fai(self, tmp_path):
         """FAI should not be required when the simple scheme derives it."""
@@ -3946,6 +3946,7 @@ sites:
           saturated_hydraulic_conductivity: {value: 0.0005}
           state_limit: {value: 0.48}
           alb: {value: 0.08}
+          emis: {value: 0.95}
         bldgs:
           sfr: {value: 0.5}
           soil_depth: {value: 350.0}
@@ -3953,6 +3954,7 @@ sites:
           saturated_hydraulic_conductivity: {value: 0.0005}
           state_limit: {value: 0.25}
           alb: {value: 0.15}
+          emis: {value: 0.95}
           bldgh: {value: 3.5}
         dectr:
           sfr: {value: 0.0}
@@ -4054,10 +4056,15 @@ sites:
           sfr: {value: 0.0}
         grass:
           sfr: {value: 1.0}
+          emis: {value: 0.95}
+          alb_min: {value: 0.18}
+          alb_max: {value: 0.21}
+          max_conductance: {value: 33.1}
           soil_depth: {value: 350.0}
           soil_store_capacity: {value: 150.0}
           saturated_hydraulic_conductivity: {value: 0.0005}
           lai:
+            lai_min: {value: 1.6}
             lai_max: {value: 4.5}
         bsoil:
           sfr: {value: 0.0}

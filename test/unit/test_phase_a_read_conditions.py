@@ -453,13 +453,13 @@ def test_presence_uses_defaults_but_preserves_explicit_null(sample, absent):
     mapping = copy.deepcopy(sample)
     if absent == "omitted":
         mapping["model"]["physics"].pop("storage_heat")
-        _properties(mapping)["land_cover"]["paved"].pop("emis")
+        _properties(mapping)["land_cover"]["paved"].pop("wet_threshold")
     else:
         mapping["model"]["physics"]["storage_heat"] = None
-        _properties(mapping)["land_cover"]["paved"]["emis"] = None
+        _properties(mapping)["land_cover"]["paved"]["wet_threshold"] = None
     missing = {p for p, _, _ in find_missing_parameters_from_schema(mapping)}
     assert "model.physics.storage_heat" in missing
-    assert ("sites[0].properties.land_cover.paved.emis" in missing) is (absent == "null")
+    assert ("sites[0].properties.land_cover.paved.wet_threshold" in missing) is (absent == "null")
 
 
 @pytest.mark.parametrize("soil_moisture", [0, 1])
@@ -656,15 +656,14 @@ def test_presence_omitted_building_reports_null_default_leaves(sample):
     """What is named beside the missing buildings are null leaves of the default model.
 
     The Rutter evaporation scheme reads the water storage capacity too. The drainage
-    coefficients wait for an equation.
+    coefficients wait for an equation, two of the soil values for the fraction.
     """
     mapping = copy.deepcopy(sample)
     mapping["model"]["physics"]["evapmethod"] = 1
     del _properties(mapping)["land_cover"]["bldgs"]
     prefix = "sites[0].properties.land_cover.bldgs."
     expected = {
-        "bldgh", "faibldg", "saturated_hydraulic_conductivity", "soil_depth",
-        "soil_store_capacity",
+        "sfr", "emis", "alb", "bldgh", "faibldg", "soil_store_capacity",
         *(f"storage_drain_params.{name}" for name in ("store_cap", "store_max")),
         *(f"ohm_coef.{season}.{name}" for season in ("summer_dry", "summer_wet", "winter_dry", "winter_wet") for name in ("a1", "a2", "a3")),
     }
@@ -739,13 +738,13 @@ def test_presence_omitted_submodel_checks_default_leaf_values(sample, submodel, 
     assert {f"sites[0].properties.land_cover.grass.{submodel}.{leaf}" for leaf in leaves} <= missing
 
 
-def test_presence_traffic_profile_uses_model_default(sample):
+def test_presence_traffic_profile_has_no_default(sample):
     mapping = copy.deepcopy(sample)
     _set(mapping["model"]["physics"], "emissions", 14)
     _properties(mapping)["anthropogenic_emissions"]["co2"].pop("profile_traffic_24hr", None)
     path = "sites[0].properties.anthropogenic_emissions.co2.profile_traffic_24hr"
     assert compile_activation_graph().is_read(source_view(mapping), path) is True
-    assert path not in _missing(_report(mapping))
+    assert path in _missing(_report(mapping))
 
 
 @pytest.mark.parametrize("storage_heat", [0, 5])

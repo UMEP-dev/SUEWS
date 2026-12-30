@@ -86,6 +86,10 @@ WAIT_FOR_ALL_BUT = {
         "storage_heat",
         "water_use",
     },
+    # They decide who asks for a list of layers that is left out.
+    "same_surface_property_uniform": {"net_radiation", "storage_heat"},
+    # Only the saved albedo waits for these options.
+    "saved_state_values": {"net_radiation", "snow_use"},
     "site_scheme_scalars_present": {
         "ehc_surface_coupling",
         "roughness_length_momentum",

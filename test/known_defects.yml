@@ -16,12 +16,6 @@ mappings:
     classification: "accepted_exception"
   - selector:
       ledger: "S"
-      group: "cond_stebbs_shading"
-    contract: "C-SCHEMA"
-    issue: 2083
-    classification: "accepted_exception"
-  - selector:
-      ledger: "S"
       group: "nullable_forcing_file"
     contract: "C-SCHEMA"
     issue: 2083
@@ -106,12 +100,6 @@ mappings:
     classification: "accepted_exception"
   - selector:
       ledger: "S"
-      group: "nullable_day_profile_gated"
-    contract: "C-SCHEMA"
-    issue: 2363
-    classification: "accepted_exception"
-  - selector:
-      ledger: "S"
       group: "nullable_weekly_profile_gated"
     contract: "C-SCHEMA"
     issue: 2363
@@ -134,13 +122,6 @@ mappings:
       owner_issue: "#2363"
     contract: "C-VALID"
     issue: 2363
-    classification: "accepted_exception"
-  - selector:
-      ledger: "M"
-      category: "inactive_optional"
-      owner_issue: "#2083"
-    contract: "C-VALID"
-    issue: 2083
     classification: "accepted_exception"
   - selector:
       ledger: "M"

@@ -23,7 +23,7 @@ import warnings
 # between releases bumps the dev counter instead of consuming a new
 # CalVer label. The 2026.5 cycle (dev1..dev14) was collapsed to the
 # plain `2026.5` label in the 2026.6.5 release PR.
-CURRENT_SCHEMA_VERSION = "2026.6.dev36"
+CURRENT_SCHEMA_VERSION = "2026.6.dev37"
 
 # Schema version history and descriptions.
 #
@@ -489,6 +489,18 @@ SCHEMA_VERSIONS: dict[str, str] = {
         "surface has an area, the two degree-day thresholds only with modelled "
         "leaf area; without one, validation, loading and a run stop and name it. "
         "No field changes. The 2026.6.dev35 -> 2026.6.dev36 migration changes no "
+        "value and fills in none."
+    ),
+    "2026.6.dev37": (
+        "The values that describe a building for STEBBS have no default: 45 of "
+        "building_archetype (geometry, materials, radiative properties, heating "
+        "power and setpoints) and 25 of stebbs (ventilation, lighting, cooling, "
+        "shading, efficiencies and hot water). Before, a file that left one out "
+        "ran with a fixed number, such as a building height of 10 m. They are "
+        "needed where STEBBS is on and reads them, the footprint and the external "
+        "wall area also where EHC storage heat takes the walls and the roof from "
+        "envelope; without one, validation, loading and a run stop and name it. "
+        "No field changes. The 2026.6.dev36 -> 2026.6.dev37 migration changes no "
         "value and fills in none."
     ),
 }

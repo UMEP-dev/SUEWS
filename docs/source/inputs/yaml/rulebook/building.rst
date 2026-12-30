@@ -135,8 +135,9 @@ Validate the radiation properties of the building archetype.
 
 Applies when STEBBS is active. For the wall and the
 roof of each site's ``building_archetype``, the external reflectivity,
-absorptivity and transmissivity must sum to 1. A value that is left out
-takes the model's default. A wall or roof with a null value is left to
+absorptivity and transmissivity must sum to 1. A reflectivity or
+transmissivity that is left out takes the model's default. A wall or roof
+without its absorptivity, or with a null value, is left to
 ``stebbs_required_parameters``.
 
 .. container:: rulebook-refs
@@ -168,7 +169,7 @@ warns.
 
 The slab weights the wall by ``area_wall_external / area_footprint`` of
 ``building_archetype``. An area that is left out, or not a number above zero, is
-an error; the default of the schema is not used.
+an error.
 
 - A site without buildings keeps its ``land_cover.bldgs.thermal_layers``.
 - Where the envelope gives only one of the wall and the roof, the run keeps
@@ -320,7 +321,8 @@ depend on the STEBBS ``setpoint`` option.
 - With ``setpoint: constant`` or ``setpoint: dependent``,
   ``setpoint_temperature_heating_air`` and
   ``setpoint_temperature_cooling_air`` must be set in each site's
-  ``building_archetype``.
+  ``building_archetype``, each where the maximum power of its system is
+  above zero.
 - With ``setpoint: scheduled``, require heating and cooling profile mappings.
   The profile completeness rule checks their days and slots. Warn
   for finite heating values >= 30.0 degC and cooling values <= 15.0 degC.
@@ -329,7 +331,7 @@ depend on the STEBBS ``setpoint`` option.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`stebbs.setpoint_unusual`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`model.physics.stebbs.setpoint <stebbsphysics.setpoint>`, :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>` (6 settings)
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`model.physics.stebbs.setpoint <stebbsphysics.setpoint>`, :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>` (7 settings), :input:option:`sites[*].properties.stebbs.max_power_cooling_system_air <stebbsproperties.max_power_cooling_system_air>`
 
 .. _validation-rule-stebbs-props:
 
@@ -451,7 +453,9 @@ A missing setpoint, shading input, outer layer, provided heat capacity
 fraction or lighting threshold is reported by the rule of that option.
 
 Whether most inputs of the walls and the windows are read depends on
-``ratio_window_to_wall``. Without a usable ratio they are not asked for.
+``ratio_window_to_wall``. Without a usable ratio they are not asked for. The
+efficiency of a heating or cooling system, and its setpoint, are needed where
+the maximum power of that system is above zero.
 
 .. container:: rulebook-refs
 
@@ -548,13 +552,14 @@ Require the same albedo or emissivity in all wall or roof layers and the archety
 
 For each ``same_albedo_*`` or ``same_emissivity_*`` switch that is on, all
 layers have one value, which equals the external reflectivity or emissivity
-of the wall or roof in the building archetype.
+of the wall or roof in the building archetype. A missing archetype value that
+the run needs is left to ``stebbs_required_parameters``.
 
 .. container:: rulebook-refs
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`building.same_value_archetype_differs`, :term:`building.same_value_layers_differ`, :term:`building.same_value_no_layers`, :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_type`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics <model.physics>` (5 settings), :input:option:`sites[*].properties.building_archetype.emissivity_roof_external <archetypeproperties.emissivity_roof_external>`, :input:option:`sites[*].properties.building_archetype.emissivity_wall_external <archetypeproperties.emissivity_wall_external>`, :input:option:`sites[*].properties.building_archetype.reflectivity_roof_external <archetypeproperties.reflectivity_roof_external>`, :input:option:`sites[*].properties.building_archetype.reflectivity_wall_external <archetypeproperties.reflectivity_wall_external>`, :input:option:`sites[*].properties.vertical_layers.roofs.*.alb <rooflayer.alb>`, :input:option:`sites[*].properties.vertical_layers.roofs.*.emis <rooflayer.emis>`, :input:option:`sites[*].properties.vertical_layers.walls.*.alb <walllayer.alb>`, :input:option:`sites[*].properties.vertical_layers.walls.*.emis <walllayer.emis>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics <model.physics>` (5 settings), :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>` (5 settings), :input:option:`sites[*].properties.vertical_layers.roofs.*.alb <rooflayer.alb>`, :input:option:`sites[*].properties.vertical_layers.roofs.*.emis <rooflayer.emis>`, :input:option:`sites[*].properties.vertical_layers.walls.*.alb <walllayer.alb>`, :input:option:`sites[*].properties.vertical_layers.walls.*.emis <walllayer.emis>`
 
 .. _validation-rule-building-tree-heights-agree:
 
@@ -582,7 +587,7 @@ not stopped.
 
 - A null or ``-999`` entry in ``vertical_layers.height`` or
   ``building_frac``, arrays of mismatched length, or ``building_frac[0]``
-  not above 0 leave the building profile uncompared. A null, ``-999`` or
+  not above 0 leave the building profile uncompared. A missing, ``-999`` or
   non-positive ``archetype_height``, ``bldgh`` or tree height leaves that
   comparison out.
 - The tree comparison is left out when no layer holds vegetation:
@@ -595,8 +600,8 @@ not stopped.
   whole rule waits for that site until the value is corrected. An error
   that depends on other fields or on the scheme (such as arrays of
   mismatched length) does not hold the rule back.
-- An omitted ``vertical_layers`` array or ``archetype_height`` is compared
-  at its schema default, and the message says so.
+- An omitted ``vertical_layers`` array is compared at its schema default, and
+  the message says so.
 
 .. container:: rulebook-refs
 

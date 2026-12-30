@@ -305,7 +305,7 @@ def validate_heights_agree(context):
     -----
     - A null or ``-999`` entry in ``vertical_layers.height`` or
       ``building_frac``, arrays of mismatched length, or ``building_frac[0]``
-      not above 0 leave the building profile uncompared. A null, ``-999`` or
+      not above 0 leave the building profile uncompared. A missing, ``-999`` or
       non-positive ``archetype_height``, ``bldgh`` or tree height leaves that
       comparison out.
     - The tree comparison is left out when no layer holds vegetation:
@@ -318,8 +318,8 @@ def validate_heights_agree(context):
       whole rule waits for that site until the value is corrected. An error
       that depends on other fields or on the scheme (such as arrays of
       mismatched length) does not hold the rule back.
-    - An omitted ``vertical_layers`` array or ``archetype_height`` is compared
-      at its schema default, and the message says so.
+    - An omitted ``vertical_layers`` array is compared at its schema default, and
+      the message says so.
     """
     view = context.view
     layers, stebbs, sp = _reads_layers(view), _stebbs(view), _spartacus(view)

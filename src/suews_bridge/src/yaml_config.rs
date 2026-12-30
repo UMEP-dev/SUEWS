@@ -52,7 +52,8 @@
 //!   (`apply_stebbs_overrides`, `apply_building_archetype_overrides`): each
 //!   YAML key goes through `normalise_field_name` and `set_mapped_value`
 //!   onto the Rust field names. A new field needs no code here, but a key
-//!   that matches no field is **silently ignored**.
+//!   that matches no field is **silently ignored**. A field without a default
+//!   in the data model also goes into `require_stebbs_inputs`.
 //!
 //! Adding a parameter end to end: `dev-ref/RUST_BRIDGE_ADD_PARAMETER.md`.
 
@@ -65,8 +66,8 @@ use crate::field_renames::{normalize_field_names, FIELD_RENAMES};
 use crate::option_codes::{
     emissions_biogenic, emissions_has_co2, emissions_is_packed, emissions_qf_basis,
     emissions_qf_detailed, is_dyohm, BioCo2, EhcSurfaceCoupling, EvapMethod, FaiMethod, LaiMethod,
-    MomentumRoughnessMethod, QfHeat, RslMethod, SnowUse, StebbsMethod, StorageHeatMethod,
-    WaterUseMethod, EMISSIONS_OBSERVED, EMISSIONS_STEBBS,
+    MomentumRoughnessMethod, QfHeat, RcMethod, RslMethod, SetpointMethod, SnowUse, StebbsMethod,
+    StorageHeatMethod, WaterUseMethod, EMISSIONS_OBSERVED, EMISSIONS_STEBBS,
 };
 use crate::run_period::{parse_run_period, RunPeriod};
 use crate::sim::SiteScalars;
@@ -316,8 +317,8 @@ fn given_value(value: &Value) -> Option<&Value> {
 /// `ArchetypeProperties` names reordered at dev12, e.g. `depth_ground` ->
 /// `GroundDepth`), this shows the `FIELD_RENAMES` name, which is a superseded
 /// spelling (`ground_depth`). The Rust tables do not record which of the
-/// names is current, so the read sites for those blocks, when they move to
-/// the required readers (#1991), must name such keys themselves.
+/// names is current, so the read sites for those blocks name such keys
+/// themselves (`BuildingInput`).
 fn yaml_path_display(at: &str, path: &[&str]) -> String {
     let keys = path.iter().map(|key| {
         let mut current = FIELD_RENAMES
@@ -4487,6 +4488,256 @@ fn apply_ehc_overrides(
     Ok(())
 }
 
+/// The name in the YAML file of a STEBBS or building value, and the key it has
+/// after `normalize_field_names` and `normalise_field_name`. Error messages
+/// need the first: `yaml_path_display` does not know it for these blocks.
+type BuildingInput = (&'static str, &'static str);
+
+/// Values of `properties.building_archetype` that every run with STEBBS reads.
+const ARCHETYPE_INPUTS: &[BuildingInput] = &[
+    ("occupants", "occupants"),
+    ("archetype_height", "stebbs_height"),
+    ("area_footprint", "footprint_area"),
+    ("area_wall_external", "wall_external_area"),
+    ("ratio_internal_mass_volume", "ratio_internal_volume"),
+    ("area_internal_mass", "internal_mass_area"),
+    ("ratio_window_to_wall", "wwr"),
+    ("density_internal_mass", "internal_mass_density"),
+    ("specific_heat_capacity_internal_mass", "internal_mass_cp"),
+    ("emissivity_roof_external", "roof_external_emissivity"),
+    ("absorptivity_roof_external", "roof_absorbtivity"),
+    ("max_power_heating_system_air", "max_heating_power"),
+    ("volume_hot_water_tank", "water_tank_water_volume"),
+    (
+        "max_power_heating_system_water",
+        "maximum_hot_water_heating_power",
+    ),
+    ("thickness_roof", "roof_thickness"),
+    ("conductivity_roof", "roof_effective_conductivity"),
+    ("density_roof", "roof_density"),
+    ("specific_heat_capacity_roof", "roof_cp"),
+    ("thickness_ground_floor", "floor_thickness"),
+    (
+        "conductivity_ground_floor",
+        "ground_floor_effective_conductivity",
+    ),
+    ("density_ground_floor", "ground_floor_density"),
+    ("specific_heat_capacity_ground_floor", "ground_floor_cp"),
+];
+
+/// Read where the building has walls: `ratio_window_to_wall` is below 1.
+const ARCHETYPE_WALL_INPUTS: &[BuildingInput] = &[
+    ("conductivity_wall", "wall_effective_conductivity"),
+    ("emissivity_wall_external", "wall_external_emissivity"),
+    ("absorptivity_wall_external", "wall_absorbtivity"),
+];
+
+/// Read where the building has walls, and by `calculate_x1` when the split of
+/// the heat capacity is worked out.
+const ARCHETYPE_WALL_BULK_INPUTS: &[BuildingInput] = &[
+    ("thickness_wall", "wall_thickness"),
+    ("density_wall", "wall_density"),
+    ("specific_heat_capacity_wall", "wall_cp"),
+];
+
+/// Read where the building has windows: `ratio_window_to_wall` is above 0.
+const ARCHETYPE_WINDOW_INPUTS: &[BuildingInput] = &[
+    ("emissivity_window_external", "window_external_emissivity"),
+    ("absorptivity_window_external", "window_absorbtivity"),
+    ("transmissivity_window_external", "window_transmissivity"),
+    ("thickness_window", "window_thickness"),
+    ("conductivity_window", "window_effective_conductivity"),
+    ("density_window", "window_density"),
+    ("specific_heat_capacity_window", "window_cp"),
+];
+
+/// Read by `calculate_x1` when the split of the heat capacity is worked out.
+const ARCHETYPE_OUTER_LAYER_INPUTS: &[BuildingInput] = &[
+    ("thickness_wall_outer", "wallext_thickness"),
+    ("conductivity_wall_outer", "wallext_effective_conductivity"),
+    ("density_wall_outer", "wallext_density"),
+    ("specific_heat_capacity_wall_outer", "wallext_cp"),
+    ("thickness_roof_outer", "roofext_thickness"),
+    ("conductivity_roof_outer", "roofext_effective_conductivity"),
+    ("density_roof_outer", "roofext_density"),
+    ("specific_heat_capacity_roof_outer", "roofext_cp"),
+];
+
+/// Values of `properties.stebbs` that every run with STEBBS reads.
+const STEBBS_INPUTS: &[BuildingInput] = &[
+    ("thermal_conductivity_ground", "externalgroundconductivity"),
+    ("max_power_cooling_system_air", "max_cooling_power"),
+    ("rate_ventilation", "ventilation_rate"),
+    ("thickness_hot_water_tank_wall", "watertankwallthickness"),
+    ("surface_area_hot_water_tank", "water_tank_surface_area"),
+    (
+        "setpoint_temperature_heating_water",
+        "hot_water_heating_setpoint_temperature",
+    ),
+    (
+        "emissivity_hot_water_tank_wall",
+        "hotwatertankwallemissivity",
+    ),
+    ("thickness_hot_water_vessel_wall", "dhwvesselwallthickness"),
+    ("volume_hot_water", "dhwwatervolume"),
+    ("surface_area_hot_water", "dhwsurface_area"),
+    ("rate_flow_hot_water", "hot_water_flow_rate"),
+    (
+        "specific_heat_capacity_hot_water_tank_wall",
+        "hotwatertankspecificheatcapacity",
+    ),
+    (
+        "specific_heat_capacity_hot_water_vessel_wall",
+        "dhwvesselspecificheatcapacity",
+    ),
+    ("density_hot_water_tank_wall", "hotwatertankwalldensity"),
+    ("density_hot_water_vessel_wall", "dhwvesseldensity"),
+    (
+        "conductivity_hot_water_tank_wall",
+        "hotwatertankwallconductivity",
+    ),
+    (
+        "conductivity_hot_water_vessel_wall",
+        "dhwvesselwallconductivity",
+    ),
+    (
+        "emissivity_hot_water_vessel_wall",
+        "dhwvesselwallemissivity",
+    ),
+    ("power_density_lighting", "lighting_power_density"),
+];
+
+/// The number of one building value, which must be given and finite.
+fn require_building_input(
+    block: Option<&Value>,
+    at: &str,
+    (name, key): BuildingInput,
+) -> Result<f64, String> {
+    let compact = key.replace('_', "");
+    let entry = block.and_then(Value::as_mapping).and_then(|map| {
+        map.iter()
+            .find(|(given, _)| {
+                given
+                    .as_str()
+                    .is_some_and(|raw| normalise_field_name(raw).replace('_', "") == compact)
+            })
+            .and_then(|(_, value)| given_value(value))
+    });
+    match entry {
+        None => Err(format!(
+            "`{at}.{name}` is missing; the bridge does not fill in a value, give it in the YAML"
+        )),
+        Some(Value::Number(n)) => match n.as_f64() {
+            Some(v) if v.is_finite() => Ok(v),
+            _ => Err(format!(
+                "`{at}.{name}` is non-finite; it must be a finite number"
+            )),
+        },
+        Some(other) => Err(format!(
+            "`{at}.{name}` is {}; it must be a number",
+            yaml_kind(other)
+        )),
+    }
+}
+
+/// Refuse a site that lacks a building value which this run with STEBBS reads.
+///
+/// The conditions are those of `required_when` in the data model
+/// (`ArchetypeProperties` and `StebbsProperties`):
+///
+/// - wall values only with walls, window values only with windows
+///   (`wall_surface_active` and `window_surface_active` in `gen_building`);
+/// - the outer layers, with the bulk of the wall, for
+///   `capacitance: parameterise`;
+/// - a fixed setpoint and an efficiency only for a system with power:
+///   `heating` and `cooling` give 0 without it. `setpoint: scheduled` takes the
+///   profiles;
+/// - the shading values by the mode of `internal_shading`.
+fn require_stebbs_inputs(site_root: &Value, config: &SuewsConfig) -> Result<(), String> {
+    let site_at = site_yaml_at(site_root);
+    let archetype_at = format!("{site_at}.properties.building_archetype");
+    let stebbs_at = format!("{site_at}.properties.stebbs");
+    let archetype_block = get_path(site_root, &["properties", "building_archetype"]);
+    let stebbs_block = get_path(site_root, &["properties", "stebbs"]);
+    let archetype = |name, key| require_building_input(archetype_block, &archetype_at, (name, key));
+    let stebbs = |name, key| require_building_input(stebbs_block, &stebbs_at, (name, key));
+
+    for &(name, key) in ARCHETYPE_INPUTS {
+        archetype(name, key)?;
+    }
+    for &(name, key) in STEBBS_INPUTS {
+        stebbs(name, key)?;
+    }
+
+    let window_ratio = archetype("ratio_window_to_wall", "wwr")?;
+    let parameterised = config.rc_method == RcMethod::Parameterise.as_i32();
+    for (inputs, read) in [
+        (ARCHETYPE_WALL_INPUTS, window_ratio < 1.0),
+        (
+            ARCHETYPE_WALL_BULK_INPUTS,
+            window_ratio < 1.0 || parameterised,
+        ),
+        (ARCHETYPE_WINDOW_INPUTS, window_ratio > 0.0),
+        (ARCHETYPE_OUTER_LAYER_INPUTS, parameterised),
+    ] {
+        if read {
+            for &(name, key) in inputs {
+                archetype(name, key)?;
+            }
+        }
+    }
+
+    let fixed_setpoint = config.setpoint_method != SetpointMethod::Scheduled.as_i32();
+    if archetype("max_power_heating_system_air", "max_heating_power")? > 0.0 {
+        stebbs("efficiency_heating_system_air", "heating_system_efficiency")?;
+        if fixed_setpoint {
+            archetype(
+                "setpoint_temperature_heating_air",
+                "heating_setpoint_temperature",
+            )?;
+        }
+    }
+    if stebbs("max_power_cooling_system_air", "max_cooling_power")? > 0.0 {
+        stebbs("efficiency_cooling_system_air", "cooling_system_cop")?;
+        if fixed_setpoint {
+            archetype(
+                "setpoint_temperature_cooling_air",
+                "cooling_setpoint_temperature",
+            )?;
+        }
+    }
+    if archetype(
+        "max_power_heating_system_water",
+        "maximum_hot_water_heating_power",
+    )? > 0.0
+    {
+        stebbs(
+            "efficiency_heating_system_water",
+            "hot_water_heating_efficiency",
+        )?;
+    }
+
+    // A mode that is left out is 0: no shading.
+    let shading = stebbs_block
+        .and_then(|block| read_normalized_numeric_from_mapping(block, "internal_shading"))
+        .unwrap_or(0.0);
+    if shading > 0.0 {
+        stebbs("reduction_factor_shading", "reduction_factor_shading")?;
+    }
+    if shading == 2.0 {
+        stebbs(
+            "temperature_threshold_shading",
+            "temperature_threshold_shading",
+        )?;
+        stebbs("radiation_threshold_shading", "radiation_threshold_shading")?;
+    }
+    Ok(())
+}
+
+/// Efficiency given to the kernel for a system without power that leaves its own
+/// out. The kernel divides by it, and what it divides is 0.
+const UNUSED_SYSTEM_EFFICIENCY: f64 = 1.0;
+
 /// Apply `properties.building_archetype` parameter and 10-minute profile
 /// overrides to `site.building_archtype` when STEBBS is active
 /// (`STEBBSmethod != 0`).
@@ -4589,6 +4840,13 @@ fn apply_stebbs_overrides(
     };
 
     let mut mapped = stebbs_prm_to_map(&site.stebbs);
+    for system in [
+        "heating_system_efficiency",
+        "cooling_system_cop",
+        "hot_water_heating_efficiency",
+    ] {
+        set_mapped_value(&mut mapped, system, UNUSED_SYSTEM_EFFICIENCY);
+    }
     let mut archetype_mapped = building_archetype_prm_to_map(&site.building_archtype);
 
     for (field_key, field_value) in stebbs_map {
@@ -4705,6 +4963,9 @@ fn apply_site_overrides(
         config.emissions_method,
         storage_heat_method,
     )?;
+    if stebbs_active {
+        require_stebbs_inputs(site_root, config)?;
+    }
     apply_building_archetype_overrides(site, site_root, stebbs_active)?;
     apply_stebbs_overrides(site, site_root, stebbs_active)?;
     apply_ehc_overrides(
@@ -6537,6 +6798,175 @@ mod tests {
                 < 1.0e-12
         );
         assert!((run_cfg.state.stebbs_state.mains_water_temperature - 10.0).abs() < 1.0e-12);
+    }
+
+    /// The STEBBS fixture with every choice on that makes the model read more, and
+    /// these building values changed (`None` leaves one out).
+    fn stebbs_with(edits: &[(&str, &str, Option<&str>)]) -> Value {
+        let mut root: Value = serde_yaml::from_str(stebbs_fixture_yaml()).unwrap();
+        let site = first_site_mut(&mut root).unwrap();
+        let shading = [
+            ("stebbs", "internal_shading", Some("2")),
+            ("stebbs", "reduction_factor_shading", Some("0.4")),
+            ("stebbs", "temperature_threshold_shading", Some("24.0")),
+            ("stebbs", "radiation_threshold_shading", Some("200.0")),
+        ];
+        for (block, name, written) in shading.iter().chain(edits) {
+            let Some(Value::Mapping(map)) = get_path_mut(site, &["properties", block]) else {
+                panic!("fixture should define {block}");
+            };
+            map.remove(Value::String((*name).into()));
+            if let Some(text) = written {
+                map.insert(
+                    Value::String((*name).into()),
+                    serde_yaml::from_str(text).unwrap(),
+                );
+            }
+        }
+        root
+    }
+
+    fn set_stebbs_option(root: &mut Value, option: &str, written: &str) {
+        let Some(Value::Mapping(map)) = get_path_mut(root, &["model", "physics", "stebbs"]) else {
+            panic!("fixture should define the STEBBS options");
+        };
+        map.insert(
+            Value::String(option.into()),
+            serde_yaml::from_str(written).unwrap(),
+        );
+    }
+
+    /// Every building value without a default, by block.
+    fn building_inputs() -> Vec<(&'static str, &'static str)> {
+        let archetype = [
+            ARCHETYPE_INPUTS,
+            ARCHETYPE_WALL_INPUTS,
+            ARCHETYPE_WALL_BULK_INPUTS,
+            ARCHETYPE_WINDOW_INPUTS,
+            ARCHETYPE_OUTER_LAYER_INPUTS,
+        ]
+        .concat();
+        let mut inputs: Vec<_> = archetype
+            .iter()
+            .map(|(name, _)| ("building_archetype", *name))
+            .collect();
+        inputs.push(("building_archetype", "setpoint_temperature_heating_air"));
+        inputs.push(("building_archetype", "setpoint_temperature_cooling_air"));
+        inputs.extend(STEBBS_INPUTS.iter().map(|(name, _)| ("stebbs", *name)));
+        for name in [
+            "efficiency_heating_system_air",
+            "efficiency_cooling_system_air",
+            "efficiency_heating_system_water",
+            "reduction_factor_shading",
+            "temperature_threshold_shading",
+            "radiation_threshold_shading",
+        ] {
+            inputs.push(("stebbs", name));
+        }
+        inputs
+    }
+
+    #[test]
+    fn building_values_are_needed_where_stebbs_reads_them() {
+        read_run_config(&mut stebbs_with(&[])).expect("the fixture gives every value");
+        let inputs = building_inputs();
+        assert_eq!(inputs.len(), 70);
+        for &(block, name) in &inputs {
+            for written in [None, Some("null"), Some("{value: null}")] {
+                let err = read_run_config(&mut stebbs_with(&[(block, name, written)]))
+                    .expect_err(&format!("{block}.{name} must be asked for"));
+                assert!(
+                    err.contains(&format!("properties.{block}.{name}`")),
+                    "{block}.{name}: {err}"
+                );
+            }
+        }
+
+        // Without STEBBS the model reads none of them.
+        let all: Vec<_> = inputs.iter().map(|&(b, n)| (b, n, None)).collect();
+        let mut root = stebbs_with(&all);
+        set_stebbs_option(&mut root, "enabled", "{value: false}");
+        read_run_config(&mut root).expect("no building value is needed without STEBBS");
+    }
+
+    #[test]
+    fn building_values_that_stebbs_does_not_read_may_be_left_out() {
+        let without = |tables: &[&[BuildingInput]], ratio| {
+            let mut edits = vec![("building_archetype", "ratio_window_to_wall", Some(ratio))];
+            for (name, _) in tables.concat() {
+                edits.push(("building_archetype", name, None));
+            }
+            stebbs_with(&edits)
+        };
+        let mut no_windows = without(&[ARCHETYPE_WINDOW_INPUTS], "0.0");
+        read_run_config(&mut no_windows).expect("a building without windows");
+
+        let mut no_walls = without(
+            &[
+                ARCHETYPE_WALL_INPUTS,
+                ARCHETYPE_WALL_BULK_INPUTS,
+                ARCHETYPE_OUTER_LAYER_INPUTS,
+            ],
+            "1.0",
+        );
+        set_stebbs_option(&mut no_walls, "capacitance", "default");
+        read_run_config(&mut no_walls).expect("a building without walls");
+
+        // A system without power has no setpoint and no efficiency.
+        let mut no_power = stebbs_with(&[
+            (
+                "building_archetype",
+                "max_power_heating_system_air",
+                Some("0.0"),
+            ),
+            (
+                "building_archetype",
+                "max_power_heating_system_water",
+                Some("0.0"),
+            ),
+            ("stebbs", "max_power_cooling_system_air", Some("0.0")),
+            (
+                "building_archetype",
+                "setpoint_temperature_heating_air",
+                None,
+            ),
+            (
+                "building_archetype",
+                "setpoint_temperature_cooling_air",
+                None,
+            ),
+            ("stebbs", "efficiency_heating_system_air", None),
+            ("stebbs", "efficiency_cooling_system_air", None),
+            ("stebbs", "efficiency_heating_system_water", None),
+        ]);
+        let site = read_run_config(&mut no_power)
+            .expect("a building without systems")
+            .site;
+        // The kernel divides by the efficiencies all the same.
+        assert_eq!(
+            site.stebbs.heating_system_efficiency,
+            UNUSED_SYSTEM_EFFICIENCY
+        );
+        assert_eq!(site.stebbs.cooling_system_cop, UNUSED_SYSTEM_EFFICIENCY);
+        assert_eq!(
+            site.stebbs.hot_water_heating_efficiency,
+            UNUSED_SYSTEM_EFFICIENCY
+        );
+
+        let mut scheduled = stebbs_with(&[
+            (
+                "building_archetype",
+                "setpoint_temperature_heating_air",
+                None,
+            ),
+            (
+                "building_archetype",
+                "setpoint_temperature_cooling_air",
+                None,
+            ),
+        ]);
+        set_stebbs_option(&mut scheduled, "setpoint", "scheduled");
+        read_run_config(&mut scheduled).expect("profiles give the setpoints");
     }
 
     #[test]

@@ -147,9 +147,9 @@ def test_dev3_stebbs_controls_upgrade_preserves_content(
     config = SUEWSConfig.from_yaml(str(output))
     expected = controls if explicit_controls else {
         "internal_shading": 0,
-        "reduction_factor_shading": 1.0,
-        "temperature_threshold_shading": 0.0,
-        "radiation_threshold_shading": 0.0,
+        "reduction_factor_shading": None,
+        "temperature_threshold_shading": None,
+        "radiation_threshold_shading": None,
         "destination_waste_heat": 0,
         "fraction_convective_heating": 1.0,
     }

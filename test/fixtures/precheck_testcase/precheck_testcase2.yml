@@ -270,6 +270,18 @@ sites:
         value: 1000.8
       Wallx1:
         value: 0.5
+      thickness_roof:
+        value: 20.0
+      conductivity_roof:
+        value: 60.0
+      density_roof:
+        value: 1600.0
+      specific_heat_capacity_roof:
+        value: 850.0
+      emissivity_roof_external:
+        value: 0.9
+      absorptivity_roof_external:
+        value: 0.8
       emissivity_wall_external:
         value: 0.9
       emissivity_wall_internal:

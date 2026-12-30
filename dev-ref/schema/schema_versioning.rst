@@ -32,7 +32,7 @@ the structure and format of the configuration file:
   compatibility matrix.
 
 Schema version is distinct from the SUEWS model version. A line such as
-``schema_version: "2026.6.dev36"`` describes the shape of the configuration
+``schema_version: "2026.6.dev37"`` describes the shape of the configuration
 file, while the SUEWS version you installed (for example
 ``2026.4.3``) describes the model code. One schema may validate many
 model releases.
@@ -45,7 +45,7 @@ Add the ``schema_version`` field to the top level of your configuration:
 .. code-block:: yaml
 
    name: my_urban_config
-   schema_version: "2026.6.dev36"
+   schema_version: "2026.6.dev37"
    description: Urban climate simulation for central London
    model:
      # ... model configuration ...
@@ -169,7 +169,25 @@ the schema that shipped with it in the model-version registry,
 ``src/supy/_model_registry/registry.yaml`` (queryable with
 ``supy.schema_for``; see :ref:`benchmark_drift`).
 
-**Schema 2026.6.dev36** (current development version)
+**Schema 2026.6.dev37** (current development version)
+
+   The values that describe a building for STEBBS have no default any more: 45 of
+   ``building_archetype`` (geometry, materials, radiative properties, heating
+   power and setpoints) and 25 of ``stebbs`` (ventilation, lighting, cooling,
+   shading, efficiencies and hot water). Before, a file that left one out ran
+   with a fixed number, such as a building height of 10 m or a roof 20 m thick,
+   and did not say so. A run with STEBBS on needs those that its options read:
+   the window values only with windows, the wall values only with walls, the
+   outer layers only with ``capacitance: parameterise``, a setpoint or an
+   efficiency only for a system with power, and the shading values by
+   ``internal_shading``. ``area_footprint`` and ``area_wall_external`` are needed
+   also without STEBBS where EHC storage heat takes the walls and the roof from
+   ``envelope``. Where one is missing, validation, loading and a run stop and
+   name it. No field changes. The ``2026.6.dev36 -> 2026.6.dev37`` migration
+   changes no value and fills in none. Values that came after an old release,
+   such as ``power_density_lighting``, have to be added too where STEBBS is on.
+
+**Schema 2026.6.dev36**
 
    The values that describe the vegetation have no default any more: ``alb_min``,
    ``alb_max``, ``max_conductance``, ``lai.lai_min``, ``lai.gdd_base`` and

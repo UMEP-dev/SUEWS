@@ -5,6 +5,7 @@ import unittest
 from copy import deepcopy
 from textwrap import indent
 
+from edited_sample import sample_with
 import pytest
 import yaml
 from supy._env import trv_supy_module
@@ -1010,6 +1011,7 @@ class TestPhaseCPydanticValidation(TestProcessorFixtures):
 
     def test_pydantic_validation_success(self):
         """Test successful Pydantic validation with complete configuration."""
+        sample = sample_with({})["sites"][0]["properties"]
         physics_options = {
             "net_radiation",
             "emissions",
@@ -1072,6 +1074,8 @@ class TestPhaseCPydanticValidation(TestProcessorFixtures):
                             "paved": {"sfr": {"value": 0.5}},
                             "bldgs": {"sfr": {"value": 0.5}},
                         },
+                        "building_archetype": sample["building_archetype"],
+                        "stebbs": sample["stebbs"],
                     },
                 }
             ],

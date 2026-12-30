@@ -161,6 +161,7 @@ py.install_sources(
             'data_model/configuration/frozen_schema.py',
             'data_model/rules/__init__.py',
             'data_model/rules/forcing_height.yml',
+            'data_model/rules/land_cover.yml',
             'data_model/rules/roughness.yml',
             'data_model/schema/__init__.py',
             'data_model/schema/version.py',

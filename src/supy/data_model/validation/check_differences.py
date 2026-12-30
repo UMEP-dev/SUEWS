@@ -8,7 +8,7 @@ stands beside is counted, not compared.
 
 from __future__ import annotations
 
-from collections.abc import Container, Iterator, Mapping, Sequence
+from collections.abc import Collection, Container, Iterator, Mapping, Sequence
 from pathlib import Path
 import re
 from typing import Any, NamedTuple
@@ -39,6 +39,16 @@ STANDS_BESIDE: Mapping[str, tuple[str, str]] = {
         r"minimum \(\S+ max",
     ),
     "forcing_height_high_for_mean_building": ("forcing_height", r"maximum \(\S+ mean"),
+    "land_cover_sum": (
+        "land_cover",
+        r"^(Surface fractions sum to|All surface fractions are zero)",
+    ),
+    "hf08_needs_canopy": ("forced_rsl_canopy", ""),
+    "vg00_suits_buildings": ("heat_roughness_without_buildings", ""),
+    "spartacus_needs_facet_storage_heat": (
+        "option_dependencies",
+        "not supported with SPARTACUS",
+    ),
 }
 
 _SAYS = {"ERROR": "cannot run", "WARNING": "doubt"}
@@ -120,12 +130,19 @@ def compare(
     """
     report = check_config(document)
     held_back = {(h.rule, _site(path)) for h in report.not_checked for path in h.needs}
-    present = {(r, f["site_index"]): f for f in findings for r in _rules_beside(f)}
     new = {(f.rule, _site(*f.paths)): f for f in report.findings if f.rule}
+    present = {
+        (rule, site): finding
+        for finding in findings
+        for rule in _rules_beside(finding)
+        for site in _sites_of(finding, rule, new)
+    }
 
     found = []
     for rule, site in {**new, **present}:
-        if {(rule, site), (rule, None)} & held_back:
+        if {(rule, site), (rule, None)} & held_back or (
+            site is None and any(rule == waiting for waiting, _ in held_back)
+        ):
             continue
         old, now = present.get((rule, site)), new.get((rule, site))
         if not old and STANDS_BESIDE[rule][0] not in judged:
@@ -138,7 +155,7 @@ def compare(
             continue  # Another rule about the same words has the say here.
         found.append(
             Difference(
-                f"sites[{site}] {rule}",
+                rule if site is None else f"sites[{site}] {rule}",
                 _SAYS[old["severity"]] if old else "nothing",
                 now.gives if now else "nothing",
                 now.message if now else old["message"],
@@ -167,6 +184,19 @@ def _rules_beside(finding: Mapping[str, Any]) -> Iterator[str]:
     for rule, (beside, words) in STANDS_BESIDE.items():
         if beside in told_by and re.search(words, message):
             yield rule
+
+
+def _sites_of(
+    finding: Mapping[str, Any], rule: str, new: Collection[tuple[str, int | None]]
+) -> list[int | None]:
+    """Return the sites that a present *finding* is compared at.
+
+    The present check gives no site where it says something about a method, once for
+    all sites. It is then compared at every site where *rule* found the same.
+    """
+    if finding["site_index"] is not None:
+        return [finding["site_index"]]
+    return [site for name, site in new if name == rule] or [None]
 
 
 def _is_on(finding: Mapping[str, Any], paths: Sequence[str]) -> bool:

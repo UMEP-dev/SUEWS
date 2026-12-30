@@ -25,6 +25,11 @@ Z = f"{SITE}.z"
 METHOD = "model.physics.roughness_length_momentum"
 SUBLAYER = "model.physics.roughness_sublayer"
 STOPS = "cannot run"
+SPARTACUS = {"model.physics.net_radiation": {"spartacus": {"ldown": "air"}}}
+ONLY_ABOUT = (
+    "These checks are only about z, land_cover.bldgs.sfr, storage_heat, z0m_in, "
+    "zdm_in. Other values may still be missing or wrong."
+)
 
 
 def _check(edits: dict[str, Any]) -> Report:
@@ -49,11 +54,7 @@ def test_the_sample_has_no_problem():
         (),
         (),
     )
-    assert str(report) == (
-        "No problem found.\n\n"
-        "These checks are only about z, z0m_in, zdm_in. "
-        "Other values may still be missing or wrong."
-    )
+    assert str(report) == ("No problem found.\n\n" + ONLY_ABOUT)
 
 
 def test_an_unusual_value_is_a_doubt():
@@ -181,6 +182,7 @@ def test_a_number_outside_its_limits_leaves_open_what_depends_on_it():
         "forcing_height_low_for_mean_building",
         "forcing_height_low_for_tallest_building",
         "forcing_height_high_for_mean_building",
+        "land_cover_sum",
     }
 
 
@@ -191,6 +193,12 @@ def test_a_method_that_is_no_choice_lists_the_choices():
     assert found.message.startswith("roughness_length_momentum (guessed) cannot be")
     assert "one of: fixed, " in found.message
     assert "macdonald" in found.message
+
+
+def test_a_method_that_the_model_no_longer_has_is_not_offered():
+    report = _check(SPARTACUS | {"model.physics.storage_heat": "wrong"})
+    (found,) = (f for f in report.findings if f.rule is None)
+    assert "one of: observed, ohm, ehc, dyohm, stebbs" in found.message
 
 
 @pytest.mark.parametrize("path", [METHOD, SUBLAYER, "model.physics.net_radiation"])
@@ -212,6 +220,7 @@ def test_without_the_options_each_that_a_rule_reads_is_missing(edits):
         (METHOD,),
         (SUBLAYER,),
         ("model.physics.net_radiation",),
+        ("model.physics.roughness_length_heat",),
     }
     assert report.outcome == STOPS
 
@@ -293,6 +302,51 @@ def test_what_the_run_does_not_use_is_not_judged(edits):
     assert _check(edits).outcome == "no problem found"
 
 
+# --- rules that apply to some sites only -----------------------------------------
+
+
+def test_a_rule_is_judged_where_it_applies():
+    assert _rules(_check(SPARTACUS)) >= {"spartacus_needs_facet_storage_heat"}
+    bare = {f"{COVER}.bldgs.sfr": 0.0, f"{COVER}.paved.sfr": 0.81}
+    assert _check(SPARTACUS | bare).outcome == "no problem found"
+
+
+def test_a_finding_on_a_method_shows_it_and_where_the_rule_applies():
+    report = _check(SPARTACUS)
+    (found,) = (found for found in report.findings if found.gives == STOPS)
+    assert "which ohm does not" in found.message
+    assert found.paths == (
+        "model.physics.storage_heat",
+        "model.physics.net_radiation",
+        f"{COVER}.bldgs.sfr",
+    )
+
+
+@pytest.mark.parametrize(
+    ("edits", "needs"),
+    [
+        # It may not apply: the storage heat is not asked for yet.
+        (
+            {f"{COVER}.bldgs.sfr": None, "model.physics.storage_heat": ...},
+            f"{COVER}.bldgs.sfr",
+        ),
+        ({"model.physics.storage_heat": ...}, "model.physics.storage_heat"),
+    ],
+)
+def test_a_rule_waits_first_for_what_says_whether_it_applies(edits, needs):
+    report = _check(SPARTACUS | edits)
+    assert _held_back(report)["spartacus_needs_facet_storage_heat"] == (needs,)
+    faults = {path for f in report.findings if f.rule is None for path in f.paths}
+    assert faults == {needs}
+
+
+def test_one_part_that_does_not_hold_is_enough():
+    # Without SPARTACUS the storage heat and the buildings do not matter to the rule.
+    report = _check({f"{COVER}.bldgs.sfr": None, "model.physics.storage_heat": ...})
+    assert "spartacus_needs_facet_storage_heat" not in _held_back(report)
+    assert "model.physics.storage_heat" not in str(report.findings)
+
+
 # --- never in order while something was held back --------------------------------
 
 _BEHIND_THE_RULES = (
@@ -302,8 +356,13 @@ _BEHIND_THE_RULES = (
     METHOD,
     SUBLAYER,
     "model.physics.net_radiation",
+    "model.physics.roughness_length_heat",
+    "model.physics.storage_heat",
     "model.physics.frontal_area_index",
-    *(f"{COVER}.{name}.sfr" for name in ("paved", "bldgs", "evetr", "dectr", "water")),
+    *(
+        f"{COVER}.{name}.sfr"
+        for name in ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water")
+    ),
     f"{COVER}.bldgs.bldgh",
     f"{COVER}.bldgs.faibldg",
     f"{COVER}.evetr.height_evergreen_tree",
@@ -356,7 +415,5 @@ def test_the_text_says_what_to_correct_and_what_was_not_checked():
         f"     In the file: {Z}, {COVER}.bldgs.bldgh, {COVER}.bldgs.sfr\n"
         "\n"
         "2 more checks can be made once this is corrected.\n"
-        "\n"
-        "These checks are only about z, z0m_in, zdm_in. "
-        "Other values may still be missing or wrong."
+        "\n" + ONLY_ABOUT
     )

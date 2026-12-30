@@ -1,10 +1,11 @@
 """Judge the rules on a configuration and report whether it can run.
 
 :func:`check_config` gives one of three outcomes: ``cannot run``, ``runs with doubts``
-or ``no problem found``. Each rule is judged by itself at each site where the run uses
-all its values. A rule that fails holds back no other. A value that is missing or
-cannot be used is a finding, and holds back the rules that need it and no others. An
-option that a file has to state is missing where it is left out, whatever its default.
+or ``no problem found``. Each rule is judged by itself at each site where it applies and
+the run uses all its values. A rule that fails holds back no other. A value that is
+missing or cannot be used is a finding, and holds back the rules that need it and no
+others. An option that a file has to state is missing where it is left out, whatever
+its default.
 
 Only the values that a rule needs are looked at, also those that a calculated value is
 made from. Holding every field against its own limits comes later. Public validation
@@ -21,7 +22,13 @@ from typing import TYPE_CHECKING, Any, Literal
 from yaml import YAMLError
 
 from ..core.physics_families import public_model_physics_key
-from ..core.physics_written import WRITTEN_FORMS, as_yaml, option_text
+from ..core.physics_written import (
+    WRITTEN_FORMS,
+    as_yaml,
+    option_name,
+    option_text,
+    readable_forms,
+)
 from .normalise import normalise_config
 from .read_conditions import pattern_of
 from .rule_binding import compile_rules
@@ -139,7 +146,8 @@ def _wanted(values: RunValues, path: str) -> str:
     kind, _ = field_kind(values.graph, pattern)
     if kind == "enum":
         option = path.removeprefix(_PHYSICS)
-        choices = [option_text(option, code) for code in WRITTEN_FORMS.get(option, ())]
+        codes = readable_forms(option) if option in WRITTEN_FORMS else ()
+        choices = [option_text(option, code) for code in codes]
         return f"one of: {', '.join(choices)}" if choices else "one of its choices"
     if kind == "bool":
         return "true or false"
@@ -199,32 +207,55 @@ def _checked(rules: Iterable[BoundRule]) -> tuple[str, ...]:
     return tuple(dict.fromkeys(name for name, address in reads if "@" not in address))
 
 
+def _named(address: str, value: Any) -> Any:
+    """Return *value*, for a method the name of the option chosen."""
+    option = address.removeprefix(_PHYSICS)
+    return value if option == address else option_name(option, value)
+
+
 def _judge(
     values: RunValues, bound: BoundRule, site: int, faults: dict[str, Finding]
 ) -> Finding | NotChecked | None:
     """Judge one rule at one site; None where it is met or does not apply.
 
-    What is wrong with a value itself is added to *faults*, once for each address.
+    Where it is open whether the rule applies, only what leaves that open is asked for:
+    the values of its condition may not be needed. What is wrong with a value itself is
+    added to *faults*, once for each address.
     """
-    places = {n: a.replace(".*", f"[{site}]") for n, a in bound.reads.items()}
+    places = {
+        name: address.replace(".*", f"[{site}]")
+        for name, address in {**bound.reads, **bound.applies}.items()
+    }
     found = {name: values.outcome(address) for name, address in places.items()}
     if any(outcome.state == "off" for outcome in found.values()):
         return None
-    blocked = dict.fromkeys(a for o in found.values() for a in o.blocked_by)
+    known = {
+        name: _named(places[name], outcome.value)
+        for name, outcome in found.items()
+        if outcome.state == "value"
+    }
+    open_: list[str] = []
+    for part in bound.rule.applies:
+        if waits := [a for name in part.names for a in found[name].blocked_by]:
+            open_ += waits
+        elif not part.holds(known):
+            return None
+    blocked = dict.fromkeys(
+        open_ or [a for name in bound.reads for a in found[name].blocked_by]
+    )
     for address in blocked:
         if address not in faults:
             faults[address] = _fault(values, address)
     if blocked:
         needs = (path for address in blocked for path in faults[address].paths)
         return NotChecked(bound.rule.name, tuple(dict.fromkeys(needs)))
-    numbers = {name: outcome.value for name, outcome in found.items()}
-    if bound.rule.comparison.holds(numbers):
+    if bound.rule.requires.holds(known):
         return None
     paths = (p for a in places.values() for p in _fields_behind(values, a))
     return Finding(
         bound.rule.gives,
         tuple(dict.fromkeys(paths)),
-        bound.rule.tell(numbers),
+        bound.rule.tell(known),
         bound.rule.name,
     )
 

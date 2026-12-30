@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from edited_sample import sample_with
 import pytest
 
+from supy.data_model.core.physics_written import option_name
 from supy.data_model.core.rule import Rule, RuleError
 from supy.data_model.validation.normalise import normalise_config
 from supy.data_model.validation.rule_binding import (
@@ -22,11 +23,14 @@ from supy.data_model.validation.value_uses import RunValues
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
 
 BINDING = "supy.data_model.validation.rule_binding"
+PHYSICS = "model.physics"
 SITE = "sites.*.properties"
 SOURCE = Path(__file__).parents[2] / "src" / "supy"
 
 
-def _bind(condition: str, passes: dict[str, object] | None = None):
+def _bind(
+    condition: str, passes: dict[str, object] | None = None, when: str | None = None
+):
     rule = Rule(
         name="made_up",
         condition=condition,
@@ -35,9 +39,16 @@ def _bind(condition: str, passes: dict[str, object] | None = None):
         source="made up",
         passes=[passes or {}],
         fails=[{}],
+        when=when,
     )
     (bound,) = bind_rules([rule])
     return bound
+
+
+def _named(address: str, value: object) -> object:
+    """Return *value*, for a method the name of the option chosen."""
+    option = address.removeprefix(f"{PHYSICS}.")
+    return value if option == address else option_name(option, value)
 
 
 def test_the_rules_of_the_package_name_what_the_graph_has():
@@ -46,6 +57,7 @@ def test_the_rules_of_the_package_name_what_the_graph_has():
             bound.rule.condition,
             bound.rule.gives,
             *bound.reads.values(),
+            *([bound.rule.when, *bound.applies.values()] if bound.applies else []),
         )
         for bound in compile_rules()
     }
@@ -104,6 +116,33 @@ def test_the_rules_of_the_package_name_what_the_graph_has():
             "cannot run",
             f"{SITE}@smallest_roughness_length",
         ),
+        "land_cover_sum": (
+            "land_cover.area_total == 1",
+            "cannot run",
+            f"{SITE}.land_cover@area_total",
+        ),
+        "hf08_needs_canopy": (
+            "land_cover.canopy_plan_area > 0",
+            "cannot run",
+            f"{SITE}.land_cover@canopy_plan_area",
+            "roughness_sublayer is HF08",
+            f"{PHYSICS}.roughness_sublayer",
+        ),
+        "vg00_suits_buildings": (
+            "land_cover.bldgs.sfr > 0",
+            "doubt",
+            f"{SITE}.land_cover.bldgs.sfr",
+            "roughness_length_heat is VG00",
+            f"{PHYSICS}.roughness_length_heat",
+        ),
+        "spartacus_needs_facet_storage_heat": (
+            "storage_heat is one of ehc, stebbs",
+            "cannot run",
+            f"{PHYSICS}.storage_heat",
+            "net_radiation is spartacus and land_cover.bldgs.sfr > 0",
+            f"{PHYSICS}.net_radiation",
+            f"{SITE}.land_cover.bldgs.sfr",
+        ),
     }
 
 
@@ -112,8 +151,8 @@ def test_the_smallest_roughness_length_is_that_of_the_present_check():
         b.rule for b in compile_rules() if b.rule.name == "computed_roughness_not_zero"
     )
     name = "smallest_roughness_length"
-    assert rule.comparison.holds({name: SMALLEST_ROUGHNESS_LENGTH})
-    assert not rule.comparison.holds({name: SMALLEST_ROUGHNESS_LENGTH * 0.99})
+    assert rule.requires.holds({name: SMALLEST_ROUGHNESS_LENGTH})
+    assert not rule.requires.holds({name: SMALLEST_ROUGHNESS_LENGTH * 0.99})
 
 
 @pytest.mark.parametrize("bound", compile_rules(), ids=lambda bound: bound.rule.name)
@@ -123,10 +162,12 @@ def test_every_example_gives_what_it_states(bound):
             edits = {place_in_file(name): value for name, value in example.items()}
             run = RunValues(normalise_config(sample_with(edits)).data)
             values = {
-                name: run.outcome(address.replace(".*", "[0]")).value
-                for name, address in bound.reads.items()
+                name: _named(place, run.outcome(place).value)
+                for name, address in {**bound.reads, **bound.applies}.items()
+                for place in [address.replace(".*", "[0]")]
             }
-            assert bound.rule.comparison.holds(values) is expected
+            assert all(part.holds(values) for part in bound.rule.applies)
+            assert bound.rule.requires.holds(values) is expected
 
 
 @pytest.mark.parametrize(
@@ -168,6 +209,50 @@ def test_what_cannot_be_compared_is_refused_by_name(condition, said):
         _bind(condition)
     assert str(refused.value).startswith("rule 'made_up': ")
     assert said in str(refused.value)
+
+
+def test_a_choice_is_of_a_method_by_its_name_in_a_file():
+    bound = _bind("snow is enabled", when="net_radiation is one of narp, spartacus")
+    assert bound.reads == {"snow": f"{PHYSICS}.snow_use"}
+    assert bound.applies == {"net_radiation": f"{PHYSICS}.net_radiation"}
+
+
+@pytest.mark.parametrize(
+    ("condition", "said"),
+    [
+        ("z is ohm", "'z' is not one of the methods in model.physics"),
+        ("snow_use is enabled", "'snow_use' is not one of the methods"),
+        ("stebbs is default", "'stebbs' has no options to choose from"),
+        (
+            "storage_heat is ohmm",
+            "'storage_heat' has no option 'ohmm', only observed, ohm, ",
+        ),
+        ("stebbs.capacitance is default", "has no options to choose from"),
+        # An option that the model does not have any more.
+        ("storage_heat is estm", "'storage_heat' has no option 'estm'"),
+        ("net_radiation is narp_air", "has no option 'narp_air', only observed, narp"),
+        # An option with nothing but settings has no name of its own.
+        (
+            "emissions is heat",
+            "'emissions' has no option 'heat', only observed, stebbs",
+        ),
+    ],
+)
+def test_a_choice_that_does_not_exist_is_refused_by_name(condition, said):
+    for texts in ({"condition": condition}, {"condition": "z > 1", "when": condition}):
+        with pytest.raises(RuleError) as refused:
+            _bind(**texts)
+        assert str(refused.value).startswith("rule 'made_up': ")
+        assert said in str(refused.value)
+
+
+def test_a_code_without_a_name_is_called_by_its_number():
+    assert option_name("stability", 0) == "0"
+
+
+def test_where_a_rule_applies_is_held_to_the_same():
+    with pytest.raises(RuleError, match="different units: m and 1"):
+        _bind("z > 1", when="storage_heat is ohm and z > land_cover.bldgs.sfr")
 
 
 def test_a_name_with_two_meanings_is_refused(monkeypatch):

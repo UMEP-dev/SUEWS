@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from copy import deepcopy
 from dataclasses import replace
 import json
 import math
@@ -45,6 +46,8 @@ SWAPPED = "sites[0] roughness_length_below_displacement"
 #: Below the buildings of the sample (22 m), high enough for its roughness (21.42 m).
 LOW_FORCING = {f"{SITE}.z": 21.5, SUBLAYER: "most"}
 
+SURFACES = ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water")
+
 #: A roughness length above the displacement height.
 SWAP = {f"{SITE}.z0m_in": 5.0, f"{SITE}.zdm_in": 4.0}
 
@@ -55,8 +58,19 @@ ALL_BUILT = {
     f"{BUILDINGS}.sfr": 1.0,
     **{
         f"{SITE}.land_cover.{surface}.sfr": 0.0
-        for surface in ("paved", "evetr", "dectr", "grass", "bsoil", "water")
+        for surface in SURFACES
+        if surface != "bldgs"
     },
+}
+
+
+#: Neither buildings nor trees, with methods that are for them.
+BARE = {
+    SUBLAYER: "HF08",
+    "model.physics.roughness_length_heat": "VG00",
+    f"{SITE}.land_cover.paved.sfr": 0.83,
+    f"{BUILDINGS}.sfr": 0.0,
+    f"{SITE}.land_cover.dectr.sfr": 0.0,
 }
 
 
@@ -167,6 +181,32 @@ def test_every_rule_stands_beside_a_rule_of_the_present_check():
             set(),
             id="both-stop-inside-the-list",
         ),
+        pytest.param({f"{BUILDINGS}.sfr": 0.48}, set(), id="both-stop-at-the-sum"),
+        pytest.param({f"{BUILDINGS}.sfr": 0.3800005}, set(), id="both-allow-rounding"),
+        pytest.param(BARE, set(), id="both-stop-or-doubt-without-buildings-or-trees"),
+        pytest.param(
+            {f"{SITE}.land_cover.{surface}.sfr": 0.0 for surface in SURFACES},
+            set(),
+            id="both-stop-at-no-land-cover",
+        ),
+        pytest.param(LAYERS, set(), id="both-stop-at-a-method-for-all-sites"),
+        # The present check asks here for STEBBS to be switched on.
+        pytest.param(
+            {**LAYERS, "model.physics.storage_heat": "stebbs"},
+            set(),
+            id="another-present-finding-on-the-same-method",
+        ),
+        pytest.param(
+            {**LAYERS, "model.physics.storage_heat": "observed"},
+            set(),
+            id="both-stop-at-observed-storage-heat",
+        ),
+        # The present check stops here too, with buildings or without.
+        pytest.param(
+            {**LAYERS, **BARE, "model.physics.storage_heat": "observed"},
+            {("spartacus_needs_facet_storage_heat", "cannot run", "nothing")},
+            id="observed-storage-heat-without-buildings",
+        ),
         pytest.param(
             {f"{SITE}.z": 10.0, "model.physics.net_radiation": "foo"},
             set(),
@@ -272,6 +312,36 @@ def test_each_site_is_compared_by_itself(first):
     document["sites"].append({**second, "gridiv": 2, "name": "second"})
     differences, _ = _compare_document(document)
     assert [d.about for d in differences] == [SWAPPED.replace("[0]", "[1]")]
+
+
+def test_a_present_finding_for_all_sites_is_compared_at_each(monkeypatch):
+    document = sample_with(LAYERS)
+    second = deepcopy(document["sites"][0])
+    document["sites"].append({**second, "gridiv": 2, "name": "second"})
+    rule = "spartacus_needs_facet_storage_heat"
+    both = check_config(document)
+    found = [f.paths[-1][:8] for f in both.findings if f.rule == rule]
+    assert found == ["sites[0]", "sites[1]"]
+    assert _compare_document(document)[0] == []
+    # Where the new check has nothing, no site can be named.
+    silent = replace(both, findings=tuple(f for f in both.findings if f.rule != rule))
+    monkeypatch.setattr(f"{compare.__module__}.check_config", lambda _: silent)
+    (difference,) = _compare_document(document)[0]
+    assert difference[:3] == (rule, "cannot run", "nothing")
+
+
+def test_a_present_finding_for_all_sites_waits_with_the_rule():
+    edits = {**LAYERS, f"{BUILDINGS}.sfr": None}
+    document = sample_with(edits)
+    told = {
+        "rule_id": "option_dependencies",
+        "message": "not supported with SPARTACUS when buildings are present",
+        "severity": "ERROR",
+        "yaml_path": "model.physics.storage_heat",
+        "site_index": None,
+    }
+    differences, _ = compare(document, [told], set())
+    assert "spartacus" not in " ".join(d.about for d in differences)
 
 
 # --- the configurations in the repository ---------------------------------------

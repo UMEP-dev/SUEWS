@@ -402,6 +402,13 @@ variable:
   variables involved. The default never resolves a conflict by file
   order.
 
+When the model timestep is finer than the data, the files are joined before
+interpolation only if they share one regular interval and together supply every
+timestamp of every required or partly supplied column. Otherwise each file is
+interpolated on its own before the merge. Values near the end of a file can then
+differ from the same data in a single file, and an hour present in two files can
+be reported as a conflict.
+
 To resolve genuine conflicts by precedence, opt in explicitly from
 Python. ``on_conflict="first"`` keeps the earlier file in the list and
 ``on_conflict="last"`` the later one; either choice logs a warning that

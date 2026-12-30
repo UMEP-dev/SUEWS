@@ -194,7 +194,8 @@ def _combine_forcing_files(
         and not any(np.isinf(frame).any().any() for frame in frames)
     ):
         # Use the resampler's missing-value convention before comparing
-        # observations. In particular, pressure sentinels have been scaled to hPa.
+        # observations. A pressure of exactly -999 keeps that value on loading.
+        # One close to it, such as -950 kPa, has been scaled to hPa.
         observed = [to_nan(frame) for frame in frames]
         df_present = pd.concat(observed).notna().groupby(level=0).any()
         # Wholly absent optional columns are harmless. A partially supplied

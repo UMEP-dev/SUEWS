@@ -283,7 +283,9 @@ beside the input file:
 - ``updated_config.yml`` - the configuration that was checked, with any changes
   made by ``--science-fixes apply`` or ``--accept``. For a missing required option in
   ``model.physics``, correct a misspelling in place if the report suggests one,
-  or fill in the ``null`` placeholder. If you used an old name, move its value
+  or fill in the ``null`` placeholder. Add the option yourself if there is no
+  placeholder, as in a ``physics`` block written on one line or shared through a
+  YAML anchor. If you used an old name, move its value
   into the new option's placeholder and delete the old key.
   The file is also written when blocking errors remain, so it does not
   show that the configuration is valid

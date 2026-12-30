@@ -131,8 +131,10 @@ def test_the_graph_holds_what_the_classes_declare_and_nothing_else():
     }
     for_the_run = states | highest | beam | canopy | {block + "mean_albedo"}
     assert for_the_run <= set(graph.uses)
+    # For the rules that somebody writes, about all sites of a file together.
+    for_all_sites = {"@same_gridiv", "@observed_soils"}
     # The others are totals and limits that a relation between values asks for.
-    assert set(graph.uses) - for_the_run <= related
+    assert set(graph.uses) - for_the_run - related == for_all_sites
 
 
 def test_every_pointer_to_the_source_names_something_there():

@@ -3040,6 +3040,11 @@ class ArchetypeProperties(DataModelBase):
                 by="layer_kernels:outer_capacity_share",
                 when=_parameterised_capacitance(),
                 at="src/suews/src/suews_phys_stebbs.f95:calculate_x1",
+                in_words=f"the part of the heat capacity of the {facet} that lies outside "
+                "the insulation, from the thickness, density and specific heat capacity "
+                "of the whole and of its outer layer, and the conductivity of that layer",
+                absent_where="the run does not use the layers of the building, as without "
+                "STEBBS",
             )
             for facet in ("wall", "roof")
         ),

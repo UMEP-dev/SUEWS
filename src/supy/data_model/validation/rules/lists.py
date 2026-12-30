@@ -8,6 +8,7 @@ the expectations on the lengths have something to say.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from itertools import pairwise
 
@@ -20,6 +21,7 @@ __all__ = [
     "largest_step",
     "lowest",
     "lowest_of_day",
+    "most_alike",
     "numbers",
     "smallest_step",
 ]
@@ -48,6 +50,11 @@ def first(values: Numbers | None) -> float | None:
 def lowest(values: Numbers | None) -> float | None:
     """Return the lowest entry."""
     return min(values) if values else None
+
+
+def most_alike(values: Numbers) -> int | None:
+    """Return how often the number that occurs most often is there."""
+    return max(Counter(values).values(), default=None)
 
 
 def lowest_of_day(values: Mapping[str, float | None] | None) -> float | None:

@@ -741,7 +741,7 @@ class RunValues:
             if (
                 found.state == "blocked"
                 and item.argument in use.declared.optional
-                and self._does_without(item.address, indices)
+                and self._does_without(item.address, indices, found.blocked_by)
             ):
                 without += found.blocked_by
             else:
@@ -760,11 +760,24 @@ class RunValues:
             return replace(base, state="blocked", blocked_by=blocked_by)
         return self._calculated(target, use, inputs, base)
 
-    def _does_without(self, pattern: str, indices: list[str]) -> bool:
+    def _does_without(
+        self, pattern: str, indices: list[str], blocked_by: tuple[str, ...]
+    ) -> bool:
         """Return whether nothing is written there, or a number the run does not need.
 
-        Without a value that is wrong nothing is known of the result.
+        Without a value that is wrong nothing is known of the result. For what is worked
+        out from all sites that is asked of each site by itself, and the calculation gets
+        None for one where the run does not need the value.
         """
+        if not indices and pattern.startswith("sites.*.") and pattern.count("*") == 1:
+            return all(
+                self._does_without(pattern, re.findall(r"\[(\d+)\]", path), ())
+                and self._holds(
+                    self.graph.nodes[pattern].presence_condition, _parse_path(path)[0]
+                )[0]
+                is False
+                for path in blocked_by
+            )
         node = self.graph.nodes.get(pattern)
         if node is None or pattern.count("*") > len(indices):
             return False

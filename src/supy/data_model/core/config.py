@@ -20,6 +20,7 @@ from typing import (
     Generic,
     TypeVar,
     Any,
+    ClassVar,
 )
 from pydantic import (
     ConfigDict,
@@ -63,6 +64,8 @@ from .profile import (
     normalise_ten_minute_profile_mapping,
 )
 from .provides_to import NONE, goes_into
+from .read_when import SOIL_MOISTURE, is_in, read_when
+from .value_use import Each, ValueUse
 from .human_activity import (
     AnthropogenicEmissions,
     AnthropogenicHeat,
@@ -913,6 +916,45 @@ class SUEWSConfig(DataModelBase):
         title="SUEWS Configuration",
         extra="allow",
         validate_assignment=True,
+    )
+
+    # What belongs to all sites of the file together. A rule names it ``all_sites.NAME``.
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (
+        ValueUse(
+            "@same_gridiv",
+            {"values": "sites.*.gridiv"},
+            by="lists:most_alike",
+            in_words="how many sites have the same gridiv, for the gridiv that is used "
+            "most often",
+            absent_where="the file has no sites",
+        ),
+        ValueUse(
+            "@observed_soils",
+            {
+                "top": "sites.*.properties.soil_observation.layer_top",
+                "depth": "sites.*.properties.soil_observation.layer_depth",
+                **{
+                    argument: Each(
+                        f"sites.*.properties.land_cover.{{each}}.{name}",
+                        NON_WATER_SURFACES,
+                    )
+                    for argument, name in (
+                        ("fraction", "sfr"),
+                        ("store_capacity", "soil_store_capacity"),
+                        ("field_capacity", "soil_field_capacity"),
+                        ("soil_depth", "soil_depth"),
+                    )
+                },
+            },
+            by="land_cover_kernels:count_observed_soils",
+            when=read_when(is_in(SOIL_MOISTURE, "observed")),
+            optional=("store_capacity", "field_capacity", "soil_depth"),
+            in_words="how many different soils the sites have. Two soils are the same "
+            "where the top and the depth of the observed layer, the mean "
+            "soil_store_capacity and the mean of soil_field_capacity times soil_depth "
+            "are the same; the means are over all ground but water, by area",
+            absent_where="a site has no ground but water, or lacks one of these values",
+        ),
     )
 
     # How this configuration was admitted: "validated" (default), or the named

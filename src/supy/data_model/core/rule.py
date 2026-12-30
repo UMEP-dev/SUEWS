@@ -122,6 +122,11 @@ def _names(node: ast.AST) -> tuple[str, ...]:
             return (parts,)
     if isinstance(node, ast.Subscript):
         _offset(node.slice)
+        if any(isinstance(part, ast.Subscript) for part in ast.walk(node.value)):
+            raise ValueError(
+                f"{ast.unparse(node).partition('[')[0]!r} has two brackets; for a list inside a layer "
+                "name a value that the program works out from it, as in walls[i].NAME"
+            )
         return _names(node.value)
     said = f"{ast.unparse(node)!r} is no value, number, sum or product"
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):

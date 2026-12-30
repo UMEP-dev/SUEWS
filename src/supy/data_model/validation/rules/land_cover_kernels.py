@@ -832,6 +832,39 @@ def _soil_observation_site_finding(
     return None, signature
 
 
+def count_observed_soils(
+    top: Sequence[float],
+    depth: Sequence[float],
+    **surfaces: Mapping[str, Sequence[float | None]],
+) -> int | None:
+    """Return how many different soils the sites have, as one observation sees them.
+
+    Each argument holds a value of every site. Those of *surfaces* are ``fraction``,
+    ``store_capacity``, ``field_capacity`` and ``soil_depth``, by surface. None where a
+    site has no ground but water, or lacks a value of a surface that it has.
+    """
+    fraction, store, field_capacity, soil_depth = (
+        surfaces[name]
+        for name in ("fraction", "store_capacity", "field_capacity", "soil_depth")
+    )
+    found: list[tuple[float, ...]] = []
+    for site, bounds in enumerate(zip(top, depth, strict=True)):
+        parts = [
+            (share[site], store[s][site], field_capacity[s][site], soil_depth[s][site])
+            for s, share in fraction.items()
+            if _is_active_fraction(share[site])
+        ]
+        if not parts or any(None in part for part in parts):
+            return None
+        area = sum(part[0] for part in parts)
+        capacity = sum(share * held for share, held, _, _ in parts) / area
+        content = sum(share * wet * deep for share, _, wet, deep in parts) / area
+        soil = (*bounds, capacity, content)
+        if not any(np.allclose(soil, other, rtol=0, atol=1e-6) for other in found):
+            found.append(soil)
+    return len(found)
+
+
 def check_soil_observation(
     sites: Sequence[SoilObservationSite],
 ) -> list[tuple[int | None, str]]:

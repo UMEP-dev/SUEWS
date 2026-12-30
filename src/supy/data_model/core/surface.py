@@ -644,19 +644,30 @@ class ThermalLayers(DataModelBase):
             by="layer_kernels:material_layers",
             each=_MATERIAL,
         ),
-        ValueUse(
-            "@lowest.{each}",
-            {
-                "values": ".{each}",
-                "thickness": ".dz",
-                "capacity": ".rho_cp",
-                "method": STORAGE_HEAT,
-                "coupling": EHC_SURFACE_COUPLING,
-            },
-            by="layer_kernels:lowest_layer_value",
-            each=_MATERIAL,
-            optional=("coupling",),
-            at="src/suews/src/suews_phys_ehc.f95:column_absent",
+        *(
+            ValueUse(
+                f"@lowest.{name}",
+                {
+                    "values": f".{name}",
+                    "thickness": ".dz",
+                    "capacity": ".rho_cp",
+                    "method": STORAGE_HEAT,
+                    "coupling": EHC_SURFACE_COUPLING,
+                },
+                by="layer_kernels:lowest_layer_value",
+                optional=("coupling",),
+                at="src/suews/src/suews_phys_ehc.f95:column_absent",
+                in_words=f"the lowest {what} among the material layers; with a storage "
+                "heat method other than EHC, that of the outermost layer",
+                absent_where="EHC takes the layers as not there: with every thickness "
+                "-999, every heat capacity 0, or for explicit coupling a first thickness "
+                "of -999",
+            )
+            for name, what in (
+                ("dz", "thickness"),
+                ("k", "thermal conductivity"),
+                ("rho_cp", "heat capacity"),
+            )
         ),
     )
     dz: Optional[FlexibleRefValue(List[Optional[float]])] = Field(

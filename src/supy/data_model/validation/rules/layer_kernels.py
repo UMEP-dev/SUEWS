@@ -208,7 +208,13 @@ def unused_building_water(
 
 def outer_capacity_share(
     whole: Mapping[str, float], outer: Mapping[str, float]
-) -> float:
-    """Return the share of a heat capacity outside the insulation, 0 if there is none."""
+) -> float | None:
+    """Return the share of a heat capacity outside the insulation, 0 if there is none.
+
+    None where the run does not read all of the layer values.
+    """
+    needed = {"thickness", "density", "specific_heat_capacity"}
+    if not (needed <= whole.keys() and {*needed, "conductivity"} <= outer.keys()):
+        return None
     share = stebbs_outer_capacity_share(whole, outer)
     return share if math.isfinite(share) else 0.0

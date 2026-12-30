@@ -27,7 +27,7 @@ from ..core.profile import _DAYS
 from ..core.read_when import IRRIGATION_WEEKDAYS
 from ..core.rule import Between, Choice, Comparison, Given, NotBetween
 from .read_conditions import compile_activation_graph
-from .rule_check import _name_in_rules, in_short, ways_of
+from .rule_check import _name_in_rules, in_short, side_of, ways_of
 
 if TYPE_CHECKING:
     from .read_conditions import Atom, Condition
@@ -259,7 +259,7 @@ def name_of(address: str, own: str = "") -> str:
         goes = "stays on it" if place == member else f"goes to {_TO[place]}"
         return f"share of the water draining {source} that {goes}"
     elif "@" in address:
-        name = _name_in_rules(address)
+        name = _name_in_rules(address).replace(".*.", ".")
         words = next((w for n, w in _NAMES.items() if name.endswith(f".{n}")), "")
         words = words or name.rpartition("land_cover.")[2].replace("_", " ").replace(
             ".", ", "
@@ -370,7 +370,7 @@ def _each_layer(test: Comparison, bound: BoundRule) -> str:
         return ""
     names = {name for name, moves, _ in test.entries if moves}
     kinds = {
-        _LAYERS.get(name.split(".")[-2], "layer") if "." in name else "layer"
+        next((_LAYERS[word] for word in name.split(".") if word in _LAYERS), "layer")
         for name in names
     }
     if any(
@@ -500,15 +500,14 @@ def _atom(atom: Atom, members: Iterable[str], own: str, *, met: bool = True) -> 
     if ".daywat." in atom.paths[0] and atom.op == "in" and atom.operand == {1}:
         return _irrigated(members, own, met=met)
     if atom.op in {"gt", "lt"}:
-        above = (atom.op == "gt") is met
         own = own if len(atom.paths) == 1 else ""
         named = " plus ".join(name_of(path, own) for path in atom.paths)
-        signs = ("above", "below") if met else ("at least", "at most")
-        return f"{named} is {signs[0] if above else signs[1]} {atom.operand:g}"
+        return f"{named} is {side_of(atom, met=met)}"
     path = atom.paths[0]
     if not path.startswith(_PHYSICS):
         options = [
-            json.dumps(v) if atom.boolean else f"{v:g}" for v in sorted(atom.operand)
+            json.dumps(v) if atom.boolean else v if isinstance(v, str) else f"{v:g}"
+            for v in sorted(atom.operand)
         ]
         if atom.boolean:
             return _chosen(path, options, met=(atom.op == "in") is met)

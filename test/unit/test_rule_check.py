@@ -4,6 +4,7 @@ The expected outcomes were written down before the check was built.
 """
 
 from copy import deepcopy
+import math
 from pathlib import Path
 
 import pytest
@@ -12,6 +13,7 @@ import yaml
 from supy.data_model.core.rule import Comparison, Rule
 from supy.data_model.rules import RULES
 from supy.data_model.validation import rule_check
+from supy.data_model.validation.read_conditions import Atom
 from supy.data_model.validation.rule_check import (
     check_config,
     compile_rules,
@@ -1193,9 +1195,8 @@ def test_message_cannot_name_one_of_two_values():
         _trial("z0m_in < zdm_in", message="{name} is too high.")
 
 
-def test_rule_makes_no_value_necessary(monkeypatch):
+def test_rule_makes_no_value_necessary():
     """The envelope takes the place of the layers given for the buildings."""
-    monkeypatch.setattr(rule_check, "_check_described", lambda *_: None)
     layer = {"thickness": 0.1, "conductivity": 1.2, "density": 1700}
     layer["specific_heat_capacity"] = 840
     document = example({"storage_heat": "ehc", "ehc_surface_coupling": "implicit"})
@@ -1235,3 +1236,210 @@ def test_no_rule_stops_what_another_lets_pass(rule):
         document = example(passing)
         findings = check_config(document).findings
         assert [found for found in findings if found.gives == "cannot run"] == []
+
+
+# --- lists that have to be complete, and values the run works out ---------
+
+_COUPLED = _EHC | {"ehc_surface_coupling": "implicit"}
+_LAYER_OF = "vertical_layers.%s[i].thermal_layers.%s"
+
+
+def _messages(changes, *rules):
+    return [f.message for f in check_config(example(changes), rules).findings]
+
+
+def test_no_rules_is_not_all_rules():
+    low = example({"z": 3})
+    assert check_config(low).judged
+    assert check_config(low, ()).judged == ()
+
+
+@pytest.mark.parametrize("facet", ["walls", "roofs"])
+def test_list_with_too_few_entries_stops_the_run(facet):
+    document = example(_COUPLED)
+    layers = document["sites"][0]["properties"]["vertical_layers"]
+    layers[facet] = layers[facet][:1]
+    (found,) = check_config(document, ()).findings
+    assert found.gives == "cannot run"
+    assert "has 1 entry, but 3 are needed" in found.message
+
+
+def test_layer_thickness_list_too_short_stops_the_run():
+    document = example(_COUPLED)
+    layers = document["sites"][0]["properties"]["vertical_layers"]
+    layers["walls"][0]["thermal_layers"]["dz"] = {"value": [0.1, 0.1]}
+    said = [f.message for f in check_config(document, ()).findings]
+    assert any("has 2 entries, but 5 are needed" in line for line in said), said
+
+
+def test_example_can_change_a_block_in_each_layer():
+    changes = _COUPLED | {_LAYER_OF % ("walls", "dz"): [None] * 3}
+    report = check_config(example(changes), ())
+    assert "3 values of dz are missing. It is needed because" in str(report)
+    assert "dz not given" in str(report)
+
+
+@pytest.mark.parametrize(
+    ("condition", "said"),
+    [
+        ("vertical_layers.walls.thermal_layers[i].dz > 0", r"walls\[i\]\.NAME"),
+        ("vertical_layers.walls[i].thermal_layers.k[i] > 0", "has two brackets"),
+        ("all_sites.no_such <= 1", "only all_sites.same_gridiv, all_sites.observed"),
+        ("all_sites.same_gridiv[i] <= 1", "is one number"),
+    ],
+)
+def test_name_that_cannot_be_written_says_what_can(condition, said):
+    with pytest.raises(ValueError, match=said):
+        _bound(condition)
+
+
+def test_example_with_the_bracket_in_the_wrong_place_is_refused():
+    with pytest.raises(ValueError, match=r"is it vertical_layers\.walls\[i\]"):
+        example({"vertical_layers.walls.thermal_layers[i].dz": [0.1] * 3})
+
+
+def _with_envelope(**archetype):
+    layer = {"thickness": 0.1, "conductivity": 1.2, "density": 1700}
+    layer["specific_heat_capacity"] = 840
+    document = example({"storage_heat": "ehc", "ehc_surface_coupling": "implicit"})
+    held = document["sites"][0]["properties"]["building_archetype"]
+    held["envelope"] = {"wall": [layer], "roof": [layer]}
+    for name, value in archetype.items():
+        held[name] = {"value": value}
+    return document
+
+
+@pytest.mark.parametrize(
+    ("area", "said"),
+    [(None, "area_wall_external is missing."), (0, "(0) must be greater than 0.")],
+)
+def test_what_a_calculation_lacks_is_named(area, said):
+    """The run works the layers of the buildings out from the envelope and the areas."""
+    (found,) = check_config(_with_envelope(area_wall_external=area), ()).findings
+    assert found.gives == "cannot run"
+    assert said in found.message
+    assert found.message.endswith(
+        "The run works out land_cover.bldgs.thermal_layers from it."
+    )
+
+
+def test_share_of_the_outer_capacity_is_silent_without_the_values():
+    rules = _bound("building_archetype.outer_capacity_share.roof > 0")
+    report = check_config(example({"stebbs.capacitance": "parameterise"}), rules)
+    assert report.outcome == "no problem found"
+
+
+# --- layers ---------------------------------------------------------------
+
+
+def test_layer_with_a_refused_value_makes_the_rule_wait():
+    changes = _COUPLED | {f"{_WALLS}[i].alb": [0.2, 0.2, 1.5]}
+    report = check_config(example(changes), _bound(f"{_WALLS}[i].alb < 0.9"))
+    assert report.outcome == "cannot run"
+    assert "on_trial" not in report.judged
+    assert "1 more check runs once vertical_layers.walls[2].alb is" in str(report)
+
+
+def test_layer_that_the_run_does_not_use_is_judged_as_written():
+    changes = {f"{_WALLS}[i].alb": [0.2, 0.2, 1.5]}
+    rules = _bound(f"{_WALLS}[i].alb < 0.9", yardstick=[f"{_WALLS}.alb"])
+    report = check_config(example(changes), rules)
+    assert report.outcome == "runs with doubts"
+    assert "vertical_layers.walls[2]: alb 1.5" in str(report)
+
+
+def test_rule_on_the_material_layers_of_each_roof():
+    rules = _bound(f"{_LAYER_OF % ('roofs', 'lowest.rho_cp')} > 0")
+    assert not check_config(example(_COUPLED), rules).findings
+    held = [[1e6] * 5, [1e6] * 5, [1e6, 1e6, 1e6, 1e6, -5]]
+    changes = _COUPLED | {_LAYER_OF % ("roofs", "rho_cp"): held}
+    report = check_config(example(changes), rules)
+    (found,) = [f for f in report.findings if f.rule == "on_trial"]
+    assert all("roofs[2].thermal_layers" in path for path in found.paths)
+    assert "roofs[2].thermal_layers: rho_cp [1000000, " in str(report)
+
+
+# --- what a message shows --------------------------------------------------
+
+
+def test_value_is_shown_as_it_is_written():
+    name = "land_cover.grass.lai.lai_min"
+    (rule,) = _bound(f"{name} < 1", message=f"{{{name}}} is too high.")
+    assert "3.0000001 is too high." in _messages({name: 3.0000001}, rule)
+
+
+# --- all sites together ----------------------------------------------------
+
+_SAME_SOIL = {
+    "soil_moisture": "observed",
+    "soil_observation.layer_depth": 0.35,
+    "land_cover.water.sfr": 0.14,
+} | {
+    f"land_cover.{name}.soil_field_capacity": 0.45
+    for name in ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil")
+}
+_OF_GRASS = "all_sites[i].land_cover.grass.soil_field_capacity"
+
+
+@pytest.mark.parametrize(
+    ("numbers", "same"), [([1, 2, 3], 0), ([1, 2, 1], 2), ([4, 4, 4], 3)]
+)
+def test_rule_on_all_sites_is_judged_once_for_the_file(numbers, same):
+    rules = _bound(
+        "all_sites.same_gridiv <= 1", message="{all_sites.same_gridiv} sites."
+    )
+    report = check_config(example({"all_sites[i].gridiv": numbers}), rules)
+    assert [f.message for f in report.findings] == ([f"{same} sites."] if same else [])
+
+
+@pytest.mark.parametrize(
+    ("changes", "outcome"),
+    [
+        ({"all_sites[i].gridiv": [1, 2]}, "no problem found"),
+        ({_OF_GRASS: [0.45, 0.5]}, "runs with doubts"),
+        ({_OF_GRASS: [0.45, None]}, "cannot run"),
+        # Neither site uses an observation, and nothing is judged.
+        ({_OF_GRASS: [0.45, 0.5], "soil_moisture": "modelled"}, "no problem found"),
+    ],
+)
+def test_sites_can_be_asked_to_share_one_soil(changes, outcome):
+    rules = _bound("all_sites.observed_soils <= 1")
+    report = check_config(example(_SAME_SOIL | changes), rules)
+    assert report.outcome == outcome
+    if outcome == "runs with doubts":  # only what differs is shown
+        (found,) = report.findings
+        assert found.paths == tuple(
+            f"sites[{n}].properties.land_cover.grass.soil_field_capacity"
+            for n in range(2)
+        )
+    if outcome == "cannot run":
+        assert "on_trial" not in report.judged
+
+
+@pytest.mark.parametrize(
+    ("changes", "said"),
+    [
+        ({"all_sites[i].lat": 3}, "one value for each site"),
+        ({"all_sites[i].lat": []}, "one value for each site"),
+        ({"all_sites[i].lat": [1, 2], "all_sites[i].lng": [1]}, "same length"),
+        ({"all_sites[i].no_such": [1]}, "there is no value 'no_such'"),
+    ],
+)
+def test_wrong_example_for_all_sites_is_refused(changes, said):
+    with pytest.raises(ValueError, match=said):
+        example(changes)
+
+
+@pytest.mark.parametrize(
+    ("op", "limit", "met", "not_met"),
+    [
+        ("gt", 0.5, "above 0.5", "at most 0.5"),
+        ("gt", math.nextafter(0.5, 0), "at least 0.5", "below 0.5"),
+        ("lt", 0.5, "below 0.5", "at least 0.5"),
+        ("lt", math.nextafter(0.5, 1), "at most 0.5", "above 0.5"),
+    ],
+)
+def test_limit_that_is_met_itself_is_said_so(op, limit, met, not_met):
+    atom = Atom(("sites.*.properties.z",), op, limit)
+    assert rule_check.side_of(atom) == met
+    assert rule_check.side_of(atom, met=False) == not_met

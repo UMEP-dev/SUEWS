@@ -32,6 +32,7 @@ from .plain_words import (
 )
 from .read_conditions import compile_activation_graph
 from .rule_check import (
+    EACH_SITE,
     applied_to,
     check_config,
     concerned,
@@ -59,7 +60,7 @@ Kind = Literal["fails", "passes", "skips"]
 
 def _path_of(name: str) -> str:
     """Return the field that a name in an example stands for."""
-    if name.startswith("initial_states."):
+    if name.startswith("initial_states.") or name == "gridiv":
         return f"sites.*.{name}"
     return f"sites.*.properties.{name}"
 
@@ -233,6 +234,10 @@ def _surface(bound: BoundRule) -> str:
 
 def _given(name: str, value: Any) -> str:
     """Say what an example gives for one name."""
+    if name.startswith(EACH_SITE):  # a list with one value for each site
+        path = _path_of(name.removeprefix(EACH_SITE))
+        said = " and ".join(value_text(path, own) for own in value)
+        return f"{name_of(path)}, site by site = {said}"
     graph = compile_activation_graph()
     nodes = graph.nodes
     path = _path_of(name)
@@ -242,7 +247,8 @@ def _given(name: str, value: Any) -> str:
     if ".daywat." in path and value in {0, 1}:
         return f"{name_of(path)} = {'yes' if value else 'no'}"
     # A method such as ``snow`` can have the name of a block of values.
-    if path in nodes and (path in graph.value_fields or not isinstance(value, str)):
+    known = path in nodes and (path in graph.value_fields or not isinstance(value, str))
+    if known or f"{path}.holiday" in nodes:
         return f"{name_of(path)} = {value_text(path, value)}"
     if "[i]." in name:
         layer = path.replace("[i].", ".*.")
@@ -251,8 +257,6 @@ def _given(name: str, value: Any) -> str:
     if last.isdigit():  # one step of a day
         day = path.rpartition(".")[0]
         return f"{name_of(day)}, step {last} = {value_text(day, value)}"
-    if f"{path}.holiday" in nodes:
-        return f"{name_of(path)} = {value_text(path, value)}"
     return _given_method(name, value)
 
 

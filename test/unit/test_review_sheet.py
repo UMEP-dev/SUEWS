@@ -449,6 +449,46 @@ def test_a_rule_that_asks_no_more_than_the_limits_is_not_needed(condition, fails
     assert any("is not needed" in line for line in lacking) is said
 
 
+def test_option_of_the_output_can_say_when_a_rule_holds():
+    first, option = (
+        "anthropogenic_emissions.startdls",
+        "model.control.output.timestamp_reference",
+    )
+    sheet, _ = _draft(
+        f"{first} < 200",
+        {option: "daylight", first: 210},
+        when=f"{option} is daylight",
+        passes=[{option: "daylight"}],
+        skips=[{option: "utc", first: 210}],
+    )
+    assert "not checked: timestamp reference for saved output is not daylight" in sheet
+
+
+def test_rule_on_all_sites_has_a_sheet():
+    name = "all_sites[i].gridiv"
+    sheet, _ = _draft(
+        "all_sites.same_gridiv <= 1", {name: [1, 1]}, passes=[{name: [1, 2]}]
+    )
+    assert "site by site = 1 and 1" in sheet
+    assert "In the file, under sites[1]: gridiv 1" in sheet
+
+
+def test_rule_on_the_material_layers_of_a_roof_has_a_sheet():
+    ehc = {
+        "net_radiation": {"spartacus": {"ldown": "air"}},
+        "storage_heat": "ehc",
+        "ehc_surface_coupling": "implicit",
+    }
+    thin = [[1e6] * 5, [1e6] * 5, [1e6, 1e6, 1e6, 1e6, -5]]
+    sheet, _ = _draft(
+        "vertical_layers.roofs[i].thermal_layers.lowest.rho_cp > 0",
+        ehc | {"vertical_layers.roofs[i].thermal_layers.rho_cp": thin},
+        passes=[ehc],
+    )
+    assert "for each roof layer in use" in sheet
+    assert "*" not in sheet.partition("What should be true:** ")[2].partition(" is ")[0]
+
+
 # --- words, and the command ----------------------------------------------
 
 

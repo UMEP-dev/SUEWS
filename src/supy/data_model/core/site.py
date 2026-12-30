@@ -5096,8 +5096,8 @@ class SiteProperties(DataModelBase):
         validate_default=True,  # This will validate default values
     )
     value_uses: ClassVar[tuple[ValueUse, ...]] = (
-        # What the forcing height has to exceed for the run to go on. ``cal_Stab`` in
-        # suews_phys_atmmoiststab.f95 stops it at or below this height.
+        # The lowest forcing height at which the wind profile gives a friction velocity
+        # that measurements show. The run itself goes on further down.
         ValueUse(
             "@forcing_height_limit",
             {"zdm": ".zdm_in", "z0m": ".z0m_in"},

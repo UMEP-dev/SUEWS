@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from copy import deepcopy
 import itertools
+import math
 from typing import Any
 
 from edited_sample import edit, in_plain_numbers, sample_with
@@ -138,6 +139,13 @@ def _around(limit: float) -> tuple[float, float]:
 # --- the same values as the present checks -----------------------------------
 
 
+@pytest.fixture
+def where_the_run_stops(monkeypatch):
+    """Ask no more of the forcing height than the run does, as the present checks do."""
+    ratio = "supy.data_model.validation.rules.canopy_kernels.LOWEST_HEIGHT_RATIO"
+    monkeypatch.setattr(ratio, math.exp(0.001))
+
+
 @pytest.mark.parametrize("cover", COVERS)
 @pytest.mark.parametrize(
     ("method", "frontal"),
@@ -148,6 +156,7 @@ def _around(limit: float) -> tuple[float, float]:
         ("lambdap_dependent", "observed"),
     ],
 )
+@pytest.mark.usefixtures("where_the_run_stops")
 def test_the_computed_limit_is_where_the_check_changes(cover, method, frontal):
     rule = "forcing_height_above_computed_roughness"
     options = {"roughness_length_momentum": method, "frontal_area_index": frontal}
@@ -303,6 +312,7 @@ def test_the_usual_heights_are_where_the_check_warns(edits, tallest, fraction):
             assert warned == [side == 0, side == 1]
 
 
+@pytest.mark.usefixtures("where_the_run_stops")
 def test_the_limit_with_given_roughness_is_where_the_check_changes():
     document = normalise_config(sample_with({})).data
     below, above = _around(_declared(document, "forcing_height_limit").value)
@@ -310,6 +320,31 @@ def test_the_limit_with_given_roughness_is_where_the_check_changes():
     assert len(_findings(rule, document, below)) == 1
     assert _findings(rule, document, above) == []
     assert _declared(document, "computed_forcing_height").state == "off"
+
+
+@pytest.mark.parametrize(
+    ("method", "limit", "porosities"),
+    [
+        ("fixed", "forcing_height_limit", ()),
+        ("lambdap_dependent", "computed_forcing_height", (0.2, 0.4, 0.8)),
+    ],
+)
+def test_the_friction_velocity_is_at_most_0_3_of_the_wind(method, limit, porosities):
+    edits = {f"{PHYSICS}.roughness_length_momentum": method}
+    edits |= COVERS["dense"] | HEIGHTS["tall_buildings"] | _porosity(0.4, 0.2, 0.8)
+    lowest = _declared(normalise_config(sample_with(edits)).data, limit).value
+    roughness = [
+        computed_roughness_heights(
+            4,
+            {name: COVERS["dense"][f"{COVER}.{name}.sfr"] for name in SURFACES},
+            {"bldgs": 30.0, "evetr": 12.0, "dectr": 8.0},
+            dict.fromkeys(("bldgs", "evetr", "dectr"), 0.0),
+            {"bldgs": 1.0, "evetr": 1.0, "dectr": 1.0 - porosity},
+        )
+        for porosity in porosities
+    ] or [(14.2, 1.9)]
+    neutral = [0.4 / math.log((lowest - zdm) / z0m) for zdm, z0m in roughness]
+    assert max(neutral) == pytest.approx(0.3, abs=0.001)
 
 
 @pytest.mark.parametrize(
@@ -336,6 +371,7 @@ def test_each_method_works_out_its_own_limits(method, worked_out):
 # --- where values come from, and what is missing -----------------------------
 
 
+@pytest.mark.usefixtures("where_the_run_stops")
 def test_a_continued_run_starts_from_the_saved_porosity():
     documents = dict(_documents("dense", roughness_length_momentum="variable"))
     document = documents["tall_buildings constant_leaves"]

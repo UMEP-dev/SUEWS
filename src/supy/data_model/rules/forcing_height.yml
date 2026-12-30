@@ -1,31 +1,45 @@
 # Rules on the height that the forcing data come from.
 - name: forcing_height_above_given_roughness
-  condition: z > forcing_height_limit
+  condition: z >= forcing_height_limit
   message: >-
-    z ({z} m) is too low: with these roughness values the model needs forcing data
-    from above {forcing_height_limit} m (slightly more than zdm_in plus z0m_in).
+    z ({z} m) is too low: with these roughness values forcing data must come from
+    {forcing_height_limit} m or higher (zdm_in plus 3.8 times z0m_in). From below, the
+    model gives a friction velocity higher than is measured above buildings or plants.
     Correct z, zdm_in or z0m_in.
   gives: cannot run
   source: >-
-    suews_phys_resist.f95 and suews_phys_atmmoiststab.f95: the run stops where the
-    logarithm of (z - zdm) / z0m is below 0.001
+    Raupach (1994), doi:10.1007/BF00709229, p. 214: the friction velocity reaches at
+    most about 0.3 of the wind speed, at the top of dense canopies. The neutral wind
+    profile, 0.4 / ln((z - zdm) / z0m), gives this at a ratio of 3.8. Roth (2000),
+    doi:10.1002/qj.49712656409, Fig. 1: about 0.23 at most above the roofs of cities,
+    and one value of 0.33 just below. The run itself stops only at a ratio of 1.001
+    (cal_Stab in suews_phys_atmmoiststab.f95)
   passes:
   - z: 40
+  - z: 22.5
+    roughness_sublayer: most
   fails:
+  # The run finishes, with a mean friction velocity of more than 100 m/s.
+  - z: 24
+    z0m_in: 9.7
+    zdm_in: 14.2
   - z: 24
     z0m_in: 15
     zdm_in: 14.2
 
 - name: forcing_height_above_computed_roughness
-  condition: z > computed_forcing_height
+  condition: z >= computed_forcing_height
   message: >-
     z ({z} m) is too low: with the roughness worked out from the buildings and trees
-    the model needs forcing data from above {computed_forcing_height} m. Correct z
-    or the building and tree heights.
+    forcing data must come from {computed_forcing_height} m or higher. From below, the
+    model gives a friction velocity higher than is measured above buildings or plants.
+    Correct z, or the heights and land cover of the buildings and trees, or with
+    macdonald their frontal area index.
   gives: cannot run
   source: >-
-    suews_phys_resist.f95 and suews_phys_atmmoiststab.f95: the run stops where the
-    logarithm of (z - zdm) / z0m is below 0.001
+    as for forcing_height_above_given_roughness: Raupach (1994),
+    doi:10.1007/BF00709229, p. 214, and Roth (2000), doi:10.1002/qj.49712656409,
+    Fig. 1
   passes:
   - roughness_length_momentum: macdonald
   fails:

@@ -65,28 +65,6 @@
       "reason": "A shorter list asks for fewer groups of output."
     },
     {
-      "id": "soil-water-surface-inactive",
-      "anchors": [
-        "all_surfaces_baseline",
-        "co2_methods",
-        "snow_cold",
-        "spartacus_ehc_stebbs",
-        "observed_and_dyohm",
-        "irrigation_and_dls"
-      ],
-      "path_patterns": [
-        "properties.land_cover.water.storage_drain_params.drain_coef_[12]"
-      ],
-      "mutations": {
-        "omit": "dropped",
-        "wrapped_null": "dropped",
-        "bare_null": "dropped"
-      },
-      "category": "inactive_optional",
-      "owner_issue": "#2363",
-      "reason": "Water does not drain from its surface."
-    },
-    {
       "id": "drainage-store-max-unread",
       "anchors": [
         "all_surfaces_baseline",

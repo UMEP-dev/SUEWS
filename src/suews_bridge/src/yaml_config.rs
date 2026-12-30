@@ -5033,8 +5033,9 @@ fn apply_site_overrides(
 //   is still validated conservatively (`parse_optional_i32` for `drain_eq`,
 //   `parse_optional_numeric` for coefficients and `store_cap`), while omitted
 //   or `null` leaves on zero-area surfaces remain permitted. Non-numeric
-//   placeholders on these four leaves relax only on `water` or exact
-//   `water.sfr == 1.0` (where `NaN`/`Inf` remain rejected).
+//   placeholders on these four leaves relax only at exact `water.sfr == 1.0`
+//   (where `NaN`/`Inf` remain rejected). On `water` itself only `[4]` and `[5]`
+//   are read, and there `store_cap` relaxes in the same way.
 //   - `[1]` (`drain_eq`): required explicit integer selector on every active
 //     non-water surface (`sfr > 0`, `require_i32`) so placeholder-only blocks
 //     cannot silently retain selector 0.
@@ -8408,8 +8409,8 @@ mod tests {
                 );
             }
 
-            // On `water` (never passed to `drainage`), placeholder strings on
-            // all five leaves are accepted while non-finite values still fail.
+            // `water` is never passed to `drainage`: a placeholder string there is
+            // accepted for the two capacities, and the other three names are not read.
             let mut water_placeholder: Value = serde_yaml::from_str(sample_fixture_yaml()).unwrap();
             let water_site = first_site_mut(&mut water_placeholder).unwrap();
             get_path_mut(

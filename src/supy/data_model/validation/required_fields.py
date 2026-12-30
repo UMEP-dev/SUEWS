@@ -696,8 +696,8 @@ _STEBBS_ON = "STEBBS is on (``model.physics.stebbs.enabled: true``)"
 _HAS_WALLS = "``ratio_window_to_wall`` is below 1"
 _PARAMETERISED = _option("stebbs.capacitance", "parameterise")
 _ENVELOPE_AREA = (
-    f"{_STEBBS_ON}; also at a site where EHC storage heat takes the walls and the "
-    "roof from ``envelope``"
+    f"{_STEBBS_ON}; also, without SPARTACUS, at a site where EHC storage heat takes "
+    "the walls and the roof from ``envelope``"
 )
 
 

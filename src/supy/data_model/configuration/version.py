@@ -497,11 +497,12 @@ SCHEMA_VERSIONS: dict[str, str] = {
         "power and setpoints) and 25 of stebbs (ventilation, lighting, cooling, "
         "shading, efficiencies and hot water). Before, a file that left one out "
         "ran with a fixed number, such as a building height of 10 m. They are "
-        "needed where STEBBS is on and reads them, the footprint and the external "
-        "wall area also where EHC storage heat takes the walls and the roof from "
-        "envelope; without one, validation, loading and a run stop and name it. "
-        "No field changes. The 2026.6.dev36 -> 2026.6.dev37 migration changes no "
-        "value and fills in none."
+        "needed where STEBBS is on and reads them; without one, validation, "
+        "loading and a run stop and name it. As before, the footprint and the "
+        "external wall area are also needed without STEBBS where EHC storage heat, "
+        "without SPARTACUS, takes the walls and the roof from envelope. No field "
+        "changes. The 2026.6.dev36 -> 2026.6.dev37 migration changes no value and "
+        "fills in none."
     ),
 }
 

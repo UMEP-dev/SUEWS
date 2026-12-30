@@ -180,12 +180,13 @@ the schema that shipped with it in the model-version registry,
    the window values only with windows, the wall values only with walls, the
    outer layers only with ``capacitance: parameterise``, a setpoint or an
    efficiency only for a system with power, and the shading values by
-   ``internal_shading``. ``area_footprint`` and ``area_wall_external`` are needed
-   also without STEBBS where EHC storage heat takes the walls and the roof from
-   ``envelope``. Where one is missing, validation, loading and a run stop and
-   name it. No field changes. The ``2026.6.dev36 -> 2026.6.dev37`` migration
-   changes no value and fills in none. Values that came after an old release,
-   such as ``power_density_lighting``, have to be added too where STEBBS is on.
+   ``internal_shading``. Where one is missing, validation, loading and a run stop
+   and name it. As before, ``area_footprint`` and ``area_wall_external`` are also
+   needed without STEBBS where EHC storage heat, without SPARTACUS, takes the
+   walls and the roof from ``envelope``. No field changes. The
+   ``2026.6.dev36 -> 2026.6.dev37`` migration changes no value and fills in none.
+   Values that came after an old release, such as ``power_density_lighting``, have
+   to be added too where STEBBS is on.
 
 **Schema 2026.6.dev36**
 

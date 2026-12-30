@@ -2901,7 +2901,7 @@ class RulesRegistry:
             # The functions still speak, but nothing passes without the rules.
             logger.debug("The check of the rules kept as data failed", exc_info=True)
             what = "check of the rules kept as data"
-            validation_results.append(rule_crash_result(what, "rule_check", exc))
+            validation_results.append(rule_crash_result(what, "pipeline_exception", exc))
 
         for rule_id, rule_fn, scope in planned_items:
             meta = self.get_metadata(rule_id)

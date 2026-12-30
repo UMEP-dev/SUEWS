@@ -18,11 +18,11 @@ from __future__ import annotations
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
-from functools import cache, lru_cache
+from functools import cache, cached_property, lru_cache
 import math
 import re
 import types
-from typing import Annotated, Any, Literal, Union, get_args, get_origin
+from typing import TYPE_CHECKING, Annotated, Any, Literal, Union, get_args, get_origin
 
 from pydantic import BaseModel
 
@@ -36,6 +36,9 @@ from ..core.read_when import (
 )
 from ..core.type import RefValue
 from .problem_codes import FIELD_MISSING, FIELD_NEEDED_BY_SCHEME
+
+if TYPE_CHECKING:
+    from .value_uses import BoundUse
 
 __all__ = [
     "ActivationGraph",
@@ -549,6 +552,19 @@ class ActivationGraph:
     edges: dict[str, frozenset[str]] = field(default_factory=dict)
     # Every declaration the compiler read, once each, in walk order.
     sites: tuple[DeclarationSite, ...] = ()
+    root: type[BaseModel] | None = None
+
+    @cached_property
+    def uses(self) -> dict[str, BoundUse]:
+        """The declared uses of values, by the address of their result.
+
+        Compiled when first asked for, from ``value_uses`` on the classes that
+        the nodes come from (``supy.data_model.core.value_use``), so a mistake
+        there stops only those who ask.
+        """
+        from .value_uses import compile_uses  # ruff: ignore[import-outside-top-level]
+
+        return compile_uses(self)
 
     @property
     def gated(self) -> dict[str, Condition]:
@@ -908,6 +924,7 @@ def compile_activation_graph(root: type[BaseModel] | None = None) -> ActivationG
         sources=sources,
         edges={s: frozenset(t) for s, t in edges.items()},
         sites=sites,
+        root=root,
     )
 
 
@@ -1056,9 +1073,14 @@ def _finite_number(value: Any) -> bool:
         return False
 
 
-def _atom_holds(atom: Atom, config: Any, node_segments: list[str]) -> bool | None:
+def _atom_holds(
+    atom: Atom,
+    config: Any,
+    node_segments: list[str],
+    look: Callable[[Any, list[str]], Any] = _lookup,
+) -> bool | None:
     values = [
-        _plain(_lookup(config, _bind(p, node_segments)), p.rsplit(".", 1)[-1])
+        _plain(look(config, _bind(p, node_segments)), p.rsplit(".", 1)[-1])
         for p in atom.paths
     ]
     if any(v is None for v in values):
@@ -1082,14 +1104,17 @@ def _atom_holds(atom: Atom, config: Any, node_segments: list[str]) -> bool | Non
 
 
 def _evaluate(
-    condition: Condition, config: Any, node_segments: list[str]
+    condition: Condition,
+    config: Any,
+    node_segments: list[str],
+    look: Callable[[Any, list[str]], Any] = _lookup,
 ) -> bool | None:
     """Evaluate a condition; None when it depends on a value that cannot be read."""
     unknown = False
     for conj in condition:
         holds: bool | None = True
         for atom in conj:
-            result = _atom_holds(atom, config, node_segments)
+            result = _atom_holds(atom, config, node_segments, look)
             if result is False:
                 holds = False
                 break

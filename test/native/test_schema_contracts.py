@@ -144,6 +144,17 @@ def _stebbs_block_template() -> dict[str, Any]:
     return stebbs
 
 
+@lru_cache(maxsize=1)
+def _archetype_block_template() -> dict[str, Any]:
+    """Return the sample ``building_archetype`` without its profiles (read-only)."""
+    archetype = _raw_sample_dict()["sites"][0]["properties"]["building_archetype"]
+    return {
+        name: value
+        for name, value in _unwrap_refs(archetype).items()
+        if not name.startswith("profile_")
+    }
+
+
 # =============================================================================
 # Shared helpers
 # =============================================================================
@@ -522,7 +533,7 @@ def _make_shading_spec(
         d = copy.deepcopy(base)
         d["model"]["physics"]["stebbs"] = {"enabled": True}
         props = d["sites"][0]["properties"]
-        props.pop("building_archetype", None)
+        props["building_archetype"] = copy.deepcopy(_archetype_block_template())
         stebbs = copy.deepcopy(_stebbs_block_template())
         stebbs["internal_shading"] = {"value": mode}
         props["stebbs"] = stebbs
@@ -797,6 +808,52 @@ def _make_surface_value_spec(
             None if every_run else lambda base: without_value(present(base, 0.0))
         ),
         build_active_valid=lambda base: present(base, 0.25),
+    )
+
+
+SHADING_FIELDS = (
+    "reduction_factor_shading",
+    "temperature_threshold_shading",
+    "radiation_threshold_shading",
+)
+
+
+def _make_building_value_spec(model_name: str, field: str) -> RequiredRuleSpec:
+    """Build YAML cases for a value of a building that has no default.
+
+    With STEBBS on, the choices here make the model read each of these values.
+    """
+    block = {
+        "ArchetypeProperties": "building_archetype",
+        "StebbsProperties": "stebbs",
+    }[model_name]
+
+    def present(base: dict[str, Any], *, enabled: bool = True) -> dict[str, Any]:
+        d = copy.deepcopy(base)
+        d["model"]["physics"]["stebbs"] = {
+            "enabled": enabled,
+            "capacitance": "parameterise",
+            "setpoint": "constant",
+        }
+        d["sites"][0]["properties"].update(
+            building_archetype=copy.deepcopy(_archetype_block_template()),
+            stebbs=copy.deepcopy(_stebbs_block_template()),
+        )
+        return d
+
+    def without_value(d: dict[str, Any]) -> dict[str, Any]:
+        del d["sites"][0]["properties"][block][field]
+        return d
+
+    return RequiredRuleSpec(
+        case_id=f"{model_name}.{field}",
+        model_name=model_name,
+        field_name=field,
+        active_method="stebbs.enabled=true",
+        error_pattern=rf"\b{field}\b",
+        build_active_missing=lambda base: without_value(present(base)),
+        build_inactive_missing=lambda base: without_value(present(base, enabled=False)),
+        build_active_valid=present,
     )
 
 
@@ -1449,6 +1506,12 @@ ACTIVE_FROM_YAML_SPECS: tuple[RequiredRuleSpec, ...] = (
         error_pattern=r"land_cover\.dectr\.fai_deciduous_tree needs a number when",
     ),
     *(_make_thermal_layer_spec(field) for field in DYOHM_BUILDING_LAYERS_REQUIRED),
+    *(
+        _make_building_value_spec(model_name, field)
+        for model_name in ("ArchetypeProperties", "StebbsProperties")
+        for field in DOC_REQUIRED_WHEN[model_name]
+        if field not in SHADING_FIELDS
+    ),
     _make_shading_spec("reduction_factor_shading", active_mode=1, inactive_mode=0),
     _make_shading_spec("temperature_threshold_shading", active_mode=2, inactive_mode=1),
     _make_shading_spec("radiation_threshold_shading", active_mode=2, inactive_mode=1),

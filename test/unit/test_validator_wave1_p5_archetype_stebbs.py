@@ -307,9 +307,12 @@ def test_document_stebbs_defaults(document, active, key):
     assert key in _one(_run(document)[0], rule).message
     del props["stebbs"]
     results, _ = _run(document)
-    assert BLOCKS not in [r.rule_id for r in results] and REQUIRED not in [
-        r.rule_id for r in results
-    ]
+    assert BLOCKS not in [r.rule_id for r in results]
+    # The block has defaults, but not for what describes the building.
+    if active:
+        assert "rate_ventilation" in _one(results, REQUIRED).message
+    else:
+        assert REQUIRED not in [r.rule_id for r in results]
     props["stebbs"] = None
     assert BLOCKS in [r.rule_id for r in _run(document)[0]]
 
@@ -362,7 +365,13 @@ def test_same_surface_rule_uses_the_default_of_a_left_out_value(document, facet,
     elif state == "null":
         block[name] = None
     findings = RulesRegistry.rules[SURFACES](ValidationContext(document))
-    if state == "null":
+    left_out = state == "omitted" and field == "emis"
+    if side == "archetype" and (state == "null" or left_out):
+        # The emissivity has no default. The check for required inputs names both.
+        assert not findings
+        required = RulesRegistry.rules[REQUIRED](ValidationContext(document))
+        assert any(arch_key in finding.message for finding in required)
+    elif state == "null":
         assert findings[0].code == "field.needed_by_scheme"
     else:
         assert not findings
@@ -1003,7 +1012,7 @@ _EXAMPLES = {
         {
             f"{_ST}.depth_ground.value": -999,
             f"{_ST}.temperature_mains_water.value": "10.0",
-            f"{_ST}.thermal_conductivity_ground": REMOVE,
+            f"{_ST}.ratio_latent_sensible": REMOVE,
         },
         REQUIRED,
         None,
@@ -1234,12 +1243,12 @@ _HEAT_OF_A_BUILDING = {
     "share_left_out": (
         {f"{_ARCH}.reflectivity_wall_external": REMOVE},
         _SHARES,
-        ["Facet wall", "0.855"],
+        ["reflectivity_wall_external = 0.2 (left out, so the default)", "0.855"],
     ),
-    "other_share_left_out": (
+    "absorptivity_left_out": (
         {f"{_ARCH}.absorptivity_wall_external": REMOVE},
         _SHARES,
-        ["absorptivity_wall_external = 0.8 (left out, so the default)", "1.145"],
+        None,
     ),
     "profile_left_out": ({**_EMPTY, _METABOLISM: REMOVE}, _PEOPLE, ["working_day.1="]),
     "profile_empty": ({**_EMPTY, _METABOLISM: {}}, _PEOPLE, ["working_day.1="]),
@@ -1337,7 +1346,7 @@ def test_loading_and_the_report_agree_on_the_heat_of_a_building(document, name):
 
 def test_a_refused_sum_points_at_the_share_that_was_left_out(document):
     """The file does not show that field, so the error must."""
-    name = "absorptivity_wall_external"
+    name = "reflectivity_wall_external"
     data = _example(document, {f"{_ARCH}.{name}": REMOVE})
     (error,) = supy.validate_config(data, mode="dev", forcing="off").errors
     assert error.yaml_path == f"sites[0].properties.building_archetype.{name}"

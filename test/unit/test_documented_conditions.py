@@ -100,7 +100,8 @@ def _words(form: Any) -> Iterator[str]:
 
 def _named_choices(text: str, option: str) -> frozenset[int]:
     """Return the choices of *option* that *text* names or does not rule out."""
-    forms = {code: set(_words(form)) for code, form in WRITTEN_FORMS[option].items()}
+    written = WRITTEN_FORMS[option.rpartition(".")[2]]
+    forms = {code: set(_words(form)) for code, form in written.items()}
     named: set[int] = set()
     for part in text.split(f"``{PHYSICS}")[1:]:
         name, _, rest = part.partition("``")
@@ -123,9 +124,6 @@ def test_text_names_the_options_of_the_field(model: str, field: str) -> None:
     text = DOC_REQUIRED_WHEN[model][field]
     paths = _positions(model, field)
     expected = {s for s in _sources(paths) if s.startswith(PHYSICS)}
-    if model == "StebbsProperties":
-        # Its page is about STEBBS: the texts take for granted that it is on.
-        expected.remove(f"{PHYSICS}stebbs.enabled")
 
     # ACT
     named = set(re.findall(rf"``({re.escape(PHYSICS)}[\w.]+)", text))
@@ -142,7 +140,7 @@ def test_text_names_the_choices_of_the_field(model: str, field: str) -> None:
     text = DOC_REQUIRED_WHEN[model][field]
     paths = _positions(model, field)
 
-    for option in sorted(set(re.findall(rf"``{re.escape(PHYSICS)}(\w+)", text))):
+    for option in sorted(set(re.findall(rf"``{re.escape(PHYSICS)}([\w.]+)``", text))):
         # ACT
         needed = frozenset().union(
             *(GRAPH.choices_that_need(path, f"{PHYSICS}{option}") for path in paths)

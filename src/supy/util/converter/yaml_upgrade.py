@@ -540,10 +540,9 @@ def _split_profile_fields(building_archetype: dict) -> bool:
     scalar field carries a single temperature and the schedule moves to a new
     `*Profile` sibling. This function keeps the user's hourly values intact by
     relocating them and synthesising a scalar from the earliest working-day
-    bin (falling back to a schema-default if the profile is absent).
+    bin (falling back to a fixed number if the profile gives none).
     An empty mapping, which release 2026.1.28 read as its default profile,
-    is materialised as that profile first and keeps the schema-default
-    scalar.
+    is materialised as that profile first and takes the same fixed number.
 
     Returns True iff at least one profile-shaped field was actually relocated
     into a `*Profile` sibling. Callers use this signal to decide whether the
@@ -588,7 +587,7 @@ def _split_profile_fields(building_archetype: dict) -> bool:
         scalar = default_scalar
         working_day = old.get("working_day")
         # A materialised default profile holds no setpoint the user chose;
-        # the scalar fallback keeps the valid schema default instead of 1/144.
+        # the scalar takes the fixed number instead of 1/144.
         if not materialised and isinstance(working_day, dict) and working_day:
             # Keep the original profile for path-specific validation later.
             try:

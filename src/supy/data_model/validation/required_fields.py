@@ -56,11 +56,9 @@ This module contains:
 
 Only requirements that a configuration can fail are recorded. A parameter that
 carries a default never has to be supplied, so a validator that merely rejects
-an explicit null on it is not a requirement on the reader; the shading
-parameters are listed because ``StebbsProperties`` demands they be given
-explicitly even though they carry defaults. Every other parameter is described
-as optional when it carries a default, and otherwise as having no default and
-needing a value.
+an explicit null on it is not a requirement on the reader. Every other parameter
+is described as optional when it carries a default, and otherwise as having no
+default and needing a value.
 
 .. warning::
 
@@ -648,12 +646,43 @@ def _irrigation_condition(other_end: str) -> str:
     )
 
 
+_STEBBS_ON = "STEBBS is on (``model.physics.stebbs.enabled: true``)"
+_HAS_WALLS = "``ratio_window_to_wall`` is below 1"
+_PARAMETERISED = _option("stebbs.capacitance", "parameterise")
+_ENVELOPE_AREA = (
+    f"{_STEBBS_ON}; also at a site where EHC storage heat takes the walls and the "
+    "roof from ``envelope``"
+)
+
+
 def _shading_condition(modes: tuple[int, ...]) -> str:
-    """Describe the internal shading modes that need a field given explicitly."""
+    """Describe the internal shading modes that need a field."""
     choices = " or ".join(f"``{mode}``" for mode in modes)
-    return (
-        f"``internal_shading`` is {choices}; the default does not count, so give "
-        "a value explicitly"
+    return f"{_STEBBS_ON} and ``internal_shading`` is {choices}"
+
+
+def _with_power(power: str) -> str:
+    """Describe an input that is needed only where a system has power."""
+    return f"{_STEBBS_ON} and ``{power}`` is above 0"
+
+
+def _setpoint_condition(power: str) -> str:
+    """Describe when a fixed heating or cooling setpoint must be supplied."""
+    option = _option("stebbs.setpoint", "constant", "dependent")
+    return f"{_with_power(power)}, and {option}"
+
+
+def _materials(*elements: str) -> tuple[str, ...]:
+    """Name the four material values of each of the building *elements*."""
+    return tuple(
+        f"{quantity}_{element}"
+        for element in elements
+        for quantity in (
+            "thickness",
+            "conductivity",
+            "density",
+            "specific_heat_capacity",
+        )
     )
 
 
@@ -803,7 +832,91 @@ DOC_REQUIRED_WHEN: dict[str, dict[str, str]] = {
     "StorageDrainParams": dict.fromkeys(
         DRAINAGE_COEFFICIENTS_REQUIRED, _DRAINAGE_COEF_CONDITION
     ),
+    "ArchetypeProperties": {
+        **dict.fromkeys(
+            (
+                "occupants",
+                "archetype_height",
+                "ratio_internal_mass_volume",
+                "area_internal_mass",
+                "ratio_window_to_wall",
+                *_materials("roof", "ground_floor"),
+                "emissivity_roof_external",
+                "absorptivity_roof_external",
+                "density_internal_mass",
+                "specific_heat_capacity_internal_mass",
+                "max_power_heating_system_air",
+                "volume_hot_water_tank",
+                "max_power_heating_system_water",
+            ),
+            _STEBBS_ON,
+        ),
+        **dict.fromkeys(("area_footprint", "area_wall_external"), _ENVELOPE_AREA),
+        **dict.fromkeys(
+            (
+                "conductivity_wall",
+                "emissivity_wall_external",
+                "absorptivity_wall_external",
+            ),
+            f"{_STEBBS_ON} and {_HAS_WALLS}",
+        ),
+        **dict.fromkeys(
+            STEBBS_PARAMETERISED_WALL_BULK_REQUIRED,
+            f"{_STEBBS_ON} and either {_HAS_WALLS} or {_PARAMETERISED}",
+        ),
+        **dict.fromkeys(
+            _materials("wall_outer", "roof_outer"),
+            f"{_STEBBS_ON} and {_PARAMETERISED}",
+        ),
+        **dict.fromkeys(
+            (
+                *_materials("window"),
+                "emissivity_window_external",
+                "absorptivity_window_external",
+                "transmissivity_window_external",
+            ),
+            f"{_STEBBS_ON} and ``ratio_window_to_wall`` is above 0",
+        ),
+        "setpoint_temperature_heating_air": _setpoint_condition(
+            "max_power_heating_system_air"
+        ),
+        "setpoint_temperature_cooling_air": _setpoint_condition(
+            "stebbs.max_power_cooling_system_air"
+        ),
+    },
     "StebbsProperties": {
+        **dict.fromkeys(
+            (
+                "thermal_conductivity_ground",
+                "max_power_cooling_system_air",
+                "rate_ventilation",
+                "power_density_lighting",
+                "setpoint_temperature_heating_water",
+                "rate_flow_hot_water",
+                "volume_hot_water",
+                "surface_area_hot_water",
+                "surface_area_hot_water_tank",
+                *(
+                    f"{quantity}_hot_water_{part}_wall"
+                    for part in ("tank", "vessel")
+                    for quantity in (
+                        "thickness",
+                        "conductivity",
+                        "density",
+                        "specific_heat_capacity",
+                        "emissivity",
+                    )
+                ),
+            ),
+            _STEBBS_ON,
+        ),
+        "efficiency_heating_system_air": _with_power(
+            "building_archetype.max_power_heating_system_air"
+        ),
+        "efficiency_cooling_system_air": _with_power("max_power_cooling_system_air"),
+        "efficiency_heating_system_water": _with_power(
+            "building_archetype.max_power_heating_system_water"
+        ),
         "reduction_factor_shading": _shading_condition((1, 2)),
         "temperature_threshold_shading": _shading_condition((2,)),
         "radiation_threshold_shading": _shading_condition((2,)),

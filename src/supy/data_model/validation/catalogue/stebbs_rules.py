@@ -33,7 +33,7 @@ def check_archetype_radiation_properties(archetype_data, facet, given=None):
     Validate that the sum of reflectivity, absorptivity, and transmissivity for a given facet equals 1.
 
     This function checks the radiation properties (reflectivity, absorptivity, and transmissivity) of a specified facet
-    in the provided archetype data. A property that is left out takes the model's default; if one is null, validation is skipped. If properties are provided as
+    in the provided archetype data. A reflectivity or transmissivity that is left out takes the model's default; if a property has no value, validation is skipped. If properties are provided as
     dictionaries (e.g., with a "value" key), their values are extracted. The function returns a ValidationResult indicating
     whether the sum of the three properties equals 1.
 
@@ -51,7 +51,7 @@ def check_archetype_radiation_properties(archetype_data, facet, given=None):
     -------
     ValidationResult or None
         Returns a ValidationResult with status "PASS" if the sum is 1, "ERROR" otherwise.
-        Returns None if any property is null.
+        Returns None if any property has no value.
     """
     # Canonical archetype names; older ``{facet}_reflectivity`` spellings
     # are converted by ``to_current_schema`` before validation (gh#2671).
@@ -173,8 +173,9 @@ def check_archetype_properties(context):
 
     Applies when STEBBS is active. For the wall and the
     roof of each site's ``building_archetype``, the external reflectivity,
-    absorptivity and transmissivity must sum to 1. A value that is left out
-    takes the model's default. A wall or roof with a null value is left to
+    absorptivity and transmissivity must sum to 1. A reflectivity or
+    transmissivity that is left out takes the model's default. A wall or roof
+    without its absorptivity, or with a null value, is left to
     ``stebbs_required_parameters``.
 
     Parameters
@@ -614,7 +615,12 @@ def _unusual_message(key, found):
     title="Heating and cooling setpoints",
     category="MODEL_OPTIONS",
     blocking_class="invariant",
-    reads=field_paths("sites.*.name", "model.physics.stebbs.{enabled,setpoint}"),
+    reads=field_paths(
+        "sites.*.name",
+        "model.physics.stebbs.{enabled,setpoint}",
+        "sites.*.properties.building_archetype.max_power_heating_system_air",
+        "sites.*.properties.stebbs.max_power_cooling_system_air",
+    ),
     judges_alone=property_paths(
         "building_archetype.{profile_setpoint_temperature_cooling_air,"
         "profile_setpoint_temperature_heating_air}",
@@ -658,7 +664,8 @@ def validate_model_option_setpoint(context) -> List[ValidationResult]:
     - With ``setpoint: constant`` or ``setpoint: dependent``,
       ``setpoint_temperature_heating_air`` and
       ``setpoint_temperature_cooling_air`` must be set in each site's
-      ``building_archetype``.
+      ``building_archetype``, each where the maximum power of its system is
+      above zero.
     - With ``setpoint: scheduled``, require heating and cooling profile mappings.
       The profile completeness rule checks their days and slots. Warn
       for finite heating values >= 30.0 degC and cooling values <= 15.0 degC.
@@ -963,12 +970,6 @@ def check_outer_capacity_share(context):
             if float(shown) in {0.0, 1.0}:
                 shown = repr(share)
             outer = [name for name in names if name.endswith("_outer")]
-            archetype = _section(site, "building_archetype")
-            left_out = [
-                name
-                for name in outer
-                if read_renamed_key(archetype, name, default=_OMITTED) is _OMITTED
-            ]
             results.append(
                 ValidationResult(
                     status="ERROR",
@@ -984,12 +985,6 @@ def check_outer_capacity_share(context):
                         f"{', '.join(outer[:-1])} and {outer[-1]}, and from the "
                         f"thickness, density and specific heat capacity of the whole "
                         f"{facet}."
-                        + (
-                            f" The file leaves out {', '.join(left_out)}, so the "
-                            f"default applies."
-                            if left_out
-                            else ""
-                        )
                     ),
                     suggested_value=(
                         "Set model.physics.stebbs.capacitance to provided, and give "
@@ -1249,7 +1244,9 @@ def check_required_parameters(context):
     fraction or lighting threshold is reported by the rule of that option.
 
     Whether most inputs of the walls and the windows are read depends on
-    ``ratio_window_to_wall``. Without a usable ratio they are not asked for.
+    ``ratio_window_to_wall``. Without a usable ratio they are not asked for. The
+    efficiency of a heating or cooling system, and its setpoint, are needed where
+    the maximum power of that system is above zero.
     """
     results = []
     for site in context.view.sites:
@@ -1292,6 +1289,7 @@ def check_required_parameters(context):
         "sites.*.{name,gridiv}",
         "model.physics.stebbs.{enabled,same_albedo_roof,same_albedo_wall,"
         "same_emissivity_roof,same_emissivity_wall}",
+        "sites.*.properties.building_archetype.ratio_window_to_wall",
     ),
     judges_alone=property_paths(
         "building_archetype",
@@ -1351,7 +1349,8 @@ def check_uniform_surfaces(context):
 
     For each ``same_albedo_*`` or ``same_emissivity_*`` switch that is on, all
     layers have one value, which equals the external reflectivity or emissivity
-    of the wall or roof in the building archetype.
+    of the wall or roof in the building archetype. A missing archetype value that
+    the run needs is left to ``stebbs_required_parameters``.
     """
     from ...core.surface import (  # ruff: ignore[import-outside-top-level]
         DEFAULT_FACET_LAYER_COUNT,
@@ -1384,7 +1383,15 @@ def check_uniform_surfaces(context):
                 archetype_present=_section(site, "building_archetype") is not None,
                 tol=checks.STEBBS_SURFACE_TOL,
             )
+            archetype_path = f"building_archetype.{attr}"
+            needed = context.needs(f"sites[{site.index}].properties.{archetype_path}")
             for violation in violations:
+                if (
+                    needed
+                    and violation.parameter == archetype_path
+                    and _parameter(site, "building_archetype", attr) is None
+                ):
+                    continue  # ``stebbs_required_parameters`` names it.
                 result = ValidationResult.from_violation(violation)
                 result.site_index = site.index
                 result.site_gridid = site.model_gridiv

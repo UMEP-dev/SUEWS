@@ -481,9 +481,11 @@ def test_phase_b_stebbs_rules_fire_with_nested_enabled_form(registry):
                         "reflectivity_wall_external": {"value": 0.5},
                         "absorptivity_wall_external": {"value": 0.5},
                         "transmissivity_wall_external": {"value": 0.5},
+                        "max_power_heating_system_air": {"value": 12510.0},
                         "setpoint_temperature_heating_air": None,
                         "setpoint_temperature_cooling_air": None,
                     },
+                    "stebbs": {"max_power_cooling_system_air": {"value": 14595.0}},
                 },
             }
         ],
@@ -1098,6 +1100,7 @@ def test_validate_model_option_setpointmethod_0_or_1_missing_params(registry):
             "name": "site1",
             "properties": {
                 "building_archetype": {
+                    "max_power_heating_system_air": {"value": 12510.0},
                     "setpoint_temperature_heating_air": None,
                     "setpoint_temperature_cooling_air": {"value": 25.0},
                 }

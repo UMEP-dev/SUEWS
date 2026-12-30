@@ -344,7 +344,7 @@
         "spartacus_ehc_stebbs"
       ],
       "path_patterns": [
-        "properties.building_archetype.(.*_outer|fraction_heat_capacity_(roof|wall)_external)"
+        "properties.building_archetype.fraction_heat_capacity_(roof|wall)_external"
       ],
       "mutations": {
         "wrapped_null": "dropped",
@@ -353,22 +353,6 @@
       "category": "inactive_optional",
       "owner_issue": "#2363",
       "reason": "Read only with stebbs.capacitance 1 or 2; here it is 0."
-    },
-    {
-      "id": "stebbs-shading-thresholds-inactive",
-      "anchors": [
-        "spartacus_ehc_stebbs"
-      ],
-      "path_patterns": [
-        "properties.stebbs.(radiation_threshold|reduction_factor|temperature_threshold)_shading"
-      ],
-      "mutations": {
-        "wrapped_null": "dropped",
-        "bare_null": "dropped"
-      },
-      "category": "inactive_optional",
-      "owner_issue": "#2363",
-      "reason": "Read only with stebbs.internal_shading 1 or 2; here it is 0."
     },
     {
       "id": "stebbs-144step-setpoint-profile-slots-inactive-constant",

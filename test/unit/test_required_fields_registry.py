@@ -27,6 +27,7 @@ from supy.data_model.core.human_activity import (
 from supy.data_model.core.hydro import StorageDrainParams, WaterDistribution
 from supy.data_model.core.ohm import OHMCoefficients
 from supy.data_model.core.site import (
+    ArchetypeProperties,
     Conductance,
     DectrProperties,
     EvetrProperties,
@@ -84,6 +85,7 @@ from supy.data_model.validation.required_fields import (
 pytestmark = [pytest.mark.unit, pytest.mark.contract("C-SCHEMA", "C-VALID")]
 
 MODELS = {
+    "ArchetypeProperties": ArchetypeProperties,
     "Conductance": Conductance,
     "LAIParams": LAIParams,
     "LAIPowerCoefficients": LAIPowerCoefficients,
@@ -983,15 +985,14 @@ def test_shading_conditions_follow_the_fields() -> None:
     """Documented shading modes are the ones with which the fields are needed."""
     # ARRANGE / ACT / ASSERT
     block = "sites.*.properties.stebbs"
-    for field, condition in DOC_REQUIRED_WHEN["StebbsProperties"].items():
+    for field in RULE_FIELDS_BY_MODEL["StebbsProperties"]:
         modes = compile_activation_graph().choices_that_need(
             f"{block}.{field}", f"{block}.internal_shading"
         )
         assert modes
-        assert condition.startswith(
+        assert required_when("StebbsProperties", field).endswith(
             "``internal_shading`` is "
             + " or ".join(f"``{mode:g}``" for mode in sorted(modes))
-            + ";"
         )
 
 

@@ -16,12 +16,6 @@ mappings:
     classification: "accepted_exception"
   - selector:
       ledger: "S"
-      group: "cond_stebbs_shading"
-    contract: "C-SCHEMA"
-    issue: 2083
-    classification: "accepted_exception"
-  - selector:
-      ledger: "S"
       group: "nullable_forcing_file"
     contract: "C-SCHEMA"
     issue: 2083

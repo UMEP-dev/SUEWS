@@ -745,20 +745,6 @@ def defaults_note(site: LayerSite, fields: tuple[str, ...]) -> str:
     return f"; {' and '.join(omitted)} {verb} the schema default, not set in the configuration"
 
 
-def _archetype_height(site: LayerSite) -> tuple[float | None, bool]:
-    """Return the STEBBS archetype height and whether it is the schema default."""
-    from ...core.site import ArchetypeProperties  # ruff: ignore[import-outside-top-level]
-
-    archetype = site.props.get("building_archetype", {})
-    if not isinstance(archetype, Mapping):
-        return None, False
-    if "archetype_height" not in archetype:
-        return ArchetypeProperties.model_fields["archetype_height"].default, True
-    return site.number(archetype["archetype_height"]), site.omitted(
-        "building_archetype", "archetype_height"
-    )
-
-
 def height_agreement(
     site: LayerSite, *, layers: bool, stebbs: bool, spartacus: bool
 ) -> list[Finding]:
@@ -813,23 +799,19 @@ def _building_profile(site: LayerSite, bldgh: float) -> list[Finding]:
 
 
 def _building_archetype(site: LayerSite, bldgh: float) -> list[Finding]:
-    archetype, default = _archetype_height(site)
+    block = _block(site.props.get("building_archetype"))
+    archetype = site.number(block.get("archetype_height"))
     if archetype is None or archetype == -999 or archetype <= 0:
         return []
     difference = abs(bldgh - archetype)
     if difference <= _TOL:
         return []
-    note = (
-        "; archetype_height is the schema default, not set in the configuration"
-        if default
-        else ""
-    )
     return [
         Finding(
             "properties.land_cover.bldgs.bldgh",
             f"Site '{site.name}': building height land_cover.bldgs.bldgh "
             f"({_metres(bldgh, difference)} m) differs by {_metres(difference, difference)} m from the STEBBS "
-            f"building_archetype.archetype_height ({_metres(archetype, difference)} m){note}. "
+            f"building_archetype.archetype_height ({_metres(archetype, difference)} m). "
             "Both describe the same buildings; check which is right.",
             "building.height_archetype_mismatch",
         )

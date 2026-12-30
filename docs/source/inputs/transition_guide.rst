@@ -328,6 +328,65 @@ once the forcing it names is in place and covers the run period.
 If your file carries an unambiguous ``schema_version`` line,
 ``suews schema migrate`` upgrades it directly, as shown in the sections below.
 
+.. _schema_dev36_vegetation_values:
+
+Upgrading to Schema 2026.6.dev36
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+From ``2026.6.dev36``, SUEWS no longer assumes the following values of the plants
+at a site. A run needs them for each of ``evetr``, ``dectr`` and ``grass`` that has
+an area. If your file leaves one out, the run stops and ``suews validate`` names it.
+A plant surface with ``sfr`` 0 can leave them all out.
+
+- ``alb_min`` and ``alb_max``. Earlier versions used 0.2 and 0.3.
+- ``max_conductance``. Earlier versions used 0.5 mm |s^-1|.
+- ``lai.lai_min``. Earlier versions used 0.1 |m^2| |m^-2|.
+- ``lai.gdd_base`` and ``lai.sdd_base``, only where
+  ``model.physics.leaf_area_index`` is ``modelled``. Earlier versions used 0, which
+  means no threshold.
+- For ``dectr`` only: ``porosity_min_deciduous`` and ``porosity_max_deciduous``.
+  Earlier versions used 0.2 and 0.6.
+- For ``dectr`` only: ``capacity_min_deciduous`` and ``capacity_max_deciduous``.
+  Earlier versions used 10 mm and 100 mm.
+
+Files from release 2026.4.3 or earlier call some of these values
+``maxconductance``, ``laimin``, ``pormin_dec``, ``pormax_dec``, ``capmin_dec`` and
+``capmax_dec``.
+
+The migration does not fill in a value that is missing. ``suews schema migrate``
+then names it and writes no file, as described
+:ref:`for the land cover values <schema_dev35_land_cover_values>`. The one exception
+is a file older than ``2026.6.dev23``. It could not state ``gdd_base`` and
+``sdd_base``, so the migration writes 0 for both where ``leaf_area_index`` is
+``modelled``. See the :ref:`section on dev23 <schema_dev23_lai_daily_increment>` for
+choosing better values.
+
+To keep the values that earlier versions assumed, write them in your file, for
+example under ``land_cover.dectr``:
+
+.. code-block:: yaml
+
+   alb_min: {value: 0.2}
+   alb_max: {value: 0.3}
+   max_conductance: {value: 0.5}
+   porosity_min_deciduous: {value: 0.2}
+   porosity_max_deciduous: {value: 0.6}
+   capacity_min_deciduous: {value: 10.0}
+   capacity_max_deciduous: {value: 100.0}
+   lai:
+     lai_min: {value: 0.1}
+     gdd_base: {value: 0.0}
+     sdd_base: {value: 0.0}
+
+These numbers describe no particular site. ``max_conductance`` in particular is far
+below the values of the packaged sample, which are 7.4 to 33.1 mm |s^-1|. An initial
+albedo ``alb_id`` in your file must lie between ``alb_min`` and ``alb_max``.
+
+The function ``supy.util.get_spinup_state`` runs each of the seven surfaces at full
+cover in turn. It needs these values for all three plant surfaces, also for one that
+has no area at your site. Only the two porosity limits can be left out there, because
+the function sets its own.
+
 .. _schema_dev35_land_cover_values:
 
 Upgrading to Schema 2026.6.dev35
@@ -797,8 +856,9 @@ onset on ``gdd_base`` and ``sdd_base``:
   ignored by the model kernel. Validation still requires ``gdd_full`` and
   ``sdd_full`` for active vegetation when LAI is modelled.
 
-``suews schema migrate`` preserves existing user values unchanged and logs an
-advisory for sites using modelled LAI:
+``suews schema migrate`` keeps the values in your file. For sites using modelled LAI,
+it writes 0 (no threshold) for a ``gdd_base`` or ``sdd_base`` that is missing, and
+logs an advisory:
 
 .. code-block:: bash
 
@@ -1224,8 +1284,9 @@ also stop on later-schema checks for
 :ref:`site properties left out (dev29) <schema_dev29_site_values>`,
 :ref:`the retired AnOHM method (dev30) <schema_dev30_anohm_retired>`,
 :ref:`two different values of a site air temperature (dev32) <schema_dev32_site_air_temperatures>`,
-:ref:`option codes without a method (dev33) <schema_dev33_named_options>`
-and :ref:`land cover values left out (dev35) <schema_dev35_land_cover_values>`.
+:ref:`option codes without a method (dev33) <schema_dev33_named_options>`,
+:ref:`land cover values left out (dev35) <schema_dev35_land_cover_values>`
+and :ref:`vegetation values left out (dev36) <schema_dev36_vegetation_values>`.
 
 Check each site and surface named in a validation error. An inapplicable
 non-zero fraction needs a decision about where that water should go. Within

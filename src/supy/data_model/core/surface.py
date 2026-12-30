@@ -1793,7 +1793,13 @@ def roughness_element_uses(
     here = gt(".sfr", 0.0)
     macdonald = is_in(ROUGHNESS_LENGTH_MOMENTUM, "macdonald")
     return (
-        ValueUse("@height", {"height": height}, when=read_when(here), at=kernel),
+        ValueUse(
+            "@height",
+            {"height": height},
+            when=read_when(here),
+            at=kernel,
+            unit="m",
+        ),
         ValueUse(
             "@frontal_area.modelled",
             modelled,

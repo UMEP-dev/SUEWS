@@ -56,6 +56,27 @@
     land_cover.bsoil.sfr: 0.1
     land_cover.water.sfr: 0.1
 
+- name: forcing_height_above_mean_building
+  condition: z > land_cover.bldgs.height
+  message: >-
+    z ({z} m) is too low: forcing data must come from above the buildings, which are
+    {land_cover.bldgs.height} m high on average. Up to about roof level the wind
+    follows the nearest buildings, not the neighbourhood. Correct z or the building
+    height.
+  gives: cannot run
+  source: >-
+    Roth (2000), doi:10.1002/qj.49712656409, Table 1: up to about roof level the flow
+    is dominated by the immediate surroundings. That the mean height is the limit is
+    practice in SUEWS. With roughness_sublayer most the model does not stop there
+  passes:
+  - z: 40
+  - z: 23
+    roughness_sublayer: most
+  fails:
+  - z: 18
+    roughness_sublayer: most
+  - z: 22
+
 - name: forcing_height_low_for_mean_building
   condition: z >= usual_height.above_mean.lowest
   message: >-

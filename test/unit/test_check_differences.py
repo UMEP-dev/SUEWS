@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 import json
 import math
 from pathlib import Path
@@ -26,6 +27,7 @@ from supy.data_model.validation.check_differences import (
     list_differences,
 )
 from supy.data_model.validation.rule_binding import compile_rules
+from supy.data_model.validation.rule_check import check_config
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
 
@@ -37,7 +39,6 @@ ARCHETYPE = f"{SITE}.building_archetype"
 LAYERS = {"model.physics.net_radiation": {"spartacus": {"ldown": "air"}}}
 SUBLAYER = "model.physics.roughness_sublayer"
 ROUGHNESS = "model.physics.roughness_length_momentum"
-CANOPY = "sites[0] forcing_height_above_canopy"
 LOW = "sites[0] forcing_height_low_for_mean_building"
 SWAPPED = "sites[0] roughness_length_below_displacement"
 #: Below the buildings of the sample (22 m), above its roughness (16.1 m).
@@ -96,8 +97,14 @@ def test_every_rule_stands_beside_a_rule_of_the_present_check():
         ),
         pytest.param(
             LOW_FORCING,
-            {(CANOPY, "cannot run", "nothing"), (LOW, "nothing", "doubt")},
+            {(LOW, "nothing", "doubt")},
             id="below-the-buildings-without-their-profile",
+        ),
+        # Trees with open crowns bring the canopy to 21.96 m; the buildings have 22 m.
+        pytest.param(
+            {f"{SITE}.z": 21.98, SUBLAYER: "HF08"},
+            {(LOW, "nothing", "doubt")},
+            id="above-the-canopy-and-below-the-buildings",
         ),
         pytest.param(
             {f"{SITE}.z": 21.0, SUBLAYER: "HF08"},
@@ -105,11 +112,33 @@ def test_every_rule_stands_beside_a_rule_of_the_present_check():
             id="below-the-canopy-of-the-profile",
         ),
         pytest.param({f"{SITE}.z": -3.0}, set(), id="both-stop-at-the-value"),
+        pytest.param(
+            {f"{SITE}.z": -3.0, SUBLAYER: "most"},
+            set(),
+            id="both-stop-at-the-value-without-the-profile",
+        ),
         pytest.param({SUBLAYER: ...}, set(), id="both-miss-an-option"),
         pytest.param(
             {**LOW_FORCING, SUBLAYER: ...},
             {(LOW, "nothing", "doubt")},
             id="both-miss-an-option-that-a-rule-waits-for",
+        ),
+        pytest.param(
+            {
+                f"{SITE}.z": 24.0,
+                f"{SITE}.land_cover.evetr.height_evergreen_tree": 90.0,
+                f"{SITE}.land_cover.dectr.height_deciduous_tree": 90.0,
+                f"{SITE}.land_cover.evetr.sfr": 0.3,
+                f"{SITE}.land_cover.dectr.sfr": 0.3,
+                f"{SITE}.land_cover.paved.sfr": 0.0,
+                f"{BUILDINGS}.sfr": 0.2,
+                f"{SITE}.land_cover.grass.sfr": 0.2,
+                f"{SITE}.land_cover.bsoil.sfr": 0.0,
+                f"{SITE}.land_cover.water.sfr": 0.0,
+                SUBLAYER: ...,
+            },
+            {(LOW, "nothing", "doubt")},
+            id="below-tall-trees-without-the-option",
         ),
         pytest.param(
             {f"{SITE}.z": 12.0, SUBLAYER: "HF08", ROUGHNESS: "lambdap_dependent"},
@@ -157,6 +186,26 @@ def test_every_rule_stands_beside_a_rule_of_the_present_check():
 def test_only_what_the_checks_say_differently_is_listed(edits, expected):
     differences, _ = _compare(edits)
     assert _said(differences) == expected
+
+
+@pytest.mark.parametrize("sublayer", ["HF08", "most"])
+def test_a_rule_that_fell_silent_is_listed_in_a_finding_of_several(
+    sublayer, monkeypatch
+):
+    # The present report has one finding on z here, for three of its rules.
+    silent = "forcing_height_above_computed_roughness"
+    document = sample_with({
+        f"{SITE}.z": 12.0,
+        SUBLAYER: sublayer,
+        ROUGHNESS: "lambdap_dependent",
+    })
+    report = check_config(document)
+    kept = tuple(found for found in report.findings if found.rule != silent)
+    assert len(kept) < len(report.findings)
+    lost = replace(report, findings=kept)
+    monkeypatch.setattr(f"{compare.__module__}.check_config", lambda _: lost)
+    differences, _ = _compare_document(document)
+    assert (f"sites[0] {silent}", "cannot run", "nothing") in _said(differences)
 
 
 def test_a_present_finding_without_a_rule_beside_it_is_counted_only():
@@ -311,9 +360,8 @@ def test_the_option_only_adds_a_list(route, low_forcing):
     assert title.startswith("Differences of the rule check on ")
     assert [line.split(" (")[0] for line in lines[:-1]] == [
         f"{LOW}: present nothing, new doubt",
-        f"{CANOPY}: present cannot run, new nothing",
     ]
-    assert lines[-1].startswith("differences: 2; ")
+    assert lines[-1].startswith("differences: 1; ")
 
 
 @pytest.mark.parametrize("route", ROUTES)
@@ -345,7 +393,7 @@ def test_each_of_several_files_gets_its_list(low_forcing, tmp_path):
     result = _run("--dry-run", "--format", "json", OPTION, str(low_forcing), str(other))
     lines = [x for x in result.stderr.splitlines() if x.startswith("differences: ")]
     assert [line.split(";")[0] for line in lines] == [
-        "differences: 2",
+        "differences: 1",
         "differences: 0",
     ]
 

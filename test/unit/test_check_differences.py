@@ -39,10 +39,14 @@ ARCHETYPE = f"{SITE}.building_archetype"
 LAYERS = {"model.physics.net_radiation": {"spartacus": {"ldown": "air"}}}
 SUBLAYER = "model.physics.roughness_sublayer"
 ROUGHNESS = "model.physics.roughness_length_momentum"
+ROUGH = "sites[0] forcing_height_above_given_roughness"
 LOW = "sites[0] forcing_height_low_for_mean_building"
 SWAPPED = "sites[0] roughness_length_below_displacement"
-#: Below the buildings of the sample (22 m), above its roughness (16.1 m).
-LOW_FORCING = {f"{SITE}.z": 21.0, SUBLAYER: "most"}
+#: Below the buildings of the sample (22 m), high enough for its roughness (21.42 m).
+LOW_FORCING = {f"{SITE}.z": 21.5, SUBLAYER: "most"}
+
+#: A roughness length above the displacement height.
+SWAP = {f"{SITE}.z0m_in": 5.0, f"{SITE}.zdm_in": 4.0}
 
 #: A roughness length of zero, by the method and the land cover together.
 ALL_BUILT = {
@@ -91,9 +95,15 @@ def test_every_rule_stands_beside_a_rule_of_the_present_check():
         pytest.param({f"{SITE}.z": 200.0}, set(), id="both-doubt-high"),
         pytest.param({f"{SITE}.z": None}, set(), id="both-miss-a-value"),
         pytest.param(
-            {f"{SITE}.z0m_in": 15.0},
+            SWAP,
             {(SWAPPED, "cannot run", "doubt")},
             id="roughness-lengths-swapped",
+        ),
+        # The run finishes, with a mean friction velocity of more than 100 m/s.
+        pytest.param(
+            {f"{SITE}.z": 24.0, f"{SITE}.z0m_in": 9.7},
+            {(ROUGH, "nothing", "cannot run")},
+            id="just-above-the-roughness",
         ),
         pytest.param(
             LOW_FORCING,
@@ -107,7 +117,7 @@ def test_every_rule_stands_beside_a_rule_of_the_present_check():
             id="above-the-canopy-and-below-the-buildings",
         ),
         pytest.param(
-            {f"{SITE}.z": 21.0, SUBLAYER: "HF08"},
+            {f"{SITE}.z": 21.5, SUBLAYER: "HF08"},
             {(LOW, "nothing", "doubt")},
             id="below-the-canopy-of-the-profile",
         ),
@@ -250,7 +260,7 @@ def test_a_finding_on_a_block_counts_where_it_names_the_value(message, listed):
 
 
 def test_a_present_finding_counts_also_where_its_rule_was_held_back_elsewhere():
-    document = sample_with({f"{SITE}.z0m_in": 15.0})
+    document = sample_with(SWAP)
     differences, _ = compare(document, engine.validate(document).findings, set())
     assert _said(differences) == {(SWAPPED, "cannot run", "doubt")}
 
@@ -258,7 +268,7 @@ def test_a_present_finding_counts_also_where_its_rule_was_held_back_elsewhere():
 @pytest.mark.parametrize("first", [1.9, None], ids=["in-order", "missing-a-value"])
 def test_each_site_is_compared_by_itself(first):
     document = sample_with({f"{SITE}.z0m_in": first})
-    second = sample_with({f"{SITE}.z0m_in": 15.0})["sites"][0]
+    second = sample_with(SWAP)["sites"][0]
     document["sites"].append({**second, "gridiv": 2, "name": "second"})
     differences, _ = _compare_document(document)
     assert [d.about for d in differences] == [SWAPPED.replace("[0]", "[1]")]

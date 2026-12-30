@@ -52,13 +52,13 @@ def test_the_rules_of_the_package_name_what_the_graph_has():
     z = f"{SITE}.z"
     assert named == {
         "forcing_height_above_given_roughness": (
-            "z > forcing_height_limit",
+            "z >= forcing_height_limit",
             "cannot run",
             z,
             f"{SITE}@forcing_height_limit",
         ),
         "forcing_height_above_computed_roughness": (
-            "z > computed_forcing_height",
+            "z >= computed_forcing_height",
             "cannot run",
             z,
             f"{SITE}@computed_forcing_height",

@@ -14,10 +14,10 @@ from ...core.type import POROSITY_EVETR, RSL_PAI_LOWER, RSL_PAI_UPPER
 from .site_kernels import (
     CROWN_FRONTAL_RATIO,
     computed_roughness_heights,
-    forcing_height_margin,
 )
 
 __all__ = [
+    "LOWEST_HEIGHT_RATIO",
     "canopy_height",
     "computed_forcing_height",
     "crown_frontal_area",
@@ -34,6 +34,10 @@ __all__ = [
 Numbers = Mapping[str, float]
 _HF08 = 1  # roughness_sublayer: the profile is used on every site
 _LOWEST_CANOPY = 2.0  # ZH_MIN in suews_phys_rslprof.f95
+#: Lowest (z - zdm) / z0m. There the neutral wind profile, 0.4 / ln(ratio), gives a
+#: friction velocity of 0.3 of the wind speed, the most that Raupach (1994, p. 214,
+#: doi:10.1007/BF00709229) finds, at the top of dense canopies.
+LOWEST_HEIGHT_RATIO = 3.8
 
 
 def only_one(given: Numbers, modelled: Numbers) -> float:
@@ -117,8 +121,8 @@ def canopy_height(
 
 
 def forcing_height_limit(zdm: float, z0m: float) -> float:
-    """Return the height the forcing height has to exceed with given roughness."""
-    return zdm + forcing_height_margin(z0m)
+    """Return the lowest sound forcing height with given roughness."""
+    return zdm + LOWEST_HEIGHT_RATIO * z0m
 
 
 def crown_frontal_area(fraction: float) -> float:
@@ -145,7 +149,7 @@ def computed_forcing_height(
     frontal: Numbers,
     porosity: Numbers,
 ) -> float:
-    """Return the height the forcing height has to exceed with computed roughness.
+    """Return the lowest forcing height that is sound with computed roughness all run.
 
     The height can peak inside the range of the porosity, because low trees in leaf
     add plan area but lower the mean height.

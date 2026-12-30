@@ -2328,9 +2328,13 @@ fn snow_ohm_is_read(snow_use: i32, storage_heat_method: i32) -> bool {
 /// Only SPARTACUS needs a list: `height` and `building_frac` at every site,
 /// `building_scale` where there are buildings, `veg_frac` and `veg_scale` where
 /// there are trees. Elsewhere a missing one leaves the allocated values in
-/// place, on which no result depends. The roofs and walls are needed under
-/// SPARTACUS where there are buildings, each with its `alb` and `emis`, or
-/// where EHC solves the heat conduction in them.
+/// place. No result depends on them where `building_frac` agrees with the land
+/// cover; at a site without buildings whose `building_frac` is above zero, which
+/// the validation report warns about, the facet areas and the EHC terms weighted
+/// by them (`dUdt_EHC`, `QBot_EHC`, `QIndoor_EHC`) use the allocated scale. The
+/// roofs and walls are needed under SPARTACUS where there are buildings, each with
+/// its `alb` and `emis`, and also without buildings where EHC runs too and solves
+/// the heat conduction in them.
 fn apply_vertical_layers_overrides(
     site: &mut SuewsSite,
     site_root: &Value,
@@ -2422,8 +2426,8 @@ fn apply_vertical_layers_overrides(
         );
     }
 
-    // Without buildings no area-weighted result depends on the roofs and walls,
-    // but the kernel works through them, so the numbers have to be usable.
+    // Without buildings no flux of the site depends on the roofs and walls, but
+    // the kernel works through them, so the numbers have to be usable.
     if spartacus_on && !buildings {
         let layers = &mut site.spartacus_layer;
         for (values, unused) in [

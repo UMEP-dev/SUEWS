@@ -1,6 +1,11 @@
 # Outgoing dev6 shape from the vegetation-free converter: no vegetation,
 # but null senescence counters. Retain this input independently of the sample.
 schema_version: 2026.6.dev6
+model:
+  physics:
+    # The heat of people was modelled by default. From 2026.6.dev37 it needs
+    # values of the site, which are not what this file is about.
+    emissions: {value: 0}
 sites:
   - name: vegetation-free
     properties:

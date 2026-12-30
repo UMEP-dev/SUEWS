@@ -597,15 +597,24 @@ def _emissions_gaps(context, site, path: str, block, table) -> dict[str, list[st
     return gaps
 
 
-def _reader_of_emissions(context) -> str:
-    """Say which option reads the values of the anthropogenic emissions."""
+def _reader_of_emissions(context, fields) -> str:
+    """Say which option reads *fields* of the anthropogenic emissions."""
     physics = context.view.physics.raw
     method = resolve_emissions_code(physics)
+    storage = storage_method(physics)
+    storage_option = model_physics_setting("storage_heat", storage)
     # Observed heat reads one value, the share of buildings, for this scheme.
     if method == 0:
-        method = storage_method(physics)
-        return f"{model_physics_setting('storage_heat', method)} reads it"
-    return f"{model_physics_setting('emissions', method)} reads it"
+        return f"{storage_option} reads it"
+    emissions_option = model_physics_setting("emissions", method)
+    # EHC adds the heat of people and the split to the methods of heat alone. Of
+    # these only J11 (2) reads the population by itself.
+    added = {"qf0_beu", "popprof_24hr", "profile_human_activity_24hr"}
+    if method != 2:
+        added |= {"popdensdaytime", "popdensnighttime"}
+    if method in {1, 2, 3} and storage == 5 and added & set(fields):
+        return f"{emissions_option} with {storage_option} reads it"
+    return f"{emissions_option} reads it"
 
 
 _HEAT_INPUTS = property_paths(
@@ -656,11 +665,10 @@ def validate_anthropogenic_heat_inputs_present(context) -> list[ValidationResult
     ``popprof_24hr``, ``profile_human_activity_24hr`` and ``qf0_beu``, of which
     ``ehc`` needs ``qf0_beu`` with observed heat too. ``traffic_rate`` and
     ``profile_traffic_24hr`` are needed in detail, and
-    ``emission_factor_co2_vehicle`` with CO2. If a site has none of the needed
-    values of ``heat``, the block is reported once.
+    ``emission_factor_co2_vehicle`` with CO2. If a site gives no value
+    of ``heat`` at all, the block is reported once.
     """
     results = []
-    user = None
     for site in context.view.sites:
         emissions = _section(site.properties, "anthropogenic_emissions")
         for name, table in (
@@ -682,8 +690,8 @@ def validate_anthropogenic_heat_inputs_present(context) -> list[ValidationResult
             gaps = _emissions_gaps(context, site, path, block, table)
             if not gaps:
                 continue
-            user = user or _reader_of_emissions(context)
             if name == "heat" and len(gaps) > 1 and _gives_none(block, table):
+                user = _reader_of_emissions(context, gaps)
                 fix = f"Add these fields to {path}"
                 results.append(_finding(site, path, user, fix, fields=gaps))
                 continue
@@ -693,7 +701,7 @@ def validate_anthropogenic_heat_inputs_present(context) -> list[ValidationResult
                     _finding(
                         site,
                         f"{path}.{field}{one}",
-                        user,
+                        _reader_of_emissions(context, (field,)),
                         table[field][1],
                         fields=() if one else days,
                     )

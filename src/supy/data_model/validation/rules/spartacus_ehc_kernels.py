@@ -753,8 +753,6 @@ def _layer_numbers(site: LayerSite, field: str) -> list[float] | None:
     return values
 
 
-
-
 def height_agreement(
     site: LayerSite, *, layers: bool, stebbs: bool, spartacus: bool
 ) -> list[Finding]:

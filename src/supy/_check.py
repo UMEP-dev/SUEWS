@@ -659,7 +659,9 @@ def _uses_heat_of_people(state: pd.Series) -> bool:
     emissions, storage_heat = codes
     if emissions in {0.0, 7.0}:
         return False
-    return emissions not in {1.0, 2.0, 3.0} or storage_heat == 5.0
+    return emissions not in {1.0, 2.0, 3.0} or storage_heat == 5.0 or np.isnan(
+        storage_heat
+    )
 
 
 def check_state(df_state: pd.DataFrame, fix=True) -> List:
@@ -716,7 +718,8 @@ def check_state(df_state: pd.DataFrame, fix=True) -> List:
             pass
         if val["logic"] == "range":
             for ind in df_var.index:
-                ser_var = df_var.loc[ind].rename(var)
+                # A value that the grid does not give is None in the table.
+                ser_var = df_var.loc[ind].rename(var).astype(float)
                 if var in {
                     "popprof_24hr",
                     bridge_columns("CO2Params")["profile_human_activity_24hr"],

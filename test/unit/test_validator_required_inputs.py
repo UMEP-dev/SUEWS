@@ -10,6 +10,7 @@ from edited_sample import sample_with
 import pytest
 
 from supy import validate_config
+from supy._check import check_state
 from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.core.site import LandCover
 from supy.data_model.validation.catalogue.required_input_rules import (
@@ -739,6 +740,33 @@ def test_report_loading_and_handoff_agree_on_a_missing_emissions_value(path, wri
         holder = getattr(holder, step)
     if last not in {"heat", BY_DAY, "traffic_rate", "emission_factor_co2_vehicle"}:
         assert getattr(holder, last) is None
+
+    setattr(holder, last, None)
+    again.validate_for_engine()
+    again.to_df_state()
+
+
+def test_the_message_names_both_options_that_read_a_value():
+    """``L11`` alone does not read the population; it does with ``ehc``."""
+    data = sample_with({
+        "model.physics.emissions": {"heat": "L11"},
+        "model.physics.storage_heat": "ehc",
+        f"{HEAT_BLOCK}.popprof_24hr": None,
+        f"{HEAT_BLOCK}.ah_min": None,
+    })
+    report = validate_config(data, forcing="off")
+    message = {i.yaml_path: i.message for i in report.errors}
+    method, storage = "{heat: L11}", " with model.physics.storage_heat: ehc"
+    assert f"{method}{storage} reads it" in message[f"{HEAT_BLOCK}.popprof_24hr"]
+    assert f"{method} reads it" in message[f"{HEAT_BLOCK}.ah_min"]
+
+
+def test_the_table_check_takes_a_table_with_missing_values():
+    """``check_state`` lists what it finds in a table without the CO2 values."""
+    data = sample_with({"model.physics.emissions": "observed", CO2: {}})
+    table = SUEWSConfig.from_dict(data).to_df_state()
+    issues = check_state(table, fix=False)
+    assert not [issue for issue in issues if "traf" in issue and "at index" in issue]
 
 
 def test_a_file_without_emissions_loads_but_does_not_run():

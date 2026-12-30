@@ -220,8 +220,8 @@ the heat of people and split the heat. They need the population densities,
 ``popprof_24hr``, ``profile_human_activity_24hr`` and ``qf0_beu``, of which
 ``ehc`` needs ``qf0_beu`` with observed heat too. ``traffic_rate`` and
 ``profile_traffic_24hr`` are needed in detail, and
-``emission_factor_co2_vehicle`` with CO2. If a site has none of the needed
-values of ``heat``, the block is reported once.
+``emission_factor_co2_vehicle`` with CO2. If a site gives no value
+of ``heat`` at all, the block is reported once.
 
 .. container:: rulebook-refs
 

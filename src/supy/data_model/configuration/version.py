@@ -23,7 +23,7 @@ import warnings
 # between releases bumps the dev counter instead of consuming a new
 # CalVer label. The 2026.5 cycle (dev1..dev14) was collapsed to the
 # plain `2026.5` label in the 2026.6.5 release PR.
-CURRENT_SCHEMA_VERSION = "2026.6.dev39"
+CURRENT_SCHEMA_VERSION = "2026.6.dev37"
 
 # Schema version history and descriptions.
 #
@@ -492,39 +492,24 @@ SCHEMA_VERSIONS: dict[str, str] = {
         "value and fills in none."
     ),
     "2026.6.dev37": (
-        "The values that describe a building for STEBBS have no default: 45 of "
-        "building_archetype (geometry, materials, radiative properties, heating "
-        "power and setpoints) and 25 of stebbs (ventilation, lighting, cooling, "
-        "shading, efficiencies and hot water). Before, a file that left one out "
-        "ran with a fixed number, such as a building height of 10 m. They are "
-        "needed where STEBBS is on and reads them; without one, validation, "
-        "loading and a run stop and name it. As before, the footprint and the "
+        "The values that describe the buildings, the heat of people and the layers "
+        "of a site have no default. For STEBBS: 45 of building_archetype (geometry, "
+        "materials, radiative properties, heating power and setpoints) and 25 of "
+        "stebbs (ventilation, lighting, cooling, shading, efficiencies and hot "
+        "water). In anthropogenic_emissions: 13 of heat (base temperatures, the "
+        "coefficients of the heat methods, population densities, the share of "
+        "buildings and two hourly profiles) and 4 of co2 (traffic rate, its emission "
+        "factor and the profiles of traffic and human activity). For SPARTACUS: "
+        "height, building_frac, building_scale, veg_frac, veg_scale and the lists of "
+        "roofs and walls in vertical_layers, alb and emis of each roof and wall, and "
+        "veg_contact_fraction_const and veg_fsd_const in spartacus. Before, a file "
+        "that left one out ran with a fixed number, such as a building height of "
+        "10 m. Each is needed where the chosen scheme uses it; without one, "
+        "validation and a run stop and name it. As before, the footprint and the "
         "external wall area are also needed without STEBBS where EHC storage heat, "
         "without SPARTACUS, takes the walls and the roof from envelope. No field "
         "changes. The 2026.6.dev36 -> 2026.6.dev37 migration changes no value and "
         "fills in none."
-    ),
-    "2026.6.dev38": (
-        "Heat, population and traffic values of anthropogenic_emissions have no "
-        "default: 13 of heat (base temperatures, the coefficients of the heat "
-        "methods, population densities, the share of buildings and two hourly "
-        "profiles) and 4 of co2 (traffic rate, its emission factor and the profiles "
-        "of traffic and human activity). Before, a file that left one out ran with "
-        "1 on working days and 0 on days off, 10 people per hectare or a flat "
-        "profile. Each is needed where the chosen emissions method uses it; without "
-        "one, validation and a run stop and name it. No field changes. The "
-        "2026.6.dev37 -> 2026.6.dev38 migration changes no value and fills in none."
-    ),
-    "2026.6.dev39": (
-        "The layers that SPARTACUS reads have no default: height, building_frac, "
-        "building_scale, veg_frac, veg_scale and the lists of roofs and walls in "
-        "vertical_layers, alb and emis of each roof and wall, and "
-        "veg_contact_fraction_const and veg_fsd_const in spartacus. Before, a file "
-        "that left them out ran with three layers of 10 m and fixed numbers. They "
-        "are needed where SPARTACUS is on and there are buildings or trees that "
-        "they describe, the lists also with EHC storage heat; without one, "
-        "validation, loading and a run stop and name it. No field changes. The "
-        "2026.6.dev38 -> 2026.6.dev39 migration changes no value and fills in none."
     ),
 }
 

@@ -152,9 +152,9 @@ def generate_json_schema(
         ):
             schema["$defs"].pop(def_name, None)
 
-    # The heat, population and traffic values lost their defaults in dev38. This
+    # The heat, population and traffic values lost their defaults in dev37. This
     # comes before the older forms of the same fields.
-    if Version(version) < Version("2026.6.dev38"):
+    if Version(version) < Version("2026.6.dev37"):
         _restore_historical_emissions_defaults(schema["$defs"])
 
     # DayNightHourlyProfile [1.0, 2.0] bounds were introduced in dev24.
@@ -190,13 +190,11 @@ def generate_json_schema(
     if Version(version) < Version("2026.6.dev36"):
         _restore_historical_vegetation_defaults(schema["$defs"])
 
-    # The values that describe a building for STEBBS lost theirs in dev37.
+    # The values of buildings and of the roof, wall and vertical layers lost theirs
+    # in dev37, as the heat, population and traffic values above.
     if Version(version) < Version("2026.6.dev37"):
         for model, defaults in _BUILDING_DEFAULTS_BEFORE_DEV37.items():
             _restore_defaults(schema["$defs"], model, defaults, nullable=True)
-
-    # The values of the roofs, walls and vertical layers lost theirs in dev39.
-    if Version(version) < Version("2026.6.dev39"):
         _restore_historical_layer_defaults(schema["$defs"])
 
     # Add examples
@@ -456,7 +454,7 @@ _BUILDING_DEFAULTS_BEFORE_DEV37 = {
 
 
 def _restore_historical_emissions_defaults(definitions: Dict[str, Any]) -> None:
-    """Restore the pre-dev38 defaults of the anthropogenic heat and traffic values."""
+    """Restore the pre-dev37 defaults of the anthropogenic heat and traffic values."""
     day = {"working_day": 1.0, "holiday": 0.0}
     _restore_defaults(definitions, "DayProfile", day, nullable=True)
     _restore_defaults(definitions, "AnthropogenicHeat", {"popdensnighttime": 10.0})
@@ -482,7 +480,7 @@ def _restore_historical_emissions_defaults(definitions: Dict[str, Any]) -> None:
 
 
 def _restore_historical_layer_defaults(definitions: Dict[str, Any]) -> None:
-    """Restore the pre-dev39 defaults of roofs, walls and vertical layers."""
+    """Restore the pre-dev37 defaults of roofs, walls and vertical layers."""
     for model, defaults in {
         "RoofLayer": {"alb": 0.1, "emis": 0.95},
         "WallLayer": {"alb": 0.1, "emis": 0.95},

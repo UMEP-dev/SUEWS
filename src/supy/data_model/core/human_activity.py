@@ -1616,9 +1616,10 @@ class AnthropogenicHeat(
             ("popdensnighttime", "0"): self.popdensnighttime,
         }
         for param_name in _HEAT_DAY_FIELDS:
+            profile = getattr(self, param_name) or DayProfile()
             merge_df_state_cols(
                 cols,
-                getattr(self, param_name)._to_df_state_cols(grid_id, param_name),
+                profile._to_df_state_cols(grid_id, param_name),
                 fill_na=True,
             )
         hourly_profiles = {
@@ -2133,7 +2134,7 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
 
         for field_name in ("emission_factor_co2_vehicle", "traffic_rate"):
             param_name = col_by_field.get(field_name, field_name)
-            profile = getattr(self, field_name)
+            profile = getattr(self, field_name) or DayProfile()
             merge_df_state_cols(
                 cols, profile._to_df_state_cols(grid_id, param_name), fill_na=True
             )
@@ -2428,7 +2429,8 @@ class AnthropogenicEmissions(DataModelBase):
                 else 0
             ),
         }
-        merge_df_state_cols(cols, self.heat._to_df_state_cols(grid_id))
+        heat = self.heat or AnthropogenicHeat()
+        merge_df_state_cols(cols, heat._to_df_state_cols(grid_id))
         if self.co2 is not None:
             merge_df_state_cols(cols, self.co2._to_df_state_cols(grid_id))
         else:

@@ -23,7 +23,6 @@ from validator_field_reads import plain_context
 from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.validation.catalogue.rules_core import RulesRegistry
 from supy.data_model.validation.normalise import normalise_config
-from supy.data_model.validation.rules import canopy_kernels
 from supy.data_model.validation.rules.site_kernels import (
     SMALLEST_ROUGHNESS_LENGTH,
     computed_roughness_heights,
@@ -143,7 +142,8 @@ def _around(limit: float) -> tuple[float, float]:
 @pytest.fixture
 def where_the_run_stops(monkeypatch):
     """Ask no more of the forcing height than the run does, as the present checks do."""
-    monkeypatch.setattr(canopy_kernels, "LOWEST_HEIGHT_RATIO", math.exp(0.001))
+    ratio = "supy.data_model.validation.rules.canopy_kernels.LOWEST_HEIGHT_RATIO"
+    monkeypatch.setattr(ratio, math.exp(0.001))
 
 
 @pytest.mark.parametrize("cover", COVERS)

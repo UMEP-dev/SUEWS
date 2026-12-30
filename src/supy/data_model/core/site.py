@@ -745,20 +745,14 @@ class LAIParams(DataModelBase):
             "gdd_base",
             "sdd_base",
         )
-        nan_if_none = {
-            "base_temperature",
-            "gdd_full",
-            "base_temperature_senescence",
-            "sdd_full",
-        }
-        # A value that is left out is written as missing, never as a stand-in
-        # (gh#2575).
+        # A value that is left out, or null, is written as missing, never as a
+        # stand-in (gh#2575).
         cols = {("gridiv", "0"): grid_id}
         for field_name in lai_field_names:
             value = getattr(self, field_name)
             if value is not None:
                 val = value.value if isinstance(value, RefValue) else value
-                if val is None and field_name in nan_if_none:
+                if val is None and field_name != "lai_type":
                     val = float("nan")
             else:
                 val = 0 if field_name == "lai_type" else float("nan")

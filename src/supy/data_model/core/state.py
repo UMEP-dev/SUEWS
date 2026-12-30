@@ -825,7 +825,7 @@ class InitialStateVeg(SurfaceInitialState):
         super().__setattr__(name, value)
 
     def _get_alb_id_value(self) -> float:
-        """Return a usable albedo value, falling back to a legacy default."""
+        """Return the initial albedo, or a stand-in where none is known."""
         alb_val = (
             self.alb_id.value if isinstance(self.alb_id, RefValue) else self.alb_id
         )
@@ -833,12 +833,13 @@ class InitialStateVeg(SurfaceInitialState):
             # SUEWSConfig.set_default_vegetation_albedo derives it from the
             # limits of the albedo and the leaf area. A run gets here only for a
             # surface without area, which may leave those out.
+            # Same number as ``UNUSED_SURFACE_ALBEDO`` in the bridge.
             logger_supy.warning(
-                "alb_id is None for %s; using legacy default 0.25. "
-                "Set alb_id explicitly or provide LAI params for auto-calculation.",
+                "%s has no initial albedo; 0.1 stands in for it. "
+                "A surface with an area needs alb_id, or the limits to derive it.",
                 type(self).__name__,
             )
-            return 0.25
+            return 0.1
         return alb_val
 
     def _to_df_state_cols(self, grid_id: int) -> dict:

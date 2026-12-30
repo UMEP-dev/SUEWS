@@ -558,16 +558,20 @@ def test_vegetation_with_an_area_needs_what_describes_it(surface, field, modelle
     assert (path not in asked) is modelled_only
 
 
-def test_a_site_without_plants_need_not_describe_them():
+@pytest.mark.parametrize("missing", [..., {"value": None}], ids=["omitted", "null"])
+def test_a_site_without_plants_need_not_describe_them(missing):
     data = sample_with({
         **_covered_by({"paved": 1.0}),
-        **{f"{SITE}.land_cover.{s}.{field}": ... for s, field, _ in OF_PLANTS},
+        **{f"{SITE}.land_cover.{s}.{field}": missing for s, field, _ in OF_PLANTS},
         **{f"sites[0].initial_states.{s}.alb_id": ... for s, _, _ in OF_PLANTS},
     })
     assert _errors(data) == []
     config = SUEWSConfig.from_dict(data)
     config.validate_for_engine()
-    trees = SUEWSConfig.from_df_state(config.to_df_state())
+    table = config.to_df_state()
+    for column in ("laimin", "gdd_base", "sdd_base"):
+        assert table[column].dtypes.eq(float).all(), column
+    trees = SUEWSConfig.from_df_state(table)
     trees = trees.sites[0].properties.land_cover.dectr
     assert trees.alb_min is trees.max_conductance is trees.lai.lai_min is None
     assert trees.porosity_min_deciduous is trees.capacity_max_deciduous is None

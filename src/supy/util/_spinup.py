@@ -307,7 +307,9 @@ def get_spinup_state(
     Parameters
     ----------
     df_state : pd.DataFrame
-        Dataframe containing the initial state of the model.
+        Dataframe containing the initial state of the model. The spin-up runs
+        each of the seven surfaces at full cover in turn, so the state has to
+        describe all of them, also those without area at the site.
     df_forcing : pd.DataFrame
         Dataframe containing the forcing data for the model. Must have a
         regular, fixed-step, strictly increasing ``DatetimeIndex`` spanning at

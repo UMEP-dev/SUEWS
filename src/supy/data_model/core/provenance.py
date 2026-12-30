@@ -1097,7 +1097,15 @@ def _walk_model_node(
                     found_any = True
                 continue
         default = _resolve_field_default(node_cls, name, field_info, default_node)
-        if _walk_model_field(field_path, child, default, explicit=explicit, acc=acc):
+        # An empty list does not show that it is one for blocks; its field does.
+        walk = (
+            _walk_model_sequence_field
+            if isinstance(child, (list, tuple))
+            and not child
+            and _annotation_is_model_sequence(field_info.annotation) is not None
+            else _walk_model_field
+        )
+        if walk(field_path, child, default, explicit=explicit, acc=acc):
             found_any = True
 
     return found_any

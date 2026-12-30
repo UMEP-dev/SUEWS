@@ -1156,7 +1156,8 @@ class RSTGenerator:
           with the recorded reason
         - Other fields with a default: ``"Optional"``
         - Other fields with ``default=None``: ``STATUS_NO_DEFAULT``
-        - Nested models: ``None``, as the structure link describes them
+        - Nested models: ``None``, as the structure link describes them, unless
+          the validation layer requires the block itself
 
         Args:
             field_doc: Field documentation dictionary
@@ -1166,15 +1167,15 @@ class RSTGenerator:
                 callers that have no model context, which simply skips those
                 lookups.
         """
-        if field_doc.get("nested_model"):
+        field_name = field_doc.get("name", "")
+        condition = required_when(model_name, field_name)
+        if field_doc.get("nested_model") and not condition:
             return None
 
         default = field_doc.get("default")
         if str(default) == "PydanticUndefined":
             return STATUS_REQUIRED
 
-        field_name = field_doc.get("name", "")
-        condition = required_when(model_name, field_name)
         if condition:
             return STATUS_REQUIRED_WHEN.format(condition=condition)
 

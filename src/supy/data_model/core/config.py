@@ -183,7 +183,6 @@ def _issue_from_finding(finding: RuleFinding) -> dict[str, str]:
     site = f"sites[{finding.site_index or 0}]"
     field = finding.path.removeprefix(f"{site}.").removeprefix("properties.")
     block, _, param = finding.path.removeprefix(f"{site}.").rpartition(".")
-    block = re.sub(r"\[(\d+)\]", r".\1", block)
     return {
         "error_text": finding.message,
         "code": finding.code,
@@ -2392,7 +2391,7 @@ class SUEWSConfig(DataModelBase):
                         )
                         if isinstance(orig, RefValue):
                             synced = RefValue(value=coerced_inner, ref=orig.ref)
-                            synced._bind_non_optional(fname, "number", guard=guard)
+                            sp._refuse_null_later(fname, synced, guard)
                             object.__setattr__(sp, fname, synced)
                         else:
                             object.__setattr__(sp, fname, coerced)

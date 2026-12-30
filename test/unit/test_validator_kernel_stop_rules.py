@@ -2737,7 +2737,7 @@ _FIVE = [0.38, 0.30, 0.22, 0.08, 0.02]
         pytest.param(
             _SPARTACUS,
             (_VEG,),
-            [(_TREE_WARNING, "veg_frac is the schema default, not set")],
+            [],
             id="trees-omitted",
         ),
         pytest.param(
@@ -2829,24 +2829,24 @@ _FIVE = [0.38, 0.30, 0.22, 0.08, 0.02]
             id="both-arrays",
         ),
         pytest.param(
-            _heights(5.0, 13.1, 24.0, 35.0),
-            (_VEG,),
+            {**_heights(5.0, 13.1, 24.0, 35.0), f"{_VEG}.value": [0.0, 0.0, 0.0]},
+            (),
             [
                 (_HEIGHT, "height[0] (5.0)"),
-                (_TREE_WARNING, "veg_frac is the schema default, not set"),
+                (_TREE_WARNING, "veg_frac[0] = 0.0000)"),
             ],
             id="error-and-warning",
         ),
         pytest.param(
-            {**_SPARTACUS, **_fractions(dectr=0.0, evetr=0.02)},
-            (_VEG,),
+            {**_vegetation(0.0, 0.0, 0.0), **_fractions(dectr=0.0, evetr=0.02)},
+            (),
             [(_TREE_WARNING, "= 0.0200)")],
-            id="evergreen-only-omitted",
+            id="evergreen-only-zeros",
         ),
         pytest.param(
             _SPARTACUS,
             (_VL,),
-            [(_TREE_WARNING, "veg_frac is the schema default, not set")],
+            [],
             id="block-omitted",
         ),
         pytest.param(
@@ -2937,7 +2937,7 @@ def test_vertical_layer_value_examples(
     remove: tuple[str, ...],
     expected: list[tuple[str | None, str]],
 ) -> None:
-    """Boundaries that do not rise, negative shares, and an omitted veg_frac."""
+    """Boundaries that do not rise, negative shares, and a veg_frac without trees."""
     report = supy.validate_config(
         _edited(edits, remove), mode="public", forcing="off", science_fixes="suggest"
     )
@@ -2980,21 +2980,16 @@ def test_a_faulty_layer_value_is_the_only_error(edits: dict[str, Any]) -> None:
     assert issue.yaml_path in {_HEIGHT, _VEG}
 
 
-def test_a_written_zero_fraction_is_not_called_a_default() -> None:
-    """The message names the default only where veg_frac is left out (#3081)."""
-    report = supy.validate_config(_edited(_vegetation(0.0, 0.0, 0.0)), forcing="off")
-    (message,) = [
-        i.message for i in report.issues if "Tree land-cover" in i.message
-    ]
-    assert "default" not in message
-
-
 def test_each_site_is_compared_with_its_own_trees() -> None:
-    """Of two sites without veg_frac, only the one with trees is warned (#3081)."""
+    """Of two sites with a veg_frac of zeros, only the one with trees is warned."""
     report = supy.validate_config(
         _edited(
-            {**_SITE_2, **_SPARTACUS, **_NO_TREES},
-            (_VEG, _VEG.replace("[0]", "[1]")),
+            {
+                **_SITE_2,
+                **_vegetation(0.0, 0.0, 0.0),
+                f"{_VEG.replace('[0]', '[1]')}.value": [0.0, 0.0, 0.0],
+                **_NO_TREES,
+            }
         ),
         forcing="off",
     )
@@ -3022,11 +3017,10 @@ def test_faulty_layer_values_are_refused_on_loading(
 
 
 def test_a_loaded_configuration_gets_the_same_layer_findings() -> None:
-    """An omitted veg_frac stays a default after loading; an edit is judged (#3081)."""
-    config = supy.SUEWSSimulation(_edited(_SPARTACUS, (_VEG,))).config
+    """The fractions are compared after loading too; an edit is judged (#3081)."""
+    config = supy.SUEWSSimulation(_edited(_vegetation(0.0, 0.0, 0.0))).config
     report = supy.validate_config(config, forcing="off")
-    (message,) = [i.message for i in report.issues if "Tree land-cover" in i.message]
-    assert "veg_frac is the schema default" in message
+    assert len([i for i in report.issues if "Tree land-cover" in i.message]) == 1
 
     layers = config.sites[0].properties.vertical_layers
     layers.height = [0.0, 24.0, 13.1, 35.0]
@@ -3290,15 +3284,19 @@ def test_layer_scale_examples(
         assert report.verdict == "cannot_run"
 
 
-@pytest.mark.parametrize(
-    "edits",
-    [
-        {**_scales(building_scale=[0.0, 45.0, 45.0]), f"{_VL}.veg_scale": None},
-        _scales(building_scale=[None, 45.0, 0.0]),
-    ],
-)
-def test_layer_scales_wait_for_a_missing_value(edits: dict[str, Any]) -> None:
-    """A null is reported first; the rule is recorded as not yet judged (#3148)."""
+def test_a_missing_list_does_not_hide_a_faulty_scale() -> None:
+    """The missing list and the scale of 0 are reported together."""
+    edits = {**_scales(building_scale=[0.0, 45.0, 45.0]), f"{_VL}.veg_scale": None}
+    report = supy.validate_config(_edited(edits), forcing="off")
+    assert sorted((i.yaml_path, i.code) for i in report.errors) == [
+        (f"{_VL}.building_scale", "value.out_of_range"),
+        (f"{_VL}.veg_scale", "field.needed_by_scheme"),
+    ]
+
+
+def test_layer_scales_wait_for_a_missing_value() -> None:
+    """A null in a list is reported first; the rule is recorded as not yet judged (#3148)."""
+    edits = _scales(building_scale=[None, 45.0, 0.0])
     report = supy.validate_config(_edited(edits), forcing="off")
     assert report.verdict == "cannot_run"
     assert not any("must be above 0, because" in i.message for i in report.issues)

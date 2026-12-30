@@ -337,10 +337,13 @@ def check_same_surface_property(
 
     Checks that:
     - ``vertical_layers.<layers_attr>`` is non-empty;
-    - every layer provides a numeric ``<layer_field>`` and all layers agree
+    - every ``<layer_field>`` that is given is a number, and all of them agree
       within ``tol``;
     - ``properties.building_archetype.<archetype_attr>`` is present, numeric,
       and agrees with the common layer value within ``tol``.
+
+    A layer without a value (None) is passed over: whether the run needs one is
+    for another check to say. If no layer has one, there is nothing to compare.
     """
     violations: list[InvariantViolation] = []
 
@@ -358,22 +361,12 @@ def check_same_surface_property(
         )
         return violations
 
+    if all(raw is None for raw in layer_values):
+        return violations
+
     vals: list[tuple[int, float]] = []
     for idx, raw in enumerate(layer_values):
         if raw is None:
-            violations.append(
-                InvariantViolation(
-                    code=absent_field_code(
-                        f"vertical_layers.{layers_attr}[{idx}].{layer_field}"
-                    ),
-                    category="MODEL_OPTIONS",
-                    parameter=f"vertical_layers.{layers_attr}[{idx}].{layer_field}",
-                    message=(
-                        f"{site_name}: {param_name}=1, so {layers_attr}[{idx}].{layer_field} "
-                        "must be set"
-                    ),
-                )
-            )
             continue
         parsed_val = finite_float(raw)
         if parsed_val is None:

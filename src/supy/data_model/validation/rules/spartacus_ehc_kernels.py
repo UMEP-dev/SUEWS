@@ -29,15 +29,26 @@ Block = Mapping[str, Any]
 #: Says whether the run needs, or reads, the field at a path of the site.
 Asked = Callable[[str], bool]
 FACETS = ("roofs", "walls")
-_DEFAULT_FACETS = ({}, {}, {})
-_ARRAYS = {
-    "height": (0.0, 10.0, 20.0, 30.0),
-    "building_frac": (0.4, 0.3, 0.2),
-    "building_scale": (10.0, 10.0, 10.0),
-    "veg_frac": (0.0, 0.0, 0.0),
-    "veg_scale": (1.0, 1.0, 1.0),
-    "veg_ext": (-999.0, -999.0, -999.0),
-}
+#: ``initial_states`` has three roofs and three walls unless the user gives them.
+_DEFAULT_FACET_STATES = ({}, {}, {})
+_ARRAYS = (
+    "height",
+    "building_frac",
+    "building_scale",
+    "veg_frac",
+    "veg_scale",
+    "veg_ext",
+)
+#: The inputs without a default. ``layer_inputs_present`` asks for one that is
+#: missing where the run needs it, so the checks here pass over it.
+_WITHOUT_DEFAULT = frozenset({
+    *FACETS,
+    *(field for field in _ARRAYS if field != "veg_ext"),
+    "alb",
+    "emis",
+    "veg_contact_fraction_const",
+    "veg_fsd_const",
+})
 _STREAMS = (
     "n_stream_sw_urban",
     "n_stream_lw_urban",
@@ -119,19 +130,19 @@ class LayerSite:
         return path not in self.user_set_paths
 
     def array(self, field: str) -> Any:
-        """Apply a geometry default only when the key is absent."""
+        """Return a vertical array, None where it is missing."""
         if not isinstance(self.props.get("vertical_layers", {}), Mapping):
             return None
         if field == "veg_ext" and field not in self.vertical:
             # The model gives an omitted ``veg_ext`` one entry per layer. An
             # unusable count is reported by its own check.
             count = self.count
-            return _ARRAYS[field][:1] * (count if valid_count(count) else 3)
-        return _value(self.vertical.get(field, _ARRAYS[field]))
+            return (-999.0,) * (count if valid_count(count) else 3)
+        return _value(self.vertical.get(field))
 
-    def first(self, field: str) -> float | None:
-        """Return the lowest layer's entry of a vertical array as a number."""
-        return next((self.number(v) for v in _items(self.array(field))), None)
+    def facets(self, kind: str) -> tuple | list:
+        """Return the roofs, or the walls, of the layers; empty where missing."""
+        return _items(self.vertical.get(kind))
 
     def layer_count_input(self, field: str) -> Any:
         """Only documents may wrap a layer count in a value mapping."""
@@ -239,7 +250,7 @@ def _scalar_error(
 
 
 def spartacus_inputs(site: LayerSite, *, active: bool) -> list[Finding]:
-    """Omitted parameters have valid model defaults. Check supplied values."""
+    """Check supplied values. What is left out has a default or is not judged here."""
     block = site.props.get("spartacus", {})
     path = "properties.spartacus"
     if not isinstance(block, Mapping):
@@ -268,6 +279,8 @@ def spartacus_inputs(site: LayerSite, *, active: bool) -> list[Finding]:
         if field not in block:
             continue
         raw = _value(block[field])
+        if raw is None and field in _WITHOUT_DEFAULT:
+            continue
         label = f"{path}.{field}"
         error = None
         if not active:
@@ -369,6 +382,8 @@ def layer_inputs(site: LayerSite, *, spartacus: bool) -> list[Finding]:
     for field in _ARRAYS:
         if field.startswith("veg_") and not spartacus:
             continue
+        if site.array(field) is None and field in _WITHOUT_DEFAULT:
+            continue
         for code, msg in _list_errors(
             site,
             site.array(field),
@@ -389,7 +404,9 @@ def _facet_inputs(site: LayerSite) -> list[Finding]:
         ("roofs", "roof_albedo_dir_mult_fact"),
         ("walls", "wall_specular_frac"),
     ):
-        facets = site.vertical.get(kind, _DEFAULT_FACETS)
+        facets = site.vertical.get(kind)
+        if facets is None:
+            continue
         if not isinstance(facets, (tuple, list)):
             findings.append(
                 Finding(
@@ -411,10 +428,12 @@ def _facet_inputs(site: LayerSite) -> list[Finding]:
                 )
                 continue
             for field in ("alb", "emis", "state_limit", "wet_threshold", optical):
-                if field in facet and (
-                    error := _scalar_error(
-                        site, field, facet[field], f"properties.{label}.{field}"
-                    )
+                if field not in facet or (
+                    field in _WITHOUT_DEFAULT and _value(facet[field]) is None
+                ):
+                    continue
+                if error := _scalar_error(
+                    site, field, facet[field], f"properties.{label}.{field}"
                 ):
                     code, detail = error
                     findings.append(
@@ -501,7 +520,7 @@ def dimensions(site: LayerSite, *, spartacus: bool) -> list[Finding]:
             code="value.wrong_order",
         )
     for kind in FACETS:
-        layers = site.vertical.get(kind, _DEFAULT_FACETS)
+        layers = site.vertical.get(kind)
         if isinstance(layers, (tuple, list)) and len(layers) != count:
             add(
                 kind,
@@ -734,17 +753,6 @@ def _layer_numbers(site: LayerSite, field: str) -> list[float] | None:
     return values
 
 
-def defaults_note(site: LayerSite, fields: tuple[str, ...]) -> str:
-    """Name the vertical arrays the configuration leaves to the schema default."""
-    omitted = [
-        f"vertical_layers.{f}" for f in fields if site.omitted("vertical_layers", f)
-    ]
-    if not omitted:
-        return ""
-    verb = "is" if len(omitted) == 1 else "are"
-    return f"; {' and '.join(omitted)} {verb} the schema default, not set in the configuration"
-
-
 def _archetype_height(site: LayerSite) -> tuple[float | None, bool]:
     """Return the STEBBS archetype height and whether it is the schema default."""
     from ...core.site import ArchetypeProperties  # ruff: ignore[import-outside-top-level]
@@ -798,14 +806,13 @@ def _building_profile(site: LayerSite, bldgh: float) -> list[Finding]:
     difference = abs(bldgh - implied)
     if difference <= _TOL:
         return []
-    note = defaults_note(site, ("height", "building_frac"))
     return [
         Finding(
             "properties.land_cover.bldgs.bldgh",
             f"Site '{site.name}': building height land_cover.bldgs.bldgh "
             f"({_metres(bldgh, difference)} m) differs by {_metres(difference, difference)} m from the mean "
             f"building height implied by vertical_layers.height and "
-            f"vertical_layers.building_frac ({_metres(implied, difference)} m){note}. Both "
+            f"vertical_layers.building_frac ({_metres(implied, difference)} m). Both "
             "describe the same buildings; check which is right.",
             "building.height_profile_mismatch",
         )
@@ -843,7 +850,7 @@ def _tree_tops(site: LayerSite) -> list[Finding]:
         return []
     vegetated = [i for i, f in enumerate(vegetation) if f > 0]
     if not vegetated:
-        return []  # No vegetated layer, as in the schema default.
+        return []  # No vegetated layer.
     top = heights[vegetated[-1] + 1]
     domain = max(heights[1:])
     findings = []
@@ -857,14 +864,13 @@ def _tree_tops(site: LayerSite) -> list[Finding]:
         excess = tree - top
         if tree > domain or excess <= _TOL:
             continue
-        note = defaults_note(site, ("height",))
         findings.append(
             Finding(
                 f"properties.land_cover.{surface}.{field}",
                 f"Site '{site.name}': tree height land_cover.{surface}.{field} "
                 f"({_metres(tree, excess)} m) is {_metres(excess, excess)} m above the top of the "
                 f"highest vertical layer with veg_frac > 0 (vertical_layers.height"
-                f"[{vegetated[-1] + 1}] = {_metres(top, excess)} m){note}. SPARTACUS places "
+                f"[{vegetated[-1] + 1}] = {_metres(top, excess)} m). SPARTACUS places "
                 "vegetation only in layers with veg_frac > 0; check which is right.",
                 "spartacus.tree_above_vegetation",
             )
@@ -999,7 +1005,7 @@ def direct_albedo(site: LayerSite) -> list[Finding]:
         )
 
     levels = [site.number(v) or 0.0 for v in _items(site.array("building_frac"))]
-    roofs = _items(site.vertical.get("roofs", _DEFAULT_FACETS))
+    roofs = site.facets("roofs")
     # The roof exposed at a layer is what the layer above does not cover.
     for idx, (level, above, roof) in enumerate(
         zip(levels, [*levels[1:], 0.0], roofs, strict=False)
@@ -1007,9 +1013,7 @@ def direct_albedo(site: LayerSite) -> list[Finding]:
         if not isinstance(roof, Mapping) or level - above <= _EPS_FRACTION:
             continue
         label = f"vertical_layers.roofs[{idx}]"
-        value = product(
-            roof.get("alb", 0.1), roof.get("roof_albedo_dir_mult_fact", 1.0)
-        )
+        value = product(roof.get("alb"), roof.get("roof_albedo_dir_mult_fact", 1.0))
         if value is not None:
             findings.append(
                 Finding(
@@ -1029,7 +1033,7 @@ def facet_materials(site: LayerSite, needed: Asked) -> list[Finding]:
     for kind in FACETS:
         if not needed(f"properties.vertical_layers.{kind}.*.thermal_layers.dz"):
             continue
-        for idx, facet in enumerate(_items(site.vertical.get(kind, _DEFAULT_FACETS))):
+        for idx, facet in enumerate(site.facets(kind)):
             if isinstance(facet, Mapping) and facet.get("thermal_layers", {}) is None:
                 label = f"vertical_layers.{kind}[{idx}].thermal_layers"
                 findings.append(
@@ -1090,7 +1094,7 @@ def temperatures(
         check(site.states.get(field, {}), path, f"{path}.temperature")
     for kind in FACETS:
         field = f"initial_states.{kind}.*.temperature"
-        for idx, state in enumerate(_items(site.states.get(kind, _DEFAULT_FACETS))):
+        for idx, state in enumerate(_items(site.states.get(kind, _DEFAULT_FACET_STATES))):
             check(state, f"initial_states.{kind}[{idx}]", field)
     return findings
 
@@ -1261,9 +1265,7 @@ def thermal_issues(
         )
     if isinstance(site.props.get("vertical_layers", {}), Mapping):
         for kind in FACETS:
-            for idx, facet in enumerate(
-                _items(site.vertical.get(kind, _DEFAULT_FACETS))
-            ):
+            for idx, facet in enumerate(site.facets(kind)):
                 layers = _block(facet).get("thermal_layers", {})
                 if layers is None:
                     continue
@@ -1406,7 +1408,7 @@ def layer_signs(
         )
     if ehc_on and spartacus_on:
         for kind in FACETS:
-            for idx, facet in enumerate(_items(site.vertical.get(kind))):
+            for idx, facet in enumerate(site.facets(kind)):
                 check(
                     _block(facet).get("thermal_layers"),
                     f"vertical_layers.{kind}[{idx}]",
@@ -1422,9 +1424,7 @@ def soil_issues(site: LayerSite, needed: Asked) -> list[dict[str, str]]:
         return []
     nlayer = site.count
     for facet_attr in FACETS:
-        facets = site.vertical.get(facet_attr, _DEFAULT_FACETS)
-        if not isinstance(facets, (list, tuple)):
-            continue
+        facets = site.facets(facet_attr)
         fields = {
             field_name: texts
             for field_name, texts in FACET_SOIL_REQUIRED.items()

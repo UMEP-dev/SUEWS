@@ -119,7 +119,10 @@ from .read_when import (
 from ..._env import logger_supy
 from ...constants import C2K
 from .surface import (
+    BUILDINGS_PRESENT,
     FRONTAL_AREA_INDEX_MAX,
+    SPARTACUS_ON,
+    TREES_PRESENT,
     _water_distribution_fields,
     SurfaceType,
     SurfaceProperties,
@@ -4308,9 +4311,19 @@ class SPARTACUSParams(DataModelBase):
             *type(self)._SPARTACUS_INT_FIELDS,
             *type(self)._SPARTACUS_FLOAT_FIELDS,
         ):
-            current = getattr(self, field_name, None)
-            if isinstance(current, RefValue):
-                current._bind_non_optional(field_name, "number", guard=guard)
+            self._refuse_null_later(field_name, getattr(self, field_name, None), guard)
+
+    @classmethod
+    def _refuse_null_later(
+        cls, field_name: str, value: Any, guard: _SchemeActiveGuard
+    ) -> None:
+        """Let *value* refuse a later null, unless its field has no default.
+
+        Whether a run needs a value without a default depends on the site too,
+        so ``layer_inputs_present`` asks for it.
+        """
+        if isinstance(value, RefValue) and field_name in cls._non_optional_ref_fields:
+            value._bind_non_optional(field_name, "number", guard=guard)
 
     @model_validator(mode="wrap")
     @classmethod
@@ -4383,19 +4396,16 @@ class SPARTACUSParams(DataModelBase):
                         value, allow_null=True, allow_non_finite=False
                     )
                 if ok:
-                    if isinstance(normalised, RefValue):
-                        normalised._bind_non_optional(
-                            name, "number", guard=self._make_spartacus_guard()
-                        )
+                    self._refuse_null_later(
+                        name, normalised, self._make_spartacus_guard()
+                    )
                     object.__setattr__(self, name, normalised)
                     self.model_fields_set.add(name)
                     return
             super().__setattr__(name, value)
-            bound = getattr(self, name, None)
-            if isinstance(bound, RefValue):
-                bound._bind_non_optional(
-                    name, "number", guard=self._make_spartacus_guard()
-                )
+            self._refuse_null_later(
+                name, getattr(self, name, None), self._make_spartacus_guard()
+            )
             return
         super().__setattr__(name, value)
 
@@ -4494,18 +4504,43 @@ class SPARTACUSParams(DataModelBase):
             "display_name": "Use Sw Direct Albedo",
         },
     )
-    veg_contact_fraction_const: FlexibleRefValue(float) = Field(
-        default=0.5,
+    # Vegetation touches walls only where the layers hold both.
+    veg_contact_fraction_const: Optional[FlexibleRefValue(float)] = Field(
+        default=None,
         description="Constant vegetation contact fraction",
         json_schema_extra={
             "unit": "1",
             "display_name": "Veg Contact Fraction Const",
+            "read_when": read_when([
+                SPARTACUS_ON,
+                TREES_PRESENT,
+                BUILDINGS_PRESENT,
+            ]),
         },
     )
-    veg_fsd_const: FlexibleRefValue(float) = Field(
-        default=0.5,
+    # The deviation sets how dense the second of two vegetation regions is, so
+    # one region does without it. A site without buildings is a forest column.
+    veg_fsd_const: Optional[FlexibleRefValue(float)] = Field(
+        default=None,
         description="Constant vegetation fractional standard deviation",
-        json_schema_extra={"unit": "1", "display_name": "Veg Fsd Const"},
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "Veg Fsd Const",
+            "read_when": read_when(
+                [
+                    SPARTACUS_ON,
+                    TREES_PRESENT,
+                    BUILDINGS_PRESENT,
+                    gt(".n_vegetation_region_urban", 1),
+                ],
+                [
+                    SPARTACUS_ON,
+                    TREES_PRESENT,
+                    is_in(land_cover_sfr("bldgs"), 0.0),
+                    gt(".n_vegetation_region_forest", 1),
+                ],
+            ),
+        },
     )
     veg_ssa_lw: FlexibleRefValue(float) = Field(
         default=0.5,
@@ -4546,6 +4581,8 @@ class SPARTACUSParams(DataModelBase):
         cols = {("gridiv", "0"): grid_id}
         for param_name, value in spartacus_params.items():
             val = value.value if isinstance(value, RefValue) else value
+            if val is None and param_name not in type(self)._non_optional_ref_fields:
+                val = float("nan")
             cols[(param_name, "0")] = val
         return cols
 
@@ -4619,7 +4656,8 @@ class SPARTACUSParams(DataModelBase):
             col = (param, "0")
             if col in df.columns:
                 raw = df.loc[grid_id, col]
-                if sp_inactive and (raw is None or pd.isna(raw)):
+                has_default = param in cls._non_optional_ref_fields
+                if (sp_inactive or not has_default) and (raw is None or pd.isna(raw)):
                     params[param] = None
                 else:
                     params[param] = RefValue(raw)

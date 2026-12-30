@@ -136,7 +136,11 @@ def _reports_block(_site, path):
     ),
 )
 def validate_spartacus_inputs(context):
-    """Require finite SPARTACUS inputs and valid stream and vegetation counts."""
+    """Require finite SPARTACUS inputs and valid stream and vegetation counts.
+
+    ``layer_inputs_present`` asks for ``veg_contact_fraction_const`` and
+    ``veg_fsd_const``, which have no default, where the run needs them.
+    """
     return [
         _result(site, finding, "PHYSICS")
         for site in context.view.sites
@@ -206,7 +210,8 @@ def validate_geometry(context):
     - EHC storage heat without SPARTACUS does not read these arrays.
     - A null, a text that is no number or an array of the wrong length is left
       to ``vertical_layer_dimensions``.
-    - An omitted array is judged at its schema default.
+    - An array that is left out is not judged; ``layer_inputs_present`` asks for
+      it where the run needs it.
     """
     view = context.view
     results = []
@@ -309,17 +314,17 @@ def validate_heights_agree(context):
       non-positive ``archetype_height``, ``bldgh`` or tree height leaves that
       comparison out.
     - The tree comparison is left out when no layer holds vegetation:
-      ``spartacus.lowest_layer_mismatch`` reports a ``veg_frac`` of zeros,
-      written or left to its schema default. It is also left out when the
-      tree is above the whole domain (``spartacus_geometry`` reports that).
+      ``spartacus.lowest_layer_mismatch`` reports a ``veg_frac`` of zeros. It is
+      also left out when the tree is above the whole domain
+      (``spartacus_geometry`` reports that).
       Trees below the vegetated layers are reported by ``spartacus_geometry``.
     - Where a field holds a value it never allows (a wrong type, a null or a
       number, such as a null in ``building_frac`` or a ``bldgh`` of -999), the
       whole rule waits for that site until the value is corrected. An error
       that depends on other fields or on the scheme (such as arrays of
       mismatched length) does not hold the rule back.
-    - An omitted ``vertical_layers`` array or ``archetype_height`` is compared
-      at its schema default, and the message says so.
+    - An omitted ``archetype_height`` is compared at its schema default, and the
+      message says so. An omitted ``vertical_layers`` array is not compared.
     """
     view = context.view
     layers, stebbs, sp = _reads_layers(view), _stebbs(view), _spartacus(view)

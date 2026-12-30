@@ -18,7 +18,6 @@ from typing import Any, NamedTuple
 from ....constants import SEC_PER_DAY
 from ..required_fields import THERMAL_LAYER_COUNT, THERMAL_LAYER_FIELDS
 from .spartacus_ehc_kernels import (
-    _DEFAULT_FACETS,
     FACETS,
     Finding,
     LayerSite,
@@ -343,7 +342,7 @@ def unused_facet_layers(site: LayerSite) -> list[Finding]:
     findings = []
     for kind in FACETS:
         replaced = []
-        for index, facet in enumerate(_items(site.vertical.get(kind, _DEFAULT_FACETS))):
+        for index, facet in enumerate(site.facets(kind)):
             used = envelope_layers(site, kind, index)
             if used is not None and _differs(site, _block(facet), used):
                 replaced.append(f"{kind}[{index}]")

@@ -243,53 +243,16 @@ _COUNTER_EXAMPLES = [
     Case(
         "C8-no-vertical-layers",
         _SPARTACUS,
-        (
-            (
-                _BLDGH,
-                ("22 m", "22.5 m", "0.5 m", "building_frac are the schema default"),
-            ),
-        ),
         remove=(_SITE + "vertical_layers",),
     ),
     Case(
-        "C9-default-fractions",
-        {**_SPARTACUS, _DECTR: {"value": 20.0}},
-        (
-            (
-                _BLDGH,
-                (
-                    "22 m",
-                    "26.775 m",
-                    "4.775 m",
-                    "; vertical_layers.building_frac is the schema default",
-                ),
-            ),
-        ),
+        "C9-no-fractions",
+        {**_SPARTACUS, _BLDGH: {"value": 30.0}, _DECTR: {"value": 20.0}},
         remove=(_LAYERS + "building_frac", _LAYERS + "veg_frac"),
     ),
     Case(
-        "C10-default-boundaries",
-        _SPARTACUS,
-        (
-            (
-                _BLDGH,
-                (
-                    "22 m",
-                    "18.155 m",
-                    "3.845 m",
-                    "; vertical_layers.height is the schema default",
-                ),
-            ),
-            (
-                _DECTR,
-                (
-                    "13.1 m",
-                    "= 10 m",
-                    "3.1 m",
-                    "; vertical_layers.height is the schema default",
-                ),
-            ),
-        ),
+        "C10-no-boundaries",
+        {**_SPARTACUS, _BLDGH: {"value": 30.0}, _DECTR: {"value": 20.0}},
         remove=(_LAYERS + "height",),
     ),
     Case(
@@ -445,11 +408,14 @@ def test_rule_gives_each_example_its_stated_outcome(case: Case) -> None:
 
 
 @pytest.mark.parametrize(
-    ("switches", "path"),
-    [(_STEBBS, _ARCHETYPE), (_SPARTACUS, _LAYERS + "height")],
-    ids=["archetype_height", "vertical_layers.height"],
+    ("switches", "path", "omitted"),
+    [
+        (_STEBBS, _ARCHETYPE, True),
+        (_STEBBS, _ARCHETYPE, False),
+        (_SPARTACUS, _LAYERS + "height", False),
+    ],
+    ids=["archetype_height-omitted", "archetype_height-set", "height-set"],
 )
-@pytest.mark.parametrize("omitted", [True, False], ids=["omitted", "set"])
 @pytest.mark.parametrize("loaded", [False, True], ids=["document", "loaded"])
 def test_default_label_agrees_with_the_resolution_record(
     switches: dict, path: str, omitted: bool, loaded: bool

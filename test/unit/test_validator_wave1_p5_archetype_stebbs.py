@@ -341,18 +341,15 @@ def test_document_shared_temperature_type(document, bad):
 )
 @pytest.mark.parametrize("side", ["layer", "archetype"])
 @pytest.mark.parametrize("state", ["omitted", "null", "default"])
-def test_same_surface_rule_uses_the_default_of_a_left_out_value(document, facet, prop, field, attr, side, state):
+def test_same_surface_rule_and_a_left_out_value(document, facet, prop, field, attr, side, state):
+    """The archetype has a default; a layer without a value is passed over."""
     key = f"same_{prop}_{facet}"
     document["model"]["physics"]["stebbs"] = {"enabled": True, key: "enabled"}
     props = document["sites"][0]["properties"]
     arch_key = f"{attr}_{facet}_external"
     arch = props["building_archetype"]
     layers = props["vertical_layers"][f"{facet}s"]
-    default = (
-        (0.1 if field == "alb" else 0.95)
-        if side == "layer"
-        else (0.2 if field == "alb" else 0.9)
-    )
+    default = 0.2 if field == "alb" else 0.9
     arch[arch_key] = default
     for layer in layers:
         layer[field] = default
@@ -362,10 +359,14 @@ def test_same_surface_rule_uses_the_default_of_a_left_out_value(document, facet,
     elif state == "null":
         block[name] = None
     findings = RulesRegistry.rules[SURFACES](ValidationContext(document))
-    if state == "null":
+    if side == "archetype" and state == "null":
         assert findings[0].code == "field.needed_by_scheme"
     else:
         assert not findings
+    if side == "layer":
+        layers[1][field] = default / 2
+        findings = RulesRegistry.rules[SURFACES](ValidationContext(document))
+        assert "building.same_value_layers_differ" in [f.code for f in findings]
 
 
 @pytest.mark.parametrize("profile", [{}, {"working_day": {}}, None])
@@ -437,8 +438,8 @@ _all_findings = _run
         ("emissivity", "emis", "emissivity", 0.95),
     ],
 )
-def test_empty_layers_take_the_default_surface_values(document, mode, state, facet, prop, field, attr, default):
-    """``{}`` layers and an omitted list take the BuildingLayer defaults."""
+def test_same_surface_rule_needs_layers(document, mode, state, facet, prop, field, attr, default):
+    """Layers without a value leave nothing to compare; without layers it is refused."""
     key = f"same_{prop}_{facet}"
     layers = f"{facet}s"
     document["model"]["physics"]["stebbs"].update(enabled=True, **{key: "enabled"})
@@ -457,7 +458,7 @@ def test_empty_layers_take_the_default_surface_values(document, mode, state, fac
     assert _one(records, SURFACES).status == "completed"
     surface_findings = [r for r in results if r.rule_id == SURFACES]
     model_error = _model_error(document)
-    if state in {"empty_layers", "omitted"}:
+    if state == "empty_layers":
         assert surface_findings == []
         assert not [
             r for r in results if r.status == "ERROR" and layers in (r.parameter or "")

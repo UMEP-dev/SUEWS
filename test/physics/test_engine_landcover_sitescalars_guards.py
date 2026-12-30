@@ -155,7 +155,8 @@ def test_default_emission_parity_via_suews_config_and_engine(
     for surf in _VEG_SURFACES:
         for key in ("alb_min", "alb_max", "max_conductance"):
             lc[surf].pop(key, None)
-        site["initial_states"][surf]["alb_id"] = {"value": 0.25}
+        # Without the limits, no initial albedo can be derived for the trees.
+        site["initial_states"][surf].pop("alb_id", None)
     for key in (
         "porosity_min_deciduous",
         "porosity_max_deciduous",
@@ -163,6 +164,9 @@ def test_default_emission_parity_via_suews_config_and_engine(
         "capacity_min_deciduous",
     ):
         lc["dectr"].pop(key, None)
+    # Of the plants only grass has an area below, and needs these values.
+    for key, value in (("alb_min", 0.2), ("alb_max", 0.3), ("max_conductance", 0.5)):
+        lc["grass"][key] = {"value": value}
 
     # Active urban site with zero tree fractions: Python allows omitting tree heights/FAIs.
     _set_sfrs(

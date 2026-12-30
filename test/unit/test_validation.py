@@ -4057,10 +4057,14 @@ sites:
         grass:
           sfr: {value: 1.0}
           emis: {value: 0.95}
+          alb_min: {value: 0.18}
+          alb_max: {value: 0.21}
+          max_conductance: {value: 33.1}
           soil_depth: {value: 350.0}
           soil_store_capacity: {value: 150.0}
           saturated_hydraulic_conductivity: {value: 0.0005}
           lai:
+            lai_min: {value: 1.6}
             lai_max: {value: 4.5}
         bsoil:
           sfr: {value: 0.0}

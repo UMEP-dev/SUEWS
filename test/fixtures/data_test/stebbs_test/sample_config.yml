@@ -2650,6 +2650,10 @@ sites:
             value: 11.0
           sdd_full:
             value: -450.0
+          gdd_base:
+            value: 0.0
+          sdd_base:
+            value: 0.0
           lai_min:
             value: 1.0
           lai_max:
@@ -2814,6 +2818,10 @@ sites:
             value: 11.0
           sdd_full:
             value: -450.0
+          gdd_base:
+            value: 0.0
+          sdd_base:
+            value: 0.0
           lai_min:
             value: 4.0
           lai_max:
@@ -2970,6 +2978,10 @@ sites:
             value: 11.0
           sdd_full:
             value: -450.0
+          gdd_base:
+            value: 0.0
+          sdd_base:
+            value: 0.0
           lai_min:
             value: 1.6
           lai_max:

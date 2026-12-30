@@ -304,8 +304,10 @@ def validate_site_required_scheme_fields(
     Notes
     -----
     - Omitted site blocks (``lumps``, ``conductance``, ``irrigation``,
-      ``anthropogenic_emissions``, ``land_cover``) take their model defaults
-      and are not reported; ``{}`` is a block built from its defaults.
+      ``anthropogenic_emissions``) take their model defaults and are not
+      reported; ``{}`` is a block built from its defaults. Of an omitted
+      ``land_cover``, ``surface_inputs_present`` reports the values that
+      the run needs.
     - Site scalars without defaults (``alt``, ``surfacearea``, ``z``, and
       when active ``z0m_in``, ``zdm_in``, ``pipecapacity``, ``runofftowater``)
       are reported when omitted or null.

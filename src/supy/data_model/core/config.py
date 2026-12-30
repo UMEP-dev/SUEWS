@@ -2486,11 +2486,9 @@ class SUEWSConfig(DataModelBase):
                 lai_max_val = _unwrap_value(getattr(lai_params, "lai_max", None))
                 # lai_max has no default, so without it there is no LAI range
                 # to scale by: leave alb_id unset rather than derive it from a
-                # stand-in maximum (gh#2575). LAIParams.lai_min defaults to 0.1.
-                if lai_max_val is None:
+                # stand-in (gh#2575). The same holds for lai_min.
+                if lai_min_val is None or lai_max_val is None:
                     continue
-                if lai_min_val is None:
-                    lai_min_val = LAIParams.model_fields["lai_min"].default
 
                 alb_min_val = _unwrap_value(surface_props.alb_min)
                 alb_max_val = _unwrap_value(surface_props.alb_max)

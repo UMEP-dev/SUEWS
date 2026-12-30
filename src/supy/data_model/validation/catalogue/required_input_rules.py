@@ -40,6 +40,7 @@ from ..required_fields import (
     OHM_COEF_SEASONS,
     OHM_COEF_TERMS,
     SOIL_REQUIRED,
+    VEGETATION_REQUIRED,
     WATER_REQUIRED,
 )
 from ..rules.typed_view import (
@@ -189,9 +190,15 @@ _SURFACE_TABLES = {
         | BUILDING_REQUIRED
         | BUILDING_REQUIRED_PROVIDED_FAI
         | SOIL_REQUIRED,
-        "evetr": EVERGREEN_REQUIRED | EVERGREEN_REQUIRED_PROVIDED_FAI | SOIL_REQUIRED,
-        "dectr": DECIDUOUS_REQUIRED | DECIDUOUS_REQUIRED_PROVIDED_FAI | SOIL_REQUIRED,
-        "grass": SOIL_REQUIRED,
+        "evetr": VEGETATION_REQUIRED
+        | EVERGREEN_REQUIRED
+        | EVERGREEN_REQUIRED_PROVIDED_FAI
+        | SOIL_REQUIRED,
+        "dectr": VEGETATION_REQUIRED
+        | DECIDUOUS_REQUIRED
+        | DECIDUOUS_REQUIRED_PROVIDED_FAI
+        | SOIL_REQUIRED,
+        "grass": VEGETATION_REQUIRED | SOIL_REQUIRED,
         "bsoil": ALBEDO_REQUIRED | SOIL_REQUIRED,
         "water": ALBEDO_REQUIRED | WATER_REQUIRED,
     }.items()
@@ -204,11 +211,13 @@ _SURFACE_INPUTS = property_paths(
     "land_cover.<land>.{saturated_hydraulic_conductivity,soil_depth,"
     "soil_store_capacity}",
     "land_cover.bldgs.{bldgh,faibldg}",
-    "land_cover.dectr.{fai_deciduous_tree,height_deciduous_tree}",
+    "land_cover.dectr.{capacity_max_deciduous,capacity_min_deciduous,"
+    "fai_deciduous_tree,height_deciduous_tree,porosity_max_deciduous,"
+    "porosity_min_deciduous}",
     "land_cover.evetr.{fai_evergreen_tree,height_evergreen_tree}",
-    "land_cover.<vegetated>.lai",
+    "land_cover.<vegetated>.{alb_max,alb_min,lai,max_conductance}",
     "land_cover.<vegetated>.lai.{base_temperature,base_temperature_senescence,"
-    "lai_max}",
+    "gdd_base,lai_max,lai_min,sdd_base}",
 )
 #: ``rsl_building_frontal_area`` reports what this option needs.
 _ROUGHNESS_SUBLAYER = ("model.physics.roughness_sublayer",)
@@ -257,9 +266,13 @@ def validate_surface_inputs_present(context) -> list[ValidationResult]:
     and buildings need none of the three where their roof and wall layers carry
     the water. Observed soil moisture needs the depth and the capacity of each.
     Buildings and trees also need their height, and their frontal area index where
-    ``frontal_area_index`` takes it from the file. Vegetation needs
-    ``lai.lai_max`` and, unless leaf area is observed, the two base temperatures
-    of its growing season. These have no default: left out or null, there is
+    ``frontal_area_index`` takes it from the file.
+
+    Vegetation needs the limits of its albedo (``alb_min``, ``alb_max``) and leaf
+    area (``lai.lai_min``, ``lai.lai_max``), its ``max_conductance`` and, unless
+    leaf area is observed, the base temperatures and degree days that start its
+    growing season and its leaf fall. Deciduous trees also need the limits of
+    their porosity and storage capacity. These have no default: left out or null, there is
     nothing to run with. If a surface has none of its ``lai`` values, the block
     is reported once.
     """

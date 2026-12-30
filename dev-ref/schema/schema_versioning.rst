@@ -32,7 +32,7 @@ the structure and format of the configuration file:
   compatibility matrix.
 
 Schema version is distinct from the SUEWS model version. A line such as
-``schema_version: "2026.6.dev35"`` describes the shape of the configuration
+``schema_version: "2026.6.dev36"`` describes the shape of the configuration
 file, while the SUEWS version you installed (for example
 ``2026.4.3``) describes the model code. One schema may validate many
 model releases.
@@ -45,7 +45,7 @@ Add the ``schema_version`` field to the top level of your configuration:
 .. code-block:: yaml
 
    name: my_urban_config
-   schema_version: "2026.6.dev35"
+   schema_version: "2026.6.dev36"
    description: Urban climate simulation for central London
    model:
      # ... model configuration ...
@@ -169,7 +169,22 @@ the schema that shipped with it in the model-version registry,
 ``src/supy/_model_registry/registry.yaml`` (queryable with
 ``supy.schema_for``; see :ref:`benchmark_drift`).
 
-**Schema 2026.6.dev35** (current development version)
+**Schema 2026.6.dev36** (current development version)
+
+   The values that describe the vegetation have no default any more: ``alb_min``,
+   ``alb_max``, ``max_conductance``, ``lai.lai_min``, ``lai.gdd_base`` and
+   ``lai.sdd_base`` of ``evetr``, ``dectr`` and ``grass``, and the limits of the
+   porosity and the storage capacity of ``dectr``. Before, a file that left them
+   out ran with 0.2, 0.3, 0.5 mm s-1, 0.1, 0, 0, 0.2 to 0.6 and 10 to 100 mm and
+   did not say so. A surface with an area needs them, ``gdd_base`` and
+   ``sdd_base`` only where the leaf area is modelled. Where one is missing,
+   validation, loading and a run stop and name it. No field changes. The
+   ``2026.6.dev35 -> 2026.6.dev36`` migration changes no value and fills in none.
+   ``gdd_base`` and ``sdd_base`` came with dev23, so a file older than that
+   cannot give them: its migration to dev23 now writes 0, which means no
+   threshold, as such a file ran before.
+
+**Schema 2026.6.dev35**
 
    The values that describe a land cover have no default any more: ``sfr`` of
    all seven surfaces, ``emis`` of all seven, ``alb`` of ``paved``, ``bldgs``,

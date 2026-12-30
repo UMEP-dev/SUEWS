@@ -153,7 +153,6 @@ def test_data_model_emits_required_bioco2_ohm_lai_defaults(tmp_path: Path):
     for surface in ("evetr", "dectr", "grass"):
         for key in _BIOCO2_DEFAULT_KEYS:
             src_lc[surface].pop(key, None)
-        src_lc[surface]["lai"].pop("lai_min", None)
         src_lc[surface]["lai"].pop("lai_type", None)
 
     resolved_text = _run_rust.config_to_engine_yaml(SUEWSConfig.from_dict(sample_raw))
@@ -176,7 +175,6 @@ def test_data_model_emits_required_bioco2_ohm_lai_defaults(tmp_path: Path):
                 _unwrap(getattr(defaults, key))
             )
         lai = land_cover[surface]["lai"]
-        assert _unwrap(lai["lai_min"]) == pytest.approx(_unwrap(lai_defaults.lai_min))
         assert type(_unwrap(lai["lai_type"])) is int
         assert _unwrap(lai["lai_type"]) == _unwrap(lai_defaults.lai_type)
 

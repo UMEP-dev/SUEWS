@@ -582,12 +582,12 @@ CASES: dict[
     ),
     # Limits of vegetation.
     "a lowest albedo": (
-        (_set("land_cover.dectr.alb_min", None),),
+        (_set("land_cover.dectr.alb_min", "bad"),),
         [],
         _held("land_cover.dectr.alb_min", "vegetation_albedo_range"),
     ),
     "a lowest porosity": (
-        (_set("land_cover.dectr.porosity_min_deciduous", None),),
+        (_set("land_cover.dectr.porosity_min_deciduous", "bad"),),
         [],
         _held("land_cover.dectr.porosity_min_deciduous", "deciduous_porosity_range"),
     ),
@@ -607,7 +607,7 @@ CASES: dict[
             _set(EVERGREEN, ...),
             _set("sites[0].initial_states.evetr.alb_id", 0.9),
         ),
-        [("vegetation_albedo_range", "sites[0].initial_states.evetr.alb_id")],
+        [],
         {},
     ),
     # Times.

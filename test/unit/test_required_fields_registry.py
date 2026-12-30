@@ -77,6 +77,7 @@ from supy.data_model.validation.required_fields import (
     SNOW_ACTIVE_REQUIRED_FIELDS,
     SOIL_OBSERVED_REQUIRED,
     SOIL_REQUIRED,
+    VEGETATION_REQUIRED,
     WATER_DISTRIBUTION_REQUIRED,
     required_when,
 )
@@ -164,7 +165,25 @@ ALL_TABLES = (
 )
 
 EXPECTED_TABLES = {
+    "VEGETATION_REQUIRED": {
+        "alb_min": (
+            "The lowest albedo is required for active vegetation",
+            "Add the lowest albedo the surface has in a year (0 to 1)",
+        ),
+        "alb_max": (
+            "The highest albedo is required for active vegetation",
+            "Add the highest albedo the surface has in a year (0 to 1)",
+        ),
+        "max_conductance": (
+            "The maximum surface conductance is required for active vegetation",
+            "Add the maximum surface conductance in mm s-1",
+        ),
+    },
     "LAI_REQUIRED": {
+        "lai_min": (
+            "Minimum LAI is required for active vegetation",
+            "Add the leaf area index of the leaf-off season",
+        ),
         "lai_max": (
             "Maximum LAI is required for active vegetation",
             "Add maximum leaf area index for full leaf-on conditions",
@@ -178,6 +197,15 @@ EXPECTED_TABLES = {
         "base_temperature_senescence": (
             "Senescence base temperature is required for active vegetation",
             "Add the base temperature for senescence degree day accumulation",
+        ),
+        "gdd_base": (
+            "The growing degree days that start leaf growth are required",
+            "Add the growing degree days at which leaves start to grow (0 for no threshold)",
+        ),
+        "sdd_base": (
+            "The senescence degree days that start leaf off are required",
+            "Add the senescence degree days at which leaves start to fall "
+            "(0 for no threshold, otherwise negative)",
         ),
     },
     "CONDUCTANCE_REQUIRED": {
@@ -254,6 +282,22 @@ EXPECTED_TABLES = {
         "height_deciduous_tree": (
             "Deciduous tree height is required when deciduous vegetation is active",
             "Add deciduous tree height in meters",
+        ),
+        "porosity_min_deciduous": (
+            "The lowest porosity is required when deciduous vegetation is active",
+            "Add the porosity of the trees in full leaf (0.1 to 0.9)",
+        ),
+        "porosity_max_deciduous": (
+            "The highest porosity is required when deciduous vegetation is active",
+            "Add the porosity of the trees without leaves (0.1 to 0.9)",
+        ),
+        "capacity_max_deciduous": (
+            "The largest storage capacity is required when deciduous vegetation is active",
+            "Add the water the trees hold in full leaf, in mm",
+        ),
+        "capacity_min_deciduous": (
+            "The smallest storage capacity is required when deciduous vegetation is active",
+            "Add the water the trees hold without leaves, in mm",
         ),
     },
     "DECIDUOUS_REQUIRED_PROVIDED_FAI": {
@@ -999,6 +1043,7 @@ def test_message_strings_are_frozen() -> None:
     """Pin every user-facing annotated-YAML message and fix string."""
     # ARRANGE
     actual_tables = {
+        "VEGETATION_REQUIRED": VEGETATION_REQUIRED,
         "LAI_REQUIRED": LAI_REQUIRED,
         "LAI_CALCULATED_ONLY_REQUIRED": LAI_CALCULATED_ONLY_REQUIRED,
         "CONDUCTANCE_REQUIRED": CONDUCTANCE_REQUIRED,

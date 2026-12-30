@@ -131,9 +131,13 @@ saturated hydraulic conductivity. That exchange does not run with snow on,
 and buildings need none of the three where their roof and wall layers carry
 the water. Observed soil moisture needs the depth and the capacity of each.
 Buildings and trees also need their height, and their frontal area index where
-``frontal_area_index`` takes it from the file. Vegetation needs
-``lai.lai_max`` and, unless leaf area is observed, the two base temperatures
-of its growing season. These have no default: left out or null, there is
+``frontal_area_index`` takes it from the file.
+
+Vegetation needs the limits of its albedo (``alb_min``, ``alb_max``) and leaf
+area (``lai.lai_min``, ``lai.lai_max``), its ``max_conductance`` and, unless
+leaf area is observed, the base temperatures and degree days that start its
+growing season and its leaf fall. Deciduous trees also need the limits of
+their porosity and storage capacity. These have no default: left out or null, there is
 nothing to run with. If a surface has none of its ``lai`` values, the block
 is reported once.
 
@@ -141,7 +145,7 @@ is reported once.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics <model.physics>` (6 settings), :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (52 settings)
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics <model.physics>` (6 settings), :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (74 settings)
 
 .. _validation-rule-biogenic-co2-inputs-present:
 

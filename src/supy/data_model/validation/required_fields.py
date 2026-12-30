@@ -89,6 +89,10 @@ STEBBS_PARAMETERISED_WALL_BULK_REQUIRED: tuple[str, ...] = (
 
 
 LAI_REQUIRED: RequirementTable = {
+    "lai_min": (
+        "Minimum LAI is required for active vegetation",
+        "Add the leaf area index of the leaf-off season",
+    ),
     "lai_max": (
         "Maximum LAI is required for active vegetation",
         "Add maximum leaf area index for full leaf-on conditions",
@@ -104,6 +108,32 @@ LAI_CALCULATED_ONLY_REQUIRED: RequirementTable = {
     "base_temperature_senescence": (
         "Senescence base temperature is required for active vegetation",
         "Add the base temperature for senescence degree day accumulation",
+    ),
+    "gdd_base": (
+        "The growing degree days that start leaf growth are required",
+        "Add the growing degree days at which leaves start to grow (0 for no threshold)",
+    ),
+    "sdd_base": (
+        "The senescence degree days that start leaf off are required",
+        "Add the senescence degree days at which leaves start to fall "
+        "(0 for no threshold, otherwise negative)",
+    ),
+}
+
+# The albedo of a vegetated surface follows its LAI between two limits, and its
+# conductance is a share of the largest one (update_Veg, SurfaceResistance).
+VEGETATION_REQUIRED: RequirementTable = {
+    "alb_min": (
+        "The lowest albedo is required for active vegetation",
+        "Add the lowest albedo the surface has in a year (0 to 1)",
+    ),
+    "alb_max": (
+        "The highest albedo is required for active vegetation",
+        "Add the highest albedo the surface has in a year (0 to 1)",
+    ),
+    "max_conductance": (
+        "The maximum surface conductance is required for active vegetation",
+        "Add the maximum surface conductance in mm s-1",
     ),
 }
 
@@ -187,6 +217,22 @@ DECIDUOUS_REQUIRED: RequirementTable = {
     "height_deciduous_tree": (
         "Deciduous tree height is required when deciduous vegetation is active",
         "Add deciduous tree height in meters",
+    ),
+    "porosity_min_deciduous": (
+        "The lowest porosity is required when deciduous vegetation is active",
+        "Add the porosity of the trees in full leaf (0.1 to 0.9)",
+    ),
+    "porosity_max_deciduous": (
+        "The highest porosity is required when deciduous vegetation is active",
+        "Add the porosity of the trees without leaves (0.1 to 0.9)",
+    ),
+    "capacity_max_deciduous": (
+        "The largest storage capacity is required when deciduous vegetation is active",
+        "Add the water the trees hold in full leaf, in mm",
+    ),
+    "capacity_min_deciduous": (
+        "The smallest storage capacity is required when deciduous vegetation is active",
+        "Add the water the trees hold without leaves, in mm",
     ),
 }
 
@@ -724,6 +770,7 @@ DOC_REQUIRED_WHEN: dict[str, dict[str, str]] = {
         **_EVERY_RUN,
         **_emissivity_condition(_VEGETATION_PRESENT),
         **_soil_conditions(_VEGETATION_PRESENT),
+        **dict.fromkeys(VEGETATION_REQUIRED, _VEGETATION_PRESENT),
         **_biogenic_co2_conditions(
             _VEGETATION_PRESENT, _biogenic_respiration_present()
         ),
@@ -745,6 +792,7 @@ DOC_REQUIRED_WHEN: dict[str, dict[str, str]] = {
         **_EVERY_RUN,
         **_emissivity_condition(_EVERGREEN_PRESENT),
         **_soil_conditions(_EVERGREEN_PRESENT),
+        **dict.fromkeys(VEGETATION_REQUIRED, _EVERGREEN_PRESENT),
         **_biogenic_co2_conditions(
             _EVERGREEN_PRESENT,
             _biogenic_respiration_present("evetr", "evergreen trees"),
@@ -756,17 +804,19 @@ DOC_REQUIRED_WHEN: dict[str, dict[str, str]] = {
         **_EVERY_RUN,
         **_emissivity_condition(_DECIDUOUS_PRESENT),
         **_soil_conditions(_DECIDUOUS_PRESENT),
+        **dict.fromkeys(VEGETATION_REQUIRED, _DECIDUOUS_PRESENT),
         **_biogenic_co2_conditions(
             _DECIDUOUS_PRESENT,
             _biogenic_respiration_present("dectr", "deciduous trees"),
         ),
-        "height_deciduous_tree": _DECIDUOUS_PRESENT,
+        **dict.fromkeys(DECIDUOUS_REQUIRED, _DECIDUOUS_PRESENT),
         "fai_deciduous_tree": _fai_condition(_DECIDUOUS_PRESENT),
     },
     "GrassProperties": {
         **_EVERY_RUN,
         **_emissivity_condition(_GRASS_PRESENT),
         **_soil_conditions(_GRASS_PRESENT),
+        **dict.fromkeys(VEGETATION_REQUIRED, _GRASS_PRESENT),
         **_biogenic_co2_conditions(
             _GRASS_PRESENT,
             _biogenic_respiration_present("grass", "grass"),

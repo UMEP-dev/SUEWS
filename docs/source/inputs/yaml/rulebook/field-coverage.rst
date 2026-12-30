@@ -1011,12 +1011,12 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
    * - ``{evetr,dectr,grass}.alb_min``
      - number: ``>= 0`` and ``<= 1``
      - always
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Vegetation albedo limits <validation-rule-vegetation-albedo-range>`
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Area, radiation, soil, height and leaf area inputs <validation-rule-surface-inputs-present>`, :ref:`Vegetation albedo limits <validation-rule-vegetation-albedo-range>`
      - :ref:`Seasonal initial LAI and albedo <validation-rule-seasonal-lai-albedo>`, :ref:`Direct-beam albedo multipliers <validation-rule-spartacus-direct-albedo>`, :ref:`Vegetation albedo limits <validation-rule-vegetation-albedo-range>`
    * - ``{evetr,dectr,grass}.alb_max``
      - number: ``>= 0`` and ``<= 1``
      - always
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Vegetation albedo limits <validation-rule-vegetation-albedo-range>`
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Area, radiation, soil, height and leaf area inputs <validation-rule-surface-inputs-present>`, :ref:`Vegetation albedo limits <validation-rule-vegetation-albedo-range>`
      - :ref:`Seasonal initial LAI and albedo <validation-rule-seasonal-lai-albedo>`, :ref:`Direct-beam albedo multipliers <validation-rule-spartacus-direct-albedo>`, :ref:`Vegetation albedo limits <validation-rule-vegetation-albedo-range>`
    * - ``{evetr,dectr,grass}.beta_bio_co2``
      - number
@@ -1056,7 +1056,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
    * - ``{evetr,dectr,grass}.max_conductance``
      - number
      - always
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`, :ref:`Area, radiation, soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
      - -
    * - ``grass.min_res_bioco2``
      - number
@@ -1096,7 +1096,7 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
    * - ``{evetr,grass}.lai.lai_min``
      - number: ``>= 0`` and ``<= 20``
      - always
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Area, radiation, soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
      - :ref:`Consistent LAI parameters <validation-rule-land-cover-parameters-present>`, :ref:`Direct-beam albedo multipliers <validation-rule-spartacus-direct-albedo>`, :ref:`Smallest leaf area with a negative exponent <validation-rule-vegetation-lai-min-positive>`
    * - ``{evetr,grass}.lai.lai_max``
      - number: ``>= 0`` and ``<= 20``
@@ -1110,13 +1110,13 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - -
    * - ``{evetr,dectr,grass}.lai.gdd_base``
      - number: ``>= 0``
-     - always
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
+     - laimethod is modelled
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Area, radiation, soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
      - -
    * - ``{evetr,dectr,grass}.lai.sdd_base``
      - number: ``<= 0``
-     - always
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
+     - laimethod is modelled
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Area, radiation, soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
      - -
    * - ``{evetr,dectr,grass}.lai.lai_power.growth_lai``
      - number: ``>= -10`` and ``<= 10``
@@ -1191,27 +1191,27 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
    * - ``dectr.porosity_min_deciduous``
      - number: ``>= 0.1`` and ``<= 0.9``
      - always
-     - :ref:`Deciduous tree porosity limits <validation-rule-deciduous-porosity-range>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
+     - :ref:`Deciduous tree porosity limits <validation-rule-deciduous-porosity-range>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Area, radiation, soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
      - :ref:`Deciduous tree porosity limits <validation-rule-deciduous-porosity-range>`, :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`
    * - ``dectr.porosity_max_deciduous``
      - number: ``>= 0.1`` and ``<= 0.9``
      - always
-     - :ref:`Deciduous tree porosity limits <validation-rule-deciduous-porosity-range>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
+     - :ref:`Deciduous tree porosity limits <validation-rule-deciduous-porosity-range>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Area, radiation, soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
      - :ref:`Deciduous tree porosity limits <validation-rule-deciduous-porosity-range>`, :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`
    * - ``dectr.capacity_max_deciduous``
      - number
      - always
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Area, radiation, soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
      - -
    * - ``dectr.capacity_min_deciduous``
      - number
      - always
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Area, radiation, soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
      - -
    * - ``dectr.lai.lai_min``
      - number: ``>= 0`` and ``<= 20``
      - always
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Area, radiation, soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
      - :ref:`Forcing measurement height <validation-rule-forcing-height>`, :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Consistent LAI parameters <validation-rule-land-cover-parameters-present>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`, :ref:`Seasonal initial LAI and albedo <validation-rule-seasonal-lai-albedo>`, :ref:`Direct-beam albedo multipliers <validation-rule-spartacus-direct-albedo>`, :ref:`Smallest leaf area with a negative exponent <validation-rule-vegetation-lai-min-positive>`
    * - ``dectr.lai.lai_max``
      - number: ``>= 0`` and ``<= 20``

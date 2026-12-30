@@ -317,36 +317,6 @@ _STEBBS = {f"{_SWITCHES}.enabled": True}
 #: matters: with another value in the field the rule says something else.
 LEFT_OUT = [
     (
-        "vegetation_albedo_range",
-        (site.GrassProperties, f"{_COVER}.grass", "alb_min"),
-        {f"{_COVER}.grass.alb_max": 0.19},
-        0.1,
-    ),
-    (
-        "vegetation_albedo_range",
-        (site.GrassProperties, f"{_COVER}.grass", "alb_max"),
-        {f"{_COVER}.grass.alb_min": 0.35},
-        0.4,
-    ),
-    (
-        "deciduous_porosity_range",
-        (site.DectrProperties, f"{_COVER}.dectr", "porosity_min_deciduous"),
-        {f"{_COVER}.dectr.porosity_max_deciduous": 0.15},
-        0.12,
-    ),
-    (
-        "deciduous_porosity_range",
-        (site.DectrProperties, f"{_COVER}.dectr", "porosity_max_deciduous"),
-        {f"{_COVER}.dectr.porosity_min_deciduous": 0.65},
-        0.8,
-    ),
-    (
-        "vegetation_lai_min_positive",
-        (site.LAIParams, f"{_COVER}.grass.lai", "lai_min"),
-        {f"{_COVER}.grass.lai.lai_power.growth_lai": -1},
-        0.0,
-    ),
-    (
         "dyohm_storage_inputs",
         (site.SiteProperties, _SITE, "lambda_c"),
         {"model.physics.storage_heat": "dyohm"},
@@ -466,7 +436,7 @@ BAD = [
     (f"{_COVER}.paved", "bad", {}, "land_cover"),
     (f"{_COVER}.paved.alb", None, {}, "surface_inputs_present"),
     (f"{_COVER}.paved.emis", {"ref": {"desc": "survey"}}, {}, None),
-    (f"{_DECTR}.alb_min", None, {}, "land_cover"),
+    (f"{_DECTR}.alb_min", None, {}, "surface_inputs_present"),
     (f"{_COVER}.grass.lai.lai_max", None, {}, "surface_inputs_present"),
     (f"{_COVER}.paved.waterdist.to_bldgs", None, {}, "water_distribution_routing"),
     (f"{_COVER}.bldgs.waterdist.to_paved", 2, {}, "water_distribution_routing"),

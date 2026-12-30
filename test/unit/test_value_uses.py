@@ -757,11 +757,12 @@ def test_every_field_of_the_real_schema_can_be_looked_up():
     graph = compile_activation_graph()
     values = RunValues({"sites": [{}]})
     land = "sites[0].properties.land_cover"
-    porosity = values.outcome(f"{land}.dectr.porosity_min_deciduous")
-    assert porosity.value == pytest.approx(0.2)
+    threshold = values.outcome(f"{land}.dectr.wet_threshold")
+    assert threshold.value == pytest.approx(0.5)
     # A field that the user has to give has no default to be found.
-    fraction = values.outcome(f"{land}.paved.sfr")
-    assert fraction.blocked_by == (f"{land}.paved.sfr",)
+    for left_out in ("paved.sfr", "dectr.porosity_min_deciduous"):
+        path = f"{land}.{left_out}"
+        assert values.outcome(path).blocked_by == (path,)
     for path in graph.nodes:
         if "*" not in path.removeprefix("sites.*"):
             values._entry(path.replace("*", "0").split("."))

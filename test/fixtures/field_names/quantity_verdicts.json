@@ -69,14 +69,14 @@
   },
   {
    "release": "source",
-   "lineage_point": "2026.6.dev35",
-   "commit": "ab08903d666fc61c339ea2523aa318982d904f8c",
-   "label": "2026.6.dev35",
+   "lineage_point": "2026.6.dev36",
+   "commit": "42887758735003348455ac6e2f489163219c76b9",
+   "label": "2026.6.dev36",
    "supy": "0+unknown",
    "pydantic": "2.14.4",
    "pypi_cutoff": null,
    "schema_from": "export",
-   "schema_sha256": "f2f3f68bf65b76b3e5cc6ca63d2b432132fb1b7321e90eef4c457f63225262a6",
+   "schema_sha256": "aa31cdb90e3a746249b9e1e2e10f9f4c96a387c1e7f6348caa04ac34f0ec9930",
    "models": 59,
    "fields": 760
   }
@@ -4665,7 +4665,7 @@
    "to": "source",
    "counts": {
     "added": 84,
-    "default": 35,
+    "default": 49,
     "enum": 2,
     "removed": 62,
     "type": 5,
@@ -5589,8 +5589,20 @@
     [
      "DectrProperties",
      "alb_max",
+     "default",
+     "0.3 -> null"
+    ],
+    [
+     "DectrProperties",
+     "alb_max",
      "unit notation",
      "dimensionless -> 1"
+    ],
+    [
+     "DectrProperties",
+     "alb_min",
+     "default",
+     "0.2 -> null"
     ],
     [
      "DectrProperties",
@@ -5630,9 +5642,21 @@
     ],
     [
      "DectrProperties",
+     "capacity_max_deciduous",
+     "default",
+     "100.0 -> null"
+    ],
+    [
+     "DectrProperties",
      "capacity_min_deciduous",
      "unit",
      "mm -> kg m-2"
+    ],
+    [
+     "DectrProperties",
+     "capacity_min_deciduous",
+     "default",
+     "10.0 -> null"
     ],
     [
      "DectrProperties",
@@ -5685,6 +5709,12 @@
     [
      "DectrProperties",
      "max_conductance",
+     "default",
+     "0.5 -> null"
+    ],
+    [
+     "DectrProperties",
+     "max_conductance",
      "unit notation",
      "mm s^-1 -> mm s-1"
     ],
@@ -5703,8 +5733,20 @@
     [
      "DectrProperties",
      "porosity_max_deciduous",
+     "default",
+     "0.6 -> null"
+    ],
+    [
+     "DectrProperties",
+     "porosity_max_deciduous",
      "unit notation",
      "dimensionless -> 1"
+    ],
+    [
+     "DectrProperties",
+     "porosity_min_deciduous",
+     "default",
+     "0.2 -> null"
     ],
     [
      "DectrProperties",
@@ -5847,8 +5889,20 @@
     [
      "EvetrProperties",
      "alb_max",
+     "default",
+     "0.3 -> null"
+    ],
+    [
+     "EvetrProperties",
+     "alb_max",
      "unit notation",
      "dimensionless -> 1"
+    ],
+    [
+     "EvetrProperties",
+     "alb_min",
+     "default",
+     "0.2 -> null"
     ],
     [
      "EvetrProperties",
@@ -5927,6 +5981,12 @@
      "k_anohm",
      "removed",
      "number"
+    ],
+    [
+     "EvetrProperties",
+     "max_conductance",
+     "default",
+     "0.5 -> null"
     ],
     [
      "EvetrProperties",
@@ -6033,8 +6093,20 @@
     [
      "GrassProperties",
      "alb_max",
+     "default",
+     "0.3 -> null"
+    ],
+    [
+     "GrassProperties",
+     "alb_max",
      "unit notation",
      "dimensionless -> 1"
+    ],
+    [
+     "GrassProperties",
+     "alb_min",
+     "default",
+     "0.2 -> null"
     ],
     [
      "GrassProperties",
@@ -6107,6 +6179,12 @@
      "k_anohm",
      "removed",
      "number"
+    ],
+    [
+     "GrassProperties",
+     "max_conductance",
+     "default",
+     "0.5 -> null"
     ],
     [
      "GrassProperties",
@@ -6749,6 +6827,12 @@
      "lai_max",
      "unit notation",
      "m^2 m^-2 -> m2 m-2"
+    ],
+    [
+     "LAIParams",
+     "lai_min",
+     "default",
+     "0.1 -> null"
     ],
     [
      "LAIParams",

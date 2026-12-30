@@ -74,6 +74,15 @@ LAND_COVER = {
     "VegetatedSurfaceProperties": ("evetr", "dectr", "grass"),
 }
 INITIAL_STATES = {
+    "SurfaceInitialState": (
+        "paved",
+        "bldgs",
+        "evetr",
+        "dectr",
+        "grass",
+        "bsoil",
+        "water",
+    ),
     "InitialStatePaved": ("paved",),
     "InitialStateBldgs": ("bldgs",),
     "InitialStateEvetr": ("evetr",),
@@ -85,7 +94,7 @@ INITIAL_STATES = {
 }
 FACET_STATES = {
     "BaseInitialState": ("roofs", "walls"),
-    "SurfaceInitialState": ("roofs",),
+    "RoofInitialState": ("roofs",),
     "WallInitialState": ("walls",),
 }
 # gen_building() reads these only under the named capacitance method.

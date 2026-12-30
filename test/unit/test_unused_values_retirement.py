@@ -1,10 +1,11 @@
 """Removal of the fields that no calculation used (gh#3556).
 
-Schema ``2026.6.dev38`` drops 24 values and ``2026.6.dev39`` another 17
-(gh#3561). Older files lose them on upgrade with a log line that names the
-place, a file labelled current that still has one is refused, fields of the
-same name stay on the surfaces that use them, and the state table keeps its
-layout with a fixed value at the freed positions.
+Schema ``2026.6.dev38`` drops 24 values, ``2026.6.dev39`` another 17
+(gh#3561) and ``2026.6.dev40`` the five of snow on roofs (gh#3556).
+Older files lose them on upgrade with a log line that names the place, a file
+labelled current that still has one is refused, fields of the same name stay on
+the surfaces that use them, and the state table keeps its layout with a fixed
+value at the freed positions.
 """
 
 from __future__ import annotations
@@ -71,12 +72,16 @@ REMOVED_DEV39: dict[str, Any] = {
     **{f"{COVER}.{surface}.lai.gdd_full": {"value": 300} for surface in VEGETATED},
     **{f"{COVER}.{surface}.lai.sdd_full": -450.0 for surface in VEGETATED},
 }
-REMOVED = REMOVED_DEV38 | REMOVED_DEV39
+
+#: The same for dev40.
+REMOVED_DEV40: dict[str, Any] = {
+    f"{STATES}.roofs.0.{name}": {"value": 0.25} for name in SNOW_STATE
+}
+REMOVED = REMOVED_DEV38 | REMOVED_DEV39 | REMOVED_DEV40
 
 #: Fields of the same name that a calculation does use.
 KEPT = (
-    *(f"{STATES}.roofs.0.{name}" for name in SNOW_STATE),
-    *(f"{STATES}.{surface}.snowpack" for surface in SURFACES),
+    *(f"{STATES}.{surface}.{name}" for surface in SURFACES for name in SNOW_STATE),
     *(f"{COVER}.{surface}.ohm_threshold_wet_dry" for surface in (*VEGETATED, "bsoil")),
     *(f"{COVER}.{surface}.ohm_threshold_summer_winter" for surface in SURFACES),
     *(f"{COVER}.{surface}.snowpack_limit" for surface in SURFACES[:-1]),
@@ -98,7 +103,8 @@ KEPT = (
     *(f"{COVER}.{surface}.storage_drain_params.store_cap" for surface in SURFACES),
 )
 
-#: Position of each freed value in the state table, which never held snow on walls.
+#: Position of each freed value in the state table, which never held snow on roofs
+#: or walls.
 FREED_COLUMNS = (
     *(("ohm_threshwd", f"({index},)") for index in (0, 1, 6, 7)),
     ("ohm_threshsw", "(7,)"),
@@ -156,6 +162,7 @@ def _full(schema_version: str, removed: dict[str, Any] = REMOVED) -> dict:
 def test_the_sample_configuration_has_none_of_the_fields() -> None:
     assert len(REMOVED_DEV38) == 24
     assert len(REMOVED_DEV39) == 3 + 2 + 6
+    assert len(REMOVED_DEV40) == 5
     data = SUEWSConfig.from_dict(_sample()).model_dump(mode="json")
     assert [path for path in REMOVED if _has(data, path)] == []
     assert [path for path in KEPT if not _has(data, path)] == []
@@ -177,7 +184,7 @@ def test_upgrade_drops_each_field_and_names_its_place(capsys) -> None:
     assert len(lines) == len(REMOVED)
     for path in REMOVED:
         place, _, name = path.rpartition(".")
-        place = place.removeprefix("sites.0.").replace("walls.0", "walls")
+        place = place.removeprefix("sites.0.").removesuffix(".0")
         assert any(
             f"'{name}'" in line and place.rsplit(".", 1)[-1] in line for line in lines
         ), path
@@ -185,16 +192,28 @@ def test_upgrade_drops_each_field_and_names_its_place(capsys) -> None:
 
 
 @pytest.mark.parametrize(
-    ("target", "dropped"), [("2026.6.dev37", ()), ("2026.6.dev38", REMOVED_DEV38)]
+    ("target", "dropped"),
+    [
+        ("2026.6.dev37", {}),
+        ("2026.6.dev38", REMOVED_DEV38),
+        ("2026.6.dev39", REMOVED_DEV38 | REMOVED_DEV39),
+    ],
 )
 def test_an_older_target_keeps_the_fields_it_still_had(target, dropped) -> None:
     migrated = SchemaMigrator().migrate(_full("2026.6.dev36"), to_version=target)
     assert [path for path in REMOVED if not _has(migrated, path)] == [*dropped]
 
 
-def test_a_dev38_file_loses_what_dev39_removed() -> None:
+@pytest.mark.parametrize(
+    ("version", "held"),
+    [
+        ("2026.6.dev38", REMOVED_DEV39 | REMOVED_DEV40),
+        ("2026.6.dev39", REMOVED_DEV40),
+    ],
+)
+def test_a_file_loses_what_later_versions_removed(version, held) -> None:
     migrated = SchemaMigrator().migrate(
-        _full("2026.6.dev38", REMOVED_DEV39), to_version=CURRENT_SCHEMA_VERSION
+        _full(version, held), to_version=CURRENT_SCHEMA_VERSION
     )
     assert [path for path in REMOVED if _has(migrated, path)] == []
     SUEWSConfig.from_dict(migrated)

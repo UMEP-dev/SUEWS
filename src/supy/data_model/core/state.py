@@ -46,7 +46,6 @@ from .read_when import (
     gt,
     is_in,
     land_cover_sfr,
-    never,
     not_in,
     read_when,
 )
@@ -139,7 +138,7 @@ class BaseInitialState(DataModelBase):
 
     ref: Optional[Reference] = None
 
-    #: The snow states a class carries; the walls have none (gh#3556).
+    #: The snow states a class carries; the layers of roofs and walls have none.
     _SNOW_STATE_FIELDS: ClassVar[tuple[str, ...]] = ()
 
     def _is_ehc_validation_active(self) -> bool:
@@ -427,9 +426,9 @@ class BaseInitialState(DataModelBase):
                 val = raw_snow.value if isinstance(raw_snow, RefValue) else raw_snow
                 if val is not None:
                     cols[(snow_field, f"({surf_idx},)")] = val
-                elif vert_idx is None and inactive_snow_export:
+                elif inactive_snow_export:
                     cols[(snow_field, f"({surf_idx},)")] = None
-            elif vert_idx is None and inactive_snow_export:
+            elif inactive_snow_export:
                 cols[(snow_field, f"({surf_idx},)")] = None
         temp_values = (
             self.temperature.value
@@ -539,8 +538,8 @@ class BaseInitialState(DataModelBase):
         state = RefValue(safe_get_value(f"state_{str_type}", surf_idx))
         soilstore = RefValue(safe_get_value(f"soilstore_{str_type}", surf_idx))
 
-        # Snow/ice parameters: a table has none for the layers of roofs and walls.
-        snow_states: dict[str, Any] = dict.fromkeys(cls._SNOW_STATE_FIELDS)
+        # Snow/ice parameters: the layers of roofs and walls have none.
+        snow_states: dict[str, Any] = {}
         if str_type not in ["roof", "wall"]:
             _reject_dfstate_irrigation_memory(df, grid_id, surf_idx)
             snow_inactive = _SNOW_ACTIVE_CONTEXT.get() is False
@@ -555,7 +554,9 @@ class BaseInitialState(DataModelBase):
                     return None if snow_inactive else RefValue(raw)
                 return RefValue(raw)
 
-            snow_states = {name: _read_snow_state(name) for name in snow_states}
+            snow_states = {
+                name: _read_snow_state(name) for name in cls._SNOW_STATE_FIELDS
+            }
 
         # Temperature parameters
         ehc_inactive = _EHC_ACTIVE_CONTEXT.get() is False
@@ -605,10 +606,16 @@ class BaseInitialState(DataModelBase):
 
 
 class SurfaceInitialState(BaseInitialState):
-    """Generic initial state parameters of a land cover or a roof layer"""
+    """Generic initial state parameters of a land cover"""
 
     model_config = ConfigDict(title="Generic Surface Initial State")
 
+    # Every land cover needs a number here; a roof or wall layer may leave it null.
+    tsfc: FlexibleRefValue(float) = Field(
+        description="Initial exterior surface temperature",
+        json_schema_extra={"unit": "degC", "display_name": "Surface Temperature"},
+        default=15.0,
+    )
     snowfrac: Optional[Union[FlexibleRefValue(float), None]] = Field(
         description="Snow fraction",
         json_schema_extra={"unit": "1", "display_name": "Snow Fraction"},
@@ -649,6 +656,17 @@ class SurfaceInitialState(BaseInitialState):
         "snowwater",
         "snowdens",
     )
+
+
+# The layers of roofs and walls carry no snow. The model keeps snow per land cover,
+# as it always has, and the snow on buildings is that of ``bldgs``. If snow on roofs
+# or walls is to come back, design it as a whole first (what a layer holds, how it
+# gains, melts and sheds snow, how that adds up to ``bldgs``) and only then add input
+# fields here: the earlier ones had no effect (gh#3556).
+class RoofInitialState(BaseInitialState):
+    """Initial state of a roof layer, on which the model calculates no snow"""
+
+    model_config = ConfigDict(title="Roof Layer Initial State")
 
 
 class WallInitialState(BaseInitialState):
@@ -710,24 +728,13 @@ def _reject_dfstate_irrigation_memory(
             )
 
 
-def _land_cover_tsfc_field() -> Any:
-    """Return a non-Optional ``tsfc`` Field shared across land-cover initial states."""
-    return Field(
-        description="Initial exterior surface temperature",
-        json_schema_extra={"unit": "degC", "display_name": "Surface Temperature"},
-        default=15.0,
-    )
-
-
 class InitialStatePaved(SurfaceInitialState):
     model_config = ConfigDict(title="Paved Surface Initial State")
-    tsfc: FlexibleRefValue(float) = _land_cover_tsfc_field()
     _surface_type: Literal[SurfaceType.PAVED] = SurfaceType.PAVED
 
 
 class InitialStateBldgs(SurfaceInitialState):
     model_config = ConfigDict(title="Buildings Surface Initial State")
-    tsfc: FlexibleRefValue(float) = _land_cover_tsfc_field()
     _surface_type: Literal[SurfaceType.BLDGS] = SurfaceType.BLDGS
 
 
@@ -738,8 +745,6 @@ class InitialStateVeg(SurfaceInitialState):
         title="Vegetation Initial State",
         json_schema_extra={"not": {"required": ["wu"]}},
     )
-
-    tsfc: FlexibleRefValue(float) = _land_cover_tsfc_field()
 
     alb_id: Optional[FlexibleRefValue(float)] = Field(
         description=(
@@ -1130,13 +1135,11 @@ class InitialStateGrass(InitialStateVeg):
 
 class InitialStateBsoil(SurfaceInitialState):
     model_config = ConfigDict(title="Bare Soil Surface Initial State")
-    tsfc: FlexibleRefValue(float) = _land_cover_tsfc_field()
     _surface_type: Literal[SurfaceType.BSOIL] = SurfaceType.BSOIL
 
 
 class InitialStateWater(SurfaceInitialState):
     model_config = ConfigDict(title="Water Surface Initial State")
-    tsfc: FlexibleRefValue(float) = _land_cover_tsfc_field()
     _surface_type: Literal[SurfaceType.WATER] = SurfaceType.WATER
 
     # Override soilstore for water surfaces to allow 0 (water doesn't have soil)
@@ -1350,8 +1353,7 @@ def _facet_state_fields() -> dict:
     The surface temperature seeds SPARTACUS; the layer temperatures and the
     water stores are read only by facet-resolved EHC; the inner boundary
     temperature only by its explicit coupling, because the implicit solver
-    replaces it with the indoor temperature (``suews_phys_ehc.f95``). The snow
-    states of a roof are never read either; a wall has none.
+    replaces it with the indoor temperature (``suews_phys_ehc.f95``).
     """
     ehc = read_when(is_in(STORAGE_HEAT, "ehc"))
     return {
@@ -1477,29 +1479,13 @@ class InitialStates(DataModelBase):
         description="Initial states for water surfaces",
         json_schema_extra=_surface_state("Water", "water"),
     )
-    roofs: Optional[List[SurfaceInitialState]] = Field(
-        default=[
-            SurfaceInitialState(
-                snowfrac=None, snowpack=None, icefrac=None,
-                snowwater=None, snowdens=None,
-            ),
-            SurfaceInitialState(
-                snowfrac=None, snowpack=None, icefrac=None,
-                snowwater=None, snowdens=None,
-            ),
-            SurfaceInitialState(
-                snowfrac=None, snowpack=None, icefrac=None,
-                snowwater=None, snowdens=None,
-            ),
-        ],
+    roofs: Optional[List[RoofInitialState]] = Field(
+        default=[RoofInitialState(), RoofInitialState(), RoofInitialState()],
         description="Initial states for roof layers",
         json_schema_extra={
             "display_name": "Roofs",
             "read_when": _facet_states_read_when(),
-            "read_when_fields": {
-                **_facet_state_fields(),
-                **dict.fromkeys(SurfaceInitialState._SNOW_STATE_FIELDS, never()),
-            },
+            "read_when_fields": _facet_state_fields(),
         },
     )
     walls: Optional[List[WallInitialState]] = Field(
@@ -1541,23 +1527,6 @@ class InitialStates(DataModelBase):
         object.__setattr__(inst, "snowalb", normalised)
         inst.model_fields_set.add("snowalb")
         return inst
-
-    @model_validator(mode="after")
-    def _clear_building_surface_snow(self):
-        """Roofs do not track snow state independently, and walls have none.
-
-        Snow on buildings is tracked via the aggregate Bldgs surface type.
-        Proper per-surface snow handling is deferred to a future snow module update.
-        """
-        for surfaces in (self.roofs, self.walls):
-            if surfaces:
-                for surf in surfaces:
-                    for snow_field in surf._SNOW_STATE_FIELDS:
-                        was_set = snow_field in surf.__pydantic_fields_set__
-                        setattr(surf, snow_field, None)
-                        if not was_set:
-                            surf.__pydantic_fields_set__.discard(snow_field)
-        return self
 
     dqndt: float = Field(
         default=0,
@@ -1750,7 +1719,7 @@ class InitialStates(DataModelBase):
             payload = dict(data)
             changed = False
             for facet_key, layer_class in (
-                ("roofs", SurfaceInitialState),
+                ("roofs", RoofInitialState),
                 ("walls", WallInitialState),
             ):
                 raw_list = payload.get(facet_key)
@@ -1923,12 +1892,12 @@ class InitialStates(DataModelBase):
         ):
             facet_tok = _EHC_ACTIVE_CONTEXT.set(False)
             try:
-                roofs = reconstruct_layers("roof", SurfaceInitialState, n_roofs)
+                roofs = reconstruct_layers("roof", RoofInitialState, n_roofs)
                 walls = reconstruct_layers("wall", WallInitialState, n_walls)
             finally:
                 _EHC_ACTIVE_CONTEXT.reset(facet_tok)
         else:
-            roofs = reconstruct_layers("roof", SurfaceInitialState, n_roofs)
+            roofs = reconstruct_layers("roof", RoofInitialState, n_roofs)
             walls = reconstruct_layers("wall", WallInitialState, n_walls)
 
         dqndt = df.loc[grid_id, ("dqndt", "0")]

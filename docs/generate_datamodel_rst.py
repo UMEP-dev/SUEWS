@@ -1324,17 +1324,10 @@ class RSTGenerator:
                 f"is detailed in :doc:`{nested_lower}`."
             )
         elif type_info.get("is_list"):
-            if nested_model == "SurfaceInitialState":
-                message = (
-                    f"   For ``{field_name}``, a list of generic SurfaceInitialState "
-                    f"objects is used to specify initial conditions for each layer - "
-                    f"see :doc:`surfaceinitialstate` for details."
-                )
-            else:
-                message = (
-                    f"   Each item in the ``{field_name}`` list must conform to the "
-                    f":doc:`{nested_lower}` structure."
-                )
+            message = (
+                f"   Each item in the ``{field_name}`` list must conform to the "
+                f":doc:`{nested_lower}` structure."
+            )
         elif type_info.get("is_dict"):
             message = (
                 f"   Each value in the ``{field_name}`` mapping must conform to the "

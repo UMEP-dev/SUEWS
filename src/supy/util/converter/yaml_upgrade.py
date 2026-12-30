@@ -1864,7 +1864,7 @@ def _migrate_2026_6_dev8_to_2026_6_dev9(cfg: dict, *, migration_context=None) ->
         _clear_narp_trans_site_for_candidate(candidate)
         _clear_stebbs_parameters_for_candidate(candidate)
         _clear_anohm_parameters_for_candidate(candidate)
-        # Moved in dev32, after the dev30 drops; removed in dev38 and dev39.
+        # Moved in dev32, after the dev30 drops; removed from dev38 to dev40.
         with capture_upgrade_log():
             _move_site_air_temperatures(candidate)
             for step in pairwise(_UNUSED_VALUE_VERSIONS):
@@ -4918,11 +4918,17 @@ for _previous in ("2026.6.dev35", "2026.6.dev36"):
 
 
 # Each version after the first dropped values without effect.
-_UNUSED_VALUE_VERSIONS = ("2026.6.dev37", "2026.6.dev38", "2026.6.dev39")
+_UNUSED_VALUE_VERSIONS = (
+    "2026.6.dev37",
+    "2026.6.dev38",
+    "2026.6.dev39",
+    "2026.6.dev40",
+)
 # The classes that lost one.
 _UNUSED_VALUE_OWNERS = _LAND_COVER | frozenset({
     "LAIParams",
     "ModelControl",
+    "RoofInitialState",
     "SnowOHMCoefficients",
     "SnowParams",
     "StorageDrainParams",

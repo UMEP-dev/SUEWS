@@ -6,7 +6,7 @@
 Checks by configuration field
 =============================
 
-Every setting of a configuration file (862 fields), with the
+Every setting of a configuration file (857 fields), with the
 limits it declares, when the model may read it, and the rules that judge it.
 Use it to see which checks a setting has, which settings have none, and
 where two rules judge the same one.
@@ -210,7 +210,7 @@ Rules on ``walls``: :ref:`Vertical layer dimensions <validation-rule-vertical-la
 
 Rules on ``water``: :ref:`Initial snow state limits <validation-rule-snow-initial-states-range>`.
 
-.. list-table:: Fields of sites[*].initial_states (120 fields)
+.. list-table:: Fields of sites[*].initial_states (115 fields)
    :header-rows: 1
    :widths: 24 16 22 19 19
    :class: rulebook-table
@@ -350,31 +350,6 @@ Rules on ``water``: :ref:`Initial snow state limits <validation-rule-snow-initia
      - ehc_surface_coupling is explicit, and net_radiation is spartacus, and storage_heat is ehc
      - :ref:`EHC facet and layer inputs <validation-rule-ehc-facet-inputs-present>`
      - :ref:`Initial temperatures from climate <validation-rule-initial-state-temperatures>`
-   * - ``roofs[*].snowfrac``
-     - number: ``>= 0`` and ``<= 1``
-     - never
-     - -
-     - -
-   * - ``roofs[*].snowpack``
-     - number: ``>= 0``
-     - never
-     - -
-     - -
-   * - ``roofs[*].icefrac``
-     - number: ``>= 0`` and ``<= 1``
-     - never
-     - -
-     - -
-   * - ``roofs[*].snowwater``
-     - number: ``>= 0``
-     - never
-     - -
-     - -
-   * - ``roofs[*].snowdens``
-     - number: ``>= 0``
-     - never
-     - -
-     - -
    * - ``<surface>.state``
      - number: ``>= 0``
      - always

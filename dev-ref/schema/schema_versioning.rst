@@ -32,7 +32,7 @@ the structure and format of the configuration file:
   compatibility matrix.
 
 Schema version is distinct from the SUEWS model version. A line such as
-``schema_version: "2026.6.dev39"`` describes the shape of the configuration
+``schema_version: "2026.6.dev40"`` describes the shape of the configuration
 file, while the SUEWS version you installed (for example
 ``2026.4.3``) describes the model code. One schema may validate many
 model releases.
@@ -45,7 +45,7 @@ Add the ``schema_version`` field to the top level of your configuration:
 .. code-block:: yaml
 
    name: my_urban_config
-   schema_version: "2026.6.dev39"
+   schema_version: "2026.6.dev40"
    description: Urban climate simulation for central London
    model:
      # ... model configuration ...
@@ -169,7 +169,17 @@ the schema that shipped with it in the model-version registry,
 ``src/supy/_model_registry/registry.yaml`` (queryable with
 ``supy.schema_for``; see :ref:`benchmark_drift`).
 
-**Schema 2026.6.dev39** (current development version)
+**Schema 2026.6.dev40** (current development version)
+
+   The five snow values of ``initial_states.roofs`` are removed (#3556):
+   ``snowfrac``, ``snowpack``, ``icefrac``, ``snowwater`` and ``snowdens`` of each
+   roof layer. They were emptied on load, so results do not change. The snow on
+   buildings at the start is that of ``initial_states.bldgs``, which stays.
+
+   The ``2026.6.dev39 -> 2026.6.dev40`` migration drops the values and names each
+   field. A file labelled dev40 that still has one is refused.
+
+**Schema 2026.6.dev39**
 
    17 more values that no calculation uses are removed (#3561). Results do not change.
 
@@ -191,7 +201,7 @@ the schema that shipped with it in the model-version registry,
 
    - ``initial_states.walls``: ``snowfrac``, ``snowpack``, ``icefrac``,
      ``snowwater`` and ``snowdens`` of each wall. The model calculates no snow on
-     walls; the roofs keep these fields.
+     walls. The roofs lost these fields in dev40.
    - ``land_cover``: ``ohm_threshold_wet_dry`` of ``paved``, ``bldgs`` and
      ``water``; ``snowpack_limit``, ``irrigation_fraction`` and
      ``storage_drain_params.drain_eq`` of ``water``;

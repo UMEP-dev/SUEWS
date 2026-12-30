@@ -456,13 +456,12 @@ def test_derived_vegetation_albedo_preserves_omission_and_explicit_null(
     )
 
 
-def test_long_hdd_id_facet_snow_wrapped_null_profile_empty_seq_and_wide_int(
+def test_long_hdd_id_wrapped_null_profile_empty_seq_and_wide_int(
     tmp_path: Path,
 ) -> None:
-    """Cover 14-item hdd_id, facet snow exclusion, wrapped-null profile, empty list, and wide int."""
+    """Cover 14-item hdd_id, wrapped-null profile, empty list, and wide int."""
     raw = _load_sample_dict()
     raw["sites"][0]["initial_states"]["hdd_id"] = [1.0] * 14
-    raw["sites"][0]["initial_states"]["roofs"][0]["snowfrac"] = 0.2
     raw["sites"][0]["properties"]["vertical_layers"]["walls"] = []
     raw["sites"][0]["properties"]["building_archetype"]["profile_metabolism"] = {
         "value": None,
@@ -471,7 +470,6 @@ def test_long_hdd_id_facet_snow_wrapped_null_profile_empty_seq_and_wide_int(
     raw["sites"][0]["gridiv"] = 10**400
     _, prov = _assert_full_parity(raw, tmp_path)
     assert "sites[0].initial_states.hdd_id.hdd_daily" in prov.user_set_paths
-    assert "sites[0].initial_states.roofs[0].snowfrac" not in prov.user_set_paths
     assert "sites[0].properties.vertical_layers.walls" in prov.container_paths
     assert "sites[0].properties.vertical_layers.walls" not in prov.user_set_paths
     assert "sites[0].gridiv" in prov.user_set_paths

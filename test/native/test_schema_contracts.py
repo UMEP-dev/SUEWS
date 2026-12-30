@@ -3122,10 +3122,10 @@ def test_optional_with_default_classified_ratchets(doc_snapshot) -> None:
 
     # Behavioural witness that legitimately_optional_nullable fields still accept None
     assert ForcingControl(file=None).file is None
-    roof_state = SurfaceInitialState(
+    surface_state = SurfaceInitialState(
         snowfrac=None, snowpack=None, icefrac=None, snowwater=None, snowdens=None
     )
-    assert roof_state.snowfrac is None
+    assert surface_state.snowfrac is None
     assert GrassProperties(min_res_bioco2=None).min_res_bioco2 is None
 
 

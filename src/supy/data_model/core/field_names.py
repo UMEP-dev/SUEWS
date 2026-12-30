@@ -107,7 +107,7 @@ with its class has no event at all (``ForcingControl.file``, which the
 ``forcing_file`` fold creates), so :func:`rank` calls it unknown. No reader
 asks about such fields yet; the first one that does settles them.
 A class split from another one (``WallInitialState`` from
-``SurfaceInitialState`` at 2026.6.dev38) arrives with that class's fields: they
+``SurfaceInitialState`` at 2026.6.dev38, ``RoofInitialState`` at 2026.6.dev40) arrives with that class's fields: they
 get no ``add``, and one that the new class leaves out is a ``retire`` whose
 source is ``class split: <the other class>``.
 

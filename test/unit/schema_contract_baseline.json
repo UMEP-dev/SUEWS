@@ -8,7 +8,7 @@
       "reason": "Explicit null selects runtime forcing via SUEWSSimulation.update_forcing() (gh#1722); omitted defaults to 'forcing.txt'."
     },
     "nullable_facet_snow_state": {
-      "reason": "SurfaceInitialState is shared by ground surfaces (default 0.0) and roof facets where snowpack fields are legitimately None."
+      "reason": "The snow states of a land cover are read only with snow on; without it they may be None."
     },
     "nullable_min_res_bioco2": {
       "reason": "Remains Optional so Phase B can nullify inactive biogenic CO2 blocks (methods 0-6), while active biogenic methods reject explicit null (gh#2087)."
@@ -72,9 +72,9 @@
   "optional_ref_with_default": {
     "summary_counts": {
       "documented_conditional": 0,
-      "legitimately_optional_nullable": 144,
+      "legitimately_optional_nullable": 145,
       "unclassified_debt": 0,
-      "total": 144
+      "total": 145
     },
     "documented_conditional": {},
     "legitimately_optional_nullable": {
@@ -173,6 +173,8 @@
       "PavedProperties.irrigation_fraction": "nullable_unread_at_position",
       "PavedProperties.ohm_threshold_summer_winter": "nullable_ohm_thresholds_gated",
       "PavedProperties.snowpack_limit": "nullable_snowpack_limit_gated",
+      "RoofInitialState.tin": "nullable_initial_temperature_gated",
+      "RoofInitialState.tsfc": "nullable_initial_temperature_gated",
       "SiteProperties.temperature_air_annual_mean": "nullable_site_air_temperature_gated",
       "SiteProperties.temperature_air_month_mean_diffmax": "nullable_site_air_temperature_gated",
       "StebbsPhysics.same_albedo_roof": "nullable_deprecated_stebbs_same_switches",
@@ -210,7 +212,6 @@
       "SurfaceInitialState.snowpack": "nullable_facet_snow_state",
       "SurfaceInitialState.snowwater": "nullable_facet_snow_state",
       "SurfaceInitialState.tin": "nullable_initial_temperature_gated",
-      "SurfaceInitialState.tsfc": "nullable_initial_temperature_gated",
       "SurfaceProperties.ohm_threshold_summer_winter": "nullable_ohm_thresholds_gated",
       "VegetatedSurfaceProperties.alpha_enh_bioco2": "nullable_bioco2_enh_vegetated",
       "VegetatedSurfaceProperties.beta_enh_bioco2": "nullable_bioco2_enh_vegetated",

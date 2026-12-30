@@ -543,12 +543,30 @@ class RunValues:
             block = self._walk(above)
             holder = self.graph.nodes[node.parent]
             if block is _OMITTED:
-                block = _block_default(holder.owner, holder.name)
+                block = self._block_left_out(above, holder)
             elif block == {} and node.owner.model_fields[name].is_required():
                 block = _empty_block(node.owner)
             if isinstance(block, node.owner) and name in type(block).model_fields:
                 return getattr(block, name, None)  # None: removed from the model.
         return _default(node.owner, name)
+
+    def _block_left_out(self, segments: list[str], holder: FieldNode) -> Any:
+        """Return what the model takes for a whole block left out, None if nothing.
+
+        Where the block around it is left out as well, its default counts.
+        """
+        *above, name = segments
+        if (
+            holder.parent
+            and not above[-1].isdigit()
+            and self._walk(above) is _OMITTED
+            and isinstance(
+                held := self._block_left_out(above, self.graph.nodes[holder.parent]),
+                holder.owner,
+            )
+        ):
+            return getattr(held, name, None)
+        return _block_default(holder.owner, holder.name)
 
     def _filled_on_loading(self, segments: list[str]) -> float | None:
         """Return the fallback that loading the model put into the field, if it did."""

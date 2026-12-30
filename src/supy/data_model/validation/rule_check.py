@@ -659,12 +659,15 @@ class NotChecked:
 
     ``about`` names what would have been judged, where only a yardstick stands in
     the way: the run can do without that, so it is no finding. It is empty where the
-    rule has nothing but yardsticks.
+    rule has nothing but yardsticks. ``left_out`` is true where the values are not in
+    the file and the data model does not ask for them: a rule never makes a value
+    necessary, so that is no finding either.
     """
 
     rule: str
     needs: tuple[str, ...]
     about: str | None = None
+    left_out: bool = False
 
 
 @dataclass(frozen=True)
@@ -729,8 +732,21 @@ class Report:
                     f"1 check on {held.about} was not made: it compares with {names}, "
                     "which is not given or cannot be used."
                 )
+        without = Counter(frozenset(n.needs) for n in self.not_checked if n.left_out)
+        for needs, count in without.items():
+            names = sorted(_short(_as_in_file(path)) for path in needs)
+            one, several, more = count == 1, len(names) > 1, len(names) - _NAMED
+            if more > 0:
+                names = [*names[: _NAMED - 1], f"{more + 1} more values"]
+            yield (
+                f"{count} check{' was' if one else 's were'} not made: "
+                f"{'it needs' if one else 'they need'} {' and '.join(names)}, which "
+                f"{'are' if several else 'is'} not given."
+            )
         waiting = Counter(
-            frozenset(n.needs) for n in self.not_checked if n.about is None
+            frozenset(n.needs)
+            for n in self.not_checked
+            if n.about is None and not n.left_out
         )
         for needs, count in waiting.items():
             names = sorted(_short(_as_in_file(path)) for path in needs)
@@ -780,8 +796,9 @@ def check_config(
     holding_back: dict[str, None] = {}
     for rule in rules:
         places = list(values.places(rule.owner))
-        if not places:  # Nothing was judged, so nothing can be said to be in order.
-            holding_back[rule.owner.partition(".*")[0]] = None
+        if not places and not any(values.places(_OWNER)):
+            # Nothing was judged, so nothing can be said to be in order.
+            holding_back[_OWNER.partition(".*")[0]] = None
         for indices in places:
             judged = _judge(values, rule, indices, at_fault)
             if isinstance(judged, NotChecked):
@@ -791,7 +808,7 @@ def check_config(
                 needs = (in_blocks.get(path, path) for path in judged.needs)
                 judged = replace(judged, needs=tuple(dict.fromkeys(needs)))
                 not_checked.append(judged)
-                if judged.about is None:
+                if judged.about is None and not judged.left_out:
                     holding_back.update(dict.fromkeys(judged.needs))
             elif judged is not None:
                 applied.append(rule)
@@ -809,6 +826,11 @@ def check_config(
         tuple(applied),
         tuple(failed),
     )
+
+
+def _is_left_out(values: _UsableValues, path: str) -> bool:
+    """Return whether nothing is written at *path*, a field of the file."""
+    return "@" not in path and _is_blank(values._walk(_parse_path(path)[0]))
 
 
 def _unexplained(paths: Iterable[str], findings: list[Finding]) -> list[Finding]:
@@ -1132,15 +1154,27 @@ def _judge(
     elif rule.stated.given:
         holds = rule.stated.given.met(given)
     if needs or absent:
-        about = None if needs else _subject(rule)
-        return NotChecked(
-            rule.stated.name, tuple(dict.fromkeys(needs or absent)), about
-        )
+        return _waits_for(values, rule, needs, tuple(absent), at_fault)
     judged = rule.stated.judged(known) if rule.stated.comparison else {}
     if holds or (rule.stated.comparison and all(judged.values())):
         return "holds" if holds or judged else None
     failing = tuple(at for at, met in judged.items() if not met)
     return _failure(values, rule, at, known, failing)
+
+
+def _waits_for(
+    values: _UsableValues,
+    rule: BoundRule,
+    needs: tuple[str, ...],
+    yardsticks: tuple[str, ...],
+    at_fault: set[str],
+) -> NotChecked:
+    """Say what a rule that cannot be judged waits for."""
+    if not needs:
+        return NotChecked(rule.stated.name, yardsticks, _subject(rule))
+    needs = tuple(dict.fromkeys(needs))
+    nowhere = tuple(p for p in needs if p not in at_fault and _is_left_out(values, p))
+    return NotChecked(rule.stated.name, nowhere or needs, left_out=bool(nowhere))
 
 
 def _as_numbers(

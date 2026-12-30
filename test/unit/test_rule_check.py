@@ -1191,3 +1191,59 @@ def test_message_can_name_the_one_value_of_a_rule(condition, changes, said):
 def test_message_cannot_name_one_of_two_values():
     with pytest.raises(ValueError, match="shows name"):
         _trial("z0m_in < zdm_in", message="{name} is too high.")
+
+
+def test_rule_makes_no_value_necessary(monkeypatch):
+    """The envelope takes the place of the layers given for the buildings."""
+    monkeypatch.setattr(rule_check, "_check_described", lambda *_: None)
+    layer = {"thickness": 0.1, "conductivity": 1.2, "density": 1700}
+    layer["specific_heat_capacity"] = 840
+    document = example({"storage_heat": "ehc", "ehc_surface_coupling": "implicit"})
+    site = document["sites"][0]["properties"]
+    site["building_archetype"]["envelope"] = {"wall": [layer], "roof": [layer]}
+    lowest = _bound("land_cover.bldgs.thermal_layers.lowest.dz > 0")
+    assert "on_trial" in check_config(document, lowest).judged
+    del site["land_cover"]["bldgs"]["thermal_layers"]
+    report = check_config(document, lowest)
+    assert report.findings == ()
+    assert [(n.rule, n.left_out) for n in report.not_checked] == [("on_trial", True)]
+    assert (
+        "1 check was not made: it needs bldgs.thermal_layers.dz and "
+        "bldgs.thermal_layers.rho_cp, which are not given." in str(report)
+    )
+
+
+def test_value_that_the_run_needs_is_still_missing():
+    document = example({"land_cover.bldgs.bldgh": None})
+    report = check_config(document, _bound("land_cover.bldgs.bldgh < 100"))
+    assert report.outcome == "cannot run"
+    assert "bldgh is missing." in str(report)
+    assert not any(n.left_out for n in report.not_checked)
+
+
+def test_default_of_a_whole_block_counts():
+    document = example({"snow": "enabled"})
+    del document["sites"][0]["properties"]["snow"]["ohm_coef"]
+    assert check_config(document).findings == ()
+    document["sites"][0]["properties"]["snow"]["ohm_coef"] = {"winter_wet": {"a1": 0.2}}
+    assert "winter_wet.a2" in str(check_config(document))
+
+
+#: Examples of a run that another rule rightly stops: they turn SPARTACUS on and keep
+#: OHM for the storage heat. The rules are older than the form, so nobody changes them
+#: by hand.
+_STOPPED_BY = {
+    "forcing_height_low_for_tallest_building": {_PAIR},
+    "layer_not_overfull": {_PAIR},
+}
+
+
+@pytest.mark.parametrize("rule", RULES, ids=lambda rule: rule.name)
+def test_no_rule_stops_what_another_lets_pass(rule):
+    for passing in rule.passes:
+        document = example(passing)
+        findings = check_config(document).findings
+        stops = [found for found in findings if found.gives == "cannot run"]
+        by_rules = {found.rule for found in stops if found.rule}
+        assert by_rules <= _STOPPED_BY.get(rule.name, set())
+        assert [found for found in stops if not found.rule] == []

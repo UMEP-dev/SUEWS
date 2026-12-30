@@ -800,6 +800,35 @@ class SUEWSConfig(DataModelBase):
             by="file_kernels:provisional_groups",
             at="src/supy/data_model/output/contract.py:PROVISIONAL_OUTPUT_GROUPS",
         ),
+        ValueUse(
+            "@output_beyond_whole_steps",
+            {
+                "frequency": "model.control.output.freq@written",
+                "step": "model.control.tstep",
+            },
+            by="time_kernels:beyond_whole_steps",
+            unit="s",
+        ),
+        ValueUse(
+            "@output_beyond_whole_day",
+            {
+                "frequency": "model.control.output.freq@written",
+                "chunk": "model.control.output.stream_chunk@written",
+            },
+            by="time_kernels:beyond_whole_day",
+            unit="s",
+        ),
+        ValueUse(
+            "@output_clocks_apart",
+            {
+                "chunk": "model.control.output.stream_chunk@written",
+                "clocks": Each(
+                    "model.control.{each}.timestamp_reference@written",
+                    ("output", "forcing"),
+                ),
+            },
+            by="time_kernels:clocks_apart",
+        ),
         # The sample file has no measured longwave radiation in it.
         ValueUse(
             "@sample_forcing_files",

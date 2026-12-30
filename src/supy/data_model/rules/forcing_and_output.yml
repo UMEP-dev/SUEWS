@@ -64,3 +64,94 @@
   skips:
   - timezone: 0
     model.control.output.timestamp_reference: utc
+
+- name: output_clock_has_first_day_of_daylight_saving
+  condition: anthropogenic_emissions.startdls is given
+  when: model.control.output.timestamp_reference is daylight
+  message: >-
+    The output is to be stamped in daylight saving time, but the site does not give the
+    first day of it (startdls). Give both startdls and enddls as days of the year, or
+    choose local standard time (timestamp_reference: local_standard_time).
+  gives: cannot run
+  source: What the output setting means. No paper.
+  passes:
+  - {model.control.output.timestamp_reference: daylight, anthropogenic_emissions.startdls: 86, anthropogenic_emissions.enddls: 303}
+  fails:
+  - {model.control.output.timestamp_reference: daylight, anthropogenic_emissions.startdls: null, anthropogenic_emissions.enddls: null}
+  skips:
+  - {model.control.output.timestamp_reference: local_standard_time, anthropogenic_emissions.startdls: null, anthropogenic_emissions.enddls: null}
+  - {model.control.output.timestamp_reference: follow, anthropogenic_emissions.startdls: null, anthropogenic_emissions.enddls: null}
+
+- name: output_clock_has_last_day_of_daylight_saving
+  condition: anthropogenic_emissions.enddls is given
+  when: >-
+    model.control.output.timestamp_reference is daylight and
+    anthropogenic_emissions.startdls is given
+  message: >-
+    The output is to be stamped in daylight saving time, but the site does not give the
+    last day of it (enddls). Give it as a day of the year, or choose local standard time (timestamp_reference: local_standard_time).
+  gives: cannot run
+  source: What the output setting means. No paper.
+  passes:
+  - {model.control.output.timestamp_reference: daylight, anthropogenic_emissions.startdls: 86, anthropogenic_emissions.enddls: 303}
+  fails:
+  - {model.control.output.timestamp_reference: daylight, anthropogenic_emissions.startdls: 86, anthropogenic_emissions.enddls: null}
+  skips:
+  - {model.control.output.timestamp_reference: daylight, anthropogenic_emissions.startdls: null, anthropogenic_emissions.enddls: null}
+  - {model.control.output.timestamp_reference: utc, anthropogenic_emissions.startdls: null, anthropogenic_emissions.enddls: null}
+
+- name: output_frequency_above_zero
+  condition: model.control.output.freq > 0
+  message: >-
+    The output is to be written every {model.control.output.freq} seconds. Give a number
+    above 0 that is a multiple of the time step.
+  gives: cannot run
+  source: What the number means. No paper.
+  passes:
+  - {model.control.output.freq: 3600}
+  fails:
+  - {model.control.output.freq: 0}
+  - {model.control.output.freq: -3600}
+
+- name: output_frequency_in_whole_steps
+  condition: all_sites.output_beyond_whole_steps <= 0
+  message: >-
+    The output frequency (output.freq) is not a whole number of time steps (tstep):
+    {all_sites.output_beyond_whole_steps} s are left over. Give a multiple of tstep.
+  gives: cannot run
+  source: What the output setting means. No paper.
+  passes:
+  - {model.control.tstep: 300, model.control.output.freq: 3600}
+  - {model.control.tstep: 300, model.control.output.freq: 300}
+  fails:
+  - {model.control.tstep: 300, model.control.output.freq: 3601}
+  - {model.control.tstep: 300, model.control.output.freq: 100}
+
+- name: output_in_chunks_divides_the_day
+  condition: all_sites.output_beyond_whole_day <= 0
+  message: >-
+    The output is written in chunks of days, but a day (86400 s) is not a whole number of
+    output intervals: {all_sites.output_beyond_whole_day} s are left over. Give an
+    output frequency (output.freq) that divides a day, or leave out stream_chunk.
+  gives: cannot run
+  source: Every output interval has to lie in one chunk (check_stream_chunk). No paper.
+  passes:
+  - {model.control.output.stream_chunk: 30, model.control.output.freq: 3600}
+  - {model.control.output.stream_chunk: 30, model.control.output.freq: 86400}
+  fails:
+  - {model.control.output.stream_chunk: 30, model.control.output.freq: 25200}
+  - {model.control.output.stream_chunk: 30, model.control.output.freq: 172800}
+
+- name: output_in_chunks_keeps_the_forcing_clock
+  condition: all_sites.output_clocks_apart <= 0
+  message: >-
+    The output is written in chunks of days, so its times have to be on the clock of the
+    forcing. Choose timestamp_reference: follow for the output, or leave out stream_chunk.
+  gives: cannot run
+  source: With another clock rows would move to another chunk (check_stream_chunk). No paper.
+  passes:
+  - {model.control.output.stream_chunk: 30, model.control.output.timestamp_reference: follow}
+  - {model.control.output.stream_chunk: 30, model.control.output.timestamp_reference: utc, model.control.forcing.timestamp_reference: utc}
+  fails:
+  - {model.control.output.stream_chunk: 30, model.control.output.timestamp_reference: utc, model.control.forcing.timestamp_reference: local_standard_time}
+  - {model.control.output.stream_chunk: 30, model.control.output.timestamp_reference: daylight}

@@ -250,7 +250,7 @@ class Numbers:
     """The form of a condition that lists the numbers a value can have, or a range.
 
     ``wanted`` is ``one of``, ``between`` or ``not between``. Both ends of a range are
-    part of it. ``one of`` allows for rounding, as ``==`` does.
+    part of it. ``one of`` is exact, as the numbers stand for choices of the model.
     """
 
     value: str
@@ -288,7 +288,7 @@ class Numbers:
         """Return whether the value is one of the numbers, or in or out of the range."""
         value = values[self.value]
         if self.wanted == "one of":
-            return any(_COMPARE["=="](value, number) for number in self.numbers)
+            return value in self.numbers
         low, high = self.numbers
         return (low <= value <= high) == (self.wanted == "between")
 

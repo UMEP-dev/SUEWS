@@ -71,6 +71,7 @@ from .unit_metadata import (
     ConditionalUnitSpec,
     conditional_unit_extra,
 )
+from .value_use import ValueUse
 
 
 def _is_emissions_inactive_in_df_state(df: pd.DataFrame, grid_id: int) -> bool:
@@ -664,6 +665,9 @@ class IrrigationParams(
     """Parameters for irrigation and water use management."""
 
     model_config = ConfigDict(title="Irrigation")
+
+    #: Irrigation without a season leaves out both days. One of them alone is a fault.
+    both_or_neither: ClassVar[tuple[str, str]] = ("ie_start", "ie_end")
 
     _doy_validation_active: bool = PrivateAttr(default=True)
     _water_use_modelled: bool | None = PrivateAttr(default=None)
@@ -1707,6 +1711,15 @@ class AnthropogenicHeat(
 
 class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the profiles here
     """CO2 emission parameters and profiles."""
+
+    # The detailed methods alone read it.
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (
+        ValueUse(
+            "@traffic_basis_in_use",
+            {"basis": ".type_traffic_rate"},
+            when=read_when(is_in(EMISSIONS, *EMISSIONS_DETAILED)),
+        ),
+    )
 
     model_config = ConfigDict(title="CO2 Emissions")
 

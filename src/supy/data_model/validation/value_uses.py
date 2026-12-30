@@ -675,8 +675,16 @@ class RunValues:
         return not_read is None or not_read.state != "off"
 
     def is_given(self, address: str) -> bool:
-        """Return whether the file has a value, or a block with one, at an address."""
-        return _holds_value(self._in_file(address))
+        """Return whether the file has a value, or a block with one, at an address.
+
+        What stands in the place of a number and is none counts too: it is not left out.
+        """
+        entry = self._in_file(address)
+        pattern = pattern_of(address)
+        nodes = self.graph.nodes
+        if pattern in nodes and field_kind(self.graph, pattern)[0] == "number":
+            return classify_entry(entry).state != "null"
+        return _holds_value(entry)
 
     def _in_file(self, address: str) -> Any:
         """Return what the file has at an address, None where that is nothing."""

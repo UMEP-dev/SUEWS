@@ -83,6 +83,21 @@ BARE = {
 }
 
 
+SNOW = f"{SITE}.snow"
+SNOW_ON = {"model.physics.snow": "enabled"}
+IRRIGATION = f"{SITE}.irrigation"
+
+
+def _season(lat: float, first: Any, last: Any) -> dict[str, Any]:
+    """Return edits for an irrigation season on Mondays, from day to day."""
+    return {
+        f"{SITE}.lat": lat,
+        f"{IRRIGATION}.daywat.monday": 1,
+        f"{IRRIGATION}.ie_start": first,
+        f"{IRRIGATION}.ie_end": last,
+    }
+
+
 def _compare(edits: Mapping[str, Any]) -> tuple[list[Difference], int]:
     return _compare_document(sample_with(edits))
 
@@ -151,6 +166,10 @@ def test_every_rule_stands_beside_a_rule_of_the_present_check():
             id="both-stop-at-the-value-without-the-profile",
         ),
         pytest.param({SUBLAYER: ...}, set(), id="both-miss-an-option"),
+        # The present check gives its place as model.physics.snow_use.
+        pytest.param(
+            {"model.physics.snow": ...}, set(), id="both-miss-an-option-by-two-names"
+        ),
         pytest.param(
             {**LOW_FORCING, SUBLAYER: ...},
             {(LOW, "nothing", "doubt")},
@@ -296,6 +315,64 @@ def test_every_rule_stands_beside_a_rule_of_the_present_check():
             {f"{SITE}.z": 10.0, "model.physics.net_radiation": "foo"},
             set(),
             id="the-present-rule-waits-for-an-option",
+        ),
+        pytest.param(
+            {
+                **SNOW_ON,
+                f"{SNOW}.snow_albedo_min": 0.8,
+                f"{SNOW}.snow_albedo_max": 0.8,
+            },
+            set(),
+            id="both-stop-at-equal-limits-of-snow-albedo",
+        ),
+        pytest.param(
+            {
+                **SNOW_ON,
+                f"{SNOW}.water_holding_capacity_min": 0.2,
+                f"{SNOW}.snow_albedo_min": 0.9,
+            },
+            set(),
+            id="both-stop-at-two-pairs-of-snow-limits",
+        ),
+        pytest.param(
+            {
+                **SNOW_ON,
+                f"{SNOW}.snow_albedo_min": ...,
+                f"{SNOW}.snow_albedo_max": 0.4,
+            },
+            set(),
+            id="both-take-the-default-of-a-snow-limit",
+        ),
+        pytest.param({**SNOW_ON, SNOW: {}}, set(), id="both-take-the-defaults-of-snow"),
+        pytest.param(
+            {**SNOW_ON, f"{SNOW}.snow_albedo_min": None},
+            set(),
+            id="both-stop-at-an-empty-snow-limit",
+        ),
+        pytest.param(
+            {f"{SNOW}.snow_albedo_min": 0.9, f"{SNOW}.snow_albedo_max": 0.8},
+            set(),
+            id="both-leave-snow-that-is-off",
+        ),
+        pytest.param(
+            _season(51.5, 201, 200), set(), id="both-doubt-a-season-in-winter"
+        ),
+        pytest.param(_season(23.49, 300, 90), set(), id="both-allow-it-in-the-tropics"),
+        pytest.param(_season(23.5, 300, 90), set(), id="both-doubt-it-at-the-tropic"),
+        pytest.param(_season(-23.49, 100, 300), set(), id="the-same-south-of-the-line"),
+        pytest.param(
+            _season(-23.5, 100, 300), set(), id="both-doubt-a-southern-winter"
+        ),
+        pytest.param(_season(-34.0, 1, 90), set(), id="both-allow-january-to-march"),
+        pytest.param(_season(-34.0, 1, 91), set(), id="both-doubt-one-day-more"),
+        pytest.param(_season(-34.0, 305, 366), set(), id="both-allow-from-november"),
+        pytest.param(_season(-34.0, 304, 365), set(), id="both-doubt-one-day-earlier"),
+        # Two empty days mean that irrigation has no season.
+        pytest.param(_season(51.5, None, None), set(), id="both-allow-no-season"),
+        pytest.param(
+            {**_season(51.5, 300, 90), f"{IRRIGATION}.daywat.monday": 0},
+            set(),
+            id="both-leave-a-season-without-days",
         ),
         pytest.param(
             {
@@ -888,6 +965,180 @@ def test_the_option_is_not_in_the_help():
                 "building_archetype.thickness_roof_outer": None,
             },
             id="capacitance-parameterise-with-a-gap",
+        ),
+        pytest.param(
+            {
+                "lat": 51.5,
+                "irrigation.daywat.monday": 1,
+                "irrigation.ie_start": 300,
+                "irrigation.ie_end": 90,
+            },
+            id="irrigation-in-the-northern-warm-season-8",
+        ),
+        pytest.param(
+            {
+                "lat": 51.5,
+                "irrigation.daywat.monday": 1,
+                "irrigation.ie_start": None,
+                "irrigation.ie_end": None,
+            },
+            id="irrigation-in-the-northern-warm-season-9",
+        ),
+        pytest.param(
+            {
+                "lat": 51.5,
+                "irrigation.daywat.monday": 1,
+                "irrigation.ie_start": 366,
+                "irrigation.ie_end": 366,
+            },
+            id="irrigation-in-the-northern-warm-season-10",
+        ),
+        pytest.param(
+            {
+                "lat": 51.5,
+                "irrigation.daywat.monday": 1,
+                "irrigation.ie_start": 1,
+                "irrigation.ie_end": 1,
+            },
+            id="irrigation-in-the-northern-warm-season-11",
+        ),
+        pytest.param(
+            {
+                "lat": -34,
+                "irrigation.daywat.monday": 1,
+                "irrigation.ie_start": 1,
+                "irrigation.ie_end": 365,
+            },
+            id="irrigation-in-the-southern-warm-season-12",
+        ),
+        pytest.param(
+            {
+                "lat": -34,
+                "irrigation.daywat.monday": 1,
+                "irrigation.ie_start": 120,
+                "irrigation.ie_end": 200,
+            },
+            id="irrigation-in-the-southern-warm-season-13",
+        ),
+        pytest.param(
+            {
+                "lat": -34,
+                "irrigation.daywat.monday": 1,
+                "irrigation.ie_start": 1,
+                "irrigation.ie_end": 91,
+            },
+            id="irrigation-in-the-southern-warm-season-14",
+        ),
+        pytest.param(
+            {
+                "lat": -34,
+                "irrigation.daywat.monday": 1,
+                "irrigation.ie_start": 304,
+                "irrigation.ie_end": 366,
+            },
+            id="irrigation-in-the-southern-warm-season-15",
+        ),
+        pytest.param(
+            {
+                "lat": -34,
+                "irrigation.daywat.monday": 1,
+                "irrigation.ie_start": 305,
+                "irrigation.ie_end": 366,
+            },
+            id="irrigation-in-the-southern-warm-season-16",
+        ),
+        pytest.param(
+            {
+                "snow": "enabled",
+                "snow.snow_albedo_min": 1.0000001,
+                "snow.snow_albedo_max": 1.1,
+            },
+            id="snow-albedo-limits-are-fractions-17",
+        ),
+        pytest.param(
+            {
+                "model.control.output.timestamp_reference": "daylight",
+                "anthropogenic_emissions.startdls": None,
+                "anthropogenic_emissions.enddls": 303,
+            },
+            id="output-clock-has-first-day-of-daylight-saving-18",
+        ),
+        pytest.param(
+            {
+                "model.control.output.timestamp_reference": "daylight",
+                "anthropogenic_emissions.startdls": 86,
+                "anthropogenic_emissions.enddls": None,
+            },
+            id="output-clock-has-first-day-of-daylight-saving-19",
+        ),
+        pytest.param(
+            {
+                "model.control.output.timestamp_reference": "daylight",
+                "anthropogenic_emissions.startdls": 86,
+                "anthropogenic_emissions.enddls": None,
+            },
+            id="output-clock-has-last-day-of-daylight-saving-20",
+        ),
+        pytest.param(
+            {
+                "lat": -10,
+                "lng": 0,
+                "anthropogenic_emissions.startdls": 86,
+                "anthropogenic_emissions.enddls": None,
+            },
+            id="daylight-saving-has-both-days-21",
+        ),
+        pytest.param(
+            {
+                "emissions": {"heat": "L11", "co2": {"anthropogenic": "detailed"}},
+                "anthropogenic_emissions.co2.type_traffic_rate": None,
+            },
+            id="traffic-rate-basis-known-22",
+        ),
+        *(
+            pytest.param(
+                {
+                    f"model.control.output.{name}": value
+                    for name, value in edits.items()
+                },
+                id=f"output-{n}",
+            )
+            for n, edits in enumerate((
+                {"freq": 0},
+                {"freq": -300},
+                {"freq": None},
+                {"freq": 3601, "stream_chunk": 30},
+                {"freq": None, "stream_chunk": 30},
+                {"freq": 0, "stream_chunk": 30},
+                {"freq": 25200},
+                {"freq": 25200, "stream_chunk": 30, "timestamp_reference": "daylight"},
+                {"timestamp_reference": "utc"},
+            ))
+        ),
+        *(
+            pytest.param(
+                {
+                    "model.control.start_time": start,
+                    "irrigation.daywat.monday": monday,
+                    "irrigation.ie_start": 121,
+                    "irrigation.ie_end": last,
+                },
+                id=f"the-last-day-{last}-of-irrigation-{start}-{monday}",
+            )
+            for start, monday, last in (
+                (None, 1, 366),
+                ("2011-01-01", 0, 366),
+                ("2011-01-01", 1, 367),
+                ("2011-01-01", 1, 366),
+            )
+        ),
+        pytest.param(
+            {
+                "model.control.start_time": None,
+                "anthropogenic_emissions.startdls": 86,
+                "anthropogenic_emissions.enddls": 366,
+            },
+            id="daylight-saving-without-a-start-of-the-run",
         ),
     ],
 )

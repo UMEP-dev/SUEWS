@@ -7,6 +7,7 @@ from contextlib import nullcontext
 import copy
 from dataclasses import replace
 from functools import partial
+from importlib.resources import files
 import os
 import re
 import subprocess
@@ -414,6 +415,11 @@ LAYER = {
     "specific_heat_capacity": 1000,
 }
 ABSURD = {**LAYER, "density": 1e300, "specific_heat_capacity": 1e300}
+LAST_DAY = {
+    "model.control.start_time": "2011-01-01",
+    "irrigation.daywat.monday": 1,
+    "irrigation.ie_start": 121,
+}
 ROOFS_AND_WALLS = {
     "storage_heat": "ehc",
     "net_radiation": {"spartacus": {"ldown": "air"}},
@@ -429,6 +435,7 @@ ROOFS_AND_WALLS = {
             {"building_archetype.envelope": {"wall": [LAYER, ABSURD]}},
             f"{SITE}.building_archetype.envelope.wall",
         ),
+        ({**LAST_DAY, "irrigation.ie_end": 366}, f"{SITE}.irrigation.ie_end"),
     ],
 )
 def test_what_loading_takes_is_told_of_the_file_alone(edits, place):
@@ -437,6 +444,22 @@ def test_what_loading_takes_is_told_of_the_file_alone(edits, place):
     errors = [f["yaml_path"] for f in report.findings if f["severity"] == "ERROR"]
     assert errors == [place]
     assert SUEWSConfig(**document).sites
+
+
+@pytest.mark.usefixtures("graph")
+def test_the_year_comes_from_the_forcing_data_where_the_file_has_none(tmp_path):
+    sample = files("supy") / "sample_data" / "Kc_2012_data_60.txt"
+    rows = sample.read_text(encoding="utf-8").splitlines()[:5]
+    of_2011 = "\n".join(row.replace("2012", "2011", 1) for row in rows)
+    (tmp_path / "of_2011.txt").write_text(of_2011, encoding="utf-8")
+    edits = {
+        "model.control.start_time": None,
+        "model.control.forcing.file": "of_2011.txt",
+        f"{SITE}.anthropogenic_emissions.enddls": 366,
+    }
+    report = engine.validate(_written(tmp_path, edits))
+    errors = [f["yaml_path"] for f in report.findings if f["severity"] == "ERROR"]
+    assert f"{SITE}.anthropogenic_emissions.enddls" in errors
 
 
 @pytest.mark.usefixtures("graph")
@@ -863,6 +886,103 @@ def test_a_correction_of_the_function_is_still_made(options, monkeypatch):
 def test_a_correction_is_made_at_each_site():
     report = engine.validate_config(_with_sites(DRIFT, DRIFT), science_fixes="apply")
     assert report.is_config_runnable
+
+
+@pytest.mark.parametrize("given", ["startdls", "enddls"])
+@pytest.mark.parametrize("sites", [1, 2])
+def test_the_other_day_of_daylight_saving_is_still_filled_in(given, sites, monkeypatch):
+    days = {"startdls": None, "enddls": None, given: 86 if given == "startdls" else 302}
+    edits = {f"{SITE}.anthropogenic_emissions.{n}": day for n, day in days.items()}
+    said = []
+    for setting in ("functions", "graph"):
+        monkeypatch.setenv(SETTING, setting)
+        document = _with_sites(*[edits] * sites)
+        report = engine.validate_config(document, science_fixes="apply")
+        assert report.is_config_runnable, setting
+        said.append([(f["yaml_path"], f["message"]) for f in report.findings])
+    assert said[0] == said[1]
+
+
+# --- days and output -------------------------------------------------------------
+
+
+def _refusals(document: dict[str, Any]) -> list[str]:
+    found = engine.validate(document).findings
+    return [f["message"] for f in found if f["severity"] == "ERROR"]
+
+
+@pytest.mark.usefixtures("graph")
+@pytest.mark.parametrize("day", ["", [], "spring"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "irrigation.ie_start",
+        "irrigation.ie_end",
+        "anthropogenic_emissions.startdls",
+        "anthropogenic_emissions.enddls",
+    ],
+)
+def test_a_day_that_is_no_number_is_not_told_as_left_out(name, day):
+    season = {
+        f"{SITE}.irrigation.daywat.monday": 1,
+        f"{SITE}.irrigation.ie_start": 121,
+        f"{SITE}.irrigation.ie_end": 273,
+        f"{SITE}.anthropogenic_emissions.startdls": 86,
+        f"{SITE}.anthropogenic_emissions.enddls": 302,
+    }
+    errors = _refusals(sample_with({**season, f"{SITE}.{name}": day}))
+    assert len(errors) == 1
+    assert "Only one of the two" not in str(errors)
+
+
+@pytest.mark.parametrize("frequency", [-300, -1, 0])
+def test_a_frequency_that_is_not_above_zero_has_no_rest(frequency, monkeypatch):
+    output = {"output.freq": frequency, "output.stream_chunk": 30, "tstep": 3600}
+    document = sample_with({f"model.control.{n}": v for n, v in output.items()})
+    before = _refusals(document)
+    monkeypatch.setenv(SETTING, "graph")
+    assert "left over" not in str(_refusals(document))
+    assert len(_refusals(document)) == len(before)
+
+
+@pytest.mark.usefixtures("graph")
+@pytest.mark.parametrize(
+    ("days", "missing"),
+    [((None, None), "first"), ((None, 302), "first"), ((86, None), "last")],
+)
+def test_the_clock_of_the_output_names_the_day_that_is_missing(days, missing):
+    edits = dict(zip(("startdls", "enddls"), days, strict=True))
+    document = sample_with({
+        "model.control.output.timestamp_reference": "daylight",
+        **{f"{SITE}.anthropogenic_emissions.{n}": day for n, day in edits.items()},
+    })
+    said = [
+        re.findall(r"does not give the (\w+) day", str(error))
+        for error in _refusals(document)
+    ]
+    assert [word for words in said for word in words] == [missing]
+
+
+@pytest.mark.usefixtures("graph")
+def test_a_basis_beside_a_whole_number_is_none_of_the_choices():
+    document = sample_with({
+        "model.physics.emissions": {
+            "heat": "J11",
+            "co2": {"anthropogenic": "detailed"},
+        },
+        f"{SITE}.anthropogenic_emissions.co2.type_traffic_rate": 2.0000001,
+    })
+    assert "2.0000001" in str(_refusals(document))
+
+
+@pytest.mark.usefixtures("graph")
+@pytest.mark.parametrize(
+    ("clock", "count"), [("local_standard_time", 0), ("follow", 0), ("utc", 1)]
+)
+def test_output_in_chunks_is_on_the_clock_of_the_forcing(clock, count):
+    output = {"stream_chunk": 24, "timestamp_reference": clock}
+    document = sample_with({f"model.control.output.{n}": v for n, v in output.items()})
+    assert len([m for m in _refusals(document) if "clock of the forcing" in m]) == count
 
 
 # --- the command -----------------------------------------------------------------

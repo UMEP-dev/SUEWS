@@ -302,6 +302,7 @@ def test_without_the_options_each_that_a_rule_reads_is_missing(edits):
         ("model.physics.emissions",),
         ("model.physics.net_radiation",),
         ("model.physics.roughness_length_heat",),
+        ("model.physics.snow",),
         ("model.physics.stability",),
         ("model.physics.storage_heat",),
     }

@@ -6,6 +6,7 @@ from copy import deepcopy
 from typing import Any
 
 from edited_sample import sample_with
+import numpy as np
 import pytest
 
 from supy.data_model.validation.rule_binding import compile_rules, place_in_file
@@ -122,6 +123,10 @@ def test_what_one_rule_takes_for_right_is_stopped_by_no_other(bound):
         (-3.0, "z (-3.0) cannot be used. It has to be a number above 0."),
         (float("inf"), "z (.inf) cannot be used. It has to be a number above 0."),
         ([40.0], "z ([40.0]) cannot be used. It has to be a number above 0."),
+        (
+            np.float64(-3.0),
+            "z (np.float64(-3.0)) cannot be used. It has to be a number above 0.",
+        ),
         ("4\n0", "z ('4 0') cannot be used. It has to be a number above 0."),
         (
             "x" * 70,

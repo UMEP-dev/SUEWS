@@ -17,7 +17,7 @@ import yaml
 
 from supy.cmd import json_envelope, validate_config
 from supy.cmd.validate_config import cli
-from supy.data_model.validation import check_differences, engine
+from supy.data_model.validation import engine
 from supy.data_model.validation.catalogue.rules_core import RulesRegistry
 from supy.data_model.validation.check_differences import (
     STANDS_BESIDE,
@@ -189,6 +189,17 @@ def test_a_missing_value_is_compared_by_its_place(place, severity, present):
     assert counted == known + (present == "nothing")
 
 
+@pytest.mark.parametrize(
+    ("message", "listed"), [("the time zone is wrong", True), ("z is wrong", False)]
+)
+def test_a_finding_on_a_block_counts_where_it_names_the_value(message, listed):
+    document, path = sample_with({f"{SITE}.z": None}), f"{SITE}.z"
+    told = {"rule_id": "made_up", "severity": "ERROR", "site_index": 0}
+    finding = {**told, "yaml_path": SITE, "message": message}
+    differences, _ = compare(document, [finding], set())
+    assert ((path, "nothing", "cannot run") in _said(differences)) is listed
+
+
 def test_a_present_finding_counts_also_where_its_rule_was_held_back_elsewhere():
     document = sample_with({f"{SITE}.z0m_in": 15.0})
     differences, _ = compare(document, engine.validate(document).findings, set())
@@ -311,7 +322,7 @@ def test_an_error_in_the_new_check_is_one_line(route, low_forcing, monkeypatch):
         raise ValueError("first line\nsecond line")
 
     plain = _run(*route, str(low_forcing))
-    monkeypatch.setattr(check_differences, "check_config", fail)
+    monkeypatch.setattr(f"{compare.__module__}.check_config", fail)
     asked = _run(*route, OPTION, str(low_forcing))
     assert asked.exit_code == plain.exit_code
     assert asked.output.endswith(

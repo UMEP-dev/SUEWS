@@ -10,7 +10,6 @@ from edited_sample import sample_with
 import pytest
 
 from supy.data_model.core.rule import Rule, RuleError
-from supy.data_model.validation import rule_binding
 from supy.data_model.validation.normalise import normalise_config
 from supy.data_model.validation.rule_binding import (
     bind_rules,
@@ -22,6 +21,7 @@ from supy.data_model.validation.value_uses import RunValues
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
 
+BINDING = "supy.data_model.validation.rule_binding"
 SITE = "sites.*.properties"
 SOURCE = Path(__file__).parents[2] / "src" / "supy"
 
@@ -161,7 +161,7 @@ def test_a_name_with_two_meanings_is_refused(monkeypatch):
     block = f"{SITE}.land_cover"
     two = {f"{block}@bldgs.height": None, f"{block}.bldgs@height": None}
     graph = SimpleNamespace(uses=two, nodes={})
-    monkeypatch.setattr(rule_binding, "compile_activation_graph", lambda: graph)
+    monkeypatch.setattr(f"{BINDING}.compile_activation_graph", lambda: graph)
     with pytest.raises(RuleError, match=r"'land_cover\.bldgs\.height' stands for"):
         _bind("land_cover.bldgs.height > 1")
 

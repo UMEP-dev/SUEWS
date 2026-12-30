@@ -256,11 +256,11 @@ class SUEWSOutput:
     df_output : pd.DataFrame
         Output DataFrame with MultiIndex columns (group, var)
     df_state_final : pd.DataFrame
-        Final model state DataFrame
+        Legacy copy of ``state_init`` with the SuPy version (see :attr:`state_final`)
     config : SUEWSConfig, optional
         Configuration used for this run
     checkpoint : SUEWSCheckpoint, optional
-        Typed restart checkpoint from the Rust backend
+        Typed checkpoint carrying the evolved model state for continuation
     metadata : dict, optional
         Additional metadata (timing, version, etc.)
 
@@ -313,11 +313,11 @@ class SUEWSOutput:
         df_output : pd.DataFrame
             Output DataFrame with MultiIndex columns (group, var)
         df_state_final : pd.DataFrame
-            Final model state DataFrame
+            Legacy copy of ``state_init`` with the SuPy version (see :attr:`state_final`)
         config : SUEWSConfig, optional
             Configuration used for this run (for save context)
         checkpoint : SUEWSCheckpoint, optional
-            Typed restart checkpoint from the Rust backend
+            Typed checkpoint carrying the evolved model state for continuation
         metadata : dict, optional
             Additional metadata (timing, version, etc.)
         units : mapping, optional
@@ -504,15 +504,18 @@ class SUEWSOutput:
 
     @property
     def state_final(self) -> pd.DataFrame:
-        """
-        Legacy final model state DataFrame.
+        """Legacy DFState compatibility view for this run.
 
-        Prefer ``checkpoint`` for restart/continuation workflows.
+        A continuation starts from the input checkpoint's ``grid_states``.
+        This frame may therefore match neither the start nor the end of
+        the continued run. The output :attr:`checkpoint` holds the evolved
+        state. To continue, pass this output to :meth:`~supy.SUEWSSimulation.from_output`.
 
         Returns
         -------
         pd.DataFrame
-            Final state DataFrame ready for restart
+            A copy of ``state_init`` from the configuration or a legacy
+            DFState import, with a ``version`` column recording the SuPy version.
         """
         return self._df_state_final.copy()
 

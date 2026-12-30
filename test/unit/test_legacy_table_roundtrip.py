@@ -477,6 +477,27 @@ def test_full_roundtrip_legacy_yaml_legacy_is_faithful(
     )
 
 
+def test_the_writer_leaves_the_cells_of_freed_positions(tmp_path, forward_converted):
+    """What a state holds at a freed position does not reach the tables (gh#3556)."""
+    template = forward_converted("2018b")
+    df = _forward_to_yaml(tmp_path, template)
+    odd = df.copy()
+    for column in FREED_POSITIONS:
+        assert column in odd.columns, column
+        odd[column] = 0.123
+
+    tables = [
+        {
+            path.name: path.read_text(encoding="utf-8")
+            for path in df_state_to_tables(state, template, tmp_path / name).glob("*.txt")
+        }
+        for name, state in (("fixed", df), ("odd", odd))
+    ]
+
+    assert tables[0]
+    assert tables[0] == tables[1]
+
+
 def test_writer_reload_equivalence(tmp_path, forward_converted):
     """``load(df_state_to_tables(df_state)) == df_state`` (the writer contract)."""
     template = forward_converted("2016a")

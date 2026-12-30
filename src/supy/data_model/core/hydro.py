@@ -617,8 +617,10 @@ class BaseStorageParams(DataModelBase):
         cols = {}
         for i, var in enumerate(self._DF_STATE_ROWS):
             if var not in type(self).model_fields:
-                field_val = None
-            elif var == "store_cap":
+                # The model reads no such value for this surface.
+                cols[(drain_col, f"({i}, {surf_idx})")] = 0.0
+                continue
+            if var == "store_cap":
                 field_val = self._current_store_cap()
             else:
                 field_val = getattr(self, var)
@@ -848,25 +850,7 @@ class StorageDrainParams(BaseStorageParams):
     )
 
 
-def _unused_water_coefficient(number: int):
-    """Return the field of a drainage coefficient that water carries unused."""
-    return Field(
-        default=None,
-        description=(
-            f"Drainage coefficient {number}. The model does not use it: the water "
-            "surface does not drain."
-        ),
-        json_schema_extra={
-            "unit": None,
-            "display_name": f"Drainage Coefficient {number}",
-        },
-    )
-
-
 class WaterStorageParams(BaseStorageParams):
     """Parameters for surface water storage of the water surface, which does not drain."""
 
     model_config = ConfigDict(title="Water Storage Parameters")
-
-    drain_coef_1: Optional[FlexibleRefValue(float)] = _unused_water_coefficient(1)
-    drain_coef_2: Optional[FlexibleRefValue(float)] = _unused_water_coefficient(2)

@@ -125,13 +125,6 @@ mappings:
     classification: "accepted_exception"
   - selector:
       ledger: "M"
-      category: "inactive_optional"
-      owner_issue: "#2083"
-    contract: "C-VALID"
-    issue: 2083
-    classification: "accepted_exception"
-  - selector:
-      ledger: "M"
       category: "optional_control"
       owner_issue: "#2083"
     contract: "C-EMIT"

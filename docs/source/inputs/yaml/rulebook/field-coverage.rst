@@ -6,7 +6,7 @@
 Checks by configuration field
 =============================
 
-Every setting of a configuration file (879 fields), with the
+Every setting of a configuration file (862 fields), with the
 limits it declares, when the model may read it, and the rules that judge it.
 Use it to see which checks a setting has, which settings have none, and
 where two rules judge the same one.
@@ -103,7 +103,7 @@ described with the rule that proposes them.
 Fields with neither a limit nor a rule
 --------------------------------------
 
-The model may read these 40 fields, and no limit or rule of
+The model may read these 31 fields, and no limit or rule of
 their own applies: only their type is checked and, for some, that the
 number is finite.
 
@@ -124,10 +124,6 @@ number is finite.
      - number
      - always
      - :ref:`EHC facet and layer inputs <validation-rule-ehc-facet-inputs-present>`, :ref:`Initial snow state limits <validation-rule-snow-initial-states-range>`
-   * - ``sites[*].properties.snow.ohm_coef.{winter_dry,summer_wet,summer_dry}.{a1,a2,a3}``
-     - number
-     - snow_use is enabled
-     - :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`, :ref:`STEBBS blocks present <validation-rule-stebbs-blocks-present>`, :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`, :ref:`Snow settings present <validation-rule-snow-block-present>`
 
 Another 4 hold free text, which has no range to check: ``name``, ``description``, ``sites[*].name``, ``model.control.output.dir``.
 
@@ -710,7 +706,7 @@ Rules on ``water.storage_drain_params``: :ref:`Land cover fractions and paramete
 
 Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-rule-water-distribution-routing>`.
 
-.. list-table:: Fields of sites[*].properties.land_cover (378 fields)
+.. list-table:: Fields of sites[*].properties.land_cover (370 fields)
    :header-rows: 1
    :widths: 24 16 22 19 19
    :class: rulebook-table
@@ -804,16 +800,6 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - number: ``>= 0`` (worked out)
      - always
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Water storage capacity <validation-rule-storage-capacity-present>`
-     - -
-   * - ``water.storage_drain_params.drain_coef_1``
-     - number
-     - always
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
-     - -
-   * - ``water.storage_drain_params.drain_coef_2``
-     - number
-     - always
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
      - -
    * - ``water.waterdist.to_paved``
      - number: ``>= 0`` and ``<= 1``
@@ -1050,20 +1036,10 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - always
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Area, radiation, soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
      - -
-   * - ``{evetr,dectr,grass}.lai.gdd_full``
-     - number
-     - never
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
-     - -
    * - ``{evetr,dectr,grass}.lai.base_temperature_senescence``
      - number
      - always
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Area, radiation, soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
-     - -
-   * - ``{evetr,dectr,grass}.lai.sdd_full``
-     - number
-     - never
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
      - -
    * - ``{evetr,grass}.lai.lai_min``
      - number: ``>= 0`` and ``<= 20``
@@ -1369,7 +1345,7 @@ Rules on the block itself: :ref:`Snow settings present <validation-rule-snow-blo
 
 Rules on ``snow_profile_24hr``: :ref:`Snow settings present <validation-rule-snow-block-present>`.
 
-.. list-table:: Fields of sites[*].properties.snow (30 fields)
+.. list-table:: Fields of sites[*].properties.snow (21 fields)
    :header-rows: 1
    :widths: 24 16 22 19 19
    :class: rulebook-table
@@ -1463,11 +1439,6 @@ Rules on ``snow_profile_24hr``: :ref:`Snow settings present <validation-rule-sno
      - number
      - snow_use is enabled
      - :ref:`Snow model inputs <validation-rule-snow-engine-inputs-present>`
-     - -
-   * - ``ohm_coef.{winter_dry,summer_wet,summer_dry}.{a1,a2,a3}``
-     - number
-     - snow_use is enabled
-     - -
      - -
    * - ``snow_profile_24hr.{working_day,holiday}``
      - one entry per time of day (number)

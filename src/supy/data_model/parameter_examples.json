@@ -164,9 +164,7 @@
       "model": "LAIParams",
       "field_map": {
         "BaseT": "base_temperature",
-        "BaseTe": "base_temperature_senescence",
-        "GDDFull": "gdd_full",
-        "SDDFull": "sdd_full"
+        "BaseTe": "base_temperature_senescence"
       },
       "records": [
         {
@@ -184,9 +182,7 @@
           "reference_id": "90240015",
           "values": {
             "BaseT": 5,
-            "BaseTe": 10,
-            "GDDFull": 300,
-            "SDDFull": -450
+            "BaseTe": 10
           }
         },
         {
@@ -204,9 +200,7 @@
           "reference_id": "90240002",
           "values": {
             "BaseT": 6,
-            "BaseTe": 11,
-            "GDDFull": 300,
-            "SDDFull": -450
+            "BaseTe": 11
           }
         }
       ]

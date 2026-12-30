@@ -69,16 +69,16 @@
   },
   {
    "release": "source",
-   "lineage_point": "2026.6.dev38",
-   "commit": "f2e4955db64676e7e4dc3d1fd67e8e0d1cc3da08",
-   "label": "2026.6.dev38",
-   "supy": "0+unknown",
+   "lineage_point": "2026.6.dev39",
+   "commit": "544f6a6d98b25e9238be303b154a90d8b60339ad",
+   "label": "2026.6.dev39",
+   "supy": "2026.12.30.dev0",
    "pydantic": "2.14.4",
    "pypi_cutoff": null,
    "schema_from": "export",
-   "schema_sha256": "70e1a4f84716c051b59238194baaa0eb2b1a3cc94280a94ca64408f73465dd64",
-   "models": 61,
-   "fields": 761
+   "schema_sha256": "533b190c80dd09a12d560b6e6eccee447e3c8b04220a304e7eb8bd7be373e8e9",
+   "models": 62,
+   "fields": 759
   }
  ],
  "verdict_counts": {
@@ -4667,10 +4667,10 @@
     "added": 92,
     "default": 135,
     "enum": 2,
-    "removed": 69,
+    "removed": 71,
     "type": 7,
     "unit": 132,
-    "unit notation": 268
+    "unit notation": 266
    },
    "input_forms": "not available",
    "changes": [
@@ -7131,8 +7131,8 @@
     [
      "LAIParams",
      "gdd_full",
-     "unit notation",
-     "degC d -> K d"
+     "removed",
+     "number"
     ],
     [
      "LAIParams",
@@ -7167,8 +7167,8 @@
     [
      "LAIParams",
      "sdd_full",
-     "unit notation",
-     "degC d -> K d"
+     "removed",
+     "number"
     ],
     [
      "LAIPowerCoefficients",
@@ -7825,6 +7825,18 @@
      "5.0 -> null"
     ],
     [
+     "SnowOHMCoefficients",
+     "ref",
+     "added",
+     "object:Reference"
+    ],
+    [
+     "SnowOHMCoefficients",
+     "winter_wet",
+     "added",
+     "object:OHMCoefficients"
+    ],
+    [
      "SnowParams",
      "narp_emissivity_snow",
      "unit notation",
@@ -7834,7 +7846,7 @@
      "SnowParams",
      "ohm_coef",
      "added",
-     "object:OHM_Coefficient_season_wetness"
+     "object:SnowOHMCoefficients"
     ],
     [
      "SnowParams",
@@ -8849,18 +8861,6 @@
      "wet_threshold",
      "unit",
      "dimensionless -> kg m-2"
-    ],
-    [
-     "WaterStorageParams",
-     "drain_coef_1",
-     "added",
-     "number"
-    ],
-    [
-     "WaterStorageParams",
-     "drain_coef_2",
-     "added",
-     "number"
     ],
     [
      "WaterStorageParams",

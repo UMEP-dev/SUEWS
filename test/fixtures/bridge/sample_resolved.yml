@@ -1,5 +1,5 @@
 name: sample_config
-schema_version: 2026.6.dev38
+schema_version: 2026.6.dev39
 description: Sample configuration built from benchmark 1a (Ward et al. 2016) model
   configuration
 strict_initial_state_bounds: true
@@ -2627,63 +2627,6 @@ sites:
           desc: 'Unreferenced: legacy snow-module placeholder from SUEWS_Snow.txt
             (snow disabled in sample); not in SUEWS-database'
       ohm_coef:
-        summer_dry:
-          a1:
-            value: 0.25
-            ref:
-              desc: Jarvi et al. (2014), Tables 3 and 4(b) (pp. 1700-1701)
-              ID: records/ohm/helsinki--jarvi2014--snow
-              DOI: 10.5194/gmd-7-1691-2014
-          a2:
-            value: 0.6
-            ref:
-              desc: Jarvi et al. (2014), Tables 3 and 4(b) (pp. 1700-1701)
-              ID: records/ohm/helsinki--jarvi2014--snow
-              DOI: 10.5194/gmd-7-1691-2014
-          a3:
-            value: -30.0
-            ref:
-              desc: Jarvi et al. (2014), Tables 3 and 4(b) (pp. 1700-1701)
-              ID: records/ohm/helsinki--jarvi2014--snow
-              DOI: 10.5194/gmd-7-1691-2014
-        summer_wet:
-          a1:
-            value: 0.25
-            ref:
-              desc: Jarvi et al. (2014), Tables 3 and 4(b) (pp. 1700-1701)
-              ID: records/ohm/helsinki--jarvi2014--snow
-              DOI: 10.5194/gmd-7-1691-2014
-          a2:
-            value: 0.6
-            ref:
-              desc: Jarvi et al. (2014), Tables 3 and 4(b) (pp. 1700-1701)
-              ID: records/ohm/helsinki--jarvi2014--snow
-              DOI: 10.5194/gmd-7-1691-2014
-          a3:
-            value: -30.0
-            ref:
-              desc: Jarvi et al. (2014), Tables 3 and 4(b) (pp. 1700-1701)
-              ID: records/ohm/helsinki--jarvi2014--snow
-              DOI: 10.5194/gmd-7-1691-2014
-        winter_dry:
-          a1:
-            value: 0.25
-            ref:
-              desc: Jarvi et al. (2014), Tables 3 and 4(b) (pp. 1700-1701)
-              ID: records/ohm/helsinki--jarvi2014--snow
-              DOI: 10.5194/gmd-7-1691-2014
-          a2:
-            value: 0.6
-            ref:
-              desc: Jarvi et al. (2014), Tables 3 and 4(b) (pp. 1700-1701)
-              ID: records/ohm/helsinki--jarvi2014--snow
-              DOI: 10.5194/gmd-7-1691-2014
-          a3:
-            value: -30.0
-            ref:
-              desc: Jarvi et al. (2014), Tables 3 and 4(b) (pp. 1700-1701)
-              ID: records/ohm/helsinki--jarvi2014--snow
-              DOI: 10.5194/gmd-7-1691-2014
         winter_wet:
           a1:
             value: 0.25
@@ -3566,23 +3509,11 @@ sites:
             ref:
               desc: 'Unreferenced: sample calibration for daily-increment LAI formulation
                 (PR #2346, schema 2026.6.dev23); not in SUEWS-database'
-          gdd_full:
-            value: 300.0
-            ref:
-              desc: Jarvi et al. (2011), Table 2b, general model run options (p. 223)
-              ID: records/surfaces/evetr/se-england--ward2016--phenology
-              DOI: 10.1016/j.jhydrol.2011.10.001
           base_temperature_senescence:
             value: 22.0
             ref:
               desc: 'Unreferenced: sample calibration for daily-increment LAI formulation
                 (PR #2346, schema 2026.6.dev23); not in SUEWS-database'
-          sdd_full:
-            value: -450.0
-            ref:
-              desc: Jarvi et al. (2011), Table 2b, general model run options (p. 223)
-              ID: records/surfaces/evetr/se-england--ward2016--phenology
-              DOI: 10.1016/j.jhydrol.2011.10.001
           lai_min:
             value: 4.0
             ref:
@@ -3974,23 +3905,11 @@ sites:
             ref:
               desc: 'Unreferenced: sample calibration for daily-increment LAI formulation
                 (PR #2346, schema 2026.6.dev23); not in SUEWS-database'
-          gdd_full:
-            value: 300.0
-            ref:
-              desc: Jarvi et al. (2011), Table 2b, general model run options (p. 223)
-              ID: records/surfaces/dectr/se-england--ward2016--phenology
-              DOI: 10.1016/j.jhydrol.2011.10.001
           base_temperature_senescence:
             value: 22.0
             ref:
               desc: 'Unreferenced: sample calibration for daily-increment LAI formulation
                 (PR #2346, schema 2026.6.dev23); not in SUEWS-database'
-          sdd_full:
-            value: -450.0
-            ref:
-              desc: Jarvi et al. (2011), Table 2b, general model run options (p. 223)
-              ID: records/surfaces/dectr/se-england--ward2016--phenology
-              DOI: 10.1016/j.jhydrol.2011.10.001
           lai_min:
             value: 1.0
             ref:
@@ -4402,23 +4321,11 @@ sites:
             ref:
               desc: 'Unreferenced: sample calibration for daily-increment LAI formulation
                 (PR #2346, schema 2026.6.dev23); not in SUEWS-database'
-          gdd_full:
-            value: 300.0
-            ref:
-              desc: Jarvi et al. (2011), Table 2b, general model run options (p. 223)
-              ID: records/surfaces/grass/se-england--ward2016--phenology
-              DOI: 10.1016/j.jhydrol.2011.10.001
           base_temperature_senescence:
             value: 22.0
             ref:
               desc: 'Unreferenced: sample calibration for daily-increment LAI formulation
                 (PR #2346, schema 2026.6.dev23); not in SUEWS-database'
-          sdd_full:
-            value: -450.0
-            ref:
-              desc: Jarvi et al. (2011), Table 2b, general model run options (p. 223)
-              ID: records/surfaces/grass/se-england--ward2016--phenology
-              DOI: 10.1016/j.jhydrol.2011.10.001
           lai_min:
             value: 1.6
             ref:
@@ -4887,10 +4794,6 @@ sites:
             ref:
               desc: 'Unreferenced: current storage capacity mirroring storage_drain_params.store_max;
                 not stored separately in SUEWS-database'
-          drain_coef_1:
-            value: -999.0
-          drain_coef_2:
-            value: -999.0
         thermal_layers:
           dz:
             value:
@@ -5689,7 +5592,7 @@ sites:
 _auto_generate_annotated: false
 _yaml_raw:
   name: sample_config
-  schema_version: 2026.6.dev38
+  schema_version: 2026.6.dev39
   description: Sample configuration built from benchmark 1a (Ward et al. 2016) model
     configuration
   model:
@@ -8331,63 +8234,6 @@ _yaml_raw:
             desc: 'Unreferenced: legacy snow-module placeholder from SUEWS_Snow.txt
               (snow disabled in sample); not in SUEWS-database'
         ohm_coef:
-          summer_dry:
-            a1:
-              value: 0.25
-              ref:
-                ID: records/ohm/helsinki--jarvi2014--snow
-                DOI: 10.5194/gmd-7-1691-2014
-                desc: Jarvi et al. (2014), Tables 3 and 4(b) (pp. 1700-1701)
-            a2:
-              value: 0.6
-              ref:
-                ID: records/ohm/helsinki--jarvi2014--snow
-                DOI: 10.5194/gmd-7-1691-2014
-                desc: Jarvi et al. (2014), Tables 3 and 4(b) (pp. 1700-1701)
-            a3:
-              value: -30.0
-              ref:
-                ID: records/ohm/helsinki--jarvi2014--snow
-                DOI: 10.5194/gmd-7-1691-2014
-                desc: Jarvi et al. (2014), Tables 3 and 4(b) (pp. 1700-1701)
-          summer_wet:
-            a1:
-              value: 0.25
-              ref:
-                ID: records/ohm/helsinki--jarvi2014--snow
-                DOI: 10.5194/gmd-7-1691-2014
-                desc: Jarvi et al. (2014), Tables 3 and 4(b) (pp. 1700-1701)
-            a2:
-              value: 0.6
-              ref:
-                ID: records/ohm/helsinki--jarvi2014--snow
-                DOI: 10.5194/gmd-7-1691-2014
-                desc: Jarvi et al. (2014), Tables 3 and 4(b) (pp. 1700-1701)
-            a3:
-              value: -30.0
-              ref:
-                ID: records/ohm/helsinki--jarvi2014--snow
-                DOI: 10.5194/gmd-7-1691-2014
-                desc: Jarvi et al. (2014), Tables 3 and 4(b) (pp. 1700-1701)
-          winter_dry:
-            a1:
-              value: 0.25
-              ref:
-                ID: records/ohm/helsinki--jarvi2014--snow
-                DOI: 10.5194/gmd-7-1691-2014
-                desc: Jarvi et al. (2014), Tables 3 and 4(b) (pp. 1700-1701)
-            a2:
-              value: 0.6
-              ref:
-                ID: records/ohm/helsinki--jarvi2014--snow
-                DOI: 10.5194/gmd-7-1691-2014
-                desc: Jarvi et al. (2014), Tables 3 and 4(b) (pp. 1700-1701)
-            a3:
-              value: -30.0
-              ref:
-                ID: records/ohm/helsinki--jarvi2014--snow
-                DOI: 10.5194/gmd-7-1691-2014
-                desc: Jarvi et al. (2014), Tables 3 and 4(b) (pp. 1700-1701)
           winter_wet:
             a1:
               value: 0.25
@@ -9271,25 +9117,11 @@ _yaml_raw:
               ref:
                 desc: 'Unreferenced: sample calibration for daily-increment LAI formulation
                   (PR #2346, schema 2026.6.dev23); not in SUEWS-database'
-            gdd_full:
-              value: 300.0
-              ref:
-                ID: records/surfaces/dectr/se-england--ward2016--phenology
-                DOI: 10.1016/j.jhydrol.2011.10.001
-                desc: Jarvi et al. (2011), Table 2b, general model run options (p.
-                  223)
             base_temperature_senescence:
               value: 22.0
               ref:
                 desc: 'Unreferenced: sample calibration for daily-increment LAI formulation
                   (PR #2346, schema 2026.6.dev23); not in SUEWS-database'
-            sdd_full:
-              value: -450.0
-              ref:
-                ID: records/surfaces/dectr/se-england--ward2016--phenology
-                DOI: 10.1016/j.jhydrol.2011.10.001
-                desc: Jarvi et al. (2011), Table 2b, general model run options (p.
-                  223)
             lai_min:
               value: 1.0
               ref:
@@ -9705,25 +9537,11 @@ _yaml_raw:
               ref:
                 desc: 'Unreferenced: sample calibration for daily-increment LAI formulation
                   (PR #2346, schema 2026.6.dev23); not in SUEWS-database'
-            gdd_full:
-              value: 300.0
-              ref:
-                ID: records/surfaces/evetr/se-england--ward2016--phenology
-                DOI: 10.1016/j.jhydrol.2011.10.001
-                desc: Jarvi et al. (2011), Table 2b, general model run options (p.
-                  223)
             base_temperature_senescence:
               value: 22.0
               ref:
                 desc: 'Unreferenced: sample calibration for daily-increment LAI formulation
                   (PR #2346, schema 2026.6.dev23); not in SUEWS-database'
-            sdd_full:
-              value: -450.0
-              ref:
-                ID: records/surfaces/evetr/se-england--ward2016--phenology
-                DOI: 10.1016/j.jhydrol.2011.10.001
-                desc: Jarvi et al. (2011), Table 2b, general model run options (p.
-                  223)
             lai_min:
               value: 4.0
               ref:
@@ -10119,25 +9937,11 @@ _yaml_raw:
               ref:
                 desc: 'Unreferenced: sample calibration for daily-increment LAI formulation
                   (PR #2346, schema 2026.6.dev23); not in SUEWS-database'
-            gdd_full:
-              value: 300.0
-              ref:
-                ID: records/surfaces/grass/se-england--ward2016--phenology
-                DOI: 10.1016/j.jhydrol.2011.10.001
-                desc: Jarvi et al. (2011), Table 2b, general model run options (p.
-                  223)
             base_temperature_senescence:
               value: 22.0
               ref:
                 desc: 'Unreferenced: sample calibration for daily-increment LAI formulation
                   (PR #2346, schema 2026.6.dev23); not in SUEWS-database'
-            sdd_full:
-              value: -450.0
-              ref:
-                ID: records/surfaces/grass/se-england--ward2016--phenology
-                DOI: 10.1016/j.jhydrol.2011.10.001
-                desc: Jarvi et al. (2011), Table 2b, general model run options (p.
-                  223)
             lai_min:
               value: 1.6
               ref:
@@ -10606,10 +10410,6 @@ _yaml_raw:
               ref:
                 desc: 'Unreferenced: current storage capacity mirroring storage_drain_params.store_max;
                   not stored separately in SUEWS-database'
-            drain_coef_1:
-              value: -999.0
-            drain_coef_2:
-              value: -999.0
           thermal_layers:
             dz:
               value:

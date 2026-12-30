@@ -1,5 +1,5 @@
 name: test
-schema_version: 2026.6.dev38
+schema_version: 2026.6.dev39
 description: grid 21_25_00_00
 strict_initial_state_bounds: true
 model:
@@ -2306,18 +2306,6 @@ sites:
       radiation_melt_factor:
         value: 0.001
       ohm_coef:
-        summer_dry:
-          a1: 0.25
-          a2: 0.6
-          a3: -30.0
-        summer_wet:
-          a1: 0.25
-          a2: 0.6
-          a3: -30.0
-        winter_dry:
-          a1: 0.25
-          a2: 0.6
-          a3: -30.0
         winter_wet:
           a1: 0.25
           a2: 0.6
@@ -2652,12 +2640,8 @@ sites:
         lai:
           base_temperature:
             value: 6.0
-          gdd_full:
-            value: 300.0
           base_temperature_senescence:
             value: 11.0
-          sdd_full:
-            value: -450.0
           lai_min:
             value: 4.0
           lai_max:
@@ -2808,12 +2792,8 @@ sites:
         lai:
           base_temperature:
             value: 6.0
-          gdd_full:
-            value: 300.0
           base_temperature_senescence:
             value: 11.0
-          sdd_full:
-            value: -450.0
           lai_min:
             value: 1.0
           lai_max:
@@ -2972,12 +2952,8 @@ sites:
         lai:
           base_temperature:
             value: 6.0
-          gdd_full:
-            value: 300.0
           base_temperature_senescence:
             value: 11.0
-          sdd_full:
-            value: -450.0
           lai_min:
             value: 1.6
           lai_max:
@@ -3152,10 +3128,6 @@ sites:
             value: 0.5
           store_cap:
             value: 0.5
-          drain_coef_1:
-            value: -999.0
-          drain_coef_2:
-            value: -999.0
         thermal_layers:
           dz:
             value:
@@ -6395,12 +6367,8 @@ _yaml_raw:
           lai:
             base_temperature:
               value: 6.0
-            gdd_full:
-              value: 300.0
             base_temperature_senescence:
               value: 11.0
-            sdd_full:
-              value: -450.0
             gdd_base:
               value: 0.0
             sdd_base:
@@ -6559,12 +6527,8 @@ _yaml_raw:
           lai:
             base_temperature:
               value: 6.0
-            gdd_full:
-              value: 300.0
             base_temperature_senescence:
               value: 11.0
-            sdd_full:
-              value: -450.0
             gdd_base:
               value: 0.0
             sdd_base:
@@ -6715,12 +6679,8 @@ _yaml_raw:
           lai:
             base_temperature:
               value: 6.0
-            gdd_full:
-              value: 300.0
             base_temperature_senescence:
               value: 11.0
-            sdd_full:
-              value: -450.0
             gdd_base:
               value: 0.0
             sdd_base:
@@ -6895,10 +6855,6 @@ _yaml_raw:
               value: 0.5
             store_cap:
               value: 0.5
-            drain_coef_1:
-              value: -999.0
-            drain_coef_2:
-              value: -999.0
           thermal_layers:
             dz:
               value:

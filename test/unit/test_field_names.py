@@ -289,19 +289,27 @@ _REPLACED = {
         "#1422: the guarded handler moves depth to layer_depth (mm to m)"
     ),
     **{
-        (owner, "2026.6.dev38", "add", "", name): (
-            f"#3556: {owner} takes over part of {former}, and the field keeps its name"
+        (owner, at, "add", "", name): (
+            f"{owner} takes over part of {former}, and the field keeps its name"
         )
-        for owner, former, names in (
+        for owner, at, former, names in (
             (
                 "WallInitialState",
+                "2026.6.dev38",
                 "SurfaceInitialState",
                 ("ref", "soilstore", "state", "temperature", "tin", "tsfc"),
             ),
             (
                 "WaterStorageParams",
+                "2026.6.dev38",
                 "StorageDrainParams",
                 ("drain_coef_1", "drain_coef_2", "ref", "store_cap", "store_max"),
+            ),
+            (
+                "SnowOHMCoefficients",
+                "2026.6.dev39",
+                "OHM_Coefficient_season_wetness",
+                ("ref", "winter_wet"),
             ),
         )
         for name in names

@@ -81,11 +81,9 @@ pub const FIELD_RENAMES: &[(&str, &str)] = &[
     ("irrigation_fraction", "irrfrac"),
     ("ohm_threshold_summer_winter", "ohm_threshsw"),
     ("ohm_threshold_wet_dry", "ohm_threshwd"),
-    // LAIParams (7)
+    // LAIParams (5)
     ("base_temperature", "baset"),
-    ("gdd_full", "gddfull"),
     ("base_temperature_senescence", "basete"),
-    ("sdd_full", "sddfull"),
     ("lai_min", "laimin"),
     ("lai_max", "laimax"),
     ("lai_power", "laipower"),
@@ -2357,7 +2355,7 @@ mod tests {
     fn field_renames_registry_has_expected_size() {
         // Matches the bridge_renames(None) count in field_names.py.
         // Bump when ModelPhysics / SurfaceProperties / ... dicts change.
-        assert_eq!(FIELD_RENAMES.len(), 191);
+        assert_eq!(FIELD_RENAMES.len(), 189);
     }
 
     #[test]

@@ -16,6 +16,7 @@ from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from functools import cache, wraps
+from itertools import pairwise
 import math
 import numbers
 import os
@@ -1863,10 +1864,11 @@ def _migrate_2026_6_dev8_to_2026_6_dev9(cfg: dict, *, migration_context=None) ->
         _clear_narp_trans_site_for_candidate(candidate)
         _clear_stebbs_parameters_for_candidate(candidate)
         _clear_anohm_parameters_for_candidate(candidate)
-        # Moved in dev32, after the dev30 drops; removed in dev38.
+        # Moved in dev32, after the dev30 drops; removed in dev38 and dev39.
         with capture_upgrade_log():
             _move_site_air_temperatures(candidate)
-            _drop_unused_values(candidate)
+            for step in pairwise(_UNUSED_VALUE_VERSIONS):
+                _drop_unused_values(candidate, *step)
         candidate["schema_version"] = CURRENT_SCHEMA_VERSION
         from pydantic import ValidationError
 
@@ -4915,10 +4917,13 @@ for _previous in ("2026.6.dev35", "2026.6.dev36"):
         ]
 
 
-# The classes that lost a value without effect in dev38.
+# Each version after the first dropped values without effect.
+_UNUSED_VALUE_VERSIONS = ("2026.6.dev37", "2026.6.dev38", "2026.6.dev39")
+# The classes that lost one.
 _UNUSED_VALUE_OWNERS = _LAND_COVER | frozenset({
     "LAIParams",
     "ModelControl",
+    "SnowOHMCoefficients",
     "SnowParams",
     "StorageDrainParams",
     "WallInitialState",
@@ -4926,40 +4931,43 @@ _UNUSED_VALUE_OWNERS = _LAND_COVER | frozenset({
 })
 
 
-def _drop_unused_values(cfg: dict) -> None:
-    """Drop the values that no calculation used from a detached document (gh#3556).
+def _drop_unused_values(cfg: dict, previous: str, version: str) -> None:
+    """Drop the values without effect that *version* retired from a detached document.
 
     Each log line names the place, because fields of the same name stay on the
     surfaces that use them.
     """
     for cls, where, node in _ledger_containers(cfg, _UNUSED_VALUE_OWNERS):
-        for name, reason in ledger.retired_between(cls, "2026.6.dev37", "2026.6.dev38"):
+        for name, reason in ledger.retired_between(cls, previous, version):
             _drop_obsolete_field(node, name, f"{where}: {reason}", cls, where)
 
 
-def _with_unused_values_drop_delta(handler):
+def _with_unused_values_drop_delta(handler, previous, version):
     @wraps(handler)
     def migrate(cfg, *, migration_context=None):
         cfg = apply_migration_handler(
             handler, _detached(cfg), migration_context=migration_context
         )
-        _drop_unused_values(cfg)
+        _drop_unused_values(cfg, previous, version)
         return cfg
 
     return migrate
 
 
-# No dev38 file ever carried these values, so a file already labelled dev38 converts
-# as it did at dev37 and the loader refuses them there.
-for (_source, _target), _handler in list(_HANDLERS.items()):
-    if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
-        _HANDLERS[_source, "2026.6.dev37"] = _handler
-        _HANDLERS[_source, _target] = _with_unused_values_drop_delta(_handler)
-_prev_same_version = _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION]
-_HANDLERS["2026.6.dev37", "2026.6.dev37"] = _prev_same_version
-_HANDLERS["2026.6.dev37", CURRENT_SCHEMA_VERSION] = _with_unused_values_drop_delta(
-    _prev_same_version
-)
+# No file of the version that retired a value ever carried it, so a file already
+# labelled with that version converts as before and the loader refuses it there.
+for _previous, _version in pairwise(_UNUSED_VALUE_VERSIONS):
+    for (_source, _target), _handler in list(_HANDLERS.items()):
+        if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
+            _HANDLERS[_source, _previous] = _handler
+            _HANDLERS[_source, _target] = _with_unused_values_drop_delta(
+                _handler, _previous, _version
+            )
+    _prev_same_version = _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION]
+    _HANDLERS[_previous, _previous] = _prev_same_version
+    _HANDLERS[_previous, CURRENT_SCHEMA_VERSION] = _with_unused_values_drop_delta(
+        _prev_same_version, _previous, _version
+    )
 
 
 def _propagate_2025_10_wallx1_to_roof(cfg: dict) -> dict:

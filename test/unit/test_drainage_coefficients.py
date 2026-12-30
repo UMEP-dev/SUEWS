@@ -261,11 +261,10 @@ def test_a_gap_in_a_released_file_is_named_too(release, tmp_path):
     [
         {f"{PAVED}.{DRAIN}.drain_coef_1": {"value": 0.0, "ref": SURVEY}},
         {f"{EVERGREEN}.{DRAIN}.drain_coef_1": ...},
-        {f"{COVER}.water.{DRAIN}.drain_coef_1": ...},
         {f"{PAVED}.{DRAIN}": ...},
         {f"{PAVED}.{DRAIN}": {"drain_eq": 4}},
     ],
-    ids=["zero", "no area", "water", "no block", "other equation"],
+    ids=["zero", "no area", "no block", "other equation"],
 )
 def test_the_migration_lets_everything_else_pass(edits):
     data = _of_version("2026.6.dev14", edits)

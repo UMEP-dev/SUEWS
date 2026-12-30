@@ -23,7 +23,7 @@ import warnings
 # between releases bumps the dev counter instead of consuming a new
 # CalVer label. The 2026.5 cycle (dev1..dev14) was collapsed to the
 # plain `2026.5` label in the 2026.6.5 release PR.
-CURRENT_SCHEMA_VERSION = "2026.6.dev38"
+CURRENT_SCHEMA_VERSION = "2026.6.dev39"
 
 # Schema version history and descriptions.
 #
@@ -522,6 +522,15 @@ SCHEMA_VERSIONS: dict[str, str] = {
         "model.control.diag_qs. Fields of the same name stay on the surfaces that "
         "use them. The 2026.6.dev37 -> 2026.6.dev38 migration drops the fields and "
         "names each one; results do not change."
+    ),
+    "2026.6.dev39": (
+        "Removes 17 more values that the model does not use: summer_dry, "
+        "summer_wet and winter_dry (a1, a2 and a3 each) of snow.ohm_coef, which "
+        "keeps winter_wet; storage_drain_params.drain_coef_1 and drain_coef_2 of "
+        "water; and lai.gdd_full and lai.sdd_full of evetr, dectr and grass. "
+        "Fields of the same name stay on the surfaces that use them. The "
+        "2026.6.dev38 -> 2026.6.dev39 migration drops the fields and names each "
+        "one; results do not change."
     ),
 }
 

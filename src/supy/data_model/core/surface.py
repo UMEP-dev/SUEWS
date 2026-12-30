@@ -2056,8 +2056,6 @@ class WaterProperties(NonVegetatedSurfaceProperties):
         # Water has a capacity (see LandCover) and does not drain.
         json_schema_extra={
             "required_when_fields": {
-                "drain_coef_1": never(),
-                "drain_coef_2": never(),
                 "store_cap": read_when(is_in(EVAPORATION, 1)),
                 "store_max": read_when(is_in(EVAPORATION, 1)),
             }

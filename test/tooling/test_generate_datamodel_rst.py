@@ -1181,8 +1181,8 @@ def test_parameter_example_catalogue_covers_reliable_scalar_tables() -> None:
     sheets = {example["source"]["sheet"] for example in examples}
 
     # ASSERT
-    assert len(index) == 86
-    assert len(examples) == 468
+    assert len(index) == 84
+    assert len(examples) == 464
     assert sheets == {
         "Albedo",
         "Biogen CO2",

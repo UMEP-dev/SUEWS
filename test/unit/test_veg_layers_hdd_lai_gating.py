@@ -286,18 +286,8 @@ def test_modelled_lai_wrapped_null_rejected_with_path(anchors, anchor, field_nam
     assert field_name in message
 
 
-@pytest.mark.parametrize("anchor", MODELLED_LAI)
-@pytest.mark.parametrize("field_name", ["gdd_full", "sdd_full"])
-def test_modelled_lai_accepts_wrapped_null_season_total(anchors, anchor, field_name):
-    """The fixed growing seasons read neither total (gh#3363)."""
-    data = _with_lai(anchors, anchor, "grass", field_name, {"value": None})
-    config = SUEWSConfig.from_dict(data)
-    config.validate_for_engine()
-    assert not config.to_df_state().empty
-
-
 @pytest.mark.parametrize("surface", VEGETATED)
-@pytest.mark.parametrize("field_name", ["base_temperature", "gdd_full"])
+@pytest.mark.parametrize("field_name", ["base_temperature", "base_temperature_senescence"])
 def test_observed_lai_accepts_wrapped_null_gdd_threshold(anchors, surface, field_name):
     """Under observed LAI the GDD thresholds are not read (gh#2363)."""
     data = _with_lai(anchors, OBSERVED, surface, field_name, {"value": None})

@@ -113,8 +113,6 @@ _WATER_SOIL_UNUSED = (
     "no effect on results for the water surface (the soil store is "
     "modelled only for non-water surfaces)"
 )
-_WATER_DRAINAGE_UNUSED = "not read by the model, because water does not drain"
-_GROWING_SEASON_UNUSED = "not read by the model"
 _STORE_MAX_UNUSED = (
     "not read by the model; used only as the value of ``store_cap`` "
     "when ``store_cap`` is omitted"
@@ -141,10 +139,6 @@ DOC_UNUSED_WHEN_OMITTED: dict[str, dict[str, str]] = {
         "saturated_hydraulic_conductivity": _WATER_SOIL_UNUSED,
         "soil_field_capacity": _WATER_SOIL_UNUSED,
     },
-    "LAIParams": {
-        "gdd_full": _GROWING_SEASON_UNUSED,
-        "sdd_full": _GROWING_SEASON_UNUSED,
-    },
     "OutputControl": {
         "stream_chunk": "omit to keep the run's output in memory until it is saved",
     },
@@ -162,11 +156,7 @@ DOC_UNUSED_WHEN_OMITTED: dict[str, dict[str, str]] = {
     },
     "BaseStorageParams": {"store_max": _STORE_MAX_UNUSED},
     "StorageDrainParams": {"store_max": _STORE_MAX_UNUSED},
-    "WaterStorageParams": {
-        "store_max": _STORE_MAX_UNUSED,
-        "drain_coef_1": _WATER_DRAINAGE_UNUSED,
-        "drain_coef_2": _WATER_DRAINAGE_UNUSED,
-    },
+    "WaterStorageParams": {"store_max": _STORE_MAX_UNUSED},
 }
 
 

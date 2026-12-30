@@ -158,8 +158,6 @@ ACCEPT_INACTIVE = [
     ),
     ("snow-off-ohm", BASELINE, {}, f"{PROPS}.snow.ohm_coef.winter_wet.a1"),
     ("snow-off-snowpack", BASELINE, {}, f"{LC}.paved.snowpack_limit"),
-    # Only winter_wet is read by snow storage heat.
-    ("snow-ohm-other-season", SNOW, {}, f"{PROPS}.snow.ohm_coef.summer_dry.a1"),
     # Every daywat flag is 0 in the baseline, so modelled irrigation never runs.
     ("irr-no-day", BASELINE, {}, f"{PROPS}.irrigation.h_maintain"),
     ("irr-no-day-internal", BASELINE, {}, f"{PROPS}.irrigation.internalwateruse_h"),

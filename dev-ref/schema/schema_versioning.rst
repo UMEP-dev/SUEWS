@@ -32,7 +32,7 @@ the structure and format of the configuration file:
   compatibility matrix.
 
 Schema version is distinct from the SUEWS model version. A line such as
-``schema_version: "2026.6.dev38"`` describes the shape of the configuration
+``schema_version: "2026.6.dev39"`` describes the shape of the configuration
 file, while the SUEWS version you installed (for example
 ``2026.4.3``) describes the model code. One schema may validate many
 model releases.
@@ -45,7 +45,7 @@ Add the ``schema_version`` field to the top level of your configuration:
 .. code-block:: yaml
 
    name: my_urban_config
-   schema_version: "2026.6.dev38"
+   schema_version: "2026.6.dev39"
    description: Urban climate simulation for central London
    model:
      # ... model configuration ...
@@ -169,7 +169,23 @@ the schema that shipped with it in the model-version registry,
 ``src/supy/_model_registry/registry.yaml`` (queryable with
 ``supy.schema_for``; see :ref:`benchmark_drift`).
 
-**Schema 2026.6.dev38** (current development version)
+**Schema 2026.6.dev39** (current development version)
+
+   17 more values that no calculation uses are removed (#3561). Results do not change.
+
+   - ``snow.ohm_coef``: ``summer_dry``, ``summer_wet`` and ``winter_dry``, with
+     ``a1``, ``a2`` and ``a3`` each. The model takes ``winter_wet`` for snow at any
+     time of the year, and that set stays.
+   - ``land_cover.water.storage_drain_params``: ``drain_coef_1`` and
+     ``drain_coef_2``. Water does not drain.
+   - ``lai.gdd_full`` and ``lai.sdd_full`` of ``evetr``, ``dectr`` and ``grass``.
+     The fixed growing seasons use ``gdd_base`` and ``sdd_base``.
+
+   Fields of the same name stay on the surfaces that use them. The
+   ``2026.6.dev38 -> 2026.6.dev39`` migration drops the 17 values and names each
+   field. A file labelled dev39 that still has one is refused.
+
+**Schema 2026.6.dev38**
 
    24 fields that no calculation uses are removed (#3556). Results do not change.
 

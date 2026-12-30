@@ -360,7 +360,10 @@ def compile_class(cls: type[BaseModel]) -> ClassDeclarations:
                 )
             if key in {READ_WHEN_FIELDS_KEY, REQUIRED_WHEN_FIELDS_KEY}:
                 entries = overrides if key == READ_WHEN_FIELDS_KEY else required_children
-                dropped = sorted(set(base) - set(entries.get(name, {})))
+                # The redefinition may hold a class without some of the fields.
+                held, _ = _held_model(info.annotation)
+                carried = set(base) & set(held.model_fields if held else base)
+                dropped = sorted(carried - set(entries.get(name, {})))
                 if dropped:
                     raise ReadConditionError(
                         f"{where}: redefines a field whose base class declares {key} "

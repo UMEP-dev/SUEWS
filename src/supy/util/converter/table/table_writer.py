@@ -71,7 +71,17 @@ FREED_POSITIONS = frozenset({
     ("irrfracwater", "0"),
     ("storedrainprm", "(1, 6)"),
     *(("storedrainprm", f"(0, {index})") for index in range(7)),
-    *(("laitype", f"({index},)") for index in range(3)),
+    *(
+        (name, f"({index},)")
+        for name in ("laitype", "gddfull", "sddfull")
+        for index in range(3)
+    ),
+    *(("storedrainprm", f"({row}, 6)") for row in (2, 3)),
+    *(
+        ("ohm_coef", f"(7, {season}, {term})")
+        for season in (0, 1, 3)
+        for term in range(3)
+    ),
 })
 
 

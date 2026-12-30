@@ -78,8 +78,8 @@ def _equation(surface: str, land: str = LAND) -> str:
     return f"{land}.{surface}.storage_drain_params.drain_eq"
 
 
-PAVED, BLDGS, EVETR, DECTR, GRASS, BSOIL, WATER = map(
-    _equation, ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water")
+PAVED, BLDGS, EVETR, DECTR, GRASS, BSOIL = map(
+    _equation, ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil")
 )
 PAVED_2 = _equation("paved", SECOND)
 DRAIN = f"{LAND}.paved.storage_drain_params"
@@ -330,10 +330,9 @@ EXAMPLES: dict[str, tuple[str, list[Example]]] = {
                 (_drains("is 0", BLDGS),),
             ),
             Example("no evergreen trees", _is(0, EVETR), applies=None),
-            Example("open water", _is(-999, WATER), applies=None),
             Example(
                 "none on any surface",
-                _is(0, PAVED, BLDGS, EVETR, DECTR, GRASS, BSOIL, WATER),
+                _is(0, PAVED, BLDGS, EVETR, DECTR, GRASS, BSOIL),
                 tuple(_drains("is 0", x) for x in (PAVED, BLDGS, DECTR, GRASS)),
             ),
             Example(
@@ -389,8 +388,6 @@ EXAMPLES: dict[str, tuple[str, list[Example]]] = {
             ),
             Example("null", _is(None), refused=PAVED),
             Example("no whole number", _is(2.5, GRASS), refused=GRASS),
-            Example("open water, zero", _is(0, WATER)),
-            Example("open water, left out", {WATER: ...}),
             Example(
                 "two surfaces without area",
                 {BSOIL: ..., **_is(-999, EVETR)},

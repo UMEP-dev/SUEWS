@@ -116,6 +116,7 @@ from .read_when import (
     read_when,
     surface_present,
 )
+from .value_use import Each, ValueUse
 from ..._env import logger_supy
 from ...constants import C2K
 from .surface import (
@@ -123,6 +124,7 @@ from .surface import (
     _water_distribution_fields,
     SurfaceType,
     SurfaceProperties,
+    roughness_element_uses,
     PavedProperties,
     BldgsProperties,
     BsoilProperties,
@@ -1153,6 +1155,12 @@ class EvetrProperties(VegetatedSurfaceProperties):  # TODO: Move waterdist VWD h
     """
 
     model_config = ConfigDict(title="Evergreen Trees")
+    value_uses: ClassVar[tuple[ValueUse, ...]] = roughness_element_uses(
+        ".height_evergreen_tree",
+        ".fai_evergreen_tree",
+        {"fraction": ".sfr"},
+        by="canopy_kernels:crown_frontal_area",
+    )
     fai_evergreen_tree: Optional[FlexibleRefValue(float)] = Field(
         ge=0,
         le=FRONTAL_AREA_INDEX_MAX,
@@ -1253,6 +1261,35 @@ class DectrProperties(VegetatedSurfaceProperties):
     """
 
     model_config = ConfigDict(title="Deciduous Trees")
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (
+        *roughness_element_uses(
+            ".height_deciduous_tree",
+            ".fai_deciduous_tree",
+            {"fraction": ".sfr"},
+            by="canopy_kernels:crown_frontal_area",
+        ),
+        ValueUse(
+            "@porosity.start",
+            {"start": "sites.*.initial_states.dectr.porosity_id@start"},
+            when=read_when(gt(".sfr", 0.0)),
+        ),
+        # What the leaves can make of it in a run, whatever the season.
+        *(
+            ValueUse(
+                f"@porosity.{extreme}",
+                {
+                    "start": "@porosity.start",
+                    "lowest": ".porosity_min_deciduous",
+                    "highest": ".porosity_max_deciduous",
+                    "lai_min": ".lai.lai_min",
+                    "lai_max": ".lai.lai_max",
+                },
+                by=f"canopy_kernels:{extreme}_porosity",
+                at="src/suews/src/suews_phys_dailystate.f95:update_Veg",
+            )
+            for extreme in ("lowest", "highest")
+        ),
+    )
     fai_deciduous_tree: Optional[FlexibleRefValue(float)] = Field(
         ge=0,
         le=FRONTAL_AREA_INDEX_MAX,
@@ -4980,6 +5017,38 @@ _SITE_BRIDGE_COLUMNS: dict[str, str] = {
 }
 
 
+_LAND = "sites.*.properties.land_cover"
+_ROUGHNESS_ELEMENTS = ("bldgs", "evetr", "dectr")
+_COMPUTED_ROUGHNESS = is_in(
+    ROUGHNESS_LENGTH_MOMENTUM, "variable", "macdonald", "lambdap_dependent"
+)
+_ROUGHNESS_KERNEL = "src/suews/src/suews_phys_resist.f95:SUEWS_cal_RoughnessParameters"
+
+
+def _canopy_reads(*surfaces: str) -> dict[str, str | Each]:
+    """Return what the mean height of buildings and trees follows from.
+
+    The fractions are those of *surfaces*. Of buildings and trees that cover no
+    ground the group of heights says nothing.
+    """
+    return {
+        "fractions": Each(f"{_LAND}.{{each}}.sfr", surfaces),
+        "heights": Each(f"{_LAND}.{{each}}@height", _ROUGHNESS_ELEMENTS),
+        "porosity": Each(
+            f"{_LAND}.dectr@porosity.{{each}}", ("start", "lowest", "highest")
+        ),
+    }
+
+
+def _roughness_reads() -> dict[str, str | Each]:
+    """Return what the run computes the roughness of a site from."""
+    return {
+        "method": ROUGHNESS_LENGTH_MOMENTUM,
+        **_canopy_reads(*_ROUGHNESS_ELEMENTS, "paved", "grass", "bsoil", "water"),
+        "frontal": Each(f"{_LAND}.{{each}}@frontal_area", _ROUGHNESS_ELEMENTS),
+    }
+
+
 class SiteProperties(DataModelBase):
     """Physical and geographical characteristics of the simulation site.
 
@@ -4992,6 +5061,72 @@ class SiteProperties(DataModelBase):
         extra="forbid",  # This will prevent extra fields from being accepted
         validate_assignment=True,  # This will validate fields on assignment
         validate_default=True,  # This will validate default values
+    )
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (
+        # What the forcing height has to exceed for the run to go on. ``cal_Stab`` in
+        # suews_phys_atmmoiststab.f95 stops it at or below this height.
+        ValueUse(
+            "@forcing_height_limit",
+            {"zdm": ".zdm_in", "z0m": ".z0m_in"},
+            by="canopy_kernels:forcing_height_limit",
+            when=read_when(is_in(ROUGHNESS_LENGTH_MOMENTUM, "fixed")),
+            at=_ROUGHNESS_KERNEL,
+        ),
+        ValueUse(
+            "@computed_forcing_height",
+            _roughness_reads(),
+            by="canopy_kernels:computed_forcing_height",
+            when=read_when(_COMPUTED_ROUGHNESS),
+            at=_ROUGHNESS_KERNEL,
+        ),
+        ValueUse(
+            "@canopy_height",
+            {"method": ROUGHNESS_SUBLAYER, **_canopy_reads(*_ROUGHNESS_ELEMENTS)},
+            by="canopy_kernels:canopy_height",
+            when=read_when(is_in(ROUGHNESS_SUBLAYER, "hf08", "variable")),
+            at="src/suews/src/suews_phys_rslprof.f95:RSLProfile",
+        ),
+        # The run divides by this one. The MacDonald method makes it zero on a site of
+        # buildings and trees only, where they leave hardly any gap. Another method
+        # gives zero only where deciduous trees with a starting porosity of one cover
+        # the whole site, which is not covered here.
+        ValueUse(
+            "@smallest_roughness_length",
+            _roughness_reads(),
+            by="canopy_kernels:smallest_roughness_length",
+            when=read_when(is_in(ROUGHNESS_LENGTH_MOMENTUM, "macdonald")),
+            at=_ROUGHNESS_KERNEL,
+        ),
+        # What is usual above buildings. The model itself does not ask for it.
+        ValueUse(
+            "@taller_building",
+            {
+                "mean": f"{_LAND}.bldgs@height",
+                "archetype": Each(".building_archetype.{each}", ("archetype_height",)),
+                "layers": Each(
+                    ".vertical_layers.{each}",
+                    ("height",),
+                    when=read_when(is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION)),
+                ),
+            },
+            by="canopy_kernels:taller_building",
+        ),
+        ValueUse(
+            "@usual_height.above_mean.lowest",
+            {"height": f"{_LAND}.bldgs@height", "fraction": f"{_LAND}.bldgs.sfr"},
+            by="canopy_kernels:lowest_usual_forcing_height",
+        ),
+        ValueUse(
+            "@usual_height.above_tallest.lowest",
+            {"height": "@taller_building", "fraction": f"{_LAND}.bldgs.sfr"},
+            by="canopy_kernels:lowest_usual_forcing_height",
+        ),
+        # What is too high for the tallest building is too high for the mean one.
+        ValueUse(
+            "@usual_height.above_mean.highest",
+            {"height": f"{_LAND}.bldgs@height"},
+            by="canopy_kernels:highest_usual_forcing_height",
+        ),
     )
     _json_schema_closed: ClassVar[bool] = True
 

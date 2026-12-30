@@ -29,10 +29,11 @@ from ..core.physics_written import (
     option_text,
     readable_forms,
 )
+from ..core.rule import in_list
 from .normalise import normalise_config
 from .read_conditions import pattern_of
 from .rule_binding import compile_rules
-from .value_uses import RunValues, field_kind, field_limits
+from .value_uses import RunValues, field_kind, field_limits, is_whole, list_length
 
 if TYPE_CHECKING:
     from .rule_binding import BoundRule
@@ -153,10 +154,19 @@ def _wanted(values: RunValues, path: str) -> str:
     if kind == "bool":
         return "true or false"
     if kind == "numbers":
-        return "a list of numbers"
+        length = list_length(values.graph, path)
+        if length is None:
+            return "a list of numbers"
+        source, more = length
+        how = source.rpartition(".")[2] + (f" + {more}" if more else "")
+        count = values.outcome(source).value
+        if count is None:
+            return f"a list of {how} numbers"
+        return f"a list of {int(count) + more} numbers ({how})"
     limits = field_limits(values.graph, pattern)
     words = " and ".join(f"{_LIMITS[key]} {limits[key]:g}" for key in limits)
-    return f"a number {words}".rstrip()
+    whole = "whole " if is_whole(values.graph, pattern) else ""
+    return f"a {whole}number {words}".rstrip()
 
 
 def _called(path: str) -> str:
@@ -205,7 +215,7 @@ def _sites(values: RunValues) -> range:
 def _checked(rules: Iterable[BoundRule]) -> tuple[str, ...]:
     """Name the fields in the conditions of the rules."""
     reads = (read for bound in rules for read in bound.reads.items())
-    return tuple(dict.fromkeys(name for name, address in reads if "@" not in address))
+    return tuple(dict.fromkeys(in_list(n)[0] for n, a in reads if "@" not in a))
 
 
 def _named(address: str, value: Any) -> Any:
@@ -216,20 +226,23 @@ def _named(address: str, value: Any) -> Any:
 
 def _judge(
     values: RunValues, bound: BoundRule, site: int, faults: dict[str, Finding]
-) -> Finding | NotChecked | None:
-    """Judge one rule at one site; None where it is met or does not apply.
+) -> Iterator[Finding | NotChecked]:
+    """Judge one rule at one site. Nothing comes where it is met or does not apply.
+
+    A rule on the entries of a list gives a finding for each layer that fails.
 
     Where it is open whether the rule applies, only what leaves that open is asked for:
     the values of its condition may not be needed. What is wrong with a value itself is
-    added to *faults*, once for each address.
+    added to *faults*, once for each address, also where the run does without another
+    value of the condition and there is nothing to judge.
     """
     places = {
         name: address.replace(".*", f"[{site}]")
         for name, address in {**bound.reads, **bound.applies}.items()
     }
     found = {name: values.outcome(address) for name, address in places.items()}
-    if any(outcome.state == "off" for outcome in found.values()):
-        return None
+    if any(found[name].state == "off" for name in bound.applies):
+        return
     known = {
         name: _named(places[name], outcome.value)
         for name, outcome in found.items()
@@ -240,25 +253,30 @@ def _judge(
         if waits := [a for name in part.names for a in found[name].blocked_by]:
             open_ += waits
         elif not part.holds(known):
-            return None
+            return
     blocked = dict.fromkeys(
         open_ or [a for name in bound.reads for a in found[name].blocked_by]
     )
     for address in blocked:
         if address not in faults:
             faults[address] = _fault(values, address)
+    if any(outcome.state == "off" for outcome in found.values()):
+        return
     if blocked:
         needs = (path for address in blocked for path in faults[address].paths)
-        return NotChecked(bound.rule.name, tuple(dict.fromkeys(needs)))
-    if bound.rule.requires.holds(known):
-        return None
-    paths = (p for a in places.values() for p in _fields_behind(values, a))
-    return Finding(
-        bound.rule.gives,
-        tuple(dict.fromkeys(paths)),
-        bound.rule.tell(known),
-        bound.rule.name,
-    )
+        yield NotChecked(bound.rule.name, tuple(dict.fromkeys(needs)))
+        return
+    for case in bound.rule.cases(known):
+        if bound.rule.requires.holds(case):
+            continue
+        paths: dict[str, None] = {}
+        for name, address in places.items():
+            offset = in_list(name)[1]
+            entry = "" if offset is None else f"[{case['i'] + offset}]"
+            paths |= dict.fromkeys(p + entry for p in _fields_behind(values, address))
+        yield Finding(
+            bound.rule.gives, tuple(paths), bound.rule.tell(case), bound.rule.name
+        )
 
 
 def check_config(
@@ -282,8 +300,11 @@ def check_config(
     values = RunValues(normalise_config(document).data, strict=True)
     faults: dict[str, Finding] = {}
     sites = _sites(values)
-    judged: list[Finding | NotChecked | None] = [
-        _judge(values, bound, site, faults) for site in sites for bound in rules
+    judged = [
+        result
+        for site in sites
+        for bound in rules
+        for result in _judge(values, bound, site, faults)
     ]
     if not sites:
         faults["sites"] = Finding("cannot run", ("sites",), "There is no site.")

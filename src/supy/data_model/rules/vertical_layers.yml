@@ -1,0 +1,49 @@
+# Rules on the lists with a value for each vertical layer.
+- name: layer_heights_rise
+  condition: vertical_layers.height[i + 1] > vertical_layers.height[i]
+  when: net_radiation is spartacus
+  message: >-
+    Layer {i}, counted from 0 at the ground, has no thickness: its top
+    ({vertical_layers.height[i + 1]} m) is not above its bottom
+    ({vertical_layers.height[i]} m). Correct vertical_layers.height, which goes from 0
+    at the ground upwards.
+  gives: cannot run
+  source: >-
+    No paper. SPARTACUS takes the thickness of a layer from these two heights
+    (canopy_props%dz in suews_phys_spartacus.f95), and it has to be above 0 (gh#3081).
+    As in the present check, this holds also at a site without buildings and trees.
+    EHC without SPARTACUS works with one slab, where no result depends on the layers
+    (use_lumped_slab in suews_phys_ehc.f95)
+  passes:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+  fails:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    vertical_layers.height: [0, 24, 13.1, 35]
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    vertical_layers.height: [0, 13.1, 13.1, 35]
+
+- name: layer_not_overfull
+  condition: vertical_layers.building_frac[i] + vertical_layers.veg_frac[i] <= 1.000001
+  when: net_radiation is spartacus
+  message: >-
+    Buildings ({vertical_layers.building_frac[i]}) and plants
+    ({vertical_layers.veg_frac[i]}) take up more than the whole of layer {i}, counted
+    from 0 at the ground. Correct vertical_layers.building_frac or veg_frac: in each
+    layer the two add up to at most 1.
+  gives: cannot run
+  source: >-
+    No paper. They are parts of one area. SPARTACUS goes on with only as many plants as
+    the buildings leave room for, not with those given (frac in radsurf_urban_sw.F90).
+    1e-6 is allowed for rounding, as for the sum of the land cover fractions. As in the
+    present check, the two have to fit also at a site without trees or without
+    buildings, where the run does not use them together
+  passes:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+  fails:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    vertical_layers.veg_frac: [0.7, 0, 0]

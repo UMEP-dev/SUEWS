@@ -6,7 +6,7 @@ The rules stand as data in ``supy.data_model.rules``; ``core.rule_file`` reads t
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import ROUND_CEILING, ROUND_FLOOR, Context, Decimal
 from functools import cached_property
@@ -16,7 +16,7 @@ import re
 from types import MappingProxyType
 from typing import Any, Literal
 
-__all__ = ["ROUNDING", "Choice", "Comparison", "Rule", "RuleError"]
+__all__ = ["ROUNDING", "Choice", "Comparison", "Rule", "RuleError", "in_list"]
 
 #: How far two values may lie apart and still be equal, as the model allows for the sum
 #: of the land cover fractions. The last 1e-9 keeps the last bit from deciding.
@@ -31,8 +31,11 @@ _COMPARE: Mapping[str, Callable[[float, float], bool]] = MappingProxyType({
 })
 _NAME = r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*"
 _NUMBER = r"-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?"
+#: A value that a condition compares: a name, or an entry of a list, such as ``a.b[i]``.
+_TERM = rf"{_NAME}(?:\[i(?: \+ [1-9])?\])?"
+_SUM = rf"{_TERM}(?:\s*\+\s*{_TERM})*"
 _CONDITION = re.compile(
-    rf"\s*({_NAME})\s*([<>]=?|==)\s*(?:({_NAME})|({_NUMBER}))\s*", re.ASCII
+    rf"\s*({_SUM})\s*([<>]=?|==)\s*(?:({_SUM})|({_NUMBER}))\s*", re.ASCII
 )
 _WORD = r"[A-Za-z]\w*"
 _CHOICE = re.compile(
@@ -40,16 +43,27 @@ _CHOICE = re.compile(
     re.ASCII,
 )
 #: A value that a message shows, such as ``{z}`` or ``{usual_height.above_mean.lowest}``.
-_SHOWN = re.compile(rf"\{{({_NAME})\}}", re.ASCII)
+_SHOWN = re.compile(rf"\{{({_TERM})\}}", re.ASCII)
 #: A number is shown with this many digits, unless it is written with a few more.
 _DIGITS, _WRITTEN = 4, 7
 
 #: What a condition is worked out with: a number, or the name of the method chosen.
 Values = Mapping[str, float | str]
+#: The same before the entries of a list are taken one by one.
+WithLists = Mapping[str, float | str | tuple[float, ...]]
 
 
 class RuleError(ValueError):
     """A rule that cannot be read, or that names what the data model does not have."""
+
+
+def in_list(term: str) -> tuple[str, int | None]:
+    """Return the name in ``a[i + 1]`` and how far the entry lies from ``i``.
+
+    The second is None for a name that stands for one value.
+    """
+    name, bracket, index = term.partition("[")
+    return name, int(index[4:-1] or 0) if bracket else None
 
 
 def _rounded(number: float, rounding: str) -> str:
@@ -67,7 +81,8 @@ def _rounded(number: float, rounding: str) -> str:
 class Comparison:
     """A condition: a value, and how it has to stand to another value or a number.
 
-    ``==`` allows for rounding, of up to ``ROUNDING``.
+    Each of the two values can be a sum. ``==`` allows for rounding, of up to
+    ``ROUNDING``.
     """
 
     left: str
@@ -76,7 +91,7 @@ class Comparison:
 
     @classmethod
     def read(cls, text: str) -> Comparison:
-        """Read a condition such as ``z > canopy_height`` or ``z >= 2.5``.
+        """Read a condition such as ``z > canopy_height`` or ``a[i] + b[i] <= 1``.
 
         Raises
         ------
@@ -88,27 +103,34 @@ class Comparison:
             raise RuleError(
                 f"the condition {text!r} is not a value, one of < <= > >= ==, and "
                 "another value or an ordinary number, nor a method with 'is' and an "
-                "option, or 'is one of' and several"
+                "option, or 'is one of' and several. A value can be a sum (a + b) or "
+                "stand in a list (a[i], a[i + 1])"
             )
         return cls(found[1], found[2], found[3] or float(found[4]))
 
     @property
     def names(self) -> tuple[str, ...]:
-        """The values that are named."""
-        return (self.left, self.right) if isinstance(self.right, str) else (self.left,)
+        """The values that are named, an entry of a list with its index."""
+        return tuple(dict.fromkeys((*_terms(self.left), *_terms(self.right))))
 
     def holds(self, values: Values) -> bool:
         """Return whether the condition is met with these values."""
-        right = values[self.right] if isinstance(self.right, str) else self.right
-        return _COMPARE[self.sign](values[self.left], right)
+        left, right = (
+            sum(values[term] for term in _terms(side))
+            if isinstance(side, str)
+            else side
+            for side in (self.left, self.right)
+        )
+        return _COMPARE[self.sign](left, right)
 
     def shown(self, name: str, values: Values) -> str:
         """Write a value so that a condition that failed still fails as shown.
 
         A long number is rounded so that the other value can take the number shown: a
         limit of 29.215007 that ``z`` has to exceed is shown as 29.22, not as 29.21.
-        So the value that has to be the smaller one is rounded up, the other down. Two
-        values that have to be equal get the digits that show the difference.
+        So what has to be the smaller side is rounded up, the other down. Two sides
+        that have to be equal get the digits that show the difference, and two that
+        are equal but must not be look the same.
         """
         value = values[name]
         if self.sign == "==":
@@ -117,8 +139,16 @@ class Comparison:
                 if not self.holds({n: float(text) for n, text in texts.items()}):
                     return texts[name]
             return repr(value)
-        lower = self.right if self.sign in {">", ">="} else self.left
-        return _rounded(value, ROUND_CEILING if name == lower else ROUND_FLOOR)
+        left, right = _terms(self.left), _terms(self.right)
+        lower = right if self.sign in {">", ">="} else left
+        is_equal = [values[n] for n in left] == [values[n] for n in right]
+        up = name in lower and not is_equal
+        return _rounded(value, ROUND_CEILING if up else ROUND_FLOOR)
+
+
+def _terms(side: str | float) -> list[str]:
+    """Return the values that one side of a comparison adds up; none for a number."""
+    return re.findall(_TERM, side, re.ASCII) if isinstance(side, str) else []
 
 
 @dataclass(frozen=True)
@@ -165,14 +195,19 @@ class Rule:
         A permanent name, such as ``forcing_height_above_canopy``.
     condition : str
         A value, one of ``<``, ``<=``, ``>``, ``>=`` and ``==``, and another value or
-        a number. Values are named from the ``properties`` of the site: a field
-        (``zdm_in``, ``land_cover.bldgs.bldgh``) or a result of ``value_uses``
-        (``canopy_height`` for ``@canopy_height``). ``==`` allows for rounding.
+        a number. Either value can be a sum (``a + b``). Values are named from the
+        ``properties`` of the site: a field (``zdm_in``, ``land_cover.bldgs.bldgh``)
+        or a result of ``value_uses`` (``canopy_height`` for ``@canopy_height``).
+        ``==`` allows for rounding.
+        ``a[i]`` and ``a[i + 1]`` stand for the entries of a list with a value for
+        each layer. The condition then has to be met for every ``i``, from 0 on, for
+        which there are all entries that it names.
         Or the method that has to be chosen, an option of ``model.physics`` with the
         names that a file gives it: ``storage_heat is one of ehc, stebbs``.
     message : str
         What is wrong and what to do about it. ``{zdm_in}`` stands for the number of
-        a value that the condition names, or for the name of the method chosen.
+        a value that the condition names, or for the name of the method chosen, and
+        ``{i}`` for the ``i`` at which the condition is not met.
     gives : {"cannot run", "doubt"}
         ``cannot run`` where the model stops or a result is invalid; ``doubt`` where
         the model can calculate but the value is unusual.
@@ -189,7 +224,7 @@ class Rule:
         have to hold are joined by ``and``: ``net_radiation is spartacus and
         land_cover.bldgs.sfr > 0``. Elsewhere the rule is not judged. A value that
         the run does not use needs no ``when``: the field says so itself. In every
-        example the rule applies.
+        example the rule applies. It names no entries of a list.
     """
 
     name: str
@@ -216,8 +251,11 @@ class Rule:
             raise RuleError(f"{empty[0]} is empty")
         if self.gives not in {"cannot run", "doubt"}:
             raise RuleError(f"gives is {self.gives!r}, not 'cannot run' or 'doubt'")
-        _ = self.applies
+        if any(in_list(n)[1] is not None for part in self.applies for n in part.names):
+            raise RuleError("when names an entry of a list, which only a condition can")
         named = self.requires.names
+        if self._in_lists:
+            named += ("i",)
         if unknown := [n for n in _SHOWN.findall(self.message) if n not in named]:
             raise RuleError(
                 f"the message shows {unknown[0]!r}, which the condition does not name"
@@ -237,6 +275,32 @@ class Rule:
             return ()
         return tuple(map(_read, re.split(r"\s+and\s+", self.when)))
 
+    @cached_property
+    def _in_lists(self) -> dict[str, int]:
+        """The entries of lists in the condition, and how far each lies from ``i``."""
+        offsets = ((term, in_list(term)[1]) for term in self.requires.names)
+        return {term: offset for term, offset in offsets if offset is not None}
+
+    def cases(self, values: WithLists) -> Iterator[Values]:
+        """Yield the values that the condition has to be met with.
+
+        There is one case, *values* as they are, or one for each ``i`` where the
+        condition names entries of lists. *values* has the whole list for each entry.
+        """
+        if not self._in_lists:
+            yield values
+            return
+        lists = {term: values[term] for term in self._in_lists}
+        last = min(len(lists[term]) - n for term, n in self._in_lists.items())
+        for i in range(last):
+            entries = {term: lists[term][i + n] for term, n in self._in_lists.items()}
+            yield {**values, **entries, "i": i}
+
     def tell(self, values: Values) -> str:
-        """Return the message with the values of a site in it."""
-        return _SHOWN.sub(lambda m: self.requires.shown(m[1], values), self.message)
+        """Return the message with the values of a case in it."""
+        return _SHOWN.sub(
+            lambda m: (
+                str(values["i"]) if m[1] == "i" else self.requires.shown(m[1], values)
+            ),
+            self.message,
+        )

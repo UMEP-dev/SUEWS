@@ -2145,6 +2145,15 @@ class VerticalLayers(DataModelBase):
         "veg_ext",
     )
     _VL_FACET_LIST_FIELDS: ClassVar[tuple[str, ...]] = ("roofs", "walls")
+    #: The length of each list: a field, and how many entries it has more than that.
+    #: ``veg_ext`` is not here: its default has three entries, whatever ``nlayer`` is.
+    list_lengths: ClassVar[Mapping[str, tuple[str, int]]] = {
+        "height": ("nlayer", 1),
+        "building_frac": ("nlayer", 0),
+        "building_scale": ("nlayer", 0),
+        "veg_frac": ("nlayer", 0),
+        "veg_scale": ("nlayer", 0),
+    }
 
     _vertical_layers_active: bool = PrivateAttr(default=True)
     _spartacus_active: bool = PrivateAttr(default=True)

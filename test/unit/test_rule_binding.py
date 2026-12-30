@@ -143,6 +143,22 @@ def test_the_rules_of_the_package_name_what_the_graph_has():
             f"{PHYSICS}.net_radiation",
             f"{SITE}.land_cover.bldgs.sfr",
         ),
+        "layer_heights_rise": (
+            "vertical_layers.height[i + 1] > vertical_layers.height[i]",
+            "cannot run",
+            f"{SITE}.vertical_layers.height",
+            f"{SITE}.vertical_layers.height",
+            "net_radiation is spartacus",
+            f"{PHYSICS}.net_radiation",
+        ),
+        "layer_not_overfull": (
+            "vertical_layers.building_frac[i] + vertical_layers.veg_frac[i] <= 1.000001",
+            "cannot run",
+            f"{SITE}.vertical_layers.building_frac",
+            f"{SITE}.vertical_layers.veg_frac",
+            "net_radiation is spartacus",
+            f"{PHYSICS}.net_radiation",
+        ),
     }
 
 
@@ -167,7 +183,9 @@ def test_every_example_gives_what_it_states(bound):
                 for place in [address.replace(".*", "[0]")]
             }
             assert all(part.holds(values) for part in bound.rule.applies)
-            assert bound.rule.requires.holds(values) is expected
+            met = [bound.rule.requires.holds(v) for v in bound.rule.cases(values)]
+            assert met
+            assert all(met) is expected
 
 
 @pytest.mark.parametrize(
@@ -183,6 +201,8 @@ def test_every_example_gives_what_it_states(bound):
         ("lumps.veg_type < 3", f"{SITE}.lumps.veg_type"),
         ("canopy_height < z", f"{SITE}@canopy_height"),
         ("land_cover.bldgs.sfr < land_cover.paved.sfr", f"{SITE}.land_cover.bldgs.sfr"),
+        ("vertical_layers.height[i] >= 0", f"{SITE}.vertical_layers.height"),
+        ("vertical_layers.height[i] < z", f"{SITE}.vertical_layers.height"),
     ],
 )
 def test_a_name_is_a_field_or_a_result(condition, address):
@@ -196,7 +216,22 @@ def test_a_name_is_a_field_or_a_result(condition, address):
         ("roughness_length_momentum > 1", "'roughness_length_momentum' is a method"),
         ("snow > 1", "'snow' is a method"),
         ("land_cover.bldgs > 1", "'land_cover.bldgs' is not one number"),
-        ("vertical_layers.height > 1", "'vertical_layers.height' is not one number"),
+        (
+            "vertical_layers.height > 1",
+            "'vertical_layers.height' is not one number; an entry of it is "
+            "vertical_layers.height[i]",
+        ),
+        ("vertical_layers.hight[i] > 1", "there is no list 'vertical_layers.hight'"),
+        ("z[i] > 1", "'z' is no list with a number for each layer"),
+        ("canopy_height[i] > 1", "there is no list 'canopy_height'"),
+        ("vertical_layers.roofs[i] > 1", "'vertical_layers.roofs' is no list with"),
+        # Left out, it has an entry for each layer, whatever its default is.
+        ("vertical_layers.veg_ext[i] > 1", "'vertical_layers.veg_ext' is no list with"),
+        ("z + land_cover.bldgs.sfr > 1", "it compares different units: m and 1"),
+        (
+            "vertical_layers.height[i] > vertical_layers.veg_frac[i]",
+            "it compares different units: m and 1",
+        ),
         ("z > land_cover.bldgs.sfr", "it compares different units: m and 1"),
         (
             "z > land_cover.bldgs.frontal_area",
@@ -282,6 +317,9 @@ def test_an_example_is_placed_as_in_the_file():
         "sites[0].properties.land_cover.bldgs.sfr"
     )
     assert place_in_file("snow") == "model.physics.snow"
+    assert place_in_file("vertical_layers.height") == (
+        "sites[0].properties.vertical_layers.height"
+    )
 
 
 def test_nothing_else_in_the_package_imports_the_rules():

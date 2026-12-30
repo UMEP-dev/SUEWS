@@ -58,6 +58,8 @@ __all__ = [
     "compile_uses",
     "field_kind",
     "field_limits",
+    "is_whole",
+    "list_length",
 ]
 
 _SELECTIONS = {"given": ("given", "fallback"), "continued": ("saved", "fresh")}
@@ -353,6 +355,23 @@ def field_limits(graph: ActivationGraph, pattern: str) -> dict[str, float]:
     }
 
 
+def is_whole(graph: ActivationGraph, pattern: str) -> bool:
+    """Return whether a number field takes whole numbers only."""
+    node = graph.nodes[pattern]
+    arms = _arms(node.owner.model_fields[node.name].annotation)
+    return int in arms and float not in arms
+
+
+def list_length(graph: ActivationGraph, path: str) -> tuple[str, int] | None:
+    """Return where the length of a list comes from: a count and what is added to it.
+
+    None where the data model does not say (``list_lengths`` of the class).
+    """
+    node = graph.nodes[pattern_of(path)]
+    found = getattr(node.owner, "list_lengths", {}).get(node.name)
+    return found and (f"{path.rpartition('.')[0]}.{found[0]}", found[1])
+
+
 class RunValues:
     """The values that the declared uses get in one run.
 
@@ -371,7 +390,9 @@ class RunValues:
         The graph that holds the uses, by default the one of ``SUEWSConfig``.
     strict : bool, default False
         Take as unknown, in conditions too, a number outside the limits of its field
-        and an option that a document has to state and leaves out.
+        and an option that a document has to state and leaves out, and also a list
+        of another length than its class declares (``list_lengths``). A value left out
+        where the run does not need it is ``off``.
 
     Notes
     -----
@@ -478,15 +499,23 @@ class RunValues:
         """Return whether a number may be used, as far as its field has limits."""
         if number is None or not self.strict:
             return True
-        limits = field_limits(self.graph, pattern_of(".".join(segments)))
+        pattern = pattern_of(".".join(segments))
+        if is_whole(self.graph, pattern) and not float(number).is_integer():
+            return False
+        limits = field_limits(self.graph, pattern)
         return all(getattr(operator, key)(number, limits[key]) for key in limits)
 
     @staticmethod
     def _numbers(entries: Any) -> tuple[bool, tuple[float, ...] | None]:
-        """Return a list as ``_field`` does. One entry that is no number spoils it."""
+        """Return a list as ``_field`` does. One entry that is no number spoils it.
+
+        Only the list as a whole can be written with ``value``, not its entries.
+        """
         if not isinstance(entries, (list, tuple)):
             return entries is not None, None
-        numbers = tuple(as_float(entry) for entry in entries)
+        numbers = tuple(
+            None if isinstance(entry, Mapping) else as_float(entry) for entry in entries
+        )
         return True, None if None in numbers else numbers
 
     def _derived(self, segments: tuple[str, ...]) -> float | None:
@@ -500,9 +529,21 @@ class RunValues:
         return held[0]
 
     def _given(self, address: str, segments: tuple[str, ...]) -> Outcome:
-        _, value = self._field(segments)
+        is_given, value = self._field(segments)
+        if self.strict and not is_given:
+            node = self.graph.nodes[pattern_of(address)]
+            needed, open_ = self._holds(node.presence_condition, list(segments))
+            if needed is False:
+                return Outcome("off")
+            return Outcome("blocked", blocked_by=open_ or (address,))
         if value is None:
             return Outcome("blocked", blocked_by=(address,))
+        if self.strict and (length := list_length(self.graph, address)):
+            count = self.outcome(length[0])
+            if count.state != "value":
+                return count
+            if len(value) != count.value + length[1]:
+                return Outcome("blocked", blocked_by=(address,))
         return Outcome("value", value)
 
     def _saved(self, address: str, segments: tuple[str, ...]) -> Outcome:

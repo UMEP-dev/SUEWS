@@ -25,10 +25,13 @@ Z = f"{SITE}.z"
 METHOD = "model.physics.roughness_length_momentum"
 SUBLAYER = "model.physics.roughness_sublayer"
 STOPS = "cannot run"
+LAYERS = f"{SITE}.vertical_layers"
 SPARTACUS = {"model.physics.net_radiation": {"spartacus": {"ldown": "air"}}}
 ONLY_SOME = (
     "These checks look only at some values so far, such as z, land_cover.bldgs.sfr, "
-    "storage_heat, z0m_in, zdm_in. Others may still be missing or wrong."
+    "storage_heat, z0m_in, zdm_in, vertical_layers.height, "
+    "vertical_layers.building_frac, vertical_layers.veg_frac. Others may still be "
+    "missing or wrong."
 )
 
 
@@ -347,6 +350,110 @@ def test_one_part_that_does_not_hold_is_enough():
     assert "model.physics.storage_heat" not in str(report.findings)
 
 
+# --- rules on the layers ---------------------------------------------------------
+
+
+#: The forcing height is one that is usual above layers of 35 m.
+IN_LAYERS = {**SPARTACUS, "model.physics.storage_heat": "ehc", Z: 60.0}
+
+
+def _check_layers(edits: dict[str, Any]) -> Report:
+    """Check the sample with layers in use, and *edits* on those."""
+    return _check(IN_LAYERS | {f"{LAYERS}.{name}": v for name, v in edits.items()})
+
+
+def test_every_layer_that_fails_is_named_with_its_two_heights():
+    report = _check_layers({"height": [0, 24.0, 13.1, 13.1]})
+    assert report.outcome == STOPS
+    said = "Layer {}, counted from 0 at the ground, has no thickness: its top (13.1 m)"
+    assert [
+        (f.rule, f.paths, f.message.partition(" is not")[0]) for f in report.findings
+    ] == [
+        (
+            "layer_heights_rise",
+            (
+                f"{LAYERS}.height[{layer + 1}]",
+                f"{LAYERS}.height[{layer}]",
+                "model.physics.net_radiation",
+            ),
+            said.format(layer),
+        )
+        for layer in (1, 2)
+    ]
+
+
+def test_what_fills_a_layer_is_added_up():
+    # The buildings of the sample take 0.38 and 0.269 of the lower two layers.
+    report = _check_layers({"veg_frac": [0.62, 0.7312, 0]})
+    (found,) = report.findings
+    assert found.message.startswith("Buildings (0.269) and plants (0.7312) take up")
+    assert "the whole of layer 1, counted" in found.message
+    assert found.paths[:2] == (f"{LAYERS}.building_frac[1]", f"{LAYERS}.veg_frac[1]")
+
+
+@pytest.mark.parametrize(
+    ("edits", "path", "said"),
+    [
+        ({"height": [0, 9, 20]}, "height", "a list of 4 numbers (nlayer + 1)"),
+        ({"height": [0, 9, 20, 30, 40]}, "height", "a list of 4 numbers (nlayer + 1)"),
+        ({"nlayer": 4}, "height", "a list of 5 numbers (nlayer + 1)"),
+        ({"veg_frac": [0.02]}, "veg_frac", "a list of 3 numbers (nlayer)"),
+        ({"veg_frac": None}, "veg_frac", "a list of 3 numbers (nlayer)"),
+        ({"height": [0, "x", 20, 30]}, "height", "a list of 4 numbers (nlayer + 1)"),
+        (
+            {"veg_frac": [{"value": 0.02}, 0, 0]},
+            "veg_frac",
+            "a list of 3 numbers (nlayer)",
+        ),
+        ({"nlayer": 2.5}, "nlayer", "a whole number at least 1 and at most 15"),
+        ({"nlayer": 0}, "nlayer", "a whole number at least 1 and at most 15"),
+        (
+            {"nlayer": None, "height": None},
+            "height",
+            "a list of nlayer + 1 numbers",
+        ),
+    ],
+)
+def test_a_list_has_an_entry_for_each_layer(edits, path, said):
+    report = _check_layers(edits)
+    messages = {f.paths: f.message for f in report.findings}
+    assert messages[f"{LAYERS}.{path}",].endswith(f"It has to be {said}.")
+    assert report.outcome == STOPS
+
+
+def test_the_layers_of_another_site_are_named_there():
+    document = sample_with(IN_LAYERS)
+    document["sites"].append(deepcopy(document["sites"][0]))
+    second = document["sites"][1]["properties"]["vertical_layers"]
+    second["height"] = [0, 24.0, 13.1, 35.0]
+    (found,) = check_config(document).findings
+    assert found.paths[:2] == (
+        f"{LAYERS.replace('[0]', '[1]')}.height[2]",
+        f"{LAYERS.replace('[0]', '[1]')}.height[1]",
+    )
+
+
+def test_plants_can_be_left_out_where_there_are_no_trees():
+    edits = IN_LAYERS | {f"{LAYERS}.veg_frac": None}
+    assert _check(edits).outcome == STOPS
+    bare = {f"{COVER}.{name}.sfr": 0.0 for name in ("evetr", "dectr")}
+    edits |= {**bare, f"{COVER}.paved.sfr": 0.45}
+    assert _check(edits).outcome == "no problem found"
+    # The buildings are still looked at.
+    path = f"{LAYERS}.building_frac"
+    for written in (None, [0.38]):
+        report = _check(edits | {path: written})
+        assert [found.paths for found in report.findings] == [(path,)]
+        assert (report.outcome, report.not_checked) == (STOPS, ())
+
+
+def test_without_spartacus_no_layer_is_judged():
+    faults = {f"{LAYERS}.height": [0, 24, 13.1], f"{LAYERS}.veg_frac": [0.9, 0, 0]}
+    for method in ("ehc", "ohm"):
+        report = _check({**faults, "model.physics.storage_heat": method})
+        assert report.outcome == "no problem found"
+
+
 # --- never in order while something was held back --------------------------------
 
 _BEHIND_THE_RULES = (
@@ -379,12 +486,25 @@ _BEHIND_THE_RULES = (
 )
 def test_what_holds_a_rule_back_is_always_a_finding(place, written):
     for method in ("fixed", "macdonald"):
-        report = _check({METHOD: method} | {place: written})
-        reported = {path for f in report.findings if f.rule is None for path in f.paths}
-        needed = {path for held in report.not_checked for path in held.needs}
-        assert needed == reported
-        assert (report.outcome == STOPS) or not needed
-        assert len(set(report.findings)) == len(report.findings)
+        _check_held_back({METHOD: method} | {place: written})
+
+
+@pytest.mark.parametrize("name", ["nlayer", "height", "building_frac", "veg_frac"])
+@pytest.mark.parametrize(
+    "written", [..., None, "wrong", True, -1e9, 2, 9, {}, [], [1], {"value": None}]
+)
+def test_what_holds_a_rule_on_the_layers_back_is_always_a_finding(name, written):
+    _check_held_back(IN_LAYERS | {f"{LAYERS}.{name}": written})
+
+
+def _check_held_back(edits: dict[str, Any]) -> None:
+    """Check that what a rule waits for is reported, and nothing else is."""
+    report = _check(edits)
+    reported = {path for f in report.findings if f.rule is None for path in f.paths}
+    needed = {path for held in report.not_checked for path in held.needs}
+    assert needed == reported
+    assert (report.outcome == STOPS) or not needed
+    assert len(set(report.findings)) == len(report.findings)
 
 
 def test_the_text_says_what_to_correct_and_what_was_not_checked():

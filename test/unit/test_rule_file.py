@@ -57,6 +57,8 @@ def test_every_entry_is_needed(entry):
         ({"message": 3}, "message has to be a text"),
         ({"message": "{lat} is low"}, "shows 'lat', which the condition does not"),
         ({"message": "{z:.1f} is low"}, "a brace in the message"),
+        ({"message": "{i} is low"}, "shows 'i', which the condition does not"),
+        ({"when": "a[i] > 0"}, "when names an entry of a list"),
         ({"gives": "error"}, "gives is 'error', not 'cannot run' or 'doubt'"),
         ({"passes": []}, "passes is empty"),
         ({"fails": {"z": 5}}, "fails has to be a list of examples"),
@@ -183,6 +185,11 @@ def test_a_file_that_is_no_rule_file_is_refused(tmp_path: Path, name, content):
         (" b.d > a ", True),
         ("a == 2", True),
         ("a==b", False),
+        ("a + b <= 7", True),
+        ("a+b.d+c < -24.9", True),
+        ("b >= a + b.d", True),
+        ("b > a + b.d", False),
+        ("a + b.d == b", True),
     ],
 )
 def test_a_condition_is_worked_out(condition, holds):
@@ -197,11 +204,33 @@ def test_a_condition_is_worked_out(condition, holds):
         *("a < b and b < c", "a < b + 1", "a < 2 * b", "a < b / 2", "a - b < 2"),
         *("a < -b", "a < max(b, c)", "a[0] < 2", "a. < 2", "a < 'b'", "a < b;"),
         *("a < 1e999", "a < -1e999", "a < 0x10"),
+        *("a[i+1] < 2", "a[i - 1] < 2", "a[j] < 2", "a[i + 10] < 2", "a[i] b < 2"),
+        *("1 + a < 2", "a + < 2", "+ a < 2", "a[i].b < 2", "a[i + 0] < 2"),
     ],
 )
 def test_any_other_condition_is_refused(condition):
     with pytest.raises(RuleError, match="is not a value, one of < <= > >= ==, and"):
         Comparison.read(condition)
+
+
+def test_a_condition_on_a_list_has_a_case_for_each_entry():
+    changed = {"condition": "a[i + 1] > a[i]", "message": "{i}: {a[i + 1]} {a[i]}"}
+    (rule,) = rules_in(_text(**changed), "x.yml")
+    heights = (0.0, 5.0, 3.0, 3.0)
+    values = {"a[i + 1]": heights, "a[i]": heights, "m": "ohm"}
+    cases = list(rule.cases(values))
+    assert [case["i"] for case in cases] == [0, 1, 2]
+    assert [rule.requires.holds(case) for case in cases] == [True, False, False]
+    assert [rule.tell(case) for case in cases[1:]] == ["1: 3 5", "2: 3 3"]
+    # One entry has no next one, and without a list there is one case.
+    assert not list(rule.cases({"a[i + 1]": (0.0,), "a[i]": (0.0,)}))
+    assert list(Rule(**RULE).cases({"z": 5.0})) == [{"z": 5.0}]
+
+
+def test_the_parts_of_a_sum_still_fail_as_shown():
+    rule = Rule(**{**RULE, "condition": "a + b <= 1", "message": "{a} {b}"})
+    assert rule.tell({"a": 0.33333333, "b": 0.66668}) == "0.3334 0.66668"
+    assert rule.requires.names == ("a", "b")
 
 
 def test_equal_allows_for_rounding_as_the_model_does():
@@ -261,6 +290,8 @@ def test_the_message_shows_the_method_chosen():
         ("a < z", 24.0, 29.215007502500626, "24 29.22"),
         # A number is not rounded where it is short, nor before its decimal point.
         ("z > a", 40.123, 40.1239, "40.123 40.1239"),
+        # Two that are equal are not shown as different.
+        ("z > a", 13.10012345, 13.10012345, "13.1 13.1"),
         ("z > a", 1234567.0, 12345678.9, "1234567 12345679"),
         ("z >= a", 0.0, 1e-300, "0 1e-300"),
         # Where two have to be equal, so many digits that they are seen not to be.

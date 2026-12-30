@@ -18,10 +18,10 @@ from ..core.physics_families import (
     public_model_physics_key,
 )
 from ..core.physics_written import WRITTEN_FORMS, option_name, readable_forms
-from ..core.rule import Choice, RuleError
+from ..core.rule import Choice, RuleError, in_list
 from ..core.rule_file import read_rules
 from .read_conditions import compile_activation_graph, schema_unit
-from .value_uses import field_kind
+from .value_uses import field_kind, list_length
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -39,7 +39,8 @@ _PHYSICS = "model.physics"
 class BoundRule:
     """A rule and the address of each value that it names, list indices still ``*``.
 
-    ``reads`` holds those of the condition, ``applies`` those of ``when``.
+    ``reads`` holds those of the condition, ``applies`` those of ``when``. For an entry
+    of a list, such as ``a[i + 1]``, it is the address of the list.
     """
 
     rule: Rule
@@ -73,8 +74,22 @@ def _chosen(choice: Choice) -> str:
     return path
 
 
-def _address(name: str) -> str:
-    """Return the address of the field or the calculated value called *name*."""
+def _list(name: str) -> str:
+    """Return the address of the list called *name*, whose entries a rule names."""
+    graph = compile_activation_graph()
+    path = f"{OWNER}.{name}"
+    if path not in graph.nodes:
+        raise RuleError(f"there is no list {name!r}")
+    if field_kind(graph, path)[0] != "numbers" or list_length(graph, path) is None:
+        raise RuleError(f"{name!r} is no list with a number for each layer")
+    return path
+
+
+def _address(term: str) -> str:
+    """Return the address of the field or the calculated value that *term* names."""
+    name, offset = in_list(term)
+    if offset is not None:
+        return _list(name)
     graph = compile_activation_graph()
     path = f"{OWNER}.{name}"
     # ``a.b.c`` is a field, or the result ``b.c`` of the block ``a``, and so on.
@@ -93,7 +108,9 @@ def _address(name: str) -> str:
     if _is_option(name):
         raise RuleError(f"{name!r} is a method, which no number is compared with")
     if path in graph.nodes:
-        raise RuleError(f"{name!r} is not one number")
+        is_list = field_kind(graph, path)[0] == "numbers"
+        entry = f"; an entry of it is {name}[i]" if is_list else ""
+        raise RuleError(f"{name!r} is not one number{entry}")
     raise RuleError(f"there is no value {name!r}")
 
 
@@ -118,6 +135,8 @@ def _check_units(reads: Mapping[str, str]) -> None:
 def place_in_file(name: str) -> str:
     """Return where the first site of a file has what an example calls *name*.
 
+    A list is given as a whole.
+
     Raises
     ------
     RuleError
@@ -125,7 +144,10 @@ def place_in_file(name: str) -> str:
     """
     if _is_option(name):
         return f"{_PHYSICS}.{name}"
-    if "@" in _address(name):
+    path = f"{OWNER}.{name}"
+    graph = compile_activation_graph()
+    is_list = path in graph.nodes and field_kind(graph, path)[0] == "numbers"
+    if not is_list and "@" in _address(name):
         raise RuleError(f"an example gives {name!r}, which is calculated")
     return f"{OWNER.replace('.*', '[0]')}.{name}"
 

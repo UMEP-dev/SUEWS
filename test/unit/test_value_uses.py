@@ -24,6 +24,7 @@ import pytest
 from supy.data_model.core.read_when import gt, is_in, never, read_when
 from supy.data_model.core.type import RefValue
 from supy.data_model.core.value_use import Each, ValueUse
+from supy.data_model.validation.normalise import normalise_config
 from supy.data_model.validation.read_conditions import (
     ReadConditionError,
     compile_activation_graph,
@@ -782,6 +783,44 @@ def test_only_strict_values_leave_out_what_a_file_has_to_give_otherwise(
     assert RunValues(config, strict=True).outcome(path) == Outcome(
         "blocked", blocked_by=(path,)
     )
+
+
+def test_strict_values_hold_a_list_to_the_number_of_layers():
+    layers = "sites[0].properties.vertical_layers"
+    height, plants = f"{layers}.height", f"{layers}.veg_frac"
+    edits = {
+        "model.physics.net_radiation": {"spartacus": {"ldown": "air"}},
+        f"{layers}.nlayer": 2,
+        height: [0, 10, 20],
+        plants: [0.02, 0, 0],
+    }
+    config = normalise_config(sample_with(edits)).data
+    assert RunValues(config).outcome(plants).value == (0.02, 0, 0)
+    strict = RunValues(config, strict=True)
+    assert strict.outcome(height).value == (0, 10, 20)
+    assert strict.outcome(plants).blocked_by == (plants,)
+
+
+@pytest.mark.parametrize(
+    ("trees", "found"),
+    [
+        (0.0, Outcome("off")),
+        (0.02, "sites[0].properties.vertical_layers.veg_frac"),
+        (None, "sites[0].properties.land_cover.dectr.sfr"),
+    ],
+)
+def test_a_value_left_out_is_missing_only_where_the_run_needs_it(trees, found):
+    path = "sites[0].properties.vertical_layers.veg_frac"
+    edits = {
+        "model.physics.net_radiation": {"spartacus": {"ldown": "air"}},
+        "sites[0].properties.land_cover.evetr.sfr": 0.0,
+        "sites[0].properties.land_cover.dectr.sfr": trees,
+        path: None,
+    }
+    if isinstance(found, str):
+        found = Outcome("blocked", blocked_by=(found,))
+    config = normalise_config(sample_with(edits)).data
+    assert RunValues(config, strict=True).outcome(path) == found
 
 
 def test_what_is_written_at_a_place_can_be_asked_for():

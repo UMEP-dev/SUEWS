@@ -38,6 +38,7 @@ SITE = "sites[0].properties"
 BUILDINGS = f"{SITE}.land_cover.bldgs"
 ARCHETYPE = f"{SITE}.building_archetype"
 LAYERS = {"model.physics.net_radiation": {"spartacus": {"ldown": "air"}}}
+IN_LAYERS = {**LAYERS, "model.physics.storage_heat": "ehc", "sites[0].properties.z": 60}
 SUBLAYER = "model.physics.roughness_sublayer"
 ROUGHNESS = "model.physics.roughness_length_momentum"
 ROUGH = "sites[0] forcing_height_above_given_roughness"
@@ -180,6 +181,31 @@ def test_every_rule_stands_beside_a_rule_of_the_present_check():
             {**LAYERS, f"{SITE}.vertical_layers.height": [0, "x", 20, 30]},
             set(),
             id="both-stop-inside-the-list",
+        ),
+        pytest.param(
+            {**IN_LAYERS, f"{SITE}.vertical_layers.height": [0, 24, 13.1, 35]},
+            set(),
+            id="both-stop-at-a-layer-without-thickness",
+        ),
+        pytest.param(
+            {**IN_LAYERS, f"{SITE}.vertical_layers.veg_frac": [0.7, 0, 0]},
+            set(),
+            id="both-stop-at-a-layer-too-full",
+        ),
+        pytest.param(
+            {**IN_LAYERS, f"{SITE}.vertical_layers.height": [0, 13.1, 24]},
+            set(),
+            id="both-stop-at-a-list-too-short",
+        ),
+        pytest.param(
+            {**IN_LAYERS, f"{SITE}.vertical_layers.height": [0, 24, 13.1, 35, 50]},
+            set(),
+            id="both-stop-at-a-list-too-long",
+        ),
+        pytest.param(
+            {**IN_LAYERS, f"{SITE}.vertical_layers.nlayer": 0},
+            set(),
+            id="both-stop-at-the-number-of-layers",
         ),
         pytest.param({f"{BUILDINGS}.sfr": 0.48}, set(), id="both-stop-at-the-sum"),
         pytest.param({f"{BUILDINGS}.sfr": 0.3800005}, set(), id="both-allow-rounding"),

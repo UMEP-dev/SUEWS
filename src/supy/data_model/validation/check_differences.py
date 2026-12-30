@@ -49,6 +49,11 @@ STANDS_BESIDE: Mapping[str, tuple[str, str]] = {
         "option_dependencies",
         "not supported with SPARTACUS",
     ),
+    "layer_heights_rise": (
+        "spartacus_geometry",
+        r"height\[\d+\] \(\S+\) must be above",
+    ),
+    "layer_not_overfull": ("spartacus_geometry", r"veg_frac\[\d+\] \(\S+\) exceeds 1"),
 }
 
 _SAYS = {"ERROR": "cannot run", "WARNING": "doubt"}

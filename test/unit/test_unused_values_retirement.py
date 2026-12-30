@@ -19,6 +19,7 @@ import yaml
 
 from supy.data_model import SUEWSConfig
 from supy.data_model.configuration import CURRENT_SCHEMA_VERSION, SchemaMigrator
+from supy.util.converter.table.table_writer import FREED_POSITIONS
 
 pytestmark = [
     pytest.mark.unit,
@@ -166,6 +167,11 @@ def test_a_current_file_with_a_removed_field_is_refused(path) -> None:
     node[last] = REMOVED[path]
     with pytest.raises(ValueError, match=last):
         SUEWSConfig.from_dict(data)
+
+
+def test_the_writer_of_old_tables_leaves_exactly_the_freed_positions() -> None:
+    """A fixed value of the state table must not replace the cell of an old table."""
+    assert FREED_POSITIONS == set(FREED_COLUMNS)
 
 
 def test_the_state_table_keeps_its_layout_and_ignores_the_freed_positions() -> None:

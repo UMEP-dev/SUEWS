@@ -642,13 +642,7 @@ def test_the_inventory_is_the_harvest_proposal_with_named_settlements():
             # The raw reader introduced in #2449 accepted these two spellings;
             # neither was a schema field or a converter/bridge alias.
             ok = _key(row) in {
-                (
-                    "ModelPhysics",
-                    "2026.6.dev24",
-                    "reader",
-                    old,
-                    "roughness_length_momentum",
-                )
+                ("ModelPhysics", "2026.6.dev24", "reader", old, "roughness_length_momentum")
                 for old in ("roughlen_mom_method", "roughness_length_mom")
             }
         elif source.startswith('SCHEMA_VERSIONS["2026.5.dev3"]'):
@@ -1277,6 +1271,4 @@ def test_reader_only_spellings_do_not_change_schema_or_bridge_views(spelling):
     assert spelling not in fn.renames_for("ModelPhysics")
     assert spelling not in fn.unguarded_renames("ModelPhysics")
     assert spelling not in fn.bridge_renames("ModelPhysics")
-    assert all(
-        event.kind != "reader" for event in fn.step("2026.6.dev23", "2026.6.dev24")
-    )
+    assert all(event.kind != "reader" for event in fn.step("2026.6.dev23", "2026.6.dev24"))

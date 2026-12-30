@@ -445,6 +445,8 @@ def _draw_surface(
             _value(lai_min),
             _value(lai_max),
         )
+        # The draw of the removed ``lai_type`` stays, so that a seed keeps its case.
+        rng.choice([0, 1])
         state["lai_id"] = _value(round(rng.uniform(lai_min, lai_max), 2))
         surface["max_conductance"] = _value(round(rng.uniform(3, 40), 1))
 

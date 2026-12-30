@@ -41,7 +41,7 @@ from supy.util.converter.table.table import (
     clean_legacy_table,
     convert_table,
 )
-from supy.util.converter.table.table_writer import df_state_to_tables
+from supy.util.converter.table.table_writer import FREED_POSITIONS, df_state_to_tables
 
 # Nature axis (gh#1300): exercises the converter / pandas / pydantic surface,
 # not compiled physics.
@@ -691,9 +691,13 @@ def _sample_df_state():
 
 
 def _df_state_diff_vars(df, df2):
-    """Variables whose values differ between two df_state frames (first grid)."""
+    """Variables whose values differ between two df_state frames (first grid).
+
+    The freed positions are left out: a configuration has a fixed value there, and
+    a table what its cell says. The other positions of the variable count.
+    """
     grid = df.index[0]
-    common = [c for c in df.columns if c in df2.columns]
+    common = [c for c in df.columns if c in df2.columns and c not in FREED_POSITIONS]
     return {
         c[0]
         for c in common

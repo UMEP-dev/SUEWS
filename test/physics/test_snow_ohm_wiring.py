@@ -8,9 +8,10 @@ Fortran C-API, and ``SUEWS_cal_Qs`` into ``OHM``:
    ``winter_wet`` snow coefficients drive ``snowState%delta_qi``,
    ``("SUEWS", "QMFreeze")``, and ``("SUEWS", "QH")`` quantitatively while
    closing ``QN + QF + QMRain = QH + QE + QS + QM + QMFreeze``.
-2. Changing only ``summer_dry``, ``summer_wet``, or ``winter_dry`` leaves ``deltaQi`` and ``QMFreeze`` unchanged because
-   ``suews_phys_ohm.f95`` evaluates snow storage heat unconditionally from
-   the ``winter_wet`` regime ``OHM_coef(nsurf + 1, 3, 1:3)``.
+2. Changing only ``summer_dry``, ``summer_wet``, or ``winter_dry`` leaves
+   ``deltaQi`` and ``QMFreeze`` unchanged because ``suews_phys_ohm.f95``
+   evaluates snow storage heat unconditionally from the ``winter_wet`` regime
+   ``OHM_coef(nsurf + 1, 3, 1:3)``.
 3. Under ``snow_use = 0``, perturbing all 12 snow OHM coefficients leaves every
    output column bit-for-bit identical.
 4. Standalone ``suews-engine`` matches ``SUEWSSimulation`` on snow OHM fluxes

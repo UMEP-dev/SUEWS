@@ -3533,8 +3533,9 @@ def _advise_lai_daily_increment_phenology(cfg: dict) -> dict:
                 "left unchanged and gdd_base and sdd_base are written as 0, which "
                 "means no threshold; existing lai_power coefficients (and any non-zero "
                 "initial sdd_id) need retuning for the daily-increment "
-                "formulation, and legacy gdd_full/sdd_full/lai_type fields "
-                "are now ignored (set gdd_base/sdd_base for onset thresholds)."
+                "formulation, and the model ignores the legacy fields "
+                "gdd_full, sdd_full and lai_type (set gdd_base/sdd_base for "
+                "onset thresholds)."
             )
 
     return cfg

@@ -423,8 +423,9 @@ def test_dev24_file_with_old_spellings_loads_as_current_sample():
         old, renamed = _with_loader_era_spellings(current, pick)
         old["schema_version"] = "2026.6.dev24"
 
-        # > 300 before the 21 AnOHM land-cover fields were retired (gh#2907).
-        assert len(renamed) > 280
+        # > 300 before the 21 AnOHM land-cover fields were retired (gh#2907),
+        # > 280 before the fields that no calculation used (gh#3556).
+        assert len(renamed) > 270
         assert any("vertical_layers.roofs[0].soil_store_capacity<-" in r for r in renamed)
         assert _dump(SUEWSConfig.from_dict(old)) == expected, pick
 

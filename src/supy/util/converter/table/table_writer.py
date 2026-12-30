@@ -60,6 +60,20 @@ _CODE2FILE = json.loads(
 # stores surface area in m^2 from a hectare-scaled table column.
 _TRANSFORMS = {"surfacearea": lambda v: v / 10000.0}
 
+#: Positions of ``df_state`` for which the configuration has no field, because the
+#: model does not use the value (gh#3556). They hold a fixed value that says
+#: nothing about the site, so the table cell keeps what the template has.
+#: ``StorageMin`` is still written, from the row of ``store_cap``.
+FREED_POSITIONS = frozenset({
+    *(("ohm_threshwd", f"({index},)") for index in (0, 1, 6, 7)),
+    ("ohm_threshsw", "(7,)"),
+    ("snowpacklimit", "(6,)"),
+    ("irrfracwater", "0"),
+    ("storedrainprm", "(1, 6)"),
+    *(("storedrainprm", f"(0, {index})") for index in range(7)),
+    *(("laitype", f"({index},)") for index in range(3)),
+})
+
 
 def _grid_transforms(df_state: pd.DataFrame, grid) -> dict:
     """Inverse unit conversions for ``grid``, including those that use its timestep."""
@@ -197,9 +211,9 @@ class _TableStore:
 
 
 def _df_get(df_state: pd.DataFrame, grid, var: str, index: str):
-    """Value of ``df_state[grid, (var, index)]`` or None if absent."""
+    """Value of ``df_state[grid, (var, index)]``, None if absent or not used."""
     key = (var, index)
-    if key not in df_state.columns:
+    if key in FREED_POSITIONS or key not in df_state.columns:
         return None
     return df_state.loc[grid, key]
 

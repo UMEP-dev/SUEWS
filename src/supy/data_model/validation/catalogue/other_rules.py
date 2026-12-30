@@ -38,11 +38,13 @@ from ..pipeline.patches import (
 )
 from ..read_conditions import absent_field_code, compile_activation_graph
 from ..required_fields import (
+    ALBEDO_REQUIRED,
     BUILDING_REQUIRED,
     BUILDING_REQUIRED_PROVIDED_FAI,
     DECIDUOUS_REQUIRED,
     DECIDUOUS_REQUIRED_PROVIDED_FAI,
     DYOHM_BUILDING_METHODS,
+    EMISSIVITY_REQUIRED,
     EVERGREEN_REQUIRED,
     EVERGREEN_REQUIRED_PROVIDED_FAI,
     LAI_CALCULATED_ONLY_REQUIRED,
@@ -52,6 +54,8 @@ from ..required_fields import (
     OHM_COEF_TERMS,
     SOIL_REQUIRED,
     WATER_DISTRIBUTION_REQUIRED,
+    VEGETATION_REQUIRED,
+    WATER_REQUIRED,
 )
 from ..rules.advisory import (
     check_irrigation_season_advisory,
@@ -61,7 +65,6 @@ from ..rules.advisory import (
 )
 from ..rules.facet_water_kernels import layers_carry_building_water
 from ..rules.hard_invariants import (
-    LAND_COVER_SUM_AUTO_FIX_TOL,
     OutputSiteClock,
     check_dls_doy_pair,
     check_irrigation_doy_pair,
@@ -105,8 +108,8 @@ from .rules_core import (
 )
 from pydantic import TypeAdapter, ValidationError
 
-# Alias retained for callers importing SFR_FRACTION_TOL from validation.catalogue.
-SFR_FRACTION_TOL = LAND_COVER_SUM_AUTO_FIX_TOL
+# How far the lowest SPARTACUS layer may differ from the surface fractions.
+SFR_FRACTION_TOL = 1e-4
 
 
 _OHM_SURFACE_FIELDS: frozenset[str] = frozenset({
@@ -136,16 +139,18 @@ _BIOGENIC_SURFACE_TYPES: frozenset[str] = frozenset({"dectr", "evetr", "grass"})
 #: ``surface_inputs_present``, ``ohm_coefficients_present``,
 #: ``storage_capacity_present``, ``biogenic_co2_inputs_present``,
 #: ``irrigation_engine_inputs_present`` and ``active_scheme_nulls``. Such a null
-#: is no finding of ``land_cover``, nor is one of ``store_min``, which loading
-#: and the structure check name. A block ``lai_power`` that is null itself stays
-#: with ``land_cover``.
+#: is no finding of ``land_cover``. A block ``lai_power`` that is null itself
+#: stays with ``land_cover``.
 _ABSENCE_JUDGED_ELSEWHERE: frozenset[str] = frozenset({
     *_OHM_SURFACE_FIELDS,
     *(f"ohm_coef.{season}" for season in OHM_COEF_SEASONS),
     *(f"ohm_coef.{s}.{term}" for s in OHM_COEF_SEASONS for term in OHM_COEF_TERMS),
     *_BIOGENIC_CO2_LEAF_FIELDS,
     *spellings_of("SurfaceProperties", "irrigation_fraction"),
+    *ALBEDO_REQUIRED,
+    *EMISSIVITY_REQUIRED,
     *SOIL_REQUIRED,
+    *VEGETATION_REQUIRED,
     *BUILDING_REQUIRED,
     *BUILDING_REQUIRED_PROVIDED_FAI,
     *EVERGREEN_REQUIRED,
@@ -155,7 +160,7 @@ _ABSENCE_JUDGED_ELSEWHERE: frozenset[str] = frozenset({
     "lai",
     *(f"lai.{field}" for field in (*LAI_REQUIRED, *LAI_CALCULATED_ONLY_REQUIRED)),
     *(f"lai.lai_power.{field}" for field in LAI_POWER_REQUIRED),
-    *(f"storage_drain_params.{f}" for f in ("store_cap", "store_max", "store_min")),
+    *(f"storage_drain_params.{f}" for f in ("store_cap", "store_max")),
 })
 
 
@@ -337,10 +342,10 @@ def scan_surface(surface_props, surface_type, *, physics=None, soil_included=Tru
             if key in skip or key in ("sfr", "ref"):
                 continue
             if (
-                prefix in {"", "lai"}
+                not prefix
                 and classify_entry(value).state == "null"
                 and (
-                    key in {"soil_density", "gdd_full", "sdd_full"}
+                    key == "soil_density"
                     or (
                         surface_type == "water"
                         and key
@@ -349,7 +354,6 @@ def scan_surface(surface_props, surface_type, *, physics=None, soil_included=Tru
                             "soil_store_capacity",
                             "saturated_hydraulic_conductivity",
                             "soil_field_capacity",
-                            "snowpack_limit",
                         }
                     )
                 )
@@ -383,8 +387,9 @@ def scan_surface(surface_props, surface_type, *, physics=None, soil_included=Tru
                 )
             if missing:
                 elsewhere = path in _ABSENCE_JUDGED_ELSEWHERE or (
-                    # The run reads no drainage value of water.
-                    surface_type == "water" and path.startswith("storage_drain_params")
+                    # Water does not drain, so it may lack the whole block.
+                    surface_type == "water"
+                    and (path in WATER_REQUIRED or path == "storage_drain_params")
                 )
                 bucket = (
                     deferred
@@ -467,7 +472,7 @@ def _specialist_errors(context, view):
             # Not judged for water: null passes, and only an empty text, which
             # the type check refuses as well, is reported as missing.
             "land_cover.water.{saturated_hydraulic_conductivity,soil_depth,"
-            "snowpack_limit,soil_store_capacity}",
+            "soil_store_capacity}",
             "soil_observation",
         ),
     ),
@@ -479,18 +484,19 @@ def _specialist_errors(context, view):
         "land_cover.<vegetated>.lai",
         "land_cover.<vegetated>.lai.lai_power",
         "land_cover.<surface>.ohm_coef.{summer_dry,summer_wet,winter_dry,winter_wet}",
-        "land_cover.<surface>.storage_drain_params.{drain_coef_1,drain_coef_2}",
-        "land_cover.water.storage_drain_params.drain_eq",
-        "land_cover.<surface>.storage_drain_params.{store_cap,store_max,store_min}",
+        "land_cover.<land>.storage_drain_params.{drain_coef_1,drain_coef_2}",
+        "land_cover.<surface>.storage_drain_params.{store_cap,store_max}",
         "land_cover.<surface>.thermal_layers.{dz,k,rho_cp}",
-        "land_cover.<surface>.{emis,irrigation_fraction,ohm_threshold_summer_winter,"
-        "ohm_threshold_wet_dry,sfr,state_limit,wet_threshold}",
+        "land_cover.<surface>.{emis,ohm_threshold_summer_winter,sfr,state_limit,"
+        "wet_threshold}",
+        "land_cover.<land>.irrigation_fraction",
+        "land_cover.{<vegetated>,bsoil}.ohm_threshold_wet_dry",
         "land_cover.<land>.{saturated_hydraulic_conductivity,soil_depth,"
         "soil_store_capacity}",
         "land_cover.<vegetated>.lai.lai_power.{growth_gdd,growth_lai,senescence_lai,"
         "senescence_sdd}",
         "land_cover.<vegetated>.lai.{base_temperature,base_temperature_senescence,"
-        "gdd_base,gdd_full,lai_max,lai_min,lai_type,sdd_base,sdd_full}",
+        "gdd_base,lai_max,lai_min,sdd_base}",
         "land_cover.<vegetated>.{alb_max,alb_min,alpha_bio_co2,alpha_enh_bioco2,"
         "beta_bio_co2,beta_enh_bioco2,ie_a,ie_m,max_conductance,min_res_bioco2,resp_a,"
         "resp_b,theta_bio_co2}",
@@ -566,13 +572,14 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
 
     Notes
     -----
-    - Fractions are read as the model builds them: an omitted surface, an
-      empty ``{}`` surface or a surface without ``sfr`` contributes the
-      model default 1/7, while an explicit ``null`` surface or ``sfr: null``
-      contributes nothing.
-    - A fraction sum within 1e-6 of 1.0 passes; a deviation up to 1e-4 is
-      a non-blocking warning that ``--science-fixes apply`` can normalise;
-      a larger deviation, or all fractions zero or missing, is an error.
+    - A fraction that is left out or null is asked for by
+      ``surface_inputs_present``. Until it is given, the sum of the others is
+      an error only above 1.0.
+    - The fractions must sum to 1.0. Only a difference that computer rounding
+      can cause (up to 1e-6) is accepted. When the difference is no more than
+      1e-4, the error gives the corrected value for one surface, and
+      ``--science-fixes apply`` writes it. All fractions zero is also an
+      error.
     - A null or empty parameter of a surface with ``sfr > 0`` is an error,
       unless no scheme reads it or another rule judges it.
     - When a surface has ``sfr == 0`` and carries parameters beyond ``sfr``,
@@ -604,9 +611,8 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
       10 mm, unless it comes from a saved state.
     - With SPARTACUS on, the building and the tree cover are compared with the
       lowest entry of ``building_frac`` and ``veg_frac`` in
-      ``vertical_layers``; a difference is a non-blocking warning. A
-      ``veg_frac`` that is left out is compared with the tree cover at its
-      default of zeros, as if it were written out (#3081).
+      ``vertical_layers``; a difference is a non-blocking warning. A list that
+      is left out is not compared.
     """
     view = getattr(context, "view", None) or TypedConfigView.from_mapping(
         context.yaml_data
@@ -678,7 +684,7 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                     )
                 )
                 continue
-            if raw_sfr.state == "null":
+            if raw_sfr.state in {"missing", "null"}:
                 complete = False
                 continue
             num_sfr = raw_sfr.or_none()
@@ -712,59 +718,49 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
 
         if not has_invalid_sfr:
             sum_check = check_land_cover_fraction_sum(dict(surface_types))
-            if sum_check.band == "auto_fix" and sum_check.violation is not None:
+            # What the sum lacks may be the fraction that is not given.
+            judged = len(surface_types) == len(fractions) or sum_check.total > 1.0
+            if judged and sum_check.violation is not None:
                 effective_fixes = str(
                     getattr(context, "effective_fixes", "suggest") or "suggest"
                 ).lower()
-                if effective_fixes == "apply":
-                    results.append(
-                        ValidationResult(
-                            status="INFO",
-                            category="LAND_COVER",
-                            parameter=sum_check.violation.parameter,
-                            path=sum_check.violation.path,
-                            site_index=site_idx,
-                            site_gridid=site_gridid,
-                            message=(
-                                f"Surface fractions sum to {sum_check.total:.6f}; "
-                                f"small drift within "
-                                f"{LAND_COVER_SUM_AUTO_FIX_TOL:.1e} will be "
-                                f"auto-normalised on {sum_check.max_surface}.sfr"
-                            ),
-                            code=sum_check.violation.code,
-                            verdict="auto_fix",
-                        )
-                    )
+                violation = sum_check.violation
+                drift_patch = land_cover_drift_patch(site_idx, fractions, sum_check)
+                if drift_patch is None:
+                    outcome = {
+                        "status": sum_check.severity,
+                        "message": violation.message,
+                        "suggested_value": violation.suggested_value,
+                    }
+                elif effective_fixes == "apply":
+                    # The planner makes the correction if nothing else is wrong.
+                    outcome = {
+                        "status": "INFO",
+                        "message": (
+                            f"Surface fractions sum to {sum_check.total:.9g}, "
+                            f"should equal 1.0. {violation.parameter} becomes "
+                            f"{drift_patch.new_value:.9g} once no other error "
+                            "stops the corrections."
+                        ),
+                        "verdict": "auto_fix",
+                    }
                 else:
-                    drift_patch = land_cover_drift_patch(site_idx, fractions, sum_check)
-                    results.append(
-                        ValidationResult(
-                            status=sum_check.severity,
-                            category=sum_check.violation.category,
-                            parameter=sum_check.violation.parameter,
-                            path=sum_check.violation.path,
-                            site_index=site_idx,
-                            site_gridid=site_gridid,
-                            message=sum_check.violation.message,
-                            suggested_value=sum_check.violation.suggested_value,
-                            code=sum_check.violation.code,
-                            verdict="auto_fix",
-                            source=LAND_COVER_SOURCE,
-                            patches=(drift_patch,) if drift_patch else (),
-                        )
-                    )
-            elif sum_check.band == "error" and sum_check.violation is not None:
+                    outcome = {
+                        "status": sum_check.severity,
+                        "message": violation.message,
+                        "suggested_value": violation.suggested_value,
+                        "source": LAND_COVER_SOURCE,
+                        "patches": (drift_patch,),
+                    }
                 results.append(
                     ValidationResult(
-                        status=sum_check.severity,
-                        category=sum_check.violation.category,
-                        parameter=sum_check.violation.parameter,
-                        path=sum_check.violation.path,
+                        category=violation.category,
+                        parameter=violation.parameter,
+                        path=violation.path,
                         site_index=site_idx,
                         site_gridid=site_gridid,
-                        message=sum_check.violation.message,
-                        suggested_value=sum_check.violation.suggested_value,
-                        code=sum_check.violation.code,
+                        code=violation.code,
+                        **outcome,
                     )
                 )
 
@@ -775,7 +771,6 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                     site,
                     sfr_tol=SFR_FRACTION_TOL,
                     spartacus_active=spartacus_enabled,
-                    user_set_paths=getattr(context, "user_set_paths", None),
                 )
             )
 

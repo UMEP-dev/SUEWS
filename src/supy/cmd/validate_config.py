@@ -26,6 +26,8 @@ except ImportError:
     ErrorCode = None
     ValidationError = None
 
+from ..util._forcing import LEGACY_SOIL_MESSAGE, SOIL_CONVERT_HINT
+
 # Canonical SUEWS CLI JSON envelope (gh#1360 / gh#1368).
 from .json_envelope import Envelope, _now_iso, silent_supy_logger
 from .validate_render import render
@@ -192,16 +194,108 @@ def _entry_line(error: dict | str) -> str:
     return f"{code} {line}" if code else line
 
 
+def _conversion_instruction(error: dict) -> tuple[str, str] | None:
+    """Return the command key and its complete advice from a known producer."""
+    rule = error.get("rule_id")
+    code = error.get("issue_code")
+    message = error.get("message", "")
+    if (
+        rule == "soil_observation_consistency"
+        and "suews convert --layer-depth" in message
+    ):
+        # The site, surface and target depth make each instruction distinct.
+        line = _entry_line(error)
+        return line, line
+    if (rule, code) == ("invalid_field_value", "scheme.unknown_name"):
+        _, _, remedy = message.rpartition(", or ")
+        if remedy.startswith("run `suews convert") and remedy.endswith(
+            "rewrite every code."
+        ):
+            return "numeric", remedy
+    if (
+        rule == "forcing_data"
+        and message.startswith("In '")
+        and message.endswith(LEGACY_SOIL_MESSAGE)
+    ):
+        message = SOIL_CONVERT_HINT
+    elif "pydantic_model" in {rule, *error.get("also_reported_by", ())}:
+        # The model's Try line survives a merge with a structure finding.
+        _, _, tail = message.rpartition("\n  Try: ")
+        message = tail.partition("\n")[0]
+        if message.startswith("suews-convert "):
+            return "suews-convert", f"Try: {message}"
+    elif (rule, code) != ("schema_completeness", "field.legacy_name"):
+        return None
+
+    if SOIL_CONVERT_HINT in message:
+        condition = "For legacy xsmd forcing,"
+        start = condition if condition in message else SOIL_CONVERT_HINT
+        return SOIL_CONVERT_HINT, message[message.index(start) :]
+    return None
+
+
 def _validation_issues_text(errors: list[dict | str]) -> Text:
     """Render issue paths and reasons literally, retaining the summary limit."""
-    lines = [_entry_line(error) for error in errors[:3]]
-    if len(errors) > 3:
+    limit = 3
+    lines = [_entry_line(error) for error in errors[:limit]]
+    if len(errors) > limit:
         lines.append(
-            f"... and {len(errors) - 3} more (--format json lists every finding)"
+            f"... and {len(errors) - limit} more (--format json lists every finding)"
+        )
+        visible = {}
+        hidden = {}
+        for index, error in enumerate(errors):
+            if not isinstance(error, dict):
+                continue
+            instruction = _conversion_instruction(error)
+            if instruction is None:
+                continue
+            command, advice = instruction
+            hints = visible if index < limit else hidden
+            # Conditions and the -f note extend the same command in place.
+            hints[command] = max(hints.get(command, ""), advice, key=len)
+        lines.extend(
+            advice
+            for command, advice in hidden.items()
+            if len(advice) > len(visible.get(command, ""))
         )
     # Field paths and validator messages can contain brackets. They are data,
     # not Rich markup (for example RefValue[int] or [type=int_parsing]).
     return _console_text("\n".join(lines))
+
+
+def _rules_decide() -> bool:
+    """Return whether the environment lets the rules kept as data decide."""
+    from ..data_model.validation.deciding_rules import (  # ruff: ignore[import-outside-top-level]
+        rules_decide,
+    )
+
+    try:
+        return rules_decide()
+    except ValueError as exc:
+        raise click.UsageError(str(exc)) from exc
+
+
+def _list_rule_check_differences(
+    file: str, findings: list[dict], evaluations: list[dict], *, to_stderr: bool
+) -> None:
+    """List where ``rule_check`` and the report already presented differ on *file*.
+
+    *findings* and *evaluations* are the report's. Whatever goes wrong in the other
+    check is one line of the list: the exit code stays that of the report.
+    """
+    try:
+        with silent_supy_logger(), redirect_stdout(io.StringIO()):
+            from ..data_model.validation.check_differences import (  # ruff: ignore[import-outside-top-level]
+                list_differences,
+            )
+
+            lines = list_differences(file, findings, evaluations)
+    except Exception as exc:  # noqa: BLE001 - the present report has to stand
+        failed = f"the rule check failed: {type(exc).__name__}: {exc}"
+        lines = [" ".join(failed.split())]
+    for line in (f"Differences of the rule check on {file}:", *lines):
+        click.echo(_console_text(line).plain, err=to_stderr)
 
 
 def _emit_validation_envelope(
@@ -313,6 +407,15 @@ def _emit_validation_envelope(
         "error; the rest of that group still runs"
     ),
 )
+@click.option(
+    "--list-rule-check-differences",
+    is_flag=True,
+    hidden=True,
+    help=(
+        "For developers, with --dry-run: after the report, list where the rules of "
+        "rule_check say something else about each file (on stderr with --format json)"
+    ),
+)
 @click.pass_context
 def cli(
     ctx,
@@ -324,6 +427,7 @@ def cli(
     science_fixes,
     accept,
     continue_on_error,
+    list_rule_check_differences,
 ):
     """SUEWS Configuration Validator.
 
@@ -334,6 +438,23 @@ def cli(
     if accept and science_fixes != "suggest":
         raise click.UsageError(
             f"--accept cannot be combined with --science-fixes {science_fixes}."
+        )
+    if list_rule_check_differences and (
+        not dry_run or accept or science_fixes == "apply"
+    ):
+        raise click.UsageError(
+            "--list-rule-check-differences needs --dry-run, and cannot be combined "
+            "with --accept or --science-fixes apply."
+        )
+    if _rules_decide():
+        if list_rule_check_differences:
+            raise click.UsageError(
+                "--list-rule-check-differences compares with the checks that decide by "
+                "default, so it cannot be used with SUEWS_VALIDATOR=graph."
+            )
+        click.echo(
+            "SUEWS_VALIDATOR=graph: the rules kept as data decide where there is one.",
+            err=True,
         )
     # Dry-run handler: the full run's entry and checks, without publishing
     # (gh#2680).
@@ -392,6 +513,14 @@ def cli(
             console.print(
                 f"\n[bold]Summary:[/bold] {sum(1 for record in records if record['valid'])}/{len(records)} files valid (readiness: {overall_verdict})"
             )
+        if list_rule_check_differences:
+            for record in (r["record"] for r in results):
+                _list_rule_check_differences(
+                    record["file"],
+                    record["findings"],
+                    record["rule_evaluations"],
+                    to_stderr=out_format == "json",
+                )
         ctx.exit(0 if all_valid else 1)
 
     # Non-dry-run: execute pipeline with file writes

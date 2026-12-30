@@ -105,11 +105,8 @@ def test_all_core_models_inherit_data_model_base():
 
 # (path inside sites[0], field_name, documented_default)
 _NON_OPTIONAL_CASES = [
-    (("properties", "land_cover", "paved"), "emis", 0.95),
-    (("properties", "land_cover", "paved"), "alb", 0.1),
     (("properties", "land_cover", "paved"), "wet_threshold", 0.5),
     (("properties", "land_cover", "paved"), "state_limit", 10.0),
-    (("properties", "land_cover", "grass"), "max_conductance", 0.5),
     (("properties", "land_cover", "water"), "flowchange", 0.0),
     (("initial_states", "grass"), "sdd_id", 0.0),
     (("initial_states",), "snowalb", 0.5),
@@ -196,7 +193,7 @@ def test_updated_yaml_omits_defaulted_non_optional_fields_and_empty_blocks(
     # ARRANGE: remove core defaulted fields and entire LUMPS block (all defaulted)
     sparse = copy.deepcopy(sample_dict)
     paved = sparse["sites"][0]["properties"]["land_cover"]["paved"]
-    for key in ("emis", "alb", "wet_threshold", "state_limit"):
+    for key in ("wet_threshold", "state_limit"):
         del paved[key]
     del sparse["sites"][0]["properties"]["lumps"]
 
@@ -211,15 +208,12 @@ def test_updated_yaml_omits_defaulted_non_optional_fields_and_empty_blocks(
 
     # ASSERT: omitted defaulted fields were NOT overwritten with null placeholders
     updated_paved = updated_data["sites"][0]["properties"]["land_cover"]["paved"]
-    for key in ("emis", "alb", "wet_threshold", "state_limit"):
+    for key in ("wet_threshold", "state_limit"):
         assert key not in updated_paved
     assert "lumps" not in updated_data["sites"][0]["properties"]
-    assert _unwrap(reloaded.sites[0].properties.land_cover.paved.emis) == pytest.approx(
-        0.95
-    )
-    assert _unwrap(reloaded.sites[0].properties.land_cover.paved.alb) == pytest.approx(
-        0.1
-    )
+    reloaded_paved = reloaded.sites[0].properties.land_cover.paved
+    assert _unwrap(reloaded_paved.wet_threshold) == pytest.approx(0.5)
+    assert _unwrap(reloaded_paved.state_limit) == pytest.approx(10.0)
 
 
 def test_create_clean_missing_param_annotation_skips_all_null_rejected_block():
@@ -243,17 +237,17 @@ def test_from_yaml_and_direct_model_reject_null_ref_value(sample_dict, tmp_path)
     """Both YAML loading and direct model instantiation reject ``{value: null}``."""
     # ARRANGE
     data = copy.deepcopy(sample_dict)
-    data["sites"][0]["properties"]["land_cover"]["paved"]["emis"] = {"value": None}
-    bad_yaml = tmp_path / "bad_emis.yml"
+    data["sites"][0]["properties"]["land_cover"]["paved"]["wet_threshold"] = {"value": None}
+    bad_yaml = tmp_path / "bad_wet_threshold.yml"
     bad_yaml.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
 
     # ACT / ASSERT
-    with pytest.raises(ValueError, match="emis"):
+    with pytest.raises(ValueError, match="wet_threshold"):
         SUEWSConfig.from_yaml(str(bad_yaml))
-    with pytest.raises(ValueError, match="emis"):
-        PavedProperties(emis=RefValue(None))
-    with pytest.raises(ValueError, match="emis"):
-        PavedProperties(emis={"value": None})
+    with pytest.raises(ValueError, match="wet_threshold"):
+        PavedProperties(wet_threshold=RefValue(None))
+    with pytest.raises(ValueError, match="wet_threshold"):
+        PavedProperties(wet_threshold={"value": None})
 
 
 def test_create_clean_missing_param_annotation_keeps_critical_physics_block():
@@ -276,29 +270,29 @@ def test_mutable_live_model_rejects_in_place_null_on_non_optional_ref(sample_dic
     # ARRANGE
     cfg = SUEWSConfig.from_dict(copy.deepcopy(sample_dict))
     paved = cfg.sites[0].properties.land_cover.paved
-    original_emis = _unwrap(paved.emis)
+    original_wet_threshold = _unwrap(paved.wet_threshold)
 
     # ACT / ASSERT: in-place RefValue.value = None fails and leaves original value intact
-    with pytest.raises(ValueError, match="emis needs a number"):
-        paved.emis.value = None
-    assert _unwrap(paved.emis) == pytest.approx(original_emis)
+    with pytest.raises(ValueError, match="wet_threshold needs a number"):
+        paved.wet_threshold.value = None
+    assert _unwrap(paved.wet_threshold) == pytest.approx(original_wet_threshold)
 
     # Direct attribute null assignments also fail immediately
     for bad_val in (None, RefValue(None), {"value": None}):
-        with pytest.raises(ValueError, match="emis needs a number"):
-            paved.emis = bad_val
-    assert _unwrap(paved.emis) == pytest.approx(original_emis)
+        with pytest.raises(ValueError, match="wet_threshold needs a number"):
+            paved.wet_threshold = bad_val
+    assert _unwrap(paved.wet_threshold) == pytest.approx(original_wet_threshold)
 
     # Deepcopy preserves the non-optional binding
     cloned = copy.deepcopy(cfg)
-    with pytest.raises(ValueError, match="emis needs a number"):
-        cloned.sites[0].properties.land_cover.paved.emis.value = None
+    with pytest.raises(ValueError, match="wet_threshold needs a number"):
+        cloned.sites[0].properties.land_cover.paved.wet_threshold.value = None
 
     # Assigning a new RefValue binds it so a later .value = None is also rejected
-    paved.emis = RefValue(0.90)
-    assert _unwrap(paved.emis) == pytest.approx(0.90)
-    with pytest.raises(ValueError, match="emis needs a number"):
-        paved.emis.value = None
+    paved.wet_threshold = RefValue(0.45)
+    assert _unwrap(paved.wet_threshold) == pytest.approx(0.45)
+    with pytest.raises(ValueError, match="wet_threshold needs a number"):
+        paved.wet_threshold.value = None
 
 
 def test_mutable_model_positive_controls_and_optional_ref_allowed(sample_dict):
@@ -334,17 +328,31 @@ def test_simulation_routes_reject_mutated_null_before_and_after_construction(
     """Both before- and after-construction ``SUEWSSimulation`` routes reject null edits."""
     # Route 1: mutate config before SUEWSSimulation(cfg)
     cfg_before = SUEWSConfig.from_dict(copy.deepcopy(sample_dict))
-    with pytest.raises(ValueError, match="emis needs a number"):
-        cfg_before.sites[0].properties.land_cover.paved.emis.value = None
+    with pytest.raises(ValueError, match="wet_threshold needs a number"):
+        cfg_before.sites[0].properties.land_cover.paved.wet_threshold.value = None
 
     # Route 2: construct SUEWSSimulation, then mutate sim.config before run/export
     sim = SUEWSSimulation(SUEWSConfig.from_dict(copy.deepcopy(sample_dict)))
-    with pytest.raises(ValueError, match="emis needs a number"):
-        sim.config.sites[0].properties.land_cover.paved.emis.value = None
-    with pytest.raises(ValueError, match="emis needs a number"):
-        sim.config.sites[0].properties.land_cover.paved.emis = None
-    with pytest.raises(ValueError, match="emis needs a number"):
-        sim.config.sites[0].properties.land_cover.paved.emis = RefValue(None)
+    with pytest.raises(ValueError, match="wet_threshold needs a number"):
+        sim.config.sites[0].properties.land_cover.paved.wet_threshold.value = None
+    with pytest.raises(ValueError, match="wet_threshold needs a number"):
+        sim.config.sites[0].properties.land_cover.paved.wet_threshold = None
+    with pytest.raises(ValueError, match="wet_threshold needs a number"):
+        sim.config.sites[0].properties.land_cover.paved.wet_threshold = RefValue(None)
+
+
+@pytest.mark.parametrize("field", ["sfr", "emis", "alb"])
+def test_handoffs_refuse_a_null_surface_value_the_run_needs(sample_dict, field):
+    """A value without a default may be null in the model, but not reach the engine."""
+    # ARRANGE
+    cfg = SUEWSConfig.from_dict(copy.deepcopy(sample_dict))
+    getattr(cfg.sites[0].properties.land_cover.paved, field).value = None
+
+    # ACT / ASSERT
+    with pytest.raises(ValueError, match=rf"paved\.{field} needs a number"):
+        SUEWSSimulation(cfg)
+    with pytest.raises(ValueError, match=rf"paved\.{field} needs a number"):
+        config_to_engine_yaml(cfg)
 
 
 def test_public_handoffs_reject_mutated_null_min_res_bioco2_when_active(

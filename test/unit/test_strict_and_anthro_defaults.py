@@ -1,22 +1,20 @@
-"""Contracts for deprecated ``strict=False`` loader calls and AnthropogenicHeat defaults.
+"""Contracts for deprecated ``strict=False`` loader calls and missing AnthropogenicHeat values.
 
 Covers the remaining #2111 data-model contracts:
 1. ``SUEWSConfig.from_yaml(..., strict=False)`` and ``SUEWSConfig.from_dict(..., strict=False)``
    emit a caller-attributed ``DeprecationWarning`` stating that ``strict=False`` is
    deprecated and ignored while strict Pydantic validation continues to apply; omitting
    ``strict`` or passing ``strict=True`` emits no deprecation warning.
-2. ``AnthropogenicHeat`` compatibility placeholder defaults (``popdensnighttime=10.0``
-   and ``DayProfile(working_day=1.0, holiday=0.0)``) remain non-breaking for existing
-   configurations and fixtures, are documented explicitly in schema metadata and
-   the exported JSON Schema (``generate_json_schema()``), and emit a caller-attributed
-   ``UserWarning`` when omitted under active modelled emissions
-   (``model.physics.emissions != 0``).
+2. ``AnthropogenicHeat`` assumes no value: loading refuses a configuration without a
+   value that the selected emissions method reads, and names it.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import copy
 from importlib.resources import files
+import json
 from pathlib import Path
 import warnings
 
@@ -185,254 +183,140 @@ def test_strict_true_or_omitted_emits_no_warnings(
 
 
 # =============================================================================
-# AnthropogenicHeat placeholder defaults & DayProfile contract
+# AnthropogenicHeat: no value is assumed
 # =============================================================================
 
 
-def test_programmatic_defaults_preserved_without_warnings() -> None:
-    """Compatibility default values remain unchanged and silent on programmatic construction."""
-    # ACT
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
+def _refusal(data: dict, tmp_path: Path | None = None) -> str:
+    """Return what loading says about *data*, read from a file if there is a folder."""
+    with pytest.raises(ValueError, match=r"needs (a )?number") as error:
+        if tmp_path is None:
+            SUEWSConfig.from_dict(data)
+        else:
+            SUEWSConfig.from_yaml(str(_write_yaml(data, tmp_path)))
+    return str(error.value)
+
+
+def _with_heat_method(sample: dict, method: str) -> dict:
+    """Return a copy of *sample* that takes its heat from *method*."""
+    data = copy.deepcopy(sample)
+    data["model"]["physics"]["emissions"] = {"heat": method}
+    return data
+
+
+def test_a_value_that_is_not_given_is_missing() -> None:
+    """Nothing is assumed for a block built in Python, and nothing is said yet."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
         profile = DayProfile()
         heat = AnthropogenicHeat()
-
-    # ASSERT
-    assert caught == []
-    assert profile.working_day == pytest.approx(1.0)
-    assert profile.holiday == pytest.approx(0.0)
-    assert heat.popdensnighttime == pytest.approx(10.0)
-    assert heat.popdensdaytime.working_day == pytest.approx(1.0)
-    assert heat.popdensdaytime.holiday == pytest.approx(0.0)
+    assert profile.working_day is profile.holiday is None
+    assert heat.popdensnighttime is heat.ahprof_24hr is heat.popprof_24hr is None
+    assert heat.popdensdaytime.working_day is heat.popdensdaytime.holiday is None
 
 
-def test_observed_emissions_method_omitted_heat_emits_no_warning(
-    sample_dict: dict,
-) -> None:
-    """When ``model.physics.emissions == 0`` (OBSERVED), omitting heat fields emits zero warnings."""
-    # ARRANGE
-    data = copy.deepcopy(sample_dict)
-    data["model"]["physics"]["emissions"] = {"value": "observed"}
+def test_observed_emissions_need_no_heat_block(sample_dict: dict) -> None:
+    """With observed heat the block may be left out, and nothing is reported."""
+    data = _with_heat_method(sample_dict, "observed")
     del data["sites"][0]["properties"]["anthropogenic_emissions"]["heat"]
-
-    # ACT
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
         cfg = SUEWSConfig.from_dict(data)
-
-    # ASSERT
-    assert caught == []
     heat = cfg.sites[0].properties.anthropogenic_emissions.heat
-    assert heat.popdensnighttime == pytest.approx(10.0)
-    assert heat.popdensdaytime.working_day == pytest.approx(1.0)
-    assert heat.popdensdaytime.holiday == pytest.approx(0.0)
+    assert heat.popdensnighttime is None
+    assert heat.popdensdaytime.working_day is heat.popdensdaytime.holiday is None
+    cfg.validate_for_engine()
 
 
 @pytest.mark.parametrize("via_yaml", [False, True])
-def test_active_j11_omitted_popdensnighttime_warns_and_keeps_default(
+def test_j11_asks_for_the_population_density_at_night(
     sample_dict: dict, tmp_path: Path, via_yaml: bool
 ) -> None:
-    """Omitting ``popdensnighttime`` under active J11 warns clearly while preserving default 10.0."""
-    # ARRANGE
     data = copy.deepcopy(sample_dict)
     del _heat_block(data)["popdensnighttime"]
-
-    # ACT
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        if via_yaml:
-            yaml_path = _write_yaml(data, tmp_path, "missing_popdens.yml")
-            cfg = SUEWSConfig.from_yaml(str(yaml_path))
-        else:
-            cfg = SUEWSConfig.from_dict(data)
-
-    # ASSERT
-    user_warnings = [w for w in caught if issubclass(w.category, UserWarning)]
-    assert len(user_warnings) == 1
-    msg = str(user_warnings[0].message)
-    assert "popdensnighttime (default 10.0 ha-1)" in msg
-    assert "sites[0]" in msg
-    assert Path(user_warnings[0].filename).resolve() == Path(__file__).resolve()
-    assert cfg.sites[
-        0
-    ].properties.anthropogenic_emissions.heat.popdensnighttime == pytest.approx(10.0)
+    said = _refusal(data, tmp_path if via_yaml else None)
+    assert "sites[0]" in said
+    assert "anthropogenic_emissions.heat.popdensnighttime needs a number" in said
 
 
-def test_active_j11_omitted_dayprofile_fields_warn_and_keep_defaults(
-    sample_dict: dict,
-) -> None:
-    """Omitting active J11 ``DayProfile`` fields warns and preserves ``(1.0, 0.0)`` defaults."""
-    # ARRANGE
+def test_j11_asks_for_each_value_given_by_day(sample_dict: dict) -> None:
     data = copy.deepcopy(sample_dict)
     del _heat_block(data)["popdensdaytime"]
     del _heat_block(data)["qf_a"]
-
-    # ACT
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        cfg = SUEWSConfig.from_dict(data)
-
-    # ASSERT
-    user_warnings = [w for w in caught if issubclass(w.category, UserWarning)]
-    assert len(user_warnings) == 1
-    msg = str(user_warnings[0].message)
-    assert "popdensdaytime (DayProfile default working_day=1.0, holiday=0.0)" in msg
-    assert "qf_a (DayProfile default working_day=1.0, holiday=0.0)" in msg
-    heat = cfg.sites[0].properties.anthropogenic_emissions.heat
-    assert heat.popdensdaytime.working_day == pytest.approx(1.0)
-    assert heat.popdensdaytime.holiday == pytest.approx(0.0)
-    assert heat.qf_a.working_day == pytest.approx(1.0)
-    assert heat.qf_a.holiday == pytest.approx(0.0)
+    said = _refusal(data)
+    for field in ("popdensdaytime", "qf_a"):
+        assert f"heat.{field} needs numbers for working_day, holiday" in said
 
 
-def test_active_j11_partial_dayprofile_missing_holiday_warns(
-    sample_dict: dict,
-) -> None:
-    """Omitting ``holiday`` inside an active DayProfile warns about the asymmetric 0.0 fallback."""
-    # ARRANGE
+def test_one_missing_day_is_named(sample_dict: dict) -> None:
     data = copy.deepcopy(sample_dict)
     _heat_block(data)["baset_heating"] = {"working_day": 18.2}
-
-    # ACT
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        cfg = SUEWSConfig.from_dict(data)
-
-    # ASSERT
-    user_warnings = [w for w in caught if issubclass(w.category, UserWarning)]
-    assert len(user_warnings) == 1
-    msg = str(user_warnings[0].message)
-    assert "baset_heating.holiday (DayProfile default 0.0)" in msg
-    assert "baset_heating.working_day" not in msg
-    assert cfg.sites[
-        0
-    ].properties.anthropogenic_emissions.heat.baset_heating.holiday == pytest.approx(
-        0.0
-    )
+    said = _refusal(data)
+    assert "heat.baset_heating.holiday needs a number" in said
+    assert "heat.baset_heating.working_day" not in said
 
 
-def test_active_l11_warns_only_for_l11_active_dayprofiles(
-    sample_dict: dict,
-) -> None:
-    """L11 (method 1) ignores omitted J11-only fields but warns on omitted L11 fields."""
-    # ARRANGE: omit J11-only fields (qf_a, qf_b, qf_c, baset_cooling) under L11 -> zero warnings
-    data_inactive_omitted = copy.deepcopy(sample_dict)
-    data_inactive_omitted["model"]["physics"]["emissions"] = {"heat": "L11"}
-    for field in ("qf_a", "qf_b", "qf_c", "baset_cooling", "ah_slope_cooling"):
-        _heat_block(data_inactive_omitted).pop(field, None)
+def test_l11_asks_only_for_its_own_values(sample_dict: dict) -> None:
+    data = _with_heat_method(sample_dict, "L11")
+    for field in (
+        *("qf_a", "qf_b", "qf_c", "baset_cooling", "ah_slope_cooling"),
+        *("popdensdaytime", "popdensnighttime", "popprof_24hr", "qf0_beu"),
+    ):
+        del _heat_block(data)[field]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        SUEWSConfig.from_dict(data).validate_for_engine()
 
-    # ACT
-    with warnings.catch_warnings(record=True) as caught_clean:
-        warnings.simplefilter("always")
-        SUEWSConfig.from_dict(data_inactive_omitted)
-
-    # ASSERT
-    assert caught_clean == []
-
-    # ARRANGE: now omit L11-active ah_min -> warns specifically about ah_min
-    data_l11_omitted = copy.deepcopy(data_inactive_omitted)
-    del _heat_block(data_l11_omitted)["ah_min"]
-
-    # ACT
-    with warnings.catch_warnings(record=True) as caught_l11:
-        warnings.simplefilter("always")
-        SUEWSConfig.from_dict(data_l11_omitted)
-
-    # ASSERT
-    user_warnings = [w for w in caught_l11 if issubclass(w.category, UserWarning)]
-    assert len(user_warnings) == 1
-    assert "ah_min (DayProfile default working_day=1.0, holiday=0.0)" in str(
-        user_warnings[0].message
-    )
+    del _heat_block(data)["ah_min"]
+    said = _refusal(data)
+    assert "heat.ah_min needs numbers for working_day, holiday" in said
+    assert "ah_slope_cooling" not in said
 
 
-def test_active_l11_updated_warns_on_cooling_slope_and_base_temp(
-    sample_dict: dict,
-) -> None:
-    """L11_UPDATED (method 3) warns when ``ah_slope_cooling`` or ``baset_cooling`` is omitted."""
-    # ARRANGE
-    data = copy.deepcopy(sample_dict)
-    data["model"]["physics"]["emissions"] = {"heat": "L11_UPDATED"}
+def test_l11_updated_asks_for_what_it_needs_for_cooling(sample_dict: dict) -> None:
+    data = _with_heat_method(sample_dict, "L11_UPDATED")
     del _heat_block(data)["ah_slope_cooling"]
     del _heat_block(data)["baset_cooling"]
-
-    # ACT
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        SUEWSConfig.from_dict(data)
-
-    # ASSERT
-    user_warnings = [w for w in caught if issubclass(w.category, UserWarning)]
-    assert len(user_warnings) == 1
-    msg = str(user_warnings[0].message)
-    assert "ah_slope_cooling (DayProfile default working_day=1.0, holiday=0.0)" in msg
-    assert "baset_cooling (DayProfile default working_day=1.0, holiday=0.0)" in msg
+    said = _refusal(data)
+    for field in ("ah_slope_cooling", "baset_cooling"):
+        assert f"heat.{field} needs numbers for working_day, holiday" in said
 
 
-def test_multisite_warning_identifies_only_omitting_site(
-    sample_dict: dict,
-) -> None:
-    """Multi-site configs identify only the site index whose active defaults were omitted."""
-    # ARRANGE
+def test_only_the_site_with_the_gap_is_named(sample_dict: dict) -> None:
     data = copy.deepcopy(sample_dict)
-    site0 = copy.deepcopy(data["sites"][0])
-    site1 = copy.deepcopy(data["sites"][0])
-    site1["name"] = "SparseSite"
-    site1["gridiv"] = 2
-    del site1["properties"]["anthropogenic_emissions"]["heat"]["popdensnighttime"]
-    data["sites"] = [site0, site1]
-
-    # ACT
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        SUEWSConfig.from_dict(data)
-
-    # ASSERT
-    user_warnings = [w for w in caught if issubclass(w.category, UserWarning)]
-    assert len(user_warnings) == 1
-    msg = str(user_warnings[0].message)
-    assert "sites[1] (SparseSite)" in msg
-    assert "sites[0]" not in msg
+    sparse = copy.deepcopy(data["sites"][0])
+    sparse.update(name="SparseSite", gridiv=2)
+    data["sites"].append(sparse)
+    del _heat_block(data, 1)["popdensnighttime"]
+    said = _refusal(data)
+    assert "sites[1] (SparseSite)" in said
+    assert "sites[0]" not in said
 
 
-def test_schema_metadata_and_exported_schema_document_placeholder_defaults() -> None:
-    """Live Pydantic schema and exported JSON Schema both document placeholder defaults."""
-    # ARRANGE
-    live_defs = SUEWSConfig.model_json_schema()["$defs"]
-    exported_defs = generate_json_schema()["$defs"]
+@pytest.mark.parametrize(
+    "schema",
+    [
+        pytest.param(SUEWSConfig.model_json_schema, id="model"),
+        pytest.param(generate_json_schema, id="published"),
+    ],
+)
+def test_the_schemas_give_no_default(schema: Callable[[], dict]) -> None:
+    definitions = schema()["$defs"]
+    heat = definitions["AnthropogenicHeat"]["properties"]
+    day = definitions["DayProfile"]["properties"]
+    for field in (heat["popdensnighttime"], day["working_day"], day["holiday"]):
+        assert field.get("default") is None
+        assert "placeholder" not in json.dumps(field).lower()
+    assert "204.58" in heat["popdensnighttime"]["range_description"]
 
-    # ACT / ASSERT: AnthropogenicHeat fields
-    for defs in (live_defs, exported_defs):
-        heat_props = defs["AnthropogenicHeat"]["properties"]
-        pop_night = heat_props["popdensnighttime"]
-        assert pop_night["default"] == pytest.approx(10.0)
-        assert "placeholder" in pop_night["description"].lower()
-        assert "10.0" in pop_night["default_description"]
-        assert "204.58" in pop_night["default_description"]
-        assert "204.58" in pop_night["range_description"]
 
-        pop_day = heat_props["popdensdaytime"]
-        assert "placeholder" in pop_day["description"].lower()
-        assert "working_day=1.0, holiday=0.0" in pop_day["default_description"]
-
-        for day_field in (
-            "qf0_beu",
-            "qf_a",
-            "qf_b",
-            "qf_c",
-            "baset_cooling",
-            "baset_heating",
-            "ah_min",
-            "ah_slope_cooling",
-            "ah_slope_heating",
-        ):
-            assert (
-                "working_day=1.0, holiday=0.0"
-                in heat_props[day_field]["default_description"]
-            ), f"Missing DayProfile placeholder note on {day_field}"
-
-        day_profile_props = defs["DayProfile"]["properties"]
-        assert day_profile_props["working_day"]["default"] == pytest.approx(1.0)
-        assert day_profile_props["holiday"]["default"] == pytest.approx(0.0)
-        assert "placeholder" in day_profile_props["working_day"]["description"].lower()
-        assert "placeholder" in day_profile_props["holiday"]["description"].lower()
+def test_older_schemas_keep_their_defaults() -> None:
+    """A file of an older version is checked by what held for that version."""
+    definitions = generate_json_schema("2026.6.dev34")["$defs"]
+    heat = definitions["AnthropogenicHeat"]["properties"]
+    day = definitions["DayProfile"]["properties"]
+    assert heat["popdensnighttime"]["default"] == pytest.approx(10.0)
+    assert day["working_day"]["default"] == pytest.approx(1.0)
+    assert day["holiday"]["default"] == pytest.approx(0.0)
+    for field in (heat["popdensnighttime"], heat["qf_a"], heat["ahprof_24hr"]):
+        assert {"type": "null"} not in field.get("anyOf", [])

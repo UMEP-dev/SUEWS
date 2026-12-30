@@ -510,6 +510,37 @@ def test_unread_layer_block_never_stops_a_run(tmp_path: Path) -> None:
     resumed.run(start_date=later.index[0], end_date=later.index[-1])
 
 
+def test_ohm_runs_with_all_null_layer_temperatures(tmp_path: Path) -> None:
+    """OHM can start with five missing temperatures without losing the lists."""
+
+    def _clear_temperatures(data: dict) -> None:
+        states = data["sites"][0]["initial_states"]
+        for surface in (states["paved"], states["roofs"][0], states["walls"][0]):
+            surface["temperature"]["value"] = [None] * 5
+
+    cfg_path = _copy_sample_case(tmp_path, mutator=_clear_temperatures)
+    assert supy.validate_config(cfg_path, forcing="on").verdict == "run_ready"
+    sim = SUEWSSimulation(cfg_path)
+    for name in ("temp_surf", "temp_roof", "temp_wall"):
+        cells = [(name, f"(0, {i})") for i in range(5)]
+        assert sim.state_init[cells].iloc[0].isna().all()
+
+    start = sim.forcing.df.index[0]
+    sim.run(start_date=start, end_date=start + pd.Timedelta(hours=1))
+
+    states = sim.config.sites[0].initial_states
+    for surface in (states.paved, states.roofs[0], states.walls[0]):
+        assert surface.temperature.value == [None] * 5
+    with pytest.raises(ValueError, match="all-null initial_states temperature"):
+        sim.config.to_df_state()
+    copy_path = tmp_path / "copy.yml"
+    sim.config.to_yaml(copy_path)
+    saved = yaml.safe_load(copy_path.read_text(encoding="utf-8"))
+    written = saved["sites"][0]["initial_states"]
+    for surface in (written["paved"], written["roofs"][0], written["walls"][0]):
+        assert surface["temperature"]["value"] == [None] * 5
+
+
 def test_check_readiness_matches_run_for_omitted_storage_heat_default(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -568,6 +599,32 @@ def two_day_forcing_case(write_cli_sample) -> tuple[Path, Path]:
     control["end_time"] = "2012-01-02"
     path.write_text(yaml.safe_dump(data), encoding="utf-8")
     return path, path.with_name(control["forcing"]["file"]["value"])
+
+
+@pytest.mark.os_compat
+def test_run_updated_yaml_from_a_link(two_day_forcing_case, monkeypatch) -> None:
+    """Both commands can use the returned path and find the target's weather."""
+    source, _ = two_day_forcing_case
+    target = source.rename(source.with_name("dataset"))
+    caller = target.parent / "caller"
+    caller.mkdir()
+    monkeypatch.chdir(caller)
+    link = caller / "site.yml"
+    try:
+        link.symlink_to(Path("..") / target.name)
+    except OSError as exc:
+        pytest.skip(f"Cannot create a symbolic link on this platform: {exc}")
+
+    runner = CliRunner()
+    validate = ["validate", "--format", "json"]
+    result = runner.invoke(cli, [*validate, link.name])
+    assert result.exit_code == 0, result.output
+    updated = json.loads(result.stdout)["data"]["updated_yaml"]
+    reopened = runner.invoke(cli, [*validate, updated])
+    assert reopened.exit_code == 0, reopened.output
+    assert json.loads(reopened.stdout)["data"]["verdict"] == "run_ready"
+    run = runner.invoke(cli, ["run", updated])
+    assert run.exit_code == 0, run.output
 
 
 @pytest.fixture

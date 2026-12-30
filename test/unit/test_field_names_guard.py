@@ -101,6 +101,12 @@ KEEPS = {
         "snowuse",
     },
     "src/supy/data_model/doc_utils.py": {"sathydraulicconduct"},
+    f"{CONVERTER}/table/table_writer.py": {
+        "ohm_threshsw",
+        "ohm_threshwd",
+        "snowpacklimit",
+        "storedrainprm",
+    },
     # Conversion steps, which change the name that one release wrote.
     f"{CONVERTER}/table/table.py": {"faimethod"},
     f"{CONVERTER}/yaml_upgrade.py": {

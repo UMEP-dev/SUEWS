@@ -23,7 +23,7 @@ fn with_paved_sfr_delta(delta: f64) -> Value {
 fn native_loaders_enforce_land_cover_sfr_sum_contract() {
     let dir = tempfile::tempdir().expect("tempdir");
     let bad_path = dir.path().join("bad_sfr_sum.yml");
-    let mut bad_root = with_paved_sfr_delta(0.0002);
+    let mut bad_root = with_paved_sfr_delta(1.0e-5);
     let bad_text = serde_yaml::to_string(&bad_root).expect("serialise bad YAML");
     fs::write(&bad_path, &bad_text).expect("write bad YAML");
 
@@ -32,16 +32,16 @@ fn native_loaders_enforce_land_cover_sfr_sum_contract() {
         ("str", load_run_config_from_str(&bad_text)),
         ("file", load_run_config(&bad_path)),
     ] {
-        let err = result.expect_err(&format!("{label}: drift > 1e-4 must fail"));
+        let err = result.expect_err(&format!("{label}: a difference of 1e-5 must fail"));
         assert!(
             err.contains("properties.land_cover.*.sfr") && err.contains("1.0"),
             "{label}: unexpected error: {err}"
         );
     }
 
-    let mut ok_root = with_paved_sfr_delta(5.0e-5);
+    let mut ok_root = with_paved_sfr_delta(5.0e-7);
     load_run_config_from_value(&mut ok_root)
-        .expect("drift within 1e-4 tolerance should remain accepted");
+        .expect("a difference of rounding size should be accepted");
 }
 
 #[test]
@@ -49,7 +49,7 @@ fn native_loaders_enforce_land_cover_sfr_sum_contract() {
 fn engine_binary_rejects_land_cover_sfr_sum_outside_tolerance() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("bad_sfr_sum.yml");
-    let bad_root = with_paved_sfr_delta(0.0002);
+    let bad_root = with_paved_sfr_delta(1.0e-5);
     fs::write(&path, serde_yaml::to_string(&bad_root).expect("serialise")).expect("write");
 
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_suews-engine"))
@@ -60,7 +60,7 @@ fn engine_binary_rejects_land_cover_sfr_sum_outside_tolerance() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         !output.status.success(),
-        "suews-engine accepted land_cover sfr sum outside 1e-4 tolerance"
+        "suews-engine accepted land_cover sfr fractions that sum to 1.00001"
     );
     assert!(
         stderr.contains("properties.land_cover.*.sfr"),

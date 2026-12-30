@@ -107,17 +107,18 @@ def test_share_that_the_run_does_not_calculate(option) -> None:
     assert not _found(sample_with({**PARAMETERISE, **changes, **option}))
 
 
-def test_message_names_the_values_the_file_leaves_out() -> None:
-    """Without the outer layer of the wall, the defaults of the model decide."""
+def test_an_outer_layer_that_is_left_out_is_named_and_not_judged() -> None:
+    """No share can be calculated without it, so only the missing values are errors."""
     config = sample_with(PARAMETERISE)
     archetype = config["sites"][0]["properties"]["building_archetype"]
-    for name in [name for name in archetype if name.endswith("_wall_outer")]:
+    left_out = [name for name in archetype if name.endswith("_wall_outer")]
+    assert len(left_out) == 4
+    for name in left_out:
         del archetype[name]
     report = supy.validate_config(config, mode="dev", forcing="off")
-    (message,) = [issue.message for issue in report.issues if issue.rule_id == RULE]
-    assert (
-        "The file leaves out thickness_wall_outer, conductivity_wall_outer" in message
-    )
+    assert RULE not in {issue.rule_id for issue in report.issues}
+    for name in left_out:
+        assert len([i for i in report.errors if name in i.message]) == 1, name
 
 
 def test_each_site_on_its_own() -> None:

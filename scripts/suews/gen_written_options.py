@@ -53,7 +53,7 @@ def _option(field: str, aliases: dict[str, str]) -> dict:
         "field": field,
         "keys": [field, *(key for key, name in aliases.items() if name == field)],
         "forms": {
-            str(code): written._flow(form)
+            str(code): written.as_yaml(form)
             for code, form in written.WRITTEN_FORMS[field].items()
             if code not in refused
         },

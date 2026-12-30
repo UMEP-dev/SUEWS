@@ -325,7 +325,7 @@ def validate_building_slab(context) -> list[ValidationResult]:
 
     The slab weights the wall by ``area_wall_external / area_footprint`` of
     ``building_archetype``. An area that is left out, or not a number above zero, is
-    an error; the default of the schema is not used.
+    an error.
 
     Notes
     -----

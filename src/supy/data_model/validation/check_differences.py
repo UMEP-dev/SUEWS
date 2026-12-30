@@ -27,7 +27,12 @@ STANDS_BESIDE: Mapping[str, tuple[str, str]] = {
         "forcing_height_above_computed_roughness",
         "",
     ),
+    # The present rule says one of these two things at most: they share their words.
     "forcing_height_above_canopy": ("forcing_height", r"must (be greater than|exceed)"),
+    "forcing_height_above_mean_building": (
+        "forcing_height",
+        r"must (be greater than|exceed)",
+    ),
     "forcing_height_low_for_mean_building": ("forcing_height", r"minimum \(\S+ mean"),
     "forcing_height_low_for_tallest_building": (
         "forcing_height",
@@ -125,6 +130,12 @@ def compare(
         old, now = present.get((rule, site)), new.get((rule, site))
         if not old and STANDS_BESIDE[rule][0] not in judged:
             continue
+        if not now and any(
+            {(other, site), (other, None)} & (held_back | set(new))
+            for other, beside in STANDS_BESIDE.items()
+            if beside == STANDS_BESIDE[rule]
+        ):
+            continue  # Another rule about the same words has the say here.
         found.append(
             Difference(
                 f"sites[{site}] {rule}",
@@ -149,7 +160,7 @@ def compare(
 
 
 def _rules_beside(finding: Mapping[str, Any]) -> Iterator[str]:
-    """Yield the rule that stands beside a present *finding*, if there is one."""
+    """Yield the rules that stand beside a present *finding*."""
     # The name of a site is the user's own text.
     message = re.sub(r"^Site '.*?': ", "", finding["message"])
     told_by = {finding["rule_id"], *finding.get("also_reported_by", ())}

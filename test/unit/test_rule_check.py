@@ -84,6 +84,7 @@ def test_a_failed_rule_holds_back_no_other():
     assert _rules(report) == {
         "forcing_height_above_given_roughness",
         "forcing_height_above_canopy",
+        "forcing_height_above_mean_building",
         "forcing_height_low_for_mean_building",
         "roughness_length_below_displacement",
     }
@@ -146,6 +147,7 @@ def test_an_unusable_value_is_one_finding_and_holds_back_its_rules(written, said
     assert set(held_back) == {
         "forcing_height_above_given_roughness",
         "forcing_height_above_canopy",
+        "forcing_height_above_mean_building",
         "forcing_height_low_for_mean_building",
         "forcing_height_high_for_mean_building",
     }
@@ -175,6 +177,7 @@ def test_a_number_outside_its_limits_leaves_open_what_depends_on_it():
     )
     assert set(_held_back(report)) == {
         "forcing_height_above_canopy",
+        "forcing_height_above_mean_building",
         "forcing_height_low_for_mean_building",
         "forcing_height_low_for_tallest_building",
         "forcing_height_high_for_mean_building",
@@ -341,6 +344,10 @@ def test_the_text_says_what_to_correct_and_what_was_not_checked():
         "or 2 m where that is lower. Correct z or the heights.\n"
         f"     In the file: {Z}, {SUBLAYER}, {COVER}.bldgs.bldgh, "
         f"{COVER}.dectr.height_deciduous_tree and 8 more\n"
+        "  3. z (21 m) is too low: forcing data must come from above the buildings, "
+        "which are 22 m high on average. Up to about roof level the wind follows the "
+        "nearest buildings, not the neighbourhood. Correct z or the building height.\n"
+        f"     In the file: {Z}, {COVER}.bldgs.bldgh\n"
         "\n"
         "To check:\n"
         "  1. z (21 m) is low for buildings of this height: forcing data usually come "

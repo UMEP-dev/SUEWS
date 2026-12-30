@@ -69,6 +69,12 @@ def test_the_rules_of_the_package_name_what_the_graph_has():
             z,
             f"{SITE}@canopy_height",
         ),
+        "forcing_height_above_mean_building": (
+            "z > land_cover.bldgs.height",
+            "cannot run",
+            z,
+            f"{SITE}.land_cover.bldgs@height",
+        ),
         "forcing_height_low_for_mean_building": (
             "z >= usual_height.above_mean.lowest",
             "doubt",
@@ -127,8 +133,12 @@ def test_every_example_gives_what_it_states(bound):
     ("condition", "address"),
     [
         ("land_cover.bldgs.bldgh < 1000", f"{SITE}.land_cover.bldgs.bldgh"),
-        # Neither has a unit, and none is needed beside a number.
         ("land_cover.bldgs.height < 1000", f"{SITE}.land_cover.bldgs@height"),
+        # Neither has a unit, and none is needed beside a number.
+        (
+            "land_cover.bldgs.frontal_area < 9",
+            f"{SITE}.land_cover.bldgs@frontal_area",
+        ),
         ("lumps.veg_type < 3", f"{SITE}.lumps.veg_type"),
         ("canopy_height < z", f"{SITE}@canopy_height"),
         ("land_cover.bldgs.sfr < land_cover.paved.sfr", f"{SITE}.land_cover.bldgs.sfr"),
@@ -147,7 +157,10 @@ def test_a_name_is_a_field_or_a_result(condition, address):
         ("land_cover.bldgs > 1", "'land_cover.bldgs' is not one number"),
         ("vertical_layers.height > 1", "'vertical_layers.height' is not one number"),
         ("z > land_cover.bldgs.sfr", "it compares different units: m and 1"),
-        ("z > land_cover.bldgs.height", "'land_cover.bldgs.height' declares no unit"),
+        (
+            "z > land_cover.bldgs.frontal_area",
+            "'land_cover.bldgs.frontal_area' declares no unit",
+        ),
     ],
 )
 def test_what_cannot_be_compared_is_refused_by_name(condition, said):

@@ -40,6 +40,7 @@ from .catalogue.rules_core import (
     RuleEvaluationRecord,
     compute_rule_verdict,
 )
+from .deciding_rules import rules_decide
 from .pipeline.report_schema import (
     SEVERITY_ERROR,
     Issue,
@@ -2180,6 +2181,7 @@ def validate_simulation_config_catalogue(
                 mode_norm,
                 exit_gate.admission(effective_config),
                 resolution_registry_signature(),
+                rules_decide(),
                 (
                     orig_provenance.user_set_paths,
                     orig_provenance.explicit_null_paths,

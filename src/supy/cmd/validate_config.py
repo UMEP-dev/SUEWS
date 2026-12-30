@@ -264,6 +264,18 @@ def _validation_issues_text(errors: list[dict | str]) -> Text:
     return _console_text("\n".join(lines))
 
 
+def _rules_decide() -> bool:
+    """Return whether the environment lets the rules kept as data decide."""
+    from ..data_model.validation.deciding_rules import (  # ruff: ignore[import-outside-top-level]
+        rules_decide,
+    )
+
+    try:
+        return rules_decide()
+    except ValueError as exc:
+        raise click.UsageError(str(exc)) from exc
+
+
 def _list_rule_check_differences(
     file: str, findings: list[dict], evaluations: list[dict], *, to_stderr: bool
 ) -> None:
@@ -433,6 +445,16 @@ def cli(
         raise click.UsageError(
             "--list-rule-check-differences needs --dry-run, and cannot be combined "
             "with --accept or --science-fixes apply."
+        )
+    if _rules_decide():
+        if list_rule_check_differences:
+            raise click.UsageError(
+                "--list-rule-check-differences compares with the checks that decide by "
+                "default, so it cannot be used with SUEWS_VALIDATOR=graph."
+            )
+        click.echo(
+            "SUEWS_VALIDATOR=graph: the rules kept as data decide where there is one.",
+            err=True,
         )
     # Dry-run handler: the full run's entry and checks, without publishing
     # (gh#2680).

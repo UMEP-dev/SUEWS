@@ -2,7 +2,7 @@
 
 Only the hidden option ``--list-rule-check-differences`` of ``suews validate --dry-run``
 imports this module, until the rules take over from the present checks. The present
-report decides; nothing here changes it. A finding of the present check that no rule
+report decides; nothing here changes it (``deciding_rules`` can). A finding of the present check that no rule
 stands beside is counted, not compared.
 """
 
@@ -13,48 +13,10 @@ from pathlib import Path
 import re
 from typing import Any, NamedTuple
 
+from .deciding_rules import STANDS_BESIDE, says, site_of
 from .rule_check import check_config
 
-__all__ = ["STANDS_BESIDE", "Difference", "compare", "list_differences"]
-
-#: The present rule that each rule stands beside, and what its message says there
-#: (a regular expression), as one present rule can say several things.
-STANDS_BESIDE: Mapping[str, tuple[str, str]] = {
-    "roughness_length_below_displacement": ("roughness_length_order", ""),
-    "computed_roughness_not_zero": ("macdonald_roughness_length", ""),
-    "forcing_height_above_given_roughness": ("forcing_height_above_roughness", ""),
-    "forcing_height_above_computed_roughness": (
-        "forcing_height_above_computed_roughness",
-        "",
-    ),
-    # The present rule says one of these two things at most: they share their words.
-    "forcing_height_above_canopy": ("forcing_height", r"must (be greater than|exceed)"),
-    "forcing_height_above_mean_building": (
-        "forcing_height",
-        r"must (be greater than|exceed)",
-    ),
-    "forcing_height_low_for_mean_building": ("forcing_height", r"minimum \(\S+ mean"),
-    "forcing_height_low_for_tallest_building": (
-        "forcing_height",
-        r"minimum \(\S+ max",
-    ),
-    "forcing_height_high_for_mean_building": ("forcing_height", r"maximum \(\S+ mean"),
-    "land_cover_sum": (
-        "land_cover",
-        r"^(Surface fractions sum to|All surface fractions are zero)",
-    ),
-    "hf08_needs_canopy": ("forced_rsl_canopy", ""),
-    "vg00_suits_buildings": ("heat_roughness_without_buildings", ""),
-    "spartacus_needs_facet_storage_heat": (
-        "option_dependencies",
-        "not supported with SPARTACUS",
-    ),
-    "layer_heights_rise": (
-        "spartacus_geometry",
-        r"height\[\d+\] \(\S+\) must be above",
-    ),
-    "layer_not_overfull": ("spartacus_geometry", r"veg_frac\[\d+\] \(\S+\) exceeds 1"),
-}
+__all__ = ["Difference", "compare", "list_differences"]
 
 _SAYS = {"ERROR": "cannot run", "WARNING": "doubt"}
 
@@ -91,7 +53,7 @@ def list_differences(
     )
 
     judged = {e["rule_id"] for e in evaluations if e["status"] == "completed"}
-    if not judged.intersection(rule for rule, _ in STANDS_BESIDE.values()):
+    if not judged.intersection(beside.rule for beside in STANDS_BESIDE.values()):
         return ["nothing compared: the present check stopped before its rules"]
     written = load_yaml_bounded(decode_yaml_bytes(Path(file).read_bytes()))
     try:
@@ -134,8 +96,10 @@ def compare(
         The differences, and the number of present findings with nothing beside them.
     """
     report = check_config(document)
-    held_back = {(h.rule, _site(path)) for h in report.not_checked for path in h.needs}
-    new = {(f.rule, _site(*f.paths)): f for f in report.findings if f.rule}
+    held_back = {
+        (h.rule, site_of(path)) for h in report.not_checked for path in h.needs
+    }
+    new = {(f.rule, site_of(*f.paths)): f for f in report.findings if f.rule}
     present = {
         (rule, site): finding
         for finding in findings
@@ -150,7 +114,7 @@ def compare(
         ):
             continue
         old, now = present.get((rule, site)), new.get((rule, site))
-        if not old and STANDS_BESIDE[rule][0] not in judged:
+        if not old and STANDS_BESIDE[rule].rule not in judged:
             continue
         if not now and any(
             {(other, site), (other, None)} & (held_back | set(new))
@@ -183,11 +147,9 @@ def compare(
 
 def _rules_beside(finding: Mapping[str, Any]) -> Iterator[str]:
     """Yield the rules that stand beside a present *finding*."""
-    # The name of a site is the user's own text.
-    message = re.sub(r"^Site '.*?': ", "", finding["message"])
     told_by = {finding["rule_id"], *finding.get("also_reported_by", ())}
-    for rule, (beside, words) in STANDS_BESIDE.items():
-        if beside in told_by and re.search(words, message):
+    for rule, beside in STANDS_BESIDE.items():
+        if beside.rule in told_by and says(finding["message"], beside.words):
             yield rule
 
 
@@ -226,9 +188,3 @@ def _is_on(finding: Mapping[str, Any], paths: Sequence[str]) -> bool:
 def _lies_in(place: str, block: str) -> bool:
     """Return whether *place* is *block* or a part of it."""
     return place == block or place.startswith((f"{block}.", f"{block}["))
-
-
-def _site(*paths: str) -> int | None:
-    """Return the index of the site that *paths* lie in, None if all are outside."""
-    inside = re.search(r"^sites\[(\d+)\]", "\n".join(paths), re.MULTILINE)
-    return int(inside[1]) if inside else None

@@ -61,6 +61,7 @@ from ..read_conditions import absent_field_code, compile_activation_graph
 from ..rules.site_kernels import switch_value_code
 from ..pipeline.document import ConfigPatch, deep_freeze, thaw_copy
 from ..saved_state import is_saved_number, name_saved_values, with_saved_states
+from ..deciding_rules import DecidingRules, rules_decide
 from .field_paths import STEBBS_PARAMETER_PATHS, field_paths, property_paths
 from .waiting import WaitsFor, need_part
 
@@ -2875,6 +2876,8 @@ class RulesRegistry:
         covered_switches: set[str] = set()
         applicability_map: dict[str, RuleApplicability] = {}
         predicate_crashes: dict[str, BaseException] = {}
+        deciding = DecidingRules(context) if rules_decide() else None
+        found_by_rules: set[str] = set()
         has_start_date = getattr(context, "start_date", None) is not None
         for rule_id, _, scope in planned_items:
             meta = self.get_metadata(rule_id)
@@ -2887,6 +2890,8 @@ class RulesRegistry:
                     invalid_out=invalid_fields,
                 )
                 applicability_map[rule_id] = scope.decision(decision)
+                if deciding is not None and deciding.find(rule_id):
+                    found_by_rules.add(rule_id)
             except Exception as exc:
                 predicate_crashes[rule_id] = exc
 
@@ -2930,7 +2935,8 @@ class RulesRegistry:
                 )
                 continue
 
-            if decision.value == "does_not_apply":
+            applies = decision.value != "does_not_apply"
+            if not applies and rule_id not in found_by_rules:
                 evaluation_records.append(
                     RuleEvaluationRecord(
                         rule_id=rule_id,
@@ -2946,9 +2952,10 @@ class RulesRegistry:
             rule_outputs: list[ValidationResult] = []
             rule_blocks_profile = meta.blocks(active_profile)
             try:
-                for raw_result in name_saved_values(
-                    scope.run(rule_id, rule_fn, context), context
-                ):
+                raw_results = scope.run(rule_id, rule_fn, context) if applies else ()
+                if deciding is not None:
+                    raw_results = deciding.decide(rule_id, raw_results)
+                for raw_result in name_saved_values(raw_results, context):
                     result = ValidationResult(
                         status=raw_result.status,
                         category=raw_result.category,

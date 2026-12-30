@@ -200,6 +200,7 @@ py.install_sources(
             'data_model/validation/applicability.py',
             'data_model/validation/check_differences.py',
             'data_model/validation/closest_release.py',
+            'data_model/validation/deciding_rules.py',
             'data_model/validation/engine.py',
             'data_model/validation/normalise.py',
             'data_model/validation/older_schema.py',

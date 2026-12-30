@@ -72,6 +72,7 @@ from .applicability import (
     thaw_for_source_view,
 )
 from .closest_release import read_as_closest_release
+from .deciding_rules import rules_decide
 from .core.yaml_helpers import (
     _is_stebbs_nested_block,
     _legacy_stebbs_master_value,
@@ -3344,6 +3345,7 @@ def validate(
     forcing_norm = _normalise_forcing_arg(options.forcing)
     fixes_norm = _normalise_science_fixes_arg(options.science_fixes)
     accept = _normalise_accept_arg(options.accept, fixes_norm)
+    rules_decide()  # Refuses a setting that is no choice, as for an argument.
     is_path = isinstance(source, (str, Path))
     if not is_path and not isinstance(
         source, (Mapping, SUEWSConfig)

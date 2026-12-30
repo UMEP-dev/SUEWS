@@ -5176,12 +5176,23 @@ fn apply_state_overrides(
         require_numeric(initial_states_root, &["dectr", "porosity_id"], &initial_at)?;
     state.phenology_state.decidcap_id =
         require_numeric(initial_states_root, &["dectr", "decidcap_id"], &initial_at)?;
-    state.phenology_state.alb_dectr_id =
-        require_numeric(initial_states_root, &["dectr", "alb_id"], &initial_at)?;
-    state.phenology_state.alb_evetr_id =
-        require_numeric(initial_states_root, &["evetr", "alb_id"], &initial_at)?;
-    state.phenology_state.alb_grass_id =
-        require_numeric(initial_states_root, &["grass", "alb_id"], &initial_at)?;
+    // `alb` above holds the stand-in of a surface without area.
+    let read_plant_albedo = |surface_name: &str, surface_idx: usize| -> Result<f64, String> {
+        let used = sfr_surf[surface_idx] > 0.0;
+        let given = require_if_active_numeric(
+            initial_states_root,
+            &[surface_name, "alb_id"],
+            &initial_at,
+            used,
+        )?;
+        Ok(given.unwrap_or(state.phenology_state.alb[surface_idx]))
+    };
+    let alb_evetr_id = read_plant_albedo("evetr", 2)?;
+    let alb_dectr_id = read_plant_albedo("dectr", 3)?;
+    let alb_grass_id = read_plant_albedo("grass", 4)?;
+    state.phenology_state.alb_evetr_id = alb_evetr_id;
+    state.phenology_state.alb_dectr_id = alb_dectr_id;
+    state.phenology_state.alb_grass_id = alb_grass_id;
     state.phenology_state.tmin_id =
         require_numeric(initial_states_root, &["tmin_id"], &initial_at)?;
     state.phenology_state.tmax_id =
@@ -10826,6 +10837,29 @@ mod tests {
             let index = ["bldgs", "bsoil", "water"].iter().position(|name| *name == surface);
             let alb = state.phenology_state.alb[[1, 5, 6][index.unwrap()]];
             assert_eq!(alb, UNUSED_SURFACE_ALBEDO, "{surface}");
+        }
+    }
+
+    #[test]
+    fn plants_without_area_need_no_initial_albedo() {
+        for (index, surface) in [(2, "evetr"), (3, "dectr"), (4, "grass")] {
+            let bare = &[("paved", 0.5), ("bsoil", 0.5)];
+            let mut root = sample_without(bare, surface, "alb_min");
+            let site = first_site_mut(&mut root).unwrap();
+            remove_key(get_path_mut(site, &["initial_states", surface]).unwrap(), "alb_id");
+            let state = read_run_config(&mut root)
+                .unwrap_or_else(|err| panic!("{surface}: {err}"))
+                .state
+                .phenology_state;
+            let id = [state.alb_evetr_id, state.alb_dectr_id, state.alb_grass_id][index - 2];
+            assert_eq!(id, UNUSED_SURFACE_ALBEDO, "{surface}");
+            assert_eq!(state.alb[index], UNUSED_SURFACE_ALBEDO, "{surface}");
+
+            let mut root = sample_without(&[("paved", 0.5), (surface, 0.5)], "bsoil", "alb");
+            let site = first_site_mut(&mut root).unwrap();
+            remove_key(get_path_mut(site, &["initial_states", surface]).unwrap(), "alb_id");
+            let err = read_run_config(&mut root).expect_err(surface);
+            assert!(err.contains(&format!("initial_states.{surface}.alb_id")), "{err}");
         }
     }
 

@@ -155,7 +155,8 @@ def test_default_emission_parity_via_suews_config_and_engine(
     for surf in _VEG_SURFACES:
         for key in ("alb_min", "alb_max", "max_conductance"):
             lc[surf].pop(key, None)
-        site["initial_states"][surf]["alb_id"] = {"value": 0.25}
+        # Without the limits, no initial albedo can be derived for the trees.
+        site["initial_states"][surf].pop("alb_id", None)
     for key in (
         "porosity_min_deciduous",
         "porosity_max_deciduous",

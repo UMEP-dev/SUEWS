@@ -317,12 +317,6 @@ _STEBBS = {f"{_SWITCHES}.enabled": True}
 #: matters: with another value in the field the rule says something else.
 LEFT_OUT = [
     (
-        "vegetation_lai_min_positive",
-        (site.LAIParams, f"{_COVER}.grass.lai", "lai_min"),
-        {f"{_COVER}.grass.lai.lai_power.growth_lai": -1},
-        0.0,
-    ),
-    (
         "dyohm_storage_inputs",
         (site.SiteProperties, _SITE, "lambda_c"),
         {"model.physics.storage_heat": "dyohm"},

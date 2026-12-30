@@ -562,6 +562,7 @@ def test_a_site_without_plants_need_not_describe_them():
     data = sample_with({
         **_covered_by({"paved": 1.0}),
         **{f"{SITE}.land_cover.{s}.{field}": ... for s, field, _ in OF_PLANTS},
+        **{f"sites[0].initial_states.{s}.alb_id": ... for s, _, _ in OF_PLANTS},
     })
     assert _errors(data) == []
     config = SUEWSConfig.from_dict(data)

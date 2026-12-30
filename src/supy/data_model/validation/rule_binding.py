@@ -2,8 +2,8 @@
 
 A rule names values from the ``properties`` of a site. Here each name becomes an
 address in the graph, and a rule that names what does not exist, or compares what
-cannot be compared, is refused by its name. Nothing in loading, public validation or
-the engine handoff uses this.
+cannot be compared, is refused by its name. Loading, public validation and the engine
+handoff use this only with ``SUEWS_VALIDATOR=graph``.
 """
 
 from __future__ import annotations

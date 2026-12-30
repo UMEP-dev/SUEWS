@@ -9,7 +9,7 @@ its default.
 
 Only the values that a rule needs are looked at, also those that a calculated value is
 made from. Holding every field against its own limits comes later. Public validation
-does not call this module.
+does not call this module, unless ``SUEWS_VALIDATOR=graph`` (``deciding_rules``).
 """
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ from .value_uses import RunValues, field_kind, field_limits, is_whole, list_leng
 if TYPE_CHECKING:
     from .rule_binding import BoundRule
 
-__all__ = ["Finding", "NotChecked", "Report", "check_config"]
+__all__ = ["Finding", "Judged", "NotChecked", "Report", "check_config"]
 
 _PHYSICS = "model.physics."
 _LIMITS = {"ge": "at least", "gt": "above", "le": "at most", "lt": "below"}
@@ -74,16 +74,26 @@ class NotChecked:
 
 
 @dataclass(frozen=True)
+class Judged:
+    """A rule that was judged at one site, given by its index: it is met or not."""
+
+    rule: str
+    site: int
+
+
+@dataclass(frozen=True)
 class Report:
     """What the check gives for one configuration.
 
     ``checked`` names the fields in the conditions of the rules, not those behind a
-    calculated value nor those that only say where a rule applies.
+    calculated value nor those that only say where a rule applies. A rule that does not
+    apply at a site is not in ``judged`` there: it says nothing about that site.
     """
 
     findings: tuple[Finding, ...] = ()
     not_checked: tuple[NotChecked, ...] = ()
     checked: tuple[str, ...] = ()
+    judged: tuple[Judged, ...] = ()
 
     @property
     def outcome(self) -> Literal["cannot run", "runs with doubts", "no problem found"]:
@@ -226,8 +236,8 @@ def _named(address: str, value: Any) -> Any:
 
 def _judge(
     values: RunValues, bound: BoundRule, site: int, faults: dict[str, Finding]
-) -> Iterator[Finding | NotChecked]:
-    """Judge one rule at one site. Nothing comes where it is met or does not apply.
+) -> Iterator[Judged | Finding | NotChecked]:
+    """Judge one rule at one site. Nothing comes where it does not apply.
 
     A rule on the entries of a list gives a finding for each layer that fails.
 
@@ -266,6 +276,7 @@ def _judge(
         needs = (path for address in blocked for path in faults[address].paths)
         yield NotChecked(bound.rule.name, tuple(dict.fromkeys(needs)))
         return
+    yield Judged(bound.rule.name, site)
     for case in bound.rule.cases(known):
         if bound.rule.requires.holds(case):
             continue
@@ -300,7 +311,7 @@ def check_config(
     values = RunValues(normalise_config(document).data, strict=True)
     faults: dict[str, Finding] = {}
     sites = _sites(values)
-    judged = [
+    results = [
         result
         for site in sites
         for bound in rules
@@ -308,9 +319,10 @@ def check_config(
     ]
     if not sites:
         faults["sites"] = Finding("cannot run", ("sites",), "There is no site.")
-        judged = [NotChecked(bound.rule.name, ("sites",)) for bound in rules]
-    failed = [result for result in judged if isinstance(result, Finding)]
-    held_back = [result for result in judged if isinstance(result, NotChecked)]
+        results = [NotChecked(bound.rule.name, ("sites",)) for bound in rules]
+    failed = [result for result in results if isinstance(result, Finding)]
+    held_back = tuple(result for result in results if isinstance(result, NotChecked))
+    judged = tuple(result for result in results if isinstance(result, Judged))
     # Several values can be missing for one reason: the block that holds them.
     findings = tuple(dict.fromkeys((*faults.values(), *failed)))
-    return Report(findings, tuple(held_back), _checked(rules))
+    return Report(findings, held_back, _checked(rules), judged)

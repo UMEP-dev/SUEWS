@@ -22,11 +22,11 @@ from supy.cmd.validate_config import cli
 from supy.data_model.validation import engine
 from supy.data_model.validation.catalogue.rules_core import RulesRegistry
 from supy.data_model.validation.check_differences import (
-    STANDS_BESIDE,
     Difference,
     compare,
     list_differences,
 )
+from supy.data_model.validation.deciding_rules import STANDS_BESIDE
 from supy.data_model.validation.rule_binding import compile_rules
 from supy.data_model.validation.rule_check import check_config
 
@@ -96,7 +96,7 @@ def _said(differences: list[Difference]) -> set[tuple[str, str, str]]:
 def test_every_rule_stands_beside_a_rule_of_the_present_check():
     assert set(STANDS_BESIDE) == {bound.rule.name for bound in compile_rules()}
     known = set(RulesRegistry().rules)
-    assert {rule for rule, _ in STANDS_BESIDE.values()} <= known
+    assert {beside.rule for beside in STANDS_BESIDE.values()} <= known
 
 
 # --- what is listed -------------------------------------------------------------

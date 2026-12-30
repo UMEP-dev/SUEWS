@@ -82,6 +82,9 @@ class ValueUse:
         repeated. Of two inputs to select from only the one taken counts.
     at : str
         Where the model does this, as ``path:symbol``.
+    unit : str, optional
+        Unit of the result, written as the ``unit`` of a field. A rule can compare
+        the result with another value only where it is declared.
     """
 
     gives: str
@@ -90,3 +93,4 @@ class ValueUse:
     select: Literal["given", "continued"] | None = None
     when: Mapping[str, Any] = field(default_factory=always)
     at: str = ""
+    unit: str | None = None

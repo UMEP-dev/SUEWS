@@ -4999,8 +4999,9 @@ def _canopy_reads(*surfaces: str) -> dict[str, str | Each]:
     ground the group of heights says nothing.
     """
     return {
-        "fractions": Each(f"{_LAND}.{{each}}.sfr", surfaces),
+        # A report names the first few of these; the heights are most often wrong.
         "heights": Each(f"{_LAND}.{{each}}@height", _ROUGHNESS_ELEMENTS),
+        "fractions": Each(f"{_LAND}.{{each}}.sfr", surfaces),
         "porosity": Each(
             f"{_LAND}.dectr@porosity.{{each}}", ("start", "lowest", "highest")
         ),
@@ -5038,6 +5039,7 @@ class SiteProperties(DataModelBase):
             by="canopy_kernels:forcing_height_limit",
             when=read_when(is_in(ROUGHNESS_LENGTH_MOMENTUM, "fixed")),
             at=_ROUGHNESS_KERNEL,
+            unit="m",
         ),
         ValueUse(
             "@computed_forcing_height",
@@ -5045,6 +5047,7 @@ class SiteProperties(DataModelBase):
             by="canopy_kernels:computed_forcing_height",
             when=read_when(_COMPUTED_ROUGHNESS),
             at=_ROUGHNESS_KERNEL,
+            unit="m",
         ),
         ValueUse(
             "@canopy_height",
@@ -5052,6 +5055,7 @@ class SiteProperties(DataModelBase):
             by="canopy_kernels:canopy_height",
             when=read_when(is_in(ROUGHNESS_SUBLAYER, "hf08", "variable")),
             at="src/suews/src/suews_phys_rslprof.f95:RSLProfile",
+            unit="m",
         ),
         # The run divides by this one. The MacDonald method makes it zero on a site of
         # buildings and trees only, where they leave hardly any gap. Another method
@@ -5063,6 +5067,7 @@ class SiteProperties(DataModelBase):
             by="canopy_kernels:smallest_roughness_length",
             when=read_when(is_in(ROUGHNESS_LENGTH_MOMENTUM, "macdonald")),
             at=_ROUGHNESS_KERNEL,
+            unit="m",
         ),
         # What is usual above buildings. The model itself does not ask for it.
         ValueUse(
@@ -5077,22 +5082,26 @@ class SiteProperties(DataModelBase):
                 ),
             },
             by="canopy_kernels:taller_building",
+            unit="m",
         ),
         ValueUse(
             "@usual_height.above_mean.lowest",
             {"height": f"{_LAND}.bldgs@height", "fraction": f"{_LAND}.bldgs.sfr"},
             by="canopy_kernels:lowest_usual_forcing_height",
+            unit="m",
         ),
         ValueUse(
             "@usual_height.above_tallest.lowest",
             {"height": "@taller_building", "fraction": f"{_LAND}.bldgs.sfr"},
             by="canopy_kernels:lowest_usual_forcing_height",
+            unit="m",
         ),
         # What is too high for the tallest building is too high for the mean one.
         ValueUse(
             "@usual_height.above_mean.highest",
             {"height": f"{_LAND}.bldgs@height"},
             by="canopy_kernels:highest_usual_forcing_height",
+            unit="m",
         ),
     )
     _json_schema_closed: ClassVar[bool] = True

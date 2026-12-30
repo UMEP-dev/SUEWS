@@ -1,0 +1,108 @@
+# Rules on the height that the forcing data come from.
+- name: forcing_height_above_given_roughness
+  condition: z > forcing_height_limit
+  message: >-
+    z ({z} m) is too low: with these roughness values the model needs forcing data
+    from above {forcing_height_limit} m (slightly more than zdm_in plus z0m_in).
+    Correct z, zdm_in or z0m_in.
+  gives: cannot run
+  source: >-
+    suews_phys_resist.f95 and suews_phys_atmmoiststab.f95: the run stops where the
+    logarithm of (z - zdm) / z0m is below 0.001
+  passes:
+  - z: 40
+  fails:
+  - z: 24
+    z0m_in: 15
+    zdm_in: 14.2
+
+- name: forcing_height_above_computed_roughness
+  condition: z > computed_forcing_height
+  message: >-
+    z ({z} m) is too low: with the roughness worked out from the buildings and trees
+    the model needs forcing data from above {computed_forcing_height} m. Correct z
+    or the building and tree heights.
+  gives: cannot run
+  source: >-
+    suews_phys_resist.f95 and suews_phys_atmmoiststab.f95: the run stops where the
+    logarithm of (z - zdm) / z0m is below 0.001
+  passes:
+  - roughness_length_momentum: macdonald
+  fails:
+  - roughness_length_momentum: macdonald
+    z: 12
+
+- name: forcing_height_above_canopy
+  condition: z > canopy_height
+  message: >-
+    z ({z} m) is too low: forcing data must come from above {canopy_height} m. This
+    is the mean height of the buildings and trees, where open crowns count for less,
+    or 2 m where that is lower. Correct z or the heights.
+  gives: cannot run
+  source: >-
+    suews_phys_rslprof.f95: the run stops at or below this height
+  passes:
+  - z: 40
+  fails:
+  - z: 21
+  # On open ground the lowest height is 2 m, and at that height the run stops.
+  - roughness_sublayer: HF08
+    z: 2
+    land_cover.bldgs.sfr: 0
+    land_cover.evetr.sfr: 0
+    land_cover.dectr.sfr: 0
+    land_cover.grass.sfr: 0.6
+    land_cover.paved.sfr: 0.2
+    land_cover.bsoil.sfr: 0.1
+    land_cover.water.sfr: 0.1
+
+- name: forcing_height_low_for_mean_building
+  condition: z >= usual_height.above_mean.lowest
+  message: >-
+    z ({z} m) is low for buildings of this height: forcing data usually come from
+    {usual_height.above_mean.lowest} m or higher, where the wind no longer follows
+    single buildings. Check z and the building height.
+  gives: doubt
+  source: >-
+    practice in SUEWS, 1.5 to 2 building heights; no paper on record
+  passes:
+  - z: 40
+  fails:
+  - z: 25
+
+- name: forcing_height_low_for_tallest_building
+  condition: z >= usual_height.above_tallest.lowest
+  message: >-
+    z ({z} m) is low for the tallest building: forcing data usually come from
+    {usual_height.above_tallest.lowest} m or higher, where the wind no longer follows
+    single buildings. Check z and the height of the tallest building:
+    archetype_height in building_archetype with STEBBS, height in vertical_layers
+    with SPARTACUS.
+  gives: doubt
+  source: >-
+    practice in SUEWS, 1.5 to 2 building heights; no paper on record
+  passes:
+  - net_radiation:
+      spartacus:
+        ldown: air
+    storage_heat: ehc
+    z: 60
+  fails:
+  - net_radiation:
+      spartacus:
+        ldown: air
+    storage_heat: ehc
+    z: 40
+
+- name: forcing_height_high_for_mean_building
+  condition: z <= usual_height.above_mean.highest
+  message: >-
+    z ({z} m) is high for buildings of this height: forcing data usually come from
+    {usual_height.above_mean.highest} m or lower. Check z and the building height;
+    trees are not counted here.
+  gives: doubt
+  source: practice in SUEWS, 5 building heights; no paper on record
+  passes:
+  - z: 40
+  fails:
+  - z: 200

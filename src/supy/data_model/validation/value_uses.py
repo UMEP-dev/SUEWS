@@ -14,11 +14,13 @@ from dataclasses import dataclass, replace
 from functools import cache
 from importlib import import_module
 from inspect import signature
+import operator
 import re
 from typing import TYPE_CHECKING, Any, Literal, get_args, get_origin
 
 from pydantic import BaseModel
 
+from ..core.model import REQUIRED_PHYSICS_OPTIONS
 from ..core.provenance import _same_physical_value
 from ..core.type import is_finite_real_number
 from ..core.value_use import SAVED, Each, ValueUse
@@ -48,7 +50,15 @@ if TYPE_CHECKING:
     from .read_conditions import ActivationGraph
     from .saved_state import SavedStates
 
-__all__ = ["BoundRead", "BoundUse", "Outcome", "RunValues", "compile_uses"]
+__all__ = [
+    "BoundRead",
+    "BoundUse",
+    "Outcome",
+    "RunValues",
+    "compile_uses",
+    "field_kind",
+    "field_limits",
+]
 
 _SELECTIONS = {"given": ("given", "fallback"), "continued": ("saved", "fresh")}
 #: A result of the class (``@height``) or of one of its fields (``.alb_id@start``).
@@ -265,7 +275,7 @@ def _check_read(
         raise ReadConditionError(f"{use.address}: there is no {read.address!r}")
     if not _shares_indices(path, use.owner):
         raise ReadConditionError(f"{use.address}: {read.address!r} has an index more")
-    kind = "number" if result else _kind(graph, path)[0]
+    kind = "number" if result else field_kind(graph, path)[0]
     if kind == "other" or (kind == "numbers" and use.calculate is None):
         raise ReadConditionError(f"{use.address}: {path!r} holds no single value")
 
@@ -315,9 +325,11 @@ class Outcome:
 _left_out = cache(_default)
 #: Stands for a value in a block that is null or written as something else.
 _UNUSABLE = object()
+_REQUIRED = frozenset(f"model.physics.{name}" for name in REQUIRED_PHYSICS_OPTIONS)
+_LIMITS = ("ge", "gt", "le", "lt")
 
 
-def _kind(graph: ActivationGraph, pattern: str) -> tuple[str, Any]:
+def field_kind(graph: ActivationGraph, pattern: str) -> tuple[str, Any]:
     """Return the kind of a field as ``_leaf_kind`` does, and ``numbers`` for a list."""
     node = graph.nodes[pattern]
     annotation = node.owner.model_fields[node.name].annotation
@@ -328,6 +340,17 @@ def _kind(graph: ActivationGraph, pattern: str) -> tuple[str, Any]:
     ):
         return "numbers", None
     return kind, choices
+
+
+def field_limits(graph: ActivationGraph, pattern: str) -> dict[str, float]:
+    """Return the limits that a number field has, such as ``{"ge": 0, "le": 1}``."""
+    node = graph.nodes[pattern]
+    return {
+        key: getattr(held, key)
+        for held in node.owner.model_fields[node.name].metadata
+        for key in _LIMITS
+        if getattr(held, key, None) is not None
+    }
 
 
 class RunValues:
@@ -346,12 +369,15 @@ class RunValues:
         that is missing there blocks; the configured one never takes its place.
     graph : ActivationGraph, optional
         The graph that holds the uses, by default the one of ``SUEWSConfig``.
+    strict : bool, default False
+        Take as unknown, in conditions too, a number outside the limits of its field
+        and an option that a document has to state and leaves out.
 
     Notes
     -----
-    A number outside the limits of its field is used all the same, so that one
-    fault does not hide the next. Judging a value by itself is left to others.
-    ``true`` and ``false`` are no numbers.
+    Unless ``strict`` is set, a number outside the limits of its field is used all
+    the same, so that one fault does not hide the next. Judging a value by itself is
+    left to others. ``true`` and ``false`` are no numbers.
     """
 
     def __init__(
@@ -360,8 +386,9 @@ class RunValues:
         saved: SavedStates | None = None,
         *,
         graph: ActivationGraph | None = None,
+        strict: bool = False,
     ):
-        self.config, self.saved = config, saved
+        self.config, self.saved, self.strict = config, saved, strict
         self.graph = graph or compile_activation_graph()
         self._outcomes: dict[str, Outcome] = {}
 
@@ -392,9 +419,23 @@ class RunValues:
 
     # --- reading the configuration and the saved state
 
+    def written(self, path: str) -> tuple[str | None, Any]:
+        """Return what stands at *path*, the model's default if it is left out.
+
+        The first of the two is None, or the block around *path* that is null or is
+        written as something else. Then nothing can stand at *path*.
+        """
+        segments, _ = _parse_path(path)
+        for end in range(1, len(segments)):
+            if self._entry(segments[: end + 1]) is _UNUSABLE:
+                return _label(segments[:end]), None
+        entry = self._entry(segments)
+        wrapped = isinstance(entry, Mapping) and "value" in entry
+        return None, entry["value"] if wrapped else entry
+
     def _entry(self, segments: Iterable[str]) -> Any:
         """Return what stands at a place, the model's default if it is left out."""
-        here, pattern = self.config, []
+        here, pattern, left_out = self.config, [], False
         for segment in segments:
             pattern.append("*" if segment.isdigit() else segment)
             if isinstance(here, (list, tuple)) and segment.isdigit():
@@ -407,14 +448,16 @@ class RunValues:
                 here = here[segment]
             else:
                 node = self.graph.nodes[".".join(pattern)]
-                here = _left_out(node.owner, node.name)
+                here, left_out = _left_out(node.owner, node.name), True
+        if self.strict and left_out and ".".join(pattern) in _REQUIRED:
+            return None
         return here
 
     def _field(self, segments: tuple[str, ...]) -> tuple[bool, Value | None]:
         """Return whether something is given for a field, and its value if usable."""
         if self._derived(segments) is not None:
             return False, None
-        kind, choices = _kind(self.graph, pattern_of(".".join(segments)))
+        kind, choices = field_kind(self.graph, pattern_of(".".join(segments)))
         if kind == "numbers":
             return self._numbers(unwrap_entry(self._entry(segments)))
         entry = classify_entry(self._entry(segments))
@@ -422,13 +465,21 @@ class RunValues:
         if entry.state != "value" or kind == "other":
             return entry.state != "null", None
         if kind == "number":
-            return True, as_float(value)
+            number = as_float(value)
+            return True, number if self._allowed(segments, number) else None
         if kind == "bool":
             return True, model_bool(value, default=None)
         codes = {choice.value for choice in choices}
         if not isinstance(value, bool) and value not in codes:
             value = _plain(value, segments[-1])
         return True, None if isinstance(value, bool) or value not in codes else value
+
+    def _allowed(self, segments: tuple[str, ...], number: float | None) -> bool:
+        """Return whether a number may be used, as far as its field has limits."""
+        if number is None or not self.strict:
+            return True
+        limits = field_limits(self.graph, pattern_of(".".join(segments)))
+        return all(getattr(operator, key)(number, limits[key]) for key in limits)
 
     @staticmethod
     def _numbers(entries: Any) -> tuple[bool, tuple[float, ...] | None]:

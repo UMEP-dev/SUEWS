@@ -1,0 +1,216 @@
+"""Rules read from data files (gh#3534)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+import yaml
+
+from supy.data_model.core.rule import Comparison, Rule, RuleError
+from supy.data_model.core.rule_file import read_rules, rules_in
+
+pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
+
+RULE = {
+    "name": "low_height",
+    "condition": "z > 10",
+    "message": "z ({z} m) is low.",
+    "gives": "doubt",
+    "source": "made up",
+    "passes": [{"z": 40}],
+    "fails": [{"z": 5}],
+}
+
+
+def _text(*left_out: str, **changed: object) -> str:
+    """Return a file with one rule, the made-up one with some entries changed."""
+    block = {**RULE, **changed}
+    return yaml.safe_dump([{k: v for k, v in block.items() if k not in left_out}])
+
+
+def test_a_rule_is_read_as_it_stands():
+    assert rules_in(_text(), "x.yml") == (Rule(**RULE),)
+
+
+@pytest.mark.parametrize("entry", RULE)
+def test_every_entry_is_needed(entry):
+    # Without a name the rule is called by its place.
+    called = "rule 1" if entry == "name" else "rule 'low_height'"
+    with pytest.raises(RuleError, match=f"^x.yml: {called}: {entry} is missing"):
+        rules_in(_text(entry), "x.yml")
+
+
+@pytest.mark.parametrize(
+    ("changed", "said"),
+    [
+        ({"when": "z > 1"}, "there is no entry 'when'"),
+        ({"message": " "}, "message is empty"),
+        ({"message": 3}, "message has to be a text"),
+        ({"message": "{lat} is low"}, "shows 'lat', which the condition does not"),
+        ({"message": "{z:.1f} is low"}, "a brace in the message"),
+        ({"gives": "error"}, "gives is 'error', not 'cannot run' or 'doubt'"),
+        ({"passes": []}, "passes is empty"),
+        ({"fails": {"z": 5}}, "fails has to be a list of examples"),
+        ({"fails": [5]}, "fails has to be a list of examples"),
+        ({"passes": [{3: 4}]}, "a key is no name"),
+        ({"condition": "z > lat > 1"}, "is not a value, one of"),
+    ],
+)
+def test_what_does_not_belong_is_refused_by_file_and_name(changed, said):
+    with pytest.raises(RuleError) as refused:
+        rules_in(_text(**changed), "x.yml")
+    assert str(refused.value).startswith("x.yml: rule 'low_height': ")
+    assert said in str(refused.value)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "said"),
+    [
+        ("gives: doubt", "gives: doubt\n  gives: cannot run", "'gives' is given twice"),
+        ("- z: 5", "- z: 5\n    z: 6", "'z' is given twice"),
+        ("- z: 5", "- &a {z: 5}\n  - *a", "no '*' references"),
+        ("- z: 5", "- &a [*a]", "no '*' references"),
+        ("- z: 5", "- <<: {z: 5}", "a key is no name"),
+        ("- z: 5", "- z: !!python/name:os.system", "no '!' tags"),
+        ("- z: 5", "- z: !!bool maybe", "no '!' tags"),
+        ("- z: 5", "- z: !!int ''", "no '!' tags"),
+        ("- z: 5", "- !!set {z}", "no '!' tags"),
+        ("- z: 5", "- z: 5 # m", "what stands after # is lost behind '5'"),
+        ("made up", "f.f95, see #1 and #2", "is lost behind 'f.f95, see'"),
+    ],
+)
+def test_what_yaml_would_do_unseen_is_refused(old, new, said):
+    text = _text()
+    assert text.count(old) == 1
+    with pytest.raises(RuleError) as refused:
+        rules_in(text.replace(old, new), "x.yml")
+    assert str(refused.value).startswith("x.yml: rule 'low_height': ")
+    assert said in str(refused.value)
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        *("012", "0x1F", "1_000", "1:30", "+5", "yes", "On", "1e3", "2026-01-01"),
+        *("null", "~", "", ".inf", ".nan", "=", "1.0e+999", "1" * 400),
+    ],
+)
+def test_a_value_that_yaml_reads_as_another_is_refused(written):
+    text = _text().replace("- z: 5", f"- z: {written}")
+    said = "(cannot be read safely: write a number as|is no ordinary number)"
+    with pytest.raises(RuleError, match=rf"^x\.yml: rule 'low_height': .* {said}"):
+        rules_in(text, "x.yml")
+
+
+@pytest.mark.parametrize(
+    ("written", "value"),
+    [("-0.5", -0.5), ("1.0e-3", 0.001), ("0", 0), ("true", True), ("'012'", "012")],
+)
+def test_a_value_is_read_as_it_is_written(written, value):
+    (rule,) = rules_in(_text().replace("- z: 5", f"- z: {written}"), "x.yml")
+    assert rule.fails == [{"z": value}]
+    assert type(rule.fails[0]["z"]) is type(value)
+
+
+def test_a_comment_can_stand_where_nothing_is_lost():
+    text = "# On top.\n" + _text().replace("- z: 5", "# Below.\n  - {z: 5}  # m")
+    text = text.replace("made up", "'see #1'  # quoted")
+    (rule,) = rules_in(text, "x.yml")
+    assert (rule.source, rule.fails) == ("see #1", [{"z": 5}])
+
+
+def test_a_rule_has_a_name_like_this():
+    with pytest.raises(RuleError, match=r"^x\.yml: rule 'Low height': the name has to"):
+        rules_in(_text(name="Low height"), "x.yml")
+
+
+def test_a_reference_into_another_rule_is_refused():
+    first = _text().replace("- z: 5", "- &a {z: 5}")
+    second = _text(name="other").replace("- z: 5", "- *a")
+    with pytest.raises(RuleError, match=r"^x\.yml: rule 'other': .* references"):
+        rules_in(first + second, "x.yml")
+
+
+@pytest.mark.parametrize(
+    "text", ["", "name: x", "- [", "--- []\n--- []", "- \0", "[" * 3000]
+)
+def test_a_file_is_one_list(text):
+    with pytest.raises(RuleError, match=r"^x\.yml: "):
+        rules_in(text, "x.yml")
+
+
+def test_two_files_cannot_have_a_rule_of_one_name(tmp_path: Path):
+    for name in ("a.yml", "b.yml"):
+        (tmp_path / name).write_text(_text(), encoding="utf-8")
+    with pytest.raises(RuleError, match=r"^b\.yml: rule 'low_height': the name is"):
+        read_rules(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("name", "content"),
+    [("a.yml", b"- \xff"), ("a.yaml", b"[]"), ("A.YML", b"[]"), ("notes.txt", b"")],
+)
+def test_a_file_that_is_no_rule_file_is_refused(tmp_path: Path, name, content):
+    (tmp_path / "__init__.py").touch()
+    (tmp_path / "__pycache__").mkdir()
+    (tmp_path / "._a.yml").write_bytes(b"\xff")
+    assert read_rules(tmp_path) == ()
+    (tmp_path / name).write_bytes(content)
+    with pytest.raises(RuleError, match=f"^{name}: "):
+        read_rules(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("condition", "holds"),
+    [
+        ("a < b", True),
+        ("a >= b", False),
+        ("a <= 2", True),
+        ("a >= 2.0", True),
+        ("a > 2", False),
+        ("a < 2", False),
+        ("a > -3", True),
+        ("c<-2.95e+1", True),
+        (" b.d > a ", True),
+    ],
+)
+def test_a_condition_is_worked_out(condition, holds):
+    values = {"a": 2.0, "b": 5.0, "c": -30.0, "b.d": 3.0}
+    assert Comparison.read(condition).holds(values) is holds
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        *("", "a", "a <", "a == 1", "a = 1", "1 < a", "1 < 2", "a < b < c"),
+        *("a < b and b < c", "a < b + 1", "a < 2 * b", "a < b / 2", "a - b < 2"),
+        *("a < -b", "a < max(b, c)", "a[0] < 2", "a. < 2", "a < 'b'", "a < b;"),
+        *("a < 1e999", "a < -1e999", "a < 0x10"),
+    ],
+)
+def test_any_other_condition_is_refused(condition):
+    with pytest.raises(RuleError, match="is not a value, one of < <= > >=, and"):
+        Comparison.read(condition)
+
+
+@pytest.mark.parametrize(
+    ("condition", "z", "limit", "shown"),
+    [
+        # A limit that z has to exceed, or stay below, is one that z can take.
+        ("z > a", 24.0, 29.215007502500626, "24 29.22"),
+        ("z >= a", 23.999912, 24.000011, "23.99 24.01"),
+        ("z <= a", 200.0, 109.99999, "200 109.9"),
+        ("a < z", 24.0, 29.215007502500626, "24 29.22"),
+        # A number is not rounded where it is short, nor before its decimal point.
+        ("z > a", 40.123, 40.1239, "40.123 40.1239"),
+        ("z > a", 1234567.0, 12345678.9, "1234567 12345679"),
+        ("z >= a", 0.0, 1e-300, "0 1e-300"),
+    ],
+)
+def test_a_number_in_a_message_can_be_used_as_shown(condition, z, limit, shown):
+    rule = Rule(**{**RULE, "condition": condition, "message": "{z} {a}"})
+    assert not rule.comparison.holds({"z": z, "a": limit})
+    assert rule.tell({"z": z, "a": limit}) == shown
+    as_shown = dict(zip("za", map(float, shown.split()), strict=True))
+    assert not rule.comparison.holds(as_shown)

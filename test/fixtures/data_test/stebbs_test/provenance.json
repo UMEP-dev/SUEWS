@@ -14,7 +14,7 @@
   "columns": 82,
   "hash_format": "SHA-256 with CRLF folded to LF",
   "files": {
-    "sample_config.yml": "d379c9b77c6ad8f33f2b5aaef4dde79878c67a3ce444ede2891f2715d8e0015f",
+    "sample_config.yml": "6c2368c419f594155d658689d764245448ab3bb80dcad4d71afef9017da8e941",
     "test_2017_data_15_mp.txt": "c3632f3329acc0391ebb8e605a106dd457540bd15a93a3524ae1156506257106",
     "sample_output_stebbs.csv": "d0a6e0556cd48aa45a208ade692aa5310d90e37e51e204dfde76028841cd98ce"
   }

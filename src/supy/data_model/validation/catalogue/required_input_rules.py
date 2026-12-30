@@ -507,7 +507,8 @@ def _stand_in(site, path: str) -> tuple[str, ...]:
         ),
         *property_paths(
             "land_cover.<surface>.sfr",
-            "land_cover.<surface>.storage_drain_params.{drain_eq,store_max}",
+            "land_cover.<land>.storage_drain_params.drain_eq",
+            "land_cover.<surface>.storage_drain_params.store_max",
         ),
     ),
     needs=_CAPACITY,

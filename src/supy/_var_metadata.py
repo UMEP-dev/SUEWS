@@ -177,7 +177,7 @@ list_var_input_multitsteps = [
     bridge_columns("LAIParams")["lai_max"],
     bridge_columns("LAIParams")["lai_min"],
     bridge_columns("LAIParams")["lai_power"],
-    bridge_columns("LAIParams")["lai_type"],
+    "laitype",
     "lambda_c",
     "lat",
     bridge_columns("StebbsProperties")["ratio_latent_sensible"].lower(),

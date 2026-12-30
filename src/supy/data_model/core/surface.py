@@ -101,7 +101,12 @@ def _land_cover_thermal_strict_fields(surface_type: str) -> frozenset[str]:
 from .type import SurfaceType
 from .value_use import Each, ValueUse
 
-from .hydro import WATER_DISTRIBUTION_REQUIRED, WaterDistribution, StorageDrainParams
+from .hydro import (
+    WATER_DISTRIBUTION_REQUIRED,
+    StorageDrainParams,
+    WaterDistribution,
+    WaterStorageParams,
+)
 
 #: Largest frontal area index [-] of buildings or trees, far above any real site.
 #: At 1e6 the roughness sublayer schemes stop the run with code 112 (gh#3115).
@@ -680,6 +685,77 @@ def _drainage_required() -> dict[str, Any]:
     }
 
 
+def ohm_threshold_wet_dry_field() -> Any:
+    """Return the ``ohm_threshold_wet_dry`` field of vegetation and bare soil.
+
+    The kernel compares the soil wetness of these surfaces only
+    (``OHM_coef_surface`` in ``suews_phys_ohm.f95``), so the other three do
+    not carry it (gh#3556).
+    """
+    return Field(
+        default=0.0,
+        description="Soil moisture threshold determining whether wet/dry OHM coefficients are applied",
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "OHM Winter Dry Threshold",
+            "read_when": read_when(
+                [
+                    is_in(STORAGE_HEAT, *OHM_STORAGE_HEAT),
+                    gt(".soil_store_capacity", 0.0),
+                ]
+            ),
+        },
+    )
+
+
+def snowpack_limit_field() -> Any:
+    """Return the ``snowpack_limit`` field of the six land surfaces.
+
+    The snow scheme takes a branch of its own for water, which has no such
+    limit (gh#3556).
+    """
+    return Field(
+        default=10.0,
+        description=(
+            "Snow water equivalent at and above which the surface is fully snow "
+            "covered; below it, while snow is melting, the snow-covered fraction "
+            "follows the snow depletion curve. It does not cap the snowpack."
+        ),
+        json_schema_extra={
+            "unit": "kg m-2",
+            "display_name": "Snow Depletion Threshold",
+            "read_when": read_when([is_in(SNOW_USE, "enabled"), gt(".sfr", 0.0)]),
+        },
+    )
+
+
+def irrigation_fraction_field() -> Any:
+    """Return the ``irrigation_fraction`` field of the six land surfaces."""
+    return Field(
+        default=0.0,
+        description="Fraction of surface area that can be irrigated",
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "Irrigation Fraction",
+            # Only vegetation gets a daily budget of water; LandCover says so
+            # for the other surfaces. It is read without a day of irrigation
+            # too: a run that continues in the middle of a day still has a budget.
+            "read_when": read_when([gt(".sfr", 0.0), is_in(WATER_USE, "modelled")]),
+        },
+    )
+
+
+#: What the state table holds for a value that the model does not use for a
+#: surface and that its class does not carry (gh#3556). The table keeps its
+#: columns, so that a table written by an earlier version still loads; the
+#: number is not read back.
+_DF_STATE_UNUSED: dict[str, float] = {
+    "ohm_threshold_wet_dry": 0.0,
+    "snowpack_limit": 10.0,
+    "irrigation_fraction": 0.0,
+}
+
+
 class SurfaceProperties(DataModelBase):
     """Base properties for all surface types"""
 
@@ -757,22 +833,6 @@ class SurfaceProperties(DataModelBase):
             "unit": "degC",
             "display_name": "OHM Summer Wet Threshold",
             "read_when": read_when(is_in(STORAGE_HEAT, *OHM_STORAGE_HEAT)),
-        },
-    )
-    ohm_threshold_wet_dry: Optional[FlexibleRefValue(float)] = Field(
-        default=0.0,
-        description="Soil moisture threshold determining whether wet/dry OHM coefficients are applied",
-        json_schema_extra={
-            "unit": "1",
-            "display_name": "OHM Winter Dry Threshold",
-            # Soil-moisture blending: pervious land surfaces with a soil
-            # store (never read for paved, buildings or water; see LandCover).
-            "read_when": read_when(
-                [
-                    is_in(STORAGE_HEAT, *OHM_STORAGE_HEAT),
-                    gt(".soil_store_capacity", 0.0),
-                ]
-            ),
         },
     )
     ohm_coef: Optional[OHM_Coefficient_season_wetness] = Field(
@@ -862,21 +922,6 @@ class SurfaceProperties(DataModelBase):
         description="Storage and drain parameters",
         json_schema_extra=_drainage_required(),
     )
-    snowpack_limit: Optional[FlexibleRefValue(float)] = Field(
-        default=10.0,
-        description=(
-            "Snow water equivalent at and above which the surface is fully snow "
-            "covered; below it, while snow is melting, the snow-covered fraction "
-            "follows the snow depletion curve. It does not cap the snowpack. Not "
-            "used for the water surface."
-        ),
-        json_schema_extra={
-            "unit": "kg m-2",
-            "display_name": "Snow Depletion Threshold",
-            # Never read for water; see LandCover.
-            "read_when": read_when([is_in(SNOW_USE, "enabled"), gt(".sfr", 0.0)]),
-        },
-    )
     thermal_layers: ThermalLayers = Field(
         default_factory=ThermalLayers,
         description=(
@@ -885,18 +930,6 @@ class SurfaceProperties(DataModelBase):
         ),
         # Every surface but the buildings; BldgsProperties redefines it.
         json_schema_extra=_thermal_layers_block("stebbs", "dyohm_building"),
-    )
-    irrigation_fraction: Optional[FlexibleRefValue(float)] = Field(
-        default=0.0,
-        description="Fraction of surface area that can be irrigated",
-        json_schema_extra={
-            "unit": "1",
-            "display_name": "Irrigation Fraction",
-            # Only vegetation gets a daily budget of water; LandCover says so
-            # for the other surfaces. It is read without a day of irrigation
-            # too: a run that continues in the middle of a day still has a budget.
-            "read_when": read_when([gt(".sfr", 0.0), is_in(WATER_USE, "modelled")]),
-        },
     )
     _surface_type: Optional[SurfaceType] = PrivateAttr(default=None)
 
@@ -1010,7 +1043,14 @@ class SurfaceProperties(DataModelBase):
 
         nested_dicts = []
         for field_name, col_name in _properties_mapping:
-            if field_name in ("waterdist", "storage_drain_params", "ohm_coef"):
+            if field_name not in type(self).model_fields:
+                key = (
+                    (f"{col_name}{surf_name}", "0")
+                    if field_name == "irrigation_fraction"
+                    else (col_name, f"({surf_idx},)")
+                )
+                cols[key] = _DF_STATE_UNUSED[field_name]
+            elif field_name in ("waterdist", "storage_drain_params", "ohm_coef"):
                 nested_obj = getattr(self, field_name)
                 if field_name == "ohm_coef" and nested_obj is None:
                     # Same as a block that leaves every coefficient out, so
@@ -1147,6 +1187,8 @@ class SurfaceProperties(DataModelBase):
 
         # Process each property
         for col_name, field_name in _from_df_mapping:
+            if field_name not in cls.model_fields:
+                continue
             # Handle nested properties with their own from_df_state methods
             if field_name in (
                 "waterdist",
@@ -1276,6 +1318,8 @@ class PavedProperties(
 
     model_config = ConfigDict(title="Paved Surfaces")
     _surface_type: Literal[SurfaceType.PAVED] = SurfaceType.PAVED
+    snowpack_limit: Optional[FlexibleRefValue(float)] = snowpack_limit_field()
+    irrigation_fraction: Optional[FlexibleRefValue(float)] = irrigation_fraction_field()
     # BEERS takes the ground between the buildings to be paved, also at a site
     # without a paved surface (suews_phys_beers.f95, BEERS_cal_main).
     emis: Optional[FlexibleRefValue(float)] = Field(
@@ -1846,6 +1890,8 @@ class BldgsProperties(
         by="advisory:estimate_building_fai",
     )
     _surface_type: Literal[SurfaceType.BLDGS] = SurfaceType.BLDGS
+    snowpack_limit: Optional[FlexibleRefValue(float)] = snowpack_limit_field()
+    irrigation_fraction: Optional[FlexibleRefValue(float)] = irrigation_fraction_field()
     faibldg: Optional[FlexibleRefValue(float)] = Field(
         ge=0,
         le=FRONTAL_AREA_INDEX_MAX,
@@ -1951,6 +1997,11 @@ class BsoilProperties(
 
     model_config = ConfigDict(title="Bare Soil")
     _surface_type: Literal[SurfaceType.BSOIL] = SurfaceType.BSOIL
+    ohm_threshold_wet_dry: Optional[FlexibleRefValue(float)] = (
+        ohm_threshold_wet_dry_field()
+    )
+    snowpack_limit: Optional[FlexibleRefValue(float)] = snowpack_limit_field()
+    irrigation_fraction: Optional[FlexibleRefValue(float)] = irrigation_fraction_field()
     waterdist: WaterDistribution = Field(
         default_factory=lambda: WaterDistribution(SurfaceType.BSOIL),
         description=(
@@ -1999,9 +2050,9 @@ class WaterProperties(NonVegetatedSurfaceProperties):
         ),
         json_schema_extra={"unit": "kg m-2", "display_name": "State Limit"},
     )
-    storage_drain_params: StorageDrainParams = Field(
-        default_factory=StorageDrainParams,
-        description="Storage and drain parameters",
+    storage_drain_params: WaterStorageParams = Field(
+        default_factory=WaterStorageParams,
+        description="Storage parameters",
         # Water has a capacity (see LandCover) and does not drain.
         json_schema_extra={
             "required_when_fields": {

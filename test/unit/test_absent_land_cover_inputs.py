@@ -55,7 +55,7 @@ EXAMPLES: dict[str, tuple[dict[str, Any], list[str]]] = {
         [],
     ),
     "a threshold that needs a soil store": (
-        {**NO_GRASS, "water.ohm_threshold_wet_dry": None},
+        {**NO_GRASS, "bsoil.ohm_threshold_wet_dry": None},
         [],
     ),
     "a start that is no albedo": (

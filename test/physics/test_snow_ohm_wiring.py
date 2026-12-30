@@ -1,18 +1,18 @@
 """End-to-end regressions for snow OHM parameter wiring (gh#2109).
 
-Verifies that ``properties.snow.ohm_coef.*`` and ``ohm_threshold_*`` travel
-through ``SUEWSConfig``, ``df_state``, ``config_to_engine_yaml``, the Rust
-bridge (``SNOW_PRM``), the Fortran C-API, and ``SUEWS_cal_Qs`` into ``OHM``:
+Verifies that ``properties.snow.ohm_coef.*`` travels through ``SUEWSConfig``,
+``df_state``, ``config_to_engine_yaml``, the Rust bridge (``SNOW_PRM``), the
+Fortran C-API, and ``SUEWS_cal_Qs`` into ``OHM``:
 
 1. Under ``snow_use = 1`` with an OHM-calling storage-heat scheme, the
    ``winter_wet`` snow coefficients drive ``snowState%delta_qi``,
    ``("SUEWS", "QMFreeze")``, and ``("SUEWS", "QH")`` quantitatively while
    closing ``QN + QF + QMRain = QH + QE + QS + QM + QMFreeze``.
-2. Changing only ``summer_dry``, ``summer_wet``, ``winter_dry``, or
-   ``ohm_threshold_*`` leaves ``deltaQi`` and ``QMFreeze`` unchanged because
-   ``suews_phys_ohm.f95`` evaluates snow storage heat unconditionally from
-   the ``winter_wet`` regime ``OHM_coef(nsurf + 1, 3, 1:3)``.
-3. Under ``snow_use = 0``, perturbing all 14 snow OHM parameters leaves every
+2. Changing only ``summer_dry``, ``summer_wet``, or ``winter_dry`` leaves
+   ``deltaQi`` and ``QMFreeze`` unchanged because ``suews_phys_ohm.f95``
+   evaluates snow storage heat unconditionally from the ``winter_wet`` regime
+   ``OHM_coef(nsurf + 1, 3, 1:3)``.
+3. Under ``snow_use = 0``, perturbing all 12 snow OHM coefficients leaves every
    output column bit-for-bit identical.
 4. Standalone ``suews-engine`` matches ``SUEWSSimulation`` on snow OHM fluxes
    and enforces ``BR-02`` rejection for missing/null active ``winter_wet``
@@ -77,7 +77,6 @@ def _build_snow_case(
     snow_use: str = "enabled",
     storage_heat: str = "ohm",
     snow_ohm_overrides: dict[str, dict[str, float]] | None = None,
-    threshold_overrides: tuple[float, float] | None = None,
     n_steps: int = N_STEPS,
 ) -> tuple[SUEWSSimulation, pd.DataFrame, float]:
     """Build a deterministic cold snow-covered simulation and return snow fraction."""
@@ -113,11 +112,6 @@ def _build_snow_case(
         for season, coefs in snow_ohm_overrides.items():
             for key, value in coefs.items():
                 site["properties"]["snow"]["ohm_coef"][season][key] = {"value": value}
-
-    if threshold_overrides is not None:
-        thresh_sw, thresh_wd = threshold_overrides
-        site["properties"]["snow"]["ohm_threshold_summer_winter"] = {"value": thresh_sw}
-        site["properties"]["snow"]["ohm_threshold_wet_dry"] = {"value": thresh_wd}
 
     sim.update_config(
         {
@@ -232,7 +226,7 @@ def test_snow_ohm_winter_wet_drives_delta_qi_qmfreeze_and_qh() -> None:
 
 
 @pytest.mark.core
-def test_snow_ohm_non_winter_wet_regimes_and_thresholds_do_not_alter_delta_qi() -> None:
+def test_snow_ohm_non_winter_wet_regimes_do_not_alter_delta_qi() -> None:
     """Only ``winter_wet`` feeds ``OHM_QS_cal`` for snow in ``suews_phys_ohm.f95``."""
     # ARRANGE
     sim_base, forcing, _ = _build_snow_case()
@@ -242,7 +236,6 @@ def test_snow_ohm_non_winter_wet_regimes_and_thresholds_do_not_alter_delta_qi() 
             "summer_wet": {"a1": 0.8, "a2": 0.8, "a3": -45.0},
             "winter_dry": {"a1": 0.7, "a2": 0.7, "a3": -40.0},
         },
-        threshold_overrides=(5.0, 0.4),
     )
 
     # ACT
@@ -256,14 +249,13 @@ def test_snow_ohm_non_winter_wet_regimes_and_thresholds_do_not_alter_delta_qi() 
 
 @pytest.mark.core
 def test_snow_ohm_perturbation_invariant_when_snow_disabled() -> None:
-    """With ``snow_use = 0``, changing all 14 snow OHM parameters must be bit-identical."""
+    """With ``snow_use = 0``, changing all 12 snow OHM coefficients must be bit-identical."""
     # ARRANGE
     sim_base, forcing, _ = _build_snow_case(snow_use="disabled")
     pert_ww = {"a1": 0.9, "a2": 0.9, "a3": -50.0}
     sim_pert, _, _ = _build_snow_case(
         snow_use="disabled",
         snow_ohm_overrides={season: dict(pert_ww) for season in OHM_SEASONS},
-        threshold_overrides=(4.5, 0.35),
     )
 
     # ACT
@@ -279,8 +271,8 @@ def test_snow_ohm_perturbation_invariant_when_snow_disabled() -> None:
 
 
 @pytest.mark.core
-def test_snow_ohm_df_state_roundtrip_preserves_all_14_fields() -> None:
-    """``to_df_state`` / ``from_df_state`` must preserve snow OHM parameters at surface index 7."""
+def test_snow_ohm_df_state_roundtrip_preserves_all_12_coefficients() -> None:
+    """``to_df_state`` / ``from_df_state`` must preserve snow OHM coefficients at surface index 7."""
     # ARRANGE
     distinct = {
         "summer_dry": {"a1": 0.11, "a2": 0.21, "a3": -11.0},
@@ -290,7 +282,6 @@ def test_snow_ohm_df_state_roundtrip_preserves_all_14_fields() -> None:
     }
     sim, _, _ = _build_snow_case(
         snow_ohm_overrides=distinct,
-        threshold_overrides=(11.25, 0.77),
         n_steps=12,
     )
 
@@ -300,8 +291,6 @@ def test_snow_ohm_df_state_roundtrip_preserves_all_14_fields() -> None:
     snow = rebuilt.sites[0].properties.snow
 
     # ASSERT
-    assert snow.ohm_threshold_summer_winter.value == pytest.approx(11.25)
-    assert snow.ohm_threshold_wet_dry.value == pytest.approx(0.77)
     for season, expected in distinct.items():
         season_obj = getattr(snow.ohm_coef, season)
         for key, value in expected.items():

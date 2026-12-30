@@ -41,7 +41,7 @@ from supy.util.converter.table.table import (
     clean_legacy_table,
     convert_table,
 )
-from supy.util.converter.table.table_writer import df_state_to_tables
+from supy.util.converter.table.table_writer import FREED_POSITIONS, df_state_to_tables
 
 # Nature axis (gh#1300): exercises the converter / pandas / pydantic surface,
 # not compiled physics.
@@ -477,6 +477,27 @@ def test_full_roundtrip_legacy_yaml_legacy_is_faithful(
     )
 
 
+def test_the_writer_leaves_the_cells_of_freed_positions(tmp_path, forward_converted):
+    """What a state holds at a freed position does not reach the tables (gh#3556)."""
+    template = forward_converted("2018b")
+    df = _forward_to_yaml(tmp_path, template)
+    odd = df.copy()
+    for column in FREED_POSITIONS:
+        assert column in odd.columns, column
+        odd[column] = 0.123
+
+    tables = [
+        {
+            path.name: path.read_text(encoding="utf-8")
+            for path in df_state_to_tables(state, template, tmp_path / name).glob("*.txt")
+        }
+        for name, state in (("fixed", df), ("odd", odd))
+    ]
+
+    assert tables[0]
+    assert tables[0] == tables[1]
+
+
 def test_writer_reload_equivalence(tmp_path, forward_converted):
     """``load(df_state_to_tables(df_state)) == df_state`` (the writer contract)."""
     template = forward_converted("2016a")
@@ -691,9 +712,13 @@ def _sample_df_state():
 
 
 def _df_state_diff_vars(df, df2):
-    """Variables whose values differ between two df_state frames (first grid)."""
+    """Variables whose values differ between two df_state frames (first grid).
+
+    The freed positions are left out: a configuration has a fixed value there, and
+    a table what its cell says. The other positions of the variable count.
+    """
     grid = df.index[0]
-    common = [c for c in df.columns if c in df2.columns]
+    common = [c for c in df.columns if c in df2.columns and c not in FREED_POSITIONS]
     return {
         c[0]
         for c in common

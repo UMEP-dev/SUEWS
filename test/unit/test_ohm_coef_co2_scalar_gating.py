@@ -455,23 +455,6 @@ def test_df_state_export_keeps_one_left_out_ohm_coefficient_missing(anchors):
         SUEWSConfig.from_df_state(state).validate_for_engine()
 
 
-@pytest.mark.parametrize(
-    ("field", "column"),
-    [
-        ("ohm_threshold_summer_winter", ("ohm_threshsw", "(7,)")),
-        ("ohm_threshold_wet_dry", ("ohm_threshwd", "(7,)")),
-    ],
-)
-def test_df_state_export_keeps_null_snow_ohm_thresholds_missing(anchors, field, column):
-    """The snow thresholds, at index 7 of the table, stay null through a round trip."""
-    config = SUEWSConfig.from_dict(copy.deepcopy(anchors[BASELINE]))
-    setattr(config.sites[0].properties.snow, field, None)
-
-    state = config.to_df_state()
-    assert pd.isna(state.iloc[0][column])
-    assert getattr(SUEWSConfig.from_df_state(state).sites[0].properties.snow, field) is None
-
-
 def test_df_state_export_skips_undeclared_block(anchors):
     """A site without ``anthropogenic_emissions`` keeps the sparse ``df_state`` export.
 

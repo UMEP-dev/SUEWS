@@ -6,7 +6,7 @@
 Checks by configuration field
 =============================
 
-Every setting of a configuration file (903 fields), with the
+Every setting of a configuration file (879 fields), with the
 limits it declares, when the model may read it, and the rules that judge it.
 Use it to see which checks a setting has, which settings have none, and
 where two rules judge the same one.
@@ -103,7 +103,7 @@ described with the rule that proposes them.
 Fields with neither a limit nor a rule
 --------------------------------------
 
-The model may read these 42 fields, and no limit or rule of
+The model may read these 40 fields, and no limit or rule of
 their own applies: only their type is checked and, for some, that the
 number is finite.
 
@@ -124,14 +124,6 @@ number is finite.
      - number
      - always
      - :ref:`EHC facet and layer inputs <validation-rule-ehc-facet-inputs-present>`, :ref:`Initial snow state limits <validation-rule-snow-initial-states-range>`
-   * - ``sites[*].properties.snow.ohm_threshold_summer_winter``
-     - number
-     - snow_use is enabled
-     - :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`, :ref:`STEBBS blocks present <validation-rule-stebbs-blocks-present>`, :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`, :ref:`Snow settings present <validation-rule-snow-block-present>`
-   * - ``sites[*].properties.snow.ohm_threshold_wet_dry``
-     - number
-     - snow_use is enabled
-     - :ref:`Site fields needed by schemes <validation-rule-site-required-scheme-fields>`, :ref:`STEBBS blocks present <validation-rule-stebbs-blocks-present>`, :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`, :ref:`Snow settings present <validation-rule-snow-block-present>`
    * - ``sites[*].properties.snow.ohm_coef.{winter_dry,summer_wet,summer_dry}.{a1,a2,a3}``
      - number
      - snow_use is enabled
@@ -222,7 +214,7 @@ Rules on ``walls``: :ref:`Vertical layer dimensions <validation-rule-vertical-la
 
 Rules on ``water``: :ref:`Initial snow state limits <validation-rule-snow-initial-states-range>`.
 
-.. list-table:: Fields of sites[*].initial_states (125 fields)
+.. list-table:: Fields of sites[*].initial_states (120 fields)
    :header-rows: 1
    :widths: 24 16 22 19 19
    :class: rulebook-table
@@ -347,31 +339,6 @@ Rules on ``water``: :ref:`Initial snow state limits <validation-rule-snow-initia
      - net_radiation is spartacus, and storage_heat is ehc
      - -
      - -
-   * - ``{walls,roofs}[*].snowfrac``
-     - number: ``>= 0`` and ``<= 1``
-     - never
-     - -
-     - -
-   * - ``{walls,roofs}[*].snowpack``
-     - number: ``>= 0``
-     - never
-     - -
-     - -
-   * - ``{walls,roofs}[*].icefrac``
-     - number: ``>= 0`` and ``<= 1``
-     - never
-     - -
-     - -
-   * - ``{walls,roofs}[*].snowwater``
-     - number: ``>= 0``
-     - never
-     - -
-     - -
-   * - ``{walls,roofs}[*].snowdens``
-     - number: ``>= 0``
-     - never
-     - -
-     - -
    * - ``{walls,roofs}[*].temperature``
      - list (number)
      - net_radiation is spartacus, and storage_heat is ehc
@@ -387,6 +354,31 @@ Rules on ``water``: :ref:`Initial snow state limits <validation-rule-snow-initia
      - ehc_surface_coupling is explicit, and net_radiation is spartacus, and storage_heat is ehc
      - :ref:`EHC facet and layer inputs <validation-rule-ehc-facet-inputs-present>`
      - :ref:`Initial temperatures from climate <validation-rule-initial-state-temperatures>`
+   * - ``roofs[*].snowfrac``
+     - number: ``>= 0`` and ``<= 1``
+     - never
+     - -
+     - -
+   * - ``roofs[*].snowpack``
+     - number: ``>= 0``
+     - never
+     - -
+     - -
+   * - ``roofs[*].icefrac``
+     - number: ``>= 0`` and ``<= 1``
+     - never
+     - -
+     - -
+   * - ``roofs[*].snowwater``
+     - number: ``>= 0``
+     - never
+     - -
+     - -
+   * - ``roofs[*].snowdens``
+     - number: ``>= 0``
+     - never
+     - -
+     - -
    * - ``<surface>.state``
      - number: ``>= 0``
      - always
@@ -397,6 +389,21 @@ Rules on ``water``: :ref:`Initial snow state limits <validation-rule-snow-initia
      - always
      - -
      - -
+   * - ``<surface>.temperature``
+     - list (number)
+     - storage_heat is ehc
+     - :ref:`EHC facet and layer inputs <validation-rule-ehc-facet-inputs-present>`
+     - :ref:`Initial temperatures from climate <validation-rule-initial-state-temperatures>`
+   * - ``<surface>.tsfc``
+     - number
+     - always
+     - :ref:`EHC facet and layer inputs <validation-rule-ehc-facet-inputs-present>`
+     - :ref:`Initial temperatures from climate <validation-rule-initial-state-temperatures>`
+   * - ``{paved,evetr,dectr,grass,bsoil,water}.tin``
+     - number
+     - ehc_surface_coupling is explicit, and storage_heat is ehc
+     - :ref:`EHC facet and layer inputs <validation-rule-ehc-facet-inputs-present>`
+     - :ref:`Initial temperatures from climate <validation-rule-initial-state-temperatures>`
    * - ``<surface>.snowfrac``
      - number: ``>= 0`` and ``<= 1``
      - always
@@ -422,21 +429,6 @@ Rules on ``water``: :ref:`Initial snow state limits <validation-rule-snow-initia
      - always
      - :ref:`Initial snow state limits <validation-rule-snow-initial-states-range>`
      - -
-   * - ``<surface>.temperature``
-     - list (number)
-     - storage_heat is ehc
-     - :ref:`EHC facet and layer inputs <validation-rule-ehc-facet-inputs-present>`
-     - :ref:`Initial temperatures from climate <validation-rule-initial-state-temperatures>`
-   * - ``<surface>.tsfc``
-     - number
-     - always
-     - :ref:`EHC facet and layer inputs <validation-rule-ehc-facet-inputs-present>`
-     - :ref:`Initial temperatures from climate <validation-rule-initial-state-temperatures>`
-   * - ``{paved,evetr,dectr,grass,bsoil,water}.tin``
-     - number
-     - ehc_surface_coupling is explicit, and storage_heat is ehc
-     - :ref:`EHC facet and layer inputs <validation-rule-ehc-facet-inputs-present>`
-     - :ref:`Initial temperatures from climate <validation-rule-initial-state-temperatures>`
    * - ``{paved,bldgs,evetr,dectr,grass,bsoil}.soilstore``
      - number: ``>= 0``
      - always
@@ -718,7 +710,7 @@ Rules on ``water.storage_drain_params``: :ref:`Land cover fractions and paramete
 
 Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-rule-water-distribution-routing>`.
 
-.. list-table:: Fields of sites[*].properties.land_cover (394 fields)
+.. list-table:: Fields of sites[*].properties.land_cover (378 fields)
    :header-rows: 1
    :widths: 24 16 22 19 19
    :class: rulebook-table
@@ -742,11 +734,6 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - number
      - storage_heat is not observed or ehc
      - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
-     - -
-   * - ``{paved,bldgs,water}.ohm_threshold_wet_dry``
-     - number
-     - never
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
      - -
    * - ``water.soil_depth``
      - number
@@ -783,16 +770,6 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - never
      - -
      - -
-   * - ``water.snowpack_limit``
-     - number
-     - never
-     - -
-     - -
-   * - ``{paved,bldgs,bsoil,water}.irrigation_fraction``
-     - number
-     - never
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
-     - -
    * - ``{paved,bldgs,bsoil,water}.alb``
      - number: ``>= 0`` and ``<= 1``
      - always
@@ -818,11 +795,6 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - storage_heat is not dyohm_building
      - :ref:`EHC facet and layer inputs <validation-rule-ehc-facet-inputs-present>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Positive thermal layer values <validation-rule-thermal-layers-positive>`
      - -
-   * - ``<surface>.storage_drain_params.store_min``
-     - number: ``>= 0``
-     - always
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
-     - -
    * - ``<surface>.storage_drain_params.store_max``
      - number: ``>= 0``
      - always
@@ -832,11 +804,6 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - number: ``>= 0`` (worked out)
      - always
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Water storage capacity <validation-rule-storage-capacity-present>`
-     - -
-   * - ``water.storage_drain_params.drain_eq``
-     - whole number
-     - always
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
      - -
    * - ``water.storage_drain_params.drain_coef_1``
      - number
@@ -903,11 +870,6 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - always
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`, :ref:`Area, radiation, soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
      - :ref:`Forcing height above computed roughness <validation-rule-forcing-height-above-computed-roughness>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Surface fraction rounding fix <validation-rule-land-cover-fraction-fix>`, :ref:`Surface fractions sum to one <validation-rule-land-cover-sum-kernel>`, :ref:`Roughness length of the MacDonald method <validation-rule-macdonald-roughness-length>`, :ref:`Observed soil moisture coverage <validation-rule-soil-observation-consistency>`
-   * - ``{evetr,dectr,grass,bsoil}.ohm_threshold_wet_dry``
-     - number
-     - storage_heat is not observed or ehc, and own soil_store_capacity > 0
-     - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
-     - -
    * - ``{paved,evetr,dectr,grass,bsoil}.soil_depth``
      - number
      - own sfr > 0, and (snow_use is disabled; or soil_moisture is observed)
@@ -938,10 +900,20 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - snow_use is disabled, and own sfr > 0
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`, :ref:`Area, radiation, soil, height and leaf area inputs <validation-rule-surface-inputs-present>`
      - -
+   * - ``{evetr,dectr,grass,bsoil}.ohm_threshold_wet_dry``
+     - number
+     - storage_heat is not observed or ehc, and own soil_store_capacity > 0
+     - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`, :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
+     - -
    * - ``{paved,bldgs,evetr,dectr,grass,bsoil}.snowpack_limit``
      - number
      - snow_use is enabled, and own sfr > 0
      - :ref:`Snow model inputs <validation-rule-snow-engine-inputs-present>`
+     - -
+   * - ``{paved,bldgs,bsoil}.irrigation_fraction``
+     - number
+     - never
+     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
      - -
    * - ``{paved,bldgs,evetr,dectr,grass,bsoil}.storage_drain_params.drain_eq``
      - whole number
@@ -1103,11 +1075,6 @@ Rules on ``water.waterdist``: :ref:`Water routing between surfaces <validation-r
      - always
      - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`, :ref:`Area, radiation, soil, height and leaf area inputs <validation-rule-surface-inputs-present>`, :ref:`Positive maximum LAI <validation-rule-vegetation-lai-max-positive>`
      - :ref:`Consistent LAI parameters <validation-rule-land-cover-parameters-present>`, :ref:`Direct-beam albedo multipliers <validation-rule-spartacus-direct-albedo>`
-   * - ``{evetr,dectr,grass}.lai.lai_type``
-     - whole number
-     - always
-     - :ref:`Land cover fractions and parameters <validation-rule-land-cover>`
-     - -
    * - ``{evetr,dectr,grass}.lai.gdd_base``
      - number: ``>= 0``
      - laimethod is modelled
@@ -1402,7 +1369,7 @@ Rules on the block itself: :ref:`Snow settings present <validation-rule-snow-blo
 
 Rules on ``snow_profile_24hr``: :ref:`Snow settings present <validation-rule-snow-block-present>`.
 
-.. list-table:: Fields of sites[*].properties.snow (32 fields)
+.. list-table:: Fields of sites[*].properties.snow (30 fields)
    :header-rows: 1
    :widths: 24 16 22 19 19
    :class: rulebook-table
@@ -1491,16 +1458,6 @@ Rules on ``snow_profile_24hr``: :ref:`Snow settings present <validation-rule-sno
      - number
      - snow_use is enabled
      - :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`, :ref:`Snow parameter limits <validation-rule-snow-parameter-order>`
-     - -
-   * - ``ohm_threshold_summer_winter``
-     - number
-     - snow_use is enabled
-     - -
-     - -
-   * - ``ohm_threshold_wet_dry``
-     - number
-     - snow_use is enabled
-     - -
      - -
    * - ``ohm_coef.winter_wet.{a1,a2,a3}``
      - number
@@ -2839,7 +2796,7 @@ With ``storage_heat: dyohm_building``, set ``ohm_inc_qf`` directly under
 Fields of ``model.control``
 ---------------------------
 
-.. list-table:: Fields of model.control (16 fields)
+.. list-table:: Fields of model.control (15 fields)
    :header-rows: 1
    :widths: 24 16 22 19 19
    :class: rulebook-table
@@ -2861,11 +2818,6 @@ Fields of ``model.control``
      - -
    * - ``diagnose``
      - whole number (internal)
-     - always
-     - -
-     - -
-   * - ``diag_qs``
-     - whole number: ``>= 0`` and ``<= 1`` (internal)
      - always
      - -
      - -

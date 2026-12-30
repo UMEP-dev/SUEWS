@@ -17,7 +17,6 @@ from supy.data_model.core.site import (
     DectrProperties,
     EvetrProperties,
     GrassProperties,
-    LAIParams,
 )
 from supy.data_model.core.surface import (
     BldgsProperties,
@@ -38,10 +37,9 @@ _SURFACE_MODELS = {
     "bsoil": BsoilProperties,
     "water": WaterProperties,
 }
-_OHM_DEFAULT_KEYS = (
-    "ohm_threshold_summer_winter",
-    "ohm_threshold_wet_dry",
-)
+_OHM_DEFAULT_KEYS = ("ohm_threshold_summer_winter",)
+# Only the surfaces whose soil wetness selects the coefficients have it.
+_WET_DRY_SURFACES = ("evetr", "dectr", "grass", "bsoil")
 _BIOCO2_DEFAULT_KEYS = ("beta_enh_bioco2", "alpha_enh_bioco2", "min_res_bioco2")
 
 pytestmark = [
@@ -50,6 +48,13 @@ pytestmark = [
     pytest.mark.core,
     pytest.mark.contract("C-STRICT", "C-EMIT", "C-NATIVE-ERROR"),
 ]
+
+
+def _ohm_default_keys(surface: str) -> tuple[str, ...]:
+    """Return the OHM thresholds with a default that a land cover has."""
+    if surface in _WET_DRY_SURFACES:
+        return (*_OHM_DEFAULT_KEYS, "ohm_threshold_wet_dry")
+    return _OHM_DEFAULT_KEYS
 
 
 def _locate_suews_engine() -> Path:
@@ -148,25 +153,23 @@ def test_data_model_emits_required_bioco2_ohm_lai_defaults(tmp_path: Path):
     # before constructing SUEWSConfig so this exercises actual default emission.
     src_lc = sample_raw["sites"][0]["properties"]["land_cover"]
     for surface in _SURFACE_MODELS:
-        for key in _OHM_DEFAULT_KEYS:
+        for key in _ohm_default_keys(surface):
             src_lc[surface].pop(key, None)
     for surface in ("evetr", "dectr", "grass"):
         for key in _BIOCO2_DEFAULT_KEYS:
             src_lc[surface].pop(key, None)
-        src_lc[surface]["lai"].pop("lai_type", None)
 
     resolved_text = _run_rust.config_to_engine_yaml(SUEWSConfig.from_dict(sample_raw))
     land_cover = yaml.safe_load(resolved_text)["sites"][0]["properties"]["land_cover"]
 
     for surface, model_cls in _SURFACE_MODELS.items():
         defaults = model_cls()
-        for key in _OHM_DEFAULT_KEYS:
+        for key in _ohm_default_keys(surface):
             assert key in land_cover[surface], f"{surface}.{key} missing from YAML"
             assert _unwrap(land_cover[surface][key]) == pytest.approx(
                 _unwrap(getattr(defaults, key))
             )
 
-    lai_defaults = LAIParams()
     for surface in ("evetr", "dectr", "grass"):
         defaults = _SURFACE_MODELS[surface]()
         for key in _BIOCO2_DEFAULT_KEYS:
@@ -174,9 +177,6 @@ def test_data_model_emits_required_bioco2_ohm_lai_defaults(tmp_path: Path):
             assert _unwrap(land_cover[surface][key]) == pytest.approx(
                 _unwrap(getattr(defaults, key))
             )
-        lai = land_cover[surface]["lai"]
-        assert type(_unwrap(lai["lai_type"])) is int
-        assert _unwrap(lai["lai_type"]) == _unwrap(lai_defaults.lai_type)
 
     # Confirm the default-emitted resolved YAML loads and runs cleanly in
     # suews-engine under active OHM (storage_heat=1) and general BioCO2 (32).
@@ -250,13 +250,6 @@ def test_data_model_emits_required_bioco2_ohm_lai_defaults(tmp_path: Path):
             None,
             ("grass", "lai", "lai_power", "growth_lai"),
             "properties.land_cover.grass.lai.lai_power.growth_lai",
-        ),
-        (
-            2,
-            1,
-            None,
-            ("dectr", "lai", "lai_type"),
-            "properties.land_cover.dectr.lai.lai_type",
         ),
         (
             12,
@@ -391,14 +384,9 @@ def test_engine_accepts_omitted_inactive_fields_across_daily_update(tmp_path: Pa
                 "min_res_bioco2",
             ):
                 lc[surface].pop(key, None)
-        # StorageHeatMethod=1: paved/bldgs/water skip ohm_threshold_wet_dry
-        # in OHM_coef_surface.
-        for surface in ("paved", "bldgs", "water"):
-            lc[surface].pop("ohm_threshold_wet_dry", None)
-        # laimethod=0: calculate_lai is skipped, so lai_power and lai_type are unused.
+        # laimethod=0: calculate_lai is skipped, so lai_power is unused.
         for surface in ("evetr", "dectr", "grass"):
             lc[surface]["lai"].pop("lai_power", None)
-            lc[surface]["lai"].pop("lai_type", None)
 
     config_path = _prepare_resolved_run(
         tmp_path,

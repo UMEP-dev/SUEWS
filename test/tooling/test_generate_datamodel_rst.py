@@ -16,7 +16,12 @@ from supy.data_model.configuration.version import CURRENT_SCHEMA_VERSION
 from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.core.field_names import spellings_of
 from supy.data_model.core.human_activity import CO2Params
-from supy.data_model.core.hydro import StorageDrainParams, WaterDistribution
+from supy.data_model.core.hydro import (
+    BaseStorageParams,
+    StorageDrainParams,
+    WaterDistribution,
+    WaterStorageParams,
+)
 from supy.data_model.core.model import ModelControl, OutputControl
 from supy.data_model.core.physics_families import (
     PHYSICS_FAMILIES,
@@ -705,7 +710,9 @@ def test_recorded_derived_defaults_exist_and_resolve_at_runtime() -> None:
     """Every derived-default entry names a real field with runtime resolution."""
     # ARRANGE
     models = {
+        "BaseStorageParams": BaseStorageParams,
         "StorageDrainParams": StorageDrainParams,
+        "WaterStorageParams": WaterStorageParams,
         "InitialStateVeg": InitialStateVeg,
         "InitialStateEvetr": InitialStateEvetr,
         "InitialStateDectr": InitialStateDectr,
@@ -1174,8 +1181,8 @@ def test_parameter_example_catalogue_covers_reliable_scalar_tables() -> None:
     sheets = {example["source"]["sheet"] for example in examples}
 
     # ASSERT
-    assert len(index) == 87
-    assert len(examples) == 481
+    assert len(index) == 86
+    assert len(examples) == 468
     assert sheets == {
         "Albedo",
         "Biogen CO2",
@@ -1405,12 +1412,6 @@ def test_parameter_example_catalogue_excludes_unreferenced_database_records() ->
         assert expected_row in drain_coef_2_rendered
         assert f"{desc}; drain_eq=3" not in drain_coef_2_rendered
 
-    lai_type_rids = {
-        rid
-        for example in get_parameter_examples("LAIParams", "lai_type")
-        for rid in example["source"]["record_ids"]
-    }
-    assert not lai_type_rids & {31240044, 31240045}
     for rid, expected_min, expected_max in (
         (31240044, 4, 5.1),
         (31240045, 1, 5.5),

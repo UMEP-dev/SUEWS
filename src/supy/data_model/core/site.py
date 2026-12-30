@@ -133,6 +133,9 @@ from .surface import (
     BsoilProperties,
     WaterProperties,
     VerticalLayers,
+    irrigation_fraction_field,
+    ohm_threshold_wet_dry_field,
+    snowpack_limit_field,
 )
 from .ohm import OHMCoefficients, OHM_Coefficient_season_wetness
 from .human_activity import (
@@ -659,17 +662,6 @@ class LAIParams(DataModelBase):
         default_factory=LAIPowerCoefficients,
         description="LAI calculation power parameters for growth and senescence",
     )
-    lai_type: FlexibleRefValue(int) = Field(
-        default=0,
-        description=(
-            "Legacy compatibility field retained prior to removal; ignored by the "
-            "fixed-season daily-increment LAI phenology formulation."
-        ),
-        json_schema_extra={
-            "unit": None,
-            "display_name": "LAI Calculation Method",
-        },
-    )
     gdd_base: Optional[FlexibleRefValue(float)] = Field(
         default=None,
         ge=0.0,
@@ -746,21 +738,20 @@ class LAIParams(DataModelBase):
             "sdd_full",
             "lai_min",
             "lai_max",
-            "lai_type",
             "gdd_base",
             "sdd_base",
         )
         # A value that is left out, or null, is written as missing, never as a
         # stand-in (gh#2575).
         cols = {("gridiv", "0"): grid_id}
+        # The kernel's table still has this column; no calculation reads it
+        # and it is not read back (gh#3556).
+        cols["laitype", f"({veg_idx},)"] = 0
         for field_name in lai_field_names:
             value = getattr(self, field_name)
-            if value is not None:
-                val = value.value if isinstance(value, RefValue) else value
-                if val is None and field_name != "lai_type":
-                    val = float("nan")
-            else:
-                val = 0 if field_name == "lai_type" else float("nan")
+            val = value.value if isinstance(value, RefValue) else value
+            if val is None:
+                val = float("nan")
             col_name = col_by_field.get(field_name, field_name)
             cols[(col_name, f"({veg_idx},)")] = val
         if self.lai_power:
@@ -822,9 +813,6 @@ class LAIParams(DataModelBase):
                 "lai_max",
             )
         }
-        lai_params["lai_type"] = int(
-            get_df_value(col_by_field.get("lai_type", "lai_type"), (veg_idx,))
-        )
         # Degree-day onset thresholds: older df_state tables predate these
         # columns, from a model without a threshold, which is what 0 says.
         for key in ("gdd_base", "sdd_base"):
@@ -927,6 +915,11 @@ def _ref_or_none(cell: Any) -> Optional[RefValue]:
 
 
 class VegetatedSurfaceProperties(SurfaceProperties):
+    ohm_threshold_wet_dry: Optional[FlexibleRefValue(float)] = (
+        ohm_threshold_wet_dry_field()
+    )
+    snowpack_limit: Optional[FlexibleRefValue(float)] = snowpack_limit_field()
+    irrigation_fraction: Optional[FlexibleRefValue(float)] = irrigation_fraction_field()
     alb_min: Optional[FlexibleRefValue(float)] = Field(
         ge=0,
         le=1,
@@ -1500,9 +1493,14 @@ class SnowParams(DataModelBase):
         "temperature_rain_snow_threshold",
         "snow_density_min",
         "snow_density_max",
-        "ohm_threshold_summer_winter",
-        "ohm_threshold_wet_dry",
     )
+
+    #: What the state table holds in snow's row of the two OHM thresholds. Snow
+    #: keeps to one season, so nothing reads them, here or in the kernel (gh#3556).
+    _DF_STATE_UNUSED_OHM_THRESHOLDS: ClassVar[dict[str, float]] = {
+        "ohm_threshold_summer_winter": 10.0,
+        "ohm_threshold_wet_dry": 0.9,
+    }
 
     _snow_validation_active: bool = PrivateAttr(default=True)
     _snow_profile_validation_active: bool = PrivateAttr(default=True)
@@ -1705,24 +1703,6 @@ class SnowParams(DataModelBase):
         json_schema_extra={
             "unit": "mm W-1 m2 h-1",
             "display_name": "Radiation Melt Factor",
-        },
-    )
-    ohm_threshold_summer_winter: Optional[FlexibleRefValue(float)] = Field(
-        default=10.0,
-        description="Summer/winter threshold based on temperature for the snow surface's OHM calculation",
-        json_schema_extra={
-            "unit": "degC",
-            "display_name": "OHM Summer/Winter Threshold (Snow)",
-            "required_when": never(),  # snow keeps to one season
-        },
-    )
-    ohm_threshold_wet_dry: Optional[FlexibleRefValue(float)] = Field(
-        default=0.9,
-        description="Soil moisture threshold determining whether wet/dry OHM coefficients are applied to the snow surface",
-        json_schema_extra={
-            "unit": "1",
-            "display_name": "OHM Wet/Dry Threshold (Snow)",
-            "required_when": never(),  # snow keeps to one season
         },
     )
     ohm_coef: Optional[OHM_Coefficient_season_wetness] = Field(
@@ -1945,14 +1925,8 @@ class SnowParams(DataModelBase):
             cols[(param_name, "0")] = val
 
         surf_cols = bridge_columns("SurfaceProperties")
-        for field_name in (
-            "ohm_threshold_summer_winter",
-            "ohm_threshold_wet_dry",
-        ):
-            col = surf_cols.get(field_name, field_name)
-            value = getattr(self, field_name)
-            val = value.value if isinstance(value, RefValue) else value
-            cols[(col, "(7,)")] = float("nan") if val is None else val
+        for field_name, unused in self._DF_STATE_UNUSED_OHM_THRESHOLDS.items():
+            cols[surf_cols[field_name], "(7,)"] = unused
 
         ohm_coef = (
             self.ohm_coef if self.ohm_coef is not None else _default_snow_ohm_coef()
@@ -2064,15 +2038,6 @@ class SnowParams(DataModelBase):
             ohm_params["ohm_coef"] = OHM_Coefficient_season_wetness.from_df_state(
                 df, grid_id, 7
             )
-        surf_cols = bridge_columns("SurfaceProperties")
-        for field_name in (
-            "ohm_threshold_summer_winter",
-            "ohm_threshold_wet_dry",
-        ):
-            col = surf_cols.get(field_name, field_name)
-            if (col, "(7,)") in df.columns:
-                value = df.loc[grid_id, (col, "(7,)")]
-                ohm_params[field_name] = None if pd.isna(value) else RefValue(value)
 
         # Construct and return the SnowParams instance
         return cls(snow_profile_24hr=snow_profile_24hr, **ohm_params, **scalar_params)
@@ -2140,7 +2105,6 @@ class LandCover(DataModelBase):
         json_schema_extra={
             "read_when_fields": {
                 "emis": _emissivity_read(buildings_too=True),
-                "ohm_threshold_wet_dry": never(),
                 "irrigation_fraction": never(),  # only vegetation is irrigated
             },
         },
@@ -2151,7 +2115,6 @@ class LandCover(DataModelBase):
         json_schema_extra={
             "read_when_fields": {
                 "emis": _emissivity_read(buildings_too=True),
-                "ohm_threshold_wet_dry": never(),
                 "irrigation_fraction": never(),
                 # Under DyOHM with STEBBS (7) STEBBS supplies the building
                 # storage heat, so OHM never reads the building row.
@@ -2217,9 +2180,6 @@ class LandCover(DataModelBase):
         json_schema_extra={
             "read_when_fields": {
                 "emis": _emissivity_read(),
-                "ohm_threshold_wet_dry": never(),
-                "irrigation_fraction": never(),
-                "snowpack_limit": never(),
                 # There is no soil below water.
                 "soil_depth": never(),
                 "soil_field_capacity": never(),
@@ -6151,8 +6111,6 @@ class SiteProperties(DataModelBase):
                 snow_density_max=RefValue(None),
                 snow_profile_24hr=None,
                 ohm_coef=_default_snow_ohm_coef(),
-                ohm_threshold_summer_winter=None,
-                ohm_threshold_wet_dry=None,
             )
         stebbs_obj = (
             self.stebbs

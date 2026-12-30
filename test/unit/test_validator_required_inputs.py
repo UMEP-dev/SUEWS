@@ -190,10 +190,14 @@ EHC_SPARTACUS = {
 
 
 def _capacity(surface, equation, store_cap, store_max):
-    """Return the edits that give *surface* a drainage equation and its capacities."""
+    """Return the edits that give *surface* a drainage equation and its capacities.
+
+    Water does not drain and has no field for the equation.
+    """
     block = f"{COVER}.{surface}.storage_drain_params"
+    drains = {} if surface == "water" else {f"{block}.drain_eq": {"value": equation}}
     return {
-        f"{block}.drain_eq": {"value": equation},
+        **drains,
         f"{block}.store_cap": store_cap,
         f"{block}.store_max": store_max,
     }
@@ -1209,7 +1213,7 @@ def test_values_named_one_by_one_keep_the_name_of_their_site(name):
             "water",
             {
                 "model.physics.evapmethod": 1,
-                f"{COVER}.water.storage_drain_params.drain_eq": {"value": "abc"},
+                f"{COVER}.water.storage_drain_params.drain_coef_1": {"value": "abc"},
             },
         ),
     ],
@@ -1221,10 +1225,10 @@ def test_one_option_that_reads_the_capacity_is_enough(surface, edits):
     assert ("storage_capacity_present", path) in _errors(data)
 
 
-def test_a_capacity_left_out_is_named_beside_another_wrong_drainage_value():
+def test_a_capacity_left_out_is_named_beside_another_wrong_entry_of_its_block():
     data = sample_with({
         **_capacity("grass", 1, ..., ...),
-        f"{COVER}.grass.storage_drain_params.store_min": {"value": "x"},
+        f"{COVER}.grass.storage_drain_params.ref": {"desc": [1]},
     })
     path = f"{COVER}.grass.storage_drain_params.store_cap"
     assert ("storage_capacity_present", path) in _errors(data)

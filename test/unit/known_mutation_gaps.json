@@ -367,22 +367,6 @@
       "reason": "The heat storage of snow always uses the coefficients for a wet winter day."
     },
     {
-      "id": "snow-ohm-thresholds-inactive",
-      "anchors": [
-        "snow_cold"
-      ],
-      "path_patterns": [
-        "properties.snow.ohm_threshold_.*"
-      ],
-      "mutations": {
-        "wrapped_null": "dropped",
-        "bare_null": "dropped"
-      },
-      "category": "inactive_optional",
-      "owner_issue": "#2083",
-      "reason": "The heat storage of snow always uses the coefficients for a wet winter day."
-    },
-    {
       "id": "stebbs-roof-and-outer-null-inactive-capacitance0",
       "anchors": [
         "spartacus_ehc_stebbs"

@@ -114,7 +114,7 @@ def _when_active_non_water(view):
         *property_paths(
             "land_cover.<land>.sfr",
             "land_cover.<land>.storage_drain_params.{drain_coef_1,drain_coef_2,"
-            "drain_eq,store_cap,store_max,store_min}",
+            "drain_eq,store_cap,store_max}",
         ),
     ),
     judges_alone=property_paths("land_cover.<land>.storage_drain_params"),

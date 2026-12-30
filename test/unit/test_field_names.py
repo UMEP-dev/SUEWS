@@ -288,6 +288,24 @@ _REPLACED = {
     ("SoilObservationConfig", "2026.6.dev9", "add", "", "layer_depth"): (
         "#1422: the guarded handler moves depth to layer_depth (mm to m)"
     ),
+    **{
+        (owner, "2026.6.dev38", "add", "", name): (
+            f"#3556: {owner} takes over part of {former}, and the field keeps its name"
+        )
+        for owner, former, names in (
+            (
+                "WallInitialState",
+                "SurfaceInitialState",
+                ("ref", "soilstore", "state", "temperature", "tin", "tsfc"),
+            ),
+            (
+                "WaterStorageParams",
+                "StorageDrainParams",
+                ("drain_coef_1", "drain_coef_2", "ref", "store_cap", "store_max"),
+            ),
+        )
+        for name in names
+    },
 }
 
 
@@ -539,6 +557,32 @@ def _declared_at_dev3(harvest: dict, owner: str, old: str, new: str) -> bool:
     )
 
 
+def _left_out_by_a_split(harvest: dict, row: dict) -> bool:
+    """Return whether a class made from an older one left *row*'s field out.
+
+    The source names the older class, which had the field at the point before
+    the new class arrived; the new class never had it.
+    """
+    former = row["source"].removeprefix("class split: ")
+    labels = [label for label, _, _ in harvest["points"]]
+    at_of = {label: at for label, at, _ in harvest["points"]}
+    classes_at = functools.partial(_script().classes_at, harvest)
+    arrived = next(
+        (i for i, x in enumerate(labels) if row["owner"] in classes_at(x)), 0
+    )
+    if not arrived or at_of[labels[arrived]] != row["at"]:
+        return False
+    fields = set(harvest["first_fields"].get(former, ()))
+    for _, label, change, cls, name, *_ in harvest["schema_changes"]:
+        if cls == former and labels.index(label) < arrived:
+            (fields.add if change == "new" else fields.discard)(name)
+    return (
+        row["kind"] == "retire"
+        and row["old"] in fields
+        and row["old"] not in harvest["last_fields"][row["owner"]]
+    )
+
+
 def test_a_dev3_row_must_pair_its_own_old_and_new_spellings():
     """The declared spelling alone does not support a row: the pairing must hold.
 
@@ -563,7 +607,8 @@ def test_the_inventory_is_the_harvest_proposal_with_named_settlements():
     Rows citing ``schema <point>`` are exactly what the script proposes for
     that point, apart from the proposals named in ``_REPLACED``; every other
     row cites a harvested table pair, a function that moves the key as code
-    (:func:`_code_move_names`), or the ``2026.5.dev3`` declaration with its
+    (:func:`_code_move_names`), a class split that left the field out
+    (:func:`_left_out_by_a_split`), or the ``2026.5.dev3`` declaration with its
     owner and both spellings paired through harvested tables
     (:func:`_declared_at_dev3`).
     """
@@ -602,6 +647,8 @@ def test_the_inventory_is_the_harvest_proposal_with_named_settlements():
             }
         elif source.startswith('SCHEMA_VERSIONS["2026.5.dev3"]'):
             ok = _declared_at_dev3(harvest, row["owner"], row["old"], row["new"])
+        elif source.startswith("class split: "):
+            ok = _left_out_by_a_split(harvest, row)
         else:
             ok = False
         if not ok:

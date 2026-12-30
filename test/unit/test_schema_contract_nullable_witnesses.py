@@ -83,6 +83,11 @@ INITIAL_STATES = {
     "InitialStateWater": ("water",),
     "InitialStateVeg": ("evetr", "dectr", "grass"),
 }
+FACET_STATES = {
+    "BaseInitialState": ("roofs", "walls"),
+    "SurfaceInitialState": ("roofs",),
+    "WallInitialState": ("walls",),
+}
 # gen_building() reads these only under the named capacitance method.
 CAPACITANCE_ONLY = {
     "fraction_heat_capacity_roof_external": 1,
@@ -215,45 +220,10 @@ def _snowpack_limit(key: str) -> list[Case]:
     cases = []
     for surf in LAND_COVER[cls]:
         cases += [
-            Case(
-                key, f"{surf}, snow on", SNOW, None, _lc(surf, field), surf != "water"
-            ),
+            Case(key, f"{surf}, snow on", SNOW, None, _lc(surf, field), True),
             Case(key, f"{surf}, snow off", BASE, None, _lc(surf, field), False),
         ]
     return cases
-
-
-def _unread_at_position(key: str) -> list[Case]:
-    cls, field = key.split(".")
-    if field == "snowpack_limit":
-        return [Case(key, "water, snow on", SNOW, None, _lc("water", field), False)]
-    if field == "irrigation_fraction":
-        return _irrigation_fraction(key)
-    if cls == "SnowParams":
-        path = ("sites", 0, "properties", "snow", field)
-        return [
-            Case(
-                key,
-                f"snow on, storage heat {sh}",
-                SNOW,
-                _physics(storage_heat=WRITTEN_FORMS["storage_heat"][sh]),
-                path,
-                False,
-            )
-            for sh in (1, 6)
-        ]
-    return [
-        Case(
-            key,
-            f"{surf}, storage heat {sh}",
-            BASE,
-            _physics(storage_heat=WRITTEN_FORMS["storage_heat"][sh]),
-            _lc(surf, field),
-            False,
-        )
-        for surf in LAND_COVER[cls]
-        for sh in (1, 6)
-    ]
 
 
 def _bioco2_fallback_mutator(surf: str, *, sentinel: bool) -> Mutator:
@@ -320,11 +290,8 @@ def _bioco2_enh_vegetated(key: str) -> list[Case]:
 
 def _ohm_thresholds_gated(key: str) -> list[Case]:
     cls, field = key.split(".")
-    wet_dry_surfaces = {"evetr", "dectr", "grass", "bsoil"}
     cases = []
     for surf in LAND_COVER[cls]:
-        if field == "ohm_threshold_wet_dry" and surf not in wet_dry_surfaces:
-            continue
         path = _lc(surf, field)
         # Rejected under OHM (1) and DyOHM (6); accepted under observed (0) and EHC (5).
         cases.append(
@@ -406,11 +373,11 @@ def _bioco2_enh_evergreen(key: str) -> list[Case]:
 
 def _initial_temperature(key: str) -> list[Case]:
     cls, field = key.split(".")
-    if cls == "SurfaceInitialState":
+    if cls in FACET_STATES:
         # Roof and wall facets: tsfc read by SPARTACUS, tin by EHC beside it when it
         # couples the surfaces explicitly.
         cases = []
-        for facet in ("roofs", "walls"):
+        for facet in FACET_STATES[cls]:
             path = ("sites", 0, "initial_states", facet, 0, field)
             for coupling in ("explicit", "implicit"):
                 cases.append(
@@ -932,7 +899,7 @@ WITNESS_GROUPS: dict[str, tuple[str, Callable[[str], list[Case]], bool]] = {
     ),
     "nullable_unread_at_position": (
         "optional_ref_with_default",
-        _unread_at_position,
+        _irrigation_fraction,
         False,
     ),
     "nullable_bioco2_enh_evergreen": (

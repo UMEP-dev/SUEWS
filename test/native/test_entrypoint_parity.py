@@ -412,7 +412,7 @@ def _model_and_site_scalar_mappings() -> list[dict[str, Any]]:
 
 
 def _snow_mappings() -> list[dict[str, Any]]:
-    """Map snow scalars, thresholds, and OHM coefficients."""
+    """Map snow scalars and OHM coefficients."""
     entries: list[dict[str, Any]] = []
     for col, field in (
         ("crwmax", "water_holding_capacity_max"),
@@ -435,18 +435,6 @@ def _snow_mappings() -> list[dict[str, Any]]:
         entries.append(
             _scalar_entry((col, "0"), f"sites[0].properties.snow.{field}", "#2101")
         )
-    entries.append(
-        _scalar_entry(
-            ("ohm_threshsw", "(7,)"),
-            "sites[0].properties.snow.ohm_threshold_summer_winter",
-        )
-    )
-    entries.append(
-        _scalar_entry(
-            ("ohm_threshwd", "(7,)"),
-            "sites[0].properties.snow.ohm_threshold_wet_dry",
-        )
-    )
     for s_idx, season in enumerate(OHM_SEASONS):
         for c_idx, coef in enumerate(OHM_COEFS):
             entries.append(
@@ -467,9 +455,6 @@ def _single_surface_mappings(surf_idx: int, surf_name: str) -> list[dict[str, An
         _scalar_entry(
             ("ohm_threshsw", f"({surf_idx},)"), f"{base}.ohm_threshold_summer_winter"
         ),
-        _scalar_entry(
-            ("ohm_threshwd", f"({surf_idx},)"), f"{base}.ohm_threshold_wet_dry"
-        ),
         _scalar_entry(("soildepth", f"({surf_idx},)"), f"{base}.soil_depth", "#2077"),
         _scalar_entry(
             ("soilstorecap_surf", f"({surf_idx},)"),
@@ -486,9 +471,21 @@ def _single_surface_mappings(surf_idx: int, surf_name: str) -> list[dict[str, An
         _scalar_entry(
             ("soildensity", f"({surf_idx},)"), f"{base}.soil_density", "#2575"
         ),
-        _scalar_entry(("snowpacklimit", f"({surf_idx},)"), f"{base}.snowpack_limit"),
-        _scalar_entry((f"irrfrac{surf_name}", "0"), f"{base}.irrigation_fraction"),
     ]
+    # Table positions the configuration has no field for hold a fixed value.
+    if surf_name not in {"paved", "bldgs", "water"}:
+        entries.append(
+            _scalar_entry(
+                ("ohm_threshwd", f"({surf_idx},)"), f"{base}.ohm_threshold_wet_dry"
+            )
+        )
+    if surf_name != "water":
+        entries.extend([
+            _scalar_entry(
+                ("snowpacklimit", f"({surf_idx},)"), f"{base}.snowpack_limit"
+            ),
+            _scalar_entry((f"irrfrac{surf_name}", "0"), f"{base}.irrigation_fraction"),
+        ])
     for s_idx, season in enumerate(OHM_SEASONS):
         for c_idx, coef in enumerate(OHM_COEFS):
             entries.append(
@@ -497,14 +494,11 @@ def _single_surface_mappings(surf_idx: int, surf_name: str) -> list[dict[str, An
                     f"{base}.ohm_coef.{season}.{coef}",
                 )
             )
-    for i, field in enumerate((
-        "store_min",
-        "drain_eq",
-        "drain_coef_1",
-        "drain_coef_2",
-        "store_max",
-        "store_cap",
-    )):
+    for i, field in enumerate(
+        ("drain_eq", "drain_coef_1", "drain_coef_2", "store_max", "store_cap"), start=1
+    ):
+        if (surf_name, field) == ("water", "drain_eq"):
+            continue
         entries.append(
             _scalar_entry(
                 ("storedrainprm", f"({i}, {surf_idx})"),
@@ -629,7 +623,6 @@ def _vegetation_and_morphology_mappings() -> list[dict[str, Any]]:
             ("sddfull", "sdd_full", "#2001"),
             ("laimin", "lai_min", "#2309"),
             ("laimax", "lai_max", "#2575"),
-            ("laitype", "lai_type", "#2309"),
         ):
             entries.append(
                 _scalar_entry((col, f"({veg_idx},)"), f"{base}.lai.{field}", owner)

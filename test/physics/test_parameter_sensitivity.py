@@ -386,7 +386,6 @@ def test_drainage_storage_capacity_sensitivity_retains_state_and_reduces_runoff(
     paved_base.storage_drain_params.drain_eq.value = 1
     paved_base.storage_drain_params.store_cap.value = 0.48
     paved_base.storage_drain_params.store_max.value = 0.48
-    paved_base.storage_drain_params.store_min.value = 0.48
 
     cfg_pert = copy.deepcopy(cfg_base)
     cfg_pert.sites[
@@ -592,7 +591,6 @@ def zero_area_hydrology_outputs(sensitivity_env, request):
 
     if surface == "bsoil":
         lc.storage_drain_params.store_cap.value = 2.5
-        lc.storage_drain_params.store_min.value = 2.0
         lc.storage_drain_params.store_max.value = 3.0
     lc.soil_store_capacity.value = 250.0
     lc.saturated_hydraulic_conductivity.value = 0.01

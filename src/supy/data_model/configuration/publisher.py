@@ -33,6 +33,7 @@ from ..core.physics_families import (
     STEBBS_PUBLIC_KEY_ALIASES,
 )
 from ..core.physics_written import boolean_states, option_text, readable_forms
+from ..core.state import HDD_ID
 from .version import CURRENT_SCHEMA_VERSION, SCHEMA_VERSIONS
 
 
@@ -182,6 +183,9 @@ def generate_json_schema(
     if Version(version) >= Version("2026.6.dev33"):
         _describe_named_physics_options(schema["$defs"])
 
+    if include_internal and Version(version) >= Version("2026.6.dev34"):
+        _describe_hdd_id(schema["$defs"])
+
     # The values that describe a land cover lost their defaults in dev35.
     if Version(version) < Version("2026.6.dev35"):
         _restore_historical_land_cover_defaults(schema["$defs"])
@@ -294,6 +298,21 @@ def _describe_named_physics_options(definitions: Dict[str, Any]) -> None:
     for name in replaced & definitions.keys():
         if f'"#/$defs/{name}"' not in kept:
             del definitions[name]
+
+
+def _describe_hdd_id(definitions: dict[str, Any]) -> None:
+    """Describe both named and positional inputs for ``initial_states.hdd_id``."""
+    field = definitions["InitialStates"]["properties"]["hdd_id"]
+    properties = definitions["HDD_ID"]["properties"]
+    # HDD_ID reads the first twelve values in model field order and ignores the rest.
+    field["anyOf"] = [
+        {"$ref": field.pop("$ref")},
+        {
+            "type": "array",
+            "minItems": HDD_ID.N_SLOTS,
+            "prefixItems": [deepcopy(properties[name]) for name in HDD_ID.model_fields],
+        },
+    ]
 
 
 def _restore_historical_narp_trans_site(definitions: Dict[str, Any]) -> None:

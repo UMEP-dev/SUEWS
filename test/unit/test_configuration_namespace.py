@@ -9,9 +9,13 @@ from pathlib import Path
 import subprocess
 import sys
 
+from click.testing import CliRunner
 from jsonschema import Draft202012Validator
 import pytest
 import yaml
+
+from supy.cmd.suews_cli import cli
+from supy.data_model.configuration import export_schema, generate_json_schema
 
 pytestmark = [pytest.mark.unit, pytest.mark.contract("C-API", "C-PARITY")]
 
@@ -187,6 +191,80 @@ def test_export_schema_named_physics_options(
         list(error.path) == ["model", "physics", "stability"]
         for error in validator.iter_errors(sample)
     )
+
+
+@pytest.mark.parametrize("pr_number", [None, 1], ids=["normal", "preview"])
+def test_export_schema_hdd_id(
+    tmp_path: Path, sample_yaml_path: Path, pr_number: int | None
+) -> None:
+    """Accept the sample and its converted copy, including the twelve HDD values."""
+    converted = tmp_path / "converted.yml"
+    result = CliRunner().invoke(
+        cli, ["convert", "-i", str(sample_yaml_path), "-o", str(converted)]
+    )
+    assert result.exit_code == 0, result.output
+    export_schema(
+        output_dir=tmp_path, is_preview=pr_number is not None, pr_number=pr_number
+    )
+    schema = json.loads((tmp_path / "latest.json").read_bytes())
+    Draft202012Validator.check_schema(schema)
+    validator = Draft202012Validator(schema)
+    sample = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    output = yaml.safe_load(converted.read_text(encoding="utf-8"))
+    values = sample["sites"][0]["initial_states"]["hdd_id"]
+    assert isinstance(values, list) and len(values) == 12
+    assert output["sites"][0]["initial_states"]["hdd_id"] == values
+    validator.validate(sample)
+    validator.validate(output)
+    _check_hdd_id_forms(validator, sample)
+
+
+def test_generated_schema_hdd_id_forms(sample_yaml_path: Path) -> None:
+    """The internal schema accepts the same HDD inputs as the versioned files."""
+    validator = Draft202012Validator(generate_json_schema(include_internal=True))
+    sample = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    validator.validate(sample)
+    _check_hdd_id_forms(validator, sample)
+
+
+def _check_hdd_id_forms(validator: Draft202012Validator, sample: dict) -> None:
+    """Check the first twelve positions and retain the named fields' constraints."""
+    states = sample["sites"][0]["initial_states"]
+    values = list(range(12))
+    names = validator.schema["$defs"]["HDD_ID"]["properties"]
+    named = dict(zip(names, values, strict=True))
+    for valid in (
+        values,
+        list(range(14)),
+        [*values, "ignored"],
+        named,
+        {"hdd_accum": 1},
+    ):
+        states["hdd_id"] = valid
+        validator.validate(sample)
+
+    for invalid in ([], values[:-1], [*values[:-1], "abc"], {"hdd_accum": "abc"}):
+        states["hdd_id"] = invalid
+        assert [list(e.path) for e in validator.iter_errors(sample)] == [
+            ["sites", 0, "initial_states", "hdd_id"]
+        ]
+
+
+def test_hdd_id_schema_visibility_and_version() -> None:
+    """Only internal schemas from dev34 onwards describe the list form."""
+    public = generate_json_schema()
+    assert "hdd_id" not in public["$defs"]["InitialStates"]["properties"]
+    previous = generate_json_schema("2026.6.dev33", include_internal=True)
+    original = previous["$defs"]["InitialStates"]["properties"]["hdd_id"]
+    assert original["$ref"] == "#/$defs/HDD_ID"
+
+    current = generate_json_schema("2026.6.dev34", include_internal=True)
+    field = current["$defs"]["InitialStates"]["properties"]["hdd_id"].copy()
+    named, positional = field.pop("anyOf")
+    assert named == {"$ref": original["$ref"]}
+    assert field | named == original
+    properties = current["$defs"]["HDD_ID"]["properties"]
+    assert positional["prefixItems"] == list(properties.values())
 
 
 def test_export_schema_without_template_logs_no_warning(

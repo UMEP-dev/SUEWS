@@ -23,7 +23,7 @@ import warnings
 # between releases bumps the dev counter instead of consuming a new
 # CalVer label. The 2026.5 cycle (dev1..dev14) was collapsed to the
 # plain `2026.5` label in the 2026.6.5 release PR.
-CURRENT_SCHEMA_VERSION = "2026.6.dev39"
+CURRENT_SCHEMA_VERSION = "2026.6.dev40"
 
 # Schema version history and descriptions.
 #
@@ -530,6 +530,13 @@ SCHEMA_VERSIONS: dict[str, str] = {
         "water; and lai.gdd_full and lai.sdd_full of evetr, dectr and grass. "
         "Fields of the same name stay on the surfaces that use them. The "
         "2026.6.dev38 -> 2026.6.dev39 migration drops the fields and names each "
+        "one; results do not change."
+    ),
+    "2026.6.dev40": (
+        "Removes the five snow values of initial_states.roofs (snowfrac, snowpack, "
+        "icefrac, snowwater and snowdens), which were emptied on load. The snow on "
+        "buildings at the start is that of initial_states.bldgs. The "
+        "2026.6.dev39 -> 2026.6.dev40 migration drops the fields and names each "
         "one; results do not change."
     ),
 }

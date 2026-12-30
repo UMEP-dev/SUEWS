@@ -44,6 +44,7 @@ from supy.data_model.core.site import (
 )
 from supy.data_model.core.state import (
     InitialStates,
+    RoofInitialState,
     SurfaceInitialState,
     WallInitialState,
 )
@@ -1111,7 +1112,7 @@ FACET = {
         (
             "SPARTACUS",
             f"{STATE}.roofs",
-            [SurfaceInitialState(), SurfaceInitialState(), SurfaceInitialState()],
+            [RoofInitialState(), RoofInitialState(), RoofInitialState()],
             "[0].temperature",
             r"roofs\[0\]\.temperature needs a value; null is not accepted",
         ),

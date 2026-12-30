@@ -267,10 +267,6 @@ class _ProvenanceAccumulator:
 _EXCLUDED_ROOT_KEYS: frozenset[str] = frozenset({"schema_version"})
 
 _WATERDIST_SURFACE_RE = re.compile(r"(?:^|\.)([a-z_]+)\.waterdist$")
-_FACET_SNOW_RE = re.compile(
-    r"(?:^|\.)initial_states\.roofs\[\d+\]\."
-    r"(?:snowfrac|snowpack|icefrac|snowwater|snowdens)$"
-)
 
 
 def _waterdist_surface_name(prefix: str) -> str | None:
@@ -340,10 +336,6 @@ def _walk_document_mapping(
         ):
             continue
         child_path = _join_path(prefix, key)
-        if _FACET_SNOW_RE.search(child_path) is not None:
-            # Roof snow fields do not track independent snow state and are
-            # cleared on load; exclude consistently on both capture routes.
-            continue
         if key == "ref":
             acc.metadata_only.add(child_path)
             continue
@@ -1076,10 +1068,6 @@ def _walk_model_node(
         if name == "ref":
             if explicit or child is not None:
                 acc.metadata_only.add(field_path)
-            continue
-        if _FACET_SNOW_RE.search(field_path) is not None:
-            # Roof snow fields do not track independent snow state and are
-            # cleared on load; exclude consistently on both capture routes.
             continue
         if name == "alb_id":
             derived = getattr(node, "_derived_alb_id", None)

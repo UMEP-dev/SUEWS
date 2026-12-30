@@ -38,15 +38,17 @@ _ALB_ID_VEG_DERIVATION = (
     "grass decreases with LAI from ``alb_max`` to ``alb_min``)"
 )
 
+_STORE_CAP_DERIVATION = "``store_max`` when omitted"
+
 # Map of Pydantic model class name -> {field_name: derivation phrase}.
 # Each entry corresponds to a runtime resolver in ``src/supy/``
-# (StorageDrainParams._current_store_cap, SUEWSConfig.set_default_vegetation_albedo,
+# (BaseStorageParams._current_store_cap, SUEWSConfig.set_default_vegetation_albedo,
 # SUEWSConfig.validate_schema_compatibility, SUEWSSimulation.run and
 # SUEWSSimulation._resolve_save_settings, SUEWSOutput.save).
 DOC_DERIVED_DEFAULT: dict[str, dict[str, str]] = {
-    "StorageDrainParams": {
-        "store_cap": "``store_max`` when omitted",
-    },
+    "BaseStorageParams": {"store_cap": _STORE_CAP_DERIVATION},
+    "StorageDrainParams": {"store_cap": _STORE_CAP_DERIVATION},
+    "WaterStorageParams": {"store_cap": _STORE_CAP_DERIVATION},
     "InitialStateVeg": {
         "alb_id": _ALB_ID_VEG_DERIVATION,
     },
@@ -111,7 +113,12 @@ _WATER_SOIL_UNUSED = (
     "no effect on results for the water surface (the soil store is "
     "modelled only for non-water surfaces)"
 )
+_WATER_DRAINAGE_UNUSED = "not read by the model, because water does not drain"
 _GROWING_SEASON_UNUSED = "not read by the model"
+_STORE_MAX_UNUSED = (
+    "not read by the model; used only as the value of ``store_cap`` "
+    "when ``store_cap`` is omitted"
+)
 _REFERENCE_UNUSED = "bibliographic metadata, not read by the model"
 
 # Map of Pydantic model class name -> {field_name: reason}. Each entry is a
@@ -153,11 +160,12 @@ DOC_UNUSED_WHEN_OMITTED: dict[str, dict[str, str]] = {
             "``supy.util.soil_moisture_to_content``"
         ),
     },
-    "StorageDrainParams": {
-        "store_max": (
-            "not read by the model; used only as the value of ``store_cap`` "
-            "when ``store_cap`` is omitted"
-        ),
+    "BaseStorageParams": {"store_max": _STORE_MAX_UNUSED},
+    "StorageDrainParams": {"store_max": _STORE_MAX_UNUSED},
+    "WaterStorageParams": {
+        "store_max": _STORE_MAX_UNUSED,
+        "drain_coef_1": _WATER_DRAINAGE_UNUSED,
+        "drain_coef_2": _WATER_DRAINAGE_UNUSED,
     },
 }
 

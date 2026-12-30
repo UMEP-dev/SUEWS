@@ -358,8 +358,6 @@ def test_cli_convert_matches_in_memory_conversion(tmp_path, release, label):
 _NOT_LOADER_REPAIRS = {
     ("properties", "stebbs_method"),
     ("properties", "stebbsmethod"),
-    ("snow", "ohm_threshsw"),
-    ("snow", "ohm_threshwd"),
 }
 
 

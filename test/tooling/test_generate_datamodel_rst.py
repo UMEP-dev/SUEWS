@@ -1405,12 +1405,6 @@ def test_parameter_example_catalogue_excludes_unreferenced_database_records() ->
         assert expected_row in drain_coef_2_rendered
         assert f"{desc}; drain_eq=3" not in drain_coef_2_rendered
 
-    lai_type_rids = {
-        rid
-        for example in get_parameter_examples("LAIParams", "lai_type")
-        for rid in example["source"]["record_ids"]
-    }
-    assert not lai_type_rids & {31240044, 31240045}
     for rid, expected_min, expected_max in (
         (31240044, 4, 5.1),
         (31240045, 1, 5.5),

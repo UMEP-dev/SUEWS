@@ -2,7 +2,7 @@
 MODULE module_phys_ohm
    USE module_phys_dyohm, ONLY: OHM_yl_cal, calculate_a1, calculate_a2, calculate_a3
    USE module_ctrl_const_options, ONLY: &
-      DIAG_ON, SHM_DYOHM, SHM_DYOHM_BUILDING, SHM_STEBBS, SNOW_ENABLED
+      SHM_DYOHM, SHM_DYOHM_BUILDING, SHM_STEBBS, SNOW_ENABLED
    USE module_ctrl_error_state, ONLY: set_supy_error, supy_error_flag
    USE module_ctrl_error, ONLY: ErrorHint
    USE module_ctrl_type, ONLY: SUEWS_STATE, SUEWS_CLOCK
@@ -29,7 +29,7 @@ CONTAINS
                   ws_rav, qn_rav, &
                   dz_surf, cp_surf, k_surf, &
                   lambda_c, &
-                  StorageHeatMethod, DiagQS, clock, &
+                  StorageHeatMethod, clock, &
                   a1_bldg, a2_bldg, a3_bldg, &
                   a1_paved, a2_paved, a3_paved, &
                   a1_evetr, a2_evetr, a3_evetr, &
@@ -92,7 +92,6 @@ CONTAINS
       INTEGER, INTENT(in) :: BldgSurf ! code for specific surfaces
       INTEGER, INTENT(in) :: WaterSurf ! code for specific surfaces
       INTEGER, INTENT(in) :: SnowUse ! option for snow related calculations
-      INTEGER, INTENT(in) :: DiagQS ! diagnostic option
 
       REAL(KIND(1D0)), INTENT(in) :: qn_av_prev
       REAL(KIND(1D0)), DIMENSION(nsurf), INTENT(in) :: qn_surf_prev
@@ -535,7 +534,6 @@ CONTAINS
                                qn_av_next, dqndt_next)
             ! print*, 'new dqndt',dqndt
             CALL OHM_QS_cal(qn1, dqndt_next, a1, a2, a3, qs)
-            IF (DiagQS == DIAG_ON) WRITE (*, *) 'qs: ', qs, 'qn1:', qn1, 'dqndt: ', dqndt_next
          END IF
 
       ELSE

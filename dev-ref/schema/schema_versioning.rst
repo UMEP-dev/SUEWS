@@ -32,7 +32,7 @@ the structure and format of the configuration file:
   compatibility matrix.
 
 Schema version is distinct from the SUEWS model version. A line such as
-``schema_version: "2026.6.dev37"`` describes the shape of the configuration
+``schema_version: "2026.6.dev38"`` describes the shape of the configuration
 file, while the SUEWS version you installed (for example
 ``2026.4.3``) describes the model code. One schema may validate many
 model releases.
@@ -45,7 +45,7 @@ Add the ``schema_version`` field to the top level of your configuration:
 .. code-block:: yaml
 
    name: my_urban_config
-   schema_version: "2026.6.dev37"
+   schema_version: "2026.6.dev38"
    description: Urban climate simulation for central London
    model:
      # ... model configuration ...
@@ -169,7 +169,26 @@ the schema that shipped with it in the model-version registry,
 ``src/supy/_model_registry/registry.yaml`` (queryable with
 ``supy.schema_for``; see :ref:`benchmark_drift`).
 
-**Schema 2026.6.dev37** (current development version)
+**Schema 2026.6.dev38** (current development version)
+
+   24 fields that no calculation uses are removed (#3556). Results do not change.
+
+   - ``initial_states.walls``: ``snowfrac``, ``snowpack``, ``icefrac``,
+     ``snowwater`` and ``snowdens`` of each wall. The model calculates no snow on
+     walls; the roofs keep these fields.
+   - ``land_cover``: ``ohm_threshold_wet_dry`` of ``paved``, ``bldgs`` and
+     ``water``; ``snowpack_limit``, ``irrigation_fraction`` and
+     ``storage_drain_params.drain_eq`` of ``water``;
+     ``storage_drain_params.store_min`` of all seven surfaces; ``lai.lai_type`` of
+     ``evetr``, ``dectr`` and ``grass``.
+   - ``snow``: ``ohm_threshold_summer_winter`` and ``ohm_threshold_wet_dry``.
+   - ``model.control.diag_qs``, together with the debugging print it switched.
+
+   Fields of the same name stay on the surfaces that use them. The
+   ``2026.6.dev37 -> 2026.6.dev38`` migration drops the 24 fields and names each
+   one. A file labelled dev38 that still has one is refused.
+
+**Schema 2026.6.dev37**
 
    The values that describe the buildings, the heat of people and the layers of a
    site have no default any more. Before, a file that left one out ran with a fixed

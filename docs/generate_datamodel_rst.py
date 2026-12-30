@@ -1673,12 +1673,12 @@ class RSTGenerator:
                     # For certain models with generic names, use field-specific titles
                     child_info = self._get_model_children(nested_model, depth + 1)
 
-                    # Special handling for InitialStates fields with SurfaceInitialState
+                    # Special handling for InitialStates fields of the layers
                     if model_name == "InitialStates" and field_key in {
                         "roofs",
                         "walls",
                     }:
-                        # These are lists of SurfaceInitialState, show with proper field name
+                        # These are lists of layer states, show with proper field name
                         child_info["title"] = f"{field_key.capitalize()} Initial State"
 
                     # Only add if we don't already have this exact field

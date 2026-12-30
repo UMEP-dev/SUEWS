@@ -973,7 +973,7 @@ def drain_equation(params: Any):
         *field_paths("sites.*.{name,gridiv}"),
         *property_paths(
             "land_cover.<land>.sfr",
-            "land_cover.<land>.storage_drain_params.{store_cap,store_max,store_min}",
+            "land_cover.<land>.storage_drain_params.{store_cap,store_max}",
         ),
     ),
     judges_alone=property_paths(
@@ -1052,7 +1052,7 @@ def validate_drainage_coefficients(context) -> list[ValidationResult]:
         *property_paths(
             "land_cover.<land>.sfr",
             "land_cover.<land>.storage_drain_params.{drain_coef_1,drain_coef_2,"
-            "store_cap,store_max,store_min}",
+            "store_cap,store_max}",
         ),
     ),
     judges_alone=property_paths("land_cover.<land>.storage_drain_params.drain_eq"),

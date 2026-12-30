@@ -402,7 +402,7 @@ def _draw_surface(
         round(store_max * rng.uniform(0.3, 1), 2) if name == "dectr" else store_max
     )
     drainage = surface["storage_drain_params"]
-    drainage["store_min"], drainage["store_max"] = _value(store_min), _value(store_max)
+    drainage["store_max"] = _value(store_max)
     drainage["store_cap"] = _value(store_min)
     equation = rng.choice([1, 2, 3])
     drainage["drain_eq"] = _value(equation)
@@ -445,7 +445,6 @@ def _draw_surface(
             _value(lai_min),
             _value(lai_max),
         )
-        surface["lai"]["lai_type"] = _value(rng.choice([0, 1]))
         state["lai_id"] = _value(round(rng.uniform(lai_min, lai_max), 2))
         surface["max_conductance"] = _value(round(rng.uniform(3, 40), 1))
 

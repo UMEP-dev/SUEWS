@@ -437,7 +437,7 @@ _EXAMPLES = {
         None,
     ),
     "limit_without_area": (
-        {f"{_COVER}.{s}.snowpack_limit": None for s in ("evetr", "bsoil", "water")},
+        {f"{_COVER}.{s}.snowpack_limit": None for s in ("evetr", "bsoil")},
         INPUTS,
         None,
     ),

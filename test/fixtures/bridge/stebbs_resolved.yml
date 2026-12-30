@@ -1,5 +1,5 @@
 name: test
-schema_version: 2026.6.dev37
+schema_version: 2026.6.dev38
 description: grid 21_25_00_00
 strict_initial_state_bounds: true
 model:
@@ -17,7 +17,6 @@ model:
       include_provisional: false
       timestamp_reference: follow
     diagnose: 0
-    diag_qs: 0
     flag_test: 0
     start_time: '2017-08-26'
     end_time: '2017-08-27'
@@ -2306,8 +2305,6 @@ sites:
         value: 0.14
       radiation_melt_factor:
         value: 0.001
-      ohm_threshold_summer_winter: 10.0
-      ohm_threshold_wet_dry: 0.9
       ohm_coef:
         summer_dry:
           a1: 0.25
@@ -2333,8 +2330,6 @@ sites:
           value: 0.95
         ohm_threshold_summer_winter:
           value: 10.0
-        ohm_threshold_wet_dry:
-          value: 0.9
         ohm_coef:
           summer_dry:
             a1:
@@ -2390,8 +2385,6 @@ sites:
           to_runoff:
             value: 0.98
         storage_drain_params:
-          store_min:
-            value: 0.48
           store_max:
             value: 0.48
           store_cap:
@@ -2402,8 +2395,6 @@ sites:
             value: 10.0
           drain_coef_2:
             value: 3.0
-        snowpack_limit:
-          value: -999.0
         thermal_layers:
           dz:
             value:
@@ -2426,10 +2417,12 @@ sites:
             - 1230000.0
             - 1230000.0
             - 1230000.0
-        irrigation_fraction:
-          value: 0.0
         alb:
           value: 0.1
+        snowpack_limit:
+          value: -999.0
+        irrigation_fraction:
+          value: 0.0
       bldgs:
         sfr:
           value: 0.351
@@ -2437,8 +2430,6 @@ sites:
           value: 0.91
         ohm_threshold_summer_winter:
           value: 10.0
-        ohm_threshold_wet_dry:
-          value: 0.9
         ohm_coef:
           summer_dry:
             a1:
@@ -2494,8 +2485,6 @@ sites:
           to_runoff:
             value: 0.9
         storage_drain_params:
-          store_min:
-            value: 0.25
           store_max:
             value: 0.25
           store_cap:
@@ -2506,8 +2495,6 @@ sites:
             value: 10.0
           drain_coef_2:
             value: 3.0
-        snowpack_limit:
-          value: -999.0
         thermal_layers:
           dz:
             value:
@@ -2530,10 +2517,12 @@ sites:
             - 1100000.0
             - 1500000.0
             - 1600000.0
-        irrigation_fraction:
-          value: 0.0
         alb:
           value: 0.12
+        snowpack_limit:
+          value: -999.0
+        irrigation_fraction:
+          value: 0.0
         faibldg:
           value: 0.321
         bldgh:
@@ -2545,8 +2534,6 @@ sites:
           value: 0.98
         ohm_threshold_summer_winter:
           value: 10.0
-        ohm_threshold_wet_dry:
-          value: 0.9
         ohm_coef:
           summer_dry:
             a1:
@@ -2602,8 +2589,6 @@ sites:
           to_soilstore:
             value: 0.9
         storage_drain_params:
-          store_min:
-            value: 1.3
           store_max:
             value: 1.3
           store_cap:
@@ -2614,8 +2599,6 @@ sites:
             value: 0.013
           drain_coef_2:
             value: 1.71
-        snowpack_limit:
-          value: -999.0
         thermal_layers:
           dz:
             value:
@@ -2638,6 +2621,10 @@ sites:
             - 1100000.0
             - 1500000.0
             - 1600000.0
+        ohm_threshold_wet_dry:
+          value: 0.9
+        snowpack_limit:
+          value: -999.0
         irrigation_fraction:
           value: 0.0
         alb_min:
@@ -2684,8 +2671,6 @@ sites:
               value: -1.5
             senescence_sdd:
               value: 0.0015
-          lai_type:
-            value: 1
           gdd_base:
             value: 0.0
           sdd_base:
@@ -2705,8 +2690,6 @@ sites:
           value: 0.98
         ohm_threshold_summer_winter:
           value: 10.0
-        ohm_threshold_wet_dry:
-          value: 0.9
         ohm_coef:
           summer_dry:
             a1:
@@ -2762,8 +2745,6 @@ sites:
           to_soilstore:
             value: 0.9
         storage_drain_params:
-          store_min:
-            value: 0.3
           store_max:
             value: 0.8
           store_cap:
@@ -2774,8 +2755,6 @@ sites:
             value: 0.013
           drain_coef_2:
             value: 1.71
-        snowpack_limit:
-          value: -999.0
         thermal_layers:
           dz:
             value:
@@ -2798,6 +2777,10 @@ sites:
             - 1100000.0
             - 1500000.0
             - 1600000.0
+        ohm_threshold_wet_dry:
+          value: 0.9
+        snowpack_limit:
+          value: -999.0
         irrigation_fraction:
           value: 0.0
         alb_min:
@@ -2844,8 +2827,6 @@ sites:
               value: -1.5
             senescence_sdd:
               value: 0.0015
-          lai_type:
-            value: 1
           gdd_base:
             value: 0.0
           sdd_base:
@@ -2873,8 +2854,6 @@ sites:
           value: 0.93
         ohm_threshold_summer_winter:
           value: 10.0
-        ohm_threshold_wet_dry:
-          value: 0.9
         ohm_coef:
           summer_dry:
             a1:
@@ -2930,8 +2909,6 @@ sites:
           to_soilstore:
             value: 1.0
         storage_drain_params:
-          store_min:
-            value: 1.9
           store_max:
             value: 1.9
           store_cap:
@@ -2942,8 +2919,6 @@ sites:
             value: 0.013
           drain_coef_2:
             value: 1.71
-        snowpack_limit:
-          value: -999.0
         thermal_layers:
           dz:
             value:
@@ -2966,6 +2941,10 @@ sites:
             - 1860000.0
             - 1860000.0
             - 1860000.0
+        ohm_threshold_wet_dry:
+          value: 0.9
+        snowpack_limit:
+          value: -999.0
         irrigation_fraction:
           value: 0.0
         alb_min:
@@ -3012,8 +2991,6 @@ sites:
               value: -1.5
             senescence_sdd:
               value: 0.0015
-          lai_type:
-            value: 1
           gdd_base:
             value: 0.0
           sdd_base:
@@ -3029,8 +3006,6 @@ sites:
           value: 0.94
         ohm_threshold_summer_winter:
           value: 10.0
-        ohm_threshold_wet_dry:
-          value: 0.9
         ohm_coef:
           summer_dry:
             a1:
@@ -3086,8 +3061,6 @@ sites:
           to_soilstore:
             value: 1.0
         storage_drain_params:
-          store_min:
-            value: 0.8
           store_max:
             value: 0.8
           store_cap:
@@ -3098,8 +3071,6 @@ sites:
             value: 10.0
           drain_coef_2:
             value: 3.0
-        snowpack_limit:
-          value: -999.0
         thermal_layers:
           dz:
             value:
@@ -3122,10 +3093,14 @@ sites:
             - 1100000.0
             - 1500000.0
             - 1600000.0
-        irrigation_fraction:
-          value: 0.0
         alb:
           value: 0.18
+        ohm_threshold_wet_dry:
+          value: 0.9
+        snowpack_limit:
+          value: -999.0
+        irrigation_fraction:
+          value: 0.0
       water:
         sfr:
           value: 0.0
@@ -3133,8 +3108,6 @@ sites:
           value: 0.95
         ohm_threshold_summer_winter:
           value: 10.0
-        ohm_threshold_wet_dry:
-          value: 0.9
         ohm_coef:
           summer_dry:
             a1:
@@ -3175,20 +3148,14 @@ sites:
         saturated_hydraulic_conductivity:
           value: 0.0
         storage_drain_params:
-          store_min:
-            value: 0.5
           store_max:
             value: 0.5
           store_cap:
             value: 0.5
-          drain_eq:
-            value: -999
           drain_coef_1:
             value: -999.0
           drain_coef_2:
             value: -999.0
-        snowpack_limit:
-          value: 0.0
         thermal_layers:
           dz:
             value:
@@ -3211,8 +3178,6 @@ sites:
             - 1100000.0
             - 1500000.0
             - 1600000.0
-        irrigation_fraction:
-          value: 0.0
         alb:
           value: 0.1
         flowchange:
@@ -3474,16 +3439,6 @@ sites:
         value: 0.0
       soilstore:
         value: 120.0
-      snowfrac:
-        value: 0.0
-      snowpack:
-        value: 0.0
-      icefrac:
-        value: 0.2
-      snowwater:
-        value: 0.0
-      snowdens:
-        value: 0.0
       temperature:
         value:
         - 17.540002822875977
@@ -3495,21 +3450,21 @@ sites:
         value: 17.540002822875977
       tin:
         value: 17.540002822875977
+      snowfrac:
+        value: 0.0
+      snowpack:
+        value: 0.0
+      icefrac:
+        value: 0.2
+      snowwater:
+        value: 0.0
+      snowdens:
+        value: 0.0
     bldgs:
       state:
         value: 0.0
       soilstore:
         value: 120.0
-      snowfrac:
-        value: 0.0
-      snowpack:
-        value: 0.0
-      icefrac:
-        value: 0.2
-      snowwater:
-        value: 0.0
-      snowdens:
-        value: 0.0
       temperature:
         value:
         - 17.540002822875977
@@ -3521,21 +3476,21 @@ sites:
         value: 17.540002822875977
       tin:
         value: 17.540002822875977
+      snowfrac:
+        value: 0.0
+      snowpack:
+        value: 0.0
+      icefrac:
+        value: 0.2
+      snowwater:
+        value: 0.0
+      snowdens:
+        value: 0.0
     evetr:
       state:
         value: 0.0
       soilstore:
         value: 120.0
-      snowfrac:
-        value: 0.0
-      snowpack:
-        value: 0.0
-      icefrac:
-        value: 0.2
-      snowwater:
-        value: 0.0
-      snowdens:
-        value: 0.0
       temperature:
         value:
         - 17.540002822875977
@@ -3547,6 +3502,16 @@ sites:
         value: 17.540002822875977
       tin:
         value: 17.540002822875977
+      snowfrac:
+        value: 0.0
+      snowpack:
+        value: 0.0
+      icefrac:
+        value: 0.2
+      snowwater:
+        value: 0.0
+      snowdens:
+        value: 0.0
       alb_id:
         value: 0.1
       lai_id:
@@ -3560,16 +3525,6 @@ sites:
         value: 0.0
       soilstore:
         value: 120.0
-      snowfrac:
-        value: 0.0
-      snowpack:
-        value: 0.0
-      icefrac:
-        value: 0.2
-      snowwater:
-        value: 0.0
-      snowdens:
-        value: 0.0
       temperature:
         value:
         - 17.540002822875977
@@ -3581,6 +3536,16 @@ sites:
         value: 17.540002822875977
       tin:
         value: 17.540002822875977
+      snowfrac:
+        value: 0.0
+      snowpack:
+        value: 0.0
+      icefrac:
+        value: 0.2
+      snowwater:
+        value: 0.0
+      snowdens:
+        value: 0.0
       alb_id:
         value: 0.12
       lai_id:
@@ -3598,16 +3563,6 @@ sites:
         value: 0.0
       soilstore:
         value: 120.0
-      snowfrac:
-        value: 0.0
-      snowpack:
-        value: 0.0
-      icefrac:
-        value: 0.2
-      snowwater:
-        value: 0.0
-      snowdens:
-        value: 0.0
       temperature:
         value:
         - 17.540002822875977
@@ -3619,6 +3574,16 @@ sites:
         value: 17.540002822875977
       tin:
         value: 17.540002822875977
+      snowfrac:
+        value: 0.0
+      snowpack:
+        value: 0.0
+      icefrac:
+        value: 0.2
+      snowwater:
+        value: 0.0
+      snowdens:
+        value: 0.0
       alb_id:
         value: 0.18
       lai_id:
@@ -3632,16 +3597,6 @@ sites:
         value: 0.0
       soilstore:
         value: 120.0
-      snowfrac:
-        value: 0.0
-      snowpack:
-        value: 0.0
-      icefrac:
-        value: 0.2
-      snowwater:
-        value: 0.0
-      snowdens:
-        value: 0.0
       temperature:
         value:
         - 17.540002822875977
@@ -3653,21 +3608,21 @@ sites:
         value: 17.540002822875977
       tin:
         value: 17.540002822875977
+      snowfrac:
+        value: 0.0
+      snowpack:
+        value: 0.0
+      icefrac:
+        value: 0.2
+      snowwater:
+        value: 0.0
+      snowdens:
+        value: 0.0
     water:
       state:
         value: 20000.0
       soilstore:
         value: 10.0
-      snowfrac:
-        value: 0.0
-      snowpack:
-        value: 0.0
-      icefrac:
-        value: 0.2
-      snowwater:
-        value: 0.0
-      snowdens:
-        value: 0.0
       temperature:
         value:
         - 17.540002822875977
@@ -3679,6 +3634,16 @@ sites:
         value: 17.540002822875977
       tin:
         value: 17.540002822875977
+      snowfrac:
+        value: 0.0
+      snowpack:
+        value: 0.0
+      icefrac:
+        value: 0.2
+      snowwater:
+        value: 0.0
+      snowdens:
+        value: 0.0
     roofs:
     - state:
         value: 0.0
@@ -6108,8 +6073,6 @@ _yaml_raw:
             value: 0.95
           ohm_threshold_summer_winter:
             value: 10.0
-          ohm_threshold_wet_dry:
-            value: 0.9
           ohm_coef:
             summer_dry:
               a1:
@@ -6165,8 +6128,6 @@ _yaml_raw:
             to_runoff:
               value: 0.98
           storage_drain_params:
-            store_min:
-              value: 0.48
             store_max:
               value: 0.48
             store_cap:
@@ -6212,8 +6173,6 @@ _yaml_raw:
             value: 0.91
           ohm_threshold_summer_winter:
             value: 10.0
-          ohm_threshold_wet_dry:
-            value: 0.9
           ohm_coef:
             summer_dry:
               a1:
@@ -6269,8 +6228,6 @@ _yaml_raw:
             to_runoff:
               value: 0.9
           storage_drain_params:
-            store_min:
-              value: 0.25
             store_max:
               value: 0.25
             store_cap:
@@ -6377,8 +6334,6 @@ _yaml_raw:
             to_soilstore:
               value: 0.9
           storage_drain_params:
-            store_min:
-              value: 0.3
             store_max:
               value: 0.8
             store_cap:
@@ -6463,8 +6418,6 @@ _yaml_raw:
                 value: -1.5
               senescence_sdd:
                 value: 0.0015
-            lai_type:
-              value: 1
           ie_a:
             value: 0.0
           ie_m:
@@ -6545,8 +6498,6 @@ _yaml_raw:
             to_soilstore:
               value: 0.9
           storage_drain_params:
-            store_min:
-              value: 1.3
             store_max:
               value: 1.3
             store_cap:
@@ -6631,8 +6582,6 @@ _yaml_raw:
                 value: -1.5
               senescence_sdd:
                 value: 0.0015
-            lai_type:
-              value: 1
           ie_a:
             value: 0.0
           ie_m:
@@ -6705,8 +6654,6 @@ _yaml_raw:
             to_soilstore:
               value: 1.0
           storage_drain_params:
-            store_min:
-              value: 1.9
             store_max:
               value: 1.9
             store_cap:
@@ -6791,8 +6738,6 @@ _yaml_raw:
                 value: -1.5
               senescence_sdd:
                 value: 0.0015
-            lai_type:
-              value: 1
           ie_a:
             value: 0.0
           ie_m:
@@ -6861,8 +6806,6 @@ _yaml_raw:
             to_soilstore:
               value: 1.0
           storage_drain_params:
-            store_min:
-              value: 0.8
             store_max:
               value: 0.8
             store_cap:
@@ -6908,8 +6851,6 @@ _yaml_raw:
             value: 0.95
           ohm_threshold_summer_winter:
             value: 10.0
-          ohm_threshold_wet_dry:
-            value: 0.9
           ohm_coef:
             summer_dry:
               a1:
@@ -6950,20 +6891,14 @@ _yaml_raw:
           saturated_hydraulic_conductivity:
             value: 0.0
           storage_drain_params:
-            store_min:
-              value: 0.5
             store_max:
               value: 0.5
             store_cap:
               value: 0.5
-            drain_eq:
-              value: -999
             drain_coef_1:
               value: -999.0
             drain_coef_2:
               value: -999.0
-          snowpack_limit:
-            value: 0.0
           thermal_layers:
             dz:
               value:
@@ -6986,8 +6921,6 @@ _yaml_raw:
               - 1100000.0
               - 1500000.0
               - 1600000.0
-          irrigation_fraction:
-            value: 0.0
           alb:
             value: 0.1
           flowchange:

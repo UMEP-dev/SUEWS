@@ -2639,7 +2639,6 @@ fn observe_suews_config() {
             snow_use: exp.int("SnowUse"),
             use_sw_direct_albedo: exp.logical("use_sw_direct_albedo", use_sw_direct_albedo),
             ohm_inc_qf: exp.int("ohmIncQF"),
-            diag_qs: exp.int("DiagQS"),
             evap_method: exp.int("EvapMethod"),
             lai_method: exp.int("LAImethod"),
             rsl_level: exp.int("RSLLevel"),

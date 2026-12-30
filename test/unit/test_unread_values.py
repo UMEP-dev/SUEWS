@@ -42,7 +42,11 @@ from supy.data_model.core.site import (
     SPARTACUSParams,
     StebbsProperties,
 )
-from supy.data_model.core.state import InitialStates, SurfaceInitialState
+from supy.data_model.core.state import (
+    InitialStates,
+    SurfaceInitialState,
+    WallInitialState,
+)
 from supy.data_model.core.surface import (
     PavedProperties,
     RoofLayer,
@@ -1114,7 +1118,7 @@ FACET = {
         (
             "SPARTACUS",
             f"{STATE}.walls",
-            [SurfaceInitialState(), SurfaceInitialState(), SurfaceInitialState()],
+            [WallInitialState(), WallInitialState(), WallInitialState()],
             "[2].temperature",
             r"walls\[2\]\.temperature needs a value; null is not accepted",
         ),

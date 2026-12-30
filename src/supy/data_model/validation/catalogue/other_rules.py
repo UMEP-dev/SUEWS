@@ -139,9 +139,8 @@ _BIOGENIC_SURFACE_TYPES: frozenset[str] = frozenset({"dectr", "evetr", "grass"})
 #: ``surface_inputs_present``, ``ohm_coefficients_present``,
 #: ``storage_capacity_present``, ``biogenic_co2_inputs_present``,
 #: ``irrigation_engine_inputs_present`` and ``active_scheme_nulls``. Such a null
-#: is no finding of ``land_cover``, nor is one of ``store_min``, which loading
-#: and the structure check name. A block ``lai_power`` that is null itself stays
-#: with ``land_cover``.
+#: is no finding of ``land_cover``. A block ``lai_power`` that is null itself
+#: stays with ``land_cover``.
 _ABSENCE_JUDGED_ELSEWHERE: frozenset[str] = frozenset({
     *_OHM_SURFACE_FIELDS,
     *(f"ohm_coef.{season}" for season in OHM_COEF_SEASONS),
@@ -161,7 +160,7 @@ _ABSENCE_JUDGED_ELSEWHERE: frozenset[str] = frozenset({
     "lai",
     *(f"lai.{field}" for field in (*LAI_REQUIRED, *LAI_CALCULATED_ONLY_REQUIRED)),
     *(f"lai.lai_power.{field}" for field in LAI_POWER_REQUIRED),
-    *(f"storage_drain_params.{f}" for f in ("store_cap", "store_max", "store_min")),
+    *(f"storage_drain_params.{f}" for f in ("store_cap", "store_max")),
 })
 
 
@@ -355,7 +354,6 @@ def scan_surface(surface_props, surface_type, *, physics=None, soil_included=Tru
                             "soil_store_capacity",
                             "saturated_hydraulic_conductivity",
                             "soil_field_capacity",
-                            "snowpack_limit",
                         }
                     )
                 )
@@ -477,7 +475,7 @@ def _specialist_errors(context, view):
             # Not judged for water: null passes, and only an empty text, which
             # the type check refuses as well, is reported as missing.
             "land_cover.water.{saturated_hydraulic_conductivity,soil_depth,"
-            "snowpack_limit,soil_store_capacity}",
+            "soil_store_capacity}",
             "soil_observation",
         ),
     ),
@@ -490,17 +488,18 @@ def _specialist_errors(context, view):
         "land_cover.<vegetated>.lai.lai_power",
         "land_cover.<surface>.ohm_coef.{summer_dry,summer_wet,winter_dry,winter_wet}",
         "land_cover.<surface>.storage_drain_params.{drain_coef_1,drain_coef_2}",
-        "land_cover.water.storage_drain_params.drain_eq",
-        "land_cover.<surface>.storage_drain_params.{store_cap,store_max,store_min}",
+        "land_cover.<surface>.storage_drain_params.{store_cap,store_max}",
         "land_cover.<surface>.thermal_layers.{dz,k,rho_cp}",
-        "land_cover.<surface>.{emis,irrigation_fraction,ohm_threshold_summer_winter,"
-        "ohm_threshold_wet_dry,sfr,state_limit,wet_threshold}",
+        "land_cover.<surface>.{emis,ohm_threshold_summer_winter,sfr,state_limit,"
+        "wet_threshold}",
+        "land_cover.<land>.irrigation_fraction",
+        "land_cover.{<vegetated>,bsoil}.ohm_threshold_wet_dry",
         "land_cover.<land>.{saturated_hydraulic_conductivity,soil_depth,"
         "soil_store_capacity}",
         "land_cover.<vegetated>.lai.lai_power.{growth_gdd,growth_lai,senescence_lai,"
         "senescence_sdd}",
         "land_cover.<vegetated>.lai.{base_temperature,base_temperature_senescence,"
-        "gdd_base,gdd_full,lai_max,lai_min,lai_type,sdd_base,sdd_full}",
+        "gdd_base,gdd_full,lai_max,lai_min,sdd_base,sdd_full}",
         "land_cover.<vegetated>.{alb_max,alb_min,alpha_bio_co2,alpha_enh_bioco2,"
         "beta_bio_co2,beta_enh_bioco2,ie_a,ie_m,max_conductance,min_res_bioco2,resp_a,"
         "resp_b,theta_bio_co2}",

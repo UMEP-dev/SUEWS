@@ -1209,7 +1209,7 @@ def test_values_named_one_by_one_keep_the_name_of_their_site(name):
             "water",
             {
                 "model.physics.evapmethod": 1,
-                f"{COVER}.water.storage_drain_params.drain_eq": {"value": "abc"},
+                f"{COVER}.water.storage_drain_params.drain_coef_1": {"value": "abc"},
             },
         ),
     ],
@@ -1224,7 +1224,7 @@ def test_one_option_that_reads_the_capacity_is_enough(surface, edits):
 def test_a_capacity_left_out_is_named_beside_another_wrong_drainage_value():
     data = sample_with({
         **_capacity("grass", 1, ..., ...),
-        f"{COVER}.grass.storage_drain_params.store_min": {"value": "x"},
+        f"{COVER}.grass.storage_drain_params.drain_coef_1": {"value": "x"},
     })
     path = f"{COVER}.grass.storage_drain_params.store_cap"
     assert ("storage_capacity_present", path) in _errors(data)

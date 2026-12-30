@@ -23,7 +23,7 @@ import warnings
 # between releases bumps the dev counter instead of consuming a new
 # CalVer label. The 2026.5 cycle (dev1..dev14) was collapsed to the
 # plain `2026.5` label in the 2026.6.5 release PR.
-CURRENT_SCHEMA_VERSION = "2026.6.dev37"
+CURRENT_SCHEMA_VERSION = "2026.6.dev38"
 
 # Schema version history and descriptions.
 #
@@ -510,6 +510,18 @@ SCHEMA_VERSIONS: dict[str, str] = {
         "without SPARTACUS, takes the walls and the roof from envelope. No field "
         "changes. The 2026.6.dev36 -> 2026.6.dev37 migration changes no value and "
         "fills in none."
+    ),
+    "2026.6.dev38": (
+        "Removes 24 fields that the model does not use (#3556): the snow values "
+        "of the walls in initial_states.walls (snowfrac, snowpack, icefrac, "
+        "snowwater and snowdens; the roofs keep theirs), ohm_threshold_wet_dry of "
+        "paved, bldgs and water, ohm_threshold_summer_winter and "
+        "ohm_threshold_wet_dry of snow, snowpack_limit, irrigation_fraction and "
+        "storage_drain_params.drain_eq of water, storage_drain_params.store_min of "
+        "all seven surfaces, lai.lai_type of evetr, dectr and grass, and "
+        "model.control.diag_qs. Fields of the same name stay on the surfaces that "
+        "use them. The 2026.6.dev37 -> 2026.6.dev38 migration drops the fields and "
+        "names each one; results do not change."
     ),
 }
 

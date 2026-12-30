@@ -158,8 +158,6 @@ ACCEPT_INACTIVE = [
     ),
     ("snow-off-ohm", BASELINE, {}, f"{PROPS}.snow.ohm_coef.winter_wet.a1"),
     ("snow-off-snowpack", BASELINE, {}, f"{LC}.paved.snowpack_limit"),
-    # Water has no snowpack limit in the kernel or the bridge.
-    ("snowpack-water", SNOW, {}, f"{LC}.water.snowpack_limit"),
     # Only winter_wet is read by snow storage heat.
     ("snow-ohm-other-season", SNOW, {}, f"{PROPS}.snow.ohm_coef.summer_dry.a1"),
     # Every daywat flag is 0 in the baseline, so modelled irrigation never runs.
@@ -222,8 +220,6 @@ def test_inactive_scheme_accepts_missing_value(anchors, anchor, physics, path, v
         (IRRIGATION, "paved", "irrigation_fraction", []),
         (IRRIGATION, "bldgs", "irrigation_fraction", []),
         (IRRIGATION, "bsoil", "irrigation_fraction", []),
-        (IRRIGATION, "water", "irrigation_fraction", []),
-        (SNOW, "water", "snowpack_limit", []),
         (SNOW, "grass", "snowpack_limit", ["snow_engine_inputs_present"]),
         # The exchange of water between soils does not run with snow on.
         (SNOW, "grass", "soil_depth", []),

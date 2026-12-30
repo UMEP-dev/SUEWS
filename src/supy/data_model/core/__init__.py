@@ -34,7 +34,7 @@ from .human_activity import (
     CO2Params,
     IrrigationParams,
 )
-from .hydro import WaterDistribution, StorageDrainParams
+from .hydro import WaterDistribution, StorageDrainParams, WaterStorageParams
 from .ohm import OHM_Coefficient_season_wetness
 from .profile import DayProfile, WeeklyProfile, HourlyProfile
 
@@ -91,6 +91,7 @@ __all__ = [
     "IrrigationParams",
     "WaterDistribution",
     "StorageDrainParams",
+    "WaterStorageParams",
     "OHM_Coefficient_season_wetness",
     # Profiles
     "DayProfile",

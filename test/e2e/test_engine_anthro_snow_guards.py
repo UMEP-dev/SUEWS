@@ -596,7 +596,6 @@ def test_engine_vegetated_snow_without_paved_or_bldgs_runs_without_inactive_limi
         site["properties"]["snow"].pop("snow_depth_limit_building", None)
         lc["paved"].pop("snowpack_limit", None)
         lc["bldgs"].pop("snowpack_limit", None)
-        lc["water"].pop("snowpack_limit", None)
 
     ctrl_dir = tmp_path / "ctrl_veg_snow"
     ctrl_dir.mkdir()

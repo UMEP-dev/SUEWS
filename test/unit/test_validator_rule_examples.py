@@ -449,9 +449,9 @@ EXAMPLES: dict[str, tuple[str, list[Example]]] = {
             ),
             Example(
                 "beside another wrong value",
-                {**_is(0), **_is("wet", f"{DRAIN}.store_min")},
+                {**_is(0), **_is("wet", f"{DRAIN}.drain_coef_1")},
                 (_drains("is 0"),),
-                refused=f"{DRAIN}.store_min",
+                refused=f"{DRAIN}.drain_coef_1",
             ),
         ],
     ),

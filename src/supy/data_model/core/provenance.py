@@ -268,7 +268,7 @@ _EXCLUDED_ROOT_KEYS: frozenset[str] = frozenset({"schema_version"})
 
 _WATERDIST_SURFACE_RE = re.compile(r"(?:^|\.)([a-z_]+)\.waterdist$")
 _FACET_SNOW_RE = re.compile(
-    r"(?:^|\.)initial_states\.(?:roofs|walls)\[\d+\]\."
+    r"(?:^|\.)initial_states\.roofs\[\d+\]\."
     r"(?:snowfrac|snowpack|icefrac|snowwater|snowdens)$"
 )
 
@@ -341,7 +341,7 @@ def _walk_document_mapping(
             continue
         child_path = _join_path(prefix, key)
         if _FACET_SNOW_RE.search(child_path) is not None:
-            # Roof/wall snow fields do not track independent snow state and are
+            # Roof snow fields do not track independent snow state and are
             # cleared on load; exclude consistently on both capture routes.
             continue
         if key == "ref":
@@ -1078,7 +1078,7 @@ def _walk_model_node(
                 acc.metadata_only.add(field_path)
             continue
         if _FACET_SNOW_RE.search(field_path) is not None:
-            # Roof/wall snow fields do not track independent snow state and are
+            # Roof snow fields do not track independent snow state and are
             # cleared on load; exclude consistently on both capture routes.
             continue
         if name == "alb_id":

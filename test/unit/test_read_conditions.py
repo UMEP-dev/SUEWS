@@ -683,12 +683,7 @@ _SOURCE_WITNESSES = [
         {"model.physics.emissions": 2},
         False,
     ),
-    # OHM: the wet/dry threshold never on paved; read on grass with a soil store.
-    (
-        "sites[0].properties.land_cover.paved.ohm_threshold_wet_dry",
-        {"model.physics.storage_heat": 1},
-        False,
-    ),
+    # OHM: the wet/dry threshold, read on grass with a soil store.
     (
         "sites[0].properties.land_cover.grass.ohm_threshold_wet_dry",
         {"model.physics.storage_heat": 1},

@@ -43,9 +43,6 @@
     "nullable_unread_at_position": {
       "reason": "Field the kernel never reads at this position, so null is accepted under every scheme: snow ohm_threshold_* (the engine bridge's apply_snow_ohm_overrides never requires them; snow storage heat reads only the winter_wet coefficients), ohm_threshold_wet_dry on paved, buildings and water (OHM_coef_surface reads it only on soil-wetness surfaces), the water surface's snowpack_limit (neither the snow scheme nor the bridge reads it), and irrigation_fraction on paved, buildings, bare soil and water (only vegetation gets a daily water budget) (gh#2309, gh#3363; witness: test_schema_contract_nullable_witnesses.py)."
     },
-    "nullable_day_profile_gated": {
-      "reason": "Anthropogenic DayProfile scalar (working_day, holiday) read under the emissions methods that consume each profile (apply_anthro_emis_overrides in the engine bridge: baset_cooling/baset_heating under every method; qf0_beu/popdensdaytime except 0 and 7; heat-basis fields by units digit; emission_factor_co2_vehicle under CO2 methods >= 11; traffic_rate under detailed units digits 4-6). The rule active_scheme_nulls rejects an explicit null where read, and null is accepted elsewhere (gh#2309, gh#2490; witness: test_profile_slot_null_gating.py and test_schema_contract_nullable_witnesses.py)."
-    },
     "nullable_weekly_profile_gated": {
       "reason": "Irrigation WeeklyProfile scalar (monday..sunday) read when water use is modelled (daywat.<day> whenever water_use=0; daywatper.<day> when water_use=0 and daywat.<day>=1, matching apply_irrigation_overrides in the engine bridge). The rule active_scheme_nulls rejects an explicit null where read, and null is accepted under observed water use or non-watering days (gh#2309, gh#2490; witness: test_profile_slot_null_gating.py and test_schema_contract_nullable_witnesses.py)."
     },
@@ -313,11 +310,22 @@
   },
   "optional_plain_with_default": {
     "summary_counts": {
-      "legitimately_optional_nullable": 32,
+      "legitimately_optional_nullable": 39,
       "unclassified_debt": 0,
-      "total": 32
+      "total": 39
     },
     "legitimately_optional_nullable": {
+      "AnthropogenicEmissions.heat": "nullable_optional_submodels",
+      "AnthropogenicHeat.ah_min": "nullable_optional_submodels",
+      "AnthropogenicHeat.ah_slope_cooling": "nullable_optional_submodels",
+      "AnthropogenicHeat.ah_slope_heating": "nullable_optional_submodels",
+      "AnthropogenicHeat.baset_cooling": "nullable_optional_submodels",
+      "AnthropogenicHeat.baset_heating": "nullable_optional_submodels",
+      "AnthropogenicHeat.popdensdaytime": "nullable_optional_submodels",
+      "AnthropogenicHeat.qf0_beu": "nullable_optional_submodels",
+      "AnthropogenicHeat.qf_a": "nullable_optional_submodels",
+      "AnthropogenicHeat.qf_b": "nullable_optional_submodels",
+      "AnthropogenicHeat.qf_c": "nullable_optional_submodels",
       "ArchetypeProperties.archetype_name": "nullable_stebbs_archetype_name_gated",
       "ArchetypeProperties.profile_metabolism": "nullable_optional_submodels",
       "ArchetypeProperties.profile_setpoint_temperature_cooling_air": "nullable_optional_submodels",
@@ -325,11 +333,7 @@
       "BldgsProperties.ohm_coef": "nullable_optional_submodels",
       "BsoilProperties.ohm_coef": "nullable_optional_submodels",
       "CO2Params.emission_factor_co2_vehicle": "nullable_optional_submodels",
-      "CO2Params.profile_human_activity_24hr": "nullable_optional_submodels",
-      "CO2Params.profile_traffic_24hr": "nullable_optional_submodels",
       "CO2Params.traffic_rate": "nullable_optional_submodels",
-      "DayProfile.holiday": "nullable_day_profile_gated",
-      "DayProfile.working_day": "nullable_day_profile_gated",
       "DectrProperties.ohm_coef": "nullable_optional_submodels",
       "EvetrProperties.ohm_coef": "nullable_optional_submodels",
       "GrassProperties.ohm_coef": "nullable_optional_submodels",

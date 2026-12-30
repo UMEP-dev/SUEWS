@@ -247,7 +247,8 @@ def test_a_known_scheme_with_a_bad_body_is_not_an_unknown_scheme(
             "hourly_profile_complete",
             {
                 f"{_HEAT}.ahprof_24hr.working_day.25": 1.0,
-                f"{_HEAT}.popprof_24hr": None,
+                f"{_SITE}.irrigation.wuprofm_24hr": None,
+                f"{_SITE}.irrigation.daywat.monday": 1.0,
             },
             {"profile.bad_keys", "field.needed_by_scheme"},
         ),

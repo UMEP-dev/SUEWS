@@ -1070,6 +1070,9 @@ def _walk_model_node(
         field_path = _join_path(prefix, name)
         child = node.__dict__.get(name)
         explicit = name in fields_set and name not in factory_fields
+        if child is None and name not in fields_set and field_info.is_required():
+            # A day that was left out of a profile the run does not read.
+            continue
         if name == "ref":
             if explicit or child is not None:
                 acc.metadata_only.add(field_path)

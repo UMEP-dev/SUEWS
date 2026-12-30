@@ -32,6 +32,7 @@ pytestmark = [
 
 PIECEWISE = {
     "active_scheme_nulls",
+    "anthropogenic_heat_inputs_present",
     "deciduous_porosity_range",
     "drainage_blocks_present",
     "dyohm_storage_inputs",
@@ -376,11 +377,12 @@ CASES: dict[
             NULL_MONDAY,
             _set(f"{HEAT}.baset_cooling.working_day", None),
         ),
-        [
-            ("active_scheme_nulls", f"{HEAT}.baset_cooling.working_day"),
-            ("active_scheme_nulls", f"{WATER}.daywat.monday"),
-        ],
-        _held("model.physics.emissions", "hourly_profile_complete"),
+        [("active_scheme_nulls", f"{WATER}.daywat.monday")],
+        _held(
+            "model.physics.emissions",
+            "anthropogenic_heat_inputs_present",
+            "hourly_profile_complete",
+        ),
     ),
     "the water use": (
         (
@@ -388,7 +390,7 @@ CASES: dict[
             NULL_MONDAY,
             _set(f"{HEAT}.baset_cooling.working_day", None),
         ),
-        [("active_scheme_nulls", f"{HEAT}.baset_cooling.working_day")],
+        [("anthropogenic_heat_inputs_present", f"{HEAT}.baset_cooling.working_day")],
         _held(
             "model.physics.water_use",
             "active_scheme_nulls",
@@ -403,11 +405,12 @@ CASES: dict[
             _set(f"{HEAT}.baset_cooling.working_day", None),
         ),
         [
-            ("active_scheme_nulls", f"{HEAT}.baset_cooling.working_day"),
+            ("anthropogenic_heat_inputs_present", f"{HEAT}.baset_cooling.working_day"),
             ("active_scheme_nulls", f"{WATER}.daywat.monday"),
         ],
         _held(
             "model.physics.storage_heat",
+            "anthropogenic_heat_inputs_present",
             "dyohm_storage_inputs",
             "hourly_profile_complete",
         ),
@@ -418,9 +421,10 @@ CASES: dict[
             _set(f"{PAVED}.ohm_threshold_summer_winter", None),
             _set(f"{HEAT}.baset_cooling.working_day", None),
         ),
-        [("active_scheme_nulls", f"{HEAT}.baset_cooling.working_day")],
+        [("anthropogenic_heat_inputs_present", f"{HEAT}.baset_cooling.working_day")],
         _held(
             "model.physics.storage_heat",
+            "anthropogenic_heat_inputs_present",
             "active_scheme_nulls",
             "dyohm_storage_inputs",
             "hourly_profile_complete",
@@ -433,8 +437,8 @@ CASES: dict[
             _set(f"{HEAT}.baset_heating.working_day", None),
         ),
         [
-            ("active_scheme_nulls", f"{HEAT}.baset_cooling.holiday"),
-            ("active_scheme_nulls", f"{HEAT}.baset_heating.working_day"),
+            ("anthropogenic_heat_inputs_present", f"{HEAT}.baset_cooling.holiday"),
+            ("anthropogenic_heat_inputs_present", f"{HEAT}.baset_heating.working_day"),
         ],
         {},
     ),
@@ -534,10 +538,11 @@ CASES: dict[
             _set("model.physics.storage_heat", "estm"),
             _set(f"{HEAT}.qf0_beu.working_day", None),
         ),
-        [("active_scheme_nulls", f"{HEAT}.qf0_beu.working_day")],
-        # It decides whether the human activity profile must be complete.
+        [],
+        # It decides whether the run uses the heat of people.
         _held(
             "model.physics.storage_heat",
+            "anthropogenic_heat_inputs_present",
             "dyohm_storage_inputs",
             "hourly_profile_complete",
         ),
@@ -551,7 +556,7 @@ CASES: dict[
             ),
             _set(f"{CO2}.profile_human_activity_24hr", None),
         ),
-        [("hourly_profile_complete", f"{CO2}.profile_human_activity_24hr")],
+        [("anthropogenic_heat_inputs_present", f"{CO2}.profile_human_activity_24hr")],
         _held("model.physics.storage_heat", "dyohm_storage_inputs"),
     ),
     "a coefficient that evergreens with an area need alone": (

@@ -168,11 +168,10 @@ def test_stebbs_qf_zero_building_cover_has_no_anthropogenic_input():
 
 @requires_rust
 def test_stebbs_qf_runs_without_legacy_anthropogenic_inputs(tmp_path):
-    """A YAML that omits every SUEWS emissions input except base temperatures runs.
+    """A YAML that omits every input of the SUEWS emissions model runs.
 
     Exercises the public path end to end (YAML -> SUEWSConfig -> Rust bridge
-    -> kernel): only ``baset_heating`` and ``baset_cooling`` stay, because
-    DailyState reads them every step.
+    -> kernel).
     """
     raw = yaml.safe_load(STEBBS_CONFIG.read_text(encoding="utf-8"))
     raw["model"]["physics"]["emissions"] = {"heat": "stebbs"}
@@ -181,9 +180,7 @@ def test_stebbs_qf_runs_without_legacy_anthropogenic_inputs(tmp_path):
         "value": str(STEBBS_CONFIG.parent / forcing_name)
     }
     anthro = raw["sites"][0]["properties"]["anthropogenic_emissions"]
-    anthro["heat"] = {
-        key: anthro["heat"][key] for key in ("baset_heating", "baset_cooling")
-    }
+    anthro.pop("heat")
     anthro.pop("co2", None)
     path_config = tmp_path / "stebbs_qf_minimal.yml"
     path_config.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")

@@ -544,7 +544,7 @@ UNREAD = {
                 ahprof_24hr=None,
                 popprof_24hr={"working_day": _hours(9.9), "holiday": None},
             ),
-            "heat.ahprof_24hr heat.popprof_24hr.holiday",
+            "heat.popdensnighttime heat.ahprof_24hr",
         ),
         "wrong": (
             {
@@ -981,13 +981,13 @@ BLOCK_CHANGES = [
         True,
         "spartacus is required|instance of SPARTACUSParams",
     ),
-    ("emissions", f"{PEOPLE}.co2", None, False, "co2 must be a block of settings"),
+    ("emissions", f"{PEOPLE}.co2", None, False, "anthropogenic_emissions.co2"),
     (
         "emissions",
         PEOPLE,
         {"co2": None},
         True,
-        "co2 must be a block of settings|instance of CO2Params",
+        "anthropogenic_emissions.co2|instance of CO2Params",
     ),
     (
         "modelled water use",
@@ -1115,7 +1115,7 @@ def test_a_change_after_loading_follows_the_switch(scheme, path, value, at_once,
             PEOPLE,
             AnthropogenicEmissions(),
             ".heat.popdensnighttime",
-            r"popdensnighttime \(None\) must be finite",
+            "popdensnighttime",
         ),
         (
             "modelled water use",
@@ -1777,14 +1777,13 @@ def test_a_profile_put_in_as_a_mapping_keeps_every_hour():
     assert _written(getattr(*_field(config, path))) == hours
 
 
-def test_an_empty_profile_takes_the_default_hours():
+def test_an_empty_profile_is_a_missing_profile():
     paths = [f"{PEOPLE}.heat.{name}" for name in ("ahprof_24hr", "popprof_24hr")]
     edits = {**SCHEMES["emissions"][0], **{path: {} for path in paths}}
     config = SUEWSConfig.from_dict(sample_with(edits))
-    for path in paths:
-        days = _written(getattr(*_field(config, path)))
-        assert [len(hours) for hours in days.values()] == [24, 24]
-    _choose(config, "emissions").validate_for_engine()
+    assert [getattr(*_field(config, path)) for path in paths] == [None, None]
+    config.validate_for_engine()
+    _assert_refused_once_read(config, "emissions", "ahprof_24hr")
 
 
 @pytest.mark.parametrize("code", [1, 2])

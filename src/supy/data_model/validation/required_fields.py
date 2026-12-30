@@ -20,6 +20,9 @@ This module contains:
   thermal layers.
 - ``CO2_POINT_SOURCE_REQUIRED``, the CO2 point source demanded whenever the
   emissions method adds it to the CO2 flux.
+- ``ANTHROPOGENIC_HEAT_REQUIRED`` and ``ANTHROPOGENIC_TRAFFIC_REQUIRED``, the day
+  values, night population density and hourly profiles of the anthropogenic
+  emissions, consumed by the rule ``anthropogenic_heat_inputs_present``.
 - ``CO2_*``, ``HEAT_METABOLISM_SCALARS`` and ``OHM_COEF_*``, the anthropogenic
   CO2 scalars and land-cover OHM coefficients (gh#2309), described in
   ``DOC_REQUIRED_WHEN``.
@@ -252,6 +255,96 @@ HEAT_METABOLISM_SCALARS: tuple[str, ...] = (
     "emission_heat_metabolism_max",
     "emission_heat_metabolism_min",
 )
+
+# Values of the anthropogenic emissions that differ between a working day and a
+# holiday or by the hour, and the population density. The fields say with which
+# methods suews_phys_anthro.f95 reads them. Checked by the rule
+# anthropogenic_heat_inputs_present.
+DAY_VALUES: tuple[str, ...] = ("working_day", "holiday")
+ANTHROPOGENIC_DAY_PROFILES: RequirementTable = {
+    "popdensdaytime": (
+        "Daytime population density is required when the emissions method uses it",
+        "Add the daytime population density in people per hectare",
+    ),
+    "baset_heating": (
+        "Heating base temperature is required when anthropogenic heat is modelled",
+        "Add the base temperature for heating degree days in degC",
+    ),
+    "baset_cooling": (
+        "Cooling base temperature is required when the heat method models cooling",
+        "Add the base temperature for cooling degree days in degC",
+    ),
+    "qf_a": (
+        "Base heat per person is required when the heat method is J11",
+        "Add the base heat flux per unit population density in W m-2 ha",
+    ),
+    "qf_b": (
+        "Cooling coefficient per person is required when the heat method is J11",
+        "Add the cooling coefficient per unit population density in W m-2 K-1 ha",
+    ),
+    "qf_c": (
+        "Heating coefficient per person is required when the heat method is J11",
+        "Add the heating coefficient per unit population density in W m-2 K-1 ha",
+    ),
+    "ah_min": (
+        "Base heat flux is required when the heat method is L11 or L11_UPDATED",
+        "Add the temperature-independent heat flux in W m-2",
+    ),
+    "ah_slope_heating": (
+        "Heating slope is required when the heat method is L11 or L11_UPDATED",
+        "Add the increase of heat per degree below baset_heating in W m-2 K-1",
+    ),
+    "ah_slope_cooling": (
+        "Cooling slope is required when the heat method is L11_UPDATED",
+        "Add the increase of heat per degree above baset_cooling in W m-2 K-1",
+    ),
+    "qf0_beu": (
+        "Building share of the base heat is required when the run splits heat",
+        "Add the fraction of the base heat that comes from buildings (0-1)",
+    ),
+    "traffic_rate": (
+        "Traffic rate is required when traffic is modelled in detail",
+        "Add the distance driven per day, on the basis of type_traffic_rate",
+    ),
+    "emission_factor_co2_vehicle": (
+        "Vehicle CO2 emission factor is required when CO2 is modelled",
+        "Add the CO2 emitted per distance driven in kg km-1",
+    ),
+}
+_HOURLY_FIX = "Add a number for each of the 24 hours of a working day and a holiday"
+ANTHROPOGENIC_HEAT_REQUIRED: RequirementTable = {
+    **{
+        name: row
+        for name, row in ANTHROPOGENIC_DAY_PROFILES.items()
+        if name not in {"traffic_rate", "emission_factor_co2_vehicle"}
+    },
+    "popdensnighttime": (
+        "Nighttime population density is required when the emissions method uses it",
+        "Add the nighttime population density in people per hectare",
+    ),
+    "ahprof_24hr": (
+        "Hourly heat profile is required when the emissions method uses it",
+        _HOURLY_FIX,
+    ),
+    "popprof_24hr": (
+        "Hourly population profile is required when the heat of people is used",
+        f"{_HOURLY_FIX}, from 1 (night) to 2 (day)",
+    ),
+}
+ANTHROPOGENIC_TRAFFIC_REQUIRED: RequirementTable = {
+    "traffic_rate": ANTHROPOGENIC_DAY_PROFILES["traffic_rate"],
+    "emission_factor_co2_vehicle": ANTHROPOGENIC_DAY_PROFILES[
+        "emission_factor_co2_vehicle"
+    ],
+    "profile_traffic_24hr": (
+        "Hourly traffic profile is required when traffic is modelled in detail",
+        _HOURLY_FIX,
+    ),
+    "profile_human_activity_24hr": (
+        "Hourly activity profile is required when the heat of people is used",
+        f"{_HOURLY_FIX}, from 1 (night) to 2 (day)",
+    ),
+}
 
 # Biogenic CO2 parameters of the vegetated surfaces (gh#2309). The fields say
 # with which emissions methods and surface fractions suews_phys_biogenco2.f95
@@ -591,6 +684,21 @@ _CO2_METHODS = _biogenic_methods(
     "rectangular", "bellucco_local", "bellucco_general", "conductance"
 )
 _DETAILED_EMISSIONS = "``co2.anthropogenic`` set to ``detailed``"
+_MODELLED_HEAT = (
+    "``model.physics.emissions`` models anthropogenic heat (any "
+    "method except ``observed`` and ``stebbs``)"
+)
+_METABOLIC_HEAT = (
+    f"{_MODELLED_HEAT} and {_option('storage_heat', 'ehc')}, or "
+    "``model.physics.emissions`` has ``co2.anthropogenic`` set to ``detailed`` or "
+    "``qf_linked``"
+)
+
+
+def _heat_methods(*names: str) -> str:
+    """Name the heat methods that trigger a requirement."""
+    listed = " or ".join(f"``{name}``" for name in names)
+    return f"``model.physics.emissions`` takes its heat from {listed}"
 
 
 def _biogenic_respiration_present(surface: str | None = None, label: str = "") -> str:
@@ -834,11 +942,39 @@ DOC_REQUIRED_WHEN: dict[str, dict[str, str]] = {
         ),
         **dict.fromkeys(
             HEAT_METABOLISM_SCALARS,
-            "``model.physics.emissions`` models anthropogenic heat (any "
-            "method except ``observed`` and ``stebbs``) and "
-            f"{_option('storage_heat', 'ehc')}, or ``model.physics.emissions`` has "
-            "``co2.anthropogenic`` set to ``detailed`` or ``qf_linked`` "
-            f"{_HANDOFF_OMISSION_NOTE}",
+            f"{_METABOLIC_HEAT} {_HANDOFF_OMISSION_NOTE}",
+        ),
+        **dict.fromkeys(
+            ("traffic_rate", "profile_traffic_24hr"),
+            f"``model.physics.emissions`` has {_DETAILED_EMISSIONS}",
+        ),
+        "emission_factor_co2_vehicle": _CO2_METHODS,
+        "profile_human_activity_24hr": _METABOLIC_HEAT,
+    },
+    "DayProfile": dict.fromkeys(
+        DAY_VALUES, "the parameter that is given by day is required"
+    ),
+    "AnthropogenicHeat": {
+        "baset_heating": _MODELLED_HEAT,
+        "baset_cooling": _heat_methods("J11", "L11_UPDATED"),
+        **dict.fromkeys(("qf_a", "qf_b", "qf_c"), _heat_methods("J11")),
+        **dict.fromkeys(
+            ("ah_min", "ah_slope_heating"), _heat_methods("L11", "L11_UPDATED")
+        ),
+        "ah_slope_cooling": _heat_methods("L11_UPDATED"),
+        **dict.fromkeys(
+            ("popdensdaytime", "popdensnighttime"),
+            f"{_METABOLIC_HEAT}, or takes its heat from ``J11``",
+        ),
+        "popprof_24hr": _METABOLIC_HEAT,
+        "ahprof_24hr": (
+            "``model.physics.emissions`` is not ``observed``, ``stebbs`` or a method "
+            f"with {_DETAILED_EMISSIONS}, or {_CO2_METHODS}"
+        ),
+        "qf0_beu": (
+            f"{_option('storage_heat', 'ehc')} and ``model.physics.emissions`` is "
+            "not ``stebbs``, or ``model.physics.emissions`` has "
+            "``co2.anthropogenic`` set to ``detailed`` or ``qf_linked``"
         ),
     },
     "AnthropogenicEmissions": {

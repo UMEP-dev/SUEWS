@@ -514,16 +514,12 @@ def test_factory_generated_defaults_not_attributed_to_user() -> None:
     """Omitted WaterDistribution and HourlyProfile blocks stay unauthored."""
     raw = _load_sample_dict()
     raw["sites"][0]["properties"]["land_cover"]["bldgs"].pop("waterdist", None)
-    raw["sites"][0]["properties"]["anthropogenic_emissions"]["co2"].pop(
-        "profile_traffic_24hr", None
-    )
+    raw["sites"][0]["properties"]["snow"].pop("snow_profile_24hr", None)
     cfg = SUEWSConfig.from_dict(raw)
     prov = capture_provenance_from_model(cfg)
 
     waterdist_prefix = "sites[0].properties.land_cover.bldgs.waterdist."
-    profile_prefix = (
-        "sites[0].properties.anthropogenic_emissions.co2.profile_traffic_24hr."
-    )
+    profile_prefix = "sites[0].properties.snow.snow_profile_24hr."
     assert not any(p.startswith(waterdist_prefix) for p in prov.user_set_paths)
     assert not any(p.startswith(profile_prefix) for p in prov.user_set_paths)
 
@@ -902,16 +898,12 @@ def test_update_config_does_not_promote_factory_defaults_or_metadata_edits() -> 
     """Unrelated update_config preserves omitted WaterDistribution and HourlyProfile."""
     raw = _load_sample_dict()
     raw["sites"][0]["properties"]["land_cover"]["bldgs"].pop("waterdist", None)
-    raw["sites"][0]["properties"]["anthropogenic_emissions"]["co2"].pop(
-        "profile_traffic_24hr", None
-    )
+    raw["sites"][0]["properties"]["snow"].pop("snow_profile_24hr", None)
     cfg = SUEWSConfig.from_dict(raw)
     cfg.sites[0].properties.land_cover.bldgs.waterdist.to_runoff.ref = Reference(
         desc="metadata only"
     )
-    cfg.sites[0].properties.anthropogenic_emissions.co2.profile_traffic_24hr.working_day[
-        "12"
-    ] = 0.25
+    cfg.sites[0].properties.snow.snow_profile_24hr.working_day["12"] = 0.25
 
     sim = SUEWSSimulation(cfg)
     sim.update_config({"sites": {0: {"properties": {"lat": 52.0}}}})
@@ -923,16 +915,13 @@ def test_update_config_does_not_promote_factory_defaults_or_metadata_edits() -> 
         == "metadata only"
     )
     assert (
-        updated.sites[0]
-        .properties.anthropogenic_emissions.co2.profile_traffic_24hr.working_day["12"]
+        updated.sites[0].properties.snow.snow_profile_24hr.working_day["12"]
         == pytest.approx(0.25)
     )
 
     prov = capture_provenance_from_model(updated)
     waterdist_prefix = "sites[0].properties.land_cover.bldgs.waterdist."
-    profile_prefix = (
-        "sites[0].properties.anthropogenic_emissions.co2.profile_traffic_24hr."
-    )
+    profile_prefix = "sites[0].properties.snow.snow_profile_24hr."
     assert not any(p.startswith(waterdist_prefix) for p in prov.user_set_paths)
     assert prov.is_metadata_only(f"{waterdist_prefix}to_runoff")
     profile_user_paths = {p for p in prov.user_set_paths if p.startswith(profile_prefix)}

@@ -21,11 +21,13 @@ from supy import SUEWSSimulation
 from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.core.human_activity import (
     AnthropogenicEmissions,
+    AnthropogenicHeat,
     CO2Params,
     IrrigationParams,
 )
 from supy.data_model.core.hydro import StorageDrainParams, WaterDistribution
 from supy.data_model.core.ohm import OHMCoefficients
+from supy.data_model.core.profile import DayProfile
 from supy.data_model.core.site import (
     Conductance,
     DectrProperties,
@@ -100,6 +102,8 @@ MODELS = {
     "RoofLayer": RoofLayer,
     "WallLayer": WallLayer,
     "AnthropogenicEmissions": AnthropogenicEmissions,
+    "AnthropogenicHeat": AnthropogenicHeat,
+    "DayProfile": DayProfile,
     "CO2Params": CO2Params,
     "OHMCoefficients": OHMCoefficients,
     "SiteProperties": SiteProperties,
@@ -1056,7 +1060,10 @@ def _load_config(path_yaml: Path, clock: str, **dls: float) -> SUEWSConfig:
                 }
             }
         ],
-        "model": {"control": {"output": {"timestamp_reference": clock}}},
+        "model": {
+            "control": {"output": {"timestamp_reference": clock}},
+            "physics": {"emissions": "observed"},
+        },
     }
     path_yaml.write_text(_dump_yaml(config), encoding="utf-8")
     return SUEWSConfig.from_yaml(str(path_yaml))

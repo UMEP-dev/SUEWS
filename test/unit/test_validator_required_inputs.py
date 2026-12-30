@@ -401,7 +401,15 @@ COUNTER_EXAMPLES = {
             "model.physics.storage_heat": "ehc",
             CO2: {"emission_co2_point_source": {"value": 0.0}},
         },
-        {"co2_parameters_present": [METABOLISM, f"{CO2}.emission_heat_metabolism_max"]},
+        {
+            "anthropogenic_heat_inputs_present": [
+                f"{CO2}.profile_human_activity_24hr"
+            ],
+            "co2_parameters_present": [
+                METABOLISM,
+                f"{CO2}.emission_heat_metabolism_max",
+            ],
+        },
     ),
     "blocks of a wrong type": (
         {f"{COVER}.water.ohm_coef": "0.5", f"{COVER}.grass.lai": [1.0, 2.0]},
@@ -517,6 +525,164 @@ def test_the_ground_between_buildings_is_taken_to_be_paved(field):
     path = f"{SITE}.land_cover.paved.{field}"
     data = sample_with({**_covered_by({"bldgs": 0.4, "grass": 0.6}), path: ...})
     assert ("surface_inputs_present", path) in _errors(data)
+
+
+def _heat_from(method, anthropogenic=None, *, storage_heat="ohm"):
+    """Return the options of a run by its heat method and its modelled CO2."""
+    emissions = {"heat": method}
+    if anthropogenic:
+        emissions["co2"] = {"anthropogenic": anthropogenic}
+        if anthropogenic == "qf_linked":
+            emissions["co2"]["biogenic"] = "rectangular"
+    return {
+        "model.physics.emissions": emissions,
+        "model.physics.storage_heat": storage_heat,
+    }
+
+
+PER_PERSON = {"qf_a", "qf_b", "qf_c", "baset_cooling"}
+PER_AREA = {"ah_min", "ah_slope_heating"}
+COOLED = PER_AREA | {"ah_slope_cooling", "baset_cooling"}
+PEOPLE = {"popdensdaytime", "popdensnighttime"}
+OF_PEOPLE = PEOPLE | {"qf0_beu", "popprof_24hr", "profile_human_activity_24hr"}
+TRAFFIC = {"traffic_rate", "profile_traffic_24hr"}
+VEHICLES = {"emission_factor_co2_vehicle"}
+#: The options of a run, and what it needs of the heat, population and traffic.
+#: All that model heat need baset_heating too.
+HEAT_NEEDS = {
+    "observed": (_heat_from("observed"), set()),
+    "observed, EHC": (_heat_from("observed", storage_heat="ehc"), {"qf0_beu"}),
+    "STEBBS": (_heat_from("stebbs", storage_heat="stebbs"), set()),
+    "L11": (_heat_from("L11"), PER_AREA | {"ahprof_24hr"}),
+    "L11, EHC": (
+        _heat_from("L11", storage_heat="ehc"),
+        PER_AREA | OF_PEOPLE | {"ahprof_24hr"},
+    ),
+    "J11": (_heat_from("J11"), PER_PERSON | PEOPLE | {"ahprof_24hr"}),
+    "L11_UPDATED": (_heat_from("L11_UPDATED"), COOLED | {"ahprof_24hr"}),
+    "L11, detailed": (
+        _heat_from("L11", "detailed"),
+        PER_AREA | OF_PEOPLE | TRAFFIC,
+    ),
+    "J11, detailed": (
+        _heat_from("J11", "detailed"),
+        PER_PERSON | OF_PEOPLE | TRAFFIC,
+    ),
+    "L11_UPDATED, CO2": (
+        _heat_from("L11_UPDATED", "qf_linked"),
+        COOLED | OF_PEOPLE | VEHICLES | {"ahprof_24hr"},
+    ),
+    "J11, CO2": (
+        _heat_from("J11", "qf_linked"),
+        PER_PERSON | OF_PEOPLE | VEHICLES | {"ahprof_24hr"},
+    ),
+}
+HEAT_BLOCK = f"{SITE}.anthropogenic_emissions.heat"
+ONE_VALUE = {"popdensnighttime": 1.0}
+
+
+def _asked_of_emissions(data):
+    """Return the paths below the emissions that the rule reports."""
+    return {
+        path.removeprefix(f"{SITE}.anthropogenic_emissions.")
+        for rule, path in _errors(data)
+        if rule == "anthropogenic_heat_inputs_present"
+    }
+
+
+@pytest.mark.parametrize(("options", "needed"), HEAT_NEEDS.values(), ids=HEAT_NEEDS)
+def test_a_run_needs_the_heat_and_traffic_values_that_it_uses(options, needed):
+    if options["model.physics.emissions"]["heat"] not in {"observed", "stebbs"}:
+        needed = {*needed, "baset_heating"}
+    # One value is left, so that each of the others is named.
+    asked = _asked_of_emissions(sample_with({**options, HEAT_BLOCK: ONE_VALUE, CO2: {}}))
+    assert {path.partition(".")[2] for path in asked} == needed - set(ONE_VALUE)
+    alone = _asked_of_emissions(
+        sample_with({**options, f"{HEAT_BLOCK}.popdensnighttime": ...})
+    )
+    assert alone == {f"heat.{field}" for field in needed & set(ONE_VALUE)}
+
+
+BY_DAY = "baset_heating"
+WAYS_TO_LEAVE_OUT = [..., None, {"value": None}]
+
+
+@pytest.mark.parametrize(
+    ("path", "written"),
+    [
+        *(
+            (path, written)
+            for path in (
+                f"{HEAT_BLOCK}.{BY_DAY}.holiday",
+                f"{HEAT_BLOCK}.popdensnighttime",
+            )
+            for written in WAYS_TO_LEAVE_OUT
+        ),
+        *(
+            (path, written)
+            for path in (
+                f"{HEAT_BLOCK}.{BY_DAY}",
+                f"{HEAT_BLOCK}.ahprof_24hr",
+                f"{HEAT_BLOCK}.popprof_24hr",
+                f"{CO2}.traffic_rate",
+                f"{CO2}.emission_factor_co2_vehicle",
+                f"{CO2}.profile_traffic_24hr",
+                f"{CO2}.profile_human_activity_24hr",
+            )
+            for written in (*WAYS_TO_LEAVE_OUT, {})
+        ),
+        *((HEAT_BLOCK, written) for written in (..., None, {})),
+    ],
+)
+def test_report_loading_and_handoff_agree_on_a_missing_emissions_value(path, written):
+    """However it is left out, it is refused where it is used and nowhere else."""
+    # These options read every value that the cases leave out.
+    used = {
+        "model.physics.emissions": {
+            "heat": "J11",
+            "co2": {"anthropogenic": "detailed", "biogenic": "rectangular"},
+        },
+        f"{CO2}.emission_co2_point_source": 0.0,
+    }
+    named = path.removeprefix(f"{SITE}.")
+    whole = SUEWSConfig.from_dict(sample_with(used))
+    whole.validate_for_engine()
+
+    data = sample_with({**used, path: written})
+    assert ("anthropogenic_heat_inputs_present", path) in _errors(data)
+    with pytest.raises(ValueError, match=re.escape(f"{named} needs ")) as error:
+        SUEWSConfig.from_dict(data)
+    assert "schema drift" not in str(error.value)
+
+    *way, last = named.split(".")
+    holder = whole.sites[0].properties
+    for step in way:
+        holder = getattr(holder, step)
+    setattr(holder, last, None)
+    with pytest.raises(ValueError, match=re.escape(f"{named} needs ")):
+        whole.validate_for_engine()
+
+    unused = sample_with({"model.physics.emissions": "observed", path: written})
+    assert not _errors(unused)
+    config = SUEWSConfig.from_dict(unused)
+    config.validate_for_engine()
+    again = SUEWSConfig.from_df_state(config.to_df_state())
+    again.validate_for_engine()
+    holder = again.sites[0].properties
+    for step in way:
+        holder = getattr(holder, step)
+    if last not in {"heat", BY_DAY, "traffic_rate", "emission_factor_co2_vehicle"}:
+        assert getattr(holder, last) is None
+
+
+def test_a_file_without_emissions_loads_but_does_not_run():
+    """As without a land cover: a file may be completed after it is loaded."""
+    block = f"{SITE}.anthropogenic_emissions"
+    data = sample_with({block: ...})
+    assert ("anthropogenic_heat_inputs_present", f"{block}.heat") in _errors(data)
+    config = SUEWSConfig.from_dict(data)
+    with pytest.raises(ValueError, match=r"anthropogenic_emissions\.heat needs numbers"):
+        config.validate_for_engine()
 
 
 def test_a_missing_value_stays_missing_through_the_state_table():

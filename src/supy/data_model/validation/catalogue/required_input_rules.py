@@ -19,6 +19,9 @@ from ..core.yaml_helpers import read_section
 from ..read_conditions import absent_field_code
 from ..required_fields import (
     ALBEDO_REQUIRED,
+    ANTHROPOGENIC_DAY_PROFILES,
+    ANTHROPOGENIC_HEAT_REQUIRED,
+    ANTHROPOGENIC_TRAFFIC_REQUIRED,
     BUILDING_REQUIRED,
     BUILDING_REQUIRED_PROVIDED_FAI,
     CO2_ONLY_SCALARS,
@@ -26,6 +29,7 @@ from ..required_fields import (
     CO2_TRAFFIC_TYPE_SCALAR,
     CO2_VEHICLE_ENERGY_SCALAR,
     CONDUCTANCE_REQUIRED,
+    DAY_VALUES,
     DECIDUOUS_REQUIRED,
     DECIDUOUS_REQUIRED_PROVIDED_FAI,
     EMISSIVITY_REQUIRED,
@@ -60,6 +64,7 @@ REQUIRED_INPUT_RULES = (
     "biogenic_co2_inputs_present",
     "ohm_coefficients_present",
     "storage_capacity_present",
+    "anthropogenic_heat_inputs_present",
     "co2_parameters_present",
 )
 
@@ -526,6 +531,161 @@ def validate_storage_capacity_present(context) -> list[ValidationResult]:
                 )
             )
     return results
+
+
+def _state(block: Mapping[str, Any], field: str) -> str | None:
+    """Return how *field* is written in *block* if it holds nothing, else None.
+
+    An empty block holds nothing either, and counts as left out.
+    """
+    if isinstance(block.get(field), Mapping) and not block[field]:
+        return "missing"
+    return _states(block, (field,)).get(field)
+
+
+def _day_states(block: Mapping[str, Any], field: str) -> dict[str, str]:
+    """Return how the day values of *field* that are missing are written."""
+    if _state(block, field) == "null":
+        return dict.fromkeys(DAY_VALUES, "null")
+    return _block_states(block, field, DAY_VALUES)
+
+
+def _emissions_gaps(context, site, path: str, block, table) -> dict[str, list[str]]:
+    """Return the fields of *table* that the run needs and does not have.
+
+    With each go its missing day values, none for a single number.
+    """
+    place = f"sites[{site.index}].properties.{path}"
+    gaps = {}
+    for field in table:
+        if field in ANTHROPOGENIC_DAY_PROFILES:
+            days = _judged(context, _day_states(block, field))
+            days = [d for d in days if context.needs(f"{place}.{field}.{d}")]
+            if days:
+                gaps[field] = days
+            continue
+        state = _state(block, field)
+        if (
+            state is not None
+            and _judged(context, {field: state})
+            and context.needs(f"{place}.{field}")
+        ):
+            gaps[field] = [] if field == "popdensnighttime" else [*DAY_VALUES]
+    return gaps
+
+
+def _reader_of_emissions(context) -> str:
+    """Say which option reads the values of the anthropogenic emissions."""
+    physics = context.view.physics.raw
+    method = resolve_emissions_code(physics)
+    # Observed heat reads one value, the share of buildings, for this scheme.
+    if method == 0:
+        method = storage_method(physics)
+        return f"{model_physics_setting('storage_heat', method)} reads it"
+    return f"{model_physics_setting('emissions', method)} reads it"
+
+
+_HEAT_INPUTS = property_paths(
+    "anthropogenic_emissions.heat.{ah_min,ah_slope_cooling,ah_slope_heating,"
+    "baset_cooling,baset_heating,popdensdaytime,qf0_beu,qf_a,qf_b,qf_c}.<day>",
+    "anthropogenic_emissions.heat.{ahprof_24hr,popdensnighttime,popprof_24hr}",
+    "anthropogenic_emissions.co2.{emission_factor_co2_vehicle,traffic_rate}.<day>",
+    "anthropogenic_emissions.co2.{profile_human_activity_24hr,profile_traffic_24hr}",
+)
+
+
+@RulesRegistry.add_rule(
+    "anthropogenic_heat_inputs_present",
+    title="Heat, population and traffic inputs",
+    category="EMISSIONS",
+    blocking_class="invariant",
+    reads=field_paths(
+        "sites.*.{name,gridiv}", "model.physics.{emissions,storage_heat}"
+    ),
+    needs=_HEAT_INPUTS,
+    judges_alone=property_paths(
+        "anthropogenic_emissions.heat",
+        "anthropogenic_emissions.heat.{ah_min,ah_slope_cooling,ah_slope_heating,"
+        "baset_cooling,baset_heating,popdensdaytime,qf0_beu,qf_a,qf_b,qf_c}",
+        "anthropogenic_emissions.co2.{emission_factor_co2_vehicle,traffic_rate}",
+    ),
+    when_description=(
+        "emissions models heat, or is observed with storage_heat ehc."
+    ),
+    codes=_CODES,
+)
+def validate_anthropogenic_heat_inputs_present(context) -> list[ValidationResult]:
+    """Require the heat, population and traffic values that the emissions option reads.
+
+    None has a default: two sites with the same options differ in them. Those
+    given by day need both ``working_day`` and ``holiday``, and those given by
+    the hour need their profile.
+
+    Every option that models heat needs ``baset_heating``. ``heat: J11`` also
+    needs ``qf_a``, ``qf_b``, ``qf_c``, ``baset_cooling`` and the population
+    densities; ``heat: L11`` needs ``ah_min`` and ``ah_slope_heating``; and
+    ``heat: L11_UPDATED`` needs these two, ``ah_slope_cooling`` and
+    ``baset_cooling``. ``ahprof_24hr`` is needed unless traffic and buildings are
+    modelled in detail without CO2.
+
+    The options that model CO2 or work in detail, and storage heat ``ehc``, use
+    the heat of people and split the heat. They need the population densities,
+    ``popprof_24hr``, ``profile_human_activity_24hr`` and ``qf0_beu``, of which
+    ``ehc`` needs ``qf0_beu`` with observed heat too. ``traffic_rate`` and
+    ``profile_traffic_24hr`` are needed in detail, and
+    ``emission_factor_co2_vehicle`` with CO2. If a site has none of the needed
+    values of ``heat``, the block is reported once.
+    """
+    results = []
+    user = None
+    for site in context.view.sites:
+        emissions = _section(site.properties, "anthropogenic_emissions")
+        for name, table in (
+            ("heat", ANTHROPOGENIC_HEAT_REQUIRED),
+            ("co2", ANTHROPOGENIC_TRAFFIC_REQUIRED),
+        ):
+            section = read_section(emissions or {}, name)
+            # anthropogenic_emission_inputs_present refuses a null block of CO2.
+            if (
+                emissions is None
+                or section.state == "malformed"
+                or (section.state == "null" and name == "co2")
+            ):
+                continue
+            path = f"anthropogenic_emissions.{name}"
+            block = section.mapping or {}
+            if section.state == "null":
+                block = dict.fromkeys(table)
+            gaps = _emissions_gaps(context, site, path, block, table)
+            if not gaps:
+                continue
+            user = user or _reader_of_emissions(context)
+            if name == "heat" and len(gaps) > 1 and _gives_none(block, table):
+                fix = f"Add these fields to {path}"
+                results.append(_finding(site, path, user, fix, fields=gaps))
+                continue
+            for field, days in gaps.items():
+                one = f".{days[0]}" if len(days) == 1 else ""
+                results.append(
+                    _finding(
+                        site,
+                        f"{path}.{field}{one}",
+                        user,
+                        table[field][1],
+                        fields=() if one else days,
+                    )
+                )
+    return results
+
+
+def _gives_none(block: Mapping[str, Any], table) -> bool:
+    """Return whether *block* holds a value for none of the fields of *table*."""
+    return all(
+        len(_day_states(block, field)) == len(DAY_VALUES)
+        if field in ANTHROPOGENIC_DAY_PROFILES
+        else _state(block, field) is not None
+        for field in table
+    )
 
 
 #: The parameters of the emissions without a default, in the order they are

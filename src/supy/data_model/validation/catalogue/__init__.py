@@ -70,6 +70,7 @@ DEFAULT_RULE_ORDER = (
     "soil_observation_consistency",
     "hourly_profile_complete",
     "anthropogenic_emission_inputs_present",
+    "anthropogenic_heat_inputs_present",
     "traffic_rate_basis",
     "co2_parameters_present",
     "biogenic_co2_inputs_present",

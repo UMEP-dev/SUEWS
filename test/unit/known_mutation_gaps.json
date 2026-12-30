@@ -122,6 +122,8 @@
         "properties.anthropogenic_emissions.co2.traffic_rate.*"
       ],
       "mutations": {
+        "omit": "dropped",
+        "wrapped_null": "dropped",
         "bare_null": "dropped"
       },
       "category": "inactive_optional",
@@ -164,11 +166,51 @@
         "properties.anthropogenic_emissions.heat.(ah_min|ah_slope_cooling|ah_slope_heating).*"
       ],
       "mutations": {
+        "omit": "dropped",
+        "wrapped_null": "dropped",
         "bare_null": "dropped"
       },
       "category": "inactive_optional",
       "owner_issue": "#2363",
       "reason": "Read only by the methods that compute the heat from the air temperature with these slopes (last digit 1, 3, 4 or 6)."
+    },
+    {
+      "id": "anthropogenic-heat-building-share-inactive",
+      "anchors": [
+        "all_surfaces_baseline",
+        "snow_cold",
+        "observed_and_dyohm",
+        "irrigation_and_dls"
+      ],
+      "path_patterns": [
+        "properties.anthropogenic_emissions.heat.qf0_beu.*"
+      ],
+      "mutations": {
+        "omit": "dropped",
+        "wrapped_null": "dropped",
+        "bare_null": "dropped"
+      },
+      "category": "inactive_optional",
+      "owner_issue": "#2363",
+      "reason": "Read only where the emissions are computed in detail (last digit of the method 4 to 6), with the CO2 flux (11 and above), or by the storage heat method ehc."
+    },
+    {
+      "id": "anthropogenic-heat-population-profile-hour-inactive",
+      "anchors": [
+        "all_surfaces_baseline",
+        "snow_cold",
+        "observed_and_dyohm",
+        "irrigation_and_dls"
+      ],
+      "path_patterns": [
+        "properties.anthropogenic_emissions.heat.popprof_24hr.*"
+      ],
+      "mutations": {
+        "bare_null": "dropped"
+      },
+      "category": "inactive_optional",
+      "owner_issue": "#2363",
+      "reason": "Read only where the emissions are computed in detail (last digit of the method 4 to 6), with the CO2 flux (11 and above), or by the storage heat method ehc."
     },
     {
       "id": "co2-anthropogenic-scalars-inactive",
@@ -204,6 +246,8 @@
         "properties.anthropogenic_emissions.co2.emission_factor_co2_vehicle.*"
       ],
       "mutations": {
+        "omit": "dropped",
+        "wrapped_null": "dropped",
         "bare_null": "dropped"
       },
       "category": "inactive_optional",

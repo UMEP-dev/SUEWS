@@ -1913,6 +1913,17 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         # Observed emissions do not read the density.
         applies_quiet=_run_in_memory(_negative_density_unread),
     ),
+    "anthropogenic_heat_inputs_present": RuleCaseSpec(
+        reports=_run_in_memory(
+            _set(("anthropogenic_emissions", "heat", "baset_cooling"), None, _props)
+        ),
+        severity="ERROR",
+        code="field.needed_by_scheme",
+        verdict="cannot_run",
+        yaml_path="sites[0].properties.anthropogenic_emissions.heat.baset_cooling",
+        applies_quiet=_QUIET_DEFAULT,
+        off=(_OBSERVED_EMISSIONS,),
+    ),
     "co2_parameters_present": RuleCaseSpec(
         reports=_run_in_memory(
             _beside_unknown_scheme(

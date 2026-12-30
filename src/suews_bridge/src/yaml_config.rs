@@ -3538,24 +3538,29 @@ fn apply_conductance_overrides(
 ///   `AnthropogenicEmissions`'s `ge=1` schema where `None` disables DLS);
 ///   supplying only one, a non-integer value, or an out-of-range DOY is rejected
 ///   cleanly.
-/// - `heat.baset_heating` and `heat.baset_cooling` are read unconditionally on
-///   every timestep by `update_DailyState_Day` (for `HDD_id(1)` / `HDD_id(2)`),
-///   so both `working_day` and `holiday` are always required regardless of
-///   `EmissionsMethod`.
-/// - When `EmissionsMethod` is 0 or 7, `AnthropogenicEmissions` is never called,
-///   so all other `heat.*` and `co2.*` fields are inactive. Method 7 supplies
+/// - When `EmissionsMethod` is 0 or 7, `AnthropogenicEmissions` is never called
+///   and `degree_day_activity` turns the degree days off, so the `heat.*` and
+///   `co2.*` fields are inactive. The one exception is `heat.qf0_beu` with
+///   observed heat under storage heat method EHC, whose output shows the share
+///   of buildings in it. Method 7 supplies
 ///   anthropogenic heat flux calculated by STEBBS (`SUEWS_cal_Qs`), and
 ///   `SUEWS_cal_AnthropogenicEmission` returns before reading any of them.
 /// - For legacy modelled emissions (heat digit `sub = emissions_heat(EmissionsMethod)`
 ///   in `1..=6`, read in code through `emissions_qf_basis` and
 ///   `emissions_qf_detailed`):
-///   - `popdensdaytime`, `popdensnighttime`, and `qf0_beu` are required across
-///     all modelled methods (`1..=6`, `11..=46`).
+///   - `baset_heating` is required across all modelled methods (`1..=6`,
+///     `11..=46`), and `baset_cooling` for J11 and L11_UPDATED (`sub` in
+///     `{2, 3, 5, 6}`), whose cooling degree days the kernel accumulates.
+///   - `popdensdaytime` and `popdensnighttime` scale the heat of J11 and the
+///     metabolic heat, so they are required for `sub` in `{2, 5}` and where the
+///     metabolic heat is. `qf0_beu` splits the heat of buildings off and is
+///     required where the split shows: `sub` in `4..=6`, `EmissionsMethod >= 11`
+///     and EHC. Elsewhere only the check behind `ErrorHint(69)` sees them.
 ///   - Heat basis: `qf_a`/`qf_b`/`qf_c` are required for J11 (`sub` in
 ///     `{2, 5}`); `ah_min`/`ah_slope_heating` for L11 and L11_UPDATED (`sub` in
 ///     `{1, 3, 4, 6}`); `ah_slope_cooling` for L11_UPDATED (`sub` in `{3, 6}`).
-///   - Metabolic heat (`MinQFMetab`, `MaxQFMetab`) and the human activity
-///     profile set `QF_metab`. It is part of the QF sum on `sub` in `4..=6`
+///   - Metabolic heat (`MinQFMetab`, `MaxQFMetab`), the human activity profile
+///     and the population profile set `QF_metab`. It is part of the QF sum on `sub` in `4..=6`
 ///     and of the traffic share of CO2 for `EmissionsMethod >= 11`. On `sub` in
 ///     `1..=3` without CO2 it only sets `QF_build`, which only the output of
 ///     storage heat method EHC shows, and the check behind `ErrorHint(69)`.
@@ -3570,10 +3575,11 @@ fn apply_conductance_overrides(
 ///     it (#2363, BR-03).
 ///   - `EnEF_v_Jkm` is copied only under `use_detailed_qf .OR. calc_co2`, so it
 ///     is required for `sub` in `{4, 5, 6}` or `EmissionsMethod >= 11`.
-///   - Hourly profiles: `AnthropogenicEmissions` reads `heat.ahprof_24hr` and
-///     `heat.popprof_24hr` whenever `EmissionsMethod != 0`, so those two require
-///     complete finite `working_day` and `holiday` mappings when active, and
-///     `co2.profile_human_activity_24hr` where metabolic heat is used.
+///   - Hourly profiles: a required one needs complete finite `working_day` and
+///     `holiday` mappings. `heat.ahprof_24hr` scales the heat of every method
+///     except those with `sub` in `4..=6` and no CO2, which replace that heat.
+///     `heat.popprof_24hr` and `co2.profile_human_activity_24hr` are required
+///     where metabolic heat is used.
 ///     `co2.profile_traffic_24hr` (`TraffProf_24hr`) is read only under
 ///     `use_detailed_qf` (`sub` in `{4, 5, 6}`); on `sub` in `{1, 2, 3}` the
 ///     kernel sets `TraffDorNorT = 0` without reading it, so it may be
@@ -3607,8 +3613,13 @@ fn apply_anthro_emis_overrides(
     // Mirrors `calc_co2` and `use_detailed_qf` in `AnthropogenicEmissions`.
     let co2_on = emissions_has_co2(emissions_method);
     let enef_on = detailed_method || co2_on;
+    let ehc_on = ehc_is_on(storage_heat_method);
     // Where `QF_metab` shows in the output.
-    let metabolism_on = enef_on || (anthro_on && ehc_is_on(storage_heat_method));
+    let metabolism_on = enef_on || (anthro_on && ehc_on);
+    let population_on = j11_method || metabolism_on;
+    // EHC also splits observed heat, but not that of STEBBS.
+    let split_on = metabolism_on || (emissions_method == EMISSIONS_OBSERVED && ehc_on);
+    let heat_profile_on = anthro_on && (!detailed_method || co2_on);
 
     // --- top-level DLS pair ---
     let startdls = require_optional_doy_i32(site_root, &[base[0], base[1], "startdls"], &site_at)?;
@@ -3666,7 +3677,7 @@ fn apply_anthro_emis_overrides(
     read_day_profile(
         "heat",
         "qf0_beu",
-        anthro_on,
+        split_on,
         &mut h.qf0_beu_working,
         &mut h.qf0_beu_holiday,
     )?;
@@ -3694,14 +3705,14 @@ fn apply_anthro_emis_overrides(
     read_day_profile(
         "heat",
         "baset_cooling",
-        true,
+        j11_method || l11_updated,
         &mut h.baset_cooling_working,
         &mut h.baset_cooling_holiday,
     )?;
     read_day_profile(
         "heat",
         "baset_heating",
-        true,
+        anthro_on,
         &mut h.baset_heating_working,
         &mut h.baset_heating_holiday,
     )?;
@@ -3729,7 +3740,7 @@ fn apply_anthro_emis_overrides(
     read_day_profile(
         "heat",
         "popdensdaytime",
-        anthro_on,
+        population_on,
         &mut h.popdensdaytime_working,
         &mut h.popdensdaytime_holiday,
     )?;
@@ -3738,7 +3749,7 @@ fn apply_anthro_emis_overrides(
         site_root,
         &[base[0], base[1], "heat", "popdensnighttime"],
         &site_at,
-        anthro_on,
+        population_on,
     )? {
         h.popdensnighttime = v;
     }
@@ -3750,7 +3761,7 @@ fn apply_anthro_emis_overrides(
         &site_at,
         &mut h.ahprof_24hr_working,
         &mut h.ahprof_24hr_holiday,
-        anthro_on,
+        heat_profile_on,
     )?;
     apply_hourly_profile_overrides_with_bounds(
         site_root,
@@ -3758,7 +3769,7 @@ fn apply_anthro_emis_overrides(
         &site_at,
         &mut h.popprof_24hr_working,
         &mut h.popprof_24hr_holiday,
-        anthro_on,
+        metabolism_on,
         Some((1.0, 2.0)),
     )?;
 
@@ -9844,7 +9855,7 @@ mod tests {
     }
 
     #[test]
-    fn stebbs_qf_omits_legacy_anthro_inputs_but_keeps_daily_base_temperatures() {
+    fn stebbs_qf_needs_none_of_the_anthropogenic_heat_inputs() {
         let mut root: Value = serde_yaml::from_str(stebbs_fixture_yaml()).unwrap();
         *get_path_mut(&mut root, &["model", "physics", "emissions"]).unwrap() =
             serde_yaml::from_str("{value: 7}").unwrap();
@@ -9853,8 +9864,7 @@ mod tests {
             &["properties", "anthropogenic_emissions"],
         )
         .unwrap();
-        let heat = ae["heat"].as_mapping_mut().unwrap();
-        heat.retain(|key, _| matches!(key.as_str(), Some("baset_heating" | "baset_cooling")));
+        remove_key(ae, "heat");
         remove_key(ae, "co2");
         remove_key(ae, "startdls");
         remove_key(ae, "enddls");
@@ -9863,19 +9873,6 @@ mod tests {
         );
         assert_eq!(cfg.config.emissions_method, 7);
         assert_eq!(cfg.config.to_flat()[1], 7.0);
-
-        for base_temperature in ["baset_heating", "baset_cooling"] {
-            let mut missing = root.clone();
-            let heat = get_path_mut(
-                first_site_mut(&mut missing).unwrap(),
-                &["properties", "anthropogenic_emissions", "heat"],
-            )
-            .unwrap();
-            remove_key(heat, base_temperature);
-            let err = read_run_config(&mut missing)
-                .expect_err("DailyState still needs heating/cooling base temperatures");
-            assert!(err.contains(base_temperature), "{err}");
-        }
     }
 
     #[test]
@@ -11729,8 +11726,8 @@ mod tests {
             );
         }
 
-        // EmissionsMethod == 0: baset_heating and baset_cooling remain required (DailyState),
-        // while all other heat and co2 scalars may be omitted; malformed inactive values fail.
+        // EmissionsMethod == 0: every heat and co2 value may be omitted, except the share
+        // of buildings with EHC, whose output shows it; malformed inactive values fail.
         {
             let mut root = with_emissions(0);
             let site = first_site_mut(&mut root).expect("fixture has site");
@@ -11748,6 +11745,8 @@ mod tests {
                 "popdensnighttime",
                 "ahprof_24hr",
                 "popprof_24hr",
+                "baset_heating",
+                "baset_cooling",
             ] {
                 remove_key(heat, key);
             }
@@ -11771,27 +11770,21 @@ mod tests {
                 remove_key(co2, key);
             }
             read_run_config(&mut root.clone())
-                .expect("emissions=0 allows omitting heat/co2 scalars and hourly profiles other than baset_*");
+                .expect("emissions=0 allows omitting every heat and co2 value");
 
-            remove_key(
-                get_path_mut(
-                    first_site_mut(&mut root).unwrap(),
-                    &[
-                        "properties",
-                        "anthropogenic_emissions",
-                        "heat",
-                        "baset_heating",
-                    ],
-                )
-                .unwrap(),
-                "holiday",
-            );
-            let err = read_run_config(&mut root)
-                .expect_err("emissions=0 must still require baset_heating for DailyState");
+            let site_root = first_site_mut(&mut root).unwrap().clone();
+            let site_at = site_yaml_at(&site_root);
+            let err = apply_anthro_emis_overrides(
+                &mut suews_site_default_from_fortran().unwrap(),
+                &site_root,
+                EMISSIONS_OBSERVED,
+                StorageHeatMethod::Ehc.as_i32(),
+            )
+            .expect_err("EHC splits the heat of buildings off observed heat");
             assert!(
-                err.contains(
-                    "`sites[gridiv=1].properties.anthropogenic_emissions.heat.baset_heating.holiday`"
-                ),
+                err.contains(&format!(
+                    "`{site_at}.properties.anthropogenic_emissions.heat.qf0_beu.working_day`"
+                )),
                 "{err}"
             );
 
@@ -11822,6 +11815,50 @@ mod tests {
                 "heat.qf_a.working_day",
             ),
             (2, "heat", "popdensnighttime", None, "heat.popdensnighttime"),
+            (
+                12,
+                "heat",
+                "popdensdaytime",
+                Some("holiday"),
+                "heat.popdensdaytime.holiday",
+            ),
+            (4, "heat", "popdensnighttime", None, "heat.popdensnighttime"),
+            (
+                1,
+                "heat",
+                "baset_heating",
+                Some("holiday"),
+                "heat.baset_heating.holiday",
+            ),
+            (
+                2,
+                "heat",
+                "baset_cooling",
+                Some("working_day"),
+                "heat.baset_cooling.working_day",
+            ),
+            (
+                3,
+                "heat",
+                "baset_cooling",
+                Some("holiday"),
+                "heat.baset_cooling.holiday",
+            ),
+            (
+                11,
+                "heat",
+                "qf0_beu",
+                Some("holiday"),
+                "heat.qf0_beu.holiday",
+            ),
+            (
+                5,
+                "heat",
+                "qf0_beu",
+                Some("working_day"),
+                "heat.qf0_beu.working_day",
+            ),
+            (14, "heat", "ahprof_24hr", None, "heat.ahprof_24hr"),
             (1, "heat", "ah_min", Some("holiday"), "heat.ah_min.holiday"),
             (
                 1,
@@ -11938,7 +11975,7 @@ mod tests {
             ),
             (2, "heat", "ahprof_24hr", None, "heat.ahprof_24hr"),
             (
-                2,
+                12,
                 "heat",
                 "popprof_24hr",
                 Some("working_day"),
@@ -12257,6 +12294,49 @@ mod tests {
             }
             read_run_config(&mut root)
                 .expect("emissions=2 does not require L11 slopes or detailed traffic fields");
+        }
+
+        // What a method does not use may be omitted: the cooling base temperature with
+        // L11, the population density without J11, CO2, detail and EHC, the share of
+        // buildings and the population profile without the last three, and the heat
+        // profile with detail and no CO2.
+        for (code, unused) in [
+            (
+                1,
+                &[
+                    "baset_cooling",
+                    "popdensdaytime",
+                    "popdensnighttime",
+                    "popprof_24hr",
+                    "qf0_beu",
+                ][..],
+            ),
+            (2, &["popprof_24hr", "qf0_beu"][..]),
+            (
+                3,
+                &[
+                    "popdensdaytime",
+                    "popdensnighttime",
+                    "popprof_24hr",
+                    "qf0_beu",
+                ][..],
+            ),
+            (4, &["ahprof_24hr", "baset_cooling"][..]),
+            (5, &["ahprof_24hr"][..]),
+            (6, &["ahprof_24hr"][..]),
+            (11, &["baset_cooling"][..]),
+        ] {
+            let mut root = with_emissions(code);
+            let heat = get_path_mut(
+                first_site_mut(&mut root).unwrap(),
+                &["properties", "anthropogenic_emissions", "heat"],
+            )
+            .unwrap();
+            for key in unused {
+                remove_key(heat, key);
+            }
+            read_run_config(&mut root)
+                .unwrap_or_else(|err| panic!("em={code} must run without {unused:?}: {err}"));
         }
 
         // L11 (emissions=1) does not read qf_a/b/c, ah_slope_cooling, or detailed traffic

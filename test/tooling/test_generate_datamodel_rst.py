@@ -657,6 +657,21 @@ def test_every_parameter_entry_states_its_status(generated_reference) -> None:
     assert not problems
 
 
+def test_soil_moisture_and_conductance_link_to_each_other(generated_reference) -> None:
+    output_dir, _ = generated_reference
+    page = (output_dir / "modelphysics.rst").read_text(encoding="utf-8")
+    blocks = _option_blocks(page)
+
+    assert ".. _soil_moisture:" in page
+    for field, direction, target in (
+        ("soil_moisture", "Provides to", "surface_conductance"),
+        ("surface_conductance", "Depends on", "soil_moisture"),
+    ):
+        section = blocks[field].partition(".. admonition:: Method Interactions")[2]
+        _, label, links = section.partition(f"**{direction}:**")
+        assert label and f":ref:`{target} <{target}>`" in links.splitlines()[0]
+
+
 def test_every_recorded_requirement_reaches_the_reference(generated_reference) -> None:
     """A required-field rule the validation layer records must be documented.
 

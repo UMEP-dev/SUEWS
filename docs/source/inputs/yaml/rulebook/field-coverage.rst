@@ -1525,13 +1525,39 @@ Rules on the block itself: :ref:`Site fields needed by schemes <validation-rule-
 
 Rules on ``co2``: :ref:`Anthropogenic emission inputs <validation-rule-anthropogenic-emission-inputs-present>`.
 
-Rules on ``co2.profile_human_activity_24hr``: :ref:`Complete hourly profiles <validation-rule-hourly-profile-complete>`.
+Rules on ``co2.emission_factor_co2_vehicle``: :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`.
 
-Rules on ``co2.profile_traffic_24hr``: :ref:`Complete hourly profiles <validation-rule-hourly-profile-complete>`.
+Rules on ``co2.profile_human_activity_24hr``: :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`, :ref:`Complete hourly profiles <validation-rule-hourly-profile-complete>`.
 
-Rules on ``heat.ahprof_24hr``: :ref:`Complete hourly profiles <validation-rule-hourly-profile-complete>`.
+Rules on ``co2.profile_traffic_24hr``: :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`, :ref:`Complete hourly profiles <validation-rule-hourly-profile-complete>`.
 
-Rules on ``heat.popprof_24hr``: :ref:`Complete hourly profiles <validation-rule-hourly-profile-complete>`.
+Rules on ``co2.traffic_rate``: :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`.
+
+Rules on ``heat``: :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`.
+
+Rules on ``heat.ah_min``: :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`.
+
+Rules on ``heat.ah_slope_cooling``: :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`.
+
+Rules on ``heat.ah_slope_heating``: :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`.
+
+Rules on ``heat.ahprof_24hr``: :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`, :ref:`Complete hourly profiles <validation-rule-hourly-profile-complete>`.
+
+Rules on ``heat.baset_cooling``: :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`.
+
+Rules on ``heat.baset_heating``: :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`.
+
+Rules on ``heat.popdensdaytime``: :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`.
+
+Rules on ``heat.popprof_24hr``: :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`, :ref:`Complete hourly profiles <validation-rule-hourly-profile-complete>`.
+
+Rules on ``heat.qf0_beu``: :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`.
+
+Rules on ``heat.qf_a``: :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`.
+
+Rules on ``heat.qf_b``: :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`.
+
+Rules on ``heat.qf_c``: :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`.
 
 .. list-table:: Fields of sites[*].properties.anthropogenic_emissions (45 fields)
    :header-rows: 1
@@ -1616,12 +1642,12 @@ Rules on ``heat.popprof_24hr``: :ref:`Complete hourly profiles <validation-rule-
    * - ``co2.{traffic_rate,emission_factor_co2_vehicle}.{working_day,holiday}``
      - number
      - emissions is not observed or stebbs
-     - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
+     - :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``heat.popdensnighttime``
      - number: ``>= 0``
      - emissions is not observed or stebbs
-     - :ref:`Anthropogenic emission inputs <validation-rule-anthropogenic-emission-inputs-present>`
+     - :ref:`Anthropogenic emission inputs <validation-rule-anthropogenic-emission-inputs-present>`, :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`
      - -
    * - ``heat.popprof_24hr.{working_day,holiday}``
      - one entry per time of day (number): each ``>= 1`` and ``<= 2``
@@ -1631,27 +1657,27 @@ Rules on ``heat.popprof_24hr``: :ref:`Complete hourly profiles <validation-rule-
    * - ``heat.{popdensdaytime,ah_min,qf_a}.{working_day,holiday}``
      - number
      - emissions is not observed or stebbs
-     - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
+     - :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
    * - ``heat.ahprof_24hr.{working_day,holiday}``
      - one entry per time of day (number)
      - emissions is not observed or stebbs
      - :ref:`Anthropogenic emission inputs <validation-rule-anthropogenic-emission-inputs-present>`, :ref:`Complete hourly profiles <validation-rule-hourly-profile-complete>`, :ref:`Numbers that cannot be negative <validation-rule-numbers-not-negative>`
      - -
-   * - ``heat.{ah_slope_heating,ah_slope_cooling,qf_c,qf_b}.{working_day,holiday}``
+   * - ``heat.{ah_slope_heating,ah_slope_cooling,baset_heating,qf_c,qf_b}.{working_day,holiday}``
      - number
      - emissions is not observed or stebbs
-     - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`
+     - :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`
      - -
-   * - ``heat.{baset_heating,baset_cooling}.{working_day,holiday}``
+   * - ``heat.baset_cooling.{working_day,holiday}``
      - number
-     - always
-     - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`
+     - emissions.heat is J11 or L11_UPDATED
+     - :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`
      - -
    * - ``heat.qf0_beu.{working_day,holiday}``
      - number
      - emissions is not observed or stebbs; or emissions is observed, and storage_heat is ehc
-     - :ref:`Empty values read by active schemes <validation-rule-active-scheme-nulls>`
+     - :ref:`Heat, population and traffic inputs <validation-rule-anthropogenic-heat-inputs-present>`
      - -
 
 Fields of ``sites[*].properties.irrigation``

@@ -29,10 +29,12 @@
   - net_radiation:
       spartacus:
         ldown: air
+    storage_heat: ehc
   fails:
   - net_radiation:
       spartacus:
         ldown: air
+    storage_heat: ehc
     vertical_layers.veg_frac:
     - 0.7
     - 0

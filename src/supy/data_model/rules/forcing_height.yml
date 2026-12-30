@@ -72,11 +72,13 @@
   - net_radiation:
       spartacus:
         ldown: air
+    storage_heat: ehc
     z: 60
   fails:
   - net_radiation:
       spartacus:
         ldown: air
+    storage_heat: ehc
     z: 40
 
 - name: forcing_height_high_for_mean_building

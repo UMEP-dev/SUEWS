@@ -1229,21 +1229,9 @@ def test_default_of_a_whole_block_counts():
     assert "winter_wet.a2" in str(check_config(document))
 
 
-#: Examples of a run that another rule rightly stops: they turn SPARTACUS on and keep
-#: OHM for the storage heat. The rules are older than the form, so nobody changes them
-#: by hand.
-_STOPPED_BY = {
-    "forcing_height_low_for_tallest_building": {_PAIR},
-    "layer_not_overfull": {_PAIR},
-}
-
-
 @pytest.mark.parametrize("rule", RULES, ids=lambda rule: rule.name)
 def test_no_rule_stops_what_another_lets_pass(rule):
     for passing in rule.passes:
         document = example(passing)
         findings = check_config(document).findings
-        stops = [found for found in findings if found.gives == "cannot run"]
-        by_rules = {found.rule for found in stops if found.rule}
-        assert by_rules <= _STOPPED_BY.get(rule.name, set())
-        assert [found for found in stops if not found.rule] == []
+        assert [found for found in findings if found.gives == "cannot run"] == []

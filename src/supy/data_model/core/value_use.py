@@ -24,6 +24,14 @@ Addresses
     The result that a use gives for the class, or for one of its fields.
 ``.alb_id@saved``
     The value of the field in the saved state that a run continues from.
+``.envelope@written``
+    What the file gives there, without a default, whether or not the run uses it. It
+    is not held against its field, so a wrong value does not stand in the way.
+``sites.*.gridiv``
+    The value in every block of a list that the class itself is not in. A calculation
+    gets a list with one entry for each block, None where the run needs no value there,
+    and lists in a list for two ``*``. So a use of the whole configuration can look at
+    all sites together.
 """
 
 from __future__ import annotations
@@ -34,10 +42,12 @@ from typing import Any, Literal
 
 from .read_when import always
 
-__all__ = ["SAVED", "Each", "ValueUse"]
+__all__ = ["SAVED", "WRITTEN", "Each", "ValueUse", "counts_of"]
 
 #: The result name of a value held by the saved state.
 SAVED = "saved"
+#: The result name of what the file gives, whether or not the run uses it.
+WRITTEN = "written"
 
 
 @dataclass(frozen=True)
@@ -66,11 +76,12 @@ class ValueUse:
         Address of each input, by argument name.
     by : str, optional
         The calculation, as ``module:function`` in ``validation.rules``. It gets
-        numbers, a list of numbers as a tuple, a switch as True or False, and an
-        option as its code. It returns a number, or None where there is no such
-        value. One that raises an arithmetic or value error, or returns no finite
-        number, blocks its own result. Without a calculation the single input is
-        passed on, which cannot be a list.
+        numbers, a list as a tuple with None for a gap, a switch as True or False, and
+        an option as its code. A text comes as it is, and a block as the names of what
+        is given in it, so an empty one as an empty tuple. It returns a number, or None
+        where there is no such value. One that raises an arithmetic or value error, or
+        returns no finite number, blocks its own result. Without a calculation the
+        single input is passed on, which cannot be a list.
     select : {"given", "continued"}, optional
         Read one of two inputs. ``given`` reads the field ``given`` where the
         configuration has a value for it, else ``fallback``. ``continued`` reads
@@ -94,3 +105,19 @@ class ValueUse:
     when: Mapping[str, Any] = field(default_factory=always)
     at: str = ""
     unit: str | None = None
+
+
+def counts_of(*names: str) -> tuple[ValueUse, ...]:
+    """Return the uses ``count.NAME``: how many entries the file gives in each list.
+
+    They count what is written, whether or not the run reads it, and not a default.
+    """
+    return tuple(
+        ValueUse(
+            f"@count.{name}",
+            {"entries": f".{name}@{WRITTEN}"},
+            by="file_kernels:count",
+            unit="1",
+        )
+        for name in names
+    )

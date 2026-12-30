@@ -350,6 +350,61 @@ def test_an_index_that_the_use_does_not_have_is_refused(use):
         _ = _graph(Changed).uses
 
 
+def _result(reads, document, **options):
+    """Return what a calculation on the whole configuration gets for *reads*."""
+    got = []
+    _KERNELS.kept = lambda **values: got.append(values) or 1.0
+
+    class Together(Root):
+        value_uses: ClassVar[tuple[ValueUse, ...]] = (
+            ValueUse("@x", reads, by="made_up:kept", **options),
+        )
+
+    outcome = RunValues(document, graph=_graph(Together), strict=True).outcome("@x")
+    return outcome, got[0] if got else None
+
+
+def test_a_use_of_the_whole_configuration_gets_a_value_of_every_site():
+    reads = {
+        "heights": "sites.*.trees@height",
+        "areas": Each("sites.*.{each}.area", ("trees", "grass")),
+        "numbers": "sites.*.gridiv",
+    }
+    document = _document()
+    document["sites"].append({"gridiv": 7, "trees": {"area": 0.0}})
+    outcome, got = _result(reads, document)
+    assert got == {
+        "heights": (12.0, None),  # Trees without an area have no height.
+        "areas": {"trees": (0.25, 0.0), "grass": (0.75, 0.5)},
+        "numbers": (1.0, 7.0),
+    }
+    assert outcome.state == "value"
+    assert "sites[0].trees@height" in outcome.read
+    document["sites"][1]["trees"] = {"area": 0.5}
+    outcome, got = _result(reads, document)
+    assert (outcome.blocked_by, got) == (("sites[1].trees.height",), None)
+
+
+def test_a_calculation_gets_texts_and_blocks_in_a_plain_form():
+    reads = {
+        "note": "sites.*.trees.note@written",
+        "read": "sites.*.trees.note",
+        "layers": "sites.*.trees.layers@written",
+        "trees": "sites.*.trees@written",
+        "states": "sites.*.initial_states@written",
+    }
+    document = _document(trees={"note": "oak", "layers": [1, "x"], "unused": None})
+    document["sites"].append({"initial_states": {}})
+    _, got = _result(reads, document)
+    assert got == {
+        "note": ("oak", None),
+        "read": ("oak", ""),  # The default, where the run reads the field.
+        "layers": ((1, "x"), None),
+        "trees": (("area", "height", "note", "layers"), None),
+        "states": (("evetr",), ()),  # There, but empty.
+    }
+
+
 def test_the_saved_state_holds_nothing_for_the_layers_of_a_roof():
     layer = {"saved": ".snowfrac@saved", "fresh": ".snowfrac"}
 

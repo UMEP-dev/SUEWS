@@ -54,12 +54,16 @@ class Beside(NamedTuple):
 
     ``rule`` is the id of the function in the catalogue, ``words`` a regular expression
     for its message there, as one function can say several things, and ``code`` the
-    problem code of a finding where the function itself says nothing.
+    problem code of a finding where the function itself says nothing. With
+    ``is_on_files`` the rule decides on a file alone, not on a loaded model: the
+    function takes there what the run can do without, such as a wall too many, and
+    loading must not stop for it.
     """
 
     rule: str
     words: str
     code: str
+    is_on_files: bool = False
 
 
 _IN_CANOPY = Beside(
@@ -67,6 +71,10 @@ _IN_CANOPY = Beside(
     "forcing_height",
     r"must (be greater than|exceed)",
     "forcing.height_below_canopy",
+)
+
+_ABOVE_ZERO = Beside(
+    "thermal_layers_positive", "must be positive in every thermal", "value.out_of_range"
 )
 
 STANDS_BESIDE: Mapping[str, Beside] = {
@@ -115,6 +123,62 @@ STANDS_BESIDE: Mapping[str, Beside] = {
         r"veg_frac\[\d+\] \(\S+\) exceeds 1",
         "spartacus.fraction_sum",
     ),
+    # The check of the numbers of the sites runs before all others and goes on deciding.
+    "each_site_has_its_own_number": Beside(
+        "site_gridiv_unique", "", "site.duplicate_gridiv"
+    ),
+    "sites_share_one_measured_soil": Beside(
+        "soil_observation_consistency",
+        "^Shared forcing requires matching",
+        "soil_observation.inconsistent",
+    ),
+    "layers_of_a_surface_above_zero": _ABOVE_ZERO,
+    "layers_of_buildings_above_zero": _ABOVE_ZERO,
+    "outermost_layer_of_buildings_above_zero": _ABOVE_ZERO,
+    "layers_of_roofs_and_walls_above_zero": _ABOVE_ZERO,
+    "water_can_store_heat": _ABOVE_ZERO,
+    "output_groups_that_stay_the_same": Beside(
+        "output_provisional_groups",
+        "names provisional group",
+        "output.provisional_groups",
+    ),
+    "measured_longwave_not_from_the_sample": Beside(
+        "net_radiation_observed_ldown_sample_forcing",
+        "appears to be a sample forcing file",
+        "forcing.sample_lacks_ldown",
+    ),
+    "local_clock_differs_from_utc": Beside(
+        "output_daylight_timezone",
+        "uses a zero UTC offset",
+        "output.timestamp_reference",
+    ),
+    "envelope_is_used": Beside(
+        "building_envelope_unused",
+        "no scheme chosen for this run",
+        "field.unused_value",
+    ),
+    "envelope_given_for_each_height": Beside(
+        "building_envelope_layers",
+        "Give one list of layers for each vertical layer",
+        "building.envelope_height_mismatch",
+    ),
+    "roofs_and_walls_for_each_layer": Beside(
+        "vertical_layer_dimensions",
+        r"(roofs|walls): has \d+ elements|(layers|state (roofs|walls)) count \(",
+        "vertical_layers.dimension_mismatch",
+        is_on_files=True,
+    ),
+    "envelope_that_ehc_can_use": Beside(
+        "building_envelope_layers",
+        r"no thermal layers can be computed for (roofs|walls)\[",
+        "value.out_of_range",
+        is_on_files=True,
+    ),
+    "envelope_with_one_insulation_layer": Beside(
+        "building_envelope_layers",
+        "Mark at most one layer",
+        "building.several_insulation_layers",
+    ),
 }
 
 
@@ -158,9 +222,18 @@ def says(message: str, words: str) -> bool:
 
 
 def site_of(*paths: str) -> int | None:
-    """Return the index of the site that *paths* lie in, None if all are outside."""
-    inside = re.search(r"^sites\[(\d+)\]", "\n".join(paths), re.MULTILINE)
-    return int(inside[1]) if inside else None
+    """Return the index of the site that *paths* lie in, None for several or none."""
+    inside = set(re.findall(r"^sites\[(\d+)\]", "\n".join(paths), re.MULTILINE))
+    return int(inside.pop()) if len(inside) == 1 else None
+
+
+def _is_among(place: str, told: Iterable[str]) -> bool:
+    """Return whether one of the places *told* lies in *place* or around it."""
+    return any(
+        re.match(rf"{re.escape(outer)}(?![^.\[])", inner)
+        for path in told
+        for outer, inner in ((place, path), (path, place))
+    )
 
 
 class Told(NamedTuple):
@@ -232,13 +305,18 @@ class DecidingRules:
 
         self._context = context
         # A model stands for itself: its document holds what some functions read only.
-        judged = context.yaml_data if context.model is None else context.model
-        self._report = check_config(judged)
+        is_file = context.model is None
+        self._report = check_config(context.yaml_data if is_file else context.model)
+        self._beside = {
+            name: subject
+            for name, subject in STANDS_BESIDE.items()
+            if is_file or not subject.is_on_files
+        }
 
     def speaks_beside(self, rule_id: str) -> bool:
         """Return whether a rule beside the function *rule_id* is not met somewhere."""
         return any(
-            finding.rule and STANDS_BESIDE[finding.rule].rule == rule_id
+            finding.rule in self._beside and self._beside[finding.rule].rule == rule_id
             for finding in self._report.findings
         )
 
@@ -251,10 +329,10 @@ class DecidingRules:
         that no rule stands beside. A result on the same subject and site also stays
 
         - where no rule on the subject was judged, as none applies there,
-        - where a rule was held back and no other rule on the subject found anything,
+        - where a rule was held back and no finding on the subject is about its place,
         - where it brings a correction, which a rule cannot do.
         """
-        beside = {n: b for n, b in STANDS_BESIDE.items() if b.rule == rule_id}
+        beside = {n: b for n, b in self._beside.items() if b.rule == rule_id}
         subjects = dict.fromkeys(beside.values())
         others: list[ValidationResult] = []
         said: dict[_Subject, list[ValidationResult]] = {}
@@ -271,6 +349,7 @@ class DecidingRules:
 
         kept = {key for key, old in said.items() if any(map(_corrects, old))}
         found: dict[_Subject, list[Finding]] = {}
+        held = self._held()
         for finding in self._report.findings:
             if finding.rule in beside:
                 key = (beside[finding.rule], site_of(*finding.paths))
@@ -284,9 +363,25 @@ class DecidingRules:
         for key, old in said.items():
             if key in kept or self._leaves_open(key, found):
                 yield from old
+            elif held.get(key[0], set()) & {key[1], None}:
+                told = [path for one in found.get(key, []) for path in one.paths]
+                yield from (
+                    result
+                    for result in old
+                    if (result.path or "").startswith("sites[")
+                    and not _is_among(result.path, told)
+                )
         yield from others
         if failure is not None:
             raise failure
+
+    def _held(self) -> dict[_Subject, set[int | None]]:
+        """Return the sites at which a rule on each subject was held back."""
+        held: dict[Beside, set[int | None]] = {}
+        for rule in self._report.not_checked:
+            sites = held.setdefault(STANDS_BESIDE[rule.rule], set())
+            sites.update(site_of(path) for path in rule.needs)
+        return held
 
     def _leaves_open(self, key: _Subject, found: Collection[_Subject]) -> bool:
         """Return whether the rules on a subject do not settle it at its site.
@@ -299,12 +394,7 @@ class DecidingRules:
         judged = {
             done.site for done in report.judged if STANDS_BESIDE[done.rule] == subject
         }
-        held = {
-            site_of(path)
-            for rule in report.not_checked
-            if STANDS_BESIDE[rule.rule] == subject
-            for path in rule.needs
-        }
+        held = self._held().get(subject, set())
         failed = {at for about, at in found if about == subject}
         if site is None:
             every = {each.index for each in self._context.view.sites}
@@ -318,7 +408,8 @@ class DecidingRules:
     ) -> Iterator[ValidationResult]:
         """Yield what counts on single values, after all functions gave *results*.
 
-        A value that one of them already stops the configuration for is left to it.
+        A value that one of them already stops the configuration for is left to it. So
+        is a file without a site, which loading the model always stops for.
         """
         told = [
             Told(result.path or result.parameter, result.message, result.code)
@@ -327,7 +418,9 @@ class DecidingRules:
         ]
         for finding in self._report.findings:
             place, code = finding.paths[0], _code_of(finding)
-            if finding.rule is None and not is_told(place, code, told):
+            if finding.rule or place == "sites":
+                continue
+            if not is_told(place, code, told):
                 index = site_of(place)
                 yield self._made(finding, index, place, "MODEL_OPTIONS", code)
 
@@ -341,7 +434,11 @@ class DecidingRules:
 
         subject, index = key
         category = RulesRegistry.get_metadata(subject.rule).category
-        made = self._made(finding, index, finding.paths[0], category, subject.code)
+        place = _place(finding.paths)
+        made = self._made(finding, index, place, category, subject.code)
+        if old:
+            # With this mark the report makes one of a length that it is told twice.
+            made._layer_check = old[0]._layer_check
         if len(old) == 1:
             made.parameter, made.path = old[0].parameter, old[0].path
             made.code = old[0].code
@@ -369,6 +466,23 @@ class DecidingRules:
             rule_id=None if finding.rule else ON_VALUES,
             verdict="needs_input" if finding.gives == "cannot run" else "notice",
         )
+
+
+def _place(paths: tuple[str, ...]) -> str:
+    """Return the place of a finding on the values at *paths*.
+
+    That is the first, or the list around it where the finding is on several of its
+    entries: what they amount to is not about the first alone.
+    """
+    first, *others = paths
+    for entry in re.finditer(r"(?<!^sites)\[\d+\]", first):
+        around = first[: entry.start()]
+        if any(
+            path.startswith(f"{around}[") and not path.startswith(first[: entry.end()])
+            for path in others
+        ):
+            return around
+    return first
 
 
 def _corrects(result: ValidationResult) -> bool:

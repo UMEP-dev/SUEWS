@@ -2302,6 +2302,28 @@ class ArchetypeProperties(DataModelBase):
         title="Archetype Properties",
         json_schema_extra={"read_when": read_when(is_in(STEBBS_ENABLED, True))},
     )
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (
+        # 0 also for an envelope that is there but empty.
+        ValueUse(
+            "@envelope_parts_used",
+            {
+                "given": ".envelope@written",
+                "used": Each(
+                    ".envelope.{each}",
+                    (
+                        "wall",
+                        "roof",
+                        "window",
+                        "ground_floor",
+                        "internal_mass",
+                        "wall_by_height",
+                        "roof_by_height",
+                    ),
+                ),
+            },
+            by="file_kernels:parts_used",
+        ),
+    )
 
     # Not used in STEBBS - DAVE only
     # BuildingCode='1'
@@ -5067,6 +5089,13 @@ class SiteProperties(DataModelBase):
             when=read_when(is_in(ROUGHNESS_SUBLAYER, "hf08", "variable")),
             at="src/suews/src/suews_phys_rslprof.f95:RSLProfile",
             unit="m",
+        ),
+        # As the file has it, also where no output file needs the clock of the site.
+        ValueUse(
+            "@hours_from_utc",
+            {"offset": ".timezone@written"},
+            by="file_kernels:hours_from_utc",
+            unit="h",
         ),
         # The run divides by this one. The MacDonald method makes it zero on a site of
         # buildings and trees only, where they leave hardly any gap. Another method

@@ -36,7 +36,7 @@ from .type import (
     SurfaceType,
     unusable_layers_left_out,
 )
-from .value_use import ValueUse
+from .value_use import ValueUse, counts_of
 from .read_when import (
     EHC_SURFACE_COUPLING,
     NET_RADIATION,
@@ -1432,6 +1432,7 @@ class InitialStates(DataModelBase):
             ]},
         },
     )
+    value_uses: ClassVar[tuple[ValueUse, ...]] = counts_of("roofs", "walls")
 
     snowalb: FlexibleRefValue(float) = Field(
         description="Snow albedo at the start of the model run",

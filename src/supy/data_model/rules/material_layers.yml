@@ -1,0 +1,189 @@
+# Rules on the material layers of surfaces, roofs and walls (thermal_layers).
+- name: layers_of_a_surface_above_zero
+  condition: >-
+    each of land_cover.paved.thermal_layers.lowest.dz,
+    land_cover.paved.thermal_layers.lowest.k,
+    land_cover.paved.thermal_layers.lowest.rho_cp,
+    land_cover.evetr.thermal_layers.lowest.dz,
+    land_cover.evetr.thermal_layers.lowest.k,
+    land_cover.evetr.thermal_layers.lowest.rho_cp,
+    land_cover.dectr.thermal_layers.lowest.dz,
+    land_cover.dectr.thermal_layers.lowest.k,
+    land_cover.dectr.thermal_layers.lowest.rho_cp,
+    land_cover.grass.thermal_layers.lowest.dz,
+    land_cover.grass.thermal_layers.lowest.k,
+    land_cover.grass.thermal_layers.lowest.rho_cp,
+    land_cover.bsoil.thermal_layers.lowest.dz,
+    land_cover.bsoil.thermal_layers.lowest.k,
+    land_cover.bsoil.thermal_layers.lowest.rho_cp,
+    land_cover.water.thermal_layers.lowest.dz,
+    land_cover.water.thermal_layers.lowest.k,
+    land_cover.water.thermal_layers.lowest.rho_cp > 0
+  when: storage_heat is one of ehc, dyohm, stebbs
+  message: >-
+    The lowest value that the run uses of {name} is {value}. Every material layer that
+    the storage heat method uses needs a value above 0. Correct each one that has not.
+    With EHC, a surface can be left without layers: set all its thicknesses (dz) to
+    -999.
+  gives: cannot run
+  source: >-
+    No paper. The model divides by the thickness and the conductivity, and a layer
+    without heat capacity stores no heat (suews_phys_ehc.f95). EHC uses all layers of
+    every surface, whatever its area, the other methods the outermost layer alone. With
+    every dz -999 or every rho_cp 0, or for explicit coupling the first dz -999, EHC
+    takes the surface as one without layers (column_absent). The buildings have two rules
+    of their own
+  passes:
+  - storage_heat: ehc
+  - storage_heat: dyohm
+    land_cover.paved.thermal_layers.dz: [0.2, 0, 0.1, 0.1, 0.1]
+  - storage_heat: ehc
+    ehc_surface_coupling: explicit
+    land_cover.grass.thermal_layers.dz: [-999, 0.1, 0.1, 0.1, 0.1]
+  - storage_heat: ehc
+    land_cover.paved.thermal_layers.dz: [-999, -999, -999, -999, -999]
+  - storage_heat: ehc
+    land_cover.water.thermal_layers.rho_cp: [0, 0, 0, 0, 0]
+  fails:
+  - storage_heat: ehc
+    ehc_surface_coupling: implicit
+    land_cover.paved.thermal_layers.dz: [-999, 0.1, 0.1, 0.1, 0.1]
+  - storage_heat: ehc
+    land_cover.evetr.sfr: 0
+    land_cover.evetr.thermal_layers.k: [1, 1, -1, 1, 1]
+  - storage_heat: dyohm
+    land_cover.paved.thermal_layers.rho_cp: [0, 2.0e+6, 2.0e+6, 2.0e+6, 2.0e+6]
+  skips:
+  - storage_heat: observed
+    land_cover.paved.thermal_layers.dz: [0, 0.1, 0.1, 0.1, 0.1]
+
+- name: layers_of_buildings_above_zero
+  condition: >-
+    each of land_cover.bldgs.thermal_layers.lowest.dz,
+    land_cover.bldgs.thermal_layers.lowest.k,
+    land_cover.bldgs.thermal_layers.lowest.rho_cp > 0
+  when: storage_heat is ehc and net_radiation is one of observed, narp
+  message: >-
+    The lowest value that the run uses of {name} is {value}. Every material layer that
+    the storage heat method uses needs a value above 0. Correct each one that has not.
+  gives: cannot run
+  source: >-
+    No paper. As for the other surfaces. With SPARTACUS, EHC uses the roofs and walls of
+    vertical_layers in place of these layers
+  passes:
+  - storage_heat: ehc
+  fails:
+  - storage_heat: ehc
+    land_cover.bldgs.thermal_layers.dz: [0.2, 0, 0.1, 0.5, 1.6]
+  skips:
+  - storage_heat: ehc
+    land_cover.bldgs.thermal_layers.dz: [-999, -999, -999, -999, -999]
+  - storage_heat: ehc
+    net_radiation: {spartacus: {ldown: air}}
+    land_cover.bldgs.thermal_layers.dz: [0.2, 0, 0.1, 0.5, 1.6]
+
+- name: outermost_layer_of_buildings_above_zero
+  condition: >-
+    each of land_cover.bldgs.thermal_layers.lowest.dz,
+    land_cover.bldgs.thermal_layers.lowest.k,
+    land_cover.bldgs.thermal_layers.lowest.rho_cp > 0
+  when: storage_heat is one of dyohm, dyohm_building
+  message: >-
+    The first number of {name} is {value}. It is for the outermost material layer of the
+    buildings, which needs a value above 0. Correct this number.
+  gives: cannot run
+  source: >-
+    No paper. DyOHM uses the outermost layer alone (suews_phys_dyohm.f95)
+  passes:
+  - storage_heat: dyohm
+    land_cover.bldgs.thermal_layers.dz: [0.2, 0, 0.1, 0.5, 1.6]
+  fails:
+  - storage_heat: dyohm
+    land_cover.bldgs.thermal_layers.dz: [0, 0.2, 0.1, 0.5, 1.6]
+  skips:
+  - storage_heat: ehc
+    land_cover.bldgs.thermal_layers.dz: [0, 0.2, 0.1, 0.5, 1.6]
+
+- name: layers_of_roofs_and_walls_above_zero
+  condition: >-
+    each of vertical_layers.roofs[i].thermal_layers.lowest.dz,
+    vertical_layers.roofs[i].thermal_layers.lowest.k,
+    vertical_layers.roofs[i].thermal_layers.lowest.rho_cp,
+    vertical_layers.walls[i].thermal_layers.lowest.dz,
+    vertical_layers.walls[i].thermal_layers.lowest.k,
+    vertical_layers.walls[i].thermal_layers.lowest.rho_cp > 0
+  when: storage_heat is ehc
+  message: >-
+    The lowest value of {name} is {value}; i is {i}, counted from 0 at the ground. Every
+    material layer needs a value above 0. Correct each one that has not. A roof or wall
+    can be left without layers: set all its thicknesses (dz) to -999.
+  gives: cannot run
+  source: >-
+    No paper. As for the surfaces. With SPARTACUS, EHC uses the roofs and walls in place
+    of the buildings
+  passes:
+  - storage_heat: ehc
+    net_radiation: {spartacus: {ldown: air}}
+  - storage_heat: ehc
+    net_radiation: {spartacus: {ldown: air}}
+    vertical_layers.roofs[i].thermal_layers.dz:
+    - [0.2, 0.1, 0.1, 0.1, 0.1]
+    - [-999, -999, -999, -999, -999]
+    - [0.2, 0.1, 0.1, 0.1, 0.1]
+  fails:
+  - storage_heat: ehc
+    net_radiation: {spartacus: {ldown: air}}
+    vertical_layers.roofs[i].thermal_layers.rho_cp:
+    - [2.0e+6, 2.0e+6, 2.0e+6, 2.0e+6, 2.0e+6]
+    - [2.0e+6, -1, 2.0e+6, 2.0e+6, 2.0e+6]
+    - [2.0e+6, 2.0e+6, 2.0e+6, 2.0e+6, 2.0e+6]
+  - storage_heat: ehc
+    net_radiation: {spartacus: {ldown: air}}
+    vertical_layers.walls[i].thermal_layers.k:
+    - [1, 1, 1, 1, 1]
+    - [1, 1, 1, 1, 1]
+    - [1, 1, 1, 1, 0]
+  skips:
+  - storage_heat: ehc
+    net_radiation: {narp: {ldown: air}}
+    vertical_layers.walls[i].thermal_layers.k:
+    - [1, 1, 1, 1, 1]
+    - [1, 1, 1, 1, 1]
+    - [1, 1, 1, 1, 0]
+
+- name: water_can_store_heat
+  condition: land_cover.water.highest_heat_capacity > 0
+  message: >-
+    No material layer of the water has a heat capacity above 0: the highest rho_cp is
+    {land_cover.water.highest_heat_capacity}. With explicit coupling and SPARTACUS the
+    run would never end. Give heat capacities above 0, or set all thicknesses (dz) of
+    the water to -999.
+  gives: cannot run
+  source: >-
+    No paper. Heat capacities of 0 mean elsewhere that a surface stores no heat. Here the
+    water goes to a solver of its own, whose time step is then zero (heatcond1d_CN in
+    suews_phys_ehc.f95)
+  passes:
+  - storage_heat: ehc
+    ehc_surface_coupling: explicit
+    net_radiation: {spartacus: {ldown: air}}
+  fails:
+  - storage_heat: ehc
+    ehc_surface_coupling: explicit
+    net_radiation: {spartacus: {ldown: air}}
+    land_cover.water.thermal_layers.rho_cp: [0, 0, 0, 0, 0]
+  skips:
+  - storage_heat: ehc
+    ehc_surface_coupling: explicit
+    net_radiation: {spartacus: {ldown: air}}
+    land_cover.water.thermal_layers.rho_cp: [0, 0, 0, 0, 0]
+    land_cover.water.thermal_layers.dz: [-999, -999, -999, -999, -999]
+  - storage_heat: ehc
+    ehc_surface_coupling: explicit
+    net_radiation: {spartacus: {ldown: air}}
+    land_cover.water.thermal_layers.rho_cp: [0, 0, 0, 0, 0]
+    land_cover.water.thermal_layers.dz: [-999, 0.1, 0.1, 0.1, 0.1]
+  - storage_heat: ehc
+    ehc_surface_coupling: implicit
+    net_radiation: {spartacus: {ldown: air}}
+    land_cover.water.thermal_layers.rho_cp: [0, 0, 0, 0, 0]

@@ -7,7 +7,15 @@ from pathlib import Path
 import pytest
 import yaml
 
-from supy.data_model.core.rule import ROUNDING, Choice, Comparison, Rule, RuleError
+from supy.data_model.core.rule import (
+    ROUNDING,
+    Choice,
+    Comparison,
+    Given,
+    Numbers,
+    Rule,
+    RuleError,
+)
 from supy.data_model.core.rule_file import read_rules, rules_in
 from supy.data_model.validation.rules.hard_invariants import (
     LAND_COVER_SUM_MARGIN,
@@ -58,7 +66,16 @@ def test_every_entry_is_needed(entry):
         ({"message": "{lat} is low"}, "shows 'lat', which the condition does not"),
         ({"message": "{z:.1f} is low"}, "a brace in the message"),
         ({"message": "{i} is low"}, "shows 'i', which the condition does not"),
-        ({"when": "a[i] > 0"}, "when names an entry of a list"),
+        ({"when": "a[i] > 0"}, "when names an entry [i] of a list, and the"),
+        ({"when": "a and b are given together"}, "is not a value, one of"),
+        ({"yardstick": ["lat"]}, "the yardstick 'lat' is not named in the rule"),
+        ({"yardstick": "z"}, "yardstick has to be a list of names"),
+        ({"skips": {"z": 5}}, "skips has to be a list of examples"),
+        ({"condition": "each of z, z > 1"}, "each of names 'z' twice"),
+        ({"condition": "z is one of 1e400, 2"}, "a number is too large"),
+        ({"condition": "z is between -1e400 and 1"}, "a number is too large"),
+        ({"condition": "z > z"}, "a value is held against itself"),
+        ({"condition": "z is given", "message": "{value}"}, "shows 'value', which"),
         ({"gives": "error"}, "gives is 'error', not 'cannot run' or 'doubt'"),
         ({"passes": []}, "passes is empty"),
         ({"fails": {"z": 5}}, "fails has to be a list of examples"),
@@ -103,7 +120,7 @@ def test_what_yaml_would_do_unseen_is_refused(old, new, said):
     "written",
     [
         *("012", "0x1F", "1_000", "1:30", "+5", "yes", "On", "1e3", "2026-01-01"),
-        *("null", "~", "", ".inf", ".nan", "=", "1.0e+999", "1" * 400),
+        *("Null", "~", "", ".inf", ".nan", "=", "1.0e+999", "1" * 400),
     ],
 )
 def test_a_value_that_yaml_reads_as_another_is_refused(written):
@@ -115,7 +132,14 @@ def test_a_value_that_yaml_reads_as_another_is_refused(written):
 
 @pytest.mark.parametrize(
     ("written", "value"),
-    [("-0.5", -0.5), ("1.0e-3", 0.001), ("0", 0), ("true", True), ("'012'", "012")],
+    [
+        ("-0.5", -0.5),
+        ("1.0e-3", 0.001),
+        ("0", 0),
+        ("true", True),
+        ("null", None),
+        ("'012'", "012"),
+    ],
 )
 def test_a_value_is_read_as_it_is_written(written, value):
     (rule,) = rules_in(_text().replace("- z: 5", f"- z: {written}"), "x.yml")
@@ -190,6 +214,14 @@ def test_a_file_that_is_no_rule_file_is_refused(tmp_path: Path, name, content):
         ("b >= a + b.d", True),
         ("b > a + b.d", False),
         ("a + b.d == b", True),
+        ("a < b + 1", True),
+        ("a < 2 * b", True),
+        ("a - b < -3", False),
+        ("a - b < -2.5", True),
+        ("b >= 1 + 2 * a", True),
+        ("b > 1 + 2 * a", False),
+        ("a * b.d <= b", False),
+        ("1 + a < 2", False),
     ],
 )
 def test_a_condition_is_worked_out(condition, holds):
@@ -201,11 +233,11 @@ def test_a_condition_is_worked_out(condition, holds):
     "condition",
     [
         *("", "a", "a <", "a === 1", "a = 1", "1 < a", "1 < 2", "a < b < c"),
-        *("a < b and b < c", "a < b + 1", "a < 2 * b", "a < b / 2", "a - b < 2"),
-        *("a < -b", "a < max(b, c)", "a[0] < 2", "a. < 2", "a < 'b'", "a < b;"),
+        *("a < b and b < c", "a < b / 2", "a < (b + 1) * 2"),
+        *("a < -b", "a < max(b, c)", "a. < 2", "a < 'b'", "a < b;"),
         *("a < 1e999", "a < -1e999", "a < 0x10"),
         *("a[i+1] < 2", "a[i - 1] < 2", "a[j] < 2", "a[i + 10] < 2", "a[i] b < 2"),
-        *("1 + a < 2", "a + < 2", "+ a < 2", "a[i].b < 2", "a[i + 0] < 2"),
+        *("a + < 2", "+ a < 2", "a[i].b[i] < 2", "a[i + 0] < 2", "a * < 2"),
     ],
 )
 def test_any_other_condition_is_refused(condition):
@@ -261,7 +293,7 @@ def test_a_condition_can_ask_for_a_method(text, options):
 
 @pytest.mark.parametrize(
     "text",
-    ["m is", "m is one of ohm", "m is ohm, ehc", "m is 3", "m is not ohm", "m is a b"],
+    ["m is", "m is one of ohm", "m is ohm, ehc", "m is not ohm", "m is a b"],
 )
 def test_any_other_choice_is_refused(text):
     with pytest.raises(RuleError, match="nor a method with 'is' and an option"):
@@ -308,3 +340,64 @@ def test_a_number_in_a_message_can_be_used_as_shown(condition, z, limit, shown):
     assert rule.tell({"z": z, "a": limit}) == shown
     as_shown = dict(zip("za", map(float, shown.split()), strict=True))
     assert not rule.requires.holds(as_shown)
+
+
+@pytest.mark.parametrize(
+    ("text", "met", "not_met"),
+    [
+        ("a is one of 1, 2.5", (1.0, 2.5, 1.0000005), (2.0, 1.00001)),
+        ("a is 1", (1.0,), (2.0,)),
+        ("a is between -1 and 2", (-1.0, 0.0, 2.0), (-1.01, 2.0000001)),
+        ("a is not between 91 and 304", (90.0, 305.0), (91.0, 200.0, 304.0)),
+    ],
+)
+def test_a_value_is_held_against_numbers(text, met, not_met):
+    asked = Numbers.read(text)
+    assert all(asked.holds({"a": number}) for number in met)
+    for number in not_met:
+        assert not asked.holds({"a": number})
+        assert not asked.holds({"a": float(asked.shown("a", {"a": number}))})
+
+
+def test_the_lower_end_of_a_range_comes_first():
+    with pytest.raises(RuleError, match="the lower number has to come first"):
+        rules_in(_text(condition="z is between 2 and 1"), "x.yml")
+
+
+def test_a_range_is_one_part_of_where_a_rule_applies():
+    (rule,) = rules_in(_text(when="z is between 1 and 2 and a.b is not given"), "x.yml")
+    assert rule.applies == (
+        Numbers("z", "between", (1, 2)),
+        Given(("a.b",), "not given"),
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "given", "holds"),
+    [
+        ("a is given", {"a"}, True),
+        ("a is not given", {"a"}, False),
+        ("a and b are given together", {"a"}, False),
+        ("a and b are given together", set(), True),
+    ],
+)
+def test_a_condition_can_ask_whether_a_value_is_given(text, given, holds):
+    asked = Given.read(text)
+    values = {f"{name} is given": name in given for name in "ab"}
+    assert asked.holds(values) is holds
+
+
+def test_the_message_names_the_value_that_fails():
+    texts = {"message": "{name} is {value}, above {a}.", "condition": "z <= a"}
+    assert Rule(**{**RULE, **texts}).tell({"z": 5.0, "a": 2.0}) == "z is 5, above 2."
+    texts["condition"] = "each of z, y <= a"
+    told = [
+        part.tell({"z": 5.0, "y": 6, "a": 2}) for part in Rule(**{**RULE, **texts}).each
+    ]
+    assert told == ["z is 5, above 2.", "y is 6, above 2."]
+
+
+def test_what_is_taken_away_is_rounded_the_other_way():
+    rule = Rule(**{**RULE, "condition": "a > b - c", "message": "{a} {b} {c}"})
+    values = {"a": 1.0, "b": 3.33333333, "c": 2.22222222}
+    assert rule.tell(values) == "1 3.334 2.222"

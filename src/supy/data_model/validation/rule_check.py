@@ -29,18 +29,17 @@ from ..core.physics_families import public_model_physics_key
 from ..core.physics_written import (
     WRITTEN_FORMS,
     as_yaml,
-    option_name,
     option_text,
     readable_forms,
 )
-from ..core.rule import in_list
+from ..core.rule import Given, in_list
 from .normalise import normalise_config
 from .read_conditions import (
     compile_activation_graph,
     holds_model_list,
     pattern_of,
 )
-from .rule_binding import compile_rules
+from .rule_binding import compile_rules, option_chosen
 from .value_uses import (
     RunValues,
     entries_of,
@@ -48,10 +47,12 @@ from .value_uses import (
     field_limits,
     is_whole,
     list_length,
+    steps_of,
 )
 
 if TYPE_CHECKING:
     from .rule_binding import BoundRule
+    from .value_uses import Outcome
 
 __all__ = ["Finding", "Judged", "NotChecked", "Report", "check_config"]
 
@@ -281,14 +282,47 @@ def _sites(values: RunValues) -> range:
 
 def _checked(rules: Iterable[BoundRule]) -> tuple[str, ...]:
     """Name the fields in the conditions of the rules."""
-    reads = (read for bound in rules for read in bound.reads.items())
-    return tuple(dict.fromkeys(in_list(n)[0] for n, a in reads if "@" not in a))
+    names: dict[str, None] = {}
+    for bound in rules:
+        if isinstance(bound.rule.requires, Given):
+            names |= dict.fromkeys(bound.rule.requires.asked)
+        names |= dict.fromkeys(
+            in_list(name)[0] for name, a in bound.reads.items() if "@" not in a
+        )
+    return tuple(names)
 
 
-def _named(address: str, value: Any) -> Any:
-    """Return *value*, for a method the name of the option chosen."""
-    option = address.removeprefix(_PHYSICS)
-    return value if option == address else option_name(option, value)
+def _held(values: RunValues, bound: BoundRule, name: str, address: str) -> Outcome:
+    """Return what a rule gets for one of its names.
+
+    A yardstick is the number that the file gives, also where the run cannot use it, or
+    the default where the file gives none and the run uses that.
+    """
+    outcome = values.for_rule(address)
+    if name not in bound.rule.yardstick:
+        return outcome
+    given = values.as_written(address)
+    return outcome if given.state == "off" else given
+
+
+def _steps(values: RunValues, address: str) -> tuple[str, ...]:
+    """Return the steps of the daily profile at an address; none for anything else."""
+    pattern = pattern_of(address)
+    return steps_of(values.graph, pattern) if pattern in values.graph.nodes else ()
+
+
+def _behind_entry(
+    values: RunValues, name: str, address: str, i: int | None
+) -> tuple[str, ...]:
+    """Return the places in the file of a value of a rule, for one ``i``."""
+    _, moves, offset = in_list(name)
+    if offset is None:
+        return _fields_behind(values, address)
+    at = offset + (i or 0) * moves
+    if "*" in address:
+        return _fields_behind(values, address.replace(".*", f"[{at}]"))
+    steps = _steps(values, address)
+    return (f"{address}.{steps[at]}" if steps else f"{address}[{at}]",)
 
 
 def _judge(
@@ -296,30 +330,43 @@ def _judge(
 ) -> Iterator[Judged | Finding | NotChecked]:
     """Judge one rule at one site. Nothing comes where it does not apply.
 
-    A rule on the entries of a list gives a finding for each layer that fails.
+    A rule on the entries of a list gives a finding for each layer that fails, and one
+    for all steps of a daily profile, which names a day where all of its steps fail.
 
     Where it is open whether the rule applies, only what leaves that open is asked for:
     the values of its condition may not be needed. What is wrong with a value itself is
     added to *faults*, once for each address, also where the run does without another
     value of the condition and there is nothing to judge.
     """
-    places = {
-        name: address.replace(".*", f"[{site}]")
-        for name, address in {**bound.reads, **bound.applies}.items()
+    rule = bound.rule
+
+    def here(addresses: Mapping[str, str]) -> dict[str, str]:
+        at = f"sites[{site}]"
+        return {n: a.replace("sites.*", at, 1) for n, a in addresses.items()}
+
+    asked = here(bound.asked)
+    known: dict[str, Any] = {
+        f"{name} is given": values.is_given(place) for name, place in asked.items()
     }
-    found = {name: values.outcome(address) for name, address in places.items()}
+    is_pair = isinstance(rule.requires, Given) and rule.requires.wanted == "together"
+    if not all(
+        part.holds(known) for part in rule.applies if isinstance(part, Given)
+    ) or (is_pair and not any(values.is_read(asked[n]) for n in rule.requires.asked)):
+        return
+    places = here({**bound.reads, **bound.applies})
+    found = {name: _held(values, bound, name, a) for name, a in places.items()}
     if any(found[name].state == "off" for name in bound.applies):
         return
-    known = {
-        name: _named(places[name], outcome.value)
+    known |= {
+        name: option_chosen(places[name], outcome.value)
         for name, outcome in found.items()
         if outcome.state == "value"
     }
     open_: list[str] = []
-    for part in bound.rule.applies:
+    for part in rule.applies:
         if waits := [a for name in part.names for a in found[name].blocked_by]:
             open_ += waits
-        elif not part.holds(known):
+        elif not rule.by_entry(part) and not part.holds(known):
             return
     blocked = dict.fromkeys(
         open_ or [a for name in bound.reads for a in found[name].blocked_by]
@@ -331,20 +378,63 @@ def _judge(
         return
     if blocked:
         needs = (path for address in blocked for path in faults[address].paths)
-        yield NotChecked(bound.rule.name, tuple(dict.fromkeys(needs)))
+        yield NotChecked(rule.name, tuple(dict.fromkeys(needs)))
         return
-    yield Judged(bound.rule.name, site)
-    for case in bound.rule.cases(known):
-        if bound.rule.requires.holds(case):
-            continue
-        paths: dict[str, None] = {}
-        for name, address in places.items():
-            offset = in_list(name)[1]
-            entry = "" if offset is None else f"[{case['i'] + offset}]"
-            paths |= dict.fromkeys(p + entry for p in _fields_behind(values, address))
-        yield Finding(
-            bound.rule.gives, tuple(paths), bound.rule.tell(case), bound.rule.name
-        )
+    cases = list(rule.cases(known))
+    if cases:  # A list without entries leaves nothing to judge.
+        at = _sites(values) if bound.is_for_all_sites else (site,)
+        yield from (Judged(rule.name, each) for each in at)
+    failed = [case for case in cases if not rule.requires.holds(case)]
+    is_profile = any(_steps(values, address) for address in places.values())
+    together = [failed] if is_profile and failed else [[case] for case in failed]
+    yield from (_failure(values, bound, places | asked, some) for some in together)
+
+
+def _that_differ(values: RunValues, paths: Iterable[str]) -> dict[str, None]:
+    """Return those of *paths* at which the sites have different values, or all."""
+    said: dict[str, list[str]] = {}
+    for path in (paths := tuple(paths)):
+        said.setdefault(pattern_of(path), []).append(repr(values.written(path)[1]))
+    differ = {pattern for pattern, held in said.items() if len(set(held)) > 1}
+    kept = [path for path in paths if pattern_of(path) in differ]
+    return dict.fromkeys(kept or paths)
+
+
+def _failure(
+    values: RunValues,
+    bound: BoundRule,
+    places: Mapping[str, str],
+    cases: list[Mapping[str, Any]],
+) -> Finding:
+    """Return the finding on *cases* in which a rule is not met, told by the first."""
+    paths = dict.fromkeys(
+        path
+        for case in cases
+        for name, address in places.items()
+        for path in _behind_entry(values, name, address, case.get("i"))
+    )
+    for address in places.values():
+        steps = _steps(values, address)
+        for day in dict.fromkeys(step.partition(".")[0] for step in steps):
+            own = [f"{address}.{step}" for step in steps if step.startswith(day)]
+            if paths.keys() >= {*own}:  # The day in place of all its steps.
+                kept = (path for path in paths if path not in own)
+                paths = dict.fromkeys((f"{address}.{day}", *kept))
+    if bound.is_for_all_sites:
+        paths = _that_differ(values, paths)
+    entry = {}
+    subject = bound.rule.subject
+    if subject and in_list(subject)[1]:
+        (path, *_) = _behind_entry(values, subject, places[subject], cases[0]["i"])
+        called = _called(path)
+        entry = {"entry": called.removeprefix(subject.partition("[")[0])}
+        if "*" in places[subject]:
+            entry = {"entry": f"[{cases[0]['i']}]"}
+    if subject and "." in (result := places[subject].partition("@")[2]):
+        # A file has no ``lowest.dz``, which is the lowest of ``dz``.
+        entry["called"] = subject.replace(f"{result.partition('.')[0]}.", "", 1)
+    message = bound.rule.tell({**cases[0], **entry})
+    return Finding(bound.rule.gives, tuple(paths), message, bound.rule.name)
 
 
 def check_config(
@@ -372,14 +462,17 @@ def check_config(
         result
         for site in sites
         for bound in rules
+        # One that speaks of all sites together is judged once, at the first.
+        if not (site and bound.is_for_all_sites)
         for result in _judge(values, bound, site, faults)
     ]
     if not sites:
         faults["sites"] = Finding("cannot run", ("sites",), "There is no site.")
         results = [NotChecked(bound.rule.name, ("sites",)) for bound in rules]
     failed = [result for result in results if isinstance(result, Finding)]
-    held_back = tuple(result for result in results if isinstance(result, NotChecked))
-    judged = tuple(result for result in results if isinstance(result, Judged))
+    # A rule on ``each of`` several values can say the same more than once.
+    held_back = dict.fromkeys(r for r in results if isinstance(r, NotChecked))
+    judged = dict.fromkeys(r for r in results if isinstance(r, Judged))
     # Several values can be missing for one reason: the block that holds them.
     findings = tuple(dict.fromkeys((*faults.values(), *failed)))
-    return Report(findings, held_back, _checked(rules), judged)
+    return Report(findings, tuple(held_back), _checked(rules), tuple(judged))

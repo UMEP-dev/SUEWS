@@ -4,21 +4,21 @@ from __future__ import annotations
 
 import ast
 from pathlib import Path
+import re
 from types import SimpleNamespace
 
-from edited_sample import sample_with
+from edited_sample import judged_as, sample_for
 import pytest
 
 from supy.data_model.core.physics_written import option_name
 from supy.data_model.core.rule import Rule, RuleError
-from supy.data_model.validation.normalise import normalise_config
+from supy.data_model.output.contract import PROVISIONAL_OUTPUT_GROUPS
 from supy.data_model.validation.rule_binding import (
     bind_rules,
     compile_rules,
-    place_in_file,
+    places_in_file,
 )
 from supy.data_model.validation.rules.site_kernels import SMALLEST_ROUGHNESS_LENGTH
-from supy.data_model.validation.value_uses import RunValues
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
 
@@ -26,6 +26,13 @@ BINDING = "supy.data_model.validation.rule_binding"
 PHYSICS = "model.physics"
 SITE = "sites.*.properties"
 SOURCE = Path(__file__).parents[2] / "src" / "supy"
+
+
+def _lowest(owner: str) -> tuple[str, str]:
+    """Return the last value of a rule on the material layers, and its address."""
+    name = f"{owner}.thermal_layers"
+    address = name.replace("[i]", ".*")
+    return f"{name}.lowest.rho_cp > 0", f"{SITE}.{address}@lowest.rho_cp"
 
 
 def _bind(
@@ -45,10 +52,13 @@ def _bind(
     return bound
 
 
-def _named(address: str, value: object) -> object:
-    """Return *value*, for a method the name of the option chosen."""
-    option = address.removeprefix(f"{PHYSICS}.")
-    return value if option == address else option_name(option, value)
+def test_the_message_on_output_groups_lists_all_that_can_change():
+    (rule,) = (
+        bound.rule
+        for bound in compile_rules()
+        if bound.rule.name == "output_groups_that_stay_the_same"
+    )
+    assert ", ".join(sorted(PROVISIONAL_OUTPUT_GROUPS)) in rule.message
 
 
 def test_the_rules_of_the_package_name_what_the_graph_has():
@@ -111,6 +121,101 @@ def test_the_rules_of_the_package_name_what_the_graph_has():
             f"{SITE}.z0m_in",
             f"{SITE}.zdm_in",
         ),
+        "each_site_has_its_own_number": (
+            "all_sites.same_gridiv <= 1",
+            "cannot run",
+            "@same_gridiv",
+        ),
+        # Of a rule with "each of", this is the last value.
+        "layers_of_a_surface_above_zero": (
+            _lowest("land_cover.water")[0],
+            "cannot run",
+            _lowest("land_cover.water")[1],
+            "storage_heat is one of ehc, dyohm, stebbs",
+            "model.physics.storage_heat",
+        ),
+        "layers_of_buildings_above_zero": (
+            _lowest("land_cover.bldgs")[0],
+            "cannot run",
+            _lowest("land_cover.bldgs")[1],
+            "storage_heat is ehc and net_radiation is one of observed, narp",
+            "model.physics.storage_heat",
+            "model.physics.net_radiation",
+        ),
+        "outermost_layer_of_buildings_above_zero": (
+            _lowest("land_cover.bldgs")[0],
+            "cannot run",
+            _lowest("land_cover.bldgs")[1],
+            "storage_heat is one of dyohm, dyohm_building",
+            "model.physics.storage_heat",
+        ),
+        "layers_of_roofs_and_walls_above_zero": (
+            _lowest("vertical_layers.walls[i]")[0],
+            "cannot run",
+            _lowest("vertical_layers.walls[i]")[1],
+            "storage_heat is ehc",
+            "model.physics.storage_heat",
+        ),
+        "water_can_store_heat": (
+            "land_cover.water.highest_heat_capacity > 0",
+            "cannot run",
+            f"{SITE}.land_cover.water@highest_heat_capacity",
+        ),
+        "output_groups_that_stay_the_same": (
+            "all_sites.provisional_groups <= 0",
+            "doubt",
+            "@provisional_groups",
+        ),
+        "measured_longwave_not_from_the_sample": (
+            "all_sites.sample_forcing_files <= 0",
+            "doubt",
+            "@sample_forcing_files",
+        ),
+        "local_clock_differs_from_utc": (
+            "hours_from_utc > 0",
+            "doubt",
+            f"{SITE}@hours_from_utc",
+            "model.control.output.timestamp_reference is one of "
+            "local_standard_time, daylight",
+            "model.control.output.timestamp_reference",
+        ),
+        "envelope_is_used": (
+            "building_archetype.envelope_parts_used >= 1",
+            "doubt",
+            f"{SITE}.building_archetype@envelope_parts_used",
+        ),
+        "envelope_given_for_each_height": (
+            "building_archetype.envelope.count.roof_by_height == "
+            "vertical_layers.nlayer",
+            "cannot run",
+            f"{SITE}.building_archetype.envelope@count.roof_by_height",
+            f"{SITE}.vertical_layers.nlayer",
+            "vertical_layers.nlayer is between 1 and 15",
+            f"{SITE}.vertical_layers.nlayer",
+        ),
+        "roofs_and_walls_for_each_layer": (
+            "initial_states.count.walls == vertical_layers.nlayer",
+            "cannot run",
+            "sites.*.initial_states@count.walls",
+            f"{SITE}.vertical_layers.nlayer",
+            "net_radiation is spartacus",
+            "model.physics.net_radiation",
+        ),
+        "envelope_that_ehc_can_use": (
+            "building_archetype.envelope.ehc_layers.roof_by_height > 0",
+            "cannot run",
+            f"{SITE}.building_archetype.envelope@ehc_layers.roof_by_height",
+        ),
+        "envelope_with_one_insulation_layer": (
+            "building_archetype.envelope.insulation_layers.roof_by_height <= 1",
+            "cannot run",
+            f"{SITE}.building_archetype.envelope@insulation_layers.roof_by_height",
+        ),
+        "sites_share_one_measured_soil": (
+            "all_sites.different_soils <= 1",
+            "cannot run",
+            "@different_soils",
+        ),
         "computed_roughness_not_zero": (
             "smallest_roughness_length >= 1e-300",
             "cannot run",
@@ -171,21 +276,13 @@ def test_the_smallest_roughness_length_is_that_of_the_present_check():
     assert not rule.requires.holds({name: SMALLEST_ROUGHNESS_LENGTH * 0.99})
 
 
-@pytest.mark.parametrize("bound", compile_rules(), ids=lambda bound: bound.rule.name)
-def test_every_example_gives_what_it_states(bound):
-    for expected, examples in ((True, bound.rule.passes), (False, bound.rule.fails)):
-        for example in examples:
-            edits = {place_in_file(name): value for name, value in example.items()}
-            run = RunValues(normalise_config(sample_with(edits)).data)
-            values = {
-                name: _named(place, run.outcome(place).value)
-                for name, address in {**bound.reads, **bound.applies}.items()
-                for place in [address.replace(".*", "[0]")]
-            }
-            assert all(part.holds(values) for part in bound.rule.applies)
-            met = [bound.rule.requires.holds(v) for v in bound.rule.cases(values)]
-            assert met
-            assert all(met) is expected
+@pytest.mark.parametrize("name", dict.fromkeys(b.rule.name for b in compile_rules()))
+def test_every_example_gives_what_it_states(name):
+    # A rule for each surface is bound once for each.
+    bounds = [bound for bound in compile_rules() if bound.rule.name == name]
+    for expected in ("passes", "fails", "skips"):
+        for example in getattr(bounds[0].rule, expected):
+            assert judged_as(bounds, example) == expected
 
 
 @pytest.mark.parametrize(
@@ -203,6 +300,15 @@ def test_every_example_gives_what_it_states(bound):
         ("land_cover.bldgs.sfr < land_cover.paved.sfr", f"{SITE}.land_cover.bldgs.sfr"),
         ("vertical_layers.height[i] >= 0", f"{SITE}.vertical_layers.height"),
         ("vertical_layers.height[i] < z", f"{SITE}.vertical_layers.height"),
+        ("vertical_layers.walls[i].alb < 1", f"{SITE}.vertical_layers.walls.*.alb"),
+        (
+            "initial_states.paved.soilstore > 1",
+            "sites.*.initial_states.paved.soilstore",
+        ),
+        ("model.control.tstep > 1", "model.control.tstep"),
+        # A product has the units of its parts together.
+        ("z > zdm_in + 1.001 * z0m_in", f"{SITE}.z"),
+        ("land_cover.paved.sfr * z < z0m_in", f"{SITE}.land_cover.paved.sfr"),
     ],
 )
 def test_a_name_is_a_field_or_a_result(condition, address):
@@ -225,8 +331,15 @@ def test_a_name_is_a_field_or_a_result(condition, address):
         ("z[i] > 1", "'z' is no list with a number for each layer"),
         ("canopy_height[i] > 1", "there is no list 'canopy_height'"),
         ("vertical_layers.roofs[i] > 1", "'vertical_layers.roofs' is no list with"),
-        # Left out, it has an entry for each layer, whatever its default is.
-        ("vertical_layers.veg_ext[i] > 1", "'vertical_layers.veg_ext' is no list with"),
+        ("z * zdm_in > z0m_in", "it compares different units: m x m and m"),
+        ("model.control.start_time > 1", "can only be compared with the other time"),
+        ("vertical_layers.walls[i].albedo > 1", "'vertical_layers.walls[i].albedo'"),
+        ("zz is given", "the file has no place for 'zz'"),
+        ("land_cover.surface.sfrr > 1", "no value 'land_cover.paved.sfrr'"),
+        (
+            "stebbs.profile_appliance[i] < vertical_layers.building_frac[i]",
+            "[i] is not the same in",
+        ),
         ("z + land_cover.bldgs.sfr > 1", "it compares different units: m and 1"),
         (
             "vertical_layers.height[i] > vertical_layers.veg_frac[i]",
@@ -262,7 +375,7 @@ def test_a_choice_is_of_a_method_by_its_name_in_a_file():
             "storage_heat is ohmm",
             "'storage_heat' has no option 'ohmm', only observed, ohm, ",
         ),
-        ("stebbs.capacitance is default", "has no options to choose from"),
+        ("stebbs.capacitance is ohm", "has no option 'ohm', only default, provided"),
         # An option that the model does not have any more.
         ("storage_heat is estm", "'storage_heat' has no option 'estm'"),
         ("net_radiation is narp_air", "has no option 'narp_air', only observed, narp"),
@@ -313,13 +426,72 @@ def test_an_example_gives_what_a_file_has(name, said):
 
 
 def test_an_example_is_placed_as_in_the_file():
-    assert place_in_file("land_cover.bldgs.sfr") == (
-        "sites[0].properties.land_cover.bldgs.sfr"
-    )
-    assert place_in_file("snow") == "model.physics.snow"
-    assert place_in_file("vertical_layers.height") == (
-        "sites[0].properties.vertical_layers.height"
-    )
+    site = "sites[0].properties"
+    water = "stebbs.profile_flow_hot_water"
+    for name, places in {
+        "land_cover.bldgs.sfr": [f"{site}.land_cover.bldgs.sfr"],
+        "snow": ["model.physics.snow"],
+        "vertical_layers.height": [f"{site}.vertical_layers.height"],
+        "initial_states.paved.soilstore": ["sites[0].initial_states.paved.soilstore"],
+        "model.control.tstep": ["model.control.tstep"],
+        "building_archetype.envelope": [f"{site}.building_archetype.envelope"],
+        "vertical_layers.walls[i].alb": [f"{site}.vertical_layers.walls[i].alb"],
+        "land_cover.surface.lai.lai_max": [
+            f"{site}.land_cover.{surface}.lai.lai_max"
+            for surface in ("evetr", "dectr", "grass")
+        ],
+        f"{water}.holiday.144": [f"{site}.{water}.holiday.144"],
+        f"{water}.holiday": [f"{site}.{water}.holiday.{n}" for n in range(1, 145)],
+    }.items():
+        assert list(places_in_file(name)) == places
+    assert len(places_in_file(water)) == 288
+
+
+@pytest.mark.parametrize(
+    ("condition", "said"),
+    [
+        ("all_sites.no_such <= 1", "only all_sites. with same_gridiv, "),
+        ("all_sites.same_gridiv[i] <= 1", "there is no list"),
+    ],
+)
+def test_what_is_no_value_of_all_sites_is_refused(condition, said):
+    with pytest.raises(RuleError, match=re.escape(said)):
+        _bind(condition)
+    with pytest.raises(RuleError, match="of all sites together and of one site"):
+        _bind("all_sites.same_gridiv <= 1", when="z > 10")
+
+
+def test_an_example_can_give_each_site_its_own_value():
+    name = "all_sites[i].land_cover.paved.sfr"
+    assert places_in_file(name) == ("sites[i].properties.land_cover.paved.sfr",)
+    assert places_in_file("all_sites[i].gridiv") == ("sites[i].gridiv",)
+    for wrong in ("all_sites[i].tstep", "all_sites[i].storage_heat"):
+        with pytest.raises(RuleError):
+            places_in_file(wrong)
+    sites = sample_for({name: [0.1, 0.2, 0.3], "z": 40})["sites"]
+    assert [site["gridiv"] for site in sites] == [1, 2, 3]
+    assert [site["properties"]["z"] for site in sites] == [40, 40, 40]
+    fractions = [s["properties"]["land_cover"]["paved"]["sfr"] for s in sites]
+    assert fractions == [0.1, 0.2, 0.3]
+    # Numbers that the example gives itself stay.
+    sites = sample_for({"all_sites[i].gridiv": [4, 4]})["sites"]
+    assert [site["gridiv"] for site in sites] == [4, 4]
+
+
+def test_an_example_changes_the_sample_there():
+    walls = "building_archetype.envelope.wall"
+    water = "stebbs.profile_flow_hot_water"
+    config = sample_for({
+        f"{walls}[i].thickness": [0.1, 0.2],
+        f"{water}.holiday.2": 0.7,
+        water: 0.5,
+    })
+    site = config["sites"][0]["properties"]
+    layers = site["building_archetype"]["envelope"]["wall"]
+    assert [layer["thickness"] for layer in layers] == [0.1, 0.2]
+    assert [site["stebbs"]["profile_flow_hot_water"]["holiday"][n] for n in "123"] == [
+        *(0.5, 0.7, 0.5)
+    ]
 
 
 def test_nothing_else_in_the_package_imports_the_rules():

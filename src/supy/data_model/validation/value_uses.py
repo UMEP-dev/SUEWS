@@ -11,12 +11,15 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
+from datetime import datetime
+from enum import Enum
 from functools import cache
 from importlib import import_module
 from inspect import signature
 import operator
 import re
 from typing import TYPE_CHECKING, Any, Literal, get_args, get_origin
+import warnings
 
 from pydantic import BaseModel, ValidationError
 
@@ -25,7 +28,7 @@ from ..core.profile import HourlyProfile, TenMinuteProfile
 from ..core.provenance import _same_physical_value
 from ..core.surface import ThermalLayers
 from ..core.type import is_finite_real_number
-from ..core.value_use import SAVED, Each, ValueUse
+from ..core.value_use import SAVED, WRITTEN, Each, ValueUse
 from .read_conditions import (
     ALWAYS,
     Condition,
@@ -34,6 +37,7 @@ from .read_conditions import (
     _atom_holds,
     _bind,
     _evaluate,
+    _held_model,
     _leaf_kind,
     _parse,
     _parse_path,
@@ -61,8 +65,10 @@ __all__ = [
     "compile_uses",
     "field_kind",
     "field_limits",
+    "is_list",
     "is_whole",
     "list_length",
+    "steps_of",
 ]
 
 _SELECTIONS = {"given": ("given", "fallback"), "continued": ("saved", "fresh")}
@@ -135,11 +141,11 @@ def _absolute(address: str, owner: str) -> str:
     return owner + address if owner else address.removeprefix(".")
 
 
-def _shares_indices(path: str, owner: str) -> bool:
-    """Return whether each list index in *path* is one that *owner* has too."""
+def _more_indices(path: str, owner: str) -> int:
+    """Return how many list indices in *path* are not among those that *owner* has."""
     segments, own = path.split("."), owner.split(".")
-    return all(
-        segments[: i + 1] == own[: i + 1] for i, s in enumerate(segments) if s == "*"
+    return sum(
+        segments[: i + 1] != own[: i + 1] for i, s in enumerate(segments) if s == "*"
     )
 
 
@@ -149,7 +155,7 @@ def _condition(
     parsed = _parse(_filled_in(raw, names), where)
     condition = _resolve(root, parsed, owner, where)
     for source in sorted(_sources_of(condition)):
-        if not _shares_indices(source, owner):
+        if _more_indices(source, owner):
             raise ReadConditionError(f"{where}: {source!r} has an index more")
     return condition
 
@@ -184,7 +190,7 @@ def _bound(
     for use in _declared(cls).values():
         where = f"{cls.__name__}.value_uses[{use.gives}]"
         result = _RESULT.fullmatch(use.gives)
-        if result is None or result[2] == SAVED:
+        if result is None or result[2] in {SAVED, WRITTEN}:
             raise ReadConditionError(f"{where}: {use.gives!r} cannot name a result")
         calculate = None if use.by is None else _kernel(use.by, where)
         if use.select is not None:
@@ -221,7 +227,7 @@ def compile_uses(graph: ActivationGraph) -> dict[str, BoundUse]:
         For an input that does not exist or holds no value of use, a calculation
         that does not take the inputs named, a result given by two classes, a
         field with a fallback that is read as written, a list index that the use
-        does not have, or a cycle.
+        does not have and does not calculate with, or a cycle.
     """
     owners = {path: cls for path, cls, *_ in _positions(graph.root)}
     uses: dict[str, BoundUse] = {}
@@ -274,14 +280,18 @@ def _check_read(
     if result == SAVED:
         # Of the layers of roofs and walls nothing is known.
         known = path in graph.nodes and path.count("*") == 1 and saved_field(path)
+    elif result == WRITTEN:
+        known = path in graph.nodes
     else:
         known = read.address in (uses if result else graph.nodes)
     if not known:
         raise ReadConditionError(f"{use.address}: there is no {read.address!r}")
-    if not _shares_indices(path, use.owner):
+    more = _more_indices(path, use.owner)
+    if more and use.calculate is None:
         raise ReadConditionError(f"{use.address}: {read.address!r} has an index more")
-    kind = "number" if result else field_kind(graph, path)[0]
-    if kind == "other" or (kind == "numbers" and use.calculate is None):
+    kind = "number" if result and result != WRITTEN else field_kind(graph, path)[0]
+    is_single = kind not in {"other", "numbers"} and result != WRITTEN
+    if not is_single and use.calculate is None:
         raise ReadConditionError(f"{use.address}: {path!r} holds no single value")
 
 
@@ -304,8 +314,8 @@ def _check_cycles(uses: Mapping[str, BoundUse]) -> None:
 
 # --- evaluating ----------------------------------------------------------
 
-#: What an input can be: a number, an option written as a word, or a list of numbers.
-Value = float | str | tuple[float, ...]
+#: What an input can be: a number, a text or an option written as a word, or a list.
+Value = float | str | datetime | tuple[Any, ...]
 
 
 @dataclass(frozen=True)
@@ -332,6 +342,12 @@ _left_out = cache(_default)
 _UNUSABLE = object()
 _REQUIRED = frozenset(f"model.physics.{name}" for name in REQUIRED_PHYSICS_OPTIONS)
 _LIMITS = ("ge", "gt", "le", "lt")
+_DAYS = ("working_day", "holiday")
+#: The layers of a run, of which a list of blocks can have more than are used.
+_LAYERS = "vertical_layers.nlayer"
+_LISTS_OF_LAYERS = re.compile(r"\.(vertical_layers|initial_states)\.(roofs|walls)$")
+#: The first and the last time of the run.
+PERIOD = ("model.control.start_time", "model.control.end_time")
 
 
 def field_kind(graph: ActivationGraph, pattern: str) -> tuple[str, Any]:
@@ -395,6 +411,30 @@ def _numbers_in(entry: Any) -> list[Any]:
     return list(entry.values() if isinstance(entry, Mapping) else entry)
 
 
+def is_list(graph: ActivationGraph, pattern: str) -> bool:
+    """Return whether a field holds a list of numbers, in which some may be left out."""
+    node = graph.nodes[pattern]
+    return any(
+        get_origin(arm) is list
+        and {*get_args(arm)} != {str}
+        and all(inner in {int, float} for inner in _arms(get_args(arm)[0]))
+        for arm in _arms(node.owner.model_fields[node.name].annotation)
+    )
+
+
+def steps_of(graph: ActivationGraph, pattern: str) -> tuple[str, ...]:
+    """Return the steps of a daily profile: ``working_day.1`` and so on, then ``holiday``.
+
+    Empty for a field that is no profile with a value for each step.
+    """
+    node = graph.nodes[pattern]
+    held, lists = _held_model(node.owner.model_fields[node.name].annotation)
+    if held is None or lists or not issubclass(held, (HourlyProfile, TenMinuteProfile)):
+        return ()
+    steps = 144 if issubclass(held, TenMinuteProfile) else 24
+    return tuple(f"{day}.{n + 1}" for day in _DAYS for n in range(steps))
+
+
 def _fits(graph: ActivationGraph, pattern: str, entry: Any) -> bool:
     """Return whether loading takes *entry* for a field, judged by itself.
 
@@ -408,7 +448,10 @@ def _fits(graph: ActivationGraph, pattern: str, entry: Any) -> bool:
         return False
     empty = node.owner.model_construct()
     try:
-        node.owner.__pydantic_validator__.validate_assignment(empty, node.name, entry)
+        with warnings.catch_warnings():  # The rest of the block is not there to judge.
+            warnings.simplefilter("ignore")
+            validator = node.owner.__pydantic_validator__
+            validator.validate_assignment(empty, node.name, entry)
     except ValidationError:
         return False
     count = entries_of(graph, pattern)
@@ -534,6 +577,164 @@ class RunValues:
             entry is not None
             and pattern in self.graph.nodes
             and _fits(self.graph, pattern, entry)
+        )
+
+    # --- what a rule reads
+
+    def for_rule(self, address: str) -> Outcome:
+        """Return what a rule gets for an address, with ``*`` for the layers of a list.
+
+        That is what :meth:`outcome` gives, and also a list with a value for each layer
+        in use, a daily profile as a list of its steps, a list of numbers inside a
+        block, and the start or end of the run as a time. None stands in a list where
+        there is no number and none is needed.
+        """
+        if "*" in address:
+            return self._of_layers(address)
+        if "@" in address:
+            return self.outcome(address)
+        segments, pattern = _parse_path(address)
+        if steps := steps_of(self.graph, pattern):
+            days = [self._entries(f"{address}.{day}", len(steps) // 2) for day in _DAYS]
+            if wrong := next((day for day in days if day.state != "value"), None):
+                return wrong
+            return Outcome("value", days[0].value + days[1].value)
+        if address in PERIOD:
+            return self._time(address, segments)
+        kind, _ = field_kind(self.graph, pattern)
+        in_block = kind == "other" and is_list(self.graph, pattern)
+        return self._entries(address) if in_block else self.outcome(address)
+
+    def _of_layers(self, address: str) -> Outcome:
+        """Return the value that each block of a list has, of the layers in use."""
+        found = [self.outcome(place) for place in self.places(address)]
+        if of_site := _LISTS_OF_LAYERS.search(block := address.partition(".*")[0]):
+            site = block.removesuffix(of_site[0]).removesuffix(".properties")
+            count = self.outcome(f"{site}.properties.{_LAYERS}")
+            if count.state != "value":
+                return count
+            found = found[: int(count.value)]
+        if stops := tuple(path for one in found for path in one.blocked_by):
+            return Outcome("blocked", blocked_by=stops)
+        if all(one.state == "off" for one in found):
+            return Outcome("off")
+        return Outcome("value", tuple(one.value for one in found))
+
+    def _entries(self, address: str, steps: int = 0) -> Outcome:
+        """Return the numbers of a list, or of the *steps* of a day, None for a gap."""
+        segments, _ = _parse_path(address)
+        if (not_read := self._not_read(segments)) is not None:
+            return not_read
+        held = unwrap_entry(self._entry(segments))
+        if steps and isinstance(held, Mapping):
+            by_step = {str(step): number for step, number in held.items()}
+            names = [str(n + 1) for n in range(steps)]
+            held = [by_step[n] for n in names] if set(names) == {*by_step} else None
+        if isinstance(held, (list, tuple)) and held:
+            numbers = tuple(None if n is None else as_float(n) for n in held)
+            if all(
+                n is None or m is not None for n, m in zip(held, numbers, strict=True)
+            ):
+                return Outcome("value", numbers)
+        return self._given(address, segments)
+
+    def _time(self, address: str, segments: tuple[str, ...]) -> Outcome:
+        """Return the start or the end of the run as a time without its zone."""
+        try:
+            time = datetime.fromisoformat(str(self.written(address)[1]))
+        except ValueError:
+            return self._given(address, segments)
+        return Outcome("value", time.replace(tzinfo=None))
+
+    def as_written(self, address: str) -> Outcome:
+        """Return the number that the file gives, whether or not the run uses it.
+
+        It is ``off`` where the file gives none, also where there is a default, or
+        gives something that is no number.
+        """
+        if "*" in address:
+            found = [self.as_written(place).value for place in self.places(address)]
+        else:
+            held = self.written(address)[1] if self.is_given(address) else None
+            if isinstance(held, (list, tuple)) and is_list(
+                self.graph, pattern_of(address)
+            ):
+                found = list(map(as_float, held))
+            else:
+                number = as_float(held)
+                return Outcome("off") if number is None else Outcome("value", number)
+        if all(number is None for number in found):
+            return Outcome("off")
+        return Outcome("value", tuple(found))
+
+    def is_read(self, address: str) -> bool:
+        """Return whether the run reads the field at *address*, or may read it."""
+        not_read = self._not_read(_parse_path(address)[0])
+        return not_read is None or not_read.state != "off"
+
+    def is_given(self, address: str) -> bool:
+        """Return whether the file has a value, or a block with one, at an address."""
+        return _holds_value(self._in_file(address))
+
+    def _in_file(self, address: str) -> Any:
+        """Return what the file has at an address, None where that is nothing."""
+        here = self.config
+        for segment in _parse_path(address)[0]:
+            if isinstance(here, (list, tuple)) and segment.isdigit():
+                here = here[int(segment)] if int(segment) < len(here) else None
+            elif isinstance(here, BaseModel):
+                own = segment in here.model_fields_set
+                here = getattr(here, segment, None) if own else None
+            else:
+                here = here.get(segment) if isinstance(here, Mapping) else None
+        return here
+
+    # --- what a calculation reads
+
+    def _input(self, address: str) -> Outcome:
+        """Return what a calculation gets for an address, with ``*`` for each block.
+
+        That is what a rule gets, and also a text or a block (:func:`_plainly`).
+        """
+        before, index, rest = address.partition(".*")
+        if index:
+            found = [
+                self._input(f"{before}[{n}]{rest}") for n in self._numbered(before)
+            ]
+            if stops := tuple(path for one in found for path in one.blocked_by):
+                return Outcome("blocked", blocked_by=tuple(dict.fromkeys(stops)))
+            if not found:
+                return Outcome("off")
+            read = tuple(path for one in found for path in one.read)
+            return Outcome("value", tuple(one.value for one in found), read)
+        path, at, result = address.partition("@")
+        if at and result != WRITTEN:
+            return replace(self.outcome(address), read=(address,))
+        if at or self._is_no_number(path):
+            return self._as_it_stands(path, in_any_run=bool(at))
+        found = self.for_rule(path)
+        return replace(found, read=(path,) if found.state == "value" else ())
+
+    def _as_it_stands(self, path: str, *, in_any_run: bool) -> Outcome:
+        """Return what the file has at *path*, or where the run reads it the default."""
+        segments, _ = _parse_path(path)
+        if in_any_run:
+            entry = self._in_file(path)
+        elif (not_read := self._not_read(segments)) is None:
+            entry = self._entry(segments)
+        else:
+            return not_read
+        value = _plainly(entry)
+        return Outcome("off" if value is None else "value", value, (path,))
+
+    def _is_no_number(self, path: str) -> bool:
+        """Return whether a field holds a text, a list of texts or a block."""
+        pattern = pattern_of(path)
+        return (
+            field_kind(self.graph, pattern)[0] == "other"
+            and pattern not in PERIOD
+            and not is_list(self.graph, pattern)
+            and not steps_of(self.graph, pattern)
         )
 
     # --- reading the configuration and the saved state
@@ -703,7 +904,7 @@ class RunValues:
     def _use(self, address: str, segments: tuple[str, ...]) -> Outcome:
         path, at, result = address.partition("@")
         use = self.graph.uses[pattern_of(path) + at + result]
-        place = list(segments[: len(use.owner.split("."))])
+        place = list(segments[: len(use.owner.split("."))]) if use.owner else []
         holds, unknown = self._holds(use.condition, place)
         if holds is False:
             return Outcome("off")
@@ -716,7 +917,7 @@ class RunValues:
             if holds is False:
                 continue
             source = _at(read.address, place)
-            found = self.outcome(source)
+            found = self._input(source)
             if found.state == "off":
                 if read.member is not None:
                     continue
@@ -727,7 +928,13 @@ class RunValues:
                 continue
             stops += found.blocked_by
             inputs.append((read, source, found))
-        read_for_it = tuple(dict.fromkeys(source for _, source, _ in inputs))
+        read_for_it = tuple(
+            dict.fromkeys(
+                path
+                for _, source, found in inputs
+                for path in (found.read or self.places(source))
+            )
+        )
         if stops := unknown or stops:
             blocked_by = tuple(dict.fromkeys(stops))
             return Outcome("blocked", read=read_for_it, blocked_by=blocked_by)
@@ -780,10 +987,46 @@ class RunValues:
         return Outcome(found.state, found.value, (source,), passed, found.blocked_by)
 
 
+def _holds_value(entry: Any) -> bool:
+    """Return whether an entry of a file is a value, or a block or list with one."""
+    if isinstance(entry, BaseModel):
+        entry = {name: getattr(entry, name) for name in entry.model_fields_set}
+    if isinstance(entry, Mapping):
+        return any(_holds_value(held) for name, held in entry.items() if name != "ref")
+    if isinstance(entry, (list, tuple)):
+        return any(map(_holds_value, entry))
+    return bool(entry.strip()) if isinstance(entry, str) else entry is not None
+
+
+def _plainly(entry: Any) -> Any:
+    """Return an entry of a file as a calculation gets it.
+
+    A block is the names of what is given in it, and a list the entries in this form.
+    """
+    entry = unwrap_entry(entry, {})
+    if isinstance(entry, BaseModel):
+        entry = {name: getattr(entry, name) for name in entry.model_fields_set}
+    if isinstance(entry, Mapping):
+        given = (name for name, held in entry.items() if held is not None)
+        return tuple(name for name in given if name != "ref")
+    if isinstance(entry, (list, tuple)):
+        return tuple(map(_plainly, entry))
+    return entry.value if isinstance(entry, Enum) else entry
+
+
 def _at(pattern: str, place: list[str]) -> str:
-    """Return the address at *pattern* for the list indices of *place*."""
+    """Return the address at *pattern* for the list indices of *place*.
+
+    ``*`` stays for the index of a list that *place* is not in.
+    """
     path, at, result = pattern.partition("@")
-    return _label(_bind(path, place)) + at + result
+    segments, within = path.split("."), True
+    for i, segment in enumerate(segments):
+        is_index = segment == "*" and i < len(place) and place[i].isdigit()
+        within = within and i < len(place) and (is_index or segment == place[i])
+        if within:
+            segments[i] = place[i]
+    return _label(segments) + at + result
 
 
 def _label(segments: Iterable[str]) -> str:

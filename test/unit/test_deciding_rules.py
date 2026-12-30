@@ -6,12 +6,13 @@ from collections.abc import Mapping
 from contextlib import nullcontext
 import copy
 import os
+import re
 import subprocess
 import sys
 from typing import Any
 
 from click.testing import CliRunner
-from edited_sample import sample_with
+from edited_sample import sample_for, sample_with
 import pytest
 import yaml
 
@@ -330,6 +331,163 @@ def test_no_wrong_value_is_told_twice(path, written, monkeypatch):
     after = _on(path, engine.validate(document))
     errors = [[f for f in told if f["severity"] == "ERROR"] for told in (before, after)]
     assert [len(told) for told in errors] == [1, 1]
+
+
+@pytest.mark.usefixtures("graph")
+@pytest.mark.parametrize(
+    ("path", "loads"),
+    [
+        (f"{COVER}.paved.storage_drain_params.drain_coef_1", False),
+        (f"{SITE}.lat", False),
+        (f"{COVER}.paved.sfr", True),
+        (f"{COVER}.dectr.lai.lai_max", True),
+    ],
+)
+def test_loading_and_a_run_tell_of_a_missing_value_once(path, loads):
+    name = path.rpartition(".")[2]
+    if not loads:
+        with pytest.raises(ValueError, match=rf"\b{name}\b") as refused:
+            SUEWSConfig(**sample_with({path: None}))
+        assert _lines_on(name, refused.value) == 1
+    config = SUEWSConfig(**sample_with({}))
+    owner = config.sites[0]
+    *blocks, field = path.partition(".")[2].split(".")
+    for block in blocks:
+        owner = getattr(owner, block)
+    owner.__dict__[field] = None  # As an assignment past the check of the field.
+    with pytest.raises(ValueError, match=rf"\b{name}\b") as refused:
+        config.validate_for_engine()
+    assert _lines_on(name, refused.value) == 1
+
+
+def _lines_on(name: str, error: Exception) -> int:
+    """Return how many findings in the text of *error* name a field."""
+    told = re.split(r"\n|; ", str(error))
+    return sum(bool(re.search(rf"\b{name}\b", line)) for line in told)
+
+
+@pytest.mark.usefixtures("graph")
+@pytest.mark.parametrize("name", ["KCL", "holiday"])
+@pytest.mark.parametrize("block", ["", ".heat"])
+@pytest.mark.parametrize("written", [None, ...])
+def test_an_empty_block_is_told_once_for_all_in_it(name, block, written):
+    path = f"{SITE}.anthropogenic_emissions{block}"
+    report = engine.validate(sample_with({path: written, "sites[0].name": name}))
+    assert len([f for f in report.findings if f["severity"] == "ERROR"]) == 1
+
+
+@pytest.mark.usefixtures("graph")
+@pytest.mark.parametrize("sites", [..., None, []])
+def test_no_site_at_all_is_told_once(sites):
+    report = engine.validate(sample_with({"sites": sites}))
+    assert len([f for f in report.findings if f["severity"] == "ERROR"]) == 1
+
+
+@pytest.mark.usefixtures("graph")
+def test_a_file_can_be_loaded_to_be_completed():
+    assert SUEWSConfig().sites == []
+    config = SUEWSConfig(**sample_with({f"{SITE}.anthropogenic_emissions.heat": None}))
+    with pytest.raises(ValueError, match="heat needs numbers for popdensdaytime"):
+        config.validate_for_engine()
+
+
+@pytest.mark.usefixtures("graph")
+@pytest.mark.parametrize("values", [[0.1, 0.1], [0.1] * 4])
+@pytest.mark.parametrize("wrong", [["roofs"], ["roofs", "walls"]])
+def test_a_wrong_number_of_roofs_or_walls_is_told_once(wrong, values):
+    edits = {f"vertical_layers.{kind}[i].alb": values for kind in wrong}
+    edits["net_radiation"] = {"spartacus": {"ldown": "air"}}
+    report = engine.validate(sample_for({"storage_heat": "ehc", **edits}))
+    places = [f["yaml_path"] for f in report.findings if f["severity"] == "ERROR"]
+    assert places == [f"{SITE}.vertical_layers.{kind}" for kind in wrong]
+
+
+LAYER = {
+    "thickness": 0.1,
+    "conductivity": 1,
+    "density": 1000,
+    "specific_heat_capacity": 1000,
+}
+ABSURD = {**LAYER, "density": 1e300, "specific_heat_capacity": 1e300}
+ROOFS_AND_WALLS = {
+    "storage_heat": "ehc",
+    "net_radiation": {"spartacus": {"ldown": "air"}},
+}
+
+
+@pytest.mark.usefixtures("graph")
+@pytest.mark.parametrize(
+    ("edits", "place"),
+    [
+        ({"initial_states.walls[i].tin": [20] * 4}, "sites[0].initial_states.walls"),
+        (
+            {"building_archetype.envelope": {"wall": [LAYER, ABSURD]}},
+            f"{SITE}.building_archetype.envelope.wall",
+        ),
+    ],
+)
+def test_what_loading_takes_is_told_of_the_file_alone(edits, place):
+    document = sample_for({**ROOFS_AND_WALLS, **edits})
+    report = engine.validate(document)
+    errors = [f["yaml_path"] for f in report.findings if f["severity"] == "ERROR"]
+    assert errors == [place]
+    assert SUEWSConfig(**document).sites
+
+
+@pytest.mark.usefixtures("graph")
+def test_a_rule_held_back_at_one_place_leaves_what_is_said_of_it():
+    report = engine.validate(
+        sample_for({
+            "storage_heat": "ehc",
+            "land_cover.paved.thermal_layers.dz": [0, 0.1, -3, 0.1, 0.1],
+            "land_cover.grass.thermal_layers.dz": [0.1, 0, 0.1, 0.1, 0.1],
+            "land_cover.grass.thermal_layers.rho_cp": ...,
+        })
+    )
+    places = [f["yaml_path"] for f in report.findings if "dz" in str(f["yaml_path"])]
+    layers = f"{COVER}.{{}}.thermal_layers.dz"
+    assert places == [layers.format("paved"), layers.format("grass")]
+    (paved,) = (f["message"] for f in report.findings if "paved" in f["message"])
+    assert "of land_cover.paved.thermal_layers.dz is -3" in paved
+
+
+@pytest.mark.usefixtures("graph")
+def test_walls_by_height_have_the_list_as_their_place():
+    marked = {**LAYER, "insulation": True}
+    walls = [[LAYER], [marked] * 2, [marked] * 3]
+    edits = {"building_archetype.envelope": {"wall_by_height": walls}}
+    report = engine.validate(sample_for({"storage_heat": "ehc", **edits}))
+    (found,) = (f for f in report.findings if f["severity"] == "ERROR")
+    assert found["yaml_path"].endswith("envelope.wall_by_height")
+    assert "building_archetype.envelope.wall_by_height, 3 layers" in found["message"]
+
+
+@pytest.mark.usefixtures("graph")
+@pytest.mark.parametrize(
+    ("columns", "place"),
+    [
+        ({"rho_cp": [0, 0, 0, 0, -1]}, "rho_cp"),
+        ({"rho_cp": [0] * 5, "dz": [0.1, 0, 0.1, 0.1, 0.1]}, "rho_cp"),
+    ],
+)
+def test_water_without_heat_capacity_is_told_once(columns, place):
+    layers = {f"land_cover.water.thermal_layers.{k}": v for k, v in columns.items()}
+    edits = {**ROOFS_AND_WALLS, "ehc_surface_coupling": "explicit", **layers}
+    report = engine.validate(sample_for(edits))
+    errors = [f["yaml_path"] for f in report.findings if f["severity"] == "ERROR"]
+    assert errors == [f"{COVER}.water.thermal_layers.{place}"]
+
+
+@pytest.mark.usefixtures("graph")
+def test_loading_does_not_warn_of_what_the_file_allows(recwarn):
+    output = "model.control.output"
+    SUEWSConfig(
+        **sample_with({
+            f"{output}.groups": ["SUEWS", "EHC"],
+            f"{output}.include_provisional": True,
+        })
+    )
+    assert not [w for w in recwarn if "provisional" in str(w.message)]
 
 
 def _on(path: str, report: Any) -> list[dict[str, Any]]:

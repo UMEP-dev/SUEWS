@@ -13,14 +13,17 @@ import sys
 from typing import Any
 
 from click.testing import CliRunner, Result
-from edited_sample import edit, sample_with
+from edited_sample import edit, sample_for, sample_with
 import pytest
 import yaml
 
 from supy.cmd import json_envelope, validate_config
 from supy.cmd.validate_config import cli
 from supy.data_model.validation import engine
-from supy.data_model.validation.catalogue.rules_core import RulesRegistry
+from supy.data_model.validation.catalogue.rules_core import (
+    STATIC_RULE_CATALOGUE,
+    RulesRegistry,
+)
 from supy.data_model.validation.check_differences import (
     Difference,
     compare,
@@ -95,7 +98,7 @@ def _said(differences: list[Difference]) -> set[tuple[str, str, str]]:
 
 def test_every_rule_stands_beside_a_rule_of_the_present_check():
     assert set(STANDS_BESIDE) == {bound.rule.name for bound in compile_rules()}
-    known = set(RulesRegistry().rules)
+    known = set(RulesRegistry().rules) | set(STATIC_RULE_CATALOGUE)
     assert {beside.rule for beside in STANDS_BESIDE.values()} <= known
 
 
@@ -262,6 +265,170 @@ def test_every_rule_stands_beside_a_rule_of_the_present_check():
 def test_only_what_the_checks_say_differently_is_listed(edits, expected):
     differences, _ = _compare(edits)
     assert _said(differences) == expected
+
+
+OBSERVED_SOIL = {
+    "soil_moisture": "observed",
+    "land_cover.surface.soil_field_capacity": 0.45,
+    "all_sites[i].soil_observation.layer_depth": [0.35, 0.35],
+}
+GROUPS = "model.control.output.groups"
+FORCING = "model.control.forcing.file"
+CLOCK = "model.control.output.timestamp_reference"
+MEASURED = {"net_radiation": {"narp": {"ldown": "observed"}}}
+SAMPLE_FILE = "measured_longwave_not_from_the_sample"
+ENVELOPE = "building_archetype.envelope"
+BRICK = {
+    "thickness": 0.1,
+    "conductivity": 1,
+    "density": 1000,
+    "specific_heat_capacity": 1000,
+}
+ABSURD = {**BRICK, "density": 1e300, "specific_heat_capacity": 1e300}
+NO_LAYERS = "envelope_that_ehc_can_use"
+MARKED = {**BRICK, "insulation": True}
+STORAGE, COUPLING = "storage_heat", "ehc_surface_coupling"
+IN_LAYERS_WITH_EHC = {STORAGE: "ehc", "net_radiation": {"spartacus": {"ldown": "air"}}}
+PAVED, BUILT, WATER = (
+    f"land_cover.{surface}.thermal_layers" for surface in ("paved", "bldgs", "water")
+)
+ROOFS = "vertical_layers.roofs[i].thermal_layers"
+OUTER_ZERO, INNER_ZERO = [0, 1, 1, 1, 1], [1, 1, 0, 1, 1]
+SURFACE_LAYERS = "layers_of_a_surface_above_zero"
+GRASS_STORE = "all_sites[i].land_cover.grass.soil_store_capacity"
+
+
+@pytest.mark.parametrize(
+    ("edits", "rule"),
+    [
+        ({"all_sites[i].gridiv": [4, 4]}, "each_site_has_its_own_number"),
+        ({"all_sites[i].gridiv": [1, 2, 1, 2]}, "each_site_has_its_own_number"),
+        ({"all_sites[i].gridiv": [1, 2]}, None),
+        ({"all_sites[i].gridiv": [None, None]}, None),
+        ({**OBSERVED_SOIL, GRASS_STORE: [150, 140]}, "sites_share_one_measured_soil"),
+        # Within a millionth, two soils are the same.
+        ({**OBSERVED_SOIL, GRASS_STORE: [150, 150.00001]}, None),
+        ({GRASS_STORE: [150, 140]}, None),
+        ({STORAGE: "dyohm", f"{PAVED}.dz": OUTER_ZERO}, SURFACE_LAYERS),
+        ({STORAGE: "dyohm", f"{PAVED}.dz": INNER_ZERO}, None),
+        ({STORAGE: "ehc", f"{PAVED}.dz": INNER_ZERO}, SURFACE_LAYERS),
+        ({STORAGE: "ehc", f"{PAVED}.dz": [-999] * 5}, None),
+        ({STORAGE: "ehc", f"{PAVED}.rho_cp": [0] * 5}, None),
+        (
+            {STORAGE: "ehc", COUPLING: "explicit", f"{PAVED}.dz": [-999, 1, 1, 1, 1]},
+            None,
+        ),
+        (
+            {STORAGE: "ehc", COUPLING: "implicit", f"{PAVED}.dz": [-999, 1, 1, 1, 1]},
+            SURFACE_LAYERS,
+        ),
+        (
+            {STORAGE: "ehc", f"{BUILT}.k": INNER_ZERO},
+            "layers_of_buildings_above_zero",
+        ),
+        ({**IN_LAYERS_WITH_EHC, f"{BUILT}.k": INNER_ZERO}, None),
+        (
+            {STORAGE: "dyohm_building", f"{BUILT}.k": OUTER_ZERO},
+            "outermost_layer_of_buildings_above_zero",
+        ),
+        ({STORAGE: "dyohm_building", f"{PAVED}.k": OUTER_ZERO}, None),
+        (
+            {**IN_LAYERS_WITH_EHC, f"{ROOFS}.k": [[1] * 5, INNER_ZERO, [1] * 5]},
+            "layers_of_roofs_and_walls_above_zero",
+        ),
+        ({**IN_LAYERS_WITH_EHC, f"{ROOFS}.dz": [[1] * 5, [-999] * 5, [1] * 5]}, None),
+        ({**IN_LAYERS_WITH_EHC, ENVELOPE: {"wall": [BRICK, ABSURD]}}, NO_LAYERS),
+        (
+            {
+                **IN_LAYERS_WITH_EHC,
+                ENVELOPE: {"roof_by_height": [[BRICK]] * 2 + [[ABSURD]]},
+            },
+            NO_LAYERS,
+        ),
+        # The run goes by the walls by height, and not by the wall.
+        (
+            {
+                **IN_LAYERS_WITH_EHC,
+                ENVELOPE: {"wall": [ABSURD], "wall_by_height": [[BRICK]] * 3},
+            },
+            None,
+        ),
+        (
+            {**IN_LAYERS_WITH_EHC, "vertical_layers.roofs[i].alb": [0.1, 0.1]},
+            "roofs_and_walls_for_each_layer",
+        ),
+        (
+            {**IN_LAYERS_WITH_EHC, "initial_states.walls[i].tin": [20] * 4},
+            "roofs_and_walls_for_each_layer",
+        ),
+        ({STORAGE: "ehc", "vertical_layers.roofs[i].alb": [0.1, 0.1]}, None),
+        (
+            {**IN_LAYERS_WITH_EHC, COUPLING: "explicit", f"{WATER}.rho_cp": [0] * 5},
+            "water_can_store_heat",
+        ),
+        (
+            {**IN_LAYERS_WITH_EHC, COUPLING: "implicit", f"{WATER}.rho_cp": [0] * 5},
+            None,
+        ),
+    ],
+)
+def test_both_checks_stop_where_a_rule_begins_to_hold(edits, rule):
+    document = sample_for(edits)
+    differences, _ = _compare_document(document)
+    assert differences == []
+    stopped = {
+        f.rule
+        for f in check_config(document).findings
+        if f.rule in STANDS_BESIDE and f.gives == "cannot run"
+    }
+    assert stopped == ({rule} if rule else set())
+
+
+@pytest.mark.parametrize(
+    ("edits", "rule"),
+    [
+        ({GROUPS: ["SUEWS", "EHC"]}, "output_groups_that_stay_the_same"),
+        ({GROUPS: ["SUEWS", "DailyState"]}, None),
+        ({GROUPS: []}, None),
+        ({GROUPS: ["EHC"], "model.control.output.include_provisional": True}, None),
+        ({**MEASURED, FORCING: "data/Forcing.TXT"}, SAMPLE_FILE),
+        ({**MEASURED, FORCING: ["2011.txt", "my_forcing.txt"]}, SAMPLE_FILE),
+        ({**MEASURED, FORCING: "Kc_2012_data_60.txt"}, None),
+        ({FORCING: "forcing.txt"}, None),
+        ({CLOCK: "daylight", "timezone": 0}, "local_clock_differs_from_utc"),
+        ({CLOCK: "local_standard_time", "timezone": -3.5}, None),
+        ({CLOCK: "utc", "timezone": 0}, None),
+        ({STORAGE: "ehc", ENVELOPE: {}}, "envelope_is_used"),
+        ({STORAGE: "ehc", ENVELOPE: {"window": [BRICK]}}, "envelope_is_used"),
+        ({STORAGE: "dyohm", ENVELOPE: {"wall": [BRICK]}}, "envelope_is_used"),
+        ({STORAGE: "ehc", ENVELOPE: {"wall": [BRICK]}}, None),
+        ({STORAGE: "dyohm", ENVELOPE: None}, None),
+        (
+            {**IN_LAYERS_WITH_EHC, ENVELOPE: {"wall_by_height": [[BRICK]] * 2}},
+            "envelope_given_for_each_height",
+        ),
+        ({**IN_LAYERS_WITH_EHC, ENVELOPE: {"wall_by_height": [[BRICK]] * 3}}, None),
+        (
+            {STORAGE: "ehc", ENVELOPE: {"wall": [MARKED, BRICK, MARKED]}},
+            "envelope_with_one_insulation_layer",
+        ),
+        (
+            {
+                **IN_LAYERS_WITH_EHC,
+                ENVELOPE: {"roof_by_height": [[BRICK], [MARKED] * 2, [MARKED]]},
+            },
+            "envelope_with_one_insulation_layer",
+        ),
+        ({STORAGE: "ehc", ENVELOPE: {"wall": [MARKED], "roof": [MARKED]}}, None),
+    ],
+)
+def test_both_checks_say_the_same_of_names_texts_and_what_is_there(edits, rule):
+    document = sample_for(edits)
+    differences, _ = _compare_document(document)
+    assert differences == []
+    found = {f.rule for f in check_config(document).findings if f.rule in STANDS_BESIDE}
+    allowed = {"forcing_height_low_for_tallest_building"}  # of SPARTACUS
+    assert found - allowed == ({rule} if rule else set())
 
 
 @pytest.mark.parametrize("sublayer", ["HF08", "most"])

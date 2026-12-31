@@ -34,6 +34,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 import enum
 import math
+from types import MappingProxyType
 from typing import Any
 import warnings
 import weakref
@@ -49,6 +50,7 @@ from ._yaml_io import (
     check_renderable_int_values,
     snapshot_model,
 )
+from .type import RefValue
 
 ADMISSION_VALIDATED = "validated"
 ADMISSION_UNCHECKED = "unchecked"
@@ -215,7 +217,7 @@ def fingerprint(value: Any) -> str | None:
     lists, tuples and plain leaves (:func:`_plain_leaf`) is spelled; one that
     holds anything else is validated at every export instead.
     """
-    if type(value) is dict:
+    if type(value) in {dict, MappingProxyType}:
         parts = []
         for key, item in value.items():
             spelt_key = repr(key) if type(key) is str else _plain_leaf(key)
@@ -223,7 +225,8 @@ def fingerprint(value: Any) -> str | None:
             if spelt_key is None or spelt_item is None:
                 return None
             parts.append(f"{spelt_key}:{spelt_item}")
-        return "{" + ",".join(parts) + "}"
+        # The document that the rules read is frozen.
+        return ("{" if type(value) is dict else "frozen{") + ",".join(parts) + "}"
     if type(value) in {list, tuple}:
         parts = [fingerprint(item) for item in value]
         if any(part is None for part in parts):
@@ -366,6 +369,63 @@ def _snapshot(model: BaseModel) -> dict[str, Any]:
     )
 
 
+def _content(model: BaseModel) -> dict[str, Any]:
+    """Return the snapshot of what *model* was given, without load bookkeeping."""
+    # Extras with a leading underscore are load bookkeeping (``_yaml_raw``
+    # and the like), not configuration; the validator rebuilds them.
+    return {
+        key: value
+        for key, value in _admitted_dump(model).items()
+        if not str(key).startswith("_")
+    }
+
+
+def spelling(model: BaseModel) -> str | None:
+    """Spell *model* as it stands, or return ``None`` when that cannot be done.
+
+    A dump tells less than the model holds: which fields were given, whether a block is
+    a model or a mapping, and the values that loading has worked out.
+    """
+    try:
+        return _spell(model)
+    except Exception:  # A model can hold anything until it has been checked.
+        return None
+
+
+def _spell(value: Any) -> str | None:
+    kind = type(value)
+    if kind in _PLAIN_TYPES:
+        return repr(value)
+    if isinstance(value, BaseModel):
+        held = {**value.__dict__, **(value.__pydantic_extra__ or {})}
+        # A leading underscore marks load bookkeeping, as in _content.
+        held = {name: item for name, item in held.items() if name[:1] != "_"}
+        for name, item in (value.__pydantic_private__ or {}).items():
+            if name.startswith("_derived_"):
+                held[name] = item
+        parts = [f"{name!r}:{_spell_part(item)}" for name, item in held.items()]
+        given = sorted(value.model_fields_set)
+        if kind.model_config.get("extra") == "allow":  # Then loading leaves notes there.
+            given = [name for name in given if name[:1] != "_"]
+        # A step of loading can name the kind of number in a RefValue more exactly.
+        named = RefValue if issubclass(kind, RefValue) else kind
+        return f"{named.__module__}.{named.__qualname__}{given}({','.join(parts)})"
+    if kind in {dict, MappingProxyType}:
+        parts = [f"{_spell_part(k)}:{_spell_part(item)}" for k, item in value.items()]
+        return f"{kind.__name__}{{{','.join(parts)}}}"
+    if kind in {list, tuple}:
+        return f"{kind.__name__}({','.join(map(_spell_part, value))})"
+    return _plain_leaf(value)
+
+
+def _spell_part(value: Any) -> str:
+    """Spell what lies inside a model, or raise if that cannot be done."""
+    spelt = _spell(value)
+    if spelt is None:
+        raise TypeError(type(value))
+    return spelt
+
+
 def should_revalidate(model: BaseModel) -> bool:
     """Apply the same bypasses to live checks and snapshot validation."""
     return (
@@ -408,10 +468,7 @@ def revalidate(model: BaseModel, validate: Callable[[dict[str, Any]], Any]) -> N
         # A plain mapping put in place of a sub-model serialises with a
         # warning; validating the snapshot is what reports it.
         warnings.simplefilter("ignore")
-        data = _admitted_dump(model)
-    # Extras with a leading underscore are load bookkeeping (``_yaml_raw``
-    # and the like), not configuration; the validator rebuilds them.
-    data = {key: value for key, value in data.items() if not str(key).startswith("_")}
+        data = _content(model)
     spelt = fingerprint(data)
     passed = _PASSED.get(id(model))
     if (

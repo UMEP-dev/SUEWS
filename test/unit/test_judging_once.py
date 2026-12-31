@@ -22,6 +22,7 @@ from supy.data_model.validation.deciding_rules import (
     SETTING,
     judged_once,
     judging_once,
+    judging_what_was_given,
 )
 from supy.data_model.validation.rule_check import check_config
 
@@ -36,6 +37,7 @@ DRIFT = {f"{COVER}.paved.sfr": 0.43005}
 @pytest.fixture(autouse=True)
 def _graph(monkeypatch):
     monkeypatch.setenv(SETTING, "graph")
+    monkeypatch.setattr("supy.data_model.validation.deciding_rules._REPORTS", {})
 
 
 @pytest.fixture
@@ -77,17 +79,18 @@ def test_a_document_is_judged_once(edits, judged):
     ids=["apply", "accept"],
 )
 def test_a_document_is_judged_once_more_after_corrections(options, judged):
-    # What is to be accepted is first looked up in a check of its own.
     report = engine.validate_config(sample_with(DRIFT), **options)
     assert report.is_config_runnable
-    assert len(judged) == (3 if "accept" in options else 2)
+    assert len(judged) == 2
 
 
-def test_a_model_is_judged_as_before():
+def test_a_model_is_judged_for_itself():
     config = SUEWSConfig(**sample_with({}))
     config.sites[0].properties.land_cover.paved.__dict__["alb"] = None
     with judging_once(config, continued=False):
-        assert not judged_once()
+        assert judged_once()
+        with judging_what_was_given():
+            assert not judged_once()
     with judging_once(sample_with({}), continued=False):
         assert judged_once()
     assert not judged_once()

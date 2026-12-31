@@ -72,7 +72,7 @@ from .applicability import (
     thaw_for_source_view,
 )
 from .closest_release import read_as_closest_release
-from .deciding_rules import judging_once, rules_decide
+from .deciding_rules import judging_once, judging_what_was_given, rules_decide
 from .core.yaml_helpers import (
     _is_stebbs_nested_block,
     _legacy_stebbs_master_value,
@@ -1091,10 +1091,11 @@ def _load_source_in_memory(
             _check_live_label(source)
         except ValueError as exc:
             return None, None, _schema_refusal(first_phase, exc, None)
-        validated_copy, pre_dump_err = _validate_suews_config_before_dump(
-            source,
-            first_phase=first_phase,
-        )
+        with judging_what_was_given():
+            validated_copy, pre_dump_err = _validate_suews_config_before_dump(
+                source,
+                first_phase=first_phase,
+            )
         if pre_dump_err is not None and (
             not recover_live
             or any(

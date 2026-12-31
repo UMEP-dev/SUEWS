@@ -25,12 +25,15 @@ from collections.abc import Collection, Generator, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import replace
+from hashlib import sha256
 import os
 import re
+import threading
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from pydantic import BaseModel
 
+from ..core.exit_gate import fingerprint, spelling
 from ..core.field_errors import RuleFinding
 from .problem_codes import ABSENT_FIELD_CODES
 from .read_conditions import absent_field_code
@@ -40,7 +43,7 @@ from .saved_state import saved_field
 if TYPE_CHECKING:
     from ..core.config import SUEWSConfig
     from .catalogue.rules_core import ValidationContext, ValidationResult
-    from .rule_check import Finding
+    from .rule_check import Finding, Report
 
 __all__ = [
     "ON_VALUES",
@@ -851,6 +854,11 @@ _PART = re.compile(r"([^.\[\]]+)|\[(\d+)\]")
 #: Whether the present check judges its document once, by the rules kept as data.
 _ONCE: ContextVar[bool] = ContextVar("supy_judged_once", default=False)
 
+#: What the rules said on the models and documents last judged, by a digest of each.
+_REPORTS: dict[tuple[bool, bytes], Report] = {}
+_REPORTS_KEPT = 8
+_REPORTS_LOCK = threading.Lock()
+
 
 @contextmanager
 def judging_once(source: Any, *, continued: bool) -> Generator[None]:
@@ -858,12 +866,30 @@ def judging_once(source: Any, *, continued: bool) -> Generator[None]:
 
     A model that is built from the document on the way is then not judged again, and the
     functions in :data:`REPLACED` are not run. A *source* that is a model already is
-    judged as before: its values can be of a kind that no file holds. So is one from
-    which a saved run is *continued*: the rules then judge the saved values in place of
-    those that the document starts from, and the model has to be judged for these.
+    judged for itself as well (:func:`judging_what_was_given`). One that cannot be
+    spelled is judged as before, and so is one from which a saved run is *continued*:
+    the rules then judge the saved values in place of those that the document starts
+    from, and the model has to be judged for these.
     """
-    is_once = not continued and not isinstance(source, BaseModel)
-    token = _ONCE.set(rules_decide() and is_once)
+    is_once = (
+        rules_decide()
+        and not continued
+        and (not isinstance(source, BaseModel) or spelling(source) is not None)
+    )
+    token = _ONCE.set(is_once)
+    try:
+        yield
+    finally:
+        _ONCE.reset(token)
+
+
+@contextmanager
+def judging_what_was_given() -> Generator[None]:
+    """Let the rules and all functions judge the model that a check was given.
+
+    It can hold what no file holds, so its document does not stand for it.
+    """
+    token = _ONCE.set(False)
     try:
         yield
     finally:
@@ -953,6 +979,33 @@ def _code_of(finding: Finding) -> str:
     return absent_field_code(finding.paths[0]) if finding.missing else "value.invalid"
 
 
+def _report_on(subject: SUEWSConfig | Mapping[str, Any]) -> Report:
+    """Return what the rules say on a model or a document, judging its content once.
+
+    Loading a configuration, and the check before a run, ask in several steps. A step
+    can fill in a value, and a user can change one: the content is then another.
+    """
+    from .rule_check import check_config  # ruff: ignore[import-outside-top-level]
+
+    is_model = isinstance(subject, BaseModel)
+    spell = spelling if is_model else fingerprint
+    spelt = spell(subject)
+    if spelt is None:
+        return check_config(subject)
+    key = (is_model, sha256(spelt.encode("utf-8", "surrogatepass")).digest())
+    with _REPORTS_LOCK:
+        report = _REPORTS.get(key)
+    if report is None:
+        report = check_config(subject)
+        if spell(subject) != spelt:  # Another thread has changed it meanwhile.
+            return report
+        with _REPORTS_LOCK:
+            _REPORTS[key] = report
+            while len(_REPORTS) > _REPORTS_KEPT:
+                del _REPORTS[next(iter(_REPORTS))]
+    return report
+
+
 def refused_values(
     config: SUEWSConfig, others: Iterable[RuleFinding]
 ) -> list[RuleFinding]:
@@ -963,8 +1016,6 @@ def refused_values(
     """
     if not rules_decide() or judged_once():
         return []
-    from .rule_check import check_config  # ruff: ignore[import-outside-top-level]
-
     told = [Told(other.path, other.message, other.code) for other in others]
     return [
         RuleFinding(
@@ -974,7 +1025,7 @@ def refused_values(
             path=finding.paths[0],
             site_index=site_of(finding.paths[0]),
         )
-        for finding in check_config(config).findings
+        for finding in _report_on(config).findings
         if finding.rule is None
         and not is_told(finding.paths[0], _code_of(finding), told)
     ]
@@ -1004,7 +1055,11 @@ class DecidingRules:
         # A model stands for itself: its document holds what some functions read only.
         is_file = context.model is None
         judged = _from_start(context) if is_file else context.model
-        self._report = check_config(judged, saved=context.saved_states)
+        self._report = (
+            check_config(judged, saved=context.saved_states)
+            if context.saved_states is not None
+            else _report_on(judged)
+        )
         self._beside = {
             name: subject
             for name, subject in STANDS_BESIDE.items()

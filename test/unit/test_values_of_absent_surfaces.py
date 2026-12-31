@@ -118,6 +118,29 @@ def test_a_value_that_the_run_reads_still_stops_the_file(case):
     assert check in _stopped_by({**wrong, **WITHOUT_BUILDINGS})
 
 
+@pytest.mark.parametrize(
+    ("changes", "check"),
+    [
+        (
+            {**SPARTACUS, f"{COVER}bldgs.bldgh": 50, f"{COVER}bldgs.sfr": None},
+            "spartacus_geometry",
+        ),
+        (
+            {
+                **SPARTACUS,
+                f"{COVER}dectr.height_deciduous_tree": 500,
+                f"{COVER}dectr.sfr": None,
+            },
+            "spartacus_geometry",
+        ),
+        ({**SWAPPED_POROSITY, f"{COVER}dectr.sfr": None}, "deciduous_porosity_range"),
+    ],
+    ids=["buildings", "trees", "porosity"],
+)
+def test_a_surface_without_a_fraction_does_not_count_as_absent(changes, check):
+    assert check in _stopped_by(changes)
+
+
 def test_a_tree_that_is_there_counts_beside_one_that_is_not():
     tall = f"{COVER}dectr.height_deciduous_tree"
     left_over = {f"{COVER}evetr.height_evergreen_tree": 500}

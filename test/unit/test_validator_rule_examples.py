@@ -231,28 +231,16 @@ EXAMPLES: dict[str, tuple[str, list[Example]]] = {
                 {MONDAY: 1, f"{LAND}.evetr.ie_a.value": float("nan")},
                 ((f"{LAND}.evetr.ie_a", "finite number", "nan"),),
             ),
-            Example(
-                "no watering days",
-                {f"{LAND}.grass.ie_a.value": float("nan")},
-                applies=False,
-            ),
+            Example("no watering days", {f"{LAND}.grass.ie_a.value": float("nan")}, applies=False),
             Example(
                 "observed water use",
-                {
-                    "model.physics.water_use": "observed",
-                    MONDAY: 1,
-                    f"{LAND}.dectr.ie_m.value": float("inf"),
-                },
+                {"model.physics.water_use": "observed", MONDAY: 1, f"{LAND}.dectr.ie_m.value": float("inf")},
                 applies=False,
             ),
             # Independent examples.
             Example(
                 "default manual coefficient and a negative fitted term",
-                {
-                    f"{DAYWAT}.tuesday": 1,
-                    f"{LAND}.grass.ie_a.value": -999,
-                    f"{LAND}.evetr.ie_m": ...,
-                },
+                {f"{DAYWAT}.tuesday": 1, f"{LAND}.grass.ie_a.value": -999, f"{LAND}.evetr.ie_m": ...},
             ),
             Example(
                 "one non-finite term per vegetation type",
@@ -270,10 +258,7 @@ EXAMPLES: dict[str, tuple[str, list[Example]]] = {
             ),
             Example(
                 "two unused infinities",
-                {
-                    f"{LAND}.evetr.ie_m.value": float("inf"),
-                    f"{LAND}.dectr.ie_a.value": float("-inf"),
-                },
+                {f"{LAND}.evetr.ie_m.value": float("inf"), f"{LAND}.dectr.ie_a.value": float("-inf")},
                 applies=False,
             ),
         ],
@@ -1306,10 +1291,7 @@ def test_a_rule_gives_each_example_its_outcome(rule, severity, example):
         graph = compile_activation_graph()
         for path in example.changes:
             if path.startswith(LAND):
-                assert (
-                    graph.is_read(config, path.removesuffix(".value"))
-                    is example.applies
-                )
+                assert graph.is_read(config, path.removesuffix(".value")) is example.applies
         for issue in found:
             assert issue.code == "value.not_finite"
             assert issue.verdict == "needs_input"

@@ -294,6 +294,14 @@ def test_a_layer_is_above_the_trees_where_it_starts_at_their_top(tree, largest):
     assert kernels.vegetation_above_trees(HEIGHT, [0.5, 0.3, 0.2], tree) == largest
 
 
+def test_the_vegetation_ends_with_a_tree_that_is_there_or_within_the_layers():
+    trees = {"evetr.height_evergreen_tree": 500, "dectr.height_deciduous_tree": 13}
+    here, gone = {"evetr.sfr": 0, "dectr.sfr": 0.1}, {"evetr.sfr": 0, "dectr.sfr": 0}
+    assert kernels.end_of_trees(HEIGHT, 500, trees, here) == 13
+    assert kernels.end_of_trees(HEIGHT, 500, trees, gone) is None
+    assert kernels.end_of_trees(HEIGHT, 30, trees, here) == 30
+
+
 def test_a_negative_scale_counts_where_there_is_no_vegetation():
     scales = [10, -5, -4]
     assert kernels.scale_above_trees(HEIGHT, [0.1, 0, 0], scales, 10) == 5

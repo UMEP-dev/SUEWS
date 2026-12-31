@@ -10,7 +10,7 @@ import pytest
 
 from supy.data_model.validation import engine
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
 
 COVER = "land_cover."
 SPARTACUS = {"net_radiation": {"spartacus": {"ldown": "air"}}, "storage_heat": "ehc"}
@@ -111,3 +111,27 @@ def test_a_tree_that_is_there_counts_beside_one_that_is_not():
     left_over = {f"{COVER}evetr.height_evergreen_tree": 500}
     assert not _stopped_by({**SPARTACUS, **left_over})
     assert "spartacus_geometry" in _stopped_by({**SPARTACUS, **left_over, tall: 35.5})
+
+
+@pytest.mark.parametrize("left_over", [13, 500])
+@pytest.mark.parametrize(
+    "above",
+    [
+        {
+            "vertical_layers.veg_frac": [0.02, 0.02, 0.02],
+            "vertical_layers.veg_scale": [10, 10, 10],
+        },
+        {"vertical_layers.veg_scale": [10, 10, 10]},
+    ],
+    ids=["fraction", "scale"],
+)
+def test_a_tree_that_is_not_there_hides_no_vegetation_above_those_that_are(
+    left_over, above
+):
+    trees = {
+        **SPARTACUS,
+        f"{COVER}evetr.height_evergreen_tree": left_over,
+        f"{COVER}dectr.height_deciduous_tree": 13,
+    }
+    assert not _stopped_by(trees)
+    assert "spartacus_geometry" in _stopped_by({**trees, **above})

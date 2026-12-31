@@ -710,15 +710,15 @@ def canopy(site: LayerSite) -> list[Finding]:
     if not trees or len(heights) < 2 or None in heights or layer_boundaries(site):
         return []
     tallest = max(trees.values())
+    if tallest > heights[-1]:
+        # The run does not read the height of trees that the site does not have.
+        # It must not hide a fault of those that are there.
+        present = [h for key, h in trees.items() if not is_absent(site.cover.get(key))]
+        if not present:
+            return []
+        tallest = max(present)
     start = next((i for i, h in enumerate(heights[1:], 1) if tallest <= h), None)
     if start is None:
-        # The run does not read the height of trees that the site does not have.
-        tallest = max(
-            (h for key, h in trees.items() if not is_absent(site.cover.get(key))),
-            default=heights[-1],
-        )
-        if tallest <= heights[-1]:
-            return []
         return [
             Finding(
                 "properties.vertical_layers.height",

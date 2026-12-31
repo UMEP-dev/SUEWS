@@ -1674,7 +1674,8 @@ fn sum_fractions(values: &[f64]) -> f64 {
 ///   within `1e-5` (relative tolerance matching `math.isclose(..., rel_tol=1e-5)`).
 /// - Inactive surfaces (`sfr == 0.0`) may omit `waterdist`, set it to `null`,
 ///   or omit owning destinations (defaulting to `0.0`), while supplied values
-///   must remain finite in `[0, 1]` and sum to at most `1.0 + 1e-5`.
+///   must remain finite in `[0, 1]`. Their sum is free: the model multiplies
+///   them by the fraction of the surface.
 /// - Regardless of `sfr`, disallowed destinations (self-routing `to_<self>` or
 ///   the opposite terminal `to_soilstore`/`to_runoff`) reject any non-null value
 ///   including `0.0`, the non-canonical `to_bldg` key is rejected in favour of
@@ -15025,39 +15026,35 @@ mod tests {
             );
         }
 
-        // Active & inactive boundary matrix: lower (~0.99999) and upper (~1.00001).
+        // Active boundary matrix: lower (~0.99999) and upper (~1.00001).
         // Note: active uses math.isclose(total, 1.0, rel_tol=1e-5) so 1.00001000005
-        // passes active (abs_diff <= 1e-5 * total) while failing inactive (> 1.0 + 1e-5).
-        let cases: [(&str, [f64; 7], bool, bool); 6] = [
-            ("lower_outside_v2", v2, false, true),
-            ("lower_at_v1", v1, true, true),
+        // passes (abs_diff <= 1e-5 * total). The sum of an inactive surface is free.
+        let cases: [(&str, [f64; 7], bool); 6] = [
+            ("lower_outside_v2", v2, false),
+            ("lower_at_v1", v1, true),
             (
                 "lower_inside",
                 [0.034, 0.011, 0.015, 0.050, 0.040, 0.021, 0.828991],
-                true,
                 true,
             ),
             (
                 "upper_at_1p1e5",
                 [0.034, 0.011, 0.015, 0.050, 0.040, 0.021, 0.82901],
                 true,
-                true,
             ),
             (
-                "upper_between_active_and_inactive",
+                "upper_at_relative_tolerance",
                 [0.034, 0.011, 0.015, 0.050, 0.040, 0.021, 0.82901000005],
                 true,
-                false,
             ),
             (
                 "upper_outside",
                 [0.034, 0.011, 0.015, 0.050, 0.040, 0.021, 0.8290100002],
                 false,
-                false,
             ),
         ];
 
-        for (label, vals, active_ok, inactive_ok) in cases {
+        for (label, vals, active_ok) in cases {
             let mut root_active: Value = serde_yaml::from_str(sample_fixture_yaml()).unwrap();
             set_waterdist(&mut root_active, "paved", paved_keys, vals);
             let res_active = load_run_config_from_value(&mut root_active);
@@ -15070,9 +15067,8 @@ mod tests {
             let mut root_inactive: Value = serde_yaml::from_str(sample_fixture_yaml()).unwrap();
             set_waterdist(&mut root_inactive, "bsoil", bsoil_keys, vals);
             let res_inactive = load_run_config_from_value(&mut root_inactive);
-            assert_eq!(
+            assert!(
                 res_inactive.is_ok(),
-                inactive_ok,
                 "inactive bsoil case {label}: {res_inactive:?}"
             );
         }

@@ -25,6 +25,8 @@ __all__ = ["archetype_uses", "building_uses", "layer_uses"]
 
 _PROPERTIES = "sites.*.properties"
 _COVER = f"{_PROPERTIES}.land_cover"
+_TREE_HEIGHTS = ("evetr.height_evergreen_tree", "dectr.height_deciduous_tree")
+_TREE_COVER = ("evetr.sfr", "dectr.sfr")
 _ARCHETYPE = f"{_PROPERTIES}.building_archetype"
 _SPARTACUS = "src/suews/src/suews_phys_spartacus.f95:SPARTACUS"
 _FACETS = {"wall": "walls", "roof": "roofs"}
@@ -94,10 +96,24 @@ def _geometry() -> tuple[ValueUse, ...]:
             at=_SPARTACUS,
             unit="1",
         ),
+        # The vegetation in the layers ends with it.
+        ValueUse(
+            "@end_of_trees",
+            {
+                "height": ".height",
+                "tallest": f"{_COVER}@tallest_tree",
+                "trees": Each(f"{_COVER}.{{each}}", _TREE_HEIGHTS),
+                "cover": Each(f"{_COVER}.{{each}}", _TREE_COVER),
+            },
+            by="layer_kernels:end_of_trees",
+            when=read_when(_WITH_SPARTACUS),
+            at=_SPARTACUS,
+            unit="m",
+        ),
         *(
             ValueUse(
                 f"@{field}_above_trees",
-                {"height": ".height", **fields, "tree": f"{_COVER}@tallest_tree"},
+                {"height": ".height", **fields, "tree": "@end_of_trees"},
                 by=f"layer_kernels:{kernel}_above_trees",
                 at=_SPARTACUS,
                 unit="1",
@@ -216,11 +232,8 @@ def layer_uses() -> tuple[ValueUse, ...]:
 
 def building_uses() -> tuple[ValueUse, ...]:
     """Return the uses about buildings and trees that ``LandCover`` declares."""
-    tree_heights = Each(
-        ".{each}", ("evetr.height_evergreen_tree", "dectr.height_deciduous_tree")
-    )
+    tree_heights = Each(".{each}", _TREE_HEIGHTS)
     return (
-        # The vegetation in the layers of SPARTACUS ends with it.
         ValueUse(
             "@tallest_tree",
             {"heights": tree_heights},
@@ -232,7 +245,7 @@ def building_uses() -> tuple[ValueUse, ...]:
             "@tallest_tree_present",
             {
                 "heights": tree_heights,
-                "cover": Each(".{each}", ("evetr.sfr", "dectr.sfr")),
+                "cover": Each(".{each}", _TREE_COVER),
             },
             by="layer_kernels:tallest_present",
             when=read_when(_WITH_SPARTACUS),

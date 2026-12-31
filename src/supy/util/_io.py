@@ -11,12 +11,14 @@ from .._load import (
     FORCING_OPTIONAL_FILL,
     load_SUEWS_Forcing_met_df_pattern,
     load_SUEWS_Forcing_met_df_yaml,
+    merge_forcing_frames,
     resample_forcing_met,
     set_index_dt,
 )
+from .._run_period import _forcing_step
 from ..data_model.forcing import FORCING_REGISTRY
-from ._missing import from_nan
 from ._forcing import interpolate_soil_content, validate_soil_content
+from ._missing import from_nan, to_nan
 
 # Surface air pressure is never below ~300 hPa (that altitude is well into
 # the free troposphere, not a surface site). A DataFrame whose median
@@ -164,6 +166,55 @@ def resample_forcing_df(df_forcing_raw: pd.DataFrame, tstep_mod=300) -> pd.DataF
             ).fillna(FORCING_OPTIONAL_FILL)
 
     return df_forcing
+
+
+def _combine_forcing_files(
+    frames: list[pd.DataFrame],
+    sources: list[str],
+    *,
+    tstep_mod: int | None,
+    on_conflict: str,
+) -> pd.DataFrame:
+    """Interpolate across file boundaries only for a complete, regular series.
+
+    Check coverage before resolving conflicts. If a gap remains across all
+    sources, retain per-file interpolation and conflict checks for the group.
+    """
+    if tstep_mod is None:
+        return merge_forcing_frames(frames, sources, on_conflict=on_conflict)
+
+    step = _forcing_step(frames[0].index)
+    if (
+        len(frames) > 1
+        and step is not None
+        and step.total_seconds() > tstep_mod
+        and all(_forcing_step(frame.index) == step for frame in frames[1:])
+        # An infinity could win a first/last conflict even where a second
+        # source has a finite value. It is not a missing-value placeholder.
+        and not any(np.isinf(frame).any().any() for frame in frames)
+    ):
+        # Use the resampler's missing-value convention before comparing
+        # observations. A pressure of exactly -999 keeps that value on loading.
+        # One close to it, such as -950 kPa, has been scaled to hPa.
+        observed = [to_nan(frame) for frame in frames]
+        df_present = pd.concat(observed).notna().groupby(level=0).any()
+        # Wholly absent optional columns are harmless. A partially supplied
+        # column would be filled across the join, even for unused wind direction.
+        required = df_present.any() | df_present.columns.isin(
+            BASELINE_FORCING_COLUMNS
+        )
+        if (
+            _forcing_step(df_present.index) == step
+            and df_present.loc[:, required].all().all()
+        ):
+            merged = merge_forcing_frames(observed, sources, on_conflict=on_conflict)
+            return resample_forcing_df(from_nan(merged), tstep_mod)
+
+    return merge_forcing_frames(
+        [resample_forcing_df(frame, tstep_mod) for frame in frames],
+        sources,
+        on_conflict=on_conflict,
+    )
 
 
 def prepare_dataframe_forcing(

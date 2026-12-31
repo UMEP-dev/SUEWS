@@ -238,8 +238,7 @@ class SUEWSForcing:
         ...     ["gapfilled.txt", "raw.txt"], on_conflict="first"
         ... )
         """
-        from ._load import merge_forcing_frames
-        from .util._io import _read_exact_forcing_file
+        from .util._io import _combine_forcing_files, _read_exact_forcing_file
 
         # Handle list of paths
         if isinstance(path, list):
@@ -254,7 +253,7 @@ class SUEWSForcing:
                     raise FileNotFoundError(f"Forcing file not found: {file_path}")
                 df = _read_exact_forcing_file(
                     file_path,
-                    tstep_mod=tstep_mod,
+                    tstep_mod=None,
                     on_conflict=on_conflict,
                     source_contract=source_contract,
                     units=units,
@@ -262,7 +261,9 @@ class SUEWSForcing:
                 dfs.append(df)
                 sources.append(str(file_path))
 
-            combined = merge_forcing_frames(dfs, sources, on_conflict=on_conflict)
+            combined = _combine_forcing_files(
+                dfs, sources, tstep_mod=tstep_mod, on_conflict=on_conflict
+            )
             df_main, extras = cls._split_per_landcover_columns(combined)
             instance = cls(df_main, source=f"[{len(path)} files]")
             instance._extras = extras

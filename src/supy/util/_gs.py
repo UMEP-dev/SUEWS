@@ -474,7 +474,7 @@ def calib_g(
     For calibration validity, turbulent fluxes, QH and QE, in `df_fc_suews` should ONLY be observations, i.e., interpolated values should be avoided.
     To do so, please place `np.nan` as missing values for QH and QE.
 
-    Requires the optional package `lmfit`: ``pip install 'supy[calibration]'``
+    Requires the optional package `lmfit`: ``pip install "supy[calibration]"``
 
     """
     lmfit = import_lmfit()

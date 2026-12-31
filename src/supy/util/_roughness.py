@@ -121,7 +121,7 @@ def cal_z0zd(
 
     Notes
     -----
-    Requires the optional package `lmfit`: ``pip install 'supy[calibration]'``
+    Requires the optional package `lmfit`: ``pip install "supy[calibration]"``
     """
 
     lmfit = import_lmfit()

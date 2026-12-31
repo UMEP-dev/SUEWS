@@ -26,7 +26,7 @@ def test_a_missing_package_is_named_with_the_command_that_installs_it(
     monkeypatch.setitem(sys.modules, package, None)
     with pytest.raises(ImportError, match=package) as refused:
         load()
-    assert f"pip install 'supy[{extra}]'" in str(refused.value)
+    assert f'pip install "supy[{extra}]"' in str(refused.value)
 
     extras = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"][
         "optional-dependencies"

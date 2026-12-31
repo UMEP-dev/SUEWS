@@ -4,7 +4,7 @@
 def _not_installed(tool: str, package: str, extra: str) -> ImportError:
     return ImportError(
         f"{tool} needs the package `{package}`. "
-        f"Install it with: pip install 'supy[{extra}]'"
+        f'Install it with: pip install "supy[{extra}]"'
     )
 
 

@@ -117,6 +117,7 @@ from .read_when import (
     surface_present,
 )
 from .land_surface_uses import land_surface_uses
+from .layer_uses import archetype_uses, building_uses
 from .value_use import Each, ValueUse
 from ..._env import logger_supy
 from ...constants import C2K
@@ -2063,6 +2064,7 @@ class LandCover(DataModelBase):
             unit="1",
         ),
         *land_surface_uses(),
+        *building_uses(),
     )
 
     # Inputs a surface class carries but the model never reads for that
@@ -2325,6 +2327,7 @@ class ArchetypeProperties(DataModelBase):
             },
             by="file_kernels:parts_used",
         ),
+        *archetype_uses(),
     )
 
     # Not used in STEBBS - DAVE only

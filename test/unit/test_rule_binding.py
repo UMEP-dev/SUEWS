@@ -32,7 +32,15 @@ SITE = "sites.*.properties"
 SOURCE = Path(__file__).parents[2] / "src" / "supy"
 
 #: Rule files whose rules have a test file of their own, which says what they name.
-NAMED_ELSEWHERE = ("soil", "surface_albedo", "surface_water", "vegetation")
+NAMED_ELSEWHERE = (
+    "buildings",
+    "layer_geometry",
+    "soil",
+    "spartacus",
+    "surface_albedo",
+    "surface_water",
+    "vegetation",
+)
 
 
 def _lowest(owner: str) -> tuple[str, str]:

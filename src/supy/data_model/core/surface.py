@@ -68,6 +68,7 @@ from .type import (
 )
 from ..._env import logger_supy
 
+from .layer_uses import layer_uses
 from .ohm import OHM_Coefficient_season_wetness
 
 _BUILDING_LAYER_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
@@ -2215,7 +2216,10 @@ class VerticalLayers(DataModelBase):
         },
     )
 
-    value_uses: ClassVar[tuple[ValueUse, ...]] = counts_of("roofs", "walls")
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (
+        *counts_of("roofs", "walls"),
+        *layer_uses(),
+    )
 
     _VL_INT_FIELDS: ClassVar[tuple[str, ...]] = ("nlayer", "ndepth")
     _VL_GEOMETRY_LIST_FIELDS: ClassVar[tuple[str, ...]] = (

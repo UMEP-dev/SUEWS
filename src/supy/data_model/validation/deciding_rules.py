@@ -484,6 +484,187 @@ STANDS_BESIDE: Mapping[str, Beside] = {
     "lowest_leaf_area_for_fall": _LOWEST_LEAF_AREA,
     "start_leaf_area_for_growth": _START_LEAF_AREA,
     "start_leaf_area_for_fall": _START_LEAF_AREA,
+    # --- buildings and vertical layers
+    "building_height_above_zero": Beside(
+        "morphology", r"but bldgs\.bldgh = ", _OUT_OF_RANGE
+    ),
+    "building_frontal_area_above_zero": Beside(
+        "morphology", r"but bldgs\.faibldg = ", _OUT_OF_RANGE
+    ),
+    "wall_radiation_adds_up": Beside(
+        "archetype_properties",
+        r"^Facet wall: .* must sum to 1",
+        "building.facet_radiation_sum",
+    ),
+    "wall_outer_capacity_share_above_zero": Beside(
+        "stebbs_outer_capacity_share",
+        r"heat capacity of the wall outside",
+        "stebbs.capacity_share_out_of_range",
+    ),
+    "wall_outer_capacity_share_below_one": Beside(
+        "stebbs_outer_capacity_share",
+        r"heat capacity of the wall outside",
+        "stebbs.capacity_share_out_of_range",
+    ),
+    "roof_radiation_adds_up": Beside(
+        "archetype_properties",
+        r"^Facet roof: .* must sum to 1",
+        "building.facet_radiation_sum",
+    ),
+    "roof_outer_capacity_share_above_zero": Beside(
+        "stebbs_outer_capacity_share",
+        r"heat capacity of the roof outside",
+        "stebbs.capacity_share_out_of_range",
+    ),
+    "roof_outer_capacity_share_below_one": Beside(
+        "stebbs_outer_capacity_share",
+        r"heat capacity of the roof outside",
+        "stebbs.capacity_share_out_of_range",
+    ),
+    "archetype_height_as_mean_building": Beside(
+        "building_tree_heights_agree",
+        r"from the STEBBS building_archetype",
+        "building.height_archetype_mismatch",
+    ),
+    "layers_start_at_ground": Beside(
+        "spartacus_geometry", r"height\[0\] \(\S+\) must be 0", _OUT_OF_RANGE
+    ),
+    "building_fraction_not_negative": Beside(
+        "vertical_layer_dimensions",
+        r"building_frac must be finite",
+        _OUT_OF_RANGE,
+    ),
+    "building_fraction_at_most_one": Beside(
+        "vertical_layer_dimensions",
+        r"building_frac must be finite",
+        _OUT_OF_RANGE,
+    ),
+    "building_fraction_falls_with_height": Beside(
+        "vertical_layer_dimensions",
+        r"building_frac cannot increase",
+        "value.wrong_order",
+    ),
+    "vegetation_fraction_not_negative": Beside(
+        "spartacus_geometry",
+        r"veg_frac\[\d+\] \(\S+\) must not be below 0",
+        _OUT_OF_RANGE,
+    ),
+    "vegetation_starts_at_ground": Beside(
+        "spartacus_geometry",
+        r"veg_frac\[0\] must be greater than 0",
+        "spartacus.ground_veg_missing",
+    ),
+    "building_scale_above_zero": Beside(
+        "spartacus_geometry",
+        r"building_scale\[\d+\] \(\S+\) must be above",
+        _OUT_OF_RANGE,
+    ),
+    "vegetation_scale_above_zero": Beside(
+        "spartacus_geometry",
+        r"veg_scale\[\d+\] \(\S+\) must be above",
+        _OUT_OF_RANGE,
+    ),
+    "mean_building_within_layers": Beside(
+        "spartacus_geometry",
+        r"has bldgh=\S+ exceeding",
+        "spartacus.height_exceeds_domain",
+    ),
+    "archetype_building_within_layers": Beside(
+        "spartacus_geometry",
+        r"has archetype_height=\S+ exceeding",
+        "spartacus.height_exceeds_domain",
+    ),
+    "tallest_tree_within_layers": Beside(
+        "spartacus_geometry",
+        r"max_tree \(\S+\) exceeds all",
+        "spartacus.height_exceeds_domain",
+    ),
+    "vegetation_ends_with_trees": Beside(
+        "spartacus_geometry",
+        r"veg_frac\[\d+\] should be zero",
+        "spartacus.veg_above_canopy",
+    ),
+    "vegetation_scale_ends_with_trees": Beside(
+        "spartacus_geometry",
+        r"veg_scale\[\d+\] should be zero",
+        "spartacus.veg_above_canopy",
+    ),
+    "mean_building_as_in_layers": Beside(
+        "building_tree_heights_agree",
+        r"from the mean building height implied",
+        "building.height_profile_mismatch",
+    ),
+    "evergreen_trees_below_vegetation_top": Beside(
+        "building_tree_heights_agree",
+        r"tree height land_cover\.evetr",
+        "spartacus.tree_above_vegetation",
+    ),
+    "deciduous_trees_below_vegetation_top": Beside(
+        "building_tree_heights_agree",
+        r"tree height land_cover\.dectr",
+        "spartacus.tree_above_vegetation",
+    ),
+    "building_number_not_negative": Beside(
+        "site_scheme_scalars_present", r"properties\.n_buildings \(", _OUT_OF_RANGE
+    ),
+    "height_deviation_not_negative": Beside(
+        "site_scheme_scalars_present", r"properties\.h_std \(", _OUT_OF_RANGE
+    ),
+    "envelope_with_wall_and_roof": Beside(
+        "envelope_building_slab", "needs both", "building.envelope_incomplete"
+    ),
+    "envelope_gives_building_slab": Beside(
+        "envelope_building_slab", "no thermal layers can be computed", _OUT_OF_RANGE
+    ),
+    "building_layers_as_in_envelope": Beside(
+        "envelope_building_slab", "is not used", "building.slab_layers_mismatch"
+    ),
+    "wall_layers_as_in_envelope": Beside(
+        "envelope_facet_layers_agree", "from the walls", "building.facet_layers_mismatch"
+    ),
+    "roof_layers_as_in_envelope": Beside(
+        "envelope_facet_layers_agree", "from the roofs", "building.facet_layers_mismatch"
+    ),
+    "spartacus_has_streams": Beside(
+        "spartacus_inputs_present", r"n_stream_\w+ must be positive", _OUT_OF_RANGE
+    ),
+    "vegetation_regions_one_or_two": Beside(
+        "spartacus_inputs_present",
+        r"n_vegetation_region_\w+ must be 1 or 2",
+        "value.not_allowed",
+    ),
+    "roof_direct_albedo_at_most_one": Beside(
+        "spartacus_direct_albedo", r"roof_albedo_dir_mult_fact times", _OUT_OF_RANGE
+    ),
+    "light_lost_in_air_not_negative": Beside(
+        "numbers_not_negative", r"spartacus\.air_ext_\w+ cannot be", _OUT_OF_RANGE
+    ),
+    "mirror_part_of_walls_not_negative": Beside(
+        "numbers_not_negative", "wall_specular_frac cannot be", _OUT_OF_RANGE
+    ),
+    "roof_and_wall_water_store_not_negative": Beside(
+        "numbers_not_negative",
+        r"vertical_layers\.\S+\.soil_store_capacity cannot be",
+        _OUT_OF_RANGE,
+    ),
+    "lowest_layer_as_building_cover": Beside(
+        "land_cover",
+        "from SPARTACUS lowest-layer building fraction",
+        "spartacus.lowest_layer_mismatch",
+    ),
+    "lowest_layer_as_tree_cover": Beside(
+        "land_cover",
+        "from SPARTACUS lowest-layer tree fraction",
+        "spartacus.lowest_layer_mismatch",
+    ),
+    "building_state_limit_as_in_layers": Beside(
+        "building_facet_water_agree", r"state_limit \(", "building.facet_water_mismatch"
+    ),
+    "building_wet_threshold_as_in_layers": Beside(
+        "building_facet_water_agree",
+        r"wet_threshold \(",
+        "building.facet_water_mismatch",
+    ),
 }
 
 

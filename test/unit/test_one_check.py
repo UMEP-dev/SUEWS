@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from supy.data_model.core.config import SUEWSConfig
+from supy.data_model.core.exit_gate import spelling
 from supy.data_model.validation import deciding_rules, engine
 from supy.data_model.validation.deciding_rules import SETTING
 from supy.data_model.validation.rule_binding import compile_rules
@@ -78,6 +79,44 @@ def test_a_configuration_changed_after_loading_is_judged_again(judged):
     config.sites[0].properties.land_cover.paved.sfr = 0.9
     with pytest.raises(ValueError, match="Surface fractions"):
         config.validate_for_engine()
+
+
+@pytest.mark.parametrize("order", [(True, False), (False, True)])
+def test_the_same_values_given_or_set_later_are_judged_each_for_itself(order):
+    cover = f"{SITE}.land_cover"
+    drains = {
+        "store_max": 0.8,
+        "store_cap": 0.5,
+        "drain_eq": 2,
+        "drain_coef_1": 0.013,
+        "drain_coef_2": 1.71,
+    }
+    before = {f"{cover}.dectr.sfr": 0.0, f"{cover}.paved.sfr": 0.45}
+    for is_given in order:
+        block = {f"{cover}.dectr.storage_drain_params": drains if is_given else ...}
+        config = SUEWSConfig(**sample_with(before | block))
+        surfaces = config.sites[0].properties.land_cover
+        surfaces.dectr.sfr, surfaces.paved.sfr = 0.02, 0.43
+        if is_given:
+            config.validate_for_engine()
+            continue
+        for name, value in drains.items():
+            setattr(surfaces.dectr.storage_drain_params, name, value)
+        with pytest.raises(ValueError, match="storage_drain_params is missing"):
+            config.validate_for_engine()
+
+
+def test_a_block_that_is_no_model_is_spelled_otherwise():
+    config = SUEWSConfig(**sample_with({}))
+    held = config.sites[0].properties.land_cover.paved.waterdist
+    spelt = spelling(config)
+    blocks = [dict(held), held.model_copy()]
+    blocks[1].model_fields_set.discard("to_grass")
+    for block in blocks:
+        config.sites[0].properties.land_cover.paved.__dict__["waterdist"] = block
+        assert spelling(config) not in {None, spelt}
+    config.sites[0].properties.land_cover.paved.__dict__["waterdist"] = held
+    assert spelling(config) == spelt
 
 
 def test_what_cannot_be_spelled_is_judged_each_time(judged):

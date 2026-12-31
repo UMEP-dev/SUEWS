@@ -380,11 +380,45 @@ def _content(model: BaseModel) -> dict[str, Any]:
 
 
 def spelling(model: BaseModel) -> str | None:
-    """Spell what *model* was given, or return ``None`` when that cannot be done."""
+    """Spell *model* as it stands, or return ``None`` when that cannot be done.
+
+    A dump tells less than the model holds: which fields were given, whether a block is
+    a model or a mapping, and the values that loading has worked out.
+    """
     try:
-        return fingerprint(_content(model))
+        return _spell(model)
     except Exception:  # A model can hold anything until it has been checked.
         return None
+
+
+def _spell(value: Any) -> str | None:
+    kind = type(value)
+    if kind in _PLAIN_TYPES:
+        return repr(value)
+    if isinstance(value, BaseModel):
+        held = {**value.__dict__, **(value.__pydantic_extra__ or {})}
+        # A leading underscore marks load bookkeeping, as in _content.
+        held = {name: item for name, item in held.items() if name[:1] != "_"}
+        for name, item in (value.__pydantic_private__ or {}).items():
+            if name.startswith("_derived_"):
+                held[name] = item
+        parts = [f"{name!r}:{_spell_part(item)}" for name, item in held.items()]
+        given = sorted(name for name in value.model_fields_set if name in held)
+        return f"{kind.__module__}.{kind.__qualname__}{given}({','.join(parts)})"
+    if kind in {dict, MappingProxyType}:
+        parts = [f"{_spell_part(k)}:{_spell_part(item)}" for k, item in value.items()]
+        return f"{kind.__name__}{{{','.join(parts)}}}"
+    if kind in {list, tuple}:
+        return f"{kind.__name__}({','.join(map(_spell_part, value))})"
+    return _plain_leaf(value)
+
+
+def _spell_part(value: Any) -> str:
+    """Spell what lies inside a model, or raise if that cannot be done."""
+    spelt = _spell(value)
+    if spelt is None:
+        raise TypeError(type(value))
+    return spelt
 
 
 def should_revalidate(model: BaseModel) -> bool:

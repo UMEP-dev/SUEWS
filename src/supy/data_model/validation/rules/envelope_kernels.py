@@ -282,7 +282,12 @@ def envelope_layers(
     ``None`` where it gives no construction, or one that cannot be computed with.
     """
     given = facet_construction(site, kind, index)
-    slabs = _slabs(given.layers) if given else None
+    return layers_for_ehc(given.layers) if given else None
+
+
+def layers_for_ehc(layers: Any) -> dict[str, list[float]] | None:
+    """Return the ``thermal_layers`` for a list of envelope layers, if it gives any."""
+    slabs = _slabs(layers)
     try:
         return None if slabs is None else _columns(five_sublayers(slabs))
     except ArithmeticError:  # numbers of absurd size

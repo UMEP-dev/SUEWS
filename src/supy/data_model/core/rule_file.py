@@ -12,9 +12,10 @@ A file holds a list of rules, each with these entries and nothing else::
       fails:
       - {z0m_in: 9, zdm_in: 8}
 
-One more can be added: ``when``, which says where the rule applies. ``core.rule.Rule``
-describes the entries. Whatever else stands in a file is refused, not passed over, and
-so is what YAML would change or repeat unseen.
+Three more can be added: ``when``, which says where the rule applies, ``yardstick`` with
+the values that serve only as a comparison, and ``skips`` with examples in which the
+rule is not judged. ``core.rule.Rule`` describes the entries. Whatever else stands in a
+file is refused, not passed over, and so is what YAML would change or repeat unseen.
 """
 
 from __future__ import annotations
@@ -38,10 +39,12 @@ __all__ = ["read_rules", "rules_in"]
 
 _ENTRIES = tuple(entry.name for entry in fields(Rule))
 _OPTIONAL = {entry.name for entry in fields(Rule) if entry.default is not MISSING}
-_EXAMPLES = ("passes", "fails")
+_EXAMPLES = ("passes", "fails", "skips")
 _TEXT = "tag:yaml.org,2002:str"
 #: What is no text without quotes. YAML takes 012 for 10, 1:30 for 90 and on for true.
-_AS_WRITTEN = re.compile(r"-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][-+]?[0-9]+)?|true|false")
+_AS_WRITTEN = re.compile(
+    r"-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][-+]?[0-9]+)?|true|false|null"
+)
 
 
 @contextmanager
@@ -71,7 +74,7 @@ def _check_scalar(node: yaml.ScalarNode, tag: str) -> None:
     if is_text != (tag == _TEXT):
         raise RuleError(
             f"{node.value!r} cannot be read safely: write a number as 0.005 or 5.0e-3, "
-            "yes or no as true or false, and put a text in quotes"
+            "yes or no as true or false, nothing as null, and put a text in quotes"
         )
     if not is_text and tag.endswith(("int", "float")) and math.isinf(float(node.value)):
         raise RuleError(f"{node.value} is no ordinary number")
@@ -119,7 +122,12 @@ def _rule(block: Any) -> Rule:
                 continue
             raise RuleError(f"{entry} is missing")
         value = block[entry]
-        if entry not in _EXAMPLES:
+        if entry == "yardstick":
+            if not isinstance(value, list) or not all(
+                isinstance(e, str) for e in value
+            ):
+                raise RuleError(f"{entry} has to be a list of names")
+        elif entry not in _EXAMPLES:
             if not isinstance(value, str):
                 raise RuleError(f"{entry} has to be a text")
         elif not isinstance(value, list) or not all(isinstance(e, dict) for e in value):

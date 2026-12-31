@@ -1,0 +1,66 @@
+# Rules on the forcing file, the output files and the clock they use.
+- name: output_groups_that_stay_the_same
+  condition: all_sites.provisional_groups <= 0
+  message: >-
+    {all_sites.provisional_groups} of the output groups in model.control.output.groups
+    can still change from one release to the next. Saving stops with an error unless
+    include_provisional is true. Set it to true, or leave these groups out: BEERS, EHC,
+    NHood, SPARTACUS, STEBBS.
+  gives: doubt
+  source: >-
+    No paper. The list of the groups is PROVISIONAL_OUTPUT_GROUPS in
+    supy/data_model/output/contract.py
+  passes:
+  - model.control.output.groups: [SUEWS, DailyState]
+  - model.control.output.groups: [SUEWS, EHC]
+    model.control.output.include_provisional: true
+  fails:
+  - model.control.output.groups: [SUEWS, EHC, STEBBS]
+
+- name: measured_longwave_not_from_the_sample
+  condition: all_sites.sample_forcing_files <= 0
+  message: >-
+    net_radiation takes the longwave radiation from the sky from the forcing file, but
+    a name in model.control.forcing.file has forcing.txt in it, like many files of sample
+    data, which do not have it. For sample data, choose narp with ldown: air. If your own
+    file has this radiation, give it another name.
+  gives: doubt
+  source: >-
+    No paper. The forcing file of the sample data has no values for incoming longwave
+    radiation (ldown is -999). The name is all that is looked at, as in the present check
+  passes:
+  - net_radiation: {narp: {ldown: observed}}
+    model.control.forcing.file: London_2012.txt
+  - net_radiation: {narp: {ldown: observed}}
+    model.control.forcing.file: [London_2011.txt, London_2012.txt]
+  fails:
+  - net_radiation: {narp: {ldown: observed}}
+    model.control.forcing.file: forcing.txt
+  - net_radiation: {narp: {ldown: observed}}
+    model.control.forcing.file: [London_2011.txt, my_Forcing.txt]
+  skips:
+  - net_radiation: {narp: {ldown: air}}
+    model.control.forcing.file: forcing.txt
+
+- name: local_clock_differs_from_utc
+  condition: hours_from_utc > 0
+  when: model.control.output.timestamp_reference is one of local_standard_time, daylight
+  message: >-
+    The output files are to use local time, but timezone is 0, so their times are those
+    of UTC, apart from daylight saving time. This is right in the time zone of London.
+    Elsewhere, correct timezone.
+  gives: doubt
+  source: No paper. Local standard time is UTC plus timezone
+  passes:
+  - timezone: 1
+    model.control.output.timestamp_reference: local_standard_time
+  - timezone: -3.5
+    model.control.output.timestamp_reference: daylight
+  fails:
+  - timezone: 0
+    model.control.output.timestamp_reference: local_standard_time
+  - timezone: 0
+    model.control.output.timestamp_reference: daylight
+  skips:
+  - timezone: 0
+    model.control.output.timestamp_reference: utc

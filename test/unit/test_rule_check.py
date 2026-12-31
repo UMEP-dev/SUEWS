@@ -5,13 +5,15 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Any
 
-from edited_sample import sample_with
+from edited_sample import sample_for, sample_with
 import numpy as np
 import pytest
 
-from supy.data_model.validation.rule_binding import compile_rules, place_in_file
+from supy.data_model.core.rule import Rule
+from supy.data_model.validation.rule_binding import bind_rules, compile_rules
 from supy.data_model.validation.rule_check import (
     Finding,
+    Judged,
     NotChecked,
     Report,
     check_config,
@@ -31,7 +33,7 @@ ONLY_SOME = (
     "Each value that the run uses was held against its own limits. Only some were "
     "checked against each other so far, such as z, land_cover.bldgs.sfr, "
     "storage_heat, z0m_in, zdm_in, vertical_layers.height, "
-    "vertical_layers.building_frac, vertical_layers.veg_frac."
+    "vertical_layers.building_frac, vertical_layers.veg_frac, vertical_layers.nlayer."
 )
 
 
@@ -98,6 +100,7 @@ def test_a_failed_rule_holds_back_no_other():
 def test_every_site_is_judged_by_itself():
     document = sample_with({})
     document["sites"].append(deepcopy(document["sites"][0]))
+    document["sites"][1]["gridiv"] = 2
     document["sites"][1]["properties"]["z"] = 10.0
     report = check_config(document)
     assert {path.partition(".")[0] for f in report.findings for path in f.paths} == {
@@ -109,8 +112,7 @@ def test_every_site_is_judged_by_itself():
 @pytest.mark.parametrize("bound", compile_rules(), ids=lambda bound: bound.rule.name)
 def test_what_one_rule_takes_for_right_is_stopped_by_no_other(bound):
     for example in bound.rule.passes:
-        edits = {place_in_file(name): value for name, value in example.items()}
-        assert _check(edits).outcome != STOPS
+        assert check_config(sample_for(example)).outcome != STOPS
 
 
 # --- every value that the run uses ----------------------------------------------
@@ -483,6 +485,7 @@ def test_a_list_has_an_entry_for_each_layer(edits, path, said):
 def test_the_layers_of_another_site_are_named_there():
     document = sample_with(IN_LAYERS)
     document["sites"].append(deepcopy(document["sites"][0]))
+    document["sites"][1]["gridiv"] = 2
     second = document["sites"][1]["properties"]["vertical_layers"]
     second["height"] = [0, 24.0, 13.1, 35.0]
     (found,) = check_config(document).findings
@@ -596,4 +599,257 @@ def test_the_text_says_what_to_correct_and_what_was_not_checked():
         "\n"
         "2 more checks can be made once this is corrected.\n"
         "\n" + ONLY_SOME
+    )
+
+
+# --- ways of writing ------------------------------------------------------------
+
+
+#: What a report has where the made-up rule was judged at the one site.
+JUDGED = (Judged("made_up", 0),)
+
+
+def _judge(
+    example: dict[str, Any], condition: str, message: str = "Check it.", **more: Any
+) -> Report:
+    """Judge a made-up rule on the sample with the values of *example*."""
+    texts = {"name": "made_up", "gives": "doubt", "source": "made up"}
+    examples = {"passes": [{}], "fails": [{}]}
+    rule = Rule(condition=condition, message=message, **texts, **examples, **more)
+    return check_config(sample_for(example), rules=bind_rules([rule]))
+
+
+def _told(report: Report) -> list[tuple[str, tuple[str, ...]]]:
+    return [(found.message, found.paths) for found in report.findings if found.rule]
+
+
+def test_each_surface_with_the_value_is_judged_by_itself():
+    lai = "land_cover.surface.lai"
+    asked = {"condition": f"{lai}.lai_min <= {lai}.lai_max", "message": "{name}"}
+    report = _judge({"land_cover.grass.lai.lai_min": 9}, **asked)
+    grass = "land_cover.grass.lai.lai_min"
+    lai = f"{SITE}.land_cover.grass.lai"
+    assert _told(report) == [(grass, (f"{lai}.lai_min", f"{lai}.lai_max"))]
+
+
+def test_each_of_several_values_has_its_own_finding():
+    report = _judge(
+        {"zdm_in": 3, "z0m_in": 2}, "each of z, zdm_in, z0m_in >= 5", "{name}: {value}"
+    )
+    assert _told(report) == [
+        ("zdm_in: 3", (f"{SITE}.zdm_in",)),
+        ("z0m_in: 2", (f"{SITE}.z0m_in",)),
+    ]
+
+
+def test_the_value_of_each_wall_in_use_is_judged():
+    walls = "vertical_layers.walls"
+    example = {
+        "net_radiation": {"spartacus": {"ldown": "air"}},
+        "storage_heat": "ehc",
+        f"{walls}[i].alb": [0.2, 0.3, 0.2, 0.9],
+    }
+    condition = f"{walls}[i].alb == {walls}[0].alb"
+    report = _judge(example, condition, "{name} is {value}.")
+    paths = tuple(f"{SITE}.{walls}[{n}].alb" for n in (1, 0))
+    # The sample has three layers in use; the fourth wall is not looked at.
+    assert _told(report) == [(f"{walls}[1].alb is 0.3.", paths)]
+
+
+def test_a_part_on_the_entries_picks_those_to_judge():
+    layers = "vertical_layers"
+    asked = {
+        "condition": f"{layers}.building_scale[i] > 0",
+        "when": f"net_radiation is spartacus and {layers}.building_frac[i] > 0",
+        "message": "{i}",
+    }
+    example = {
+        "net_radiation": {"spartacus": {"ldown": "air"}},
+        f"{layers}.building_frac": [0.4, 0.2, 0],
+        f"{layers}.building_scale": [50, 0, 0],
+    }
+    assert [message for message, _ in _told(_judge(example, **asked))] == ["1"]
+    empty = {**example, f"{layers}.building_frac": [0, 0, 0]}
+    assert _judge(example, **asked).judged == JUDGED
+    assert _judge(empty, **asked).judged == ()
+
+
+def test_a_daily_profile_is_judged_step_by_step():
+    water = "stebbs.profile_flow_hot_water"
+    asked = {
+        "condition": f"{water}[i] is between 0 and 1",
+        "message": "{name} is {value}.",
+    }
+    example = {
+        "stebbs.enabled": True,
+        water: 0.5,
+        f"{water}.working_day.3": 1.5,
+        f"{water}.holiday.144": -1,
+    }
+    paths = (f"{SITE}.{water}.working_day.3", f"{SITE}.{water}.holiday.144")
+    assert _told(_judge(example, **asked)) == [
+        (f"{water}.working_day.3 is 1.5.", paths)
+    ]
+    assert _judge({**example, "stebbs.enabled": False}, **asked).judged == ()
+    # A day of which every step fails is named as a whole.
+    ((_, paths),) = _told(_judge({**example, f"{water}.holiday": 2}, **asked))
+    assert {*paths} == {f"{SITE}.{water}.holiday", f"{SITE}.{water}.working_day.3"}
+
+
+@pytest.mark.parametrize(
+    ("example", "is_met"),
+    [
+        ({"anthropogenic_emissions.enddls": None}, False),
+        ({"anthropogenic_emissions.startdls": None}, False),
+        ({"anthropogenic_emissions.startdls": 80}, True),
+        (
+            {
+                "anthropogenic_emissions.startdls": None,
+                "anthropogenic_emissions.enddls": None,
+            },
+            True,
+        ),
+    ],
+)
+def test_two_values_can_have_to_be_given_together(example, is_met):
+    days = ("anthropogenic_emissions.startdls", "anthropogenic_emissions.enddls")
+    report = _judge(example, f"{days[0]} and {days[1]} are given together")
+    expected = [] if is_met else [("Check it.", tuple(f"{SITE}.{day}" for day in days))]
+    assert _told(report) == expected
+    assert report.judged == JUDGED
+
+
+def test_two_values_that_the_run_does_not_read_need_not_be_given_together():
+    example = {"water_use": "observed", "irrigation.ie_end": None}
+    asked = "irrigation.ie_start and irrigation.ie_end are given together"
+    assert _judge(example, asked).judged == ()
+
+
+def test_a_rule_can_name_an_option_of_the_stebbs_block():
+    asked = {"condition": "z < 1", "when": "stebbs.setpoint is scheduled"}
+    on = {"stebbs.enabled": True}
+    assert _judge(on | {"stebbs.setpoint": "scheduled"}, **asked).judged == JUDGED
+    assert _judge(on | {"stebbs.setpoint": "constant"}, **asked).judged == ()
+
+
+def test_a_default_is_not_given():
+    envelope = "building_archetype.envelope"
+    asked = {"condition": "z < 1", "when": f"{envelope} is given"}
+    assert _judge({}, **asked).judged == ()
+    assert _judge({envelope: {}}, **asked).judged == ()
+    wall = {f"{envelope}.wall[i].thickness": [0.1]}
+    assert _judge(wall, **asked).judged == JUDGED
+    assert _told(_judge({}, f"{envelope} is not given")) == []
+    assert len(_told(_judge(wall, f"{envelope} is not given"))) == 1
+
+
+def test_a_yardstick_is_compared_where_the_run_does_not_use_it():
+    # Without STEBBS the run does not use the height of the archetype.
+    height = "building_archetype.archetype_height"
+    asked = {"condition": f"land_cover.bldgs.bldgh <= {height}"}
+    assert _judge({height: 10}, **asked).judged == ()
+    asked["yardstick"] = [height]
+    assert len(_told(_judge({height: 10}, **asked))) == 1
+    assert len(_told(_judge({height: -10}, **asked))) == 1
+    for left_out in (None, "high"):
+        report = _judge({height: left_out}, **asked)
+        assert (report.judged, report.not_checked, report.findings) == ((), (), ())
+
+
+def test_a_default_is_a_yardstick_where_the_run_uses_it():
+    layers = "vertical_layers.nlayer"
+    asked = {"condition": f"{layers} >= 5", "yardstick": [layers]}
+    for method, findings in (("spartacus", 1), ("narp", 0)):
+        example = {"net_radiation": {method: {"ldown": "air"}}, layers: ...}
+        assert len([f for f in _judge(example, **asked).findings if f.rule]) == findings
+
+
+def test_a_list_is_no_yardstick_for_one_number():
+    layers = "vertical_layers.nlayer"
+    asked = {"condition": f"{layers} >= 5", "yardstick": [layers]}
+    assert _judge({layers: [1]}, **asked).judged == ()
+
+
+def test_a_yardstick_outside_its_limits_is_compared_in_any_run():
+    # The run needs the number and cannot use it; the rule can.
+    report = _judge({"z0m_in": 0}, "z0m_in >= 0.01", yardstick=["z0m_in"])
+    assert _told(report) == [("Check it.", (f"{SITE}.z0m_in",))]
+    assert _judge({"z0m_in": 0}, "z0m_in >= 0.01").judged == ()
+
+
+def test_a_method_with_settings_goes_by_its_family():
+    asked = {"condition": "z < 1", "when": "emissions is one of simple, stebbs"}
+    assert _judge({"emissions": {"heat": "L11"}}, **asked).judged == JUDGED
+    assert _judge({"emissions": "observed"}, **asked).judged == ()
+
+
+def test_a_setting_of_the_file_can_be_judged():
+    control = "model.control"
+    asked = {"condition": f"{control}.tstep <= 300", "message": "{value}"}
+    report = _judge({f"{control}.tstep": 600}, **asked)
+    assert _told(report) == [("600", ("model.control.tstep",))]
+    period = {
+        f"{control}.start_time": "2012-01-02",
+        f"{control}.end_time": "2012-01-01",
+    }
+    order = f"{control}.start_time < {control}.end_time"
+    ((message, paths),) = _told(_judge(period, order, "{name} is {value}."))
+    assert message == "model.control.start_time is 2012-01-02 00:00:00."
+    assert paths == tuple(period)
+    clock = f"{control}.output.timestamp_reference"
+    asked = {"condition": "z < 1", "when": f"{clock} is daylight"}
+    assert _judge({}, **asked).judged == ()
+    assert _judge({clock: "daylight"}, **asked).judged == JUDGED
+
+
+def test_a_switch_is_true_or_false():
+    asked = {"condition": "stebbs.enabled is true", "message": "{stebbs.enabled}"}
+    assert _told(_judge({}, **asked)) == [("false", ("model.physics.stebbs.enabled",))]
+    assert _told(_judge({"stebbs.enabled": True}, **asked)) == []
+
+
+def test_a_value_at_the_start_of_the_run_has_its_place_beside_the_site():
+    store = "initial_states.paved.soilstore"
+    report = _judge({store: 5}, f"{store} >= 10")
+    assert _told(report) == [("Check it.", (f"sites[0].{store}",))]
+
+
+def test_an_entry_of_a_list_can_be_the_first():
+    cover = "land_cover.paved.thermal_layers"
+    example = {
+        "storage_heat": "ehc",
+        f"{cover}.rho_cp": [0, 1e6, 1e6, 1e6, 1e6],
+    }
+    report = _judge(example, f"{cover}.rho_cp[0] > 0", "{name} is {value}.")
+    assert _told(report) == [
+        (f"{cover}.rho_cp[0] is 0.", (f"{SITE}.{cover}.rho_cp[0]",))
+    ]
+
+
+def test_a_rule_on_all_sites_is_judged_once_and_names_what_differs():
+    grass = "land_cover.grass.soil_store_capacity"
+    report = check_config(
+        sample_for({
+            "soil_moisture": "observed",
+            "land_cover.surface.soil_field_capacity": 0.45,
+            "all_sites[i].soil_observation.layer_depth": [0.35, 0.35, 0.35],
+            f"all_sites[i].{grass}": [150, 150, 140],
+        })
+    )
+    (found,) = (f for f in report.findings if f.rule)
+    assert found.rule == "sites_share_one_measured_soil"
+    assert found.paths == tuple(f"sites[{n}].properties.{grass}" for n in range(3))
+    assert "2 different soils" in found.message
+
+
+def test_a_rule_on_all_sites_waits_for_a_value_of_one():
+    document = sample_for({
+        "soil_moisture": "observed",
+        "land_cover.surface.soil_field_capacity": 0.45,
+        "all_sites[i].soil_observation.layer_depth": [0.35, 0.35],
+        "all_sites[i].soil_observation.soil_not_rocks": [1, 2],
+    })
+    held_back = {held.rule: held.needs for held in check_config(document).not_checked}
+    assert held_back["sites_share_one_measured_soil"] == (
+        "sites[1].properties.soil_observation.soil_not_rocks",
     )

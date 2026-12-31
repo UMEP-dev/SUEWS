@@ -15,6 +15,7 @@ from typing import Any, ClassVar, Optional, Literal, List, Union
 import pandas as pd
 import warnings
 from .read_when import (
+    EHC_SURFACE_COUPLING,
     EVAPORATION,
     FRONTAL_AREA_INDEX,
     NET_RADIATION,
@@ -99,7 +100,7 @@ def _land_cover_thermal_strict_fields(surface_type: str) -> frozenset[str]:
 
 
 from .type import SurfaceType
-from .value_use import Each, ValueUse
+from .value_use import Each, ValueUse, counts_of
 
 from .hydro import (
     WATER_DISTRIBUTION_REQUIRED,
@@ -400,6 +401,22 @@ class ThermalLayers(DataModelBase):
     """
 
     model_config = ConfigDict(populate_by_name=True, title="Material Layers")
+    # The lowest value of the layers that the run reads, such as ``lowest.dz``.
+    value_uses: ClassVar[tuple[ValueUse, ...]] = tuple(
+        ValueUse(
+            f"@lowest.{name}",
+            {
+                "values": f".{name}",
+                "columns": Each(".{each}", ("dz", "rho_cp")),
+                "method": STORAGE_HEAT,
+                "coupling": Each("model.physics.{each}", ("ehc_surface_coupling",)),
+            },
+            by="material_kernels:lowest_layer_value",
+            at="src/suews/src/suews_phys_ehc.f95:column_absent",
+            unit=unit,
+        )
+        for name, unit in (("dz", "m"), ("k", "W m-1 K-1"), ("rho_cp", "J m-3 K-1"))
+    )
     dz: Optional[FlexibleRefValue(List[Optional[float]])] = Field(
         default=None,
         description=(
@@ -2041,6 +2058,22 @@ class WaterProperties(NonVegetatedSurfaceProperties):
 
     model_config = ConfigDict(title="Water Surfaces")
     _surface_type: Literal[SurfaceType.WATER] = SurfaceType.WATER
+    # Water without heat capacity has a solver of its own here, whose time step is then
+    # zero, so that the run never ends.
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (
+        ValueUse(
+            "@highest_heat_capacity",
+            {"capacity": ".thermal_layers.rho_cp", "thickness": ".thermal_layers.dz"},
+            by="material_kernels:highest_heat_capacity",
+            when=read_when([
+                is_in(STORAGE_HEAT, "ehc"),
+                is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION),
+                is_in(EHC_SURFACE_COUPLING, "explicit"),
+            ]),
+            at="src/suews/src/suews_phys_ehc.f95:heatcond1d_CN",
+            unit="J m-3 K-1",
+        ),
+    )
     state_limit: Optional[FlexibleRefValue(float)] = Field(
         default=None,
         description=(
@@ -2181,6 +2214,8 @@ class VerticalLayers(DataModelBase):
             "read_when": read_when(is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION))
         },
     )
+
+    value_uses: ClassVar[tuple[ValueUse, ...]] = counts_of("roofs", "walls")
 
     _VL_INT_FIELDS: ClassVar[tuple[str, ...]] = ("nlayer", "ndepth")
     _VL_GEOMETRY_LIST_FIELDS: ClassVar[tuple[str, ...]] = (

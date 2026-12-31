@@ -20,6 +20,7 @@ from typing import (
     Generic,
     TypeVar,
     Any,
+    ClassVar,
 )
 from pydantic import (
     ConfigDict,
@@ -86,6 +87,8 @@ from .surface import (
     BuildingLayer,
     VerticalLayers,
 )
+from .read_when import NET_RADIATION, SOIL_MOISTURE, is_in, read_when
+from .value_use import Each, ValueUse
 from . import exit_gate, shared_build
 from .type import (
     DataModelBase,
@@ -778,6 +781,60 @@ class SUEWSConfig(DataModelBase):
         title="SUEWS Configuration",
         extra="allow",
         validate_assignment=True,
+    )
+
+    # What belongs to all sites of the file together. A rule names it ``all_sites.NAME``.
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (
+        ValueUse(
+            "@same_gridiv",
+            {"values": "sites.*.gridiv"},
+            by="file_kernels:most_alike",
+            at="src/supy/data_model/validation/readiness.py:_check_unique_grid_ids",
+        ),
+        ValueUse(
+            "@provisional_groups",
+            {
+                "names": "model.control.output.groups",
+                "is_allowed": "model.control.output.include_provisional",
+            },
+            by="file_kernels:provisional_groups",
+            at="src/supy/data_model/output/contract.py:PROVISIONAL_OUTPUT_GROUPS",
+        ),
+        # The sample file has no measured longwave radiation in it.
+        ValueUse(
+            "@sample_forcing_files",
+            {"files": "model.control.forcing.file"},
+            by="file_kernels:sample_forcing_files",
+            when=read_when(is_in(NET_RADIATION, "ldown_observed")),
+        ),
+        ValueUse(
+            "@different_soils",
+            {
+                **{
+                    argument: f"sites.*.properties.soil_observation.{name}"
+                    for argument, name in (
+                        ("top", "layer_top"),
+                        ("depth", "layer_depth"),
+                        ("not_rocks", "soil_not_rocks"),
+                        ("bulk_density", "bulk_density"),
+                    )
+                },
+                **{
+                    argument: Each(
+                        f"sites.*.properties.land_cover.{{each}}.{name}",
+                        NON_WATER_SURFACES,
+                    )
+                    for argument, name in (
+                        ("fraction", "sfr"),
+                        ("store_capacity", "soil_store_capacity"),
+                        ("field_capacity", "soil_field_capacity"),
+                        ("soil_depth", "soil_depth"),
+                    )
+                },
+            },
+            by="file_kernels:different_soils",
+            when=read_when(is_in(SOIL_MOISTURE, "observed")),
+        ),
     )
 
     # How this configuration was admitted: "validated" (default), or the named

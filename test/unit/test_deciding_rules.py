@@ -44,6 +44,7 @@ from supy.data_model.validation.rule_check import (
     Judged,
     NotChecked,
     Report,
+    _report,  # ruff: ignore[import-private-name]
     check_config,
 )
 
@@ -171,6 +172,21 @@ def test_a_rule_replaces_what_the_function_says():
     (found,) = _said(LAYERS, "spartacus_geometry")
     assert found[0] == "ERROR"
     assert found[1].startswith("Layer 1, counted from 0 at the ground, has no")
+
+
+def test_a_check_judges_the_rules_once_for_each_form_of_the_file(graph, monkeypatch):
+    asked, judged = [], []
+
+    def count(calls, call):
+        return lambda *args, **options: calls.append(1) or call(*args, **options)
+
+    monkeypatch.setattr(f"{RULE_CHECK}._reports", {})
+    monkeypatch.setattr(f"{RULE_CHECK}.check_config", count(asked, check_config))
+    monkeypatch.setattr(f"{RULE_CHECK}._report", count(judged, _report))
+    engine.ValidationEngine().validate(sample_with({}))
+    # The file as written, and the model at the steps at which loading fills it in.
+    assert len(asked) > 20
+    assert len(judged) <= 6
 
 
 def test_a_rule_can_be_milder_than_the_function(monkeypatch):

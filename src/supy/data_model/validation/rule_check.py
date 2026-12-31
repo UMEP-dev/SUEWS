@@ -34,6 +34,7 @@ from ..core.physics_written import (
 )
 from ..core.rule import Given, in_list
 from ..core.value_use import SAVED
+from .content_key import content_key
 from .normalise import normalise_config
 from .read_conditions import (
     compile_activation_graph,
@@ -64,6 +65,8 @@ _LIMITS = {"ge": "at least", "gt": "above", "le": "at most", "lt": "below"}
 _PLACES = 4
 #: How much of a wrong value the text shows.
 _WIDTH = 60
+#: How many reports are kept. One check looks at a configuration in about six forms.
+_KEPT = 8
 
 
 # --- what the user gets --------------------------------------------------
@@ -475,9 +478,35 @@ def check_config(
     -------
     Report
         The outcome, all findings, and the rules that could not be judged.
+
+    Notes
+    -----
+    A check of a configuration asks for the report many times. As long as nothing in
+    the configuration has changed, the last one is given again.
     """
     rules = compile_rules() if rules is None else rules
-    values = RunValues(normalise_config(document).data, saved, strict=True)
+    config = normalise_config(document).data
+    key = content_key(config, saved)
+    if key is None:
+        return _report(config, rules, saved)
+    judged_by, report = _reports.pop(key, (None, None))
+    if judged_by is not rules:
+        report = _report(config, rules, saved)
+    _reports[key] = rules, report  # The last one in goes last.
+    for old in list(_reports)[:-_KEPT]:
+        _reports.pop(old, None)
+    return report
+
+
+#: The last reports, by the content they are on, with the rules that were judged.
+_reports: dict[bytes, tuple[tuple[BoundRule, ...], Report]] = {}
+
+
+def _report(
+    config: Any, rules: tuple[BoundRule, ...], saved: SavedStates | None
+) -> Report:
+    """Judge *rules* on a configuration in its present form."""
+    values = RunValues(config, saved, strict=True)
     faults = _faults(values)
     sites = _sites(values)
     results = [

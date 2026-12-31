@@ -3,24 +3,30 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from types import MappingProxyType
 from typing import Any
 
-from edited_sample import sample_for, sample_with
+from edited_sample import edit, sample_for, sample_with
 import numpy as np
 import pytest
 
+from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.core.rule import Rule
+from supy.data_model.validation.content_key import content_key
 from supy.data_model.validation.rule_binding import bind_rules, compile_rules
 from supy.data_model.validation.rule_check import (
+    _KEPT,  # ruff: ignore[import-private-name]
     Finding,
     Judged,
     NotChecked,
     Report,
+    _report,  # ruff: ignore[import-private-name]
     check_config,
 )
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
 
+RULE_CHECK = "supy.data_model.validation.rule_check"
 SITE = "sites[0].properties"
 COVER = f"{SITE}.land_cover"
 Z = f"{SITE}.z"
@@ -923,3 +929,83 @@ def test_a_rule_on_all_sites_waits_for_a_value_of_one():
     assert held_back["sites_share_one_measured_soil"] == (
         "sites[1].properties.soil_observation.soil_not_rocks",
     )
+
+
+# --- the same content is judged once (gh#3582) ----------------------------------
+
+
+@pytest.fixture
+def judged(monkeypatch) -> list[Any]:
+    """Return a list that gets each configuration that is judged, not looked up."""
+    done = []
+    monkeypatch.setattr(f"{RULE_CHECK}._reports", {})
+    monkeypatch.setattr(
+        f"{RULE_CHECK}._report", lambda *args: done.append(args[0]) or _report(*args)
+    )
+    return done
+
+
+def test_the_same_document_is_judged_once(judged):
+    report = check_config(sample_with({Z: 25.0}))
+    assert check_config(sample_with({Z: 25.0})) is report
+    assert len(judged) == 1
+
+
+def test_a_document_that_was_changed_is_judged_anew(judged):
+    document = sample_with({f"{SITE}.z0m_in": 1})
+    assert check_config(document).outcome == "no problem found"
+    # Equal in Python, but no number for the check.
+    edit(document, {f"{SITE}.z0m_in": True})
+    assert check_config(document).outcome == STOPS
+    edit(document, {f"{SITE}.z0m_in": ...})
+    assert check_config(document).outcome == STOPS
+    assert len(judged) == 3
+
+
+def test_a_model_that_was_changed_in_place_is_judged_anew(judged):
+    model = SUEWSConfig(**sample_with({}))
+    first = check_config(model)
+    assert check_config(model) is first
+    model.sites[0].properties.z.value = 25.0
+    assert check_config(model).outcome == "runs with doubts"
+    key = content_key(model)
+    model.model.physics.model_fields_set.remove("roughness_length_momentum")
+    # The value is the same, but nobody has given it.
+    assert content_key(model) != key
+    assert len(judged) == 2
+
+
+def test_other_rules_or_another_saved_state_are_judged_anew(judged):
+    document = sample_with({Z: 25.0})
+    assert check_config(document).findings
+    assert not check_config(document, rules=()).findings
+    assert check_config(document).findings
+    check_config(document, saved={1: {}})
+    assert len(judged) == 4
+
+
+def test_only_the_last_reports_are_kept(judged):
+    heights = range(40, 41 + _KEPT)
+    for height in (*heights, *heights[1:]):
+        check_config(sample_with({Z: float(height)}))
+    assert len(judged) == len(heights)
+    check_config(sample_with({Z: float(heights[0])}))
+    assert len(judged) == len(heights) + 1
+
+
+def test_what_cannot_be_told_apart_has_no_key(judged):
+    class Hides:
+        __slots__ = ()
+
+    assert content_key({"z": Hides()}) is None
+    document = sample_with({"description": Hides()})
+    assert check_config(document) == check_config(document)
+    assert len(judged) == 2
+
+
+def test_the_key_is_that_of_the_content():
+    frozen = [MappingProxyType({"a": [1, number]}) for number in (2.0, 2.0, 3.0)]
+    first, same, other = map(content_key, frozen)
+    assert first == same != other
+    different = [1, 1.0, True, "1", None, [1], (1,), float("nan"), np.float64(1)]
+    assert len({content_key(value) for value in different}) == len(different)

@@ -116,6 +116,7 @@ from .read_when import (
     read_when,
     surface_present,
 )
+from .land_surface_uses import land_surface_uses
 from .value_use import Each, ValueUse
 from ..._env import logger_supy
 from ...constants import C2K
@@ -2061,6 +2062,7 @@ class LandCover(DataModelBase):
             at="src/suews/src/suews_phys_resist.f95:SUEWS_cal_RoughnessParameters",
             unit="1",
         ),
+        *land_surface_uses(),
     )
 
     # Inputs a surface class carries but the model never reads for that

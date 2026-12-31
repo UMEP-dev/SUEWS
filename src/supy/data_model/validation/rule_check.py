@@ -33,6 +33,7 @@ from ..core.physics_written import (
     readable_forms,
 )
 from ..core.rule import Given, in_list
+from ..core.value_use import SAVED
 from .normalise import normalise_config
 from .read_conditions import (
     compile_activation_graph,
@@ -52,6 +53,7 @@ from .value_uses import (
 
 if TYPE_CHECKING:
     from .rule_binding import BoundRule
+    from .saved_state import SavedStates
     from .value_uses import Outcome
 
 __all__ = ["Finding", "Judged", "NotChecked", "Report", "check_config"]
@@ -164,9 +166,13 @@ def _in_file(path: str) -> str:
 
 
 def _fields_behind(values: RunValues, address: str) -> tuple[str, ...]:
-    """Return the places of the values that the one at *address* is made from."""
-    if "@" not in address:
-        return (_in_file(address),)
+    """Return the places of the values that the one at *address* is made from.
+
+    A value of a saved state has the place of the one that it stands in for.
+    """
+    path, _, result = address.partition("@")
+    if result in {"", SAVED}:
+        return (_in_file(path),)
     behind = (_fields_behind(values, a) for a in values.outcome(address).read)
     return tuple(dict.fromkeys(path for paths in behind for path in paths))
 
@@ -448,7 +454,10 @@ def _failure(
 
 
 def check_config(
-    document: Mapping[str, Any], *, rules: tuple[BoundRule, ...] | None = None
+    document: Mapping[str, Any],
+    *,
+    rules: tuple[BoundRule, ...] | None = None,
+    saved: SavedStates | None = None,
 ) -> Report:
     """Judge the rules on a configuration.
 
@@ -458,6 +467,9 @@ def check_config(
         The content of a configuration file at the present schema version.
     rules : tuple of BoundRule, optional
         The rules to judge, by default those of ``supy.data_model.rules``.
+    saved : mapping, optional
+        The values that a run goes on from, by ``gridiv`` and surface
+        (``saved_state.read_saved_states``).
 
     Returns
     -------
@@ -465,7 +477,7 @@ def check_config(
         The outcome, all findings, and the rules that could not be judged.
     """
     rules = compile_rules() if rules is None else rules
-    values = RunValues(normalise_config(document).data, strict=True)
+    values = RunValues(normalise_config(document).data, saved, strict=True)
     faults = _faults(values)
     sites = _sites(values)
     results = [

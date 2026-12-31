@@ -12,6 +12,7 @@ import pytest
 
 from supy.data_model.core.physics_written import option_name
 from supy.data_model.core.rule import Rule, RuleError
+from supy.data_model.core.rule_file import rules_in
 from supy.data_model.output.contract import PROVISIONAL_OUTPUT_GROUPS
 from supy.data_model.validation.rule_binding import (
     bind_rules,
@@ -29,6 +30,9 @@ IN_THE_YEAR = (
 )
 SITE = "sites.*.properties"
 SOURCE = Path(__file__).parents[2] / "src" / "supy"
+
+#: Rule files whose rules have a test file of their own, which says what they name.
+NAMED_ELSEWHERE = ("soil", "surface_albedo", "surface_water", "vegetation")
 
 
 def _lowest(owner: str) -> tuple[str, str]:
@@ -65,6 +69,16 @@ def test_the_message_on_output_groups_lists_all_that_can_change():
 
 
 def test_the_rules_of_the_package_name_what_the_graph_has():
+    elsewhere = {
+        rule.name
+        for file in NAMED_ELSEWHERE
+        for rule in rules_in(
+            (SOURCE / "data_model" / "rules" / f"{file}.yml").read_text(
+                encoding="utf-8"
+            ),
+            file,
+        )
+    }
     named = {
         bound.rule.name: (
             bound.rule.condition,
@@ -73,6 +87,7 @@ def test_the_rules_of_the_package_name_what_the_graph_has():
             *([bound.rule.when, *bound.applies.values()] if bound.applies else []),
         )
         for bound in compile_rules()
+        if bound.rule.name not in elsewhere
     }
     z = f"{SITE}.z"
     assert named == {

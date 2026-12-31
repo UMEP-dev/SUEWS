@@ -25,6 +25,8 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from ..core.field_errors import RuleFinding
 from .problem_codes import ABSENT_FIELD_CODES
 from .read_conditions import absent_field_code
+from .required_fields import LAND_COVER_SURFACES
+from .saved_state import saved_field
 
 if TYPE_CHECKING:
     from ..core.config import SUEWSConfig
@@ -71,6 +73,33 @@ _IN_CANOPY = Beside(
     "forcing_height",
     r"must (be greater than|exceed)",
     "forcing.height_below_canopy",
+)
+
+_SOIL = "soil_observation_consistency"
+_DEFECT = "soil_observation.inconsistent"
+_OUT_OF_RANGE = "value.out_of_range"
+_WATER_SHARES = Beside(
+    "water_distribution_routing",
+    "Water distribution sum must be",
+    "land_cover.water_routing",
+)
+_START_ALBEDO = Beside(
+    "vegetation_albedo_range",
+    r"^(?!Relaxed).*alb_id \(.*\) must be in range \[alb_min, alb_max\]",
+    _OUT_OF_RANGE,
+)
+_OLD_START_ALBEDO = Beside(
+    "vegetation_albedo_range",
+    "^Relaxed initial-state bound",
+    "initial_state.albedo_relaxed_bound",
+)
+_LOWEST_LEAF_AREA = Beside(
+    "vegetation_lai_min_positive",
+    r"\.lai\.lai_min \(\S+\) must be at least",
+    _OUT_OF_RANGE,
+)
+_START_LEAF_AREA = Beside(
+    "vegetation_lai_min_positive", r"\.lai_id \(\S+\) must be at least", _OUT_OF_RANGE
 )
 
 _ABOVE_ZERO = Beside(
@@ -340,6 +369,121 @@ STANDS_BESIDE: Mapping[str, Beside] = {
         r"keeps output timestamps on",
         "output.stream_chunk",
     ),
+    "soil_store_has_depth": Beside(
+        "soil_depth_capacity", "", "land_cover.soil_depth_zero"
+    ),
+    "soil_store_capacity_not_negative": Beside(
+        "land_cover", r"has soil_store_capacity=\S+ mm; the smallest", _OUT_OF_RANGE
+    ),
+    "soil_water_within_small_store": Beside(
+        "land_cover",
+        r"has initial soilstore\w* [^n]\S* mm.* outside \[0, ",
+        _OUT_OF_RANGE,
+    ),
+    "soil_water_that_stays_within_store": Beside(
+        "land_cover",
+        r"has initial soilstore\w* .* above soil_store_capacity=",
+        _OUT_OF_RANGE,
+    ),
+    "soil_does_not_start_dry": Beside(
+        "land_cover", "so its soil starts dry", "initial_state.soil_dry_start"
+    ),
+    "measured_soil_layer_starts_at_top": Beside(_SOIL, "with layer_top zero", _DEFECT),
+    "measured_soil_is_there": Beside(_SOIL, "positive non-water area", _DEFECT),
+    "measured_soil_has_depth": Beside(
+        _SOIL, "requires finite positive soil_depth", _DEFECT
+    ),
+    "measured_soil_has_store": Beside(
+        _SOIL, "requires finite positive soil_store_capacity", _DEFECT
+    ),
+    "measured_soil_layer_as_deep_as_soil": Beside(
+        _SOIL, r"layer_depth \S+ m must match the soil_depth", _DEFECT
+    ),
+    "measured_soil_holds_its_store": Beside(
+        _SOIL, r"requires land_cover\.<surface>\.soil_field_capacity", _DEFECT
+    ),
+    "drainage_equation_chosen": Beside(
+        "drainage_equation", "", "land_cover.no_drainage_equation"
+    ),
+    "water_shares_add_up": _WATER_SHARES,
+    "water_shares_of_absent_surface": _WATER_SHARES,
+    "water_goes_where_it_can": Beside(
+        "water_distribution_routing",
+        "Disallowed water distribution field",
+        "land_cover.water_routing",
+    ),
+    "wet_threshold_not_negative": Beside(
+        "numbers_not_negative", r"\.wet_threshold cannot be", _OUT_OF_RANGE
+    ),
+    "soil_numbers_not_negative": Beside(
+        "numbers_not_negative",
+        r"\.(soil_depth|saturated_hydraulic_conductivity) cannot be",
+        _OUT_OF_RANGE,
+    ),
+    "drainage_numbers_not_negative": Beside(
+        "numbers_not_negative", r"\.drain_coef_[12] cannot be", _OUT_OF_RANGE
+    ),
+    "water_state_limit_not_negative": Beside(
+        "numbers_not_negative",
+        r"land_cover\.water\.state_limit cannot be",
+        _OUT_OF_RANGE,
+    ),
+    "conductance_not_negative": Beside(
+        "numbers_not_negative", r": conductance\.\w+ cannot be", _OUT_OF_RANGE
+    ),
+    "plant_numbers_not_negative": Beside(
+        "numbers_not_negative", r"\.max_conductance cannot be", _OUT_OF_RANGE
+    ),
+    "plant_co2_numbers_not_negative": Beside(
+        "numbers_not_negative",
+        r"\.((alpha|beta|theta)_bio_co2|resp_a) cannot be",
+        _OUT_OF_RANGE,
+    ),
+    "albedo_limits_in_order": Beside(
+        "vegetation_albedo_range", "alb_min .* must be less than", "value.wrong_order"
+    ),
+    "start_albedo_not_below_lowest": _START_ALBEDO,
+    "start_albedo_not_above_highest": _START_ALBEDO,
+    "old_start_albedo_not_below_lowest": _OLD_START_ALBEDO,
+    "old_start_albedo_not_above_highest": _OLD_START_ALBEDO,
+    "ground_reflects_no_more_than_it_gets": Beside(
+        "spartacus_direct_albedo", r"ground_albedo_dir_mult_fact \(", _OUT_OF_RANGE
+    ),
+    "porosity_limits_in_order": Beside(
+        "deciduous_porosity_range", "must be less than pormax_dec", "value.wrong_order"
+    ),
+    "evergreen_tree_height_above_zero": Beside(
+        "morphology", r"but evetr\.height_evergreen_tree = ", _OUT_OF_RANGE
+    ),
+    "deciduous_tree_height_above_zero": Beside(
+        "morphology", r"but dectr\.height_deciduous_tree = ", _OUT_OF_RANGE
+    ),
+    "evergreen_tree_frontal_area_above_zero": Beside(
+        "morphology", r"but evetr\.fai_evergreen_tree = ", _OUT_OF_RANGE
+    ),
+    "deciduous_tree_frontal_area_above_zero": Beside(
+        "morphology", r"but dectr\.fai_deciduous_tree = ", _OUT_OF_RANGE
+    ),
+    "evergreen_tree_frontal_area_usual": Beside(
+        "macdonald_tree_frontal_area",
+        r"fai_evergreen_tree \(",
+        "land_cover.frontal_area",
+    ),
+    "deciduous_tree_frontal_area_usual": Beside(
+        "macdonald_tree_frontal_area",
+        r"fai_deciduous_tree \(",
+        "land_cover.frontal_area",
+    ),
+    "leaf_area_above_zero": Beside(
+        "vegetation_lai_max_positive", r"\.lai\.lai_max", _OUT_OF_RANGE
+    ),
+    "leaf_area_limits_in_order": Beside(
+        "land_cover_parameters_present", r": lai_min \(", "value.wrong_order"
+    ),
+    "lowest_leaf_area_for_growth": _LOWEST_LEAF_AREA,
+    "lowest_leaf_area_for_fall": _LOWEST_LEAF_AREA,
+    "start_leaf_area_for_growth": _START_LEAF_AREA,
+    "start_leaf_area_for_fall": _START_LEAF_AREA,
 }
 
 
@@ -397,6 +541,16 @@ def _is_among(place: str, told: Iterable[str]) -> bool:
         for path in told
         for outer, inner in ((place, path), (path, place))
     )
+
+
+def _surfaces(place: str) -> set[str]:
+    """Return the surface that a place belongs to, none for a place of no surface."""
+    return set(re.split(r"[.\[]", place)) & set(LAND_COVER_SURFACES)
+
+
+def _lies_in(path: str, around: str) -> bool:
+    """Return whether *path* goes through *around*, which may leave out its start."""
+    return bool(re.search(rf"(?<![^.]){re.escape(around)}(?![^.\[])", path))
 
 
 class Told(NamedTuple):
@@ -484,7 +638,7 @@ class DecidingRules:
         # A model stands for itself: its document holds what some functions read only.
         is_file = context.model is None
         judged = _from_start(context) if is_file else context.model
-        self._report = check_config(judged)
+        self._report = check_config(judged, saved=context.saved_states)
         self._beside = {
             name: subject
             for name, subject in STANDS_BESIDE.items()
@@ -587,7 +741,9 @@ class DecidingRules:
         """Yield what counts on single values, after all functions gave *results*.
 
         A value that one of them already stops the configuration for is left to it. So
-        is a file without a site, which loading the model always stops for.
+        is a file without a site, which loading the model always stops for. The values
+        of a saved state are left to the functions altogether, as the file does not
+        hold them.
         """
         told = [
             Told(result.path or result.parameter, result.message, result.code)
@@ -595,8 +751,11 @@ class DecidingRules:
             if result.status == "ERROR" or _corrects(result)
         ]
         for finding in self._report.findings:
+            if finding.rule is not None or not finding.paths:
+                continue
             place, code = finding.paths[0], _code_of(finding)
-            if finding.rule or place == "sites":
+            is_saved = self._context.saved_states is not None and saved_field(place)
+            if place == "sites" or is_saved:
                 continue
             if not is_told(place, code, told):
                 index = site_of(place)
@@ -617,6 +776,24 @@ class DecidingRules:
         if old:
             # With this mark the report makes one of a length that it is told twice.
             made._layer_check = old[0]._layer_check
+        # A function that names one fault for each surface may leave this one out.
+        surfaces = set().union(*map(_surfaces, finding.paths))
+        old = [
+            result
+            for result in old
+            if not (found := _surfaces(result.path or result.parameter or ""))
+            or not surfaces
+            or found & surfaces
+        ]
+        if len({(result.path, result.parameter, result.code) for result in old}) > 1:
+            # Of several, the one around a place of the finding, which a function can
+            # name without the site: ``paved.waterdist``.
+            old = [
+                result
+                for result in old
+                if (around := result.path or result.parameter)
+                and any(_lies_in(path, around) for path in finding.paths)
+            ]
         if len({(result.path, result.parameter, result.code) for result in old}) == 1:
             made.code = old[0].code
             # Of the steps of a profile a function can name another one first.
@@ -652,13 +829,15 @@ def _place(paths: tuple[str, ...]) -> str:
     """Return the place of a finding on the values at *paths*.
 
     That is the first, or the list around it where the finding is on several of its
-    entries: what they amount to is not about the first alone.
+    entries: what they amount to is not about the first alone. The shares of water that
+    leave a surface count as such a list.
     """
     first, *others = paths
-    for entry in re.finditer(r"(?<!^sites)\[\d+\]", first):
+    for entry in re.finditer(r"(?<!^sites)\[\d+\]|(?<=\.waterdist)\.\w+", first):
         around = first[: entry.start()]
         if any(
-            path.startswith(f"{around}[") and not path.startswith(first[: entry.end()])
+            path.startswith(around + entry[0][0])
+            and not path.startswith(first[: entry.end()])
             for path in others
         ):
             return around

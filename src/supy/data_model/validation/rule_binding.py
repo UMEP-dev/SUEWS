@@ -44,7 +44,12 @@ __all__ = [
 OWNER = "sites.*.properties"
 _PHYSICS = "model.physics"
 #: What stands in front of a name that does not count from there, and where that is.
-_BESIDE = {"initial_states": "sites.*", "gridiv": "sites.*", "model": ""}
+_BESIDE = {
+    "initial_states": "sites.*",
+    "gridiv": "sites.*",
+    "model": "",
+    "strict_initial_state_bounds": "",
+}
 #: Stands in front of what is worked out from all sites together (``value_uses`` of the
 #: configuration), and in an example, as ``all_sites[i]``, of a value of each site.
 _ALL_SITES = "all_sites"

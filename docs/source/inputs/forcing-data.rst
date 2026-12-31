@@ -394,13 +394,25 @@ variable:
 * Records that **agree** are deduplicated silently, so a boundary hour
   present in two adjacent yearly files is harmless.
 * A value that is **missing** in one file (``NaN`` or the ``-999``
-  sentinel) and observed in another is taken from the observation. This
-  also covers optional and per-land-cover extension columns that appear
-  in only one of the files.
+  sentinel) and observed in another is taken from the observation, unless
+  the files are interpolated separately (see below). This also covers
+  optional and per-land-cover extension columns that appear in only one of
+  the files.
 * Records that **disagree** on a non-missing value are rejected with a
   ``ForcingConflictError`` that lists the files, timestamps and
   variables involved. The default never resolves a conflict by file
   order.
+
+When the model timestep is finer than the data, the files of a list or a
+directory are joined before interpolation only if they share one regular
+interval and together supply every timestamp of every required or partly
+supplied column. Otherwise each file is interpolated on its own before the
+merge. Values near a file boundary, and in and around a gap in one of the
+files, can then differ from the same data in a single file. An hour present in
+two files can be reported as a conflict, even where one file has only a gap that
+the other fills. Do not use ``on_conflict`` for such a gap: it can keep the
+values filled in across the gap instead of the observations. Fill the gap in the
+file first, or combine the files into one.
 
 To resolve genuine conflicts by precedence, opt in explicitly from
 Python. ``on_conflict="first"`` keeps the earlier file in the list and

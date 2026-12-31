@@ -313,10 +313,11 @@ When you run ``suews validate config.yml`` (without ``--dry-run``), it writes
 beside the input file:
 
 - ``updated_config.yml`` - the configuration that was checked, with any changes
-  made by ``--science-fixes apply`` or ``--accept``. A required option that is
-  missing from the ``physics`` block is added with the value ``null`` for you to
-  fill in. The file is also written when blocking errors remain, so it does not
-  show that the configuration is valid
+  made by ``--science-fixes apply`` or ``--accept``. A required option missing
+  from ``model.physics`` is added with the value ``null`` for you to fill in,
+  unless the report suggests correcting a misspelling (see `Missing physics
+  options`_). The file is also written when blocking errors remain, so it does
+  not show that the configuration is valid
 - ``report_config.txt`` - the consolidated validation report
 - ``report_config.json`` - the same findings in machine-readable form, with the
   keys ``overall_status``, ``verdict``, ``findings`` and ``rule_evaluations``.
@@ -350,6 +351,26 @@ Some failures leave files out:
   refused as a whole.
 - When an output file cannot be written, earlier output files are kept and the
   verdict is ``incomplete``.
+
+Missing physics options
+~~~~~~~~~~~~~~~~~~~~~~~
+
+What to change in ``updated_config.yml`` depends on why the option is missing:
+
+- **It was left out.** Replace ``null`` with one of the option's names. A nested
+  choice replaces the whole ``value: null`` line, for example with
+  ``narp: {ldown: air}`` under ``net_radiation``. The entry for ``snow`` is
+  called ``snow_use``.
+- **It is misspelt** and the report suggests the right name. Correct the name in
+  place. No ``null`` entry is added. If the report suggests no name, fill in the
+  new entry and delete the misspelt one.
+- **It has an old name**, such as ``netradiationmethod``. Write the old choice as
+  a current option name in the new entry, then delete the old key. If the whole
+  file was written for an older SUEWS version, run ``suews convert`` on the
+  original instead.
+- **There is no** ``null`` **entry**, for example because the option has a
+  default, or because ``physics`` is absent, is written on one line or is shared
+  through a YAML anchor. Add the option yourself, and delete any misspelt one.
 
 Understanding Reports
 ---------------------

@@ -79,10 +79,10 @@ Mark a hit that is not on the route of step 1, such as the old table loader. It 
 
 For every `demands`, `fallback`, `replaces` and `calculates`:
 
-1. Collect every condition around the statement, then around each call that leads to it, up to the start of the run. Include early `RETURN`, `CYCLE` and `EXIT`, and area fractions that multiply the result by zero.
+1. Collect every condition around the statement, then around each call that leads to it, up to the start of the run. Include early `RETURN`, `CYCLE` and `EXIT`, and the land-cover fraction (`sfr`) of the surface where it multiplies the result: a surface without area does not use its values.
 2. Say what order the statements run in during the first time step, and in each pass where the step is iterated. If a `replaces` overwrites the given value itself, or the only copy of it, before every `calculates`, the given value is not used. A local variable that is set to zero and then receives the given value is not such a case.
 3. Follow the result far enough to see that something is kept from it: a state, a flux or an output column. A result that is overwritten or never read is not a use, and neither is one that reaches only the `debug` output group; mention that one on the line `No effect`.
-4. Note where the value of another input makes the result zero or without effect, for example a factor that is zero. That does not change **Used**; it goes on the line `No effect`.
+4. Any other input whose value makes the result zero or without effect, for example an irrigated fraction of zero, does not change **Used**; it goes on the line `No effect`. **Used** is stated in options, in `sfr`, and in the other conditions of item 1.
 
 Cite `path::symbol:line` and quote the statement. If a condition cannot be settled by reading, write `open` and say what would settle it. Do not guess.
 
@@ -105,12 +105,12 @@ The limits are candidates for rules, not rules. The source shows that a value of
 
 ### 5. Compare
 
-Now open the declaration. A field that says nothing itself takes its condition from its class or from the field that holds it, so do not read the condition off the field alone: ask the compiled graph (`compile_activation_graph()` in `src/supy/data_model/validation/read_conditions.py`, with `is_read` and `is_required`), at each option where the answer could change. Then search `src/supy/data_model/` for code that fills in, copies or overwrites the value before the run (a relation such as `core/building_facet_water.py`, a validator, the export): the blind part cannot see it, and it can make a value count that the bridge and the kernel alone would ignore. Search `src/supy/data_model/rules/` as well: a rule there that judges the value in runs that do not use it is a difference, and a limit from step 4 that no rule holds is worth naming. Add one line for each of the two questions, and one for the rules:
+Now open the declaration. A field that says nothing itself takes its condition from its class or from the field that holds it, so do not read the condition off the field alone: ask the compiled graph (`compile_activation_graph()` in `src/supy/data_model/validation/read_conditions.py`, with `is_read` and `is_required`), at each option where the answer could change. Then search `src/supy/data_model/` for code that fills in, copies or overwrites the value before the run (a relation such as `core/building_facet_water.py`, a validator, the export): the blind part cannot see it, and it can make a value count that the bridge and the kernel alone would ignore. Then the validation rules, which stand in two places: `src/supy/data_model/validation/catalogue/`, Python functions that decide by default, and `src/supy/data_model/rules/`, YAML rules that are read only with `SUEWS_VALIDATOR=graph`. Search both, with the pattern of step 2, and say which place each rule comes from. A rule that judges the value in runs that do not use it is a difference, and a limit from step 4 that no rule holds is worth naming. Add one line for each of the two questions, and one for the rules:
 
 ```text
 Declared given: <condition>   agrees | too wide | too narrow | open
 Declared used: <condition>    agrees | too wide | too narrow | open
-Rules on it: none | <names>; judged where the value is not used: no | <which>; limits without a rule: none | <which>
+Rules on it: by default: none | <names>; with the graph: none | <names>; judged where the value is not used: no | <which>; limits without a rule: none | <which>
 ```
 
 Do not change the answer of step 4 to fit. If the declaration knows something that the analysis missed, keep the first answer, go back to the source and add what was found, marked as found after comparing.
@@ -124,7 +124,7 @@ The source shows when a value is needed. It does not show who should supply it, 
 ```text
 Supplied by: user | standard set | model | open  <reason and evidence>
 Default: none | <value and unit>                 <citation>
-Left out: the run stops | <value> is used; the report says: nothing | a note | a warning
+Left out: the run stops | <value> is used | not needed here; the report says: nothing | a note | a warning
 Default reasonable: yes | no | open | no default          <paper, page, table or equation>
 Declared limits: none | <limits>; fit the source and the physical range: yes | no | open
 Unit and description: agree with the use | <difference>
@@ -140,7 +140,9 @@ Finding: none | <what is wrong, in one sentence>
 
 Do not take the answer from the default: that a number is there does not make it a constant.
 
-**Left out.** Find out by trying, at a setting where the value is used (`--set PATH=VALUE` chooses it, with options as the YAML writes them, for example `--set 'model.physics.net_radiation={spartacus: {ldown: air}}'`). No kernel build is needed:
+**Left out.** Find out by trying, at a setting where the value is used (`--set PATH=VALUE` chooses it, with options as the YAML writes them, for example `--set 'model.physics.net_radiation={spartacus: {ldown: air}}' --set model.physics.storage_heat=ehc`, which only go together in the sample). No kernel build is needed, so the script ends where the configuration is handed to the bridge. Where it prints `None` there, what happens next is the missing-key branch of the bridge that step 3 found: it stops, or puts in a number of its own.
+
+The script takes the path as the YAML writes it:
 
 ```bash
 PYTHONPATH=src python .agents/skills/trace-parameter/scripts/leave_out.py 'sites[0].properties.land_cover.grass.wet_threshold'
@@ -163,13 +165,15 @@ A difference is worth more as a row that runs than as prose. The tables in `test
 
 A setting where the value has no effect only because of another input (`No effect` in step 4), but where leaving it out still stops the run, is no difference and gets no row.
 
-Add the rows, and the corrected declaration, in a scratch copy only. No kernel build is needed, only the packages that `pyproject.toml` lists as dependencies:
+Write the corrected declaration so that the stored condition is the one the code tests. A condition that differs by surface goes on that position (`read_when_fields` on the field that holds the surface, or the field of the subclass), not on the shared class. A sum lists its paths in the order the code adds them. A threshold that the code compares in single precision uses the helper `f32`.
+
+Add the rows, and the corrected declaration, in a scratch copy only. No kernel build is needed, only `pytest` and the packages that `pyproject.toml` lists as dependencies:
 
 ```bash
 PYTHONPATH=src python -m pytest test/unit/test_read_conditions.py -q -k "declarations_give or over_inclusions or refuses_fails"
 ```
 
-With the correction in place the rows that failed must pass, and every other row must still pass. Then run the test files that name the parameter or a rule that uses it (`grep -rlE NAME test/unit`, with the older names too), because a rule may judge a value only where it is declared as read. A test that fails there is reported with its cause, not repaired. Give the rows and both results in the report. A difference that no table can hold is reported in words: **Given** and **Used** differing under one condition, or a wrong `required_when`.
+With the correction in place the rows that failed must pass, and every other row must still pass. One exception: a declaration that is made narrower can fail a row of `_DECLARED_OVER_INCLUSIONS`, and that row then moves to `_SOURCE_WITNESSES`. Then run the test files that name the parameter or a rule that uses it (`grep -rlE NAME test/unit`, with the older names too), because a rule may judge a value only where it is declared as read. A test that fails there is reported with its cause, not repaired. Give the rows and both results in the report. A row shows what the declaration answers at a setting that the validator accepts; what the source does there still rests on reading, so do not call it observed or confirmed. A difference that no table can hold is reported in words: **Given** and **Used** differing under one condition, or a wrong `required_when`.
 
 ## Second reader
 

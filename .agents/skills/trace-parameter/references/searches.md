@@ -3,7 +3,7 @@
 Each entry names a place to look and the search that finds it. None says what
 the code there does: read it at your own revision and record what you find
 with `path::symbol:line`. Run the searches from the repository root; each
-returned at least one hit at `af9853135d`. If one returns nothing at your
+returned at least one hit at `63aa77e`. If one returns nothing at your
 revision, say so in the report and search for the replacement.
 
 Origin: the places that a code-reading adjudication of nine field families

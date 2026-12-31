@@ -411,8 +411,8 @@ merge. Values near a file boundary, and in and around a gap in one of the
 files, can then differ from the same data in a single file. An hour present in
 two files can be reported as a conflict, even where one file has only a gap that
 the other fills. Do not use ``on_conflict`` for such a gap: it can keep the
-values interpolated across the gap (zero for rain) instead of the observations.
-Fill the gap in the file first, or combine the files into one.
+values filled in across the gap instead of the observations. Fill the gap in the
+file first, or combine the files into one.
 
 To resolve genuine conflicts by precedence, opt in explicitly from
 Python. ``on_conflict="first"`` keeps the earlier file in the list and

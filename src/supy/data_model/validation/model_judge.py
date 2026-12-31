@@ -24,7 +24,7 @@ from pydantic import BaseModel
 from ..core.field_errors import InvalidFieldValue, RuleFinding
 from ..core.hydro import BaseStorageParams
 from ..core.surface import VerticalLayers
-from ..core.type import RefValue
+from ..core.type import RefValue, is_non_finite_value
 from .catalogue import RulesRegistry, ValidationContext, ValidationResult
 from .deciding_rules import REPLACED, judged_once
 from .pipeline.document import deep_freeze
@@ -411,6 +411,17 @@ def _left_to_the_model(rule_ids: Collection[str]) -> list[str]:
     ]
 
 
+def _holds_non_finite(value: Any) -> bool:
+    """Return whether *value* is, or holds, a number that is infinite or not a number."""
+    if isinstance(value, BaseModel):
+        return any(map(_holds_non_finite, vars(value).values()))
+    if isinstance(value, Mapping):
+        return any(map(_holds_non_finite, value.values()))
+    if isinstance(value, (list, tuple)):
+        return any(map(_holds_non_finite, value))
+    return is_non_finite_value(value)
+
+
 def judge_model(
     config: "SUEWSConfig", rule_ids: Collection[str], *, at_handoff: bool = False
 ) -> list[RuleFinding]:
@@ -425,8 +436,12 @@ def judge_model(
     which year a run covers depends on its forcing, so ``run()`` and the
     report check that.
     """
-    if judged_once() and not (rule_ids := _left_to_the_model(rule_ids)):
-        return []
+    # A number that is infinite or none is a fault also where the run does not read it,
+    # and so no rule tells of it. Loading can make one of what the file holds.
+    if judged_once() and not _holds_non_finite(config):
+        rule_ids = _left_to_the_model(rule_ids)
+        if not rule_ids:
+            return []
     results, records, live = _ask(config, rule_ids)
     refused = [
         r

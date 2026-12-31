@@ -25,14 +25,13 @@ from collections.abc import Collection, Generator, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import replace
-from datetime import date
 import os
-from pathlib import Path
 import re
 from typing import TYPE_CHECKING, Any, NamedTuple
 
+from pydantic import BaseModel
+
 from ..core.field_errors import RuleFinding
-from ..core.type import is_non_finite_value
 from .problem_codes import ABSENT_FIELD_CODES
 from .read_conditions import absent_field_code
 from .required_fields import LAND_COVER_SURFACES
@@ -806,27 +805,18 @@ REPLACED = frozenset({
 _ONCE: ContextVar[bool] = ContextVar("supy_judged_once", default=False)
 
 
-def _is_as_in_a_file(value: Any) -> bool:
-    """Return whether *value*, and all that it holds, is of a kind that a file holds."""
-    if isinstance(value, Mapping):
-        return all(map(_is_as_in_a_file, value.values()))
-    if isinstance(value, (list, tuple)):
-        return all(map(_is_as_in_a_file, value))
-    return value is None or isinstance(value, (str, int, float, date, Path))
-
-
 @contextmanager
 def judging_once(source: Any, *, continued: bool) -> Generator[None]:
     """Let the rules judge the document of *source* once, if they decide.
 
     A model that is built from the document on the way is then not judged again, and the
-    functions in :data:`REPLACED` are not run. A *source* with values of a kind that no
-    file holds, such as an array in the place of a number, is judged as before, since
-    loading may turn them into others. So is one from which a saved run is *continued*:
-    the rules then judge the saved values in place of those that the document starts
-    from, and the model has to be judged for these.
+    functions in :data:`REPLACED` are not run. A *source* that is a model already is
+    judged as before: its values can be of a kind that no file holds. So is one from
+    which a saved run is *continued*: the rules then judge the saved values in place of
+    those that the document starts from, and the model has to be judged for these.
     """
-    token = _ONCE.set(rules_decide() and not continued and _is_as_in_a_file(source))
+    is_once = not continued and not isinstance(source, BaseModel)
+    token = _ONCE.set(rules_decide() and is_once)
     try:
         yield
     finally:
@@ -957,15 +947,6 @@ def _from_start(context: ValidationContext) -> Mapping[str, Any]:
     return {**document, "model": {**model, "control": started}}
 
 
-def _holds_non_finite(value: Any) -> bool:
-    """Return whether *value* is, or holds, a number that is infinite or not a number."""
-    if isinstance(value, Mapping):
-        return any(map(_holds_non_finite, value.values()))
-    if isinstance(value, (list, tuple)):
-        return any(map(_holds_non_finite, value))
-    return is_non_finite_value(value)
-
-
 class DecidingRules:
     """What the rules kept as data say on the configuration of *context*."""
 
@@ -982,8 +963,6 @@ class DecidingRules:
             for name, subject in STANDS_BESIDE.items()
             if is_file or not subject.is_on_files
         }
-        # Such a number is a fault also where the run does not read it, and so no rule.
-        self._any_replaced = not (is_file and _holds_non_finite(judged))
 
     def speaks_beside(self, rule_id: str) -> bool:
         """Return whether a rule beside the function *rule_id* is not met somewhere."""
@@ -995,10 +974,9 @@ class DecidingRules:
     def replaces(self, rule_id: str) -> bool:
         """Return whether the function *rule_id* has nothing to add.
 
-        It is asked where a rule beside it was held back, for what the rule needs, and
-        where the file holds a number that is infinite or not a number.
+        It is asked where a rule beside it was held back, for what the rule needs.
         """
-        if not self._any_replaced or rule_id not in REPLACED:
+        if rule_id not in REPLACED:
             return False
         waits = {
             self._beside[held.rule].rule

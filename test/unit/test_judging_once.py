@@ -205,6 +205,8 @@ def test_a_replaced_function_loses_no_fault(rule_id, monkeypatch):
         {f"{SITE}.spartacus.veg_contact_fraction_const": float("nan")},
         {f"{SITE}.spartacus.veg_contact_fraction_const": Decimal("1e400")},
         {f"{SITE}.spartacus.veg_contact_fraction_const": {"value": np.array(np.nan)}},
+        {f"{SITE}.spartacus.veg_contact_fraction_const": "1_0e400"},
+        {f"{SITE}.spartacus.veg_contact_fraction_const": b"nan"},
         {f"{HEAT}.qf_a": {"value": None}},
         {
             "model.physics.emissions.heat": "J11",
@@ -219,6 +221,8 @@ def test_a_replaced_function_loses_no_fault(rule_id, monkeypatch):
         "unread-nan",
         "unread-decimal",
         "unread-array",
+        "unread-text",
+        "unread-bytes",
         "null-block",
         "nan",
     ],

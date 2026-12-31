@@ -473,13 +473,47 @@ def find_numeric_option_codes(document: Any) -> list[InvalidFieldValue]:
     return [
         InvalidFieldValue(
             path,
-            f"{key!r} is given as {_shown(number)}; option codes are no longer read. "
+            _boolean_choice(path, key, number)
+            if isinstance(number, bool)
+            else f"{key!r} is given as {_shown(number)}; option codes are no longer read. "
             f"Write the option by name, `{key}: {as_yaml(form)}`, or run "
             f"{command} on the file to rewrite every code.",
             code=_UNKNOWN_NAME,
         )
         for path, key, number, form in _numeric_codes(document)
     ]
+
+
+def _boolean_choice(path: str, key: str, number: bool) -> str:
+    """Say that the method at *path* cannot be chosen with a boolean.
+
+    A boolean can turn a switch on or off. It cannot choose a method by its
+    number, so the allowed forms are listed and none is suggested (gh#3094).
+    """
+    forms = ", ".join(
+        as_yaml(form)
+        for form in readable_forms(key).values()
+        # The settings that a form may add are left out, to keep the list short.
+        if not isinstance(form, dict)
+        or ("co2" not in form and "variant" not in form.get("narp", {}))
+    )
+    return (
+        f"{path} is given as {_shown(number)}, which names no method. "
+        f"Write one of: {forms}"
+    )
+
+
+def refuse_boolean_methods(document: Any) -> None:
+    """Raise one error that names every method of *document* given as a boolean."""
+    found = [
+        (path, _boolean_choice(path, key, number))
+        for path, key, number, _ in _numeric_codes(document)
+        if isinstance(number, bool)
+    ]
+    if found:
+        raise InvalidFieldValue(
+            found[0][0], "\n".join(text for _, text in found), code=_UNKNOWN_NAME
+        )
 
 
 def reserved_option_codes(document: Any) -> list[str]:
@@ -514,6 +548,7 @@ def refuse_numeric_option_codes(document: Any, *, is_patch: bool = False) -> Non
     A patch passed to ``update_config`` is no file, so its message does not
     send the user to the converter.
     """
+    refuse_boolean_methods(document)
     found = list(_numeric_codes(document))
     if not found:
         return

@@ -596,3 +596,71 @@ def test_json_schema_lists_names_and_refuses_codes(sample):
         for e in previous.iter_errors(_document("stability", {"value": 3}))
         if "stability" in e.path
     ]
+
+
+#: Booleans that would pick a method by its number, with the place to correct.
+BOOLEAN_METHODS = {
+    "emissions": (True, "model.physics.emissions"),
+    "emissions with a note": (
+        {"value": True, "ref": REF},
+        "model.physics.emissions",
+    ),
+    "roughness_length_heat": (True, "model.physics.roughness_length_heat"),
+    "storage_heat": (False, "model.physics.storage_heat"),
+    "control_ehc_stability": (True, "model.physics.control_ehc_stability"),
+}
+
+
+@pytest.mark.parametrize("label", ["2026.6.dev33", "2026.6.dev39", CURRENT_SCHEMA_VERSION])
+@pytest.mark.parametrize("case", BOOLEAN_METHODS)
+def test_a_boolean_chooses_no_method(sample, case, label, tmp_path):
+    """Loading, checking and converting refuse it and suggest no method (gh#3094)."""
+    entry, path = BOOLEAN_METHODS[case]
+    _set(sample, case.split(maxsplit=1)[0], entry)
+    sample["schema_version"] = label
+    source, target = tmp_path / "site.yml", tmp_path / "converted.yml"
+    source.write_text(yaml.safe_dump(sample, sort_keys=False), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="names no method") as refusal:
+        SUEWSConfig.from_yaml(str(source))
+    assert path in str(refusal.value)
+    assert "suews convert" not in str(refusal.value)
+
+    findings = validate_config(sample).errors
+    assert [(f.code, f.yaml_path) for f in findings] == [("scheme.unknown_name", path)]
+    assert findings[0].suggested_value is None
+
+    with pytest.raises(ValueError, match="names no method"):
+        upgrade_yaml(source, target)
+    assert not target.exists()
+
+
+@pytest.mark.parametrize(
+    ("field", "entry"),
+    [
+        ("snow", False),
+        ("control_ehc_stability", False),
+        ("storage_heat", {"ohm": {"include_qf": True}}),
+    ],
+)
+def test_a_boolean_still_turns_a_switch_on_or_off(sample, field, entry):
+    _set(sample, field, entry)
+    sample["schema_version"] = "2026.6.dev33"
+    SUEWSConfig.from_dict(sample)
+
+
+def test_a_file_from_before_the_names_still_converts(sample, tmp_path):
+    """Before dev33 options were numbers, and ``true`` was read as 1."""
+    _set(sample, "emissions", True)
+    sample["schema_version"] = "2026.6.dev32"
+    source, target = tmp_path / "site.yml", tmp_path / "converted.yml"
+    source.write_text(yaml.safe_dump(sample, sort_keys=False), encoding="utf-8")
+    upgrade_yaml(source, target)
+    written = yaml.safe_load(target.read_text(encoding="utf-8"))
+    assert written["model"]["physics"]["emissions"] == {"heat": "L11"}
+
+
+def test_an_update_with_a_boolean_method_is_refused():
+    simulation = SUEWSSimulation.from_sample_data()
+    with pytest.raises(ValueError, match="names no method"):
+        simulation.update_config({"model": {"physics": {"emissions": True}}})

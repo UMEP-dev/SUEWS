@@ -311,23 +311,26 @@ def test_the_public_checks_judge_the_number_that_is_handed_over():
     assert validate_config(config).is_config_runnable
 
 
-@pytest.mark.parametrize("alb_max", [0.24, 0.18, 0.14])
-def test_a_site_that_shares_its_state_gets_its_own_number(alb_max):
-    """``Site.model_copy`` is shallow: both sites hold one ``initial_states``."""
+def test_sites_that_share_one_state_keep_the_number_of_the_first(caplog):
+    """``Site.model_copy`` is shallow: one state object can hold only one number."""
     config = _load()
     first = config.sites[0]
     cover = first.properties.land_cover
-    dectr = cover.dectr.model_copy(update={"alb_max": RefValue(alb_max)})
+    dectr = cover.dectr.model_copy(update={"alb_max": RefValue(0.24)})
     cover = cover.model_copy(update={"dectr": dectr})
     properties = first.properties.model_copy(update={"land_cover": cover})
     config.sites.append(
         first.model_copy(update={"gridiv": 2, "properties": properties})
     )
 
-    expected = [_state(_load(alb_max=value)).alb_id for value in (0.2, alb_max)]
-    assert config.to_df_state()["alb", "(3,)"].tolist() == pytest.approx(expected)
-    assert config.to_df_state()["alb", "(3,)"].tolist() == pytest.approx(expected)
-    assert _state(config).alb_id == pytest.approx(expected[0])
+    for lai_id in (3.0, 4.5):
+        first.initial_states.dectr.lai_id = lai_id
+        caplog.clear()
+        frame = config.to_df_state()
+        expected = _state(_load(lai_id=lai_id)).alb_id
+        assert frame["alb", "(3,)"].tolist() == pytest.approx([expected] * 2)
+        assert frame["lai_id", "(1,)"].tolist() == [lai_id] * 2
+        assert "Site 2 shares initial_states.dectr" in caplog.text
 
 
 def test_numpy_value_is_read_as_a_number():
@@ -336,7 +339,9 @@ def test_numpy_value_is_read_as_a_number():
     assert _sent_albedo(config) == _state(_load(lai_id=4.5)).alb_id
 
 
-@pytest.mark.parametrize("wrong", ["many", float("nan")])
+@pytest.mark.parametrize(
+    "wrong", ["many", float("nan"), 10**400], ids=["text", "nan", "too large"]
+)
 def test_value_that_is_no_number_is_refused_and_can_be_corrected(wrong):
     config = _load()
     _state(config).lai_id = wrong

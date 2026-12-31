@@ -2434,17 +2434,22 @@ class SUEWSConfig(DataModelBase):
                 # albedo as it is: the export refuses the input itself.
                 try:
                     albedo = self._albedo_from_leaf_area(name, properties, state)
-                except (TypeError, ValueError):
+                except (TypeError, ValueError, OverflowError):
                     continue
                 if record and albedo is not None and not math.isfinite(albedo):
                     continue
                 if albedo != (record[0] if record else None):
                     if id(state) in judged:
-                        # A site made with a shallow copy holds the same state as
-                        # an earlier site, whose number must stay.
-                        state = state.model_copy()
-                        states = states.model_copy(update={name: state})
-                        site.initial_states = states
+                        # A shallow copy of a site holds the same state object, and
+                        # one object holds one number.
+                        logger_supy.warning(
+                            "Site %s shares initial_states.%s with an earlier site and "
+                            "starts from the albedo worked out for that site. Give it a "
+                            "state of its own, for example with model_copy(deep=True).",
+                            getattr(site, "gridiv", None),
+                            name,
+                        )
+                        continue
                     state._fill_alb_id(albedo)
                 judged.add(id(state))
 

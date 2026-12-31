@@ -84,8 +84,8 @@ def _each_system(request, monkeypatch):
     monkeypatch.setenv("SUEWS_VALIDATOR", request.param)
 
 
-def _stopped_by(changes) -> set[str]:
-    result = engine.ValidationEngine().validate(sample_for(changes), mode="dev")
+def _stopped_by(changes, mode="dev") -> set[str]:
+    result = engine.ValidationEngine().validate(sample_for(changes), mode=mode)
     return {
         finding["rule_id"]
         for finding in result.findings
@@ -135,3 +135,85 @@ def test_a_tree_that_is_not_there_hides_no_vegetation_above_those_that_are(
     }
     assert not _stopped_by(trees)
     assert "spartacus_geometry" in _stopped_by({**trees, **above})
+
+
+# The first eleven are from a reader who had only the text of the issue (gh#3583).
+EXAMPLES = {
+    "buildings as high as the layers": (
+        {**SPARTACUS, f"{COVER}bldgs.bldgh": 35},
+        None,
+    ),
+    "buildings just above the layers": (
+        {**SPARTACUS, f"{COVER}bldgs.bldgh": 35.5},
+        "spartacus_geometry",
+    ),
+    "no buildings, a height above the layers": (
+        {**SPARTACUS, **WITHOUT_BUILDINGS, f"{COVER}bldgs.bldgh": 50},
+        None,
+    ),
+    "both kinds of trees, one above the layers": (
+        {
+            **SPARTACUS,
+            f"{COVER}dectr.sfr": 0.01,
+            f"{COVER}evetr.sfr": 0.01,
+            f"{COVER}evetr.height_evergreen_tree": 40,
+        },
+        "spartacus_geometry",
+    ),
+    "an absent tree as high as the layers, and vegetation up to there": (
+        {
+            **SPARTACUS,
+            f"{COVER}evetr.height_evergreen_tree": 35,
+            "vertical_layers.veg_frac": [0.02, 0.02, 0.02],
+            "vertical_layers.veg_scale": [10, 10, 10],
+        },
+        None,
+    ),
+    "equal limits of the porosity": (
+        {
+            f"{COVER}dectr.porosity_min_deciduous": 0.6,
+            f"{COVER}dectr.porosity_max_deciduous": 0.6,
+        },
+        "deciduous_porosity_range",
+    ),
+    "shares of a present surface below 1": (
+        {f"{COVER}paved.waterdist.to_runoff": 0.9},
+        "water_distribution_routing",
+    ),
+    "shares of an absent surface above 1": (
+        {f"{COVER}bsoil.waterdist.to_paved": 0.5},
+        None,
+    ),
+    "one share of an absent surface above 1": (
+        {f"{COVER}bsoil.waterdist.to_soilstore": 1.2},
+        "pydantic_model",
+    ),
+    "a fraction of buildings above 1 without buildings": (
+        {
+            **SPARTACUS,
+            **WITHOUT_BUILDINGS,
+            "vertical_layers.building_frac": [1.2, 0.269, 0.0409],
+        },
+        "vertical_layer_dimensions",
+    ),
+    "observed storage heat with SPARTACUS without buildings": (
+        {**SPARTACUS, "storage_heat": "observed", **WITHOUT_BUILDINGS},
+        "option_dependencies",
+    ),
+    "trees that end with the layers": (
+        {
+            **SPARTACUS,
+            f"{COVER}dectr.height_deciduous_tree": 35,
+            "vertical_layers.veg_frac": [0.02, 0.02, 0.02],
+            "vertical_layers.veg_scale": [10, 10, 10],
+        },
+        None,
+    ),
+}
+
+
+@pytest.mark.parametrize("example", EXAMPLES)
+def test_the_examples_of_the_issue_hold(example):
+    changes, check = EXAMPLES[example]
+    stopped = _stopped_by(changes, mode="public")
+    assert check in stopped if check else not stopped

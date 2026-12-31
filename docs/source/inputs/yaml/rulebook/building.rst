@@ -484,7 +484,8 @@ contains vegetation (``veg_frac`` above 0), ``veg_scale`` must be above
 zero (#3148). Buildings and trees must fit below the top of the layers where
 the site has them (``sfr`` above 0). The building and vegetation fractions of
 a layer must not exceed 1 together, and vegetation must reach the lowest
-layer and end at the layer that holds the tallest tree.
+layer and end at the layer that holds the tallest tree. A tree that the site
+does not have counts for this only while it ends within the layers.
 
 - EHC storage heat without SPARTACUS does not read these arrays.
 - A null, a text that is no number or an array of the wrong length is left

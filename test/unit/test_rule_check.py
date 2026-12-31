@@ -242,7 +242,10 @@ def test_an_unusable_value_is_one_finding_and_holds_back_its_rules(written, said
 def test_a_value_behind_a_calculated_one_holds_back_only_its_rules():
     height = f"{COVER}.dectr.height_deciduous_tree"
     report = _check({height: None})
-    assert _held_back(report) == {"forcing_height_above_canopy": (height,)}
+    assert _held_back(report) == {
+        "forcing_height_above_canopy": (height,),
+        "deciduous_tree_height_above_zero": (height,),
+    }
     assert [found.paths for found in report.findings] == [(height,)]
 
 
@@ -268,6 +271,18 @@ def test_a_number_outside_its_limits_leaves_open_what_depends_on_it():
         "forcing_height_low_for_tallest_building",
         "forcing_height_high_for_mean_building",
         "land_cover_sum",
+        # On the soil and water of a surface that is there.
+        "drainage_equation_chosen",
+        "drainage_numbers_not_negative",
+        "soil_does_not_start_dry",
+        "soil_numbers_not_negative",
+        "soil_store_capacity_not_negative",
+        "soil_store_has_depth",
+        "soil_water_that_stays_within_store",
+        "soil_water_within_small_store",
+        "water_shares_add_up",
+        "water_shares_of_absent_surface",
+        "wet_threshold_not_negative",
     }
 
 
@@ -376,6 +391,7 @@ def test_what_cannot_be_worked_out_names_what_it_is_made_from():
             SUBLAYER: "hf08",
             f"{SITE}.z0m_in": 90.0,
             f"{SITE}.zdm_in": None,
+            f"{COVER}.dectr.fai_deciduous_tree": 0.05,
         },
         # Trees that cover no ground have no height.
         {

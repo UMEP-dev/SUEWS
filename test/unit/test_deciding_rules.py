@@ -889,7 +889,7 @@ _WORDS = "Surface fractions sum to 1.4, should equal 1.0"
 def _decided(report: Report, site: int | None = 0) -> list[str]:
     context = ValidationContext(sample_with({}))
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(f"{RULE_CHECK}.check_config", lambda _: report)
+        patch.setattr(f"{RULE_CHECK}.check_config", lambda *_, **__: report)
         rules = DecidingRules(context)
     old = ValidationResult(
         "ERROR",
@@ -955,7 +955,7 @@ def test_the_function_speaks_where_no_rule_could_decide(report, site, expected):
 
 
 def test_a_failure_of_the_rule_check_is_one_error_and_the_functions_speak(monkeypatch):
-    def fail(document):
+    def fail(document, **_):
         raise RuntimeError("broken")
 
     before = _said(OVERFULL, "land_cover")
@@ -974,7 +974,7 @@ def test_a_rule_speaks_where_its_function_does_not_apply(monkeypatch):
     # The sample does not use the layers, so the function on them is not asked.
     heights = f"{SITE}.vertical_layers.height"
     found = Finding("cannot run", (heights,), "New words", "layer_heights_rise")
-    monkeypatch.setattr(f"{RULE_CHECK}.check_config", lambda _: Report((found,)))
+    monkeypatch.setattr(f"{RULE_CHECK}.check_config", lambda *_, **__: Report((found,)))
     assert _said({}, "spartacus_geometry") == [("ERROR", "New words")]
 
 

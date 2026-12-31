@@ -1,0 +1,359 @@
+# Rules on trees, grass and their leaves.
+- name: porosity_limits_in_order
+  condition: land_cover.dectr.porosity_min_deciduous < land_cover.dectr.porosity_max_deciduous
+  message: >-
+    The lowest porosity of the deciduous trees
+    ({land_cover.dectr.porosity_min_deciduous}) has to be below the highest
+    ({land_cover.dectr.porosity_max_deciduous}). Check that the two were not swapped.
+  gives: cannot run
+  source: >-
+    No paper. The model lets the porosity go from the highest value to the lowest as the
+    leaves grow (update_Veg in suews_phys_dailystate.f95). As in the present check, this
+    holds also at a site without deciduous trees
+  passes:
+  - land_cover.dectr.porosity_min_deciduous: 0.2
+    land_cover.dectr.porosity_max_deciduous: 0.6
+  fails:
+  - land_cover.dectr.porosity_min_deciduous: 0.6
+    land_cover.dectr.porosity_max_deciduous: 0.6
+  - land_cover.dectr.porosity_min_deciduous: 0.7
+    land_cover.dectr.porosity_max_deciduous: 0.5
+
+- name: evergreen_tree_height_above_zero
+  condition: land_cover.evetr.height_evergreen_tree > 0
+  when: land_cover.evetr.sfr > 0
+  message: >-
+    There are evergreen trees at this site, but height_evergreen_tree is
+    {land_cover.evetr.height_evergreen_tree} m. Give their mean height, or set
+    land_cover.evetr.sfr to 0 if there are none.
+  gives: cannot run
+  source: >-
+    No paper. What covers part of the site has a height. The model works out the mean
+    height of buildings and trees from it, weighted by the fractions
+    (SUEWS_cal_RoughnessParameters in suews_phys_resist.f95)
+  passes:
+  - land_cover.paved.sfr: 0.33
+    land_cover.evetr.sfr: 0.1
+    land_cover.evetr.height_evergreen_tree: 5
+  fails:
+  - land_cover.paved.sfr: 0.33
+    land_cover.evetr.sfr: 0.1
+    land_cover.evetr.height_evergreen_tree: 0
+
+- name: deciduous_tree_height_above_zero
+  condition: land_cover.dectr.height_deciduous_tree > 0
+  when: land_cover.dectr.sfr > 0
+  message: >-
+    There are deciduous trees at this site, but height_deciduous_tree is
+    {land_cover.dectr.height_deciduous_tree} m. Give their mean height, or set
+    land_cover.dectr.sfr to 0 if there are none.
+  gives: cannot run
+  source: >-
+    No paper. What covers part of the site has a height. The model works out the mean
+    height of buildings and trees from it, weighted by the fractions
+    (SUEWS_cal_RoughnessParameters in suews_phys_resist.f95)
+  passes:
+  - land_cover.dectr.height_deciduous_tree: 5
+  fails:
+  - land_cover.dectr.height_deciduous_tree: 0
+
+- name: evergreen_tree_frontal_area_above_zero
+  condition: land_cover.evetr.fai_evergreen_tree > 0
+  when: frontal_area_index is observed and land_cover.evetr.sfr > 0
+  message: >-
+    There are evergreen trees at this site, but fai_evergreen_tree is
+    {land_cover.evetr.fai_evergreen_tree}. Give their frontal area index, set
+    land_cover.evetr.sfr to 0 if there are none, or use frontal_area_index: modelled.
+  gives: cannot run
+  source: >-
+    No paper. What covers part of the site also stands in the wind. With
+    frontal_area_index: observed the model takes the value as given
+    (SUEWS_cal_RoughnessParameters in suews_phys_resist.f95)
+  passes:
+  - land_cover.paved.sfr: 0.33
+    land_cover.evetr.sfr: 0.1
+    land_cover.evetr.fai_evergreen_tree: 0.1
+  fails:
+  - land_cover.paved.sfr: 0.33
+    land_cover.evetr.sfr: 0.1
+    land_cover.evetr.fai_evergreen_tree: 0
+
+- name: deciduous_tree_frontal_area_above_zero
+  condition: land_cover.dectr.fai_deciduous_tree > 0
+  when: frontal_area_index is observed and land_cover.dectr.sfr > 0
+  message: >-
+    There are deciduous trees at this site, but fai_deciduous_tree is
+    {land_cover.dectr.fai_deciduous_tree}. Give their frontal area index, set
+    land_cover.dectr.sfr to 0 if there are none, or use frontal_area_index: modelled.
+  gives: cannot run
+  source: >-
+    No paper. What covers part of the site also stands in the wind. With
+    frontal_area_index: observed the model takes the value as given
+    (SUEWS_cal_RoughnessParameters in suews_phys_resist.f95)
+  passes:
+  - land_cover.dectr.fai_deciduous_tree: 0.1
+  fails:
+  - land_cover.dectr.fai_deciduous_tree: 0
+
+- name: evergreen_tree_frontal_area_usual
+  condition: >-
+    land_cover.evetr.fai_evergreen_tree <= land_cover.evetr.largest_usual_frontal_area
+  when: >-
+    roughness_length_momentum is macdonald and frontal_area_index is observed and
+    land_cover.evetr.sfr > 0
+  message: >-
+    fai_evergreen_tree ({land_cover.evetr.fai_evergreen_tree}) is more than three times
+    what crowns of usual shape have on the ground that these trees cover (three times is
+    {land_cover.evetr.largest_usual_frontal_area}). The roughness length rests on it
+    with macdonald. Give the frontal area of the trees divided by the area of the whole
+    site, or use frontal_area_index: modelled.
+  gives: doubt
+  source: >-
+    No paper for the factor of three. The usual shape is the one that the model takes
+    with frontal_area_index: modelled, 1.655 times the fraction of the trees
+    (SUEWS_cal_RoughnessParameters in suews_phys_resist.f95)
+  passes:
+  - roughness_length_momentum: macdonald
+    z: 60
+    land_cover.paved.sfr: 0.33
+    land_cover.evetr.sfr: 0.1
+    land_cover.evetr.fai_evergreen_tree: 0.49
+    land_cover.dectr.fai_deciduous_tree: 0.05
+  fails:
+  - roughness_length_momentum: macdonald
+    z: 60
+    land_cover.paved.sfr: 0.33
+    land_cover.evetr.sfr: 0.1
+    land_cover.evetr.fai_evergreen_tree: 0.5
+
+- name: deciduous_tree_frontal_area_usual
+  condition: >-
+    land_cover.dectr.fai_deciduous_tree <= land_cover.dectr.largest_usual_frontal_area
+  when: >-
+    roughness_length_momentum is macdonald and frontal_area_index is observed and
+    land_cover.dectr.sfr > 0
+  message: >-
+    fai_deciduous_tree ({land_cover.dectr.fai_deciduous_tree}) is more than three times
+    what crowns of usual shape have on the ground that these trees cover (three times is
+    {land_cover.dectr.largest_usual_frontal_area}). The roughness length rests on it
+    with macdonald. Give the frontal area of the trees divided by the area of the whole
+    site, or use frontal_area_index: modelled.
+  gives: doubt
+  source: >-
+    No paper for the factor of three. The usual shape is the one that the model takes
+    with frontal_area_index: modelled, 1.655 times the fraction of the trees
+    (SUEWS_cal_RoughnessParameters in suews_phys_resist.f95)
+  passes:
+  - roughness_length_momentum: macdonald
+    z: 60
+    land_cover.paved.sfr: 0.33
+    land_cover.dectr.sfr: 0.12
+    land_cover.dectr.fai_deciduous_tree: 0.59
+  fails:
+  - roughness_length_momentum: macdonald
+    z: 60
+    land_cover.paved.sfr: 0.33
+    land_cover.dectr.sfr: 0.12
+    land_cover.dectr.fai_deciduous_tree: 0.6
+
+- name: leaf_area_above_zero
+  condition: land_cover.surface.lai.lai_max > 0
+  when: land_cover.surface.sfr > 0
+  message: >-
+    {name}, the highest leaf area index, is {value}. Give a value above 0, or set the
+    sfr of the surface to 0 if the site does not have it.
+  gives: cannot run
+  source: >-
+    No paper. The model divides the leaf area index by the highest one, for the
+    conductance and the uptake of CO2 (suews_phys_resist.f95,
+    suews_phys_biogenco2.f95). As in the present check, this holds also with
+    leaf_area_index: observed
+  passes:
+  - land_cover.grass.lai.lai_max: 0.1
+    land_cover.grass.lai.lai_min: 0.1
+  fails:
+  - land_cover.grass.lai.lai_max: 0
+    land_cover.grass.lai.lai_min: 0
+  skips:
+  - land_cover.evetr.lai.lai_max: 0
+
+- name: leaf_area_limits_in_order
+  condition: land_cover.surface.lai.lai_min <= land_cover.surface.lai.lai_max
+  when: land_cover.surface.sfr > 0
+  message: >-
+    land_cover.surface.lai.lai_min, the lowest leaf area index
+    ({land_cover.surface.lai.lai_min}), is above the highest, lai_max
+    ({land_cover.surface.lai.lai_max}). Check that the two were not swapped.
+  gives: doubt
+  source: >-
+    No paper. The model lets the leaves grow and fall between the two values
+    (suews_phys_dailystate.f95)
+  passes:
+  - land_cover.dectr.lai.lai_min: 4
+    land_cover.dectr.lai.lai_max: 4
+  fails:
+  - land_cover.dectr.lai.lai_min: 5
+    land_cover.dectr.lai.lai_max: 4
+  skips:
+  - land_cover.evetr.lai.lai_min: 6
+
+- name: lowest_leaf_area_for_growth
+  condition: land_cover.surface.lai.lai_min >= 0.001
+  when: >-
+    leaf_area_index is modelled and land_cover.surface.sfr > 0 and
+    land_cover.surface.lai.lai_power.growth_lai < 0
+  message: >-
+    {name} is {value}. The model raises the leaf area to the power growth_lai
+    ({land_cover.surface.lai.lai_power.growth_lai}) for the growth, and a negative power
+    of almost no leaves is too large to calculate. Raise lai_min to at least 0.001, or
+    check growth_lai, and senescence_lai if that is below 0 too.
+  gives: cannot run
+  source: >-
+    No paper for the 0.001, which lies far below real values. The leaf area at the end
+    of each day is at least lai_min, and the next day starts from it (calculate_lai in
+    suews_phys_lai.f95)
+  passes:
+  - land_cover.grass.lai.lai_min: 0.001
+  fails:
+  - land_cover.grass.lai.lai_min: 0
+    land_cover.grass.lai.lai_power.senescence_lai: 0.03
+  skips:
+  - land_cover.evetr.lai.lai_min: 0
+  - land_cover.grass.lai.lai_min: 0
+    land_cover.grass.lai.lai_power.growth_lai: 0.03
+    land_cover.grass.lai.lai_power.senescence_lai: 0.03
+    initial_states.grass.lai_id: 0
+
+- name: start_leaf_area_for_growth
+  condition: land_cover.surface.start_leaf_area >= 0.001
+  when: >-
+    leaf_area_index is modelled and land_cover.surface.start_leaf_area >= 0 and
+    land_cover.surface.lai.lai_power.growth_lai < 0
+  message: >-
+    initial_states.surface.lai_id, the leaf area index at the start, is
+    {land_cover.surface.start_leaf_area}. The model raises it to the power growth_lai
+    ({land_cover.surface.lai.lai_power.growth_lai}) for the growth, and a negative power
+    of almost no leaves is too large to calculate. Raise lai_id to at least 0.001, or
+    check growth_lai, and senescence_lai if that is below 0 too.
+  gives: cannot run
+  source: >-
+    No paper for the 0.001, which lies far below real values. Leaves can grow or fall on
+    the first day already (calculate_lai in suews_phys_lai.f95)
+  passes:
+  - initial_states.grass.lai_id: 0.001
+  fails:
+  - initial_states.grass.lai_id: 0
+    land_cover.grass.lai.lai_power.senescence_lai: 0.03
+  skips:
+  - initial_states.grass.lai_id: 0
+    leaf_area_index: observed
+
+- name: lowest_leaf_area_for_fall
+  condition: land_cover.surface.lai.lai_min >= 0.001
+  when: >-
+    leaf_area_index is modelled and land_cover.surface.sfr > 0 and
+    land_cover.surface.lai.lai_power.senescence_lai < 0 and
+    land_cover.surface.lai.lai_power.growth_lai >= 0
+  message: >-
+    {name} is {value}. The model raises the leaf area to the power senescence_lai
+    ({land_cover.surface.lai.lai_power.senescence_lai}) for the leaf fall, and a
+    negative power of almost no leaves is too large to calculate. Raise lai_min to at
+    least 0.001, or check senescence_lai.
+  gives: cannot run
+  source: >-
+    No paper for the 0.001, which lies far below real values. The leaf area at the end
+    of each day is at least lai_min, and the next day starts from it (calculate_lai in
+    suews_phys_lai.f95)
+  passes:
+  - land_cover.grass.lai.lai_min: 0.001
+    land_cover.grass.lai.lai_power.growth_lai: 0.03
+  fails:
+  - land_cover.grass.lai.lai_min: 0
+    land_cover.grass.lai.lai_power.growth_lai: 0.03
+  skips:
+  - land_cover.grass.lai.lai_min: 0
+    initial_states.grass.lai_id: 1
+  - land_cover.evetr.lai.lai_min: 0
+  - land_cover.grass.lai.lai_min: 0
+    land_cover.grass.lai.lai_power.growth_lai: 0.03
+    land_cover.grass.lai.lai_power.senescence_lai: 0.03
+    initial_states.grass.lai_id: 0
+
+- name: start_leaf_area_for_fall
+  condition: land_cover.surface.start_leaf_area >= 0.001
+  when: >-
+    leaf_area_index is modelled and land_cover.surface.start_leaf_area >= 0 and
+    land_cover.surface.lai.lai_power.senescence_lai < 0 and
+    land_cover.surface.lai.lai_power.growth_lai >= 0
+  message: >-
+    initial_states.surface.lai_id, the leaf area index at the start, is
+    {land_cover.surface.start_leaf_area}. The model raises it to the power
+    senescence_lai ({land_cover.surface.lai.lai_power.senescence_lai}) for the leaf
+    fall, and a negative power of almost no leaves is too large to calculate. Raise
+    lai_id to at least 0.001, or check senescence_lai.
+  gives: cannot run
+  source: >-
+    No paper for the 0.001, which lies far below real values. Leaves can grow or fall on
+    the first day already (calculate_lai in suews_phys_lai.f95)
+  passes:
+  - initial_states.grass.lai_id: 0.001
+    land_cover.grass.lai.lai_power.growth_lai: 0.03
+  fails:
+  - initial_states.grass.lai_id: 0
+    land_cover.grass.lai.lai_power.growth_lai: 0.03
+  skips:
+  - initial_states.grass.lai_id: 0
+  - initial_states.grass.lai_id: 0
+    leaf_area_index: observed
+
+- name: conductance_not_negative
+  condition: >-
+    each of conductance.g_max, conductance.g_k, conductance.g_q_base,
+    conductance.g_q_shape, conductance.g_sm, conductance.kmax >= 0
+  when: land_cover.evetr.sfr + land_cover.dectr.sfr + land_cover.grass.sfr > 0
+  message: >-
+    {name} is {value}, but it cannot be below 0. Correct it.
+  gives: cannot run
+  source: >-
+    No paper. These numbers scale how easily water leaves the plants. The model does not
+    stop at one below 0, but its results are wrong
+  passes:
+  - conductance.g_max: 0.1
+  fails:
+  - conductance.g_max: -1
+  - conductance.g_sm: -1
+
+- name: plant_numbers_not_negative
+  condition: land_cover.surface.max_conductance >= 0
+  when: land_cover.surface.sfr > 0
+  message: >-
+    {name} is {value}, but it cannot be below 0. Correct it.
+  gives: cannot run
+  source: >-
+    No paper. It is the highest speed at which water vapour leaves the leaves. The model
+    does not stop at one below 0, but its results are wrong
+  passes:
+  - land_cover.grass.max_conductance: 0
+  fails:
+  - land_cover.grass.max_conductance: -1
+
+- name: plant_co2_numbers_not_negative
+  condition: >-
+    each of land_cover.surface.alpha_bio_co2, land_cover.surface.beta_bio_co2,
+    land_cover.surface.theta_bio_co2, land_cover.surface.resp_a >= 0
+  message: >-
+    {name} is {value}, but it cannot be below 0. Correct it.
+  gives: cannot run
+  source: >-
+    No paper. With a number below 0 plants would give off CO2 in the light or take it up
+    as they breathe. The model does not stop at one, but its results are wrong
+  passes:
+  - emissions: {heat: J11, co2: {anthropogenic: qf_linked, biogenic: rectangular}}
+    land_cover.grass.alpha_bio_co2: 0
+  fails:
+  - emissions: {heat: J11, co2: {anthropogenic: qf_linked, biogenic: rectangular}}
+    land_cover.grass.alpha_bio_co2: -1
+  - emissions: {heat: J11, co2: {anthropogenic: qf_linked, biogenic: rectangular}}
+    land_cover.grass.resp_a: -1
+  skips:
+  - land_cover.grass.alpha_bio_co2: -1

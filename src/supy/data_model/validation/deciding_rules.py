@@ -25,6 +25,7 @@ from collections.abc import Collection, Generator, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import replace
+from hashlib import sha256
 import os
 import re
 import threading
@@ -853,8 +854,8 @@ _PART = re.compile(r"([^.\[\]]+)|\[(\d+)\]")
 #: Whether the present check judges its document once, by the rules kept as data.
 _ONCE: ContextVar[bool] = ContextVar("supy_judged_once", default=False)
 
-#: What the rules said on the models and documents last judged, by their content.
-_REPORTS: dict[tuple[bool, str], Report] = {}
+#: What the rules said on the models and documents last judged, by a digest of each.
+_REPORTS: dict[tuple[bool, bytes], Report] = {}
 _REPORTS_KEPT = 8
 _REPORTS_LOCK = threading.Lock()
 
@@ -991,7 +992,7 @@ def _report_on(subject: SUEWSConfig | Mapping[str, Any]) -> Report:
     spelt = spell(subject)
     if spelt is None:
         return check_config(subject)
-    key = (is_model, spelt)
+    key = (is_model, sha256(spelt.encode("utf-8", "surrogatepass")).digest())
     with _REPORTS_LOCK:
         report = _REPORTS.get(key)
     if report is None:

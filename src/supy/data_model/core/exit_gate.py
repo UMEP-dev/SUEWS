@@ -50,6 +50,7 @@ from ._yaml_io import (
     check_renderable_int_values,
     snapshot_model,
 )
+from .type import RefValue
 
 ADMISSION_VALIDATED = "validated"
 ADMISSION_UNCHECKED = "unchecked"
@@ -403,8 +404,12 @@ def _spell(value: Any) -> str | None:
             if name.startswith("_derived_"):
                 held[name] = item
         parts = [f"{name!r}:{_spell_part(item)}" for name, item in held.items()]
-        given = sorted(name for name in value.model_fields_set if name in held)
-        return f"{kind.__module__}.{kind.__qualname__}{given}({','.join(parts)})"
+        given = sorted(value.model_fields_set)
+        if kind.model_config.get("extra") == "allow":  # Then loading leaves notes there.
+            given = [name for name in given if name[:1] != "_"]
+        # A step of loading can name the kind of number in a RefValue more exactly.
+        named = RefValue if issubclass(kind, RefValue) else kind
+        return f"{named.__module__}.{named.__qualname__}{given}({','.join(parts)})"
     if kind in {dict, MappingProxyType}:
         parts = [f"{_spell_part(k)}:{_spell_part(item)}" for k, item in value.items()]
         return f"{kind.__name__}{{{','.join(parts)}}}"

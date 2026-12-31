@@ -60,8 +60,9 @@ def _verdict(config: SUEWSConfig, setting: str, monkeypatch) -> tuple[str, set[s
     return report.verdict, stops
 
 
-def test_loading_and_the_check_before_a_run_judge_a_configuration_once(judged):
-    config = SUEWSConfig(**sample_with({}))
+@pytest.mark.parametrize("edits", [{}, {"stebbs.enabled": True}], ids=["", "stebbs"])
+def test_loading_and_the_check_before_a_run_judge_a_configuration_once(edits, judged):
+    config = SUEWSConfig(**sample_for(edits))
     config.validate_for_engine()
     assert judged == [config]
     # The report judges the file that the configuration would make as well.
@@ -117,6 +118,14 @@ def test_a_block_that_is_no_model_is_spelled_otherwise():
         assert spelling(config) not in {None, spelt}
     config.sites[0].properties.land_cover.paved.__dict__["waterdist"] = held
     assert spelling(config) == spelt
+
+
+def test_a_note_on_a_block_is_spelled():
+    config = SUEWSConfig(**sample_with({}))
+    paved = config.sites[0].properties.land_cover.paved
+    spelt = spelling(config)
+    paved.waterdist = paved.waterdist.model_copy(update={"_note": "mine"})
+    assert spelling(config) not in {None, spelt}
 
 
 def test_what_cannot_be_spelled_is_judged_each_time(judged):

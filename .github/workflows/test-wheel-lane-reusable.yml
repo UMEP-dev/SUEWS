@@ -157,7 +157,7 @@ jobs:
             EXTRA_WHEELS=(mcp-dist/*.whl)
           fi
           uv pip install --python "$(python -c 'import sys; print(sys.executable)')" \
-            pytest==9.1.1 pytest-xdist==3.8.0 pytest-timeout==2.4.0 hypothesis==6.168.0 \
+            pytest==9.1.1 pytest-xdist==3.8.0 pytest-timeout==2.4.0 hypothesis==6.168.0 cdsapi \
             wheelhouse/*.whl ${EXTRA_WHEELS[@]+"${EXTRA_WHEELS[@]}"}
 
           if [[ "$INSTALL_MCP" == "true" && ( "$LANE" == "native" || "$LANE" == "os_compat" || "$LANE" == "abi3_smoke" ) ]]; then

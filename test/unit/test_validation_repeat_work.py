@@ -8,10 +8,10 @@ profile keys that are already canonical. These tests check that each kept
 result equals a fresh one and is not reused once its inputs change.
 """
 
-from datetime import datetime
+from datetime import datetime, timedelta, tzinfo
+from zoneinfo import ZoneInfo
 
 import pytest
-import pytz
 
 from supy.data_model.core import profile
 from supy.data_model.core.profile import (
@@ -24,22 +24,22 @@ from supy.data_model.validation.core.yaml_helpers import DLSCheck
 pytestmark = [pytest.mark.unit, pytest.mark.contract("C-VALID")]
 
 
-class _CountingTZ:
-    """A real timezone that counts its daily localisations."""
+class _CountingTZ(tzinfo):
+    """A real timezone that counts how often its offset is read."""
 
     def __init__(self, name: str) -> None:
-        self._tz = pytz.timezone(name)
+        self._tz = ZoneInfo(name)
         self.calls = 0
 
-    def localize(self, dt: datetime, is_dst: bool | None = None) -> datetime:
+    def utcoffset(self, dt: datetime) -> timedelta | None:
         self.calls += 1
-        return self._tz.localize(dt, is_dst=is_dst)
+        return self._tz.utcoffset(dt.replace(tzinfo=self._tz))
 
 
 def test_dst_year_scan_is_reused_for_the_same_timezone_and_year(monkeypatch):
     """A second check of the same place and year does not scan the year again."""
     counting = _CountingTZ("Europe/London")
-    monkeypatch.setattr(yaml_helpers.pytz, "timezone", lambda _name: counting)
+    monkeypatch.setattr(yaml_helpers, "ZoneInfo", lambda _name: counting)
 
     first = DLSCheck(lat=51.5, lng=-0.1, year=2012).inspect_dst_schedule()
     calls_after_first = counting.calls
@@ -54,13 +54,13 @@ def test_dst_year_scan_is_reused_for_the_same_timezone_and_year(monkeypatch):
 def test_dst_year_scan_reads_a_new_timezone_object_and_year_afresh(monkeypatch):
     """The kept scan is keyed by the timezone object and year, not by the name."""
     first_tz = _CountingTZ("Europe/London")
-    monkeypatch.setattr(yaml_helpers.pytz, "timezone", lambda _name: first_tz)
+    monkeypatch.setattr(yaml_helpers, "ZoneInfo", lambda _name: first_tz)
     DLSCheck(lat=51.5, lng=-0.1, year=2012).inspect_dst_schedule()
     DLSCheck(lat=51.5, lng=-0.1, year=2013).inspect_dst_schedule()
     assert first_tz.calls == 367 + 366
 
     other_tz = _CountingTZ("Europe/London")
-    monkeypatch.setattr(yaml_helpers.pytz, "timezone", lambda _name: other_tz)
+    monkeypatch.setattr(yaml_helpers, "ZoneInfo", lambda _name: other_tz)
     DLSCheck(lat=51.5, lng=-0.1, year=2012).inspect_dst_schedule()
     assert other_tz.calls == 367
 
@@ -69,15 +69,15 @@ def test_dst_year_scan_failure_is_not_kept(monkeypatch):
     """A scan that fails is reported incomplete every time, then succeeds once fixed."""
     counting = _CountingTZ("Europe/London")
     fail = {"on": True}
-    real_localize = counting.localize
+    real_utcoffset = counting.utcoffset
 
-    def _localize(dt, is_dst=None):
+    def _utcoffset(dt):
         if fail["on"] and (dt.month, dt.day) == (3, 25):
-            raise RuntimeError("simulated localisation failure")
-        return real_localize(dt, is_dst=is_dst)
+            raise RuntimeError("simulated failure")
+        return real_utcoffset(dt)
 
-    monkeypatch.setattr(counting, "localize", _localize)
-    monkeypatch.setattr(yaml_helpers.pytz, "timezone", lambda _name: counting)
+    monkeypatch.setattr(counting, "utcoffset", _utcoffset)
+    monkeypatch.setattr(yaml_helpers, "ZoneInfo", lambda _name: counting)
 
     assert (
         DLSCheck(lat=51.5, lng=-0.1, year=2012).inspect_dst_schedule().scan_complete

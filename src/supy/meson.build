@@ -79,6 +79,7 @@ py.install_sources(
             'util/_io.py',
             'util/_missing.py',
             'util/_ohm.py',
+            'util/_optional.py',
             'util/_plot.py',
             'util/_roughness.py',
             'util/_spinup.py',

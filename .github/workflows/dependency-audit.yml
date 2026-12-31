@@ -52,7 +52,7 @@ jobs:
 
       - name: Export dependency set
         run: |
-          python scripts/security/export_pyproject_requirements.py --extra dev --extra docs > requirements-audit.txt
+          python scripts/security/export_pyproject_requirements.py --extra dev --extra docs --extra calibration --extra era5 > requirements-audit.txt
           echo "Exported $(wc -l < requirements-audit.txt) requirement lines"
 
       - name: Create isolated audit environment
@@ -120,7 +120,7 @@ jobs:
 
       - name: Install lowest-direct core binary wheels (Python 3.12) and audit imports and startup hooks
         run: |
-          python scripts/security/export_pyproject_requirements.py > requirements-core.txt
+          python scripts/security/export_pyproject_requirements.py --extra calibration --extra era5 > requirements-core.txt
           uv venv --python 3.12 .lowest-venv
           uv pip install --python .lowest-venv/bin/python --resolution=lowest-direct --only-binary :all: -r requirements-core.txt
           .lowest-venv/bin/python scripts/security/audit_python_startup.py
@@ -136,14 +136,13 @@ jobs:
               ("pyyaml", "yaml"),
               ("f90nml", "f90nml"),
               ("matplotlib", "matplotlib"),
-              ("seaborn", "seaborn"),
               ("click", "click"),
               ("pyarrow", "pyarrow"),
               ("atmosp", "atmosp"),
               ("lmfit", "lmfit"),
               ("cdsapi", "cdsapi"),
               ("tzfpy", "tzfpy"),
-              ("pytz", "pytz"),
+              ("tzdata", "tzdata"),
               ("jsonschema", "jsonschema"),
               ("rich", "rich"),
               ("packaging", "packaging"),

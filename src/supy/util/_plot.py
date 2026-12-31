@@ -1,6 +1,8 @@
 import numpy as np
 import pandas as pd
 
+from .._env import logger_supy
+
 
 def colorbar(mappable):
     """
@@ -128,6 +130,72 @@ def plot_day_clm(df_var, fig=None, ax=None, show_dif=False, col_ref="Obs"):
         return fig, ax
 
 
+def _plot_density(
+    ax,
+    ser_x,
+    ser_y,
+    color,
+    fill=False,
+    thresh=0.05,
+    levels=10,
+    weights=None,
+    bw_method=None,
+    bw_adjust=1,
+    gridsize=200,
+    cut=3,
+    **contour_kws,
+):
+    """Draw contours of the joint density of two series.
+
+    A level is the share of the probability that lies outside its contour. As a
+    number, `levels` counts the contours between `thresh` and 1.
+    """
+    from matplotlib.colors import LinearSegmentedColormap, to_rgb
+    from scipy.stats import gaussian_kde
+
+    df_xy = pd.DataFrame({"x": ser_x, "y": ser_y})
+    if weights is not None:
+        df_xy["weight"] = weights
+    df_xy = df_xy.dropna()
+    xy = df_xy[["x", "y"]].to_numpy(float).T
+    if not np.ptp(xy, axis=1).all():
+        logger_supy.warning("The PDF overlay cannot be drawn: constant values")
+        return
+    try:
+        kde = gaussian_kde(xy, bw_method, df_xy.get("weight"))
+        kde.set_bandwidth(kde.factor * bw_adjust)
+    except (np.linalg.LinAlgError, ValueError) as exc:
+        logger_supy.warning(f"The PDF overlay cannot be drawn: {exc}")
+        return
+
+    margin = cut * np.sqrt(np.diag(kde.covariance))
+    grid_x, grid_y = np.linspace(
+        xy.min(axis=1) - margin, xy.max(axis=1) + margin, gridsize
+    ).T
+    density = kde(np.stack(np.meshgrid(grid_x, grid_y)).reshape(2, -1))
+
+    if np.isscalar(levels):
+        levels = np.linspace(thresh, 1, levels)
+    descending = np.sort(density)[::-1]
+    share_inside = np.cumsum(descending) / density.sum()
+    cuts = np.searchsorted(share_inside, 1 - np.asarray(levels))
+    if not {"cmap", "colors"} & set(contour_kws):
+        if fill:
+            rgb = np.array(to_rgb(color))
+            contour_kws["cmap"] = LinearSegmentedColormap.from_list(
+                "", [1 - 0.6 * (1 - rgb), 0.75 * rgb]
+            )
+        else:
+            contour_kws["colors"] = [color]
+    (ax.contourf if fill else ax.contour)(
+        grid_x,
+        grid_y,
+        density.reshape(gridsize, gridsize),
+        levels=np.take(descending, cuts, mode="clip"),
+        **contour_kws,
+    )
+
+
 # comparison plot with 1:1 line added:
 def plot_comp(
     df_var,
@@ -148,10 +216,12 @@ def plot_comp(
         dropped for the scatter plot and regression; the optional PDF overlay uses
         the observation and simulation columns as given.
     scatter_kws : dict
-        keyword arguments passed to `sns.regplot`. By default, `{"alpha": 0.1, "s": 0.3, "color": "k"}`.
+        keyword arguments passed to `matplotlib.axes.Axes.scatter`. By default, `{"alpha": 0.1, "s": 0.3, "color": "k"}`.
     kde_kws : dict | None, optional
-        keyword arguments passed to `sns.kdeplot` when `show_pdf=True`.
-        By default, `{"fill": True, "thresh": 0.05, "levels": 4}`.
+        options of the PDF overlay when `show_pdf=True`: `fill`, `thresh`, `levels`,
+        `color`, `weights`, `bw_method`, `bw_adjust`, `gridsize` and `cut`, with the
+        meaning they have in `seaborn.kdeplot`. Others go to the contour function of
+        matplotlib. By default, `{"fill": True, "thresh": 0.05, "levels": 4}`.
     show_pdf : bool
         if a PDF overlay should be added. By default, `False`.
     fig : matplotlib.figure.Figure, optional
@@ -162,12 +232,12 @@ def plot_comp(
     Returns
     -------
     tuple
-        `(fig, ax)` of the scatter plot with its 1:1 and regression lines.
+        `(fig, ax)` of the scatter plot with its 1:1 line, regression line and the
+        95 % confidence band of the latter.
 
     """
     # import when used for better performance in loading supy
     import matplotlib.pyplot as plt
-    import seaborn as sns
     from scipy import stats
 
     if fig is None and ax is None:
@@ -190,27 +260,41 @@ def plot_comp(
     mae = (val_y - val_x).abs().mean()
     mbe = (val_y - val_x).mean()
 
-    sns.regplot(
-        x=val_x,
-        y=val_y,
-        # data=df_var_fit,
-        ax=ax,
-        fit_reg=True,
-        line_kws={
-            "label": "\n".join([
-                f"y={slope:.2f}x{'+' if intercept > 0 else ''}{intercept:.2f}",
-                f"$R^2$={r_value**2:.4f}",
-                f"MAE={mae:.2f}",
-                f"MBE={mbe:.2f}",
-                f"n={df_var_fit.shape[0]}",
-            ])
-        },
-        scatter_kws=scatter_kws,
+    line_x = np.linspace(val_x.min(), val_x.max(), 100)
+    line_y = slope * line_x + intercept
+    (line,) = ax.plot(
+        line_x,
+        line_y,
+        linewidth=1.5 * plt.rcParams["lines.linewidth"],
+        label="\n".join([
+            f"y={slope:.2f}x{'+' if intercept > 0 else ''}{intercept:.2f}",
+            f"$R^2$={r_value**2:.4f}",
+            f"MAE={mae:.2f}",
+            f"MBE={mbe:.2f}",
+            f"n={df_var_fit.shape[0]}",
+        ]),
     )
+    color_last = line.get_color()
+    half_band = (
+        stats.t.ppf(0.975, len(val_x) - 2)
+        * std_err
+        * np.sqrt((line_x - val_x.mean()) ** 2 + val_x.var(ddof=0))
+    )
+    ax.fill_between(
+        line_x,
+        line_y - half_band,
+        line_y + half_band,
+        facecolor=color_last,
+        alpha=0.15,
+    )
+    ax.scatter(
+        val_x, val_y, **{"color": color_last, "alpha": 0.8, **(scatter_kws or {})}
+    )
+    ax.set_xlabel(val_x.name)
+    ax.set_ylabel(val_y.name)
 
     ax.legend()
 
-    color_last = ax.lines[0].get_color()
     if show_pdf:
         if "Obs" in df_var.columns and "Sim" in df_var.columns:
             kde_x = df_var["Obs"]
@@ -228,12 +312,7 @@ def plot_comp(
             "zorder": 0,
             **(kde_defaults if kde_kws is None else kde_kws),
         }
-        sns.kdeplot(
-            x=kde_x,
-            y=kde_y,
-            ax=ax,
-            **kde_call_kws,
-        )
+        _plot_density(ax, kde_x, kde_y, **kde_call_kws)
 
     # set equal plotting range
     x0, x1 = ax.get_xlim()
@@ -254,10 +333,6 @@ def plot_comp(
 
 
 # several colour helper functions
-# import seaborn as sns
-# import matplotlib.pyplot as plt
-
-
 def RGB_to_Hex(rgb):
     RGB = rgb.split(",")
     color = "#"

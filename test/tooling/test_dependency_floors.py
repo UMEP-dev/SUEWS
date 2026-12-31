@@ -62,6 +62,8 @@ def test_every_core_runtime_dependency_declares_a_lower_bound() -> None:
 
 #: Import names that differ from the name of the package.
 IMPORTED_AS = {"pyyaml": "yaml"}
+#: Declared, but only read by a module of Python: zoneinfo takes its data from it.
+NOT_IMPORTED = {"tzdata"}
 #: Imports that arrive with a declared package: import name -> that package.
 COMES_WITH = {
     "mpl_toolkits": "matplotlib",
@@ -94,9 +96,13 @@ def test_the_declared_packages_are_those_that_supy_imports() -> None:
         return {IMPORTED_AS.get(name, name) for name in names}
 
     core = imported_as(project["dependencies"])
-    tmy = imported_as(project["optional-dependencies"]["tmy"])
+    optional = {
+        name
+        for extra in ("calibration", "era5", "tmy")
+        for name in imported_as(project["optional-dependencies"][extra])
+    }
     assert set(COMES_WITH.values()) <= core
-    assert _third_party_imports() - set(COMES_WITH) == core | tmy
+    assert _third_party_imports() - set(COMES_WITH) == (core - NOT_IMPORTED) | optional
 
 
 @pytest.mark.smoke

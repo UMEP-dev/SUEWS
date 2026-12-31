@@ -4,6 +4,7 @@ import pandas as pd
 
 from ..constants import C2K, CP_AIR
 from ._atm import cal_des_dta, cal_dq
+from ._optional import import_lmfit
 
 
 def cal_rs_obs(qh, qe, ta, rh, pa, ra, method="iPM"):
@@ -473,8 +474,10 @@ def calib_g(
     For calibration validity, turbulent fluxes, QH and QE, in `df_fc_suews` should ONLY be observations, i.e., interpolated values should be avoided.
     To do so, please place `np.nan` as missing values for QH and QE.
 
+    Requires the optional package `lmfit`: ``pip install "supy[calibration]"``
+
     """
-    from lmfit import Model, Parameter, Parameters
+    lmfit = import_lmfit()
 
     list_var_sel = ["qh", "qe", "Tair", "RH", "pres", "kdown", "xsmd", "lai"]
     df_obs = df_fc_suews[list_var_sel].copy().dropna()
@@ -503,7 +506,7 @@ def calib_g(
         )
         return gs
 
-    gmodel = Model(
+    gmodel = lmfit.Model(
         func_fit_g,
         independent_vars=["lai", "kd", "ta", "rh", "pa", "smd"],
         param_names=["g_lai", "g_kd", "g_dq_base", "g_dq_shape", "g_ta", "g_smd"],
@@ -511,7 +514,7 @@ def calib_g(
     if prms_init is None:
         print("Preset parameters will be loaded!")
         print("Please use with caution.")
-        prms = Parameters()
+        prms = lmfit.Parameters()
         dict_prms_init = {
             "lai": 3.5,
             "kd": 50,
@@ -521,7 +524,7 @@ def calib_g(
             "smd": 0.05,
         }
         list_g = (
-            Parameter(f"g_{var}", val, True, 0, None, None, None)
+            lmfit.Parameter(f"g_{var}", val, True, 0, None, None, None)
             for var, val in dict_prms_init.items()
         )
         prms.add_many(*list_g)
@@ -567,19 +570,19 @@ def calib_g(
 
 
 def fit_g_ta(ser_ta, ser_gs):
-    from lmfit import Model, Parameter, Parameters
+    lmfit = import_lmfit()
 
-    model_g_ta = Model(
+    model_g_ta = lmfit.Model(
         cal_g_ta,
         independent_vars=["ta_c"],
         param_names=["g_ta", "tl", "th"],
     )
-    prms = Parameters()
-    prm_g_ta = Parameter(
+    prms = lmfit.Parameters()
+    prm_g_ta = lmfit.Parameter(
         "g_ta", ser_ta.median(), vary=True, min=ser_ta.min(), max=ser_ta.max()
     )
-    prm_tl = Parameter("tl", min=ser_ta.min(), vary=False)
-    prm_th = Parameter("th", ser_ta.max(), vary=False)
+    prm_tl = lmfit.Parameter("tl", min=ser_ta.min(), vary=False)
+    prm_th = lmfit.Parameter("th", ser_ta.max(), vary=False)
     prms.add_many(prm_g_ta, prm_tl, prm_th)
 
     res_fit = model_g_ta.fit(ser_gs / ser_gs.max(), ta_c=ser_ta, params=prms)
@@ -587,16 +590,16 @@ def fit_g_ta(ser_ta, ser_gs):
 
 
 def fit_g_smd(ser_smd, ser_gs, wp_smd):
-    from lmfit import Model, Parameter, Parameters
+    lmfit = import_lmfit()
 
-    model_g_smd = Model(
+    model_g_smd = lmfit.Model(
         cal_g_smd,
         independent_vars=["smd"],
         param_names=["g_smd", "wp_smd"],
     )
-    prms = Parameters()
-    prm_g_smd = Parameter("g_smd", 0.02, vary=True, min=1e-4, max=0.5)
-    prm_wp_smd = Parameter("wp_smd", wp_smd, vary=False)
+    prms = lmfit.Parameters()
+    prm_g_smd = lmfit.Parameter("g_smd", 0.02, vary=True, min=1e-4, max=0.5)
+    prm_wp_smd = lmfit.Parameter("wp_smd", wp_smd, vary=False)
     prms.add_many(prm_g_smd, prm_wp_smd)
 
     res_fit = model_g_smd.fit(ser_gs / ser_gs.max(), smd=ser_smd, params=prms)
@@ -604,35 +607,35 @@ def fit_g_smd(ser_smd, ser_gs, wp_smd):
 
 
 def fit_g_kd(ser_kd, ser_gs):
-    from lmfit import Model, Parameter, Parameters
+    lmfit = import_lmfit()
 
-    model_g_kd = Model(
+    model_g_kd = lmfit.Model(
         cal_g_kd,
         independent_vars=["kd"],
         param_names=["g_kd"],
     )
-    prms = Parameters()
-    prm_g_kd = Parameter("g_kd", 100, vary=True, min=10, max=300)
+    prms = lmfit.Parameters()
+    prm_g_kd = lmfit.Parameter("g_kd", 100, vary=True, min=10, max=300)
     prms.add(prm_g_kd)
     res_fit = model_g_kd.fit(ser_gs / ser_gs.max(), kd=ser_kd, params=prms)
     return res_fit
 
 
 def fit_g_dq(ser_dq, ser_gs):
-    from lmfit import Model, Parameter, Parameters
+    lmfit = import_lmfit()
 
-    model_g_dq = Model(
+    model_g_dq = lmfit.Model(
         cal_g_dq,
         independent_vars=["dq"],
         param_names=["g_dq_base", "g_dq_shape"],
     )
-    prms = Parameters()
-    prm_g_dq_base = Parameter(
+    prms = lmfit.Parameters()
+    prm_g_dq_base = lmfit.Parameter(
         "g_dq_base",
         ser_gs.min() / ser_gs.max(),
         vary=False,
     )
-    prm_g_dq_shape = Parameter("g_dq_shape", 0.1, vary=True, min=0.01, max=0.95)
+    prm_g_dq_shape = lmfit.Parameter("g_dq_shape", 0.1, vary=True, min=0.01, max=0.95)
     prms.add_many(prm_g_dq_base, prm_g_dq_shape)
     res_fit = model_g_dq.fit(ser_gs / ser_gs.max(), dq=ser_dq, params=prms)
     return res_fit

@@ -154,7 +154,8 @@ jobs:
           SUEWS_CI_METRICS: ci-metrics/${{ inputs.lane }}-${{ matrix.cell.python_version }}-manylinux-x86_64${{ matrix.cell.shard && format('-shard-{0}', matrix.cell.shard) || '' }}.json
         run: |
           set -euo pipefail
-          python scripts/security/export_pyproject_requirements.py > "$RUNNER_TEMP/requirements-core.txt"
+          python scripts/security/export_pyproject_requirements.py --extra calibration --extra era5 \
+            > "$RUNNER_TEMP/requirements-core.txt"
           python scripts/security/export_pyproject_requirements.py --pyproject mcp/pyproject.toml \
             | grep -vx 'supy' > "$RUNNER_TEMP/requirements-mcp.txt"
           EXTRA_TOOLS=()

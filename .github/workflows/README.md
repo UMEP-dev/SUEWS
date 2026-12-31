@@ -35,7 +35,7 @@ When triggering via Actions tab → "Run workflow", you can configure:
 
 Every cp312-abi3 wheel also covers the current Windows QGIS 3 LTR and QGIS 4
 Python line. Both use Python 3.12 on Windows; the runtime pin is
-`numpy>=1.22` and the Rust bridge has no NumPy C-ABI dependency.
+`numpy>=1.26` and the Rust bridge has no NumPy C-ABI dependency.
 
 **Test tier routing:**
 - **Source-checkout lanes (`tooling`, `unit`)** start at `t=0` via

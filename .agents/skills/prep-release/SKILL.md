@@ -48,7 +48,7 @@ When preparing a release:
    - Tag merge commit on master (manual)
    - Verify PyPI, GitHub Release, Zenodo, `release-docs-archive.yml`, and `pages-deploy.yml`
    - Record benchmark result in `benchmark/results/index.json` and `site/benchmark/` (manual)
-   - Update `umep-reqs` with `supy==YYYY.M.D` (manual, separate repo; no `rc1` tag)
+   - Update `umep-reqs` with `supy[era5]==YYYY.M.D` (manual, separate repo; no `rc1` tag)
 3. **Link sub-issues** to the parent release issue using GitHub sub-issues
 
 The parent release issue stays open until all sub-issues are closed. The PR should only close the "Submit PR" sub-issue, not the parent.
@@ -194,7 +194,7 @@ git tag -d "$VERSION" && git push origin ":refs/tags/$VERSION"
 Each tag triggers one PyPI upload per platform via GitHub Actions:
 - `YYYY.M.D` - cp312-abi3 wheel (installs on cp312..cp3xx)
 
-The runtime pin is `numpy>=1.22`, so the same wheel works in QGIS 3 LTR
+The runtime pin is `numpy>=1.26`, so the same wheel works in QGIS 3 LTR
 (NumPy 1.26.4), QGIS 4 (NumPy 2.x), and any modern Python environment.
 The UMEP (`rc1`) variant was retired in 2026-04 once the Rust bridge
 removed all NumPy C-ABI dependencies.

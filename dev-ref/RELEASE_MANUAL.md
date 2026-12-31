@@ -12,7 +12,7 @@ SUEWS uses a **CalVer rolling release model** (`YYYY.M.D`) that supports continu
 - **Release when ready**, not on a fixed calendar.
 - **Nightly and `.dev` builds (`YYYY.M.D.dev`)** publish pre-release wheels to **TestPyPI** (`deploy_testpypi`).
 - **Formal tagged releases (`YYYY.M.D`)** publish production `cp312-abi3` wheels to **PyPI** (`deploy_pypi`), create a GitHub Release, and mint a **Zenodo DOI**.
-- **Single wheel per platform**: One `cp312-abi3` wheel per `(OS, arch)` installs on CPython 3.12+ and NumPy 1.22+ (covering QGIS 3 LTR, QGIS 4, and standalone Python; the pre-2026-04 `rc1` NumPy-1.x dual-tag variant is retired).
+- **Single wheel per platform**: One `cp312-abi3` wheel per `(OS, arch)` installs on CPython 3.12+ and NumPy 1.26+ (covering QGIS 3 LTR, QGIS 4, and standalone Python; the pre-2026-04 `rc1` NumPy-1.x dual-tag variant is retired).
 - **Clean release documentation**: `.github/workflows/release-docs-archive.yml` builds a banner-free HTML archive (`suews-docs-YYYY.M.D.tar.gz`) and PDF manual (`suews-docs-YYYY.M.D.pdf`) for a tagged release, and `.github/workflows/pages-deploy.yml` publishes `/docs/stable/`, `/docs/YYYY.M.D/`, `/docs/latest/` (HTML and PDF), and `/releases/` to GitHub Pages (`https://suews.io/docs/`, with `https://docs.suews.io` redirecting via Cloudflare 301).
 
 ---
@@ -61,7 +61,7 @@ Never push commits directly to `master`. Prepare every release on a `release/YYY
    gh workflow run pages-deploy.yml --ref master --repo UMEP-dev/SUEWS
    ```
    Verify `https://docs.suews.io/stable/inputs/forcing-data.html` contains zero occurrences of `built from a development version`, and confirm the new entry appears on `https://suews.io/releases/`.
-10. **Post-Release Follow-Through**: Record the released version in `benchmark/results/index.json` + `site/benchmark/`, open a PR to `UMEP-dev/umep-reqs` bumping `supy` to `YYYY.M.D` (standard version, no `rc1`), and optionally announce on the [SUEWS Community Forum (Discourse)](https://community.suews.io).
+10. **Post-Release Follow-Through**: Record the released version in `benchmark/results/index.json` + `site/benchmark/`, open a PR to `UMEP-dev/umep-reqs` bumping `supy` to `supy[era5]==YYYY.M.D` (standard version, no `rc1`; the extra `era5` is needed by the Copernicus tool of UMEP), and optionally announce on the [SUEWS Community Forum (Discourse)](https://community.suews.io).
 
 ---
 
@@ -69,8 +69,8 @@ Never push commits directly to `master`. Prepare every release on a `release/YYY
 
 ### One `cp312-abi3` Wheel per `(OS, arch)`
 Each build produces **one `cp312-abi3` wheel per platform** (`manylinux` `x86_64`, `macosx` `arm64`, `win` `AMD64`):
-- `src/suews_bridge/` uses PyO3 `abi3-py312` with **zero NumPy C-ABI coupling**, so one wheel installs across CPython 3.12 through 3.15 and works with `numpy>=1.22` (both NumPy 1.26.4 in QGIS 3 LTR and NumPy 2.x in QGIS 4).
-- The pre-2026-04 `rc1` dual-tag UMEP wheel workflow (`BUILD_UMEP_VARIANT` / `retag_umep_wheel.py`) is **retired**. Never push `rc1` tags for UMEP or `umep-reqs`; `UMEP-dev/umep-reqs` pins the plain `YYYY.M.D` release on PyPI.
+- `src/suews_bridge/` uses PyO3 `abi3-py312` with **zero NumPy C-ABI coupling**, so one wheel installs across CPython 3.12 through 3.15 and works with `numpy>=1.26` (both NumPy 1.26.4 in QGIS 3 LTR and NumPy 2.x in QGIS 4).
+- The pre-2026-04 `rc1` dual-tag UMEP wheel workflow (`BUILD_UMEP_VARIANT` / `retag_umep_wheel.py`) is **retired**. Never push `rc1` tags for UMEP or `umep-reqs`; `UMEP-dev/umep-reqs` must pin the plain `YYYY.M.D` release on PyPI, with the extra `era5`.
 
 ### Where Builds Publish (`build-publish_to_pypi.yml`)
 
@@ -254,4 +254,4 @@ Zenodo. https://doi.org/10.5281/zenodo.XXXXXXX
 - [ ] PyPI (`https://pypi.org/project/supy/`), GitHub Release, and Zenodo DOI verified
 - [ ] Follow-up PR merged: `freeze_configuration_schema.py --release YYYY.M.D` wrote the leaf (with its `source` commit) and dropped the tag from `pending`. Two wheel measurements agree on the indexed input forms and saved fixture. `--check`, `--reexport YYYY.M.D` and `--append-only origin/master` pass; the unit test's `CURRENT_SCHEMA_VERSIONS`, `RELEASED_DIGESTS` and `SAMPLE_BARE_SCHEMA_ERRORS` moved with it
 - [ ] `release-docs-archive.yml --ref master -f release_tag=YYYY.M.D` dispatched and `suews-docs-YYYY.M.D.tar.gz` uploaded; `pages-deploy.yml --ref master` dispatched and `https://docs.suews.io/stable/` verified free of `built from a development version` and `https://suews.io/releases/` updated
-- [ ] Benchmark result recorded in `benchmark/results/index.json` + `site/benchmark/`; `UMEP-dev/umep-reqs` PR opened with `supy==YYYY.M.D`; optional announcement posted on [https://community.suews.io](https://community.suews.io)
+- [ ] Benchmark result recorded in `benchmark/results/index.json` + `site/benchmark/`; `UMEP-dev/umep-reqs` PR opened with `supy[era5]==YYYY.M.D`; optional announcement posted on [https://community.suews.io](https://community.suews.io)

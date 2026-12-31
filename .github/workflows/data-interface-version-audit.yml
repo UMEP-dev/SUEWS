@@ -42,7 +42,7 @@ jobs:
       - name: Install output-contract audit dependencies
         run: |
           python -m pip install --disable-pip-version-check \
-            'jsonschema' 'numpy>=1.22' 'pandas<3' 'pydantic>=2.12' 'pyyaml'
+            'jsonschema' 'numpy>=1.26' 'pandas<3' 'pydantic>=2.12' 'pyyaml'
 
       - name: Resolve comparison base
         id: base

@@ -21,7 +21,7 @@ ISSUE: src/suews/src/suews_phys_new.f95 missing from build lists
 ### 2. Version Plumbing, Rust Bridge, and Bridge Manifest
 
 - Dynamic package versioning: `pyproject.toml` (`supy`) and `mcp/pyproject.toml` (`suews-mcp`) compute versions dynamically via `get_ver_git.py` (with `suews_mcp.__version__` fallback chain). Do **not** compare `src/suews_bridge/Cargo.toml` (`version = "0.1.0"`) against `pyproject.toml` -- the internal Rust crate version is intentionally static.
-- Rust bridge (`src/suews_bridge/`): built by `cargo` via `src/supy/build_rust_bridge.py::main` during Meson builds (`--features python-extension,physics,arrow-output`, using PyO3 `abi3-py312` for a single `cp312-abi3` wheel supporting `numpy>=1.22`) and via `make bridge` (`cargo build --release --features physics,arrow-output`) for the standalone `suews-engine` CLI.
+- Rust bridge (`src/suews_bridge/`): built by `cargo` via `src/supy/build_rust_bridge.py::main` during Meson builds (`--features python-extension,physics,arrow-output`, using PyO3 `abi3-py312` for a single `cp312-abi3` wheel supporting `numpy>=1.26`) and via `make bridge` (`cargo build --release --features physics,arrow-output`) for the standalone `suews-engine` CLI.
 - Fortran-to-bridge type coverage must pass:
 
 ```bash

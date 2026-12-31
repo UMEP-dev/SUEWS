@@ -59,12 +59,14 @@ def derive_ohm_coef(ser_QS, ser_QN):
 
     X, y = X.to_numpy(float), y.to_numpy(float)
     if not len(y) or len(X) != len(y) or not np.isfinite(X).all():
-        raise ValueError("`ser_QS` and `ser_QN` have no finite values to fit")
+        raise ValueError(
+            "nothing to fit in `ser_QS` and `ser_QN`, or gaps that cannot be filled"
+        )
 
     # Least squares on the centred values; the means then give the intercept.
-    # `rcond=None` leaves out a direction that holds rounding only, such as the
+    # `rcond` leaves out a direction that holds rounding only, such as the
     # change rate of an evenly rising QN.
-    (a1, a2), *_ = np.linalg.lstsq(X - X.mean(axis=0), y - y.mean(), rcond=None)
+    (a1, a2), *_ = np.linalg.lstsq(X - X.mean(axis=0), y - y.mean(), rcond=1e-6)
     a3 = y.mean() - X.mean(axis=0) @ (a1, a2)
 
     return a1, a2, a3

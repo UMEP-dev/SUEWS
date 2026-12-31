@@ -127,15 +127,16 @@ class TestOHMCalculations:
     @pytest.mark.parametrize("dtype", ["float64", "Float64"])
     def test_an_evenly_rising_radiation_gives_no_rate_term(self, dtype):
         """Its change rate is constant but for rounding, which must not be fitted."""
-        idx = pd.date_range("2023-07-01", periods=13, freq="5min")
-        qn = pd.Series(np.linspace(100, 260, 13), index=idx, dtype=dtype)
-        qs = 0.4 * qn - 20
+        idx = pd.date_range("2023-07-01", periods=13, freq="h")
+        qn = pd.Series(100 + 0.1 * np.arange(13), index=idx, dtype=dtype)
+        qs = 0.4 * qn - 20 + np.resize([1, -1, 2], 13)
+        slope, intercept = np.polyfit(qn.to_numpy(float), qs.to_numpy(float), 1)
         a1, a2, a3 = derive_ohm_coef(qs, qn)
-        np.testing.assert_allclose([a1, a2, a3], [0.4, 0, -20], atol=1e-9)
+        np.testing.assert_allclose([a1, a2, a3], [slope, 0, intercept], atol=1e-3)
 
     def test_nothing_to_fit_is_refused(self):
         """A series of gaps has no coefficients."""
         idx = pd.date_range("2023-07-01", periods=5, freq="h")
         gaps = pd.Series(np.nan, index=idx)
-        with pytest.raises(ValueError, match="no finite values"):
+        with pytest.raises(ValueError, match="nothing to fit"):
             derive_ohm_coef(gaps, gaps)

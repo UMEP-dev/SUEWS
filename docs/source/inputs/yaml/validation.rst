@@ -327,15 +327,18 @@ What to change in ``updated_config.yml`` depends on why the option is missing:
 
 - **It was left out.** Replace ``null`` with one of the option's names. A nested
   choice replaces the whole ``value: null`` line, for example with
-  ``narp: {ldown: air}`` under ``net_radiation``.
+  ``narp: {ldown: air}`` under ``net_radiation``. The entry for ``snow`` is
+  called ``snow_use``.
 - **It is misspelt** and the report suggests the right name. Correct the name in
-  place. No ``null`` entry is added.
+  place. No ``null`` entry is added. If the report suggests no name, fill in the
+  new entry and delete the misspelt one.
 - **It has an old name**, such as ``netradiationmethod``. Write the old choice as
   a current option name in the new entry, then delete the old key. If the whole
   file was written for an older SUEWS version, run ``suews convert`` on the
   original instead.
-- **There is no** ``null`` **entry**, because ``physics`` is written on one line
-  or shared through a YAML anchor. Add the option yourself.
+- **There is no** ``null`` **entry**, for example because ``physics`` is absent,
+  is written on one line or is shared through a YAML anchor. Add the option
+  yourself.
 
 Understanding Reports
 ---------------------

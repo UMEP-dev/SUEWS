@@ -216,17 +216,25 @@ def layer_uses() -> tuple[ValueUse, ...]:
 
 def building_uses() -> tuple[ValueUse, ...]:
     """Return the uses about buildings and trees that ``LandCover`` declares."""
+    tree_heights = Each(
+        ".{each}", ("evetr.height_evergreen_tree", "dectr.height_deciduous_tree")
+    )
     return (
         # The vegetation in the layers of SPARTACUS ends with it.
         ValueUse(
             "@tallest_tree",
-            {
-                "heights": Each(
-                    ".{each}",
-                    ("evetr.height_evergreen_tree", "dectr.height_deciduous_tree"),
-                )
-            },
+            {"heights": tree_heights},
             by="layer_kernels:tallest",
+            when=read_when(_WITH_SPARTACUS),
+            unit="m",
+        ),
+        ValueUse(
+            "@tallest_tree_present",
+            {
+                "heights": tree_heights,
+                "cover": Each(".{each}", ("evetr.sfr", "dectr.sfr")),
+            },
+            by="layer_kernels:tallest_present",
             when=read_when(_WITH_SPARTACUS),
             unit="m",
         ),

@@ -1,0 +1,113 @@
+"""What a file still says of a surface that the site does not have (gh#3583).
+
+Such values are often left over from an example. Where the run does not read them,
+neither the present functions nor the rules may stop the file for them. Where the
+run reads them all the same, both still do.
+"""
+
+from edited_sample import sample_for
+import pytest
+
+from supy.data_model.validation import engine
+
+pytestmark = pytest.mark.unit
+
+COVER = "land_cover."
+SPARTACUS = {"net_radiation": {"spartacus": {"ldown": "air"}}, "storage_heat": "ehc"}
+SHARES = {"to_paved": 0.7, "to_grass": 0.7, "to_soilstore": 0.1}
+SHARES_OF_ALL = {
+    **SHARES,
+    **dict.fromkeys(("to_bldgs", "to_dectr", "to_bsoil", "to_water"), 0.0),
+}
+WITHOUT_BUILDINGS = {f"{COVER}paved.sfr": 0.81, f"{COVER}bldgs.sfr": 0}
+WITHOUT_DECIDUOUS = {f"{COVER}paved.sfr": 0.45, f"{COVER}dectr.sfr": 0}
+WITH_EVERGREEN = {f"{COVER}paved.sfr": 0.33, f"{COVER}evetr.sfr": 0.1}
+SWAPPED_POROSITY = {
+    f"{COVER}dectr.porosity_min_deciduous": 0.8,
+    f"{COVER}dectr.porosity_max_deciduous": 0.2,
+}
+
+# The sample has no evergreen trees.
+# What is wrong, how the surface goes, how it comes, and the check that speaks.
+NOT_READ = {
+    "evergreen trees above the layers": (
+        {**SPARTACUS, f"{COVER}evetr.height_evergreen_tree": 500},
+        {},
+        WITH_EVERGREEN,
+        "spartacus_geometry",
+    ),
+    "deciduous trees above the layers": (
+        {**SPARTACUS, f"{COVER}dectr.height_deciduous_tree": 500},
+        WITHOUT_DECIDUOUS,
+        {},
+        "spartacus_geometry",
+    ),
+    "buildings above the layers": (
+        {**SPARTACUS, f"{COVER}bldgs.bldgh": 50},
+        WITHOUT_BUILDINGS,
+        {},
+        "spartacus_geometry",
+    ),
+    "too many shares of water": (
+        {f"{COVER}evetr.waterdist": SHARES_OF_ALL},
+        {},
+        WITH_EVERGREEN,
+        "water_distribution_routing",
+    ),
+    "porosity limits swapped": (
+        SWAPPED_POROSITY,
+        WITHOUT_DECIDUOUS,
+        {},
+        "deciduous_porosity_range",
+    ),
+}
+
+# The run reads these also at a site without buildings.
+READ = {
+    "a fraction of a layer above 1": (
+        {**SPARTACUS, "vertical_layers.building_frac": [1.4, 0.4, 0.2]},
+        "vertical_layer_dimensions",
+    ),
+    "no surface of buildings with DyOHM": (
+        {"storage_heat": "dyohm", "lambda_c": 0},
+        "dyohm_storage_inputs",
+    ),
+    "observed storage heat with SPARTACUS": (
+        {**SPARTACUS, "storage_heat": "observed"},
+        "option_dependencies",
+    ),
+}
+
+
+@pytest.fixture(params=["functions", "graph"], autouse=True)
+def _each_system(request, monkeypatch):
+    monkeypatch.setenv("SUEWS_VALIDATOR", request.param)
+
+
+def _stopped_by(changes) -> set[str]:
+    result = engine.ValidationEngine().validate(sample_for(changes), mode="dev")
+    return {
+        finding["rule_id"]
+        for finding in result.findings
+        if finding["severity"] == "ERROR"
+    }
+
+
+@pytest.mark.parametrize("case", NOT_READ)
+def test_a_value_that_the_run_does_not_read_stops_no_file(case):
+    wrong, absent, present, check = NOT_READ[case]
+    assert not _stopped_by({**wrong, **absent})
+    assert check in _stopped_by({**wrong, **present})
+
+
+@pytest.mark.parametrize("case", READ)
+def test_a_value_that_the_run_reads_still_stops_the_file(case):
+    wrong, check = READ[case]
+    assert check in _stopped_by({**wrong, **WITHOUT_BUILDINGS})
+
+
+def test_a_tree_that_is_there_counts_beside_one_that_is_not():
+    tall = f"{COVER}dectr.height_deciduous_tree"
+    left_over = {f"{COVER}evetr.height_evergreen_tree": 500}
+    assert not _stopped_by({**SPARTACUS, **left_over})
+    assert "spartacus_geometry" in _stopped_by({**SPARTACUS, **left_over, tall: 35.5})

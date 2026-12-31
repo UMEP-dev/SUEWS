@@ -181,12 +181,6 @@ NAMED = {
     ),
     "water_has_no_shares": (STOP, 1, "land_cover.water.waterdist"),
     "water_shares_add_up": (STOP, 6, f"{_AT_BSOIL}.water_shares_total"),
-    "water_shares_of_absent_surface": (
-        STOP,
-        6,
-        f"{_AT_BSOIL}.water_shares_given",
-        f"{_BSOIL}.sfr",
-    ),
     "water_goes_where_it_can": (STOP, 6, f"{_AT_BSOIL}.water_shares_out_of_place"),
     "wet_threshold_not_negative": (STOP, 6, f"{_AT_BSOIL}.wet_above"),
     "soil_numbers_not_negative": (
@@ -213,6 +207,7 @@ NAMED = {
         1,
         "land_cover.dectr.porosity_min_deciduous",
         "land_cover.dectr.porosity_max_deciduous",
+        "land_cover.dectr.sfr",
     ),
     "evergreen_tree_height_above_zero": (
         STOP,

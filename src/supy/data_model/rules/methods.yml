@@ -81,9 +81,10 @@
     or another net_radiation.
   gives: cannot run
   source: >-
-    No paper, and no reason is written down. The present check refuses the two together
-    at every site (gh#1834). For the other methods the buildings decide, see
-    spartacus_needs_facet_storage_heat
+    No paper. The run gives the observed heat to the site as a whole and none to its
+    surfaces (SHM_OBSERVED in suews_ctrl_driver.f95). The temperature of the ground that
+    SPARTACUS works with would then leave it out, with buildings or without. For the
+    other methods the buildings decide, see spartacus_needs_facet_storage_heat
   passes:
   - net_radiation: {spartacus: {ldown: air}}
     storage_heat: ehc

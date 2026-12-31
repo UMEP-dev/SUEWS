@@ -111,6 +111,20 @@ def tallest(heights: Mapping[str, float]) -> float | None:
     return max(heights.values(), default=None)
 
 
+def tallest_present(
+    heights: Mapping[str, float], cover: Mapping[str, float]
+) -> float | None:
+    """Return the height of the tallest tree that covers some of the site.
+
+    Both name their entries by the surface first, such as ``evetr.sfr``.
+    """
+    present = {name.split(".")[0] for name, part in cover.items() if part > 0}
+    return max(
+        (h for name, h in heights.items() if name.split(".")[0] in present),
+        default=None,
+    )
+
+
 def lowest(parts: Numbers) -> float:
     """Return the lowest of what is given for each layer."""
     return min(parts)

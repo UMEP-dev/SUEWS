@@ -295,30 +295,26 @@ _SUM_PERMUTATIONS = (
     (3, 4, 5, 6, 0, 1, 2),
 )
 _SUM_BOUNDARY_CASES = (
-    ("lower_outside_v2", _SUM_V2, False, True),
-    ("lower_at_v1", _SUM_V1, True, True),
+    ("lower_outside_v2", _SUM_V2, False),
+    ("lower_at_v1", _SUM_V1, True),
     (
         "lower_inside",
         (0.034, 0.011, 0.015, 0.050, 0.040, 0.021, 0.828991),
-        True,
         True,
     ),
     (
         "upper_at_1p1e5",
         (0.034, 0.011, 0.015, 0.050, 0.040, 0.021, 0.82901),
         True,
-        True,
     ),
     (
-        "upper_between_active_and_inactive",
+        "upper_just_inside",
         (0.034, 0.011, 0.015, 0.050, 0.040, 0.021, 0.82901000005),
         True,
-        False,
     ),
     (
         "upper_outside",
         (0.034, 0.011, 0.015, 0.050, 0.040, 0.021, 0.8290100002),
-        False,
         False,
     ),
 )
@@ -392,8 +388,8 @@ def test_python_and_native_waterdist_sum_boundary_parity(_waterdist_base: dict) 
                 is expected
             ), f"Rust mismatch for {label} perm={perm}"
 
-    # Lower (~0.99999) and upper (~1.00001) boundaries across active and inactive surfaces.
-    for label, vals, active_ok, inactive_ok in _SUM_BOUNDARY_CASES:
+    # Lower (~0.99999) and upper (~1.00001) boundaries hold on active surfaces only.
+    for label, vals, active_ok in _SUM_BOUNDARY_CASES:
         assert (
             _python_waterdist_valid(
                 SurfaceType.PAVED, _PAVED_KEYS, vals, require_complete=True
@@ -408,11 +404,11 @@ def test_python_and_native_waterdist_sum_boundary_parity(_waterdist_base: dict) 
             _python_waterdist_valid(
                 SurfaceType.BSOIL, _BSOIL_KEYS, vals, require_complete=False
             )
-            is inactive_ok
+            is True
         ), f"Python inactive mismatch: {label}"
         assert (
             _rust_waterdist_valid(base_doc, forcing_block, "bsoil", _BSOIL_KEYS, vals)
-            is inactive_ok
+            is True
         ), f"Rust inactive mismatch: {label}"
 
 
@@ -470,11 +466,8 @@ def test_native_preserves_public_python_rounding(_waterdist_base: dict, surface)
         lc["water"]["sfr"]["value"] += old_fraction - fraction
         for values in _SOURCE_ROUNDING_CASES:
             total = sum(values)
-            expected = (
-                math.isclose(total, 1.0, rel_tol=1e-5)
-                if active
-                else total <= 1.0 + 1e-5
-            )
+            # The sum of a surface that the site does not have is free.
+            expected = not active or math.isclose(total, 1.0, rel_tol=1e-5)
             assert (
                 _python_waterdist_valid(kind, keys, values, require_complete=active)
                 is expected

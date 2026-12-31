@@ -156,10 +156,13 @@ def validate_spartacus_inputs(context):
     title="SPARTACUS geometry",
     category="PHYSICS",
     blocking_class="invariant",
-    reads=field_paths(
-        "sites.*.{name,gridiv}",
-        "model.physics.net_radiation",
-        "model.physics.stebbs.enabled",
+    reads=(
+        *field_paths(
+            "sites.*.{name,gridiv}",
+            "model.physics.net_radiation",
+            "model.physics.stebbs.enabled",
+        ),
+        *property_paths("land_cover.{bldgs,dectr,evetr}.sfr"),
     ),
     judges_together=property_paths(
         "building_archetype.archetype_height",
@@ -200,10 +203,10 @@ def validate_geometry(context):
     (#3081). In every SPARTACUS layer that contains buildings (``building_frac``
     above 0), ``building_scale`` must be above zero. In every layer that
     contains vegetation (``veg_frac`` above 0), ``veg_scale`` must be above
-    zero (#3148). Buildings and trees must fit below the top of the layers, the
-    building and vegetation fractions of a layer must not exceed 1 together,
-    and vegetation must reach the lowest layer and end at the layer that holds
-    the tallest tree.
+    zero (#3148). Buildings and trees must fit below the top of the layers where
+    the site has them (``sfr`` above 0). The building and vegetation fractions of
+    a layer must not exceed 1 together, and vegetation must reach the lowest
+    layer and end at the layer that holds the tallest tree.
 
     Notes
     -----

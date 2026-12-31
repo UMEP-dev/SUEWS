@@ -166,14 +166,16 @@
 
 - name: mean_building_within_layers
   condition: land_cover.bldgs.bldgh <= vertical_layers.top
+  when: land_cover.bldgs.sfr > 0
   message: >-
     The mean building height, bldgh, is {land_cover.bldgs.bldgh} m, but the layers end
     at {vertical_layers.top} m. Correct the height, or let vertical_layers.height
     reach at least as far.
   gives: cannot run
   source: >-
-    No paper. SPARTACUS works out the radiation only within its layers. As in the
-    present check, a height counts also where these trees or buildings cover no ground
+    No paper. SPARTACUS works out the radiation only within its layers. Without
+    buildings the height only sets where the model takes the temperature of the air if
+    the radiation cannot be solved (bldgH_use in suews_phys_spartacus.f95)
   passes:
   - net_radiation: {spartacus: {ldown: air}}
     storage_heat: ehc
@@ -182,6 +184,13 @@
   - net_radiation: {spartacus: {ldown: air}}
     storage_heat: ehc
     vertical_layers.height: [0, 13.1, 18, 22]
+    land_cover.bldgs.bldgh: 22.5
+  skips:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    vertical_layers.height: [0, 13.1, 18, 22]
+    land_cover.paved.sfr: 0.81
+    land_cover.bldgs.sfr: 0
     land_cover.bldgs.bldgh: 22.5
 
 - name: archetype_building_within_layers
@@ -208,21 +217,25 @@
     building_archetype.archetype_height: 22.5
 
 - name: tallest_tree_within_layers
-  condition: land_cover.tallest_tree <= vertical_layers.top
+  condition: land_cover.tallest_tree_present <= vertical_layers.top
   message: >-
-    The height of the tallest tree is {land_cover.tallest_tree} m, but the layers end
-    at {vertical_layers.top} m. Correct the height, or let vertical_layers.height
-    reach at least as far.
+    The height of the tallest tree is {land_cover.tallest_tree_present} m, but the
+    layers end at {vertical_layers.top} m. Correct the height, or let
+    vertical_layers.height reach at least as far.
   gives: cannot run
   source: >-
-    No paper. SPARTACUS works out the radiation only within its layers. As in the
-    present check, a height counts also where these trees or buildings cover no ground
+    No paper. SPARTACUS works out the radiation only within its layers. The model weights
+    the height of trees by the ground they cover (veg_air_height in
+    suews_phys_spartacus.f95), so that of absent ones does not count
   passes:
   - net_radiation: {spartacus: {ldown: air}}
     storage_heat: ehc
     land_cover.dectr.height_deciduous_tree: 35
     vertical_layers.veg_frac: [0.02, 0.02, 0.02]
     vertical_layers.veg_scale: [10, 10, 10]
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    land_cover.evetr.height_evergreen_tree: 35.5
   fails:
   - net_radiation: {spartacus: {ldown: air}}
     storage_heat: ehc

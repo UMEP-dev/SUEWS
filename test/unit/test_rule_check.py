@@ -283,7 +283,6 @@ def test_a_number_outside_its_limits_leaves_open_what_depends_on_it():
         "soil_water_that_stays_within_store",
         "soil_water_within_small_store",
         "water_shares_add_up",
-        "water_shares_of_absent_surface",
         "wet_threshold_not_negative",
         # On the wind between buildings.
         "building_number_not_negative",

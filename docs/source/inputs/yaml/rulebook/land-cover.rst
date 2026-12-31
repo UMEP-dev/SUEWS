@@ -243,13 +243,14 @@ Deciduous tree porosity limits
 Check the deciduous-tree porosity range.
 
 ``porosity_min_deciduous`` and ``porosity_max_deciduous`` must lie in
-[0.1, 0.9], and the minimum must be strictly below the maximum.
+[0.1, 0.9]. Where the site has deciduous trees (``sfr > 0``), the minimum
+must be strictly below the maximum.
 
 .. container:: rulebook-refs
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`field.missing`, :term:`field.needed_by_scheme`, :term:`value.not_finite`, :term:`value.out_of_range`, :term:`value.wrong_order`, :term:`value.wrong_type`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover.dectr.porosity_max_deciduous <dectrproperties.porosity_max_deciduous>`, :input:option:`sites[*].properties.land_cover.dectr.porosity_min_deciduous <dectrproperties.porosity_min_deciduous>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.land_cover.dectr.sfr <dectrproperties.sfr>`, :input:option:`sites[*].properties.land_cover.dectr.porosity_max_deciduous <dectrproperties.porosity_max_deciduous>`, :input:option:`sites[*].properties.land_cover.dectr.porosity_min_deciduous <dectrproperties.porosity_min_deciduous>`
 
 .. _validation-rule-spartacus-direct-albedo:
 
@@ -864,9 +865,9 @@ Check each surface's within-grid water routing (``waterdist``).
 A supplied block may route only to the destinations its surface owns;
 each supplied fraction is finite in [0, 1]. On an active surface
 (``sfr > 0``) every owning destination is present and they sum to 1.0;
-on an inactive one the sum may not exceed 1.0. The water surface takes
-no block. An explicit zero on a destination the surface does not own is
-accepted, as on load, and an omitted block takes the model's defaults.
+on an inactive one the sum is free. The water surface takes no block. An
+explicit zero on a destination the surface does not own is accepted, as on
+load, and an omitted block takes the model's defaults.
 
 .. container:: rulebook-refs
 

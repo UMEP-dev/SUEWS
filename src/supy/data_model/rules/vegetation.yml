@@ -1,6 +1,7 @@
 # Rules on trees, grass and their leaves.
 - name: porosity_limits_in_order
   condition: land_cover.dectr.porosity_min_deciduous < land_cover.dectr.porosity_max_deciduous
+  when: land_cover.dectr.sfr > 0
   message: >-
     The lowest porosity of the deciduous trees
     ({land_cover.dectr.porosity_min_deciduous}) has to be below the highest
@@ -8,8 +9,8 @@
   gives: cannot run
   source: >-
     No paper. The model lets the porosity go from the highest value to the lowest as the
-    leaves grow (update_Veg in suews_phys_dailystate.f95). As in the present check, this
-    holds also at a site without deciduous trees
+    leaves grow (update_Veg in suews_phys_dailystate.f95). Without deciduous trees no
+    result of a surface or of the site depends on it
   passes:
   - land_cover.dectr.porosity_min_deciduous: 0.2
     land_cover.dectr.porosity_max_deciduous: 0.6
@@ -17,6 +18,11 @@
   - land_cover.dectr.porosity_min_deciduous: 0.6
     land_cover.dectr.porosity_max_deciduous: 0.6
   - land_cover.dectr.porosity_min_deciduous: 0.7
+    land_cover.dectr.porosity_max_deciduous: 0.5
+  skips:
+  - land_cover.paved.sfr: 0.45
+    land_cover.dectr.sfr: 0
+    land_cover.dectr.porosity_min_deciduous: 0.7
     land_cover.dectr.porosity_max_deciduous: 0.5
 
 - name: evergreen_tree_height_above_zero

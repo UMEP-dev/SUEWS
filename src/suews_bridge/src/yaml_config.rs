@@ -1774,15 +1774,14 @@ fn apply_waterdist_overrides(
         }
     }
 
-    let total = sum_fractions(&values[..count]);
+    // No water leaves a surface that the site does not have, so its sum is free.
     if active {
+        let total = sum_fractions(&values[..count]);
         if (total - 1.0).abs() > WATERDIST_SUM_TOL * total.abs().max(1.0) {
             return Err(format!(
                 "`{wd_at}` sum must be 1.0 (within {WATERDIST_SUM_TOL}), got {total}"
             ));
         }
-    } else if total > 1.0 + WATERDIST_SUM_TOL {
-        return Err(format!("`{wd_at}` sum must not exceed 1.0, got {total}"));
     }
 
     Ok(())
@@ -14880,7 +14879,8 @@ mod tests {
     #[test]
     fn resolved_waterdist_inactive_surface_rules_match_dev12() {
         // `evetr` and `bsoil` have sfr=0 in sample_resolved.yml: omitted block, null block,
-        // empty mapping, and partial subset summing <= 1.0 are all accepted.
+        // empty mapping, and any subset of valid shares are all accepted: no water
+        // leaves a surface that the site does not have.
         let mut root: Value = serde_yaml::from_str(sample_fixture_yaml()).unwrap();
         let lc = get_path_mut(
             first_site_mut(&mut root).unwrap(),
@@ -14899,13 +14899,17 @@ mod tests {
         assert_eq!(rc.site.lc_bsoil.waterdist.to_paved, 0.25);
         assert_eq!(rc.site.lc_bsoil.waterdist.to_soilstore, 0.0);
 
-        // Inactive surface still rejects sum > 1.0 + 1e-5, out-of-range, non-finite,
-        // and disallowed self/opposite-terminal entries.
+        let mut root: Value = serde_yaml::from_str(sample_fixture_yaml()).unwrap();
+        *get_path_mut(
+            first_site_mut(&mut root).unwrap(),
+            &["properties", "land_cover", "bsoil", "waterdist"],
+        )
+        .unwrap() = serde_yaml::from_str("{to_paved: 0.6, to_soilstore: 0.5}").unwrap();
+        load_run_config_from_value(&mut root).expect("an inactive surface may give more than 1.0");
+
+        // Inactive surface still rejects out-of-range, non-finite, and disallowed
+        // self/opposite-terminal entries.
         for (yaml_map, needle) in [
-            (
-                "{to_paved: 0.6, to_soilstore: 0.5}",
-                "sum must not exceed 1.0",
-            ),
             ("{to_paved: -0.1}", "to_paved"),
             ("{to_paved: .nan}", "to_paved"),
             ("{to_bsoil: 0.0}", "to_bsoil"),

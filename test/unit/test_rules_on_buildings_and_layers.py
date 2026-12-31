@@ -173,7 +173,13 @@ NAMED = {
     "vegetation_starts_at_ground": (STOP, 1, f"{LAYERS}@lowest_vegetation"),
     "building_scale_above_zero": (STOP, 1, f"{LAYERS}@smallest_building_scale"),
     "vegetation_scale_above_zero": (STOP, 1, f"{LAYERS}@smallest_veg_scale"),
-    "mean_building_within_layers": (STOP, 1, f"{_BLDGS}.bldgh", f"{LAYERS}@top"),
+    "mean_building_within_layers": (
+        STOP,
+        1,
+        f"{_BLDGS}.bldgh",
+        f"{LAYERS}@top",
+        _BLDGS_SFR,
+    ),
     "archetype_building_within_layers": (
         STOP,
         1,
@@ -183,7 +189,7 @@ NAMED = {
     "tallest_tree_within_layers": (
         STOP,
         1,
-        "land_cover@tallest_tree",
+        "land_cover@tallest_tree_present",
         f"{LAYERS}@top",
     ),
     "vegetation_ends_with_trees": (STOP, 1, f"{LAYERS}@veg_frac_above_trees"),

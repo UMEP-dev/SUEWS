@@ -336,9 +336,9 @@ What to change in ``updated_config.yml`` depends on why the option is missing:
   a current option name in the new entry, then delete the old key. If the whole
   file was written for an older SUEWS version, run ``suews convert`` on the
   original instead.
-- **There is no** ``null`` **entry**, for example because ``physics`` is absent,
-  is written on one line or is shared through a YAML anchor. Add the option
-  yourself.
+- **There is no** ``null`` **entry**, for example because the option has a
+  default, or because ``physics`` is absent, is written on one line or is shared
+  through a YAML anchor. Add the option yourself, and delete any misspelt one.
 
 Understanding Reports
 ---------------------

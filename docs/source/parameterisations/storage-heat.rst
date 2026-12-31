@@ -3,36 +3,36 @@
 Storage heat flux
 =================
 
-Walk through a mid-latitude neighbourhood on a clear summer day: asphalt streets and paved forecourts, brick terraces (some recently insulated, some not), a row of plane trees, a park lawn over clay soil, and a canal along one edge.
-By mid-morning much of the sunshine absorbed by this mixture is not warming the air at all.
-It is soaking into the fabric: into the road base, the masonry walls, the roofs and the soil.
-After sunset the same heat flows back out, keeping the streets warm long after the surrounding countryside has cooled.
-That two-way exchange is the storage heat flux, :math:`\Delta Q_S`, and in dense cities it can rival the turbulent fluxes in size :cite:`GO99,oke2017urban`.
+The net storage heat flux, :math:`\Delta Q_S`, is the rate at which heat is taken up or released by the ground, buildings, vegetation and other materials of an urban area.
+Heat is typically stored during the day and released after sunset, which delays the cooling of urban areas relative to their rural surroundings.
+In densely built areas :math:`\Delta Q_S` can be comparable in magnitude to the turbulent heat fluxes :cite:`GO99,oke2017urban`.
 
-This page explains first why urban heat storage behaves as it does, and then how SUEWS represents it.
-The physical principles hold whatever method is selected; the second half maps them on to the options of ``model.physics.storage_heat``.
+This page first summarises the physical basis of urban heat storage, and then describes the methods available in SUEWS, which are selected by ``model.physics.storage_heat``.
 
-Why cities store so much heat
------------------------------
+Storage heat flux in the urban energy balance
+---------------------------------------------
 
-Within the neighbourhood energy balance,
+The surface energy balance of an urban area is
 
 .. math::
    :label: storage-heat-energy-balance
 
    Q^* + Q_F = Q_H + Q_E + \Delta Q_S ,
 
-:math:`\Delta Q_S` is the net rate at which heat accumulates in everything below and within the canopy: buildings, roads, vegetation, soil and water.
-Advection of heat across the sides of the neighbourhood is neglected here, as it is throughout SUEWS.
-Three properties of cities make this term large.
-Urban materials such as concrete, brick, stone and asphalt are dense and conduct heat well, so heat penetrates them readily.
-Buildings multiply the area in contact with the air: walls and roofs can offer several square metres of active surface for every square metre of ground.
-And street canyons trap radiation, so walls and roads keep absorbing energy that would escape from an open field :cite:`oke2017urban`.
+where :math:`Q^*` is the net all-wave radiation, :math:`Q_F` the anthropogenic heat flux, and :math:`Q_H` and :math:`Q_E` the turbulent sensible and latent heat fluxes.
+:math:`\Delta Q_S` is the net rate at which heat accumulates in all materials below and within the canopy: buildings, roads, vegetation, soil and water.
+Horizontal advection of heat is neglected, as it is throughout SUEWS.
+
+Three characteristics of urban areas increase this term :cite:`oke2017urban`:
+
+- construction materials such as concrete, brick, stone and asphalt are dense and conduct heat well;
+- walls and roofs increase the area in contact with the atmosphere, which can be several times the plan area;
+- street canyons trap radiation, so that walls and roads absorb energy that would be lost from an open surface.
 
 Conduction into the urban fabric
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Inside a solid, heat moves by conduction down the temperature gradient.
+Heat is transferred within a solid by conduction along the temperature gradient.
 Fourier's law gives the conductive flux density :math:`G` at depth :math:`z` (positive downwards, into the material):
 
 .. math::
@@ -50,14 +50,14 @@ Conservation of energy in a thin slice then yields the one-dimensional heat equa
    \qquad \kappa = \frac{k}{C} ,
 
 with :math:`C = \rho c_p` the volumetric heat capacity (J |m^-3| |K^-1|) and :math:`\kappa` the thermal diffusivity (|m^2| |s^-1|).
-Conductivity sets how quickly heat is passed on; heat capacity sets how much the material warms for each joule it receives.
-The storage heat flux of a facet is the conductive flux through its outer face, :math:`G` at :math:`z = 0`; it equals the rate of change of the facet's heat content only when no heat leaves through the inner face.
+The conductivity determines the rate at which heat is transmitted, and the heat capacity the temperature change per unit of heat absorbed.
+The storage heat flux of a facet is the conductive flux through its outer face, :math:`G` at :math:`z = 0`; it equals the rate of change of the heat content of the facet only when no heat passes through the inner face.
 
 Thermal admittance of urban materials
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Suppose the surface temperature of a thick, uniform slab oscillates through the day with amplitude :math:`A_T` and angular frequency :math:`\omega`.
-The solution of :eq:`storage-heat-heat-equation` is a temperature wave that decays with depth over the damping depth :math:`d`, while the flux at the surface has amplitude :math:`G_0`:
+Consider a thick, uniform slab whose surface temperature oscillates with amplitude :math:`A_T` and angular frequency :math:`\omega`.
+The solution of :eq:`storage-heat-heat-equation` is a temperature wave that decays with depth over the damping depth :math:`d`; the amplitude of the surface flux is :math:`G_0`:
 
 .. math::
    :label: storage-heat-admittance
@@ -66,38 +66,37 @@ The solution of :eq:`storage-heat-heat-equation` is a temperature wave that deca
    G_0 = \mu \sqrt{\omega}\, A_T , \qquad
    \mu = \sqrt{k \rho c_p} .
 
-The thermal admittance :math:`\mu` (:math:`\mathrm{J\,m^{-2}\,s^{-1/2}\,K^{-1}}`) is the single material property that decides how much heat a surface takes up for a given swing in its temperature :cite:`oke2017urban`.
-In our neighbourhood, the asphalt and the solid masonry have high admittance: they absorb large fluxes while their surfaces warm only moderately.
-Dry, loose soil and the insulated loft of a refurbished house have low admittance: their surfaces heat up quickly but little energy goes below.
-For a diurnal cycle, :math:`d` is of order ten centimetres in most building materials, which is why the outermost few centimetres of each facet carry most of the daily storage.
+The thermal admittance :math:`\mu` (:math:`\mathrm{J\,m^{-2}\,s^{-1/2}\,K^{-1}}`) is the material property that determines the heat taken up by a surface for a given variation in its temperature :cite:`oke2017urban`.
+Materials of high admittance, such as asphalt and solid masonry, absorb large fluxes with moderate surface warming.
+Materials of low admittance, such as dry, loose soil and insulated roofs, warm rapidly at the surface but store little heat.
+For a diurnal cycle, :math:`d` is of the order of ten centimetres in most building materials, so that most of the daily storage occurs in the outermost few centimetres of each facet.
 
 Phase lag and hysteresis of storage heat
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The same solution shows that the surface flux leads the surface temperature by one eighth of a cycle, about three hours for a daily wave :cite:`oke2017urban`.
-Storage heat therefore responds to the rate at which the surface is being heated, not only to how strongly.
-Plotted against net all-wave radiation :math:`Q^*`, observed :math:`\Delta Q_S` traces a loop: for the same :math:`Q^*`, storage uptake is larger in the morning, while radiation is rising, than in the afternoon, while it falls, and the daily peak of :math:`\Delta Q_S` comes before that of :math:`Q^*` :cite:`G91,GO99`.
-This hysteresis is the signature that every SUEWS storage method has to reproduce.
+The same solution shows that the surface flux leads the surface temperature by one eighth of a cycle, approximately three hours for a diurnal wave :cite:`oke2017urban`.
+The storage heat flux therefore depends on the rate of change of the surface heating as well as on its magnitude.
+As a result, the observed relation between :math:`\Delta Q_S` and :math:`Q^*` forms a hysteresis loop: for a given :math:`Q^*`, heat uptake is larger in the morning, when radiation is increasing, than in the afternoon, when it is decreasing, and the daily maximum of :math:`\Delta Q_S` precedes that of :math:`Q^*` :cite:`G91,GO99`.
+A storage heat scheme must reproduce this hysteresis.
 
-The urban storage control volume
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Control volume for urban heat storage
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Local-scale :math:`\Delta Q_S` is defined for a box that stretches from the top of the roughness elements down to a depth where the daily heat wave has died out.
-In a city that box wraps more than outdoor surfaces.
-Its lower face lies in the ground, where an annual temperature wave persists long after the daily one has vanished.
-Inside it sit heated or cooled rooms, so building envelopes exchange heat with indoor air as well as with the street.
-A bulk scheme must either parameterise all of this at once or resolve the facets and prescribe the indoor and deep-ground boundaries explicitly.
-The methods below sit at different points along that spectrum.
+At the local scale, :math:`\Delta Q_S` is defined for a control volume that extends from the top of the roughness elements to the depth at which the diurnal temperature wave is negligible.
+Two of its boundaries require particular attention.
+At the lower boundary, in the ground, an annual temperature wave persists below the depth reached by the diurnal wave.
+At the indoor boundary, building envelopes exchange heat with heated or cooled rooms as well as with the outdoor air.
+A bulk scheme represents these effects implicitly through its parameters, whereas a facet-resolving scheme requires the indoor and deep-ground boundary conditions to be prescribed.
 
-How SUEWS represents storage heat
----------------------------------
+Representation in SUEWS
+-----------------------
 
-SUEWS selects the storage method with ``model.physics.storage_heat`` (see the generated :ref:`storage_heat <storage_heat>` reference).
-The empirical route treats the neighbourhood as one hysteretic black box; the dynamic route keeps that form but derives its coefficients from material properties and weather; the conduction route solves the heat equation through each facet.
-The material-layer and vertical-layer inputs these methods read are described in :ref:`layer_conventions`.
+The storage heat method is selected by ``model.physics.storage_heat`` (see the generated :ref:`storage_heat <storage_heat>` reference).
+The methods fall into three groups: empirical methods represent the area by a bulk hysteresis relation; dynamic methods retain this relation but derive its coefficients from material properties and weather; and the conduction method solves the heat equation for each facet or for an aggregated slab.
+The material-layer and vertical-layer inputs required by these methods are described in :ref:`layer_conventions`.
 
-Choosing a storage heat method
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Available methods
+~~~~~~~~~~~~~~~~~
 
 .. list-table:: Storage heat methods in SUEWS
    :header-rows: 1
@@ -135,42 +134,42 @@ Choosing a storage heat method
 .. src: src/supy/data_model/core/physics_families.py::_PHYSICS_NAME_SPECS
 .. src: src/supy/data_model/core/model.py::ModelPhysics
 
-As a rule of thumb, ``ohm`` suits sites where locally fitted coefficients exist; ``dyohm`` suits sites with known surface materials but no flux observations; ``ehc`` suits studies that need facet temperatures or that ask how construction changes storage.
+In general, ``ohm`` is suited to sites for which locally fitted coefficients exist, ``dyohm`` to sites with known surface materials but no flux observations, and ``ehc`` to studies that require facet temperatures or examine the effect of construction on heat storage.
 
-Observed storage heat from forcing
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Prescribed storage heat flux
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-With ``storage_heat: observed``, SUEWS reads :math:`\Delta Q_S` from the ``qs`` column of the meteorological forcing and computes no storage physics.
-This is useful for evaluating the rest of the model against an energy balance in which storage has been estimated independently, for example as a residual.
+With ``storage_heat: observed``, :math:`\Delta Q_S` is read from the ``qs`` column of the meteorological forcing and no storage processes are calculated.
+This method permits the other components of the model to be evaluated against an energy balance in which storage has been estimated independently, for example as a residual.
 
 .. src: src/suews/src/suews_ctrl_driver.f95::SUEWS_cal_Qs
 
-The Objective Hysteresis Model
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Objective Hysteresis Model
+~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The Objective Hysteresis Model (OHM) captures the loop described above with one linear relation :cite:`G91,GO99,GO02`:
+The Objective Hysteresis Model (OHM) represents the hysteresis described above by a linear relation :cite:`G91,GO99,GO02`:
 
 .. math::
    :label: storage-heat-ohm
 
    \Delta Q_S = a_1 Q^* + a_2 \frac{\partial Q^*}{\partial t} + a_3 .
 
-Here :math:`a_1` (dimensionless) measures how strongly storage follows radiation, :math:`a_2` (h) sets the phase lead and so the width of the loop, and :math:`a_3` (W |m^-2|) shifts the whole curve, typically making night-time storage negative.
-Each land cover carries its own coefficients in ``ohm_coef``, fitted to observations; SUEWS combines them by surface fraction :math:`f_i`,
+where :math:`a_1` (dimensionless) expresses the overall dependence of storage on radiation, :math:`a_2` (h) the phase lead and hence the width of the hysteresis loop, and :math:`a_3` (W |m^-2|) an offset, which typically makes nocturnal storage negative.
+Coefficients fitted to observations are specified for each land cover in ``ohm_coef`` and are combined by surface fraction :math:`f_i`,
 
 .. math::
    :label: storage-heat-ohm-areal
 
    a_j = \sum_i f_i \, a_{j,i} , \qquad j = 1, 2, 3 ,
 
-and applies :eq:`storage-heat-ohm` once to the grid :math:`Q^*`.
-When snow is enabled, the snow-covered part of each surface except buildings and water is removed from this sum and given its own storage flux.
+after which :eq:`storage-heat-ohm` is applied once to the grid :math:`Q^*`.
+When snow is enabled, the snow-covered part of each surface except buildings and water is excluded from this sum and assigned a separate storage flux.
 
 .. src: src/suews/src/suews_phys_ohm.f95::OHM_coef_cal
 .. src: src/suews/src/suews_phys_ohm.f95::OHM_QS_cal
 
-The rate of change of :math:`Q^*` is not taken as a raw difference, which would amplify sensor and timestep noise.
-SUEWS first smooths :math:`Q^*` and then smooths its tendency, using exponential weights over the model timestep :math:`\Delta t`:
+A direct finite difference of :math:`Q^*` would amplify measurement and timestep noise.
+:math:`Q^*` and its tendency are therefore smoothed in succession, using exponential weights that depend on the model timestep :math:`\Delta t`:
 
 .. math::
    :label: storage-heat-ohm-tendency
@@ -180,15 +179,15 @@ SUEWS first smooths :math:`Q^*` and then smooths its tendency, using exponential
      = w_2 \left(\frac{\partial Q^*}{\partial t}\right)_{n-1}
      + (1 - w_2)\, \frac{\bar{Q}^*_n - \bar{Q}^*_{n-1}}{\Delta t} ,
 
-with :math:`w_1 = \exp(-\Delta t/\tau_1)`, :math:`w_2 = \exp(-\Delta t/\tau_2)`, :math:`\tau_1 = 0.5` h (shortened to the elapsed time early in a run) and :math:`\tau_2 = 1` h.
-The tendency is zero on the first timestep of a run.
+where :math:`w_1 = \exp(-\Delta t/\tau_1)`, :math:`w_2 = \exp(-\Delta t/\tau_2)`, :math:`\tau_1 = 0.5` h (reduced to the elapsed time early in a simulation) and :math:`\tau_2 = 1` h.
+The tendency is zero at the first timestep of a simulation.
 
 .. src: src/suews/src/suews_phys_ohm.f95::OHM_dqndt_cal
 
-Whether anthropogenic heat joins the driving flux is set by ``ohm_inc_qf``, written in YAML as ``storage_heat: {ohm: {include_qf: false}}`` (see :ref:`ohm_inc_qf <ohm_inc_qf>`).
-The default excludes |QF|, so OHM is driven by :math:`Q^*` alone.
-Validation requires the exclusion for ``ohm`` and ``dyohm_building`` and accepts inclusion only with ``dyohm`` and ``stebbs``.
-In those two methods, however, each surface's flux is computed from that surface's own net all-wave radiation, which does not contain |QF|.
+The inclusion of the anthropogenic heat flux in the driving flux is controlled by ``ohm_inc_qf``, specified in YAML as ``storage_heat: {ohm: {include_qf: false}}`` (see :ref:`ohm_inc_qf <ohm_inc_qf>`).
+By default |QF| is excluded, and OHM is driven by :math:`Q^*` alone.
+Validation requires this exclusion for ``ohm`` and ``dyohm_building`` and accepts inclusion only for ``dyohm`` and ``stebbs``.
+In the latter two methods, however, the flux of each surface is calculated from its own net all-wave radiation, which does not contain |QF|.
 
 .. src: src/suews/src/suews_ctrl_driver.f95::SUEWS_cal_Qs
 .. src: src/supy/data_model/validation/catalogue/physics_rules.py::validate_storageheatmethod_dependencies
@@ -198,8 +197,8 @@ In those two methods, however, each surface's flux is computed from that surface
 OHM smooth coefficient transitions
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Storage behaves differently in summer and winter, and on wet and dry surfaces, so each land cover holds four coefficient sets: summer-wet (SW), summer-dry (SD), winter-wet (WW) and winter-dry (WD).
-Rather than switching abruptly at thresholds, SUEWS computes a summer weight :math:`w_s` and a wet weight :math:`w_w` and blends the four sets continuously:
+Because heat storage differs between seasons and between wet and dry surfaces, four coefficient sets are specified for each land cover: summer-wet (SW), summer-dry (SD), winter-wet (WW) and winter-dry (WD).
+The four sets are blended continuously by a summer weight :math:`w_s` and a wetness weight :math:`w_w`, which avoids abrupt changes at the thresholds:
 
 .. math::
    :label: storage-heat-ohm-blend
@@ -207,8 +206,8 @@ Rather than switching abruptly at thresholds, SUEWS computes a summer weight :ma
    c = w_s w_w c_{SW} + w_s (1 - w_w) c_{SD}
        + (1 - w_s) w_w c_{WW} + (1 - w_s)(1 - w_w) c_{WD} ,
 
-where :math:`c` stands for :math:`a_1`, :math:`a_2` or :math:`a_3`.
-Each weight is a linear ramp clamped to the interval from 0 to 1:
+where :math:`c` denotes :math:`a_1`, :math:`a_2` or :math:`a_3`.
+Each weight is a linear function limited to the interval from 0 to 1:
 
 .. math::
    :label: storage-heat-ohm-weights
@@ -218,12 +217,17 @@ Each weight is a linear ramp clamped to the interval from 0 to 1:
    w_{soil} = \frac{\theta - \theta_{wd} + 0.02}{0.04} , \qquad
    w_w = \max(w_{surf}, w_{soil}) .
 
-The summer weight uses the 5-day running mean air temperature :math:`\bar{T}_{5d}` (degC); the threshold ``ohm_threshold_summer_winter`` (:math:`T_{sw}`) sits at the centre of a 0.5 degC-wide transition, with full winter weight at and below :math:`T_{sw} - 0.25` degC and full summer weight at and above :math:`T_{sw} + 0.25` degC.
-The surface-wetness weight rises linearly from zero at a surface water store :math:`S` of 0 mm to one at 0.1 mm; for paved and building surfaces, whose soil store is not used for this weight, it is the only wet/dry route.
-For evergreen trees, deciduous trees, grass and bare soil with positive soil-store capacity, the soil-moisture ratio :math:`\theta` adds a second wet weight centred on ``ohm_threshold_wet_dry`` (:math:`\theta_{wd}`) over a 0.04-wide transition.
-Taking the larger of the two means that a lawn wetted by an evening shower keeps its wet coefficients even when the clay beneath is dry.
-Snow storage heat uses the winter-wet set directly, without blending.
-Outside the narrow transition zones the configured coefficient sets are recovered exactly.
+The summer weight depends on the 5-day running mean air temperature :math:`\bar{T}_{5d}` (degC).
+The threshold ``ohm_threshold_summer_winter`` (:math:`T_{sw}`) is the centre of a transition 0.5 degC wide: the winter coefficients apply fully at and below :math:`T_{sw} - 0.25` degC, and the summer coefficients at and above :math:`T_{sw} + 0.25` degC.
+
+The wetness weight is the larger of two components.
+The surface component :math:`w_{surf}` increases linearly from 0 to 1 as the surface water store :math:`S` increases from 0 to 0.1 mm.
+The soil component :math:`w_{soil}` applies to evergreen trees, deciduous trees, grass and bare soil with a positive soil-store capacity; it depends on the soil-moisture ratio :math:`\theta` and is centred on ``ohm_threshold_wet_dry`` (:math:`\theta_{wd}`), with a transition 0.04 wide.
+For paved surfaces and buildings, whose soil store is not used for this weight, only the surface component applies.
+A vegetated surface wetted by rain is therefore assigned the wet coefficients even if the underlying soil is dry.
+
+Outside the transition ranges the specified coefficient sets are recovered exactly.
+The storage heat flux of snow uses the winter-wet set directly, without blending.
 
 .. src: src/suews/src/suews_phys_ohm.f95::OHM_coef_surface
 .. src: src/suews/src/suews_phys_ohm.f95::OHM
@@ -237,13 +241,13 @@ Outside the narrow transition zones the configured coefficient sets are recovere
    Panel (d) shows :math:`a_1` on a dry surface varying continuously across the seasonal threshold.
    Generated by ``docs/plot_ohm_transitions.py``.
 
-Dynamic OHM coefficients from material properties
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Dynamic OHM coefficients
+~~~~~~~~~~~~~~~~~~~~~~~~
 
-Fitted OHM coefficients describe the site where they were measured.
-Dynamic OHM (DyOHM) instead derives them each day from the outermost material layer of a surface and the recent weather, following the parameterisation of :cite:t:`L26`.
-The admittance argument of :eq:`storage-heat-admittance` is built in: :math:`a_1` and :math:`a_2` are functions of the layer thickness :math:`\delta`, volumetric heat capacity :math:`C`, conductivity :math:`k` (hence :math:`\mu = \sqrt{Ck}` and :math:`\kappa = k/C`), daily mean wind speed and daily mean net all-wave radiation.
-Both take a damped-oscillatory form in thickness; for :math:`a_1`,
+Empirically fitted OHM coefficients are specific to the sites at which they were determined.
+Dynamic OHM (DyOHM) instead derives the coefficients daily from the properties of the outermost material layer of a surface and from recent weather, following the parameterisation of :cite:t:`L26`.
+Consistent with :eq:`storage-heat-admittance`, :math:`a_1` and :math:`a_2` are functions of the layer thickness :math:`\delta`, the volumetric heat capacity :math:`C`, the conductivity :math:`k` (hence :math:`\mu = \sqrt{Ck}` and :math:`\kappa = k/C`), the daily mean wind speed and the daily mean net all-wave radiation.
+Both have a damped-oscillatory dependence on thickness; for :math:`a_1`,
 
 .. math::
    :label: storage-heat-dyohm-a1
@@ -251,62 +255,66 @@ Both take a damped-oscillatory form in thickness; for :math:`a_1`,
    a_1 = S + (y_0 - S)\, e^{-\vartheta \delta} \cos(\varpi \delta) ,
 
 where :math:`y_0 = 0.01` is the thin-layer value and the asymptote :math:`S`, decay rate :math:`\vartheta` and wavenumber :math:`\varpi` are fitted functions of the thermal properties, wind speed and radiation.
-The offset then follows from :math:`a_1`, the running daily mean net all-wave radiation :math:`\bar{Q}^*` and the change :math:`\Delta T_0` in air temperature between successive daily updates (using the preceding timestep's diagnostics):
+The offset :math:`a_3` is derived from :math:`a_1`, the running daily mean net all-wave radiation :math:`\bar{Q}^*` and the change :math:`\Delta T_0` in air temperature between successive daily updates (using the diagnostics of the preceding timestep):
 
 .. math::
    :label: storage-heat-dyohm-a3
 
    a_3 = a_1 \left( 5.2\, \lambda_c\, \Delta T_0 - \bar{Q}^* \right) .
 
-This applies for non-zero :math:`\bar{Q}^*`; the implementation divides by :math:`\bar{Q}^*` when forming the slope before multiplying by :math:`a_1 \bar{Q}^*`.
-With no day-to-day warming, :math:`a_3 = -a_1 \bar{Q}^*`, so the radiation and offset terms cancel when instantaneous radiation equals the running mean used to derive the coefficients.
-A warming spell tips the balance towards net uptake.
+This relation applies for non-zero :math:`\bar{Q}^*`, because the implementation divides by :math:`\bar{Q}^*` when forming the slope before multiplying by :math:`a_1 \bar{Q}^*`.
+If the air temperature does not change from day to day, :math:`a_3 = -a_1 \bar{Q}^*`, and the radiation and offset terms cancel when the instantaneous radiation equals the running mean used to derive the coefficients.
+An increase in air temperature shifts the balance towards net heat uptake.
 
 .. src: src/suews/src/suews_phys_dyohm.f95::calculate_a1
 .. src: src/suews/src/suews_phys_dyohm.f95::calculate_a2
 .. src: src/suews/src/suews_phys_dyohm.f95::calculate_a3
 
-For buildings, :math:`\lambda_c` is the building surface to plan area ratio (``properties.lambda_c``), the wind is the running daily mean, and :math:`\Delta T_0` uses profile level 10 (``T_half_bldg_C``), which sits at half the effective canopy height under HF08 and at an intermediate profile height above :math:`z_d + z_0` under MOST.
-For the other surfaces, :math:`\lambda_c = 1`, the non-building wind speed is initialised to zero and reset to 0.1 m |s^-1| on the first call (giving all six surfaces that effective wind speed), and :math:`\Delta T_0` uses the near-surface air temperature ``T2``.
-Each surface then gets its own flux from :eq:`storage-heat-ohm` with its own :math:`Q^*` and tendency, and the grid value is the fraction-weighted sum.
+For buildings, :math:`\lambda_c` is the ratio of building surface area to plan area (``properties.lambda_c``), the wind speed is the running daily mean, and :math:`\Delta T_0` is obtained from profile level 10 (``T_half_bldg_C``), which is located at half the effective canopy height under HF08 and at an intermediate profile height above :math:`z_d + z_0` under MOST.
+For the other surfaces, :math:`\lambda_c = 1` and :math:`\Delta T_0` is obtained from the near-surface air temperature ``T2``.
+Their wind speed is initialised to zero and reset to 0.1 m |s^-1| on the first call, so that this value is effective for all six surfaces.
+The flux of each surface is then calculated from :eq:`storage-heat-ohm` with its own :math:`Q^*` and tendency, and the grid value is the sum weighted by surface fraction.
 
 .. src: src/suews/src/suews_phys_ohm.f95::OHM
 .. src: src/suews/src/suews_phys_dyohm.f95::OHM_yl_cal
 
-Three named methods share this machinery.
-``storage_heat: dyohm`` applies DyOHM to every land cover, buildings using layer 0 of ``land_cover.bldgs`` and every other surface its own layer 0.
-``storage_heat: dyohm_building`` applies DyOHM to buildings only and keeps ordinary OHM for the rest of the grid.
-``storage_heat: stebbs`` applies DyOHM to the non-building surfaces and hands building storage to STEBBS (see :ref:`storage_heat_stebbs_handoff`).
-Roof and wall thermal layers are not read by any DyOHM method.
-For the two methods that treat buildings with DyOHM, validation requires the ``thermal_layers`` ``dz``, ``k`` and ``rho_cp`` of ``land_cover.bldgs`` to be non-empty lists of finite numbers, and a ``lambda_c`` above zero.
+Three methods use this formulation:
+
+- ``storage_heat: dyohm`` applies DyOHM to all land covers, using layer 0 of ``land_cover.bldgs`` for buildings and layer 0 of the respective land cover for the other surfaces;
+- ``storage_heat: dyohm_building`` applies DyOHM to buildings and ordinary OHM to the remainder of the grid;
+- ``storage_heat: stebbs`` applies DyOHM to the non-building surfaces and obtains building storage from STEBBS (see :ref:`storage_heat_stebbs_handoff`).
+
+The thermal layers of roofs and walls are not used by any DyOHM method.
+For the two methods that apply DyOHM to buildings, validation requires the ``thermal_layers`` ``dz``, ``k`` and ``rho_cp`` of ``land_cover.bldgs`` to be non-empty lists of finite numbers, and ``lambda_c`` to be greater than zero.
 
 .. src: src/supy/data_model/validation/catalogue/physics_rules.py::validate_dyohm_storage_inputs
 
-DyOHM cold start and daily update
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+DyOHM initialisation and daily update
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-DyOHM needs daily means, so a freshly started run has nothing to work with.
-Until the running means of wind speed and net all-wave radiation cover a full day, every surface DyOHM covers uses its ordinary, blended ``ohm_coef`` values (:ref:`ohm_smooth_transitions`).
-All three DyOHM methods therefore read the same land-cover OHM inputs as ``ohm``, except ``land_cover.bldgs`` under ``stebbs``.
+DyOHM requires daily means, which are not available at the start of a simulation.
+Until the running means of wind speed and net all-wave radiation cover a full day, all surfaces treated by DyOHM use their ordinary, blended ``ohm_coef`` values (:ref:`ohm_smooth_transitions`).
+All three DyOHM methods therefore require the same land-cover OHM inputs as ``ohm``, except for ``land_cover.bldgs`` under ``stebbs``.
 
-The dynamic coefficients are recomputed at the first timestep of each calendar day, midnight on a midnight-aligned grid, but never on the first timestep of a run.
-The first update falls at the first midnight once a full day has elapsed: the next midnight for a run that starts at midnight, the second for a run that starts part-way through a day.
-If no midnight temperature from an earlier day is available, as in a run that starts at midnight, that first update takes :math:`\Delta T_0 = 0`.
-A run resumed from a checkpoint carries these counters and continues exactly as an uninterrupted run would.
+The dynamic coefficients are recalculated at the first timestep of each calendar day (midnight for a midnight-aligned grid), except at the first timestep of a simulation.
+The first update occurs at the first midnight after a full day has elapsed: the next midnight for a simulation that starts at midnight, and the second midnight for one that starts part-way through a day.
+If no midnight temperature from an earlier day is available, as in a simulation that starts at midnight, :math:`\Delta T_0 = 0` is used for the first update.
+A simulation resumed from a checkpoint retains these counters and continues exactly as an uninterrupted simulation.
 
 .. src: src/suews/src/suews_phys_ohm.f95::OHM
 
-The two temperatures in :math:`\Delta T_0` are diagnostics whose reference heights depend on the near-surface profile scheme.
-With the HF08 roughness-sublayer profile, ``T2`` is diagnosed 2 m above ground; with MOST, it is diagnosed 2 m above :math:`z_d + z_0` (subject to the forcing-height limit), so over a tall, dense canopy it can lie well above 2 m above ground and even above half the building height.
-Because :math:`\Delta T_0` is a day-to-day difference, a persistent offset between reference heights largely cancels, but night-to-night changes in stability can still bias it.
-See :ref:`reference heights of the near-surface diagnostics <rsl_diag_heights>` and :ref:`the roughness-sublayer profile section <rsl_mod>` for the definitions and the scheme-selection criteria.
+The two temperatures from which :math:`\Delta T_0` is calculated are diagnostics whose reference heights depend on the near-surface profile scheme.
+With the HF08 roughness-sublayer profile, ``T2`` is diagnosed 2 m above ground.
+With MOST, it is diagnosed 2 m above :math:`z_d + z_0` (subject to the forcing-height limit), which over a tall, dense canopy can be considerably more than 2 m above ground and may exceed half the building height.
+Because :math:`\Delta T_0` is a day-to-day difference, a constant offset between reference heights largely cancels, but changes in stability from night to night can still introduce a bias.
+The definitions and the criteria for scheme selection are given in :ref:`reference heights of the near-surface diagnostics <rsl_diag_heights>` and :ref:`the roughness-sublayer profile section <rsl_mod>`.
 
-EHC facet and slab conduction routes
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Explicit heat conduction
+~~~~~~~~~~~~~~~~~~~~~~~~
 
-Explicit Heat Conduction (EHC, ``storage_heat: ehc``) abandons the hysteresis shortcut and solves :eq:`storage-heat-heat-equation` numerically through five material layers per column, each with its own thickness ``dz``, conductivity ``k`` and volumetric heat capacity ``rho_cp``.
-Under implicit coupling, and for the explicit plan-area slab, the storage flux of a column is the conductive flux through its top face; for explicit facet columns, and for water, it is the rate of change of the column's heat content.
-On the facet route the grid value combines land covers by surface fraction :math:`f_i`, the building tile being itself the plan-area-weighted combination of its roof and wall columns:
+Explicit Heat Conduction (EHC, ``storage_heat: ehc``) solves :eq:`storage-heat-heat-equation` numerically for columns of five material layers, each with a specified thickness ``dz``, conductivity ``k`` and volumetric heat capacity ``rho_cp``.
+Under implicit coupling, and for the explicit plan-area slab, the storage heat flux of a column is the conductive flux through its upper face; for explicit facet columns, and for water, it is the rate of change of the heat content of the column.
+In the facet-resolved configuration, the grid value combines the land covers by surface fraction :math:`f_i`, and the building value is itself the plan-area-weighted combination of roof and wall columns:
 
 .. math::
    :label: storage-heat-ehc-sum
@@ -315,21 +323,22 @@ On the facet route the grid value combines land covers by surface fraction :math
    f_b \, \Delta Q_{S,b} = \sum_l \left( r_l \, \Delta Q_{S,\mathrm{roof},l} + s_l \, \Delta Q_{S,\mathrm{wall},l} \right)
    + \mathbf{1}_{\mathrm{implicit}} Q_{\mathrm{Indoor,EHC}} ,
 
-where :math:`r_l` and :math:`s_l` are the plan-area weights of the roof and wall of vertical layer :math:`l`, and :math:`Q_{\mathrm{Indoor,EHC}}` is the plan-area heat flux entering the building envelope from indoors (positive into the envelope), added under implicit coupling.
-The implicit shared slab on the non-SPARTACUS route includes this indoor contribution in the same way.
-Which columns exist depends on the radiation scheme, because only SPARTACUS-Surface supplies radiation to separate roofs and walls.
+where :math:`r_l` and :math:`s_l` are the plan-area weights of the roof and wall of vertical layer :math:`l`, and :math:`Q_{\mathrm{Indoor,EHC}}` is the plan-area heat flux entering the building envelope from indoors (positive into the envelope), which is added under implicit coupling.
+The implicit slab used without SPARTACUS-Surface includes this indoor contribution in the same way.
+The configuration of the columns depends on the radiation scheme, because only SPARTACUS-Surface provides separate radiation for roofs and walls.
 
 .. src: src/suews/src/suews_phys_ehc.f95::EHC
 
-**With SPARTACUS-Surface radiation** (``net_radiation`` set to ``ldown_ss_observed``, ``ldown_ss_cloud`` or ``ldown_ss_air``), EHC is facet-resolved.
-Every configured vertical layer has its own roof column and wall column, built from the roof and wall thermal layers; each solid non-building land cover has its own ground column.
-The ``land_cover.bldgs`` thermal arrays are not used, because the building is represented by its roofs and walls.
-Water keeps its own thermal layers and is integrated with the Crank--Nicolson scheme.
-In our neighbourhood this is the route that distinguishes the insulated terrace from its solid-brick neighbour.
+**Facet-resolved columns** are used with SPARTACUS-Surface radiation (``net_radiation`` set to ``ldown_ss_observed``, ``ldown_ss_cloud`` or ``ldown_ss_air``).
+Each vertical layer has a separate roof column and wall column, defined by the roof and wall thermal layers, and each solid non-building land cover has a separate ground column.
+The ``land_cover.bldgs`` thermal arrays are not used, because buildings are represented by their roofs and walls.
+Water retains its own thermal layers and is integrated with the Crank--Nicolson scheme.
+This configuration can distinguish buildings by their construction, for example insulated from uninsulated walls.
 
-**With any other net radiation** (for example NARP), EHC lumps all land covers with a positive fraction and valid thermal layers, buildings and water included, into one plan-area slab.
-Its layer heat capacities and interface conductances are the fraction-weighted aggregates of each land cover's ``thermal_layers``; roof and wall layers are not used.
-This route behaves as a physically based counterpart to OHM: one bulk column, but with storage that follows from conduction rather than from fitted coefficients.
+**A single plan-area slab** is used with all other net radiation methods (for example NARP).
+It aggregates all land covers with a positive fraction and valid thermal layers, including buildings and water.
+The layer heat capacities and interface conductances are averages of the ``thermal_layers`` of the land covers, weighted by surface fraction; roof and wall layers are not used.
+Like OHM, this configuration represents the area by one bulk column, but storage is determined by conduction instead of fitted coefficients.
 
 .. src: src/suews/src/suews_ctrl_driver.f95::SUEWS_cal_Qs
 .. src: src/supy/data_model/validation/catalogue/physics_rules.py::validate_storageheatmethod_dependencies
@@ -339,11 +348,12 @@ This route behaves as a physically based counterpart to OHM: one bulk column, bu
 EHC coupling and heat diagnostics
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-How the top of each column meets the atmosphere matters as much as the conduction itself.
-By default (``ehc_surface_coupling: implicit``) SUEWS solves the linearised surface energy balance together with the layer temperatures as the top boundary of each column, stepping with backward Euler so that every flux is evaluated at the end of the step and the column budget closes exactly.
-Water on the facet route is the exception: it retains Crank--Nicolson conduction and a relaxed surface-temperature update.
-Setting ``ehc_surface_coupling: explicit`` restores the legacy scheme, in which conduction is driven by the current surface temperature and a relaxed fixed-point iteration on the residual sensible heat flux updates it.
-Other storage methods ignore the EHC coupling selectors.
+The coupling between the upper face of each column and the atmosphere is selected by ``ehc_surface_coupling``.
+With ``implicit`` (the default), the linearised surface energy balance is solved together with the layer temperatures as the upper boundary condition of each column.
+The backward Euler scheme is used, so that all fluxes are evaluated at the end of the timestep and the heat budget of the column closes exactly.
+Water in the facet-resolved configuration is an exception: it retains Crank--Nicolson conduction and a relaxed update of surface temperature.
+With ``explicit``, the earlier scheme is used, in which conduction is driven by the current surface temperature, and this temperature is updated by a relaxed fixed-point iteration on the residual sensible heat flux.
+The EHC coupling settings have no effect on other storage heat methods.
 
 .. src: src/suews/src/suews_phys_ehc.f95::heatcond1d_seb_implicit
 .. src: src/suews/src/suews_phys_ehc.f95::heatcond1d_vstep
@@ -352,15 +362,15 @@ Other storage methods ignore the EHC coupling selectors.
 
 Four further ``model.physics`` fields apply only to implicit EHC (see the generated :ref:`ModelPhysics reference <modelphysics>`):
 
-- ``control_ehc_stability`` (default ``off``) keeps the ordinary stability iteration; ``relax`` and ``secant`` accelerate late outer passes, and a repaired solution must then pass an undamped verification pass.
-- ``control_ehc_initial_profile`` (default ``true``) starts roof and wall layers on a steady conduction profile between the first-step outdoor air temperature and the indoor temperature, linear in cumulative thermal resistance; set ``false`` to keep configured temperatures. Saved model states are always preserved, and the shared slab ignores this field.
-- ``resistance_ehc_indoor_roof`` (default 0.10 |m^2| K |W^-1|) and ``resistance_ehc_indoor_wall`` (default 0.13 |m^2| K |W^-1|) are indoor surface resistances added in series with the innermost layer; ``0`` recovers a bare indoor boundary.
+- ``control_ehc_stability`` (default ``off``) retains the ordinary stability iteration; ``relax`` and ``secant`` accelerate late outer iterations, and a solution obtained in this way must then pass an undamped verification iteration.
+- ``control_ehc_initial_profile`` (default ``true``) initialises roof and wall layers with a steady conduction profile between the outdoor air temperature of the first timestep and the indoor temperature, linear in cumulative thermal resistance; ``false`` retains the configured temperatures. Saved model states are always preserved, and the slab configuration ignores this field.
+- ``resistance_ehc_indoor_roof`` (default 0.10 |m^2| K |W^-1|) and ``resistance_ehc_indoor_wall`` (default 0.13 |m^2| K |W^-1|) are indoor surface resistances in series with the innermost layer; a value of ``0`` removes the resistance.
 
 .. src: src/supy/data_model/core/model.py::ModelPhysics
 .. src: src/suews/src/suews_phys_ehc.f95::ehc_init_profile
 
-Implicit coupling also closes the control volume of the earlier section.
-Beneath each ground column it prescribes the annual temperature wave of a homogeneous half-space, evaluated at the column depth :math:`z`:
+Implicit coupling also prescribes the deep-ground and indoor boundary conditions of the control volume.
+The temperature beneath each ground column is that of the annual wave in a homogeneous half-space, evaluated at the column depth :math:`z`:
 
 .. math::
    :label: storage-heat-ehc-deep
@@ -369,17 +379,17 @@ Beneath each ground column it prescribes the annual temperature wave of a homoge
    \qquad d = \sqrt{2\kappa_c/\Omega} , \qquad \Omega = \frac{2\pi}{365.25\ \mathrm{d}} ,
 
 where :math:`T_m` is ``properties.stebbs.temperature_air_annual_mean`` (default 10 degC), :math:`A` is half of ``properties.stebbs.temperature_air_month_mean_diffmax`` (default 10 K), :math:`\kappa_c` is the diffusivity of a uniform slab with the column's total resistance and heat capacity, and :math:`t_0` is 15 January in the northern hemisphere and half a year later in the southern.
-The indoor boundary of roofs, walls and the building part of the slab is the STEBBS indoor air temperature where STEBBS runs, and otherwise ``properties.stebbs.temperature_air_indoor_initial``, or 20 degC where that is zero.
-These properties are read even when STEBBS is disabled; site users should set the two air-temperature climatology values for their climate.
+The indoor boundary temperature of roofs, walls and the building part of the slab is the STEBBS indoor air temperature where STEBBS is active, and otherwise ``properties.stebbs.temperature_air_indoor_initial``, or 20 degC where that value is zero.
+These properties are used even when STEBBS is disabled; the two climatological air-temperature values should therefore be set for the climate of the site.
 Explicit coupling uses the configured inner temperatures (``tin``) instead.
 
 .. src: src/suews/src/suews_ctrl_driver.f95::ehc_implicit_boundaries
 .. src: src/supy/data_model/core/site.py::StebbsProperties
 
-EHC writes its own diagnostics to the ``EHC`` output group, whose variables are listed in :doc:`/outputs/variables/ehc`.
-The group is provisional, so its contents may still change between releases; save it with ``groups: [SUEWS, EHC]`` and ``include_provisional: true`` in ``model.control.output`` (see :ref:`output-groups`).
-Seven plan-area heat diagnostics in the group make the boundary exchanges visible: the rate of change of column heat content, the conductive fluxes at the lower and indoor boundaries, the building energy-use part of |QF| and the part that enters the air directly, and the indoor and deep boundary temperatures.
-Under implicit coupling the heat the envelope receives from indoors is counted in :math:`\Delta Q_S`, and only the remainder of |QF| (``QF_Air``, which can be negative) heats the canyon air, so that :eq:`storage-heat-energy-balance` stays closed.
+EHC diagnostics are written to the ``EHC`` output group, whose variables are listed in :doc:`/outputs/variables/ehc`.
+The group is provisional, and its contents may change between releases; it is saved by setting ``groups: [SUEWS, EHC]`` and ``include_provisional: true`` in ``model.control.output`` (see :ref:`output-groups`).
+Seven plan-area diagnostics in the group describe the boundary exchanges: the rate of change of column heat content, the conductive fluxes at the lower and indoor boundaries, the building energy-use component of |QF| and the component that enters the air directly, and the indoor and deep boundary temperatures.
+Under implicit coupling, the heat received by the envelope from indoors is included in :math:`\Delta Q_S`, and only the remainder of |QF| (``QF_Air``, which can be negative) heats the canyon air, so that :eq:`storage-heat-energy-balance` remains closed.
 
 .. src: src/supy/data_model/output/contract.py::OUTPUT_GROUP_SCOPES
 .. src: src/supy/data_model/output/ehc_vars.py::EHC_VARIABLES
@@ -390,37 +400,40 @@ Under implicit coupling the heat the envelope receives from indoors is counted i
 Building storage heat from STEBBS
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-STEBBS is the building energy model in SUEWS, which resolves indoor air, envelope and building heat use.
-With ``storage_heat: stebbs`` the building share of :math:`\Delta Q_S` comes from STEBBS, weighted by the building fraction, while the other land covers use DyOHM.
-The building thermal layers of ``land_cover.bldgs`` are not read, and neither are its OHM inputs.
-Because STEBBS needs separate roof and wall temperatures, validation requires SPARTACUS-Surface net radiation and ``model.physics.stebbs.enabled: true``.
-STEBBS is an experimental scheme, so this method is blocked in the ``public`` validation profile and runs only under ``dev``.
-The building physics behind it will be described on a dedicated STEBBS page.
+STEBBS is the building energy model in SUEWS, which resolves indoor air, the building envelope and building heat use.
+With ``storage_heat: stebbs``, the building contribution to :math:`\Delta Q_S` is obtained from STEBBS and weighted by the building fraction, while the other land covers use DyOHM.
+Neither the thermal layers nor the OHM inputs of ``land_cover.bldgs`` are used.
+Because STEBBS requires separate roof and wall temperatures, validation requires SPARTACUS-Surface net radiation and ``model.physics.stebbs.enabled: true``.
+STEBBS is experimental; this method is therefore blocked in the ``public`` validation profile and is available only under ``dev``.
+The building physics of STEBBS is outside the scope of this page.
 
 .. src: src/suews/src/suews_ctrl_driver.f95::SUEWS_cal_Qs
 .. src: src/supy/data_model/validation/catalogue/physics_rules.py::validate_storageheatmethod_dependencies
 .. src: src/supy/data_model/validation/catalogue/rules_core.py::CANONICAL_BLOCKING_TABLE
 
-Storage heat method status and limits
--------------------------------------
+Method status and limitations
+-----------------------------
 
-Three separate questions decide whether a method is ready for a given study, and they should not be confused.
-The first is physics availability: ``observed``, ``ohm``, ``dyohm``, ``dyohm_building``, ``ehc`` and ``stebbs`` all have a working kernel.
-The second is validation policy: the default ``public`` profile blocks experimental schemes, which here means ``stebbs`` (and the snow storage branch, which follows the snow switch), while the ``dev`` profile reports them as warnings.
-The third is the output contract: :math:`\Delta Q_S` itself sits in the stable ``SUEWS`` output group, whereas the ``EHC`` diagnostics are provisional.
-A method can therefore be fully runnable in ``public`` and still write provisional output, as ``ehc`` does.
+The suitability of a method for a given study depends on three separate aspects:
+
+- **Physics availability**: ``observed``, ``ohm``, ``dyohm``, ``dyohm_building``, ``ehc`` and ``stebbs`` all have a working implementation.
+- **Validation policy**: the default ``public`` profile blocks experimental schemes, in this case ``stebbs`` (and the snow storage branch, which follows the snow setting), whereas the ``dev`` profile reports them as warnings.
+- **Output contract**: :math:`\Delta Q_S` belongs to the stable ``SUEWS`` output group, whereas the ``EHC`` diagnostics are provisional.
+
+A method can therefore be available in the ``public`` profile and still produce provisional output, as is the case for ``ehc``.
 
 .. src: src/supy/data_model/validation/catalogue/rules_core.py::STATIC_RULE_CATALOGUE
 .. src: src/supy/data_model/output/contract.py::OUTPUT_GROUP_SCOPES
 
 .. note::
 
-   Storage heat methods that SUEWS no longer offers, or that cannot run from a YAML configuration, are refused at validation with a message naming the methods to use instead; see :doc:`/inputs/transition_guide` for converting older configurations.
+   Storage heat methods that are no longer supported, or that cannot be run from a YAML configuration, are rejected at validation with a message naming the alternatives; see :doc:`/inputs/transition_guide` for the conversion of older configurations.
 
 .. src: src/supy/data_model/core/model.py::ModelPhysics
 .. src: src/suews/src/suews_ctrl_driver.f95::SUEWS_cal_Qs
 
-Each method also carries limits of its own.
-OHM coefficients transfer poorly to neighbourhoods unlike those where they were fitted, and the grid relation cannot separate the storage of one surface from another.
-DyOHM sees only the outermost material layer, so it cannot tell an insulated wall from a solid one behind the same facing brick.
-EHC resolves construction but depends on realistic layer properties and, under implicit coupling, on the climatological boundary temperatures above.
+The principal scientific limitations of the methods are as follows:
+
+- **OHM**: the coefficients transfer poorly to areas that differ from those in which they were fitted, and the grid-scale relation does not separate the storage of individual surfaces.
+- **DyOHM**: only the outermost material layer is considered, so that insulated and solid walls with the same outer layer are not distinguished.
+- **EHC**: construction is resolved, but the results depend on realistic layer properties and, under implicit coupling, on the climatological boundary temperatures described above.

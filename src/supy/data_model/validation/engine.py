@@ -721,6 +721,11 @@ def _validate_suews_config_before_dump(
             ),
         )
 
+    # As at every export: a starting albedo that loading filled in follows its
+    # inputs (gh#3509).
+    if exit_gate.should_revalidate(config_copy):
+        config_copy._fill_vegetation_albedo()
+
     validators: list[tuple[str, Any]] = []
     if isinstance(config_copy.sites, list) and all(
         isinstance(site, Site) for site in config_copy.sites

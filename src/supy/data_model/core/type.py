@@ -111,6 +111,8 @@ class RefValue(BaseModel, Generic[T]):
     _non_null_guard: Optional[Callable[[], bool]] = PrivateAttr(default=None)
     _reject_bool_field_name: Optional[str] = PrivateAttr(default=None)
     _value_validator: Optional[Callable[[Any], Any]] = PrivateAttr(default=None)
+    #: True while ``value`` is one the model filled in, not one the user wrote.
+    _filled_in: bool = PrivateAttr(default=False)
 
     model_config = ConfigDict(
         # Configure serialization to handle the value field properly
@@ -217,6 +219,8 @@ class RefValue(BaseModel, Generic[T]):
                 if validator is not None:
                     value = validator(value)
         super().__setattr__(name, value)
+        if name == "value":
+            self._filled_in = False
 
     @field_validator("value", mode="before")
     @classmethod

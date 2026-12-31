@@ -61,6 +61,7 @@ from .data_model.core.physics_written import (
     refuse_numeric_option_codes,
     respell_options,
 )
+from .data_model.core.state import InitialStateVeg
 from .data_model.output.former_names import former_name_hint
 
 # Import new OOP classes
@@ -395,9 +396,6 @@ class SUEWSSimulation:
         # Internal bookkeeping keys are re-stamped by from_dict; carrying
         # them through the merge would nest snapshots inside snapshots.
         from .data_model.core import exit_gate  # ruff: ignore[import-outside-top-level]
-        from .data_model.core.provenance import (  # ruff: ignore[import-outside-top-level]
-            _same_physical_value,
-        )
 
         include = exit_gate.provenance_include(config) or {}
         base = {
@@ -425,14 +423,13 @@ class SUEWSSimulation:
                 for surf_name in ("evetr", "dectr", "grass"):
                     surf_state = getattr(init_states, surf_name, None)
                     base_surf = base_init.get(surf_name)
-                    if surf_state is None or not isinstance(base_surf, dict):
-                        continue
-                    derived = getattr(surf_state, "_derived_alb_id", None)
-                    if (
-                        isinstance(derived, tuple)
-                        and len(derived) == 2
-                        and _same_physical_value(surf_state.alb_id, derived[0])
+                    if not (
+                        isinstance(surf_state, InitialStateVeg)
+                        and isinstance(base_surf, dict)
                     ):
+                        continue
+                    derived = surf_state._filled_alb_id()
+                    if derived is not None:
                         _, was_null = derived
                         existing_entry = base_surf.get("alb_id")
                         existing_ref = (
@@ -520,15 +517,9 @@ class SUEWSSimulation:
                     else:
                         if "value" not in patch:
                             derived_alb = (
-                                getattr(node_obj, "_derived_alb_id", None)
-                                if key == "alb_id"
-                                else None
+                                node_obj._filled_alb_id() if key == "alb_id" else None
                             )
-                            if (
-                                isinstance(derived_alb, tuple)
-                                and len(derived_alb) == 2
-                                and _same_physical_value(attr, derived_alb[0])
-                            ):
+                            if derived_alb is not None:
                                 # Keep value as None so set_default_vegetation_albedo
                                 # re-derives cleanly instead of freezing the stale value.
                                 seed = {"value": None}
@@ -583,16 +574,8 @@ class SUEWSSimulation:
                     # field: seed the current value before re-validation,
                     # unless this is an unmodified auto-derived alb_id (keep
                     # value=None so re-derivation runs without freezing it).
-                    derived_alb = (
-                        getattr(node_obj, "_derived_alb_id", None)
-                        if key == "alb_id"
-                        else None
-                    )
-                    if (
-                        isinstance(derived_alb, tuple)
-                        and len(derived_alb) == 2
-                        and _same_physical_value(attr, derived_alb[0])
-                    ):
+                    derived_alb = node_obj._filled_alb_id() if key == "alb_id" else None
+                    if derived_alb is not None:
                         base_dict[key] = {
                             "value": None,
                             **copy.deepcopy(value),

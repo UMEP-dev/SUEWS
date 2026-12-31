@@ -5,6 +5,7 @@ from .field_names import (
 )
 from .field_names import unguarded_renames
 from .df_column_renames import ANOHM_COLUMNS
+from collections import Counter
 from contextlib import contextmanager
 from contextvars import ContextVar
 import math
@@ -138,7 +139,7 @@ from .type import (
     resolve_storage_heat_code,
     site_non_water_active,
 )
-from .state import SOILSTORE_DRY_START_MM, validate_sdd_id
+from .state import SOILSTORE_DRY_START_MM, InitialStateVeg, validate_sdd_id
 
 from ..validation.core.yaml_helpers import unwrap_value as _unwrap_value
 from ..validation.required_fields import (
@@ -2401,80 +2402,79 @@ class SUEWSConfig(DataModelBase):
             - Song (1999). Int. J. Biometeorol., 42(3), 153-157.
               https://doi.org/10.1007/s004840050099
         """
-        for site in self.sites:
-            if (
-                not site.initial_states
-                or not site.properties
-                or not site.properties.land_cover
-            ):
-                continue
-
-            land_cover = site.properties.land_cover
-            initial_states = site.initial_states
-
-            vegetated_surfaces = [
-                (name, getattr(land_cover, name), getattr(initial_states, name))
-                for name in ("evetr", "dectr", "grass")
-            ]
-
-            for surface, surface_props, surface_state in vegetated_surfaces:
-                if surface_props is None or surface_state is None:
-                    continue
-
-                alb_val = _unwrap_value(getattr(surface_state, "alb_id", None))
-                if alb_val is not None:
-                    continue
-
-                lai_val = _unwrap_value(getattr(surface_state, "lai_id", None))
-                if lai_val is None:
-                    continue
-
-                lai_params = getattr(surface_props, "lai", None)
-                if lai_params is None:
-                    continue
-
-                lai_min_val = _unwrap_value(getattr(lai_params, "lai_min", None))
-                lai_max_val = _unwrap_value(getattr(lai_params, "lai_max", None))
-                # lai_max has no default, so without it there is no LAI range
-                # to scale by: leave alb_id unset rather than derive it from a
-                # stand-in (gh#2575). The same holds for lai_min.
-                if lai_min_val is None or lai_max_val is None:
-                    continue
-
-                alb_min_val = _unwrap_value(surface_props.alb_min)
-                alb_max_val = _unwrap_value(surface_props.alb_max)
-                if alb_min_val is None or alb_max_val is None:
-                    continue
-
-                alb_calc = initial_vegetation_albedo(
-                    surface=surface,
-                    lai_id=lai_val,
-                    lai_min=lai_min_val,
-                    lai_max=lai_max_val,
-                    alb_min=alb_min_val,
-                    alb_max=alb_max_val,
-                )
-
-                # Intentional in-place mutation of the Pydantic model instance.
-                # model_validator(mode='after') receives the fully-constructed
-                # object, so attribute assignment is safe here.
-                existing_alb = surface_state.alb_id
-                existing_ref = (
-                    existing_alb.ref if isinstance(existing_alb, RefValue) else None
-                )
-                was_set = "alb_id" in surface_state.__pydantic_fields_set__
-                surface_state.alb_id = (
-                    RefValue(value=alb_calc, ref=existing_ref)
-                    if existing_ref is not None
-                    else alb_calc
-                )
-                if not was_set:
-                    surface_state.__pydantic_fields_set__.discard("alb_id")
-                if hasattr(surface_state, "_derived_alb_id"):
-                    surface_state._derived_alb_id = (float(alb_calc), was_set)
-
+        self._fill_vegetation_albedo()
         self._judge_albedo()
         return self
+
+    def _fill_vegetation_albedo(self) -> None:
+        """Fill in every starting albedo that the user did not write.
+
+        Runs at load, and again before the values leave the model
+        (``revalidate``): the leaf area, its limits and the
+        albedo limits can be changed on a loaded configuration, and the value
+        filled in at load would then differ from the one that a fresh load of the
+        same values gives (gh#3509). A value the user wrote, in the file or by
+        assignment, is never replaced. An unchanged configuration keeps its
+        values as they are, and so does a state that several sites share.
+        """
+        # Anything may stand in for a block by now; the export refuses it.
+        sites = self.sites if isinstance(self.sites, list) else ()
+        holders = Counter(
+            id(getattr(getattr(site, "initial_states", None), name, None))
+            for site in sites
+            for name in ("evetr", "dectr", "grass")
+        )
+        for site in sites:
+            states = getattr(site, "initial_states", None)
+            land_cover = getattr(getattr(site, "properties", None), "land_cover", None)
+            for name in ("evetr", "dectr", "grass"):
+                properties = getattr(land_cover, name, None)
+                state = getattr(states, name, None)
+                if properties is None or not isinstance(state, InitialStateVeg):
+                    continue
+                record = state._filled_alb_id()
+                if record is None and _unwrap_value(state.alb_id) is not None:
+                    continue
+                # Sites made with a shallow copy hold one state, and so one number.
+                # Their own limits may ask for different ones, so it stays.
+                if record and holders[id(state)] > 1:
+                    continue
+                # An input changed to something that is no number leaves the
+                # albedo as it is: the export refuses the input itself.
+                try:
+                    albedo = self._albedo_from_leaf_area(name, properties, state)
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if record and albedo is not None and not math.isfinite(albedo):
+                    continue
+                if albedo != (record[0] if record else None):
+                    state._fill_alb_id(albedo)
+
+    @staticmethod
+    def _albedo_from_leaf_area(
+        surface: str, properties: Any, state: InitialStateVeg
+    ) -> float | None:
+        """Return the starting albedo of one surface, or None where an input is missing."""
+        lai = getattr(properties, "lai", None)
+        inputs = {
+            "lai_id": state.lai_id,
+            "lai_min": getattr(lai, "lai_min", None),
+            "lai_max": getattr(lai, "lai_max", None),
+            "alb_min": getattr(properties, "alb_min", None),
+            "alb_max": getattr(properties, "alb_max", None),
+        }
+        inputs = {name: _unwrap_value(value) for name, value in inputs.items()}
+        # Neither limit of the leaf area has a default, so without one there is no
+        # range to scale by: leave alb_id unset rather than derive it from a
+        # stand-in (gh#2575).
+        if None in inputs.values():
+            return None
+        return initial_vegetation_albedo(
+            surface=surface,
+            # float() reads what the export will read as a number (a NumPy
+            # scalar, a numeric text), as ``_check_lai_physical_bounds`` does.
+            **{name: float(value) for name, value in inputs.items()},
+        )
 
     def _show_validation_summary(self) -> None:
         """Show a concise summary of validation issues."""
@@ -2885,6 +2885,9 @@ class SUEWSConfig(DataModelBase):
         rules kept as data are not asked about single values. They are never asked
         about them unless ``SUEWS_VALIDATOR=graph`` is set.
         """
+        # The albedo limits are judged below, before the loader's own checks run.
+        if exit_gate.should_revalidate(self):
+            self._fill_vegetation_albedo()
         findings = self._collect_conditional_findings(at_handoff=True)
         schedule_findings = self._schedule_findings(at_handoff=True)
         named = {(finding.path, finding.code) for finding in schedule_findings}
@@ -3349,7 +3352,8 @@ class SUEWSConfig(DataModelBase):
         rules) so programmatic construction, ``model_construct()``, or
         post-construction in-place mutations cannot bypass loader validation
         before lossy state conversion or Rust execution (gh#2086, gh#2099,
-        gh#2128).
+        gh#2128). A starting albedo that loading filled in is worked out again
+        from the values it comes from (``revalidate``).
 
         Parameters
         ----------
@@ -3424,8 +3428,10 @@ class SUEWSConfig(DataModelBase):
         loader would refuse (most sub-models do not validate on assignment).
         Every export (``validate_for_engine``, ``to_df_state``, ``to_yaml``)
         therefore calls this method, which validates a snapshot that keeps the
-        record of which fields were given, exactly as ``from_dict`` would. It
-        does not change ``self``. Objects admitted through a named bypass
+        record of which fields were given, exactly as ``from_dict`` would.
+        Loading also fills in a starting albedo that was not given, so that is
+        done again on ``self`` (gh#3509); nothing the user wrote is changed.
+        Objects admitted through a named bypass
         (``use_conditional_validation=False``, legacy ``from_df_state``) are
         not re-validated, and an unchanged configuration that passed before is
         not validated again.
@@ -3439,6 +3445,7 @@ class SUEWSConfig(DataModelBase):
         if not exit_gate.should_revalidate(self):
             return
         _check_live_label(self)
+        self._fill_vegetation_albedo()
         exit_gate.revalidate(self, type(self)._validate_snapshot)
 
     @classmethod

@@ -511,6 +511,7 @@ through the CDS API:
 
 **Requirements:**
 
+- The optional package for the download: ``pip install "supy[era5]"`` (see :ref:`optional_packages`)
 - CDS API credentials configured (see `CDS API setup <https://cds.climate.copernicus.eu/api-how-to>`_)
 
 See :func:`~supy.util.gen_forcing_era5` API documentation for all options.

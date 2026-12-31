@@ -8,7 +8,7 @@ Installation
 Formal releases
 ---------------
 
-SUEWS is distributed as a Python package and command-line tool via **SuPy** (SUEWS in Python) on `PyPI <https://pypi.org/project/supy/>`_.
+SUEWS is distributed as a Python package and command-line tool via **SuPy** on `PyPI <https://pypi.org/project/supy/>`_.
 
 .. code-block:: bash
 
@@ -29,6 +29,32 @@ Verify the installation:
 .. note::
 
    Pre-2023 standalone Fortran binaries remain archived on the `SUEWS download page`_, but are no longer maintained. New work should use ``supy``.
+
+.. _optional_packages:
+
+Optional packages
+-----------------
+
+A few functions need a package that ``pip install supy`` does not install.
+Name the extra in square brackets to install it as well:
+
+.. code-block:: bash
+
+   # Download ERA5 forcing data
+   python3 -m pip install "supy[era5]"
+
+   # Fit surface conductance or roughness to observations
+   python3 -m pip install "supy[calibration]"
+
+   # Write a typical year as an EPW weather file
+   python3 -m pip install "supy[tmy]"
+
+- ``era5`` is for :func:`~supy.util.gen_forcing_era5`.
+- ``calibration`` is for :func:`~supy.util.calib_g` (surface conductance), :func:`~supy.util.cal_z0zd` (roughness length and displacement height) and the related functions ``fit_g_*`` and ``deriv_g_*_noah``.
+- ``tmy`` is for :func:`~supy.util.gen_epw`.
+
+Model runs work without them.
+A function whose package is missing stops and says what to install.
 
 .. _supported_platforms:
 

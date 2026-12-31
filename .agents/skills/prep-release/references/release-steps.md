@@ -306,8 +306,8 @@ cd /tmp && rm -rf umep-reqs
 gh repo clone UMEP-dev/umep-reqs && cd umep-reqs
 git checkout -b "update-supy-${VERSION}"
 
-# Update pyproject.toml:
-# From: "supy==OLD_VERSION" or "supy[era5]==OLD_VERSION",
+# Update pyproject.toml: every extra that names supy (numpy1 and numpy2)
+# From: "supy==OLD_VERSION" or "supy[era5]==OLD_VERSION", with or without rc1
 # To:   "supy[era5]==${VERSION}",
 
 git add pyproject.toml

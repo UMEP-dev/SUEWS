@@ -70,7 +70,7 @@ Never push commits directly to `master`. Prepare every release on a `release/YYY
 ### One `cp312-abi3` Wheel per `(OS, arch)`
 Each build produces **one `cp312-abi3` wheel per platform** (`manylinux` `x86_64`, `macosx` `arm64`, `win` `AMD64`):
 - `src/suews_bridge/` uses PyO3 `abi3-py312` with **zero NumPy C-ABI coupling**, so one wheel installs across CPython 3.12 through 3.15 and works with `numpy>=1.26` (both NumPy 1.26.4 in QGIS 3 LTR and NumPy 2.x in QGIS 4).
-- The pre-2026-04 `rc1` dual-tag UMEP wheel workflow (`BUILD_UMEP_VARIANT` / `retag_umep_wheel.py`) is **retired**. Never push `rc1` tags for UMEP or `umep-reqs`; `UMEP-dev/umep-reqs` must pin the plain `YYYY.M.D` release on PyPI, with the extra `era5`.
+- The pre-2026-04 `rc1` dual-tag UMEP wheel workflow (`BUILD_UMEP_VARIANT` / `retag_umep_wheel.py`) is **retired**. Never push `rc1` tags for UMEP or `umep-reqs`; `UMEP-dev/umep-reqs` must pin the release on PyPI as `supy[era5]==YYYY.M.D`.
 
 ### Where Builds Publish (`build-publish_to_pypi.yml`)
 

@@ -294,6 +294,22 @@ def test_the_suggested_rename_works_in_the_updated_file(source: Path) -> None:
     assert _validate(updated, "--dry-run").exit_code == 0
 
 
+def test_snow_without_a_value_stays_the_one_entry(source: Path) -> None:
+    """``snow`` is ``snow_use`` inside the model; that name must not be added."""
+    data = yaml.safe_load(source.read_text(encoding="utf-8"))
+    data["model"]["physics"]["snow"] = None
+    source.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    assert _validate(source).exit_code == 1
+    updated = source.with_name(UPDATED)
+    written = load_user_yaml(updated.read_text(encoding="utf-8"))
+    assert "snow" in written["model"]["physics"]
+    assert "snow_use" not in written["model"]["physics"]
+
+    written["model"]["physics"]["snow"] = "disabled"
+    updated.write_text(yaml.safe_dump(written, sort_keys=False), encoding="utf-8")
+    assert _validate(updated, "--dry-run").exit_code == 0
+
+
 def test_an_old_option_name_still_gets_a_placeholder(source: Path) -> None:
     text = source.read_text(encoding="utf-8").replace(" stability:", " stability_method:")
     source.write_text(text, encoding="utf-8")

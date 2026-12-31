@@ -124,8 +124,8 @@ For seasonal checks, the validator keeps the dates you supply in
 omitted or ``null``, it can read the files named in ``model.control.forcing.file``
 even with ``--forcing off``. It takes a missing start date from the first
 timestamp in the loaded forcing series and a missing end date from the
-last. If the start date is still unknown, the validator warns and skips
-season-dependent checks and suggestions. Even with the full forcing
+last. Only the start date changes the seasonal checks and suggestions. If it
+is still unknown, the validator warns and skips them. Even with the full forcing
 checks off, the loader can reject an invalid soil moisture value (``sm``)
 and leave missing dates unknown.
 

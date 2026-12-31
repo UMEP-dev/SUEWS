@@ -237,9 +237,10 @@ Write the required physics choices in the YAML even when SuPy supplies
 defaults at load time. In the **Fields of model.physics** section of
 :doc:`rulebook/field-coverage`,
 look for :ref:`validation-rule-physics-params` under **Judged alone** and
-check **Read when** for conditions. One exception is ``stebbs.enabled``.
-You can omit it to leave STEBBS off. If you enable STEBBS, you must
-specify ``stebbs.capacitance`` and ``stebbs.setpoint``.
+check **Read when** for conditions. The only exception is
+``stebbs.enabled``, which you can omit to leave STEBBS off. If you enable
+STEBBS, specify ``stebbs.capacitance`` and ``stebbs.setpoint``, and validate
+with ``--mode dev``, because STEBBS is experimental.
 
 Mandatory active-surface routing fields inside a supplied ``waterdist``
 block and physics-required site parameters are not silently filled and

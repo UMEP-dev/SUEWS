@@ -795,6 +795,8 @@ class RunValues:
                 here, left_out = _left_out(node.owner, node.name), True
         if self.strict and left_out and ".".join(pattern) in _REQUIRED:
             return None
+        if isinstance(here, Mapping) and "value" in here:
+            return here if unwrap_entry(here) is not None else None
         return here
 
     def _field(self, segments: tuple[str, ...]) -> tuple[bool, Value | None]:

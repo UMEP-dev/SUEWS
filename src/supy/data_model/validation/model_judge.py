@@ -24,8 +24,9 @@ from pydantic import BaseModel
 from ..core.field_errors import InvalidFieldValue, RuleFinding
 from ..core.hydro import BaseStorageParams
 from ..core.surface import VerticalLayers
-from ..core.type import RefValue
+from ..core.type import RefValue, is_non_finite_value
 from .catalogue import RulesRegistry, ValidationContext, ValidationResult
+from .deciding_rules import REPLACED, judged_once
 from .pipeline.document import deep_freeze
 from .pipeline.report_schema import public_yaml_path
 from .read_conditions import ReadConditionError, compile_activation_graph
@@ -397,6 +398,30 @@ def _place(result: ValidationResult) -> str | None:
     return public_yaml_path(path, site_index=result.site_index) or path
 
 
+def _left_to_the_model(rule_ids: Collection[str]) -> list[str]:
+    """Return those of *rule_ids* that nobody asks where a document is judged once.
+
+    The others are asked on the document itself, or replaced by the rules.
+    """
+    return [
+        rule_id
+        for rule_id in rule_ids
+        if rule_id not in REPLACED
+        and RulesRegistry.get_metadata(rule_id).level == "run_ready"
+    ]
+
+
+def _holds_non_finite(value: Any) -> bool:
+    """Return whether *value* is, or holds, a number that is infinite or not a number."""
+    if isinstance(value, BaseModel):
+        return any(map(_holds_non_finite, vars(value).values()))
+    if isinstance(value, Mapping):
+        return any(map(_holds_non_finite, value.values()))
+    if isinstance(value, (list, tuple)):
+        return any(map(_holds_non_finite, value))
+    return is_non_finite_value(value)
+
+
 def judge_model(
     config: "SUEWSConfig", rule_ids: Collection[str], *, at_handoff: bool = False
 ) -> list[RuleFinding]:
@@ -411,6 +436,12 @@ def judge_model(
     which year a run covers depends on its forcing, so ``run()`` and the
     report check that.
     """
+    # A number that is infinite or none is a fault also where the run does not read it,
+    # and so no rule tells of it. Loading can make one of what the file holds.
+    if judged_once() and not _holds_non_finite(config):
+        rule_ids = _left_to_the_model(rule_ids)
+        if not rule_ids:
+            return []
     results, records, live = _ask(config, rule_ids)
     refused = [
         r
@@ -430,6 +461,8 @@ def remarks_on_model(
     config: "SUEWSConfig", rule_ids: Collection[str]
 ) -> list[RuleFinding]:
     """Return what the catalogue rules *rule_ids* remark on *config* without refusing."""
+    if judged_once():
+        rule_ids = [rule_id for rule_id in rule_ids if rule_id not in REPLACED]
     results, _, _ = _ask(config, rule_ids)
     return [_finding(r) for r in results if r.status in {"WARNING", "INFO"}]
 

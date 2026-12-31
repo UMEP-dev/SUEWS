@@ -32,6 +32,7 @@ from supy.data_model.validation.catalogue.rules_core import (
 )
 from supy.data_model.validation.check_differences import is_on
 from supy.data_model.validation.deciding_rules import (
+    REPLACED,
     SETTING,
     DecidingRules,
     rules_decide,
@@ -325,7 +326,10 @@ def test_warnings_stay_where_the_block_around_them_is_missing(monkeypatch):
             for f in found
             if f["severity"] in {"ERROR", "WARNING"}
         })
-    assert said[0] == said[1]
+    block = f"{SITE}.anthropogenic_emissions"
+    # The rules name the block that the file does not have, the function one in it.
+    assert said[0] - said[1] == {("ERROR", f"{block}.heat")}
+    assert said[1] - said[0] == {("ERROR", block)}
     assert len(said[0]) > 10
 
 
@@ -800,6 +804,8 @@ def test_the_function_speaks_where_its_rule_does_not_apply(sites, monkeypatch):
     # Here the rule is only on sites with buildings. The function also refuses observed
     # storage heat without them.
     _narrow(monkeypatch, "spartacus_without_observed_storage_heat")
+    left = REPLACED - {"option_dependencies"}
+    monkeypatch.setattr("supy.data_model.validation.deciding_rules.REPLACED", left)
     storage = {"model.physics.storage_heat": "observed"}
     document = _with_sites(*([FACETS | storage | BARE] * sites))
     before = _said_on(document, "option_dependencies")
@@ -1118,10 +1124,12 @@ def test_one_day_set_in_a_block_that_the_file_does_not_have_is_told():
 def test_a_frequency_that_is_not_above_zero_has_no_rest(frequency, monkeypatch):
     output = {"output.freq": frequency, "output.stream_chunk": 30, "tstep": 3600}
     document = sample_with({f"model.control.{n}": v for n, v in output.items()})
-    before = _refusals(document)
+    assert _refusals(document)
     monkeypatch.setenv(SETTING, "graph")
-    assert "left over" not in str(_refusals(document))
-    assert len(_refusals(document)) == len(before)
+    refusals = _refusals(document)
+    assert "left over" not in str(refusals)
+    # Once by the rule, and once for the chunks where the model is loaded.
+    assert ["stream_chunk" in message for message in refusals] == [False, True]
 
 
 @pytest.mark.usefixtures("graph")

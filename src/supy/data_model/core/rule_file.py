@@ -12,10 +12,11 @@ A file holds a list of rules, each with these entries and nothing else::
       fails:
       - {z0m_in: 9, zdm_in: 8}
 
-Three more can be added: ``when``, which says where the rule applies, ``yardstick`` with
-the values that serve only as a comparison, and ``skips`` with examples in which the
-rule is not judged. ``core.rule.Rule`` describes the entries. Whatever else stands in a
-file is refused, not passed over, and so is what YAML would change or repeat unseen.
+Four more can be added: ``when``, which says where the rule applies, ``judged_where`` for
+a value that the model also reads in runs that do not need it, ``yardstick`` with the
+values that serve only as a comparison, and ``skips`` with examples in which the rule is
+not judged. ``core.rule.Rule`` describes the entries. Whatever else stands in a file is
+refused, not passed over, and so is what YAML would change or repeat unseen.
 """
 
 from __future__ import annotations

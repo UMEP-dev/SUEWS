@@ -170,16 +170,36 @@ def test_every_other_function_is_still_asked(monkeypatch):
     assert before - asked <= REPLACED
 
 
+def test_no_replaced_function_is_asked_beside_the_errors(monkeypatch):
+    # Where a file has errors, those on what a run needs are asked in their own round.
+    in_own_round = {"active_scheme_nulls", "drainage_blocks_present"}
+    document = sample_with({f"{COVER}.paved.sfr": 0.9})
+    assert not _asked(document, monkeypatch) & in_own_round
+    monkeypatch.setenv(SETTING, "functions")
+    assert _asked(document, monkeypatch) >= in_own_round
+
+
+def test_a_flag_that_its_field_refuses_too_is_told_of_once():
+    day = f"{SITE}.irrigation.daywat"
+    document = sample_with({f"{day}.monday": 0.5, f"{day}.friday": 2})
+    assert sorted(_errors(engine.validate(document))) == [
+        f"{day}.friday",
+        f"{day}.monday",
+    ]
+    # Here the field refuses the form, which no rule speaks of.
+    document = sample_with({f"{day}.monday": {"value": 0.5}})
+    codes = {f["code"] for f in engine.validate(document).findings}
+    assert codes >= {"value.not_allowed", "value.wrong_type"}
+
+
 @pytest.mark.parametrize("rule_id", sorted(REPLACED))
 def test_a_replaced_function_loses_no_fault(rule_id, monkeypatch):
-    # The function has to be one that looks at the configuration alone.
-    assert RulesRegistry.get_metadata(rule_id).level == "config_runnable"
     case = RULE_CASES[rule_id]
     document = sample_with({})
     for change in case.reports.changes:
         change(document)
     report = engine.validate(document)
-    for module in ("deciding_rules", "model_judge"):
+    for module in ("deciding_rules", "model_judge", "catalogue.rules_core"):
         name = f"supy.data_model.validation.{module}.REPLACED"
         monkeypatch.setattr(name, frozenset())
     before = engine.validate(document)

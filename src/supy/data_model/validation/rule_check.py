@@ -360,6 +360,10 @@ def _judge(
     ) or (is_pair and not any(values.is_read(asked[n]) for n in rule.requires.asked)):
         return
     places = here({**bound.reads, **bound.applies})
+    if rule.judged_where == "needed" and not all(
+        values.is_needed(places[name]) for name in bound.reads
+    ):
+        return
     found = {name: _held(values, bound, name, a) for name, a in places.items()}
     if any(found[name].state == "off" for name in bound.applies):
         return

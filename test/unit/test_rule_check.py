@@ -424,6 +424,22 @@ def test_a_rule_is_judged_where_it_applies():
     assert _check(SPARTACUS | bare).outcome == "no problem found"
 
 
+@pytest.mark.parametrize(
+    ("co2", "where", "outcome"),
+    [
+        ("none", "needed", "no problem found"),
+        # The model reads the traffic in this run too, but makes no use of it.
+        ("none", "read", "runs with doubts"),
+        ("detailed", "needed", "runs with doubts"),
+    ],
+)
+def test_a_rule_can_wait_for_a_run_that_needs_the_value(co2, where, outcome):
+    traffic = "anthropogenic_emissions.co2.traffic_rate.holiday"
+    example = {"emissions": {"heat": "L11", "co2": {"anthropogenic": co2}}}
+    report = _judge(example | {traffic: -999}, f"{traffic} >= 0", judged_where=where)
+    assert report.outcome == outcome
+
+
 def test_a_finding_on_a_method_shows_it_and_where_the_rule_applies():
     report = _check(SPARTACUS)
     (found,) = (found for found in report.findings if found.gives == STOPS)

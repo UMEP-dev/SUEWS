@@ -61,7 +61,7 @@ from ..read_conditions import absent_field_code, compile_activation_graph
 from ..rules.site_kernels import switch_value_code
 from ..pipeline.document import ConfigPatch, deep_freeze, thaw_copy
 from ..saved_state import is_saved_number, name_saved_values, with_saved_states
-from ..deciding_rules import judge_rules, judged_once, rules_decide
+from ..deciding_rules import REPLACED, judge_rules, judged_once, rules_decide
 from .field_paths import STEBBS_PARAMETER_PATHS, field_paths, property_paths
 from .waiting import WaitsFor, need_part
 
@@ -2892,19 +2892,21 @@ class RulesRegistry:
                 predicate_crashes[rule_id] = exc
 
         deciding = None
+        replaced: Collection[str] = ()
         by_rules = rules_decide()  # A setting that is no choice is no fault in here.
         try:
             if by_rules:
                 planned_ids = {rule_id for rule_id, _, _ in planned_items}
                 deciding = judge_rules(context, planned_ids)
+                # Asked for by name, or on a model, each function speaks for itself.
+                if judged_once() and self.rule_ids is None and context.model is None:
+                    replaced = deciding.replaced() if deciding else REPLACED
         except Exception as exc:
             # The functions still speak, but nothing passes without the rules.
             logger.debug("The check of the rules kept as data failed", exc_info=True)
             what = "check of the rules kept as data"
             validation_results.append(rule_crash_result(what, "pipeline_exception", exc))
 
-        # Without the rules, or asked for by name, each function speaks for itself.
-        replaced = judged_once() and deciding is not None and self.rule_ids is None
         for rule_id, rule_fn, scope in planned_items:
             meta = self.get_metadata(rule_id)
             if rule_id in predicate_crashes:
@@ -2962,7 +2964,7 @@ class RulesRegistry:
             rule_outputs: list[ValidationResult] = []
             rule_blocks_profile = meta.blocks(active_profile)
             try:
-                speaks = applies and not (replaced and deciding.replaces(rule_id))
+                speaks = applies and rule_id not in replaced
                 raw_results = scope.run(rule_id, rule_fn, context) if speaks else ()
                 if deciding is not None:
                     raw_results = deciding.decide(rule_id, raw_results)

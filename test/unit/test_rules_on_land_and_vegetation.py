@@ -172,6 +172,14 @@ NAMED = {
         f"{_BSOIL}.sfr",
         f"{_BSOIL}.storage_drain_params",
     ),
+    "drainage_is_given": (
+        STOP,
+        6,
+        f"{_BSOIL}.sfr",
+        f"{_BSOIL}.storage_drain_params",
+        f"{_BSOIL}.storage_drain_params.drain_eq",
+    ),
+    "water_has_no_shares": (STOP, 1, "land_cover.water.waterdist"),
     "water_shares_add_up": (STOP, 6, f"{_AT_BSOIL}.water_shares_total"),
     "water_shares_of_absent_surface": (
         STOP,
@@ -450,8 +458,8 @@ def _found(example: dict[str, Any]) -> set[str]:
         ({"land_cover.grass.waterdist.to_soilstore": 0.99999}, None),
         ({"land_cover.grass.waterdist.to_paved": 0.00002}, "water_shares_add_up"),
         ({"land_cover.grass.waterdist.to_paved": 0.000009}, None),
-        # Open water has no shares at all, which the function says.
-        ({"land_cover.water.waterdist.to_grass": 0.1}, None),
+        # Open water has no shares at all.
+        ({"land_cover.water.waterdist.to_grass": 0.1}, "water_has_no_shares"),
         ({"land_cover.evetr.waterdist.to_evetr": 0.1}, "water_goes_where_it_can"),
         ({"land_cover.dectr.lai.lai_min": 0.000999}, "lowest_leaf_area_for_growth"),
         ({"initial_states.dectr.lai_id": 0.000999}, "start_leaf_area_for_growth"),
@@ -510,7 +518,6 @@ def _with_each_setting(monkeypatch, document, **options):
         {"land_cover.evetr.max_conductance": -1},
         {"land_cover.water.wet_threshold": -1},
         {"land_cover.bsoil.soil_depth": 0},
-        {"land_cover.paved.storage_drain_params": {}},
         {
             "initial_states.dectr.alb_id": 0.5,
             "strict_initial_state_bounds": False,
@@ -528,14 +535,34 @@ def _with_each_setting(monkeypatch, document, **options):
             "land_cover.paved.storage_drain_params.drain_coef_1": -999,
             "land_cover.paved.storage_drain_params.drain_coef_2": -999,
         },
-        # Shares that are none, which is told of each alone.
+        # A share that is none, which is told of alone.
         {"land_cover.grass.waterdist.to_grass": "much"},
-        {"land_cover.evetr.waterdist.to_grass": 1.1},
     ],
 )
 def test_nothing_is_lost_and_nothing_added_with_the_setting(example, monkeypatch):
     present, new = _with_each_setting(monkeypatch, sample_for(example))
     assert new == present
+
+
+@pytest.mark.parametrize("given", [..., {}, {"store_cap": 0.5}])
+@pytest.mark.parametrize("surface", ["paved", "water"])
+def test_drainage_is_needed_where_it_was(surface, given, monkeypatch):
+    # Open water does not drain. A drain_eq that is left out has a default.
+    document = sample_for({f"land_cover.{surface}.storage_drain_params": given})
+    present, new = _with_each_setting(monkeypatch, document)
+    severity = [s for _, s, _ in new.elements()]
+    assert severity.count("ERROR") == (surface == "paved" and given in (..., {}))
+    assert [s for _, s, _ in present.elements()].count("ERROR") == severity.count("ERROR")
+
+
+def test_a_share_above_one_is_told_of_once(monkeypatch):
+    # The function told of it beside the check of the value.
+    document = sample_for({"land_cover.evetr.waterdist.to_grass": 1.1})
+    present, new = _with_each_setting(monkeypatch, document)
+    (left_out,) = (present - new).elements()
+    assert left_out[0] == "water_distribution_routing"
+    assert ("pydantic_model", "ERROR", "value.out_of_range") in new
+    assert not new - present
 
 
 def test_each_defect_of_the_measured_soil_is_named(monkeypatch):
@@ -555,6 +582,8 @@ _FAILING = [
     *(
         pytest.param(name, example, id=f"{name}-{n}")
         for name, rule in _own_rules().items()
+        # Another function tells of a missing block, once the document has loaded.
+        if name != "drainage_is_given"
         for n, example in enumerate(rule.fails)
     ),
     # Two surfaces with the same fault.

@@ -308,7 +308,7 @@ def _asked(rule: Rule) -> dict[str, str]:
     graph = compile_activation_graph()
     asked = {name: _path(name) for part in rule.asks for name in part.asked}
     if unknown := [name for name, path in asked.items() if path not in graph.nodes]:
-        raise RuleError(f"the file has no place for {unknown[0]!r}")
+        raise RuleError(f"there is no place in a file for {unknown[0]!r}")
     return asked
 
 
@@ -351,6 +351,12 @@ def _bound_once(rule: Rule) -> BoundRule:
     for name in rule.yardstick:
         if "@" in {**reads, **applies}[name]:
             raise RuleError(f"the yardstick {name!r} is calculated, not given")
+    if rule.judged_where == "needed":
+        if not reads:
+            raise RuleError("judged_where needs a value in the condition")
+        for name, address in reads.items():
+            if "@" in address:
+                raise RuleError(f"judged_where is for given values, not for {name!r}")
     bound = BoundRule(rule, reads, applies, _asked(rule))
     addresses = (*reads.values(), *applies.values(), *bound.asked.values())
     if bound.is_for_all_sites and any(a.startswith("sites.") for a in addresses):

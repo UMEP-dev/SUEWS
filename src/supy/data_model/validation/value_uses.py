@@ -689,6 +689,15 @@ class RunValues:
         not_read = self._not_read(_parse_path(address)[0])
         return not_read is None or not_read.state != "off"
 
+    def is_needed(self, address: str) -> bool:
+        """Return whether the run needs the field at *address*, or may need it.
+
+        A run can read a field without a use for its value.
+        """
+        segments, pattern = _parse_path(address)
+        needed, _ = self._holds(self.graph.nodes[pattern].presence_condition, segments)
+        return needed is not False
+
     def is_given(self, address: str) -> bool:
         """Return whether the file has a value, or a block with one, at an address.
 

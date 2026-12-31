@@ -79,6 +79,7 @@ def test_every_entry_is_needed(entry):
         ({"condition": "z > z"}, "a value is held against itself"),
         ({"condition": "z is given", "message": "{value}"}, "shows 'value', which"),
         ({"gives": "error"}, "gives is 'error', not 'cannot run' or 'doubt'"),
+        ({"judged_where": "used"}, "judged_where is 'used', not 'read' or 'needed'"),
         ({"passes": []}, "passes is empty"),
         ({"fails": {"z": 5}}, "fails has to be a list of examples"),
         ({"fails": [5]}, "fails has to be a list of examples"),

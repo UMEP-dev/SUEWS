@@ -51,7 +51,10 @@ def _lowest(owner: str) -> tuple[str, str]:
 
 
 def _bind(
-    condition: str, passes: dict[str, object] | None = None, when: str | None = None
+    condition: str,
+    passes: dict[str, object] | None = None,
+    when: str | None = None,
+    judged_where: str = "read",
 ):
     rule = Rule(
         name="made_up",
@@ -62,9 +65,24 @@ def _bind(
         passes=[passes or {}],
         fails=[{}],
         when=when,
+        judged_where=judged_where,
     )
     (bound,) = bind_rules([rule])
     return bound
+
+
+@pytest.mark.parametrize(
+    ("condition", "said"),
+    [
+        ("land_cover.surface.wet_above >= 0", "not for 'land_cover.paved.wet_above'"),
+        ("irrigation.internalwateruse_h is given", "needs a value in the condition"),
+    ],
+)
+def test_only_a_value_that_a_file_gives_can_wait_for_a_run_that_needs_it(
+    condition, said
+):
+    with pytest.raises(RuleError, match=said):
+        _bind(condition, judged_where="needed")
 
 
 def test_the_message_on_output_groups_lists_all_that_can_change():
@@ -506,6 +524,46 @@ def test_the_rules_of_the_package_name_what_the_graph_has():
             "net_radiation is spartacus",
             f"{PHYSICS}.net_radiation",
         ),
+        "irrigation_day_is_on_or_off": (
+            "irrigation.daywat.sunday is one of 0, 1",
+            "cannot run",
+            f"{SITE}.irrigation.daywat.sunday",
+        ),
+        "irrigation_numbers_not_negative": (
+            "irrigation.daywatper.sunday >= 0",
+            "cannot run",
+            f"{SITE}.irrigation.daywatper.sunday",
+        ),
+        "snow_numbers_not_negative": (
+            "snow.radiation_melt_factor >= 0",
+            "cannot run",
+            f"{SITE}.snow.radiation_melt_factor",
+        ),
+        "anthropogenic_heat_numbers_not_negative": (
+            "anthropogenic_emissions.heat.popdensdaytime.holiday >= 0",
+            "cannot run",
+            f"{SITE}.anthropogenic_emissions.heat.popdensdaytime.holiday",
+        ),
+        "anthropogenic_heat_profile_not_negative": (
+            "anthropogenic_emissions.heat.ahprof_24hr[i] >= 0",
+            "cannot run",
+            f"{SITE}.anthropogenic_emissions.heat.ahprof_24hr",
+        ),
+        "anthropogenic_co2_numbers_not_negative": (
+            "anthropogenic_emissions.co2.traffic_rate.holiday >= 0",
+            "cannot run",
+            f"{SITE}.anthropogenic_emissions.co2.traffic_rate.holiday",
+        ),
+        "appliance_profile_not_negative": (
+            "stebbs.profile_appliance[i] >= 0",
+            "cannot run",
+            f"{SITE}.stebbs.profile_appliance",
+        ),
+        "metabolism_profile_not_negative": (
+            "building_archetype.profile_metabolism[i] >= 0",
+            "cannot run",
+            f"{SITE}.building_archetype.profile_metabolism",
+        ),
     }
 
 
@@ -576,7 +634,7 @@ def test_a_name_is_a_field_or_a_result(condition, address):
         ("z * zdm_in > z0m_in", "it compares different units: m x m and m"),
         ("model.control.start_time > 1", "can only be compared with the other time"),
         ("vertical_layers.walls[i].albedo > 1", "'vertical_layers.walls[i].albedo'"),
-        ("zz is given", "the file has no place for 'zz'"),
+        ("zz is given", "there is no place in a file for 'zz'"),
         ("land_cover.surface.sfrr > 1", "no value 'land_cover.paved.sfrr'"),
         (
             "stebbs.profile_appliance[i] < vertical_layers.building_frac[i]",

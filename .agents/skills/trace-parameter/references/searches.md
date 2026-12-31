@@ -11,6 +11,19 @@ Origin: the places that a code-reading adjudication of nine field families
 An earlier version of this file also stated what each place does; outside
 review found some of those statements wrong or incomplete, so they were cut.
 
+Pick the entries that fit the parameter; most concern one family of fields.
+Entries under `src/supy/data_model/` and the last section are for step 5 and
+later, not for the blind part: there, take the older names from
+`src/suews_bridge/src/field_renames.rs` alone.
+
+## Options
+
+- Codes and names of the method options:
+  `src/suews_bridge/src/option_codes.rs`,
+  `src/suews_bridge/src/written_options.json`,
+  `grep -n "PARAMETER.*::.*=" src/suews/src/suews_ctrl_const.f95`.
+  Two options can share a value name such as `variable`: always name the option.
+
 ## Spellings
 
 - Field-name ledger and rename tables, Python and Rust:

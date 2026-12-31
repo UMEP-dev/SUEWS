@@ -4,7 +4,7 @@ Surface water balance and hydrology
 ===================================
 
 A summer storm crosses the reference neighbourhood of :doc:`urban-surface`.
-Within minutes the roofs shed water into gutters and the roads shine.
+Within minutes the roofs shed water into gutters.
 The lawns look almost unchanged, because most of what falls on them has already gone into the soil.
 An hour later the roads are dry again, but the lawns and trees will live on that rain for days.
 
@@ -38,7 +38,6 @@ Measurements in spruce forest show this well: drainage is slight until the canop
 Whether the ground can absorb the water that reaches it depends on two limits.
 Water may arrive faster than the soil can take it in, which gives *infiltration-excess* runoff.
 Or the soil may already be full, which gives *saturation-excess* runoff.
-Sealed surfaces produce runoff in almost any rain, because little of the water can go anywhere else.
 
 What controls evaporation from wet and dry surfaces
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -46,14 +45,12 @@ What controls evaporation from wet and dry surfaces
 Water lying on a surface evaporates freely, limited only by the energy available and by how well the air carries vapour away.
 Once the surface is dry, water must come from the soil, mostly through plants.
 Leaves regulate this flow through their stomata, which close as the soil dries.
-Evaporation therefore depends on stored water, and stored water depends on past evaporation.
 
 Water that people add and carry away
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Cities also have a second water system, made of pipes.
+Cities also have a second water system, made of supply pipes, sewers and storm drains.
 Mains water used indoors goes to the sewer and hardly touches the outdoor balance, whereas water used outdoors, chiefly for irrigation, acts like extra rain :cite:`G86`.
-Storm drains carry runoff away quickly, up to the capacity of the pipes.
 
 How SUEWS represents the water balance
 --------------------------------------
@@ -120,10 +117,13 @@ Three forms are available, chosen for each cover with ``drain_eq``:
    \end{cases}
 
 Here :math:`c_1` and :math:`c_2` are ``drain_coef_1`` and ``drain_coef_2``, and :math:`S_{\mathrm{cap},i}` is ``store_cap``.
-The threshold form gives no drainage below :math:`S_{\mathrm{cap},i}`.
 For deciduous trees, ``store_cap`` follows leaf area through the year.
 A cover never drains more than it holds, amounts below 0.0001 mm are ignored, and open water does not drain.
-If ``drain_eq`` is left unset, the cover does not drain at all.
+
+.. warning::
+
+   Set ``drain_eq`` for every cover except open water.
+   If it is left unset, the cover does not drain and its surface store can grow without limit.
 
 :cite:t:`GO91` used the power law for paved surfaces, buildings and irrigated grass, and the Rutter form for trees and unirrigated grass.
 A paved surface holding 0.48 mm drains at about 1.1 mm |h^-1| (:math:`c_1 = 10`, :math:`c_2 = 3`), whereas grass holding 1.3 mm drains at only about 0.1 mm |h^-1| (:math:`c_1 = 0.013`, :math:`c_2 = 1.71`).
@@ -182,8 +182,8 @@ Irrigation and external water use
 ---------------------------------
 
 ``model.physics.water_use`` selects where outdoor water use comes from.
-With ``observed``, the forcing file supplies the depth for each interval, either as one bulk column (``Wuh``) or for each cover (such as ``wuh_grass``).
-With ``modelled``, SUEWS estimates the irrigation of trees and grass from the weather, following :cite:t:`J11`.
+With ``observed``, the forcing file supplies the depth for each interval, either for each cover (such as ``wuh_grass``) or as one bulk column (``Wuh``), which is applied as the same depth to every cover without a column of its own.
+With ``modelled``, SUEWS estimates irrigation from the weather with the equation that :cite:t:`J11` give for grass, later extended to trees :cite:`W16`.
 
 Daily irrigation depth
 ~~~~~~~~~~~~~~~~~~~~~~
@@ -217,15 +217,14 @@ Timing and area of irrigation
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 The daily depths are spread over the day by the hourly profiles ``wuprofa_24hr`` (automatic) and ``wuprofm_24hr`` (manual).
-Manual watering stops for the rest of the day once more than 2 mm of rain has fallen.
+Manual watering is skipped for the whole day if more than 2 mm of rain fell on the previous day; rain on the day itself does not stop it.
 
-The result is multiplied by the ``irrigation_fraction`` of each cover.
+The modelled result is multiplied by the ``irrigation_fraction`` of each cover; observed values are not.
 If 30% of the grass is irrigated with 10 mm, SUEWS adds 3 mm to all of the grass.
 It does not keep a watered part and a dry part.
 
 Finally, indoor use (``internalwateruse_h``) is subtracted from the total, and each cover is reduced in proportion.
-This suits metered totals that include indoor use :cite:`G86`.
-The modelled depths already describe outdoor water only, so keep ``internalwateruse_h`` at zero with them.
+This suits metered totals that include indoor use :cite:`G86`; modelled depths already exclude it, so keep ``internalwateruse_h`` at zero with them.
 
 .. src: src/suews/src/suews_phys_waterdist.f95::SUEWS_cal_WaterUse
 .. src: src/suews/src/suews_util_profile.f95::get_Prof_SpecTime_sum
@@ -249,7 +248,7 @@ The available energy belongs to the cover, but :math:`V` and :math:`r_a` are sha
 
 The resistance :math:`r_i` depends on how wet the surface is.
 On a dry surface (:math:`S_i \le 0.001` mm) it equals the surface resistance :math:`r_s`, which is the same for every cover in the grid.
-On a wet surface it is lower :cite:`S78,J11`:
+On a wet surface it is lower :cite:`S78,GO91,J11`:
 
 .. math::
    :label: water-balance-wet-resistance
@@ -283,7 +282,7 @@ If the result is negative, the surface has run dry and the unmet demand is handl
 
 - **Trees, grass and bare soil** take the unmet demand from their own soil store.
   If the soil holds less than the whole unmet demand, SUEWS drops that demand and leaves the soil water in place.
-- **Paved surfaces and buildings** cannot draw on soil.
+- **Paved surfaces and buildings** cannot draw on soil (resolved roofs and walls can; see `Water on resolved roofs and walls`_).
   Their unmet demand is averaged by area and passed to the trees, grass and bare soil of the grid, an idea already present in :cite:t:`G86`.
 - **Open water** evaporates only what it holds.
 
@@ -317,7 +316,8 @@ It uses :math:`\Delta\theta_v`, the soil moisture deficit averaged over the vege
    \qquad \Delta\theta_0 = \frac{S_1}{G_{sm}} + S_2 .
 
 :math:`G_{sm}`, :math:`S_1` and :math:`S_2` are ``g_sm``, ``s1`` and ``s2`` in ``conductance``.
-Once the deficit reaches :math:`\Delta\theta_0`, only a minimum conductance of 0.1 mm |s^-1| remains.
+Once the deficit reaches :math:`\Delta\theta_0`, or when there is no sunlight, only a minimum conductance of 0.1 mm |s^-1| remains.
+The exponent follows :cite:t:`GO91`; its bracket is printed differently in :cite:t:`J11`.
 With ``surface_conductance: jarvi``, :math:`N = 1` :cite:`GO91,J11`.
 With ``ward``, :math:`N = 1 - \exp(-G_{sm} \Delta\theta_0)`, so that the factor is exactly 1 when the soil is full; :cite:t:`W16` write the limit as a single wilting-point deficit.
 
@@ -363,9 +363,9 @@ Pipes and above-ground runoff
 Runoff from all covers except open water enters the pipes until they reach ``pipecapacity`` (mm |h^-1| over the grid).
 If the grid contains open water, the fraction ``runofftowater`` of the excess goes there; the rest, or all of it where there is no open water, is above-ground runoff.
 SUEWS adds the water sent to open water as a depth over the whole grid, without scaling it to the smaller area of the water, so the rise in water level is underestimated.
+If the water body is already above its ``state_limit``, this water is added neither to its depth nor to ``ROWater``.
 
 Pipes have no memory: each timestep starts with empty pipes, and there is no travel time to an outlet.
-SUEWS therefore gives the amount of runoff, not the timing of a flood downstream.
 
 .. src: src/suews/src/suews_phys_waterdist.f95::updateFlood
 
@@ -384,12 +384,12 @@ For each pair of covers, SUEWS applies a Darcy-type law :cite:`J11`:
    K = K_s \, \Theta^{1/2} \left[ 1 - (1 - \Theta^2)^{1/2} \right]^2 .
 
 :math:`\psi` is the suction, which is greater in drier soil, and :math:`K_s` is the saturated hydraulic conductivity of each cover.
-:math:`\bar{K}` is the area-weighted mean conductivity of the pair, and the distance :math:`X_{ij}` treats each cover as a single square block.
+:math:`\bar{K}` is the area-weighted mean conductivity of the pair, and :math:`X_{ij}` is half the sum of the side lengths of the two covers, each treated as one square.
+The flux is a depth per unit time over cover :math:`i`; cover :math:`j` gains :math:`f_i / f_j` times as much, which conserves volume.
 The relative saturation is :math:`\Theta = (\theta - \theta_r) / (\theta_s - \theta_r)`, with :math:`\theta` and :math:`\theta_s` the stored water and the capacity divided by ``soil_depth``.
 
 Two values are fixed for all soils: :math:`\alpha = 0.0005` |mm^-1|, as in :cite:t:`J11`, and a residual water content :math:`\theta_r = 0.1`.
-A store at or below :math:`\theta_r` does not conduct water itself.
-Water that would overfill a store during the exchange leaves as runoff to deep soil.
+A store at or below :math:`\theta_r` does not conduct water, and water that would overfill a store during the exchange leaves as runoff to deep soil.
 
 Lateral flow is computed only with ``snow_use: disabled``.
 With snow enabled, no surface water is passed between covers either; those shares go to runoff or to the soil.
@@ -413,8 +413,9 @@ Water on resolved roofs and walls
 
 When storage heat uses ``ehc``, radiation uses SPARTACUS-Surface and snow is disabled, each roof and wall layer has its own surface and soil stores.
 Rain, water use and water from other covers all fall on the roofs.
-Walls receive none, because gutters carry roof water past them :cite:`GO91`.
+Walls receive none: gutters carry roof water past them, and driving rain is neglected :cite:`GO91`.
 Each facet drains into its own soil store first, as on a green roof, and the excess is runoff.
+When its surface is dry, a facet evaporates from that soil store until the store is empty, and passes no unmet demand to other covers.
 Buildings then send no water to other covers, their ``waterdist`` settings have no effect, and their soil takes no part in lateral flow.
 
 .. src: src/suews/src/suews_phys_waterdist.f95::use_building_facet_hydrology
@@ -428,8 +429,9 @@ Two covers of one grid share a conductance, exchange water, and can take over ea
 The difference between irrigated grass and bare soil in one run is therefore not the difference between a site of grass and a site of bare soil.
 To find the effect of a change, run the grid with and without it and compare the grid averages.
 
-**Check which area a depth refers to.**
-Surface and soil stores of a single cover are depths over that cover.
+**Check the unit and the area of each output.**
+In saved output, ``Rain``, ``Irr``, ``Evap``, ``RO``, ``TotCh``, ``Drainage`` and ``ROSoil`` are mean rates over the output interval, by default in kg |m^-2| |s^-1|; multiply by the length of the interval in seconds to get mm.
+``State``, ``NWtrState`` and ``SMD`` are amounts in kg |m^-2|, equal to mm (see :ref:`units_reference`).
 ``Rain``, ``Irr``, ``Evap``, ``RO``, ``TotCh`` and ``State`` are averages over the whole grid.
 ``SMD``, ``Drainage``, ``NWtrState`` and ``ROSoil`` are averages over the part of the grid that is not open water.
 
@@ -443,6 +445,8 @@ Without snow, prescribed inflow or excess runoff sent to open water, the grid bu
 
    \mathtt{Rain} + \mathtt{Irr} = \mathtt{Evap} + \mathtt{RO}
      + (1 - f_{\mathrm{water}}) \, \mathtt{ROSoil} + \mathtt{TotCh} .
+
+When ``runofftowater`` sends water to a water body that is not full, the two sides differ: ``RO`` already counts that water as lost, and part of it appears again in ``TotCh``.
 
 .. src: src/supy/data_model/output/suews_vars.py::SUEWS_VARIABLES
 .. src: src/suews/src/suews_phys_waterdist.f95::SUEWS_cal_SoilState

@@ -158,6 +158,9 @@ def _plot_density(
         df_xy["weight"] = weights
     df_xy = df_xy.dropna()
     xy = df_xy[["x", "y"]].to_numpy(float).T
+    if not np.ptp(xy, axis=1).all():
+        logger_supy.warning("The PDF overlay cannot be drawn: constant values")
+        return
     try:
         kde = gaussian_kde(xy, bw_method, df_xy.get("weight"))
         kde.set_bandwidth(kde.factor * bw_adjust)
@@ -178,8 +181,10 @@ def _plot_density(
     cuts = np.searchsorted(share_inside, 1 - np.asarray(levels))
     if not {"cmap", "colors"} & set(contour_kws):
         if fill:
-            pale = 1 - 0.3 * (1 - np.array(to_rgb(color)))
-            contour_kws["cmap"] = LinearSegmentedColormap.from_list("", [pale, color])
+            rgb = np.array(to_rgb(color))
+            contour_kws["cmap"] = LinearSegmentedColormap.from_list(
+                "", [1 - 0.6 * (1 - rgb), 0.75 * rgb]
+            )
         else:
             contour_kws["colors"] = [color]
     (ax.contourf if fill else ax.contour)(
@@ -282,7 +287,9 @@ def plot_comp(
         facecolor=color_last,
         alpha=0.15,
     )
-    ax.scatter(val_x, val_y, **{"color": color_last, "alpha": 0.8, **scatter_kws})
+    ax.scatter(
+        val_x, val_y, **{"color": color_last, "alpha": 0.8, **(scatter_kws or {})}
+    )
     ax.set_xlabel(val_x.name)
     ax.set_ylabel(val_y.name)
 

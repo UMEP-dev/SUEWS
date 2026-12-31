@@ -9,6 +9,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 
+from matplotlib.collections import PolyCollection
 from matplotlib.contour import QuadContourSet
 import matplotlib.pyplot as plt
 import numpy as np
@@ -137,3 +138,41 @@ def test_plot_comp_show_pdf_aligned_array_weights_with_missing_rows():
     assert len(contour.levels) == 4
     assert contour.get_zorder() == 0
     assert "n=200" in ax.get_legend().get_texts()[0].get_text()
+
+
+def test_plot_comp_band_is_the_95_percent_confidence_of_the_line():
+    """The half width is the t quantile times the standard error of the mean response."""
+    df_var = _make_sample_comparison_df().dropna()
+    _, ax = plot_comp(df_var)
+    band = next(coll for coll in ax.collections if isinstance(coll, PolyCollection))
+    corners = band.get_paths()[0].vertices
+    x_max = df_var["Obs"].max()
+    width = np.ptp(corners[np.isclose(corners[:, 0], x_max), 1])
+
+    design = np.column_stack([np.ones(len(df_var)), df_var["Obs"]])
+    coefs, (squares,), *_ = np.linalg.lstsq(design, df_var["Sim"], rcond=None)
+    at_max = np.array([1, x_max])
+    variance = squares / 198 * at_max @ np.linalg.inv(design.T @ design) @ at_max
+    # 1.97202 is the 97.5 % quantile of the t distribution with 198 degrees of freedom.
+    assert width == pytest.approx(2 * 1.97202 * np.sqrt(variance), rel=1e-4)
+
+
+def test_plot_comp_level_is_the_share_of_probability_outside_the_contour():
+    """A quarter of a normal distribution lies outside the contour at its own height."""
+    rng = np.random.default_rng(2026)
+    df_var = pd.DataFrame(rng.normal(size=(4000, 2)), columns=["Obs", "Sim"])
+    _, ax = plot_comp(df_var, show_pdf=True, kde_kws={"levels": [0.25, 0.5]})
+    (contour,) = [coll for coll in ax.collections if isinstance(coll, QuadContourSet)]
+    # The density at that contour is the same share of the density at the centre.
+    np.testing.assert_allclose(
+        contour.levels, np.array([0.25, 0.5]) / (2 * np.pi), rtol=0.1
+    )
+
+
+@pytest.mark.parametrize("constant", [0.0, 3.0, 7.3])
+def test_plot_comp_draws_no_density_of_constant_values(constant):
+    """No density exists then; the points and the line are drawn all the same."""
+    df_var = pd.DataFrame({"Obs": np.arange(20.0), "Sim": constant})
+    _, ax = plot_comp(df_var, show_pdf=True, scatter_kws=None)
+    assert not [coll for coll in ax.collections if isinstance(coll, QuadContourSet)]
+    assert "n=20" in ax.get_legend().get_texts()[0].get_text()

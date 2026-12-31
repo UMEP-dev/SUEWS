@@ -38,6 +38,7 @@ readme = "README.md"
 #   an environment updated within two years rarely needs an upgrade.
 # - Compiled packages: the versions of the first Python 3.12 build of OSGeo4W,
 #   which QGIS uses, so that installing SuPy does not replace them there.
+#   Those of pyarrow and tzfpy follow the wheels that exist instead.
 dependencies = [
     # Data processing
     # pandas>=2.2.2 provides the "ME"/"QE"/"YE"/"h"/"min"/"s" offset aliases

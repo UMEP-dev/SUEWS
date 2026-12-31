@@ -48,18 +48,17 @@ def read_legacy_text(path: Path) -> str:
     Tables of older releases hold names such as "Jarvi" with an a-umlaut in
     their comments, saved as UTF-8 or in the Western European Windows encoding.
     UTF-8 is tried first, because text in another encoding is hardly ever valid
-    UTF-8. Latin-1 comes last: it has a character for every byte, so an odd byte
-    in a comment never stops a conversion.
+    UTF-8. A byte that the Windows encoding does not know becomes a replacement
+    character. Latin-1 would give control characters instead, and one of them
+    (0x85) ends a line, which turns the rest of a comment into a row.
     """
     raw = path.read_bytes()
     if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
         return raw.decode("utf-16")
-    for encoding in ("utf-8-sig", "cp1252"):
-        try:
-            return raw.decode(encoding)
-        except UnicodeDecodeError:
-            continue
-    return raw.decode("latin-1")
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return raw.decode("cp1252", errors="replace")
 
 
 def _tokens_from_line(raw_line: str) -> list[str]:

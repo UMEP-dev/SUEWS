@@ -32,8 +32,6 @@ def derive_ohm_coef(ser_QS, ser_QN):
         a1, a2 coefficients and a3 (intercept)
     """
 
-    from scipy.linalg import lstsq
-
     # derive dt in hours
     dt_hr = ser_QN.index.freq / pd.Timedelta("1h")
 
@@ -59,12 +57,15 @@ def derive_ohm_coef(ser_QS, ser_QN):
     X = regression_df[feature_cols].replace([np.inf, -np.inf], np.nan).dropna(how="all")
     y = regression_df.QS
 
-    if y.empty:
+    X, y = X.to_numpy(float), y.to_numpy(float)
+    if not len(y) or len(X) != len(y) or not np.isfinite(X).all():
         raise ValueError("`ser_QS` and `ser_QN` have no finite values to fit")
 
     # Least squares on the centred values; the means then give the intercept.
-    (a1, a2), *_ = lstsq(X - X.mean(), y - y.mean())
-    a3 = y.mean() - a1 * X["QN"].mean() - a2 * X["delta_QN_dt"].mean()
+    # `rcond=None` leaves out a direction that holds rounding only, such as the
+    # change rate of an evenly rising QN.
+    (a1, a2), *_ = np.linalg.lstsq(X - X.mean(axis=0), y - y.mean(), rcond=None)
+    a3 = y.mean() - X.mean(axis=0) @ (a1, a2)
 
     return a1, a2, a3
 

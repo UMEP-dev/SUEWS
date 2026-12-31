@@ -25,11 +25,11 @@ from collections.abc import Collection, Generator, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import replace
+from datetime import date
 import os
+from pathlib import Path
 import re
 from typing import TYPE_CHECKING, Any, NamedTuple
-
-from pydantic import BaseModel
 
 from ..core.field_errors import RuleFinding
 from ..core.type import is_non_finite_value
@@ -806,18 +806,27 @@ REPLACED = frozenset({
 _ONCE: ContextVar[bool] = ContextVar("supy_judged_once", default=False)
 
 
+def _is_as_in_a_file(value: Any) -> bool:
+    """Return whether *value*, and all that it holds, is of a kind that a file holds."""
+    if isinstance(value, Mapping):
+        return all(map(_is_as_in_a_file, value.values()))
+    if isinstance(value, (list, tuple)):
+        return all(map(_is_as_in_a_file, value))
+    return value is None or isinstance(value, (str, int, float, date, Path))
+
+
 @contextmanager
 def judging_once(source: Any, *, continued: bool) -> Generator[None]:
     """Let the rules judge the document of *source* once, if they decide.
 
     A model that is built from the document on the way is then not judged again, and the
-    functions in :data:`REPLACED` are not run. A *source* that is a model already is
-    judged as before: its values can be of a kind that no file holds. So is one from
-    which a saved run is *continued*: the rules then judge the saved values in place of
-    those that the document starts from, and the model has to be judged for these.
+    functions in :data:`REPLACED` are not run. A *source* with values of a kind that no
+    file holds, such as an array in the place of a number, is judged as before, since
+    loading may turn them into others. So is one from which a saved run is *continued*:
+    the rules then judge the saved values in place of those that the document starts
+    from, and the model has to be judged for these.
     """
-    is_once = not continued and not isinstance(source, BaseModel)
-    token = _ONCE.set(rules_decide() and is_once)
+    token = _ONCE.set(rules_decide() and not continued and _is_as_in_a_file(source))
     try:
         yield
     finally:

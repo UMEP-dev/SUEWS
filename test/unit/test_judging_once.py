@@ -6,7 +6,9 @@ from decimal import Decimal
 from typing import Any
 
 from edited_sample import sample_with
+import numpy as np
 import pytest
+from test_rules_on_land_and_vegetation import _saved_with
 from test_validator_rule_catalogue import RULE_CASES
 
 from supy.data_model.core.config import SUEWSConfig
@@ -201,7 +203,8 @@ def test_a_replaced_function_loses_no_fault(rule_id, monkeypatch):
         {f"{SITE}.irrigation.wuprofa_24hr.holiday.24": ...},
         {f"{HEAT}.popprof_24hr.working_day": {}},
         {f"{SITE}.spartacus.veg_contact_fraction_const": float("nan")},
-        {f"{SITE}.spartacus.veg_contact_fraction_const": Decimal("NaN")},
+        {f"{SITE}.spartacus.veg_contact_fraction_const": Decimal("1e400")},
+        {f"{SITE}.spartacus.veg_contact_fraction_const": {"value": np.array(np.nan)}},
         {f"{HEAT}.qf_a": {"value": None}},
         {
             "model.physics.emissions.heat": "J11",
@@ -214,7 +217,8 @@ def test_a_replaced_function_loses_no_fault(rule_id, monkeypatch):
         "unread-profile",
         "empty-day",
         "unread-nan",
-        "unread-decimal-nan",
+        "unread-decimal",
+        "unread-array",
         "null-block",
         "nan",
     ],
@@ -234,9 +238,9 @@ def test_a_null_block_that_the_run_does_not_need_is_no_fault():
 def test_a_wrong_start_is_told_of_beside_a_saved_state_too(continued):
     # The rules then judge the saved values, and the model has to be judged as well.
     document = sample_with({"sites[0].initial_states.grass.alb_id": 0.95})
-    saved = {1: {"grass": {"alb_id": 0.2}}} if continued else None
+    saved = _saved_with("paved", 0.0) if continued else None
     report = engine.ValidationEngine().validate(document, _saved_states=saved)
-    assert "sites[0].initial_states.grass.alb_id" in _errors(report)
+    assert _errors(report) == ["sites[0].initial_states.grass.alb_id"]
 
 
 # --- a block that the file does not have -----------------------------------------

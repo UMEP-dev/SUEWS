@@ -62,6 +62,7 @@ from .data_model.core.physics_written import (
     refuse_numeric_option_codes,
     respell_options,
 )
+from .data_model.core.state import InitialStateVeg
 from .data_model.output.former_names import former_name_hint
 
 # Import new OOP classes
@@ -413,7 +414,7 @@ class SUEWSSimulation:
                     surf_state = getattr(init_states, surf_name, None)
                     base_surf = base_init.get(surf_name)
                     if not (
-                        isinstance(surf_state, BaseModel)
+                        isinstance(surf_state, InitialStateVeg)
                         and isinstance(base_surf, dict)
                     ):
                         continue

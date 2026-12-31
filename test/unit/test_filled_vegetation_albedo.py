@@ -362,3 +362,18 @@ def test_configuration_built_without_validation_is_left_as_it_is():
     before = _state(config).alb_id
     config.validate_for_engine()
     assert _state(config).alb_id == before
+
+
+def test_sites_that_share_a_state_do_not_overwrite_each_other():
+    """Each site would ask for another number; the first has no limit to use."""
+    config = _load()
+    first = config.sites[0]
+    second = first.model_copy(
+        update={"gridiv": 2, "properties": first.properties.model_copy(deep=True)}
+    )
+    config.sites.append(second)
+    second.properties.land_cover.dectr.alb_max = RefValue(0.24)
+    first.properties.land_cover.dectr.lai.lai_max = None
+
+    config._fill_vegetation_albedo()  # ruff: ignore[private-member-access]
+    assert _state(config).alb_id == pytest.approx(_state(_load()).alb_id)

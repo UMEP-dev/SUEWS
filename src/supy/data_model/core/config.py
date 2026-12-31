@@ -2436,8 +2436,8 @@ class SUEWSConfig(DataModelBase):
                 record = state._filled_alb_id()
                 if record is None and _unwrap_value(state.alb_id) is not None:
                     continue
-                # Sites made with a shallow copy hold one state, and so one number:
-                # which site it should follow is unknown, so it stays.
+                # Sites made with a shallow copy hold one state, and so one number.
+                # Their own limits may ask for different ones, so it stays.
                 if record and holders[id(state)] > 1:
                     continue
                 # An input changed to something that is no number leaves the

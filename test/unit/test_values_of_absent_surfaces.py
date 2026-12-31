@@ -3,6 +3,10 @@
 Such values are often left over from an example. Where the run does not read them,
 neither the present functions nor the rules may stop the file for them. Where the
 run reads them all the same, both still do.
+
+Each case runs with both settings of ``SUEWS_VALIDATOR``, with the surface absent and
+present. The table of examples in ``test_validator_rule_examples.py`` holds those of the
+issue, but runs with the default setting only.
 """
 
 from edited_sample import sample_for
@@ -67,6 +71,14 @@ READ = {
     "a fraction of a layer above 1": (
         {**SPARTACUS, "vertical_layers.building_frac": [1.4, 0.4, 0.2]},
         "vertical_layer_dimensions",
+    ),
+    "more buildings above than below": (
+        {**SPARTACUS, "vertical_layers.building_frac": [0.2, 0.4, 0.1]},
+        "vertical_layer_dimensions",
+    ),
+    "buildings and vegetation together above 1": (
+        {**SPARTACUS, "vertical_layers.building_frac": [0.99, 0.2, 0.1]},
+        "spartacus_geometry",
     ),
     "no surface of buildings with DyOHM": (
         {"storage_heat": "dyohm", "lambda_c": 0},
@@ -135,96 +147,6 @@ def test_a_tree_that_is_not_there_hides_no_vegetation_above_those_that_are(
     }
     assert not _stopped_by(trees)
     assert "spartacus_geometry" in _stopped_by({**trees, **above})
-
-
-# The last one is from the text of the issue (gh#3583), the others are from a reader
-# who had only that text. The reader took equal limits of the porosity to be fine, as the
-# text then said "above"; the check has always refused them, and the text now says so.
-EXAMPLES = {
-    "buildings as high as the layers": (
-        {**SPARTACUS, f"{COVER}bldgs.bldgh": 35},
-        None,
-    ),
-    "buildings just above the layers": (
-        {**SPARTACUS, f"{COVER}bldgs.bldgh": 35.5},
-        "spartacus_geometry",
-    ),
-    "no buildings, a height above the layers": (
-        {**SPARTACUS, **WITHOUT_BUILDINGS, f"{COVER}bldgs.bldgh": 50},
-        None,
-    ),
-    "both kinds of trees, one above the layers": (
-        {
-            **SPARTACUS,
-            f"{COVER}dectr.sfr": 0.01,
-            f"{COVER}evetr.sfr": 0.01,
-            f"{COVER}evetr.height_evergreen_tree": 40,
-        },
-        "spartacus_geometry",
-    ),
-    "an absent tree as high as the layers, and vegetation up to there": (
-        {
-            **SPARTACUS,
-            f"{COVER}evetr.height_evergreen_tree": 35,
-            "vertical_layers.veg_frac": [0.02, 0.02, 0.02],
-            "vertical_layers.veg_scale": [10, 10, 10],
-        },
-        None,
-    ),
-    "equal limits of the porosity": (
-        {
-            f"{COVER}dectr.porosity_min_deciduous": 0.6,
-            f"{COVER}dectr.porosity_max_deciduous": 0.6,
-        },
-        "deciduous_porosity_range",
-    ),
-    "shares of a present surface below 1": (
-        {f"{COVER}paved.waterdist.to_runoff": 0.9},
-        "water_distribution_routing",
-    ),
-    "shares of an absent surface above 1": (
-        {f"{COVER}bsoil.waterdist.to_paved": 0.5},
-        None,
-    ),
-    "one share of an absent surface above 1": (
-        {f"{COVER}bsoil.waterdist.to_soilstore": 1.2},
-        "pydantic_model",
-    ),
-    "a fraction of buildings above 1 without buildings": (
-        {
-            **SPARTACUS,
-            **WITHOUT_BUILDINGS,
-            "vertical_layers.building_frac": [1.2, 0.269, 0.0409],
-        },
-        "vertical_layer_dimensions",
-    ),
-    "observed storage heat with SPARTACUS without buildings": (
-        {**SPARTACUS, "storage_heat": "observed", **WITHOUT_BUILDINGS},
-        "option_dependencies",
-    ),
-    "trees that end with the layers": (
-        {
-            **SPARTACUS,
-            f"{COVER}dectr.height_deciduous_tree": 35,
-            "vertical_layers.veg_frac": [0.02, 0.02, 0.02],
-            "vertical_layers.veg_scale": [10, 10, 10],
-        },
-        None,
-    ),
-}
-
-
-@pytest.mark.parametrize("example", EXAMPLES)
-def test_the_examples_for_the_issue_hold(example):
-    changes, check = EXAMPLES[example]
-    stopped = _stopped_by(changes, mode="public")
-    assert check in stopped if check else not stopped
-
-
-def test_the_height_of_buildings_is_no_matter_of_the_layers_without_spartacus():
-    # Only the forcing height, which is below these buildings, stops the file.
-    changes = {f"{COVER}bldgs.bldgh": 50}
-    assert _stopped_by(changes, mode="public") == {"forcing_height"}
 
 
 @pytest.mark.parametrize(

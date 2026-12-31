@@ -351,6 +351,9 @@ STANDS_BESIDE: Mapping[str, Beside] = {
         "material parameters will be used for parameterisation",
         "stebbs.facet_parameters_used",
     ),
+    "irrigation_day_is_on_or_off": Beside(
+        "irrigation_weekday_flags", r"^.*irrigation\.daywat flags", "value.not_allowed"
+    ),
     "irrigation_season_has_both_days": Beside(
         "irrigation",
         r"Both ie_start and ie_end must be specified together",
@@ -423,6 +426,36 @@ STANDS_BESIDE: Mapping[str, Beside] = {
     "water_goes_where_it_can": Beside(
         "water_distribution_routing",
         "Disallowed water distribution field",
+        "land_cover.water_routing",
+    ),
+    "irrigation_numbers_not_negative": Beside(
+        "numbers_not_negative", r"irrigation\.\S+ cannot be", _OUT_OF_RANGE
+    ),
+    "snow_numbers_not_negative": Beside(
+        "numbers_not_negative", r"snow\.\S+ cannot be", _OUT_OF_RANGE
+    ),
+    "anthropogenic_heat_profile_not_negative": Beside(
+        "numbers_not_negative", r"\.ahprof_24hr\.\S+ cannot be", _OUT_OF_RANGE
+    ),
+    "anthropogenic_heat_numbers_not_negative": Beside(
+        "numbers_not_negative", r"heat\.(qf_a|ah_min|popdensdaytime)\.\S+ cannot be", _OUT_OF_RANGE
+    ),
+    "anthropogenic_co2_numbers_not_negative": Beside(
+        "numbers_not_negative", r"co2\.\S+ cannot be", _OUT_OF_RANGE
+    ),
+    "appliance_profile_not_negative": Beside(
+        "numbers_not_negative", r"\.profile_appliance\.\S+ cannot be", _OUT_OF_RANGE
+    ),
+    "metabolism_profile_not_negative": Beside(
+        "numbers_not_negative", r"\.profile_metabolism\.\S+ cannot be", _OUT_OF_RANGE
+    ),
+    # The function on a missing block is asked of a loaded model alone.
+    "drainage_is_given": Beside(
+        "drainage_coefficients", "Missing drainage block", "field.missing"
+    ),
+    "water_has_no_shares": Beside(
+        "water_distribution_routing",
+        "Water surface should not have",
         "land_cover.water_routing",
     ),
     "wet_threshold_not_negative": Beside(
@@ -685,6 +718,7 @@ STANDS_BESIDE: Mapping[str, Beside] = {
 PLACES = {
     "building_layers_as_in_envelope": "bldgs.thermal_layers",
     "building_scale_above_zero": "building_scale",
+    "drainage_is_given": "storage_drain_params",
     "envelope_gives_building_slab": "envelope",
     "envelope_with_wall_and_roof": "envelope",
     "ground_reflects_no_more_than_it_gets": "ground_albedo_dir_mult_fact",
@@ -739,6 +773,8 @@ def rules_decide() -> bool:
 #: is not here is run, so a new function counts until its rules are written. So is one
 #: with a rule beside it that waits for a value.
 REPLACED = frozenset({
+    "active_scheme_nulls",
+    "anthropogenic_emission_inputs_present",
     "anthropogenic_heat_inputs_present",
     "archetype_properties",
     "biogenic_co2_inputs_present",
@@ -746,9 +782,11 @@ REPLACED = frozenset({
     "building_envelope_unused",
     "building_facet_water_agree",
     "building_tree_heights_agree",
+    "co2_parameters_present",
     "conductance_parameters_present",
     "daylight_control",
     "deciduous_porosity_range",
+    "drainage_blocks_present",
     "drainage_coefficients",
     "drainage_equation",
     "dyohm_storage_inputs",
@@ -762,12 +800,15 @@ REPLACED = frozenset({
     "internal_shading",
     "irrigation",
     "irrigation_engine_inputs_present",
+    "irrigation_weekday_flags",
     "land_cover_parameters_present",
     "layer_inputs_present",
     "macdonald_roughness_length",
     "macdonald_tree_frontal_area",
     "net_radiation_observed_ldown_sample_forcing",
+    "numbers_not_negative",
     "occupants_metabolism",
+    "ohm_coefficients_present",
     "option_dependencies",
     "output_daylight_timezone",
     "output_frequency_timestep",
@@ -780,6 +821,7 @@ REPLACED = frozenset({
     "rsl_building_frontal_area",
     "setpoint",
     "site_required_scheme_fields",
+    "site_scheme_scalars_present",
     "snow_block_present",
     "snow_engine_inputs_present",
     "snow_initial_states_range",
@@ -794,11 +836,13 @@ REPLACED = frozenset({
     "stebbs_props",
     "stebbs_required_parameters",
     "stebbs_ten_minute_profiles_complete",
+    "storage_capacity_present",
     "surface_inputs_present",
     "thermal_layers_positive",
     "traffic_rate_basis",
     "vegetation_albedo_range",
     "vegetation_lai_max_positive",
+    "water_distribution_routing",
 })
 
 #: Whether the present check judges its document once, by the rules kept as data.
@@ -971,19 +1015,16 @@ class DecidingRules:
             for finding in self._report.findings
         )
 
-    def replaces(self, rule_id: str) -> bool:
-        """Return whether the function *rule_id* has nothing to add.
+    def replaced(self) -> frozenset[str]:
+        """Return the functions that have nothing to add.
 
-        It is asked where a rule beside it was held back, for what the rule needs.
+        One is asked where a rule beside it was held back, for what the rule needs.
         """
-        if rule_id not in REPLACED:
-            return False
-        waits = {
+        return REPLACED - {
             self._beside[held.rule].rule
             for held in self._report.not_checked
             if held.rule in self._beside
         }
-        return rule_id not in waits
 
     def decide(
         self, rule_id: str, results: Iterable[ValidationResult]

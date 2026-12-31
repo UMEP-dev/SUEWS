@@ -46,3 +46,70 @@
   - {model.control.start_time: '2012-01-01', anthropogenic_emissions.startdls: 86, anthropogenic_emissions.enddls: 366}
   fails:
   - {model.control.start_time: '2011-01-01', anthropogenic_emissions.startdls: 86, anthropogenic_emissions.enddls: 366}
+
+- name: anthropogenic_heat_numbers_not_negative
+  condition: >-
+    each of anthropogenic_emissions.heat.qf_a.working_day,
+    anthropogenic_emissions.heat.qf_a.holiday,
+    anthropogenic_emissions.heat.ah_min.working_day,
+    anthropogenic_emissions.heat.ah_min.holiday,
+    anthropogenic_emissions.heat.popdensdaytime.working_day,
+    anthropogenic_emissions.heat.popdensdaytime.holiday >= 0
+  judged_where: needed
+  message: >-
+    {name} is {value}, but it cannot be below 0. Correct it.
+  gives: cannot run
+  source: >-
+    No paper. These are heat released and numbers of people. The model calculates on with
+    a negative one and gives a wrong result
+  passes:
+  - {emissions: {heat: J11}, anthropogenic_emissions.heat.qf_a.working_day: 0}
+  - {emissions: {heat: L11}, anthropogenic_emissions.heat.ah_min.holiday: 15}
+  fails:
+  - {emissions: {heat: J11}, anthropogenic_emissions.heat.qf_a.holiday: -999}
+  - {emissions: {heat: L11}, anthropogenic_emissions.heat.ah_min.working_day: -15}
+  skips:
+  - {emissions: {heat: L11}, anthropogenic_emissions.heat.qf_a.holiday: -999}
+
+- name: anthropogenic_heat_profile_not_negative
+  condition: anthropogenic_emissions.heat.ahprof_24hr[i] >= 0
+  judged_where: needed
+  message: >-
+    ahprof_24hr has {anthropogenic_emissions.heat.ahprof_24hr[i]} in one of its hours, but
+    it says how much heat is released in an hour and cannot be below 0. Correct it.
+  gives: cannot run
+  source: >-
+    No paper. The model calculates on with a negative one and gives a wrong heat release
+  passes:
+  - emissions: {heat: J11}
+  fails:
+  - emissions: {heat: J11}
+    anthropogenic_emissions.heat.ahprof_24hr.working_day.7: -1
+  skips:
+  - emissions: observed
+    anthropogenic_emissions.heat.ahprof_24hr.working_day.7: -1
+
+- name: anthropogenic_co2_numbers_not_negative
+  condition: >-
+    each of anthropogenic_emissions.co2.emission_factor_co2_fuel,
+    anthropogenic_emissions.co2.emission_factor_energy_vehicle,
+    anthropogenic_emissions.co2.emission_co2_metabolism_max,
+    anthropogenic_emissions.co2.emission_co2_metabolism_min,
+    anthropogenic_emissions.co2.emission_factor_co2_vehicle.working_day,
+    anthropogenic_emissions.co2.emission_factor_co2_vehicle.holiday,
+    anthropogenic_emissions.co2.traffic_rate.working_day,
+    anthropogenic_emissions.co2.traffic_rate.holiday >= 0
+  judged_where: needed
+  message: >-
+    {name} is {value}, but it cannot be below 0. Correct it.
+  gives: cannot run
+  source: >-
+    No paper. These are emissions for each vehicle, person or unit of heat, and the
+    traffic. The model calculates on with a negative one and gives a wrong result
+  passes:
+  - {emissions: {heat: L11, co2: {anthropogenic: detailed}}, anthropogenic_emissions.co2.traffic_rate.holiday: 0}
+  fails:
+  - {emissions: {heat: L11, co2: {anthropogenic: detailed}}, anthropogenic_emissions.co2.traffic_rate.holiday: -1}
+  - {emissions: {heat: L11, co2: {anthropogenic: detailed, biogenic: rectangular}}, anthropogenic_emissions.co2.emission_factor_co2_fuel: -0.1}
+  skips:
+  - {emissions: {heat: L11}, anthropogenic_emissions.co2.traffic_rate.holiday: -1}

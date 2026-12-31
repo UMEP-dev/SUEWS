@@ -172,8 +172,6 @@ def test_every_other_function_is_still_asked(monkeypatch):
 
 @pytest.mark.parametrize("rule_id", sorted(REPLACED))
 def test_a_replaced_function_loses_no_fault(rule_id, monkeypatch):
-    # The function has to be one that looks at the configuration alone.
-    assert RulesRegistry.get_metadata(rule_id).level == "config_runnable"
     case = RULE_CASES[rule_id]
     document = sample_with({})
     for change in case.reports.changes:

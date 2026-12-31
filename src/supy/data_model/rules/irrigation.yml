@@ -114,3 +114,46 @@
   fails:
   - {model.control.start_time: '2011-01-01', irrigation.daywat.monday: 1, irrigation.ie_start: 121, irrigation.ie_end: 366}
   - {model.control.start_time: '2100-01-01', irrigation.daywat.monday: 1, irrigation.ie_start: 366, irrigation.ie_end: 273}
+
+- name: irrigation_day_is_on_or_off
+  condition: >-
+    each of irrigation.daywat.monday, irrigation.daywat.tuesday,
+    irrigation.daywat.wednesday, irrigation.daywat.thursday, irrigation.daywat.friday,
+    irrigation.daywat.saturday, irrigation.daywat.sunday is one of 0, 1
+  judged_where: needed
+  message: >-
+    {name} is {value}. It says whether there is irrigation on this day of the week: 1 for
+    yes, 0 for no. With any other number the model never irrigates on that day. Give the
+    fraction of the properties that irrigate in irrigation.daywatper.
+  gives: cannot run
+  source: >-
+    No paper. The model irrigates on a day only where its switch is exactly 1 (DayWat in
+    suews_phys_dailystate.f95)
+  passes:
+  - {water_use: modelled, irrigation.daywat.monday: 1, irrigation.daywat.sunday: 0}
+  fails:
+  - {water_use: modelled, irrigation.daywat.monday: 0.5}
+  - {water_use: modelled, irrigation.daywat.sunday: 2}
+  skips:
+  - {water_use: observed, irrigation.daywat.monday: 0.5}
+
+- name: irrigation_numbers_not_negative
+  condition: >-
+    each of irrigation.internalwateruse_h, irrigation.daywatper.monday,
+    irrigation.daywatper.tuesday, irrigation.daywatper.wednesday,
+    irrigation.daywatper.thursday, irrigation.daywatper.friday,
+    irrigation.daywatper.saturday, irrigation.daywatper.sunday >= 0
+  judged_where: needed
+  message: >-
+    {name} is {value}, but it cannot be below 0. Correct it.
+  gives: cannot run
+  source: >-
+    No paper. These are an amount of water and fractions of the properties that irrigate.
+    The model calculates on with a negative one and gives a wrong water use
+  passes:
+  - {water_use: modelled, irrigation.daywat.monday: 1, irrigation.internalwateruse_h: 0, irrigation.daywatper.monday: 1}
+  fails:
+  - {water_use: modelled, irrigation.daywat.sunday: 1, irrigation.internalwateruse_h: -0.1}
+  - {water_use: modelled, irrigation.daywat.sunday: 1, irrigation.daywatper.sunday: -1}
+  skips:
+  - {water_use: modelled, irrigation.internalwateruse_h: -0.1}

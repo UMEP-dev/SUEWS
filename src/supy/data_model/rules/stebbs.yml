@@ -133,3 +133,37 @@
   skips:
   - stebbs.enabled: false
     stebbs.capacitance: parameterise
+
+- name: appliance_profile_not_negative
+  condition: stebbs.profile_appliance[i] >= 0
+  message: >-
+    profile_appliance has {stebbs.profile_appliance[i]} in one of its steps, but
+    the heat of the appliances cannot be below 0. Correct it.
+  gives: cannot run
+  source: >-
+    No paper. The model calculates on with a negative one and gives a wrong heat release
+  passes:
+  - stebbs.enabled: true
+  fails:
+  - stebbs.enabled: true
+    stebbs.profile_appliance.working_day.7: -1
+  skips:
+  - stebbs.enabled: false
+    stebbs.profile_appliance.working_day.7: -1
+
+- name: metabolism_profile_not_negative
+  condition: building_archetype.profile_metabolism[i] >= 0
+  message: >-
+    profile_metabolism has {building_archetype.profile_metabolism[i]} in one of its steps, but
+    the heat that the people release cannot be below 0. Correct it.
+  gives: cannot run
+  source: >-
+    No paper. The model calculates on with a negative one and gives a wrong heat release
+  passes:
+  - stebbs.enabled: true
+  fails:
+  - stebbs.enabled: true
+    building_archetype.profile_metabolism.working_day.7: -1
+  skips:
+  - stebbs.enabled: false
+    building_archetype.profile_metabolism.working_day.7: -1

@@ -72,3 +72,22 @@
   - {snow: enabled, snow.water_holding_capacity_min: -0.1, snow.water_holding_capacity_max: 0.1}
   skips:
   - {snow: disabled, snow.water_holding_capacity_max: 10}
+
+- name: snow_numbers_not_negative
+  condition: >-
+    each of snow.snow_density_min, snow.snow_density_max, snow.tau_cold_snow,
+    snow.tau_melting_snow, snow.tau_refreezing_snow, snow.temperature_melt_factor,
+    snow.radiation_melt_factor >= 0
+  message: >-
+    {name} is {value}, but it cannot be below 0. Correct it.
+  gives: cannot run
+  source: >-
+    No paper. These are densities, times and rates of melting. The model calculates on
+    with a negative one and gives a wrong result
+  passes:
+  - {snow: enabled, snow.snow_density_min: 100, snow.tau_cold_snow: 0}
+  fails:
+  - {snow: enabled, snow.snow_density_min: -100}
+  - {snow: enabled, snow.radiation_melt_factor: -0.001}
+  skips:
+  - {snow: disabled, snow.snow_density_min: -100}

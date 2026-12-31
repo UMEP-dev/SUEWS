@@ -308,7 +308,7 @@ def _asked(rule: Rule) -> dict[str, str]:
     graph = compile_activation_graph()
     asked = {name: _path(name) for part in rule.asks for name in part.asked}
     if unknown := [name for name, path in asked.items() if path not in graph.nodes]:
-        raise RuleError(f"the file has no place for {unknown[0]!r}")
+        raise RuleError(f"there is no place in a file for {unknown[0]!r}")
     return asked
 
 

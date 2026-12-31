@@ -142,3 +142,37 @@
   - land_cover.water.state_limit: 0
   fails:
   - land_cover.water.state_limit: -1
+
+- name: drainage_is_given
+  condition: land_cover.surface.storage_drain_params is given
+  when: >-
+    land_cover.surface.sfr > 0 and
+    land_cover.surface.storage_drain_params.drain_eq is not given
+  message: >-
+    {name} is missing or empty. The model works out how the surface drains from it. Give
+    drain_eq, drain_coef_1, drain_coef_2, store_min, store_max and store_cap.
+  gives: cannot run
+  source: >-
+    No paper. The model has no drainage of its own for a surface. A block that leaves
+    out drain_eq alone takes the usual one. Open water has no drainage
+  passes:
+  - land_cover.paved.storage_drain_params: {store_cap: 0.5}
+  fails:
+  - land_cover.paved.storage_drain_params: {}
+  - land_cover.grass.storage_drain_params: null
+  skips:
+  - land_cover.bsoil.sfr: 0
+    land_cover.bsoil.storage_drain_params: null
+  - land_cover.paved.sfr: 0.5
+
+- name: water_has_no_shares
+  condition: land_cover.water.waterdist is not given
+  message: >-
+    land_cover.water.waterdist: open water does not send its water to other surfaces.
+    Take the block out.
+  gives: cannot run
+  source: No paper. A file with it cannot be loaded, as the model has no use for it
+  passes:
+  - land_cover.water.sfr: 0.14
+  fails:
+  - land_cover.water.waterdist: {to_grass: 0.1}

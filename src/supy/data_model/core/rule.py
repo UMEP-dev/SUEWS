@@ -443,6 +443,10 @@ class Rule:
         wherever the file gives them. A default counts only where the run uses it.
     skips : sequence of mapping, optional
         Examples of runs in which the rule is not judged.
+    judged_where : {"read", "needed"}, optional
+        ``needed`` where the condition counts only in a run that needs its values. The
+        model also reads values that it then makes no use of, such as the traffic in a
+        run without CO2, and these can hold ``-999``. The default is ``read``.
 
     Notes
     -----
@@ -460,6 +464,7 @@ class Rule:
     when: str | None = None
     yardstick: Sequence[str] = ()
     skips: Sequence[Mapping[str, Any]] = ()
+    judged_where: Literal["read", "needed"] = "read"
 
     def __post_init__(self) -> None:
         """Refuse a rule that says nothing, or shows what its condition does not name."""
@@ -476,6 +481,9 @@ class Rule:
             raise RuleError(f"{empty[0]} is empty")
         if self.gives not in {"cannot run", "doubt"}:
             raise RuleError(f"gives is {self.gives!r}, not 'cannot run' or 'doubt'")
+        if self.judged_where not in {"read", "needed"}:
+            where = self.judged_where
+            raise RuleError(f"judged_where is {where!r}, not 'read' or 'needed'")
         if self.each:
             return  # Each part holds to the rest by itself.
         self._check_names()

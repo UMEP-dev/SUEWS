@@ -1308,6 +1308,13 @@ def test_native_config_error_in_file(sample_state, tmp_path, forcing, index):
     ]
 
 
+@pytest.fixture
+def only_the_engine_misses_the_albedo(monkeypatch):
+    """Hand over a starting albedo of None, which the export otherwise fills in."""
+    monkeypatch.setattr(SUEWSConfig, "_fill_vegetation_albedo", lambda self: None)
+
+
+@pytest.mark.usefixtures("only_the_engine_misses_the_albedo")
 @pytest.mark.parametrize("field", ["soil_depth", "alb_id"])
 def test_native_config_error_live(sample_state, field):
     sim = SUEWSSimulation.from_checkpoint(_config({}), _state(sample_state, BOTH))
@@ -1330,6 +1337,7 @@ def test_native_config_error_live(sample_state, field):
         assert any("grass.alb_id` is missing" in i.message for i in report.errors)
 
 
+@pytest.mark.usefixtures("only_the_engine_misses_the_albedo")
 def test_run_preserves_native_config_refusal(sample_state):
     sim = SUEWSSimulation.from_checkpoint(_config({}), _state(sample_state, BOTH))
     sim.update_forcing(FORCING)

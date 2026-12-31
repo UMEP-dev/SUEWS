@@ -2417,6 +2417,7 @@ class SUEWSConfig(DataModelBase):
         assignment, is never replaced. An unchanged configuration keeps its
         values as they are.
         """
+        judged = set()
         # Anything may stand in for a block by now; the export refuses it.
         for site in self.sites if isinstance(self.sites, list) else ():
             states = getattr(site, "initial_states", None)
@@ -2438,7 +2439,14 @@ class SUEWSConfig(DataModelBase):
                 if record and albedo is not None and not math.isfinite(albedo):
                     continue
                 if albedo != (record[0] if record else None):
+                    if id(state) in judged:
+                        # A site made with a shallow copy holds the same state as
+                        # an earlier site, whose number must stay.
+                        state = state.model_copy()
+                        states = states.model_copy(update={name: state})
+                        site.initial_states = states
                     state._fill_alb_id(albedo)
+                judged.add(id(state))
 
     @staticmethod
     def _albedo_from_leaf_area(

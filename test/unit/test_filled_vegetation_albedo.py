@@ -18,7 +18,7 @@ import numpy as np
 import pytest
 import yaml
 
-from supy import SUEWSSimulation
+from supy import SUEWSSimulation, validate_config
 from supy._run_rust import _grid_config_jsons  # noqa: PLC2701
 from supy.data_model.core import (
     RefValue,
@@ -277,23 +277,57 @@ def test_value_taken_away_after_loading_is_filled_in():
     assert _sent_albedo(config) == _state(_load()).alb_id
 
 
-def test_no_value_is_kept_when_the_leaf_area_limit_is_taken_away():
-    """A fresh load without ``lai_max`` fills nothing in (gh#2575)."""
+@pytest.mark.parametrize("limit", ["lai_min", "lai_max"])
+def test_no_value_is_kept_when_a_leaf_area_limit_is_taken_away(limit):
+    """A fresh load without one of the two limits fills nothing in (gh#2575)."""
     data = _document()
     cover = data["sites"][0]["properties"]["land_cover"]
     cover["paved"]["sfr"]["value"] += cover["dectr"]["sfr"]["value"]
     cover["dectr"]["sfr"]["value"] = 0.0
     without = copy.deepcopy(data)
-    without["sites"][0]["properties"]["land_cover"]["dectr"]["lai"]["lai_max"] = None
+    without["sites"][0]["properties"]["land_cover"]["dectr"]["lai"][limit] = None
     config = SUEWSConfig.from_dict(data)
     lai = config.sites[0].properties.land_cover.dectr.lai
 
-    lai.lai_max = None
+    setattr(lai, limit, None)
     assert _sent(config) == _sent(SUEWSConfig.from_dict(without))
     assert _state(config).alb_id is None
 
-    lai.lai_max = RefValue(START["lai.lai_max"])
+    setattr(lai, limit, RefValue(START[f"lai.{limit}"]))
     assert _sent_albedo(config) == _state(SUEWSConfig.from_dict(data)).alb_id
+
+
+def test_the_public_checks_judge_the_number_that_is_handed_over():
+    """The number filled in at load (0.16) lies outside the new albedo limits."""
+    config = _load()
+    _change(config, "dectr", "alb_max", 0.13)
+
+    assert validate_config(config).is_config_runnable
+    assert _state(config).alb_id == pytest.approx(0.16)  # a check changes nothing
+    simulation = SUEWSSimulation(_load())
+    _change(simulation.config, "dectr", "alb_max", 0.13)
+    assert simulation.check_readiness().is_config_runnable
+    config.validate_for_engine()
+    assert validate_config(config).is_config_runnable
+
+
+@pytest.mark.parametrize("alb_max", [0.24, 0.18, 0.14])
+def test_a_site_that_shares_its_state_gets_its_own_number(alb_max):
+    """``Site.model_copy`` is shallow: both sites hold one ``initial_states``."""
+    config = _load()
+    first = config.sites[0]
+    cover = first.properties.land_cover
+    dectr = cover.dectr.model_copy(update={"alb_max": RefValue(alb_max)})
+    cover = cover.model_copy(update={"dectr": dectr})
+    properties = first.properties.model_copy(update={"land_cover": cover})
+    config.sites.append(
+        first.model_copy(update={"gridiv": 2, "properties": properties})
+    )
+
+    expected = [_state(_load(alb_max=value)).alb_id for value in (0.2, alb_max)]
+    assert config.to_df_state()["alb", "(3,)"].tolist() == pytest.approx(expected)
+    assert config.to_df_state()["alb", "(3,)"].tolist() == pytest.approx(expected)
+    assert _state(config).alb_id == pytest.approx(expected[0])
 
 
 def test_numpy_value_is_read_as_a_number():

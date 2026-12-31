@@ -441,7 +441,7 @@ def _shown(number: Any) -> str:
 
 
 def _numeric_codes(document: Any):
-    """Yield ``(path, key, number, form)`` for each option given as a code.
+    """Yield ``(path, key, field, number, form)`` for each option given as a code.
 
     Only codes that have a written form the model accepts count. The model
     check reports a reserved code, the code of a method no longer available,
@@ -455,9 +455,9 @@ def _numeric_codes(document: Any):
             form = readable_forms(field).get(code)
             family = PHYSICS_FAMILIES.get(field, {}).get(place.removeprefix("."))
             if form is not None and (family is None or code in family):
-                yield f"{path}.{key}{place}", key, number, form
+                yield f"{path}.{key}{place}", key, field, number, form
             for qf_key, number, code in _qf_codes(field, entry):
-                yield f"{path}.{key}.ohm.{qf_key}", "include_qf", number, code == 1
+                yield f"{path}.{key}.ohm.{qf_key}", "include_qf", field, number, code == 1
 
 
 def _convert_command(document: Any) -> str:
@@ -471,15 +471,57 @@ def find_numeric_option_codes(document: Any) -> list[InvalidFieldValue]:
     """List every physics option of *document* given as a numeric code."""
     command = _convert_command(document)
     return [
-        InvalidFieldValue(
+        _boolean_method(path, key, field, number)
+        if isinstance(number, bool)
+        else InvalidFieldValue(
             path,
             f"{key!r} is given as {_shown(number)}; option codes are no longer read. "
             f"Write the option by name, `{key}: {as_yaml(form)}`, or run "
             f"{command} on the file to rewrite every code.",
             code=_UNKNOWN_NAME,
         )
-        for path, key, number, form in _numeric_codes(document)
+        for path, key, field, number, form in _numeric_codes(document)
     ]
+
+
+class BooleanMethodError(InvalidFieldValue):
+    """Refuse every method that a document gives as a boolean, each at its path."""
+
+    def __init__(self, errors: list[InvalidFieldValue]) -> None:
+        super().__init__(
+            errors[0].path,
+            "\n".join(f"{error.path}: {error}" for error in errors),
+            code=_UNKNOWN_NAME,
+        )
+        self.errors = errors
+
+
+def _boolean_method(path: str, key: str, field: str, number: bool) -> InvalidFieldValue:
+    """Return the refusal of the boolean *number* as the method of *field*.
+
+    A boolean can turn a switch on or off. It cannot choose a method by its
+    number, so the allowed forms are listed and none is suggested (gh#3094).
+    """
+    forms = (as_yaml(form) for _, form in sorted(readable_forms(field).items()))
+    # The settings a form may add are left out, to keep the list short.
+    short = [form for form in forms if "co2:" not in form and "variant:" not in form]
+    return InvalidFieldValue(
+        path,
+        f"{key} is given as {_shown(number)}, which names no method. "
+        f"Write one of: {', '.join(short)}",
+        code=_UNKNOWN_NAME,
+    )
+
+
+def refuse_boolean_methods(document: Any) -> None:
+    """Raise one error that names every method of *document* given as a boolean."""
+    errors = [
+        _boolean_method(path, key, field, number)
+        for path, key, field, number, _ in _numeric_codes(document)
+        if isinstance(number, bool)
+    ]
+    if errors:
+        raise BooleanMethodError(errors)
 
 
 def reserved_option_codes(document: Any) -> list[str]:
@@ -514,12 +556,13 @@ def refuse_numeric_option_codes(document: Any, *, is_patch: bool = False) -> Non
     A patch passed to ``update_config`` is no file, so its message does not
     send the user to the converter.
     """
+    refuse_boolean_methods(document)
     found = list(_numeric_codes(document))
     if not found:
         return
     lines = [
         f"  {path}: {_shown(number)} -> `{key}: {as_yaml(form)}`"
-        for path, key, number, form in found
+        for path, key, _, number, form in found
     ]
     remedy = (
         ""

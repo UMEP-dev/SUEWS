@@ -33,13 +33,13 @@ fn config_with_selector(fixture: &str, selector: &str, raw_value: Option<&str>) 
     root
 }
 
-/// Whether an error names the selector. A boolean that stands for a code gets
-/// the refusal of codes, which gives the path without backquotes.
+/// Whether an error names the selector. A boolean gets the refusal of methods
+/// given as booleans, which has the path without backquotes.
 fn names_selector(error: &str, selector: &str) -> bool {
     error.contains(&format!("`model.physics.{selector}`"))
-        || ["true", "false"]
-            .iter()
-            .any(|shown| error.contains(&format!("model.physics.{selector}: {shown} -> ")))
+        || error.contains(&format!(
+            "model.physics.{selector}: {selector} is given as "
+        ))
 }
 
 fn invalid_numeric_or_missing_values() -> Vec<Option<&'static str>> {

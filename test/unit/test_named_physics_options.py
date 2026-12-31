@@ -596,3 +596,91 @@ def test_json_schema_lists_names_and_refuses_codes(sample):
         for e in previous.iter_errors(_document("stability", {"value": 3}))
         if "stability" in e.path
     ]
+
+
+#: Every option whose method a boolean used to choose, by its public key.
+BOOLEAN_METHODS = [
+    pytest.param(key, flag, id=f"{key}-{flag}")
+    for field in MODEL_PHYSICS_ENUM_FIELDS
+    for key in [{"laimethod": "leaf_area_index"}.get(field, field)]
+    for flag in (False, True)
+    if flag not in written._BOOLEAN_STATES.get(field, ())  # ruff: ignore[private-member-access]
+    and int(flag) in written.readable_forms(field)
+]
+
+
+@pytest.mark.parametrize(("key", "flag"), BOOLEAN_METHODS)
+@pytest.mark.parametrize("label", ["2026.6.dev33", CURRENT_SCHEMA_VERSION, None])
+def test_a_boolean_chooses_no_method(sample, key, flag, label):
+    """Loading and checking refuse it and suggest no method (gh#3094)."""
+    _set(sample, key, {"value": flag, "ref": REF} if flag else flag)
+    sample["schema_version"] = label
+    path = f"model.physics.{key}"
+
+    with pytest.raises(ValueError, match="names no method") as refusal:
+        SUEWSConfig.from_dict(sample)
+    assert path in str(refusal.value)
+    assert "suews convert" not in str(refusal.value)
+    (finding,) = [f for f in validate_config(sample).errors if f.yaml_path == path]
+    assert finding.code == "scheme.unknown_name"
+    assert finding.suggested_value is None
+
+
+@pytest.mark.parametrize("label", ["2026.6.dev33", "2026.6.dev39", CURRENT_SCHEMA_VERSION])
+def test_a_boolean_is_not_converted_to_a_method(sample, label, tmp_path):
+    """Each one is reported at its own path, and no file is written."""
+    _set(sample, "emissions", True)
+    _set(sample, "storage_heat", False)
+    sample["schema_version"] = label
+    source, target = tmp_path / "site.yml", tmp_path / "converted.yml"
+    source.write_text(yaml.safe_dump(sample, sort_keys=False), encoding="utf-8")
+
+    assert {finding.yaml_path for finding in validate_config(source).errors} >= {
+        "model.physics.emissions",
+        "model.physics.storage_heat",
+    }
+    with pytest.raises(ValueError, match="names no method"):
+        upgrade_yaml(source, target)
+    assert not target.exists()
+
+
+@pytest.mark.parametrize(
+    ("field", "entry"),
+    [
+        ("snow", False),
+        ("control_ehc_stability", False),
+        ("storage_heat", {"ohm": {"include_qf": True}}),
+    ],
+)
+def test_a_boolean_still_turns_a_switch_on_or_off(sample, field, entry):
+    _set(sample, field, entry)
+    sample["schema_version"] = "2026.6.dev33"
+    SUEWSConfig.from_dict(sample)
+
+
+def test_a_file_from_before_the_names_still_converts(sample, tmp_path):
+    """Before dev33 options were numbers, and ``true`` was read as 1."""
+    _set(sample, "emissions", True)
+    sample["schema_version"] = "2026.6.dev32"
+    source, target = tmp_path / "site.yml", tmp_path / "converted.yml"
+    source.write_text(yaml.safe_dump(sample, sort_keys=False), encoding="utf-8")
+    upgrade_yaml(source, target)
+    written = yaml.safe_load(target.read_text(encoding="utf-8"))
+    assert written["model"]["physics"]["emissions"] == {"heat": "L11"}
+
+
+def test_an_update_with_a_boolean_method_is_refused():
+    simulation = SUEWSSimulation.from_sample_data()
+    for label in (None, "2026.6.dev33", CURRENT_SCHEMA_VERSION):
+        update = {"schema_version": label, "model": {"physics": {"emissions": True}}}
+        with pytest.raises(ValueError, match="names no method"):
+            simulation.update_config(update)
+
+
+def test_the_old_heat_storage_switch_takes_no_boolean_in_a_file_with_names(sample):
+    """Before dev33 `ohm_inc_qf: true` was its code 1; since then it has names."""
+    physics = sample["model"]["physics"]
+    physics.update(storage_heat="ohm", ohm_inc_qf=True)
+    sample["schema_version"] = "2026.6.dev33"
+    with pytest.raises(ValueError, match="exclude, include"):
+        SUEWSConfig.from_dict(sample)

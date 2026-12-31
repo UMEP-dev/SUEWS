@@ -120,6 +120,13 @@ def _documents() -> dict[str, dict]:
         "include_qf by name": {"storage_heat": {"ohm": {"include_qf": True}}},
         "own state as a boolean": {"snow_use": False, "control_ehc_stability": False},
         "other booleans": {"stability": True, "control_ehc_stability": True},
+        "methods as booleans": {
+            "emissions": True,
+            "storage_heat": {"value": False, "ref": ref},
+            "leaf_area_index": True,
+            "net_radiation": {"narp": {"value": True}},
+            "roughness_length_momentum": 2,
+        },
         "reserved and retired codes": {
             "stability": 0,
             "roughness_length_momentum": 5,

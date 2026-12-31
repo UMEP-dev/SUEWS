@@ -135,6 +135,24 @@ struct NumericCode {
     key: String,
     shown: String,
     form: String,
+    /// The message for a boolean, which names no method (gh#3094).
+    boolean: Option<String>,
+}
+
+/// Say that a boolean chooses no method, with the forms to choose from.
+///
+/// The settings a form may add are left out, to keep the list short.
+fn boolean_method(path: &str, key: &str, flag: bool, option: &PhysicsOption) -> String {
+    let forms: Vec<&str> = option
+        .forms
+        .values()
+        .map(String::as_str)
+        .filter(|form| !form.contains("co2:") && !form.contains("variant:"))
+        .collect();
+    format!(
+        "{path}: {key} is given as {flag}, which names no method. Write one of: {}",
+        forms.join(", ")
+    )
 }
 
 /// The integer a number or boolean stands for, with the text that shows it.
@@ -174,11 +192,16 @@ fn find_in_option(
     if let Some((code, shown)) = value.filter(|_| !own_state).and_then(as_code) {
         let in_family = family.is_none_or(|(_, codes, _)| codes.contains(&code));
         if let Some(form) = option.forms.get(&code).filter(|_| in_family) {
+            let path = format!("{path}.{key}{place}");
+            let boolean = value
+                .and_then(Value::as_bool)
+                .map(|flag| boolean_method(&path, key, flag, option));
             found.push(NumericCode {
-                path: format!("{path}.{key}{place}"),
+                path,
                 key: key.to_string(),
                 shown,
                 form: form.clone(),
+                boolean,
             });
         }
     }
@@ -223,6 +246,7 @@ fn find_in_option(
                 key: "include_qf".to_string(),
                 shown,
                 form: (code == 1).to_string(),
+                boolean: None,
             });
         }
     }
@@ -265,6 +289,7 @@ fn find_stebbs_switch(path: &str, physics: &Mapping, found: &mut Vec<NumericCode
                 key: "stebbs".to_string(),
                 shown,
                 form: format!("{{enabled: {}}}", code != 0),
+                boolean: None,
             });
         }
     }
@@ -281,7 +306,7 @@ fn names_a_schema(root: &Value) -> bool {
 /// Refuse a document that gives any physics option as a numeric code.
 ///
 /// The message lists every such option with the form to write, as the Python
-/// loader does.
+/// loader does. A boolean given for a method comes first, without a suggestion.
 pub(crate) fn refuse_numeric_option_codes(root: &Value) -> Result<(), String> {
     let Some(physics) = root
         .get("model")
@@ -306,6 +331,14 @@ pub(crate) fn refuse_numeric_option_codes(root: &Value) -> Result<(), String> {
     }
     if found.is_empty() {
         return Ok(());
+    }
+
+    let booleans: Vec<&str> = found
+        .iter()
+        .filter_map(|code| code.boolean.as_deref())
+        .collect();
+    if !booleans.is_empty() {
+        return Err(booleans.join("\n"));
     }
 
     let command = if names_a_schema(root) {

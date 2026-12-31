@@ -11,7 +11,8 @@ import pytest
 from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.core.exit_gate import spelling
 from supy.data_model.validation import deciding_rules, engine
-from supy.data_model.validation.deciding_rules import SETTING
+from supy.data_model.validation.catalogue.rules_core import ValidationContext
+from supy.data_model.validation.deciding_rules import SETTING, DecidingRules
 from supy.data_model.validation.rule_binding import compile_rules
 from supy.data_model.validation.rule_check import check_config
 
@@ -147,6 +148,16 @@ def test_what_is_changed_while_it_is_judged_is_not_kept(monkeypatch):
     monkeypatch.setattr(RULE_CHECK, changed_meanwhile)
     monkeypatch.setattr(KEPT, {})
     deciding_rules._report_on(config)
+    assert not deciding_rules._REPORTS
+
+
+@pytest.mark.parametrize("saved", [{}, {1: {}}])
+def test_what_goes_on_from_a_saved_state_is_not_kept(saved, judged):
+    # An empty one is a saved state that gives no value.
+    context = ValidationContext(sample_with({}), saved_states=saved)
+    for _ in range(2):
+        DecidingRules(context)
+    assert len(judged) == 2
     assert not deciding_rules._REPORTS
 
 

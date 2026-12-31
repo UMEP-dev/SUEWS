@@ -1057,7 +1057,7 @@ class DecidingRules:
         judged = _from_start(context) if is_file else context.model
         self._report = (
             check_config(judged, saved=context.saved_states)
-            if context.saved_states
+            if context.saved_states is not None
             else _report_on(judged)
         )
         self._beside = {

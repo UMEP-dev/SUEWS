@@ -305,6 +305,12 @@ class SUEWSSimulation:
                 # A patch with an older label is converted below, codes included.
                 if config.get("schema_version") in (None, CURRENT_SCHEMA_VERSION):
                     refuse_numeric_option_codes(config, is_patch=True)
+                else:
+                    from .util.converter.yaml_upgrade import (  # ruff: ignore[import-outside-top-level]
+                        refuse_boolean_methods_since_named,
+                    )
+
+                    refuse_boolean_methods_since_named(config)
                 merged = self._merge_config_updates(
                     self._config,
                     config,

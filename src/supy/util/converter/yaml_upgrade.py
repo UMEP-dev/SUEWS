@@ -5620,7 +5620,7 @@ def _to_current_schema_unchecked(
             # Even identity overrides must strip metadata and reload strictly.
             converted = _migrate_resolved_document(_detached(document), source, _scan=False)
         else:
-            _refuse_boolean_methods_since_named(document, source)
+            refuse_boolean_methods_since_named(document, source)
             # Ordinary loads preserve the handler's spelling-conflict advisories.
             converted = _run_migration(
                 _detached(document), [((source, CURRENT_SCHEMA_VERSION), handler)]
@@ -5745,11 +5745,14 @@ def migrate_document(
     )
 
 
-def _refuse_boolean_methods_since_named(document: dict, source: str) -> None:
+def refuse_boolean_methods_since_named(document: dict, source: str | None = None) -> None:
     """Refuse a method given as a boolean where the file names its methods.
 
     From dev33 a boolean is no old code that a conversion may read (gh#3094).
+    The label of *document* decides unless *source* names its schema.
     """
+    if source is None:
+        source = _document_schema(document)
     if _schema_sort_key(source) >= _schema_sort_key("2026.6.dev33"):
         refuse_boolean_methods(document)
 
@@ -5769,7 +5772,7 @@ def _migrate_resolved_document(
     """Apply checked steps to an owned document with a resolved source lineage."""
     from_schema = _migration_endpoint(from_schema, _migrator)
     to_schema = _migration_endpoint(to_schema, _migrator)
-    _refuse_boolean_methods_since_named(document, from_schema)
+    refuse_boolean_methods_since_named(document, from_schema)
     signature = _detect_signature(document)
     # Steps can synthesise a model block on a site-only fragment. Decide
     # whether this is a complete output before applying those steps.

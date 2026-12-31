@@ -598,38 +598,47 @@ def test_json_schema_lists_names_and_refuses_codes(sample):
     ]
 
 
-#: Booleans that would pick a method by its number, with the place to correct.
-BOOLEAN_METHODS = {
-    "emissions": (True, "model.physics.emissions"),
-    "emissions with a note": (
-        {"value": True, "ref": REF},
-        "model.physics.emissions",
-    ),
-    "roughness_length_heat": (True, "model.physics.roughness_length_heat"),
-    "storage_heat": (False, "model.physics.storage_heat"),
-    "control_ehc_stability": (True, "model.physics.control_ehc_stability"),
-}
+#: Every option whose method a boolean used to choose, by its public key.
+BOOLEAN_METHODS = [
+    pytest.param(key, flag, id=f"{key}-{flag}")
+    for field in MODEL_PHYSICS_ENUM_FIELDS
+    for key in [{"laimethod": "leaf_area_index"}.get(field, field)]
+    for flag in (False, True)
+    if flag not in written._BOOLEAN_STATES.get(field, ())  # ruff: ignore[private-member-access]
+    and int(flag) in written.readable_forms(field)
+]
+
+
+@pytest.mark.parametrize(("key", "flag"), BOOLEAN_METHODS)
+@pytest.mark.parametrize("label", ["2026.6.dev33", CURRENT_SCHEMA_VERSION, None])
+def test_a_boolean_chooses_no_method(sample, key, flag, label):
+    """Loading and checking refuse it and suggest no method (gh#3094)."""
+    _set(sample, key, {"value": flag, "ref": REF} if flag else flag)
+    sample["schema_version"] = label
+    path = f"model.physics.{key}"
+
+    with pytest.raises(ValueError, match="names no method") as refusal:
+        SUEWSConfig.from_dict(sample)
+    assert path in str(refusal.value)
+    assert "suews convert" not in str(refusal.value)
+    (finding,) = [f for f in validate_config(sample).errors if f.yaml_path == path]
+    assert finding.code == "scheme.unknown_name"
+    assert finding.suggested_value is None
 
 
 @pytest.mark.parametrize("label", ["2026.6.dev33", "2026.6.dev39", CURRENT_SCHEMA_VERSION])
-@pytest.mark.parametrize("case", BOOLEAN_METHODS)
-def test_a_boolean_chooses_no_method(sample, case, label, tmp_path):
-    """Loading, checking and converting refuse it and suggest no method (gh#3094)."""
-    entry, path = BOOLEAN_METHODS[case]
-    _set(sample, case.split(maxsplit=1)[0], entry)
+def test_a_boolean_is_not_converted_to_a_method(sample, label, tmp_path):
+    """Each one is reported at its own path, and no file is written."""
+    _set(sample, "emissions", True)
+    _set(sample, "storage_heat", False)
     sample["schema_version"] = label
     source, target = tmp_path / "site.yml", tmp_path / "converted.yml"
     source.write_text(yaml.safe_dump(sample, sort_keys=False), encoding="utf-8")
 
-    with pytest.raises(ValueError, match="names no method") as refusal:
-        SUEWSConfig.from_yaml(str(source))
-    assert path in str(refusal.value)
-    assert "suews convert" not in str(refusal.value)
-
-    findings = validate_config(sample).errors
-    assert [(f.code, f.yaml_path) for f in findings] == [("scheme.unknown_name", path)]
-    assert findings[0].suggested_value is None
-
+    assert {finding.yaml_path for finding in validate_config(source).errors} >= {
+        "model.physics.emissions",
+        "model.physics.storage_heat",
+    }
     with pytest.raises(ValueError, match="names no method"):
         upgrade_yaml(source, target)
     assert not target.exists()
@@ -660,7 +669,9 @@ def test_a_file_from_before_the_names_still_converts(sample, tmp_path):
     assert written["model"]["physics"]["emissions"] == {"heat": "L11"}
 
 
-def test_an_update_with_a_boolean_method_is_refused():
+@pytest.mark.parametrize("label", [None, "2026.6.dev33", CURRENT_SCHEMA_VERSION])
+def test_an_update_with_a_boolean_method_is_refused(label):
     simulation = SUEWSSimulation.from_sample_data()
+    update = {"schema_version": label, "model": {"physics": {"emissions": True}}}
     with pytest.raises(ValueError, match="names no method"):
-        simulation.update_config({"model": {"physics": {"emissions": True}}})
+        simulation.update_config(update)

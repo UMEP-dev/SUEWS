@@ -784,7 +784,7 @@
     }
    }
   },
-  "message": "Option codes are no longer read. Write each option by name as shown, or run `suews convert` on the file to rewrite every code:\n  model.physics.control_ehc_stability: true -> `control_ehc_stability: relax`"
+  "message": "model.physics.control_ehc_stability: control_ehc_stability is given as true, which names no method. Write one of: 'off', relax, secant"
  },
  {
   "case": "other booleans",
@@ -797,7 +797,57 @@
     }
    }
   },
-  "message": "Option codes are no longer read. Write each option by name as shown, or run `suews convert --from VERSION` (the file has no schema_version) on the file to rewrite every code:\n  model.physics.control_ehc_stability: true -> `control_ehc_stability: relax`"
+  "message": "model.physics.control_ehc_stability: control_ehc_stability is given as true, which names no method. Write one of: 'off', relax, secant"
+ },
+ {
+  "case": "methods as booleans",
+  "document": {
+   "schema_version": "2026.6.dev33",
+   "model": {
+    "physics": {
+     "emissions": true,
+     "storage_heat": {
+      "value": false,
+      "ref": {
+       "desc": "site survey"
+      }
+     },
+     "leaf_area_index": true,
+     "net_radiation": {
+      "narp": {
+       "value": true
+      }
+     },
+     "roughness_length_momentum": 2
+    }
+   }
+  },
+  "message": "model.physics.net_radiation.narp: net_radiation is given as true, which names no method. Write one of: observed, {narp: {ldown: observed}}, {narp: {ldown: cloud}}, {narp: {ldown: air}}, {spartacus: {ldown: observed}}, {spartacus: {ldown: cloud}}, {spartacus: {ldown: air}}\nmodel.physics.emissions: emissions is given as true, which names no method. Write one of: observed, {heat: L11}, {heat: J11}, {heat: L11_UPDATED}, stebbs\nmodel.physics.storage_heat: storage_heat is given as false, which names no method. Write one of: observed, ohm, ehc, dyohm, stebbs, dyohm_building\nmodel.physics.leaf_area_index: leaf_area_index is given as true, which names no method. Write one of: observed, modelled"
+ },
+ {
+  "case": "methods as booleans",
+  "document": {
+   "schema_version": null,
+   "model": {
+    "physics": {
+     "emissions": true,
+     "storage_heat": {
+      "value": false,
+      "ref": {
+       "desc": "site survey"
+      }
+     },
+     "leaf_area_index": true,
+     "net_radiation": {
+      "narp": {
+       "value": true
+      }
+     },
+     "roughness_length_momentum": 2
+    }
+   }
+  },
+  "message": "model.physics.net_radiation.narp: net_radiation is given as true, which names no method. Write one of: observed, {narp: {ldown: observed}}, {narp: {ldown: cloud}}, {narp: {ldown: air}}, {spartacus: {ldown: observed}}, {spartacus: {ldown: cloud}}, {spartacus: {ldown: air}}\nmodel.physics.emissions: emissions is given as true, which names no method. Write one of: observed, {heat: L11}, {heat: J11}, {heat: L11_UPDATED}, stebbs\nmodel.physics.storage_heat: storage_heat is given as false, which names no method. Write one of: observed, ohm, ehc, dyohm, stebbs, dyohm_building\nmodel.physics.leaf_area_index: leaf_area_index is given as true, which names no method. Write one of: observed, modelled"
  },
  {
   "case": "reserved and retired codes",

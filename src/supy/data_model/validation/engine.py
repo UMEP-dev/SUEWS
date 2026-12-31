@@ -1342,8 +1342,11 @@ def _convert_source_to_current(
             return raw_data, None, [], None, None
         document, source_label, notice = _convert_ranked_to_current(raw_data, where)
     except InvalidFieldValue as exc:
-        issue = replace(invalid_field_result(exc).to_issue(), phase=first_phase)
-        return None, None, [], PhaseReport(phase=first_phase, issues=[issue], yaml_in=yaml_in), None
+        issues = [
+            replace(invalid_field_result(error).to_issue(), phase=first_phase)
+            for error in getattr(exc, "errors", (exc,))
+        ]
+        return None, None, [], PhaseReport(phase=first_phase, issues=issues, yaml_in=yaml_in), None
     except ValueError as exc:
         return None, None, [], _schema_refusal(first_phase, exc, yaml_in), _unfit_cause(exc)
     if source_label is None:

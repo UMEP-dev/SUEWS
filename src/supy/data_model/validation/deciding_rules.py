@@ -845,6 +845,9 @@ REPLACED = frozenset({
     "water_distribution_routing",
 })
 
+#: One part of a path: the name of an entry, or its number in a list.
+_PART = re.compile(r"([^.\[\]]+)|\[(\d+)\]")
+
 #: Whether the present check judges its document once, by the rules kept as data.
 _ONCE: ContextVar[bool] = ContextVar("supy_judged_once", default=False)
 
@@ -1198,10 +1201,25 @@ class DecidingRules:
             message=named + finding.message,
             code=code,
             rule_id=None if finding.rule else ON_VALUES,
-            # The field can refuse the same value, which is then told of once.
-            covered_switches=finding.paths if len(finding.paths) == 1 else (),
+            # The field can refuse the same number, which is then told of once.
+            covered_switches=self._numbers_told_of(finding),
             verdict="needs_input" if finding.gives == "cannot run" else "notice",
         )
+
+    def _numbers_told_of(self, finding: Finding) -> tuple[str, ...]:
+        """Return the place that *finding* alone is about, if it holds a plain value.
+
+        Where it holds a block, the field can refuse the form and not the number.
+        """
+        if len(finding.paths) != 1:
+            return ()
+        here: Any = self._context.yaml_data
+        for name, number in _PART.findall(finding.paths[0]):
+            try:
+                here = here[name] if name else here[int(number)]
+            except (KeyError, IndexError, TypeError):
+                return ()
+        return () if isinstance(here, Mapping) else finding.paths
 
 
 def _by_block(findings: list[Finding], document: Mapping[str, Any]) -> list[Finding]:
@@ -1223,7 +1241,7 @@ def _by_block(findings: list[Finding], document: Mapping[str, Any]) -> list[Find
 def _missing_block(place: str, document: Any) -> str | None:
     """Return the outermost block around *place* that *document* does not have."""
     here = document
-    for part in re.finditer(r"([^.\[\]]+)|\[(\d+)\]", place):
+    for part in _PART.finditer(place):
         name, number = part.groups()
         try:
             here = here[name] if name else here[int(number)]

@@ -186,6 +186,10 @@ def test_a_flag_that_its_field_refuses_too_is_told_of_once():
         f"{day}.friday",
         f"{day}.monday",
     ]
+    # Here the field refuses the form, which no rule speaks of.
+    document = sample_with({f"{day}.monday": {"value": 0.5}})
+    codes = {f["code"] for f in engine.validate(document).findings}
+    assert codes >= {"value.not_allowed", "value.wrong_type"}
 
 
 @pytest.mark.parametrize("rule_id", sorted(REPLACED))

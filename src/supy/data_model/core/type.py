@@ -1,6 +1,7 @@
 from collections.abc import Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
+from decimal import Decimal
 from enum import Enum
 import math
 import types
@@ -1594,6 +1595,8 @@ def is_non_finite_value(val: Any) -> bool:
             except OverflowError:
                 return True
         return False
+    if isinstance(val, Decimal):
+        return not val.is_finite()
     if isinstance(val, (int, float, np.number)) and not isinstance(
         val, (bool, np.bool_)
     ):

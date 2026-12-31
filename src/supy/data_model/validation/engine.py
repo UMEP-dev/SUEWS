@@ -3420,7 +3420,8 @@ def validate(
             _authored_provenance=context.authored_provenance,
             _saved_states=context.saved_states,
         )
-        with judging_once(source):
+        continued = (options.checkpoint, context.saved_states) != (None, None)
+        with judging_once(source, continued=continued):
             report, document = run()
             if accept and report._stop != "unread":
                 report, document = _accept_suggestions(report, document, accept, run)

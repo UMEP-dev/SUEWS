@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Any
 
 from edited_sample import sample_with
@@ -83,9 +84,9 @@ def test_a_document_is_judged_once_more_after_corrections(options, judged):
 def test_a_model_is_judged_as_before():
     config = SUEWSConfig(**sample_with({}))
     config.sites[0].properties.land_cover.paved.__dict__["alb"] = None
-    with judging_once(config):
+    with judging_once(config, continued=False):
         assert not judged_once()
-    with judging_once(sample_with({})):
+    with judging_once(sample_with({}), continued=False):
         assert judged_once()
     assert not judged_once()
     assert f"{COVER}.paved.alb" in _errors(engine.validate(config))
@@ -93,7 +94,7 @@ def test_a_model_is_judged_as_before():
 
 def test_only_a_document_judged_by_the_rules_is_judged_once(monkeypatch):
     monkeypatch.setenv(SETTING, "functions")
-    with judging_once(sample_with({})):
+    with judging_once(sample_with({}), continued=False):
         assert not judged_once()
 
 
@@ -133,7 +134,7 @@ def test_a_replaced_function_is_run_where_its_rule_waits_for_a_value(monkeypatch
 def test_a_function_asked_for_by_name_is_run(monkeypatch):
     _fail(monkeypatch, "roughness_length_order")
     document = sample_with({})
-    with judging_once(document):
+    with judging_once(document, continued=False):
         registry = RulesRegistry(rule_ids={"roughness_length_order"})
         results, _ = registry.run_validation_with_records(ValidationContext(document))
     assert "was run" in str(results)
@@ -176,8 +177,9 @@ def test_a_replaced_function_loses_no_fault(rule_id, monkeypatch):
     for change in case.reports.changes:
         change(document)
     report = engine.validate(document)
-    nothing = frozenset()
-    monkeypatch.setattr("supy.data_model.validation.deciding_rules.REPLACED", nothing)
+    for module in ("deciding_rules", "model_judge"):
+        name = f"supy.data_model.validation.{module}.REPLACED"
+        monkeypatch.setattr(name, frozenset())
     before = engine.validate(document)
     assert report.verdict == before.verdict
     assert bool(_errors(report)) == bool(_errors(before))
@@ -199,29 +201,42 @@ def test_a_replaced_function_loses_no_fault(rule_id, monkeypatch):
         {f"{SITE}.irrigation.wuprofa_24hr.holiday.24": ...},
         {f"{HEAT}.popprof_24hr.working_day": {}},
         {f"{SITE}.spartacus.veg_contact_fraction_const": float("nan")},
+        {f"{SITE}.spartacus.veg_contact_fraction_const": Decimal("NaN")},
+        {f"{HEAT}.qf_a": {"value": None}},
         {
             "model.physics.emissions.heat": "J11",
             f"{HEAT}.ahprof_24hr.holiday.3": float("nan"),
         },
     ],
-    ids=["drainage", "water", "unread-profile", "empty-day", "unread-nan", "nan"],
+    ids=[
+        "drainage",
+        "water",
+        "unread-profile",
+        "empty-day",
+        "unread-nan",
+        "unread-decimal-nan",
+        "null-block",
+        "nan",
+    ],
 )
-def test_what_only_a_function_sees_still_stops(edits):
+def test_what_a_function_sees_better_still_stops(edits):
     document = sample_with(edits)
     assert _errors(engine.validate(document))
 
 
-def test_a_function_speaks_of_a_saved_state():
-    # The rules leave what is not in the file to the functions.
-    document = sample_with({"model.physics.snow": "enabled"})
-    assert "snow_initial_states_range" in REPLACED
-    saved = {1: {"paved": {"snowfrac": 2.0}}}
-    with judging_once(document):
-        registry = RulesRegistry()
-        found, _ = registry.run_validation_with_records(
-            ValidationContext(document, saved_states=saved)
-        )
-    assert any("snowfrac" in r.message for r in found if r.status == "ERROR")
+def test_a_null_block_that_the_run_does_not_need_is_no_fault():
+    assert not _errors(
+        engine.validate(sample_with({f"{HEAT}.ah_min": {"value": None}}))
+    )
+
+
+@pytest.mark.parametrize("continued", [False, True])
+def test_a_wrong_start_is_told_of_beside_a_saved_state_too(continued):
+    # The rules then judge the saved values, and the model has to be judged as well.
+    document = sample_with({"sites[0].initial_states.grass.alb_id": 0.95})
+    saved = {1: {"grass": {"alb_id": 0.2}}} if continued else None
+    report = engine.ValidationEngine().validate(document, _saved_states=saved)
+    assert "sites[0].initial_states.grass.alb_id" in _errors(report)
 
 
 # --- a block that the file does not have -----------------------------------------

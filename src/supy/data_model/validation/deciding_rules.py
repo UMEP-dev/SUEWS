@@ -807,14 +807,17 @@ _ONCE: ContextVar[bool] = ContextVar("supy_judged_once", default=False)
 
 
 @contextmanager
-def judging_once(source: Any) -> Generator[None]:
+def judging_once(source: Any, *, continued: bool) -> Generator[None]:
     """Let the rules judge the document of *source* once, if they decide.
 
     A model that is built from the document on the way is then not judged again, and the
     functions in :data:`REPLACED` are not run. A *source* that is a model already is
-    judged as before: its values can be of a kind that no file holds.
+    judged as before: its values can be of a kind that no file holds. So is one from
+    which a saved run is *continued*: the rules then judge the saved values in place of
+    those that the document starts from, and the model has to be judged for these.
     """
-    token = _ONCE.set(rules_decide() and not isinstance(source, BaseModel))
+    is_once = not continued and not isinstance(source, BaseModel)
+    token = _ONCE.set(rules_decide() and is_once)
     try:
         yield
     finally:
@@ -971,9 +974,7 @@ class DecidingRules:
             if is_file or not subject.is_on_files
         }
         # Such a number is a fault also where the run does not read it, and so no rule.
-        self._any_replaced = context.saved_states is None and not (
-            is_file and _holds_non_finite(judged)
-        )
+        self._any_replaced = not (is_file and _holds_non_finite(judged))
 
     def speaks_beside(self, rule_id: str) -> bool:
         """Return whether a rule beside the function *rule_id* is not met somewhere."""
@@ -986,8 +987,7 @@ class DecidingRules:
         """Return whether the function *rule_id* has nothing to add.
 
         It is asked where a rule beside it was held back, for what the rule needs, and
-        where the run goes on from a saved state, whose values are left to functions,
-        and where the file holds a number that is infinite or not a number.
+        where the file holds a number that is infinite or not a number.
         """
         if not self._any_replaced or rule_id not in REPLACED:
             return False

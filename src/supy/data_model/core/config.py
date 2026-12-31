@@ -5,6 +5,7 @@ from .field_names import (
 )
 from .field_names import unguarded_renames
 from .df_column_renames import ANOHM_COLUMNS
+from collections import Counter
 from contextlib import contextmanager
 from contextvars import ContextVar
 import math
@@ -2415,11 +2416,16 @@ class SUEWSConfig(DataModelBase):
         filled in at load would then differ from the one that a fresh load of the
         same values gives (gh#3509). A value the user wrote, in the file or by
         assignment, is never replaced. An unchanged configuration keeps its
-        values as they are.
+        values as they are, and so does a state that several sites share.
         """
-        judged = set()
         # Anything may stand in for a block by now; the export refuses it.
-        for site in self.sites if isinstance(self.sites, list) else ():
+        sites = self.sites if isinstance(self.sites, list) else ()
+        holders = Counter(
+            id(getattr(getattr(site, "initial_states", None), name, None))
+            for site in sites
+            for name in ("evetr", "dectr", "grass")
+        )
+        for site in sites:
             states = getattr(site, "initial_states", None)
             land_cover = getattr(getattr(site, "properties", None), "land_cover", None)
             for name in ("evetr", "dectr", "grass"):
@@ -2430,6 +2436,10 @@ class SUEWSConfig(DataModelBase):
                 record = state._filled_alb_id()
                 if record is None and _unwrap_value(state.alb_id) is not None:
                     continue
+                # Sites made with a shallow copy hold one state, and so one number:
+                # which site it should follow is unknown, so it stays.
+                if record and holders[id(state)] > 1:
+                    continue
                 # An input changed to something that is no number leaves the
                 # albedo as it is: the export refuses the input itself.
                 try:
@@ -2439,19 +2449,7 @@ class SUEWSConfig(DataModelBase):
                 if record and albedo is not None and not math.isfinite(albedo):
                     continue
                 if albedo != (record[0] if record else None):
-                    if id(state) in judged:
-                        # A shallow copy of a site holds the same state object, and
-                        # one object holds one number.
-                        logger_supy.warning(
-                            "Site %s shares initial_states.%s with an earlier site and "
-                            "starts from the albedo worked out for that site. Give it a "
-                            "state of its own, for example with model_copy(deep=True).",
-                            getattr(site, "gridiv", None),
-                            name,
-                        )
-                        continue
                     state._fill_alb_id(albedo)
-                judged.add(id(state))
 
     @staticmethod
     def _albedo_from_leaf_area(

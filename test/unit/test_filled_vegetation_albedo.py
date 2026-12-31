@@ -311,26 +311,19 @@ def test_the_public_checks_judge_the_number_that_is_handed_over():
     assert validate_config(config).is_config_runnable
 
 
-def test_sites_that_share_one_state_keep_the_number_of_the_first(caplog):
+def test_a_state_shared_by_two_sites_keeps_its_number():
     """``Site.model_copy`` is shallow: one state object can hold only one number."""
     config = _load()
     first = config.sites[0]
-    cover = first.properties.land_cover
-    dectr = cover.dectr.model_copy(update={"alb_max": RefValue(0.24)})
-    cover = cover.model_copy(update={"dectr": dectr})
-    properties = first.properties.model_copy(update={"land_cover": cover})
-    config.sites.append(
-        first.model_copy(update={"gridiv": 2, "properties": properties})
-    )
+    config.sites.append(first.model_copy(update={"gridiv": 2}))
+    first.initial_states.dectr.lai_id = 4.5
 
-    for lai_id in (3.0, 4.5):
-        first.initial_states.dectr.lai_id = lai_id
-        caplog.clear()
-        frame = config.to_df_state()
-        expected = _state(_load(lai_id=lai_id)).alb_id
-        assert frame["alb", "(3,)"].tolist() == pytest.approx([expected] * 2)
-        assert frame["lai_id", "(1,)"].tolist() == [lai_id] * 2
-        assert "Site 2 shares initial_states.dectr" in caplog.text
+    frame = config.to_df_state()
+    assert frame["lai_id", "(1,)"].tolist() == [4.5, 4.5]
+    assert frame["alb", "(3,)"].tolist() == pytest.approx([_state(_load()).alb_id] * 2)
+
+    config.sites.pop()
+    assert _sent_albedo(config) == _state(_load(lai_id=4.5)).alb_id
 
 
 def test_numpy_value_is_read_as_a_number():

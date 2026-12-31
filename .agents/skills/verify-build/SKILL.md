@@ -29,7 +29,7 @@ Details: `references/checks-detail.md`
 
 - `meson.build` and `src/supy/meson.build` -- Meson build definitions (`src_f95_all`, `py.install_sources`, Rust bridge custom target)
 - `src/suews/Makefile`, `src/suews/Makefile.deps`, `src/suews/Makefile.gfortran` -- Fortran compilation, module dependency graph, and `SUEWS_BUILD_PROFILE=release|checked` flags
-- `src/supy/build_rust_bridge.py` and `src/suews_bridge/Cargo.toml` -- Cargo build orchestration (`cp312-abi3` wheel via PyO3 `abi3-py312`, NumPy-free ABI supporting `numpy>=1.22`)
+- `src/supy/build_rust_bridge.py` and `src/suews_bridge/Cargo.toml` -- Cargo build orchestration (`cp312-abi3` wheel via PyO3 `abi3-py312`, NumPy-free ABI supporting `numpy>=1.26`)
 - `pyproject.toml` and `mcp/pyproject.toml` -- Python packaging for `supy` and `suews-mcp` (dynamic versions via `get_ver_git.py` / `suews_mcp.__version__`)
 - `.github/workflows/build-wheels-reusable.yml` and `.github/workflows/build-publish_to_pypi.yml` -- CI wheel build and PyPI publishing
 - `src/supy/data_model/configuration/version.py` -- `CURRENT_SCHEMA_VERSION`
@@ -38,7 +38,7 @@ Details: `references/checks-detail.md`
 
 ## Single-Wheel ABI Note
 
-Releases publish a single `YYYY.M.D` distribution (`cp312-abi3` stable-ABI wheel on CPython >=3.12). Because the Rust bridge is NumPy-free at the C-ABI boundary, one wheel supports `numpy>=1.22` (covering both modern Python stacks and QGIS/UMEP); the pre-2026-04 `YYYY.M.Drc1` dual-build line is retired.
+Releases publish a single `YYYY.M.D` distribution (`cp312-abi3` stable-ABI wheel on CPython >=3.12). Because the Rust bridge is NumPy-free at the C-ABI boundary, one wheel supports `numpy>=1.26` (covering both modern Python stacks and QGIS/UMEP); the pre-2026-04 `YYYY.M.Drc1` dual-build line is retired.
 
 ## Output Format
 

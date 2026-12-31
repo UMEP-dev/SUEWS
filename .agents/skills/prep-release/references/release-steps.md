@@ -210,7 +210,7 @@ Update the parent release issue (`2-meta:release`) with the governance and bench
 - Tag merge commit on `master`
 - Verify PyPI, GitHub Release, Zenodo, `release-docs-archive.yml`, and `pages-deploy.yml`
 - Record benchmark result in `benchmark/results/index.json` and `site/benchmark/`
-- Update `UMEP-dev/umep-reqs` to `supy==${VERSION}`
+- Update `UMEP-dev/umep-reqs` to `supy[era5]==${VERSION}`
 
 ---
 
@@ -257,7 +257,7 @@ git push origin "$VERSION"
 
 Monitor (~20 min):
 - **GitHub Actions**: `build-publish_to_pypi.yml` (the `tooling` and `unit` lanes, each platform's `cp312-abi3` wheel build and the test lanes behind it, `build_mcp`, and PyPI publish)
-- **PyPI**: `supy==${VERSION}` appears (single `cp312-abi3` wheel per platform supporting `numpy>=1.22`; no separate `rc1` build)
+- **PyPI**: `supy==${VERSION}` appears (single `cp312-abi3` wheel per platform supporting `numpy>=1.26`; no separate `rc1` build)
 - **GitHub Release**: published automatically with `.github/releases/${VERSION}.md`
 - **Zenodo**: new version DOI minted
 - **Smoke install**: `pip install --upgrade "supy==${VERSION}"` in a fresh venv
@@ -298,16 +298,17 @@ Publish the derived benchmark statistics for `${VERSION}` (never commit raw obse
 
 ## Step 13: Update UMEP Requirements
 
-Update [UMEP-dev/umep-reqs](https://github.com/UMEP-dev/umep-reqs) to point directly at `supy==${VERSION}`:
+Update [UMEP-dev/umep-reqs](https://github.com/UMEP-dev/umep-reqs) to point directly at `supy[era5]==${VERSION}`.
+The extra `era5` brings `cdsapi`, which the Copernicus tool of UMEP needs to download ERA5 data; plain `supy` no longer installs it:
 
 ```bash
 cd /tmp && rm -rf umep-reqs
 gh repo clone UMEP-dev/umep-reqs && cd umep-reqs
 git checkout -b "update-supy-${VERSION}"
 
-# Update pyproject.toml:
-# From: "supy==OLD_VERSION",
-# To:   "supy==${VERSION}",
+# Update pyproject.toml: every extra that names supy (numpy1 and numpy2)
+# From: "supy==OLD_VERSION" or "supy[era5]==OLD_VERSION", with or without rc1
+# To:   "supy[era5]==${VERSION}",
 
 git add pyproject.toml
 git commit -m "chore(deps): update supy to ${VERSION}"
@@ -316,7 +317,7 @@ gh pr create --title "chore(deps): update supy to ${VERSION}" \
   --body "Updates supy to ${VERSION}."
 ```
 
-**Note on retired `rc1` wheels**: Prior to 2026-04, a separate `YYYY.M.Drc1` wheel was built for `numpy<2.0`. Since the Rust bridge removed all NumPy C-ABI dependencies, the single `cp312-abi3` wheel supports `numpy>=1.22` across QGIS 3 LTR (NumPy 1.26.x), QGIS 4 (NumPy 2.x), and standard Python environments. Never tag or reference `rc1` for UMEP.
+**Note on retired `rc1` wheels**: Prior to 2026-04, a separate `YYYY.M.Drc1` wheel was built for `numpy<2.0`. Since the Rust bridge removed all NumPy C-ABI dependencies, the single `cp312-abi3` wheel supports `numpy>=1.26` across QGIS 3 LTR (NumPy 1.26.x), QGIS 4 (NumPy 2.x), and standard Python environments. Never tag or reference `rc1` for UMEP.
 
 ---
 

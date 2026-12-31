@@ -54,7 +54,7 @@
     land_cover.bldgs.sfr: 0
 
 - name: spartacus_needs_facet_storage_heat
-  condition: storage_heat is one of ehc, stebbs
+  condition: storage_heat is one of ehc, stebbs, observed
   when: net_radiation is spartacus and land_cover.bldgs.sfr > 0
   message: >-
     SPARTACUS radiation at a site with buildings needs a storage heat method that works
@@ -65,7 +65,8 @@
     No paper. With dyohm the temperatures of the building surfaces run away (gh#1834).
     SPARTACUS radiates at the temperatures of roofs and walls. Only STEBBS and EHC work
     these out with the heat stored in them; under any other method they are worked back
-    from the sensible heat flux (cal_tsfc in suews_ctrl_driver.f95)
+    from the sensible heat flux (cal_tsfc in suews_ctrl_driver.f95). Observed storage
+    heat has a rule of its own, spartacus_without_observed_storage_heat
   passes:
   - net_radiation: {spartacus: {ldown: air}}
     storage_heat: ehc

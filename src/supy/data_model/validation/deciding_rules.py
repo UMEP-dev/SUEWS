@@ -111,7 +111,40 @@ STANDS_BESIDE: Mapping[str, Beside] = {
         "heat_roughness_without_buildings", "", "scheme.unsuited_site"
     ),
     "spartacus_needs_facet_storage_heat": Beside(
-        "option_dependencies", "not supported with SPARTACUS", "scheme.incompatible"
+        "option_dependencies",
+        "not supported with SPARTACUS when buildings are present",
+        "scheme.incompatible",
+    ),
+    "spartacus_without_observed_storage_heat": Beside(
+        "option_dependencies", "^Observed storage heat fluxes", "scheme.incompatible"
+    ),
+    "hoegstrom_needs_most": Beside(
+        "option_dependencies",
+        "cannot be used with roughness_sublayer",
+        "scheme.incompatible",
+    ),
+    "ohm_coefficients_without_qf": Beside(
+        "option_dependencies", "OHM is driven by Q", "scheme.coefficients_mismatch"
+    ),
+    "stebbs_storage_heat_needs_spartacus": Beside(
+        "option_dependencies",
+        "uses separate STEBBS roof and wall temperatures",
+        "scheme.incompatible",
+    ),
+    "stebbs_emissions_need_stebbs_storage_heat": Beside(
+        "option_dependencies",
+        r"^emissions: stebbs .* requires storage_heat",
+        "scheme.incompatible",
+    ),
+    "stebbs_emissions_need_spartacus": Beside(
+        "option_dependencies",
+        r"^emissions: stebbs .* requires SPARTACUS",
+        "scheme.incompatible",
+    ),
+    "dyohm_needs_surface_ratio": Beside(
+        "dyohm_storage_inputs",
+        r"lambda_c \(\S+\) must be greater than 0",
+        "value.out_of_range",
     ),
     "layer_heights_rise": Beside(
         "spartacus_geometry",
@@ -179,11 +212,49 @@ STANDS_BESIDE: Mapping[str, Beside] = {
         "Mark at most one layer",
         "building.several_insulation_layers",
     ),
+    "stebbs_storage_heat_needs_stebbs": Beside(
+        "option_dependencies",
+        r"uses STEBBS storage heat and requires STEBBS",
+        "scheme.incompatible",
+    ),
+    "stebbs_emissions_need_stebbs": Beside(
+        "option_dependencies",
+        r"^emissions: stebbs .* requires STEBBS to be enabled",
+        "scheme.incompatible",
+    ),
+    "daylight_control_off_or_on": Beside(
+        "daylight_control",
+        r"daylight_control flag must be 0",
+        "value.not_allowed",
+    ),
+    "metabolism_needs_occupants": Beside(
+        "occupants_metabolism",
+        r"",
+        "stebbs.metabolism_without_occupants",
+    ),
+    "hot_water_share_within_limits": Beside(
+        "stebbs_props",
+        r"must be from 0 to 1 at every step",
+        "value.out_of_range",
+    ),
+    "heating_setpoint_usual": Beside(
+        "setpoint", "heating_air has unusually high", "stebbs.setpoint_unusual"
+    ),
+    "cooling_setpoint_usual": Beside(
+        "setpoint", "cooling_air has unusually low", "stebbs.setpoint_unusual"
+    ),
+    "capacitance_from_material_values": Beside(
+        "rcmethod",
+        "material parameters will be used for parameterisation",
+        "stebbs.facet_parameters_used",
+    ),
 }
 
 
 #: The rule id of a finding on a single value.
 ON_VALUES = "value_in_use"
+#: The end of the place of a step in a daily profile.
+_STEP = re.compile(r"\.(?:working_day|holiday)\.\d+$")
 _STATUS = {"cannot run": "ERROR", "doubt": "WARNING"}
 
 #: What is judged, and the index of the site.
@@ -440,8 +511,10 @@ class DecidingRules:
             # With this mark the report makes one of a length that it is told twice.
             made._layer_check = old[0]._layer_check
         if len(old) == 1:
-            made.parameter, made.path = old[0].parameter, old[0].path
             made.code = old[0].code
+            # Of the steps of a profile a function can name another one first.
+            if not _STEP.search(place) or not _STEP.search(old[0].path or ""):
+                made.parameter, made.path = old[0].parameter, old[0].path
         return made
 
     def _made(

@@ -1,0 +1,135 @@
+# Rules on the building that STEBBS describes and on how it is run.
+- name: daylight_control_off_or_on
+  condition: stebbs.daylight_control is one of 0, 1
+  message: >-
+    stebbs.daylight_control is {stebbs.daylight_control}, but can only be 0 (off) or 1
+    (on). Correct it.
+  gives: cannot run
+  source: >-
+    No paper. These are the two settings that the model has
+  passes:
+  - stebbs.enabled: true
+    stebbs.daylight_control: 0
+  - stebbs.enabled: true
+    stebbs.daylight_control: 1
+  fails:
+  - stebbs.enabled: true
+    stebbs.daylight_control: 2
+  skips:
+  - stebbs.enabled: false
+    stebbs.daylight_control: 2
+
+- name: metabolism_needs_occupants
+  condition: building_archetype.profile_metabolism[i] == 0
+  when: building_archetype.occupants == 0
+  message: >-
+    building_archetype.occupants is 0, but {name} is {value}. Nobody gives off heat then.
+    Set all steps of the profile to 0, on working days and holidays, or correct the
+    occupants.
+  gives: cannot run
+  source: >-
+    No paper. Without occupants there is no metabolism. Up to a millionth of a watt
+    counts as 0. Where the file leaves the profile out, the model takes one that is not 0
+  passes:
+  - stebbs.enabled: true
+    building_archetype.occupants: 0
+    building_archetype.profile_metabolism: 0
+  fails:
+  - stebbs.enabled: true
+    building_archetype.occupants: 0
+    building_archetype.profile_metabolism: 100
+  - stebbs.enabled: true
+    building_archetype.occupants: 0
+    building_archetype.profile_metabolism.working_day: 0
+    building_archetype.profile_metabolism.holiday: 100
+  skips:
+  - stebbs.enabled: true
+    building_archetype.occupants: 2
+    building_archetype.profile_metabolism: 100
+
+- name: hot_water_share_within_limits
+  condition: stebbs.profile_flow_hot_water[i] is between 0 and 1
+  message: >-
+    {name} is {value}, but has to be from 0 to 1. It is the share of rate_flow_hot_water
+    that flows during the step. Correct the profile.
+  gives: cannot run
+  source: >-
+    No paper. It is a share of a flow, so it lies between none and all of it
+  passes:
+  - stebbs.enabled: true
+    stebbs.profile_flow_hot_water: 0
+  - stebbs.enabled: true
+    stebbs.profile_flow_hot_water: 1
+  fails:
+  - stebbs.enabled: true
+    stebbs.profile_flow_hot_water.working_day.1: 1.5
+  - stebbs.enabled: true
+    stebbs.profile_flow_hot_water.holiday.144: -0.1
+  skips:
+  - stebbs.enabled: false
+    stebbs.profile_flow_hot_water.working_day.1: 1.5
+
+- name: heating_setpoint_usual
+  condition: building_archetype.profile_setpoint_temperature_heating_air[i] < 30
+  when: stebbs.setpoint is scheduled
+  message: >-
+    {name} is {value} degC. That is unusually warm for heating. Check the
+    profile.
+  gives: doubt
+  source: >-
+    No source is given for 30 degC
+  passes:
+  - stebbs.enabled: true
+    stebbs.setpoint: scheduled
+    building_archetype.profile_setpoint_temperature_heating_air: 29.9
+  fails:
+  - stebbs.enabled: true
+    stebbs.setpoint: scheduled
+    building_archetype.profile_setpoint_temperature_heating_air.holiday.144: 30
+  skips:
+  - stebbs.enabled: true
+    stebbs.setpoint: constant
+    building_archetype.profile_setpoint_temperature_heating_air: 35
+
+- name: cooling_setpoint_usual
+  condition: building_archetype.profile_setpoint_temperature_cooling_air[i] > 15
+  when: stebbs.setpoint is scheduled
+  message: >-
+    {name} is {value} degC. That is unusually cold for cooling. Check the
+    profile.
+  gives: doubt
+  source: >-
+    No source is given for 15 degC
+  passes:
+  - stebbs.enabled: true
+    stebbs.setpoint: scheduled
+    building_archetype.profile_setpoint_temperature_cooling_air: 15.1
+  fails:
+  - stebbs.enabled: true
+    stebbs.setpoint: scheduled
+    building_archetype.profile_setpoint_temperature_cooling_air.working_day.1: 15
+  skips:
+  - stebbs.enabled: true
+    stebbs.setpoint: constant
+    building_archetype.profile_setpoint_temperature_cooling_air: 10
+
+- name: capacitance_from_material_values
+  condition: stebbs.capacitance is one of default, provided
+  message: >-
+    stebbs.capacitance is {stebbs.capacitance}, so the model works out from the values
+    of the outer layers of walls and roof how the heat capacity is shared. Check their
+    thickness, conductivity, density and specific heat capacity in building_archetype.
+  gives: doubt
+  source: >-
+    No paper. The present check asks for this in every run with this choice, whatever
+    the values are. The model also divides by the values of the whole wall and roof, and
+    stops where the share is not between 0 and 1 (calculate_x1 in suews_phys_stebbs.f95)
+  passes:
+  - stebbs.enabled: true
+    stebbs.capacitance: default
+  fails:
+  - stebbs.enabled: true
+    stebbs.capacitance: parameterise
+  skips:
+  - stebbs.enabled: false
+    stebbs.capacitance: parameterise

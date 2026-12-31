@@ -24,34 +24,25 @@ from ...core.physics_families import (
     unwrap_read_entry,
 )
 
-# Use tzfpy instead of timezonefinder for Windows compatibility
-# tzfpy has pre-built Windows wheels and provides similar functionality
 try:
     from tzfpy import get_tz
 
     HAS_TIMEZONE_FINDER = True
 
-    # Create a compatibility wrapper for timezonefinder API
     class TimezoneFinder:
         def timezone_at(self, lat, lng):
-            """Wrapper to match timezonefinder API."""
+            """Name the timezone at a place, given latitude first."""
             # tzfpy uses (longitude, latitude) order
             return get_tz(lng, lat)
 
 except ImportError:
-    # Fallback to original timezonefinder if tzfpy not available
-    try:
-        from timezonefinder import TimezoneFinder
+    HAS_TIMEZONE_FINDER = False
+    import warnings
 
-        HAS_TIMEZONE_FINDER = True
-    except ImportError:
-        HAS_TIMEZONE_FINDER = False
-        import warnings
-
-        warnings.warn(
-            "Neither tzfpy nor timezonefinder available. DST calculations will be skipped.",
-            UserWarning,
-        )
+    warnings.warn(
+        "tzfpy is not available. DST calculations will be skipped.",
+        UserWarning,
+    )
 
 
 def _fallback_timezone_name(lat: float, lng: float) -> Optional[str]:

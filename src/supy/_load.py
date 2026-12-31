@@ -12,7 +12,6 @@ import pandas as pd
 from pathlib import Path
 
 import pandas as pd
-from packaging import version
 
 
 from ._env import logger_supy, trv_supy_module, ISSUES_URL
@@ -20,11 +19,6 @@ from ._misc import infer_freq_offset, path_insensitive
 from .constants import C2K, SEC_PER_DAY, SEC_PER_HOUR
 from .data_model.core.field_names import EVENTS, bridge_columns
 from .data_model.forcing import FORCING_REGISTRY
-
-# choose different second representation to accommodate different pandas versions
-# pandas version <1.5
-str_second = "S" if version.parse(pd.__version__) < version.parse("1.5.0") else "s"
-
 
 # Variable lists from static metadata (previously extracted from f90wrap docstrings)
 from ._var_metadata import set_var_use
@@ -380,7 +374,7 @@ def resample_kdn(data_raw_kdn, tstep_mod, timezone, lat, lon, alt):
     # conform to `avg_tstep` index for actual days used
     ratio_SWdown = ratio_SWdown.reindex(index=avg_tstep.index)
     # resample into `tstep_mod` steps
-    ratio_SWdown = ratio_SWdown.resample(f"{tstep_mod}{str_second}").mean()
+    ratio_SWdown = ratio_SWdown.resample(f"{tstep_mod}s").mean()
     # fill nan as the above resample will place valid values at the daily start
     ratio_SWdown = ratio_SWdown.ffill()
     # conform to `data_tstep_kdn_adj` index for actual period used
@@ -453,7 +447,7 @@ def resample_linear_inst(data_raw_inst, tstep_in, tstep_mod):
 
     # re-align the index so after resampling we can have filled heading part
     data_raw_tstep = data_raw_tstep.sort_index()
-    data_raw_tstep = data_raw_tstep.asfreq(f"{tstep_mod}{str_second}").interpolate(
+    data_raw_tstep = data_raw_tstep.asfreq(f"{tstep_mod}s").interpolate(
         method="linear"
     )
     # fill gaps with valid values
@@ -482,7 +476,7 @@ def resample_linear_avg(data_raw_avg, tstep_in, tstep_mod):
     data_raw_tstep = data_raw_tstep.sort_index()
 
     # get proper timestamps for filling up
-    data_tstep = data_raw_tstep.asfreq(f"{tstep_mod}{str_second}")
+    data_tstep = data_raw_tstep.asfreq(f"{tstep_mod}s")
 
     # insert the shifted
     idx_comb = (

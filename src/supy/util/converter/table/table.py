@@ -26,7 +26,6 @@ import textwrap
 from typing import Optional
 import warnings
 
-from chardet import detect
 import f90nml
 import numpy as np
 import pandas as pd
@@ -34,7 +33,12 @@ import pandas as pd
 from ...._env import logger_supy, trv_supy_module
 from ...._load import LEGACY_RUNCONTROL_KEY_ALIASES, load_SUEWS_nml_simple
 from ...._misc import path_insensitive
-from .legacy import LegacyTable, read_legacy_table, write_legacy_table
+from .legacy import (
+    LegacyTable,
+    read_legacy_table,
+    read_legacy_text,
+    write_legacy_table,
+)
 from .profile_manager import ProfileManager
 
 ########################################################
@@ -2190,7 +2194,7 @@ def SUEWS_Converter_file(fileX, actionList):
             return
 
     if not fileX.endswith("-999"):
-        logger_supy.info(f"working on {fileX} in {get_encoding_type(fileX)}")
+        logger_supy.info(f"working on {fileX}")
     # correct file names with proper path
     todoList[:, 1] = fileX
     # print todoList,fileX
@@ -2548,44 +2552,9 @@ def convert_table(
     return list_warnings
 
 
-# get file encoding type
-def get_encoding_type(file):
-    with open(file, "rb") as f:
-        rawdata = f.read()
-    return detect(rawdata)["encoding"]
-
-
 def convert_utf8(file_src):
-    path_src = Path(file_src).resolve()
-    from_codec = get_encoding_type(path_src)
-    logger_supy.debug(f"encoding {from_codec} detected in {path_src.name}")
-
-    with TemporaryDirectory() as dir_temp:
-        path_dst = Path(dir_temp) / "out-UTF8.txt"
-        path_dst.touch()
-
-        # add try: except block for reliability
-        try:
-            with (
-                open(path_src, encoding=from_codec) as f,
-                open(path_dst, "w", encoding="utf-8") as e,
-            ):
-                text = f.read()  # for small files, for big use chunks
-                e.write(text)
-
-            os.remove(path_src)  # remove old encoding file
-            try:
-                path_dst.rename(path_src)
-            except OSError as e:
-                if e.errno == 18:
-                    logger_supy.error("Invalid cross-link device")
-                    shutil.copy2(path_dst, path_src)
-                    os.remove(path_dst)
-                else:
-                    raise e
-
-            # os.rename(trgfile, srcfile) # rename new encoding
-        except UnicodeDecodeError:
-            logger_supy.error("Decode Error")
-        except UnicodeEncodeError:
-            logger_supy.error("Encode Error")
+    """Rewrite a legacy text file as UTF-8 with the line ends of this system."""
+    path_src = Path(file_src)
+    text = read_legacy_text(path_src)
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    path_src.write_text(text, encoding="utf-8")

@@ -32,7 +32,7 @@ def derive_ohm_coef(ser_QS, ser_QN):
         a1, a2 coefficients and a3 (intercept)
     """
 
-    from sklearn.linear_model import LinearRegression
+    from scipy.linalg import lstsq
 
     # derive dt in hours
     dt_hr = ser_QN.index.freq / pd.Timedelta("1h")
@@ -59,12 +59,12 @@ def derive_ohm_coef(ser_QS, ser_QN):
     X = regression_df[feature_cols].replace([np.inf, -np.inf], np.nan).dropna(how="all")
     y = regression_df.QS
 
-    lm = LinearRegression()
-    lm.fit(X, y)
+    if y.empty:
+        raise ValueError("`ser_QS` and `ser_QN` have no finite values to fit")
 
-    a1 = lm.coef_[0]
-    a2 = lm.coef_[1]
-    a3 = lm.intercept_
+    # Least squares on the centred values; the means then give the intercept.
+    (a1, a2), *_ = lstsq(X - X.mean(), y - y.mean())
+    a3 = y.mean() - a1 * X["QN"].mean() - a2 * X["delta_QN_dt"].mean()
 
     return a1, a2, a3
 

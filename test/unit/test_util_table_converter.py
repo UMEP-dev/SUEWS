@@ -1030,6 +1030,38 @@ class TestTableVersionDetectionAndHelpers:
         table_mod.convert_utf8(utf16_file)
         assert utf16_file.read_text(encoding="utf-8") == "SUEWS table header\n1 2 3\n"
 
+    @pytest.mark.parametrize(
+        ("raw", "comment"),
+        [
+            ("J\u00e4rvi".encode("utf-8"), "J\u00e4rvi"),
+            ("J\u00e4rvi".encode("utf-8-sig"), "J\u00e4rvi"),
+            ("J\u00e4rvi".encode("cp1252"), "J\u00e4rvi"),
+            ("J\u00e4rvi".encode("utf-16"), "J\u00e4rvi"),
+            (b"J\xe4rvi \x81", "J\u00e4rvi \x81"),  # 0x81 is no cp1252 character
+        ],
+        ids=["utf-8", "utf-8 with mark", "western windows", "utf-16", "odd byte"],
+    )
+    def test_names_in_comments_survive_whatever_encoding_saved_them(
+        self, tmp_path, raw, comment
+    ):
+        """European letters in old tables were the reason to look at the encoding."""
+        table = tmp_path / "table.txt"
+        table.write_bytes(raw)
+        table_mod.convert_utf8(table)
+        assert table.read_text(encoding="utf-8") == comment
+
+    def test_convert_utf8_gives_every_line_the_same_end(self, tmp_path):
+        """Tables saved on Windows or an old Mac read the same as the others."""
+        table = tmp_path / "table.txt"
+        table.write_bytes(b"1 2\r\nCode a\r3 0.5\n")
+        table_mod.convert_utf8(table)
+        assert table.read_text(encoding="utf-8").split("\n") == [
+            "1 2",
+            "Code a",
+            "3 0.5",
+            "",
+        ]
+
     def test_convert_table_profile_validation_init_rename_and_gridlayout_matching(
         self, tmp_path
     ):

@@ -341,14 +341,6 @@ def test_cli_convert_refuses_missing_or_null_soil_depth_on_active_positive_capac
     assert "soil_depth" in msg
 
 
-def _separate_stream_runner() -> CliRunner:
-    """Return a Click CliRunner with separated stdout and stderr across Click versions."""
-    try:
-        return CliRunner(mix_stderr=False)
-    except TypeError:
-        return CliRunner()
-
-
 def _normalise_rich_table_text(output: str) -> str:
     """Join wrapped Rich table cell text regardless of terminal width or box glyphs."""
     parts: list[str] = []
@@ -404,7 +396,7 @@ def test_cli_convert_json_and_migrator_refusal_are_transactional(
         migrate_config_file(str(source), str(dest))
     assert dest.read_text(encoding="utf-8") == "existing output"
 
-    result_json = _separate_stream_runner().invoke(
+    result_json = CliRunner().invoke(
         cli,
         ["convert", "-i", str(source), "-o", str(dest), "--format", "json"],
         terminal_width=80,
@@ -428,7 +420,7 @@ def test_cli_convert_json_and_migrator_refusal_are_transactional(
 
     # ACT / ASSERT: suews schema --quiet migrate writes nothing, exits 1, reports on stderr
     schema_out = source.with_suffix(".migrated.yml")
-    result_quiet = _separate_stream_runner().invoke(
+    result_quiet = CliRunner().invoke(
         cli,
         ["schema", "--quiet", "migrate", str(source)],
         env={"COLUMNS": "80"},
@@ -542,7 +534,7 @@ def test_cli_two_grid_inactive_and_active_both_orders(
     assert not broken_convert_out.exists()
     convert_msg = " ".join(res_convert.output.split())
 
-    res_quiet = _separate_stream_runner().invoke(
+    res_quiet = CliRunner().invoke(
         cli,
         ["schema", "--quiet", "migrate", str(broken_in)],
         env={"COLUMNS": "80"},
@@ -592,7 +584,7 @@ def test_cli_two_grid_inactive_and_active_both_orders(
     assert ok_convert.exit_code == 0, ok_convert.output
     assert fixed_convert_out.is_file()
 
-    ok_schema = _separate_stream_runner().invoke(
+    ok_schema = CliRunner().invoke(
         cli,
         ["schema", "--quiet", "migrate", str(fixed_in)],
         env={"COLUMNS": "80"},

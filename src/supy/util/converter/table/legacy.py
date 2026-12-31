@@ -6,11 +6,10 @@ converter away from general-purpose CSV inference by exposing the small internal
 representation schema-edit operations need: column headers plus data rows.
 """
 
+import codecs
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Union
-
-from chardet import detect
 
 
 class LegacyTableParseError(ValueError):
@@ -43,14 +42,24 @@ class LegacyTable:
         return "\n".join(lines) + "\n"
 
 
-def _decode_legacy_text(path: Path) -> str:
-    """Read a legacy table, tolerating non-UTF-8 historical fixtures."""
+def read_legacy_text(path: Path) -> str:
+    """Read a legacy text file, which names its encoding nowhere.
+
+    Tables of older releases hold names such as "Jarvi" with an a-umlaut in
+    their comments, saved as UTF-8 or in the Western European Windows encoding.
+    UTF-8 is tried first, because text in another encoding is hardly ever valid
+    UTF-8. Latin-1 comes last: it has a character for every byte, so an odd byte
+    in a comment never stops a conversion.
+    """
     raw = path.read_bytes()
-    try:
-        return raw.decode("utf-8")
-    except UnicodeDecodeError:
-        encoding = (detect(raw) or {}).get("encoding") or "latin-1"
-        return raw.decode(encoding, errors="replace")
+    if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return raw.decode("utf-16")
+    for encoding in ("utf-8-sig", "cp1252"):
+        try:
+            return raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("latin-1")
 
 
 def _tokens_from_line(raw_line: str) -> list[str]:
@@ -179,7 +188,7 @@ def read_legacy_table(
     """Read and parse a legacy SUEWS table file."""
     path_table = Path(path)
     return parse_legacy_table_text(
-        _decode_legacy_text(path_table),
+        read_legacy_text(path_table),
         source=str(path_table),
         require_rows=require_rows,
         allow_trailing_fields=allow_trailing_fields,

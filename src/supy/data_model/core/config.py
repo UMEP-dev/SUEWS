@@ -174,7 +174,6 @@ from ..validation.rules.land_cover_kernels import (
 )
 
 from datetime import datetime
-import pytz
 
 
 #: Endings of the paths of roof, wall and surface inputs that have a default.

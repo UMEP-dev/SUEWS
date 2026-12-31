@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import importlib.util
 import json
 import os
@@ -57,6 +58,45 @@ def test_every_core_runtime_dependency_declares_a_lower_bound() -> None:
         assert ops & {">=", ">", "==", "~="}, (
             f"Dependency {raw!r} has no lower-bound operator in {req.specifier!s}"
         )
+
+
+#: Import names that differ from the name of the package.
+IMPORTED_AS = {"pyyaml": "yaml"}
+#: Imports that arrive with a declared package: import name -> that package.
+COMES_WITH = {
+    "mpl_toolkits": "matplotlib",
+    "pydantic_core": "pydantic",
+    "referencing": "jsonschema",
+}
+
+
+def _third_party_imports() -> set[str]:
+    """Return the top-level names that SuPy imports from other packages."""
+    names = set()
+    for path in (REPO_ROOT / "src/supy").rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                names.update(alias.name.split(".")[0] for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and not node.level:
+                names.add(node.module.split(".")[0])
+    return names - sys.stdlib_module_names - {"supy"}
+
+
+@pytest.mark.core
+def test_the_declared_packages_are_those_that_supy_imports() -> None:
+    """A package nobody imports is a burden; an undeclared one fails for users."""
+    project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))[
+        "project"
+    ]
+
+    def imported_as(requirements: list[str]) -> set[str]:
+        names = {Requirement(raw).name.lower() for raw in requirements}
+        return {IMPORTED_AS.get(name, name) for name in names}
+
+    core = imported_as(project["dependencies"])
+    tmy = imported_as(project["optional-dependencies"]["tmy"])
+    assert set(COMES_WITH.values()) <= core
+    assert _third_party_imports() - set(COMES_WITH) == core | tmy
 
 
 @pytest.mark.smoke

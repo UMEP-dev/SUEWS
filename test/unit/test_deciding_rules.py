@@ -628,7 +628,7 @@ def test_a_warning_is_shown_once_however_often_a_file_is_loaded(setting, monkeyp
     assert len([w for w in shown if "provisional" in str(w.message)]) == 1
 
 
-def test_a_clock_is_told_at_the_time_zone_of_each_site(monkeypatch):
+def test_a_clock_is_told_at_the_same_place_for_two_sites(monkeypatch):
     clock = {
         f"{SITE}.timezone": 0,
         "model.control.output.timestamp_reference": "local_standard_time",
@@ -643,9 +643,8 @@ def test_a_clock_is_told_at_the_time_zone_of_each_site(monkeypatch):
             for f in findings
             if f["code"] == "output.timestamp_reference"
         ])
-    # The function names the setting, and the rule the value that its message is on.
-    assert found[0] == ["model.control.output.timestamp_reference"] * 2
-    assert found[1] == [f"sites[{n}].properties.timezone" for n in range(2)]
+    assert found[0]
+    assert found[0] == found[1]
 
 
 @pytest.mark.usefixtures("graph")
@@ -817,9 +816,7 @@ def test_the_function_speaks_where_its_rule_does_not_apply(sites, monkeypatch):
         SUEWSConfig(**document)
 
 
-def test_a_finding_has_the_code_of_the_function_and_the_place_of_its_message(
-    monkeypatch,
-):
+def test_a_finding_keeps_the_place_and_the_code_of_the_function(monkeypatch):
     storage = {
         "model.physics.storage_heat": "ohm",
         "model.physics.ohm_inc_qf": "exclude",
@@ -842,10 +839,7 @@ def test_a_finding_has_the_code_of_the_function_and_the_place_of_its_message(
 
     before = places()
     monkeypatch.setenv(SETTING, "graph")
-    now = places()
-    # The message of the rule is on the choice of the radiation scheme.
-    assert now[0] == [("model.physics.net_radiation", "scheme.incompatible")]
-    assert now[1] == before[1]
+    assert places() == before
     for document, subject in zip(documents, subjects, strict=True):
         assert _said_on(document, subject)
     assert before[0] == [("model.physics.storage_heat", "scheme.incompatible")]

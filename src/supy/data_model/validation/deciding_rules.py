@@ -44,6 +44,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "ON_VALUES",
+    "PLACES",
     "REPLACED",
     "SETTING",
     "STANDS_BESIDE",
@@ -679,6 +680,32 @@ STANDS_BESIDE: Mapping[str, Beside] = {
     ),
 }
 
+#: Where a finding is placed whose first value is only the reason why the rule applies,
+#: or what the value at fault is held against: the end of the path to it.
+PLACES = {
+    "building_layers_as_in_envelope": "bldgs.thermal_layers",
+    "building_scale_above_zero": "building_scale",
+    "envelope_gives_building_slab": "envelope",
+    "envelope_with_wall_and_roof": "envelope",
+    "ground_reflects_no_more_than_it_gets": "ground_albedo_dir_mult_fact",
+    "hf08_needs_canopy": "roughness_sublayer",
+    "hoegstrom_needs_most": "stability",
+    "local_clock_differs_from_utc": "timestamp_reference",
+    "lowest_layer_as_building_cover": "bldgs.sfr",
+    "lowest_layer_as_tree_cover": "evetr.sfr",
+    "output_in_chunks_divides_the_day": "stream_chunk",
+    "roof_direct_albedo_at_most_one": "roof_albedo_dir_mult_fact",
+    "roof_outer_capacity_share_above_zero": "thickness_roof_outer",
+    "roof_outer_capacity_share_below_one": "thickness_roof_outer",
+    "vegetation_ends_with_trees": "veg_frac",
+    "vegetation_scale_above_zero": "veg_scale",
+    "vegetation_scale_ends_with_trees": "veg_scale",
+    "vg00_suits_buildings": "roughness_length_heat",
+    "wall_outer_capacity_share_above_zero": "thickness_wall_outer",
+    "wall_outer_capacity_share_below_one": "thickness_wall_outer",
+    "water_goes_where_it_can": "waterdist",
+}
+
 
 #: The rule id of a finding on a single value.
 ON_VALUES = "value_in_use"
@@ -712,7 +739,6 @@ def rules_decide() -> bool:
 #: is not here is run, so a new function counts until its rules are written. So is one
 #: with a rule beside it that waits for a value.
 REPLACED = frozenset({
-    "anthropogenic_emission_inputs_present",
     "anthropogenic_heat_inputs_present",
     "archetype_properties",
     "biogenic_co2_inputs_present",
@@ -733,7 +759,6 @@ REPLACED = frozenset({
     "forcing_height_above_computed_roughness",
     "forcing_height_above_roughness",
     "heat_roughness_without_buildings",
-    "hourly_profile_complete",
     "internal_shading",
     "irrigation",
     "irrigation_engine_inputs_present",
@@ -774,7 +799,6 @@ REPLACED = frozenset({
     "traffic_rate_basis",
     "vegetation_albedo_range",
     "vegetation_lai_max_positive",
-    "water_distribution_routing",
 })
 
 #: Whether the present check judges its document once, by the rules kept as data.
@@ -947,8 +971,11 @@ class DecidingRules:
     def replaces(self, rule_id: str) -> bool:
         """Return whether the function *rule_id* has nothing to add.
 
-        It is asked where a rule beside it was held back, for what the rule needs.
+        It is asked where a rule beside it was held back, for what the rule needs, and
+        where the run goes on from a saved state, whose values are left to functions.
         """
+        if self._context.saved_states is not None:
+            return False
         waits = {
             self._beside[held.rule].rule
             for held in self._report.not_checked
@@ -1078,7 +1105,7 @@ class DecidingRules:
 
         subject, index = key
         category = RulesRegistry.get_metadata(subject.rule).category
-        place = _place(finding.paths, finding.message)
+        place = _place(finding.rule, finding.paths)
         made = self._made(finding, index, place, category, subject.code)
         if old:
             # With this mark the report makes one of a length that it is told twice.
@@ -1172,22 +1199,19 @@ def _on_block(block: str, findings: list[Finding]) -> Finding:
     return replace(findings[0], paths=(block,), message=needs)
 
 
-def _place(paths: tuple[str, ...], message: str) -> str:
-    """Return the place of a finding on the values at *paths*.
+def _place(rule: str | None, paths: tuple[str, ...]) -> str:
+    """Return the place of a finding of *rule* on the values at *paths*.
 
-    That is the one that the *message* names first, as the finding is about it. It is
-    the list around that place where the finding is on several of its entries: what they
-    amount to is not about one alone. The shares of water that leave a surface count as
-    such a list.
+    That is the one in :data:`PLACES`, or else the first. It is the list around that
+    one where the finding is on several of its entries: what they amount to is not about
+    one alone. The shares of water that leave a surface count as such a list.
     """
-
-    def is_named(path: str) -> int:
-        name = re.sub(r"\[\d+\]$", "", path).rpartition(".")[2]
-        found = re.search(rf"\b{re.escape(name)}\b", message)
-        return found.start() if found else len(message)
-
-    first = min(paths, key=is_named)
-    others = [path for path in paths if path != first]
+    if at := PLACES.get(rule):
+        words = re.compile(rf"(?<![^.]){re.escape(at)}(?![^.\[])")
+        found = next(filter(None, map(words.search, paths)), None)
+        if found:
+            return found.string[: found.end()]
+    first, *others = paths
     for entry in re.finditer(r"(?<!^sites)\[\d+\]|(?<=\.waterdist)\.\w+", first):
         around = first[: entry.start()]
         if any(

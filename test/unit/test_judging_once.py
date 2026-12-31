@@ -26,6 +26,7 @@ pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")
 
 SITE = "sites[0].properties"
 COVER = f"{SITE}.land_cover"
+HEAT = f"{SITE}.anthropogenic_emissions.heat"
 DRIFT = {f"{COVER}.paved.sfr": 0.43005}
 
 
@@ -138,23 +139,88 @@ def test_a_function_asked_for_by_name_is_run(monkeypatch):
     assert "was run" in str(results)
 
 
+def _asked(document: dict[str, Any], monkeypatch) -> set[str]:
+    """Return the functions that are run in a check of *document*."""
+    asked: set[str] = set()
+
+    def noted(rule_id, function):
+        def run(context):
+            asked.add(rule_id)
+            return function(context)
+
+        return run
+
+    with monkeypatch.context() as patched:
+        rules = {name: noted(name, f) for name, f in RulesRegistry.rules.items()}
+        patched.setattr(RulesRegistry, "rules", rules)
+        engine.validate(document)
+    return asked
+
+
+def test_every_other_function_is_still_asked(monkeypatch):
+    document = sample_with({"model.physics.snow": "enabled"})
+    asked = _asked(document, monkeypatch)
+    monkeypatch.setenv(SETTING, "functions")
+    before = _asked(document, monkeypatch)
+    assert "drainage_blocks_present" in before  # It is asked of the model alone.
+    # One that is replaced can still be asked by another.
+    assert before - asked <= REPLACED
+
+
 @pytest.mark.parametrize("rule_id", sorted(REPLACED))
-def test_a_replaced_function_loses_no_verdict(rule_id):
+def test_a_replaced_function_loses_no_fault(rule_id, monkeypatch):
     # The function has to be one that looks at the configuration alone.
     assert RulesRegistry.get_metadata(rule_id).level == "config_runnable"
+    case = RULE_CASES[rule_id]
     document = sample_with({})
-    for change in getattr(RULE_CASES[rule_id].reports, "changes", ()):
+    for change in case.reports.changes:
         change(document)
+    report = engine.validate(document)
+    nothing = frozenset()
+    monkeypatch.setattr("supy.data_model.validation.deciding_rules.REPLACED", nothing)
+    before = engine.validate(document)
+    assert report.verdict == before.verdict
+    assert bool(_errors(report)) == bool(_errors(before))
+    if rule_id == "roughness_length_order":
+        # The rule is milder on purpose: the model runs with such lengths.
+        assert not _errors(report)
+    elif case.severity == "ERROR":
+        assert _errors(report)
+    else:
+        told = {(f["rule_id"], f["severity"]) for f in report.findings}
+        assert (rule_id, case.severity) in told
 
-    def stops() -> bool:
-        context = ValidationContext(document)
-        found, _ = RulesRegistry().run_validation_with_records(context)
-        return any(result.status == "ERROR" for result in found)
 
-    with_functions = stops()
+@pytest.mark.parametrize(
+    "edits",
+    [
+        {f"{COVER}.paved.storage_drain_params": {}},
+        {f"{COVER}.water.waterdist": {"to_grass": 0.1}},
+        {f"{SITE}.irrigation.wuprofa_24hr.holiday.24": ...},
+        {f"{HEAT}.popprof_24hr.working_day": {}},
+        {
+            "model.physics.emissions.heat": "J11",
+            f"{HEAT}.ahprof_24hr.holiday.3": float("nan"),
+        },
+    ],
+    ids=["drainage", "water", "unread-profile", "empty-day", "nan"],
+)
+def test_what_only_a_function_sees_still_stops(edits):
+    document = sample_with(edits)
+    assert _errors(engine.validate(document))
+
+
+def test_a_function_speaks_of_a_saved_state():
+    # The rules leave what is not in the file to the functions.
+    document = sample_with({"model.physics.snow": "enabled"})
+    assert "snow_initial_states_range" in REPLACED
+    saved = {1: {"paved": {"snowfrac": 2.0}}}
     with judging_once(document):
-        assert judged_once()
-        assert stops() == with_functions
+        registry = RulesRegistry()
+        found, _ = registry.run_validation_with_records(
+            ValidationContext(document, saved_states=saved)
+        )
+    assert any("snowfrac" in r.message for r in found if r.status == "ERROR")
 
 
 # --- a block that the file does not have -----------------------------------------
@@ -162,12 +228,12 @@ def test_a_replaced_function_loses_no_verdict(rule_id):
 
 @pytest.mark.parametrize("written", [{}, ...])
 def test_a_missing_block_is_told_once_with_what_the_run_needs_from_it(written):
-    report = engine.validate(sample_with({f"{COVER}.grass.ohm_coef": written}))
+    report = engine.validate(sample_with({f"{SITE}.conductance": written}))
     (error,) = (f for f in report.findings if f["severity"] == "ERROR")
-    assert error["yaml_path"] == f"{COVER}.grass.ohm_coef"
+    assert error["yaml_path"] == f"{SITE}.conductance"
     assert error["message"] == (
-        "grass.ohm_coef is missing. The run needs winter_wet.a1, winter_wet.a2, "
-        "winter_wet.a3, winter_dry.a1, winter_dry.a2 and 7 more from it."
+        "conductance is missing. The run needs g_max, g_k, g_q_base, g_q_shape, g_t "
+        "and 6 more from it."
     )
 
 

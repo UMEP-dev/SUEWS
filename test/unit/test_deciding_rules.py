@@ -1084,6 +1084,36 @@ def test_a_day_given_as_an_empty_block_is_left_out():
     assert [f["yaml_path"] for f in found if "startdls" in str(f)] == [place]
 
 
+@pytest.mark.usefixtures("graph")
+@pytest.mark.parametrize(
+    ("block", "names"),
+    [
+        ("irrigation", ("ie_start", "ie_end")),
+        ("anthropogenic_emissions", ("startdls", "enddls")),
+    ],
+)
+@pytest.mark.parametrize("days", [({}, {}), ({"ref": {"desc": "none"}}, None)])
+def test_a_run_does_without_two_days_that_are_empty_blocks(block, names, days):
+    edits = {f"{SITE}.{block}.{n}": day for n, day in zip(names, days, strict=True)}
+    document = sample_with({f"{SITE}.irrigation.daywat.monday": 1, **edits})
+    assert _refusals(document) == []
+    SUEWSConfig(**document).validate_for_engine()
+
+
+@pytest.mark.usefixtures("graph")
+def test_one_day_set_in_a_block_that_the_file_does_not_have_is_told():
+    document = sample_with({})
+    del document["sites"][0]["properties"]["irrigation"]
+    config = SUEWSConfig(**document)
+    irrigation = config.sites[0].properties.irrigation
+    irrigation.h_maintain = irrigation.internalwateruse_h = 0.0
+    irrigation.daywat.monday = irrigation.daywatper.monday = 1
+    assert check_config(config).findings == ()
+    irrigation.ie_start = 100
+    (finding,) = check_config(config).findings
+    assert finding.paths == (f"{SITE}.irrigation.ie_end",)
+
+
 @pytest.mark.parametrize("frequency", [-300, -1, 0])
 def test_a_frequency_that_is_not_above_zero_has_no_rest(frequency, monkeypatch):
     output = {"output.freq": frequency, "output.stream_chunk": 30, "tstep": 3600}

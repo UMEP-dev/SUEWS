@@ -842,23 +842,33 @@ class RunValues:
     def _missing(self, address: str, segments: tuple[str, ...]) -> Outcome:
         """Return the outcome of a field that is not given: whether the run needs it.
 
-        Not where loading works the value out from others, nor where a run does without
-        a pair of values and both are left out (``both_or_neither`` of the class).
+        Not where loading works the value out from others.
         """
         node = self.graph.nodes[pattern_of(address)]
         if f"_derived_{node.name}" in node.owner.__private_attributes__:
-            return Outcome("off")
-        pair = getattr(node.owner, "both_or_neither", ())
-        if node.name in pair and not any(
-            self._field((*segments[:-1], name))[0] for name in pair
-        ):
             return Outcome("off")
         needed, open_ = self._holds(node.presence_condition, list(segments))
         if needed is False:
             return Outcome("off")
         return Outcome("blocked", blocked_by=open_ or (address,))
 
+    def _does_without(self, segments: tuple[str, ...]) -> bool:
+        """Return whether a field is one of a pair that is left out as a whole.
+
+        The class names the pair in ``both_or_neither``. A run does without both. Two
+        empty blocks are left out too.
+        """
+        node = self.graph.nodes[pattern_of(".".join(segments))]
+        pair = getattr(node.owner, "both_or_neither", ())
+        return node.name in pair and all(
+            classify_entry(self._entry((*segments[:-1], name))).state
+            in {"null", "placeholder"}
+            for name in pair
+        )
+
     def _given(self, address: str, segments: tuple[str, ...]) -> Outcome:
+        if self.strict and self._does_without(segments):
+            return Outcome("off")
         is_given, value = self._field(segments)
         if self.strict and (not is_given or self._in_no_block(segments)):
             return self._missing(address, segments)

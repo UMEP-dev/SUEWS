@@ -84,13 +84,13 @@ def _each_system(request, monkeypatch):
     monkeypatch.setenv("SUEWS_VALIDATOR", request.param)
 
 
-def _stopped_by(changes, mode="dev") -> set[str]:
+def _errors(changes, mode):
     result = engine.ValidationEngine().validate(sample_for(changes), mode=mode)
-    return {
-        finding["rule_id"]
-        for finding in result.findings
-        if finding["severity"] == "ERROR"
-    }
+    return [finding for finding in result.findings if finding["severity"] == "ERROR"]
+
+
+def _stopped_by(changes, mode="dev") -> set[str]:
+    return {finding["rule_id"] for finding in _errors(changes, mode)}
 
 
 @pytest.mark.parametrize("case", NOT_READ)
@@ -137,7 +137,9 @@ def test_a_tree_that_is_not_there_hides_no_vegetation_above_those_that_are(
     assert "spartacus_geometry" in _stopped_by({**trees, **above})
 
 
-# The first eleven are from a reader who had only the text of the issue (gh#3583).
+# The last one is from the text of the issue (gh#3583), the others are from a reader
+# who had only that text. The reader took equal limits of the porosity to be fine, as the
+# text then said "above"; the check has always refused them, and the text now says so.
 EXAMPLES = {
     "buildings as high as the layers": (
         {**SPARTACUS, f"{COVER}bldgs.bldgh": 35},
@@ -213,7 +215,31 @@ EXAMPLES = {
 
 
 @pytest.mark.parametrize("example", EXAMPLES)
-def test_the_examples_of_the_issue_hold(example):
+def test_the_examples_for_the_issue_hold(example):
     changes, check = EXAMPLES[example]
     stopped = _stopped_by(changes, mode="public")
     assert check in stopped if check else not stopped
+
+
+def test_the_height_of_buildings_is_no_matter_of_the_layers_without_spartacus():
+    # Only the forcing height, which is below these buildings, stops the file.
+    changes = {f"{COVER}bldgs.bldgh": 50}
+    assert _stopped_by(changes, mode="public") == {"forcing_height"}
+
+
+@pytest.mark.parametrize(
+    ("changes", "code", "facts"),
+    [
+        (
+            {**SPARTACUS, f"{COVER}dectr.height_deciduous_tree": 35.5},
+            "spartacus.height_exceeds_domain",
+            ("35.5", "vertical_layers"),
+        ),
+        (SWAPPED_POROSITY, "value.wrong_order", ("0.8", "0.2")),
+    ],
+    ids=["height", "porosity"],
+)
+def test_the_message_gives_what_the_issue_asks_for(changes, code, facts):
+    (error,) = _errors(changes, mode="public")
+    assert error["code"] == code
+    assert all(fact in error["message"] for fact in facts), error["message"]

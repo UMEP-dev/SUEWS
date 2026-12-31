@@ -275,7 +275,7 @@ def validate_vegetation_albedo_range(context) -> list[ValidationResult]:
     waits_for=per_surface(
         "porosity_min_deciduous", "porosity_max_deciduous", surfaces=("dectr",)
     ),
-    when_description="always",
+    when_description="always; the order of the limits where dectr.sfr > 0",
     level="config_runnable",
     codes=(
         "field.missing",
@@ -380,7 +380,7 @@ def _reports_routing(site, path):
         other_fields={"water": ("waterdist",)},
     ),
     reports_itself=_reports_routing,
-    when_description="always",
+    when_description="always; the sum of the shares where sfr > 0",
     level="config_runnable",
     own_codes={
         "land_cover.water_routing": (

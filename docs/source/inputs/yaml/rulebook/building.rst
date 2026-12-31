@@ -472,7 +472,7 @@ SPARTACUS geometry
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``spartacus_geometry``
 
-*Applies when:* SPARTACUS active.
+*Applies when:* SPARTACUS active; bldgh where bldgs.sfr > 0, archetype_height with STEBBS on, and the height of a tree against the top of the layers where its sfr > 0.
 
 Check the layer boundaries, the content of each layer and the canopy.
 
@@ -481,8 +481,9 @@ lie above the one before it. No entry of ``veg_frac`` may be below 0
 (#3081). In every SPARTACUS layer that contains buildings (``building_frac``
 above 0), ``building_scale`` must be above zero. In every layer that
 contains vegetation (``veg_frac`` above 0), ``veg_scale`` must be above
-zero (#3148). Buildings and trees must fit below the top of the layers where
-the site has them (``sfr`` above 0). The building and vegetation fractions of
+zero (#3148). ``bldgh`` and the heights of trees must fit below the top of the
+layers where the site has buildings or those trees (``sfr`` above 0), and
+``archetype_height`` wherever STEBBS is on. The building and vegetation fractions of
 a layer must not exceed 1 together, and vegetation must reach the lowest
 layer and end at the layer that holds the tallest tree. A tree that the site
 does not have counts for this only while it ends within the layers.

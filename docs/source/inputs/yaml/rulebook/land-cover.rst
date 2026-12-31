@@ -240,6 +240,8 @@ Deciduous tree porosity limits
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``deciduous_porosity_range``
 
+*Applies when:* always; the order of the limits where dectr.sfr > 0.
+
 Check the deciduous-tree porosity range.
 
 ``porosity_min_deciduous`` and ``porosity_max_deciduous`` must lie in
@@ -859,6 +861,8 @@ Water routing between surfaces
 .. container:: rulebook-meta
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``water_distribution_routing``
+
+*Applies when:* always; the sum of the shares where sfr > 0.
 
 Check each surface's within-grid water routing (``waterdist``).
 

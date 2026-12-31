@@ -545,7 +545,8 @@ def dimensions(site: LayerSite, *, spartacus: bool) -> list[Finding]:
 def building_height(site: LayerSite, *, stebbs: bool) -> list[Finding]:
     """Check building and active archetype heights against the domain top.
 
-    The height of buildings that the site does not have does not matter.
+    ``bldgh`` does not matter at a site without buildings. The height of the
+    archetype is judged wherever STEBBS is on.
     """
     n = site.count
     heights = _items(site.array("height"))

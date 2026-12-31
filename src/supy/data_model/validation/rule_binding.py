@@ -351,6 +351,12 @@ def _bound_once(rule: Rule) -> BoundRule:
     for name in rule.yardstick:
         if "@" in {**reads, **applies}[name]:
             raise RuleError(f"the yardstick {name!r} is calculated, not given")
+    if rule.judged_where == "needed":
+        if not reads:
+            raise RuleError("judged_where needs a value in the condition")
+        for name, address in reads.items():
+            if "@" in address:
+                raise RuleError(f"judged_where is for given values, not for {name!r}")
     bound = BoundRule(rule, reads, applies, _asked(rule))
     addresses = (*reads.values(), *applies.values(), *bound.asked.values())
     if bound.is_for_all_sites and any(a.startswith("sites.") for a in addresses):

@@ -1198,6 +1198,8 @@ class DecidingRules:
             message=named + finding.message,
             code=code,
             rule_id=None if finding.rule else ON_VALUES,
+            # The field can refuse the same value, which is then told of once.
+            covered_switches=finding.paths if len(finding.paths) == 1 else (),
             verdict="needs_input" if finding.gives == "cannot run" else "notice",
         )
 

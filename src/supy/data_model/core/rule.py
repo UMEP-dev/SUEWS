@@ -446,7 +446,8 @@ class Rule:
     judged_where : {"read", "needed"}, optional
         ``needed`` where the condition counts only in a run that needs its values. The
         model also reads values that it then makes no use of, such as the traffic in a
-        run without CO2, and these can hold ``-999``. The default is ``read``.
+        run without CO2, and these can hold ``-999``. The default is ``read``. It is
+        for values that a file gives, not for calculated ones.
 
     Notes
     -----

@@ -51,7 +51,10 @@ def _lowest(owner: str) -> tuple[str, str]:
 
 
 def _bind(
-    condition: str, passes: dict[str, object] | None = None, when: str | None = None
+    condition: str,
+    passes: dict[str, object] | None = None,
+    when: str | None = None,
+    judged_where: str = "read",
 ):
     rule = Rule(
         name="made_up",
@@ -62,9 +65,24 @@ def _bind(
         passes=[passes or {}],
         fails=[{}],
         when=when,
+        judged_where=judged_where,
     )
     (bound,) = bind_rules([rule])
     return bound
+
+
+@pytest.mark.parametrize(
+    ("condition", "said"),
+    [
+        ("land_cover.surface.wet_above >= 0", "not for 'land_cover.paved.wet_above'"),
+        ("irrigation.internalwateruse_h is given", "needs a value in the condition"),
+    ],
+)
+def test_only_a_value_that_a_file_gives_can_wait_for_a_run_that_needs_it(
+    condition, said
+):
+    with pytest.raises(RuleError, match=said):
+        _bind(condition, judged_where="needed")
 
 
 def test_the_message_on_output_groups_lists_all_that_can_change():

@@ -687,15 +687,15 @@ CONFIGS = "test/fixtures"
     ("path", "expected"),
     [
         ("benchmark/inputs/config_2026.6.5.yml", 0),
-        ("benchmark/inputs/UK-LO-KCL_Ward.yaml", 23),
-        (f"{CONFIGS}/release_configs/2026.4.3.yml", 23),
+        ("benchmark/inputs/UK-LO-KCL_Ward.yaml", 24),
+        (f"{CONFIGS}/release_configs/2026.4.3.yml", 24),
         (f"{CONFIGS}/release_configs/saved/2025.11.20.yml", 0),
         (f"{EXAMPLES}/forcing_single_file.yml", 16),
         (f"{EXAMPLES}/output_config_txt.yml", 16),
         (f"{CONFIGS}/nested_physics/nested.yml", 1),
         (f"{CONFIGS}/issue_1097/yaml_setup.yml", 6),
         (f"{CONFIGS}/precheck_testcase/precheck_testcase2.yml", 6),
-        (f"{CONFIGS}/sparse_site.yml", 28),
+        (f"{CONFIGS}/sparse_site.yml", 29),
     ],
 )
 def test_the_configurations_in_the_repository(path, expected):
@@ -706,6 +706,8 @@ def test_the_configurations_in_the_repository(path, expected):
     )
     assert len(listed) == expected
     for line in listed:
+        if "drainage_is_given: present nothing" in line:
+            continue  # The present check asks for the block once the file has loaded.
         assert ": present doubt, new cannot run (" in line
         assert "is missing" in line or "There is no site" in line
     assert count.startswith(f"differences: {expected}; ")

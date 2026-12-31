@@ -198,12 +198,13 @@ def test_a_replaced_function_loses_no_fault(rule_id, monkeypatch):
         {f"{COVER}.water.waterdist": {"to_grass": 0.1}},
         {f"{SITE}.irrigation.wuprofa_24hr.holiday.24": ...},
         {f"{HEAT}.popprof_24hr.working_day": {}},
+        {f"{SITE}.spartacus.veg_contact_fraction_const": float("nan")},
         {
             "model.physics.emissions.heat": "J11",
             f"{HEAT}.ahprof_24hr.holiday.3": float("nan"),
         },
     ],
-    ids=["drainage", "water", "unread-profile", "empty-day", "nan"],
+    ids=["drainage", "water", "unread-profile", "empty-day", "unread-nan", "nan"],
 )
 def test_what_only_a_function_sees_still_stops(edits):
     document = sample_with(edits)

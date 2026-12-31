@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from pydantic import BaseModel
 
 from ..core.field_errors import RuleFinding
+from ..core.type import is_non_finite_value
 from .problem_codes import ABSENT_FIELD_CODES
 from .read_conditions import absent_field_code
 from .required_fields import LAND_COVER_SURFACES
@@ -944,6 +945,15 @@ def _from_start(context: ValidationContext) -> Mapping[str, Any]:
     return {**document, "model": {**model, "control": started}}
 
 
+def _holds_non_finite(value: Any) -> bool:
+    """Return whether *value* is, or holds, a number that is infinite or not a number."""
+    if isinstance(value, Mapping):
+        return any(map(_holds_non_finite, value.values()))
+    if isinstance(value, (list, tuple)):
+        return any(map(_holds_non_finite, value))
+    return is_non_finite_value(value)
+
+
 class DecidingRules:
     """What the rules kept as data say on the configuration of *context*."""
 
@@ -960,6 +970,10 @@ class DecidingRules:
             for name, subject in STANDS_BESIDE.items()
             if is_file or not subject.is_on_files
         }
+        # Such a number is a fault also where the run does not read it, and so no rule.
+        self._any_replaced = context.saved_states is None and not (
+            is_file and _holds_non_finite(judged)
+        )
 
     def speaks_beside(self, rule_id: str) -> bool:
         """Return whether a rule beside the function *rule_id* is not met somewhere."""
@@ -972,16 +986,17 @@ class DecidingRules:
         """Return whether the function *rule_id* has nothing to add.
 
         It is asked where a rule beside it was held back, for what the rule needs, and
-        where the run goes on from a saved state, whose values are left to functions.
+        where the run goes on from a saved state, whose values are left to functions,
+        and where the file holds a number that is infinite or not a number.
         """
-        if self._context.saved_states is not None:
+        if not self._any_replaced or rule_id not in REPLACED:
             return False
         waits = {
             self._beside[held.rule].rule
             for held in self._report.not_checked
             if held.rule in self._beside
         }
-        return rule_id in REPLACED and rule_id not in waits
+        return rule_id not in waits
 
     def decide(
         self, rule_id: str, results: Iterable[ValidationResult]

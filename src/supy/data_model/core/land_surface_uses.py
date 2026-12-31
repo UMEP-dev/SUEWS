@@ -156,12 +156,6 @@ def _water_shares(surface: str) -> tuple[ValueUse, ...]:
         ),
         # What the file gives counts, as the run does not read these.
         ValueUse(
-            f"@{surface}.water_shares_given",
-            {"shares": Each(f"{shares}@{WRITTEN}", owned)},
-            by="land_surface_kernels:total",
-            unit="1",
-        ),
-        ValueUse(
             f"@{surface}.water_shares_out_of_place",
             {"shares": Each(f"{shares}@{WRITTEN}", others)},
             by="land_surface_kernels:number_above_none",

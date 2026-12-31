@@ -133,6 +133,17 @@ ENVELOPE, ENVELOPE_2 = (
     f"sites[{site}].properties.building_archetype.envelope" for site in (0, 1)
 )
 FACETS, FACETS_2 = (f"sites[{site}].properties.vertical_layers" for site in (0, 1))
+LAYER_HEIGHT = f"{FACETS}.height"
+VEGETATION_TO_THE_TOP = {
+    f"{FACETS}.veg_frac": [0.02] * 3,
+    f"{FACETS}.veg_scale": [10] * 3,
+}
+BLDGH = f"{LAND}.bldgs.bldgh"
+DECTR_HEIGHT = f"{LAND}.dectr.height_deciduous_tree"
+EVETR_HEIGHT = f"{LAND}.evetr.height_evergreen_tree"
+POROSITY_MIN, POROSITY_MAX = (
+    f"{LAND}.dectr.porosity_{end}_deciduous" for end in ("min", "max")
+)
 BRICK = [
     {
         "thickness": 0.2,
@@ -1072,6 +1083,124 @@ EXAMPLES: dict[str, tuple[str, list[Example]]] = {
                     SLAB.replace("sites[0]", "sites[1]"): TWO_BRICKS,
                     **{path.replace("[0]", "[1]"): ... for path in EQUAL_AREAS},
                 },
+            ),
+        ],
+    ),
+    "spartacus_geometry": (  # gh#3583, the heights of buildings and trees
+        "ERROR",
+        [
+            Example(
+                "trees end with the layers",
+                {**CARRY, **_is(35, DECTR_HEIGHT), **VEGETATION_TO_THE_TOP},
+            ),
+            Example(
+                "trees above the layers",
+                {**CARRY, **_is(35.5, DECTR_HEIGHT)},
+                ((LAYER_HEIGHT, "35.5", "vertical_layers"),),
+            ),
+            Example("absent trees", {**CARRY, **_is(500, EVETR_HEIGHT)}),
+            Example(
+                "both kinds of trees, one above",
+                {
+                    **CARRY,
+                    **_cover(dectr=0.01, evetr=0.01),
+                    **_is(40, EVETR_HEIGHT),
+                },
+                ((LAYER_HEIGHT, "40", "vertical_layers"),),
+            ),
+            Example(
+                "absent tree, vegetation up to its top",
+                {**CARRY, **_is(35, EVETR_HEIGHT), **VEGETATION_TO_THE_TOP},
+            ),
+            Example("buildings up to the top", {**CARRY, **_is(35, BLDGH)}),
+            Example(
+                "buildings above the layers",
+                {**CARRY, **_is(35.5, BLDGH)},
+                ((BLDGH, "bldgh=35.5", "35"),),
+            ),
+            Example("absent buildings", {**CARRY, **NO_BUILDINGS, **_is(50, BLDGH)}),
+            Example(
+                "buildings without SPARTACUS",
+                _is(50, BLDGH),
+                refused=f"{SITE}.z",
+                applies=False,
+            ),
+        ],
+    ),
+    "vertical_layer_dimensions": (  # gh#3583, which the run also reads without buildings
+        "ERROR",
+        [
+            Example(
+                "above 1 without buildings",
+                {
+                    **CARRY,
+                    **NO_BUILDINGS,
+                    f"{FACETS}.building_frac": [1.2, 0.269, 0.0409],
+                },
+                ((f"{FACETS}.building_frac", "[0,1]"),),
+                refused=FACETS,
+            ),
+        ],
+    ),
+    "option_dependencies": (  # gh#3583
+        "ERROR",
+        [
+            Example(
+                "observed storage heat with SPARTACUS, no buildings",
+                {
+                    **SPARTACUS,
+                    **NO_BUILDINGS,
+                    "model.physics.storage_heat": "observed",
+                },
+                (("model.physics.storage_heat", "not supported with SPARTACUS"),),
+                guidance=True,
+            ),
+        ],
+    ),
+    "deciduous_porosity_range": (  # gh#3583, the order of the limits
+        "ERROR",
+        [
+            Example(
+                "the wrong way round",
+                {**_is(0.8, POROSITY_MIN), **_is(0.2, POROSITY_MAX)},
+                ((POROSITY_MIN, "0.8", "0.2"),),
+                guidance=True,
+            ),
+            Example(
+                "absent trees",
+                {
+                    **_cover(paved=0.45, dectr=0.0),
+                    **_is(0.8, POROSITY_MIN),
+                    **_is(0.2, POROSITY_MAX),
+                },
+            ),
+            # The reader took equal limits to be fine, as the text then said "above".
+            Example(
+                "equal limits",
+                {**_is(0.6, POROSITY_MIN), **_is(0.6, POROSITY_MAX)},
+                ((POROSITY_MIN, "0.6"),),
+                guidance=True,
+            ),
+        ],
+    ),
+    "water_distribution_routing": (  # gh#3583, the sum of the shares
+        "ERROR",
+        [
+            Example(
+                "present surface below 1",
+                {f"{LAND}.paved.waterdist.to_runoff": 0.9},
+                ((f"{LAND}.paved.waterdist", "sum must be 1.0"),),
+                guidance=True,
+            ),
+            Example(
+                "absent surface above 1", {f"{LAND}.bsoil.waterdist.to_paved": 0.5}
+            ),
+            Example(
+                "absent surface, one share above 1",
+                {f"{LAND}.bsoil.waterdist.to_soilstore": 1.2},
+                ((f"{LAND}.bsoil.waterdist", "to_soilstore on bsoil", "[0, 1]"),),
+                guidance=True,
+                refused=f"{LAND}.bsoil.waterdist",
             ),
         ],
     ),

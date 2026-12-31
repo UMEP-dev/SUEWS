@@ -40,22 +40,6 @@
     land_cover.paved.waterdist.to_grass: 0.2
   - land_cover.grass.waterdist.to_soilstore: 0.5
 
-- name: water_shares_of_absent_surface
-  condition: land_cover.surface.water_shares_given <= 1.00001
-  when: land_cover.surface.sfr <= 0
-  message: >-
-    land_cover.surface.waterdist: the shares of water that leave the surface add up to
-    {land_cover.surface.water_shares_given}, which is more than 1. The site does not
-    have this surface, but a file with such shares cannot be loaded. Correct them.
-  gives: cannot run
-  source: >-
-    No paper. Not more water can leave a surface than there is. The present check lets
-    0.00001 pass
-  passes:
-  - land_cover.evetr.waterdist.to_soilstore: 0.5
-  fails:
-  - land_cover.evetr.waterdist.to_soilstore: 1
-
 - name: water_goes_where_it_can
   condition: land_cover.surface.water_shares_out_of_place <= 0
   message: >-

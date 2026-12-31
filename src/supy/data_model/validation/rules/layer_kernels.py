@@ -24,6 +24,7 @@ from .typed_view import as_float
 
 __all__ = [
     "distance_from_ground",
+    "end_of_trees",
     "facets_off_envelope",
     "highest",
     "highest_direct_roof_albedo",
@@ -39,6 +40,7 @@ __all__ = [
     "smallest_scale",
     "sum_of_parts",
     "tallest",
+    "tallest_present",
     "top",
     "vegetation_above_trees",
     "vegetation_top",
@@ -109,6 +111,34 @@ def lowest_fraction(fraction: Numbers, cover: float) -> float | None:
 def tallest(heights: Mapping[str, float]) -> float | None:
     """Return the height of the tallest tree, None without trees."""
     return max(heights.values(), default=None)
+
+
+def tallest_present(
+    heights: Mapping[str, float], cover: Mapping[str, float]
+) -> float | None:
+    """Return the height of the tallest tree that covers some of the site.
+
+    Both name their entries by the surface first, such as ``evetr.sfr``.
+    """
+    present = {name.split(".")[0] for name, part in cover.items() if part > 0}
+    return max(
+        (h for name, h in heights.items() if name.split(".")[0] in present),
+        default=None,
+    )
+
+
+def end_of_trees(
+    height: Numbers,
+    tallest: float,
+    trees: Mapping[str, float],
+    cover: Mapping[str, float],
+) -> float | None:
+    """Return the height at which the vegetation in the layers ends.
+
+    A tree that the site does not have counts only while it ends within the layers:
+    its height is no fault, but must not hide one of the trees that are there.
+    """
+    return tallest if tallest <= height[-1] else tallest_present(trees, cover)
 
 
 def lowest(parts: Numbers) -> float:

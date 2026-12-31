@@ -41,6 +41,7 @@ from ..rules.typed_view import (
     TypedConfigView,
     as_float,
     classify_entry,
+    is_absent,
     read_field,
     surface_fraction,
     surface_properties,
@@ -261,7 +262,10 @@ def validate_vegetation_albedo_range(context) -> list[ValidationResult]:
     title="Deciduous tree porosity limits",
     category="LAND_COVER",
     blocking_class="invariant",
-    reads=field_paths("sites.*.{name,gridiv}"),
+    reads=(
+        *field_paths("sites.*.{name,gridiv}"),
+        *property_paths("land_cover.dectr.sfr"),
+    ),
     judges_alone=property_paths(
         "land_cover.dectr.{porosity_max_deciduous,porosity_min_deciduous}",
     ),
@@ -271,7 +275,7 @@ def validate_vegetation_albedo_range(context) -> list[ValidationResult]:
     waits_for=per_surface(
         "porosity_min_deciduous", "porosity_max_deciduous", surfaces=("dectr",)
     ),
-    when_description="always",
+    when_description="always; the order of the limits where dectr.sfr > 0",
     level="config_runnable",
     codes=(
         "field.missing",
@@ -286,7 +290,8 @@ def validate_deciduous_porosity_range(context) -> list[ValidationResult]:
     """Check the deciduous-tree porosity range.
 
     ``porosity_min_deciduous`` and ``porosity_max_deciduous`` must lie in
-    [0.1, 0.9], and the minimum must be strictly below the maximum.
+    [0.1, 0.9]. Where the site has deciduous trees (``sfr > 0``), the minimum
+    must be strictly below the maximum.
 
     Parameters
     ----------
@@ -311,6 +316,7 @@ def validate_deciduous_porosity_range(context) -> list[ValidationResult]:
             site_name=site.model_name,
             pormin=read_field(props, "porosity_min_deciduous").for_kernel(),
             pormax=read_field(props, "porosity_max_deciduous").for_kernel(),
+            absent=is_absent(props),
         )
         results.extend(_from_violation(v, site) for v in violations)
     return results
@@ -374,7 +380,7 @@ def _reports_routing(site, path):
         other_fields={"water": ("waterdist",)},
     ),
     reports_itself=_reports_routing,
-    when_description="always",
+    when_description="always; the sum of the shares where sfr > 0",
     level="config_runnable",
     own_codes={
         "land_cover.water_routing": (
@@ -388,9 +394,9 @@ def validate_water_distribution_routing(context) -> list[ValidationResult]:
     A supplied block may route only to the destinations its surface owns;
     each supplied fraction is finite in [0, 1]. On an active surface
     (``sfr > 0``) every owning destination is present and they sum to 1.0;
-    on an inactive one the sum may not exceed 1.0. The water surface takes
-    no block. An explicit zero on a destination the surface does not own is
-    accepted, as on load, and an omitted block takes the model's defaults.
+    on an inactive one the sum is free. The water surface takes no block. An
+    explicit zero on a destination the surface does not own is accepted, as on
+    load, and an omitted block takes the model's defaults.
 
     Parameters
     ----------

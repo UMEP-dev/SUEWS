@@ -237,8 +237,12 @@ def check_deciduous_porosity_range(
     site_name: str,
     pormin: float | None,
     pormax: float | None,
+    absent: bool = False,
 ) -> list[InvariantViolation]:
-    """Check deciduous porosity bounds and ``pormin_dec < pormax_dec``."""
+    """Check deciduous porosity bounds and ``pormin_dec < pormax_dec``.
+
+    The order does not matter where the trees are ``absent`` (``sfr`` of 0).
+    """
     violations: list[InvariantViolation] = []
     prefix = f"{site_name} deciduous trees"
 
@@ -273,7 +277,12 @@ def check_deciduous_porosity_range(
             scalar_value_code(pormax, "dectr.porosity_max_deciduous"),
             f"{prefix}: pormax_dec ({pormax}) must be in range [0.1, 0.9]",
         )
-    if is_finite_number(pormin) and is_finite_number(pormax) and pormin >= pormax:
+    if (
+        not absent
+        and is_finite_number(pormin)
+        and is_finite_number(pormax)
+        and pormin >= pormax
+    ):
         _add(
             "porosity_min_deciduous",
             "value.wrong_order",
@@ -325,7 +334,8 @@ def check_water_distribution_values(
         is treated as absent.
     require_complete : bool
         True for an active surface (``sfr > 0``): every owning destination
-        must be present and the destinations must sum to 1.0.
+        must be present and the destinations must sum to 1.0. The sum of any
+        other surface is free.
     accept_zero_disallowed : bool
         True when the input is read before load, where an explicit zero in
         an inapplicable destination is normalised to absent.
@@ -385,15 +395,18 @@ def _required_destination_values(
 def _completeness_error(
     surface: str, total: float, missing: list[str], require_complete: bool
 ) -> str | None:
-    """Return the sum or missing-field defect of the owning destinations."""
-    sum_error = f"Water distribution sum must be 1.0, got {total}"
+    """Return the sum or missing-field defect of the owning destinations.
+
+    No water leaves a surface that the site does not have, so the run does not
+    use the sum there.
+    """
     if not require_complete:
-        return sum_error if total > 1.0 + 1e-5 else None
+        return None
     if missing:
         noun = "field" if len(missing) == 1 else "fields"
         return f"Missing required {noun} {', '.join(missing)} for {surface}"
     if not math.isclose(total, 1.0, rel_tol=1e-5):
-        return sum_error
+        return f"Water distribution sum must be 1.0, got {total}"
     return None
 
 

@@ -173,7 +173,13 @@ NAMED = {
     "vegetation_starts_at_ground": (STOP, 1, f"{LAYERS}@lowest_vegetation"),
     "building_scale_above_zero": (STOP, 1, f"{LAYERS}@smallest_building_scale"),
     "vegetation_scale_above_zero": (STOP, 1, f"{LAYERS}@smallest_veg_scale"),
-    "mean_building_within_layers": (STOP, 1, f"{_BLDGS}.bldgh", f"{LAYERS}@top"),
+    "mean_building_within_layers": (
+        STOP,
+        1,
+        f"{_BLDGS}.bldgh",
+        f"{LAYERS}@top",
+        _BLDGS_SFR,
+    ),
     "archetype_building_within_layers": (
         STOP,
         1,
@@ -183,7 +189,7 @@ NAMED = {
     "tallest_tree_within_layers": (
         STOP,
         1,
-        "land_cover@tallest_tree",
+        "land_cover@tallest_tree_present",
         f"{LAYERS}@top",
     ),
     "vegetation_ends_with_trees": (STOP, 1, f"{LAYERS}@veg_frac_above_trees"),
@@ -286,6 +292,14 @@ def test_the_lowest_vegetation_counts_only_below_other_vegetation():
 )
 def test_a_layer_is_above_the_trees_where_it_starts_at_their_top(tree, largest):
     assert kernels.vegetation_above_trees(HEIGHT, [0.5, 0.3, 0.2], tree) == largest
+
+
+def test_the_vegetation_ends_with_a_tree_that_is_there_or_within_the_layers():
+    trees = {"evetr.height_evergreen_tree": 500, "dectr.height_deciduous_tree": 13}
+    here, gone = {"evetr.sfr": 0, "dectr.sfr": 0.1}, {"evetr.sfr": 0, "dectr.sfr": 0}
+    assert kernels.end_of_trees(HEIGHT, 500, trees, here) == 13
+    assert kernels.end_of_trees(HEIGHT, 500, trees, gone) is None
+    assert kernels.end_of_trees(HEIGHT, 30, trees, here) == 30
 
 
 def test_a_negative_scale_counts_where_there_is_no_vegetation():

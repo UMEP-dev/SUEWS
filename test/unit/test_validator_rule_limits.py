@@ -25,6 +25,7 @@ from validator_field_reads import (
     plain_context,
 )
 
+from supy.data_model.core.hydro import WATER_DISTRIBUTION_REQUIRED
 from supy.data_model.validation.catalogue.field_paths import field_paths
 from supy.data_model.validation.catalogue.rules_core import (
     RulesRegistry,
@@ -1314,8 +1315,7 @@ LIMITS: dict[tuple[str, str, str], dict[str, str]] = {
         "land_cover.{evetr,dectr,grass,bsoil}.waterdist.to_runoff": "[0, 0]",
     },
     ("water_distribution_routing", "land_cover.water_routing", "unpaved"): {
-        "land_cover.paved.waterdist.to_grass": "[0, ~0.020010]",
-        "land_cover.paved.waterdist.to_runoff": "[0, ~0.980010]",
+        "land_cover.paved.waterdist.{to_grass,to_runoff}": "[0, 1]",
     },
 }
 
@@ -1466,8 +1466,10 @@ LEAST_SHARE = {
     "land_cover.grass.min_res_bioco2": 0.005,
     "land_cover.grass.resp_a": 0.005,
 }
-#: Limits that a field sets for another one of its surface, if that has a share.
+#: Limits that another field sets, if the surface has a share.
 ORDERED_WITH_A_SHARE = {
+    ("deciduous_porosity_range", "value.wrong_order", "observed"),
+    ("spartacus_geometry", "spartacus.height_exceeds_domain", "spartacus"),
     ("vegetation_albedo_range", "value.out_of_range", "observed"),
     ("vegetation_albedo_range", "value.wrong_order", "observed"),
 }
@@ -1652,6 +1654,14 @@ def _refused_on_surfaces() -> Iterator[tuple[str, str, str, str, float | None]]:
                     yield rule, code, name, field, refused
 
 
+def _is_one_of_the_shares_that_add_up(field: str, refused: float | None) -> bool:
+    """Whether *refused* is a possible share of water, and wrong only in the sum."""
+    _, surface, block, *rest = field.split(".")
+    if block != "waterdist" or refused is None:
+        return False
+    return rest[0] in WATER_DISTRIBUTION_REQUIRED[surface] and 0 <= refused <= 1
+
+
 def test_a_surface_is_judged_from_the_smallest_share_on():
     """What a rule refuses is no fault on a surface with a share of zero.
 
@@ -1669,6 +1679,7 @@ def test_a_surface_is_judged_from_the_smallest_share_on():
         always = rule in EVERY_SURFACE and not (
             (refused is None and field in WANTED_WITH_A_SHARE)
             or (rule, code, name) in ORDERED_WITH_A_SHARE
+            or _is_one_of_the_shares_that_add_up(field, refused)
         )
         share = f"land_cover.{SURFACE_FIELD.match(field)[1]}.sfr"
         shares = {0.0: always, 1e-9: field not in LEAST_SHARE}

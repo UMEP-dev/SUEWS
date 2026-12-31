@@ -367,6 +367,17 @@ def surface_fraction(props: Mapping[str, Any]) -> float | None:
     return read_field(props, "sfr").or_none()
 
 
+def is_absent(props: Any) -> bool:
+    """Whether the site is known not to have this surface (``sfr`` of 0 or below).
+
+    A fraction that is left out or unusable leaves the question open.
+    """
+    if model_mapping(props) is None:
+        return False
+    fraction = surface_fraction(props)
+    return fraction is not None and fraction <= 0.0
+
+
 def model_land_cover_fractions(
     land_cover: Any,
 ) -> tuple[tuple[str, FieldRead, Mapping[str, Any]], ...] | None:

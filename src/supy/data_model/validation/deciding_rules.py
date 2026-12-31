@@ -425,7 +425,6 @@ STANDS_BESIDE: Mapping[str, Beside] = {
         "drainage_equation", "", "land_cover.no_drainage_equation"
     ),
     "water_shares_add_up": _WATER_SHARES,
-    "water_shares_of_absent_surface": _WATER_SHARES,
     "water_goes_where_it_can": Beside(
         "water_distribution_routing",
         "Disallowed water distribution field",

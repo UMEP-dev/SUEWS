@@ -23,7 +23,7 @@ from ..required_fields import (
 )
 from .land_cover_kernels import initial_vegetation_albedo
 from .site_kernels import exact_int, scalar_value_code
-from .typed_view import as_float, model_integer, surface_fraction
+from .typed_view import as_float, is_absent, model_integer, surface_fraction
 
 Block = Mapping[str, Any]
 #: Says whether the run needs, or reads, the field at a path of the site.
@@ -543,7 +543,11 @@ def dimensions(site: LayerSite, *, spartacus: bool) -> list[Finding]:
 
 
 def building_height(site: LayerSite, *, stebbs: bool) -> list[Finding]:
-    """Check building and active archetype heights against the domain top."""
+    """Check building and active archetype heights against the domain top.
+
+    ``bldgh`` does not matter at a site without buildings. The height of the
+    archetype is judged wherever STEBBS is on.
+    """
     n = site.count
     heights = _items(site.array("height"))
     if (
@@ -554,7 +558,10 @@ def building_height(site: LayerSite, *, stebbs: bool) -> list[Finding]:
         or layer_boundaries(site)  # The top is then no height to compare with.
     ):
         return []
-    inputs = {"land_cover.bldgs.bldgh": _block(site.cover.get("bldgs")).get("bldgh")}
+    bldgs = _block(site.cover.get("bldgs"))
+    inputs = {}
+    if not is_absent(bldgs):
+        inputs["land_cover.bldgs.bldgh"] = bldgs.get("bldgh")
     archetype = site.props.get("building_archetype", {})
     if stebbs and isinstance(archetype, Mapping):
         inputs["building_archetype.archetype_height"] = archetype.get(
@@ -695,15 +702,22 @@ _TREE_HEIGHTS = (
 
 def canopy(site: LayerSite) -> list[Finding]:
     """Vegetation ends at the first interface reaching the tallest tree."""
-    trees = [
-        h
+    trees = {
+        key: h
         for key, field in _TREE_HEIGHTS
         if (h := site.number(_block(site.cover.get(key)).get(field))) is not None
-    ]
+    }
     heights = [site.number(v) for v in _items(site.array("height"))]
     if not trees or len(heights) < 2 or None in heights or layer_boundaries(site):
         return []
-    tallest = max(trees)
+    tallest = max(trees.values())
+    if tallest > heights[-1]:
+        # The run does not read the height of trees that the site does not have.
+        # It must not hide a fault of those that are there.
+        present = [h for key, h in trees.items() if not is_absent(site.cover.get(key))]
+        if not present:
+            return []
+        tallest = max(present)
     start = next((i for i, h in enumerate(heights[1:], 1) if tallest <= h), None)
     if start is None:
         return [

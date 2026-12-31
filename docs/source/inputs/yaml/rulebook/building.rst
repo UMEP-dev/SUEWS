@@ -472,7 +472,7 @@ SPARTACUS geometry
 
    :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``spartacus_geometry``
 
-*Applies when:* SPARTACUS active.
+*Applies when:* SPARTACUS active; bldgh where bldgs.sfr > 0, archetype_height with STEBBS on, and the height of a tree against the top of the layers where its sfr > 0.
 
 Check the layer boundaries, the content of each layer and the canopy.
 
@@ -481,10 +481,12 @@ lie above the one before it. No entry of ``veg_frac`` may be below 0
 (#3081). In every SPARTACUS layer that contains buildings (``building_frac``
 above 0), ``building_scale`` must be above zero. In every layer that
 contains vegetation (``veg_frac`` above 0), ``veg_scale`` must be above
-zero (#3148). Buildings and trees must fit below the top of the layers, the
-building and vegetation fractions of a layer must not exceed 1 together,
-and vegetation must reach the lowest layer and end at the layer that holds
-the tallest tree.
+zero (#3148). ``bldgh`` and the heights of trees must fit below the top of the
+layers where the site has buildings or those trees (``sfr`` above 0), and
+``archetype_height`` wherever STEBBS is on. The building and vegetation fractions of
+a layer must not exceed 1 together, and vegetation must reach the lowest
+layer and end at the layer that holds the tallest tree. A tree that the site
+does not have counts for this only while it ends within the layers.
 
 - EHC storage heat without SPARTACUS does not read these arrays.
 - A null, a text that is no number or an array of the wrong length is left
@@ -496,7 +498,7 @@ the tallest tree.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`spartacus.fraction_sum`, :term:`spartacus.ground_veg_missing`, :term:`spartacus.height_exceeds_domain`, :term:`spartacus.veg_above_canopy`, :term:`value.out_of_range`, :term:`value.wrong_order`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`sites[*].properties.building_archetype.archetype_height <archetypeproperties.archetype_height>`, :input:option:`sites[*].properties.land_cover.bldgs.bldgh <bldgsproperties.bldgh>`, :input:option:`sites[*].properties.land_cover.dectr.height_deciduous_tree <dectrproperties.height_deciduous_tree>`, :input:option:`sites[*].properties.land_cover.evetr.height_evergreen_tree <evetrproperties.height_evergreen_tree>`, :input:option:`sites[*].properties.vertical_layers <siteproperties.vertical_layers>` (6 settings)
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (6 settings), :input:option:`sites[*].properties.building_archetype.archetype_height <archetypeproperties.archetype_height>`, :input:option:`sites[*].properties.vertical_layers <siteproperties.vertical_layers>` (6 settings)
 
 .. _validation-rule-stebbs-blocks-present:
 

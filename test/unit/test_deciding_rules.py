@@ -72,8 +72,9 @@ OVERFULL = {f"{COVER}.paved.sfr": 0.9}
 
 @pytest.fixture(autouse=True)
 def _not_set(monkeypatch):
-    """Start without the setting, also where the shell has it."""
+    """Start without the setting, also where the shell has it, and with no report."""
     monkeypatch.delenv(SETTING, raising=False)
+    monkeypatch.setattr("supy.data_model.validation.deciding_rules._REPORTS", {})
 
 
 @pytest.fixture

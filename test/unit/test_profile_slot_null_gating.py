@@ -88,7 +88,7 @@ def _slot(profile, day, hour):
 # (case id, anchor, emissions override, slot path) -- active scheme reads the slot.
 HOURLY_ACTIVE = [
     ("ahprof", BASELINE, None, _slot(f"{HEAT}.ahprof_24hr", "working_day", 1)),
-    ("popprof", BASELINE, None, _slot(f"{HEAT}.popprof_24hr", "holiday", 24)),
+    ("popprof", CO2_ANCHOR, None, _slot(f"{HEAT}.popprof_24hr", "holiday", 24)),
     # The traffic profile is read only under the detailed methods (units digit 4-6).
     (
         "traffic-detailed",
@@ -138,7 +138,8 @@ HOURLY_INACTIVE = [
     # suews_phys_anthro.f95 does not read the traffic profile under units digit
     # 1-3, and the engine bridge accepts the null there too (gh#2491).
     ("traffic-j11", BASELINE, None, _slot(f"{CO2}.profile_traffic_24hr", "holiday", 2)),
-    # Neither detail, CO2 nor EHC: no result uses the activity profile (gh#3369).
+    # Neither detail, CO2 nor EHC: no result uses the heat of people (gh#3369).
+    ("popprof-j11", BASELINE, None, _slot(f"{HEAT}.popprof_24hr", "holiday", 24)),
     (
         "human-activity-j11",
         BASELINE,
@@ -155,10 +156,9 @@ HOURLY_INACTIVE = [
 
 # (case id, anchor, emissions override, day-value path) -- read: null rejected.
 DAY_ACTIVE = [
-    # The degree-day base temperatures are read whatever the emissions method.
-    ("baset-emissions-off", BASELINE, 0, f"{HEAT}.baset_heating.holiday"),
+    ("baset-heating-l11", BASELINE, 1, f"{HEAT}.baset_heating.holiday"),
     ("baset-cooling", BASELINE, None, f"{HEAT}.baset_cooling.working_day"),
-    ("qf0-beu", BASELINE, None, f"{HEAT}.qf0_beu.working_day"),
+    ("qf0-beu", CO2_ANCHOR, None, f"{HEAT}.qf0_beu.working_day"),
     ("popdensdaytime", CO2_ANCHOR, None, f"{HEAT}.popdensdaytime.holiday"),
     ("qf-a-j11", BASELINE, None, f"{HEAT}.qf_a.working_day"),
     ("qf-c-j11-detailed", BASELINE, 5, f"{HEAT}.qf_c.holiday"),
@@ -173,6 +173,10 @@ DAY_ACTIVE = [
 
 # (case id, anchor, emissions override, day-value path) -- unread: null accepted.
 DAY_INACTIVE = [
+    ("baset-emissions-off", BASELINE, 0, f"{HEAT}.baset_heating.holiday"),
+    ("baset-cooling-l11", BASELINE, 1, f"{HEAT}.baset_cooling.working_day"),
+    ("qf0-beu-j11", BASELINE, None, f"{HEAT}.qf0_beu.working_day"),
+    ("popdensdaytime-l11", BASELINE, 1, f"{HEAT}.popdensdaytime.holiday"),
     ("qf0-beu-emissions-off", BASELINE, 0, f"{HEAT}.qf0_beu.working_day"),
     ("qf-a-l11", BASELINE, 1, f"{HEAT}.qf_a.holiday"),
     ("ah-min-j11", BASELINE, None, f"{HEAT}.ah_min.working_day"),
@@ -240,7 +244,9 @@ def test_inactive_hourly_slot_accepts_null(anchors, anchor, emissions, path):
     ids=[case[0] for case in DAY_ACTIVE],
 )
 def test_read_day_value_rejects_null(anchors, anchor, emissions, path):
-    with pytest.raises(ValueError, match=f"{_short(path)} is null but"):
+    with pytest.raises(
+        ValueError, match=f"{_short(path)} (is null but|needs a number)"
+    ):
         SUEWSConfig.from_dict(_build(anchors, anchor, path, None, emissions))
 
 
@@ -271,7 +277,7 @@ def test_from_yaml_rejects_null_slot_and_day_value(anchors, tmp_path):
     wuprofa_path = {case[0]: case[3] for case in HOURLY_ACTIVE}["wuprofa"]
     for path, fragment in (
         (wuprofa_path, f"{_short(wuprofa_path)} are null"),
-        (DAY_ACTIVE[4][3], f"{_short(DAY_ACTIVE[4][3])} is null but"),
+        (DAY_ACTIVE[4][3], f"{_short(DAY_ACTIVE[4][3])} needs a number"),
     ):
         data = _build(anchors, IRRIGATION, path, None)
         path_yaml = tmp_path / "config.yml"

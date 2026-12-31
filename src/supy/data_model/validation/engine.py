@@ -72,6 +72,7 @@ from .applicability import (
     thaw_for_source_view,
 )
 from .closest_release import read_as_closest_release
+from .deciding_rules import rules_decide
 from .core.yaml_helpers import (
     _is_stebbs_nested_block,
     _legacy_stebbs_master_value,
@@ -117,6 +118,7 @@ from .catalogue.rules_core import (
     invalid_field_result,
     start_failure_message,
 )
+from .deciding_rules import ON_VALUES
 from .pipeline.report_schema import (
     SEVERITY_ERROR,
     SEVERITY_WARNING,
@@ -2189,6 +2191,14 @@ def _render_consistency_document(
     return restamp_yaml_header(previous)
 
 
+def _leaves_corrections(found: ValidationResult | Issue) -> bool:
+    """Return whether an error is that a value is missing, as a rule kept as data says.
+
+    It does not make the corrections of other values wrong.
+    """
+    return found.rule_id == ON_VALUES and found.code in ABSENT_FIELD_CODES
+
+
 def _run_phase_b_in_memory(
     working_data: Any,
     *,
@@ -2300,7 +2310,12 @@ def _run_phase_b_in_memory(
             ),
         )
 
-    critical_errors = [r for r in validation_results if r.status == "ERROR"]
+    # A correction may fill in a value that is missing; what is left then counts below.
+    critical_errors = [
+        r
+        for r in validation_results
+        if r.status == "ERROR" and r.rule_id != ON_VALUES
+    ]
     already_reported_paths = frozenset(
         r.path or r.parameter
         for r in validation_results
@@ -2425,7 +2440,9 @@ def _run_phase_b_in_memory(
         eval_records = [*eval_records, *planner_records]
     if adjustment_errors:
         validation_results = [*validation_results, *adjustment_errors]
-    has_blocking_result = any(r.status == "ERROR" for r in validation_results)
+    has_blocking_result = any(
+        r.status == "ERROR" and not _leaves_corrections(r) for r in validation_results
+    )
     has_blocking_eval = any(
         rec.status == "incomplete"
         or (
@@ -3093,7 +3110,14 @@ class ValidationEngine:
             )
             phase_a.combine_vertical_checks(phase_a_report, phase_b_report)
             phases.append(phase_b_report)
-            if not phase_b_report.has_errors:
+            if not (
+                phase_b_report.has_incomplete
+                or phase_b_report.has_blocking_evaluations
+                or any(
+                    issue.severity == SEVERITY_ERROR and not _leaves_corrections(issue)
+                    for issue in phase_b_report.issues
+                )
+            ):
                 working_data = phase_b_out
                 if want_document and not has_errors and not clashes:
                     document = render(
@@ -3331,9 +3355,10 @@ def validate(
     Raises
     ------
     ValueError
-        If an option is not one of its accepted values, ``render_document``
-        or ``structural_schema`` is set for a source that is not a file
-        path, or both are set.
+        If an option or the environment variable ``SUEWS_VALIDATOR`` is not
+        one of its accepted values, ``render_document`` or
+        ``structural_schema`` is set for a source that is not a file path, or
+        both are set.
     TypeError
         If *source* is of an unsupported type, or ``structural_schema`` is
         neither a mapping nor a version string.
@@ -3344,6 +3369,7 @@ def validate(
     forcing_norm = _normalise_forcing_arg(options.forcing)
     fixes_norm = _normalise_science_fixes_arg(options.science_fixes)
     accept = _normalise_accept_arg(options.accept, fixes_norm)
+    rules_decide()  # Refuses a setting that is no choice, as for an argument.
     is_path = isinstance(source, (str, Path))
     if not is_path and not isinstance(
         source, (Mapping, SUEWSConfig)
@@ -3610,9 +3636,10 @@ def validate_config(
     Raises
     ------
     ValueError
-        If an option is not one of its accepted values, *accept* is given
-        with another *science_fixes* than ``"suggest"``, or *write_outputs*
-        is set for a source that is not a file path.
+        If an option or the environment variable ``SUEWS_VALIDATOR`` is not
+        one of its accepted values, *accept* is given with another
+        *science_fixes* than ``"suggest"``, or *write_outputs* is set for a
+        source that is not a file path.
     TypeError
         If *source* is of an unsupported type.
     Exception

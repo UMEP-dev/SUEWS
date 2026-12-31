@@ -190,6 +190,7 @@ class RSTGenerator:
             "roughness_length_momentum",
             "roughness_length_heat",
             "stability",
+            "soil_moisture",
             "roughness_sublayer",
             "roughness_sublayer_level",
             "surface_conductance",
@@ -1156,7 +1157,8 @@ class RSTGenerator:
           with the recorded reason
         - Other fields with a default: ``"Optional"``
         - Other fields with ``default=None``: ``STATUS_NO_DEFAULT``
-        - Nested models: ``None``, as the structure link describes them
+        - Nested models: ``None``, as the structure link describes them, unless
+          the validation layer requires them under a recorded condition
 
         Args:
             field_doc: Field documentation dictionary
@@ -1166,15 +1168,15 @@ class RSTGenerator:
                 callers that have no model context, which simply skips those
                 lookups.
         """
+        field_name = field_doc.get("name", "")
+        condition = required_when(model_name, field_name)
         if field_doc.get("nested_model"):
-            return None
+            return STATUS_REQUIRED_WHEN.format(condition=condition) if condition else None
 
         default = field_doc.get("default")
         if str(default) == "PydanticUndefined":
             return STATUS_REQUIRED
 
-        field_name = field_doc.get("name", "")
-        condition = required_when(model_name, field_name)
         if condition:
             return STATUS_REQUIRED_WHEN.format(condition=condition)
 
@@ -1323,17 +1325,10 @@ class RSTGenerator:
                 f"is detailed in :doc:`{nested_lower}`."
             )
         elif type_info.get("is_list"):
-            if nested_model == "SurfaceInitialState":
-                message = (
-                    f"   For ``{field_name}``, a list of generic SurfaceInitialState "
-                    f"objects is used to specify initial conditions for each layer - "
-                    f"see :doc:`surfaceinitialstate` for details."
-                )
-            else:
-                message = (
-                    f"   Each item in the ``{field_name}`` list must conform to the "
-                    f":doc:`{nested_lower}` structure."
-                )
+            message = (
+                f"   Each item in the ``{field_name}`` list must conform to the "
+                f":doc:`{nested_lower}` structure."
+            )
         elif type_info.get("is_dict"):
             message = (
                 f"   Each value in the ``{field_name}`` mapping must conform to the "
@@ -1672,12 +1667,12 @@ class RSTGenerator:
                     # For certain models with generic names, use field-specific titles
                     child_info = self._get_model_children(nested_model, depth + 1)
 
-                    # Special handling for InitialStates fields with SurfaceInitialState
+                    # Special handling for InitialStates fields of the layers
                     if model_name == "InitialStates" and field_key in {
                         "roofs",
                         "walls",
                     }:
-                        # These are lists of SurfaceInitialState, show with proper field name
+                        # These are lists of layer states, show with proper field name
                         child_info["title"] = f"{field_key.capitalize()} Initial State"
 
                     # Only add if we don't already have this exact field

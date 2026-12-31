@@ -127,6 +127,7 @@ NO_GAP = "listed in known_mutation_gaps.json, but no gap"
 
 BASELINE = ANCHOR_NAMES[0]
 PAVED = ("sites", 0, "properties", "land_cover", "paved", "emis")
+THRESHOLD = (*PAVED[:-1], "wet_threshold")
 AREA = (*PAVED[:-1], "sfr")
 UNREAD = ("sites", 0, "properties", "spartacus", "air_ext_lw")
 LISTED = ("sites", 0, "properties", "irrigation", "h_maintain")
@@ -477,7 +478,8 @@ def test_what_a_run_does_without_is_not_demanded(
 @pytest.mark.parametrize(
     ("place", "change", "outcome", "objection"),
     [
-        (PAVED, "omit", 0.95, ""),
+        (THRESHOLD, "omit", 0.5, ""),
+        (PAVED, "omit", 0.95, "0.95 without a word"),
         (PAVED, "omit", 0.5, "0.5 without a word"),
         (PAVED, "bare_null", 0.95, "0.95 without a word"),
         (PAVED, "omit", ..., "the engine gets nothing"),

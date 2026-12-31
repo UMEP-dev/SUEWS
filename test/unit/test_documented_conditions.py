@@ -39,6 +39,8 @@ WITHOUT_TEXT = {
     "store_cap": "either it or store_max will do",
     "store_max": "either it or store_cap will do",
     "soil_observation": "a block; its description says when it is needed",
+    "working_day": "the field that is given by day says when it is needed",
+    "holiday": "the field that is given by day says when it is needed",
 }
 
 
@@ -65,14 +67,18 @@ def _sources(paths: list[str]) -> set[str]:
 
 
 #: Each value that has a text, and those that the text or the field ties to areas.
+#: The text of a day value points to the parameter given by day, whose own text
+#: names the options.
 DOCUMENTED = [
     pytest.param(model, field, id=f"{model}.{field}")
     for model, fields in DOC_REQUIRED_WHEN.items()
+    if model != "DayProfile"
     for field in fields
 ]
 BY_SURFACE = [
     pytest.param(model, field, id=f"{model}.{field}")
     for model, fields in DOC_REQUIRED_WHEN.items()
+    if model != "DayProfile"
     for field, text in fields.items()
     if "sfr" in text
     or any(s.endswith(".sfr") for s in _sources(_positions(model, field)))
@@ -83,6 +89,9 @@ APART_FOR_BUILDINGS = ("ThermalLayers", "OHMCoefficients")
 
 #: By these words the text of a shared page gives buildings a condition of their own.
 ONLY_FOR_BUILDINGS = "; for ``bldgs`` only when "
+
+#: By these words it asks for the value of some surfaces wherever there are buildings.
+AT_A_BUILT_SITE = "; at a site with buildings that of "
 
 
 def _words(form: Any) -> Iterator[str]:
@@ -97,7 +106,8 @@ def _words(form: Any) -> Iterator[str]:
 
 def _named_choices(text: str, option: str) -> frozenset[int]:
     """Return the choices of *option* that *text* names or does not rule out."""
-    forms = {code: set(_words(form)) for code, form in WRITTEN_FORMS[option].items()}
+    written = WRITTEN_FORMS[option.rpartition(".")[2]]
+    forms = {code: set(_words(form)) for code, form in written.items()}
     named: set[int] = set()
     for part in text.split(f"``{PHYSICS}")[1:]:
         name, _, rest = part.partition("``")
@@ -120,9 +130,6 @@ def test_text_names_the_options_of_the_field(model: str, field: str) -> None:
     text = DOC_REQUIRED_WHEN[model][field]
     paths = _positions(model, field)
     expected = {s for s in _sources(paths) if s.startswith(PHYSICS)}
-    if model == "StebbsProperties":
-        # Its page is about STEBBS: the texts take for granted that it is on.
-        expected.remove(f"{PHYSICS}stebbs.enabled")
 
     # ACT
     named = set(re.findall(rf"``({re.escape(PHYSICS)}[\w.]+)", text))
@@ -139,7 +146,7 @@ def test_text_names_the_choices_of_the_field(model: str, field: str) -> None:
     text = DOC_REQUIRED_WHEN[model][field]
     paths = _positions(model, field)
 
-    for option in sorted(set(re.findall(rf"``{re.escape(PHYSICS)}(\w+)", text))):
+    for option in sorted(set(re.findall(rf"``{re.escape(PHYSICS)}([\w.]+)``", text))):
         # ACT
         needed = frozenset().union(
             *(GRAPH.choices_that_need(path, f"{PHYSICS}{option}") for path in paths)
@@ -194,6 +201,12 @@ def _at_a_surface(path: str) -> tuple[str, frozenset] | None:
     )
 
 
+def _apart_at_a_built_site(model: str, field: str) -> set[str]:
+    """Return the surfaces whose value the text asks for wherever there are buildings."""
+    _, _, built = DOC_REQUIRED_WHEN[model][field].partition(AT_A_BUILT_SITE)
+    return set(re.findall(r"``(\w+)``", built))
+
+
 @pytest.mark.parametrize(("model", "field"), DOCUMENTED)
 def test_one_text_holds_at_each_surface(model: str, field: str) -> None:
     """A value is needed on the same condition at each surface that has it."""
@@ -202,6 +215,7 @@ def test_one_text_holds_at_each_surface(model: str, field: str) -> None:
         model in APART_FOR_BUILDINGS
         or ONLY_FOR_BUILDINGS in DOC_REQUIRED_WHEN[model][field]
     )
+    built = _apart_at_a_built_site(model, field)
 
     # ACT
     conditions = {
@@ -209,11 +223,30 @@ def test_one_text_holds_at_each_surface(model: str, field: str) -> None:
         for surface, condition in filter(
             None, map(_at_a_surface, _positions(model, field))
         )
-        if surface != "bldgs" or not apart
+        if surface not in built and (surface != "bldgs" or not apart)
     }
 
     # ASSERT
     assert len(conditions) <= 1
+
+
+@pytest.mark.parametrize(
+    ("model", "field"),
+    [pair for pair in DOCUMENTED if _apart_at_a_built_site(*pair.values)],
+)
+def test_buildings_alone_ask_for_the_values_the_text_sets_apart(
+    model: str, field: str
+) -> None:
+    """The area of the buildings is enough for them, whatever the options say."""
+    # ARRANGE
+    built = "sites.*.properties.land_cover.bldgs.sfr"
+
+    for surface in _apart_at_a_built_site(model, field):
+        # ACT
+        ways = GRAPH.ways(f"sites.*.properties.land_cover.{surface}.{field}")
+
+        # ASSERT
+        assert any({atom.paths for atom in way} == {(built,)} for way in ways), surface
 
 
 @pytest.mark.parametrize(

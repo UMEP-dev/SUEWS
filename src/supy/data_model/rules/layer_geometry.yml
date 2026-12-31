@@ -1,0 +1,355 @@
+# Rules on what fills the vertical layers, and on the buildings and trees within them.
+- name: layers_start_at_ground
+  condition: vertical_layers.distance_from_ground <= 0
+  message: >-
+    The lowest layer starts {vertical_layers.distance_from_ground} m away from the
+    ground. The first entry of vertical_layers.height has to be 0.
+  gives: cannot run
+  source: >-
+    No paper. SPARTACUS takes the thickness of a layer from the heights below and
+    above it (canopy_props%dz in suews_phys_spartacus.f95, gh#3081)
+  passes:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+  fails:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    vertical_layers.height: [1, 13.1, 24, 35]
+
+- name: building_fraction_not_negative
+  condition: vertical_layers.building_frac[i] >= 0
+  when: net_radiation is spartacus
+  message: >-
+    Buildings cannot take up {vertical_layers.building_frac[i]} of layer {i}, counted
+    from 0 at the ground. Correct vertical_layers.building_frac: each entry lies from
+    0 to 1.
+  gives: cannot run
+  source: >-
+    No paper. SPARTACUS stops for a fraction outside 0 to 1. As in the present check,
+    this holds also at a site without buildings
+  passes:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+  fails:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    vertical_layers.building_frac: [0.38, 0.27, -999]
+
+- name: building_fraction_at_most_one
+  condition: vertical_layers.building_frac[i] <= 1
+  when: net_radiation is spartacus
+  message: >-
+    Buildings cannot take up {vertical_layers.building_frac[i]} of layer {i}, counted
+    from 0 at the ground. Correct vertical_layers.building_frac: each entry lies from
+    0 to 1.
+  gives: cannot run
+  source: >-
+    No paper. SPARTACUS stops for a fraction outside 0 to 1. As in the present check,
+    this holds also at a site without buildings
+  passes:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+  fails:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    vertical_layers.building_frac: [1.2, 0.27, 0]
+
+- name: building_fraction_falls_with_height
+  condition: vertical_layers.building_frac[i + 1] <= vertical_layers.building_frac[i]
+  when: >-
+    net_radiation is spartacus and vertical_layers.building_frac[i] >= 0 and
+    vertical_layers.building_frac[i + 1] <= 1
+  message: >-
+    Buildings take up more of the layer above layer {i}
+    ({vertical_layers.building_frac[i + 1]}) than of layer {i} itself
+    ({vertical_layers.building_frac[i]}), counted from 0 at the ground. The fraction
+    of a layer counts all buildings that reach into it, so it can only fall with
+    height. Correct vertical_layers.building_frac.
+  gives: cannot run
+  source: >-
+    No paper. SPARTACUS stops where the fraction rises. As in the present check, this
+    holds also at a site without buildings
+  passes:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    land_cover.bldgs.bldgh: 24
+    vertical_layers.building_frac: [0.38, 0.38, 0]
+  fails:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    vertical_layers.building_frac: [0.38, 0.2, 0.3]
+
+- name: vegetation_fraction_not_negative
+  condition: vertical_layers.veg_frac[i] >= 0
+  message: >-
+    Vegetation cannot take up {vertical_layers.veg_frac[i]} of layer {i}, counted from
+    0 at the ground. Correct vertical_layers.veg_frac; a layer without vegetation gets
+    0.
+  gives: cannot run
+  source: >-
+    No paper. A part of an area is not below 0 (gh#3081)
+  passes:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+  fails:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    vertical_layers.veg_frac: [0.01, -0.02, 0]
+
+- name: vegetation_starts_at_ground
+  condition: vertical_layers.lowest_vegetation > 0.000001
+  message: >-
+    A higher layer has vegetation, but the lowest has
+    {vertical_layers.lowest_vegetation}. Trees stand on the ground: give the first
+    entry of vertical_layers.veg_frac the part of the ground that they cover.
+  gives: cannot run
+  source: >-
+    No paper. What grows into a higher layer goes through the lowest one, with its
+    stems at least. As in the present check, 0.000001 or less counts as none
+  passes:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    land_cover.dectr.height_deciduous_tree: 24
+    vertical_layers.veg_frac: [0.02, 0.02, 0]
+    vertical_layers.veg_scale: [10, 10, 0]
+  fails:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    land_cover.dectr.height_deciduous_tree: 24
+    vertical_layers.veg_frac: [0, 0.02, 0]
+    vertical_layers.veg_scale: [10, 10, 0]
+
+- name: building_scale_above_zero
+  condition: vertical_layers.smallest_building_scale > 0
+  message: >-
+    A layer with buildings has the building_scale
+    {vertical_layers.smallest_building_scale} m. Correct
+    vertical_layers.building_scale: it has to be above 0 in each layer where
+    building_frac is above 0.
+  gives: cannot run
+  source: >-
+    No paper. SPARTACUS divides the fraction of the layer by it to get the length of
+    the walls (gh#3148)
+  passes:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    land_cover.bldgs.bldgh: 24
+    vertical_layers.building_frac: [0.38, 0.38, 0]
+    vertical_layers.building_scale: [45, 45, 0]
+  fails:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    vertical_layers.building_scale: [45, 0, 45]
+
+- name: vegetation_scale_above_zero
+  condition: vertical_layers.smallest_veg_scale > 0
+  message: >-
+    A layer with vegetation has the veg_scale {vertical_layers.smallest_veg_scale} m.
+    Correct vertical_layers.veg_scale: it has to be above 0 in each layer where
+    veg_frac is above 0.
+  gives: cannot run
+  source: >-
+    No paper. SPARTACUS divides the fraction of the layer by it to get the length of
+    the edges of the crowns (gh#3148)
+  passes:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    land_cover.dectr.height_deciduous_tree: 24
+    vertical_layers.veg_frac: [0.02, 0.02, 0]
+    vertical_layers.veg_scale: [10, 10, 0]
+  fails:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    land_cover.dectr.height_deciduous_tree: 24
+    vertical_layers.veg_frac: [0.02, 0.02, 0]
+    vertical_layers.veg_scale: [10, 0, 0]
+
+- name: mean_building_within_layers
+  condition: land_cover.bldgs.bldgh <= vertical_layers.top
+  message: >-
+    The mean building height, bldgh, is {land_cover.bldgs.bldgh} m, but the layers end
+    at {vertical_layers.top} m. Correct the height, or let vertical_layers.height
+    reach at least as far.
+  gives: cannot run
+  source: >-
+    No paper. SPARTACUS works out the radiation only within its layers. As in the
+    present check, a height counts also where these trees or buildings cover no ground
+  passes:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    vertical_layers.height: [0, 13.1, 18, 22]
+  fails:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    vertical_layers.height: [0, 13.1, 18, 22]
+    land_cover.bldgs.bldgh: 22.5
+
+- name: archetype_building_within_layers
+  condition: building_archetype.archetype_height <= vertical_layers.top
+  message: >-
+    The height of the building that STEBBS describes, archetype_height, is
+    {building_archetype.archetype_height} m, but the layers end at
+    {vertical_layers.top} m. Correct the height, or let vertical_layers.height reach
+    at least as far.
+  gives: cannot run
+  source: >-
+    No paper. SPARTACUS works out the radiation only within its layers
+  passes:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    vertical_layers.height: [0, 13.1, 18, 22]
+    stebbs.enabled: true
+    building_archetype.archetype_height: 22
+  fails:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    vertical_layers.height: [0, 13.1, 18, 22]
+    stebbs.enabled: true
+    building_archetype.archetype_height: 22.5
+
+- name: tallest_tree_within_layers
+  condition: land_cover.tallest_tree <= vertical_layers.top
+  message: >-
+    The height of the tallest tree is {land_cover.tallest_tree} m, but the layers end
+    at {vertical_layers.top} m. Correct the height, or let vertical_layers.height
+    reach at least as far.
+  gives: cannot run
+  source: >-
+    No paper. SPARTACUS works out the radiation only within its layers. As in the
+    present check, a height counts also where these trees or buildings cover no ground
+  passes:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    land_cover.dectr.height_deciduous_tree: 35
+    vertical_layers.veg_frac: [0.02, 0.02, 0.02]
+    vertical_layers.veg_scale: [10, 10, 10]
+  fails:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    land_cover.dectr.height_deciduous_tree: 35.5
+
+- name: vegetation_ends_with_trees
+  condition: vertical_layers.veg_frac_above_trees <= 0.000001
+  message: >-
+    A layer that starts at or above the top of the tallest tree has the veg_frac
+    {vertical_layers.veg_frac_above_trees}. Set veg_frac to 0 in the layers above the
+    trees, or correct height_evergreen_tree, height_deciduous_tree or
+    vertical_layers.height.
+  gives: cannot run
+  source: >-
+    No paper. In SPARTACUS the vegetation ends with the layer that holds the top of
+    the tallest tree
+  passes:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    land_cover.dectr.height_deciduous_tree: 24
+    vertical_layers.veg_frac: [0.02, 0.02, 0]
+    vertical_layers.veg_scale: [10, 10, 0]
+  fails:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    land_cover.dectr.height_deciduous_tree: 24
+    vertical_layers.veg_frac: [0.02, 0.02, 0.01]
+    vertical_layers.veg_scale: [10, 10, 10]
+
+- name: vegetation_scale_ends_with_trees
+  condition: vertical_layers.veg_scale_above_trees <= 0.000001
+  message: >-
+    A layer that starts at or above the top of the tallest tree has a veg_scale other
+    than 0. Set veg_scale to 0 in the layers above the trees, or correct
+    height_evergreen_tree, height_deciduous_tree or vertical_layers.height.
+  gives: cannot run
+  source: >-
+    No paper. In SPARTACUS the vegetation ends with the layer that holds the top of
+    the tallest tree
+  passes:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    land_cover.dectr.height_deciduous_tree: 24
+    vertical_layers.veg_frac: [0.02, 0.02, 0]
+    vertical_layers.veg_scale: [10, 10, 0]
+  fails:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    land_cover.dectr.height_deciduous_tree: 24
+    vertical_layers.veg_frac: [0.02, 0.02, 0]
+    vertical_layers.veg_scale: [10, 10, 10]
+
+- name: mean_building_as_in_layers
+  condition: land_cover.bldgs.bldgh == vertical_layers.mean_building_height
+  when: land_cover.bldgs.sfr > 0 and land_cover.bldgs.bldgh > 0
+  message: >-
+    The mean building height is {land_cover.bldgs.bldgh} m (bldgh), but
+    vertical_layers.height and building_frac give
+    {vertical_layers.mean_building_height} m. Both are about the same buildings. Check
+    which is right.
+  gives: doubt
+  source: >-
+    No paper. Different parts of the model work with different ones of the two
+    (gh#2931). The mean over the layers is the sum of building_frac times thickness,
+    divided by the building_frac of the lowest layer
+  passes:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+  fails:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    land_cover.bldgs.bldgh: 20
+
+- name: evergreen_trees_below_vegetation_top
+  condition: land_cover.evetr.height_evergreen_tree <= vertical_layers.vegetation_top
+  when: >-
+    land_cover.evetr.sfr > 0 and land_cover.evetr.height_evergreen_tree > 0 and
+    land_cover.evetr.height_evergreen_tree <= vertical_layers.highest
+  message: >-
+    The evergreen trees are {land_cover.evetr.height_evergreen_tree} m high, but the
+    highest layer with vegetation ends at {vertical_layers.vegetation_top} m. Check
+    height_evergreen_tree, and vertical_layers.veg_frac and height.
+  gives: doubt
+  source: >-
+    No paper. SPARTACUS places vegetation only in layers with veg_frac above 0
+    (gh#2931). The two may differ by 0.000001 m
+  passes:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    land_cover.dectr.height_deciduous_tree: 24
+    vertical_layers.veg_frac: [0.02, 0.02, 0]
+    vertical_layers.veg_scale: [10, 10, 0]
+    land_cover.paved.sfr: 0.33
+    land_cover.evetr.sfr: 0.1
+    land_cover.evetr.height_evergreen_tree: 24
+  fails:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    land_cover.dectr.height_deciduous_tree: 24
+    vertical_layers.veg_frac: [0.02, 0.02, 0]
+    vertical_layers.veg_scale: [10, 10, 0]
+    land_cover.paved.sfr: 0.33
+    land_cover.evetr.sfr: 0.1
+    land_cover.evetr.height_evergreen_tree: 25
+
+- name: deciduous_trees_below_vegetation_top
+  condition: land_cover.dectr.height_deciduous_tree <= vertical_layers.vegetation_top
+  when: >-
+    land_cover.dectr.sfr > 0 and land_cover.dectr.height_deciduous_tree > 0 and
+    land_cover.dectr.height_deciduous_tree <= vertical_layers.highest
+  message: >-
+    The deciduous trees are {land_cover.dectr.height_deciduous_tree} m high, but the
+    highest layer with vegetation ends at {vertical_layers.vegetation_top} m. Check
+    height_deciduous_tree, and vertical_layers.veg_frac and height.
+  gives: doubt
+  source: >-
+    No paper. SPARTACUS places vegetation only in layers with veg_frac above 0
+    (gh#2931). The two may differ by 0.000001 m
+  passes:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    land_cover.dectr.height_deciduous_tree: 24
+    vertical_layers.veg_frac: [0.02, 0.02, 0]
+    vertical_layers.veg_scale: [10, 10, 0]
+  fails:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    land_cover.dectr.height_deciduous_tree: 25
+    vertical_layers.veg_frac: [0.02, 0.02, 0]
+    vertical_layers.veg_scale: [10, 10, 0]

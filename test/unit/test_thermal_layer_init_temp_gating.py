@@ -37,6 +37,7 @@ from supy.data_model.core.state import (
     InitialStatePaved,
     InitialStateVeg,
     InitialStateWater,
+    RoofInitialState,
     SurfaceInitialState,
 )
 from supy.data_model.core.physics_written import respell_options
@@ -334,8 +335,9 @@ def test_live_edit_rejected_by_engine_handoff(anchors):
 def test_conductance_ref_defaults_to_none_and_land_cover_tsfc_is_non_optional():
     """Conductance.ref defaults to None and land-cover InitialState*.tsfc rejects null."""
     assert Conductance().ref is None
-    assert SurfaceInitialState(tsfc=None).tsfc is None
+    assert RoofInitialState(tsfc=None).tsfc is None
     for state_cls in (
+        SurfaceInitialState,
         InitialStatePaved,
         InitialStateBldgs,
         InitialStateVeg,

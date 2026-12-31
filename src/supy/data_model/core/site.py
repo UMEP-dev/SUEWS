@@ -116,20 +116,30 @@ from .read_when import (
     read_when,
     surface_present,
 )
+from .land_surface_uses import land_surface_uses
+from .layer_uses import archetype_uses, building_uses
+from .value_use import Each, ValueUse
 from ..._env import logger_supy
 from ...constants import C2K
 from .surface import (
+    BUILDINGS_PRESENT,
     FRONTAL_AREA_INDEX_MAX,
+    SPARTACUS_ON,
+    TREES_PRESENT,
     _water_distribution_fields,
     SurfaceType,
     SurfaceProperties,
+    roughness_element_uses,
     PavedProperties,
     BldgsProperties,
     BsoilProperties,
     WaterProperties,
     VerticalLayers,
+    irrigation_fraction_field,
+    ohm_threshold_wet_dry_field,
+    snowpack_limit_field,
 )
-from .ohm import OHMCoefficients, OHM_Coefficient_season_wetness
+from .ohm import OHMCoefficients, SnowOHMCoefficients
 from .human_activity import (
     AnthropogenicEmissions,
     IrrigationParams,
@@ -593,18 +603,6 @@ class LAIParams(DataModelBase):
             "required_when": read_when(is_in(LAI_METHOD, "modelled")),
         },
     )
-    gdd_full: Optional[FlexibleRefValue(float)] = Field(
-        default=None,
-        description=(
-            "Legacy compatibility field retained prior to removal; ignored by the "
-            "fixed-season daily-increment LAI phenology formulation (see gdd_base)."
-        ),
-        json_schema_extra={
-            "unit": "K d",
-            "display_name": "Growing Degree Days for Full LAI",
-            "read_when": never(),
-        },
-    )
     base_temperature_senescence: Optional[FlexibleRefValue(float)] = Field(
         default=None,
         description="Base temperature for initiating senescence degree days (SDD) for leaf off",
@@ -614,20 +612,8 @@ class LAIParams(DataModelBase):
             "required_when": read_when(is_in(LAI_METHOD, "modelled")),
         },
     )
-    sdd_full: Optional[FlexibleRefValue(float)] = Field(
+    lai_min: Optional[FlexibleRefValue(float)] = Field(
         default=None,
-        description=(
-            "Legacy compatibility field retained prior to removal; ignored by the "
-            "fixed-season daily-increment LAI phenology formulation (see sdd_base)."
-        ),
-        json_schema_extra={
-            "unit": "K d",
-            "display_name": "Senescence Degree Days for Leaf Off",
-            "read_when": never(),
-        },
-    )
-    lai_min: FlexibleRefValue(float) = Field(
-        default=0.1,
         ge=LAI_PHYSICAL_MIN,
         le=LAI_PHYSICAL_MAX,
         description=(
@@ -654,42 +640,33 @@ class LAIParams(DataModelBase):
         default_factory=LAIPowerCoefficients,
         description="LAI calculation power parameters for growth and senescence",
     )
-    lai_type: FlexibleRefValue(int) = Field(
-        default=0,
-        description=(
-            "Legacy compatibility field retained prior to removal; ignored by the "
-            "fixed-season daily-increment LAI phenology formulation."
-        ),
-        json_schema_extra={
-            "unit": None,
-            "display_name": "LAI Calculation Method",
-        },
-    )
-    gdd_base: FlexibleRefValue(float) = Field(
-        default=0.0,
+    gdd_base: Optional[FlexibleRefValue(float)] = Field(
+        default=None,
         ge=0.0,
         description=(
             "Growing degree days (GDD) that must accumulate in the growth half "
-            "of the year before leaf growth starts. The default of 0 means no "
+            "of the year before leaf growth starts. A value of 0 means no "
             "threshold: growth may start on the first day with positive GDD."
         ),
         json_schema_extra={
             "unit": "K d",
             "display_name": "Growing Degree Days to Start Leaf Growth",
+            "read_when": read_when(is_in(LAI_METHOD, "modelled")),
         },
     )
-    sdd_base: FlexibleRefValue(float) = Field(
-        default=0.0,
+    sdd_base: Optional[FlexibleRefValue(float)] = Field(
+        default=None,
         le=0.0,
         description=(
             "Senescence degree days (SDD, negative by convention) that must "
             "accumulate in the senescence half of the year before leaf off "
-            "starts. The default of 0 means no threshold: leaf off may start on "
+            "starts. A value of 0 means no threshold: leaf off may start on "
             "the first day with negative SDD."
         ),
         json_schema_extra={
             "unit": "K d",
             "display_name": "Senescence Degree Days to Start Leaf Off",
+            "read_when": read_when(is_in(LAI_METHOD, "modelled")),
         },
     )
 
@@ -734,41 +711,24 @@ class LAIParams(DataModelBase):
         veg_idx = surf_idx - 2
         lai_field_names = (
             "base_temperature",
-            "gdd_full",
             "base_temperature_senescence",
-            "sdd_full",
             "lai_min",
             "lai_max",
-            "lai_type",
             "gdd_base",
             "sdd_base",
         )
-        nan_if_none = {
-            "base_temperature",
-            "gdd_full",
-            "base_temperature_senescence",
-            "sdd_full",
-        }
-        defaults = {
-            "base_temperature": float("nan"),
-            "gdd_full": float("nan"),
-            "base_temperature_senescence": float("nan"),
-            "sdd_full": float("nan"),
-            # An omitted lai_max is written as missing, never as a
-            # stand-in value: the engine bridge requires a real one for
-            # all three vegetated surfaces (gh#2575).
-            "lai_max": float("nan"),
-            "lai_type": 0,
-        }
+        # A value that is left out, or null, is written as missing, never as a
+        # stand-in (gh#2575).
         cols = {("gridiv", "0"): grid_id}
+        # The kernel's table still has these columns; no calculation reads them
+        # and they are not read back (gh#3556).
+        for column, value in (("laitype", 0), ("gddfull", 0.0), ("sddfull", 0.0)):
+            cols[column, f"({veg_idx},)"] = value
         for field_name in lai_field_names:
             value = getattr(self, field_name)
-            if value is not None:
-                val = value.value if isinstance(value, RefValue) else value
-                if val is None and field_name in nan_if_none:
-                    val = float("nan")
-            else:
-                val = defaults.get(field_name, 0.0)
+            val = value.value if isinstance(value, RefValue) else value
+            if val is None:
+                val = float("nan")
             col_name = col_by_field.get(field_name, field_name)
             cols[(col_name, f"({veg_idx},)")] = val
         if self.lai_power:
@@ -823,37 +783,20 @@ class LAIParams(DataModelBase):
             field_name: get_df_value(col_by_field.get(field_name, field_name), (veg_idx,))
             for field_name in (
                 "base_temperature",
-                "gdd_full",
                 "base_temperature_senescence",
-                "sdd_full",
                 "lai_min",
                 "lai_max",
             )
         }
-        lai_params["lai_type"] = int(
-            get_df_value(col_by_field.get("lai_type", "lai_type"), (veg_idx,))
-        )
         # Degree-day onset thresholds: older df_state tables predate these
-        # columns, so fall back to the field defaults when they are absent.
+        # columns, from a model without a threshold, which is what 0 says.
         for key in ("gdd_base", "sdd_base"):
-            if (key, str((veg_idx,))) in df.columns:
-                lai_params[key] = get_df_value(key, (veg_idx,))
+            given = (key, str((veg_idx,))) in df.columns
+            lai_params[key] = get_df_value(key, (veg_idx,)) if given else 0.0
 
-        # Convert scalar parameters to RefValue, preserving NaN as None for
-        # optional phenology fields and for an omitted lai_max (gh#2575).
-        optional_lai_fields = {
-            "base_temperature",
-            "gdd_full",
-            "base_temperature_senescence",
-            "sdd_full",
-            "lai_max",
-        }
+        # Convert scalar parameters to RefValue; NaN is one that is missing.
         lai_params = {
-            key: (
-                None
-                if key in optional_lai_fields and pd.isna(value)
-                else RefValue(value)
-            )
+            key: None if pd.isna(value) else RefValue(value)
             for key, value in lai_params.items()
         }
 
@@ -907,13 +850,13 @@ def _bioco2_read_when(*alternatives: str) -> dict:
 _ENHANCED_BIOCO2 = ("alpha_enh_bioco2", "beta_enh_bioco2")
 
 
-def _enhanced_bioco2_fallback(*absent_before: str, surface: str) -> dict:
-    """Per-child entries for the enhanced pair on a non-evergreen surface."""
+def _enhanced_bioco2_read(*absent_before: str, surface: str) -> dict[str, dict]:
+    """Read conditions of the enhanced pair on a non-evergreen surface, by field."""
     condition = read_when([
         *(is_in(land_cover_sfr(s), 0.0) for s in absent_before),
         gt(land_cover_sfr(surface), 0.0),
     ])
-    return {"read_when_fields": dict.fromkeys(_ENHANCED_BIOCO2, condition)}
+    return dict.fromkeys(_ENHANCED_BIOCO2, condition)
 
 
 def _bioco2_extra(unit: str, display_name: str, *alternatives: str) -> dict:
@@ -941,20 +884,30 @@ def _irrigation_coefficient_extra(display_name: str) -> dict:
     }
 
 
+def _ref_or_none(cell: Any) -> Optional[RefValue]:
+    """Return the value of a state table cell, None where it is missing."""
+    return None if pd.isna(cell) else RefValue(cell)
+
+
 class VegetatedSurfaceProperties(SurfaceProperties):
-    alb_min: FlexibleRefValue(float) = Field(
+    ohm_threshold_wet_dry: Optional[FlexibleRefValue(float)] = (
+        ohm_threshold_wet_dry_field()
+    )
+    snowpack_limit: Optional[FlexibleRefValue(float)] = snowpack_limit_field()
+    irrigation_fraction: Optional[FlexibleRefValue(float)] = irrigation_fraction_field()
+    alb_min: Optional[FlexibleRefValue(float)] = Field(
         ge=0,
         le=1,
         description="Minimum albedo (trees: leaf-off; grass: full-leaf)",
         json_schema_extra={"unit": "1", "display_name": "Minimum Albedo"},
-        default=0.2,
+        default=None,
     )
-    alb_max: FlexibleRefValue(float) = Field(
+    alb_max: Optional[FlexibleRefValue(float)] = Field(
         ge=0,
         le=1,
         description="Maximum albedo (trees: leaf-on; grass: sparse or senesced)",
         json_schema_extra={"unit": "1", "display_name": "Maximum Albedo"},
-        default=0.3,
+        default=None,
     )
     beta_bio_co2: Optional[FlexibleRefValue(float)] = Field(
         default=None,
@@ -1005,8 +958,8 @@ class VegetatedSurfaceProperties(SurfaceProperties):
             "1", "Biogenic CO2 Theta Parameter", "bellucco"
         ),
     )
-    max_conductance: FlexibleRefValue(float) = Field(
-        default=0.5,
+    max_conductance: Optional[FlexibleRefValue(float)] = Field(
+        default=None,
         description="Maximum surface conductance",
         json_schema_extra={"unit": "mm s-1", "display_name": "Maximum Conductance"},
     )
@@ -1033,17 +986,26 @@ class VegetatedSurfaceProperties(SurfaceProperties):
 
     ref: Optional[Reference] = None
 
+    def _albedo_limit_cells(self, name: str) -> dict[tuple[str, str], object]:
+        """Return the state table cells of the albedo limits, NaN where missing."""
+        cells: dict[tuple[str, str], object] = {}
+        for column, limit in (("albmin", self.alb_min), ("albmax", self.alb_max)):
+            value = limit.value if isinstance(limit, RefValue) else limit
+            cells[f"{column}_{name}", "0"] = float("nan") if value is None else value
+        return cells
+
     def _to_df_state_items(self, grid_id: int) -> list[tuple[tuple[str, str], object]]:
 
         items = super()._to_df_state_items(grid_id)
         surf_idx = self.get_surface_index()
         col_by_field = bridge_columns("VegetatedSurfaceProperties")
-        optional_bioco2_attrs = {
+        optional_attrs = {
             "beta_bio_co2",
             "alpha_bio_co2",
             "resp_a",
             "resp_b",
             "theta_bio_co2",
+            "max_conductance",
         }
         veg_fields = (
             "beta_bio_co2",
@@ -1063,10 +1025,10 @@ class VegetatedSurfaceProperties(SurfaceProperties):
             field_val = getattr(self, attr)
             if field_val is not None:
                 val = field_val.value if isinstance(field_val, RefValue) else field_val
-                if val is None and attr in optional_bioco2_attrs:
+                if val is None and attr in optional_attrs:
                     val = float("nan")
             else:
-                val = float("nan") if attr in optional_bioco2_attrs else 0.0
+                val = float("nan") if attr in optional_attrs else 0.0
             items.append(((col_name, f"({surf_idx - 2},)"), val))
         items.extend(self.lai._to_df_state_cols(grid_id, surf_idx).items())
         items.sort(key=lambda kv: kv[0])
@@ -1088,12 +1050,13 @@ class VegetatedSurfaceProperties(SurfaceProperties):
         """Reconstruct vegetated surface properties from DataFrame state format."""
         instance = super().from_df_state(df, grid_id, surf_idx)
         # add ordinary float properties
-        optional_bioco2_attrs = {
+        optional_attrs = {
             "beta_bio_co2",
             "alpha_bio_co2",
             "resp_a",
             "resp_b",
             "theta_bio_co2",
+            "max_conductance",
         }
 
         col_by_field = bridge_columns("VegetatedSurfaceProperties")
@@ -1116,7 +1079,7 @@ class VegetatedSurfaceProperties(SurfaceProperties):
             setattr(
                 instance,
                 new_attr,
-                None if new_attr in optional_bioco2_attrs and pd.isna(raw) else RefValue(raw),
+                None if new_attr in optional_attrs and pd.isna(raw) else RefValue(raw),
             )
 
         instance.lai = LAIParams.from_df_state(df, grid_id, surf_idx)
@@ -1153,6 +1116,12 @@ class EvetrProperties(VegetatedSurfaceProperties):  # TODO: Move waterdist VWD h
     """
 
     model_config = ConfigDict(title="Evergreen Trees")
+    value_uses: ClassVar[tuple[ValueUse, ...]] = roughness_element_uses(
+        ".height_evergreen_tree",
+        ".fai_evergreen_tree",
+        {"fraction": ".sfr"},
+        by="canopy_kernels:crown_frontal_area",
+    )
     fai_evergreen_tree: Optional[FlexibleRefValue(float)] = Field(
         ge=0,
         le=FRONTAL_AREA_INDEX_MAX,
@@ -1199,12 +1168,7 @@ class EvetrProperties(VegetatedSurfaceProperties):  # TODO: Move waterdist VWD h
             field_val = getattr(self, attr)
             val = field_val.value if isinstance(field_val, RefValue) else field_val
             updates[(col_name, "0")] = float("nan") if val is None else val
-        updates[("albmin_evetr", "0")] = (
-            self.alb_min.value if isinstance(self.alb_min, RefValue) else self.alb_min
-        )
-        updates[("albmax_evetr", "0")] = (
-            self.alb_max.value if isinstance(self.alb_max, RefValue) else self.alb_max
-        )
+        updates.update(self._albedo_limit_cells("evetr"))
         items = [
             kv for kv in super()._to_df_state_items(grid_id) if kv[0] not in updates
         ]
@@ -1238,8 +1202,8 @@ class EvetrProperties(VegetatedSurfaceProperties):  # TODO: Move waterdist VWD h
         instance.fai_evergreen_tree = None if pd.isna(fai_val) else RefValue(fai_val)
         instance.height_evergreen_tree = None if pd.isna(h_val) else RefValue(h_val)
 
-        instance.alb_min = RefValue(df.loc[grid_id, ("albmin_evetr", "0")])
-        instance.alb_max = RefValue(df.loc[grid_id, ("albmax_evetr", "0")])
+        instance.alb_min = _ref_or_none(df.loc[grid_id, ("albmin_evetr", "0")])
+        instance.alb_max = _ref_or_none(df.loc[grid_id, ("albmax_evetr", "0")])
 
         return instance
 
@@ -1253,6 +1217,35 @@ class DectrProperties(VegetatedSurfaceProperties):
     """
 
     model_config = ConfigDict(title="Deciduous Trees")
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (
+        *roughness_element_uses(
+            ".height_deciduous_tree",
+            ".fai_deciduous_tree",
+            {"fraction": ".sfr"},
+            by="canopy_kernels:crown_frontal_area",
+        ),
+        ValueUse(
+            "@porosity.start",
+            {"start": "sites.*.initial_states.dectr.porosity_id@start"},
+            when=read_when(gt(".sfr", 0.0)),
+        ),
+        # What the leaves can make of it in a run, whatever the season.
+        *(
+            ValueUse(
+                f"@porosity.{extreme}",
+                {
+                    "start": "@porosity.start",
+                    "lowest": ".porosity_min_deciduous",
+                    "highest": ".porosity_max_deciduous",
+                    "lai_min": ".lai.lai_min",
+                    "lai_max": ".lai.lai_max",
+                },
+                by=f"canopy_kernels:{extreme}_porosity",
+                at="src/suews/src/suews_phys_dailystate.f95:update_Veg",
+            )
+            for extreme in ("lowest", "highest")
+        ),
+    )
     fai_deciduous_tree: Optional[FlexibleRefValue(float)] = Field(
         ge=0,
         le=FRONTAL_AREA_INDEX_MAX,
@@ -1272,33 +1265,33 @@ class DectrProperties(VegetatedSurfaceProperties):
         description="Deciduous tree height",
         json_schema_extra={"unit": "m", "display_name": "Deciduous Tree Height"},
     )
-    porosity_min_deciduous: FlexibleRefValue(float) = Field(
+    porosity_min_deciduous: Optional[FlexibleRefValue(float)] = Field(
         ge=0.1,
         le=0.9,
-        default=0.2,
+        default=None,
         description="Minimum porosity",
         json_schema_extra={
             "unit": "1",
             "display_name": "Deciduous Minimum Porosity",
         },
     )  # porosity_min_deciduous cannot be less than 0.1 and greater than 0.9
-    porosity_max_deciduous: FlexibleRefValue(float) = Field(
+    porosity_max_deciduous: Optional[FlexibleRefValue(float)] = Field(
         ge=0.1,
         le=0.9,
-        default=0.6,
+        default=None,
         description="Maximum porosity",
         json_schema_extra={
             "unit": "1",
             "display_name": "Deciduous Maximum Porosity",
         },
     )  # porosity_max_deciduous cannot be less than 0.1 and greater than 0.9
-    capacity_max_deciduous: FlexibleRefValue(float) = Field(
-        default=100.0,
+    capacity_max_deciduous: Optional[FlexibleRefValue(float)] = Field(
+        default=None,
         description="Maximum water capacity",
         json_schema_extra={"unit": "kg m-2", "display_name": "Deciduous Maximum Capacity"},
     )
-    capacity_min_deciduous: FlexibleRefValue(float) = Field(
-        default=10.0,
+    capacity_min_deciduous: Optional[FlexibleRefValue(float)] = Field(
+        default=None,
         description="Minimum water capacity",
         json_schema_extra={"unit": "kg m-2", "display_name": "Deciduous Minimum Capacity"},
     )
@@ -1335,15 +1328,8 @@ class DectrProperties(VegetatedSurfaceProperties):
             col_name = col_by_field.get(attr, attr)
             field_val = getattr(self, attr)
             val = field_val.value if isinstance(field_val, RefValue) else field_val
-            if val is None and attr in ("fai_deciduous_tree", "height_deciduous_tree"):
-                val = float("nan")
-            updates[(col_name, "0")] = val
-        updates[("albmin_dectr", "0")] = (
-            self.alb_min.value if isinstance(self.alb_min, RefValue) else self.alb_min
-        )
-        updates[("albmax_dectr", "0")] = (
-            self.alb_max.value if isinstance(self.alb_max, RefValue) else self.alb_max
-        )
+            updates[(col_name, "0")] = float("nan") if val is None else val
+        updates.update(self._albedo_limit_cells("dectr"))
         items = [
             kv for kv in super()._to_df_state_items(grid_id) if kv[0] not in updates
         ]
@@ -1383,10 +1369,10 @@ class DectrProperties(VegetatedSurfaceProperties):
             "capacity_min_deciduous",
         ):
             col_name = col_by_field.get(attr, attr)
-            setattr(instance, attr, RefValue(df.loc[grid_id, (col_name, "0")]))
+            setattr(instance, attr, _ref_or_none(df.loc[grid_id, (col_name, "0")]))
 
-        instance.alb_min = RefValue(df.loc[grid_id, ("albmin_dectr", "0")])
-        instance.alb_max = RefValue(df.loc[grid_id, ("albmax_dectr", "0")])
+        instance.alb_min = _ref_or_none(df.loc[grid_id, ("albmin_dectr", "0")])
+        instance.alb_max = _ref_or_none(df.loc[grid_id, ("albmax_dectr", "0")])
 
         return instance
 
@@ -1416,18 +1402,7 @@ class GrassProperties(VegetatedSurfaceProperties):
     )
 
     def _to_df_state_items(self, grid_id: int) -> list[tuple[tuple[str, str], object]]:
-        updates: dict[tuple[str, str], object] = {
-            ("albmin_grass", "0"): (
-                self.alb_min.value
-                if isinstance(self.alb_min, RefValue)
-                else self.alb_min
-            ),
-            ("albmax_grass", "0"): (
-                self.alb_max.value
-                if isinstance(self.alb_max, RefValue)
-                else self.alb_max
-            ),
-        }
+        updates: dict[tuple[str, str], object] = self._albedo_limit_cells("grass")
         items = [
             kv for kv in super()._to_df_state_items(grid_id) if kv[0] not in updates
         ]
@@ -1452,22 +1427,16 @@ class GrassProperties(VegetatedSurfaceProperties):
         surf_idx = 4
         instance = super().from_df_state(df, grid_id, surf_idx)
 
-        instance.alb_min = RefValue(df.loc[grid_id, ("albmin_grass", "0")])
-        instance.alb_max = RefValue(df.loc[grid_id, ("albmax_grass", "0")])
+        instance.alb_min = _ref_or_none(df.loc[grid_id, ("albmin_grass", "0")])
+        instance.alb_max = _ref_or_none(df.loc[grid_id, ("albmax_grass", "0")])
 
         return instance
 
 
-def _default_snow_ohm_coef() -> "OHM_Coefficient_season_wetness":
+def _default_snow_ohm_coef() -> SnowOHMCoefficients:
     """Canonical snow OHM coefficients (the row shipped in every sample
-    SUEWS_OHMCoefficients.txt), applied to all four season/wetness states."""
-    snow_row = {"a1": 0.25, "a2": 0.6, "a3": -30.0}
-    return OHM_Coefficient_season_wetness(
-        summer_dry=OHMCoefficients(**snow_row),
-        summer_wet=OHMCoefficients(**snow_row),
-        winter_dry=OHMCoefficients(**snow_row),
-        winter_wet=OHMCoefficients(**snow_row),
-    )
+    SUEWS_OHMCoefficients.txt)."""
+    return SnowOHMCoefficients(winter_wet=OHMCoefficients(a1=0.25, a2=0.6, a3=-30.0))
 
 
 class SnowParams(DataModelBase):
@@ -1493,9 +1462,14 @@ class SnowParams(DataModelBase):
         "temperature_rain_snow_threshold",
         "snow_density_min",
         "snow_density_max",
-        "ohm_threshold_summer_winter",
-        "ohm_threshold_wet_dry",
     )
+
+    #: What the state table holds in snow's row of the two OHM thresholds. Snow
+    #: keeps to one season, so nothing reads them, here or in the kernel (gh#3556).
+    _DF_STATE_UNUSED_OHM_THRESHOLDS: ClassVar[dict[str, float]] = {
+        "ohm_threshold_summer_winter": 10.0,
+        "ohm_threshold_wet_dry": 0.9,
+    }
 
     _snow_validation_active: bool = PrivateAttr(default=True)
     _snow_profile_validation_active: bool = PrivateAttr(default=True)
@@ -1700,32 +1674,13 @@ class SnowParams(DataModelBase):
             "display_name": "Radiation Melt Factor",
         },
     )
-    ohm_threshold_summer_winter: Optional[FlexibleRefValue(float)] = Field(
-        default=10.0,
-        description="Summer/winter threshold based on temperature for the snow surface's OHM calculation",
-        json_schema_extra={
-            "unit": "degC",
-            "display_name": "OHM Summer/Winter Threshold (Snow)",
-            "required_when": never(),  # snow keeps to one season
-        },
-    )
-    ohm_threshold_wet_dry: Optional[FlexibleRefValue(float)] = Field(
-        default=0.9,
-        description="Soil moisture threshold determining whether wet/dry OHM coefficients are applied to the snow surface",
-        json_schema_extra={
-            "unit": "1",
-            "display_name": "OHM Wet/Dry Threshold (Snow)",
-            "required_when": never(),  # snow keeps to one season
-        },
-    )
-    ohm_coef: Optional[OHM_Coefficient_season_wetness] = Field(
+    ohm_coef: Optional[SnowOHMCoefficients] = Field(
         default_factory=_default_snow_ohm_coef,
         description="OHM coefficients for the snow surface (df_state surface index 7)",
         json_schema_extra={
             "display_name": "OHM Coefficients (Snow)",
             # Snow stores heat by the coefficients of one season, where QS calls OHM.
             "required_when_fields": {
-                **dict.fromkeys(("summer_dry", "summer_wet", "winter_dry"), never()),
                 "winter_wet": read_when(
                     is_in(STORAGE_HEAT, "ohm", "dyohm", "stebbs", "dyohm_building")
                 ),
@@ -1938,14 +1893,8 @@ class SnowParams(DataModelBase):
             cols[(param_name, "0")] = val
 
         surf_cols = bridge_columns("SurfaceProperties")
-        for field_name in (
-            "ohm_threshold_summer_winter",
-            "ohm_threshold_wet_dry",
-        ):
-            col = surf_cols.get(field_name, field_name)
-            value = getattr(self, field_name)
-            val = value.value if isinstance(value, RefValue) else value
-            cols[(col, "(7,)")] = float("nan") if val is None else val
+        for field_name, unused in self._DF_STATE_UNUSED_OHM_THRESHOLDS.items():
+            cols[surf_cols[field_name], "(7,)"] = unused
 
         ohm_coef = (
             self.ohm_coef if self.ohm_coef is not None else _default_snow_ohm_coef()
@@ -2053,19 +2002,10 @@ class SnowParams(DataModelBase):
 
         # Snow's OHM parameters live at surface index 7 (df_state convention).
         ohm_params = {}
-        if ("ohm_coef", "(7, 0, 0)") in df.columns:
-            ohm_params["ohm_coef"] = OHM_Coefficient_season_wetness.from_df_state(
+        if ("ohm_coef", "(7, 2, 0)") in df.columns:
+            ohm_params["ohm_coef"] = SnowOHMCoefficients.from_df_state(
                 df, grid_id, 7
             )
-        surf_cols = bridge_columns("SurfaceProperties")
-        for field_name in (
-            "ohm_threshold_summer_winter",
-            "ohm_threshold_wet_dry",
-        ):
-            col = surf_cols.get(field_name, field_name)
-            if (col, "(7,)") in df.columns:
-                value = df.loc[grid_id, (col, "(7,)")]
-                ohm_params[field_name] = None if pd.isna(value) else RefValue(value)
 
         # Construct and return the SnowParams instance
         return cls(snow_profile_24hr=snow_profile_24hr, **ohm_params, **scalar_params)
@@ -2079,6 +2019,22 @@ _BUILDING_SOIL_READ = (
 )
 
 
+def _emissivity_read(*, buildings_too: bool = False) -> dict[str, Any]:
+    """Where the model reads the emissivity of a surface.
+
+    NARP and SPARTACUS read it, and so does the snow scheme, which calls NARP
+    under observed net radiation too. With *buildings_too* also BEERS, which
+    runs at every site with buildings.
+    """
+    conditions = [
+        not_in(NET_RADIATION, "observed"),
+        is_in(SNOW_USE, "enabled"),
+    ]
+    if buildings_too:
+        conditions.append(gt(land_cover_sfr("bldgs"), 0.0))
+    return read_when(*conditions)
+
+
 class LandCover(DataModelBase):
     """Surface properties for the seven SUEWS land cover types.
 
@@ -2088,6 +2044,28 @@ class LandCover(DataModelBase):
     """
 
     model_config = ConfigDict(title="Land Cover")
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (
+        ValueUse(
+            "@area_total",
+            {"fractions": Each(".{each}.sfr", (*NON_WATER_SURFACES, "water"))},
+            by="land_cover_kernels:area_total",
+            at="src/suews_bridge/src/yaml_config.rs:LAND_COVER_SUM_PASS_TOL",
+            unit="1",
+        ),
+        ValueUse(
+            "@canopy_plan_area",
+            {
+                "fractions": Each(".{each}.sfr", ("bldgs", "evetr", "dectr")),
+                # Left out where there are no deciduous trees.
+                "porosity": Each(".dectr@porosity.{each}", ("start",)),
+            },
+            by="canopy_kernels:canopy_plan_area",
+            at="src/suews/src/suews_phys_resist.f95:SUEWS_cal_RoughnessParameters",
+            unit="1",
+        ),
+        *land_surface_uses(),
+        *building_uses(),
+    )
 
     # Inputs a surface class carries but the model never reads for that
     # surface are declared never here, at the surface's position.
@@ -2096,7 +2074,7 @@ class LandCover(DataModelBase):
         description="Properties for paved surfaces like roads and pavements",
         json_schema_extra={
             "read_when_fields": {
-                "ohm_threshold_wet_dry": never(),
+                "emis": _emissivity_read(buildings_too=True),
                 "irrigation_fraction": never(),  # only vegetation is irrigated
             },
         },
@@ -2106,7 +2084,7 @@ class LandCover(DataModelBase):
         description="Properties for building surfaces including roofs and walls",
         json_schema_extra={
             "read_when_fields": {
-                "ohm_threshold_wet_dry": never(),
+                "emis": _emissivity_read(buildings_too=True),
                 "irrigation_fraction": never(),
                 # Under DyOHM with STEBBS (7) STEBBS supplies the building
                 # storage heat, so OHM never reads the building row.
@@ -2134,30 +2112,44 @@ class LandCover(DataModelBase):
     evetr: EvetrProperties = Field(
         default_factory=EvetrProperties,
         description="Properties for evergreen trees and vegetation",
+        json_schema_extra={"read_when_fields": {"emis": _emissivity_read()}},
     )
     dectr: DectrProperties = Field(
         default_factory=DectrProperties,
         description="Properties for deciduous trees and vegetation",
-        json_schema_extra=_enhanced_bioco2_fallback("evetr", surface="dectr"),
+        json_schema_extra={
+            "read_when_fields": {
+                "emis": _emissivity_read(),
+                **_enhanced_bioco2_read("evetr", surface="dectr"),
+            }
+        },
     )
     grass: GrassProperties = Field(
         default_factory=GrassProperties,
         description="Properties for grass surfaces",
-        json_schema_extra=_enhanced_bioco2_fallback("evetr", "dectr", surface="grass"),
+        json_schema_extra={
+            "read_when_fields": {
+                "emis": _emissivity_read(),
+                **_enhanced_bioco2_read("evetr", "dectr", surface="grass"),
+            }
+        },
     )
     bsoil: BsoilProperties = Field(
         default_factory=BsoilProperties,
         description="Properties for bare soil surfaces",
-        json_schema_extra={"read_when_fields": {"irrigation_fraction": never()}},
+        json_schema_extra={
+            "read_when_fields": {
+                "emis": _emissivity_read(),
+                "irrigation_fraction": never(),
+            }
+        },
     )
     water: WaterProperties = Field(
         default_factory=WaterProperties,
         description="Properties for water surfaces like lakes and ponds",
         json_schema_extra={
             "read_when_fields": {
-                "ohm_threshold_wet_dry": never(),
-                "irrigation_fraction": never(),
-                "snowpack_limit": never(),
+                "emis": _emissivity_read(),
                 # There is no soil below water.
                 "soil_depth": never(),
                 "soil_field_capacity": never(),
@@ -2241,6 +2233,11 @@ class LandCover(DataModelBase):
 
 
 _WINDOW_TO_WALL = "sites.*.properties.building_archetype.ratio_window_to_wall"
+_HEATING_POWER = "sites.*.properties.building_archetype.max_power_heating_system_air"
+_WATER_HEATING_POWER = (
+    "sites.*.properties.building_archetype.max_power_heating_system_water"
+)
+_COOLING_POWER = "sites.*.properties.stebbs.max_power_cooling_system_air"
 
 
 def _has_windows() -> dict:
@@ -2260,8 +2257,24 @@ def _has_walls(*, or_parameterised: bool = False) -> dict:
 
 
 def _parameterised_capacitance() -> dict:
-    """An outer layer value is needed to work out the split of the heat capacity."""
-    return read_when(is_in(STEBBS_CAPACITANCE, "parameterise"))
+    """An outer layer value is read only to work out the split of the heat capacity."""
+    return read_when([
+        is_in(STEBBS_ENABLED, True),
+        is_in(STEBBS_CAPACITANCE, "parameterise"),
+    ])
+
+
+def _shaded(*modes: int) -> dict:
+    """A shading value is read only with these modes of ``internal_shading``."""
+    return read_when([is_in(STEBBS_ENABLED, True), is_in(".internal_shading", *modes)])
+
+
+def _fixed_setpoint(power: str) -> dict:
+    """A setpoint is needed unless a profile gives it or *power* is zero.
+
+    A system without power gives no heat or cold, whatever its setpoint is.
+    """
+    return read_when([is_in(STEBBS_SETPOINT, "constant", "dependent"), gt(power, 0.0)])
 
 
 def _wall_ratio_area(display_name: str) -> dict[str, Any]:
@@ -2293,6 +2306,29 @@ class ArchetypeProperties(DataModelBase):
         title="Archetype Properties",
         json_schema_extra={"read_when": read_when(is_in(STEBBS_ENABLED, True))},
     )
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (
+        # 0 also for an envelope that is there but empty.
+        ValueUse(
+            "@envelope_parts_used",
+            {
+                "given": ".envelope@written",
+                "used": Each(
+                    ".envelope.{each}",
+                    (
+                        "wall",
+                        "roof",
+                        "window",
+                        "ground_floor",
+                        "internal_mass",
+                        "wall_by_height",
+                        "roof_by_height",
+                    ),
+                ),
+            },
+            by="file_kernels:parts_used",
+        ),
+        *archetype_uses(),
+    )
 
     # Not used in STEBBS - DAVE only
     # BuildingCode='1'
@@ -2311,7 +2347,7 @@ class ArchetypeProperties(DataModelBase):
         json_schema_extra={"unit": "1", "display_name": "Building Count"},
     )
     occupants: Optional[FlexibleRefValue(int)] = Field(
-        default=1,
+        default=None,
         description="Number of occupants present in building [-]",
         json_schema_extra={"unit": "1", "display_name": "Occupants"},
         ge=0.0,
@@ -2334,25 +2370,25 @@ class ArchetypeProperties(DataModelBase):
     # age_65plus: int = Field(default=0, description="")
 
     archetype_height: Optional[FlexibleRefValue(float)] = Field(
-        default=10.0,
+        default=None,
         description="Building height. This should be consistent with wall_external_area and footprint_area. [m]",
         json_schema_extra={"unit": "m", "display_name": "Building Height"},
         gt=0.0,
     )
     area_footprint: Optional[FlexibleRefValue(float)] = Field(
-        default=64.0,
+        default=None,
         description="Building footprint area. This should be consistent with building_height and wall_external_area. [m2]",
         json_schema_extra=_wall_ratio_area("Footprint Area"),
         gt=0.0,
     )
     area_wall_external: Optional[FlexibleRefValue(float)] = Field(
-        default=80.0,
+        default=None,
         description="External wall area (including window area). This should be consistent with building_height and footprint_area. [m2]",
         json_schema_extra=_wall_ratio_area("Wall External Area"),
         gt=0.0,
     )
     ratio_internal_mass_volume: Optional[FlexibleRefValue(float)] = Field(
-        default=0.01,
+        default=None,
         description="Ratio of internal mass volume to total building volume [-]",
         json_schema_extra={
             "unit": "1",
@@ -2362,13 +2398,13 @@ class ArchetypeProperties(DataModelBase):
         lt=1.0,
     )
     area_internal_mass: Optional[FlexibleRefValue(float)] = Field(
-        default=100,
+        default=None,
         description="Surface area of internal mass used for indoor heat exchange [m2]",
         json_schema_extra={"unit": "m2", "display_name": "Internal Mass Area"},
         gt=0.0,
     )
     ratio_window_to_wall: Optional[FlexibleRefValue(float)] = Field(
-        default=0.20,
+        default=None,
         description="window to wall ratio [-]",
         json_schema_extra={
             "unit": "1",
@@ -2378,7 +2414,7 @@ class ArchetypeProperties(DataModelBase):
         le=1.0,
     )
     thickness_wall: Optional[FlexibleRefValue(float)] = Field(
-        default=0.2,
+        default=None,
         description="Thickness of external wall [m]",
         json_schema_extra={
             "unit": "m",
@@ -2388,7 +2424,7 @@ class ArchetypeProperties(DataModelBase):
         gt=0.0,
     )
     conductivity_wall: Optional[FlexibleRefValue(float)] = Field(
-        default=0.6,
+        default=None,
         description="Effective thermal conductivity of walls [W m-1 K-1]",
         json_schema_extra={
             "unit": "W m-1 K-1",
@@ -2398,7 +2434,7 @@ class ArchetypeProperties(DataModelBase):
         gt=0.0,
     )
     density_wall: Optional[FlexibleRefValue(float)] = Field(
-        default=1600.0,
+        default=None,
         description="Effective density of the walls [kg m-3]",
         json_schema_extra={
             "unit": "kg m-3",
@@ -2408,48 +2444,48 @@ class ArchetypeProperties(DataModelBase):
         gt=0.0,
     )
     specific_heat_capacity_wall: Optional[FlexibleRefValue(float)] = Field(
-        default=850.0,
+        default=None,
         description="Effective specific heat capacity of walls [J kg-1 K-1]",
         gt=0.0,
         json_schema_extra={"required_when": _has_walls(or_parameterised=True)},
     )
     thickness_wall_outer: Optional[FlexibleRefValue(float)] = Field(
-        default=20.0,
+        default=None,
         description="Thickness of layers external to insulation in external wall [m]",
         json_schema_extra={
             "unit": "m",
             "display_name": "Wall External Thickness",
-            "required_when": _parameterised_capacitance(),
+            "read_when": _parameterised_capacitance(),
         },
         gt=0.0,
     )
     conductivity_wall_outer: Optional[FlexibleRefValue(float)] = Field(
-        default=60.0,
+        default=None,
         description="Effective thermal conductivity of layers external to insulation in walls [W m-1 K-1]",
         json_schema_extra={
             "unit": "W m-1 K-1",
             "display_name": "Wall External Effective Conductivity",
-            "required_when": _parameterised_capacitance(),
+            "read_when": _parameterised_capacitance(),
         },
         gt=0.0,
     )
     density_wall_outer: Optional[FlexibleRefValue(float)] = Field(
-        default=1600.0,
+        default=None,
         description="Effective density of layers external to insulation in the walls [kg m-3]",
         json_schema_extra={
             "unit": "kg m-3",
             "display_name": "Wall External Density",
-            "required_when": _parameterised_capacitance(),
+            "read_when": _parameterised_capacitance(),
         },
         gt=0.0,
     )
     specific_heat_capacity_wall_outer: Optional[FlexibleRefValue(float)] = Field(
-        default=850.0,
+        default=None,
         description="Effective specific heat capacity of layers external to insulation in walls [J kg-1 K-1]",
         json_schema_extra={
             "unit": "J kg-1 K-1",
             "display_name": "Wall External Specific Heat",
-            "required_when": _parameterised_capacitance(),
+            "read_when": _parameterised_capacitance(),
         },
         gt=0.0,
     )
@@ -2465,7 +2501,7 @@ class ArchetypeProperties(DataModelBase):
         lt=1.0,
     )
     emissivity_wall_external: Optional[FlexibleRefValue(float)] = Field(
-        default=0.9,
+        default=None,
         description="Emissivity of the external surface of walls [-]",
         json_schema_extra={
             "unit": "1",
@@ -2498,7 +2534,7 @@ class ArchetypeProperties(DataModelBase):
         lt=1.0,
     )
     absorptivity_wall_external: Optional[FlexibleRefValue(float)] = Field(
-        default=0.8,
+        default=None,
         description="Absorptivity of walls [-]",
         json_schema_extra={
             "unit": "1",
@@ -2520,13 +2556,13 @@ class ArchetypeProperties(DataModelBase):
         lt=1.0,
     )
     thickness_roof: Optional[FlexibleRefValue(float)] = Field(
-        default=20.0,
+        default=None,
         description="Thickness of roof [m]",
         json_schema_extra={"unit": "m", "display_name": "Roof Thickness"},
         gt=0.0,
     )
     conductivity_roof: Optional[FlexibleRefValue(float)] = Field(
-        default=60.0,
+        default=None,
         description="Effective thermal conductivity of roof [W m-1 K-1]",
         json_schema_extra={
             "unit": "W m-1 K-1",
@@ -2535,53 +2571,53 @@ class ArchetypeProperties(DataModelBase):
         gt=0.0,
     )
     density_roof: Optional[FlexibleRefValue(float)] = Field(
-        default=1600.0,
+        default=None,
         description="Effective density of the roof [kg m-3]",
         json_schema_extra={"unit": "kg m-3", "display_name": "Roof Density"},
         gt=0.0,
     )
     specific_heat_capacity_roof: Optional[FlexibleRefValue(float)] = Field(
-        default=850.0,
+        default=None,
         description="Effective specific heat capacity of roof [J kg-1 K-1]",
         gt=0.0,
     )
     thickness_roof_outer: Optional[FlexibleRefValue(float)] = Field(
-        default=20.0,
+        default=None,
         description="Thickness of layers external to insulation in roof [m]",
         json_schema_extra={
             "unit": "m",
             "display_name": "Roof External Thickness",
-            "required_when": _parameterised_capacitance(),
+            "read_when": _parameterised_capacitance(),
         },
         gt=0.0,
     )
     conductivity_roof_outer: Optional[FlexibleRefValue(float)] = Field(
-        default=60.0,
+        default=None,
         description="Effective thermal conductivity of layers external to insulation in roof [W m-1 K-1]",
         json_schema_extra={
             "unit": "W m-1 K-1",
             "display_name": "Roof External Effective Conductivity",
-            "required_when": _parameterised_capacitance(),
+            "read_when": _parameterised_capacitance(),
         },
         gt=0.0,
     )
     density_roof_outer: Optional[FlexibleRefValue(float)] = Field(
-        default=1600.0,
+        default=None,
         description="Effective density of layers external to insulation in the roof [kg m-3]",
         json_schema_extra={
             "unit": "kg m-3",
             "display_name": "Roof External Density",
-            "required_when": _parameterised_capacitance(),
+            "read_when": _parameterised_capacitance(),
         },
         gt=0.0,
     )
     specific_heat_capacity_roof_outer: Optional[FlexibleRefValue(float)] = Field(
-        default=850.0,
+        default=None,
         description="Effective specific heat capacity of layers external to insulation in roof [J kg-1 K-1]",
         json_schema_extra={
             "unit": "J kg-1 K-1",
             "display_name": "Roof External Specific Heat",
-            "required_when": _parameterised_capacitance(),
+            "read_when": _parameterised_capacitance(),
         },
         gt=0.0,
     )
@@ -2597,7 +2633,7 @@ class ArchetypeProperties(DataModelBase):
         lt=1.0,
     )
     emissivity_roof_external: Optional[FlexibleRefValue(float)] = Field(
-        default=0.9,
+        default=None,
         description="Emissivity of the external surface of roof [-]",
         json_schema_extra={
             "unit": "1",
@@ -2627,7 +2663,7 @@ class ArchetypeProperties(DataModelBase):
         lt=1.0,
     )
     absorptivity_roof_external: Optional[FlexibleRefValue(float)] = Field(
-        default=0.8,
+        default=None,
         description="Absorptivity of roof [-]",
         json_schema_extra={
             "unit": "1",
@@ -2647,13 +2683,13 @@ class ArchetypeProperties(DataModelBase):
         lt=1.0,
     )
     thickness_ground_floor: Optional[FlexibleRefValue(float)] = Field(
-        default=0.2,
+        default=None,
         description="Thickness of ground floor [m]",
         json_schema_extra={"unit": "m", "display_name": "Floor Thickness"},
         gt=0.0,
     )
     conductivity_ground_floor: Optional[FlexibleRefValue(float)] = Field(
-        default=0.15,
+        default=None,
         description="Effective thermal conductivity of ground floor [W m-1 K-1]",
         json_schema_extra={
             "unit": "W m-1 K-1",
@@ -2662,13 +2698,13 @@ class ArchetypeProperties(DataModelBase):
         gt=0.0,
     )
     density_ground_floor: Optional[FlexibleRefValue(float)] = Field(
-        default=500.0,
+        default=None,
         description="Effective density of the ground floor [kg m-3]",
         json_schema_extra={"unit": "kg m-3", "display_name": "Ground Floor Density"},
         gt=0.0,
     )
     specific_heat_capacity_ground_floor: Optional[FlexibleRefValue(float)] = Field(
-        default=1500.0,
+        default=None,
         description="Effective specific heat capacity of the ground floor [J kg-1 K-1]",
         json_schema_extra={
             "unit": "J kg-1 K-1",
@@ -2677,7 +2713,7 @@ class ArchetypeProperties(DataModelBase):
         gt=0.0,
     )
     thickness_window: Optional[FlexibleRefValue(float)] = Field(
-        default=0.015,
+        default=None,
         description="Window thickness [m]",
         json_schema_extra={
             "unit": "m",
@@ -2687,7 +2723,7 @@ class ArchetypeProperties(DataModelBase):
         gt=0.0,
     )
     conductivity_window: Optional[FlexibleRefValue(float)] = Field(
-        default=1.0,
+        default=None,
         description="Effective thermal conductivity of windows [W m-1 K-1]",
         json_schema_extra={
             "unit": "W m-1 K-1",
@@ -2697,7 +2733,7 @@ class ArchetypeProperties(DataModelBase):
         gt=0.0,
     )
     density_window: Optional[FlexibleRefValue(float)] = Field(
-        default=2500.0,
+        default=None,
         description="Effective density of the windows [kg m-3]",
         json_schema_extra={
             "unit": "kg m-3",
@@ -2707,7 +2743,7 @@ class ArchetypeProperties(DataModelBase):
         gt=0.0,
     )
     specific_heat_capacity_window: Optional[FlexibleRefValue(float)] = Field(
-        default=840.0,
+        default=None,
         description="Effective specific heat capacity of windows [J kg-1 K-1]",
         json_schema_extra={
             "unit": "J kg-1 K-1",
@@ -2717,7 +2753,7 @@ class ArchetypeProperties(DataModelBase):
         gt=0.0,
     )
     emissivity_window_external: Optional[FlexibleRefValue(float)] = Field(
-        default=0.90,
+        default=None,
         description="Emissivity of the external surface of windows [-]",
         json_schema_extra={
             "unit": "1",
@@ -2739,7 +2775,7 @@ class ArchetypeProperties(DataModelBase):
         le=1.0,
     )
     transmissivity_window_external: Optional[FlexibleRefValue(float)] = Field(
-        default=0.90,
+        default=None,
         description="Transmissivity of windows [-]",
         json_schema_extra={
             "unit": "1",
@@ -2750,7 +2786,7 @@ class ArchetypeProperties(DataModelBase):
         lt=1.0,
     )
     absorptivity_window_external: Optional[FlexibleRefValue(float)] = Field(
-        default=0.01,
+        default=None,
         description="Absorptivity of windows [-]",
         json_schema_extra={
             "unit": "1",
@@ -2771,15 +2807,14 @@ class ArchetypeProperties(DataModelBase):
         ge=0.0,
         lt=1.0,
     )
-    # TODO: Add defaults below here
     density_internal_mass: Optional[FlexibleRefValue(float)] = Field(
-        default=1000.0,
+        default=None,
         description="Effective density of the internal mass [kg m-3]",
         json_schema_extra={"unit": "kg m-3", "display_name": "Internal Mass Density"},
         gt=0.0,
     )
     specific_heat_capacity_internal_mass: Optional[FlexibleRefValue(float)] = Field(
-        default=1000.0,
+        default=None,
         description="Effective specific heat capacity of internal mass [J kg-1 K-1]",
         json_schema_extra={
             "unit": "J kg-1 K-1",
@@ -2798,19 +2833,19 @@ class ArchetypeProperties(DataModelBase):
         },
     )
     max_power_heating_system_air: Optional[FlexibleRefValue(float)] = Field(
-        default=0.0,
+        default=None,
         description="Maximum power demand of heating system [W]",
         json_schema_extra={"unit": "W", "display_name": "Maximum Heating Power"},
         ge=0.0,
     )
     volume_hot_water_tank: Optional[FlexibleRefValue(float)] = Field(
-        default=0.15,
+        default=None,
         description="Volume of water in hot water tank [m3]",
         json_schema_extra={"unit": "m3", "display_name": "Water Tank Water Volume"},
         gt=0.0,
     )
     max_power_heating_system_water: Optional[FlexibleRefValue(float)] = Field(
-        default=3000.0,
+        default=None,
         description="Maximum power demand of water heating system [W]",
         json_schema_extra={
             "unit": "W",
@@ -2819,22 +2854,22 @@ class ArchetypeProperties(DataModelBase):
         ge=0.0,
     )
     setpoint_temperature_heating_air: Optional[FlexibleRefValue(float)] = Field(
-        default=0.0,
+        default=None,
         description="Heating setpoint temperature [degC]",
         json_schema_extra={
             "unit": "degC",
             "display_name": "Heating Setpoint Temperature",
-            "required_when": read_when(is_in(STEBBS_SETPOINT, "constant", "dependent")),
+            "required_when": _fixed_setpoint(".max_power_heating_system_air"),
         },
         lt=30.0,
     )
     setpoint_temperature_cooling_air: Optional[FlexibleRefValue(float)] = Field(
-        default=26.0,
+        default=None,
         description="Cooling setpoint temperature [degC]",
         json_schema_extra={
             "unit": "degC",
             "display_name": "Cooling Setpoint Temperature",
-            "required_when": read_when(is_in(STEBBS_SETPOINT, "constant", "dependent")),
+            "required_when": _fixed_setpoint(_COOLING_POWER),
         },
         gt=15.0,
     )
@@ -3250,6 +3285,8 @@ class ArchetypeProperties(DataModelBase):
                 continue
             field_val = getattr(self, field_name)
             value = field_val.value if isinstance(field_val, RefValue) else field_val
+            if value is None:
+                value = float("nan")  # left out, not zero
             col_name = self._ARCHETYPE_LEGACY_COL_NAMES.get(
                 field_name, field_name
             ).lower()
@@ -3483,7 +3520,7 @@ class StebbsProperties(DataModelBase):
         gt=0.0,
     )
     thermal_conductivity_ground: Optional[FlexibleRefValue(float)] = Field(
-        default=0.193,
+        default=None,
         description="External ground thermal conductivity",
         json_schema_extra={
             "unit": "W m-1 K-1",
@@ -3527,7 +3564,7 @@ class StebbsProperties(DataModelBase):
         },
     )
     reduction_factor_shading: Optional[FlexibleRefValue(float)] = Field(
-        default=1.0,
+        default=None,
         description=(
             "Effective multiplier of window-transmitted solar heat gain when "
             "internal shading is active [-] (1 = unchanged, 0 = no retained gain). "
@@ -3539,25 +3576,25 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Internal Shading Reduction Factor",
-            "required_when": read_when(is_in(".internal_shading", 1, 2)),
+            "read_when": _shaded(1, 2),
         },
         ge=0.0,
         le=1.0,
     )
     temperature_threshold_shading: Optional[FlexibleRefValue(float)] = Field(
-        default=0.0,
+        default=None,
         description=(
             "Indoor air-temperature threshold for controlled internal shading [degC]"
         ),
         json_schema_extra={
             "unit": "degC",
             "display_name": "Internal Shading Temperature Threshold",
-            "required_when": read_when(is_in(".internal_shading", 2)),
+            "read_when": _shaded(2),
         },
         gt=-C2K,
     )
     radiation_threshold_shading: Optional[FlexibleRefValue(float)] = Field(
-        default=0.0,
+        default=None,
         description=(
             "Wall/window incident shortwave-radiation threshold for controlled "
             "internal shading [W m-2]"
@@ -3565,7 +3602,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "W m-2",
             "display_name": "Internal Shading Radiation Threshold",
-            "required_when": read_when(is_in(".internal_shading", 2)),
+            "read_when": _shaded(2),
         },
         ge=0.0,
     )
@@ -3581,11 +3618,12 @@ class StebbsProperties(DataModelBase):
     )
 
     efficiency_heating_system_air: Optional[FlexibleRefValue(float)] = Field(
-        default=0.9,
+        default=None,
         description="Efficiency of space heating system [-]",
         json_schema_extra={
             "unit": "1",
             "display_name": "Heating System Efficiency",
+            "required_when": read_when(gt(_HEATING_POWER, 0.0)),
         },
         gt=0.0,
         lt=1.0,
@@ -3616,22 +3654,23 @@ class StebbsProperties(DataModelBase):
         le=1.0,
     )
     max_power_cooling_system_air: Optional[FlexibleRefValue(float)] = Field(
-        default=0.0,
+        default=None,
         description="Maximum power demand of cooling system [W]",
         json_schema_extra={"unit": "W", "display_name": "Maximum Cooling Power"},
         ge=0.0,
     )
     efficiency_cooling_system_air: Optional[FlexibleRefValue(float)] = Field(
-        default=3.4,
+        default=None,
         description="Coefficient of performance of cooling system [-]",
         json_schema_extra={
             "unit": "1",
             "display_name": "Cooling System COP",
+            "required_when": read_when(gt(".max_power_cooling_system_air", 0.0)),
         },
         gt=0.0,
     )
     rate_ventilation: Optional[FlexibleRefValue(float)] = Field(
-        default=0.0,
+        default=None,
         description="Ventilation rate (air changes per hour, ACH) [h-1]",
         json_schema_extra={"unit": "h-1", "display_name": "Ventilation Rate"},
         ge=0.0,
@@ -3654,7 +3693,7 @@ class StebbsProperties(DataModelBase):
         },
     )
     thickness_hot_water_tank_wall: Optional[FlexibleRefValue(float)] = Field(
-        default=0.01,
+        default=None,
         description="Hot water tank wall thickness [m]",
         json_schema_extra={"unit": "m", "display_name": "Water Tank Wall Thickness"},
         gt=0.0,
@@ -3665,13 +3704,13 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={"unit": "degC", "display_name": "Mains Water Temperature"},
     )
     surface_area_hot_water_tank: Optional[FlexibleRefValue(float)] = Field(
-        default=2.0,
+        default=None,
         description="Surface area of hot water tank cylinder [m2]",
         json_schema_extra={"unit": "m2", "display_name": "Water Tank Surface Area"},
         gt=0.0,
     )
     setpoint_temperature_heating_water: Optional[FlexibleRefValue(float)] = Field(
-        default=60.0,
+        default=None,
         description="Water tank setpoint temperature [degC]",
         json_schema_extra={
             "unit": "degC",
@@ -3680,7 +3719,7 @@ class StebbsProperties(DataModelBase):
         lt=100.0,
     )
     emissivity_hot_water_tank_wall: Optional[FlexibleRefValue(float)] = Field(
-        default=0.0,
+        default=None,
         description="Effective external wall emissivity of the hot water tank [-]",
         json_schema_extra={
             "unit": "1",
@@ -3690,7 +3729,7 @@ class StebbsProperties(DataModelBase):
         le=1.0,
     )
     thickness_hot_water_vessel_wall: Optional[FlexibleRefValue(float)] = Field(
-        default=0.005,
+        default=None,
         description="Hot water vessel wall thickness [m]",
         json_schema_extra={
             "unit": "m",
@@ -3699,7 +3738,7 @@ class StebbsProperties(DataModelBase):
         gt=0.0,
     )
     volume_hot_water: Optional[FlexibleRefValue(float)] = Field(
-        default=0.05,
+        default=None,
         description="Volume of water held in use in building [m3]",
         json_schema_extra={
             "unit": "m3",
@@ -3720,13 +3759,13 @@ class StebbsProperties(DataModelBase):
         gt=0.0,
     )
     surface_area_hot_water: Optional[FlexibleRefValue(float)] = Field(
-        default=0.5,
+        default=None,
         description="Surface area of hot water in vessels in building [m2]",
         json_schema_extra={"unit": "m2", "display_name": "Hot Water Surface Area"},
         gt=0.0,
     )
     rate_flow_hot_water: Optional[FlexibleRefValue(float)] = Field(
-        default=0.0,
+        default=None,
         description="Hot water flow rate from tank to vessel [m3 s-1]",
         json_schema_extra={"unit": "m3 s-1", "display_name": "Hot Water Flow Rate"},
         ge=0.0,
@@ -3752,7 +3791,7 @@ class StebbsProperties(DataModelBase):
     )
     specific_heat_capacity_hot_water_tank_wall: Optional[FlexibleRefValue(float)] = (
         Field(
-            default=500.0,
+            default=None,
             description="Specific heat capacity of hot water tank wall [J kg-1 K-1]",
             json_schema_extra={
                 "unit": "J kg-1 K-1",
@@ -3763,7 +3802,7 @@ class StebbsProperties(DataModelBase):
     )
     specific_heat_capacity_hot_water_vessel_wall: Optional[FlexibleRefValue(float)] = (
         Field(
-            default=500.0,
+            default=None,
             description="Specific heat capacity of vessels containing hot water in use in buildings [J kg-1 K-1]",
             json_schema_extra={
                 "unit": "J kg-1 K-1",
@@ -3779,7 +3818,7 @@ class StebbsProperties(DataModelBase):
         gt=0.0,
     )
     density_hot_water_tank_wall: Optional[FlexibleRefValue(float)] = Field(
-        default=2500.0,
+        default=None,
         description="Density of hot water tank wall [kg m-3]",
         json_schema_extra={
             "unit": "kg m-3",
@@ -3788,7 +3827,7 @@ class StebbsProperties(DataModelBase):
         gt=0.0,
     )
     density_hot_water_vessel_wall: Optional[FlexibleRefValue(float)] = Field(
-        default=2500.0,
+        default=None,
         description="Density of vessels containing hot water in use [kg m-3]",
         json_schema_extra={
             "unit": "kg m-3",
@@ -3802,7 +3841,7 @@ class StebbsProperties(DataModelBase):
     # never reads these, so they had no effect. Re-introduce only if the physics
     # is wired to consume them. Logged migration drop, removed across the bridge.
     conductivity_hot_water_tank_wall: Optional[FlexibleRefValue(float)] = Field(
-        default=0.5,
+        default=None,
         description="Effective wall conductivity of the hot water tank [W m-1 K-1]",
         json_schema_extra={
             "unit": "W m-1 K-1",
@@ -3833,7 +3872,7 @@ class StebbsProperties(DataModelBase):
         gt=0.0,
     )
     conductivity_hot_water_vessel_wall: Optional[FlexibleRefValue(float)] = Field(
-        default=0.5,
+        default=None,
         description="Effective wall conductivity of the hot water tank [W m-1 K-1]",
         json_schema_extra={
             "unit": "W m-1 K-1",
@@ -3864,7 +3903,7 @@ class StebbsProperties(DataModelBase):
         gt=0.0,
     )
     emissivity_hot_water_vessel_wall: Optional[FlexibleRefValue(float)] = Field(
-        default=0.9,
+        default=None,
         description="Effective external wall emissivity of hot water being used within building [-]",
         json_schema_extra={
             "unit": "1",
@@ -3874,11 +3913,12 @@ class StebbsProperties(DataModelBase):
         le=1.0,
     )
     efficiency_heating_system_water: Optional[FlexibleRefValue(float)] = Field(
-        default=0.9,
+        default=None,
         description="Efficiency of hot water system [-]",
         json_schema_extra={
             "unit": "1",
             "display_name": "Hot Water Heating Efficiency",
+            "required_when": read_when(gt(_WATER_HEATING_POWER, 0.0)),
         },
         gt=0.0,
         lt=1.0,
@@ -3892,7 +3932,7 @@ class StebbsProperties(DataModelBase):
         },
     )
     power_density_lighting: Optional[FlexibleRefValue(float)] = Field(
-        default=2,
+        default=None,
         description="Lighting power per building floor area [W m-2]",
         json_schema_extra={
             "unit": "W m-2",
@@ -4141,6 +4181,8 @@ class StebbsProperties(DataModelBase):
                 continue
             field_val = getattr(self, field_name)
             value = field_val.value if isinstance(field_val, RefValue) else field_val
+            if value is None:
+                value = float("nan")  # left out, not zero
             col_name = self._STEBBS_LEGACY_COL_NAMES.get(field_name, field_name).lower()
             cols[(col_name, "0")] = value
 
@@ -4273,9 +4315,19 @@ class SPARTACUSParams(DataModelBase):
             *type(self)._SPARTACUS_INT_FIELDS,
             *type(self)._SPARTACUS_FLOAT_FIELDS,
         ):
-            current = getattr(self, field_name, None)
-            if isinstance(current, RefValue):
-                current._bind_non_optional(field_name, "number", guard=guard)
+            self._refuse_null_later(field_name, getattr(self, field_name, None), guard)
+
+    @classmethod
+    def _refuse_null_later(
+        cls, field_name: str, value: Any, guard: _SchemeActiveGuard
+    ) -> None:
+        """Let *value* refuse a later null, unless its field has no default.
+
+        Whether a run needs a value without a default depends on the site too,
+        so ``layer_inputs_present`` asks for it.
+        """
+        if isinstance(value, RefValue) and field_name in cls._non_optional_ref_fields:
+            value._bind_non_optional(field_name, "number", guard=guard)
 
     @model_validator(mode="wrap")
     @classmethod
@@ -4348,19 +4400,16 @@ class SPARTACUSParams(DataModelBase):
                         value, allow_null=True, allow_non_finite=False
                     )
                 if ok:
-                    if isinstance(normalised, RefValue):
-                        normalised._bind_non_optional(
-                            name, "number", guard=self._make_spartacus_guard()
-                        )
+                    self._refuse_null_later(
+                        name, normalised, self._make_spartacus_guard()
+                    )
                     object.__setattr__(self, name, normalised)
                     self.model_fields_set.add(name)
                     return
             super().__setattr__(name, value)
-            bound = getattr(self, name, None)
-            if isinstance(bound, RefValue):
-                bound._bind_non_optional(
-                    name, "number", guard=self._make_spartacus_guard()
-                )
+            self._refuse_null_later(
+                name, getattr(self, name, None), self._make_spartacus_guard()
+            )
             return
         super().__setattr__(name, value)
 
@@ -4459,18 +4508,43 @@ class SPARTACUSParams(DataModelBase):
             "display_name": "Use Sw Direct Albedo",
         },
     )
-    veg_contact_fraction_const: FlexibleRefValue(float) = Field(
-        default=0.5,
+    # Vegetation touches walls only where the layers hold both.
+    veg_contact_fraction_const: Optional[FlexibleRefValue(float)] = Field(
+        default=None,
         description="Constant vegetation contact fraction",
         json_schema_extra={
             "unit": "1",
             "display_name": "Veg Contact Fraction Const",
+            "read_when": read_when([
+                SPARTACUS_ON,
+                TREES_PRESENT,
+                BUILDINGS_PRESENT,
+            ]),
         },
     )
-    veg_fsd_const: FlexibleRefValue(float) = Field(
-        default=0.5,
+    # The deviation sets how dense the second of two vegetation regions is, so
+    # one region does without it. A site without buildings is a forest column.
+    veg_fsd_const: Optional[FlexibleRefValue(float)] = Field(
+        default=None,
         description="Constant vegetation fractional standard deviation",
-        json_schema_extra={"unit": "1", "display_name": "Veg Fsd Const"},
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "Veg Fsd Const",
+            "read_when": read_when(
+                [
+                    SPARTACUS_ON,
+                    TREES_PRESENT,
+                    BUILDINGS_PRESENT,
+                    gt(".n_vegetation_region_urban", 1),
+                ],
+                [
+                    SPARTACUS_ON,
+                    TREES_PRESENT,
+                    is_in(land_cover_sfr("bldgs"), 0.0),
+                    gt(".n_vegetation_region_forest", 1),
+                ],
+            ),
+        },
     )
     veg_ssa_lw: FlexibleRefValue(float) = Field(
         default=0.5,
@@ -4511,6 +4585,8 @@ class SPARTACUSParams(DataModelBase):
         cols = {("gridiv", "0"): grid_id}
         for param_name, value in spartacus_params.items():
             val = value.value if isinstance(value, RefValue) else value
+            if val is None and param_name not in type(self)._non_optional_ref_fields:
+                val = float("nan")
             cols[(param_name, "0")] = val
         return cols
 
@@ -4584,7 +4660,8 @@ class SPARTACUSParams(DataModelBase):
             col = (param, "0")
             if col in df.columns:
                 raw = df.loc[grid_id, col]
-                if sp_inactive and (raw is None or pd.isna(raw)):
+                has_default = param in cls._non_optional_ref_fields
+                if (sp_inactive or not has_default) and (raw is None or pd.isna(raw)):
                     params[param] = None
                 else:
                     params[param] = RefValue(raw)
@@ -4945,6 +5022,39 @@ _SITE_BRIDGE_COLUMNS: dict[str, str] = {
 }
 
 
+_LAND = "sites.*.properties.land_cover"
+_ROUGHNESS_ELEMENTS = ("bldgs", "evetr", "dectr")
+_COMPUTED_ROUGHNESS = is_in(
+    ROUGHNESS_LENGTH_MOMENTUM, "variable", "macdonald", "lambdap_dependent"
+)
+_ROUGHNESS_KERNEL = "src/suews/src/suews_phys_resist.f95:SUEWS_cal_RoughnessParameters"
+
+
+def _canopy_reads(*surfaces: str) -> dict[str, str | Each]:
+    """Return what the mean height of buildings and trees follows from.
+
+    The fractions are those of *surfaces*. Of buildings and trees that cover no
+    ground the group of heights says nothing.
+    """
+    return {
+        # A report names the first few of these; the heights are most often wrong.
+        "heights": Each(f"{_LAND}.{{each}}@height", _ROUGHNESS_ELEMENTS),
+        "fractions": Each(f"{_LAND}.{{each}}.sfr", surfaces),
+        "porosity": Each(
+            f"{_LAND}.dectr@porosity.{{each}}", ("start", "lowest", "highest")
+        ),
+    }
+
+
+def _roughness_reads() -> dict[str, str | Each]:
+    """Return what the run computes the roughness of a site from."""
+    return {
+        "method": ROUGHNESS_LENGTH_MOMENTUM,
+        **_canopy_reads(*_ROUGHNESS_ELEMENTS, "paved", "grass", "bsoil", "water"),
+        "frontal": Each(f"{_LAND}.{{each}}@frontal_area", _ROUGHNESS_ELEMENTS),
+    }
+
+
 class SiteProperties(DataModelBase):
     """Physical and geographical characteristics of the simulation site.
 
@@ -4957,6 +5067,93 @@ class SiteProperties(DataModelBase):
         extra="forbid",  # This will prevent extra fields from being accepted
         validate_assignment=True,  # This will validate fields on assignment
         validate_default=True,  # This will validate default values
+    )
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (
+        # The lowest forcing height at which the wind profile gives a friction velocity
+        # that measurements show. The run itself goes on further down.
+        ValueUse(
+            "@forcing_height_limit",
+            {"zdm": ".zdm_in", "z0m": ".z0m_in"},
+            by="canopy_kernels:forcing_height_limit",
+            when=read_when(is_in(ROUGHNESS_LENGTH_MOMENTUM, "fixed")),
+            at=_ROUGHNESS_KERNEL,
+            unit="m",
+        ),
+        ValueUse(
+            "@computed_forcing_height",
+            _roughness_reads(),
+            by="canopy_kernels:computed_forcing_height",
+            when=read_when(_COMPUTED_ROUGHNESS),
+            at=_ROUGHNESS_KERNEL,
+            unit="m",
+        ),
+        ValueUse(
+            "@canopy_height",
+            {"method": ROUGHNESS_SUBLAYER, **_canopy_reads(*_ROUGHNESS_ELEMENTS)},
+            by="canopy_kernels:canopy_height",
+            when=read_when(is_in(ROUGHNESS_SUBLAYER, "hf08", "variable")),
+            at="src/suews/src/suews_phys_rslprof.f95:RSLProfile",
+            unit="m",
+        ),
+        ValueUse(
+            "@days_in_year",
+            {"given": Each("model.control.{each}@written", ("start_time",))},
+            by="time_kernels:days_in_year",
+            unit="1",
+        ),
+        # As the file has it, also where no output file needs the clock of the site.
+        ValueUse(
+            "@hours_from_utc",
+            {"offset": ".timezone@written"},
+            by="file_kernels:hours_from_utc",
+            unit="h",
+        ),
+        # The run divides by this one. The MacDonald method makes it zero on a site of
+        # buildings and trees only, where they leave hardly any gap. Another method
+        # gives zero only where deciduous trees with a starting porosity of one cover
+        # the whole site, which is not covered here.
+        ValueUse(
+            "@smallest_roughness_length",
+            _roughness_reads(),
+            by="canopy_kernels:smallest_roughness_length",
+            when=read_when(is_in(ROUGHNESS_LENGTH_MOMENTUM, "macdonald")),
+            at=_ROUGHNESS_KERNEL,
+            unit="m",
+        ),
+        # What is usual above buildings. The model itself does not ask for it.
+        ValueUse(
+            "@taller_building",
+            {
+                "mean": f"{_LAND}.bldgs@height",
+                "archetype": Each(".building_archetype.{each}", ("archetype_height",)),
+                "layers": Each(
+                    ".vertical_layers.{each}",
+                    ("height",),
+                    when=read_when(is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION)),
+                ),
+            },
+            by="canopy_kernels:taller_building",
+            unit="m",
+        ),
+        ValueUse(
+            "@usual_height.above_mean.lowest",
+            {"height": f"{_LAND}.bldgs@height", "fraction": f"{_LAND}.bldgs.sfr"},
+            by="canopy_kernels:lowest_usual_forcing_height",
+            unit="m",
+        ),
+        ValueUse(
+            "@usual_height.above_tallest.lowest",
+            {"height": "@taller_building", "fraction": f"{_LAND}.bldgs.sfr"},
+            by="canopy_kernels:lowest_usual_forcing_height",
+            unit="m",
+        ),
+        # What is too high for the tallest building is too high for the mean one.
+        ValueUse(
+            "@usual_height.above_mean.highest",
+            {"height": f"{_LAND}.bldgs@height"},
+            by="canopy_kernels:highest_usual_forcing_height",
+            unit="m",
+        ),
     )
     _json_schema_closed: ClassVar[bool] = True
 
@@ -5920,8 +6117,6 @@ class SiteProperties(DataModelBase):
                 snow_density_max=RefValue(None),
                 snow_profile_24hr=None,
                 ohm_coef=_default_snow_ohm_coef(),
-                ohm_threshold_summer_winter=None,
-                ohm_threshold_wet_dry=None,
             )
         stebbs_obj = (
             self.stebbs

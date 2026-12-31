@@ -1,0 +1,217 @@
+# Rules on methods that need or exclude one another, and on what a method needs.
+- name: hoegstrom_needs_most
+  condition: roughness_sublayer is most
+  when: stability is hoegstrom
+  message: >-
+    stability hoegstrom cannot be used with roughness_sublayer {roughness_sublayer}. The
+    profile in the roughness sublayer needs stability CN98 or BH71. Choose one of these,
+    or roughness_sublayer most.
+  gives: cannot run
+  source: >-
+    No paper. The profile needs the gradient form of the stability functions (phi). For
+    hoegstrom the model has only the integrated form (psi), and the run stops
+    (stab_phi_mom in suews_phys_atmmoiststab.f95, gh#1784). As in the present check,
+    this holds for variable whatever the canopy, because the plan area can change during
+    a run
+  passes:
+  - stability: hoegstrom
+    roughness_sublayer: most
+  fails:
+  - stability: hoegstrom
+    roughness_sublayer: HF08
+  - stability: hoegstrom
+    roughness_sublayer: variable
+
+- name: ohm_coefficients_without_qf
+  condition: ohm_inc_qf is exclude
+  message: >-
+    OHM is driven by Q*+QF and not by Q* alone, as the file sets it. The coefficients
+    must have been fitted to Q*+QF. Those in common use were mostly fitted to Q* alone.
+    With them the storage heat flux is too high where QF is large. Unless yours were
+    fitted to Q*+QF, change the setting to Q* alone: include_qf to false, or ohm_inc_qf
+    to exclude, whichever the file has. With dyohm_building this is about the ordinary
+    coefficients; the dynamic ones of the buildings do not use QF.
+  gives: doubt
+  source: >-
+    No paper. The model adds QF to Q* with this choice before OHM uses it
+    (SUEWS_cal_Qs in suews_ctrl_driver.f95). The file does not say how the coefficients
+    were fitted
+  passes:
+  - storage_heat: ohm
+    ohm_inc_qf: exclude
+  - storage_heat: dyohm_building
+    ohm_inc_qf: exclude
+    lambda_c: 2.5
+  fails:
+  - storage_heat: ohm
+    ohm_inc_qf: include
+  - storage_heat: dyohm_building
+    ohm_inc_qf: include
+
+- name: stebbs_storage_heat_needs_spartacus
+  condition: net_radiation is spartacus
+  when: storage_heat is stebbs
+  message: >-
+    storage_heat stebbs works with separate temperatures of roofs and walls. Only
+    net_radiation spartacus gives the radiation for them, and {net_radiation} does not.
+    Choose spartacus, or another storage_heat.
+  gives: cannot run
+  source: >-
+    No paper. SPARTACUS takes the temperatures of roofs and walls from STEBBS
+    (SUEWS_cal_Qn in suews_ctrl_driver.f95). As in the present check, this holds also at
+    a site without buildings
+  passes:
+  - storage_heat: stebbs
+    stebbs.enabled: true
+    net_radiation: {spartacus: {ldown: air}}
+  - storage_heat: stebbs
+    stebbs.enabled: true
+    net_radiation: {spartacus: {ldown: observed}}
+  fails:
+  - storage_heat: stebbs
+    stebbs.enabled: true
+    net_radiation: {narp: {ldown: air}}
+
+- name: spartacus_without_observed_storage_heat
+  condition: storage_heat is one of ohm, ehc, dyohm, stebbs, dyohm_building
+  when: net_radiation is spartacus
+  message: >-
+    SPARTACUS radiation cannot be used with storage_heat {storage_heat}, with buildings
+    or without. Choose ehc for storage_heat, or stebbs with stebbs.enabled set to true,
+    or another net_radiation.
+  gives: cannot run
+  source: >-
+    No paper, and no reason is written down. The present check refuses the two together
+    at every site (gh#1834). For the other methods the buildings decide, see
+    spartacus_needs_facet_storage_heat
+  passes:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: dyohm
+    lambda_c: 2.5
+    land_cover.paved.sfr: 0.81
+    land_cover.bldgs.sfr: 0
+  fails:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: observed
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: observed
+    land_cover.paved.sfr: 0.81
+    land_cover.bldgs.sfr: 0
+
+- name: stebbs_emissions_need_stebbs_storage_heat
+  condition: storage_heat is stebbs
+  when: emissions is stebbs
+  message: >-
+    emissions stebbs takes the anthropogenic heat from the energy use that STEBBS works
+    out together with the storage heat, but storage_heat is {storage_heat}. Set
+    storage_heat to stebbs, or choose another method for emissions.
+  gives: cannot run
+  source: >-
+    No paper. The run stops with error 120 (SUEWS_cal_Qs in suews_ctrl_driver.f95,
+    gh#2373). As in the present check, this holds also at a site without buildings
+  passes:
+  - emissions: stebbs
+    storage_heat: stebbs
+    stebbs.enabled: true
+    net_radiation: {spartacus: {ldown: air}}
+  fails:
+  - emissions: stebbs
+    storage_heat: ehc
+    stebbs.enabled: true
+    net_radiation: {spartacus: {ldown: air}}
+
+- name: stebbs_emissions_need_spartacus
+  condition: net_radiation is spartacus
+  when: emissions is stebbs
+  message: >-
+    emissions stebbs takes the anthropogenic heat from STEBBS, which needs the radiation
+    of roofs and walls. Only net_radiation spartacus gives it, and {net_radiation} does
+    not. Choose spartacus, or another method for emissions.
+  gives: cannot run
+  source: >-
+    No paper. The run stops with error 120 (SUEWS_cal_Qs in suews_ctrl_driver.f95,
+    gh#2373). As in the present check, this holds also at a site without buildings
+  passes:
+  - emissions: stebbs
+    storage_heat: stebbs
+    stebbs.enabled: true
+    net_radiation: {spartacus: {ldown: cloud}}
+  fails:
+  - emissions: stebbs
+    storage_heat: stebbs
+    stebbs.enabled: true
+    net_radiation: {narp: {ldown: air}}
+
+- name: dyohm_needs_surface_ratio
+  condition: lambda_c > 0
+  message: >-
+    lambda_c is {lambda_c}, but the storage heat method works out the coefficients of
+    the buildings from it, and it has to be above 0. Set it to the area of roofs and
+    walls divided by the plan area. Where the file leaves it out, it is 0.
+  gives: cannot run
+  source: >-
+    No paper. The run stops with error 101 (calculate_a1 in suews_phys_dyohm.f95). As in
+    the present check, this holds also at a site without buildings
+  passes:
+  - storage_heat: dyohm
+    lambda_c: 2.5
+  - storage_heat: dyohm_building
+    ohm_inc_qf: exclude
+    lambda_c: 0.001
+  fails:
+  - storage_heat: dyohm
+    lambda_c: 0
+  - storage_heat: dyohm_building
+    ohm_inc_qf: exclude
+    lambda_c: 0
+
+- name: stebbs_storage_heat_needs_stebbs
+  condition: stebbs.enabled is true
+  when: storage_heat is stebbs
+  message: >-
+    storage_heat is stebbs, but STEBBS is switched off. Set stebbs.enabled to true, or
+    choose another storage_heat.
+  gives: cannot run
+  source: >-
+    No paper. The run stops without an active STEBBS (SUEWS_cal_Main in
+    suews_ctrl_driver.f95). As in the present check, this holds also at a site without
+    buildings
+  passes:
+  - storage_heat: stebbs
+    stebbs.enabled: true
+    net_radiation: {spartacus: {ldown: air}}
+  fails:
+  - storage_heat: stebbs
+    stebbs.enabled: false
+    net_radiation: {spartacus: {ldown: air}}
+  skips:
+  - storage_heat: ehc
+    stebbs.enabled: false
+
+- name: stebbs_emissions_need_stebbs
+  condition: stebbs.enabled is true
+  when: emissions is stebbs
+  message: >-
+    emissions stebbs takes the anthropogenic heat from the energy use that STEBBS works
+    out, but STEBBS is switched off. Set stebbs.enabled to true, or choose another
+    method for emissions.
+  gives: cannot run
+  source: >-
+    No paper. The run stops with error 120 (SUEWS_cal_Qs in suews_ctrl_driver.f95,
+    gh#2373), or before that with error 106 where the storage heat is stebbs too. As in
+    the present check, this holds also at a site without buildings
+  passes:
+  - emissions: stebbs
+    storage_heat: stebbs
+    stebbs.enabled: true
+    net_radiation: {spartacus: {ldown: air}}
+  fails:
+  - emissions: stebbs
+    storage_heat: stebbs
+    stebbs.enabled: false
+    net_radiation: {spartacus: {ldown: air}}
+  skips:
+  - emissions: {heat: J11}
+    stebbs.enabled: false

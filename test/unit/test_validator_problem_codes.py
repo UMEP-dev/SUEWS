@@ -84,7 +84,9 @@ _REFUSED: list[tuple[dict[str, Any], dict[tuple[str, str], list[tuple[Any, str]]
                 ("abc", "value.wrong_type"),
                 (True, "value.wrong_type"),
             ],
-            (f"{_COVER}.paved.sfr", "schema_completeness"): [(None, "field.missing")],
+            (f"{_COVER}.paved.sfr", "surface_inputs_present"): [
+                (None, "field.missing")
+            ],
             (f"{_COVER}.paved.ohm_threshold_summer_winter", "active_scheme_nulls"): [
                 (None, "field.needed_by_scheme")
             ],
@@ -245,7 +247,8 @@ def test_a_known_scheme_with_a_bad_body_is_not_an_unknown_scheme(
             "hourly_profile_complete",
             {
                 f"{_HEAT}.ahprof_24hr.working_day.25": 1.0,
-                f"{_HEAT}.popprof_24hr": None,
+                f"{_SITE}.irrigation.wuprofm_24hr": None,
+                f"{_SITE}.irrigation.daywat.monday": 1.0,
             },
             {"profile.bad_keys", "field.needed_by_scheme"},
         ),

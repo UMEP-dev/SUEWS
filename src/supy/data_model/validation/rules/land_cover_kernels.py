@@ -82,6 +82,11 @@ WATER_DISTRIBUTION_SURFACE_ORDER: tuple[str, ...] = (
 SOILSTORE_DRY_START_THRESHOLD_MM: float = 10.0
 
 
+def area_total(fractions: Mapping[str, float]) -> float:
+    """Return the share of the site that all surfaces cover together."""
+    return sum(fractions.values())
+
+
 def is_finite_number(value: Any) -> bool:
     """Return True for a finite non-boolean real scalar."""
     if isinstance(value, (bool, np.bool_)):

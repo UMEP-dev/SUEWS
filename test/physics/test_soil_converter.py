@@ -121,6 +121,9 @@ def test_canonical_observations_across_storage_schema_bump(tmp_path, schema):
         props = site["properties"]
         for name in SITE_AIR_TEMPERATURE_FIELDS:
             props[name] = props["stebbs"].pop(name)
+        # The degree-day thresholds came with dev23: 0 is no threshold, as before.
+        for surface in ("evetr", "dectr", "grass"):
+            props["land_cover"][surface]["lai"] |= {"gdd_base": 0.0, "sdd_base": 0.0}
     assert yaml.safe_load(output.read_text(encoding="utf-8")) == raw
     assert output_forcing.read_bytes() == forcing.read_bytes()
 
@@ -129,6 +132,22 @@ def test_canonical_observations_across_storage_schema_bump(tmp_path, schema):
             source, FIXTURES / "legacy_method1.txt", tmp_path / "mixed.yml",
             tmp_path / "mixed.txt", tmp_path / "mixed.json",
         )
+
+
+def test_manifest_keeps_profile_and_soil_warnings(tmp_path):
+    cfg = yaml.safe_load((FIXTURES / "legacy_method2.yml").read_text(encoding="utf-8"))
+    heat = cfg["sites"][0]["properties"]["anthropogenic_emissions"]["heat"]
+    heat["popprof_24hr"]["working_day"] = {str(h): 1 / 24 for h in range(1, 25)}
+    source = tmp_path / "old.yml"
+    source.write_text(yaml.safe_dump(cfg), encoding="utf-8")
+    outputs = [tmp_path / n for n in ("new.yml", "new.txt", "manifest.json")]
+    report = upgrade_soil_observation(
+        source, FIXTURES / "legacy_method2.txt", *outputs, layer_top=0, layer_depth=0.2
+    )
+    assert json.loads(outputs[2].read_text(encoding="utf-8")) == report
+    (notice,) = [m for m in report["warnings"] if "_24hr" in m]
+    assert all(s in notice for s in ("sites[0]", "popprof_24hr.working_day", "1/24"))
+    assert any("wilting" in m for m in report["warnings"])
 
 
 def test_dry_run_never_stamps_or_writes(tmp_path):

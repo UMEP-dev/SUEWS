@@ -8,7 +8,7 @@ other routes do not read it yet.
 """
 
 from math import isfinite
-from typing import Annotated, Any, Optional
+from typing import Annotated, Any, ClassVar, Optional
 
 from pydantic import ConfigDict, Field, field_validator
 
@@ -27,6 +27,7 @@ from .type import (
     RefValue,
     reject_bool_input,
 )
+from .value_use import Each, ValueUse, counts_of
 
 
 class EnvelopeMaterial(DataModelBase):
@@ -131,6 +132,51 @@ class BuildingEnvelope(DataModelBase):
     # ``building_envelope_unused`` warns when a run reads none of those given.
     model_config = ConfigDict(
         title="Building Envelope", json_schema_extra={"read_when": never()}
+    )
+    # The run goes by these lists as they are written, whether or not it reads them.
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (
+        *counts_of("wall_by_height", "roof_by_height"),
+        *(
+            ValueUse(
+                f"@ehc_layers.{name}",
+                {
+                    "numbers": Each(
+                        f".{name}.{index}.{{each}}",
+                        (
+                            "thickness",
+                            "conductivity",
+                            "density",
+                            "specific_heat_capacity",
+                        ),
+                    ),
+                    "by_height": Each(".{each}@written", instead),
+                },
+                by="material_kernels:ehc_layers",
+                when=_by_height_read(),
+                at="src/supy/data_model/core/envelope_thermal_layers.py:_unusable",
+            )
+            for name, index, instead in (
+                ("wall", "*", ("wall_by_height",)),
+                ("roof", "*", ("roof_by_height",)),
+                ("wall_by_height", "*.*", ()),
+                ("roof_by_height", "*.*", ()),
+            )
+        ),
+        *(
+            ValueUse(
+                f"@insulation_layers.{name}",
+                {"marks": f".{name}.{index}.insulation@written"},
+                by="file_kernels:most_marked",
+            )
+            for name, index in (
+                ("wall", "*"),
+                ("roof", "*"),
+                ("window", "*"),
+                ("ground_floor", "*"),
+                ("wall_by_height", "*.*"),
+                ("roof_by_height", "*.*"),
+            )
+        ),
     )
 
     wall: Optional[ElementLayers] = Field(

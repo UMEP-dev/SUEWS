@@ -61,6 +61,7 @@ from ..read_conditions import absent_field_code, compile_activation_graph
 from ..rules.site_kernels import switch_value_code
 from ..pipeline.document import ConfigPatch, deep_freeze, thaw_copy
 from ..saved_state import is_saved_number, name_saved_values, with_saved_states
+from ..deciding_rules import judge_rules, rules_decide
 from .field_paths import STEBBS_PARAMETER_PATHS, field_paths, property_paths
 from .waiting import WaitsFor, need_part
 
@@ -1386,11 +1387,11 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         rule_id="land_cover_sum_kernel",
         title="Surface fractions sum to one",
         description=(
-            "For each site, sums the surface fractions (``sfr``) under "
-            "``properties.land_cover``. A total within 1e-6 of 1.0 passes, a total "
-            "within 1e-4 is a non-blocking warning, and a larger difference is a "
-            "blocking error. All-zero, non-finite or out-of-range fractions are "
-            "also blocking errors."
+            "The seven surface fractions (``sfr``) of a site must sum to 1. Only a "
+            "difference that computer rounding can cause (up to 0.000001) is "
+            "accepted. When the difference is no more than 0.0001, the message "
+            "gives the corrected value for one surface. All-zero, non-finite or "
+            "out-of-range fractions are also blocking errors."
         ),
         category="LAND_COVER",
         blocking_class="invariant",
@@ -1416,8 +1417,8 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         rule_id="land_cover_fraction_fix",
         title="Surface fraction rounding fix",
         description=(
-            "When a site's surface fractions sum to within 1e-4 of 1.0 but not "
-            "within 1e-6, proposes adding the remainder to the ``sfr`` of the "
+            "When a site's surface fractions do not sum to 1.0 but the difference "
+            "is no more than 1e-4, proposes adding the remainder to the ``sfr`` of the "
             "largest surface whose adjustment does not cross a building- or "
             "canopy-fraction threshold, so that the fractions sum to exactly 1.0."
         ),
@@ -1430,7 +1431,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         judges_together=property_paths("land_cover.<surface>.sfr"),
         writes=("sites.*.properties.land_cover",),
         depends_on=("land_cover",),
-        when_description="land-cover sum drift within 1e-4",
+        when_description="surface fractions off by no more than 1e-4",
         level="config_runnable",
         codes=("land_cover.fraction_drift", "validator.fix_oscillation"),
     ),
@@ -2890,6 +2891,18 @@ class RulesRegistry:
             except Exception as exc:
                 predicate_crashes[rule_id] = exc
 
+        deciding = None
+        by_rules = rules_decide()  # A setting that is no choice is no fault in here.
+        try:
+            if by_rules:
+                planned_ids = {rule_id for rule_id, _, _ in planned_items}
+                deciding = judge_rules(context, planned_ids)
+        except Exception as exc:
+            # The functions still speak, but nothing passes without the rules.
+            logger.debug("The check of the rules kept as data failed", exc_info=True)
+            what = "check of the rules kept as data"
+            validation_results.append(rule_crash_result(what, "pipeline_exception", exc))
+
         for rule_id, rule_fn, scope in planned_items:
             meta = self.get_metadata(rule_id)
             if rule_id in predicate_crashes:
@@ -2909,6 +2922,14 @@ class RulesRegistry:
                 )
                 continue
 
+            if rule_id == "saved_state_values" and context.saved_states == {}:
+                evaluation_records.append(
+                    RuleEvaluationRecord(
+                        rule_id=rule_id, status="blocked", reason="upstream_failed"
+                    )
+                )
+                continue
+
             decision = applicability_map[rule_id]
             if decision.value == "unknown":
                 evaluation_records.append(
@@ -2922,7 +2943,8 @@ class RulesRegistry:
                 )
                 continue
 
-            if decision.value == "does_not_apply":
+            applies = decision.value != "does_not_apply"
+            if not applies and not (deciding and deciding.speaks_beside(rule_id)):
                 evaluation_records.append(
                     RuleEvaluationRecord(
                         rule_id=rule_id,
@@ -2938,9 +2960,10 @@ class RulesRegistry:
             rule_outputs: list[ValidationResult] = []
             rule_blocks_profile = meta.blocks(active_profile)
             try:
-                for raw_result in name_saved_values(
-                    scope.run(rule_id, rule_fn, context), context
-                ):
+                raw_results = scope.run(rule_id, rule_fn, context) if applies else ()
+                if deciding is not None:
+                    raw_results = deciding.decide(rule_id, raw_results)
+                for raw_result in name_saved_values(raw_results, context):
                     result = ValidationResult(
                         status=raw_result.status,
                         category=raw_result.category,
@@ -3075,6 +3098,10 @@ class RulesRegistry:
             for exc in invalid_fields.values()
             if exc.path not in covered_switches
         )
+
+        # Asked for a few functions, the registry answers for these alone.
+        if deciding is not None and self.rule_ids is None:
+            validation_results.extend(deciding.on_values(validation_results))
 
         for rid, graph_exc in unresolved_rule_errors:
             crash = rule_crash_result(f"rule '{rid}'", rid, graph_exc)

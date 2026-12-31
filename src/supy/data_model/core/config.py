@@ -20,6 +20,7 @@ from typing import (
     Generic,
     TypeVar,
     Any,
+    ClassVar,
 )
 from pydantic import (
     ConfigDict,
@@ -86,6 +87,8 @@ from .surface import (
     BuildingLayer,
     VerticalLayers,
 )
+from .read_when import NET_RADIATION, SOIL_MOISTURE, is_in, read_when
+from .value_use import Each, ValueUse
 from . import exit_gate, shared_build
 from .type import (
     DataModelBase,
@@ -183,7 +186,6 @@ def _issue_from_finding(finding: RuleFinding) -> dict[str, str]:
     site = f"sites[{finding.site_index or 0}]"
     field = finding.path.removeprefix(f"{site}.").removeprefix("properties.")
     block, _, param = finding.path.removeprefix(f"{site}.").rpartition(".")
-    block = re.sub(r"\[(\d+)\]", r".\1", block)
     return {
         "error_text": finding.message,
         "code": finding.code,
@@ -696,56 +698,6 @@ def _prefixed_line_errors(error: ValidationError, prefix: tuple) -> list[dict]:
     return line_errors
 
 
-_ANTHRO_HEAT_COMMON_DAY_PROFILES: tuple[str, ...] = (
-    "popdensdaytime",
-    "qf0_beu",
-)
-
-# Active AnthropogenicHeat DayProfile fields keyed by emissions method % 10
-# (matching src/suews/src/suews_phys_anthro.f95 and suews_phys_dailystate.f95).
-_ANTHRO_HEAT_ACTIVE_DAY_PROFILES: dict[int, tuple[str, ...]] = {
-    1: (*_ANTHRO_HEAT_COMMON_DAY_PROFILES, "ah_min", "ah_slope_heating", "baset_heating"),
-    2: (
-        *_ANTHRO_HEAT_COMMON_DAY_PROFILES,
-        "qf_a",
-        "qf_b",
-        "qf_c",
-        "baset_heating",
-        "baset_cooling",
-    ),
-    3: (
-        *_ANTHRO_HEAT_COMMON_DAY_PROFILES,
-        "ah_min",
-        "ah_slope_heating",
-        "ah_slope_cooling",
-        "baset_heating",
-        "baset_cooling",
-    ),
-    4: (*_ANTHRO_HEAT_COMMON_DAY_PROFILES, "ah_min", "ah_slope_heating", "baset_heating"),
-    5: (
-        *_ANTHRO_HEAT_COMMON_DAY_PROFILES,
-        "qf_a",
-        "qf_b",
-        "qf_c",
-        "baset_heating",
-        "baset_cooling",
-    ),
-    6: (
-        *_ANTHRO_HEAT_COMMON_DAY_PROFILES,
-        "ah_min",
-        "ah_slope_heating",
-        "ah_slope_cooling",
-        "baset_heating",
-        "baset_cooling",
-    ),
-}
-
-_DAY_PROFILE_KEY_DEFAULTS: tuple[tuple[str, float], ...] = (
-    ("working_day", 1.0),
-    ("holiday", 0.0),
-)
-
-
 def _warn_deprecated_strict_false(method_name: str, *, stacklevel: int) -> None:
     """Emit a deprecation warning when ``strict=False`` is passed to a config loader."""
     warnings.warn(
@@ -757,89 +709,6 @@ def _warn_deprecated_strict_false(method_name: str, *, stacklevel: int) -> None:
         DeprecationWarning,
         stacklevel=stacklevel,
     )
-
-
-def _warn_anthropogenic_heat_defaults(
-    config: "SUEWSConfig",
-    raw_config: object,
-    *,
-    stacklevel: int,
-) -> None:
-    """Warn when an active emissions config omits AnthropogenicHeat defaults.
-
-    Emits a single ``UserWarning`` when ``model.physics.emissions`` selects a
-    modelled emissions method (non-zero) and user-supplied YAML/dict input
-    relies on compatibility placeholder defaults (``popdensnighttime=10.0`` or
-    ``DayProfile(working_day=1.0, holiday=0.0)``) for active heat fields.
-    """
-    if not isinstance(raw_config, Mapping) or not getattr(config, "sites", None):
-        return
-
-    physics = getattr(getattr(config, "model", None), "physics", None)
-    method = getattr(physics, "emissions", None)
-    method = getattr(method, "value", method)
-    method = getattr(method, "value", method)
-    if not isinstance(method, int) or method == 0:
-        return
-
-    active_day_profiles = _ANTHRO_HEAT_ACTIVE_DAY_PROFILES.get(method % 10)
-    if active_day_profiles is None:
-        return
-
-    raw_sites = raw_config.get("sites")
-    if not isinstance(raw_sites, list):
-        raw_sites = []
-
-    site_notes: list[str] = []
-    for idx, site in enumerate(config.sites):
-        raw_site = raw_sites[idx] if idx < len(raw_sites) else None
-        raw_props = (
-            raw_site.get("properties") if isinstance(raw_site, Mapping) else None
-        )
-        raw_anthro = (
-            raw_props.get("anthropogenic_emissions")
-            if isinstance(raw_props, Mapping)
-            else None
-        )
-        raw_heat = (
-            raw_anthro.get("heat") if isinstance(raw_anthro, Mapping) else None
-        )
-        if not isinstance(raw_heat, Mapping):
-            raw_heat = {}
-
-        omitted: list[str] = []
-        if "popdensnighttime" not in raw_heat:
-            omitted.append("popdensnighttime (default 10.0 ha-1)")
-
-        for field_name in active_day_profiles:
-            if field_name not in raw_heat:
-                omitted.append(
-                    f"{field_name} (DayProfile default working_day=1.0, holiday=0.0)"
-                )
-                continue
-            raw_profile = raw_heat[field_name]
-            if isinstance(raw_profile, Mapping):
-                for key, default_val in _DAY_PROFILE_KEY_DEFAULTS:
-                    if key not in raw_profile:
-                        omitted.append(
-                            f"{field_name}.{key} (DayProfile default {default_val})"
-                        )
-
-        if omitted:
-            site_name = getattr(site, "name", f"site[{idx}]")
-            site_notes.append(f"sites[{idx}] ({site_name}): {', '.join(omitted)}")
-
-    if site_notes:
-        warnings.warn(
-            f"Active anthropogenic emissions method ({method}) is using "
-            "compatibility placeholder default(s) for omitted "
-            "anthropogenic_emissions.heat field(s): "
-            + "; ".join(site_notes)
-            + ". These defaults are not calibrated site values; specify "
-            "site-specific values explicitly in YAML.",
-            UserWarning,
-            stacklevel=stacklevel,
-        )
 
 
 def _strip_internal_fields(data, model_cls):
@@ -912,6 +781,89 @@ class SUEWSConfig(DataModelBase):
         title="SUEWS Configuration",
         extra="allow",
         validate_assignment=True,
+    )
+
+    # What belongs to all sites of the file together. A rule names it ``all_sites.NAME``.
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (
+        ValueUse(
+            "@same_gridiv",
+            {"values": "sites.*.gridiv"},
+            by="file_kernels:most_alike",
+            at="src/supy/data_model/validation/readiness.py:_check_unique_grid_ids",
+        ),
+        ValueUse(
+            "@provisional_groups",
+            {
+                "names": "model.control.output.groups",
+                "is_allowed": "model.control.output.include_provisional",
+            },
+            by="file_kernels:provisional_groups",
+            at="src/supy/data_model/output/contract.py:PROVISIONAL_OUTPUT_GROUPS",
+        ),
+        ValueUse(
+            "@output_beyond_whole_steps",
+            {
+                "frequency": "model.control.output.freq@written",
+                "step": "model.control.tstep",
+            },
+            by="time_kernels:beyond_whole_steps",
+            unit="s",
+        ),
+        ValueUse(
+            "@output_beyond_whole_day",
+            {
+                "frequency": "model.control.output.freq@written",
+                "chunk": "model.control.output.stream_chunk@written",
+            },
+            by="time_kernels:beyond_whole_day",
+            unit="s",
+        ),
+        ValueUse(
+            "@output_clocks_apart",
+            {
+                "chunk": "model.control.output.stream_chunk@written",
+                "clocks": Each(
+                    "model.control.{each}.timestamp_reference@written",
+                    ("output", "forcing"),
+                ),
+            },
+            by="time_kernels:clocks_apart",
+        ),
+        # The sample file has no measured longwave radiation in it.
+        ValueUse(
+            "@sample_forcing_files",
+            {"files": "model.control.forcing.file"},
+            by="file_kernels:sample_forcing_files",
+            when=read_when(is_in(NET_RADIATION, "ldown_observed")),
+        ),
+        ValueUse(
+            "@different_soils",
+            {
+                **{
+                    argument: f"sites.*.properties.soil_observation.{name}"
+                    for argument, name in (
+                        ("top", "layer_top"),
+                        ("depth", "layer_depth"),
+                        ("not_rocks", "soil_not_rocks"),
+                        ("bulk_density", "bulk_density"),
+                    )
+                },
+                **{
+                    argument: Each(
+                        f"sites.*.properties.land_cover.{{each}}.{name}",
+                        NON_WATER_SURFACES,
+                    )
+                    for argument, name in (
+                        ("fraction", "sfr"),
+                        ("store_capacity", "soil_store_capacity"),
+                        ("field_capacity", "soil_field_capacity"),
+                        ("soil_depth", "soil_depth"),
+                    )
+                },
+            },
+            by="file_kernels:different_soils",
+            when=read_when(is_in(SOIL_MOISTURE, "observed")),
+        ),
     )
 
     # How this configuration was admitted: "validated" (default), or the named
@@ -1329,12 +1281,10 @@ class SUEWSConfig(DataModelBase):
 
     @classmethod
     def _resolve_reused_schema_label(cls, values):
-        """Resolve explicit non-current labels before current-schema validators run.
+        """Give current-schema validators a private mapping to normalise in place.
 
-        Any read-only mapping (``MappingProxyType`` and other
-        ``collections.abc.Mapping`` types), at any depth, is read as a plain
-        ``dict`` first, so it takes the same route as the equivalent
-        dictionary.
+        The converter already detaches older documents. Keep live configurations
+        intact for assignment and revalidation.
         """
         # _prepare_raw_input already bounded and converted the user document.
         # Its internal _yaml_raw snapshot must not consume the allowance again.
@@ -1345,15 +1295,17 @@ class SUEWSConfig(DataModelBase):
             and values.get("_yaml_raw") is snapshot
         ):
             return values
-        values = plain_mapping_data(values)
-        if not isinstance(values, dict):
-            return values
-        raw_label = values.get("schema_version")
+        is_mapping = isinstance(values, Mapping)
+        raw_label = values.get("schema_version") if is_mapping else None
         # Direct model validation reports a null site list as ``list_type``;
         # the file and mapping loaders refuse it during migration instead.
-        if "sites" in values and values["sites"] is None:
-            return values
-        if raw_label is not None and raw_label != CURRENT_SCHEMA_VERSION:
+        convert = (
+            raw_label is not None
+            and values.get("sites", _MISSING) is not None
+            and raw_label != CURRENT_SCHEMA_VERSION
+        )
+        values = plain_mapping_data(values, detach=is_mapping and not convert)
+        if convert:
             return _mapping_to_current_schema(values, None)
         return values
 
@@ -2392,7 +2344,7 @@ class SUEWSConfig(DataModelBase):
                         )
                         if isinstance(orig, RefValue):
                             synced = RefValue(value=coerced_inner, ref=orig.ref)
-                            synced._bind_non_optional(fname, "number", guard=guard)
+                            sp._refuse_null_later(fname, synced, guard)
                             object.__setattr__(sp, fname, synced)
                         else:
                             object.__setattr__(sp, fname, coerced)
@@ -2502,11 +2454,9 @@ class SUEWSConfig(DataModelBase):
             "alb_max": getattr(properties, "alb_max", None),
         }
         inputs = {name: _unwrap_value(value) for name, value in inputs.items()}
-        # lai_max has no default, so without it there is no LAI range to scale
-        # by: leave alb_id unset rather than derive it from a stand-in maximum
-        # (gh#2575). LAIParams.lai_min defaults to 0.1.
-        if lai is not None and inputs["lai_min"] is None:
-            inputs["lai_min"] = LAIParams.model_fields["lai_min"].default
+        # Neither limit of the leaf area has a default, so without one there is no
+        # range to scale by: leave alb_id unset rather than derive it from a
+        # stand-in (gh#2575).
         if None in inputs.values():
             return None
         return initial_vegetation_albedo(
@@ -2686,9 +2636,7 @@ class SUEWSConfig(DataModelBase):
         has_issues = False
 
         # Get surface fraction value
-        sfr_value = 0
-        if hasattr(surface, "sfr") and surface.sfr is not None:
-            sfr_value = getattr(surface.sfr, "value", surface.sfr)
+        sfr_value = _unwrap_value(getattr(surface, "sfr", None)) or 0
 
         # Only validate if surface fraction > 0
         if sfr_value > 0:
@@ -2921,7 +2869,12 @@ class SUEWSConfig(DataModelBase):
     def _validate_conditional_parameters(
         self, *, for_run: bool = True
     ) -> List[str]:
-        """Return what the catalogue refuses at the engine handoff, as messages."""
+        """Return what the catalogue refuses at the engine handoff, as messages.
+
+        *for_run* is False where the configuration may still be filled in. Then the
+        rules kept as data are not asked about single values. They are never asked
+        about them unless ``SUEWS_VALIDATOR=graph`` is set.
+        """
         # The albedo limits are judged below, before the loader's own checks run.
         if exit_gate.should_revalidate(self):
             self._fill_vegetation_albedo()
@@ -2934,16 +2887,47 @@ class SUEWSConfig(DataModelBase):
             # Both groups look at the soil depth.
             if (finding.path, finding.code) not in named
         ]
+        value_findings = (
+            self._value_findings((*findings, *schedule_findings, *range_findings))
+            if for_run
+            else []
+        )
         if not schedule_findings:
             self._note_schedule_advice(only_labels=True)
         recorded = self.__dict__.get("_engine_contract_findings")
         if isinstance(recorded, list):
-            recorded.extend((*findings, *schedule_findings, *range_findings))
+            recorded.extend((
+                *findings,
+                *schedule_findings,
+                *range_findings,
+                *value_findings,
+            ))
         return [
             *(finding.message for finding in findings),
             *(self._message_with_site(finding) for finding in schedule_findings),
             *(finding.message for finding in range_findings),
+            *(self._message_with_site(finding) for finding in value_findings),
         ]
+
+    def _value_findings(self, others: Iterable[RuleFinding]) -> list[RuleFinding]:
+        """Return the single values that a run cannot use, by the rules kept as data.
+
+        They are none unless ``SUEWS_VALIDATOR=graph`` is set. What *others*, or the
+        checks for a missing value that follow at the handoff, refuse is left to them.
+        """
+        # Lazy: the validation imports the data model.
+        from ..validation.deciding_rules import refused_values, rules_decide
+
+        if not rules_decide():
+            return []
+        missing = [
+            _finding_from_issue_dict(issue["rule_id"], issue)
+            for issue in self._iter_critical_null_site_param_issues(
+                include_programmatic=True
+            )
+        ]
+        options = self._iter_critical_null_physics_findings()
+        return refused_values(self, (*others, *options, *missing))
 
     def _schedule_findings(self, *, at_handoff: bool = False) -> list[RuleFinding]:
         """Return what the catalogue refuses in schedules, dates and outputs.
@@ -2980,6 +2964,12 @@ class SUEWSConfig(DataModelBase):
             return message
         path = (finding.path or "").partition(".properties.")[2]
         where = f" ({path})" if path and path not in message else ""
+        from ..validation.deciding_rules import (  # ruff: ignore[import-outside-top-level]
+            rules_decide,
+        )
+
+        if message.startswith(f"Site '{name}': ") and rules_decide():
+            return message
         for start in (f"{name}: ", f"sites[{finding.site_index}] ({name}): "):
             if message.startswith(start):
                 return f"{start[:-2]}{where}: {message.removeprefix(start)}"
@@ -3119,8 +3109,8 @@ class SUEWSConfig(DataModelBase):
 
         - loading refuses a missing CO2 point source, OHM coefficients and
           emissions scalars that are set to null, and the other values where
-          the file has the ``land_cover`` block. It accepts a missing storage
-          capacity;
+          the file has the ``land_cover`` or ``anthropogenic_emissions`` block
+          that they belong to. It accepts a missing storage capacity;
         - a state export (``declared_only``) judges only the sites that declare
           the block the value belongs to.
 
@@ -3295,12 +3285,20 @@ class SUEWSConfig(DataModelBase):
                 fractions[surface_type] = 0.0
         return fractions
 
-    def validate_land_cover_fractions(self) -> None:
-        """Enforce the three-band land-cover fraction sum policy before engine handoff.
+    @staticmethod
+    def _lacks_a_land_cover_fraction(land_cover: Any) -> bool:
+        """Return whether one of the seven surfaces has no fraction."""
+        return any(
+            _unwrap_value(getattr(getattr(land_cover, name, None), "sfr", None)) is None
+            for name, _ in _LAND_COVER_SURFACE_TYPES
+        )
 
-        Raises ``ValueError`` when ``|sum(sfr) - 1.0| > 1e-4`` (or all zero /
-        invalid), and emits a site-specific ``UserWarning`` without mutating
-        the configuration when ``1e-6 < |sum(sfr) - 1.0| <= 1e-4``.
+    def validate_land_cover_fractions(self) -> None:
+        """Raise ``ValueError`` unless the surface fractions of each site sum to 1.0.
+
+        The limit is ``LAND_COVER_SUM_PASS_TOL``, room for computer rounding only.
+        A site that lacks a fraction has no sum to judge: a run refuses it for
+        the missing fraction. The configuration is not changed.
         """
         findings: list[RuleFinding] = []
         for idx, site in enumerate(getattr(self, "sites", None) or []):
@@ -3308,9 +3306,11 @@ class SUEWSConfig(DataModelBase):
             land_cover = getattr(props, "land_cover", None) if props is not None else None
             if land_cover is None:
                 continue
+            if self._lacks_a_land_cover_fraction(land_cover):
+                continue
             fractions = self._extract_land_cover_fractions(land_cover)
             sum_check = check_land_cover_fraction_sum(fractions)
-            if sum_check.band == "error" and sum_check.violation is not None:
+            if sum_check.violation is not None:
                 site_label = self._format_site_label(site, idx)
                 findings.append(
                     RuleFinding(
@@ -3320,13 +3320,6 @@ class SUEWSConfig(DataModelBase):
                         path=sum_check.violation.finding_path,
                         site_index=idx,
                     )
-                )
-            elif sum_check.band == "auto_fix" and sum_check.violation is not None:
-                site_label = self._format_site_label(site, idx)
-                warnings.warn(
-                    f"{site_label}: {sum_check.violation.message}",
-                    UserWarning,
-                    stacklevel=2,
                 )
         if findings:
             raise StructuredRuleError(findings, separator="\n")
@@ -3367,6 +3360,8 @@ class SUEWSConfig(DataModelBase):
             ``SUEWSSimulation.update_config(SUEWSConfig)`` passes ``False`` so
             configs that omit drainage blocks can still be updated before execution
             while preserving declared-drainage checks and ``require_land_cover``.
+            The same choice decides whether the rules kept as data are asked about
+            single values, which they are only with ``SUEWS_VALIDATOR=graph``.
 
         Raises
         ------
@@ -4023,9 +4018,7 @@ class SUEWSConfig(DataModelBase):
                 surface = getattr(land_cover, surface_type)
                 if surface:
                     # Get surface fraction
-                    sfr_value = 0
-                    if hasattr(surface, "sfr") and surface.sfr is not None:
-                        sfr_value = getattr(surface.sfr, "value", surface.sfr)
+                    sfr_value = _unwrap_value(getattr(surface, "sfr", None)) or 0
 
                     if sfr_value > 0:
                         path = (
@@ -4093,6 +4086,8 @@ class SUEWSConfig(DataModelBase):
                                 has_issues = True
 
         # Check land cover fractions sum to 1.0 via shared kernel.
+        if self._lacks_a_land_cover_fraction(land_cover):
+            return
         fractions = self._extract_land_cover_fractions(land_cover)
         sum_check = check_land_cover_fraction_sum(fractions)
         if sum_check.band != "pass" and sum_check.violation is not None:
@@ -4720,7 +4715,6 @@ class SUEWSConfig(DataModelBase):
             use_conditional_validation=use_conditional_validation,
             auto_generate_annotated=auto_generate_annotated,
             yaml_path=path,
-            _caller_stacklevel=4,
         )
 
     @classmethod
@@ -4853,7 +4847,6 @@ class SUEWSConfig(DataModelBase):
             use_conditional_validation=use_conditional_validation,
             auto_generate_annotated=auto_generate_annotated,
             yaml_path=yaml_path,
-            _caller_stacklevel=4,
         )
 
     @classmethod
@@ -4864,7 +4857,6 @@ class SUEWSConfig(DataModelBase):
         use_conditional_validation: bool = True,
         auto_generate_annotated: bool = False,
         yaml_path: str | None = None,
-        _caller_stacklevel: int = 3,
         _entry_prepared: bool = False,
     ) -> "SUEWSConfig":
         """Shared validated dict loader backing ``from_dict`` and ``from_yaml``."""
@@ -4897,11 +4889,6 @@ class SUEWSConfig(DataModelBase):
                 raise cls._build_drift_error(
                     e, config_data, had_signature=had_signature
                 ) from e
-            _warn_anthropogenic_heat_defaults(
-                config,
-                getattr(config, "_yaml_raw", None),
-                stacklevel=_caller_stacklevel,
-            )
             return config
         else:
             # Optional checks may be bypassed, but observed soil geometry and

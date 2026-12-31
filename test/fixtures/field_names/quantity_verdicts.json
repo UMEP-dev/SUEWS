@@ -69,16 +69,16 @@
   },
   {
    "release": "source",
-   "lineage_point": "2026.6.dev34",
-   "commit": "e3d59dd5364a4bfdcaa63417eae15e35312b962b",
-   "label": "2026.6.dev34",
-   "supy": "2026.12.24.dev20",
+   "lineage_point": "2026.6.dev40",
+   "commit": "b5f9f09ccd1c0827bc019e69734634fdefb252f9",
+   "label": "2026.6.dev40",
+   "supy": "2026.12.30.dev0",
    "pydantic": "2.14.4",
    "pypi_cutoff": null,
    "schema_from": "export",
-   "schema_sha256": "8e238be1adabf72f550932fac3be94e194275900d0a9a9f65f5af8d8d1c94da3",
-   "models": 56,
-   "fields": 742
+   "schema_sha256": "f55e6cf0014ddd907fe4d8bf8b774c27f90bdffc734138c34e490c28b05ef833",
+   "models": 62,
+   "fields": 754
   }
  ],
  "verdict_counts": {
@@ -4664,13 +4664,13 @@
    "from": "2026.6.5",
    "to": "source",
    "counts": {
-    "added": 66,
-    "default": 16,
+    "added": 98,
+    "default": 136,
     "enum": 2,
-    "removed": 62,
-    "type": 5,
-    "unit": 135,
-    "unit notation": 272
+    "removed": 82,
+    "type": 8,
+    "unit": 128,
+    "unit notation": 263
    },
    "input_forms": "not available",
    "changes": [
@@ -4719,6 +4719,12 @@
     [
      "AnthropogenicHeat",
      "ahprof_24hr",
+     "default",
+     "none -> null"
+    ],
+    [
+     "AnthropogenicHeat",
+     "ahprof_24hr",
      "unit notation",
      "dimensionless -> 1"
     ],
@@ -4736,9 +4742,21 @@
     ],
     [
      "AnthropogenicHeat",
+     "popdensnighttime",
+     "default",
+     "10.0 -> null"
+    ],
+    [
+     "AnthropogenicHeat",
      "popprof_24hr",
      "type",
      "object:HourlyProfile -> object:DayNightHourlyProfile"
+    ],
+    [
+     "AnthropogenicHeat",
+     "popprof_24hr",
+     "default",
+     "none -> null"
     ],
     [
      "AnthropogenicHeat",
@@ -4773,14 +4791,32 @@
     [
      "ArchetypeProperties",
      "absorptivity_roof_external",
+     "default",
+     "0.8 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "absorptivity_roof_external",
      "unit notation",
      "dimensionless -> 1"
     ],
     [
      "ArchetypeProperties",
      "absorptivity_wall_external",
+     "default",
+     "0.8 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "absorptivity_wall_external",
      "unit notation",
      "dimensionless -> 1"
+    ],
+    [
+     "ArchetypeProperties",
+     "absorptivity_window_external",
+     "default",
+     "0.01 -> null"
     ],
     [
      "ArchetypeProperties",
@@ -4826,9 +4862,27 @@
     ],
     [
      "ArchetypeProperties",
+     "archetype_height",
+     "default",
+     "10.0 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "area_footprint",
+     "default",
+     "64.0 -> null"
+    ],
+    [
+     "ArchetypeProperties",
      "area_footprint",
      "unit notation",
      "m^2 -> m2"
+    ],
+    [
+     "ArchetypeProperties",
+     "area_internal_mass",
+     "default",
+     "100 -> null"
     ],
     [
      "ArchetypeProperties",
@@ -4839,8 +4893,20 @@
     [
      "ArchetypeProperties",
      "area_wall_external",
+     "default",
+     "80.0 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "area_wall_external",
      "unit notation",
      "m^2 -> m2"
+    ],
+    [
+     "ArchetypeProperties",
+     "conductivity_ground_floor",
+     "default",
+     "0.15 -> null"
     ],
     [
      "ArchetypeProperties",
@@ -4851,8 +4917,20 @@
     [
      "ArchetypeProperties",
      "conductivity_roof",
+     "default",
+     "60.0 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "conductivity_roof",
      "unit notation",
      "W m^-1 K^-1 -> W m-1 K-1"
+    ],
+    [
+     "ArchetypeProperties",
+     "conductivity_roof_outer",
+     "default",
+     "60.0 -> null"
     ],
     [
      "ArchetypeProperties",
@@ -4863,8 +4941,20 @@
     [
      "ArchetypeProperties",
      "conductivity_wall",
+     "default",
+     "0.6 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "conductivity_wall",
      "unit notation",
      "W m^-1 K^-1 -> W m-1 K-1"
+    ],
+    [
+     "ArchetypeProperties",
+     "conductivity_wall_outer",
+     "default",
+     "60.0 -> null"
     ],
     [
      "ArchetypeProperties",
@@ -4875,8 +4965,20 @@
     [
      "ArchetypeProperties",
      "conductivity_window",
+     "default",
+     "1.0 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "conductivity_window",
      "unit notation",
      "W m^-1 K^-1 -> W m-1 K-1"
+    ],
+    [
+     "ArchetypeProperties",
+     "density_ground_floor",
+     "default",
+     "500.0 -> null"
     ],
     [
      "ArchetypeProperties",
@@ -4887,8 +4989,20 @@
     [
      "ArchetypeProperties",
      "density_internal_mass",
+     "default",
+     "1000.0 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "density_internal_mass",
      "unit notation",
      "kg m^-3 -> kg m-3"
+    ],
+    [
+     "ArchetypeProperties",
+     "density_roof",
+     "default",
+     "1600.0 -> null"
     ],
     [
      "ArchetypeProperties",
@@ -4899,8 +5013,20 @@
     [
      "ArchetypeProperties",
      "density_roof_outer",
+     "default",
+     "1600.0 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "density_roof_outer",
      "unit notation",
      "kg m^-3 -> kg m-3"
+    ],
+    [
+     "ArchetypeProperties",
+     "density_wall",
+     "default",
+     "1600.0 -> null"
     ],
     [
      "ArchetypeProperties",
@@ -4911,8 +5037,20 @@
     [
      "ArchetypeProperties",
      "density_wall_outer",
+     "default",
+     "1600.0 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "density_wall_outer",
      "unit notation",
      "kg m^-3 -> kg m-3"
+    ],
+    [
+     "ArchetypeProperties",
+     "density_window",
+     "default",
+     "2500.0 -> null"
     ],
     [
      "ArchetypeProperties",
@@ -4929,6 +5067,12 @@
     [
      "ArchetypeProperties",
      "emissivity_roof_external",
+     "default",
+     "0.9 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "emissivity_roof_external",
      "unit notation",
      "dimensionless -> 1"
     ],
@@ -4937,6 +5081,12 @@
      "emissivity_roof_internal",
      "unit notation",
      "dimensionless -> 1"
+    ],
+    [
+     "ArchetypeProperties",
+     "emissivity_wall_external",
+     "default",
+     "0.9 -> null"
     ],
     [
      "ArchetypeProperties",
@@ -4953,6 +5103,12 @@
     [
      "ArchetypeProperties",
      "emissivity_window_external",
+     "default",
+     "0.9 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "emissivity_window_external",
      "unit notation",
      "dimensionless -> 1"
     ],
@@ -4961,6 +5117,12 @@
      "emissivity_window_internal",
      "unit notation",
      "dimensionless -> 1"
+    ],
+    [
+     "ArchetypeProperties",
+     "envelope",
+     "added",
+     "object:BuildingEnvelope"
     ],
     [
      "ArchetypeProperties",
@@ -4982,6 +5144,24 @@
     ],
     [
      "ArchetypeProperties",
+     "max_power_heating_system_air",
+     "default",
+     "0.0 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "max_power_heating_system_water",
+     "default",
+     "3000.0 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "occupants",
+     "default",
+     "1 -> null"
+    ],
+    [
+     "ArchetypeProperties",
      "occupants",
      "unit notation",
      "dimensionless -> 1"
@@ -4989,8 +5169,20 @@
     [
      "ArchetypeProperties",
      "ratio_internal_mass_volume",
+     "default",
+     "0.01 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "ratio_internal_mass_volume",
      "unit notation",
      "dimensionless -> 1"
+    ],
+    [
+     "ArchetypeProperties",
+     "ratio_window_to_wall",
+     "default",
+     "0.2 -> null"
     ],
     [
      "ArchetypeProperties",
@@ -5018,9 +5210,33 @@
     ],
     [
      "ArchetypeProperties",
+     "setpoint_temperature_cooling_air",
+     "default",
+     "26.0 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "setpoint_temperature_heating_air",
+     "default",
+     "0.0 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "specific_heat_capacity_ground_floor",
+     "default",
+     "1500.0 -> null"
+    ],
+    [
+     "ArchetypeProperties",
      "specific_heat_capacity_ground_floor",
      "unit notation",
      "J kg^-1 K^-1 -> J kg-1 K-1"
+    ],
+    [
+     "ArchetypeProperties",
+     "specific_heat_capacity_internal_mass",
+     "default",
+     "1000.0 -> null"
     ],
     [
      "ArchetypeProperties",
@@ -5030,9 +5246,33 @@
     ],
     [
      "ArchetypeProperties",
+     "specific_heat_capacity_roof",
+     "default",
+     "850.0 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "specific_heat_capacity_roof_outer",
+     "default",
+     "850.0 -> null"
+    ],
+    [
+     "ArchetypeProperties",
      "specific_heat_capacity_roof_outer",
      "unit notation",
      "J kg^-1 K^-1 -> J kg-1 K-1"
+    ],
+    [
+     "ArchetypeProperties",
+     "specific_heat_capacity_wall",
+     "default",
+     "850.0 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "specific_heat_capacity_wall_outer",
+     "default",
+     "850.0 -> null"
     ],
     [
      "ArchetypeProperties",
@@ -5043,8 +5283,50 @@
     [
      "ArchetypeProperties",
      "specific_heat_capacity_window",
+     "default",
+     "840.0 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "specific_heat_capacity_window",
      "unit notation",
      "J kg^-1 K^-1 -> J kg-1 K-1"
+    ],
+    [
+     "ArchetypeProperties",
+     "thickness_ground_floor",
+     "default",
+     "0.2 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "thickness_roof",
+     "default",
+     "20.0 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "thickness_roof_outer",
+     "default",
+     "20.0 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "thickness_wall",
+     "default",
+     "0.2 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "thickness_wall_outer",
+     "default",
+     "20.0 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "thickness_window",
+     "default",
+     "0.015 -> null"
     ],
     [
      "ArchetypeProperties",
@@ -5061,14 +5343,32 @@
     [
      "ArchetypeProperties",
      "transmissivity_window_external",
+     "default",
+     "0.9 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "transmissivity_window_external",
      "unit notation",
      "dimensionless -> 1"
     ],
     [
      "ArchetypeProperties",
      "volume_hot_water_tank",
+     "default",
+     "0.15 -> null"
+    ],
+    [
+     "ArchetypeProperties",
+     "volume_hot_water_tank",
      "unit notation",
      "m^3 -> m3"
+    ],
+    [
+     "BldgsProperties",
+     "alb",
+     "default",
+     "0.1 -> null"
     ],
     [
      "BldgsProperties",
@@ -5081,6 +5381,12 @@
      "ch_anohm",
      "removed",
      "number"
+    ],
+    [
+     "BldgsProperties",
+     "emis",
+     "default",
+     "0.95 -> null"
     ],
     [
      "BldgsProperties",
@@ -5109,8 +5415,8 @@
     [
      "BldgsProperties",
      "ohm_threshold_wet_dry",
-     "unit notation",
-     "dimensionless -> 1"
+     "removed",
+     "number"
     ],
     [
      "BldgsProperties",
@@ -5123,6 +5429,12 @@
      "saturated_hydraulic_conductivity",
      "unit notation",
      "mm s^-1 -> mm s-1"
+    ],
+    [
+     "BldgsProperties",
+     "sfr",
+     "default",
+     "0.14285714285714285 -> null"
     ],
     [
      "BldgsProperties",
@@ -5169,6 +5481,12 @@
     [
      "BsoilProperties",
      "alb",
+     "default",
+     "0.1 -> null"
+    ],
+    [
+     "BsoilProperties",
+     "alb",
      "unit notation",
      "dimensionless -> 1"
     ],
@@ -5177,6 +5495,12 @@
      "ch_anohm",
      "removed",
      "number"
+    ],
+    [
+     "BsoilProperties",
+     "emis",
+     "default",
+     "0.95 -> null"
     ],
     [
      "BsoilProperties",
@@ -5213,6 +5537,12 @@
      "saturated_hydraulic_conductivity",
      "unit notation",
      "mm s^-1 -> mm s-1"
+    ],
+    [
+     "BsoilProperties",
+     "sfr",
+     "default",
+     "0.14285714285714285 -> null"
     ],
     [
      "BsoilProperties",
@@ -5255,6 +5585,54 @@
      "wet_threshold",
      "unit",
      "dimensionless -> kg m-2"
+    ],
+    [
+     "BuildingEnvelope",
+     "ground_floor",
+     "added",
+     "array[object:EnvelopeLayer]"
+    ],
+    [
+     "BuildingEnvelope",
+     "internal_mass",
+     "added",
+     "object:EnvelopeMaterial"
+    ],
+    [
+     "BuildingEnvelope",
+     "ref",
+     "added",
+     "object:Reference"
+    ],
+    [
+     "BuildingEnvelope",
+     "roof",
+     "added",
+     "array[object:EnvelopeLayer]"
+    ],
+    [
+     "BuildingEnvelope",
+     "roof_by_height",
+     "added",
+     "array[array[object:EnvelopeLayer]]"
+    ],
+    [
+     "BuildingEnvelope",
+     "wall",
+     "added",
+     "array[object:EnvelopeLayer]"
+    ],
+    [
+     "BuildingEnvelope",
+     "wall_by_height",
+     "added",
+     "array[array[object:EnvelopeLayer]]"
+    ],
+    [
+     "BuildingEnvelope",
+     "window",
+     "added",
+     "array[object:EnvelopeLayer]"
     ],
     [
      "CO2Params",
@@ -5497,10 +5875,34 @@
      "map[number]"
     ],
     [
+     "DayProfile",
+     "holiday",
+     "default",
+     "0.0 -> null"
+    ],
+    [
+     "DayProfile",
+     "working_day",
+     "default",
+     "1.0 -> null"
+    ],
+    [
+     "DectrProperties",
+     "alb_max",
+     "default",
+     "0.3 -> null"
+    ],
+    [
      "DectrProperties",
      "alb_max",
      "unit notation",
      "dimensionless -> 1"
+    ],
+    [
+     "DectrProperties",
+     "alb_min",
+     "default",
+     "0.2 -> null"
     ],
     [
      "DectrProperties",
@@ -5540,15 +5942,33 @@
     ],
     [
      "DectrProperties",
+     "capacity_max_deciduous",
+     "default",
+     "100.0 -> null"
+    ],
+    [
+     "DectrProperties",
      "capacity_min_deciduous",
      "unit",
      "mm -> kg m-2"
     ],
     [
      "DectrProperties",
+     "capacity_min_deciduous",
+     "default",
+     "10.0 -> null"
+    ],
+    [
+     "DectrProperties",
      "ch_anohm",
      "removed",
      "number"
+    ],
+    [
+     "DectrProperties",
+     "emis",
+     "default",
+     "0.95 -> null"
     ],
     [
      "DectrProperties",
@@ -5589,6 +6009,12 @@
     [
      "DectrProperties",
      "max_conductance",
+     "default",
+     "0.5 -> null"
+    ],
+    [
+     "DectrProperties",
+     "max_conductance",
      "unit notation",
      "mm s^-1 -> mm s-1"
     ],
@@ -5607,8 +6033,20 @@
     [
      "DectrProperties",
      "porosity_max_deciduous",
+     "default",
+     "0.6 -> null"
+    ],
+    [
+     "DectrProperties",
+     "porosity_max_deciduous",
      "unit notation",
      "dimensionless -> 1"
+    ],
+    [
+     "DectrProperties",
+     "porosity_min_deciduous",
+     "default",
+     "0.2 -> null"
     ],
     [
      "DectrProperties",
@@ -5639,6 +6077,12 @@
      "saturated_hydraulic_conductivity",
      "unit notation",
      "mm s^-1 -> mm s-1"
+    ],
+    [
+     "DectrProperties",
+     "sfr",
+     "default",
+     "0.14285714285714285 -> null"
     ],
     [
      "DectrProperties",
@@ -5689,10 +6133,76 @@
      "dimensionless -> kg m-2"
     ],
     [
+     "EnvelopeLayer",
+     "conductivity",
+     "added",
+     "number"
+    ],
+    [
+     "EnvelopeLayer",
+     "density",
+     "added",
+     "number"
+    ],
+    [
+     "EnvelopeLayer",
+     "insulation",
+     "added",
+     "boolean"
+    ],
+    [
+     "EnvelopeLayer",
+     "ref",
+     "added",
+     "object:Reference"
+    ],
+    [
+     "EnvelopeLayer",
+     "specific_heat_capacity",
+     "added",
+     "number"
+    ],
+    [
+     "EnvelopeLayer",
+     "thickness",
+     "added",
+     "number"
+    ],
+    [
+     "EnvelopeMaterial",
+     "density",
+     "added",
+     "number"
+    ],
+    [
+     "EnvelopeMaterial",
+     "ref",
+     "added",
+     "object:Reference"
+    ],
+    [
+     "EnvelopeMaterial",
+     "specific_heat_capacity",
+     "added",
+     "number"
+    ],
+    [
+     "EvetrProperties",
+     "alb_max",
+     "default",
+     "0.3 -> null"
+    ],
+    [
      "EvetrProperties",
      "alb_max",
      "unit notation",
      "dimensionless -> 1"
+    ],
+    [
+     "EvetrProperties",
+     "alb_min",
+     "default",
+     "0.2 -> null"
     ],
     [
      "EvetrProperties",
@@ -5733,6 +6243,12 @@
     [
      "EvetrProperties",
      "emis",
+     "default",
+     "0.95 -> null"
+    ],
+    [
+     "EvetrProperties",
+     "emis",
      "unit notation",
      "dimensionless -> 1"
     ],
@@ -5765,6 +6281,12 @@
      "k_anohm",
      "removed",
      "number"
+    ],
+    [
+     "EvetrProperties",
+     "max_conductance",
+     "default",
+     "0.5 -> null"
     ],
     [
      "EvetrProperties",
@@ -5807,6 +6329,12 @@
      "saturated_hydraulic_conductivity",
      "unit notation",
      "mm s^-1 -> mm s-1"
+    ],
+    [
+     "EvetrProperties",
+     "sfr",
+     "default",
+     "0.14285714285714285 -> null"
     ],
     [
      "EvetrProperties",
@@ -5865,8 +6393,20 @@
     [
      "GrassProperties",
      "alb_max",
+     "default",
+     "0.3 -> null"
+    ],
+    [
+     "GrassProperties",
+     "alb_max",
      "unit notation",
      "dimensionless -> 1"
+    ],
+    [
+     "GrassProperties",
+     "alb_min",
+     "default",
+     "0.2 -> null"
     ],
     [
      "GrassProperties",
@@ -5907,6 +6447,12 @@
     [
      "GrassProperties",
      "emis",
+     "default",
+     "0.95 -> null"
+    ],
+    [
+     "GrassProperties",
+     "emis",
      "unit notation",
      "dimensionless -> 1"
     ],
@@ -5933,6 +6479,12 @@
      "k_anohm",
      "removed",
      "number"
+    ],
+    [
+     "GrassProperties",
+     "max_conductance",
+     "default",
+     "0.5 -> null"
     ],
     [
      "GrassProperties",
@@ -5975,6 +6527,12 @@
      "saturated_hydraulic_conductivity",
      "unit notation",
      "mm s^-1 -> mm s-1"
+    ],
+    [
+     "GrassProperties",
+     "sfr",
+     "default",
+     "0.14285714285714285 -> null"
     ],
     [
      "GrassProperties",
@@ -6458,6 +7016,18 @@
     ],
     [
      "InitialStates",
+     "roofs",
+     "type",
+     "array[object:SurfaceInitialState] -> array[object:RoofInitialState]"
+    ],
+    [
+     "InitialStates",
+     "roofs",
+     "default",
+     "[{\"icefrac\": null, \"ref\": null, \"snowdens\": null, \"snowfrac\": null, \"snowpack\": null, \"snowwater\": null, \"soilstore\": 150.0, \"state\": 0.0, \"temperature\": [15.0, 15.0, 15.0, 15.0, 15.0], \"tin\": 20.0, \"tsfc\": 15.0}, {\"icefrac\": null, \"ref\": null, \"snowdens\": null, \"snowfrac\": null, \"snowpack\": null, \"snowwater\": null, \"soilstore\": 150.0, \"state\": 0.0, \"temperature\": [15.0, 15.0, 15.0, 15.0, 15.0], \"tin\": 20.0, \"tsfc\": 15.0}, {\"icefrac\": null, \"ref\": null, \"snowdens\": null, \"snowfrac\": null, \"snowpack\": null, \"snowwater\": null, \"soilstore\": 150.0, \"state\": 0.0, \"temperature\": [15.0, 15.0, 15.0, 15.0, 15.0], \"tin\": 20.0, \"tsfc\": 15.0}] -> [{\"ref\": null, \"soilstore\": 150.0, \"state\": 0.0, \"temperature\": [15.0, 15.0, 15.0, 15.0, 15.0], \"tin\": 20.0, \"tsfc\": 15.0}, {\"ref\": null, \"soilstore\": 150.0, \"state\": 0.0, \"temperature\": [15.0, 15.0, 15.0, 15.0, 15.0], \"tin\": 20.0, \"tsfc\": 15.0}, {\"ref\": null, \"soilstore\": 150.0, \"state\": 0.0, \"temperature\": [15.0, 15.0, 15.0, 15.0, 15.0], \"tin\": 20.0, \"tsfc\": 15.0}]"
+    ],
+    [
+     "InitialStates",
      "rs",
      "removed",
      "number"
@@ -6485,6 +7055,18 @@
      "ustar",
      "removed",
      "number"
+    ],
+    [
+     "InitialStates",
+     "walls",
+     "type",
+     "array[object:SurfaceInitialState] -> array[object:WallInitialState]"
+    ],
+    [
+     "InitialStates",
+     "walls",
+     "default",
+     "[{\"icefrac\": null, \"ref\": null, \"snowdens\": null, \"snowfrac\": null, \"snowpack\": null, \"snowwater\": null, \"soilstore\": 150.0, \"state\": 0.0, \"temperature\": [15.0, 15.0, 15.0, 15.0, 15.0], \"tin\": 20.0, \"tsfc\": 15.0}, {\"icefrac\": null, \"ref\": null, \"snowdens\": null, \"snowfrac\": null, \"snowpack\": null, \"snowwater\": null, \"soilstore\": 150.0, \"state\": 0.0, \"temperature\": [15.0, 15.0, 15.0, 15.0, 15.0], \"tin\": 20.0, \"tsfc\": 15.0}, {\"icefrac\": null, \"ref\": null, \"snowdens\": null, \"snowfrac\": null, \"snowpack\": null, \"snowwater\": null, \"soilstore\": 150.0, \"state\": 0.0, \"temperature\": [15.0, 15.0, 15.0, 15.0, 15.0], \"tin\": 20.0, \"tsfc\": 15.0}] -> [{\"ref\": null, \"soilstore\": 150.0, \"state\": 0.0, \"temperature\": [15.0, 15.0, 15.0, 15.0, 15.0], \"tin\": 20.0, \"tsfc\": 15.0}, {\"ref\": null, \"soilstore\": 150.0, \"state\": 0.0, \"temperature\": [15.0, 15.0, 15.0, 15.0, 15.0], \"tin\": 20.0, \"tsfc\": 15.0}, {\"ref\": null, \"soilstore\": 150.0, \"state\": 0.0, \"temperature\": [15.0, 15.0, 15.0, 15.0, 15.0], \"tin\": 20.0, \"tsfc\": 15.0}]"
     ],
     [
      "IrrigationParams",
@@ -6561,8 +7143,8 @@
     [
      "LAIParams",
      "gdd_full",
-     "unit notation",
-     "degC d -> K d"
+     "removed",
+     "number"
     ],
     [
      "LAIParams",
@@ -6573,14 +7155,20 @@
     [
      "LAIParams",
      "lai_min",
+     "default",
+     "0.1 -> null"
+    ],
+    [
+     "LAIParams",
+     "lai_min",
      "unit notation",
      "m^2 m^-2 -> m2 m-2"
     ],
     [
      "LAIParams",
      "lai_type",
-     "unit",
-     "dimensionless -> none"
+     "removed",
+     "integer"
     ],
     [
      "LAIParams",
@@ -6591,8 +7179,8 @@
     [
      "LAIParams",
      "sdd_full",
-     "unit notation",
-     "degC d -> K d"
+     "removed",
+     "number"
     ],
     [
      "LAIPowerCoefficients",
@@ -6641,12 +7229,6 @@
      "veg_type",
      "unit",
      "dimensionless -> none"
-    ],
-    [
-     "ModelControl",
-     "diag_qs",
-     "added",
-     "integer"
     ],
     [
      "ModelControl",
@@ -6843,6 +7425,12 @@
     [
      "PavedProperties",
      "alb",
+     "default",
+     "0.1 -> null"
+    ],
+    [
+     "PavedProperties",
+     "alb",
      "unit notation",
      "dimensionless -> 1"
     ],
@@ -6851,6 +7439,12 @@
      "ch_anohm",
      "removed",
      "number"
+    ],
+    [
+     "PavedProperties",
+     "emis",
+     "default",
+     "0.95 -> null"
     ],
     [
      "PavedProperties",
@@ -6873,8 +7467,8 @@
     [
      "PavedProperties",
      "ohm_threshold_wet_dry",
-     "unit notation",
-     "dimensionless -> 1"
+     "removed",
+     "number"
     ],
     [
      "PavedProperties",
@@ -6887,6 +7481,12 @@
      "saturated_hydraulic_conductivity",
      "unit notation",
      "mm s^-1 -> mm s-1"
+    ],
+    [
+     "PavedProperties",
+     "sfr",
+     "default",
+     "0.14285714285714285 -> null"
     ],
     [
      "PavedProperties",
@@ -6931,10 +7531,58 @@
      "dimensionless -> kg m-2"
     ],
     [
+     "RoofInitialState",
+     "ref",
+     "added",
+     "object:Reference"
+    ],
+    [
+     "RoofInitialState",
+     "soilstore",
+     "added",
+     "number"
+    ],
+    [
+     "RoofInitialState",
+     "state",
+     "added",
+     "number"
+    ],
+    [
+     "RoofInitialState",
+     "temperature",
+     "added",
+     "array[number]"
+    ],
+    [
+     "RoofInitialState",
+     "tin",
+     "added",
+     "number"
+    ],
+    [
+     "RoofInitialState",
+     "tsfc",
+     "added",
+     "number"
+    ],
+    [
+     "RoofLayer",
+     "alb",
+     "default",
+     "0.1 -> null"
+    ],
+    [
      "RoofLayer",
      "alb",
      "unit notation",
      "dimensionless -> 1"
+    ],
+    [
+     "RoofLayer",
+     "emis",
+     "default",
+     "0.95 -> null"
     ],
     [
      "RoofLayer",
@@ -7065,8 +7713,20 @@
     [
      "SPARTACUSParams",
      "veg_contact_fraction_const",
+     "default",
+     "0.5 -> null"
+    ],
+    [
+     "SPARTACUSParams",
+     "veg_contact_fraction_const",
      "unit notation",
      "dimensionless -> 1"
+    ],
+    [
+     "SPARTACUSParams",
+     "veg_fsd_const",
+     "default",
+     "0.5 -> null"
     ],
     [
      "SPARTACUSParams",
@@ -7213,6 +7873,18 @@
      "5.0 -> null"
     ],
     [
+     "SnowOHMCoefficients",
+     "ref",
+     "added",
+     "object:Reference"
+    ],
+    [
+     "SnowOHMCoefficients",
+     "winter_wet",
+     "added",
+     "object:OHMCoefficients"
+    ],
+    [
      "SnowParams",
      "narp_emissivity_snow",
      "unit notation",
@@ -7222,19 +7894,7 @@
      "SnowParams",
      "ohm_coef",
      "added",
-     "object:OHM_Coefficient_season_wetness"
-    ],
-    [
-     "SnowParams",
-     "ohm_threshold_summer_winter",
-     "added",
-     "number"
-    ],
-    [
-     "SnowParams",
-     "ohm_threshold_wet_dry",
-     "added",
-     "number"
+     "object:SnowOHMCoefficients"
     ],
     [
      "SnowParams",
@@ -7413,8 +8073,20 @@
     [
      "StebbsProperties",
      "conductivity_hot_water_tank_wall",
+     "default",
+     "0.5 -> null"
+    ],
+    [
+     "StebbsProperties",
+     "conductivity_hot_water_tank_wall",
      "unit notation",
      "W m^-1 K^-1 -> W m-1 K-1"
+    ],
+    [
+     "StebbsProperties",
+     "conductivity_hot_water_vessel_wall",
+     "default",
+     "0.5 -> null"
     ],
     [
      "StebbsProperties",
@@ -7509,8 +8181,20 @@
     [
      "StebbsProperties",
      "density_hot_water_tank_wall",
+     "default",
+     "2500.0 -> null"
+    ],
+    [
+     "StebbsProperties",
+     "density_hot_water_tank_wall",
      "unit notation",
      "kg m^-3 -> kg m-3"
+    ],
+    [
+     "StebbsProperties",
+     "density_hot_water_vessel_wall",
+     "default",
+     "2500.0 -> null"
     ],
     [
      "StebbsProperties",
@@ -7527,8 +8211,20 @@
     [
      "StebbsProperties",
      "efficiency_cooling_system_air",
+     "default",
+     "3.4 -> null"
+    ],
+    [
+     "StebbsProperties",
+     "efficiency_cooling_system_air",
      "unit notation",
      "dimensionless -> 1"
+    ],
+    [
+     "StebbsProperties",
+     "efficiency_heating_system_air",
+     "default",
+     "0.9 -> null"
     ],
     [
      "StebbsProperties",
@@ -7539,14 +8235,32 @@
     [
      "StebbsProperties",
      "efficiency_heating_system_water",
+     "default",
+     "0.9 -> null"
+    ],
+    [
+     "StebbsProperties",
+     "efficiency_heating_system_water",
      "unit notation",
      "dimensionless -> 1"
     ],
     [
      "StebbsProperties",
      "emissivity_hot_water_tank_wall",
+     "default",
+     "0.0 -> null"
+    ],
+    [
+     "StebbsProperties",
+     "emissivity_hot_water_tank_wall",
      "unit notation",
      "dimensionless -> 1"
+    ],
+    [
+     "StebbsProperties",
+     "emissivity_hot_water_vessel_wall",
+     "default",
+     "0.9 -> null"
     ],
     [
      "StebbsProperties",
@@ -7565,6 +8279,18 @@
      "internal_shading",
      "added",
      "enum:integer"
+    ],
+    [
+     "StebbsProperties",
+     "max_power_cooling_system_air",
+     "default",
+     "0.0 -> null"
+    ],
+    [
+     "StebbsProperties",
+     "power_density_lighting",
+     "default",
+     "2 -> null"
     ],
     [
      "StebbsProperties",
@@ -7593,8 +8319,20 @@
     [
      "StebbsProperties",
      "rate_flow_hot_water",
+     "default",
+     "0.0 -> null"
+    ],
+    [
+     "StebbsProperties",
+     "rate_flow_hot_water",
      "unit notation",
      "m^3 s^-1 -> m3 s-1"
+    ],
+    [
+     "StebbsProperties",
+     "rate_ventilation",
+     "default",
+     "0.0 -> null"
     ],
     [
      "StebbsProperties",
@@ -7616,9 +8354,21 @@
     ],
     [
      "StebbsProperties",
+     "setpoint_temperature_heating_water",
+     "default",
+     "60.0 -> null"
+    ],
+    [
+     "StebbsProperties",
      "specific_heat_capacity_hot_water",
      "unit notation",
      "J kg^-1 K^-1 -> J kg-1 K-1"
+    ],
+    [
+     "StebbsProperties",
+     "specific_heat_capacity_hot_water_tank_wall",
+     "default",
+     "500.0 -> null"
     ],
     [
      "StebbsProperties",
@@ -7629,14 +8379,32 @@
     [
      "StebbsProperties",
      "specific_heat_capacity_hot_water_vessel_wall",
+     "default",
+     "500.0 -> null"
+    ],
+    [
+     "StebbsProperties",
+     "specific_heat_capacity_hot_water_vessel_wall",
      "unit notation",
      "J kg^-1 K^-1 -> J kg-1 K-1"
     ],
     [
      "StebbsProperties",
      "surface_area_hot_water",
+     "default",
+     "0.5 -> null"
+    ],
+    [
+     "StebbsProperties",
+     "surface_area_hot_water",
      "unit notation",
      "m^2 -> m2"
+    ],
+    [
+     "StebbsProperties",
+     "surface_area_hot_water_tank",
+     "default",
+     "2.0 -> null"
     ],
     [
      "StebbsProperties",
@@ -7665,8 +8433,32 @@
     [
      "StebbsProperties",
      "thermal_conductivity_ground",
+     "default",
+     "0.193 -> null"
+    ],
+    [
+     "StebbsProperties",
+     "thermal_conductivity_ground",
      "unit notation",
      "W m^-1 K^-1 -> W m-1 K-1"
+    ],
+    [
+     "StebbsProperties",
+     "thickness_hot_water_tank_wall",
+     "default",
+     "0.01 -> null"
+    ],
+    [
+     "StebbsProperties",
+     "thickness_hot_water_vessel_wall",
+     "default",
+     "0.005 -> null"
+    ],
+    [
+     "StebbsProperties",
+     "volume_hot_water",
+     "default",
+     "0.05 -> null"
     ],
     [
      "StebbsProperties",
@@ -7707,50 +8499,74 @@
     [
      "StorageDrainParams",
      "store_min",
-     "unit",
-     "mm -> kg m-2"
+     "removed",
+     "number"
     ],
     [
      "SurfaceInitialState",
      "icefrac",
-     "unit notation",
-     "dimensionless -> 1"
+     "removed",
+     "number"
+    ],
+    [
+     "SurfaceInitialState",
+     "ref",
+     "removed",
+     "object:Reference"
     ],
     [
      "SurfaceInitialState",
      "snowdens",
-     "unit notation",
-     "kg m^-3 -> kg m-3"
+     "removed",
+     "number"
     ],
     [
      "SurfaceInitialState",
      "snowfrac",
-     "unit notation",
-     "dimensionless -> 1"
+     "removed",
+     "number"
     ],
     [
      "SurfaceInitialState",
      "snowpack",
-     "unit",
-     "mm -> kg m-2"
+     "removed",
+     "number"
     ],
     [
      "SurfaceInitialState",
      "snowwater",
-     "unit",
-     "mm -> kg m-2"
+     "removed",
+     "number"
     ],
     [
      "SurfaceInitialState",
      "soilstore",
-     "unit",
-     "mm -> kg m-2"
+     "removed",
+     "number"
     ],
     [
      "SurfaceInitialState",
      "state",
-     "unit",
-     "mm -> kg m-2"
+     "removed",
+     "number"
+    ],
+    [
+     "SurfaceInitialState",
+     "temperature",
+     "removed",
+     "array[number]"
+    ],
+    [
+     "SurfaceInitialState",
+     "tin",
+     "removed",
+     "number"
+    ],
+    [
+     "SurfaceInitialState",
+     "tsfc",
+     "removed",
+     "number"
     ],
     [
      "ThermalLayers",
@@ -7767,8 +8583,26 @@
     [
      "VerticalLayers",
      "building_frac",
+     "default",
+     "[0.4, 0.3, 0.2] -> null"
+    ],
+    [
+     "VerticalLayers",
+     "building_frac",
      "unit notation",
      "- -> 1"
+    ],
+    [
+     "VerticalLayers",
+     "building_scale",
+     "default",
+     "[10.0, 10.0, 10.0] -> null"
+    ],
+    [
+     "VerticalLayers",
+     "height",
+     "default",
+     "[0.0, 10.0, 20.0, 30.0] -> null"
     ],
     [
      "VerticalLayers",
@@ -7784,9 +8618,21 @@
     ],
     [
      "VerticalLayers",
+     "roofs",
+     "default",
+     "none -> null"
+    ],
+    [
+     "VerticalLayers",
      "veg_ext",
      "added",
      "array[number]"
+    ],
+    [
+     "VerticalLayers",
+     "veg_frac",
+     "default",
+     "[0.0, 0.0, 0.0] -> null"
     ],
     [
      "VerticalLayers",
@@ -7797,14 +8643,74 @@
     [
      "VerticalLayers",
      "veg_scale",
+     "default",
+     "[1.0, 1.0, 1.0] -> null"
+    ],
+    [
+     "VerticalLayers",
+     "veg_scale",
      "unit notation",
      "dimensionless -> 1"
+    ],
+    [
+     "VerticalLayers",
+     "walls",
+     "default",
+     "none -> null"
+    ],
+    [
+     "WallInitialState",
+     "ref",
+     "added",
+     "object:Reference"
+    ],
+    [
+     "WallInitialState",
+     "soilstore",
+     "added",
+     "number"
+    ],
+    [
+     "WallInitialState",
+     "state",
+     "added",
+     "number"
+    ],
+    [
+     "WallInitialState",
+     "temperature",
+     "added",
+     "array[number]"
+    ],
+    [
+     "WallInitialState",
+     "tin",
+     "added",
+     "number"
+    ],
+    [
+     "WallInitialState",
+     "tsfc",
+     "added",
+     "number"
+    ],
+    [
+     "WallLayer",
+     "alb",
+     "default",
+     "0.1 -> null"
     ],
     [
      "WallLayer",
      "alb",
      "unit notation",
      "dimensionless -> 1"
+    ],
+    [
+     "WallLayer",
+     "emis",
+     "default",
+     "0.95 -> null"
     ],
     [
      "WallLayer",
@@ -7905,6 +8811,12 @@
     [
      "WaterProperties",
      "alb",
+     "default",
+     "0.1 -> null"
+    ],
+    [
+     "WaterProperties",
+     "alb",
      "unit notation",
      "dimensionless -> 1"
     ],
@@ -7913,6 +8825,12 @@
      "ch_anohm",
      "removed",
      "number"
+    ],
+    [
+     "WaterProperties",
+     "emis",
+     "default",
+     "0.95 -> null"
     ],
     [
      "WaterProperties",
@@ -7929,8 +8847,8 @@
     [
      "WaterProperties",
      "irrigation_fraction",
-     "unit notation",
-     "dimensionless -> 1"
+     "removed",
+     "number"
     ],
     [
      "WaterProperties",
@@ -7941,8 +8859,8 @@
     [
      "WaterProperties",
      "ohm_threshold_wet_dry",
-     "unit notation",
-     "dimensionless -> 1"
+     "removed",
+     "number"
     ],
     [
      "WaterProperties",
@@ -7959,14 +8877,20 @@
     [
      "WaterProperties",
      "sfr",
+     "default",
+     "0.14285714285714285 -> null"
+    ],
+    [
+     "WaterProperties",
+     "sfr",
      "unit notation",
      "dimensionless -> 1"
     ],
     [
      "WaterProperties",
      "snowpack_limit",
-     "unit",
-     "mm -> kg m-2"
+     "removed",
+     "number"
     ],
     [
      "WaterProperties",
@@ -7994,9 +8918,39 @@
     ],
     [
      "WaterProperties",
+     "state_limit",
+     "default",
+     "10.0 -> null"
+    ],
+    [
+     "WaterProperties",
+     "storage_drain_params",
+     "type",
+     "object:StorageDrainParams -> object:WaterStorageParams"
+    ],
+    [
+     "WaterProperties",
      "wet_threshold",
      "unit",
      "dimensionless -> kg m-2"
+    ],
+    [
+     "WaterStorageParams",
+     "ref",
+     "added",
+     "object:Reference"
+    ],
+    [
+     "WaterStorageParams",
+     "store_cap",
+     "added",
+     "number"
+    ],
+    [
+     "WaterStorageParams",
+     "store_max",
+     "added",
+     "number"
     ],
     [
      "WaterUse",
@@ -26731,7 +27685,7 @@
        "enum": [],
        "unit": "1",
        "unit_key": "si:(0, 0, 0, 0, 0, 0):1:0",
-       "default": null
+       "default": "null"
       }
      }
     },
@@ -27536,7 +28490,7 @@
        "enum": [],
        "unit": "1",
        "unit_key": "si:(0, 0, 0, 0, 0, 0):1:0",
-       "default": null
+       "default": "null"
       }
      }
     },

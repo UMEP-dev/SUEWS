@@ -1223,16 +1223,18 @@ def test_phase_b_cli_reports_malformed_sites_instead_of_silently_skipping(
         ({"paved": 0.5, "bldgs": 0.5 - 5e-7}, "pass", "PASS", None),
         (
             {"paved": 0.6, "bldgs": 0.4 + 2e-6},
-            "auto_fix",
-            "WARNING",
+            "error",
+            "ERROR",
             "land_cover.fraction_drift",
         ),
         (
             {"paved": 0.5 + LAND_COVER_SUM_AUTO_FIX_TOL, "bldgs": 0.5},
-            "auto_fix",
-            "WARNING",
+            "error",
+            "ERROR",
             "land_cover.fraction_drift",
         ),
+        ({"paved": 0.5701, "bldgs": 0.43}, "error", "ERROR", "land_cover.fraction_drift"),
+        ({"paved": 0.5299, "bldgs": 0.47}, "error", "ERROR", "land_cover.fraction_drift"),
         (
             {"paved": 0.6, "bldgs": 0.4 + 2e-4},
             "error",
@@ -1284,7 +1286,7 @@ def test_check_land_cover_fraction_sum_bands(
     expected_severity: str,
     expected_code: str | None,
 ) -> None:
-    """Shared land-cover sum kernel enforces the 1e-6 pass and 1e-4 auto-fix bands."""
+    """Fractions must sum to 1.0; an error of up to 1e-4 carries a correction."""
     assert LAND_COVER_SUM_PASS_TOL == 1e-6
     assert LAND_COVER_SUM_AUTO_FIX_TOL == 1e-4
     result = check_land_cover_fraction_sum(fractions)
@@ -1296,9 +1298,11 @@ def test_check_land_cover_fraction_sum_bands(
     else:
         assert result.violation is not None
         assert result.violation.code == expected_code
-        if expected_band == "auto_fix":
+        assert (result.correction is not None) is (
+            expected_code == "land_cover.fraction_drift"
+        )
+        if result.correction is not None:
             assert result.max_surface == "paved"
-            assert result.correction is not None
             assert result.total + result.correction == pytest.approx(1.0, abs=1e-12)
 
 
@@ -1340,7 +1344,7 @@ def _land_cover_ctx(
                                 "soil_store_capacity": 150.0,
                                 "saturated_hydraulic_conductivity": 0.0005,
                             },
-                            # Omitted surfaces default to sfr = 1/7 in the model.
+                            # Every surface states its fraction.
                             **_ZERO_OTHER_SURFACES,
                         }
                     },
@@ -1374,7 +1378,7 @@ def test_land_cover_sum_parity_phase_b_patches_and_phase_c(tmp_path: Path) -> No
             if r.code == "land_cover.fraction_drift"
         ]
         assert len(notices) == 1
-        assert notices[0].status == "WARNING"
+        assert notices[0].status == "ERROR"
 
     for mode in ("apply", "suggest", "off"):
         errs = [
@@ -1392,7 +1396,7 @@ def test_land_cover_sum_parity_phase_b_patches_and_phase_c(tmp_path: Path) -> No
     assert fix_plan.patches[0].path == "sites[0].properties.land_cover.paved.sfr"
     assert fix_plan.patches[0].new_value == pytest.approx(0.6 - 5e-5, abs=1e-12)
 
-    # Public Phase C API and CLI enforce the same three-band kernel (without
+    # Public Phase C API and CLI enforce the same kernel (without
     # rejecting raw SUEWSConfig loading).
     sample_raw = yaml.safe_load(
         (files("supy") / "sample_data" / "sample_config.yml").read_text(
@@ -1402,7 +1406,7 @@ def test_land_cover_sum_parity_phase_b_patches_and_phase_c(tmp_path: Path) -> No
     runner = CliRunner()
     for delta, expected_valid, expected_severity in (
         (0.0, True, None),
-        (5e-5, True, "WARNING"),
+        (5e-5, False, "ERROR"),
         (2e-4, False, "ERROR"),
     ):
         case_data = copy.deepcopy(sample_raw)
@@ -1434,17 +1438,17 @@ def test_land_cover_sum_parity_phase_b_patches_and_phase_c(tmp_path: Path) -> No
         payload = json.loads(dry_res.stdout)
         assert payload["data"]["is_valid"] is expected_valid
         if delta == 5e-5:
-            assert payload["status"] == "warning"
+            assert payload["status"] == "error"
             assert any(
                 "Surface fractions sum to" in str(w.get("message", w))
-                for w in payload["warnings"]
-            ), payload["warnings"]
+                for w in payload["errors"]
+            ), payload["errors"]
             table_dry = runner.invoke(
                 suews_cli,
                 ["validate", "--dry-run", "--format", "table", str(case_path)],
                 terminal_width=200,
             )
-            assert table_dry.exit_code == 0, table_dry.output
+            assert table_dry.exit_code == 1, table_dry.output
             normalised_table = " ".join(
                 table_dry.stdout.replace("|", " ").split()
             )
@@ -1461,9 +1465,9 @@ def test_numeric_string_sfr_parity_between_rule_planner_and_public_apply(
     from supy.cmd.suews_cli import cli as suews_cli
     from supy.data_model.validation.pipeline.patches import plan_seasonal_patches
 
-    # 1. Shared kernel and patch planner agree on numeric strings within auto-fix band.
+    # 1. Shared kernel and patch planner agree on numeric strings.
     str_sum = check_land_cover_fraction_sum({"paved": "0.6", "bldgs": "0.40005"})
-    assert str_sum.band == "auto_fix"
+    assert str_sum.band == "error"
     assert str_sum.max_surface == "paved"
     assert str_sum.correction == pytest.approx(-5e-5, abs=1e-12)
 
@@ -1527,14 +1531,14 @@ def test_numeric_string_sfr_parity_between_rule_planner_and_public_apply(
         suews_cli,
         ["validate", "--dry-run", "--format", "json", str(cfg_path)],
     )
-    assert dry_str.exit_code == 0, dry_str.output
+    assert dry_str.exit_code == 1, dry_str.output
     dry_env = json.loads(dry_str.stdout)
-    assert dry_env["data"]["is_valid"] is True
-    assert dry_env["status"] == "warning"
+    assert dry_env["data"]["is_valid"] is False
+    assert dry_env["status"] == "error"
     assert any(
         "Surface fractions sum to" in str(w.get("message", w))
-        for w in dry_env["warnings"]
-    ), dry_env["warnings"]
+        for w in dry_env["errors"]
+    ), dry_env["errors"]
 
     cli_res = runner.invoke(
         suews_cli,

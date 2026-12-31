@@ -1926,7 +1926,17 @@ class ModelPhysics(DataModelBase):
     soil_moisture: FlexibleRefValue(SMDMethod) = Field(
         default=SMDMethod.MODELLED,
         description=_enum_description(SMDMethod),
-        json_schema_extra={"authored_when": always(), "unit": None},
+        json_schema_extra={
+            "authored_when": always(),
+            "unit": None,
+            "provides_to": ["surface_conductance"],
+            "note": (
+                "Both ``J11`` and ``W16`` use the soil moisture deficit. "
+                "SUEWS derives it from soil water stores under vegetation "
+                "(``modelled``) or from the moisture content in the ``sm`` column "
+                "of the forcing file (``observed``)."
+            ),
+        },
     )
     water_use: FlexibleRefValue(WaterUseMethod) = Field(
         default=WaterUseMethod.MODELLED,
@@ -1985,7 +1995,7 @@ class ModelPhysics(DataModelBase):
         description=_enum_description(GSModel),
         json_schema_extra={"authored_when": always(),
             "unit": None,
-            "depends_on": ["roughness_sublayer_level"],
+            "depends_on": ["roughness_sublayer_level", "soil_moisture"],
             "note": "Stomatal conductance model influenced by roughness_sublayer_level adjustments",
         },
     )
@@ -2458,6 +2468,9 @@ class OutputControl(DataModelBase):
 
     model_config = ConfigDict(title="Output Control")
 
+    #: What stands beside a field of this class when the field is tried by itself.
+    tried_beside: ClassVar[dict[str, Any]] = {"include_provisional": True}
+
     format: OutputFormat = Field(
         default=OutputFormat.TXT,
         description="Output file format. Options: 'txt' for traditional text files (one per year/grid/group), 'parquet' for single Parquet file containing all data (with 'stream_chunk', a folder holding one Parquet file per chunk)",
@@ -2733,21 +2746,10 @@ class ModelControl(DataModelBase):
         description="Level of diagnostic output (0=none, 1=basic, 2=detailed)",
         json_schema_extra={"internal_only": True},
     )
-    # Run-only debugging switches the Rust bridge reads from
-    # ``model.control`` (gh#1991). They are emitted so the bridge never has
-    # to supply a value of its own; the defaults are what the kernel has
-    # always received. Integers rather than booleans because the bridge
-    # reads both keys as integers.
-    diag_qs: FlexibleRefValue(int) = Field(
-        default=0,
-        description=(
-            "Debugging switch for diagnostic printing in the storage heat "
-            "(QS) module: 0 = off, 1 = on. Not used by the current kernel."
-        ),
-        ge=0,
-        le=1,
-        json_schema_extra={"internal_only": True},
-    )
+    # Run-only debugging switch the Rust bridge reads from ``model.control``
+    # (gh#1991). It is emitted so the bridge never has to supply a value of its
+    # own; the default is what the kernel has always received. An integer
+    # rather than a boolean because the bridge reads the key as an integer.
     flag_test: FlexibleRefValue(int) = Field(
         default=0,
         description=(

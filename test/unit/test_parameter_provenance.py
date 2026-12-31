@@ -205,25 +205,23 @@ def test_profile_empty_dict_uniform_authored_and_in_place_edit(tmp_path: Path) -
     assert empty_t.model_dump(exclude_unset=True) == {}
 
     raw_empty = _load_sample_dict()
-    heat = raw_empty["sites"][0]["properties"]["anthropogenic_emissions"]["heat"]
-    heat["ahprof_24hr"] = {}
+    raw_empty["sites"][0]["properties"]["snow"]["snow_profile_24hr"] = {}
     cfg_empty, prov_empty = _assert_full_parity(raw_empty, tmp_path)
-    prefix = "sites[0].properties.anthropogenic_emissions.heat.ahprof_24hr"
+    prefix = "sites[0].properties.snow.snow_profile_24hr"
     assert prefix in prov_empty.container_paths
     assert not any(p.startswith(f"{prefix}.") for p in prov_empty.user_set_paths)
 
-    cfg_empty.sites[0].properties.anthropogenic_emissions.heat.ahprof_24hr.working_day[
-        "1"
-    ] = 0.5
+    cfg_empty.sites[0].properties.snow.snow_profile_24hr.working_day["1"] = 0.5
     prov_edited = capture_provenance_from_model(cfg_empty)
     assert f"{prefix}.working_day.1" in prov_edited.user_set_paths
     assert f"{prefix}.working_day.2" not in prov_edited.user_set_paths
 
     uniform = {str(h): 1.0 / 24.0 for h in range(1, 25)}
     raw_uniform = _load_sample_dict()
-    raw_uniform["sites"][0]["properties"]["anthropogenic_emissions"]["heat"][
-        "ahprof_24hr"
-    ] = {"working_day": dict(uniform), "holiday": dict(uniform)}
+    raw_uniform["sites"][0]["properties"]["snow"]["snow_profile_24hr"] = {
+        "working_day": dict(uniform),
+        "holiday": dict(uniform),
+    }
     _, prov_uniform = _assert_full_parity(raw_uniform, tmp_path)
     for day in ("working_day", "holiday"):
         for hour in range(1, 25):
@@ -235,7 +233,7 @@ def test_profile_empty_dict_uniform_authored_and_in_place_edit(tmp_path: Path) -
 def test_update_config_wholesale_same_length_site_replacement_preserves_authorship() -> None:
     """Replacing sites or a facet list with a same-length list preserves authored defaults and nulls."""
     raw = _load_sample_dict()
-    raw["sites"][0]["properties"]["land_cover"]["bldgs"].pop("alb", None)
+    raw["sites"][0]["properties"]["land_cover"]["bldgs"].pop("wet_threshold", None)
     evetr_orig_wd = raw["sites"][0]["properties"]["land_cover"]["evetr"].get(
         "waterdist", {}
     )
@@ -249,9 +247,9 @@ def test_update_config_wholesale_same_length_site_replacement_preserves_authorsh
     sim = SUEWSSimulation(deepcopy(raw))
 
     new_site = deepcopy(raw["sites"][0])
-    # 0.1 is the inherited SurfaceProperties.alb default (not 0.12) so this
+    # 0.5 is the inherited SurfaceProperties.wet_threshold default, so this
     # strictly requires model_fields_set survival rather than value-diff fallback.
-    new_site["properties"]["land_cover"]["bldgs"]["alb"] = {"value": 0.1}
+    new_site["properties"]["land_cover"]["bldgs"]["wet_threshold"] = {"value": 0.5}
     new_site["properties"]["land_cover"]["evetr"]["waterdist"] = {
         "to_paved": 0.6,
         "to_soilstore": None,
@@ -266,9 +264,12 @@ def test_update_config_wholesale_same_length_site_replacement_preserves_authorsh
     fresh_cfg = SUEWSConfig.from_dict(merged_doc)
     fresh_prov = capture_provenance_from_model(fresh_cfg)
     assert _buckets(patched_prov) == _buckets(fresh_prov)
-    assert "sites[0].properties.land_cover.bldgs.alb" in patched_prov.user_set_paths
     assert (
-        "sites[0].properties.land_cover.bldgs.alb"
+        "sites[0].properties.land_cover.bldgs.wet_threshold"
+        in patched_prov.user_set_paths
+    )
+    assert (
+        "sites[0].properties.land_cover.bldgs.wet_threshold"
         in patched_prov.authored_default_paths
     )
     assert (
@@ -276,21 +277,23 @@ def test_update_config_wholesale_same_length_site_replacement_preserves_authorsh
         in patched_prov.explicit_null_paths
     )
     # Ordinary nested facet-list same-length replacement preserves newly authored default.
-    raw["sites"][0]["properties"]["vertical_layers"]["roofs"][0].pop("alb", None)
+    raw["sites"][0]["properties"]["vertical_layers"]["roofs"][0].pop(
+        "roof_albedo_dir_mult_fact", None
+    )
     sim_roof = SUEWSSimulation(deepcopy(raw))
     repl_roofs = deepcopy(raw["sites"][0]["properties"]["vertical_layers"]["roofs"])
-    repl_roofs[0]["alb"] = {"value": 0.1}
+    repl_roofs[0]["roof_albedo_dir_mult_fact"] = {"value": 1.0}
     sim_roof.update_config(
         {"sites": {0: {"properties": {"vertical_layers": {"roofs": repl_roofs}}}}}
     )
     assert sim_roof.config is not None
     roof_prov = capture_provenance_from_model(sim_roof.config)
     assert (
-        "sites[0].properties.vertical_layers.roofs[0].alb"
+        "sites[0].properties.vertical_layers.roofs[0].roof_albedo_dir_mult_fact"
         in roof_prov.user_set_paths
     )
     assert (
-        "sites[0].properties.vertical_layers.roofs[0].alb"
+        "sites[0].properties.vertical_layers.roofs[0].roof_albedo_dir_mult_fact"
         in roof_prov.authored_default_paths
     )
 
@@ -298,7 +301,7 @@ def test_update_config_wholesale_same_length_site_replacement_preserves_authorsh
 def test_update_config_does_not_promote_factory_defaults_or_metadata_edits() -> None:
     """Unrelated update_config and ref-only patches do not promote omitted factory defaults."""
     raw = _load_sample_dict()
-    raw["sites"][0]["properties"]["land_cover"]["bldgs"].pop("alb", None)
+    raw["sites"][0]["properties"]["land_cover"]["bldgs"].pop("wet_threshold", None)
     raw["sites"][0]["properties"]["land_cover"]["paved"].pop("waterdist", None)
     raw["sites"][0]["properties"]["land_cover"]["evetr"].pop("waterdist", None)
     raw["sites"][0]["properties"]["land_cover"]["evetr"]["sfr"] = {"value": 0.0}
@@ -306,17 +309,15 @@ def test_update_config_does_not_promote_factory_defaults_or_metadata_edits() -> 
     raw["sites"][0]["properties"]["land_cover"]["bldgs"]["sfr"] = {"value": 0.1}
     for surf in ("dectr", "grass", "bsoil", "water"):
         raw["sites"][0]["properties"]["land_cover"][surf]["sfr"] = {"value": 0.0}
-    raw["sites"][0]["properties"]["anthropogenic_emissions"]["heat"].pop(
-        "ahprof_24hr", None
-    )
+    raw["sites"][0]["properties"]["snow"].pop("snow_profile_24hr", None)
     sim = SUEWSSimulation(deepcopy(raw))
     assert sim.config is not None
     before = capture_provenance_from_model(sim.config)
     wd_prefix = "sites[0].properties.land_cover.paved.waterdist"
     ev_wd_prefix = "sites[0].properties.land_cover.evetr.waterdist"
-    alb_path = "sites[0].properties.land_cover.bldgs.alb"
+    threshold_path = "sites[0].properties.land_cover.bldgs.wet_threshold"
     assert not any(p.startswith(wd_prefix) for p in before.user_set_paths)
-    assert alb_path not in before.user_set_paths
+    assert threshold_path not in before.user_set_paths
 
     sim.update_config({"sites": {0: {"properties": {"lat": 51.55}}}})
     after = capture_provenance_from_model(sim.config)
@@ -330,7 +331,7 @@ def test_update_config_does_not_promote_factory_defaults_or_metadata_edits() -> 
             0: {
                 "properties": {
                     "land_cover": {
-                        "bldgs": {"alb": {"ref": {"desc": "alb note"}}},
+                        "bldgs": {"wet_threshold": {"ref": {"desc": "note"}}},
                         "evetr": {
                             "waterdist": {
                                 "to_soilstore": {"ref": {"desc": "wd note"}}
@@ -342,8 +343,8 @@ def test_update_config_does_not_promote_factory_defaults_or_metadata_edits() -> 
         }
     })
     after_ref = capture_provenance_from_model(sim.config)
-    assert alb_path not in after_ref.user_set_paths
-    assert alb_path in after_ref.metadata_only_paths
+    assert threshold_path not in after_ref.user_set_paths
+    assert threshold_path in after_ref.metadata_only_paths
     assert f"{ev_wd_prefix}.to_soilstore" not in after_ref.user_set_paths
     assert f"{ev_wd_prefix}.to_soilstore" in after_ref.metadata_only_paths
     # Sibling factory fractions must remain intact and omitted (not None/explicit_null).
@@ -455,13 +456,12 @@ def test_derived_vegetation_albedo_preserves_omission_and_explicit_null(
     )
 
 
-def test_long_hdd_id_facet_snow_wrapped_null_profile_empty_seq_and_wide_int(
+def test_long_hdd_id_wrapped_null_profile_empty_seq_and_wide_int(
     tmp_path: Path,
 ) -> None:
-    """Cover 14-item hdd_id, facet snow exclusion, wrapped-null profile, empty list, and wide int."""
+    """Cover 14-item hdd_id, wrapped-null profile, empty list, and wide int."""
     raw = _load_sample_dict()
     raw["sites"][0]["initial_states"]["hdd_id"] = [1.0] * 14
-    raw["sites"][0]["initial_states"]["roofs"][0]["snowfrac"] = 0.2
     raw["sites"][0]["properties"]["vertical_layers"]["walls"] = []
     raw["sites"][0]["properties"]["building_archetype"]["profile_metabolism"] = {
         "value": None,
@@ -470,7 +470,6 @@ def test_long_hdd_id_facet_snow_wrapped_null_profile_empty_seq_and_wide_int(
     raw["sites"][0]["gridiv"] = 10**400
     _, prov = _assert_full_parity(raw, tmp_path)
     assert "sites[0].initial_states.hdd_id.hdd_daily" in prov.user_set_paths
-    assert "sites[0].initial_states.roofs[0].snowfrac" not in prov.user_set_paths
     assert "sites[0].properties.vertical_layers.walls" in prov.container_paths
     assert "sites[0].properties.vertical_layers.walls" not in prov.user_set_paths
     assert "sites[0].gridiv" in prov.user_set_paths
@@ -598,11 +597,11 @@ def test_unchecked_capture_omits_default_root_fields_and_doc_only_normalises_con
 def test_in_place_clear_of_omitted_model_sequence_is_recorded() -> None:
     """Clearing an omitted default model sequence records the container as changed."""
     raw = _load_sample_dict()
-    raw["sites"][0]["properties"]["vertical_layers"].pop("walls", None)
+    raw["sites"][0]["initial_states"].pop("walls", None)
     cfg = SUEWSConfig.from_dict(deepcopy(raw))
-    walls_path = "sites[0].properties.vertical_layers.walls"
+    walls_path = "sites[0].initial_states.walls"
     assert walls_path not in capture_provenance_from_model(cfg).container_paths
-    cfg.sites[0].properties.vertical_layers.walls.clear()
+    cfg.sites[0].initial_states.walls.clear()
     prov = capture_provenance_from_model(cfg)
     assert walls_path in prov.container_paths
     assert walls_path not in prov.user_set_paths

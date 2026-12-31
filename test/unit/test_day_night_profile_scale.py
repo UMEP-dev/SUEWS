@@ -9,6 +9,7 @@ what becomes of these profiles in older files, state tables and legacy tables.
 
 from __future__ import annotations
 
+import json
 from math import inf, isnan, nan
 from pathlib import Path
 import re
@@ -30,6 +31,7 @@ from supy._load import (  # ruff: ignore[import-private-name]
 )
 from supy._run_rust import config_to_engine_yaml  # ruff: ignore[import-private-name]
 from supy.cmd.schema_cli import cli
+from supy.cmd.suews_cli import cli as suews
 from supy.data_model import SUEWSConfig
 from supy.data_model.configuration import CURRENT_SCHEMA_VERSION, SchemaMigrator
 from supy.data_model.configuration.publisher import generate_json_schema
@@ -103,20 +105,24 @@ def _get(config: dict[str, Any], path: str) -> Any:
 # ---------------------------------------------------------------------------
 
 
-def test_a_profile_that_is_left_out_is_night_all_day() -> None:
-    """These two are; the profiles that share out a daily total are 1/24."""
+def test_a_profile_that_is_left_out_is_missing() -> None:
+    """No hours are assumed; a run without the heat of people does without them."""
     heat, co2 = AnthropogenicHeat(), CO2Params()
-    for profile, value in (
-        (heat.popprof_24hr, 1.0),
-        (co2.profile_human_activity_24hr, 1.0),
-        (heat.ahprof_24hr, 1 / 24),
-        (co2.profile_traffic_24hr, 1 / 24),
-    ):
-        assert profile.working_day == profile.holiday == _hours([value] * 24)
+    assert heat.popprof_24hr is co2.profile_human_activity_24hr is None
+    assert heat.ahprof_24hr is co2.profile_traffic_24hr is None
 
-    config = SUEWSConfig.from_dict(sample_with({POPULATION: ..., ACTIVITY: ...}))
+    without = {POPULATION: ..., ACTIVITY: ...}
+    config = SUEWSConfig.from_dict(sample_with(without))
     emitted = yaml.safe_load(config_to_engine_yaml(config, for_file_output=False))
-    assert _get(emitted, POPULATION) == _get(emitted, ACTIVITY) == _profile(1.0)
+    for path in (POPULATION, ACTIVITY):
+        block, key = place(emitted, path)
+        assert block.get(key) is None
+
+    detailed = {"heat": "J11", "co2": {"anthropogenic": "detailed"}}
+    with pytest.raises(ValueError, match=r"(?s)popprof_24hr.*human_activity_24hr"):
+        SUEWSConfig.from_dict(
+            sample_with({"model.physics.emissions": detailed, **without})
+        )
 
 
 def test_the_sample_has_the_profiles_of_the_legacy_tables() -> None:
@@ -318,6 +324,114 @@ def test_the_commands_check_the_scale_too(tmp_path: Path) -> None:
     assert "outside the kernel's [1.0, 2.0]" in result.output
 
 
+@pytest.mark.parametrize("command", ["convert", "migrate"])
+@pytest.mark.parametrize(
+    "case", ["on the scale", "the old default", "the profiles of the old sample"]
+)
+def test_json_reports_each_hourly_profile_rewrite(
+    cli_runner: CliRunner, tmp_path: Path, command: str, case: str
+) -> None:
+    """Even unused profiles change in the saved YAML when emissions are observed."""
+    profile, upgraded, said = UPGRADED[case]
+    raw = sample_with(
+        {"model.physics.emissions": "observed", POPULATION: profile, ACTIVITY: profile}
+    )
+    source = tmp_path / "site.yml"
+    source.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+    before = source.read_bytes()
+    output = source.with_suffix(".migrated.yml")
+    args = (
+        ["convert", "-i", str(source), "-o", str(output)]
+        if command == "convert"
+        else ["schema", "migrate", str(source)]
+    )
+    result = cli_runner.invoke(suews, [*args, "--format", "json"])
+    assert result.exit_code == 0, result.output
+    report = json.loads(result.stdout)
+    assert report["status"] == ("warning" if said else "success")
+    assert source.read_bytes() == before
+    if not said:
+        assert report["warnings"] == []
+        return
+
+    saved = yaml.safe_load(output.read_text(encoding="utf-8"))
+    assert (_get(saved, POPULATION), _get(saved, ACTIVITY)) == upgraded
+    text = cli_runner.invoke(suews, args)
+    assert text.exit_code == 0, text.output
+    stderr_count = 1 if command == "migrate" else 0
+    for notice, expected in zip(report["warnings"], said, strict=True):
+        assert "sites[0]" in notice and expected in notice
+        assert "night" in notice and "[1.0, 2.0]" in notice
+        assert text.stderr.splitlines().count(notice) == 1
+        assert result.stderr.splitlines().count(notice) == stderr_count
+
+
+def test_mixed_batch_only_reports_profiles_written(
+    cli_runner: CliRunner, tmp_path: Path
+) -> None:
+    """Two identical sites need distinct paths. The middle file fails after a rewrite."""
+    first, bad, last = [tmp_path / folder / "site.yml" for folder in ("a", "bad", "b")]
+    for source in (first, bad, last):
+        source.parent.mkdir()
+        raw = sample_with({f"{POPULATION}.working_day": _hours([1 / 24] * 24)})
+        if source == bad:
+            _get(raw, ACTIVITY)["holiday"]["1"] = 0.5
+        source.write_text(yaml.safe_dump(raw), encoding="utf-8")
+
+    args = ["schema", "migrate", "--format", "json", str(first), str(bad), str(last)]
+    result = cli_runner.invoke(suews, args)
+    report = json.loads(result.stdout)
+    assert (result.exit_code, report["status"]) == (1, "error")
+    [error] = report["errors"]
+    assert error["source_path"] == str(bad) and DAYS[-1] in error["message"]
+    assert not bad.with_suffix(".migrated.yml").exists()
+    for source, notice in zip((first, last), report["warnings"], strict=True):
+        assert source.with_suffix(".migrated.yml").is_file()
+        assert notice.startswith(f"{source}: ") and DAYS[0] in notice
+
+
+def test_refused_overwrite_reports_no_profile_change(
+    cli_runner: CliRunner, tmp_path: Path
+) -> None:
+    """The single-file overwrite check comes after migration in memory."""
+    source = tmp_path / "site.yml"
+    raw = sample_with({f"{POPULATION}.working_day": _hours([1 / 24] * 24)})
+    source.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    before = source.read_bytes()
+    args = ["schema", "migrate", str(source), "-o", str(tmp_path), "--format", "json"]
+    result = cli_runner.invoke(suews, args)
+    report = json.loads(result.stdout)
+    assert (result.exit_code, report["status"], report["warnings"]) == (1, "error", [])
+    assert "overwrite" in report["errors"][0]["message"]
+    assert source.read_bytes() == before
+
+
+@pytest.mark.parametrize("target", [OLD, NEW])
+def test_dry_run_reports_only_profile_changes_at_the_target(
+    cli_runner: CliRunner, tmp_path: Path, target: str
+) -> None:
+    """Keep the historical target warning and leave the LAI advice on stderr."""
+    raw = sample_with(
+        {"schema_version": "2026.6.dev22", f"{ACTIVITY}.holiday": CODE["662"]}
+    )
+    source = tmp_path / "site.yml"
+    source.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    args = ["schema", "migrate", str(source), "--dry-run", "--target-version", target]
+    result = cli_runner.invoke(suews, [*args, "--format", "json"])
+    report = json.loads(result.stdout)
+    assert (result.exit_code, report["status"]) == (0, "warning")
+    assert report["data"]["results"][0]["status"] == "would_migrate"
+    assert not source.with_suffix(".migrated.yml").exists()
+    assert "modelled LAI" in result.stderr
+    older, *notices = report["warnings"]
+    assert target in older and "older" in older
+    if target == OLD:
+        assert notices == []
+    else:
+        [notice] = notices
+        assert DAYS[-1] in notice and "662" in notice and "55664" in notice
+
+
 def test_a_file_with_observed_soil_moisture_keeps_its_profiles_until_then() -> None:
     """Its own upgrade tries the file with the current model, which has the scale."""
     surfaces = ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil")
@@ -387,7 +501,7 @@ def state() -> pd.DataFrame:
 def test_the_check_of_a_state_names_a_value_off_the_scale(
     state: pd.DataFrame, column: str
 ) -> None:
-    """Without anthropogenic emissions a value may be missing, but not wrong."""
+    """Without the heat of people a value may be missing, but not wrong."""
 
     def named(value: float, emissions: int) -> bool:
         changed = state.copy()
@@ -397,11 +511,13 @@ def test_the_check_of_a_state_names_a_value_off_the_scale(
 
     assert not named(1.5, emissions=2)
     for value in (0.5, 2.5, inf, -inf):
-        assert named(value, emissions=2)
-        assert named(value, emissions=0)
+        for emissions in (0, 2, 4, 12):
+            assert named(value, emissions)
     for value in (-999.0, nan):
-        assert named(value, emissions=2)
-        assert not named(value, emissions=0)
+        for emissions in (4, 12):
+            assert named(value, emissions)
+        for emissions in (0, 2):
+            assert not named(value, emissions)
 
 
 @pytest.mark.parametrize("value", [inf, -inf])
@@ -609,12 +725,12 @@ def test_a_table_of_profiles_that_cannot_be_read_is_left_alone(
 @pytest.mark.parametrize(
     ("block", "field", "may_be_null"),
     [
-        ("AnthropogenicHeat", "popprof_24hr", False),
-        ("CO2Params", "profile_human_activity_24hr", True),
+        ("AnthropogenicHeat", "popprof_24hr", {CURRENT_SCHEMA_VERSION}),
+        ("CO2Params", "profile_human_activity_24hr", {OLD, CURRENT_SCHEMA_VERSION}),
     ],
 )
 def test_the_json_schema_has_the_scale_since_it_is_checked(
-    block: str, field: str, may_be_null: bool
+    block: str, field: str, may_be_null: set[str]
 ) -> None:
     """Older ones take any number; so do the profiles that share out a total."""
     schemas = {
@@ -630,7 +746,7 @@ def test_the_json_schema_has_the_scale_since_it_is_checked(
     other = "ahprof_24hr" if block == "AnthropogenicHeat" else "profile_traffic_24hr"
     for version in schemas:
         assert takes(version, field, _profile(1.0, 2.0))
-        assert takes(version, field, None) is may_be_null
+        assert takes(version, field, None) is (version in may_be_null)
         assert not takes(version, field, 1.0)
         for value in (0.5, 2.5):
             for days in ((value, 1.5), (1.5, value)):

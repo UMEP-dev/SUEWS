@@ -1,0 +1,57 @@
+# Rules on all sites of a file together.
+- name: each_site_has_its_own_number
+  condition: all_sites.same_gridiv <= 1
+  message: >-
+    {all_sites.same_gridiv} sites have the same gridiv. Give each site a number of its
+    own.
+  gives: cannot run
+  source: >-
+    No paper. The results and the saved state of a site are found by this number
+    (_check_unique_grid_ids in readiness.py). A site without gridiv has the number 1
+  passes:
+  - all_sites[i].gridiv: [1, 2]
+  - all_sites[i].gridiv: [7]
+  fails:
+  - all_sites[i].gridiv: [1, 1]
+  - all_sites[i].gridiv: [3, 1, 2, 3]
+
+- name: sites_share_one_measured_soil
+  condition: all_sites.different_soils <= 1
+  message: >-
+    The sites have {all_sites.different_soils} different soils, but the forcing file has
+    one measured soil moisture for all of them. Give all sites the same layer
+    (soil_observation) and the same mean soil store, or run them one by one.
+  gives: cannot run
+  source: >-
+    No paper. The measured soil moisture is turned into water in the soil with the depth
+    and the store of the site, so one series cannot fit two soils. As in the present
+    check, two soils are the same where layer_top, layer_depth, the mean
+    soil_store_capacity and the mean of soil_field_capacity times soil_depth are, over
+    all ground but water, to within 1e-6
+  passes:
+  - soil_moisture: observed
+    land_cover.surface.soil_field_capacity: 0.45
+    all_sites[i].soil_observation.layer_depth: [0.35, 0.35]
+  - soil_moisture: observed
+    land_cover.surface.soil_field_capacity: 0.45
+    all_sites[i].soil_observation.layer_depth: [0.35, 0.35]
+    all_sites[i].land_cover.water.soil_store_capacity: [0, 10]
+  - soil_moisture: observed
+    land_cover.surface.soil_field_capacity: 0.45
+    all_sites[i].soil_observation.layer_depth: [0.35]
+  fails:
+  - soil_moisture: observed
+    land_cover.surface.soil_field_capacity: 0.45
+    all_sites[i].soil_observation.layer_depth: [0.35, 0.35]
+    all_sites[i].land_cover.grass.soil_field_capacity: [0.45, 0.5]
+  - soil_moisture: observed
+    land_cover.surface.soil_field_capacity: 0.45
+    all_sites[i].soil_observation.layer_depth: [0.35, 0.35]
+    all_sites[i].land_cover.paved.soil_store_capacity: [150, 150.001]
+  - soil_moisture: observed
+    land_cover.surface.soil_field_capacity: 0.45
+    all_sites[i].soil_observation.layer_depth: [0.35, 0.35, 0.35]
+    all_sites[i].land_cover.paved.soil_store_capacity: [150, 150, 140]
+  skips:
+  - soil_moisture: modelled
+    all_sites[i].land_cover.paved.soil_store_capacity: [150, 140]

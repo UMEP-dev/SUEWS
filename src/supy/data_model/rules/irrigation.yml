@@ -1,0 +1,116 @@
+# Rules on the irrigation season. The run uses it only where irrigation is modelled and
+# allowed on at least one day of the week.
+- name: irrigation_season_within_the_year
+  condition: irrigation.ie_start <= irrigation.ie_end
+  when: >-
+    lat >= 23.5 and irrigation.ie_start <= days_in_year and irrigation.ie_end <=
+    days_in_year
+  message: >-
+    The irrigation season starts on day {irrigation.ie_start} of the year, after its last
+    day, {irrigation.ie_end}. North of the equator the model then never irrigates. Check
+    whether ie_start and ie_end were swapped.
+  gives: doubt
+  source: >-
+    No paper. North of the equator the model irrigates from the first day to the last of
+    one year, and never where the first comes after the last (is_in_irrigation_season in
+    suews_phys_dailystate.f95). The limit of 23.5 degrees is that of the present check
+  passes:
+  - {lat: 51.5, irrigation.daywat.monday: 1, irrigation.ie_start: 121, irrigation.ie_end: 273}
+  - {lat: 51.5, irrigation.daywat.monday: 1, irrigation.ie_start: 200, irrigation.ie_end: 200}
+  fails:
+  - {lat: 51.5, irrigation.daywat.monday: 1, irrigation.ie_start: 305, irrigation.ie_end: 90}
+  - {lat: 23.5, irrigation.daywat.monday: 1, irrigation.ie_start: 201, irrigation.ie_end: 200}
+
+- name: irrigation_season_over_the_new_year
+  condition: irrigation.ie_start >= irrigation.ie_end
+  when: >-
+    lat <= -23.5 and irrigation.ie_start < 305 and irrigation.ie_end > 90 and
+    irrigation.ie_start <= days_in_year and irrigation.ie_end <= days_in_year
+  message: >-
+    The irrigation season runs from day {irrigation.ie_start} to day {irrigation.ie_end}
+    of one year. South of the tropics the warm season runs over the new year, usually
+    from November to March. Check whether ie_start and ie_end were swapped.
+  gives: doubt
+  source: >-
+    No paper. South of the equator the model irrigates over the new year where the first
+    day comes after the last (is_in_irrigation_season in suews_phys_dailystate.f95). As
+    in the present check, a season that begins after October or ends before April is fine
+    within one year. The limit of 23.5 degrees is that of the present check too
+  passes:
+  - {lat: -33.9, irrigation.daywat.monday: 1, irrigation.ie_start: 304, irrigation.ie_end: 91}
+  - {lat: -33.9, irrigation.daywat.monday: 1, irrigation.ie_start: 200, irrigation.ie_end: 200}
+  fails:
+  - {lat: -33.9, irrigation.daywat.monday: 1, irrigation.ie_start: 121, irrigation.ie_end: 273}
+  - {lat: -23.5, irrigation.daywat.monday: 1, irrigation.ie_start: 304, irrigation.ie_end: 366}
+
+- name: irrigation_in_the_northern_warm_season
+  condition: each of irrigation.ie_start, irrigation.ie_end is between 121 and 273
+  when: >-
+    lat >= 23.5 and irrigation.ie_start <= days_in_year and irrigation.ie_end <=
+    days_in_year
+  message: >-
+    {name} is day {value} of the year. North of the tropics the irrigation season usually
+    begins and ends from May to September (day 121 to day 273). Check that this day is
+    meant.
+  gives: doubt
+  source: >-
+    None. The days and the limit of 23.5 degrees are those of the present check.
+  passes:
+  - {lat: 51.5, irrigation.daywat.monday: 1, irrigation.ie_start: 121, irrigation.ie_end: 273}
+  fails:
+  - {lat: 51.5, irrigation.daywat.monday: 1, irrigation.ie_start: 120, irrigation.ie_end: 273}
+  - {lat: 23.5, irrigation.daywat.monday: 1, irrigation.ie_start: 121, irrigation.ie_end: 274}
+  skips:
+  - {lat: 23.4, irrigation.daywat.monday: 1, irrigation.ie_start: 1, irrigation.ie_end: 365}
+  - {lat: 51.5, irrigation.daywat.monday: 0, irrigation.ie_start: 1, irrigation.ie_end: 365}
+
+- name: irrigation_in_the_southern_warm_season
+  condition: each of irrigation.ie_start, irrigation.ie_end is not between 91 and 304
+  when: >-
+    lat <= -23.5 and irrigation.ie_start <= days_in_year and irrigation.ie_end <=
+    days_in_year
+  message: >-
+    {name} is day {value} of the year. South of the tropics the irrigation season usually
+    begins and ends from November to March (day 305 to day 90). Check that this day is
+    meant.
+  gives: doubt
+  source: >-
+    None. The days and the limit of 23.5 degrees are those of the present check.
+  passes:
+  - {lat: -33.9, irrigation.daywat.monday: 1, irrigation.ie_start: 305, irrigation.ie_end: 90}
+  - {lat: -33.9, irrigation.daywat.monday: 1, irrigation.ie_start: 1, irrigation.ie_end: 90}
+  fails:
+  - {lat: -33.9, irrigation.daywat.monday: 1, irrigation.ie_start: 304, irrigation.ie_end: 90}
+  - {lat: -23.5, irrigation.daywat.monday: 1, irrigation.ie_start: 305, irrigation.ie_end: 91}
+  skips:
+  - {lat: -23.4, irrigation.daywat.monday: 1, irrigation.ie_start: 121, irrigation.ie_end: 273}
+
+- name: irrigation_season_has_both_days
+  condition: irrigation.ie_start and irrigation.ie_end are given together
+  message: >-
+    Only one of the two days of the irrigation season is given. Give both ie_start and
+    ie_end as days of the year, or neither for no irrigation.
+  gives: cannot run
+  source: The model needs both days to know the season (is_in_irrigation_season in suews_phys_dailystate.f95). No paper.
+  passes:
+  - {irrigation.daywat.monday: 1, irrigation.ie_start: 121, irrigation.ie_end: 273}
+  - {irrigation.daywat.monday: 1, irrigation.ie_start: null, irrigation.ie_end: null}
+  fails:
+  - {irrigation.daywat.monday: 1, irrigation.ie_start: 121, irrigation.ie_end: null}
+  - {irrigation.daywat.monday: 1, irrigation.ie_start: null, irrigation.ie_end: 273}
+  skips:
+  - {irrigation.daywat.monday: 0, irrigation.ie_start: 121, irrigation.ie_end: null}
+
+- name: irrigation_days_are_in_the_year
+  condition: each of irrigation.ie_start, irrigation.ie_end <= days_in_year
+  message: >-
+    {name} is day {value}, but the year in which the run starts has only
+    {days_in_year} days.
+  gives: cannot run
+  source: The calendar. No paper.
+  passes:
+  - {model.control.start_time: '2011-01-01', irrigation.daywat.monday: 1, irrigation.ie_start: 121, irrigation.ie_end: 365}
+  - {model.control.start_time: '2012-01-01', irrigation.daywat.monday: 1, irrigation.ie_start: 121, irrigation.ie_end: 366}
+  fails:
+  - {model.control.start_time: '2011-01-01', irrigation.daywat.monday: 1, irrigation.ie_start: 121, irrigation.ie_end: 366}
+  - {model.control.start_time: '2100-01-01', irrigation.daywat.monday: 1, irrigation.ie_start: 366, irrigation.ie_end: 273}

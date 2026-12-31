@@ -350,51 +350,37 @@ def test_df_state_and_simulation_digest_unchanged_when_no_relation_applies() -> 
 # ---------------------------------------------------------------------------
 
 
-def _load_sample_without_vertical_layers() -> SUEWSConfig:
-    """Return a valid sample config whose ``vertical_layers`` is default-built."""
-    raw = _load_sample_dict()
-    raw["sites"][0]["properties"].pop("vertical_layers", None)
-    return SUEWSConfig.from_dict(raw)
-
-
 def test_nested_facet_mutation_marks_only_changed_leaf() -> None:
-    """Mutating roofs[1].state_limit marks only that leaf, never siblings."""
-    cfg = _load_sample_without_vertical_layers()
-    cfg.sites[0].properties.vertical_layers.roofs[1].state_limit = RefValue(0.25)
+    """Mutating roofs[1].state marks only that leaf, never siblings."""
+    raw = _load_sample_dict()
+    raw["sites"][0]["initial_states"].pop("roofs", None)
+    cfg = SUEWSConfig.from_dict(raw)
+    cfg.sites[0].initial_states.roofs[1].state = RefValue(0.25)
 
     prov = capture_provenance_from_model(cfg)
-    target = "sites[0].properties.vertical_layers.roofs[1].state_limit"
-    assert prov.is_user_set(target)
-    assert not prov.is_user_set(
-        "sites[0].properties.vertical_layers.roofs[0].state_limit"
-    )
-    assert not prov.is_user_set(
-        "sites[0].properties.vertical_layers.roofs[2].state_limit"
-    )
-    assert not prov.is_user_set("sites[0].properties.vertical_layers.roofs[1].alb")
-    assert not prov.is_user_set(
-        "sites[0].properties.vertical_layers.roofs[1].wet_threshold"
-    )
-    assert "sites[0].properties.vertical_layers.roofs" in prov.container_paths
-    assert "sites[0].properties.vertical_layers.roofs" not in prov.user_set_paths
+    roofs = "sites[0].initial_states.roofs"
+    assert prov.is_user_set(f"{roofs}[1].state")
+    assert not prov.is_user_set(f"{roofs}[0].state")
+    assert not prov.is_user_set(f"{roofs}[2].state")
+    assert not prov.is_user_set(f"{roofs}[1].soilstore")
+    assert not prov.is_user_set(f"{roofs}[1].temperature")
+    assert roofs in prov.container_paths
+    assert roofs not in prov.user_set_paths
 
 
 def test_in_place_list_mutation_without_fields_set_marks_only_changed_leaf() -> None:
     """In-place mutation of a default-built list marks only that leaf."""
-    cfg = _load_sample_without_vertical_layers()
+    raw = _load_sample_dict()
+    raw["sites"][0]["properties"].pop("vertical_layers", None)
+    cfg = SUEWSConfig.from_dict(raw)
     assert "vertical_layers" not in cfg.sites[0].properties.model_fields_set
-    assert "height" not in cfg.sites[0].properties.vertical_layers.model_fields_set
-    cfg.sites[0].properties.vertical_layers.height[1] = 15.0
+    assert "veg_ext" not in cfg.sites[0].properties.vertical_layers.model_fields_set
+    cfg.sites[0].properties.vertical_layers.veg_ext[1] = 0.5
 
     prov = capture_provenance_from_model(cfg)
-    assert prov.is_user_set("sites[0].properties.vertical_layers.height")
+    assert prov.is_user_set("sites[0].properties.vertical_layers.veg_ext")
     assert not prov.is_user_set("sites[0].properties.vertical_layers.nlayer")
-    assert not prov.is_user_set(
-        "sites[0].properties.vertical_layers.roofs[0].state_limit"
-    )
-    assert not prov.is_user_set(
-        "sites[0].properties.vertical_layers.roofs[1].state_limit"
-    )
+    assert not prov.is_user_set("sites[0].properties.vertical_layers.ndepth")
 
 
 def test_scalar_and_wrapped_refvalue_map_to_same_leaf() -> None:
@@ -422,12 +408,14 @@ def test_scalar_and_wrapped_refvalue_map_to_same_leaf() -> None:
 def test_metadata_only_ref_edit_does_not_fabricate_physical_authorship() -> None:
     """Editing only reference metadata never marks a physical parameter as authored."""
     raw = _load_sample_dict()
-    raw["sites"][0]["properties"]["land_cover"]["bldgs"].pop("alb", None)
+    raw["sites"][0]["properties"]["land_cover"]["bldgs"].pop(
+        "wet_threshold", None
+    )
     cfg = SUEWSConfig.from_dict(raw)
     cfg.sites[0].properties.land_cover.bldgs.ref = Reference(desc="note only")
 
     prov = capture_provenance_from_model(cfg)
-    leaf = "sites[0].properties.land_cover.bldgs.alb"
+    leaf = "sites[0].properties.land_cover.bldgs.wet_threshold"
     ref_path = "sites[0].properties.land_cover.bldgs.ref"
     assert not prov.is_user_set(leaf)
     assert not prov.is_user_set(ref_path)
@@ -438,7 +426,9 @@ def test_metadata_only_ref_edit_does_not_fabricate_physical_authorship() -> None
         "sites": [
             {
                 "properties": {
-                    "land_cover": {"bldgs": {"alb": {"ref": {"desc": "only ref"}}}}
+                    "land_cover": {
+                        "bldgs": {"wet_threshold": {"ref": {"desc": "only ref"}}}
+                    }
                 }
             }
         ]
@@ -450,42 +440,57 @@ def test_metadata_only_ref_edit_does_not_fabricate_physical_authorship() -> None
 def test_distinguishes_omitted_null_authored_default_fix_and_derived() -> None:
     """UserProvenance distinguishes omitted, null, default, fix, and derived leaves."""
     raw_base = _load_sample_dict()
-    raw_base["sites"][0]["properties"]["land_cover"]["bldgs"].pop("alb", None)
-    raw_default_alb = SUEWSConfig.from_dict(raw_base).sites[
+    raw_base["sites"][0]["properties"]["land_cover"]["bldgs"].pop(
+        "wet_threshold", None
+    )
+    raw_default = SUEWSConfig.from_dict(raw_base).sites[
         0
-    ].properties.land_cover.bldgs.alb
-    default_bldgs_alb = (
-        raw_default_alb.value if isinstance(raw_default_alb, RefValue) else raw_default_alb
+    ].properties.land_cover.bldgs.wet_threshold
+    default_wet_threshold = (
+        raw_default.value if isinstance(raw_default, RefValue) else raw_default
     )
 
     raw = _load_sample_dict()
     raw["model"]["control"]["forcing"]["file"] = None
-    raw["sites"][0]["properties"]["land_cover"]["bldgs"]["alb"] = default_bldgs_alb
+    raw["sites"][0]["properties"]["land_cover"]["bldgs"]["wet_threshold"] = (
+        default_wet_threshold
+    )
     raw["sites"][0]["properties"]["land_cover"]["bldgs"]["emis"] = 0.92
-    raw["sites"][0]["properties"]["land_cover"]["paved"].pop("alb", None)
-    raw["sites"][0]["properties"]["land_cover"]["grass"].pop("alb", None)
+    raw["sites"][0]["properties"]["land_cover"]["paved"].pop(
+        "wet_threshold", None
+    )
+    raw["sites"][0]["properties"]["land_cover"]["grass"].pop(
+        "wet_threshold", None
+    )
 
     cfg = SUEWSConfig.from_dict(raw)
     prov = capture_provenance_from_model(cfg).with_applied_fix_paths({
-        "sites[0].properties.land_cover.paved.alb"
+        "sites[0].properties.land_cover.paved.wet_threshold"
     })
 
     assert prov.leaf_state("model.control.forcing.file") == "explicit_null"
     assert prov.is_explicit_null("model.control.forcing.file")
-    assert prov.leaf_state("sites[0].properties.land_cover.bldgs.alb") == (
+    assert prov.leaf_state("sites[0].properties.land_cover.bldgs.wet_threshold") == (
         "authored_default"
     )
-    assert prov.is_authored_default("sites[0].properties.land_cover.bldgs.alb")
+    assert prov.is_authored_default(
+        "sites[0].properties.land_cover.bldgs.wet_threshold"
+    )
     assert prov.leaf_state("sites[0].properties.land_cover.bldgs.emis") == "user_set"
-    assert prov.leaf_state("sites[0].properties.land_cover.paved.alb") == (
+    assert prov.leaf_state("sites[0].properties.land_cover.paved.wet_threshold") == (
         "applied_fix"
     )
-    assert not prov.is_user_set("sites[0].properties.land_cover.paved.alb")
-    assert prov.leaf_state("sites[0].properties.land_cover.grass.alb") == "omitted"
+    assert not prov.is_user_set(
+        "sites[0].properties.land_cover.paved.wet_threshold"
+    )
+    assert (
+        prov.leaf_state("sites[0].properties.land_cover.grass.wet_threshold")
+        == "omitted"
+    )
     assert (
         prov.leaf_state(
-            "sites[0].properties.land_cover.grass.alb",
-            derived_paths={"sites[0].properties.land_cover.grass.alb"},
+            "sites[0].properties.land_cover.grass.wet_threshold",
+            derived_paths={"sites[0].properties.land_cover.grass.wet_threshold"},
         )
         == "derived"
     )
@@ -495,16 +500,12 @@ def test_factory_generated_defaults_not_attributed_to_user() -> None:
     """Omitted WaterDistribution and HourlyProfile blocks stay unauthored."""
     raw = _load_sample_dict()
     raw["sites"][0]["properties"]["land_cover"]["bldgs"].pop("waterdist", None)
-    raw["sites"][0]["properties"]["anthropogenic_emissions"]["co2"].pop(
-        "profile_traffic_24hr", None
-    )
+    raw["sites"][0]["properties"]["snow"].pop("snow_profile_24hr", None)
     cfg = SUEWSConfig.from_dict(raw)
     prov = capture_provenance_from_model(cfg)
 
     waterdist_prefix = "sites[0].properties.land_cover.bldgs.waterdist."
-    profile_prefix = (
-        "sites[0].properties.anthropogenic_emissions.co2.profile_traffic_24hr."
-    )
+    profile_prefix = "sites[0].properties.snow.snow_profile_24hr."
     assert not any(p.startswith(waterdist_prefix) for p in prov.user_set_paths)
     assert not any(p.startswith(profile_prefix) for p in prov.user_set_paths)
 
@@ -845,14 +846,14 @@ def test_to_yaml_preserves_authored_values_not_derived_values(tmp_path: Path) ->
 def test_update_config_preserves_nested_and_facet_list_mutations() -> None:
     """Unrelated dict patches preserve in-place nested and facet-list edits."""
     raw = _load_sample_dict()
-    # Omit vertical_layers so it is default-built (unset on SiteProperties),
-    # then mutate roofs[1].state_limit in place before an unrelated patch.
-    raw["sites"][0]["properties"].pop("vertical_layers", None)
+    # Omit the roofs so they are default-built (unset on InitialStates), then
+    # mutate roofs[1].state in place before an unrelated patch.
+    raw["sites"][0]["initial_states"].pop("roofs", None)
     cfg = SUEWSConfig.from_dict(raw)
-    assert "vertical_layers" not in cfg.sites[0].properties.model_fields_set
+    assert "roofs" not in cfg.sites[0].initial_states.model_fields_set
 
     cfg.sites[0].properties.land_cover.bldgs.alb = RefValue(0.24)
-    cfg.sites[0].properties.vertical_layers.roofs[1].state_limit = RefValue(0.30)
+    cfg.sites[0].initial_states.roofs[1].state = RefValue(0.30)
 
     sim = SUEWSSimulation(cfg)
     sim.update_config({"sites": {0: {"properties": {"lat": 52.0}}}})
@@ -862,37 +863,24 @@ def test_update_config_preserves_nested_and_facet_list_mutations() -> None:
     assert updated.sites[0].properties.land_cover.bldgs.alb.value == pytest.approx(
         0.24
     )
-    assert (
-        updated.sites[0].properties.vertical_layers.roofs[1].state_limit.value
-        == pytest.approx(0.30)
-    )
+    assert updated.sites[0].initial_states.roofs[1].state.value == pytest.approx(0.30)
     prov = capture_provenance_from_model(updated)
     assert prov.is_user_set("sites[0].properties.land_cover.bldgs.alb")
-    assert prov.is_user_set(
-        "sites[0].properties.vertical_layers.roofs[1].state_limit"
-    )
-    assert not prov.is_user_set(
-        "sites[0].properties.vertical_layers.roofs[0].state_limit"
-    )
-    assert not prov.is_user_set(
-        "sites[0].properties.vertical_layers.roofs[2].state_limit"
-    )
+    assert prov.is_user_set("sites[0].initial_states.roofs[1].state")
+    assert not prov.is_user_set("sites[0].initial_states.roofs[0].state")
+    assert not prov.is_user_set("sites[0].initial_states.roofs[2].state")
 
 
 def test_update_config_does_not_promote_factory_defaults_or_metadata_edits() -> None:
     """Unrelated update_config preserves omitted WaterDistribution and HourlyProfile."""
     raw = _load_sample_dict()
     raw["sites"][0]["properties"]["land_cover"]["bldgs"].pop("waterdist", None)
-    raw["sites"][0]["properties"]["anthropogenic_emissions"]["co2"].pop(
-        "profile_traffic_24hr", None
-    )
+    raw["sites"][0]["properties"]["snow"].pop("snow_profile_24hr", None)
     cfg = SUEWSConfig.from_dict(raw)
     cfg.sites[0].properties.land_cover.bldgs.waterdist.to_runoff.ref = Reference(
         desc="metadata only"
     )
-    cfg.sites[0].properties.anthropogenic_emissions.co2.profile_traffic_24hr.working_day[
-        "12"
-    ] = 0.25
+    cfg.sites[0].properties.snow.snow_profile_24hr.working_day["12"] = 0.25
 
     sim = SUEWSSimulation(cfg)
     sim.update_config({"sites": {0: {"properties": {"lat": 52.0}}}})
@@ -904,16 +892,13 @@ def test_update_config_does_not_promote_factory_defaults_or_metadata_edits() -> 
         == "metadata only"
     )
     assert (
-        updated.sites[0]
-        .properties.anthropogenic_emissions.co2.profile_traffic_24hr.working_day["12"]
+        updated.sites[0].properties.snow.snow_profile_24hr.working_day["12"]
         == pytest.approx(0.25)
     )
 
     prov = capture_provenance_from_model(updated)
     waterdist_prefix = "sites[0].properties.land_cover.bldgs.waterdist."
-    profile_prefix = (
-        "sites[0].properties.anthropogenic_emissions.co2.profile_traffic_24hr."
-    )
+    profile_prefix = "sites[0].properties.snow.snow_profile_24hr."
     assert not any(p.startswith(waterdist_prefix) for p in prov.user_set_paths)
     assert prov.is_metadata_only(f"{waterdist_prefix}to_runoff")
     profile_user_paths = {p for p in prov.user_set_paths if p.startswith(profile_prefix)}
@@ -1085,17 +1070,19 @@ def test_applied_fixes_are_kept_apart_from_what_the_user_set() -> None:
     raw["sites"][0]["properties"]["land_cover"]["paved"]["soil_store_capacity"] = {
         "value": 150.0
     }
-    # An albedo that is left out takes its default, which the user did not set.
-    raw["sites"][0]["properties"]["land_cover"]["bldgs"].pop("alb", None)
+    # A wetness threshold that is left out takes its default, which the user did not set.
+    raw["sites"][0]["properties"]["land_cover"]["bldgs"].pop(
+        "wet_threshold", None
+    )
 
     seen_applied: list[frozenset[str]] = []
-    seen_user_set_alb: list[bool] = []
+    seen_user_set: list[bool] = []
     seen_effective_soilstore: list[float] = []
 
     def inspect_rel(ctx: ResolutionContext) -> RelationOutcome:
         seen_applied.append(ctx.applied_fix_paths)
-        seen_user_set_alb.append(
-            ctx.is_user_set("sites[0].properties.land_cover.bldgs.alb")
+        seen_user_set.append(
+            ctx.is_user_set("sites[0].properties.land_cover.bldgs.wet_threshold")
         )
         soil_val = ctx.config.sites[0].initial_states.paved.soilstore
         seen_effective_soilstore.append(
@@ -1118,7 +1105,7 @@ def test_applied_fixes_are_kept_apart_from_what_the_user_set() -> None:
 
     assert report.resolution_report is not None
     assert report.resolution_report.status == "resolved"
-    assert seen_user_set_alb == [False]
+    assert seen_user_set == [False]
     assert seen_effective_soilstore == [pytest.approx(75.0)]
     applied_issues = [i for i in report.issues if i.applied_fix]
     assert applied_issues, "Expected an applied fix of soilstore_initialisation"
@@ -1126,7 +1113,7 @@ def test_applied_fixes_are_kept_apart_from_what_the_user_set() -> None:
     assert report.resolution_report.provenance is not None
     assert report.resolution_report.provenance.applied_fix_paths == seen_applied[0]
     assert not report.resolution_report.provenance.is_user_set(
-        "sites[0].properties.land_cover.bldgs.alb"
+        "sites[0].properties.land_cover.bldgs.wet_threshold"
     )
 
 

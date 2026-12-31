@@ -1,0 +1,134 @@
+# Rules on the light that surfaces reflect.
+- name: albedo_limits_in_order
+  condition: land_cover.surface.alb_min <= land_cover.surface.alb_max
+  when: land_cover.surface.sfr > 0
+  message: >-
+    land_cover.surface.alb_min, the lowest albedo ({land_cover.surface.alb_min}), is
+    above the highest, alb_max ({land_cover.surface.alb_max}). Check that the two were
+    not swapped.
+  gives: cannot run
+  source: >-
+    No paper. The model keeps the albedo between the two as the leaves grow and fall
+    (update_Veg in suews_phys_dailystate.f95)
+  passes:
+  - land_cover.dectr.alb_min: 0.12
+    land_cover.dectr.alb_max: 0.12
+  fails:
+  - land_cover.dectr.alb_min: 0.2
+    land_cover.dectr.alb_max: 0.18
+  skips:
+  - land_cover.evetr.alb_min: 0.2
+
+- name: start_albedo_not_below_lowest
+  condition: land_cover.surface.start_albedo >= land_cover.surface.alb_min
+  when: >-
+    strict_initial_state_bounds is true and
+    land_cover.surface.alb_min <= land_cover.surface.alb_max
+  message: >-
+    initial_states.surface.alb_id, the albedo at the start
+    ({land_cover.surface.start_albedo}), is below the lowest albedo, alb_min
+    ({land_cover.surface.alb_min}). Correct one of the two. A new run works the start
+    out from the leaf area if alb_id is left out.
+  gives: cannot run
+  source: No paper. The model keeps the albedo between alb_min and alb_max
+  passes:
+  - initial_states.dectr.alb_id: 0.12
+  fails:
+  - initial_states.dectr.alb_id: 0.11
+  skips:
+  - initial_states.dectr.alb_id: 0.11
+    strict_initial_state_bounds: false
+
+- name: start_albedo_not_above_highest
+  condition: land_cover.surface.start_albedo <= land_cover.surface.alb_max
+  when: >-
+    strict_initial_state_bounds is true and
+    land_cover.surface.alb_min <= land_cover.surface.alb_max
+  message: >-
+    initial_states.surface.alb_id, the albedo at the start
+    ({land_cover.surface.start_albedo}), is above the highest albedo, alb_max
+    ({land_cover.surface.alb_max}). Correct one of the two. A new run works the start
+    out from the leaf area if alb_id is left out.
+  gives: cannot run
+  source: No paper. The model keeps the albedo between alb_min and alb_max
+  passes:
+  - initial_states.dectr.alb_id: 0.18
+  fails:
+  - initial_states.dectr.alb_id: 0.19
+  skips:
+  - initial_states.dectr.alb_id: 0.19
+    strict_initial_state_bounds: false
+
+- name: old_start_albedo_not_below_lowest
+  condition: land_cover.surface.new_albedo >= land_cover.surface.alb_min
+  when: >-
+    strict_initial_state_bounds is false and
+    land_cover.surface.alb_min <= land_cover.surface.alb_max
+  message: >-
+    initial_states.surface.alb_id, the albedo at the start
+    ({land_cover.surface.new_albedo}), is below the lowest albedo, alb_min
+    ({land_cover.surface.alb_min}). The file was made from old tables, so the run goes
+    on. Correct one of the two when you can.
+  gives: doubt
+  source: >-
+    No paper. The model keeps the albedo between alb_min and alb_max. The present check
+    only warns with strict_initial_state_bounds: false
+  passes:
+  - initial_states.dectr.alb_id: 0.12
+    strict_initial_state_bounds: false
+  fails:
+  - initial_states.dectr.alb_id: 0.11
+    strict_initial_state_bounds: false
+  skips:
+  - initial_states.dectr.alb_id: 0.11
+
+- name: old_start_albedo_not_above_highest
+  condition: land_cover.surface.new_albedo <= land_cover.surface.alb_max
+  when: >-
+    strict_initial_state_bounds is false and
+    land_cover.surface.alb_min <= land_cover.surface.alb_max
+  message: >-
+    initial_states.surface.alb_id, the albedo at the start
+    ({land_cover.surface.new_albedo}), is above the highest albedo, alb_max
+    ({land_cover.surface.alb_max}). The file was made from old tables, so the run goes
+    on. Correct one of the two when you can.
+  gives: doubt
+  source: >-
+    No paper. The model keeps the albedo between alb_min and alb_max. The present check
+    only warns with strict_initial_state_bounds: false
+  passes:
+  - initial_states.dectr.alb_id: 0.18
+    strict_initial_state_bounds: false
+  fails:
+  - initial_states.dectr.alb_id: 0.19
+    strict_initial_state_bounds: false
+  skips:
+  - initial_states.dectr.alb_id: 0.19
+
+- name: ground_reflects_no_more_than_it_gets
+  condition: land_cover.highest_direct_albedo <= 1
+  message: >-
+    The ground would reflect {land_cover.highest_direct_albedo} times the direct light
+    that it gets: that is the highest albedo of a ground surface times
+    ground_albedo_dir_mult_fact. Without ground, the mean albedo of buildings and trees
+    counts. Lower ground_albedo_dir_mult_fact, or correct the albedo.
+  gives: cannot run
+  source: >-
+    No paper. The model multiplies the two for direct light (suews_phys_spartacus.f95).
+    For grass, the highest albedo is that of the start or the one that it can reach with
+    its leaves
+  passes:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    spartacus.use_sw_direct_albedo: 1
+    spartacus.ground_albedo_dir_mult_fact: 4
+  fails:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    spartacus.use_sw_direct_albedo: 1
+    spartacus.ground_albedo_dir_mult_fact: 5
+  skips:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    spartacus.use_sw_direct_albedo: 0
+    spartacus.ground_albedo_dir_mult_fact: 5

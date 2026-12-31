@@ -285,7 +285,7 @@ def test_loader_refuses_a_code(sample, field, wrapped, tmp_path):
             load()
         message = str(error.value)
         assert f"{field}: {code}" in message
-        assert written._flow(FORMS[field][code]) in message
+        assert written.as_yaml(FORMS[field][code]) in message
         assert "`suews convert`" in message
 
 

@@ -361,6 +361,87 @@ def test_the_files_of_a_soil_conversion_need_names_of_their_own(tmp_path, monkey
         assert set(tmp_path.rglob("*")) == before
 
 
+@pytest.mark.os_compat
+@pytest.mark.parametrize("command", [("convert",), ("schema", "convert-soil")])
+@pytest.mark.parametrize(
+    "output, obstruction",
+    [
+        ("config/new.yml", "config"),
+        ("config/site/new.yml", "config"),
+        ("weather/../config/new.yml", "config"),
+        ("weather/../config/sites/1/new.yml", "config"),
+        ("weather/new.txt/site/new.yml", "weather/new.txt"),
+        # Win32 cancels the preceding component before looking it up.
+        ("config/../valid/new.yml", None if os.name == "nt" else "config"),
+        ("new.yml/../new.yml", None if os.name == "nt" else "new.yml"),
+        ("weather/new.txt/../new.yml", None if os.name == "nt" else "weather/new.txt"),
+    ],
+)
+def test_soil_conversion_checks_output_folders(
+    tmp_path, monkeypatch, command, output, obstruction
+):
+    monkeypatch.chdir(tmp_path)
+    before = {
+        Path("old.yml"): (SOIL / "legacy_method2.yml").read_bytes(),
+        Path("old.txt"): (SOIL / "legacy_method2.txt").read_bytes(),
+        Path("config"): b"existing file\n",
+    }
+    for path, content in before.items():
+        path.write_bytes(content)
+
+    for options in (["--dry-run"], []):
+        code, answer = _run(
+            *command,
+            "-i", "old.yml", "-o", output,
+            "--forcing", "old.txt", "--forcing-output", "weather/new.txt",
+            "--manifest", "note/manifest.json",
+            "--layer-top", "0", "--layer-depth", "0.2",
+            "--format", "json", *options,
+        )
+        if obstruction is None:
+            assert code == 0, answer
+            report = answer["data"]
+            assert report["errors"] == []
+            assert report["completed"] is (not options)
+            if not options:
+                assert Path(output).is_file()
+                assert Path("weather/new.txt").is_file()
+                assert json.loads(Path("note/manifest.json").read_bytes()) == report
+        else:
+            assert code == 1, answer
+            [error] = answer["errors"]
+            assert f"{Path(obstruction)} is " in error["message"]
+            if options:
+                assert answer["data"]["completed"] is False
+                assert answer["data"]["errors"] == [error["message"]]
+        if options or obstruction is not None:
+            assert set(Path(".").iterdir()) == set(before)
+        assert {path: path.read_bytes() for path in before} == before
+
+
+@pytest.mark.os_compat
+def test_soil_conversion_can_retry_with_a_new_destination(tmp_path, monkeypatch):
+    """Creating the weather directory would reveal the existing config file."""
+    monkeypatch.chdir(tmp_path)
+    Path("config").write_bytes(b"existing file\n")
+    inputs = (SOIL / "legacy_method2.yml", SOIL / "legacy_method2.txt")
+    forcing = Path("weather/new.txt")
+    manifest = Path("note/manifest.json")
+    layer = {"layer_top": 0, "layer_depth": 0.2}
+    with pytest.raises(YamlUpgradeError, match="new, distinct paths"):
+        convert_soil_observation_files(
+            *inputs, Path("weather/../config"), forcing, manifest, **layer
+        )
+    assert set(Path(".").iterdir()) == {Path("config")}
+    assert Path("config").read_bytes() == b"existing file\n"
+
+    report = convert_soil_observation_files(
+        *inputs, Path("weather/../out/new.yml"), forcing, manifest, **layer
+    )
+    assert report["completed"] is True
+    assert all(path.is_file() for path in (Path("out/new.yml"), forcing, manifest))
+
+
 def test_an_unreadable_forcing_table_is_not_a_fault_of_the_yaml(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     Path("old.yml").write_bytes((SOIL / "legacy_method1.yml").read_bytes())

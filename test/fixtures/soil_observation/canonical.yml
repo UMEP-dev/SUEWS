@@ -2318,32 +2318,7 @@ sites:
         value: 0.14
       radiation_melt_factor:
         value: 0.001
-      ohm_threshold_summer_winter:
-        value: 10.0
-      ohm_threshold_wet_dry:
-        value: 0.9
       ohm_coef:
-        summer_dry:
-          a1:
-            value: 0.25
-          a2:
-            value: 0.6
-          a3:
-            value: -30.0
-        summer_wet:
-          a1:
-            value: 0.25
-          a2:
-            value: 0.6
-          a3:
-            value: -30.0
-        winter_dry:
-          a1:
-            value: 0.25
-          a2:
-            value: 0.6
-          a3:
-            value: -30.0
         winter_wet:
           a1:
             value: 0.25
@@ -2359,8 +2334,6 @@ sites:
           value: 0.95
         ohm_threshold_summer_winter:
           value: 10.0
-        ohm_threshold_wet_dry:
-          value: 0.9
         ohm_coef:
           summer_dry:
             a1:
@@ -2417,8 +2390,6 @@ sites:
           to_runoff:
             value: 0.98
         storage_drain_params:
-          store_min:
-            value: 0.48
           store_max:
             value: 0.48
           store_cap:
@@ -2464,8 +2435,6 @@ sites:
           value: 0.91
         ohm_threshold_summer_winter:
           value: 10.0
-        ohm_threshold_wet_dry:
-          value: 0.9
         ohm_coef:
           summer_dry:
             a1:
@@ -2522,8 +2491,6 @@ sites:
           to_runoff:
             value: 0.9
         storage_drain_params:
-          store_min:
-            value: 0.25
           store_max:
             value: 0.25
           store_cap:
@@ -2631,8 +2598,6 @@ sites:
           to_soilstore:
             value: 0.9
         storage_drain_params:
-          store_min:
-            value: 0.3
           store_max:
             value: 0.8
           store_cap:
@@ -2694,12 +2659,8 @@ sites:
         lai:
           base_temperature:
             value: 6.0
-          gdd_full:
-            value: 300.0
           base_temperature_senescence:
             value: 11.0
-          sdd_full:
-            value: -450.0
           lai_min:
             value: 1.0
           lai_max:
@@ -2713,8 +2674,6 @@ sites:
               value: -1.5
             senescence_sdd:
               value: 0.0015
-          lai_type:
-            value: 1
         ie_a:
           value: 0.0
         ie_m:
@@ -2796,8 +2755,6 @@ sites:
           to_soilstore:
             value: 0.9
         storage_drain_params:
-          store_min:
-            value: 1.3
           store_max:
             value: 1.3
           store_cap:
@@ -2859,12 +2816,8 @@ sites:
         lai:
           base_temperature:
             value: 6.0
-          gdd_full:
-            value: 300.0
           base_temperature_senescence:
             value: 11.0
-          sdd_full:
-            value: -450.0
           lai_min:
             value: 4.0
           lai_max:
@@ -2878,8 +2831,6 @@ sites:
               value: -1.5
             senescence_sdd:
               value: 0.0015
-          lai_type:
-            value: 1
         ie_a:
           value: 0.0
         ie_m:
@@ -2953,8 +2904,6 @@ sites:
           to_soilstore:
             value: 1.0
         storage_drain_params:
-          store_min:
-            value: 1.9
           store_max:
             value: 1.9
           store_cap:
@@ -3016,12 +2965,8 @@ sites:
         lai:
           base_temperature:
             value: 6.0
-          gdd_full:
-            value: 300.0
           base_temperature_senescence:
             value: 11.0
-          sdd_full:
-            value: -450.0
           lai_min:
             value: 1.6
           lai_max:
@@ -3035,8 +2980,6 @@ sites:
               value: -1.5
             senescence_sdd:
               value: 0.0015
-          lai_type:
-            value: 1
         ie_a:
           value: 0.0
         ie_m:
@@ -3106,8 +3049,6 @@ sites:
           to_soilstore:
             value: 1.0
         storage_drain_params:
-          store_min:
-            value: 0.8
           store_max:
             value: 0.8
           store_cap:
@@ -3153,8 +3094,6 @@ sites:
           value: 0.95
         ohm_threshold_summer_winter:
           value: 10.0
-        ohm_threshold_wet_dry:
-          value: 0.9
         ohm_coef:
           summer_dry:
             a1:
@@ -3196,20 +3135,10 @@ sites:
         saturated_hydraulic_conductivity:
           value: 0.0
         storage_drain_params:
-          store_min:
-            value: 0.5
           store_max:
             value: 0.5
           store_cap:
             value: 0.5
-          drain_eq:
-            value: -999
-          drain_coef_1:
-            value: -999.0
-          drain_coef_2:
-            value: -999.0
-        snowpack_limit:
-          value: 0.0
         thermal_layers:
           dz:
             value:
@@ -3232,8 +3161,6 @@ sites:
             - 1100000.0
             - 1500000.0
             - 1600000.0
-        irrigation_fraction:
-          value: 0.0
         alb:
           value: 0.1
         flowchange:

@@ -669,9 +669,18 @@ def test_a_file_from_before_the_names_still_converts(sample, tmp_path):
     assert written["model"]["physics"]["emissions"] == {"heat": "L11"}
 
 
-@pytest.mark.parametrize("label", [None, "2026.6.dev33", CURRENT_SCHEMA_VERSION])
-def test_an_update_with_a_boolean_method_is_refused(label):
+def test_an_update_with_a_boolean_method_is_refused():
     simulation = SUEWSSimulation.from_sample_data()
-    update = {"schema_version": label, "model": {"physics": {"emissions": True}}}
-    with pytest.raises(ValueError, match="names no method"):
-        simulation.update_config(update)
+    for label in (None, "2026.6.dev33", CURRENT_SCHEMA_VERSION):
+        update = {"schema_version": label, "model": {"physics": {"emissions": True}}}
+        with pytest.raises(ValueError, match="names no method"):
+            simulation.update_config(update)
+
+
+def test_the_old_heat_storage_switch_takes_no_boolean_in_a_file_with_names(sample):
+    """Before dev33 `ohm_inc_qf: true` was its code 1; since then it has names."""
+    physics = sample["model"]["physics"]
+    physics.update(storage_heat="ohm", ohm_inc_qf=True)
+    sample["schema_version"] = "2026.6.dev33"
+    with pytest.raises(ValueError, match="exclude, include"):
+        SUEWSConfig.from_dict(sample)

@@ -1597,7 +1597,7 @@ def test_the_constructor_takes_false_for_the_explicit_coupling():
         INDOOR: "TBD",
     }
     SUEWSConfig(**sample_with(edits)).validate_for_engine()
-    with pytest.raises(ValueError, match="ehc_surface_coupling: explicit"):
+    with pytest.raises(ValueError, match=r"ehc_surface_coupling is given as false.*explicit"):
         SUEWSConfig.from_dict(sample_with(edits))
 
 

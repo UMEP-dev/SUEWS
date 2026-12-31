@@ -38,11 +38,6 @@ def in_model(path: str) -> str:
     return f"{block}.{PHYSICS_PUBLIC_KEY_ALIASES.get(option, option)}"
 
 
-def concerns(path: str, text: str) -> bool:
-    """Say whether *text* names *path* itself, not a longer name."""
-    return re.search(rf"(?<!\w){re.escape(path)}(?!\w)", text) is not None
-
-
 def split_path(path: str) -> list[str | int]:
     """Return the keys and list positions of *path*."""
     parts = re.findall(r"[^.\[\]]+", path)
@@ -70,23 +65,38 @@ def load(doc: Any, file: Path) -> tuple[SUEWSConfig, SUEWSConfig]:
     return config, resolve_for_export(config, contract="engine")[0]
 
 
-def show_findings(report: Any, paths: set[str]) -> None:
-    """Print what the check says about the parameter written as *paths*."""
-    named = [
-        issue
-        for issue in report.issues
-        if any(
-            concerns(path, text)
-            for path in paths
-            for text in (issue.yaml_path or "", issue.message)
+def check(file: Path) -> tuple[list[str], list[str]]:
+    """Return the findings on *file* and the lines of the text report."""
+    report = validate_config(str(file), forcing="off", mode="dev")
+    found = [f"{i.severity} {i.code}: {i.message}" for i in report.issues]
+    return found, report.to_text().splitlines()
+
+
+def show_new(title: str, before: list[str], after: list[str]) -> None:
+    """Print the lines of *after* that *before* does not have."""
+    new = [line for line in after if line.strip() and line not in before]
+    print(f"{title}: {len(new) or 'none'}")
+    for line in new:
+        print(f"  {line.strip()}")
+
+
+def show_values(config: SUEWSConfig, for_run: SUEWSConfig, path: str) -> None:
+    """Print what the loaded and the exported configuration hold at *path*."""
+    try:
+        print(f"left out, the field holds: {find_value(config, path)}")
+        print(f"left out, the bridge gets: {find_value(for_run, path)}")
+    except (AttributeError, KeyError, IndexError, TypeError):
+        print(
+            "left out, the file loads, but the model keeps no field of this name: "
+            "leave out the option that holds it, or read how its block is loaded"
         )
-    ]
-    print(f"findings on it: {len(named) or 'none'}")
-    for issue in named:
-        print(f"  {issue.severity} {issue.code}: {issue.message}")
-    text = report.to_text()
-    shown = any(concerns(path, text) for path in paths)
-    print(f"named in the text report: {'yes' if shown else 'no'}")
+        return
+    graph = compile_activation_graph()
+    try:
+        print(f"declared as read here: {graph.is_read(config, path)}")
+        print(f"declared as required here: {graph.is_required(config, path)}")
+    except KeyError:
+        print("declared as read or required here: not a path of the graph")
 
 
 def main() -> None:
@@ -100,7 +110,6 @@ def main() -> None:
     args.path = args.path.removesuffix(".value")
     if isinstance(split_path(args.path)[-1], int):
         sys.exit("name a parameter, not a position in a list")
-    model_path = in_model(args.path)
 
     doc = yaml.safe_load(args.config.read_text(encoding="utf-8"))
     for item in args.set:
@@ -114,27 +123,26 @@ def main() -> None:
         except Exception as error:  # any refusal spoils the trial
             sys.exit(f"the file is refused before anything is left out: {error}")
 
+        before = check(file)
         name = split_path(args.path)[-1]
-        holder = find_holder(doc, args.path)
-        if name not in holder:
+        try:
+            holder = find_holder(doc, args.path)
+            print(f"in the file: {holder.pop(name)}")
+        except (KeyError, IndexError, TypeError):
             sys.exit(
                 "not in the file, so there is nothing to leave out: check the "
                 "name as the YAML writes it, or give a value with --set"
             )
-        print(f"in the file: {holder.pop(name)}")
         try:
             config, for_run = load(doc, file)
         except Exception as error:  # any refusal is the answer here
             print(f"left out: the file is refused: {error}")
         else:
-            graph = compile_activation_graph()
-            print(f"left out, the field holds: {find_value(config, model_path)}")
-            print(f"left out, the bridge gets: {find_value(for_run, model_path)}")
-            print(f"declared as read here: {graph.is_read(config, model_path)}")
-            print(f"declared as required here: {graph.is_required(config, model_path)}")
-        report = validate_config(str(file), forcing="off", mode="dev")
+            show_values(config, for_run, in_model(args.path))
+        after = check(file)
 
-    show_findings(report, {args.path, model_path})
+    show_new("findings that leaving it out brings", before[0], after[0])
+    show_new("new lines in the text report", before[1], after[1])
 
 
 if __name__ == "__main__":

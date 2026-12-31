@@ -46,6 +46,10 @@
     all_sites[i].land_cover.grass.soil_field_capacity: [0.45, 0.5]
   - soil_moisture: observed
     land_cover.surface.soil_field_capacity: 0.45
+    all_sites[i].soil_observation.layer_depth: [0.35, 0.35]
+    all_sites[i].land_cover.paved.soil_store_capacity: [150, 150.001]
+  - soil_moisture: observed
+    land_cover.surface.soil_field_capacity: 0.45
     all_sites[i].soil_observation.layer_depth: [0.35, 0.35, 0.35]
     all_sites[i].land_cover.paved.soil_store_capacity: [150, 150, 140]
   skips:

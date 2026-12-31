@@ -20,7 +20,7 @@ from __future__ import annotations
 from collections.abc import Collection, Iterable, Iterator, Mapping
 import os
 import re
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from ..core.field_errors import RuleFinding
 from .problem_codes import ABSENT_FIELD_CODES
@@ -212,6 +212,22 @@ STANDS_BESIDE: Mapping[str, Beside] = {
         "Mark at most one layer",
         "building.several_insulation_layers",
     ),
+    "snow_albedo_limits_in_order": Beside(
+        "snow_parameter_order",
+        r"snowalbmin \(\S+\) must be less than",
+        "value.wrong_order",
+    ),
+    "snow_water_limits_in_order": Beside(
+        "snow_parameter_order",
+        r"crwmin \(\S+\) must be less than",
+        "value.wrong_order",
+    ),
+    "irrigation_season_within_the_year": Beside(
+        "irrigation", "^Irrigation period wraps", "irrigation.season_unusual"
+    ),
+    "irrigation_season_over_the_new_year": Beside(
+        "irrigation", "^Irrigation period does not wrap", "irrigation.season_unusual"
+    ),
     "stebbs_storage_heat_needs_stebbs": Beside(
         "option_dependencies",
         r"uses STEBBS storage heat and requires STEBBS",
@@ -237,6 +253,51 @@ STANDS_BESIDE: Mapping[str, Beside] = {
         r"must be from 0 to 1 at every step",
         "value.out_of_range",
     ),
+    "snow_albedo_limits_are_fractions": Beside(
+        "snow_parameter_order",
+        r"snowalb(min|max) \(\S+\) must be in range",
+        "value.out_of_range",
+    ),
+    "snow_water_limits_are_fractions": Beside(
+        "snow_parameter_order",
+        r"crw(min|max) \(\S+\) must be in range",
+        "value.out_of_range",
+    ),
+    "irrigation_in_the_northern_warm_season": Beside(
+        "irrigation",
+        r"^Irrigation period .* falls outside the typical warm season for Northern",
+        "irrigation.season_unusual",
+    ),
+    "irrigation_in_the_southern_warm_season": Beside(
+        "irrigation",
+        r"^Irrigation period .* falls outside the typical warm season for Southern",
+        "irrigation.season_unusual",
+    ),
+    "traffic_rate_basis_known": Beside(
+        "traffic_rate_basis",
+        r"",
+        "value.not_allowed",
+    ),
+    "daylight_saving_has_both_days": Beside(
+        "geographic",
+        r"^Only (startdls|enddls) is set",
+        "geography.dls_incomplete",
+    ),
+    "output_clock_has_first_day_of_daylight_saving": Beside(
+        "output_daylight_timezone",
+        r"^Output timestamp reference validation failed",
+        "output.timestamp_reference",
+    ),
+    "output_clock_has_last_day_of_daylight_saving": Beside(
+        "output_daylight_timezone",
+        r"^Output timestamp reference validation failed",
+        "output.timestamp_reference",
+    ),
+    "output_frequency_above_zero": Beside(
+        "output_frequency_timestep",
+        r"^Output frequency must be positive",
+        "output.frequency_timestep",
+    ),
     "heating_setpoint_usual": Beside(
         "setpoint", "heating_air has unusually high", "stebbs.setpoint_unusual"
     ),
@@ -247,6 +308,37 @@ STANDS_BESIDE: Mapping[str, Beside] = {
         "rcmethod",
         "material parameters will be used for parameterisation",
         "stebbs.facet_parameters_used",
+    ),
+    "irrigation_season_has_both_days": Beside(
+        "irrigation",
+        r"Both ie_start and ie_end must be specified together",
+        "irrigation.window_incomplete",
+    ),
+    "irrigation_days_are_in_the_year": Beside(
+        "irrigation",
+        r"^ie_(start|end)=366 is invalid",
+        "value.out_of_range",
+        is_on_files=True,
+    ),
+    "daylight_saving_days_are_in_the_year": Beside(
+        "geographic",
+        r"^(startdls|enddls)=366 is invalid",
+        "value.out_of_range",
+    ),
+    "output_frequency_in_whole_steps": Beside(
+        "output_frequency_timestep",
+        r"must be a multiple of timestep",
+        "output.frequency_timestep",
+    ),
+    "output_in_chunks_divides_the_day": Beside(
+        "output_stream_chunk",
+        r"needs an output frequency that divides",
+        "output.stream_chunk",
+    ),
+    "output_in_chunks_keeps_the_forcing_clock": Beside(
+        "output_stream_chunk",
+        r"keeps output timestamps on",
+        "output.stream_chunk",
     ),
 }
 
@@ -368,6 +460,20 @@ def refused_values(
     ]
 
 
+def _from_start(context: ValidationContext) -> Mapping[str, Any]:
+    """Return the document of *context* with the day that its run starts on.
+
+    A file can leave ``start_time`` to the first row of the forcing data.
+    """
+    document = context.yaml_data
+    model = document.get("model") if isinstance(document, Mapping) else None
+    control = model.get("control") if isinstance(model, Mapping) else None
+    if context.start_date is None or not isinstance(control, Mapping):
+        return document
+    started = {**control, "start_time": context.start_date}
+    return {**document, "model": {**model, "control": started}}
+
+
 class DecidingRules:
     """What the rules kept as data say on the configuration of *context*."""
 
@@ -377,7 +483,8 @@ class DecidingRules:
         self._context = context
         # A model stands for itself: its document holds what some functions read only.
         is_file = context.model is None
-        self._report = check_config(context.yaml_data if is_file else context.model)
+        judged = _from_start(context) if is_file else context.model
+        self._report = check_config(judged)
         self._beside = {
             name: subject
             for name, subject in STANDS_BESIDE.items()
@@ -485,7 +592,7 @@ class DecidingRules:
         told = [
             Told(result.path or result.parameter, result.message, result.code)
             for result in results
-            if result.status == "ERROR"
+            if result.status == "ERROR" or _corrects(result)
         ]
         for finding in self._report.findings:
             place, code = finding.paths[0], _code_of(finding)
@@ -510,7 +617,7 @@ class DecidingRules:
         if old:
             # With this mark the report makes one of a length that it is told twice.
             made._layer_check = old[0]._layer_check
-        if len(old) == 1:
+        if len({(result.path, result.parameter, result.code) for result in old}) == 1:
             made.code = old[0].code
             # Of the steps of a profile a function can name another one first.
             if not _STEP.search(place) or not _STEP.search(old[0].path or ""):
@@ -559,5 +666,11 @@ def _place(paths: tuple[str, ...]) -> str:
 
 
 def _corrects(result: ValidationResult) -> bool:
-    """Return whether *result* brings a correction, offered or about to be made."""
-    return bool(result.patches) or result.verdict == "auto_fix"
+    """Return whether *result* brings a correction, offered or about to be made.
+
+    Where a function has nothing to stop or warn of, but says something on the subject,
+    that is what will be filled in, such as the second day of daylight saving time.
+    """
+    return (
+        bool(result.patches) or result.verdict == "auto_fix" or result.status == "INFO"
+    )

@@ -19,7 +19,6 @@ from inspect import signature
 import operator
 import re
 from typing import TYPE_CHECKING, Any, Literal, get_args, get_origin
-import warnings
 
 from pydantic import BaseModel, ValidationError
 
@@ -446,12 +445,11 @@ def _fits(graph: ActivationGraph, pattern: str, entry: Any) -> bool:
         return isinstance(entry, (list, tuple))
     if node.owner is graph.root:  # Its own checks would call this one again.
         return False
-    empty = node.owner.model_construct()
+    # Silencing warnings here instead would show those of the whole process again.
+    empty = node.owner.model_construct(**getattr(node.owner, "tried_beside", {}))
     try:
-        with warnings.catch_warnings():  # The rest of the block is not there to judge.
-            warnings.simplefilter("ignore")
-            validator = node.owner.__pydantic_validator__
-            validator.validate_assignment(empty, node.name, entry)
+        validator = node.owner.__pydantic_validator__
+        validator.validate_assignment(empty, node.name, entry)
     except ValidationError:
         return False
     count = entries_of(graph, pattern)
@@ -675,8 +673,17 @@ class RunValues:
         return not_read is None or not_read.state != "off"
 
     def is_given(self, address: str) -> bool:
-        """Return whether the file has a value, or a block with one, at an address."""
-        return _holds_value(self._in_file(address))
+        """Return whether the file has a value, or a block with one, at an address.
+
+        What stands in the place of a number and is none counts too: it is not left out.
+        An empty block does not count.
+        """
+        entry = self._in_file(address)
+        pattern = pattern_of(address)
+        nodes = self.graph.nodes
+        if pattern in nodes and field_kind(self.graph, pattern)[0] == "number":
+            return classify_entry(entry).state not in {"null", "placeholder"}
+        return _holds_value(entry)
 
     def _in_file(self, address: str) -> Any:
         """Return what the file has at an address, None where that is nothing."""
@@ -835,23 +842,33 @@ class RunValues:
     def _missing(self, address: str, segments: tuple[str, ...]) -> Outcome:
         """Return the outcome of a field that is not given: whether the run needs it.
 
-        Not where loading works the value out from others, nor where a run does without
-        a pair of values and both are left out (``both_or_neither`` of the class).
+        Not where loading works the value out from others.
         """
         node = self.graph.nodes[pattern_of(address)]
         if f"_derived_{node.name}" in node.owner.__private_attributes__:
-            return Outcome("off")
-        pair = getattr(node.owner, "both_or_neither", ())
-        if node.name in pair and not any(
-            self._field((*segments[:-1], name))[0] for name in pair
-        ):
             return Outcome("off")
         needed, open_ = self._holds(node.presence_condition, list(segments))
         if needed is False:
             return Outcome("off")
         return Outcome("blocked", blocked_by=open_ or (address,))
 
+    def _does_without(self, segments: tuple[str, ...]) -> bool:
+        """Return whether a field is one of a pair that is left out as a whole.
+
+        The class names the pair in ``both_or_neither``. A run does without both. Two
+        empty blocks are left out too.
+        """
+        node = self.graph.nodes[pattern_of(".".join(segments))]
+        pair = getattr(node.owner, "both_or_neither", ())
+        return node.name in pair and all(
+            classify_entry(self._entry((*segments[:-1], name))).state
+            in {"null", "placeholder"}
+            for name in pair
+        )
+
     def _given(self, address: str, segments: tuple[str, ...]) -> Outcome:
+        if self.strict and self._does_without(segments):
+            return Outcome("off")
         is_given, value = self._field(segments)
         if self.strict and (not is_given or self._in_no_block(segments)):
             return self._missing(address, segments)

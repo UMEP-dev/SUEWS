@@ -24,6 +24,9 @@ pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")
 
 BINDING = "supy.data_model.validation.rule_binding"
 PHYSICS = "model.physics"
+IN_THE_YEAR = (
+    "irrigation.ie_start <= days_in_year and irrigation.ie_end <= days_in_year"
+)
 SITE = "sites.*.properties"
 SOURCE = Path(__file__).parents[2] / "src" / "supy"
 
@@ -126,7 +129,6 @@ def test_the_rules_of_the_package_name_what_the_graph_has():
             "cannot run",
             "@same_gridiv",
         ),
-        # Of a rule with "each of", this is the last value.
         "layers_of_a_surface_above_zero": (
             _lowest("land_cover.water")[0],
             "cannot run",
@@ -342,6 +344,128 @@ def test_the_rules_of_the_package_name_what_the_graph_has():
             "stebbs.profile_flow_hot_water[i] is between 0 and 1",
             "cannot run",
             f"{SITE}.stebbs.profile_flow_hot_water",
+        ),
+        "snow_albedo_limits_in_order": (
+            "snow.snow_albedo_min < snow.snow_albedo_max",
+            "cannot run",
+            f"{SITE}.snow.snow_albedo_min",
+            f"{SITE}.snow.snow_albedo_max",
+        ),
+        "snow_water_limits_in_order": (
+            "snow.water_holding_capacity_min < snow.water_holding_capacity_max",
+            "cannot run",
+            f"{SITE}.snow.water_holding_capacity_min",
+            f"{SITE}.snow.water_holding_capacity_max",
+        ),
+        "irrigation_season_within_the_year": (
+            "irrigation.ie_start <= irrigation.ie_end",
+            "doubt",
+            f"{SITE}.irrigation.ie_start",
+            f"{SITE}.irrigation.ie_end",
+            f"lat >= 23.5 and {IN_THE_YEAR}",
+            f"{SITE}.lat",
+            f"{SITE}.irrigation.ie_start",
+            f"{SITE}@days_in_year",
+            f"{SITE}.irrigation.ie_end",
+        ),
+        "irrigation_season_over_the_new_year": (
+            "irrigation.ie_start >= irrigation.ie_end",
+            "doubt",
+            f"{SITE}.irrigation.ie_start",
+            f"{SITE}.irrigation.ie_end",
+            f"lat <= -23.5 and irrigation.ie_start < 305 and irrigation.ie_end > 90 and {IN_THE_YEAR}",
+            f"{SITE}.lat",
+            f"{SITE}.irrigation.ie_start",
+            f"{SITE}.irrigation.ie_end",
+            f"{SITE}@days_in_year",
+        ),
+        "traffic_rate_basis_known": (
+            "anthropogenic_emissions.co2.traffic_basis_in_use is one of 1, 2",
+            "cannot run",
+            f"{SITE}.anthropogenic_emissions.co2@traffic_basis_in_use",
+        ),
+        "daylight_saving_has_both_days": (
+            "anthropogenic_emissions.startdls and anthropogenic_emissions.enddls are given together",
+            "cannot run",
+        ),
+        "irrigation_in_the_northern_warm_season": (
+            "irrigation.ie_end is between 121 and 273",
+            "doubt",
+            f"{SITE}.irrigation.ie_end",
+            f"lat >= 23.5 and {IN_THE_YEAR}",
+            f"{SITE}.lat",
+            f"{SITE}.irrigation.ie_start",
+            f"{SITE}@days_in_year",
+            f"{SITE}.irrigation.ie_end",
+        ),
+        "irrigation_in_the_southern_warm_season": (
+            "irrigation.ie_end is not between 91 and 304",
+            "doubt",
+            f"{SITE}.irrigation.ie_end",
+            f"lat <= -23.5 and {IN_THE_YEAR}",
+            f"{SITE}.lat",
+            f"{SITE}.irrigation.ie_start",
+            f"{SITE}@days_in_year",
+            f"{SITE}.irrigation.ie_end",
+        ),
+        "output_clock_has_first_day_of_daylight_saving": (
+            "anthropogenic_emissions.startdls is given",
+            "cannot run",
+            "model.control.output.timestamp_reference is daylight",
+            "model.control.output.timestamp_reference",
+        ),
+        "output_clock_has_last_day_of_daylight_saving": (
+            "anthropogenic_emissions.enddls is given",
+            "cannot run",
+            "model.control.output.timestamp_reference is daylight and "
+            "anthropogenic_emissions.startdls is given",
+            "model.control.output.timestamp_reference",
+        ),
+        "output_frequency_above_zero": (
+            "model.control.output.freq > 0",
+            "cannot run",
+            "model.control.output.freq",
+        ),
+        "snow_albedo_limits_are_fractions": (
+            "snow.snow_albedo_max is between 0 and 1",
+            "cannot run",
+            f"{SITE}.snow.snow_albedo_max",
+        ),
+        "snow_water_limits_are_fractions": (
+            "snow.water_holding_capacity_max is between 0 and 1",
+            "cannot run",
+            f"{SITE}.snow.water_holding_capacity_max",
+        ),
+        "irrigation_season_has_both_days": (
+            "irrigation.ie_start and irrigation.ie_end are given together",
+            "cannot run",
+        ),
+        "irrigation_days_are_in_the_year": (
+            "irrigation.ie_end <= days_in_year",
+            "cannot run",
+            f"{SITE}.irrigation.ie_end",
+            f"{SITE}@days_in_year",
+        ),
+        "daylight_saving_days_are_in_the_year": (
+            "anthropogenic_emissions.enddls <= days_in_year",
+            "cannot run",
+            f"{SITE}.anthropogenic_emissions.enddls",
+            f"{SITE}@days_in_year",
+        ),
+        "output_frequency_in_whole_steps": (
+            "all_sites.output_beyond_whole_steps <= 0",
+            "cannot run",
+            "@output_beyond_whole_steps",
+        ),
+        "output_in_chunks_divides_the_day": (
+            "all_sites.output_beyond_whole_day <= 0",
+            "cannot run",
+            "@output_beyond_whole_day",
+        ),
+        "output_in_chunks_keeps_the_forcing_clock": (
+            "all_sites.output_clocks_apart <= 0",
+            "cannot run",
+            "@output_clocks_apart",
         ),
         "layer_heights_rise": (
             "vertical_layers.height[i + 1] > vertical_layers.height[i]",

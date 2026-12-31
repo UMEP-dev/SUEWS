@@ -50,12 +50,11 @@ def highest_heat_capacity(capacity: Numbers, thickness: Numbers) -> float | None
     """Return the highest heat capacity, unless a thickness of -999 leaves the layers out.
 
     This is for explicit coupling, where the first thickness alone does that. None also
-    where a heat capacity is below 0, which is told of the layers as such.
+    where a heat capacity is below 0 or missing, which is told of the layers as such.
     """
-    given = [value for value in capacity if value is not None]
-    if thickness[:1] == (-999.0,) or min(given, default=0) < 0:
+    if thickness[:1] == (-999.0,) or None in capacity or min(capacity, default=-1) < 0:
         return None
-    return max(given, default=None)
+    return max(capacity)
 
 
 def ehc_layers(

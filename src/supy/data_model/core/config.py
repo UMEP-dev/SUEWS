@@ -800,6 +800,35 @@ class SUEWSConfig(DataModelBase):
             by="file_kernels:provisional_groups",
             at="src/supy/data_model/output/contract.py:PROVISIONAL_OUTPUT_GROUPS",
         ),
+        ValueUse(
+            "@output_beyond_whole_steps",
+            {
+                "frequency": "model.control.output.freq@written",
+                "step": "model.control.tstep",
+            },
+            by="time_kernels:beyond_whole_steps",
+            unit="s",
+        ),
+        ValueUse(
+            "@output_beyond_whole_day",
+            {
+                "frequency": "model.control.output.freq@written",
+                "chunk": "model.control.output.stream_chunk@written",
+            },
+            by="time_kernels:beyond_whole_day",
+            unit="s",
+        ),
+        ValueUse(
+            "@output_clocks_apart",
+            {
+                "chunk": "model.control.output.stream_chunk@written",
+                "clocks": Each(
+                    "model.control.{each}.timestamp_reference@written",
+                    ("output", "forcing"),
+                ),
+            },
+            by="time_kernels:clocks_apart",
+        ),
         # The sample file has no measured longwave radiation in it.
         ValueUse(
             "@sample_forcing_files",
@@ -2854,7 +2883,8 @@ class SUEWSConfig(DataModelBase):
         """Return what the catalogue refuses at the engine handoff, as messages.
 
         *for_run* is False where the configuration may still be filled in. Then the
-        rules kept as data are not asked about single values.
+        rules kept as data are not asked about single values. They are never asked
+        about them unless ``SUEWS_VALIDATOR=graph`` is set.
         """
         findings = self._collect_conditional_findings(at_handoff=True)
         schedule_findings = self._schedule_findings(at_handoff=True)
@@ -2942,6 +2972,12 @@ class SUEWSConfig(DataModelBase):
             return message
         path = (finding.path or "").partition(".properties.")[2]
         where = f" ({path})" if path and path not in message else ""
+        from ..validation.deciding_rules import (  # ruff: ignore[import-outside-top-level]
+            rules_decide,
+        )
+
+        if message.startswith(f"Site '{name}': ") and rules_decide():
+            return message
         for start in (f"{name}: ", f"sites[{finding.site_index}] ({name}): "):
             if message.startswith(start):
                 return f"{start[:-2]}{where}: {message.removeprefix(start)}"

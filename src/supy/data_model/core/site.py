@@ -5090,6 +5090,12 @@ class SiteProperties(DataModelBase):
             at="src/suews/src/suews_phys_rslprof.f95:RSLProfile",
             unit="m",
         ),
+        ValueUse(
+            "@days_in_year",
+            {"given": Each("model.control.{each}@written", ("start_time",))},
+            by="time_kernels:days_in_year",
+            unit="1",
+        ),
         # As the file has it, also where no output file needs the clock of the site.
         ValueUse(
             "@hours_from_utc",

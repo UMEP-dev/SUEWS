@@ -200,7 +200,8 @@
   gives: cannot run
   source: >-
     No paper. The run stops with error 120 (SUEWS_cal_Qs in suews_ctrl_driver.f95,
-    gh#2373), or before that with error 106 where the storage heat is stebbs too. As in the present check, this holds also at a site without buildings
+    gh#2373), or before that with error 106 where the storage heat is stebbs too. As in
+    the present check, this holds also at a site without buildings
   passes:
   - emissions: stebbs
     storage_heat: stebbs

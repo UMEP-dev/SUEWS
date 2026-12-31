@@ -60,19 +60,24 @@ def test_the_sample_has_no_problem():
     assert str(report) == ("No problem found.\n\n" + ONLY_SOME)
 
 
-def test_the_text_names_the_first_value_of_every_rule():
+def test_the_report_names_the_values_that_the_rules_compare():
+    # A calculated value, such as canopy_height, is not in the file and not named.
     named = {
         "roughness_length_below_displacement",
         "spartacus_needs_facet_storage_heat",
         "hoegstrom_needs_most",
+        "layer_heights_rise",
+        "forcing_height_above_canopy",
     }
     rules = tuple(bound for bound in compile_rules() if bound.rule.name in named)
     report = check_config(sample_with({}), rules=rules)
     assert set(report.checked) == {
         "storage_heat",
         "roughness_sublayer",
+        "z",
         "z0m_in",
         "zdm_in",
+        "vertical_layers.height",
     }
 
 
@@ -302,6 +307,7 @@ def test_without_the_options_each_that_a_rule_reads_is_missing(edits):
         ("model.physics.emissions",),
         ("model.physics.net_radiation",),
         ("model.physics.roughness_length_heat",),
+        ("model.physics.snow",),
         ("model.physics.stability",),
         ("model.physics.storage_heat",),
     }

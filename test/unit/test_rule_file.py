@@ -74,6 +74,8 @@ def test_every_entry_is_needed(entry):
         ({"condition": "each of z, z > 1"}, "each of names 'z' twice"),
         ({"condition": "z is one of 1e400, 2"}, "a number is too large"),
         ({"condition": "z is between -1e400 and 1"}, "a number is too large"),
+        ({"condition": "z >= 1e200 * 1e200"}, "a number is too large"),
+        ({"condition": "z <= 1e308 + 1e308"}, "a number is too large"),
         ({"condition": "z > z"}, "a value is held against itself"),
         ({"condition": "z is given", "message": "{value}"}, "shows 'value', which"),
         ({"gives": "error"}, "gives is 'error', not 'cannot run' or 'doubt'"),
@@ -345,7 +347,7 @@ def test_a_number_in_a_message_can_be_used_as_shown(condition, z, limit, shown):
 @pytest.mark.parametrize(
     ("text", "met", "not_met"),
     [
-        ("a is one of 1, 2.5", (1.0, 2.5, 1.0000005), (2.0, 1.00001)),
+        ("a is one of 1, 2.5", (1.0, 2.5), (2.0, 1.0000005)),
         ("a is 1", (1.0,), (2.0,)),
         ("a is between -1 and 2", (-1.0, 0.0, 2.0), (-1.01, 2.0000001)),
         ("a is not between 91 and 304", (90.0, 305.0), (91.0, 200.0, 304.0)),

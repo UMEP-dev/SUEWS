@@ -1,0 +1,48 @@
+# Rules on emissions and on the days of daylight saving time.
+- name: traffic_rate_basis_known
+  condition: anthropogenic_emissions.co2.traffic_basis_in_use is one of 1, 2
+  message: >-
+    type_traffic_rate is {value}, but the model knows only 1 (traffic per area) and 2
+    (traffic per head of population). Look at the units of the traffic rates and choose
+    the one that matches.
+  gives: cannot run
+  source: The model stops for any other number. No paper.
+  passes:
+  - {emissions: {heat: L11, co2: {anthropogenic: detailed}}, anthropogenic_emissions.co2.type_traffic_rate: 2}
+  - {emissions: {heat: J11, co2: {anthropogenic: detailed, biogenic: rectangular}}, anthropogenic_emissions.co2.type_traffic_rate: 1}
+  fails:
+  - {emissions: {heat: L11, co2: {anthropogenic: detailed}}, anthropogenic_emissions.co2.type_traffic_rate: 3}
+  - {emissions: {heat: L11_UPDATED, co2: {anthropogenic: detailed, biogenic: conductance}}, anthropogenic_emissions.co2.type_traffic_rate: 1.5}
+  skips:
+  - {emissions: observed, anthropogenic_emissions.co2.type_traffic_rate: 3}
+  - {emissions: {heat: L11}, anthropogenic_emissions.co2.type_traffic_rate: 3}
+
+- name: daylight_saving_has_both_days
+  condition: >-
+    anthropogenic_emissions.startdls and anthropogenic_emissions.enddls are given
+    together
+  message: >-
+    Only one of the two days of daylight saving time is given. Give both startdls and
+    enddls as days of the year, or neither for no daylight saving time.
+  gives: cannot run
+  source: The model needs both days to move the clock forward and back. No paper.
+  passes:
+  - {anthropogenic_emissions.startdls: 86, anthropogenic_emissions.enddls: 303}
+  fails:
+  - {anthropogenic_emissions.startdls: 86, anthropogenic_emissions.enddls: null}
+  - {anthropogenic_emissions.startdls: null, anthropogenic_emissions.enddls: 303}
+
+- name: daylight_saving_days_are_in_the_year
+  condition: >-
+    each of anthropogenic_emissions.startdls, anthropogenic_emissions.enddls <=
+    days_in_year
+  message: >-
+    {name} is day {value}, but the year in which the run starts has only
+    {days_in_year} days.
+  gives: cannot run
+  source: The calendar. No paper.
+  passes:
+  - {model.control.start_time: '2011-01-01', anthropogenic_emissions.startdls: 86, anthropogenic_emissions.enddls: 303}
+  - {model.control.start_time: '2012-01-01', anthropogenic_emissions.startdls: 86, anthropogenic_emissions.enddls: 366}
+  fails:
+  - {model.control.start_time: '2011-01-01', anthropogenic_emissions.startdls: 86, anthropogenic_emissions.enddls: 366}

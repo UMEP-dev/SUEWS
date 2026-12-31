@@ -1,0 +1,74 @@
+# Rules on the parameters of snow. The run uses them only where snow is modelled.
+- name: snow_albedo_limits_in_order
+  condition: snow.snow_albedo_min < snow.snow_albedo_max
+  message: >-
+    The lowest albedo of snow, snow_albedo_min ({snow.snow_albedo_min}), has to be below
+    the highest, snow_albedo_max ({snow.snow_albedo_max}). Check whether the two were
+    swapped.
+  gives: cannot run
+  source: >-
+    What the model does. The albedo of snow is raised to the lowest value first and then
+    brought down to the highest (update_snow_albedo in suews_phys_snow.f95, which names
+    Lemonsu et al. 2010; not read for this rule), so swapped limits always give the
+    highest one. As in the present check, equal limits are refused too, although the
+    model can calculate with them
+  passes:
+  - {snow: enabled, snow.snow_albedo_min: 0.4, snow.snow_albedo_max: 0.85}
+  - {snow: enabled, snow.snow_albedo_min: 0.79, snow.snow_albedo_max: 0.8}
+  fails:
+  - {snow: enabled, snow.snow_albedo_min: 0.9, snow.snow_albedo_max: 0.8}
+  - {snow: enabled, snow.snow_albedo_min: 0.8, snow.snow_albedo_max: 0.8}
+
+- name: snow_water_limits_in_order
+  condition: snow.water_holding_capacity_min < snow.water_holding_capacity_max
+  message: >-
+    The lowest capacity of snow to hold water, water_holding_capacity_min
+    ({snow.water_holding_capacity_min}), has to be below the highest,
+    water_holding_capacity_max ({snow.water_holding_capacity_max}). Check whether the two
+    were swapped.
+  gives: cannot run
+  source: >-
+    What the model does. The capacity goes from the highest value in light snow down to
+    the lowest in snow of 200 kg m-3 and more (WaterHoldCapFrac in suews_phys_snow.f95,
+    which names Jin et al. 1999; not read for this rule). As in the present check, equal
+    limits are refused too, although the model can calculate with them
+  passes:
+  - {snow: enabled, snow.water_holding_capacity_min: 0.05, snow.water_holding_capacity_max: 0.1}
+  - {snow: enabled, snow.water_holding_capacity_min: 0, snow.water_holding_capacity_max: 0.01}
+  fails:
+  - {snow: enabled, snow.water_holding_capacity_min: 0.2, snow.water_holding_capacity_max: 0.1}
+  - {snow: enabled, snow.water_holding_capacity_min: 0.1, snow.water_holding_capacity_max: 0.1}
+
+- name: snow_albedo_limits_are_fractions
+  condition: each of snow.snow_albedo_min, snow.snow_albedo_max is between 0 and 1
+  message: >-
+    {name} is {value}, but it is a limit of the albedo of snow and has to lie between 0
+    and 1. Did you give a percentage? Then divide it by 100.
+  gives: cannot run
+  source: What the number means. An albedo is a fraction. No paper.
+  passes:
+  - {snow: enabled, snow.snow_albedo_min: 0, snow.snow_albedo_max: 1}
+  fails:
+  - {snow: enabled, snow.snow_albedo_min: 0.4, snow.snow_albedo_max: 85}
+  - {snow: enabled, snow.snow_albedo_min: -0.1, snow.snow_albedo_max: 0.85}
+  skips:
+  - {snow: disabled, snow.snow_albedo_max: 85}
+
+- name: snow_water_limits_are_fractions
+  condition: >-
+    each of snow.water_holding_capacity_min, snow.water_holding_capacity_max is between
+    0 and 1
+  message: >-
+    {name} is {value}, but it is the part of the snow that can be liquid water and has to
+    lie between 0 and 1. Did you give a percentage? Then divide it by 100.
+  gives: cannot run
+  source: >-
+    The model takes it as a fraction (WaterHoldCapFrac in suews_phys_snow.f95). No paper
+    is given for the limits.
+  passes:
+  - {snow: enabled, snow.water_holding_capacity_min: 0, snow.water_holding_capacity_max: 1}
+  fails:
+  - {snow: enabled, snow.water_holding_capacity_min: 0.05, snow.water_holding_capacity_max: 10}
+  - {snow: enabled, snow.water_holding_capacity_min: -0.1, snow.water_holding_capacity_max: 0.1}
+  skips:
+  - {snow: disabled, snow.water_holding_capacity_max: 10}

@@ -181,7 +181,9 @@ def is_on(place: str | None, message: str, paths: Sequence[str]) -> bool:
     about a block around the value has to name the value. An option can have two names,
     such as ``snow`` and ``snow_use``.
     """
-    place = canonical_switch_path(place or "")
+    written, place = place or "", canonical_switch_path(place or "")
+    if place and any(_lies_in(written, path) for path in paths):
+        return True  # A part of an option can have a name of its own, as ohm_inc_qf.
     return bool(place) and any(
         _lies_in(place, path)
         or (

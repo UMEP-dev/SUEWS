@@ -159,6 +159,8 @@ class Comparison:
         if found[1].strip() == found[3].strip():
             raise RuleError(f"in {text!r} a value is held against itself")
         right = found[3] if _terms(found[3]) else sum(_worth(found[3], {}))
+        if not isinstance(right, str) and not math.isfinite(right):
+            raise RuleError(f"in {text!r} a number is too large")
         return cls(found[1], found[2], right)
 
     @property
@@ -250,7 +252,7 @@ class Numbers:
     """The form of a condition that lists the numbers a value can have, or a range.
 
     ``wanted`` is ``one of``, ``between`` or ``not between``. Both ends of a range are
-    part of it. ``one of`` allows for rounding, as ``==`` does.
+    part of it. ``one of`` is exact, as the numbers stand for choices of the model.
     """
 
     value: str
@@ -288,7 +290,7 @@ class Numbers:
         """Return whether the value is one of the numbers, or in or out of the range."""
         value = values[self.value]
         if self.wanted == "one of":
-            return any(_COMPARE["=="](value, number) for number in self.numbers)
+            return value in self.numbers
         low, high = self.numbers
         return (low <= value <= high) == (self.wanted == "between")
 

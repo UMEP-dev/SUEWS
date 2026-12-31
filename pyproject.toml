@@ -63,7 +63,6 @@ dependencies = [
     
     # Utilities
     "matplotlib>=3.8.4",  # 3.8.4+ lifts numpy<2, matches first OSGeo4W py3.12 build (3.8.4), and ships cp312 wheels
-    "seaborn>=0.13.2",
     "click>=8.2.1",  # Before 8.2.1 the test runner of Click loses text that was printed to stderr and not flushed
     "pyarrow>=20,<21; python_version < '3.14' and platform_system == 'Linux'",  # Linux needs manylinux2014 wheels on CPython 3.12-3.13
     "pyarrow>=20; python_version < '3.14' and platform_system != 'Linux'",  # Non-Linux platforms may use newer pyarrow binaries
@@ -73,15 +72,9 @@ dependencies = [
     # Scientific packages
     "atmosp>=0.2.11",  # 0.2.11+ drops broken Python 3.12 nose/unittest2 and cfunits hard dependencies
     
-    # Optimization
-    "lmfit>=1.3.2",
-    
-    # Data access
-    "cdsapi>=0.7.5",  # ERA5 data download
-
     # Time/location
     "tzfpy>=1.0.0",  # Faster timezone finder with Windows wheels
-    "pytz>=2024.2",
+    "tzdata>=2024.2",  # Time zones for zoneinfo where the system has none, as on Windows
     
     # Schema validation (for YAML configs)
     "jsonschema>=4.23",
@@ -105,6 +98,14 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
+# Fitting surface conductance and roughness to observations (calib_g, cal_z0zd)
+calibration = [
+    "lmfit>=1.3.2",
+]
+# Downloading ERA5 data (gen_forcing_era5)
+era5 = [
+    "cdsapi>=0.7.5",
+]
 # TMY/EPW generation support (requires pvlib which depends on h5py)
 tmy = [
     "pvlib",
@@ -118,6 +119,9 @@ tmy = [
 
 # Core development tooling (kept separate from docs to reduce supply-chain surface)
 dev = [
+    # The tests cover these optional tools
+    "cdsapi",
+    "lmfit",
     # Static code-text reporting: NumPy parameter parsing and PR01/PR02 checks.
     "numpydoc==1.9.0",
     # Testing

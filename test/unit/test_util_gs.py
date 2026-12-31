@@ -1,7 +1,5 @@
 """Test surface conductance calculation utilities."""
 
-from lmfit import Parameters
-from lmfit.model import ModelResult
 import numpy as np
 import pandas as pd
 import pytest
@@ -346,6 +344,8 @@ class TestConductanceFittingAndCalibration:
 
     def test_calib_g_with_explicit_parameters_debug_and_best_values(self):
         """calib_g drops NaN rows, fits parameters within bounds, and supports debug=True."""
+        import lmfit
+
         idx = pd.date_range("2023-07-01 07:00", periods=13, freq="h")
         df_fc = pd.DataFrame(
             {
@@ -364,7 +364,7 @@ class TestConductanceFittingAndCalibration:
         df_fc.loc[idx[-1], "qe"] = np.nan
         ser_ra = pd.Series(np.full(13, 50.0), index=idx)
 
-        prms = Parameters()
+        prms = lmfit.Parameters()
         prms.add("g_lai", value=3.5, min=0.1, max=10.0, vary=True)
         prms.add("g_kd", value=80.0, min=5.0, max=300.0, vary=True)
         prms.add("g_dq_base", value=0.1, min=0.0, max=1.0, vary=False)
@@ -404,7 +404,7 @@ class TestConductanceFittingAndCalibration:
             prms_init=prms,
             debug=True,
         )
-        assert isinstance(res_dbg, ModelResult)
+        assert isinstance(res_dbg, lmfit.model.ModelResult)
         assert res_dbg.success
         assert res_dbg.ndata == 12
         for key, val in best_vals.items():
@@ -487,6 +487,8 @@ class TestConductanceFittingAndCalibration:
 
     def test_calib_g_default_preset_parameters_converges_on_synthetic_data(self):
         """calib_g(..., prms_init=None) initialises g_dq_base/g_dq_shape and uses safe bounds."""
+        import lmfit
+
         df_fc, ser_ra, gs_expected, g_true, (g_max, lai_max, wp_smd) = (
             self._build_synthetic_calib_dataset()
         )
@@ -513,7 +515,7 @@ class TestConductanceFittingAndCalibration:
             prms_init=None,
             debug=True,
         )
-        assert isinstance(res_dbg, ModelResult)
+        assert isinstance(res_dbg, lmfit.model.ModelResult)
         assert res_dbg.success
         assert res_dbg.ndata == len(gs_expected)
         assert set(res_dbg.params) == expected_params

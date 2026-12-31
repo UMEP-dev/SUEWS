@@ -2,6 +2,7 @@ import numpy as np
 
 from .._env import logger_supy
 from ._atm import cal_cp, cal_Lob
+from ._optional import import_lmfit
 
 
 def cal_neutral(
@@ -117,9 +118,13 @@ def cal_z0zd(
         surface roughness length for momentum
     zd
         zero displacement height
+
+    Notes
+    -----
+    Requires the optional package `lmfit`: ``pip install 'supy[calibration]'``
     """
 
-    from lmfit import Model, Parameter, Parameters
+    lmfit = import_lmfit()
 
     # Calculates rows related to neutral conditions
     ser_ws_neutral, ser_ustar_neutral = cal_neutral(
@@ -139,20 +144,20 @@ def cal_z0zd(
         uz = (ustar_ntrl / k) * np.log((z - zd) / z0)
         return uz
 
-    model_uz_neutral = Model(
+    model_uz_neutral = lmfit.Model(
         cal_uz_neutral,
         independent_vars=["ustar_ntrl"],
         param_names=["z0", "zd"],
     )
-    prms = Parameters()
-    prm_z0 = Parameter(
+    prms = lmfit.Parameters()
+    prm_z0 = lmfit.Parameter(
         "z0",
         h_sfc * 0.1,
         vary=True,
         min=0.01 * h_sfc,
         max=0.95 * h_sfc,
     )
-    prm_zd = Parameter(
+    prm_zd = lmfit.Parameter(
         "zd",
         h_sfc * 0.7,
         vary=True,

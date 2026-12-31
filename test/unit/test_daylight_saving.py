@@ -6,9 +6,11 @@ is tested on places where the year has an unusual shape, each answer of the rule
 of them. The rows of ``test_validator_rule_catalogue.py`` know one place only.
 """
 
+from datetime import tzinfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
 from edited_sample import sample_with
 import pytest
-import pytz
 import yaml
 
 from supy import validate_config
@@ -33,6 +35,8 @@ SAO_PAULO = (-23.55, -46.63, 2019)
 # place and year: time zone, offset of standard time, first and last days, size of the step
 SCHEDULES = {
     LONDON: ("Europe/London", 0, (85,), (302,), 1.0),
+    # The time zone data list single changes until 2037 only, then a rule.
+    (*LONDON[:2], 2050): ("Europe/London", 0, (86,), (303,), 1.0),
     SINGAPORE: ("Asia/Singapore", 8, (), (), None),
     # The clocks changed on the first day of April.
     SYDNEY: ("Australia/Sydney", 10, (281,), (92,), 1.0),
@@ -274,22 +278,21 @@ def test_loading_names_the_shift_that_the_model_cannot_follow():
 
 def _unknown_time_zone(monkeypatch):
     def refuse(name):
-        raise pytz.UnknownTimeZoneError(name)
+        raise ZoneInfoNotFoundError(name)
 
-    monkeypatch.setattr(yaml_helpers.pytz, "timezone", refuse)
+    monkeypatch.setattr(yaml_helpers, "ZoneInfo", refuse)
 
 
 def _one_day_that_cannot_be_read(monkeypatch):
-    zone = pytz.timezone("Europe/London")
+    zone = ZoneInfo("Europe/London")
 
-    class Zone:
-        @staticmethod
-        def localize(day, is_dst=None):
+    class Zone(tzinfo):
+        def utcoffset(self, day):
             if (day.month, day.day) == (3, 25):
                 raise RuntimeError("no answer")
-            return zone.localize(day, is_dst=is_dst)
+            return zone.utcoffset(day.replace(tzinfo=zone))
 
-    monkeypatch.setattr(yaml_helpers.pytz, "timezone", lambda name: Zone())
+    monkeypatch.setattr(yaml_helpers, "ZoneInfo", lambda name: Zone())
 
 
 def _no_time_zone_there(monkeypatch):

@@ -14,6 +14,7 @@ from numpy import cos, deg2rad, sin, sqrt
 
 from .._env import logger_supy
 from ..constants import C2K, SEC_PER_HOUR
+from ._optional import import_cdsapi
 
 warnings.filterwarnings(
     action="ignore",
@@ -298,8 +299,9 @@ def safe_stdout_stderr():
 
 
 def download_cds(fn, dict_req):
-    import cdsapi
     import tempfile
+
+    cdsapi = import_cdsapi()
 
     c = cdsapi.Client()
     path_fn = Path(fn)
@@ -361,14 +363,16 @@ def download_era5_timeseries(
     4. Only works for point locations (no spatial grid).
     5. Downloads CSV format directly (no netCDF dependencies needed).
     6. Requires CDS API credentials configured: https://cds.climate.copernicus.eu/api-how-to
+    7. Requires the optional package `cdsapi`: ``pip install 'supy[era5]'``
 
     Reference
     ---------
     ERA5 timeseries documentation: https://cds.climate.copernicus.eu/datasets/reanalysis-era5-single-levels-timeseries
     """
-    import cdsapi
     import zipfile
     import tempfile
+
+    cdsapi = import_cdsapi()
 
     # adjust logging level
     logger_supy.setLevel(logging_level)
@@ -499,6 +503,7 @@ def gen_forcing_era5(
     2. Uses ERA5 timeseries dataset (surface data, ~26s for 30 years)
     3. Point location only (no spatial grids)
     4. Use supy.util.read_forcing() to import generated files
+    5. Requires the optional package `cdsapi`: ``pip install 'supy[era5]'``
 
     References
     ----------

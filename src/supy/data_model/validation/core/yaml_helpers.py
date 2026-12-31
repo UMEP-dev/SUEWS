@@ -12,7 +12,7 @@ from pydantic import BaseModel
 from collections.abc import Mapping
 import pandas as pd
 from datetime import datetime, timedelta
-import pytz
+from zoneinfo import ZoneInfo
 
 from ....constants import SEC_PER_HOUR
 from ...core.field_errors import InvalidFieldValue
@@ -541,7 +541,7 @@ def _scan_dst_year_offsets(
     preceding year, so 1st-of-month transitions such as April 1 in
     Australia/Sydney 2012, mid-year Ramadan windows such as
     Africa/Casablanca 2019, and multi-period years such as Africa/Casablanca
-    2012 are all captured consistently. Any daily localisation failure
+    2012 are all captured consistently. Any daily failure
     raises, so callers never act on partial or shifted transition
     observations.
     """
@@ -549,14 +549,14 @@ def _scan_dst_year_offsets(
     ends: list[int] = []
     transition_steps: list[float] = []
     daily_offsets: list[timedelta] = []
-    prev_offset = tz.localize(datetime(year - 1, 12, 31, 12), is_dst=None).utcoffset()
+    prev_offset = datetime(year - 1, 12, 31, 12, tzinfo=tz).utcoffset()
     if prev_offset is None:
         raise ValueError("Preceding year-end UTC offset is None")
 
     curr_date = datetime(year, 1, 1, 12)
     year_end = datetime(year, 12, 31, 12)
     while curr_date <= year_end:
-        curr_offset = tz.localize(curr_date, is_dst=None).utcoffset()
+        curr_offset = curr_date.replace(tzinfo=tz).utcoffset()
         if curr_offset is None:
             raise ValueError(f"UTC offset is None on {curr_date.date()}")
         daily_offsets.append(curr_offset)
@@ -579,11 +579,11 @@ def _scan_dst_year_offsets(
     )
 
 
-#: Year scans by ``(timezone object, year)``. The scan localises all 365 or
+#: Year scans by ``(timezone object, year)``. The scan reads all 365 or
 #: 366 days and is repeated for every site at every configuration load, rule
 #: and export, while its result depends only on the timezone and the year.
 #: The key is the timezone object itself, not its name, so a substituted
-#: timezone object is scanned afresh; ``pytz`` returns one shared object per
+#: timezone object is scanned afresh; ``ZoneInfo`` returns one shared object per
 #: name, so changing that object's behaviour in place is not seen. A scan
 #: that raises is not cached.
 _scan_dst_year_offsets_cached = functools.lru_cache(maxsize=256)(
@@ -646,7 +646,7 @@ class DLSCheck(BaseModel):
 
         logger_supy.debug(f"[DLS] Timezone identified as '{tz_name}'")
         try:
-            tz = pytz.timezone(tz_name)
+            tz = ZoneInfo(tz_name)
         except Exception as e:
             logger_supy.debug(f"[DLS] Failed to load timezone '{tz_name}': {e}")
             return DSTSchedule(
@@ -657,7 +657,7 @@ class DLSCheck(BaseModel):
                 scan_complete=False,
             )
 
-        # A daily localisation failure marks the scan incomplete
+        # A daily failure marks the scan incomplete
         # (``_scan_dst_year_offsets``).
         try:
             starts, ends, transition_steps, distinct_offsets = _dst_year_offsets(

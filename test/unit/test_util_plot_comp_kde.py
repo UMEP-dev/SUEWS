@@ -1,4 +1,4 @@
-"""Regression tests for ``supy.util.plot_comp`` KDE overlay on seaborn>=0.13."""
+"""Regression tests for ``supy.util.plot_comp`` KDE overlay."""
 
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ def _make_sample_comparison_df(col_x: str = "Obs", col_y: str = "Sim") -> pd.Dat
 
 
 def test_plot_comp_show_pdf_default_draws_filled_kde_contours():
-    """plot_comp(..., show_pdf=True) renders filled KDE contours cleanly on seaborn>=0.13."""
+    """plot_comp(..., show_pdf=True) renders filled KDE contours."""
     df_var = _make_sample_comparison_df()
 
     fig_base, ax_base = plot_comp(df_var, show_pdf=False)

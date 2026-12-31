@@ -3,13 +3,26 @@
 Each entry names a place to look and the search that finds it. None says what
 the code there does: read it at your own revision and record what you find
 with `path::symbol:line`. Run the searches from the repository root; each
-returned at least one hit at `af9853135d`. If one returns nothing at your
+returned at least one hit at `63aa77e`. If one returns nothing at your
 revision, say so in the report and search for the replacement.
 
 Origin: the places that a code-reading adjudication of nine field families
 (6 Dec 2026), the first use of this skill and its outside reviews had to find.
 An earlier version of this file also stated what each place does; outside
 review found some of those statements wrong or incomplete, so they were cut.
+
+Pick the entries that fit the parameter; most concern one family of fields.
+Entries under `src/supy/data_model/` and the last section are for step 5 and
+later, not for the blind part: there, take the older names from
+`src/suews_bridge/src/field_renames.rs` alone.
+
+## Options
+
+- Codes and names of the method options:
+  `src/suews_bridge/src/option_codes.rs`,
+  `src/suews_bridge/src/written_options.json`,
+  `grep -n "PARAMETER.*::.*=" src/suews/src/suews_ctrl_const.f95`.
+  Two options can share a value name such as `variable`: always name the option.
 
 ## Spellings
 

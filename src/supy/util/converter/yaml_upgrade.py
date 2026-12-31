@@ -11,7 +11,7 @@ See gh#1301, gh#1304.
 from __future__ import annotations
 
 import calendar
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -3694,6 +3694,29 @@ def _clear_pre_dev24_day_night_profiles_for_dev9_candidate(candidate: dict) -> d
     return cleaned
 
 
+_PROFILE_ADVISORIES: ContextVar[list[str] | None] = ContextVar(
+    "_yaml_profile_advisories", default=None
+)
+
+
+@contextmanager
+def collect_profile_advisories() -> Iterator[list[str]]:
+    """Collect one file's hourly profile rewrites without redirecting the upgrade log."""
+    messages: list[str] = []
+    token = _PROFILE_ADVISORIES.set(messages)
+    try:
+        yield messages
+    finally:
+        _PROFILE_ADVISORIES.reset(token)
+
+
+def _advise_profile_rewrite(message: str) -> None:
+    _advise(message)
+    messages = _PROFILE_ADVISORIES.get()
+    if messages is not None:
+        messages.append(message)
+
+
 def _migrate_day_night_hourly_profiles(cfg: dict) -> dict:
     """Enforce the kernel's [1.0, 2.0] scale on population and human-activity profiles (#2043).
 
@@ -3802,7 +3825,7 @@ def _migrate_day_night_hourly_profiles(cfg: dict) -> dict:
                         day_type,
                         {str(h): 1.0 for h in range(1, 25)},
                     )
-                    _log(
+                    _advise_profile_rewrite(
                         f"[yaml-upgrade] {site_label}: upgraded "
                         f"anthropogenic_emissions.{section_name}.{field_name}.{day_type} "
                         "from legacy uniform 1/24 default to uniform 1.0 (night level "
@@ -3828,7 +3851,7 @@ def _migrate_day_night_hourly_profiles(cfg: dict) -> dict:
                         day_type,
                         _hourly_tuple_to_dict(target_seq),
                     )
-                    _advise(
+                    _advise_profile_rewrite(
                         f"[yaml-upgrade] {site_label}: replaced off-scale shipped "
                         f"London QF profile ({source_code}) in "
                         f"anthropogenic_emissions.{section_name}.{field_name}.{day_type} "

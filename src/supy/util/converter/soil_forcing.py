@@ -39,6 +39,7 @@ from .yaml_upgrade import (
     _same_file,
     _soil_method,
     _soil_raw,
+    collect_profile_advisories,
     is_invalid_yaml_error,
     resolve_document_schema,
 )
@@ -372,10 +373,11 @@ def _prepare(  # ruff: ignore[too-many-statements]
 
     # Validate the paired result below so dry runs and writes both get
     # the soil converter's field-specific ValidationError diagnostics.
-    result = _migrate_resolved_document(
-        cfg, source_schema, CURRENT_SCHEMA_VERSION, migration_context=plan,
-        validate_output=False,
-    )
+    with collect_profile_advisories() as notices:
+        result = _migrate_resolved_document(
+            cfg, source_schema, CURRENT_SCHEMA_VERSION, migration_context=plan,
+            validate_output=False,
+        )
     if context is not None:
         changes.extend(context.notes)
     result["schema_version"] = CURRENT_SCHEMA_VERSION
@@ -407,7 +409,7 @@ def _prepare(  # ruff: ignore[too-many-statements]
             if legacy
             else [],
             "changes": changes,
-            "warnings": [str(w.message) for w in caught],
+            "warnings": [*notices, *(str(w.message) for w in caught)],
             "layer_bounds": {
                 str(i): [layer_top, layer_depth] for i in range(len(parameters))
             },

@@ -282,16 +282,8 @@ def test_schema_migrate_prints_a_failure_on_one_line(
     for quiet in ([], ["--quiet"]):
         result = CliRunner().invoke(cli, ["schema", *quiet, "migrate", str(config)])
         assert result.exit_code == 1
-        text = _stderr_or_output(result) if quiet else result.output
+        text = result.stderr if quiet else result.output
         assert path in text, text
-
-
-def _stderr_or_output(result) -> str:
-    """Return captured stderr when Click separates streams, else combined output."""
-    try:
-        return result.stderr
-    except ValueError:  # Click < 8.2 without mix_stderr=False
-        return result.output
 
 
 @pytest.mark.parametrize("quiet_flag", [[], ["--quiet"]])
@@ -311,7 +303,7 @@ def test_schema_subcommands_exit_nonzero_on_malformed_yaml(
     # ASSERT
     assert result.exit_code == 1
     if quiet_flag:
-        err = _stderr_or_output(result)
+        err = result.stderr
         assert "bad.yml:" in err
         assert "YAML" in err
     else:
@@ -337,7 +329,7 @@ def test_schema_subcommands_exit_nonzero_on_non_mapping_yaml(
     # ASSERT
     assert result.exit_code == 1
     if quiet_flag:
-        err = _stderr_or_output(result)
+        err = result.stderr
         assert "non_mapping.yml:" in err
         assert "mapping" in err
     else:
@@ -364,7 +356,7 @@ def test_schema_migrate_exits_nonzero_on_ambiguous_source(
     assert result.exit_code == 1
     assert not (tmp_path / "unsupported.migrated.yml").exists()
     if quiet_flag:
-        err = _stderr_or_output(result)
+        err = result.stderr
         assert "unsupported.yml:" in err
         assert "several releases fit" in err
     else:
@@ -446,7 +438,7 @@ def test_schema_migrate_refuses_unquoted_label_with_quoting_advice(
     # ASSERT
     assert result.exit_code == 1
     assert not (tmp_path / "site.migrated.yml").exists()
-    err = " ".join(_stderr_or_output(result).split())
+    err = " ".join(result.stderr.split())
     assert "No migration path available from schema 2025.1 " in err
     assert "written without quotes" in err
     assert "number 2025.1" in err
@@ -508,7 +500,7 @@ def test_schema_version_batch_quiet_reports_only_failing_file(tmp_path: Path) ->
 
     # ASSERT
     assert result.exit_code == 1
-    err = _stderr_or_output(result)
+    err = result.stderr
     assert "listfile.yml:" in err
     assert "mapping" in err
     assert "good.yml" not in result.output
@@ -547,7 +539,7 @@ def test_schema_migrate_batch_exits_nonzero_when_any_file_fails(
         assert (tmp_path / "good.migrated.yml").exists()
     assert not (tmp_path / "bad.migrated.yml").exists()
     if quiet_flag:
-        err = _stderr_or_output(result)
+        err = result.stderr
         assert "bad.yml:" in err
         assert "good.yml" not in result.output
 
@@ -584,7 +576,7 @@ def test_schema_migrate_warns_once_for_older_target_version(
 
     # ASSERT: warning appears once cleanly on stderr (no double-spam or raw traceback)
     assert result.exit_code == 0, result.output
-    err = _stderr_or_output(result)
+    err = result.stderr
     assert err.count("older than the current installed schema") == 1
     assert "Warning:" in err
     assert "2026.6.dev18" in err
@@ -604,7 +596,7 @@ def test_schema_migrate_warns_once_for_older_target_version(
         ],
     )
     assert dry_result.exit_code == 0, dry_result.output
-    dry_err = _stderr_or_output(dry_result)
+    dry_err = dry_result.stderr
     assert dry_err.count("older than the current installed schema") == 1
     assert "UserWarning:" not in dry_result.output
 

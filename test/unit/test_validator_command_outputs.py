@@ -18,7 +18,6 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 import copy
-from inspect import signature
 import io
 import json
 import logging
@@ -102,11 +101,8 @@ def source(tmp_path: Path) -> Path:
 def _validate(
     *arguments: str | Path, charset: str = "utf-8", forcing: str = "off"
 ) -> Result:
-    options: dict[str, Any] = {"charset": charset}
-    if "mix_stderr" in signature(CliRunner).parameters:  # Click before 8.2
-        options["mix_stderr"] = False
     arguments = ("validate", *map(str, arguments), "--forcing", forcing)
-    return CliRunner(**options).invoke(cli, arguments)
+    return CliRunner(charset=charset).invoke(cli, arguments)
 
 
 def _stop(*args: object, **kwargs: object) -> None:

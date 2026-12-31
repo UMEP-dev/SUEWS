@@ -8,7 +8,6 @@ import importlib.abc
 import importlib.metadata
 from importlib.resources import as_file
 import importlib.util
-from inspect import signature
 from itertools import islice
 import json
 import os
@@ -568,10 +567,6 @@ def cli_runner():
     CliRunner
         Click test runner instance
     """
-    # Click <8.2 requires opting out of mixed stderr; newer versions always
-    # capture both streams separately and have removed this argument.
-    if "mix_stderr" in signature(CliRunner).parameters:
-        return CliRunner(mix_stderr=False)
     return CliRunner()
 
 

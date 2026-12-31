@@ -112,3 +112,31 @@ class TestOHMCalculations:
         assert not np.isnan(a1), "a1 should not be NaN with missing data"
         assert not np.isnan(a2), "a2 should not be NaN with missing data"
         assert not np.isnan(a3), "a3 should not be NaN with missing data"
+
+    def test_fit_equals_least_squares_with_an_intercept(self):
+        """Noisy data have no exact answer, so solve the normal problem directly."""
+        rng = np.random.default_rng(seed=2026)
+        idx = pd.date_range("2023-07-01", periods=200, freq="h")
+        qn = pd.Series(rng.normal(150, 200, 200), index=idx)
+        qs = 0.4 * qn - 30 + pd.Series(rng.normal(0, 25, 200), index=idx)
+        rate = qn.diff()
+        design = np.column_stack([qn, rate.fillna(rate.mean()), np.ones(200)])
+        expected = np.linalg.lstsq(design, qs, rcond=None)[0]
+        np.testing.assert_allclose(derive_ohm_coef(qs, qn), expected, rtol=1e-9)
+
+    @pytest.mark.parametrize("dtype", ["float64", "Float64"])
+    def test_an_evenly_rising_radiation_gives_no_rate_term(self, dtype):
+        """Its change rate is constant but for rounding, which must not be fitted."""
+        idx = pd.date_range("2023-07-01", periods=13, freq="h")
+        qn = pd.Series(100 + 0.1 * np.arange(13), index=idx, dtype=dtype)
+        qs = 0.4 * qn - 20 + np.resize([1, -1, 2], 13)
+        slope, intercept = np.polyfit(qn.to_numpy(float), qs.to_numpy(float), 1)
+        a1, a2, a3 = derive_ohm_coef(qs, qn)
+        np.testing.assert_allclose([a1, a2, a3], [slope, 0, intercept], atol=1e-3)
+
+    def test_nothing_to_fit_is_refused(self):
+        """A series of gaps has no coefficients."""
+        idx = pd.date_range("2023-07-01", periods=5, freq="h")
+        gaps = pd.Series(np.nan, index=idx)
+        with pytest.raises(ValueError, match="nothing to fit"):
+            derive_ohm_coef(gaps, gaps)

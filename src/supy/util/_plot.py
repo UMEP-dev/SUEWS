@@ -406,8 +406,6 @@ def plot_rsl(
 
     # import when used for better performance in loading supy
     import matplotlib.pyplot as plt
-    import seaborn as sns
-    from scipy import stats
     from .._env import logger_supy
     from .._post import proc_df_rsl
 

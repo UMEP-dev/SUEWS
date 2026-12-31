@@ -22,14 +22,6 @@ from supy.suews_sim import SUEWSSimulation
 pytestmark = [pytest.mark.unit, pytest.mark.contract("C-API", "C-ERROR")]
 
 
-def _stderr_or_output(result) -> str:
-    """Return captured stderr when Click separates streams, else combined output."""
-    try:
-        return result.stderr
-    except ValueError:  # Click < 8.2 without mix_stderr=False
-        return result.output
-
-
 def _load_sample_config_dict() -> dict:
     """Load a fresh copy of the packaged ``sample_config.yml`` mapping."""
     sample = files("supy") / "sample_data" / "sample_config.yml"
@@ -81,7 +73,7 @@ def test_run_active_scheme_null_fails_cleanly_without_traceback(
     result = CliRunner().invoke(cli, ["run", str(config_path)])
 
     assert result.exit_code == 1, result.output
-    err = _stderr_or_output(result)
+    err = result.stderr
     for token in expected_tokens:
         assert token in err, f"Expected field token {token!r} in stderr:\n{err}"
     _assert_no_traceback(result.output)
@@ -125,7 +117,7 @@ def test_run_invalid_yaml_syntax_fails_cleanly_without_traceback(
     result = CliRunner().invoke(cli, ["run", str(bad_yaml)])
 
     assert result.exit_code == 1, result.output
-    err = _stderr_or_output(result)
+    err = result.stderr
     assert "Error:" in err, err
     _assert_no_traceback(result.output)
     _assert_no_traceback(err)
@@ -145,7 +137,7 @@ def test_run_non_mapping_yaml_fails_cleanly_without_traceback(
     result = CliRunner().invoke(cli, ["run", str(non_mapping)])
 
     assert result.exit_code == 1, result.output
-    err = _stderr_or_output(result)
+    err = result.stderr
     assert "YAML mapping" in err, err
     _assert_no_traceback(result.output)
     _assert_no_traceback(err)
@@ -162,22 +154,22 @@ def test_run_missing_config_and_directory_fail_cleanly_without_traceback(
     missing_res = runner.invoke(cli, ["run", str(tmp_path / "does_not_exist.yml")])
     assert missing_res.exit_code != 0, missing_res.output
     _assert_no_traceback(missing_res.output)
-    _assert_no_traceback(_stderr_or_output(missing_res))
+    _assert_no_traceback(missing_res.stderr)
 
     monkeypatch.chdir(tmp_path)
     no_default_res = runner.invoke(cli, ["run"])
     assert no_default_res.exit_code == 1, no_default_res.output
-    assert "No configuration file found" in _stderr_or_output(no_default_res)
+    assert "No configuration file found" in no_default_res.stderr
     _assert_no_traceback(no_default_res.output)
-    _assert_no_traceback(_stderr_or_output(no_default_res))
+    _assert_no_traceback(no_default_res.stderr)
 
     dir_yaml = tmp_path / "as_dir.yml"
     dir_yaml.mkdir()
     dir_res = runner.invoke(cli, ["run", str(dir_yaml)])
     assert dir_res.exit_code == 1, dir_res.output
-    assert "Error:" in _stderr_or_output(dir_res)
+    assert "Error:" in dir_res.stderr
     _assert_no_traceback(dir_res.output)
-    _assert_no_traceback(_stderr_or_output(dir_res))
+    _assert_no_traceback(dir_res.stderr)
 
 
 @pytest.mark.parametrize("debug_value", ["1", "true", "YES"])
@@ -195,7 +187,7 @@ def test_run_suews_debug_enables_traceback_on_validation_error(
     result = CliRunner().invoke(cli, ["run", str(config_path)])
 
     assert result.exit_code == 1, result.output
-    err = _stderr_or_output(result)
+    err = result.stderr
     for token in expected_tokens:
         assert token in err, err
     assert "Full traceback:" in err, err
@@ -218,7 +210,7 @@ def test_run_suews_debug_falsy_values_keep_traceback_suppressed(
 
     assert result.exit_code == 1, result.output
     _assert_no_traceback(result.output)
-    _assert_no_traceback(_stderr_or_output(result))
+    _assert_no_traceback(result.stderr)
 
 
 def test_run_unexpected_error_suppresses_traceback_by_default_and_supports_debug(
@@ -242,7 +234,7 @@ def test_run_unexpected_error_suppresses_traceback_by_default_and_supports_debug
     monkeypatch.delenv("SUEWS_DEBUG", raising=False)
     default_res = CliRunner().invoke(cli, ["run", str(config_path)])
     assert default_res.exit_code == 1, default_res.output
-    default_err = _stderr_or_output(default_res)
+    default_err = default_res.stderr
     assert "Unexpected error (RuntimeError): internal simulation failure" in default_err
     assert "diagnostic context note" in default_err
     assert "SUEWS_DEBUG=1" in default_err
@@ -252,7 +244,7 @@ def test_run_unexpected_error_suppresses_traceback_by_default_and_supports_debug
     monkeypatch.setenv("SUEWS_DEBUG", "1")
     debug_res = CliRunner().invoke(cli, ["run", str(config_path)])
     assert debug_res.exit_code == 1, debug_res.output
-    debug_err = _stderr_or_output(debug_res)
+    debug_err = debug_res.stderr
     assert "Unexpected error (RuntimeError): internal simulation failure" in debug_err
     assert "diagnostic context note" in debug_err
     assert "Full traceback:" in debug_err
@@ -271,7 +263,7 @@ def test_run_namelist_error_suppresses_traceback_by_default(
     monkeypatch.delenv("SUEWS_DEBUG", raising=False)
     default_res = runner.invoke(cli, ["run", str(dir_nml)])
     assert default_res.exit_code == 1, default_res.output
-    default_err = _stderr_or_output(default_res)
+    default_err = default_res.stderr
     assert "Error:" in default_err
     _assert_no_traceback(default_res.output)
     _assert_no_traceback(default_err)
@@ -279,6 +271,6 @@ def test_run_namelist_error_suppresses_traceback_by_default(
     monkeypatch.setenv("SUEWS_DEBUG", "1")
     debug_res = runner.invoke(cli, ["run", str(dir_nml)])
     assert debug_res.exit_code == 1, debug_res.output
-    debug_err = _stderr_or_output(debug_res)
+    debug_err = debug_res.stderr
     assert "Full traceback:" in debug_err
     assert "Traceback (most recent call last):" in debug_err

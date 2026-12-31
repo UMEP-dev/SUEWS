@@ -71,12 +71,13 @@ def _result(
     title="Building envelope layers",
     category="STRUCTURE",
     blocking_class="invariant",
-    reads=_LABELS,
+    reads=(*_LABELS, *_SWITCHES),
     judges_together=property_paths(
         f"building_archetype.envelope.{{{','.join(_ELEMENTS)}}}.*.insulation",
         f"building_archetype.envelope.{{{','.join(_BY_HEIGHT)}}}.*.*.insulation",
         "vertical_layers.nlayer",
     ),
+    switch_paths=_SWITCHES,
     when=_has_envelope,
     when_description="sites that give building_archetype.envelope",
     codes=("value.out_of_range",),
@@ -95,12 +96,16 @@ def validate_envelope_layers(context) -> list[ValidationResult]:
 
     Every layer gives its thickness, conductivity, density and specific heat
     capacity, all above zero. Internal mass gives its density and specific heat
-    capacity, both above zero. An element has at most one layer marked as
-    insulation. ``wall_by_height`` and ``roof_by_height`` have one entry for
-    each vertical layer.
+    capacity, both above zero. With EHC storage heat and SPARTACUS radiation,
+    ``wall_by_height`` and ``roof_by_height`` have one entry for each vertical
+    layer. An element with more than one layer marked as insulation gives a
+    warning.
 
     Notes
     -----
+    - No other scheme reads the lists by height, so their length does not matter
+      there.
+    - No scheme reads the mark for insulation yet, so the run goes ahead.
     - Where the run takes thermal layers from the envelope, numbers from which none
       can be computed, such as a thickness of 1e300, are an error as well.
     """
@@ -125,10 +130,11 @@ def validate_envelope_layers(context) -> list[ValidationResult]:
                         "building.several_insulation_layers",
                         f"marks layers {numbers} (counted from outside) as "
                         "insulation. Mark at most one layer of an element.",
+                        severity="WARNING",
                     )
                 )
         count = layer_site(site).count
-        for name in _BY_HEIGHT:
+        for name in _BY_HEIGHT if _solves_facet_layers(context.view) else ():
             entries = envelope.get(name)
             if (
                 isinstance(entries, (list, tuple))

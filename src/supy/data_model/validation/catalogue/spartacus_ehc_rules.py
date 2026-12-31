@@ -485,6 +485,21 @@ def validate_direct_albedo(context):
 _COUNT = "properties.vertical_layers.nlayer"
 
 
+def _from_envelope(view, inputs):
+    """Return what says of ``bldgs``, a roof or a wall whether the envelope gives it.
+
+    EHC then takes its layers from there and does not read ``thermal_layers``.
+    """
+    spartacus = view.physics.is_spartacus_enabled
+
+    def from_envelope(kind, index=None):
+        if kind == "bldgs":
+            return not spartacus and envelope.describes_building_slab(inputs)
+        return envelope.facet_construction(inputs, kind, index) is not None
+
+    return from_envelope
+
+
 def _thermal_findings(context, site):
     def usable(path):
         return not context.is_refused(f"sites[{site.index}].{path}")
@@ -499,13 +514,7 @@ def _thermal_findings(context, site):
     method = context.view.physics.code("storage_heat", 1)
     yield from checks.temperatures(inputs, needed, usable, ehc=method == 5)
 
-    spartacus = context.view.physics.is_spartacus_enabled
-
-    def from_envelope(kind, index=None):
-        if kind == "bldgs":
-            return not spartacus and envelope.describes_building_slab(inputs)
-        return envelope.facet_construction(inputs, kind, index) is not None
-
+    from_envelope = _from_envelope(context.view, inputs)
     yield from checks.facet_materials(inputs, needed)
     for issue in (
         *checks.thermal_issues(inputs, method, needed, read, from_envelope),
@@ -606,20 +615,31 @@ def _reads_thermal_layers(view):
     return view.physics.code("storage_heat", 1) in {5, 6, 7, 8}
 
 
+_LAYER_SWITCHES = field_paths(
+    "model.physics.{ehc_surface_coupling,net_radiation,storage_heat}"
+)
+_LAYER_LISTS = property_paths(
+    "land_cover.<surface>.thermal_layers.{dz,k,rho_cp}",
+    "vertical_layers.roofs.*.thermal_layers.{dz,k,rho_cp}",
+    "vertical_layers.walls.*.thermal_layers.{dz,k,rho_cp}",
+)
+
+
 @RulesRegistry.add_rule(
     "thermal_layers_positive",
     title="Positive thermal layer values",
     category="PHYSICS",
     blocking_class="invariant",
-    reads=field_paths(
-        "sites.*.{name,gridiv}",
-        "model.physics.{ehc_surface_coupling,net_radiation,storage_heat}",
+    reads=(
+        *field_paths("sites.*.{name,gridiv}"),
+        *_LAYER_SWITCHES,
+        *property_paths("land_cover.bldgs.sfr"),
+        *ENVELOPE_FACET_PATHS,
     ),
-    judges_alone=property_paths(
-        "land_cover.<surface>.thermal_layers.{dz,k,rho_cp}",
-        "vertical_layers.roofs.*.thermal_layers.{dz,k,rho_cp}",
-        "vertical_layers.walls.*.thermal_layers.{dz,k,rho_cp}",
-    ),
+    judges_alone=_LAYER_LISTS,
+    # Not for the envelope: also where its values are wrong, the run takes the layers
+    # from there, and the other surfaces have nothing to do with it.
+    waits_for=(*_LAYER_SWITCHES, *_LAYER_LISTS),
     switch_paths=(_STORAGE, _NET),
     when=_reads_thermal_layers,
     when_description="storage_heat is EHC, DyOHM, DyOHM building or STEBBS",
@@ -642,6 +662,9 @@ def validate_thermal_layers_positive(context):
       first ``dz`` is enough. One exception: with explicit coupling and
       SPARTACUS radiation, ``rho_cp`` of 0 in every layer of ``water`` is
       refused, because the run would never end.
+    - With EHC, a roof, a wall or ``bldgs`` whose layers the run takes from
+      ``building_archetype.envelope`` is not judged by its own lists. Whether a
+      list has five numbers is still checked (``ehc_facet_inputs_present``).
     - Anywhere else, ``-999`` is refused like any other non-positive value.
     - With explicit EHC surface coupling the model gives no error for such a
       layer, but the layer is refused there too. With SPARTACUS radiation, a bad
@@ -652,9 +675,11 @@ def validate_thermal_layers_positive(context):
     return [
         _result(site, finding, "PHYSICS")
         for site in view.sites
+        for inputs in (layer_site(site),)
         for finding in checks.layer_signs(
-            layer_site(site),
+            inputs,
             code,
+            _from_envelope(view, inputs),
             spartacus_on=_spartacus(view),
             explicit_coupling=view.physics.code("ehc_surface_coupling", 1) == 0,
         )

@@ -1111,10 +1111,10 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
         reports=_run_in_memory(
             _envelope_wall(insulated=("first", "second")), kwargs=_EXAMPLE_SETTINGS
         ),
-        severity="ERROR",
+        severity="WARNING",
         code="building.several_insulation_layers",
         yaml_path="sites[0].properties.building_archetype.envelope.wall",
-        verdict="cannot_run",
+        verdict="config_runnable",
         applies_quiet=_run_in_memory(
             _envelope_wall(insulated=("second",)), kwargs=_EXAMPLE_SETTINGS
         ),
@@ -1450,7 +1450,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "irrigation_engine_inputs_present": RuleCaseSpec(
         reports=_run_in_memory(_observed_water_use_without_internal_use),
         severity="ERROR",
-        code="field.missing",
+        code="field.needed_by_scheme",
         verdict="cannot_run",
         yaml_path="sites[0].properties.irrigation.internalwateruse_h",
         applies_quiet=_QUIET_DEFAULT,
@@ -1458,7 +1458,7 @@ RULE_CASES: dict[str, RuleCaseSpec] = {
     "conductance_parameters_present": RuleCaseSpec(
         reports=_run_in_memory(_set(("conductance", "g_max"), {"value": None}, _props)),
         severity="ERROR",
-        code="field.missing",
+        code="field.needed_by_scheme",
         verdict="cannot_run",
         yaml_path="sites[0].properties.conductance.g_max",
         applies_quiet=_QUIET_DEFAULT,

@@ -41,6 +41,18 @@ def _sample(**envelope: Any) -> dict[str, Any]:
     return sample_with({ENVELOPE: envelope})
 
 
+def _sample_that_reads_heights(**envelope: Any) -> dict[str, Any]:
+    """Return the sample with EHC and SPARTACUS, which read the lists by height."""
+    config = _sample(**envelope)
+    config["model"]["physics"] |= {
+        "storage_heat": "ehc",
+        "net_radiation": {"spartacus": {"ldown": "air"}},
+    }
+    archetype = config["sites"][0]["properties"]["building_archetype"]
+    archetype |= {"area_wall_external": 200.0, "area_footprint": 100.0}
+    return config
+
+
 def _wall_with(layer: int, **changes: Any) -> list[dict[str, Any]]:
     """Return the passing wall with fields of one *layer* set, or removed by ``...``."""
     wall = copy.deepcopy(WALL)
@@ -147,15 +159,17 @@ def test_element_without_layers_stops_the_run(envelope, place: str) -> None:
         ),
     ],
 )
-def test_two_insulation_layers_stop_the_run(envelope, place: str) -> None:
+def test_two_insulation_layers_are_a_warning(envelope, place: str) -> None:
+    # No method reads the mark (gh#3584).
     config = _sample(**envelope)
+    report = _validate(config)
 
-    (issue,) = [i for i in _validate(config).errors if i.rule_id == LAYERS]
+    assert not report.errors
+    (issue,) = [i for i in _on_envelope(report) if i.rule_id == LAYERS]
 
     assert issue.yaml_path == f"{ENVELOPE}.{place}"
     assert f"envelope.{place} marks layers 1, 2" in issue.message
-    with pytest.raises(ValueError, match="as insulation"):
-        SUEWSConfig.from_dict(config)
+    SUEWSConfig.from_dict(config)
 
 
 @pytest.mark.parametrize("name", ["wall_by_height", "roof_by_height"])
@@ -163,7 +177,7 @@ def test_two_insulation_layers_stop_the_run(envelope, place: str) -> None:
 def test_list_by_height_of_another_length_stops_the_run(
     name: str, entries: int
 ) -> None:
-    config = _sample(**{name: [WALL] * entries})
+    config = _sample_that_reads_heights(**{name: [WALL] * entries})
 
     (issue,) = [i for i in _validate(config).errors if i.rule_id == LAYERS]
 
@@ -294,19 +308,10 @@ def test_reviewer_examples_that_pass(envelope) -> None:
             id="negative-in-one-element",
         ),
         pytest.param(
-            {"window": [GLASS, AIR, GLASS]}, "window", "layers 1, 3", id="marks-apart"
-        ),
-        pytest.param(
             {"wall": [MASONRY], "internal_mass": MASS | {"density": 0}},
             "internal_mass.density",
             "",
             id="massless-internal-mass",
-        ),
-        pytest.param(
-            {"wall_by_height": [WALL]},
-            "wall_by_height",
-            "has 1 entry, but vertical_layers.nlayer is 3",
-            id="one-height-of-three-layers",
         ),
         pytest.param(
             {
@@ -329,12 +334,6 @@ def test_reviewer_examples_that_pass(envelope) -> None:
         pytest.param(
             {"wall": [MASONRY], "window": []}, "window", "", id="empty-element"
         ),
-        pytest.param(
-            {"roof_by_height": [[CONCRETE], [FOAM, CONCRETE, FOAM], [CONCRETE]]},
-            "roof_by_height[1]",
-            "layers 1, 3",
-            id="marks-at-one-height",
-        ),
     ],
 )
 def test_reviewer_examples_that_fail(envelope, place: str, words: str) -> None:
@@ -346,3 +345,35 @@ def test_reviewer_examples_that_fail(envelope, place: str, words: str) -> None:
     assert words in error.message
     with pytest.raises(ValueError):
         SUEWSConfig.from_dict(config)
+
+
+@pytest.mark.parametrize(
+    ("envelope", "place", "words"),
+    [
+        pytest.param(
+            {"window": [GLASS, AIR, GLASS]}, "window", "layers 1, 3", id="marks-apart"
+        ),
+        pytest.param(
+            {"roof_by_height": [[CONCRETE], [FOAM, CONCRETE, FOAM], [CONCRETE]]},
+            "roof_by_height[1]",
+            "layers 1, 3",
+            id="marks-at-one-height",
+        ),
+    ],
+)
+def test_reviewer_examples_that_warn(envelope, place: str, words: str) -> None:
+    report = _validate(_sample(**envelope))
+
+    assert not report.errors
+    (warning,) = [i for i in _on_envelope(report) if i.rule_id == LAYERS]
+    assert warning.yaml_path == f"{ENVELOPE}.{place}"
+    assert words in warning.message
+
+
+def test_one_height_of_three_layers_fails_where_it_is_read() -> None:
+    """Also one of the reviewer's examples."""
+    assert not _validate(_sample(wall_by_height=[WALL])).errors
+
+    (error,) = _validate(_sample_that_reads_heights(wall_by_height=[WALL])).errors
+    assert error.yaml_path == f"{ENVELOPE}.wall_by_height"
+    assert "has 1 entry, but vertical_layers.nlayer is 3" in error.message

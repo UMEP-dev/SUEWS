@@ -8,7 +8,7 @@ Building and STEBBS checks
 
 Scheduled checks covering ``sites[*].properties.building_archetype`` and ``sites[*].properties.stebbs``.
 
-.. list-table:: Building and STEBBS checks (25 rules)
+.. list-table:: Building and STEBBS checks (26 rules)
    :header-rows: 1
    :widths: 28 58 14
    :class: rulebook-table
@@ -51,6 +51,9 @@ Scheduled checks covering ``sites[*].properties.building_archetype`` and ``sites
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Occupancy and metabolism <validation-rule-occupants-metabolism>`
      - Check that occupancy and the metabolism profile agree.
+     - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
+   * - :ref:`Positive thermal layer values <validation-rule-thermal-layers-positive>`
+     - Require a positive ``dz``, ``k`` and ``rho_cp`` in every layer read.
      - :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`
    * - :ref:`Required STEBBS inputs <validation-rule-stebbs-required-parameters>`
      - Require every STEBBS and building archetype input that the selected options read.
@@ -107,10 +110,14 @@ Check the layers that ``building_archetype.envelope`` gives.
 
 Every layer gives its thickness, conductivity, density and specific heat
 capacity, all above zero. Internal mass gives its density and specific heat
-capacity, both above zero. An element has at most one layer marked as
-insulation. ``wall_by_height`` and ``roof_by_height`` have one entry for
-each vertical layer.
+capacity, both above zero. With EHC storage heat and SPARTACUS radiation,
+``wall_by_height`` and ``roof_by_height`` have one entry for each vertical
+layer. An element with more than one layer marked as insulation gives a
+warning.
 
+- No other scheme reads the lists by height, so their length does not matter
+  there.
+- No scheme reads the mark for insulation yet, so the run goes ahead.
 - Where the run takes thermal layers from the envelope, numbers from which none
   can be computed, such as a thickness of 1e300, are an error as well.
 
@@ -118,7 +125,7 @@ each vertical layer.
 
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`building.envelope_height_mismatch`, :term:`building.several_insulation_layers`, :term:`value.out_of_range`
 
-   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>` (6 settings), :input:option:`sites[*].properties.vertical_layers.nlayer <verticallayers.nlayer>`
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>` (6 settings), :input:option:`sites[*].properties.vertical_layers.nlayer <verticallayers.nlayer>`
 
 .. _validation-rule-archetype-properties:
 
@@ -435,6 +442,45 @@ not 0. Null and missing steps are left to
    :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`stebbs.metabolism_without_occupants`
 
    :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.stebbs.enabled <stebbsphysics.enabled>`, :input:option:`sites[*].properties.building_archetype.occupants <archetypeproperties.occupants>`, :input:option:`sites[*].properties.building_archetype.profile_metabolism.working_day <tenminuteprofile.working_day>`, :input:option:`sites[*].properties.building_archetype.profile_metabolism.holiday <tenminuteprofile.holiday>`
+
+.. _validation-rule-thermal-layers-positive:
+
+Positive thermal layer values
+-----------------------------
+
+.. container:: rulebook-meta
+
+   :bdg-danger:`Required; Errors from this rule block both public and dev modes. Warnings do not.`  Rule ID: ``thermal_layers_positive``
+
+*Applies when:* storage_heat is EHC, DyOHM, DyOHM building or STEBBS.
+
+Require a positive ``dz``, ``k`` and ``rho_cp`` in every layer read.
+
+- EHC reads all layers of every land-cover surface, whatever its fraction.
+  With SPARTACUS radiation it reads the roof and wall facets instead of
+  ``bldgs``.
+- DyOHM reads the outermost layer of every surface, DyOHM building the
+  outermost layer of ``bldgs``, and STEBBS the outermost layer of every
+  surface except ``bldgs``.
+- Under EHC, a column with ``dz`` of ``-999`` or ``rho_cp`` of 0 in every
+  layer counts as absent: that surface or facet stores no heat, and the
+  column is not judged. With explicit surface coupling, ``-999`` in the
+  first ``dz`` is enough. One exception: with explicit coupling and
+  SPARTACUS radiation, ``rho_cp`` of 0 in every layer of ``water`` is
+  refused, because the run would never end.
+- With EHC, a roof, a wall or ``bldgs`` whose layers the run takes from
+  ``building_archetype.envelope`` is not judged by its own lists. Whether a
+  list has five numbers is still checked (``ehc_facet_inputs_present``).
+- Anywhere else, ``-999`` is refused like any other non-positive value.
+- With explicit EHC surface coupling the model gives no error for such a
+  layer, but the layer is refused there too. With SPARTACUS radiation, a bad
+  layer in ``water`` can keep the run from ever ending.
+
+.. container:: rulebook-refs
+
+   :bdg-secondary-line:`Problem codes; Codes this rule can emit in a validation report. Click a code for details.` :term:`value.out_of_range`
+
+   :bdg-secondary-line:`YAML settings; YAML paths read by this rule. Click any path to open its reference.` :input:option:`sites[*].name <site.name>`, :input:option:`sites[*].gridiv <site.gridiv>`, :input:option:`model.physics.ehc_surface_coupling <modelphysics.ehc_surface_coupling>`, :input:option:`model.physics.net_radiation <modelphysics.net_radiation>`, :input:option:`model.physics.storage_heat <modelphysics.storage_heat>`, :input:option:`sites[*].properties.land_cover <siteproperties.land_cover>` (22 settings), :input:option:`sites[*].properties.building_archetype <siteproperties.building_archetype>` (16 settings), :input:option:`sites[*].properties.vertical_layers <siteproperties.vertical_layers>` (6 settings)
 
 .. _validation-rule-stebbs-required-parameters:
 

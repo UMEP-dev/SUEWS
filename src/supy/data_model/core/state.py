@@ -1436,15 +1436,15 @@ def _surface_state(display_name: str, surface: str) -> dict:
         tin.append(not_in(NET_RADIATION, *SPARTACUS_NET_RADIATION))
     return {
         "display_name": display_name,
-        "read_when_fields": {"tin": read_when(tin)},
-        "required_when_fields": {
-            "soilstore": present,
-            "tin": present,
+        "read_when_fields": {
+            "tin": read_when(tin),
+            # Without snow the model sets all of these to 0 before each step.
             **dict.fromkeys(
                 SurfaceInitialState._SNOW_STATE_FIELDS,
                 read_when(is_in(SNOW_USE, "enabled")),
             ),
         },
+        "required_when_fields": {"soilstore": present, "tin": present},
     }
 
 
@@ -1491,7 +1491,7 @@ class InitialStates(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Snow Albedo",
-            "required_when": read_when(is_in(SNOW_USE, "enabled")),
+            "read_when": read_when(is_in(SNOW_USE, "enabled")),
         },
         default=0.5,
         ge=0,

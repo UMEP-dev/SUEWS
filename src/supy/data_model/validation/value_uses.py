@@ -73,6 +73,23 @@ __all__ = [
 _SELECTIONS = {"given": ("given", "fallback"), "continued": ("saved", "fresh")}
 #: A result of the class (``@height``) or of one of its fields (``.alb_id@start``).
 _RESULT = re.compile(r"((?:\.\w+)*)@([\w.]+)")
+_SITE = "sites.*.properties"
+#: Where ``building_archetype.envelope`` can give the layers: the use that compares the
+#: two, which says with which methods, and what the envelope has to hold for it.
+_FROM_ENVELOPE = {
+    f"{_SITE}.vertical_layers.walls.*.thermal_layers.": (
+        f"{_SITE}.vertical_layers@wall_layers_off_envelope",
+        (("wall", "wall_by_height"),),
+    ),
+    f"{_SITE}.vertical_layers.roofs.*.thermal_layers.": (
+        f"{_SITE}.vertical_layers@roof_layers_off_envelope",
+        (("roof", "roof_by_height"),),
+    ),
+    f"{_SITE}.land_cover.bldgs.thermal_layers.": (
+        f"{_SITE}.land_cover@bldgs.layers_off_envelope",
+        (("wall",), ("roof",)),
+    ),
+}
 
 
 @dataclass(frozen=True)
@@ -842,13 +859,14 @@ class RunValues:
     def _missing(self, address: str, segments: tuple[str, ...]) -> Outcome:
         """Return the outcome of a field that is not given: whether the run needs it.
 
-        Not where loading works the value out from others.
+        Not where loading works the value out from others, nor for the layers of a wall,
+        roof or building that its envelope gives.
         """
         node = self.graph.nodes[pattern_of(address)]
         if f"_derived_{node.name}" in node.owner.__private_attributes__:
             return Outcome("off")
         needed, open_ = self._holds(node.presence_condition, list(segments))
-        if needed is False:
+        if needed is False or self._is_in_envelope(segments):
             return Outcome("off")
         return Outcome("blocked", blocked_by=open_ or (address,))
 
@@ -864,6 +882,23 @@ class RunValues:
             classify_entry(self._entry((*segments[:-1], name))).state
             in {"null", "placeholder"}
             for name in pair
+        )
+
+    def _is_in_envelope(self, segments: tuple[str, ...]) -> bool:
+        """Return whether the envelope of the building gives the layers at a place."""
+        pattern = pattern_of(".".join(segments))
+        block = next(
+            (start for start in _FROM_ENVELOPE if pattern.startswith(start)), ""
+        )
+        if not block:
+            return False
+        use, elements = _FROM_ENVELOPE[block]
+        envelope = _label((*segments[:3], "building_archetype", "envelope"))
+        return self._holds(self.graph.uses[use].condition, list(segments))[
+            0
+        ] is True and all(
+            any(self.is_given(f"{envelope}.{part}") for part in parts)
+            for parts in elements
         )
 
     def _given(self, address: str, segments: tuple[str, ...]) -> Outcome:

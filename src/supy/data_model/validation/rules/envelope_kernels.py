@@ -313,12 +313,24 @@ def envelope_building_slab(site: LayerSite) -> dict[str, list[float]] | None:
     """Return the ``thermal_layers`` of ``bldgs`` that the envelope gives."""
     if not _has_buildings(site):
         return None
-    envelope, ratio = _block(_given_envelope(site)), _wall_ratio(site)
-    wall, roof = (_slabs(envelope.get(name)) for name in ("wall", "roof"))
-    if None in {wall, roof, ratio}:
+    envelope = _block(_given_envelope(site))
+    return layers_for_building(
+        envelope.get("wall"), envelope.get("roof"), _wall_ratio(site)
+    )
+
+
+def layers_for_building(
+    wall: Any, roof: Any, ratio: float | None
+) -> dict[str, list[float]] | None:
+    """Return the ``thermal_layers`` of the slab for a wall and a roof, if it has any.
+
+    *ratio* is the wall area per building plan area.
+    """
+    slabs = _slabs(wall), _slabs(roof)
+    if None in {*slabs, ratio}:
         return None
     try:
-        return _columns(building_slab(wall, roof, ratio))
+        return _columns(building_slab(*slabs, ratio))
     except ArithmeticError:  # numbers of absurd size
         return None
 

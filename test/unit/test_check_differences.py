@@ -560,7 +560,14 @@ def test_both_checks_say_the_same_of_names_texts_and_what_is_there(edits, rule):
     differences, _ = _compare_document(document)
     assert differences == []
     found = {f.rule for f in check_config(document).findings if f.rule in STANDS_BESIDE}
-    allowed = {"forcing_height_low_for_tallest_building"}  # of SPARTACUS
+    allowed = {
+        "forcing_height_low_for_tallest_building",  # of SPARTACUS
+        # The sample gives the buildings other layers than these envelopes.
+        "building_layers_as_in_envelope",
+        "envelope_with_wall_and_roof",
+        "roof_layers_as_in_envelope",
+        "wall_layers_as_in_envelope",
+    }
     assert found - allowed == ({rule} if rule else set())
 
 

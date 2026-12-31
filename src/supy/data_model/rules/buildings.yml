@@ -1,0 +1,463 @@
+# Rules on the buildings: their height, number and frontal area, and the walls and roofs
+# that STEBBS and EHC work with.
+- name: building_height_above_zero
+  condition: land_cover.bldgs.bldgh > 0
+  when: land_cover.bldgs.sfr > 0
+  message: >-
+    There are buildings at this site, but bldgh is {land_cover.bldgs.bldgh} m. Give
+    their mean height, or set land_cover.bldgs.sfr to 0 if there are none.
+  gives: cannot run
+  source: >-
+    No paper. What covers part of the site has a height. The model works out the mean
+    height of buildings and trees from it, weighted by the fractions
+    (SUEWS_cal_RoughnessParameters in suews_phys_resist.f95)
+  passes:
+  - land_cover.bldgs.bldgh: 5
+  fails:
+  - land_cover.bldgs.bldgh: 0
+
+- name: building_frontal_area_above_zero
+  condition: land_cover.bldgs.faibldg > 0
+  when: frontal_area_index is observed and land_cover.bldgs.sfr > 0
+  message: >-
+    There are buildings at this site, but faibldg is {land_cover.bldgs.faibldg}. Give
+    their frontal area index, set land_cover.bldgs.sfr to 0 if there are none, or use
+    frontal_area_index: modelled.
+  gives: cannot run
+  source: >-
+    No paper. What covers part of the site also stands in the wind. With
+    frontal_area_index: observed the model takes the value as given
+    (SUEWS_cal_RoughnessParameters in suews_phys_resist.f95)
+  passes:
+  - land_cover.bldgs.faibldg: 0.1
+  fails:
+  - land_cover.bldgs.faibldg: 0
+
+- name: wall_radiation_adds_up
+  condition: building_archetype.radiation_total.wall == 1
+  message: >-
+    What the outside of the wall reflects, absorbs and lets through has to add up to
+    1, but it adds up to {building_archetype.radiation_total.wall}. Correct
+    reflectivity_wall_external, absorptivity_wall_external or
+    transmissivity_wall_external. One that is left out counts with its default.
+  gives: cannot run
+  source: >-
+    No paper. The three are the parts of the light that arrives
+  passes:
+  - stebbs.enabled: true
+    building_archetype.archetype_height: 22
+    building_archetype.reflectivity_wall_external: 0.5
+    building_archetype.absorptivity_wall_external: 0.3
+    building_archetype.transmissivity_wall_external: 0.2
+  fails:
+  - stebbs.enabled: true
+    building_archetype.archetype_height: 22
+    building_archetype.reflectivity_wall_external: 0.9
+    building_archetype.absorptivity_wall_external: 0.655
+    building_archetype.transmissivity_wall_external: 0
+
+- name: roof_radiation_adds_up
+  condition: building_archetype.radiation_total.roof == 1
+  message: >-
+    What the outside of the roof reflects, absorbs and lets through has to add up to
+    1, but it adds up to {building_archetype.radiation_total.roof}. Correct
+    reflectivity_roof_external, absorptivity_roof_external or
+    transmissivity_roof_external. One that is left out counts with its default.
+  gives: cannot run
+  source: >-
+    No paper. The three are the parts of the light that arrives
+  passes:
+  - stebbs.enabled: true
+    building_archetype.archetype_height: 22
+    building_archetype.reflectivity_roof_external: 0.5
+    building_archetype.absorptivity_roof_external: 0.3
+    building_archetype.transmissivity_roof_external: 0.2
+  fails:
+  - stebbs.enabled: true
+    building_archetype.archetype_height: 22
+    building_archetype.reflectivity_roof_external: 0.9
+    building_archetype.absorptivity_roof_external: 0.655
+    building_archetype.transmissivity_roof_external: 0
+
+- name: wall_outer_capacity_share_above_zero
+  condition: building_archetype.outer_capacity_share.wall > 0
+  message: >-
+    With capacitance: parameterise the model works out which share of the heat
+    capacity of the wall lies outside the insulation. It comes out as
+    {building_archetype.outer_capacity_share.wall} and has to lie between 0 and 1.
+    Check the values of the wall and of its outer layer, or give the share itself with
+    capacitance: provided.
+  gives: cannot run
+  source: >-
+    calculate_x1 in suews_phys_stebbs.f95. The run stops with code 102 where the share
+    is 0 or less, or 1 or more
+  passes:
+  - stebbs.enabled: true
+    building_archetype.archetype_height: 22
+    stebbs.capacitance: parameterise
+    building_archetype.thickness_wall: 0.2312
+    building_archetype.density_wall: 1724.7
+    building_archetype.specific_heat_capacity_wall: 1000
+    building_archetype.thickness_wall_outer: 0.1
+    building_archetype.conductivity_wall_outer: 0.755
+    building_archetype.density_wall_outer: 1724.7
+    building_archetype.specific_heat_capacity_wall_outer: 1000
+    building_archetype.thickness_roof: 0.2312
+    building_archetype.density_roof: 1724.7
+    building_archetype.specific_heat_capacity_roof: 1000
+    building_archetype.thickness_roof_outer: 0.1
+    building_archetype.conductivity_roof_outer: 0.755
+    building_archetype.density_roof_outer: 1724.7
+    building_archetype.specific_heat_capacity_roof_outer: 1000
+  fails:
+  - stebbs.enabled: true
+    building_archetype.archetype_height: 22
+    stebbs.capacitance: parameterise
+    building_archetype.thickness_wall: 0.2
+    building_archetype.density_wall: 1600
+    building_archetype.specific_heat_capacity_wall: 850
+    building_archetype.thickness_wall_outer: 0.001
+    building_archetype.conductivity_wall_outer: 200
+    building_archetype.density_wall_outer: 2700
+    building_archetype.specific_heat_capacity_wall_outer: 900
+
+- name: wall_outer_capacity_share_below_one
+  condition: building_archetype.outer_capacity_share.wall < 1
+  message: >-
+    With capacitance: parameterise the model works out which share of the heat
+    capacity of the wall lies outside the insulation. It comes out as
+    {building_archetype.outer_capacity_share.wall} and has to lie between 0 and 1.
+    Check the values of the wall and of its outer layer, or give the share itself with
+    capacitance: provided.
+  gives: cannot run
+  source: >-
+    calculate_x1 in suews_phys_stebbs.f95. The run stops with code 102 where the share
+    is 0 or less, or 1 or more
+  passes:
+  - stebbs.enabled: true
+    building_archetype.archetype_height: 22
+    stebbs.capacitance: parameterise
+    building_archetype.thickness_wall: 0.2312
+    building_archetype.density_wall: 1724.7
+    building_archetype.specific_heat_capacity_wall: 1000
+    building_archetype.thickness_wall_outer: 0.1
+    building_archetype.conductivity_wall_outer: 0.755
+    building_archetype.density_wall_outer: 1724.7
+    building_archetype.specific_heat_capacity_wall_outer: 1000
+    building_archetype.thickness_roof: 0.2312
+    building_archetype.density_roof: 1724.7
+    building_archetype.specific_heat_capacity_roof: 1000
+    building_archetype.thickness_roof_outer: 0.1
+    building_archetype.conductivity_roof_outer: 0.755
+    building_archetype.density_roof_outer: 1724.7
+    building_archetype.specific_heat_capacity_roof_outer: 1000
+  fails:
+  - stebbs.enabled: true
+    building_archetype.archetype_height: 22
+    stebbs.capacitance: parameterise
+    building_archetype.thickness_wall: 0.031
+    building_archetype.density_wall: 1222
+    building_archetype.specific_heat_capacity_wall: 816.1
+    building_archetype.thickness_wall_outer: 1
+    building_archetype.conductivity_wall_outer: 0.106
+    building_archetype.density_wall_outer: 1222
+    building_archetype.specific_heat_capacity_wall_outer: 816.1
+
+- name: roof_outer_capacity_share_above_zero
+  condition: building_archetype.outer_capacity_share.roof > 0
+  message: >-
+    With capacitance: parameterise the model works out which share of the heat
+    capacity of the roof lies outside the insulation. It comes out as
+    {building_archetype.outer_capacity_share.roof} and has to lie between 0 and 1.
+    Check the values of the roof and of its outer layer, or give the share itself with
+    capacitance: provided.
+  gives: cannot run
+  source: >-
+    calculate_x1 in suews_phys_stebbs.f95. The run stops with code 102 where the share
+    is 0 or less, or 1 or more
+  passes:
+  - stebbs.enabled: true
+    building_archetype.archetype_height: 22
+    stebbs.capacitance: parameterise
+    building_archetype.thickness_roof: 0.2312
+    building_archetype.density_roof: 1724.7
+    building_archetype.specific_heat_capacity_roof: 1000
+    building_archetype.thickness_roof_outer: 0.1
+    building_archetype.conductivity_roof_outer: 0.755
+    building_archetype.density_roof_outer: 1724.7
+    building_archetype.specific_heat_capacity_roof_outer: 1000
+    building_archetype.thickness_wall: 0.2312
+    building_archetype.density_wall: 1724.7
+    building_archetype.specific_heat_capacity_wall: 1000
+    building_archetype.thickness_wall_outer: 0.1
+    building_archetype.conductivity_wall_outer: 0.755
+    building_archetype.density_wall_outer: 1724.7
+    building_archetype.specific_heat_capacity_wall_outer: 1000
+  fails:
+  - stebbs.enabled: true
+    building_archetype.archetype_height: 22
+    stebbs.capacitance: parameterise
+    building_archetype.thickness_roof: 0.2
+    building_archetype.density_roof: 1600
+    building_archetype.specific_heat_capacity_roof: 850
+    building_archetype.thickness_roof_outer: 0.001
+    building_archetype.conductivity_roof_outer: 200
+    building_archetype.density_roof_outer: 2700
+    building_archetype.specific_heat_capacity_roof_outer: 900
+
+- name: roof_outer_capacity_share_below_one
+  condition: building_archetype.outer_capacity_share.roof < 1
+  message: >-
+    With capacitance: parameterise the model works out which share of the heat
+    capacity of the roof lies outside the insulation. It comes out as
+    {building_archetype.outer_capacity_share.roof} and has to lie between 0 and 1.
+    Check the values of the roof and of its outer layer, or give the share itself with
+    capacitance: provided.
+  gives: cannot run
+  source: >-
+    calculate_x1 in suews_phys_stebbs.f95. The run stops with code 102 where the share
+    is 0 or less, or 1 or more
+  passes:
+  - stebbs.enabled: true
+    building_archetype.archetype_height: 22
+    stebbs.capacitance: parameterise
+    building_archetype.thickness_roof: 0.2312
+    building_archetype.density_roof: 1724.7
+    building_archetype.specific_heat_capacity_roof: 1000
+    building_archetype.thickness_roof_outer: 0.1
+    building_archetype.conductivity_roof_outer: 0.755
+    building_archetype.density_roof_outer: 1724.7
+    building_archetype.specific_heat_capacity_roof_outer: 1000
+    building_archetype.thickness_wall: 0.2312
+    building_archetype.density_wall: 1724.7
+    building_archetype.specific_heat_capacity_wall: 1000
+    building_archetype.thickness_wall_outer: 0.1
+    building_archetype.conductivity_wall_outer: 0.755
+    building_archetype.density_wall_outer: 1724.7
+    building_archetype.specific_heat_capacity_wall_outer: 1000
+  fails:
+  - stebbs.enabled: true
+    building_archetype.archetype_height: 22
+    stebbs.capacitance: parameterise
+    building_archetype.thickness_roof: 0.031
+    building_archetype.density_roof: 1222
+    building_archetype.specific_heat_capacity_roof: 816.1
+    building_archetype.thickness_roof_outer: 1
+    building_archetype.conductivity_roof_outer: 0.106
+    building_archetype.density_roof_outer: 1222
+    building_archetype.specific_heat_capacity_roof_outer: 816.1
+
+- name: archetype_height_as_mean_building
+  condition: building_archetype.archetype_height == land_cover.bldgs.bldgh
+  when: land_cover.bldgs.sfr > 0 and land_cover.bldgs.bldgh > 0
+  message: >-
+    The building that STEBBS describes is {building_archetype.archetype_height} m high
+    (archetype_height), but the mean height of the buildings is
+    {land_cover.bldgs.bldgh} m (bldgh). Both are about the same buildings. Check which
+    is right.
+  gives: doubt
+  source: >-
+    No paper. Different parts of the model work with different ones of the two
+    (gh#2931)
+  passes:
+  - stebbs.enabled: true
+    building_archetype.archetype_height: 22
+  fails:
+  - stebbs.enabled: true
+    building_archetype.archetype_height: 10
+
+- name: building_number_not_negative
+  condition: n_buildings >= 0
+  message: >-
+    The number of buildings (n_buildings) is {n_buildings}, but it cannot be negative. Correct
+    it.
+  gives: cannot run
+  source: >-
+    No paper. The model works out the wind between the buildings from it (roughness
+    sublayer, suews_phys_rslprof.f95)
+  passes:
+  - n_buildings: 150
+  fails:
+  - n_buildings: -1
+
+- name: height_deviation_not_negative
+  condition: h_std >= 0
+  message: >-
+    The standard deviation of the building heights (h_std) is {h_std}, but it cannot be negative. Correct
+    it.
+  gives: cannot run
+  source: >-
+    No paper. The model works out the wind between the buildings from it (roughness
+    sublayer, suews_phys_rslprof.f95)
+  passes:
+  - h_std: 5
+  fails:
+  - h_std: -0.5
+
+- name: envelope_with_wall_and_roof
+  condition: >-
+    building_archetype.envelope.wall and building_archetype.envelope.roof are given
+    together
+  when: >-
+    storage_heat is ehc and net_radiation is one of observed, narp and
+    land_cover.bldgs.sfr > 0
+  message: >-
+    building_archetype.envelope gives only one of wall and roof, but EHC without
+    SPARTACUS needs both. The run therefore uses land_cover.bldgs.thermal_layers. Give
+    the other one too.
+  gives: doubt
+  source: >-
+    No paper. EHC then works with one set of layers for the whole building, which the
+    model makes from the wall and the roof together (gh#3320)
+  passes:
+  - storage_heat: ehc
+    building_archetype.area_wall_external: 186.7
+    building_archetype.area_footprint: 69.5
+    building_archetype.envelope:
+      wall: [{thickness: 0.105, conductivity: 0.77, density: 1750, specific_heat_capacity: 1000}]
+      roof: [{thickness: 0.15, conductivity: 1.3, density: 2200, specific_heat_capacity: 850}]
+  fails:
+  - storage_heat: ehc
+    building_archetype.envelope:
+      wall: [{thickness: 0.105, conductivity: 0.77, density: 1750, specific_heat_capacity: 1000}]
+  - storage_heat: ehc
+    building_archetype.envelope:
+      roof: [{thickness: 0.15, conductivity: 1.3, density: 2200, specific_heat_capacity: 850}]
+
+- name: envelope_gives_building_slab
+  condition: building_archetype.slab_layers > 0
+  message: >-
+    EHC cannot work out its layers from the wall and the roof in
+    building_archetype.envelope. A thickness, conductivity, density or
+    specific_heat_capacity there, or area_wall_external or area_footprint, is far too
+    large or far too small. Correct it.
+  gives: cannot run
+  source: >-
+    No paper. EHC without SPARTACUS works with one set of layers for the whole
+    building, which the model makes from the wall and the roof together (gh#3320)
+  passes:
+  - storage_heat: ehc
+    building_archetype.area_wall_external: 186.7
+    building_archetype.area_footprint: 69.5
+    building_archetype.envelope:
+      wall: [{thickness: 0.105, conductivity: 0.77, density: 1750, specific_heat_capacity: 1000}]
+      roof: [{thickness: 0.15, conductivity: 1.3, density: 2200, specific_heat_capacity: 850}]
+  fails:
+  - storage_heat: ehc
+    building_archetype.area_wall_external: 186.7
+    building_archetype.area_footprint: 69.5
+    building_archetype.envelope:
+      wall: [{thickness: 0.105, conductivity: 0.77, density: 1.0e+300, specific_heat_capacity: 1.0e+300}]
+      roof: [{thickness: 0.15, conductivity: 1.3, density: 2200, specific_heat_capacity: 850}]
+  skips:
+  - storage_heat: ehc
+    building_archetype.area_wall_external: 186.7
+    building_archetype.area_footprint: 69.5
+    building_archetype.envelope:
+      wall: [{thickness: 0.105, conductivity: 0.77, density: 1750, specific_heat_capacity: 1000}]
+
+- name: building_layers_as_in_envelope
+  condition: land_cover.bldgs.layers_off_envelope <= 1.0e-6
+  message: >-
+    land_cover.bldgs.thermal_layers differs from the layers that the model makes from
+    the wall and the roof in building_archetype.envelope. The run uses those of the
+    envelope. Delete thermal_layers from the buildings, or take wall and roof out of
+    the envelope to use them.
+  gives: doubt
+  source: >-
+    No paper. Both describe the same building (gh#3320). One part in a million is
+    allowed for rounding
+  passes:
+  - storage_heat: ehc
+    building_archetype.area_wall_external: 186.7
+    building_archetype.area_footprint: 69.5
+    building_archetype.envelope:
+      wall: [{thickness: 0.105, conductivity: 0.77, density: 1750, specific_heat_capacity: 1000}]
+      roof: [{thickness: 0.15, conductivity: 1.3, density: 2200, specific_heat_capacity: 850}]
+    land_cover.bldgs.thermal_layers.dz: [0.0088877543, 0.0133316315, 0.0199974472, 0.0299961708, 0.0449942562]
+    land_cover.bldgs.thermal_layers.k: [3.3247511667, 3.3247511667, 3.3247511667, 3.3247511667, 3.3247511667]
+    land_cover.bldgs.thermal_layers.rho_cp: [6604653.2412913, 6604653.2412913, 6604653.2412913, 6604653.2412913, 6604653.2412913]
+  fails:
+  - storage_heat: ehc
+    building_archetype.area_wall_external: 186.7
+    building_archetype.area_footprint: 69.5
+    building_archetype.envelope:
+      wall: [{thickness: 0.105, conductivity: 0.77, density: 1750, specific_heat_capacity: 1000}]
+      roof: [{thickness: 0.15, conductivity: 1.3, density: 2200, specific_heat_capacity: 850}]
+    land_cover.bldgs.thermal_layers.dz: [0.2, 0.1, 0.1, 0.5, 1.6]
+
+- name: wall_layers_as_in_envelope
+  condition: vertical_layers.wall_layers_off_envelope <= 1.0e-6
+  message: >-
+    The thermal_layers of the walls in vertical_layers differ from the layers that the
+    model makes from the wall in building_archetype.envelope. The run uses those of the
+    envelope. Delete thermal_layers from the walls, or delete the wall from the envelope
+    to use them.
+  gives: doubt
+  source: >-
+    No paper. Both describe the same wall (gh#3319). One part in a million is allowed
+    for rounding
+  passes:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    building_archetype.envelope:
+      wall: [{thickness: 0.105, conductivity: 0.77, density: 1750, specific_heat_capacity: 1000}]
+    vertical_layers.walls[i].thermal_layers.dz:
+    - [0.0079620853, 0.011943128, 0.0179146919, 0.0268720379, 0.0403080569]
+    - [0.0079620853, 0.011943128, 0.0179146919, 0.0268720379, 0.0403080569]
+    - [0.0079620853, 0.011943128, 0.0179146919, 0.0268720379, 0.0403080569]
+    vertical_layers.walls[i].thermal_layers.k:
+    - [0.77, 0.77, 0.77, 0.77, 0.77]
+    - [0.77, 0.77, 0.77, 0.77, 0.77]
+    - [0.77, 0.77, 0.77, 0.77, 0.77]
+    vertical_layers.walls[i].thermal_layers.rho_cp:
+    - [1750000, 1750000, 1750000, 1750000, 1750000]
+    - [1750000, 1750000, 1750000, 1750000, 1750000]
+    - [1750000, 1750000, 1750000, 1750000, 1750000]
+  fails:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    building_archetype.envelope:
+      wall: [{thickness: 0.105, conductivity: 0.77, density: 1750, specific_heat_capacity: 1000}]
+    vertical_layers.walls[i].thermal_layers.dz:
+    - [0.2, 0.1, 0.1, 0.5, 1.6]
+    - [0.2, 0.1, 0.1, 0.5, 1.6]
+    - [0.2, 0.1, 0.1, 0.5, 1.6]
+
+- name: roof_layers_as_in_envelope
+  condition: vertical_layers.roof_layers_off_envelope <= 1.0e-6
+  message: >-
+    The thermal_layers of the roofs in vertical_layers differ from the layers that the
+    model makes from the roof in building_archetype.envelope. The run uses those of the
+    envelope. Delete thermal_layers from the roofs, or delete the roof from the envelope
+    to use them.
+  gives: doubt
+  source: >-
+    No paper. Both describe the same roof (gh#3319). One part in a million is allowed
+    for rounding
+  passes:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    building_archetype.envelope:
+      roof: [{thickness: 0.15, conductivity: 1.3, density: 2200, specific_heat_capacity: 850}]
+    vertical_layers.roofs[i].thermal_layers.dz:
+    - [0.0113744076, 0.0170616114, 0.0255924171, 0.0383886256, 0.0575829384]
+    - [0.0113744076, 0.0170616114, 0.0255924171, 0.0383886256, 0.0575829384]
+    - [0.0113744076, 0.0170616114, 0.0255924171, 0.0383886256, 0.0575829384]
+    vertical_layers.roofs[i].thermal_layers.k:
+    - [1.3, 1.3, 1.3, 1.3, 1.3]
+    - [1.3, 1.3, 1.3, 1.3, 1.3]
+    - [1.3, 1.3, 1.3, 1.3, 1.3]
+    vertical_layers.roofs[i].thermal_layers.rho_cp:
+    - [1870000, 1870000, 1870000, 1870000, 1870000]
+    - [1870000, 1870000, 1870000, 1870000, 1870000]
+    - [1870000, 1870000, 1870000, 1870000, 1870000]
+  fails:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    building_archetype.envelope:
+      roof: [{thickness: 0.15, conductivity: 1.3, density: 2200, specific_heat_capacity: 850}]
+    vertical_layers.roofs[i].thermal_layers.dz:
+    - [0.2, 0.1, 0.1, 0.5, 1.6]
+    - [0.2, 0.1, 0.1, 0.5, 1.6]
+    - [0.2, 0.1, 0.1, 0.5, 1.6]

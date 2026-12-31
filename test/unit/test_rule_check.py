@@ -272,6 +272,8 @@ def test_a_number_outside_its_limits_leaves_open_what_depends_on_it():
         "forcing_height_high_for_mean_building",
         "land_cover_sum",
         # On the soil and water of a surface that is there.
+        "building_frontal_area_above_zero",
+        "building_height_above_zero",
         "drainage_equation_chosen",
         "drainage_numbers_not_negative",
         "soil_does_not_start_dry",
@@ -283,6 +285,9 @@ def test_a_number_outside_its_limits_leaves_open_what_depends_on_it():
         "water_shares_add_up",
         "water_shares_of_absent_surface",
         "wet_threshold_not_negative",
+        # On the wind between buildings.
+        "building_number_not_negative",
+        "height_deviation_not_negative",
     }
 
 
@@ -411,7 +416,11 @@ def test_what_the_run_does_not_use_is_not_judged(edits):
 
 def test_a_rule_is_judged_where_it_applies():
     assert _rules(_check(SPARTACUS)) >= {"spartacus_needs_facet_storage_heat"}
-    bare = {f"{COVER}.bldgs.sfr": 0.0, f"{COVER}.paved.sfr": 0.81}
+    bare = {
+        f"{COVER}.bldgs.sfr": 0.0,
+        f"{COVER}.paved.sfr": 0.81,
+        f"{LAYERS}.building_frac": [0.0, 0.0, 0.0],
+    }
     assert _check(SPARTACUS | bare).outcome == "no problem found"
 
 
@@ -467,7 +476,9 @@ def test_every_layer_that_fails_is_named_with_its_two_heights():
     assert report.outcome == STOPS
     said = "Layer {}, counted from 0 at the ground, has no thickness: its top (13.1 m)"
     assert [
-        (f.rule, f.paths, f.message.partition(" is not")[0]) for f in report.findings
+        (f.rule, f.paths, f.message.partition(" is not")[0])
+        for f in report.findings
+        if f.rule != "mean_building_as_in_layers"  # compares with these heights
     ] == [
         (
             "layer_heights_rise",
@@ -485,7 +496,7 @@ def test_every_layer_that_fails_is_named_with_its_two_heights():
 def test_what_fills_a_layer_is_added_up():
     # The buildings of the sample take 0.38 and 0.269 of the lower two layers.
     report = _check_layers({"veg_frac": [0.62, 0.7312, 0]})
-    (found,) = report.findings
+    (found,) = (f for f in report.findings if f.rule == "layer_not_overfull")
     assert found.message.startswith("Buildings (0.269) and plants (0.7312) take up")
     assert "the whole of layer 1, counted" in found.message
     assert found.paths[:2] == (f"{LAYERS}.building_frac[1]", f"{LAYERS}.veg_frac[1]")
@@ -527,7 +538,8 @@ def test_the_layers_of_another_site_are_named_there():
     document["sites"][1]["gridiv"] = 2
     second = document["sites"][1]["properties"]["vertical_layers"]
     second["height"] = [0, 24.0, 13.1, 35.0]
-    (found,) = check_config(document).findings
+    findings = check_config(document).findings
+    (found,) = (f for f in findings if f.rule == "layer_heights_rise")
     assert found.paths[:2] == (
         f"{LAYERS.replace('[0]', '[1]')}.height[2]",
         f"{LAYERS.replace('[0]', '[1]')}.height[1]",
@@ -545,7 +557,9 @@ def test_plants_can_be_left_out_where_there_are_no_trees():
     for written in (None, [0.38]):
         report = _check(edits | {path: written})
         assert [found.paths for found in report.findings] == [(path,)]
-        assert (report.outcome, report.not_checked) == (STOPS, ())
+        assert report.outcome == STOPS
+        # A rule on both would be held back too if the plants counted.
+        assert "layer_not_overfull" not in _held_back(report)
 
 
 def test_without_spartacus_no_rule_is_judged_on_the_layers():
@@ -557,7 +571,8 @@ def test_without_spartacus_no_rule_is_judged_on_the_layers():
         }
         report = _check(faults | methods)
         assert _rules(report) <= {None}
-        assert not report.not_checked
+        # EHC works with the mean height of the buildings in the layers.
+        assert _held_back(report).keys() <= {"mean_building_as_in_layers"}
 
 
 # --- never in order while something was held back --------------------------------

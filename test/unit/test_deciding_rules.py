@@ -32,6 +32,7 @@ from supy.data_model.validation.catalogue.rules_core import (
 )
 from supy.data_model.validation.check_differences import is_on
 from supy.data_model.validation.deciding_rules import (
+    REPLACED,
     SETTING,
     DecidingRules,
     rules_decide,
@@ -325,7 +326,10 @@ def test_warnings_stay_where_the_block_around_them_is_missing(monkeypatch):
             for f in found
             if f["severity"] in {"ERROR", "WARNING"}
         })
-    assert said[0] == said[1]
+    block = f"{SITE}.anthropogenic_emissions"
+    # The rules name the block that the file does not have, the function one in it.
+    assert said[0] - said[1] == {("ERROR", f"{block}.heat")}
+    assert said[1] - said[0] == {("ERROR", block)}
     assert len(said[0]) > 10
 
 
@@ -624,7 +628,7 @@ def test_a_warning_is_shown_once_however_often_a_file_is_loaded(setting, monkeyp
     assert len([w for w in shown if "provisional" in str(w.message)]) == 1
 
 
-def test_a_clock_is_told_at_the_same_place_for_two_sites(monkeypatch):
+def test_a_clock_is_told_at_the_time_zone_of_each_site(monkeypatch):
     clock = {
         f"{SITE}.timezone": 0,
         "model.control.output.timestamp_reference": "local_standard_time",
@@ -639,8 +643,9 @@ def test_a_clock_is_told_at_the_same_place_for_two_sites(monkeypatch):
             for f in findings
             if f["code"] == "output.timestamp_reference"
         ])
-    assert found[0]
-    assert found[0] == found[1]
+    # The function names the setting, and the rule the value that its message is on.
+    assert found[0] == ["model.control.output.timestamp_reference"] * 2
+    assert found[1] == [f"sites[{n}].properties.timezone" for n in range(2)]
 
 
 @pytest.mark.usefixtures("graph")
@@ -800,6 +805,8 @@ def test_the_function_speaks_where_its_rule_does_not_apply(sites, monkeypatch):
     # Here the rule is only on sites with buildings. The function also refuses observed
     # storage heat without them.
     _narrow(monkeypatch, "spartacus_without_observed_storage_heat")
+    left = REPLACED - {"option_dependencies"}
+    monkeypatch.setattr("supy.data_model.validation.deciding_rules.REPLACED", left)
     storage = {"model.physics.storage_heat": "observed"}
     document = _with_sites(*([FACETS | storage | BARE] * sites))
     before = _said_on(document, "option_dependencies")
@@ -810,7 +817,9 @@ def test_the_function_speaks_where_its_rule_does_not_apply(sites, monkeypatch):
         SUEWSConfig(**document)
 
 
-def test_a_finding_keeps_the_place_and_the_code_of_the_function(monkeypatch):
+def test_a_finding_has_the_code_of_the_function_and_the_place_of_its_message(
+    monkeypatch,
+):
     storage = {
         "model.physics.storage_heat": "ohm",
         "model.physics.ohm_inc_qf": "exclude",
@@ -833,7 +842,10 @@ def test_a_finding_keeps_the_place_and_the_code_of_the_function(monkeypatch):
 
     before = places()
     monkeypatch.setenv(SETTING, "graph")
-    assert places() == before
+    now = places()
+    # The message of the rule is on the choice of the radiation scheme.
+    assert now[0] == [("model.physics.net_radiation", "scheme.incompatible")]
+    assert now[1] == before[1]
     for document, subject in zip(documents, subjects, strict=True):
         assert _said_on(document, subject)
     assert before[0] == [("model.physics.storage_heat", "scheme.incompatible")]
@@ -1118,10 +1130,12 @@ def test_one_day_set_in_a_block_that_the_file_does_not_have_is_told():
 def test_a_frequency_that_is_not_above_zero_has_no_rest(frequency, monkeypatch):
     output = {"output.freq": frequency, "output.stream_chunk": 30, "tstep": 3600}
     document = sample_with({f"model.control.{n}": v for n, v in output.items()})
-    before = _refusals(document)
+    assert _refusals(document)
     monkeypatch.setenv(SETTING, "graph")
-    assert "left over" not in str(_refusals(document))
-    assert len(_refusals(document)) == len(before)
+    refusals = _refusals(document)
+    assert "left over" not in str(refusals)
+    # Once by the rule, and once for the chunks where the model is loaded.
+    assert ["stream_chunk" in message for message in refusals] == [False, True]
 
 
 @pytest.mark.usefixtures("graph")

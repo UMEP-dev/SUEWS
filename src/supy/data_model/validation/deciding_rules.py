@@ -13,14 +13,23 @@ A value that is missing or cannot be used in the run counts too, unless a functi
 already stops the configuration for it. ``suews validate`` and the check before a run
 ask for that. Loading does not, as it takes a configuration that is still being filled
 in.
+
+``suews validate`` judges a file once (:func:`judging_once`), and once more after it was
+corrected. The model that it builds on the way is not judged again, and the functions
+that have nothing to add to the rules (:data:`REPLACED`) are not run.
 """
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Iterator, Mapping
+from collections.abc import Collection, Generator, Iterable, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import replace
 import os
 import re
 from typing import TYPE_CHECKING, Any, NamedTuple
+
+from pydantic import BaseModel
 
 from ..core.field_errors import RuleFinding
 from .problem_codes import ABSENT_FIELD_CODES
@@ -35,6 +44,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "ON_VALUES",
+    "REPLACED",
     "SETTING",
     "STANDS_BESIDE",
     "Beside",
@@ -42,6 +52,8 @@ __all__ = [
     "Told",
     "is_told",
     "judge_rules",
+    "judged_once",
+    "judging_once",
     "refused_values",
     "rules_decide",
 ]
@@ -695,10 +707,109 @@ def rules_decide() -> bool:
     return chosen == _GRAPH
 
 
+#: The functions that say nothing that the rules, and the check of each value that the
+#: run uses, do not say too. Where a document is judged once they are not run. One that
+#: is not here is run, so a new function counts until its rules are written. So is one
+#: with a rule beside it that waits for a value.
+REPLACED = frozenset({
+    "anthropogenic_emission_inputs_present",
+    "anthropogenic_heat_inputs_present",
+    "archetype_properties",
+    "biogenic_co2_inputs_present",
+    "building_envelope_layers",
+    "building_envelope_unused",
+    "building_facet_water_agree",
+    "building_tree_heights_agree",
+    "conductance_parameters_present",
+    "daylight_control",
+    "deciduous_porosity_range",
+    "drainage_coefficients",
+    "drainage_equation",
+    "dyohm_storage_inputs",
+    "envelope_building_slab",
+    "envelope_facet_layers_agree",
+    "forced_rsl_canopy",
+    "forcing_height",
+    "forcing_height_above_computed_roughness",
+    "forcing_height_above_roughness",
+    "heat_roughness_without_buildings",
+    "hourly_profile_complete",
+    "internal_shading",
+    "irrigation",
+    "irrigation_engine_inputs_present",
+    "land_cover_parameters_present",
+    "layer_inputs_present",
+    "macdonald_roughness_length",
+    "macdonald_tree_frontal_area",
+    "net_radiation_observed_ldown_sample_forcing",
+    "occupants_metabolism",
+    "option_dependencies",
+    "output_daylight_timezone",
+    "output_frequency_timestep",
+    "output_provisional_groups",
+    "output_stream_chunk",
+    "physics_params",
+    "physics_scheme_fields_present",
+    "rcmethod",
+    "roughness_length_order",
+    "rsl_building_frontal_area",
+    "setpoint",
+    "site_required_scheme_fields",
+    "snow_block_present",
+    "snow_engine_inputs_present",
+    "snow_initial_states_range",
+    "snow_parameter_order",
+    "soil_depth_capacity",
+    "soil_observation_consistency",
+    "spartacus_direct_albedo",
+    "spartacus_geometry",
+    "spartacus_inputs_present",
+    "stebbs_blocks_present",
+    "stebbs_outer_capacity_share",
+    "stebbs_props",
+    "stebbs_required_parameters",
+    "stebbs_ten_minute_profiles_complete",
+    "surface_inputs_present",
+    "thermal_layers_positive",
+    "traffic_rate_basis",
+    "vegetation_albedo_range",
+    "vegetation_lai_max_positive",
+    "water_distribution_routing",
+})
+
+#: Whether the present check judges its document once, by the rules kept as data.
+_ONCE: ContextVar[bool] = ContextVar("supy_judged_once", default=False)
+
+
+@contextmanager
+def judging_once(source: Any) -> Generator[None]:
+    """Let the rules judge the document of *source* once, if they decide.
+
+    A model that is built from the document on the way is then not judged again, and the
+    functions in :data:`REPLACED` are not run. A *source* that is a model already is
+    judged as before: its values can be of a kind that no file holds.
+    """
+    token = _ONCE.set(rules_decide() and not isinstance(source, BaseModel))
+    try:
+        yield
+    finally:
+        _ONCE.reset(token)
+
+
+def judged_once() -> bool:
+    """Return whether the present check judges its document once."""
+    return _ONCE.get()
+
+
 def judge_rules(
     context: ValidationContext, functions: Collection[str]
 ) -> DecidingRules | None:
-    """Judge the rules on *context*, if one of them stands beside *functions*."""
+    """Judge the rules on *context*, if one of them stands beside *functions*.
+
+    A model that is built where its document is judged once is not judged again.
+    """
+    if judged_once() and context.model is not None:
+        return None
     beside = {subject.rule for subject in STANDS_BESIDE.values()}
     return None if beside.isdisjoint(functions) else DecidingRules(context)
 
@@ -776,7 +887,7 @@ def refused_values(
     A value that one of *others* is about is left to it. Without the setting there are
     none: then only the functions speak.
     """
-    if not rules_decide():
+    if not rules_decide() or judged_once():
         return []
     from .rule_check import check_config  # ruff: ignore[import-outside-top-level]
 
@@ -832,6 +943,18 @@ class DecidingRules:
             finding.rule in self._beside and self._beside[finding.rule].rule == rule_id
             for finding in self._report.findings
         )
+
+    def replaces(self, rule_id: str) -> bool:
+        """Return whether the function *rule_id* has nothing to add.
+
+        It is asked where a rule beside it was held back, for what the rule needs.
+        """
+        waits = {
+            self._beside[held.rule].rule
+            for held in self._report.not_checked
+            if held.rule in self._beside
+        }
+        return rule_id in REPLACED and rule_id not in waits
 
     def decide(
         self, rule_id: str, results: Iterable[ValidationResult]
@@ -931,16 +1054,19 @@ class DecidingRules:
             for result in results
             if result.status == "ERROR" or _corrects(result)
         ]
+        left: list[Finding] = []
         for finding in self._report.findings:
             if finding.rule is not None or not finding.paths:
                 continue
-            place, code = finding.paths[0], _code_of(finding)
+            place = finding.paths[0]
             is_saved = self._context.saved_states is not None and saved_field(place)
             if place == "sites" or is_saved:
                 continue
-            if not is_told(place, code, told):
-                index = site_of(place)
-                yield self._made(finding, index, place, "MODEL_OPTIONS", code)
+            if not is_told(place, _code_of(finding), told):
+                left.append(finding)
+        for finding in _by_block(left, self._context.yaml_data):
+            place, code = finding.paths[0], _code_of(finding)
+            yield self._made(finding, site_of(place), place, "MODEL_OPTIONS", code)
 
     def _result(
         self, key: _Subject, finding: Finding, old: list[ValidationResult]
@@ -952,7 +1078,7 @@ class DecidingRules:
 
         subject, index = key
         category = RulesRegistry.get_metadata(subject.rule).category
-        place = _place(finding.paths)
+        place = _place(finding.paths, finding.message)
         made = self._made(finding, index, place, category, subject.code)
         if old:
             # With this mark the report makes one of a length that it is told twice.
@@ -1006,14 +1132,62 @@ class DecidingRules:
         )
 
 
-def _place(paths: tuple[str, ...]) -> str:
+def _by_block(findings: list[Finding], document: Mapping[str, Any]) -> list[Finding]:
+    """Return *findings* on single values with one for each block that is missing.
+
+    A block that *document* does not have is told of once, with the values that the run
+    needs from it, and not once for each of these.
+    """
+    inside: dict[str, list[Finding]] = {}
+    for finding in findings:
+        block = _missing_block(finding.paths[0], document) if finding.missing else None
+        inside.setdefault(block or finding.paths[0], []).append(finding)
+    return [
+        each[0] if len(each) == 1 else _on_block(block, each)
+        for block, each in inside.items()
+    ]
+
+
+def _missing_block(place: str, document: Any) -> str | None:
+    """Return the outermost block around *place* that *document* does not have."""
+    here = document
+    for part in re.finditer(r"([^.\[\]]+)|\[(\d+)\]", place):
+        name, number = part.groups()
+        try:
+            here = here[name] if name else here[int(number)]
+        except (KeyError, IndexError, TypeError):
+            here = None
+        if here is None or here == {}:
+            around = place[: part.end()]
+            return around if around != place else None
+    return None
+
+
+def _on_block(block: str, findings: list[Finding]) -> Finding:
+    """Return one finding on *block* for the *findings* on the values in it."""
+    names = [one.paths[0].removeprefix(block).lstrip(".") for one in findings]
+    more = f" and {len(names) - 5} more" if len(names) > 5 else ""
+    short = re.sub(r"^sites\[\d+\]\.(?:properties\.(?:land_cover\.)?)?", "", block)
+    needs = f"{short} is missing. The run needs {', '.join(names[:5])}{more} from it."
+    return replace(findings[0], paths=(block,), message=needs)
+
+
+def _place(paths: tuple[str, ...], message: str) -> str:
     """Return the place of a finding on the values at *paths*.
 
-    That is the first, or the list around it where the finding is on several of its
-    entries: what they amount to is not about the first alone. The shares of water that
-    leave a surface count as such a list.
+    That is the one that the *message* names first, as the finding is about it. It is
+    the list around that place where the finding is on several of its entries: what they
+    amount to is not about one alone. The shares of water that leave a surface count as
+    such a list.
     """
-    first, *others = paths
+
+    def is_named(path: str) -> int:
+        name = re.sub(r"\[\d+\]$", "", path).rpartition(".")[2]
+        found = re.search(rf"\b{re.escape(name)}\b", message)
+        return found.start() if found else len(message)
+
+    first = min(paths, key=is_named)
+    others = [path for path in paths if path != first]
     for entry in re.finditer(r"(?<!^sites)\[\d+\]|(?<=\.waterdist)\.\w+", first):
         around = first[: entry.start()]
         if any(

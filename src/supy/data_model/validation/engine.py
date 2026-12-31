@@ -72,7 +72,7 @@ from .applicability import (
     thaw_for_source_view,
 )
 from .closest_release import read_as_closest_release
-from .deciding_rules import rules_decide
+from .deciding_rules import judging_once, rules_decide
 from .core.yaml_helpers import (
     _is_stebbs_nested_block,
     _legacy_stebbs_master_value,
@@ -3420,9 +3420,10 @@ def validate(
             _authored_provenance=context.authored_provenance,
             _saved_states=context.saved_states,
         )
-        report, document = run()
-        if accept and report._stop != "unread":
-            report, document = _accept_suggestions(report, document, accept, run)
+        with judging_once(source):
+            report, document = run()
+            if accept and report._stop != "unread":
+                report, document = _accept_suggestions(report, document, accept, run)
     except Exception as exc:
         if _context is not None:
             raise

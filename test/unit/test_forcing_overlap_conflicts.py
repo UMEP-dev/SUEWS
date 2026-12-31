@@ -545,6 +545,18 @@ def test_separate_time_grids_keep_per_file_values(tmp_path, hourly, case):
     pd.testing.assert_frame_equal(actual.df, _per_file(paths), check_exact=True)
 
 
+def test_hourly_file_inside_a_half_hourly_one_is_not_mixed_in(tmp_path, hourly):
+    """Together the stamps are regular, but the averages cover unlike periods."""
+    half = hourly.loc[hourly.index.repeat(2)].reset_index(drop=True)
+    half["imin"] = [0, 30] * len(hourly)
+    paths = [
+        _write(tmp_path / "half.txt", half),
+        _write(tmp_path / "hour.txt", hourly.iloc[9:15]),
+    ]
+    with pytest.raises(ForcingConflictError, match="kdown"):
+        SUEWSForcing.from_file(paths)
+
+
 @pytest.mark.parametrize("tstep_mod", [None, 3600, 7200])
 def test_no_interpolation_preserves_raw_merge(tmp_path, hourly, tstep_mod):
     """Keep raw pressure sentinels and the existing precedence when not refining."""

@@ -219,7 +219,7 @@ Each weight is a linear ramp clamped to the interval from 0 to 1:
    w_w = \max(w_{surf}, w_{soil}) .
 
 The summer weight uses the 5-day running mean air temperature :math:`\bar{T}_{5d}` (degC); the threshold ``ohm_threshold_summer_winter`` (:math:`T_{sw}`) sits at the centre of a 0.5 degC-wide transition, with full winter weight at and below :math:`T_{sw} - 0.25` degC and full summer weight at and above :math:`T_{sw} + 0.25` degC.
-The surface-wetness weight rises linearly from zero at a surface water store :math:`S` of 0 mm to one at 0.1 mm; for paved and building surfaces, which have no soil store, it is the only wet/dry route.
+The surface-wetness weight rises linearly from zero at a surface water store :math:`S` of 0 mm to one at 0.1 mm; for paved and building surfaces, whose soil store is not used for this weight, it is the only wet/dry route.
 For evergreen trees, deciduous trees, grass and bare soil with positive soil-store capacity, the soil-moisture ratio :math:`\theta` adds a second wet weight centred on ``ohm_threshold_wet_dry`` (:math:`\theta_{wd}`) over a 0.04-wide transition.
 Taking the larger of the two means that a lawn wetted by an evening shower keeps its wet coefficients even when the clay beneath is dry.
 Snow storage heat uses the winter-wet set directly, without blending.

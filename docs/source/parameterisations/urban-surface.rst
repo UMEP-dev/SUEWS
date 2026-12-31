@@ -173,13 +173,15 @@ Water closure as implemented in SUEWS
 
 Each land-cover tile holds water at its surface, and every tile except open
 water also has a soil store beneath it. Precipitation and external water use
-are added tile by tile; surface water evaporates, drains to the soil store, or
-runs off when the surface store overflows or the input arrives too quickly to
-infiltrate. Water leaving one tile can be redistributed onto others in the
-same grid according to user-supplied distribution fractions, and, when snow is
-not modelled, water also moves laterally between the soil stores of
-neighbouring tiles. Total water use is split into an internal part, consumed
-indoors, and the external part :math:`I_e` that reaches the surfaces.
+are added tile by tile; surface water evaporates or drains, and the drained
+water enters the soil store, moves to other tiles or runs off. On every tile
+except open water, input that arrives faster than a fixed limit runs off at
+once; open water runs off above its ``state_limit``. Water leaving one tile
+can be redistributed onto others in the same grid according to user-supplied
+distribution fractions, and, when snow is not modelled, water also moves
+laterally between the soil stores of neighbouring tiles. Total water use is
+split into an internal part, consumed indoors, and the external part
+:math:`I_e` that reaches the surfaces.
 Equation :eq:`urban-surface-swb` assumes no prescribed net inflow to open
 water and no changing snowpack; the kernel separately allows a prescribed
 water-body flow change, and tracks snowpack storage separately when snow is

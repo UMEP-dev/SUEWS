@@ -150,7 +150,7 @@ def test_plot_comp_band_is_the_95_percent_confidence_of_the_line():
     width = np.ptp(corners[np.isclose(corners[:, 0], x_max), 1])
 
     design = np.column_stack([np.ones(len(df_var)), df_var["Obs"]])
-    coefs, (squares,), *_ = np.linalg.lstsq(design, df_var["Sim"], rcond=None)
+    _, (squares,), *_ = np.linalg.lstsq(design, df_var["Sim"], rcond=None)
     at_max = np.array([1, x_max])
     variance = squares / 198 * at_max @ np.linalg.inv(design.T @ design) @ at_max
     # 1.97202 is the 97.5 % quantile of the t distribution with 198 degrees of freedom.

@@ -98,7 +98,8 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-# Fitting surface conductance and roughness to observations (calib_g, cal_z0zd)
+# Fitting surface conductance (calib_g, fit_g_*, deriv_g_*_noah) and roughness
+# (cal_z0zd) to observations
 calibration = [
     "lmfit>=1.3.2",
 ]

@@ -301,7 +301,6 @@ def safe_stdout_stderr():
 def download_cds(fn, dict_req):
     import tempfile
 
-    c = import_cdsapi().Client()
     path_fn = Path(fn)
     if path_fn.exists():
         logger_supy.warning(f"{fn} exists!")
@@ -313,7 +312,7 @@ def download_cds(fn, dict_req):
             with chdir(td):
                 # Ensure stdout/stderr exist for tqdm in headless environments
                 with safe_stdout_stderr():
-                    c.retrieve(**dict_req)
+                    import_cdsapi().Client().retrieve(**dict_req)
                 # move the downloaded file to desired location
                 shutil.move(path_fn.name, fn)
         # hold on a bit for the next request

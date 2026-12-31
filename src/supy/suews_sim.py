@@ -54,10 +54,14 @@ from ._save import (
 from ._supy_module import _save_supy
 from .constants import SEC_PER_HOUR
 from .data_model import RefValue
+from .data_model.configuration.version import CURRENT_SCHEMA_VERSION
 from .data_model.core import SUEWSConfig
 from .data_model.core.df_column_renames import ANOHM_COLUMNS
 from .data_model.core.model import OutputControl, check_stream_chunk
-from .data_model.core.physics_written import respell_options
+from .data_model.core.physics_written import (
+    refuse_numeric_option_codes,
+    respell_options,
+)
 from .data_model.output.former_names import former_name_hint
 
 # Import new OOP classes
@@ -295,14 +299,12 @@ class SUEWSSimulation:
                 # explicitly-set fields plus this update), so from_dict's
                 # default raw snapshot of it is the correct record for
                 # raw-gated completeness checks.
-                from .util.converter.yaml_upgrade import (  # ruff: ignore[import-outside-top-level]
-                    check_patch_options,
-                )
-
                 patched_paths: set[str] = set()
                 seeded_containers: set[str] = set()
                 derived_alb_refs: dict[str, bool] = {}
-                choices = check_patch_options(config)
+                # A patch with an older label is converted below, codes included.
+                if config.get("schema_version") in (None, CURRENT_SCHEMA_VERSION):
+                    refuse_numeric_option_codes(config, is_patch=True)
                 merged = self._merge_config_updates(
                     self._config,
                     config,
@@ -330,8 +332,6 @@ class SUEWSSimulation:
                 candidate_state = candidate._to_run_df_state()
                 self._config = candidate
                 self._df_state_init = candidate_state
-                for choice in choices:
-                    logger_supy.warning(choice)
 
                 if auto_load_forcing and units is not None:
                     self._try_load_forcing_from_config(units=units)
@@ -1064,8 +1064,13 @@ class SUEWSSimulation:
 
         Runs the shared configuration validator together with live engine
         contracts, forcing validation, prepared forcing cadence against
-        ``model.control.tstep``, run-period coverage, restart/checkpoint
-        continuity, and Rust backend checks.
+        ``model.control.tstep``, run-period coverage, and Rust backend checks.
+
+        With a checkpoint attached, this method checks compatibility with the
+        configuration. The continuity check is on by default and requires the
+        first selected forcing row to fall one model timestep after the
+        checkpoint's last timestamp. :meth:`from_state` attaches no checkpoint,
+        so a cold start can be ``run_ready`` even if you intended to continue.
 
         Parameters
         ----------
@@ -2417,20 +2422,22 @@ class SUEWSSimulation:
 
     @classmethod
     def from_state(cls, state: Union[str, Path, pd.DataFrame]):
-        """Create SUEWSSimulation from legacy DFState.
+        """Load initial conditions from legacy DFState data.
 
-        This compatibility adapter reads older DFState CSV/parquet/DataFrame
-        artifacts. New continuation workflows should use
-        ``from_checkpoint(config, checkpoint)``.
+        .. deprecated:: 2026.4.25.dev
+            To continue a run, use :meth:`from_output` or :meth:`from_checkpoint`.
+            :meth:`save` writes the restart state as a JSON checkpoint.
+
+        Passing ``output.state_final`` loads the legacy ``state_init`` values
+        without attaching a checkpoint. For a continued run, this may
+        reproduce neither its starting state nor its ending state.
 
         Parameters
         ----------
         state : str, Path, or pandas.DataFrame
-            State to load for continuation. Can be:
-
-            - Path to CSV file: `df_state.csv` or `df_state_{site}.csv`
-            - Path to Parquet file: `{site}_SUEWS_state_final.parquet`
-            - DataFrame: `df_state_final` from previous simulation
+            Legacy DFState DataFrame or path to an existing DFState CSV or
+            Parquet file. If the index has a level named ``datetime``, the
+            loader uses the rows at the latest timestamp.
 
         Returns
         -------
@@ -2443,41 +2450,9 @@ class SUEWSSimulation:
         If the saved state was created with a different SUEWS version,
         a warning is issued about potential compatibility issues.
 
-        Examples
-        --------
-        Legacy import from saved file:
-
-        >>> # Period 1
-        >>> sim1 = SUEWSSimulation("config.yaml")
-        >>> sim1.update_forcing("forcing_2023.txt")
-        >>> sim1.run()
-        >>> paths = sim1.save("output/")
-
-        >>> # Period 2 - legacy DFState continuation
-        >>> sim2 = SUEWSSimulation.from_state("output/df_state.csv")
-        >>> sim2.update_forcing("forcing_2024.txt")
-        >>> sim2.run()
-
-        Legacy import from DataFrame directly:
-
-        >>> # In-memory continuation without saving to file
-        >>> sim1 = SUEWSSimulation.from_sample_data()
-        >>> sim1.run()
-        >>> df_state_final = sim1.state_final
-        >>>
-        >>> # Continue with new forcing
-        >>> sim2 = SUEWSSimulation.from_state(df_state_final)
-        >>> sim2.update_forcing("forcing_2024.txt")
-        >>> sim2.run()
-
-        Load from Parquet format:
-
-        >>> sim2 = SUEWSSimulation.from_state(
-        ...     "output/TestSite_SUEWS_state_final.parquet"
-        ... )
-
         See Also
         --------
+        from_output : Continue from a previous run's output and checkpoint
         from_checkpoint : Create continuation from YAML config and checkpoint
         save : Save simulation results and checkpoint
         reset : Clear results and reset to initial state
@@ -2561,35 +2536,40 @@ class SUEWSSimulation:
 
     @classmethod
     def from_output(cls, output: SUEWSOutput) -> "SUEWSSimulation":
-        """Create SUEWSSimulation from previous output for continuation runs.
+        """Continue a simulation from the checkpoint in a previous run's output.
 
-        Convenience method that extracts the final state from a SUEWSOutput
-        object and creates a new simulation ready for continuation.
+        The checkpoint carries the evolved model state. The configuration
+        retains its original dates, so supply forcing for the next period
+        and select that period explicitly in :meth:`check_readiness` and
+        :meth:`run`.
 
         Parameters
         ----------
         output : SUEWSOutput
-            Output object from a previous simulation run.
+            Output with its configuration and typed checkpoint. If the
+            checkpoint is absent, this method falls back to the deprecated
+            :meth:`from_state` loader.
 
         Returns
         -------
         SUEWSSimulation
-            Simulation instance initialised with checkpoint from output,
-            ready for new forcing data and run.
+            Simulation ready for new forcing data.
 
         Examples
         --------
-        Seamless continuation from previous run:
+        Use the bundled forcing for both days and check how the second run
+        started.
 
-        >>> # Run first period
-        >>> sim1 = SUEWSSimulation("config.yaml")
-        >>> sim1.update_forcing("forcing_2023.txt")
-        >>> output1 = sim1.run()
-
-        >>> # Continue from output checkpoint
-        >>> sim2 = SUEWSSimulation.from_output(output1)
-        >>> sim2.update_forcing("forcing_2024.txt")
-        >>> output2 = sim2.run()
+        >>> from supy import SUEWSSimulation
+        >>> sim = SUEWSSimulation.from_sample_data()
+        >>> first = sim.run(start_date="2012-01-01", end_date="2012-01-01", n_jobs=1)
+        >>> next_sim = SUEWSSimulation.from_output(first).update_forcing(sim.forcing)
+        >>> period = {"start_date": "2012-01-02", "end_date": "2012-01-02"}
+        >>> next_sim.check_readiness(mode="public", **period).verdict
+        'run_ready'
+        >>> second = next_sim.run(n_jobs=1, **period)
+        >>> second.metadata["initialisation"]["origin"]
+        'checkpoint'
 
         See Also
         --------
@@ -2991,22 +2971,24 @@ class SUEWSSimulation:
 
     @property
     def state_final(self) -> Optional[pd.DataFrame]:
-        """Legacy final state DataFrame after simulation.
+        """Legacy DFState compatibility view for the most recent run.
 
-        Prefer ``checkpoint`` for restart/continuation workflows.
+        A continuation starts from the input checkpoint's ``grid_states``
+        and leaves ``state_init`` unchanged. To continue from the evolved
+        state, use :attr:`checkpoint` or pass the output to :meth:`from_output`.
 
         Returns
         -------
         pandas.DataFrame or None
-            Legacy final state after simulation run.
-            None if simulation hasn't been run yet.
+            A copy of ``state_init`` with a ``version`` column recording the
+            SuPy version, or ``None`` before the run.
 
         See Also
         --------
-        :ref:`df_state_final` : Legacy final state DataFrame structure and references
-        state_init : Initial state before simulation
+        :ref:`df_state_final` : Legacy DFState view and column structure
+        state_init : State derived from configuration or imported from legacy DFState
         reset : Clear results and reset to initial state
-        checkpoint : Typed restart artifact
+        checkpoint : Typed restart state
         from_checkpoint : Create new simulation from checkpoint
 
         Examples

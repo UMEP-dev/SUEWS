@@ -1,5 +1,5 @@
 name: sample_config
-schema_version: 2026.6.dev35
+schema_version: 2026.6.dev40
 description: Sample configuration built from benchmark 1a (Ward et al. 2016) model
   configuration
 strict_initial_state_bounds: true
@@ -19,7 +19,6 @@ model:
       dir: ./Output
       timestamp_reference: follow
     diagnose: 0
-    diag_qs: 0
     flag_test: 0
     start_time: '2012-01-01'
     end_time: '2012-12-31'
@@ -2627,72 +2626,7 @@ sites:
         ref:
           desc: 'Unreferenced: legacy snow-module placeholder from SUEWS_Snow.txt
             (snow disabled in sample); not in SUEWS-database'
-      ohm_threshold_summer_winter:
-        value: 10.0
-        ref:
-          desc: 'Unreferenced: legacy OHM threshold from SUEWS_Snow.txt; not in SUEWS-database'
-      ohm_threshold_wet_dry:
-        value: 0.9
-        ref:
-          desc: 'Unreferenced: legacy OHM threshold from SUEWS_Snow.txt; not in SUEWS-database'
       ohm_coef:
-        summer_dry:
-          a1:
-            value: 0.25
-            ref:
-              desc: Jarvi et al. (2014), Tables 3 and 4(b) (pp. 1700-1701)
-              ID: records/ohm/helsinki--jarvi2014--snow
-              DOI: 10.5194/gmd-7-1691-2014
-          a2:
-            value: 0.6
-            ref:
-              desc: Jarvi et al. (2014), Tables 3 and 4(b) (pp. 1700-1701)
-              ID: records/ohm/helsinki--jarvi2014--snow
-              DOI: 10.5194/gmd-7-1691-2014
-          a3:
-            value: -30.0
-            ref:
-              desc: Jarvi et al. (2014), Tables 3 and 4(b) (pp. 1700-1701)
-              ID: records/ohm/helsinki--jarvi2014--snow
-              DOI: 10.5194/gmd-7-1691-2014
-        summer_wet:
-          a1:
-            value: 0.25
-            ref:
-              desc: Jarvi et al. (2014), Tables 3 and 4(b) (pp. 1700-1701)
-              ID: records/ohm/helsinki--jarvi2014--snow
-              DOI: 10.5194/gmd-7-1691-2014
-          a2:
-            value: 0.6
-            ref:
-              desc: Jarvi et al. (2014), Tables 3 and 4(b) (pp. 1700-1701)
-              ID: records/ohm/helsinki--jarvi2014--snow
-              DOI: 10.5194/gmd-7-1691-2014
-          a3:
-            value: -30.0
-            ref:
-              desc: Jarvi et al. (2014), Tables 3 and 4(b) (pp. 1700-1701)
-              ID: records/ohm/helsinki--jarvi2014--snow
-              DOI: 10.5194/gmd-7-1691-2014
-        winter_dry:
-          a1:
-            value: 0.25
-            ref:
-              desc: Jarvi et al. (2014), Tables 3 and 4(b) (pp. 1700-1701)
-              ID: records/ohm/helsinki--jarvi2014--snow
-              DOI: 10.5194/gmd-7-1691-2014
-          a2:
-            value: 0.6
-            ref:
-              desc: Jarvi et al. (2014), Tables 3 and 4(b) (pp. 1700-1701)
-              ID: records/ohm/helsinki--jarvi2014--snow
-              DOI: 10.5194/gmd-7-1691-2014
-          a3:
-            value: -30.0
-            ref:
-              desc: Jarvi et al. (2014), Tables 3 and 4(b) (pp. 1700-1701)
-              ID: records/ohm/helsinki--jarvi2014--snow
-              DOI: 10.5194/gmd-7-1691-2014
         winter_wet:
           a1:
             value: 0.25
@@ -2729,11 +2663,6 @@ sites:
             DOI: 10.1016/j.isprsjprs.2014.05.005
         ohm_threshold_summer_winter:
           value: 10.0
-          ref:
-            desc: 'Unreferenced: legacy OHM threshold from SUEWS_NonVeg.txt; not in
-              SUEWS-database'
-        ohm_threshold_wet_dry:
-          value: 0.9
           ref:
             desc: 'Unreferenced: legacy OHM threshold from SUEWS_NonVeg.txt; not in
               SUEWS-database'
@@ -2901,13 +2830,6 @@ sites:
                 water-routing fraction'
               DOI: 10.1016/j.uclim.2016.05.001
         storage_drain_params:
-          store_min:
-            value: 0.48
-            ref:
-              desc: Ward et al. (2018), Equations 3-4 and Table 1, Swindon model inputs
-                (pp. 651-652)
-              ID: records/surfaces/paved/se-england--ward2016--water-storage
-              DOI: 10.1002/joc.5200
           store_max:
             value: 0.48
             ref:
@@ -2941,8 +2863,6 @@ sites:
                 (pp. 651-652)
               ID: records/surfaces/paved/se-england--ward2016--drainage
               DOI: 10.1002/joc.5200
-        snowpack_limit:
-          value: -999.0
         thermal_layers:
           dz:
             value:
@@ -2974,18 +2894,20 @@ sites:
             ref:
               desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
                 not in SUEWS-database'
-        irrigation_fraction:
-          value: 0.0
-          ref:
-            desc: 'Ward et al. (2016), Section 3.2 (p. 6): zero irrigation assumed
-              for UK sites'
-            DOI: 10.1016/j.uclim.2016.05.001
         alb:
           value: 0.1
           ref:
             desc: Ward et al. (2016), Table 2, original and adjusted albedo values
               (p. 8)
             ID: records/surfaces/paved/se-england--ward2016--albedo
+            DOI: 10.1016/j.uclim.2016.05.001
+        snowpack_limit:
+          value: -999.0
+        irrigation_fraction:
+          value: 0.0
+          ref:
+            desc: 'Ward et al. (2016), Section 3.2 (p. 6): zero irrigation assumed
+              for UK sites'
             DOI: 10.1016/j.uclim.2016.05.001
       bldgs:
         sfr:
@@ -3003,11 +2925,6 @@ sites:
             DOI: 10.1016/j.uclim.2016.05.001
         ohm_threshold_summer_winter:
           value: 10.0
-          ref:
-            desc: 'Unreferenced: legacy OHM threshold from SUEWS_NonVeg.txt; not in
-              SUEWS-database'
-        ohm_threshold_wet_dry:
-          value: 0.9
           ref:
             desc: 'Unreferenced: legacy OHM threshold from SUEWS_NonVeg.txt; not in
               SUEWS-database'
@@ -3175,13 +3092,6 @@ sites:
                 within-grid water-routing fraction'
               DOI: 10.1016/j.uclim.2016.05.001
         storage_drain_params:
-          store_min:
-            value: 0.25
-            ref:
-              desc: Ward et al. (2018), Equations 3-4 and Table 1, Swindon model inputs
-                (pp. 651-652)
-              ID: records/surfaces/bldgs/se-england--ward2016--water-storage
-              DOI: 10.1002/joc.5200
           store_max:
             value: 0.25
             ref:
@@ -3215,8 +3125,6 @@ sites:
                 (pp. 651-652)
               ID: records/surfaces/bldgs/se-england--ward2016--drainage
               DOI: 10.1002/joc.5200
-        snowpack_limit:
-          value: -999.0
         thermal_layers:
           dz:
             value:
@@ -3248,18 +3156,20 @@ sites:
             ref:
               desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
                 not in SUEWS-database'
-        irrigation_fraction:
-          value: 0.0
-          ref:
-            desc: 'Ward et al. (2016), Section 3.2 (p. 6): zero irrigation assumed
-              for UK sites'
-            DOI: 10.1016/j.uclim.2016.05.001
         alb:
           value: 0.12
           ref:
             desc: Ward et al. (2016), Section 4.2.2 and Table 2, original and adjusted
               building albedo (p. 8)
             ID: records/surfaces/bldgs/london--ward2016--albedo
+            DOI: 10.1016/j.uclim.2016.05.001
+        snowpack_limit:
+          value: -999.0
+        irrigation_fraction:
+          value: 0.0
+          ref:
+            desc: 'Ward et al. (2016), Section 3.2 (p. 6): zero irrigation assumed
+              for UK sites'
             DOI: 10.1016/j.uclim.2016.05.001
         faibldg:
           value: 0.11
@@ -3288,10 +3198,6 @@ sites:
             DOI: 10.1016/j.jhydrol.2011.10.001
         ohm_threshold_summer_winter:
           value: 10.0
-          ref:
-            desc: 'Unreferenced: legacy OHM threshold from SUEWS_Veg.txt; not in SUEWS-database'
-        ohm_threshold_wet_dry:
-          value: 0.9
           ref:
             desc: 'Unreferenced: legacy OHM threshold from SUEWS_Veg.txt; not in SUEWS-database'
         ohm_coef:
@@ -3458,13 +3364,6 @@ sites:
                 within-grid water-routing fraction'
               DOI: 10.1016/j.uclim.2016.05.001
         storage_drain_params:
-          store_min:
-            value: 1.3
-            ref:
-              desc: Ward et al. (2018), Equations 3-4 and Table 1, Swindon model inputs
-                (pp. 651-652)
-              ID: records/surfaces/evetr/se-england--ward2016--water-storage
-              DOI: 10.1002/joc.5200
           store_max:
             value: 1.3
             ref:
@@ -3498,8 +3397,6 @@ sites:
                 (pp. 651-652)
               ID: records/surfaces/evetr/se-england--ward2016--drainage
               DOI: 10.1002/joc.5200
-        snowpack_limit:
-          value: -999.0
         thermal_layers:
           dz:
             value:
@@ -3531,6 +3428,12 @@ sites:
             ref:
               desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
                 not in SUEWS-database'
+        ohm_threshold_wet_dry:
+          value: 0.9
+          ref:
+            desc: 'Unreferenced: legacy OHM threshold from SUEWS_Veg.txt; not in SUEWS-database'
+        snowpack_limit:
+          value: -999.0
         irrigation_fraction:
           value: 0.0
           ref:
@@ -3606,23 +3509,11 @@ sites:
             ref:
               desc: 'Unreferenced: sample calibration for daily-increment LAI formulation
                 (PR #2346, schema 2026.6.dev23); not in SUEWS-database'
-          gdd_full:
-            value: 300.0
-            ref:
-              desc: Jarvi et al. (2011), Table 2b, general model run options (p. 223)
-              ID: records/surfaces/evetr/se-england--ward2016--phenology
-              DOI: 10.1016/j.jhydrol.2011.10.001
           base_temperature_senescence:
             value: 22.0
             ref:
               desc: 'Unreferenced: sample calibration for daily-increment LAI formulation
                 (PR #2346, schema 2026.6.dev23); not in SUEWS-database'
-          sdd_full:
-            value: -450.0
-            ref:
-              desc: Jarvi et al. (2011), Table 2b, general model run options (p. 223)
-              ID: records/surfaces/evetr/se-england--ward2016--phenology
-              DOI: 10.1016/j.jhydrol.2011.10.001
           lai_min:
             value: 4.0
             ref:
@@ -3658,13 +3549,6 @@ sites:
               ref:
                 desc: 'Unreferenced: sample calibration for daily-increment LAI formulation
                   (PR #2346, schema 2026.6.dev23); not in SUEWS-database'
-          lai_type:
-            value: 1
-            ref:
-              desc: Jarvi et al. (2011), Table 2, model parameter values by surface
-                type and general run options (p. 223)
-              ID: records/surfaces/evetr/se-england--ward2016--lai
-              DOI: 10.1016/j.jhydrol.2011.10.001
           gdd_base:
             value: 120.0
             ref:
@@ -3710,10 +3594,6 @@ sites:
             ID: records/surfaces/dectr/london--ward2016--emissivity
         ohm_threshold_summer_winter:
           value: 10.0
-          ref:
-            desc: 'Unreferenced: legacy OHM threshold from SUEWS_Veg.txt; not in SUEWS-database'
-        ohm_threshold_wet_dry:
-          value: 0.9
           ref:
             desc: 'Unreferenced: legacy OHM threshold from SUEWS_Veg.txt; not in SUEWS-database'
         ohm_coef:
@@ -3880,13 +3760,6 @@ sites:
                 within-grid water-routing fraction'
               DOI: 10.1016/j.uclim.2016.05.001
         storage_drain_params:
-          store_min:
-            value: 0.3
-            ref:
-              desc: Ward et al. (2018), Equations 3-4 and Table 1, Swindon model inputs
-                (pp. 651-652)
-              ID: records/surfaces/dectr/se-england--ward2016--water-storage
-              DOI: 10.1002/joc.5200
           store_max:
             value: 0.8
             ref:
@@ -3897,8 +3770,8 @@ sites:
           store_cap:
             value: 0.3
             ref:
-              desc: 'Unreferenced: initial winter storage capacity mirroring storage_drain_params.store_min
-                (0.3); not stored separately in SUEWS-database'
+              desc: 'Unreferenced: initial winter storage capacity mirroring StorageMin
+                of the old tables (0.3); not stored separately in SUEWS-database'
           drain_eq:
             value: 2
             ref:
@@ -3920,8 +3793,6 @@ sites:
                 (pp. 651-652)
               ID: records/surfaces/dectr/se-england--ward2016--drainage
               DOI: 10.1002/joc.5200
-        snowpack_limit:
-          value: -999.0
         thermal_layers:
           dz:
             value:
@@ -3953,6 +3824,12 @@ sites:
             ref:
               desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
                 not in SUEWS-database'
+        ohm_threshold_wet_dry:
+          value: 0.9
+          ref:
+            desc: 'Unreferenced: legacy OHM threshold from SUEWS_Veg.txt; not in SUEWS-database'
+        snowpack_limit:
+          value: -999.0
         irrigation_fraction:
           value: 0.0
           ref:
@@ -4028,23 +3905,11 @@ sites:
             ref:
               desc: 'Unreferenced: sample calibration for daily-increment LAI formulation
                 (PR #2346, schema 2026.6.dev23); not in SUEWS-database'
-          gdd_full:
-            value: 300.0
-            ref:
-              desc: Jarvi et al. (2011), Table 2b, general model run options (p. 223)
-              ID: records/surfaces/dectr/se-england--ward2016--phenology
-              DOI: 10.1016/j.jhydrol.2011.10.001
           base_temperature_senescence:
             value: 22.0
             ref:
               desc: 'Unreferenced: sample calibration for daily-increment LAI formulation
                 (PR #2346, schema 2026.6.dev23); not in SUEWS-database'
-          sdd_full:
-            value: -450.0
-            ref:
-              desc: Jarvi et al. (2011), Table 2b, general model run options (p. 223)
-              ID: records/surfaces/dectr/se-england--ward2016--phenology
-              DOI: 10.1016/j.jhydrol.2011.10.001
           lai_min:
             value: 1.0
             ref:
@@ -4080,13 +3945,6 @@ sites:
               ref:
                 desc: 'Unreferenced: sample calibration for daily-increment LAI formulation
                   (PR #2346, schema 2026.6.dev23); not in SUEWS-database'
-          lai_type:
-            value: 1
-            ref:
-              desc: Jarvi et al. (2011), Table 2, model parameter values by surface
-                type and general run options (p. 223)
-              ID: records/surfaces/dectr/se-england--ward2016--lai
-              DOI: 10.1016/j.jhydrol.2011.10.001
           gdd_base:
             value: 120.0
             ref:
@@ -4130,13 +3988,13 @@ sites:
         capacity_max_deciduous:
           value: 0.8
           ref:
-            desc: 'Unreferenced: legacy deciduous storage bound mirroring storage_drain_params
-              store_max/store_min; not stored separately in SUEWS-database'
+            desc: 'Unreferenced: legacy deciduous storage bound mirroring StorageMax
+              and StorageMin of the old tables; not stored separately in SUEWS-database'
         capacity_min_deciduous:
           value: 0.3
           ref:
-            desc: 'Unreferenced: legacy deciduous storage bound mirroring storage_drain_params
-              store_max/store_min; not stored separately in SUEWS-database'
+            desc: 'Unreferenced: legacy deciduous storage bound mirroring StorageMax
+              and StorageMin of the old tables; not stored separately in SUEWS-database'
       grass:
         sfr:
           value: 0.03
@@ -4153,10 +4011,6 @@ sites:
             DOI: 10.1016/j.jhydrol.2011.10.001
         ohm_threshold_summer_winter:
           value: 10.0
-          ref:
-            desc: 'Unreferenced: legacy OHM threshold from SUEWS_Veg.txt; not in SUEWS-database'
-        ohm_threshold_wet_dry:
-          value: 0.9
           ref:
             desc: 'Unreferenced: legacy OHM threshold from SUEWS_Veg.txt; not in SUEWS-database'
         ohm_coef:
@@ -4323,13 +4177,6 @@ sites:
                 water-routing fraction'
               DOI: 10.1016/j.uclim.2016.05.001
         storage_drain_params:
-          store_min:
-            value: 1.9
-            ref:
-              desc: Ward et al. (2018), Equations 3-4 and Table 1, Swindon model inputs
-                (pp. 651-652)
-              ID: records/surfaces/grass/se-england--ward2016--water-storage
-              DOI: 10.1002/joc.5200
           store_max:
             value: 1.9
             ref:
@@ -4363,8 +4210,6 @@ sites:
                 (pp. 651-652)
               ID: records/surfaces/grass/se-england--ward2016--drainage
               DOI: 10.1002/joc.5200
-        snowpack_limit:
-          value: -999.0
         thermal_layers:
           dz:
             value:
@@ -4396,6 +4241,12 @@ sites:
             ref:
               desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
                 not in SUEWS-database'
+        ohm_threshold_wet_dry:
+          value: 0.9
+          ref:
+            desc: 'Unreferenced: legacy OHM threshold from SUEWS_Veg.txt; not in SUEWS-database'
+        snowpack_limit:
+          value: -999.0
         irrigation_fraction:
           value: 0.0
           ref:
@@ -4470,23 +4321,11 @@ sites:
             ref:
               desc: 'Unreferenced: sample calibration for daily-increment LAI formulation
                 (PR #2346, schema 2026.6.dev23); not in SUEWS-database'
-          gdd_full:
-            value: 300.0
-            ref:
-              desc: Jarvi et al. (2011), Table 2b, general model run options (p. 223)
-              ID: records/surfaces/grass/se-england--ward2016--phenology
-              DOI: 10.1016/j.jhydrol.2011.10.001
           base_temperature_senescence:
             value: 22.0
             ref:
               desc: 'Unreferenced: sample calibration for daily-increment LAI formulation
                 (PR #2346, schema 2026.6.dev23); not in SUEWS-database'
-          sdd_full:
-            value: -450.0
-            ref:
-              desc: Jarvi et al. (2011), Table 2b, general model run options (p. 223)
-              ID: records/surfaces/grass/se-england--ward2016--phenology
-              DOI: 10.1016/j.jhydrol.2011.10.001
           lai_min:
             value: 1.6
             ref:
@@ -4522,13 +4361,6 @@ sites:
               ref:
                 desc: 'Unreferenced: sample calibration for daily-increment LAI formulation
                   (PR #2346, schema 2026.6.dev23); not in SUEWS-database'
-          lai_type:
-            value: 1
-            ref:
-              desc: Jarvi et al. (2011), Table 2(b), LAImax,grass and LAImin,grass
-                rows (p. 223)
-              ID: records/surfaces/grass/se-england--ward2016--lai
-              DOI: 10.1016/j.jhydrol.2011.10.001
           gdd_base:
             value: 120.0
             ref:
@@ -4564,11 +4396,6 @@ sites:
             DOI: 10.1016/j.uclim.2016.05.001
         ohm_threshold_summer_winter:
           value: 10.0
-          ref:
-            desc: 'Unreferenced: legacy OHM threshold from SUEWS_NonVeg.txt; not in
-              SUEWS-database'
-        ohm_threshold_wet_dry:
-          value: 0.9
           ref:
             desc: 'Unreferenced: legacy OHM threshold from SUEWS_NonVeg.txt; not in
               SUEWS-database'
@@ -4736,13 +4563,6 @@ sites:
                 within-grid water-routing fraction'
               DOI: 10.1016/j.uclim.2016.05.001
         storage_drain_params:
-          store_min:
-            value: 0.8
-            ref:
-              desc: Ward et al. (2018), Equations 3-4 and Table 1, Swindon model inputs
-                (pp. 651-652)
-              ID: records/surfaces/bsoil/se-england--ward2016--water-storage
-              DOI: 10.1002/joc.5200
           store_max:
             value: 0.8
             ref:
@@ -4776,8 +4596,6 @@ sites:
                 (pp. 651-652)
               ID: records/surfaces/bsoil/se-england--ward2016--drainage
               DOI: 10.1002/joc.5200
-        snowpack_limit:
-          value: -999.0
         thermal_layers:
           dz:
             value:
@@ -4809,18 +4627,25 @@ sites:
             ref:
               desc: 'Unreferenced: legacy EHC/SPARTACUS placeholder from GridLayoutKc.nml;
                 not in SUEWS-database'
-        irrigation_fraction:
-          value: 0.0
-          ref:
-            desc: 'Ward et al. (2016), Section 3.2 (p. 6): zero irrigation assumed
-              for UK sites'
-            DOI: 10.1016/j.uclim.2016.05.001
         alb:
           value: 0.18
           ref:
             desc: Ward et al. (2016), Table 2, adjusted albedo and emissivity model
               inputs (p. 8)
             ID: records/surfaces/bsoil/se-england--ward2016--albedo
+            DOI: 10.1016/j.uclim.2016.05.001
+        ohm_threshold_wet_dry:
+          value: 0.9
+          ref:
+            desc: 'Unreferenced: legacy OHM threshold from SUEWS_NonVeg.txt; not in
+              SUEWS-database'
+        snowpack_limit:
+          value: -999.0
+        irrigation_fraction:
+          value: 0.0
+          ref:
+            desc: 'Ward et al. (2016), Section 3.2 (p. 6): zero irrigation assumed
+              for UK sites'
             DOI: 10.1016/j.uclim.2016.05.001
       water:
         sfr:
@@ -4837,11 +4662,6 @@ sites:
             DOI: 10.1016/j.jhydrol.2011.10.001
         ohm_threshold_summer_winter:
           value: 10.0
-          ref:
-            desc: 'Unreferenced: legacy OHM threshold from SUEWS_Water.txt; not in
-              SUEWS-database'
-        ohm_threshold_wet_dry:
-          value: 0.9
           ref:
             desc: 'Unreferenced: legacy OHM threshold from SUEWS_Water.txt; not in
               SUEWS-database'
@@ -4962,13 +4782,6 @@ sites:
             desc: 'Unreferenced: inactive zero placeholder for open water; not in
               SUEWS-database'
         storage_drain_params:
-          store_min:
-            value: 0.5
-            ref:
-              desc: Ward et al. (2018), Equations 3-4 and Table 1, Swindon model inputs
-                (pp. 651-652)
-              ID: records/surfaces/water/se-england--ward2016--water-storage
-              DOI: 10.1002/joc.5200
           store_max:
             value: 0.5
             ref:
@@ -4981,17 +4794,6 @@ sites:
             ref:
               desc: 'Unreferenced: current storage capacity mirroring storage_drain_params.store_max;
                 not stored separately in SUEWS-database'
-          drain_eq:
-            value: -999
-          drain_coef_1:
-            value: -999.0
-          drain_coef_2:
-            value: -999.0
-        snowpack_limit:
-          value: 0.0
-          ref:
-            desc: 'Unreferenced: inactive zero placeholder for open water; not in
-              SUEWS-database'
         thermal_layers:
           dz:
             value:
@@ -5025,12 +4827,6 @@ sites:
               desc: 'Unreferenced: specific heat capacity (4188 J kg-1 K-1) times
                 density (1000 kg m-3) of liquid water as in the CLM5.0 Technical Note,
                 Table 2.7; not in SUEWS-database'
-        irrigation_fraction:
-          value: 0.0
-          ref:
-            desc: 'Ward et al. (2016), Section 3.2 (p. 6): zero irrigation assumed
-              for UK sites'
-            DOI: 10.1016/j.uclim.2016.05.001
         alb:
           value: 0.1
           ref:
@@ -5475,16 +5271,6 @@ sites:
         value: 0.0
       soilstore:
         value: 120.0
-      snowfrac:
-        value: 0.0
-      snowpack:
-        value: 0.0
-      icefrac:
-        value: 0.2
-      snowwater:
-        value: 0.0
-      snowdens:
-        value: 0.0
       temperature:
         value:
         - 2.0
@@ -5496,21 +5282,21 @@ sites:
         value: 2.0
       tin:
         value: 2.0
+      snowfrac:
+        value: 0.0
+      snowpack:
+        value: 0.0
+      icefrac:
+        value: 0.2
+      snowwater:
+        value: 0.0
+      snowdens:
+        value: 0.0
     bldgs:
       state:
         value: 0.0
       soilstore:
         value: 120.0
-      snowfrac:
-        value: 0.0
-      snowpack:
-        value: 0.0
-      icefrac:
-        value: 0.2
-      snowwater:
-        value: 0.0
-      snowdens:
-        value: 0.0
       temperature:
         value:
         - 2.0
@@ -5522,21 +5308,21 @@ sites:
         value: 2.0
       tin:
         value: 2.0
+      snowfrac:
+        value: 0.0
+      snowpack:
+        value: 0.0
+      icefrac:
+        value: 0.2
+      snowwater:
+        value: 0.0
+      snowdens:
+        value: 0.0
     evetr:
       state:
         value: 0.0
       soilstore:
         value: 120.0
-      snowfrac:
-        value: 0.0
-      snowpack:
-        value: 0.0
-      icefrac:
-        value: 0.2
-      snowwater:
-        value: 0.0
-      snowdens:
-        value: 0.0
       temperature:
         value:
         - 2.0
@@ -5548,6 +5334,16 @@ sites:
         value: 2.0
       tin:
         value: 2.0
+      snowfrac:
+        value: 0.0
+      snowpack:
+        value: 0.0
+      icefrac:
+        value: 0.2
+      snowwater:
+        value: 0.0
+      snowdens:
+        value: 0.0
       alb_id:
         value: 0.1
       lai_id:
@@ -5561,16 +5357,6 @@ sites:
         value: 0.0
       soilstore:
         value: 120.0
-      snowfrac:
-        value: 0.0
-      snowpack:
-        value: 0.0
-      icefrac:
-        value: 0.2
-      snowwater:
-        value: 0.0
-      snowdens:
-        value: 0.0
       temperature:
         value:
         - 2.0
@@ -5582,6 +5368,16 @@ sites:
         value: 2.0
       tin:
         value: 2.0
+      snowfrac:
+        value: 0.0
+      snowpack:
+        value: 0.0
+      icefrac:
+        value: 0.2
+      snowwater:
+        value: 0.0
+      snowdens:
+        value: 0.0
       alb_id:
         value: 0.12
       lai_id:
@@ -5599,16 +5395,6 @@ sites:
         value: 0.0
       soilstore:
         value: 120.0
-      snowfrac:
-        value: 0.0
-      snowpack:
-        value: 0.0
-      icefrac:
-        value: 0.2
-      snowwater:
-        value: 0.0
-      snowdens:
-        value: 0.0
       temperature:
         value:
         - 2.0
@@ -5620,6 +5406,16 @@ sites:
         value: 2.0
       tin:
         value: 2.0
+      snowfrac:
+        value: 0.0
+      snowpack:
+        value: 0.0
+      icefrac:
+        value: 0.2
+      snowwater:
+        value: 0.0
+      snowdens:
+        value: 0.0
       alb_id:
         value: 0.18
       lai_id:
@@ -5633,16 +5429,6 @@ sites:
         value: 0.0
       soilstore:
         value: 120.0
-      snowfrac:
-        value: 0.0
-      snowpack:
-        value: 0.0
-      icefrac:
-        value: 0.2
-      snowwater:
-        value: 0.0
-      snowdens:
-        value: 0.0
       temperature:
         value:
         - 2.0
@@ -5654,21 +5440,21 @@ sites:
         value: 2.0
       tin:
         value: 2.0
+      snowfrac:
+        value: 0.0
+      snowpack:
+        value: 0.0
+      icefrac:
+        value: 0.2
+      snowwater:
+        value: 0.0
+      snowdens:
+        value: 0.0
     water:
       state:
         value: 20000.0
       soilstore:
         value: 10.0
-      snowfrac:
-        value: 0.0
-      snowpack:
-        value: 0.0
-      icefrac:
-        value: 0.2
-      snowwater:
-        value: 0.0
-      snowdens:
-        value: 0.0
       temperature:
         value:
         - 2.0
@@ -5680,6 +5466,16 @@ sites:
         value: 2.0
       tin:
         value: 2.0
+      snowfrac:
+        value: 0.0
+      snowpack:
+        value: 0.0
+      icefrac:
+        value: 0.2
+      snowwater:
+        value: 0.0
+      snowdens:
+        value: 0.0
     roofs:
     - state:
         value: 0.0
@@ -5796,7 +5592,7 @@ sites:
 _auto_generate_annotated: false
 _yaml_raw:
   name: sample_config
-  schema_version: 2026.6.dev35
+  schema_version: 2026.6.dev40
   description: Sample configuration built from benchmark 1a (Ward et al. 2016) model
     configuration
   model:
@@ -8437,74 +8233,7 @@ _yaml_raw:
           ref:
             desc: 'Unreferenced: legacy snow-module placeholder from SUEWS_Snow.txt
               (snow disabled in sample); not in SUEWS-database'
-        ohm_threshold_summer_winter:
-          value: 10.0
-          ref:
-            desc: 'Unreferenced: legacy OHM threshold from SUEWS_Snow.txt; not in
-              SUEWS-database'
-        ohm_threshold_wet_dry:
-          value: 0.9
-          ref:
-            desc: 'Unreferenced: legacy OHM threshold from SUEWS_Snow.txt; not in
-              SUEWS-database'
         ohm_coef:
-          summer_dry:
-            a1:
-              value: 0.25
-              ref:
-                ID: records/ohm/helsinki--jarvi2014--snow
-                DOI: 10.5194/gmd-7-1691-2014
-                desc: Jarvi et al. (2014), Tables 3 and 4(b) (pp. 1700-1701)
-            a2:
-              value: 0.6
-              ref:
-                ID: records/ohm/helsinki--jarvi2014--snow
-                DOI: 10.5194/gmd-7-1691-2014
-                desc: Jarvi et al. (2014), Tables 3 and 4(b) (pp. 1700-1701)
-            a3:
-              value: -30.0
-              ref:
-                ID: records/ohm/helsinki--jarvi2014--snow
-                DOI: 10.5194/gmd-7-1691-2014
-                desc: Jarvi et al. (2014), Tables 3 and 4(b) (pp. 1700-1701)
-          summer_wet:
-            a1:
-              value: 0.25
-              ref:
-                ID: records/ohm/helsinki--jarvi2014--snow
-                DOI: 10.5194/gmd-7-1691-2014
-                desc: Jarvi et al. (2014), Tables 3 and 4(b) (pp. 1700-1701)
-            a2:
-              value: 0.6
-              ref:
-                ID: records/ohm/helsinki--jarvi2014--snow
-                DOI: 10.5194/gmd-7-1691-2014
-                desc: Jarvi et al. (2014), Tables 3 and 4(b) (pp. 1700-1701)
-            a3:
-              value: -30.0
-              ref:
-                ID: records/ohm/helsinki--jarvi2014--snow
-                DOI: 10.5194/gmd-7-1691-2014
-                desc: Jarvi et al. (2014), Tables 3 and 4(b) (pp. 1700-1701)
-          winter_dry:
-            a1:
-              value: 0.25
-              ref:
-                ID: records/ohm/helsinki--jarvi2014--snow
-                DOI: 10.5194/gmd-7-1691-2014
-                desc: Jarvi et al. (2014), Tables 3 and 4(b) (pp. 1700-1701)
-            a2:
-              value: 0.6
-              ref:
-                ID: records/ohm/helsinki--jarvi2014--snow
-                DOI: 10.5194/gmd-7-1691-2014
-                desc: Jarvi et al. (2014), Tables 3 and 4(b) (pp. 1700-1701)
-            a3:
-              value: -30.0
-              ref:
-                ID: records/ohm/helsinki--jarvi2014--snow
-                DOI: 10.5194/gmd-7-1691-2014
-                desc: Jarvi et al. (2014), Tables 3 and 4(b) (pp. 1700-1701)
           winter_wet:
             a1:
               value: 0.25
@@ -8541,11 +8270,6 @@ _yaml_raw:
                 210-211)
           ohm_threshold_summer_winter:
             value: 10.0
-            ref:
-              desc: 'Unreferenced: legacy OHM threshold from SUEWS_NonVeg.txt; not
-                in SUEWS-database'
-          ohm_threshold_wet_dry:
-            value: 0.9
             ref:
               desc: 'Unreferenced: legacy OHM threshold from SUEWS_NonVeg.txt; not
                 in SUEWS-database'
@@ -8713,13 +8437,6 @@ _yaml_raw:
                 desc: 'Ward et al. (2016), Section 3.2 (p. 6): London (Kc) paved within-grid
                   water-routing fraction'
           storage_drain_params:
-            store_min:
-              value: 0.48
-              ref:
-                ID: records/surfaces/paved/se-england--ward2016--water-storage
-                DOI: 10.1002/joc.5200
-                desc: Ward et al. (2018), Equations 3-4 and Table 1, Swindon model
-                  inputs (pp. 651-652)
             store_max:
               value: 0.48
               ref:
@@ -8815,11 +8532,6 @@ _yaml_raw:
                 inputs (p. 8)
           ohm_threshold_summer_winter:
             value: 10.0
-            ref:
-              desc: 'Unreferenced: legacy OHM threshold from SUEWS_NonVeg.txt; not
-                in SUEWS-database'
-          ohm_threshold_wet_dry:
-            value: 0.9
             ref:
               desc: 'Unreferenced: legacy OHM threshold from SUEWS_NonVeg.txt; not
                 in SUEWS-database'
@@ -8987,13 +8699,6 @@ _yaml_raw:
                 desc: 'Ward et al. (2016), Section 3.2 (p. 6): London (Kc) building
                   within-grid water-routing fraction'
           storage_drain_params:
-            store_min:
-              value: 0.25
-              ref:
-                ID: records/surfaces/bldgs/se-england--ward2016--water-storage
-                DOI: 10.1002/joc.5200
-                desc: Ward et al. (2018), Equations 3-4 and Table 1, Swindon model
-                  inputs (pp. 651-652)
             store_max:
               value: 0.25
               ref:
@@ -9271,13 +8976,6 @@ _yaml_raw:
                 desc: 'Ward et al. (2016), Section 3.2 (p. 6): London (Kc) deciduous-tree
                   within-grid water-routing fraction'
           storage_drain_params:
-            store_min:
-              value: 0.3
-              ref:
-                ID: records/surfaces/dectr/se-england--ward2016--water-storage
-                DOI: 10.1002/joc.5200
-                desc: Ward et al. (2018), Equations 3-4 and Table 1, Swindon model
-                  inputs (pp. 651-652)
             store_max:
               value: 0.8
               ref:
@@ -9288,8 +8986,8 @@ _yaml_raw:
             store_cap:
               value: 0.3
               ref:
-                desc: 'Unreferenced: initial winter storage capacity mirroring storage_drain_params.store_min
-                  (0.3); not stored separately in SUEWS-database'
+                desc: 'Unreferenced: initial winter storage capacity mirroring StorageMin
+                  of the old tables (0.3); not stored separately in SUEWS-database'
             drain_eq:
               value: 2
               ref:
@@ -9419,25 +9117,11 @@ _yaml_raw:
               ref:
                 desc: 'Unreferenced: sample calibration for daily-increment LAI formulation
                   (PR #2346, schema 2026.6.dev23); not in SUEWS-database'
-            gdd_full:
-              value: 300.0
-              ref:
-                ID: records/surfaces/dectr/se-england--ward2016--phenology
-                DOI: 10.1016/j.jhydrol.2011.10.001
-                desc: Jarvi et al. (2011), Table 2b, general model run options (p.
-                  223)
             base_temperature_senescence:
               value: 22.0
               ref:
                 desc: 'Unreferenced: sample calibration for daily-increment LAI formulation
                   (PR #2346, schema 2026.6.dev23); not in SUEWS-database'
-            sdd_full:
-              value: -450.0
-              ref:
-                ID: records/surfaces/dectr/se-england--ward2016--phenology
-                DOI: 10.1016/j.jhydrol.2011.10.001
-                desc: Jarvi et al. (2011), Table 2b, general model run options (p.
-                  223)
             lai_min:
               value: 1.0
               ref:
@@ -9473,13 +9157,6 @@ _yaml_raw:
                 ref:
                   desc: 'Unreferenced: sample calibration for daily-increment LAI
                     formulation (PR #2346, schema 2026.6.dev23); not in SUEWS-database'
-            lai_type:
-              value: 1
-              ref:
-                ID: records/surfaces/dectr/se-england--ward2016--lai
-                DOI: 10.1016/j.jhydrol.2011.10.001
-                desc: Jarvi et al. (2011), Table 2, model parameter values by surface
-                  type and general run options (p. 223)
             gdd_base:
               value: 120.0
               ref:
@@ -9524,13 +9201,13 @@ _yaml_raw:
           capacity_max_deciduous:
             value: 0.8
             ref:
-              desc: 'Unreferenced: legacy deciduous storage bound mirroring storage_drain_params
-                store_max/store_min; not stored separately in SUEWS-database'
+              desc: 'Unreferenced: legacy deciduous storage bound mirroring StorageMax
+                and StorageMin of the old tables; not stored separately in SUEWS-database'
           capacity_min_deciduous:
             value: 0.3
             ref:
-              desc: 'Unreferenced: legacy deciduous storage bound mirroring storage_drain_params
-                store_max/store_min; not stored separately in SUEWS-database'
+              desc: 'Unreferenced: legacy deciduous storage bound mirroring StorageMax
+                and StorageMin of the old tables; not stored separately in SUEWS-database'
         evetr:
           sfr:
             value: 0.0
@@ -9719,13 +9396,6 @@ _yaml_raw:
                 desc: 'Ward et al. (2016), Section 3.2 (p. 6): London (Kc) evergreen-tree
                   within-grid water-routing fraction'
           storage_drain_params:
-            store_min:
-              value: 1.3
-              ref:
-                ID: records/surfaces/evetr/se-england--ward2016--water-storage
-                DOI: 10.1002/joc.5200
-                desc: Ward et al. (2018), Equations 3-4 and Table 1, Swindon model
-                  inputs (pp. 651-652)
             store_max:
               value: 1.3
               ref:
@@ -9867,25 +9537,11 @@ _yaml_raw:
               ref:
                 desc: 'Unreferenced: sample calibration for daily-increment LAI formulation
                   (PR #2346, schema 2026.6.dev23); not in SUEWS-database'
-            gdd_full:
-              value: 300.0
-              ref:
-                ID: records/surfaces/evetr/se-england--ward2016--phenology
-                DOI: 10.1016/j.jhydrol.2011.10.001
-                desc: Jarvi et al. (2011), Table 2b, general model run options (p.
-                  223)
             base_temperature_senescence:
               value: 22.0
               ref:
                 desc: 'Unreferenced: sample calibration for daily-increment LAI formulation
                   (PR #2346, schema 2026.6.dev23); not in SUEWS-database'
-            sdd_full:
-              value: -450.0
-              ref:
-                ID: records/surfaces/evetr/se-england--ward2016--phenology
-                DOI: 10.1016/j.jhydrol.2011.10.001
-                desc: Jarvi et al. (2011), Table 2b, general model run options (p.
-                  223)
             lai_min:
               value: 4.0
               ref:
@@ -9921,13 +9577,6 @@ _yaml_raw:
                 ref:
                   desc: 'Unreferenced: sample calibration for daily-increment LAI
                     formulation (PR #2346, schema 2026.6.dev23); not in SUEWS-database'
-            lai_type:
-              value: 1
-              ref:
-                ID: records/surfaces/evetr/se-england--ward2016--lai
-                DOI: 10.1016/j.jhydrol.2011.10.001
-                desc: Jarvi et al. (2011), Table 2, model parameter values by surface
-                  type and general run options (p. 223)
             gdd_base:
               value: 120.0
               ref:
@@ -10147,13 +9796,6 @@ _yaml_raw:
                 desc: 'Ward et al. (2016), Section 3.2 (p. 6): London (Kc) grass within-grid
                   water-routing fraction'
           storage_drain_params:
-            store_min:
-              value: 1.9
-              ref:
-                ID: records/surfaces/grass/se-england--ward2016--water-storage
-                DOI: 10.1002/joc.5200
-                desc: Ward et al. (2018), Equations 3-4 and Table 1, Swindon model
-                  inputs (pp. 651-652)
             store_max:
               value: 1.9
               ref:
@@ -10295,25 +9937,11 @@ _yaml_raw:
               ref:
                 desc: 'Unreferenced: sample calibration for daily-increment LAI formulation
                   (PR #2346, schema 2026.6.dev23); not in SUEWS-database'
-            gdd_full:
-              value: 300.0
-              ref:
-                ID: records/surfaces/grass/se-england--ward2016--phenology
-                DOI: 10.1016/j.jhydrol.2011.10.001
-                desc: Jarvi et al. (2011), Table 2b, general model run options (p.
-                  223)
             base_temperature_senescence:
               value: 22.0
               ref:
                 desc: 'Unreferenced: sample calibration for daily-increment LAI formulation
                   (PR #2346, schema 2026.6.dev23); not in SUEWS-database'
-            sdd_full:
-              value: -450.0
-              ref:
-                ID: records/surfaces/grass/se-england--ward2016--phenology
-                DOI: 10.1016/j.jhydrol.2011.10.001
-                desc: Jarvi et al. (2011), Table 2b, general model run options (p.
-                  223)
             lai_min:
               value: 1.6
               ref:
@@ -10349,13 +9977,6 @@ _yaml_raw:
                 ref:
                   desc: 'Unreferenced: sample calibration for daily-increment LAI
                     formulation (PR #2346, schema 2026.6.dev23); not in SUEWS-database'
-            lai_type:
-              value: 1
-              ref:
-                ID: records/surfaces/grass/se-england--ward2016--lai
-                DOI: 10.1016/j.jhydrol.2011.10.001
-                desc: Jarvi et al. (2011), Table 2(b), LAImax,grass and LAImin,grass
-                  rows (p. 223)
             gdd_base:
               value: 120.0
               ref:
@@ -10563,13 +10184,6 @@ _yaml_raw:
                 desc: 'Ward et al. (2016), Section 3.2 (p. 6): London (Kc) bare-soil
                   within-grid water-routing fraction'
           storage_drain_params:
-            store_min:
-              value: 0.8
-              ref:
-                ID: records/surfaces/bsoil/se-england--ward2016--water-storage
-                DOI: 10.1002/joc.5200
-                desc: Ward et al. (2018), Equations 3-4 and Table 1, Swindon model
-                  inputs (pp. 651-652)
             store_max:
               value: 0.8
               ref:
@@ -10664,11 +10278,6 @@ _yaml_raw:
               desc: Jarvi et al. (2011), Table 2(a), Water, emissivity row (p. 223)
           ohm_threshold_summer_winter:
             value: 10.0
-            ref:
-              desc: 'Unreferenced: legacy OHM threshold from SUEWS_Water.txt; not
-                in SUEWS-database'
-          ohm_threshold_wet_dry:
-            value: 0.9
             ref:
               desc: 'Unreferenced: legacy OHM threshold from SUEWS_Water.txt; not
                 in SUEWS-database'
@@ -10789,13 +10398,6 @@ _yaml_raw:
               desc: 'Unreferenced: inactive zero placeholder for open water; not in
                 SUEWS-database'
           storage_drain_params:
-            store_min:
-              value: 0.5
-              ref:
-                ID: records/surfaces/water/se-england--ward2016--water-storage
-                DOI: 10.1002/joc.5200
-                desc: Ward et al. (2018), Equations 3-4 and Table 1, Swindon model
-                  inputs (pp. 651-652)
             store_max:
               value: 0.5
               ref:
@@ -10808,17 +10410,6 @@ _yaml_raw:
               ref:
                 desc: 'Unreferenced: current storage capacity mirroring storage_drain_params.store_max;
                   not stored separately in SUEWS-database'
-            drain_eq:
-              value: -999
-            drain_coef_1:
-              value: -999.0
-            drain_coef_2:
-              value: -999.0
-          snowpack_limit:
-            value: 0.0
-            ref:
-              desc: 'Unreferenced: inactive zero placeholder for open water; not in
-                SUEWS-database'
           thermal_layers:
             dz:
               value:
@@ -10852,12 +10443,6 @@ _yaml_raw:
                 desc: 'Unreferenced: specific heat capacity (4188 J kg-1 K-1) times
                   density (1000 kg m-3) of liquid water as in the CLM5.0 Technical
                   Note, Table 2.7; not in SUEWS-database'
-          irrigation_fraction:
-            value: 0.0
-            ref:
-              DOI: 10.1016/j.uclim.2016.05.001
-              desc: 'Ward et al. (2016), Section 3.2 (p. 6): zero irrigation assumed
-                for UK sites'
           alb:
             value: 0.1
             ref:

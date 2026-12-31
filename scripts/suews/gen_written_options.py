@@ -48,11 +48,12 @@ def _option(field: str, aliases: dict[str, str]) -> dict:
     """Return the keys, forms and exceptions the reader needs for one option."""
     refused = REFUSED_CODES.get(field, ())
     own_states = written._BOOLEAN_STATES.get(field, ())
+    booleans = (False, True) if field in written._NO_BOOLEAN else own_states
     return {
         "field": field,
         "keys": [field, *(key for key, name in aliases.items() if name == field)],
         "forms": {
-            str(code): written._flow(form)
+            str(code): written.as_yaml(form)
             for code, form in written.WRITTEN_FORMS[field].items()
             if code not in refused
         },
@@ -65,7 +66,7 @@ def _option(field: str, aliases: dict[str, str]) -> dict:
             family: sorted(codes)
             for family, codes in PHYSICS_FAMILIES.get(field, {}).items()
         },
-        "boolean_alternatives": written.boolean_alternatives(field),
+        "booleans": list(booleans),
         "own_states": list(own_states),
     }
 
@@ -119,11 +120,6 @@ def _documents() -> dict[str, dict]:
         "include_qf by name": {"storage_heat": {"ohm": {"include_qf": True}}},
         "own state as a boolean": {"snow_use": False, "control_ehc_stability": False},
         "other booleans": {"stability": True, "control_ehc_stability": True},
-        "wrapped boolean": {"emissions": {"value": True, "ref": ref}},
-        "wrapped heat": {"emissions": {"heat": {"value": True}}},
-        "family boolean": {"storage_heat": {"ohm": {"value": True}}},
-        "no code zero": {"roughness_length_heat": False},
-        "inactive selector": {"stebbs": {"enabled": False, "setpoint": True}},
         "reserved and retired codes": {
             "stability": 0,
             "roughness_length_momentum": 5,
@@ -140,7 +136,6 @@ def refusal_cases() -> str:
         for label in (LABEL, None):
             document = {"schema_version": label, "model": {"physics": physics}}
             try:
-                written.refuse_boolean_options(document)
                 written.refuse_numeric_option_codes(document)
                 message = None
             except ValueError as error:

@@ -3,6 +3,13 @@ use thiserror::Error;
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum BridgeError {
+    /// The configuration itself is refused, whatever the saved state holds.
+    /// `field` is the YAML path of the value at fault, where one is known.
+    #[error("{source}")]
+    ConfigRefused {
+        source: Box<BridgeError>,
+        field: Option<String>,
+    },
     #[error("invalid timestep: dt must be positive")]
     BadDt,
     #[error("invalid time: dt_since_start must be non-negative")]

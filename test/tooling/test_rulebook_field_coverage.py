@@ -18,6 +18,7 @@ from typing import Annotated
 from pydantic import BaseModel, Field
 import pytest
 from validator_field_reads import configurations, schema_fields
+import yaml
 
 from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.core.field_errors import RuleFinding, StructuredRuleError
@@ -98,6 +99,30 @@ def test_every_field_has_exactly_one_row() -> None:
     )
     assert set(listed) == schema_fields()
     assert set(listed.values()) == {1}
+
+
+def test_physics_guidance_matches_the_sample(sample_yaml_path: Path) -> None:
+    """Each field points to the entry a reader can edit in the shipped YAML."""
+    sample = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    page = _page(RulesRegistry.catalogue())
+    section = page.split("Fields of ``model.physics``", 1)[1]
+    guide = section.split(".. list-table::", 1)[0]
+
+    for field, path in (
+        ("laimethod", "leaf_area_index"),
+        ("snow_use", "snow"),
+        ("ohm_inc_qf", "storage_heat.ohm.include_qf"),
+        ("sw_dn_direct_frac", "kdown_split_method.constant.sw_dn_direct_frac"),
+    ):
+        value = sample["model"]["physics"]
+        for key in path.split("."):
+            value = value[key]
+        if isinstance(value, bool):
+            value = str(value).lower()
+        entry = f"{path}: {value}"
+        assert re.search(rf"``{field}``[^`]*``{re.escape(entry)}``", guide)
+
+    assert re.search(r"``storage_heat: dyohm_building``[^`]*``ohm_inc_qf``", guide)
 
 
 def test_a_row_shows_what_is_declared_for_each_of_its_fields() -> None:
@@ -427,6 +452,20 @@ def test_shortened_read_conditions_mean_the_same() -> None:
     [
         ("sites.*.properties.timezone", "always"),
         ("sites.*.properties.land_cover.paved.soil_density", "never"),
+        (
+            "sites.*.properties.n_buildings",
+            "roughness_sublayer is HF08; or roughness_sublayer is variable, "
+            "and land_cover.bldgs.sfr < 0.6800000071525574, "
+            "and land_cover.bldgs.sfr + land_cover.evetr.sfr + "
+            "land_cover.dectr.sfr > 0.10000000149011612",
+        ),
+        (
+            "sites.*.properties.land_cover.grass.resp_a",
+            "emissions.co2.biogenic is rectangular, bellucco_local, "
+            "bellucco_general or conductance, and land_cover.evetr.sfr + "
+            "land_cover.dectr.sfr + own sfr > 0.009999999776482582, "
+            "and own sfr > 0.004999999888241291",
+        ),
         (
             "sites.*.properties.land_cover.bsoil.ohm_threshold_wet_dry",
             "storage_heat is not observed or ehc, and own soil_store_capacity > 0",

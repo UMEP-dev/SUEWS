@@ -33,6 +33,7 @@ import re
 from typing import TYPE_CHECKING, Any, List, Literal, Optional, Union
 
 from ..catalogue.required_input_rules import REQUIRED_INPUT_RULES
+from ..deciding_rules import ON_VALUES, Told, is_told
 from ..problem_codes import (
     ABSENT_FIELD_CODES,
     HOW_TO_ADD_A_CODE,
@@ -263,6 +264,10 @@ class Issue:
     #: Schema-version drift hint attached to an unknown-field finding so
     #: severity promotion and merging keep it without parsing message text.
     _drift_hint: Optional[str] = field(default=None, repr=False, compare=False)
+    #: What this finding on a single value took the place of, each with its phase.
+    _stands_for: list[tuple[PhaseReport, Issue]] = field(
+        default_factory=list, repr=False, compare=False
+    )
 
     def __setattr__(self, name: str, value: Any) -> None:
         if name == "code" and not is_known_problem_code(value):
@@ -991,37 +996,15 @@ def drop_findings_within(phases: Sequence[PhaseReport], places: Iterable[str]) -
         path = path.encode("ascii", "backslashreplace").decode("ascii")
         return _BRACKET_INDEX_RE.sub(r".\1", canonical_switch_path(path)).split(".")
 
-    reported = {place: steps(place) for place in places}
+    reported = [steps(place) for place in places]
     if not reported:
         return
-    # For a refused selector the entry error names the authored leaf, e.g.
-    # emissions.heat.value. Later checks see the whole switch as unavailable.
-    owners = {
-        switch: issue
-        for phase in phases
-        for issue in phase.issues
-        if is_invalid_field_finding(issue)
-        for switch in issue._covered_switches
-        if switch in reported
-    }
 
     def is_reported(issue: Issue) -> bool:
         path = public_yaml_path(issue.yaml_path, site_index=issue.site_index, rooted=issue._rooted)
         if not path or issue.rule_id in _WRITTEN_PATH_RULES:
             return False
-        parts = steps(path)
-        for switch, place in reported.items():
-            if parts[: len(place)] != place:
-                continue
-            owner = owners.get(switch)
-            if owner is issue:
-                return False
-            if owner and issue.severity == SEVERITY_ERROR:
-                # Keep the attribution without inheriting advice for a null.
-                rules = {issue.rule_id, *issue.also_reported_by, *owner.also_reported_by}
-                owner.also_reported_by = tuple(sorted(rules - {None, owner.rule_id}))
-            return True
-        return False
+        return any(steps(path)[: len(place)] == place for place in reported)
 
     for phase_rep in phases:
         kept: list[Issue] = []
@@ -1382,6 +1365,38 @@ def _speak_of_a_refused_value_once(phases: Sequence[PhaseReport]) -> None:
                 setattr(issue, name, getattr(model, name))
 
 
+def _leave_values_to_the_other_checks(phases: Sequence[PhaseReport]) -> None:
+    """Drop what the rules kept as data say on a value that another check refuses.
+
+    They speak only with ``SUEWS_VALIDATOR=graph``. The check of the loaded model
+    comes after them, so what it says is known only here. A milder finding that such
+    a finding took the place of in an earlier merge comes back when it goes.
+    """
+    issues = [issue for phase in phases for issue in phase.issues]
+    if all(issue.rule_id != ON_VALUES for issue in issues):
+        return
+    told = [
+        Told(issue.yaml_path, issue.message, issue.code)
+        for issue in issues
+        if issue.severity == SEVERITY_ERROR and issue.rule_id != ON_VALUES
+    ]
+    seen: set[str | None] = set()
+    back: list[tuple[PhaseReport, Issue]] = []
+    for phase in phases:
+        kept = []
+        for issue in phase.issues:
+            place = issue.yaml_path
+            if issue.rule_id == ON_VALUES:
+                if place in seen or is_told(place, issue.code, told):
+                    back.extend(issue._stands_for)
+                    continue
+                seen.add(place)
+            kept.append(issue)
+        phase.issues = kept
+    for phase, issue in back:
+        phase.issues.append(issue)
+
+
 def merge_phase_findings(
     phases: Sequence[PhaseReport],
 ) -> None:
@@ -1398,6 +1413,7 @@ def merge_phase_findings(
     a phase merge severity and metadata before being dropped, and pathless
     findings never collapse across rules or phases.
     """
+    _leave_values_to_the_other_checks(phases)
     _speak_of_a_refused_value_once(phases)
     dropped_ids_by_phase: dict[int, set[int]] = {}
     dropped_by_phase_rule: dict[int, dict[str, int]] = {}
@@ -1490,6 +1506,8 @@ def merge_phase_findings(
                 ]
                 if _promote_duplicate_targets(matching or winner_issues, issue):
                     promoted_rules.setdefault(winner_key[0], set()).add(winner_key[1])
+                if winner_key[1] == ON_VALUES and issue.severity != SEVERITY_ERROR:
+                    winner_issues[0]._stands_for.append((phases[loser_key[0]], issue))
                 _mark_dropped(loser_key[0], issue, absorbed_error=True)
 
     for phase_idx, dropped_ids in dropped_ids_by_phase.items():

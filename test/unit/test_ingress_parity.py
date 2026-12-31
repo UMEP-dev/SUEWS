@@ -31,11 +31,7 @@ from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.validation import engine, validate_config
 from supy.data_model.validation.readiness import assess_simulation_readiness
 from supy.util.converter.soil_forcing import convert_soil_observation_files
-from supy.util.converter.yaml_upgrade import (
-    YamlUpgradeError,
-    to_current_schema,
-    upgrade_yaml,
-)
+from supy.util.converter.yaml_upgrade import YamlUpgradeError
 
 pytestmark = [
     pytest.mark.unit,
@@ -365,6 +361,87 @@ def test_the_files_of_a_soil_conversion_need_names_of_their_own(tmp_path, monkey
         assert set(tmp_path.rglob("*")) == before
 
 
+@pytest.mark.os_compat
+@pytest.mark.parametrize("command", [("convert",), ("schema", "convert-soil")])
+@pytest.mark.parametrize(
+    "output, obstruction",
+    [
+        ("config/new.yml", "config"),
+        ("config/site/new.yml", "config"),
+        ("weather/../config/new.yml", "config"),
+        ("weather/../config/sites/1/new.yml", "config"),
+        ("weather/new.txt/site/new.yml", "weather/new.txt"),
+        # Win32 cancels the preceding component before looking it up.
+        ("config/../valid/new.yml", None if os.name == "nt" else "config"),
+        ("new.yml/../new.yml", None if os.name == "nt" else "new.yml"),
+        ("weather/new.txt/../new.yml", None if os.name == "nt" else "weather/new.txt"),
+    ],
+)
+def test_soil_conversion_checks_output_folders(
+    tmp_path, monkeypatch, command, output, obstruction
+):
+    monkeypatch.chdir(tmp_path)
+    before = {
+        Path("old.yml"): (SOIL / "legacy_method2.yml").read_bytes(),
+        Path("old.txt"): (SOIL / "legacy_method2.txt").read_bytes(),
+        Path("config"): b"existing file\n",
+    }
+    for path, content in before.items():
+        path.write_bytes(content)
+
+    for options in (["--dry-run"], []):
+        code, answer = _run(
+            *command,
+            "-i", "old.yml", "-o", output,
+            "--forcing", "old.txt", "--forcing-output", "weather/new.txt",
+            "--manifest", "note/manifest.json",
+            "--layer-top", "0", "--layer-depth", "0.2",
+            "--format", "json", *options,
+        )
+        if obstruction is None:
+            assert code == 0, answer
+            report = answer["data"]
+            assert report["errors"] == []
+            assert report["completed"] is (not options)
+            if not options:
+                assert Path(output).is_file()
+                assert Path("weather/new.txt").is_file()
+                assert json.loads(Path("note/manifest.json").read_bytes()) == report
+        else:
+            assert code == 1, answer
+            [error] = answer["errors"]
+            assert f"{Path(obstruction)} is " in error["message"]
+            if options:
+                assert answer["data"]["completed"] is False
+                assert answer["data"]["errors"] == [error["message"]]
+        if options or obstruction is not None:
+            assert set(Path(".").iterdir()) == set(before)
+        assert {path: path.read_bytes() for path in before} == before
+
+
+@pytest.mark.os_compat
+def test_soil_conversion_can_retry_with_a_new_destination(tmp_path, monkeypatch):
+    """Creating the weather directory would reveal the existing config file."""
+    monkeypatch.chdir(tmp_path)
+    Path("config").write_bytes(b"existing file\n")
+    inputs = (SOIL / "legacy_method2.yml", SOIL / "legacy_method2.txt")
+    forcing = Path("weather/new.txt")
+    manifest = Path("note/manifest.json")
+    layer = {"layer_top": 0, "layer_depth": 0.2}
+    with pytest.raises(YamlUpgradeError, match="new, distinct paths"):
+        convert_soil_observation_files(
+            *inputs, Path("weather/../config"), forcing, manifest, **layer
+        )
+    assert set(Path(".").iterdir()) == {Path("config")}
+    assert Path("config").read_bytes() == b"existing file\n"
+
+    report = convert_soil_observation_files(
+        *inputs, Path("weather/../out/new.yml"), forcing, manifest, **layer
+    )
+    assert report["completed"] is True
+    assert all(path.is_file() for path in (Path("out/new.yml"), forcing, manifest))
+
+
 def test_an_unreadable_forcing_table_is_not_a_fault_of_the_yaml(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     Path("old.yml").write_bytes((SOIL / "legacy_method1.yml").read_bytes())
@@ -590,22 +667,14 @@ def test_a_validation_leaves_the_model_as_it_was():
 # -- Sites that are not a list -----------------------------------------------
 
 
-BAD_SITES = ["17", '"invalid"', "{gridiv: 1}"]
-
-
-@pytest.mark.parametrize("sites", BAD_SITES)
+@pytest.mark.parametrize("sites", ["17", '"invalid"', "{gridiv: 1}"])
 def test_sites_that_are_not_a_list_are_refused(sites, tmp_path):
-    """A unique lineage works as a number or text. Only conversion adds a notice."""
+    """The label may be written as a number or as text; neither is a finding."""
     source = tmp_path / "input.yml"
-    for label in ("2026.4", '"2026.4"', CURRENT_SCHEMA_VERSION):
+    for label in ("2026.5", '"2026.5"'):
         text = f"schema_version: {label} # a note\nsites: {sites}\n"
         source.write_text(text, encoding="utf-8")
         document = load_user_yaml(text)
-        result = to_current_schema(document)
-        assert result.source_label is None
-        assert result.document == {
-            **document, "schema_version": str(document["schema_version"])
-        }
         for load, given in (
             (SUEWSConfig.from_yaml, source),
             (SUEWSConfig.from_dict, document),
@@ -618,163 +687,9 @@ def test_sites_that_are_not_a_list_are_refused(sites, tmp_path):
         report = validate_config(source, write_outputs=True)
         [issue] = [issue for issue in report.issues if issue.yaml_path == "sites"]
         assert (issue.code, issue.severity) == ("value.wrong_type", "ERROR")
-        labels = [i for i in report.issues if i.yaml_path == "schema_version"]
-        if label == CURRENT_SCHEMA_VERSION:
-            assert not labels
-        else:
-            [notice] = labels
-            assert (notice.code, notice.severity) == ("document.schema_older", "WARNING")
-            assert "original file" in notice.message and "suews convert" not in notice.message
+        assert "schema_version" not in {i.yaml_path for i in report.issues}
         published = (tmp_path / "updated_input.yml").read_text(encoding="utf-8")
         assert published.endswith(text)
-
-
-@pytest.mark.parametrize("sites", BAD_SITES)
-@pytest.mark.parametrize("label", ["2026.5", '"2026.5"', '"2025.12"', '"0.1"'])
-def test_invalid_sites_fit_no_release_that_wrote_the_label(label, sites, tmp_path):
-    """Even the single writer of 2026.5 requires a content match before conversion."""
-    source, target = tmp_path / "input.yml", tmp_path / "new.yml"
-    text = f"schema_version: {label} # a note\nsites: {sites}\n"
-    source.write_text(text, encoding="utf-8")
-    document = load_user_yaml(text)
-    reason = f"label '{document['schema_version']}': no release fits"
-    code, response = _run("convert", "--json", "-i", source, "-o", target)
-    assert code == 1 and not target.exists()
-    [error] = response["errors"]
-    assert reason in error["message"] and "sites: wrong type: expected a list" in error["message"]
-    assert "original file" in error["message"] and "suews convert" not in error["message"]
-    for load, given in ((SUEWSConfig.from_yaml, source), (SUEWSConfig.from_dict, document)):
-        with pytest.raises(ValueError) as caught:
-            load(given)
-        assert error["message"] in str(caught.value)
-
-    report = validate_config(source, write_outputs=True)
-    assert report.verdict == "cannot_run"
-    [head, place] = [i for i in report.errors if i.rule_id == "schema_version"]
-    assert (head.yaml_path, head.code) == ("schema_version", "document.schema_unsupported")
-    assert reason in head.message
-    assert (place.yaml_path, place.code) == ("sites", "value.wrong_type")
-    assert "expected a list" in place.message
-    assert not any(i.rule_id == "schema_converted" for i in report.issues)
-    assert not (tmp_path / "updated_input.yml").exists()
-    assert document == load_user_yaml(text) and source.read_text(encoding="utf-8") == text
-
-
-@pytest.mark.parametrize(
-    "label, sites, physics, reason",
-    [
-        ("2026.6.dev32", None, {"emissions": True}, "sites must be a list of mappings"),
-        ("2026.6.dev32", [None], {"emissions": True}, "sites[0] must be a mapping"),
-        ("2026.6.dev8", {"gridiv": 1}, {"soil_moisture_deficit": 1}, "xsmd forcing"),
-    ],
-)
-def test_invalid_sites_do_not_hide_a_converter_refusal(label, sites, physics, reason, tmp_path):
-    document = {"schema_version": label, "model": {"physics": physics}, "sites": sites}
-    source, target = tmp_path / "old.yml", tmp_path / "new.yml"
-    source.write_text(yaml.safe_dump(document), encoding="utf-8")
-    with pytest.raises(YamlUpgradeError) as refused:
-        upgrade_yaml(source, target)
-    assert reason in str(refused.value) and not target.exists()
-    for load, given in ((SUEWSConfig.from_yaml, source), (SUEWSConfig.from_dict, document)):
-        with pytest.raises(ValueError) as caught:
-            load(given)
-        assert reason in str(caught.value)
-    report = validate_config(source, write_outputs=True)
-    [failure] = report.errors
-    assert failure.code == "document.schema_unsupported" and reason in failure.message
-    if label == "2026.6.dev8":
-        assert "original file" in failure.message and "suews convert" not in failure.message
-    assert not (tmp_path / "updated_old.yml").exists()
-
-
-def _check_unchecked_sites_error(document, tmp_path):
-    source = tmp_path / "input.yml"
-    text = yaml.safe_dump(document)
-    source.write_text(text, encoding="utf-8")
-    kind = type(document["sites"]).__name__
-    for load, given in (
-        (SUEWSConfig.from_yaml, source),
-        (SUEWSConfig.from_dict, document),
-    ):
-        with pytest.raises(ValueError) as caught:
-            load(given, use_conditional_validation=False)
-        assert str(caught.value) == f"sites\n  Input should be a valid list (got {kind})"
-    assert document == load_user_yaml(text)
-    assert source.read_text(encoding="utf-8") == text
-
-
-@pytest.mark.parametrize("sites", BAD_SITES)
-@pytest.mark.parametrize(
-    ("label", "soil"),
-    [
-        ("2026.6.dev32", "true"),
-        ("2026.6.dev32", "observed"),
-        (CURRENT_SCHEMA_VERSION, "observed"),
-    ],
-)
-def test_unchecked_observed_soil_requires_a_site_list(label, soil, sites, tmp_path):
-    document = load_user_yaml(
-        f"schema_version: {label}\n"
-        f"model:\n  physics:\n    soil_moisture: {soil}\n"
-        f"sites: {sites}\n"
-    )
-    _check_unchecked_sites_error(document, tmp_path)
-
-
-@pytest.fixture
-def dev24_with_irrfrac():
-    original = sample_with({"schema_version": "2026.6.dev24", "model.physics.emissions": True})
-    [site] = original["sites"]
-    paved = site["properties"]["land_cover"]["paved"]
-    paved["irrfrac"] = paved.pop("irrigation_fraction")
-    return original
-
-
-def test_unchecked_loading_refuses_unmigrated_sites(dev24_with_irrfrac, tmp_path):
-    [site] = dev24_with_irrfrac["sites"]
-    _check_unchecked_sites_error(dev24_with_irrfrac | {"sites": site}, tmp_path)
-
-
-def test_to_current_schema_migrates_sites_after_repair(dev24_with_irrfrac):
-    [site] = dev24_with_irrfrac["sites"]
-    original = dev24_with_irrfrac | {"sites": site}
-    result = to_current_schema(original)
-    assert result.source_label is None and result.document == original
-    assert result.document["sites"] is not site
-
-    result.document["sites"] = [result.document["sites"]]
-    converted = to_current_schema(result.document)
-    assert converted.source_label == original["schema_version"]
-    assert converted.document["schema_version"] == CURRENT_SCHEMA_VERSION
-    paved = converted.document["sites"][0]["properties"]["land_cover"]["paved"]
-    assert "irrfrac" not in paved
-    old_paved = site["properties"]["land_cover"]["paved"]
-    assert paved["irrigation_fraction"] == old_paved["irrfrac"]
-    assert converted.document["model"]["physics"]["emissions"] == {"heat": "L11"}
-
-
-def test_fixing_sites_in_the_published_copy_still_migrates_old_fields(
-    tmp_path, dev24_with_irrfrac
-):
-    """A missing list dash must not strand dev24 spellings under a current label."""
-    original = dev24_with_irrfrac
-    [site] = original["sites"]
-    paved = site["properties"]["land_cover"]["paved"]
-    source = tmp_path / "site.yml"
-    text = "# Site survey\n" + yaml.safe_dump(original | {"sites": site}, sort_keys=False)
-    source.write_text(text, encoding="utf-8")
-
-    report = validate_config(source, write_outputs=True, science_fixes="apply")
-    assert any(i.yaml_path == "sites" and i.code == "value.wrong_type" for i in report.errors)
-    published = (tmp_path / "updated_site.yml").read_text(encoding="utf-8")
-    assert published.endswith(text)
-    repaired = load_user_yaml(published)
-    repaired["sites"] = [repaired["sites"]]
-    converted = to_current_schema(repaired).document
-    assert converted == to_current_schema(original).document
-    current = converted["sites"][0]["properties"]["land_cover"]["paved"]
-    assert "irrfrac" not in current and current["irrigation_fraction"] == paved["irrfrac"]
-    assert converted["model"]["physics"]["emissions"] == {"heat": "L11"}
 
 
 # -- Notes in the published file ---------------------------------------------

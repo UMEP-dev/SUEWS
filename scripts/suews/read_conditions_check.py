@@ -6,7 +6,8 @@ with the rules, but only a run can tell whether they are true. This script takes
 the random configurations of ``random_configuration_check.py`` and tries, for each:
 
 1. to change every value that the run is said not to read: the output must stay
-   the same to the last bit;
+   the same, apart from rounding and from what the model writes for a surface
+   without area in the columns of that surface;
 2. to leave out every value that is said not to be needed and has no default: the
    run must not stop.
 
@@ -26,7 +27,7 @@ Run it from a checkout with SuPy installed::
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 import copy
 from dataclasses import dataclass
 from enum import Enum
@@ -54,6 +55,14 @@ SHARE = re.compile(r"\.waterdist\.to_\w+$")
 # Roofs and walls that no scheme of the run uses keep the state they start with,
 # and the output shows it.
 FACET_STATE = re.compile(r"(Ts|St|SS)_(Roof|Wall)_\d+$")
+# The columns of one surface, such as SMDBldgs, Ts_Grass_dyohm or Qn_PavedSnow.
+# MeltWater and AddWater belong to the whole site.
+OF_ONE_SURFACE = re.compile(
+    rf"(?:WU|SMD|St|Alb|SnowR|RO|\w+_)({'|'.join(sweep.OUTPUT_NAMES)})(?:Snow|_\w+)?"
+)
+# An average weighted by area can differ in the last digits when a value with no
+# weight changes. This is the share of a column's largest value that counts as such.
+ROUNDING = 1e-12
 
 
 @dataclass(frozen=True)
@@ -214,14 +223,37 @@ def _edited(
     return edited
 
 
-def moved_columns(before: pd.DataFrame, after: pd.DataFrame) -> list[str]:
-    """Name the output columns that differ, unused facets aside."""
+def absent_surfaces(config: BaseModel) -> set[str]:
+    """Name the surfaces that have no area at any site, as the output does."""
+    return {
+        name
+        for surface, name in zip(sweep.SURFACES, sweep.OUTPUT_NAMES, strict=True)
+        if all(
+            _bare(getattr(site.properties.land_cover, surface).sfr) == 0
+            for site in config.sites
+        )
+    }
+
+
+def moved_columns(
+    before: pd.DataFrame, after: pd.DataFrame, absent: Collection[str] = ()
+) -> list[str]:
+    """Name the output columns that differ by more than rounding.
+
+    The columns of the *absent* surfaces and of unused facets are left aside.
+    """
     old, new = before.to_numpy(float), after.to_numpy(float)
-    differs = ~((old == new) | (np.isnan(old) & np.isnan(new)))
+    largest = np.where(np.isfinite(old), np.abs(old), 0.0).max(axis=0, initial=0.0)
+    with np.errstate(invalid="ignore"):  # infinity less infinity
+        close = np.abs(new - old) <= ROUNDING * largest
+    differs = ~((old == new) | close | (np.isnan(old) & np.isnan(new)))
     return [
         ".".join(column)
         for column, moved in zip(before.columns, differs.any(axis=0), strict=True)
         if moved
+        and not (
+            (own := OF_ONE_SURFACE.fullmatch(column[1])) and own.group(1) in absent
+        )
         and not (
             column[0] == "EHC"
             and FACET_STATE.match(column[1])
@@ -299,6 +331,7 @@ def check_configuration(
     from supy.data_model.validation.read_conditions import compile_activation_graph
 
     graph = graph or compile_activation_graph()
+    absent = absent_surfaces(config)
 
     def attempt(edited: BaseModel) -> tuple[pd.DataFrame | None, str]:
         try:
@@ -316,7 +349,7 @@ def check_configuration(
         after, stopped = attempt(_edited(config, fields, graph.is_read, edit))
         if stopped:
             return stopped
-        moved = moved_columns(before, after)
+        moved = moved_columns(before, after, absent)
         return f"moves {len(moved)} columns: {', '.join(moved[:5])}" if moved else ""
 
     def effect_of_leaving_out(fields: list[str]) -> str:

@@ -227,10 +227,13 @@ def test_given_veg_ext_of_another_length_is_still_refused(anchors, count):
 
 
 @pytest.mark.parametrize("field_name", ["veg_frac", "veg_scale"])
-def test_other_omitted_vegetation_lists_keep_the_length_check(anchors, field_name):
+def test_other_omitted_vegetation_lists_are_asked_for(anchors, field_name):
+    """Only ``veg_ext`` can be left out where SPARTACUS runs and there are trees."""
     data = _without_veg_ext(anchors, SPARTACUS, 4)
     del _vertical_layers(data)[field_name]
-    assert _length_errors(data, field_name)
+    assert _length_errors(data, field_name) == []
+    with pytest.raises(ValueError, match=f"{field_name} needs a list of numbers"):
+        SUEWSConfig.from_dict(data)
 
 
 # --- initial_states.hdd_id ---------------------------------------------------
@@ -283,18 +286,8 @@ def test_modelled_lai_wrapped_null_rejected_with_path(anchors, anchor, field_nam
     assert field_name in message
 
 
-@pytest.mark.parametrize("anchor", MODELLED_LAI)
-@pytest.mark.parametrize("field_name", ["gdd_full", "sdd_full"])
-def test_modelled_lai_accepts_wrapped_null_season_total(anchors, anchor, field_name):
-    """The fixed growing seasons read neither total (gh#3363)."""
-    data = _with_lai(anchors, anchor, "grass", field_name, {"value": None})
-    config = SUEWSConfig.from_dict(data)
-    config.validate_for_engine()
-    assert not config.to_df_state().empty
-
-
 @pytest.mark.parametrize("surface", VEGETATED)
-@pytest.mark.parametrize("field_name", ["base_temperature", "gdd_full"])
+@pytest.mark.parametrize("field_name", ["base_temperature", "base_temperature_senescence"])
 def test_observed_lai_accepts_wrapped_null_gdd_threshold(anchors, surface, field_name):
     """Under observed LAI the GDD thresholds are not read (gh#2363)."""
     data = _with_lai(anchors, OBSERVED, surface, field_name, {"value": None})

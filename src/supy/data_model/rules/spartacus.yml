@@ -1,0 +1,222 @@
+# Rules on what SPARTACUS works with beside the shape of the layers.
+- name: spartacus_has_streams
+  condition: >-
+    each of spartacus.n_stream_sw_urban, spartacus.n_stream_lw_urban,
+    spartacus.n_stream_sw_forest, spartacus.n_stream_lw_forest >= 1
+  message: >-
+    {name} is {value}, but SPARTACUS needs at least 1 stream. Correct the number.
+  gives: cannot run
+  source: >-
+    No paper. SPARTACUS stops for a number below 1
+  passes:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    spartacus.n_stream_sw_urban: 1
+  fails:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    spartacus.n_stream_sw_urban: 0
+
+- name: vegetation_regions_one_or_two
+  condition: >-
+    each of spartacus.n_vegetation_region_urban, spartacus.n_vegetation_region_forest
+    is one of 1, 2
+  when: land_cover.tree_cover > 1.0e-12
+  message: >-
+    {name} is {value}, but with trees on the site SPARTACUS can only work with 1 or 2
+    vegetation regions. Choose one of the two.
+  gives: cannot run
+  source: >-
+    No paper. SPARTACUS stops for any other number
+  passes:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    spartacus.n_vegetation_region_urban: 2
+  fails:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    spartacus.n_vegetation_region_urban: 3
+
+- name: roof_direct_albedo_at_most_one
+  condition: vertical_layers.highest_direct_roof_albedo <= 1
+  message: >-
+    A roof would reflect {vertical_layers.highest_direct_roof_albedo} of the direct
+    light, more than arrives. The product of alb and roof_albedo_dir_mult_fact has to be
+    at most 1 for each roof in vertical_layers.roofs. Correct one of the two, or set
+    spartacus.use_sw_direct_albedo to 0.
+  gives: cannot run
+  source: >-
+    No paper. SPARTACUS multiplies the two for the direct light. A roof counts where the
+    layer above does not cover it
+  passes:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    spartacus.use_sw_direct_albedo: 1
+    vertical_layers.roofs[i].alb: [0.5, 0.5, 0.5]
+    vertical_layers.roofs[i].roof_albedo_dir_mult_fact: [2, 2, 2]
+  fails:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    spartacus.use_sw_direct_albedo: 1
+    vertical_layers.roofs[i].alb: [0.5, 0.5, 0.5]
+    vertical_layers.roofs[i].roof_albedo_dir_mult_fact: [2.2, 1, 1]
+  skips:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    spartacus.use_sw_direct_albedo: 0
+    vertical_layers.roofs[i].roof_albedo_dir_mult_fact: [9, 9, 9]
+
+- name: light_lost_in_air_not_negative
+  condition: each of spartacus.air_ext_lw, spartacus.air_ext_sw >= 0
+  message: >-
+    {name} is {value}, but it cannot be negative. Correct it.
+  gives: cannot run
+  source: >-
+    No paper. What the air takes out of the light starts at 0
+  passes:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    spartacus.air_ext_sw: 0
+  fails:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    spartacus.air_ext_sw: -0.001
+
+- name: mirror_part_of_walls_not_negative
+  condition: vertical_layers.lowest_wall_specular_frac >= 0
+  message: >-
+    The lowest wall_specular_frac in vertical_layers.walls is
+    {vertical_layers.lowest_wall_specular_frac}, but it cannot be negative. Correct it.
+  gives: cannot run
+  source: >-
+    No paper. The part of the light that a wall reflects like a mirror starts at 0. As in
+    the present check, it counts with buildings, and with EHC also without them
+  passes:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    vertical_layers.walls[i].wall_specular_frac: [0, 0, 0]
+  fails:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    vertical_layers.walls[i].wall_specular_frac: [0, -0.1, 0]
+  skips:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ohm
+    land_cover.bldgs.sfr: 0
+    vertical_layers.building_frac: [0, 0, 0]
+    vertical_layers.walls[i].wall_specular_frac: [0, -0.1, 0]
+
+- name: roof_and_wall_water_store_not_negative
+  condition: >-
+    each of vertical_layers.walls[i].soil_store_capacity,
+    vertical_layers.roofs[i].soil_store_capacity >= 0
+  when: storage_heat is ehc
+  message: >-
+    {name} is {value} mm, but a wall or roof cannot hold less than no water. Correct it.
+  gives: cannot run
+  source: >-
+    No paper. It is an amount of water. As in the present check, it counts with EHC only
+  passes:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    vertical_layers.roofs[i].soil_store_capacity: [0, 20, 20]
+  fails:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    vertical_layers.roofs[i].soil_store_capacity: [-1, 20, 20]
+
+- name: lowest_layer_as_building_cover
+  condition: vertical_layers.lowest_building_fraction == land_cover.bldgs.sfr
+  message: >-
+    The buildings take up {land_cover.bldgs.sfr} of the ground, but
+    {vertical_layers.lowest_building_fraction} of the lowest layer
+    (vertical_layers.building_frac). Both are about the same buildings. Check which is
+    right. They can differ if they come from different data.
+  gives: doubt
+  source: >-
+    No paper. Radiation follows the layers, and the rest of the model the land cover. A
+    difference of up to 0.0001 is not reported
+  passes:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    vertical_layers.building_frac: [0.38, 0.27, 0]
+  fails:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    vertical_layers.building_frac: [0.5, 0.27, 0]
+
+- name: lowest_layer_as_tree_cover
+  condition: vertical_layers.lowest_tree_fraction == land_cover.tree_cover
+  message: >-
+    The trees take up {land_cover.tree_cover} of the ground (evetr and dectr), but
+    {vertical_layers.lowest_tree_fraction} of the lowest layer
+    (vertical_layers.veg_frac). Both are about the same trees. Check which is
+    right. They can differ if they come from different data.
+  gives: doubt
+  source: >-
+    No paper. Radiation follows the layers, and the rest of the model the land cover. A
+    difference of up to 0.0001 is not reported
+  passes:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    vertical_layers.veg_frac: [0.02, 0, 0]
+  fails:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    vertical_layers.veg_frac: [0.1, 0, 0]
+
+- name: building_state_limit_as_in_layers
+  condition: land_cover.bldgs.state_limit_given == vertical_layers.mean_state_limit
+  message: >-
+    land_cover.bldgs.state_limit is {land_cover.bldgs.state_limit_given} mm, but the
+    state_limit of the roofs and walls in vertical_layers has a mean of
+    {vertical_layers.mean_state_limit} mm. The run uses only the roofs and walls.
+    Delete state_limit from them to use that of the buildings, or give the
+    buildings the mean.
+  gives: doubt
+  source: >-
+    No paper. Both are the most surface water that they can hold. With EHC
+    and SPARTACUS and without snow the roofs and walls hold the water of the building
+    (gh#2933). The mean is weighted by their areas
+  passes:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    snow: disabled
+    vertical_layers.roofs[i].state_limit: [0.6, 0.6, 0.6]
+    vertical_layers.walls[i].state_limit: [0.6, 0.6, 0.6]
+    land_cover.bldgs.state_limit: 0.6
+  fails:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    snow: disabled
+    vertical_layers.roofs[i].state_limit: [5, 5, 5]
+    vertical_layers.walls[i].state_limit: [5, 5, 5]
+    land_cover.bldgs.state_limit: 0.6
+
+- name: building_wet_threshold_as_in_layers
+  condition: land_cover.bldgs.wet_threshold_given == vertical_layers.mean_wet_threshold
+  message: >-
+    land_cover.bldgs.wet_threshold is {land_cover.bldgs.wet_threshold_given} mm, but the
+    wet_threshold of the roofs and walls in vertical_layers has a mean of
+    {vertical_layers.mean_wet_threshold} mm. The run uses only the roofs and walls.
+    Delete wet_threshold from them to use that of the buildings, or give the
+    buildings the mean.
+  gives: doubt
+  source: >-
+    No paper. Both are the surface water above which they are fully wet. With EHC
+    and SPARTACUS and without snow the roofs and walls hold the water of the building
+    (gh#2933). The mean is weighted by their areas
+  passes:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    snow: disabled
+    vertical_layers.roofs[i].wet_threshold: [0.6, 0.6, 0.6]
+    vertical_layers.walls[i].wet_threshold: [0.6, 0.6, 0.6]
+    land_cover.bldgs.wet_threshold: 0.6
+  fails:
+  - net_radiation: {spartacus: {ldown: air}}
+    storage_heat: ehc
+    snow: disabled
+    vertical_layers.roofs[i].wet_threshold: [5, 5, 5]
+    vertical_layers.walls[i].wet_threshold: [5, 5, 5]
+    land_cover.bldgs.wet_threshold: 0.6

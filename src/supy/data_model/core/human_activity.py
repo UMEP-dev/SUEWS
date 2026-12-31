@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 import math
-from typing import Any, Optional, Union
+from typing import Any, ClassVar, Optional, Union
 import warnings
 
 import numpy as np
@@ -29,7 +29,6 @@ from .read_when import (
     IRRIGATION_WEEKDAYS,
     STORAGE_HEAT,
     WATER_USE,
-    always,
     emissions_heat,
     is_in,
     not_in,
@@ -44,7 +43,8 @@ from .profile import (
     DayProfile,
     HourlyProfile,
     WeeklyProfile,
-    default_day_night_hourly_profile,
+    _is_missing_cell,
+    _is_null_profile_payload,
     normalise_hourly_profile_mapping,
     validate_day_night_hourly_profile,
 )
@@ -71,6 +71,7 @@ from .unit_metadata import (
     ConditionalUnitSpec,
     conditional_unit_extra,
 )
+from .value_use import ValueUse
 
 
 def _is_emissions_inactive_in_df_state(df: pd.DataFrame, grid_id: int) -> bool:
@@ -331,15 +332,6 @@ def _df_state_doy_scalar(val: Any) -> int | float:
     return 0
 
 
-def _is_null_profile_payload(val: Any) -> bool:
-    return val is None or (
-        isinstance(val, Mapping)
-        and "value" in val
-        and val["value"] is None
-        and set(val.keys()) <= {"value", "ref"}
-    )
-
-
 def _is_complete_hourly_profile(
     prof: Any, *, day_night_bounds: bool = False
 ) -> bool:
@@ -363,10 +355,29 @@ def _is_complete_hourly_profile(
     return True
 
 
+def _null_if_left_empty(val: Any) -> Any:
+    """Return None for an hourly profile without a default that holds nothing."""
+    empty = isinstance(val, Mapping) and not val
+    return None if empty or _is_null_profile_payload(val) else val
+
+
+def _day_values_or_none(val: Any) -> Any:
+    """Return an empty day profile for a null one: both leave out the two values."""
+    if not _is_null_profile_payload(val):
+        return val
+    ref = val.get("ref") if isinstance(val, Mapping) else None
+    return {} if ref is None else {"ref": ref}
+
+
 def _normalise_inactive_hourly_profile(
-    val: Any, *, day_night: bool = False
+    val: Any, *, day_night: bool = False, has_default: bool = True
 ) -> tuple[bool, Any]:
-    """Normalise a null or partial/relaxed HourlyProfile when its owning scheme is inactive."""
+    """Normalise a null or partial/relaxed HourlyProfile when its owning scheme is inactive.
+
+    Without a default (*has_default* False), what is left out stays missing.
+    """
+    if not has_default:
+        val = _null_if_left_empty(val)
     if _is_null_profile_payload(val):
         return (True, None)
     if isinstance(val, HourlyProfile):
@@ -387,6 +398,9 @@ def _normalise_inactive_hourly_profile(
     default_inst: HourlyProfile | None = None
     out_days: dict[str, dict[str, float | None] | None] = {}
     for day_key in ("working_day", "holiday"):
+        if day_key not in val and not has_default:
+            out_days[day_key] = None
+            continue
         if day_key not in val:
             if default_inst is None:
                 default_inst = cls_target()
@@ -418,12 +432,6 @@ def _normalise_inactive_hourly_profile(
         ref=ref_obj,
     )
     return (True, inst)
-
-
-def _unread_default_day(default: HourlyProfile, day_key: str) -> list[float]:
-    """Return the 24 values of *default*'s *day_key*, in hour order."""
-    day_map = getattr(default, day_key)
-    return [float(day_map[str(h)]) for h in range(1, 25)]
 
 
 _PROFILE_OWNERS = {
@@ -472,21 +480,17 @@ def _hourly_profile_to_df_state_cols(
     grid_id: int,
     param_name: str,
     *,
-    unread_default: HourlyProfile | None = None,
+    unread: bool = False,
 ) -> dict:
     """Return the ``df_state`` columns of an hourly profile.
 
     All-NaN columns encode ``profile=None`` and an all-NaN day encodes that
     day as ``None``, so a complete day whose 24 slots are all null is refused,
-    and a ``None`` day is written as all-NaN. *unread_default* is given only
-    when the selected scheme does not read the profile: a ``None`` day, a day
-    without hours, or a day of exactly the 24 hour keys all null, is then
-    exported as the matching day of *unread_default*, which no result shows
-    (gh#2491, gh#3369).
-    An all-null day with missing or extra keys is refused as before (a
-    populated day's extra keys are dropped, also as before). Without
-    *unread_default* a day without values is refused, unless
-    :func:`unread_profile_columns` names the profile.
+    and a ``None`` day is written as all-NaN. Of a profile that the selected
+    scheme does not read (*unread*, or named by :func:`unread_profile_columns`)
+    a day without hours, or of exactly the 24 hour keys all null, is written as
+    a ``None`` day. An all-null day with missing or extra keys is refused (a
+    populated day's extra keys are dropped).
     """
     cols = {("gridiv", "0"): grid_id}
     if profile is None:
@@ -501,12 +505,12 @@ def _hourly_profile_to_df_state_cols(
         )
     wd_map = getattr(profile, "working_day", None)
     hol_map = getattr(profile, "holiday", None)
-    if unread_default is None and param_name in _UNREAD_PROFILE_COLUMNS.get():
+    if unread or param_name in _UNREAD_PROFILE_COLUMNS.get():
         wd_map = None if _holds_no_hour(wd_map) else wd_map
         hol_map = None if _holds_no_hour(hol_map) else hol_map
         if wd_map is None and hol_map is None:
             return _hourly_profile_to_df_state_cols(None, grid_id, param_name)
-    if wd_map is None and hol_map is None and unread_default is None:
+    if wd_map is None and hol_map is None:
         raise ValueError(
             f"Cannot export {param_name} with both working_day=None and holiday=None "
             f"to df_state because all-NaN encodes {param_name}=None; "
@@ -516,11 +520,7 @@ def _hourly_profile_to_df_state_cols(
         (0, "working_day", wd_map),
         (1, "holiday", hol_map),
     ):
-        if not day_map and unread_default is not None:
-            day_vals = _unread_default_day(unread_default, day_key)
-            for hour, val in enumerate(day_vals):
-                cols[(param_name, f"({hour}, {day_idx})")] = val
-        elif day_map is None:
+        if day_map is None:
             for hour in range(24):
                 cols[(param_name, f"({hour}, {day_idx})")] = None
         elif isinstance(day_map, Mapping):
@@ -532,13 +532,7 @@ def _hourly_profile_to_df_state_cols(
                     f"complete 24-hour mapping, or export via to_yaml()."
                 )
             day_vals = [day_map[str(h)] for h in range(1, 25)]
-            if (
-                all(v is None for v in day_vals)
-                and unread_default is not None
-                and len(day_map) == 24
-            ):
-                day_vals = _unread_default_day(unread_default, day_key)
-            elif all(v is None for v in day_vals):
+            if all(v is None for v in day_vals):
                 raise ValueError(
                     f"Cannot export all-null {param_name}.{day_key} mapping to df_state "
                     f"because all-NaN encodes {day_key}=None; use {day_key}=None or "
@@ -616,11 +610,37 @@ def _hourly_profile_from_df_state_inactive_aware(
     )
 
 
-def _modelled_irrigation_read_when() -> dict:
+def _emissions_profile_from_df_state(
+    df: pd.DataFrame,
+    grid_id: int,
+    param_name: str,
+    *,
+    inactive: bool,
+    day_night: bool = False,
+) -> Optional[HourlyProfile]:
+    """Read an hourly profile without a default: what holds no number is missing."""
+    cells = [
+        [df.loc[grid_id, (param_name, f"({hour}, {day})")] for hour in range(24)]
+        for day in (0, 1)
+    ]
+    missing = [all(_is_missing_cell(cell) for cell in day) for day in cells]
+    if inactive or all(missing):
+        return _hourly_profile_from_df_state_inactive_aware(
+            df, grid_id, param_name, inactive=True, day_night=day_night
+        )
+    target = DayNightHourlyProfile if day_night else HourlyProfile
+    days = [
+        None if gone else {str(hour + 1): cell for hour, cell in enumerate(day)}
+        for gone, day in zip(missing, cells)
+    ]
+    return target(working_day=days[0], holiday=days[1])
+
+
+def _modelled_irrigation_read_when(*, daywat: str = ".daywat") -> dict:
     """Read condition of the irrigation settings: modelled water use, some day on."""
     return read_when(
         *(
-            [is_in(WATER_USE, "modelled"), is_in(f".daywat.{day}", 1.0)]
+            [is_in(WATER_USE, "modelled"), is_in(f"{daywat}.{day}", 1.0)]
             for day in IRRIGATION_WEEKDAYS
         )
     )
@@ -645,6 +665,9 @@ class IrrigationParams(
     """Parameters for irrigation and water use management."""
 
     model_config = ConfigDict(title="Irrigation")
+
+    #: Irrigation without a season leaves out both days. One of them alone is a fault.
+    both_or_neither: ClassVar[tuple[str, str]] = ("ie_start", "ie_end")
 
     _doy_validation_active: bool = PrivateAttr(default=True)
     _water_use_modelled: bool | None = PrivateAttr(default=None)
@@ -1164,26 +1187,66 @@ class IrrigationParams(
         )
 
 
+#: The emissions options that model heat: all but observed heat and STEBBS.
+_MODELLED_HEAT = not_in(EMISSIONS, "observed", "stebbs")
+
+
+def _human_metabolism_read_when() -> dict:
+    """State when ``AnthropogenicEmissions`` uses the heat of human metabolism.
+
+    The detailed methods add it to the anthropogenic heat, and the CO2 methods
+    take it off the heat of traffic. Otherwise it only sets the heat of
+    buildings, which only the output of the storage heat method ``ehc`` shows.
+    Observed heat and STEBBS read none of it.
+    """
+    return read_when(
+        is_in(EMISSIONS, *EMISSIONS_DETAILED, *EMISSIONS_CO2),
+        [_MODELLED_HEAT, is_in(STORAGE_HEAT, "ehc")],
+    )
+
+
+def _population_required_when() -> dict:
+    """State when the results depend on the population density.
+
+    ``J11`` gives its heat per person. The heat of human metabolism, and with
+    it the splitting of heat for the CO2 methods and ``ehc``, is per person too.
+    """
+    return read_when(
+        is_in(
+            EMISSIONS, *emissions_heat(2, 5), *EMISSIONS_DETAILED, *EMISSIONS_CO2
+        ),
+        [_MODELLED_HEAT, is_in(STORAGE_HEAT, "ehc")],
+    )
+
+
+#: The day profiles of :class:`AnthropogenicHeat`.
+_HEAT_DAY_FIELDS = (
+    "qf0_beu",
+    "qf_a",
+    "qf_b",
+    "qf_c",
+    "baset_cooling",
+    "baset_heating",
+    "ah_min",
+    "ah_slope_cooling",
+    "ah_slope_heating",
+    "popdensdaytime",
+)
+
+
 class AnthropogenicHeat(
     DataModelBase
 ):  # TODO: May need to add the RefValue to the profiles here
     """Anthropogenic heat flux parameters and profiles.
 
-    Compatibility defaults (``popdensnighttime=10.0`` ha-1 and
-    ``DayProfile(working_day=1.0, holiday=0.0)``) are retained so sparse
-    configurations continue to round-trip without schema breaks, but they are
-    uncalibrated placeholders rather than recommended site values. When loaded
-    via ``SUEWSConfig.from_yaml`` or ``SUEWSConfig.from_dict`` under an active
-    modelled emissions method (``model.physics.emissions`` other than ``observed``
-    or ``stebbs``), omitting an active parameter emits a ``UserWarning``.
+    None of the values has a default: each differs between sites. A run stops
+    without a value that the chosen emissions option reads, and does not ask
+    for the others.
     """
 
-    # The two base temperatures aside: the degree days take those under any method.
     model_config = ConfigDict(
         title="Anthropogenic Heat",
-        json_schema_extra={
-            "read_when": read_when(not_in(EMISSIONS, "observed", "stebbs"))
-        },
+        json_schema_extra={"read_when": read_when(_MODELLED_HEAT)},
     )
 
     _emissions_validation_active: bool = PrivateAttr(default=True)
@@ -1235,14 +1298,14 @@ class AnthropogenicHeat(
                     continue
             elif key == "ahprof_24hr":
                 ok, normalised = _normalise_inactive_hourly_profile(
-                    val, day_night=False
+                    val, day_night=False, has_default=False
                 )
                 if ok:
                     stashed[key] = normalised
                     continue
             elif key == "popprof_24hr":
                 ok, normalised = _normalise_inactive_hourly_profile(
-                    val, day_night=True
+                    val, day_night=True, has_default=False
                 )
                 if ok:
                     stashed[key] = normalised
@@ -1295,7 +1358,7 @@ class AnthropogenicHeat(
                     return
             elif name in ("ahprof_24hr", "popprof_24hr"):
                 ok, normalised = _normalise_inactive_hourly_profile(
-                    value, day_night=(name == "popprof_24hr")
+                    value, day_night=(name == "popprof_24hr"), has_default=False
                 )
                 if ok:
                     object.__setattr__(self, name, normalised)
@@ -1306,7 +1369,7 @@ class AnthropogenicHeat(
     # Sample/range metadata values below are derived from:
     # - test/fixtures/benchmark1/benchmark1.yml (Ward et al. 2016 benchmark setup)
     # - docs/source/inputs/tables/SUEWS_SiteInfo/sample-table/SUEWS_AnthropogenicEmission.txt
-    qf0_beu: DayProfile = Field(
+    qf0_beu: Optional[DayProfile] = Field(
         description=(
             "Fraction of the temperature-independent (base) anthropogenic heat flux "
             "that comes from building energy use. Used to separate the building "
@@ -1318,21 +1381,23 @@ class AnthropogenicHeat(
         json_schema_extra={
             "unit": "1",
             "display_name": "Building Fraction of Base QF",
-            "default_description": (
-                "Compatibility placeholder default: DayProfile(working_day=1.0, holiday=0.0) "
-                "(not a calibrated site value); calibrate by site."
-            ),
             "range_description": "Physical fraction in 0.0-1.0; calibrate by site.",
-            # With observed QF it only splits the QF of buildings off for the
-            # EHC output group, so it need not be given there.
+            # With observed QF it splits off the QF of buildings, which the
+            # EHC output group shows.
             "read_when": read_when(
-                not_in(EMISSIONS, "observed", "stebbs"),
+                _MODELLED_HEAT,
                 [is_in(EMISSIONS, "observed"), is_in(STORAGE_HEAT, "ehc")],
             ),
-            "required_when": read_when(not_in(EMISSIONS, "observed", "stebbs")),
+            "required_when": read_when(
+                is_in(EMISSIONS, *EMISSIONS_DETAILED, *EMISSIONS_CO2),
+                [
+                    not_in(EMISSIONS, "stebbs"),
+                    is_in(STORAGE_HEAT, "ehc"),
+                ],
+            ),
         },
     )
-    qf_a: DayProfile = Field(
+    qf_a: Optional[DayProfile] = Field(
         description=(
             "Temperature-independent (base) anthropogenic heat flux per unit "
             "population density, that is per person, with "
@@ -1342,15 +1407,11 @@ class AnthropogenicHeat(
         json_schema_extra={
             "unit": "W m-2 ha",
             "display_name": "QF Coefficient A",
-            "default_description": (
-                "Compatibility placeholder default: DayProfile(working_day=1.0, holiday=0.0) "
-                "(not a calibrated site value); calibrate by site."
-            ),
             "range_description": "Sample range from benchmark/sample tables: 0.10-0.37 (working day); calibrate by site.",
             "required_when": read_when(is_in(EMISSIONS, *emissions_heat(2, 5))),
         },
     )
-    qf_b: DayProfile = Field(
+    qf_b: Optional[DayProfile] = Field(
         description=(
             "Cooling coefficient of ``heat: J11``. "
             "Heat flux per unit population density, that is per person, per kelvin of "
@@ -1360,15 +1421,11 @@ class AnthropogenicHeat(
         json_schema_extra={
             "unit": "W m-2 K-1 ha",
             "display_name": "QF Coefficient B",
-            "default_description": (
-                "Compatibility placeholder default: DayProfile(working_day=1.0, holiday=0.0) "
-                "(not a calibrated site value); calibrate by site."
-            ),
             "range_description": "Sample range from benchmark/sample tables: 0.0-0.01; calibrate by site.",
             "required_when": read_when(is_in(EMISSIONS, *emissions_heat(2, 5))),
         },
     )
-    qf_c: DayProfile = Field(
+    qf_c: Optional[DayProfile] = Field(
         description=(
             "Heating coefficient of ``heat: J11``. "
             "Heat flux per unit population density, that is per person, per kelvin of "
@@ -1378,15 +1435,11 @@ class AnthropogenicHeat(
         json_schema_extra={
             "unit": "W m-2 K-1 ha",
             "display_name": "QF Coefficient C",
-            "default_description": (
-                "Compatibility placeholder default: DayProfile(working_day=1.0, holiday=0.0) "
-                "(not a calibrated site value); calibrate by site."
-            ),
             "range_description": "Sample range from benchmark/sample tables: 0.0037-0.0400 (benchmark1 is ~0.007); calibrate by site.",
             "required_when": read_when(is_in(EMISSIONS, *emissions_heat(2, 5))),
         },
     )
-    baset_cooling: DayProfile = Field(
+    baset_cooling: Optional[DayProfile] = Field(
         description=(
             "Base temperature for cooling degree days. With "
             "``heat: L11_UPDATED`` it is also the critical temperature"
@@ -1398,13 +1451,12 @@ class AnthropogenicHeat(
             "unit": "degC",
             "display_name": "Base Temperature Cooling",
             "default_description": (
-                "Compatibility placeholder default: DayProfile(working_day=1.0, holiday=0.0). "
                 "Sample benchmark value: 18.2 degC (Ward et al. 2016, central London); calibrate by site."
             ),
-            "read_when": always(),
+            "read_when": read_when(is_in(EMISSIONS, *emissions_heat(2, 3, 5, 6))),
         },
     )
-    baset_heating: DayProfile = Field(
+    baset_heating: Optional[DayProfile] = Field(
         description=(
             "Base temperature for heating degree days. With ``heat: L11`` or "
             "``heat: L11_UPDATED`` it is also the "
@@ -1415,13 +1467,11 @@ class AnthropogenicHeat(
             "unit": "degC",
             "display_name": "Base Temperature Heating",
             "default_description": (
-                "Compatibility placeholder default: DayProfile(working_day=1.0, holiday=0.0). "
                 "Sample benchmark value: 18.2 degC (Ward et al. 2016, central London); calibrate by site."
             ),
-            "read_when": always(),
         },
     )
-    ah_min: DayProfile = Field(
+    ah_min: Optional[DayProfile] = Field(
         description=(
             "Temperature-independent (base) anthropogenic heat flux with "
             "``heat: L11`` or ``heat: L11_UPDATED``, as a "
@@ -1437,13 +1487,12 @@ class AnthropogenicHeat(
             "unit": "W m-2",
             "display_name": "Base Anthropogenic Heat",
             "default_description": (
-                "Compatibility placeholder default: DayProfile(working_day=1.0, holiday=0.0). "
                 "Sample benchmark value: 15.0 W m^-2 (Ward et al. 2016, central London); calibrate by site."
             ),
             "required_when": read_when(is_in(EMISSIONS, *emissions_heat(1, 3, 4, 6))),
         },
     )
-    ah_slope_cooling: DayProfile = Field(
+    ah_slope_cooling: Optional[DayProfile] = Field(
         description=(
             "Increase in anthropogenic heat flux per degree by which a running mean "
             "of daily mean air temperature (about five days) exceeds baset_cooling. "
@@ -1454,13 +1503,12 @@ class AnthropogenicHeat(
             "unit": "W m-2 K-1",
             "display_name": "Anthropogenic Heat Slope (Cooling)",
             "default_description": (
-                "Compatibility placeholder default: DayProfile(working_day=1.0, holiday=0.0). "
                 "Sample benchmark value: 2.7 W m^-2 K^-1 (Ward et al. 2016, central London); calibrate by site."
             ),
             "required_when": read_when(is_in(EMISSIONS, *emissions_heat(3, 6))),
         },
     )
-    ah_slope_heating: DayProfile = Field(
+    ah_slope_heating: Optional[DayProfile] = Field(
         description=(
             "Increase in anthropogenic heat flux per degree of air temperature below "
             "baset_heating: instantaneous air temperature with "
@@ -1473,77 +1521,84 @@ class AnthropogenicHeat(
             "unit": "W m-2 K-1",
             "display_name": "Anthropogenic Heat Slope (Heating)",
             "default_description": (
-                "Compatibility placeholder default: DayProfile(working_day=1.0, holiday=0.0). "
                 "Sample benchmark value: 2.7 W m^-2 K^-1 (Ward et al. 2016, central London); calibrate by site."
             ),
             "required_when": read_when(is_in(EMISSIONS, *emissions_heat(1, 3, 4, 6))),
         },
     )
-    ahprof_24hr: HourlyProfile = Field(
+    ahprof_24hr: Optional[HourlyProfile] = Field(
         description="24-hour profile of anthropogenic heat flux",
-        default_factory=HourlyProfile,
+        default=None,
         json_schema_extra={
             "unit": "1",
             "display_name": "Anthropogenic Heat Profile (24hr)",
+            # Without CO2 the detailed methods replace the heat that it scales.
+            "required_when": read_when(
+                is_in(EMISSIONS, *emissions_heat(1, 2, 3), *EMISSIONS_CO2)
+            ),
         },
     )
-    popdensdaytime: DayProfile = Field(
-        description=(
-            "Daytime population density (people per hectare). The DayProfile "
-            "default (working_day=1.0, holiday=0.0) is a compatibility "
-            "placeholder, not a calibrated site value; specify site-specific "
-            "values when modelled anthropogenic emissions are active."
-        ),
+    popdensdaytime: Optional[DayProfile] = Field(
+        description="Daytime population density (people per hectare).",
         default_factory=DayProfile,
         json_schema_extra={
             "unit": "ha-1",
             "display_name": "Daytime Population Density",
             "default_description": (
-                "Compatibility placeholder default: DayProfile(working_day=1.0, holiday=0.0). "
                 "Sample benchmark value: 204.58 ha^-1 (Ward et al. 2016, central London); calibrate by site."
             ),
             "range_description": (
                 "Non-negative (>= 0.0 ha^-1); sample benchmark value is 204.58 ha^-1 "
                 "for central London (Ward et al. 2016); calibrate by site."
             ),
+            "required_when": _population_required_when(),
         },
     )
-    popdensnighttime: float = Field(
-        default=10.0,
-        description=(
-            "Nighttime population density (people per hectare). The default "
-            "10.0 ha-1 is a compatibility placeholder, not a calibrated site "
-            "value; omitting it under active modelled emissions "
-            "(any option but ``observed`` or ``stebbs``) substitutes 10.0 ha-1 and can "
-            "materially alter simulated QF and metabolic CO2, so specify the "
-            "site value explicitly."
-        ),
+    popdensnighttime: Optional[float] = Field(
+        default=None,
+        description="Nighttime population density (people per hectare).",
         json_schema_extra={
             "unit": "ha-1",
             "display_name": "Nighttime Population Density",
             "default_description": (
-                "Compatibility placeholder default: 10.0 ha^-1 (not a calibrated site value). "
                 "Sample benchmark value: 204.58 ha^-1 (Ward et al. 2016, central London); calibrate by site."
             ),
             "range_description": (
                 "Non-negative (>= 0.0 ha^-1); sample benchmark value is 204.58 ha^-1 "
                 "for central London (Ward et al. 2016); calibrate by site."
             ),
+            "required_when": _population_required_when(),
         },
         ge=0.0,
     )
-    popprof_24hr: DayNightHourlyProfile = Field(
+    popprof_24hr: Optional[DayNightHourlyProfile] = Field(
         description=(
             "24-hour population transition profile on the kernel's [1.0, 2.0] scale "
             "(1.0 = night, 2.0 = day, values in between = transition; read raw "
-            "without normalisation). Defaults to uniform 1.0 (night level)."
+            "without normalisation)."
         ),
-        default_factory=default_day_night_hourly_profile,
+        default=None,
         json_schema_extra={
             "unit": "1",
             "display_name": "Population Profile (24hr)",
+            "required_when": _human_metabolism_read_when(),
         },
     )
+
+    @field_validator(*_HEAT_DAY_FIELDS, mode="before")
+    @classmethod
+    def _read_null_day_profile(cls, v: object) -> object:
+        return _day_values_or_none(v)
+
+    @field_validator("popdensnighttime", mode="before")
+    @classmethod
+    def _read_null_density(cls, v: object) -> object:
+        return None if _is_null_profile_payload(v) else v
+
+    @field_validator("ahprof_24hr", "popprof_24hr", mode="before")
+    @classmethod
+    def _read_empty_hourly_profile(cls, v: object) -> object:
+        return _null_if_left_empty(v)
 
     @field_validator("popprof_24hr", mode="before")
     @classmethod
@@ -1553,11 +1608,9 @@ class AnthropogenicHeat(
     @field_validator("popprof_24hr", mode="after")
     @classmethod
     def _validate_popprof_24hr_scale(
-        cls, v: DayNightHourlyProfile
-    ) -> DayNightHourlyProfile:
-        validated = validate_day_night_hourly_profile(v, "popprof_24hr")
-        assert validated is not None
-        return validated
+        cls, v: Optional[DayNightHourlyProfile]
+    ) -> Optional[DayNightHourlyProfile]:
+        return validate_day_night_hourly_profile(v, "popprof_24hr")
 
     ref: Optional[Reference] = None
 
@@ -1566,21 +1619,12 @@ class AnthropogenicHeat(
             ("gridiv", "0"): grid_id,
             ("popdensnighttime", "0"): self.popdensnighttime,
         }
-        day_profiles = {
-            "qf0_beu": self.qf0_beu,
-            "qf_a": self.qf_a,
-            "qf_b": self.qf_b,
-            "qf_c": self.qf_c,
-            "baset_cooling": self.baset_cooling,
-            "baset_heating": self.baset_heating,
-            "ah_min": self.ah_min,
-            "ah_slope_cooling": self.ah_slope_cooling,
-            "ah_slope_heating": self.ah_slope_heating,
-            "popdensdaytime": self.popdensdaytime,
-        }
-        for param_name, profile in day_profiles.items():
+        for param_name in _HEAT_DAY_FIELDS:
+            profile = getattr(self, param_name) or DayProfile()
             merge_df_state_cols(
-                cols, profile._to_df_state_cols(grid_id, param_name), fill_na=True
+                cols,
+                profile._to_df_state_cols(grid_id, param_name),
+                fill_na=True,
             )
         hourly_profiles = {
             "ahprof_24hr": self.ahprof_24hr,
@@ -1624,20 +1668,8 @@ class AnthropogenicHeat(
 
         # Extract DayProfile attributes
         day_profiles = {
-            "qf0_beu": DayProfile.from_df_state(df, grid_id, "qf0_beu"),
-            "qf_a": DayProfile.from_df_state(df, grid_id, "qf_a"),
-            "qf_b": DayProfile.from_df_state(df, grid_id, "qf_b"),
-            "qf_c": DayProfile.from_df_state(df, grid_id, "qf_c"),
-            "baset_cooling": DayProfile.from_df_state(df, grid_id, "baset_cooling"),
-            "baset_heating": DayProfile.from_df_state(df, grid_id, "baset_heating"),
-            "ah_min": DayProfile.from_df_state(df, grid_id, "ah_min"),
-            "ah_slope_cooling": DayProfile.from_df_state(
-                df, grid_id, "ah_slope_cooling"
-            ),
-            "ah_slope_heating": DayProfile.from_df_state(
-                df, grid_id, "ah_slope_heating"
-            ),
-            "popdensdaytime": DayProfile.from_df_state(df, grid_id, "popdensdaytime"),
+            field_name: DayProfile.from_df_state(df, grid_id, field_name)
+            for field_name in _HEAT_DAY_FIELDS
         }
 
         # Extract HourlyProfile attributes
@@ -1645,29 +1677,18 @@ class AnthropogenicHeat(
             _EMISSIONS_ACTIVE_CONTEXT.get() is False
             or _is_emissions_inactive_in_df_state(df, grid_id)
         )
-        if allow_inactive:
-            hourly_profiles = {
-                "ahprof_24hr": _hourly_profile_from_df_state_inactive_aware(
-                    df, grid_id, "ahprof_24hr", inactive=True, day_night=False
-                ),
-                "popprof_24hr": _hourly_profile_from_df_state_inactive_aware(
-                    df, grid_id, "popprof_24hr", inactive=True, day_night=True
-                ),
-            }
-        else:
-            hourly_profiles = {
-                "ahprof_24hr": HourlyProfile.from_df_state(df, grid_id, "ahprof_24hr"),
-                "popprof_24hr": DayNightHourlyProfile.from_df_state(
-                    df,
-                    grid_id,
-                    "popprof_24hr",
-                    allow_inactive_sentinels=False,
-                ),
-            }
+        hourly_profiles = {
+            "ahprof_24hr": _emissions_profile_from_df_state(
+                df, grid_id, "ahprof_24hr", inactive=allow_inactive
+            ),
+            "popprof_24hr": _emissions_profile_from_df_state(
+                df, grid_id, "popprof_24hr", inactive=allow_inactive, day_night=True
+            ),
+        }
 
         # Extract scalar attribute
         popdensnighttime = df.loc[grid_id, ("popdensnighttime", "0")]
-        if allow_inactive and (popdensnighttime is None or pd.isna(popdensnighttime)):
+        if _is_missing_cell(popdensnighttime):
             popdensnighttime = None
 
         # Construct and return AnthropogenicHeat instance
@@ -1688,22 +1709,17 @@ class AnthropogenicHeat(
         )
 
 
-def _human_metabolism_read_when() -> dict:
-    """State when ``AnthropogenicEmissions`` uses the heat of human metabolism.
-
-    The detailed methods add it to the anthropogenic heat, and the CO2 methods
-    take it off the heat of traffic. Otherwise it only sets the heat of
-    buildings, which only the output of the storage heat method ``ehc`` shows.
-    The block says that observed heat and STEBBS read none of it.
-    """
-    return read_when(
-        is_in(EMISSIONS, *EMISSIONS_DETAILED, *EMISSIONS_CO2),
-        is_in(STORAGE_HEAT, "ehc"),
-    )
-
-
 class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the profiles here
     """CO2 emission parameters and profiles."""
+
+    # The detailed methods alone read it.
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (
+        ValueUse(
+            "@traffic_basis_in_use",
+            {"basis": ".type_traffic_rate"},
+            when=read_when(is_in(EMISSIONS, *EMISSIONS_DETAILED)),
+        ),
+    )
 
     model_config = ConfigDict(title="CO2 Emissions")
 
@@ -1794,14 +1810,14 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
                     continue
             elif key == "profile_traffic_24hr":
                 ok, normalised = _normalise_inactive_hourly_profile(
-                    val, day_night=False
+                    val, day_night=False, has_default=False
                 )
                 if ok:
                     stashed[key] = normalised
                     continue
             elif key == "profile_human_activity_24hr":
                 ok, normalised = _normalise_inactive_hourly_profile(
-                    val, day_night=True
+                    val, day_night=True, has_default=False
                 )
                 if ok:
                     stashed[key] = normalised
@@ -1866,7 +1882,9 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
                     return
             elif name in ("profile_traffic_24hr", "profile_human_activity_24hr"):
                 ok, normalised = _normalise_inactive_hourly_profile(
-                    value, day_night=(name == "profile_human_activity_24hr")
+                    value,
+                    day_night=(name == "profile_human_activity_24hr"),
+                    has_default=False,
                 )
                 if ok:
                     object.__setattr__(self, name, normalised)
@@ -1918,10 +1936,6 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
             "required_when": read_when(is_in(EMISSIONS, *EMISSIONS_CO2)),
         },
     )
-    # Field is Optional[DayProfile] but has default_factory=DayProfile,
-    # so it will never actually be None unless explicitly set during
-    # validation preprocessing.
-
     fraction_fossil_fuel_heating: Optional[FlexibleRefValue(float)] = Field(
         default=None,
         description="Fraction of heating energy from fossil fuels",
@@ -2052,10 +2066,6 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
             "required_when": read_when(is_in(EMISSIONS, *EMISSIONS_DETAILED)),
         },
     )
-    # Field is Optional[DayProfile] but has default_factory=DayProfile,
-    # so it will never actually be None unless explicitly set during
-    # validation preprocessing.
-
     type_traffic_rate: Optional[FlexibleRefValue(float)] = Field(
         default=None,
         description="Traffic-rate basis: 1 for per area, 2 for per capita",
@@ -2067,33 +2077,38 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
     )
     profile_traffic_24hr: Optional[HourlyProfile] = Field(
         description="24-hour profile of traffic rate",
-        default_factory=HourlyProfile,
+        default=None,
         json_schema_extra={
             "unit": "1",
             "display_name": "Traffic Profile (24hr)",
             "read_when": read_when(is_in(EMISSIONS, *EMISSIONS_DETAILED)),
         },
     )
-    # Field is Optional[HourlyProfile] but has default_factory=HourlyProfile,
-    # so it will never actually be None unless explicitly set during
-    # validation preprocessing.
-
     profile_human_activity_24hr: Optional[DayNightHourlyProfile] = Field(
         description=(
             "24-hour human activity transition profile on the kernel's [1.0, 2.0] "
             "scale (1.0 = night, 2.0 = day, values in between = transition; read "
-            "raw without normalisation). Defaults to uniform 1.0 (night level)."
+            "raw without normalisation)."
         ),
-        default_factory=default_day_night_hourly_profile,
+        default=None,
         json_schema_extra={
             "unit": "1",
             "display_name": "Human Activity Profile (24hr)",
             "read_when": _human_metabolism_read_when(),
         },
     )
-    # Field is Optional[DayNightHourlyProfile] but has a default_factory,
-    # so it will never actually be None unless explicitly set during
-    # validation preprocessing.
+
+    @field_validator("emission_factor_co2_vehicle", "traffic_rate", mode="before")
+    @classmethod
+    def _read_null_day_profile(cls, v: object) -> object:
+        return _day_values_or_none(v)
+
+    @field_validator(
+        "profile_traffic_24hr", "profile_human_activity_24hr", mode="before"
+    )
+    @classmethod
+    def _read_empty_hourly_profile(cls, v: object) -> object:
+        return _null_if_left_empty(v)
 
     @field_validator("profile_human_activity_24hr", mode="before")
     @classmethod
@@ -2127,58 +2142,35 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
         cols = {("gridiv", "0"): grid_id}
         for field_name in scalar_fields:
             raw = getattr(self, field_name)
-            value = (
-                raw.value
-                if isinstance(raw, RefValue)
-                else raw
-                if raw is not None
-                else 0.0
-            )
+            value = raw.value if isinstance(raw, RefValue) else raw
             cols[(col_by_field.get(field_name, field_name), "0")] = value
 
         for field_name in ("emission_factor_co2_vehicle", "traffic_rate"):
             param_name = col_by_field.get(field_name, field_name)
-            profile = getattr(self, field_name)
+            profile = getattr(self, field_name) or DayProfile()
             merge_df_state_cols(
                 cols, profile._to_df_state_cols(grid_id, param_name), fill_na=True
             )
 
-        # Under emissions units digit 1-3 the kernel never reads the traffic
-        # profile (--science-fixes apply nulls it under emissions 1, 2 and 3);
-        # a fully null day is exported as the default profile rather than
-        # refused (gh#2491). So is one of an unused human activity profile.
-        traffic_default = (
-            HourlyProfile() if self._is_traffic_profile_unread_while_active() else None
-        )
-        human_default = (
-            default_day_night_hourly_profile()
-            if self._is_human_activity_unread_while_active()
-            else None
-        )
-        traffic_col = col_by_field.get("profile_traffic_24hr", "profile_traffic_24hr")
-        human_col = col_by_field.get(
-            "profile_human_activity_24hr", "profile_human_activity_24hr"
-        )
-        merge_df_state_cols(
-            cols,
-            _hourly_profile_to_df_state_cols(
-                self.profile_traffic_24hr,
-                grid_id,
-                traffic_col,
-                unread_default=traffic_default,
+        # A fully null day of a profile that the run does not read is written as
+        # a missing one rather than refused (gh#2491).
+        for field_name, unread in (
+            ("profile_traffic_24hr", self._is_traffic_profile_unread_while_active()),
+            (
+                "profile_human_activity_24hr",
+                self._is_human_activity_unread_while_active(),
             ),
-            fill_na=True,
-        )
-        merge_df_state_cols(
-            cols,
-            _hourly_profile_to_df_state_cols(
-                self.profile_human_activity_24hr or human_default,
-                grid_id,
-                human_col,
-                unread_default=human_default,
-            ),
-            fill_na=True,
-        )
+        ):
+            merge_df_state_cols(
+                cols,
+                _hourly_profile_to_df_state_cols(
+                    getattr(self, field_name),
+                    grid_id,
+                    col_by_field.get(field_name, field_name),
+                    unread=unread,
+                ),
+                fill_na=True,
+            )
 
         return dict(sorted(cols.items()))
 
@@ -2255,7 +2247,10 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
                 return None
 
         # Convert scalar attributes to RefValue
-        scalar_params = {key: RefValue(value) for key, value in raw_scalars.items()}
+        scalar_params = {
+            key: None if _is_missing_cell(value) else RefValue(value)
+            for key, value in raw_scalars.items()
+        }
 
         # Extract DayProfile attributes
         day_profiles = {
@@ -2266,27 +2261,14 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
         }
 
         # Extract HourlyProfile attributes
-        if allow_inactive:
-            hourly_profiles = {
-                "profile_traffic_24hr": _hourly_profile_from_df_state_inactive_aware(
-                    df, grid_id, traffic_col, inactive=True, day_night=False
-                ),
-                "profile_human_activity_24hr": _hourly_profile_from_df_state_inactive_aware(
-                    df, grid_id, human_col, inactive=True, day_night=True
-                ),
-            }
-        else:
-            hourly_profiles = {
-                "profile_traffic_24hr": HourlyProfile.from_df_state(
-                    df, grid_id, traffic_col
-                ),
-                "profile_human_activity_24hr": DayNightHourlyProfile.from_df_state(
-                    df,
-                    grid_id,
-                    human_col,
-                    allow_inactive_sentinels=False,
-                ),
-            }
+        hourly_profiles = {
+            "profile_traffic_24hr": _emissions_profile_from_df_state(
+                df, grid_id, traffic_col, inactive=allow_inactive
+            ),
+            "profile_human_activity_24hr": _emissions_profile_from_df_state(
+                df, grid_id, human_col, inactive=allow_inactive, day_night=True
+            ),
+        }
 
         # Construct and return CO2Params instance
         if allow_inactive and _EMISSIONS_ACTIVE_CONTEXT.get() is None:
@@ -2308,6 +2290,10 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
 
 class AnthropogenicEmissions(DataModelBase):
     model_config = ConfigDict(title="Anthropogenic Emissions")
+
+    #: A site without daylight saving leaves out both days. One of them alone is a
+    #: fault, and an output on the daylight-saving clock needs both.
+    both_or_neither: ClassVar[tuple[str, str]] = ("startdls", "enddls")
 
     _emissions_validation_active: bool = PrivateAttr(default=True)
     _parent_config_ref: _WeakConfigRef | None = PrivateAttr(default=None)
@@ -2354,6 +2340,12 @@ class AnthropogenicEmissions(DataModelBase):
         if em_ctx is not None:
             inst._sync_emissions_validation_state(active=bool(em_ctx))
         return inst
+
+    @field_validator("heat", mode="before")
+    @classmethod
+    def _read_null_heat(cls, v: Any) -> Any:
+        """Read a null block as one that gives none of its values."""
+        return {} if v is None else v
 
     @field_serializer("co2", mode="wrap")
     def _serialise_co2_block(self, value: Any, handler: Any) -> Any:
@@ -2416,7 +2408,7 @@ class AnthropogenicEmissions(DataModelBase):
                     active=self._is_emissions_validation_active(),
                     config=parent_cfg,
                 )
-    heat: AnthropogenicHeat = Field(
+    heat: Optional[AnthropogenicHeat] = Field(
         description="Anthropogenic heat emission parameters",
         default_factory=AnthropogenicHeat,
         json_schema_extra={"display_name": "Heat"},
@@ -2454,7 +2446,8 @@ class AnthropogenicEmissions(DataModelBase):
                 else 0
             ),
         }
-        merge_df_state_cols(cols, self.heat._to_df_state_cols(grid_id))
+        heat = self.heat or AnthropogenicHeat()
+        merge_df_state_cols(cols, heat._to_df_state_cols(grid_id))
         if self.co2 is not None:
             merge_df_state_cols(cols, self.co2._to_df_state_cols(grid_id))
         else:

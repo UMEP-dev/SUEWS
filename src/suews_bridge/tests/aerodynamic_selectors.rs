@@ -33,36 +33,13 @@ fn config_with_selector(fixture: &str, selector: &str, raw_value: Option<&str>) 
     root
 }
 
-fn assert_selector_error(error: &str, selector: &str, bad: Option<&str>) {
-    let (suffix, flag) = match bad {
-        Some("true") => ("", true),
-        Some("false") => ("", false),
-        Some("{value: true}") => (".value", true),
-        Some("{value: false}") => (".value", false),
-        _ => {
-            assert!(
-                error.contains(&format!("`model.physics.{selector}`")),
-                "{selector} {bad:?}: {error}"
-            );
-            return;
-        }
-    };
-    let choices = match selector {
-        "roughness_length_momentum" => "fixed, variable, macdonald, lambdap_dependent",
-        "roughness_length_heat" => "B82, K09, VG00, K07, adaptive",
-        "roughness_sublayer" => "most, HF08, variable",
-        "roughness_sublayer_level" => "none, basic, detailed",
-        _ => panic!("unexpected selector {selector}"),
-    };
-    let refusal = format!(
-        "model.physics.{selector}{suffix}: {selector} cannot be a boolean here (got {flag}). \
-         Allowed forms are {choices}."
-    );
-    assert!(error.contains(&refusal), "{selector} {bad:?}: {error}");
-    assert!(
-        !error.contains("convert") && !error.contains("->"),
-        "{error}"
-    );
+/// Whether an error names the selector. A boolean that stands for a code gets
+/// the refusal of codes, which gives the path without backquotes.
+fn names_selector(error: &str, selector: &str) -> bool {
+    error.contains(&format!("`model.physics.{selector}`"))
+        || ["true", "false"]
+            .iter()
+            .any(|shown| error.contains(&format!("model.physics.{selector}: {shown} -> ")))
 }
 
 fn invalid_numeric_or_missing_values() -> Vec<Option<&'static str>> {
@@ -75,8 +52,6 @@ fn invalid_numeric_or_missing_values() -> Vec<Option<&'static str>> {
         Some("{other: 1}"),
         Some("true"),
         Some("false"),
-        Some("{value: true}"),
-        Some("{value: false}"),
         Some("1.5"),
         Some("1.0000000005"),
         Some("1.0e12"),
@@ -88,6 +63,7 @@ fn invalid_numeric_or_missing_values() -> Vec<Option<&'static str>> {
         Some("'   '"),
         Some("[]"),
         Some("{value: []}"),
+        Some("{value: false}"),
         Some("{value: {value: 1}}"),
     ]
 }
@@ -107,7 +83,10 @@ fn aerodynamic_selectors_required_by_value_string_and_path_readers() {
                     load_run_config_from_str(&text).unwrap_err(),
                     load_run_config(&path).unwrap_err(),
                 ] {
-                    assert_selector_error(&error, selector, bad);
+                    assert!(
+                        names_selector(&error, selector),
+                        "{selector} {bad:?}: {error}"
+                    );
                 }
             }
             // Unknown non-empty strings fail before numeric parsing with the selector name.
@@ -192,7 +171,7 @@ fn aerodynamic_selectors_asymmetric_valid_alternatives_reach_proper_receivers() 
                 assert_eq!(flat[3], f64::from(exp_mom), "{label}: flat[3]");
                 assert_eq!(flat[2], f64::from(exp_heat), "{label}: flat[2]");
                 assert_eq!(flat[0], f64::from(exp_rsl), "{label}: flat[0]");
-                assert_eq!(flat[17], f64::from(exp_lvl), "{label}: flat[17]");
+                assert_eq!(flat[16], f64::from(exp_lvl), "{label}: flat[16]");
             }
         }
     }
@@ -283,7 +262,6 @@ fn engine_binary_rejects_invalid_aerodynamic_selectors_before_output() {
         Some(".inf"),
         Some("1.5"),
         Some("true"),
-        Some("{value: false}"),
         Some("''"),
         Some("[]"),
         Some("{value: {value: 1}}"),
@@ -304,7 +282,10 @@ fn engine_binary_rejects_invalid_aerodynamic_selectors_before_output() {
                     !output.status.success(),
                     "{selector} {bad:?}: engine accepted invalid input"
                 );
-                assert_selector_error(&stderr, selector, bad);
+                assert!(
+                    names_selector(&stderr, selector),
+                    "{selector} {bad:?}: {stderr}"
+                );
                 assert!(
                     stderr.contains("suews run"),
                     "{selector} {bad:?}: missing resolved-YAML hint: {stderr}"

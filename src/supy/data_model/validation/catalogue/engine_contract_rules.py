@@ -114,7 +114,7 @@ def _when_active_non_water(view):
         *property_paths(
             "land_cover.<land>.sfr",
             "land_cover.<land>.storage_drain_params.{drain_coef_1,drain_coef_2,"
-            "drain_eq,store_cap,store_max,store_min}",
+            "drain_eq,store_cap,store_max}",
         ),
     ),
     judges_alone=property_paths("land_cover.<land>.storage_drain_params"),
@@ -202,11 +202,6 @@ _PROPERTIES = "sites.*.properties."
 #: How the model writes a missing value.
 _MISSING = -999.0
 _BIOGENIC_COEFFICIENTS = ("alpha_bio_co2", "beta_bio_co2", "theta_bio_co2")
-_EMISSIONS_NULLS = property_paths(
-    "anthropogenic_emissions.heat.{baset_cooling,baset_heating,qf0_beu,"
-    "popdensdaytime,qf_a,qf_b,qf_c,ah_min,ah_slope_heating,ah_slope_cooling}.<day>",
-    "anthropogenic_emissions.co2.{emission_factor_co2_vehicle,traffic_rate}.<day>",
-)
 _IRRIGATION_NULLS = property_paths("irrigation.{daywat,daywatper}.<weekday>")
 _SURFACE_NULLS = property_paths(
     "land_cover.<vegetated>.{min_res_bioco2,alpha_enh_bioco2,beta_enh_bioco2}",
@@ -218,7 +213,6 @@ _NULLS = {
     path: category
     for category, paths in {
         "LAND_COVER": _SURFACE_NULLS,
-        "EMISSIONS": _EMISSIONS_NULLS,
         "IRRIGATION": _IRRIGATION_NULLS,
     }.items()
     for path in paths
@@ -296,14 +290,9 @@ def _null_words(path: str, physics: Mapping[str, Any]) -> tuple[str, str]:
     """
     block, _, name = path.rpartition(".")
     if not path.startswith("land_cover."):
-        if ".baset_" in path:
-            user = "every emissions method"
-        elif path.startswith("irrigation.daywat."):
-            user = "modelled water use"
-        elif path.startswith("irrigation."):
-            user = f"modelled water use with daywat.{name} = 1"
-        else:
-            user = f"emissions method {resolve_emissions_code(physics)}"
+        user = "modelled water use"
+        if not path.startswith("irrigation.daywat."):
+            user += f" with daywat.{name} = 1"
         return (
             f": {path} is null but {user} reads it; give a number or omit it to "
             "use its default",
@@ -355,8 +344,8 @@ def _null_words(path: str, physics: Mapping[str, Any]) -> tuple[str, str]:
 def validate_active_scheme_nulls(context) -> list[ValidationResult]:
     """Check for explicit nulls that an active scheme reads.
 
-    A null on a defaulted land-cover parameter, or on a day of an
-    anthropogenic emissions or irrigation profile, is dropped from the engine
+    A null on a defaulted land-cover parameter, or on a day of an irrigation
+    profile, is dropped from the engine
     input instead of keeping the default, so the run is refused (gh#2087,
     gh#2309).
 

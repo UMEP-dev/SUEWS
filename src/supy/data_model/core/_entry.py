@@ -39,11 +39,6 @@ class EntryClash:
 SIGNATURE_KEYS = ("schema_version", "version", "config_version")
 
 
-def has_non_list_sites(document: Mapping) -> bool:
-    """Return whether site migrations cannot visit the supplied sites block."""
-    return "sites" in document and not isinstance(document["sites"], list)
-
-
 class EntryLabelError(ValueError):
     """Identify the authored key of a rejected version label."""
 

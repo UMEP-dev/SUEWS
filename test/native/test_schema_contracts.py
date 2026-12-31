@@ -71,13 +71,17 @@ from supy.data_model.validation.required_fields import (
     DOC_REQUIRED_WHEN,
     DRAINAGE_COEFFICIENTS_REQUIRED,
     DYOHM_BUILDING_LAYERS_REQUIRED,
+    FACET_RADIATION_REQUIRED,
     HEAT_METABOLISM_SCALARS,
     LAI_CALCULATED_ONLY_REQUIRED,
     LAI_POWER_REQUIRED,
+    LAI_REQUIRED,
+    LAYER_REQUIRED,
     OHM_COEF_TERMS,
     SNOW_ACTIVE_REQUIRED_FIELDS,
     SOIL_OBSERVED_REQUIRED,
     SOIL_REQUIRED,
+    SPARTACUS_VEGETATION_REQUIRED,
     WATER_DISTRIBUTION_REQUIRED,
 )
 from supy.data_model.core.physics_written import respell_options
@@ -142,6 +146,17 @@ def _stebbs_block_template() -> dict[str, Any]:
     stebbs.pop("profile_appliance", None)
     stebbs.pop("profile_flow_hot_water", None)
     return stebbs
+
+
+@lru_cache(maxsize=1)
+def _archetype_block_template() -> dict[str, Any]:
+    """Return the sample ``building_archetype`` without its profiles (read-only)."""
+    archetype = _raw_sample_dict()["sites"][0]["properties"]["building_archetype"]
+    return {
+        name: value
+        for name, value in _unwrap_refs(archetype).items()
+        if not name.startswith("profile_")
+    }
 
 
 # =============================================================================
@@ -230,10 +245,6 @@ def full_sample_dict() -> dict[str, Any]:
     if isinstance(irrigation, dict):
         irrigation.pop("wuprofa_24hr", None)
         irrigation.pop("wuprofm_24hr", None)
-    co2 = props.get("anthropogenic_emissions", {}).get("co2")
-    if isinstance(co2, dict):
-        co2.pop("profile_traffic_24hr", None)
-        co2.pop("profile_human_activity_24hr", None)
     return raw
 
 
@@ -256,9 +267,6 @@ def compact_sample_dict(full_sample_dict: dict[str, Any]) -> dict[str, Any]:
     raw = copy.deepcopy(full_sample_dict)
     props = raw["sites"][0]["properties"]
     props["snow"] = None
-    anthro = props.get("anthropogenic_emissions")
-    if isinstance(anthro, dict):
-        anthro.pop("heat", None)
     lc = props.get("land_cover")
     if isinstance(lc, dict):
         for surf in ("paved", "bldgs", "dectr", "evetr", "grass", "bsoil", "water"):
@@ -380,7 +388,7 @@ def _make_lai_spec(field: str, *, modelled_only: bool) -> RequiredRuleSpec:
             _set_surface_fractions(d, paved=0.75, grass=0.25)
             d["model"]["physics"]["leaf_area_index"] = "observed"
         else:
-            # Inactive vegetation does not require lai_max.
+            # Inactive vegetation requires no limits of the leaf area.
             _set_surface_fractions(d, paved=1.0)
         d["sites"][0]["properties"]["land_cover"]["grass"]["lai"].pop(field, None)
         return d
@@ -522,7 +530,7 @@ def _make_shading_spec(
         d = copy.deepcopy(base)
         d["model"]["physics"]["stebbs"] = {"enabled": True}
         props = d["sites"][0]["properties"]
-        props.pop("building_archetype", None)
+        props["building_archetype"] = copy.deepcopy(_archetype_block_template())
         stebbs = copy.deepcopy(_stebbs_block_template())
         stebbs["internal_shading"] = {"value": mode}
         props["stebbs"] = stebbs
@@ -745,6 +753,115 @@ def _make_soil_required_spec(
         build_active_missing=active_missing,
         build_inactive_missing=inactive_missing,
         build_active_valid=active_valid,
+    )
+
+
+VEGETATION_VALUES = ("sfr", "emis", "alb_min", "alb_max", "max_conductance")
+# (model documented, surface that stands for it, fields without a default).
+# ``bsoil`` and ``grass`` stand for the shared base models.
+SURFACE_VALUE_RULES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("SurfaceProperties", "bsoil", ("sfr", "emis")),
+    ("NonVegetatedSurfaceProperties", "bsoil", ("sfr", "emis", "alb")),
+    ("VegetatedSurfaceProperties", "grass", VEGETATION_VALUES),
+    ("PavedProperties", "paved", ("sfr", "emis", "alb")),
+    ("BldgsProperties", "bldgs", ("sfr", "emis", "alb")),
+    ("EvetrProperties", "evetr", VEGETATION_VALUES),
+    (
+        "DectrProperties",
+        "dectr",
+        (
+            *VEGETATION_VALUES,
+            "porosity_min_deciduous",
+            "porosity_max_deciduous",
+            "capacity_min_deciduous",
+            "capacity_max_deciduous",
+        ),
+    ),
+    ("GrassProperties", "grass", VEGETATION_VALUES),
+    ("BsoilProperties", "bsoil", ("sfr", "emis", "alb")),
+    ("WaterProperties", "water", ("sfr", "emis", "alb", "state_limit")),
+)
+
+
+def _make_surface_value_spec(
+    model_name: str, surface: str, field: str
+) -> RequiredRuleSpec:
+    """Build YAML cases for a value of a surface that has no default.
+
+    The area fraction is needed in every run, the others where the surface has an
+    area. The other surface is never ``bldgs``, which needs the values of paved.
+    """
+    other = "grass" if surface == "paved" else "paved"
+    every_run = field == "sfr"
+
+    def present(base: dict[str, Any], share: float) -> dict[str, Any]:
+        d = copy.deepcopy(base)
+        _set_surface_fractions(d, **{other: 1.0 - share, surface: share})
+        d["model"]["physics"]["net_radiation"] = {"narp": {"ldown": "air"}}
+        return d
+
+    def without_value(d: dict[str, Any]) -> dict[str, Any]:
+        d["sites"][0]["properties"]["land_cover"][surface].pop(field, None)
+        return d
+
+    return RequiredRuleSpec(
+        case_id=f"{model_name}.{field}",
+        model_name=model_name,
+        field_name=field,
+        active_method="every run" if every_run else f"{surface}.sfr > 0",
+        error_pattern=rf"land_cover\.{surface}\.{field} needs a number "
+        + ("in every run" if every_run else "when"),
+        build_active_missing=lambda base: without_value(present(base, 0.25)),
+        build_inactive_missing=(
+            None if every_run else lambda base: without_value(present(base, 0.0))
+        ),
+        build_active_valid=lambda base: present(base, 0.25),
+    )
+
+
+SHADING_FIELDS = (
+    "reduction_factor_shading",
+    "temperature_threshold_shading",
+    "radiation_threshold_shading",
+)
+
+
+def _make_building_value_spec(model_name: str, field: str) -> RequiredRuleSpec:
+    """Build YAML cases for a value of a building that has no default.
+
+    With STEBBS on, the choices here make the model read each of these values.
+    """
+    block = {
+        "ArchetypeProperties": "building_archetype",
+        "StebbsProperties": "stebbs",
+    }[model_name]
+
+    def present(base: dict[str, Any], *, enabled: bool = True) -> dict[str, Any]:
+        d = copy.deepcopy(base)
+        d["model"]["physics"]["stebbs"] = {
+            "enabled": enabled,
+            "capacitance": "parameterise",
+            "setpoint": "constant",
+        }
+        d["sites"][0]["properties"].update(
+            building_archetype=copy.deepcopy(_archetype_block_template()),
+            stebbs=copy.deepcopy(_stebbs_block_template()),
+        )
+        return d
+
+    def without_value(d: dict[str, Any]) -> dict[str, Any]:
+        del d["sites"][0]["properties"][block][field]
+        return d
+
+    return RequiredRuleSpec(
+        case_id=f"{model_name}.{field}",
+        model_name=model_name,
+        field_name=field,
+        active_method="stebbs.enabled=true",
+        error_pattern=rf"\b{field}\b",
+        build_active_missing=lambda base: without_value(present(base)),
+        build_inactive_missing=lambda base: without_value(present(base, enabled=False)),
+        build_active_valid=present,
     )
 
 
@@ -1051,6 +1168,64 @@ def _make_facet_soil_spec(model_name: str, facet: str) -> RequiredRuleSpec:
     )
 
 
+def _make_layer_spec(model_name: str, place: str, field: str) -> RequiredRuleSpec:
+    """Build active/inactive/valid YAML cases for a value that SPARTACUS reads.
+
+    *place* is the block of the site that holds the field, or the list of roofs
+    or walls, of which the first is changed.
+    """
+    sample_props = _unwrap_refs(_raw_sample_dict())["sites"][0]["properties"]
+
+    def _build(
+        base: dict[str, Any], radiation: Any, *, given: bool, **cover: float
+    ) -> dict[str, Any]:
+        # The shared templates null these blocks; restore the sample's.
+        d = copy.deepcopy(base)
+        props = d["sites"][0]["properties"]
+        for key in ("building_archetype", "stebbs", "vertical_layers", "spartacus"):
+            props[key] = copy.deepcopy(sample_props[key])
+        props["spartacus"]["n_vegetation_region_urban"] = 2
+        d["model"]["physics"]["net_radiation"] = radiation
+        d["model"]["physics"]["storage_heat"] = "ehc"
+        if cover:
+            _set_surface_fractions(d, **cover)
+        if not given:
+            block = props
+            for name in place.split("."):
+                block = block[name]
+            (block[0] if isinstance(block, list) else block).pop(field, None)
+        return d
+
+    on, off = {"spartacus": {"ldown": "air"}}, {"narp": {"ldown": "air"}}
+    # A list of roofs or walls is needed with EHC whatever is built.
+    unread_cover = {
+        "building_scale": {"paved": 0.6, "dectr": 0.4},
+        "alb": {"paved": 0.6, "dectr": 0.4},
+        "emis": {"paved": 0.6, "dectr": 0.4},
+        "veg_frac": {"paved": 0.6, "bldgs": 0.4},
+        "veg_scale": {"paved": 0.6, "bldgs": 0.4},
+        "veg_contact_fraction_const": {"paved": 0.6, "bldgs": 0.4},
+        "veg_fsd_const": {"paved": 0.6, "bldgs": 0.4},
+    }.get(field)
+    where = f"{place}[0]" if place.endswith(("roofs", "walls")) else place
+    return RequiredRuleSpec(
+        case_id=f"{model_name}.{field}",
+        model_name=model_name,
+        field_name=field,
+        active_method="net_radiation=1003 (SPARTACUS)",
+        error_pattern=rf"{re.escape(f'{where}.{field}')} needs ",
+        build_active_missing=lambda base: _build(base, on, given=False),
+        build_inactive_missing=lambda base: _build(base, off, given=False),
+        build_active_valid=lambda base: _build(base, on, given=True),
+        build_alt_inactive_missing=(
+            (lambda base: _build(base, on, given=False, **unread_cover))
+            if unread_cover
+            else None
+        ),
+        use_full_sample=True,
+    )
+
+
 def _set_all_daywat(d: dict[str, Any], value: float) -> None:
     daywat = d["sites"][0]["properties"]["irrigation"]["daywat"]
     for day in (
@@ -1324,13 +1499,85 @@ def _make_co2_scalar_spec(
     )
 
 
+#: The emissions code that reads each heat, population and traffic value, and one
+#: that does not.
+_HEAT_INPUT_CODES = {
+    "heat": {
+        "ah_min": (1, 2),
+        "ah_slope_cooling": (3, 1),
+        "ah_slope_heating": (1, 2),
+        "ahprof_24hr": (2, 5),
+        "baset_cooling": (2, 1),
+        "baset_heating": (1, 0),
+        "popdensdaytime": (2, 1),
+        "popdensnighttime": (2, 1),
+        "popprof_24hr": (5, 2),
+        "qf0_beu": (5, 2),
+        "qf_a": (2, 1),
+        "qf_b": (2, 1),
+        "qf_c": (2, 1),
+    },
+    "co2": {
+        "emission_factor_co2_vehicle": (12, 5),
+        "profile_human_activity_24hr": (5, 2),
+        "profile_traffic_24hr": (5, 2),
+        "traffic_rate": (5, 2),
+    },
+}
+
+
+def _make_heat_input_spec(
+    block: str, field: str, *, day: str | None = None
+) -> RequiredRuleSpec:
+    """Build active/inactive/valid YAML cases for a heat or traffic value, or one *day*."""
+    active_em, inactive_em = _HEAT_INPUT_CODES[block][field]
+
+    def _with(base: dict[str, Any], em_code: int, *, given: bool) -> dict[str, Any]:
+        d = copy.deepcopy(base)
+        d["model"]["physics"]["emissions"] = {"value": em_code}
+        respell_options(d)
+        emissions = d["sites"][0]["properties"]["anthropogenic_emissions"]
+        emissions["co2"]["emission_co2_point_source"] = {"value": 0.0}
+        if not given and day:
+            del emissions[block][field][day]
+        elif not given:
+            del emissions[block][field]
+        return d
+
+    model_name = {"heat": "AnthropogenicHeat", "co2": "CO2Params"}[block]
+    path = f"{field}.{day}" if day else field
+    return RequiredRuleSpec(
+        case_id=f"{block}.{path}",
+        model_name="DayProfile" if day else model_name,
+        field_name=day or field,
+        active_method=f"model.physics.emissions={active_em}",
+        error_pattern=rf"anthropogenic_emissions\.{block}\.{path} needs (a )?number",
+        build_active_missing=lambda base: _with(base, active_em, given=False),
+        build_inactive_missing=lambda base: _with(base, inactive_em, given=False),
+        build_active_valid=lambda base: _with(base, active_em, given=True),
+        use_full_sample=True,
+    )
+
+
 ACTIVE_FROM_YAML_SPECS: tuple[RequiredRuleSpec, ...] = (
+    *(
+        _make_heat_input_spec(block, field)
+        for block, fields in _HEAT_INPUT_CODES.items()
+        for field in fields
+    ),
+    _make_heat_input_spec("heat", "baset_heating", day="working_day"),
+    _make_heat_input_spec("heat", "baset_heating", day="holiday"),
     *(_routing_spec(surface, field) for surface, field in ROUTING_RULES),
     *(_make_conductance_spec(field) for field in CONDUCTANCE_REQUIRED),
-    _make_lai_spec("lai_max", modelled_only=False),
+    *(_make_lai_spec(field, modelled_only=False) for field in LAI_REQUIRED),
     *(
         _make_lai_spec(field, modelled_only=True)
         for field in LAI_CALCULATED_ONLY_REQUIRED
+    ),
+    *(
+        _make_surface_value_spec(model_name, surface, field)
+        for model_name, surface, fields in SURFACE_VALUE_RULES
+        for field in fields
     ),
     *(
         _make_soil_required_spec(model_name, surface, field)
@@ -1392,6 +1639,12 @@ ACTIVE_FROM_YAML_SPECS: tuple[RequiredRuleSpec, ...] = (
         error_pattern=r"land_cover\.dectr\.fai_deciduous_tree needs a number when",
     ),
     *(_make_thermal_layer_spec(field) for field in DYOHM_BUILDING_LAYERS_REQUIRED),
+    *(
+        _make_building_value_spec(model_name, field)
+        for model_name in ("ArchetypeProperties", "StebbsProperties")
+        for field in DOC_REQUIRED_WHEN[model_name]
+        if field not in SHADING_FIELDS
+    ),
     _make_shading_spec("reduction_factor_shading", active_mode=1, inactive_mode=0),
     _make_shading_spec("temperature_threshold_shading", active_mode=2, inactive_mode=1),
     _make_shading_spec("radiation_threshold_shading", active_mode=2, inactive_mode=1),
@@ -1416,6 +1669,23 @@ ACTIVE_FROM_YAML_SPECS: tuple[RequiredRuleSpec, ...] = (
     _make_facet_soil_spec("BuildingLayer", "roofs"),
     _make_facet_soil_spec("RoofLayer", "roofs"),
     _make_facet_soil_spec("WallLayer", "walls"),
+    *(
+        _make_layer_spec(model_name, f"vertical_layers.{facet}", field)
+        for model_name, facet in (
+            ("BuildingLayer", "roofs"),
+            ("RoofLayer", "roofs"),
+            ("WallLayer", "walls"),
+        )
+        for field in FACET_RADIATION_REQUIRED
+    ),
+    *(
+        _make_layer_spec("VerticalLayers", "vertical_layers", field)
+        for field in LAYER_REQUIRED
+    ),
+    *(
+        _make_layer_spec("SPARTACUSParams", "spartacus", field)
+        for field in SPARTACUS_VEGETATION_REQUIRED
+    ),
     *(_make_snow_ohm_coef_spec(term) for term in OHM_COEF_TERMS),
     *(_make_land_cover_ohm_coef_spec(term) for term in OHM_COEF_TERMS),
     *(
@@ -2852,10 +3122,10 @@ def test_optional_with_default_classified_ratchets(doc_snapshot) -> None:
 
     # Behavioural witness that legitimately_optional_nullable fields still accept None
     assert ForcingControl(file=None).file is None
-    roof_state = SurfaceInitialState(
+    surface_state = SurfaceInitialState(
         snowfrac=None, snowpack=None, icefrac=None, snowwater=None, snowdens=None
     )
-    assert roof_state.snowfrac is None
+    assert surface_state.snowfrac is None
     assert GrassProperties(min_res_bioco2=None).min_res_bioco2 is None
 
 

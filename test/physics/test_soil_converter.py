@@ -121,6 +121,9 @@ def test_canonical_observations_across_storage_schema_bump(tmp_path, schema):
         props = site["properties"]
         for name in SITE_AIR_TEMPERATURE_FIELDS:
             props[name] = props["stebbs"].pop(name)
+        # The degree-day thresholds came with dev23: 0 is no threshold, as before.
+        for surface in ("evetr", "dectr", "grass"):
+            props["land_cover"][surface]["lai"] |= {"gdd_base": 0.0, "sdd_base": 0.0}
     assert yaml.safe_load(output.read_text(encoding="utf-8")) == raw
     assert output_forcing.read_bytes() == forcing.read_bytes()
 
@@ -129,6 +132,22 @@ def test_canonical_observations_across_storage_schema_bump(tmp_path, schema):
             source, FIXTURES / "legacy_method1.txt", tmp_path / "mixed.yml",
             tmp_path / "mixed.txt", tmp_path / "mixed.json",
         )
+
+
+def test_manifest_keeps_profile_and_soil_warnings(tmp_path):
+    cfg = yaml.safe_load((FIXTURES / "legacy_method2.yml").read_text(encoding="utf-8"))
+    heat = cfg["sites"][0]["properties"]["anthropogenic_emissions"]["heat"]
+    heat["popprof_24hr"]["working_day"] = {str(h): 1 / 24 for h in range(1, 25)}
+    source = tmp_path / "old.yml"
+    source.write_text(yaml.safe_dump(cfg), encoding="utf-8")
+    outputs = [tmp_path / n for n in ("new.yml", "new.txt", "manifest.json")]
+    report = upgrade_soil_observation(
+        source, FIXTURES / "legacy_method2.txt", *outputs, layer_top=0, layer_depth=0.2
+    )
+    assert json.loads(outputs[2].read_text(encoding="utf-8")) == report
+    (notice,) = [m for m in report["warnings"] if "_24hr" in m]
+    assert all(s in notice for s in ("sites[0]", "popprof_24hr.working_day", "1/24"))
+    assert any("wilting" in m for m in report["warnings"])
 
 
 def test_dry_run_never_stamps_or_writes(tmp_path):
@@ -361,58 +380,6 @@ def _legacy_copy(tmp_path, method=1, edit=None):
     source.write_text(yaml.safe_dump(raw), encoding="utf-8")
     outputs = [tmp_path / n for n in ("new.yml", "new.txt", "manifest.json")]
     return [source, FIXTURES / f"legacy_method{method}.txt", *outputs]
-
-
-@pytest.mark.parametrize("wrapped", [False, True])
-def test_boolean_soil_selector_records_the_volumetric_choice(tmp_path, wrapped):
-    ref = {"desc": "sensor survey"}
-
-    def select(raw):
-        raw["model"]["physics"]["soil_moisture_deficit"] = (
-            {"value": True, "ref": ref} if wrapped else True
-        )
-
-    args = _legacy_copy(tmp_path, edit=select)
-    with pytest.raises(YamlUpgradeError, match="converted together"):
-        upgrade_yaml(args[0], args[2])
-    assert not args[2].exists()
-    report = upgrade_soil_observation(*args, layer_top=0, layer_depth=0.2)
-
-    manifest = json.loads(args[4].read_text(encoding="utf-8"))
-    assert manifest["original_method"] is True
-    assert type(manifest["resolved_method"]) is int
-    assert manifest["resolved_method"] == 1
-    assert manifest["source_unit"] == "m3 m-3"
-    (notice,) = [
-        m for m in report["warnings"] if "model.physics.soil_moisture_deficit" in m
-    ]
-    assert all(word in notice for word in ("true", "observed", "volumetric", "m3 m-3"))
-    assert notice in manifest["warnings"]
-    physics = yaml.safe_load(args[2].read_text(encoding="utf-8"))["model"]["physics"]
-    expected = {"value": "observed", "ref": ref} if wrapped else "observed"
-    assert physics["soil_moisture"] == expected
-
-
-@pytest.mark.parametrize("out_format", ["text", "json"])
-def test_modelled_boolean_needs_no_forcing_and_reports_the_choice(
-    tmp_path, cli_runner, out_format
-):
-    def select(raw):
-        raw["model"]["physics"]["soil_moisture_deficit"] = False
-
-    source, *_ = _legacy_copy(tmp_path, edit=select)
-    result = cli_runner.invoke(cli, ["migrate", str(source), "--format", out_format])
-    assert result.exit_code == 0, result.output
-    messages = (
-        json.loads(result.stdout)["warnings"]
-        if out_format == "json"
-        else result.stderr.splitlines()
-    )
-    (notice,) = [m for m in messages if "model.physics.soil_moisture_deficit" in m]
-    assert "false" in notice and "modelled" in notice
-    target = source.with_suffix(".migrated.yml")
-    physics = yaml.safe_load(target.read_text(encoding="utf-8"))["model"]["physics"]
-    assert physics["soil_moisture"] == "modelled"
 
 
 def test_missing_field_capacity_is_a_plain_message(tmp_path):

@@ -302,6 +302,101 @@ class TestFromYamlDriftHints:
         assert f"Detected schema version: {CURRENT_SCHEMA_VERSION}" not in message
 
 
+@pytest.mark.cfg
+@pytest.mark.parametrize(
+    "build",
+    [SUEWSConfig.model_validate, pytest.param(lambda data: SUEWSConfig(**data), id="init")],
+)
+class TestDirectConstruction:
+    """Normalising a configuration must leave the caller's dictionaries usable."""
+
+    def test_retry_uses_retained_ohm_settings(self, build, sample_config_dict, tmp_path):
+        data = sample_config_dict
+        ohm = data["model"]["physics"]["storage_heat"]["ohm"]
+        site = data["sites"][0]
+        name = site["name"]
+        site["name"] = 5
+        # A timezone enum compares equal to the original number.
+        before = yaml.safe_dump(data)
+        with pytest.raises(ValidationError, match=r"sites\.0\.name"):
+            build(data)
+        assert yaml.safe_dump(data) == before
+        assert data["model"]["physics"]["storage_heat"]["ohm"] is ohm
+
+        site["name"] = name
+        ohm["include_qf"] = True
+        before = yaml.safe_dump(data)
+        for filename, load in (
+            ("direct.yml", build),
+            ("from_dict.yml", SUEWSConfig.from_dict),
+        ):
+            config = load(data)
+            assert yaml.safe_dump(data) == before
+            assert data["model"]["physics"]["storage_heat"]["ohm"] is ohm
+            target = tmp_path / filename
+            config.to_yaml(str(target))
+            saved = _load_yaml(target.read_text(encoding="utf-8"))
+            assert saved["model"]["physics"]["storage_heat"]["ohm"]["include_qf"] is True
+
+    def test_repeated_unlabelled_input_keeps_aliases(self, build, sample_config_dict):
+        data = sample_config_dict
+        data.pop("schema_version")
+        physics = data["model"]["physics"]
+        constant = physics["kdown_split_method"]["constant"]
+        site = data["sites"][0]
+        timezone = site["properties"]["timezone"]
+        offset = timezone["value"]
+        second = deepcopy(site)
+        second["gridiv"] = 2
+        second["properties"]["timezone"] = timezone
+        data["sites"].append(second)
+        before = deepcopy(data)
+
+        first = build(data).model_dump(mode="json")
+        assert build(data).model_dump(mode="json") == first
+        assert data == before
+        assert physics["snow"] == "disabled"
+        assert physics["kdown_split_method"]["constant"] is constant
+        assert all(s["properties"]["timezone"] is timezone for s in data["sites"])
+        assert timezone["value"] is offset
+
+    @pytest.mark.parametrize("label", [CURRENT_SCHEMA_VERSION, "2026.5"])
+    def test_null_sites_still_gives_list_error(self, build, sample_config_dict, label):
+        data = sample_config_dict
+        data.update(schema_version=label, sites=None)
+        before = deepcopy(data)
+        with pytest.raises(ValidationError) as error:
+            build(data)
+        assert [(e["loc"], e["type"]) for e in error.value.errors()] == [
+            (("sites",), "list_type")
+        ]
+        assert data == before
+
+    def test_retry_keeps_direct_numeric_option_support(self, build, sample_config_dict):
+        data = sample_config_dict
+        data["model"]["physics"]["stability"] = 4
+        site = data["sites"][0]
+        name = site["name"]
+        site["name"] = 5
+        with pytest.raises(ValidationError, match=r"sites\.0\.name"):
+            build(data)
+        site["name"] = name
+        assert int(build(data).model.physics.stability.value) == 4
+        with pytest.raises(ValueError, match="codes are no longer read"):
+            SUEWSConfig.from_dict(data)
+
+    def test_live_config_and_embedded_model(self, build, sample_config_dict):
+        config = build(sample_config_dict)
+        config.name = "updated"
+        assert config.name == "updated"
+        assert SUEWSConfig.model_validate(config) is config
+
+        sample_config_dict["model"] = config.model
+        other = build(sample_config_dict)
+        other.model.control.tstep = 600
+        assert config.model.control.tstep != other.model.control.tstep
+
+
 class TestDictInputHardening:
     """gh#1530 follow-ups: safe YAML loading and loud unknown-key handling."""
 

@@ -16,7 +16,6 @@ from typing import Any
 
 from ...core.physics_written import model_physics_setting
 from ...output.contract import PROVISIONAL_OUTPUT_GROUPS
-from .spartacus_ehc_kernels import LayerSite, defaults_note
 from .typed_view import SiteView
 
 
@@ -163,12 +162,8 @@ def check_spartacus_lowest_layer_advisories(
     *,
     sfr_tol: float,
     spartacus_active: bool = True,
-    user_set_paths: frozenset[str] | None = None,
 ) -> list[AdvisoryFinding]:
-    """Emit advisories when SPARTACUS lowest-layer morphology differs from land cover.
-
-    A ``veg_frac`` that is left out is compared at its schema default.
-    """
+    """Emit advisories when SPARTACUS lowest-layer morphology differs from land cover."""
     if not spartacus_active:
         return []
     findings: list[AdvisoryFinding] = []
@@ -210,15 +205,7 @@ def check_spartacus_lowest_layer_advisories(
             )
         )
 
-    layers = LayerSite(
-        site.index,
-        "",  # Its messages do not name the site.
-        site.properties,
-        None,
-        strict=False,
-        user_set_paths=user_set_paths,
-    )
-    lowest_layer_veg_frac = layers.first("veg_frac")
+    lowest_layer_veg_frac = site.first_vertical_value("veg_frac")
     # ``spartacus_geometry`` refuses a negative fraction.
     if lowest_layer_veg_frac is not None and lowest_layer_veg_frac >= 0:
         dectr_sfr = site.surface_sfr("dectr") or 0.0
@@ -242,8 +229,7 @@ def check_spartacus_lowest_layer_advisories(
                         "morphology data come from different sources or the "
                         "lowest layer is supposed to represent a trunk fraction. "
                         "Review which source should be trusted before changing "
-                        "either land cover fractions or vertical_layers.veg_frac"
-                        f"{defaults_note(layers, ('veg_frac',))}."
+                        "either land cover fractions or vertical_layers.veg_frac."
                     ),
                 )
             )

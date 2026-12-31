@@ -1,0 +1,157 @@
+# Rules on the forcing file, the output files and the clock they use.
+- name: output_groups_that_stay_the_same
+  condition: all_sites.provisional_groups <= 0
+  message: >-
+    {all_sites.provisional_groups} of the output groups in model.control.output.groups
+    can still change from one release to the next. Saving stops with an error unless
+    include_provisional is true. Set it to true, or leave these groups out: BEERS, EHC,
+    NHood, SPARTACUS, STEBBS.
+  gives: doubt
+  source: >-
+    No paper. The list of the groups is PROVISIONAL_OUTPUT_GROUPS in
+    supy/data_model/output/contract.py
+  passes:
+  - model.control.output.groups: [SUEWS, DailyState]
+  - model.control.output.groups: [SUEWS, EHC]
+    model.control.output.include_provisional: true
+  fails:
+  - model.control.output.groups: [SUEWS, EHC, STEBBS]
+
+- name: measured_longwave_not_from_the_sample
+  condition: all_sites.sample_forcing_files <= 0
+  message: >-
+    net_radiation takes the longwave radiation from the sky from the forcing file, but
+    a name in model.control.forcing.file has forcing.txt in it, like many files of sample
+    data, which do not have it. For sample data, choose narp with ldown: air. If your own
+    file has this radiation, give it another name.
+  gives: doubt
+  source: >-
+    No paper. The forcing file of the sample data has no values for incoming longwave
+    radiation (ldown is -999). The name is all that is looked at, as in the present check
+  passes:
+  - net_radiation: {narp: {ldown: observed}}
+    model.control.forcing.file: London_2012.txt
+  - net_radiation: {narp: {ldown: observed}}
+    model.control.forcing.file: [London_2011.txt, London_2012.txt]
+  fails:
+  - net_radiation: {narp: {ldown: observed}}
+    model.control.forcing.file: forcing.txt
+  - net_radiation: {narp: {ldown: observed}}
+    model.control.forcing.file: [London_2011.txt, my_Forcing.txt]
+  skips:
+  - net_radiation: {narp: {ldown: air}}
+    model.control.forcing.file: forcing.txt
+
+- name: local_clock_differs_from_utc
+  condition: hours_from_utc > 0
+  when: model.control.output.timestamp_reference is one of local_standard_time, daylight
+  message: >-
+    The output files are to use local time, but timezone is 0, so their times are those
+    of UTC, apart from daylight saving time. This is right in the time zone of London.
+    Elsewhere, correct timezone.
+  gives: doubt
+  source: No paper. Local standard time is UTC plus timezone
+  passes:
+  - timezone: 1
+    model.control.output.timestamp_reference: local_standard_time
+  - timezone: -3.5
+    model.control.output.timestamp_reference: daylight
+  fails:
+  - timezone: 0
+    model.control.output.timestamp_reference: local_standard_time
+  - timezone: 0
+    model.control.output.timestamp_reference: daylight
+  skips:
+  - timezone: 0
+    model.control.output.timestamp_reference: utc
+
+- name: output_clock_has_first_day_of_daylight_saving
+  condition: anthropogenic_emissions.startdls is given
+  when: model.control.output.timestamp_reference is daylight
+  message: >-
+    The output is to be stamped in daylight saving time, but the site does not give the
+    first day of it (startdls). Give both startdls and enddls as days of the year, or
+    choose local standard time (timestamp_reference: local_standard_time).
+  gives: cannot run
+  source: What the output setting means. No paper.
+  passes:
+  - {model.control.output.timestamp_reference: daylight, anthropogenic_emissions.startdls: 86, anthropogenic_emissions.enddls: 303}
+  fails:
+  - {model.control.output.timestamp_reference: daylight, anthropogenic_emissions.startdls: null, anthropogenic_emissions.enddls: null}
+  skips:
+  - {model.control.output.timestamp_reference: local_standard_time, anthropogenic_emissions.startdls: null, anthropogenic_emissions.enddls: null}
+  - {model.control.output.timestamp_reference: follow, anthropogenic_emissions.startdls: null, anthropogenic_emissions.enddls: null}
+
+- name: output_clock_has_last_day_of_daylight_saving
+  condition: anthropogenic_emissions.enddls is given
+  when: >-
+    model.control.output.timestamp_reference is daylight and
+    anthropogenic_emissions.startdls is given
+  message: >-
+    The output is to be stamped in daylight saving time, but the site does not give the
+    last day of it (enddls). Give it as a day of the year, or choose local standard time (timestamp_reference: local_standard_time).
+  gives: cannot run
+  source: What the output setting means. No paper.
+  passes:
+  - {model.control.output.timestamp_reference: daylight, anthropogenic_emissions.startdls: 86, anthropogenic_emissions.enddls: 303}
+  fails:
+  - {model.control.output.timestamp_reference: daylight, anthropogenic_emissions.startdls: 86, anthropogenic_emissions.enddls: null}
+  skips:
+  - {model.control.output.timestamp_reference: daylight, anthropogenic_emissions.startdls: null, anthropogenic_emissions.enddls: null}
+  - {model.control.output.timestamp_reference: utc, anthropogenic_emissions.startdls: null, anthropogenic_emissions.enddls: null}
+
+- name: output_frequency_above_zero
+  condition: model.control.output.freq > 0
+  message: >-
+    The output is to be written every {model.control.output.freq} seconds. Give a number
+    above 0 that is a multiple of the time step.
+  gives: cannot run
+  source: What the number means. No paper.
+  passes:
+  - {model.control.output.freq: 3600}
+  fails:
+  - {model.control.output.freq: 0}
+  - {model.control.output.freq: -3600}
+
+- name: output_frequency_in_whole_steps
+  condition: all_sites.output_beyond_whole_steps <= 0
+  message: >-
+    The output frequency (output.freq) is not a whole number of time steps (tstep):
+    {all_sites.output_beyond_whole_steps} s are left over. Give a multiple of tstep.
+  gives: cannot run
+  source: What the output setting means. No paper.
+  passes:
+  - {model.control.tstep: 300, model.control.output.freq: 3600}
+  - {model.control.tstep: 300, model.control.output.freq: 300}
+  fails:
+  - {model.control.tstep: 300, model.control.output.freq: 3601}
+  - {model.control.tstep: 300, model.control.output.freq: 100}
+
+- name: output_in_chunks_divides_the_day
+  condition: all_sites.output_beyond_whole_day <= 0
+  message: >-
+    The output is written in chunks of days, but a day (86400 s) is not a whole number of
+    output intervals: {all_sites.output_beyond_whole_day} s are left over. Give an
+    output frequency (output.freq) that divides a day, or leave out stream_chunk.
+  gives: cannot run
+  source: Every output interval has to lie in one chunk (check_stream_chunk). No paper.
+  passes:
+  - {model.control.output.stream_chunk: 30, model.control.output.freq: 3600}
+  - {model.control.output.stream_chunk: 30, model.control.output.freq: 86400}
+  fails:
+  - {model.control.output.stream_chunk: 30, model.control.output.freq: 25200}
+  - {model.control.output.stream_chunk: 30, model.control.output.freq: 172800}
+
+- name: output_in_chunks_keeps_the_forcing_clock
+  condition: all_sites.output_clocks_apart <= 0
+  message: >-
+    The output is written in chunks of days, so its times have to be on the clock of the
+    forcing. Choose timestamp_reference: follow for the output, or leave out stream_chunk.
+  gives: cannot run
+  source: With another clock rows would move to another chunk (check_stream_chunk). No paper.
+  passes:
+  - {model.control.output.stream_chunk: 30, model.control.output.timestamp_reference: follow}
+  - {model.control.output.stream_chunk: 30, model.control.output.timestamp_reference: utc, model.control.forcing.timestamp_reference: utc}
+  fails:
+  - {model.control.output.stream_chunk: 30, model.control.output.timestamp_reference: utc, model.control.forcing.timestamp_reference: local_standard_time}
+  - {model.control.output.stream_chunk: 30, model.control.output.timestamp_reference: daylight}

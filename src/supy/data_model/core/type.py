@@ -1499,10 +1499,8 @@ def _extract_sfr_map(land_cover: Any) -> dict[str, float] | None:
         if isinstance(land_cover, Mapping):
             surf_obj = land_cover.get(surf)
             if surf_obj is None:
-                # Omitted surface falls back to Pydantic default sfr = 1/7 (> 0).
-                sfr_map[surf] = 1.0 / 7.0
-                continue
-            raw_sfr = surf_obj.get("sfr", 1.0 / 7.0) if isinstance(surf_obj, Mapping) else getattr(surf_obj, "sfr", 1.0 / 7.0)
+                return None
+            raw_sfr = surf_obj.get("sfr") if isinstance(surf_obj, Mapping) else getattr(surf_obj, "sfr", None)
         else:
             surf_obj = getattr(land_cover, surf, None)
             if surf_obj is None:

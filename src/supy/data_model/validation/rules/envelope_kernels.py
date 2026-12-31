@@ -18,7 +18,6 @@ from typing import Any, NamedTuple
 from ....constants import SEC_PER_DAY
 from ..required_fields import THERMAL_LAYER_COUNT, THERMAL_LAYER_FIELDS
 from .spartacus_ehc_kernels import (
-    _DEFAULT_FACETS,
     FACETS,
     Finding,
     LayerSite,
@@ -283,7 +282,12 @@ def envelope_layers(
     ``None`` where it gives no construction, or one that cannot be computed with.
     """
     given = facet_construction(site, kind, index)
-    slabs = _slabs(given.layers) if given else None
+    return layers_for_ehc(given.layers) if given else None
+
+
+def layers_for_ehc(layers: Any) -> dict[str, list[float]] | None:
+    """Return the ``thermal_layers`` for a list of envelope layers, if it gives any."""
+    slabs = _slabs(layers)
     try:
         return None if slabs is None else _columns(five_sublayers(slabs))
     except ArithmeticError:  # numbers of absurd size
@@ -309,12 +313,24 @@ def envelope_building_slab(site: LayerSite) -> dict[str, list[float]] | None:
     """Return the ``thermal_layers`` of ``bldgs`` that the envelope gives."""
     if not _has_buildings(site):
         return None
-    envelope, ratio = _block(_given_envelope(site)), _wall_ratio(site)
-    wall, roof = (_slabs(envelope.get(name)) for name in ("wall", "roof"))
-    if None in {wall, roof, ratio}:
+    envelope = _block(_given_envelope(site))
+    return layers_for_building(
+        envelope.get("wall"), envelope.get("roof"), _wall_ratio(site)
+    )
+
+
+def layers_for_building(
+    wall: Any, roof: Any, ratio: float | None
+) -> dict[str, list[float]] | None:
+    """Return the ``thermal_layers`` of the slab for a wall and a roof, if it has any.
+
+    *ratio* is the wall area per building plan area.
+    """
+    slabs = _slabs(wall), _slabs(roof)
+    if None in {*slabs, ratio}:
         return None
     try:
-        return _columns(building_slab(wall, roof, ratio))
+        return _columns(building_slab(*slabs, ratio))
     except ArithmeticError:  # numbers of absurd size
         return None
 
@@ -343,7 +359,7 @@ def unused_facet_layers(site: LayerSite) -> list[Finding]:
     findings = []
     for kind in FACETS:
         replaced = []
-        for index, facet in enumerate(_items(site.vertical.get(kind, _DEFAULT_FACETS))):
+        for index, facet in enumerate(site.facets(kind)):
             used = envelope_layers(site, kind, index)
             if used is not None and _differs(site, _block(facet), used):
                 replaced.append(f"{kind}[{index}]")

@@ -15,9 +15,11 @@ from typing import Any, ClassVar, Optional, Literal, List, Union
 import pandas as pd
 import warnings
 from .read_when import (
+    EHC_SURFACE_COUPLING,
     EVAPORATION,
     FRONTAL_AREA_INDEX,
     NET_RADIATION,
+    ROUGHNESS_LENGTH_MOMENTUM,
     ROUGHNESS_SUBLAYER,
     SNOW_USE,
     SOIL_MOISTURE,
@@ -27,6 +29,7 @@ from .read_when import (
     always,
     gt,
     is_in,
+    land_cover_sfr,
     never,
     not_in,
     read_when,
@@ -65,6 +68,7 @@ from .type import (
 )
 from ..._env import logger_supy
 
+from .layer_uses import layer_uses
 from .ohm import OHM_Coefficient_season_wetness
 
 _BUILDING_LAYER_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
@@ -72,6 +76,12 @@ _BUILDING_LAYER_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
 )
 
 _ALL_THERMAL_LAYER_FIELDS: frozenset[str] = frozenset({"dz", "k", "rho_cp"})
+
+#: SPARTACUS runs, and with it what the vertical layers of a site hold: the
+#: buildings of its ``bldgs`` fraction and the trees (grass lies below them).
+SPARTACUS_ON = is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION)
+BUILDINGS_PRESENT = gt(land_cover_sfr("bldgs"), 0.0)
+TREES_PRESENT = gt([land_cover_sfr("evetr"), land_cover_sfr("dectr")], 0.0)
 
 
 def _land_cover_thermal_strict_fields(surface_type: str) -> frozenset[str]:
@@ -91,8 +101,14 @@ def _land_cover_thermal_strict_fields(surface_type: str) -> frozenset[str]:
 
 
 from .type import SurfaceType
+from .value_use import Each, ValueUse, counts_of
 
-from .hydro import WATER_DISTRIBUTION_REQUIRED, WaterDistribution, StorageDrainParams
+from .hydro import (
+    WATER_DISTRIBUTION_REQUIRED,
+    StorageDrainParams,
+    WaterDistribution,
+    WaterStorageParams,
+)
 
 #: Largest frontal area index [-] of buildings or trees, far above any real site.
 #: At 1e6 the roughness sublayer schemes stop the run with code 112 (gh#3115).
@@ -322,6 +338,11 @@ def normalise_vertical_layer_optical_keys_in_raw_config(
 OHM_STORAGE_HEAT = ("ohm", "dyohm", "stebbs", "dyohm_building")
 
 
+def _paved_or_built() -> dict:
+    """The site has a paved surface, or buildings with ground between them."""
+    return read_when(gt(".sfr", 0.0), gt(land_cover_sfr("bldgs"), 0.0))
+
+
 def _water_distribution_fields(surface: str) -> dict:
     """Declare the destinations that this surface can route water to."""
     required = WATER_DISTRIBUTION_REQUIRED[surface]
@@ -381,6 +402,22 @@ class ThermalLayers(DataModelBase):
     """
 
     model_config = ConfigDict(populate_by_name=True, title="Material Layers")
+    # The lowest value of the layers that the run reads, such as ``lowest.dz``.
+    value_uses: ClassVar[tuple[ValueUse, ...]] = tuple(
+        ValueUse(
+            f"@lowest.{name}",
+            {
+                "values": f".{name}",
+                "columns": Each(".{each}", ("dz", "rho_cp")),
+                "method": STORAGE_HEAT,
+                "coupling": Each("model.physics.{each}", ("ehc_surface_coupling",)),
+            },
+            by="material_kernels:lowest_layer_value",
+            at="src/suews/src/suews_phys_ehc.f95:column_absent",
+            unit=unit,
+        )
+        for name, unit in (("dz", "m"), ("k", "W m-1 K-1"), ("rho_cp", "J m-3 K-1"))
+    )
     dz: Optional[FlexibleRefValue(List[Optional[float]])] = Field(
         default=None,
         description=(
@@ -666,10 +703,82 @@ def _drainage_required() -> dict[str, Any]:
     }
 
 
+def ohm_threshold_wet_dry_field() -> Any:
+    """Return the ``ohm_threshold_wet_dry`` field of vegetation and bare soil.
+
+    The kernel compares the soil wetness of these surfaces only
+    (``OHM_coef_surface`` in ``suews_phys_ohm.f95``), so the other three do
+    not carry it (gh#3556).
+    """
+    return Field(
+        default=0.0,
+        description="Soil moisture threshold determining whether wet/dry OHM coefficients are applied",
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "OHM Winter Dry Threshold",
+            "read_when": read_when(
+                [
+                    is_in(STORAGE_HEAT, *OHM_STORAGE_HEAT),
+                    gt(".soil_store_capacity", 0.0),
+                ]
+            ),
+        },
+    )
+
+
+def snowpack_limit_field() -> Any:
+    """Return the ``snowpack_limit`` field of the six land surfaces.
+
+    The snow scheme takes a branch of its own for water, which has no such
+    limit (gh#3556).
+    """
+    return Field(
+        default=10.0,
+        description=(
+            "Snow water equivalent at and above which the surface is fully snow "
+            "covered; below it, while snow is melting, the snow-covered fraction "
+            "follows the snow depletion curve. It does not cap the snowpack."
+        ),
+        json_schema_extra={
+            "unit": "kg m-2",
+            "display_name": "Snow Depletion Threshold",
+            "read_when": read_when([is_in(SNOW_USE, "enabled"), gt(".sfr", 0.0)]),
+        },
+    )
+
+
+def irrigation_fraction_field() -> Any:
+    """Return the ``irrigation_fraction`` field of the six land surfaces."""
+    return Field(
+        default=0.0,
+        description="Fraction of surface area that can be irrigated",
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "Irrigation Fraction",
+            # Only vegetation gets a daily budget of water; LandCover says so
+            # for the other surfaces. It is read without a day of irrigation
+            # too: a run that continues in the middle of a day still has a budget.
+            "read_when": read_when([gt(".sfr", 0.0), is_in(WATER_USE, "modelled")]),
+        },
+    )
+
+
+#: What the state table holds for a value that the model does not use for a
+#: surface and that its class does not carry (gh#3556). The table keeps its
+#: columns, so that a table written by an earlier version still loads; the
+#: number is not read back.
+_DF_STATE_UNUSED: dict[str, float] = {
+    "ohm_threshold_wet_dry": 0.0,
+    "snowpack_limit": 10.0,
+    "irrigation_fraction": 0.0,
+}
+
+
 class SurfaceProperties(DataModelBase):
     """Base properties for all surface types"""
 
-    # A surface without an area needs none of its values but the area itself.
+    # Area sets the default requirement. Shared inputs such as the irrigation
+    # coefficients declare their own condition even on a zero-area surface.
     model_config = ConfigDict(
         title="Surface Properties",
         json_schema_extra={"required_when": surface_present()},
@@ -717,7 +826,7 @@ class SurfaceProperties(DataModelBase):
                 value._bind_reject_bool("sfr")
         super().__setattr__(name, value)
 
-    sfr: FlexibleRefValue(float) = Field(
+    sfr: Optional[FlexibleRefValue(float)] = Field(
         ge=0,
         le=1,
         description="Surface fraction of grid area covered by this surface type",
@@ -726,14 +835,14 @@ class SurfaceProperties(DataModelBase):
             "display_name": "Surface Fraction",
             "required_when": always(),
         },
-        default=1.0 / 7,
+        default=None,
     )
-    emis: FlexibleRefValue(float) = Field(
+    emis: Optional[FlexibleRefValue(float)] = Field(
         ge=0,
         le=1,
         description="Surface emissivity for longwave radiation",
         json_schema_extra={"unit": "1", "display_name": "Emissivity"},
-        default=0.95,
+        default=None,
     )
     ohm_threshold_summer_winter: Optional[FlexibleRefValue(float)] = Field(
         default=0.0,
@@ -742,22 +851,6 @@ class SurfaceProperties(DataModelBase):
             "unit": "degC",
             "display_name": "OHM Summer Wet Threshold",
             "read_when": read_when(is_in(STORAGE_HEAT, *OHM_STORAGE_HEAT)),
-        },
-    )
-    ohm_threshold_wet_dry: Optional[FlexibleRefValue(float)] = Field(
-        default=0.0,
-        description="Soil moisture threshold determining whether wet/dry OHM coefficients are applied",
-        json_schema_extra={
-            "unit": "1",
-            "display_name": "OHM Winter Dry Threshold",
-            # Soil-moisture blending: pervious land surfaces with a soil
-            # store (never read for paved, buildings or water; see LandCover).
-            "read_when": read_when(
-                [
-                    is_in(STORAGE_HEAT, *OHM_STORAGE_HEAT),
-                    gt(".soil_store_capacity", 0.0),
-                ]
-            ),
         },
     )
     ohm_coef: Optional[OHM_Coefficient_season_wetness] = Field(
@@ -847,21 +940,6 @@ class SurfaceProperties(DataModelBase):
         description="Storage and drain parameters",
         json_schema_extra=_drainage_required(),
     )
-    snowpack_limit: Optional[FlexibleRefValue(float)] = Field(
-        default=10.0,
-        description=(
-            "Snow water equivalent at and above which the surface is fully snow "
-            "covered; below it, while snow is melting, the snow-covered fraction "
-            "follows the snow depletion curve. It does not cap the snowpack. Not "
-            "used for the water surface."
-        ),
-        json_schema_extra={
-            "unit": "kg m-2",
-            "display_name": "Snow Depletion Threshold",
-            # Never read for water; see LandCover.
-            "read_when": read_when([is_in(SNOW_USE, "enabled"), gt(".sfr", 0.0)]),
-        },
-    )
     thermal_layers: ThermalLayers = Field(
         default_factory=ThermalLayers,
         description=(
@@ -870,18 +948,6 @@ class SurfaceProperties(DataModelBase):
         ),
         # Every surface but the buildings; BldgsProperties redefines it.
         json_schema_extra=_thermal_layers_block("stebbs", "dyohm_building"),
-    )
-    irrigation_fraction: Optional[FlexibleRefValue(float)] = Field(
-        default=0.0,
-        description="Fraction of surface area that can be irrigated",
-        json_schema_extra={
-            "unit": "1",
-            "display_name": "Irrigation Fraction",
-            # Only vegetation gets a daily budget of water; LandCover says so
-            # for the other surfaces. It is read without a day of irrigation
-            # too: a run that continues in the middle of a day still has a budget.
-            "read_when": read_when([gt(".sfr", 0.0), is_in(WATER_USE, "modelled")]),
-        },
     )
     _surface_type: Optional[SurfaceType] = PrivateAttr(default=None)
 
@@ -995,7 +1061,14 @@ class SurfaceProperties(DataModelBase):
 
         nested_dicts = []
         for field_name, col_name in _properties_mapping:
-            if field_name in ("waterdist", "storage_drain_params", "ohm_coef"):
+            if field_name not in type(self).model_fields:
+                key = (
+                    (f"{col_name}{surf_name}", "0")
+                    if field_name == "irrigation_fraction"
+                    else (col_name, f"({surf_idx},)")
+                )
+                cols[key] = _DF_STATE_UNUSED[field_name]
+            elif field_name in ("waterdist", "storage_drain_params", "ohm_coef"):
                 nested_obj = getattr(self, field_name)
                 if field_name == "ohm_coef" and nested_obj is None:
                     # Same as a block that leaves every coefficient out, so
@@ -1026,8 +1099,8 @@ class SurfaceProperties(DataModelBase):
                 if value is not None:
                     value = value.value if isinstance(value, RefValue) else value
                 else:
-                    defaults = {"soil_store_capacity": float("nan")}
-                    value = defaults.get(field_name, 0.0)
+                    # Left out, not zero.
+                    value = float("nan")
                 cols[(f"{col_name}_surf", f"({surf_idx},)")] = value
             elif field_name == "soil_field_capacity":
                 if self.soil_field_capacity is not None and surf_idx != 6:
@@ -1055,6 +1128,7 @@ class SurfaceProperties(DataModelBase):
                     value = value.value if isinstance(value, RefValue) else value
                 else:
                     defaults = {
+                        "emis": float("nan"),
                         "soil_depth": float("nan"),
                         "saturated_hydraulic_conductivity": float("nan"),
                         # Read by no kernel or bridge code; written as missing
@@ -1131,6 +1205,8 @@ class SurfaceProperties(DataModelBase):
 
         # Process each property
         for col_name, field_name in _from_df_mapping:
+            if field_name not in cls.model_fields:
+                continue
             # Handle nested properties with their own from_df_state methods
             if field_name in (
                 "waterdist",
@@ -1165,10 +1241,11 @@ class SurfaceProperties(DataModelBase):
                 "wet_threshold",
             ):
                 value = df.loc[grid_id, (f"{col_name}_surf", f"({surf_idx},)")]
-                if field_name == "soil_store_capacity" and pd.isna(value):
-                    property_values[field_name] = None
-                else:
-                    property_values[field_name] = RefValue(value)
+                # Only a value without a default can be missing.
+                optional = cls.model_fields[field_name].default is None
+                property_values[field_name] = (
+                    None if optional and pd.isna(value) else RefValue(value)
+                )
             else:
                 # Check if column exists (for backwards compatibility with old tables)
                 col_key = (col_name, f"({surf_idx},)")
@@ -1181,6 +1258,7 @@ class SurfaceProperties(DataModelBase):
                         # (gh#2575).
                         continue
                     if field_name in {
+                        "emis",
                         "ohm_threshold_summer_winter",
                         "ohm_threshold_wet_dry",
                         "soil_depth",
@@ -1204,12 +1282,12 @@ class SurfaceProperties(DataModelBase):
 
 
 class NonVegetatedSurfaceProperties(SurfaceProperties):
-    alb: FlexibleRefValue(float) = Field(
+    alb: Optional[FlexibleRefValue(float)] = Field(
         ge=0,
         le=1,
         description="Surface albedo",
         json_schema_extra={"unit": "1", "display_name": "Albedo"},
-        default=0.1,
+        default=None,
     )
 
     def _to_df_state_items(self, grid_id: int) -> list[tuple[tuple[str, str], object]]:
@@ -1219,7 +1297,10 @@ class NonVegetatedSurfaceProperties(SurfaceProperties):
             items.extend(self.waterdist._to_df_state_cols(grid_id, surf_idx).items())
         field_val = self.alb
         val = field_val.value if isinstance(field_val, RefValue) else field_val
-        items.append((("alb", f"({surf_idx},)"), val))
+        items.append((
+            ("alb", f"({surf_idx},)"),
+            float("nan") if val is None else val,
+        ))
         items.sort(key=lambda kv: kv[0])
         return items
 
@@ -1238,7 +1319,8 @@ class NonVegetatedSurfaceProperties(SurfaceProperties):
     ) -> "NonVegetatedSurfaceProperties":
         """Reconstruct non-vegetated surface properties from DataFrame state format."""
         instance = super().from_df_state(df, grid_id, surf_idx)
-        instance.alb = RefValue(df.loc[grid_id, ("alb", f"({surf_idx},)")])
+        alb = df.loc[grid_id, ("alb", f"({surf_idx},)")]
+        instance.alb = None if pd.isna(alb) else RefValue(alb)
         return instance
 
 
@@ -1254,6 +1336,32 @@ class PavedProperties(
 
     model_config = ConfigDict(title="Paved Surfaces")
     _surface_type: Literal[SurfaceType.PAVED] = SurfaceType.PAVED
+    snowpack_limit: Optional[FlexibleRefValue(float)] = snowpack_limit_field()
+    irrigation_fraction: Optional[FlexibleRefValue(float)] = irrigation_fraction_field()
+    # BEERS takes the ground between the buildings to be paved, also at a site
+    # without a paved surface (suews_phys_beers.f95, BEERS_cal_main).
+    emis: Optional[FlexibleRefValue(float)] = Field(
+        ge=0,
+        le=1,
+        description="Surface emissivity for longwave radiation",
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "Emissivity",
+            "required_when": _paved_or_built(),
+        },
+        default=None,
+    )
+    alb: Optional[FlexibleRefValue(float)] = Field(
+        ge=0,
+        le=1,
+        description="Surface albedo",
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "Albedo",
+            "required_when": _paved_or_built(),
+        },
+        default=None,
+    )
     waterdist: WaterDistribution = Field(
         default_factory=lambda: WaterDistribution(SurfaceType.PAVED),
         description=(
@@ -1377,9 +1485,19 @@ class BuildingLayer(
         for field_name in type(self)._FACET_SPARTACUS_SCALAR_FIELDS:
             if field_name not in type(self).model_fields:
                 continue
-            current = getattr(self, field_name, None)
-            if isinstance(current, RefValue):
-                current._bind_non_optional(field_name, "number", guard=guard)
+            self._refuse_null_later(field_name, getattr(self, field_name, None), guard)
+
+    @classmethod
+    def _refuse_null_later(
+        cls, field_name: str, value: Any, guard: _SchemeActiveGuard
+    ) -> None:
+        """Let *value* refuse a later null, unless its field has no default.
+
+        Whether a run needs a value without a default depends on the site too,
+        so ``layer_inputs_present`` asks for it.
+        """
+        if isinstance(value, RefValue) and field_name in cls._non_optional_ref_fields:
+            value._bind_non_optional(field_name, "number", guard=guard)
 
     @model_validator(mode="after")
     def _restore_building_layer_inactive_fields(self) -> "BuildingLayer":
@@ -1421,19 +1539,16 @@ class BuildingLayer(
                     value, allow_null=True, allow_non_finite=False
                 )
                 if ok:
-                    if isinstance(normalised, RefValue):
-                        normalised._bind_non_optional(
-                            name, "number", guard=self._make_spartacus_guard()
-                        )
+                    self._refuse_null_later(
+                        name, normalised, self._make_spartacus_guard()
+                    )
                     object.__setattr__(self, name, normalised)
                     self.model_fields_set.add(name)
                     return
             super().__setattr__(name, value)
-            bound = getattr(self, name, None)
-            if isinstance(bound, RefValue):
-                bound._bind_non_optional(
-                    name, "number", guard=self._make_spartacus_guard()
-                )
+            self._refuse_null_later(
+                name, getattr(self, name, None), self._make_spartacus_guard()
+            )
             return
         if (
             name == "thermal_layers"
@@ -1492,19 +1607,27 @@ class BuildingLayer(
                     return stripped
         return values
 
-    alb: FlexibleRefValue(float) = Field(
+    alb: Optional[FlexibleRefValue(float)] = Field(
         ge=0,
         le=1,
         description="Surface albedo",
-        json_schema_extra={"unit": "1", "display_name": "Albedo"},
-        default=0.1,
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "Albedo",
+            "required_when": read_when([SPARTACUS_ON, BUILDINGS_PRESENT]),
+        },
+        default=None,
     )
-    emis: FlexibleRefValue(float) = Field(
+    emis: Optional[FlexibleRefValue(float)] = Field(
         ge=0,
         le=1,
         description="Surface emissivity",
-        json_schema_extra={"unit": "1", "display_name": "Emissivity"},
-        default=0.95,
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "Emissivity",
+            "required_when": read_when([SPARTACUS_ON, BUILDINGS_PRESENT]),
+        },
+        default=None,
     )
     thermal_layers: ThermalLayers = Field(
         default_factory=ThermalLayers,
@@ -1560,26 +1683,21 @@ class BuildingLayer(
         layer_idx: int,
         facet_type: Literal["roof", "wall"],
     ) -> list[tuple[tuple[str, str], object]]:
-        soil_cap_val = (
-            self.soil_store_capacity.value
-            if isinstance(self.soil_store_capacity, RefValue)
-            else self.soil_store_capacity
-        )
+        def number_or_nan(value: Any) -> Any:
+            inner = value.value if isinstance(value, RefValue) else value
+            return float("nan") if inner is None else inner
+
         cols = {
             ("gridiv", "0"): grid_id,
-            (f"alb_{facet_type}", f"({layer_idx},)"): (
-                self.alb.value if isinstance(self.alb, RefValue) else self.alb
-            ),
-            (f"emis_{facet_type}", f"({layer_idx},)"): (
-                self.emis.value if isinstance(self.emis, RefValue) else self.emis
-            ),
+            (f"alb_{facet_type}", f"({layer_idx},)"): number_or_nan(self.alb),
+            (f"emis_{facet_type}", f"({layer_idx},)"): number_or_nan(self.emis),
             (f"statelimit_{facet_type}", f"({layer_idx},)"): (
                 self.state_limit.value
                 if isinstance(self.state_limit, RefValue)
                 else self.state_limit
             ),
-            (f"soilstorecap_{facet_type}", f"({layer_idx},)"): (
-                float("nan") if soil_cap_val is None else soil_cap_val
+            (f"soilstorecap_{facet_type}", f"({layer_idx},)"): number_or_nan(
+                self.soil_store_capacity
             ),
             (f"wetthresh_{facet_type}", f"({layer_idx},)"): (
                 self.wet_threshold.value
@@ -1683,22 +1801,22 @@ class BuildingLayer(
         # deprecation shim.
         spartacus_inactive = _SPARTACUS_ACTIVE_CONTEXT.get() is False
 
-        def _read_facet_val(col_key: tuple[str, str]):
+        def _read_facet_val(
+            col_key: tuple[str, str], *, none_if_empty: bool = spartacus_inactive
+        ):
             raw = unwrap_df_state_cell(df.loc[grid_id, col_key])
-            if spartacus_inactive and (raw is None or pd.isna(raw)):
+            if none_if_empty and (raw is None or pd.isna(raw)):
                 return None
             return raw
 
-        raw_soil_cap = unwrap_df_state_cell(
-            df.loc[grid_id, (f"soilstorecap_{prefix}", layer_idx_str)]
-        )
+        def _read_without_default(column: str):
+            return _read_facet_val((column, layer_idx_str), none_if_empty=True)
+
         params = {
-            "alb": _read_facet_val((f"alb_{prefix}", layer_idx_str)),
-            "emis": _read_facet_val((f"emis_{prefix}", layer_idx_str)),
+            "alb": _read_without_default(f"alb_{prefix}"),
+            "emis": _read_without_default(f"emis_{prefix}"),
             "state_limit": _read_facet_val((f"statelimit_{prefix}", layer_idx_str)),
-            "soil_store_capacity": (
-                None if raw_soil_cap is None or pd.isna(raw_soil_cap) else raw_soil_cap
-            ),
+            "soil_store_capacity": _read_without_default(f"soilstorecap_{prefix}"),
             "wet_threshold": _read_facet_val((f"wetthresh_{prefix}", layer_idx_str)),
         }
 
@@ -1725,6 +1843,49 @@ class BuildingLayer(
         return cls(**params)
 
 
+def roughness_element_uses(
+    height: str, frontal_area: str, modelled: Mapping[str, str], by: str
+) -> tuple[ValueUse, ...]:
+    """Return what buildings or trees give to the roughness of their site.
+
+    Only the MacDonald method uses the frontal area. It is the one given in the field
+    *frontal_area*, or what the calculation *by* makes of the inputs *modelled*.
+    """
+    kernel = "src/suews/src/suews_phys_resist.f95:SUEWS_cal_RoughnessParameters"
+    here = gt(".sfr", 0.0)
+    macdonald = is_in(ROUGHNESS_LENGTH_MOMENTUM, "macdonald")
+    return (
+        ValueUse(
+            "@height",
+            {"height": height},
+            when=read_when(here),
+            at=kernel,
+            unit="m",
+        ),
+        ValueUse(
+            "@frontal_area.modelled",
+            modelled,
+            by=by,
+            when=read_when([here, macdonald, is_in(FRONTAL_AREA_INDEX, "modelled")]),
+            at=kernel,
+        ),
+        ValueUse(
+            "@frontal_area",
+            {
+                "given": Each(
+                    ".{each}",
+                    (frontal_area.removeprefix("."),),
+                    when=read_when(is_in(FRONTAL_AREA_INDEX, "observed")),
+                ),
+                "modelled": Each("@frontal_area.{each}", ("modelled",)),
+            },
+            by="canopy_kernels:only_one",
+            when=read_when([here, macdonald]),
+            at=kernel,
+        ),
+    )
+
+
 class BldgsProperties(
     NonVegetatedSurfaceProperties
 ):  # May need to move VWD for waterdist to here for referencing
@@ -1736,7 +1897,19 @@ class BldgsProperties(
     """
 
     model_config = ConfigDict(title="Buildings")
+    value_uses: ClassVar[tuple[ValueUse, ...]] = roughness_element_uses(
+        ".bldgh",
+        ".faibldg",
+        {
+            "height": ".bldgh",
+            "sfr": ".sfr",
+            "surface_area": "sites.*.properties.surfacearea",
+        },
+        by="advisory:estimate_building_fai",
+    )
     _surface_type: Literal[SurfaceType.BLDGS] = SurfaceType.BLDGS
+    snowpack_limit: Optional[FlexibleRefValue(float)] = snowpack_limit_field()
+    irrigation_fraction: Optional[FlexibleRefValue(float)] = irrigation_fraction_field()
     faibldg: Optional[FlexibleRefValue(float)] = Field(
         ge=0,
         le=FRONTAL_AREA_INDEX_MAX,
@@ -1842,6 +2015,11 @@ class BsoilProperties(
 
     model_config = ConfigDict(title="Bare Soil")
     _surface_type: Literal[SurfaceType.BSOIL] = SurfaceType.BSOIL
+    ohm_threshold_wet_dry: Optional[FlexibleRefValue(float)] = (
+        ohm_threshold_wet_dry_field()
+    )
+    snowpack_limit: Optional[FlexibleRefValue(float)] = snowpack_limit_field()
+    irrigation_fraction: Optional[FlexibleRefValue(float)] = irrigation_fraction_field()
     waterdist: WaterDistribution = Field(
         default_factory=lambda: WaterDistribution(SurfaceType.BSOIL),
         description=(
@@ -1881,8 +2059,24 @@ class WaterProperties(NonVegetatedSurfaceProperties):
 
     model_config = ConfigDict(title="Water Surfaces")
     _surface_type: Literal[SurfaceType.WATER] = SurfaceType.WATER
-    state_limit: FlexibleRefValue(float) = Field(
-        default=10.0,
+    # Water without heat capacity has a solver of its own here, whose time step is then
+    # zero, so that the run never ends.
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (
+        ValueUse(
+            "@highest_heat_capacity",
+            {"capacity": ".thermal_layers.rho_cp", "thickness": ".thermal_layers.dz"},
+            by="material_kernels:highest_heat_capacity",
+            when=read_when([
+                is_in(STORAGE_HEAT, "ehc"),
+                is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION),
+                is_in(EHC_SURFACE_COUPLING, "explicit"),
+            ]),
+            at="src/suews/src/suews_phys_ehc.f95:heatcond1d_CN",
+            unit="J m-3 K-1",
+        ),
+    )
+    state_limit: Optional[FlexibleRefValue(float)] = Field(
+        default=None,
         description=(
             "Maximum depth of water the water body can store in this grid cell "
             "(1 kg m-2 of water equals 1 mm of depth). Water above this limit "
@@ -1890,14 +2084,12 @@ class WaterProperties(NonVegetatedSurfaceProperties):
         ),
         json_schema_extra={"unit": "kg m-2", "display_name": "State Limit"},
     )
-    storage_drain_params: StorageDrainParams = Field(
-        default_factory=StorageDrainParams,
-        description="Storage and drain parameters",
+    storage_drain_params: WaterStorageParams = Field(
+        default_factory=WaterStorageParams,
+        description="Storage parameters",
         # Water has a capacity (see LandCover) and does not drain.
         json_schema_extra={
             "required_when_fields": {
-                "drain_coef_1": never(),
-                "drain_coef_2": never(),
                 "store_cap": read_when(is_in(EVAPORATION, 1)),
                 "store_max": read_when(is_in(EVAPORATION, 1)),
             }
@@ -1990,8 +2182,18 @@ class WallLayer(BuildingLayer):
         return serialise_relaxed_ref_float(value, handler)
 
 
-# Number of roof and wall facets in the default ``VerticalLayers`` lists.
-DEFAULT_FACET_LAYER_COUNT = 3
+def _facets_required() -> dict[str, Any]:
+    """Return when a run needs the roofs, or the walls, of the vertical layers.
+
+    SPARTACUS uses the albedo and the emissivity of those of buildings, and EHC
+    solves the heat conduction in each, whatever area it has.
+    """
+    return read_when(
+        [SPARTACUS_ON, BUILDINGS_PRESENT],
+        [SPARTACUS_ON, is_in(STORAGE_HEAT, "ehc")],
+    )
+
+
 #: ``veg_ext`` value that takes the extinction coefficient from the leaf area index.
 VEG_EXT_FROM_LAI = -999.0
 
@@ -2014,6 +2216,11 @@ class VerticalLayers(DataModelBase):
         },
     )
 
+    value_uses: ClassVar[tuple[ValueUse, ...]] = (
+        *counts_of("roofs", "walls"),
+        *layer_uses(),
+    )
+
     _VL_INT_FIELDS: ClassVar[tuple[str, ...]] = ("nlayer", "ndepth")
     _VL_GEOMETRY_LIST_FIELDS: ClassVar[tuple[str, ...]] = (
         "height",
@@ -2026,6 +2233,15 @@ class VerticalLayers(DataModelBase):
         "veg_ext",
     )
     _VL_FACET_LIST_FIELDS: ClassVar[tuple[str, ...]] = ("roofs", "walls")
+    #: The length of each list: a field, and how many entries it has more than that.
+    #: ``veg_ext`` is not here: its default has three entries, whatever ``nlayer`` is.
+    list_lengths: ClassVar[Mapping[str, tuple[str, int]]] = {
+        "height": ("nlayer", 1),
+        "building_frac": ("nlayer", 0),
+        "building_scale": ("nlayer", 0),
+        "veg_frac": ("nlayer", 0),
+        "veg_scale": ("nlayer", 0),
+    }
 
     _vertical_layers_active: bool = PrivateAttr(default=True)
     _spartacus_active: bool = PrivateAttr(default=True)
@@ -2078,16 +2294,14 @@ class VerticalLayers(DataModelBase):
         object.__setattr__(self, "_ehc_active", ehc_active)
         vl_guard = self._make_vl_guard("vertical_layers")
         sp_guard = self._make_vl_guard("spartacus")
-        for field_name in (*type(self)._VL_INT_FIELDS, *type(self)._VL_GEOMETRY_LIST_FIELDS):
-            current = getattr(self, field_name, None)
-            if isinstance(current, RefValue):
-                expected_kind = type(self)._non_optional_ref_fields.get(field_name, "value")
-                current._bind_non_optional(field_name, expected_kind, guard=vl_guard)
+        for field_name in type(self)._VL_INT_FIELDS:
+            self._refuse_null_later(
+                field_name, getattr(self, field_name, None), vl_guard
+            )
         for field_name in type(self)._VL_VEG_LIST_FIELDS:
-            current = getattr(self, field_name, None)
-            if isinstance(current, RefValue):
-                expected_kind = type(self)._non_optional_ref_fields.get(field_name, "value")
-                current._bind_non_optional(field_name, expected_kind, guard=sp_guard)
+            self._refuse_null_later(
+                field_name, getattr(self, field_name, None), sp_guard
+            )
         for facet_attr in type(self)._VL_FACET_LIST_FIELDS:
             items = getattr(self, facet_attr, None)
             if isinstance(items, list):
@@ -2099,6 +2313,19 @@ class VerticalLayers(DataModelBase):
                             config=config,
                             rebind_owner=(config is not None),
                         )
+
+    @classmethod
+    def _refuse_null_later(
+        cls, field_name: str, value: Any, guard: _SchemeActiveGuard
+    ) -> None:
+        """Let *value* refuse a later null, unless its field has no default.
+
+        Whether a run needs a value without a default depends on the site too,
+        so ``layer_inputs_present`` asks for it.
+        """
+        kind = cls._non_optional_ref_fields.get(field_name)
+        if isinstance(value, RefValue) and kind is not None:
+            value._bind_non_optional(field_name, kind, guard=guard)
 
     @model_validator(mode="wrap")
     @classmethod
@@ -2291,19 +2518,10 @@ class VerticalLayers(DataModelBase):
                     value, allow_null=True, allow_null_items=True
                 )
                 if ok:
-                    if isinstance(normalised, RefValue):
-                        normalised._bind_non_optional(
-                            name, "value", guard=self._make_vl_guard("vertical_layers")
-                        )
                     object.__setattr__(self, name, normalised)
                     self.model_fields_set.add(name)
                     return
             super().__setattr__(name, value)
-            bound = getattr(self, name, None)
-            if isinstance(bound, RefValue):
-                bound._bind_non_optional(
-                    name, "value", guard=self._make_vl_guard("vertical_layers")
-                )
             return
         if name in type(self)._VL_VEG_LIST_FIELDS:
             if not self._is_spartacus_active():
@@ -2311,19 +2529,16 @@ class VerticalLayers(DataModelBase):
                     value, allow_null=True, allow_null_items=True
                 )
                 if ok:
-                    if isinstance(normalised, RefValue):
-                        normalised._bind_non_optional(
-                            name, "value", guard=self._make_vl_guard("spartacus")
-                        )
+                    self._refuse_null_later(
+                        name, normalised, self._make_vl_guard("spartacus")
+                    )
                     object.__setattr__(self, name, normalised)
                     self.model_fields_set.add(name)
                     return
             super().__setattr__(name, value)
-            bound = getattr(self, name, None)
-            if isinstance(bound, RefValue):
-                bound._bind_non_optional(
-                    name, "value", guard=self._make_vl_guard("spartacus")
-                )
+            self._refuse_null_later(
+                name, getattr(self, name, None), self._make_vl_guard("spartacus")
+            )
             return
         if name in type(self)._VL_FACET_LIST_FIELDS:
             sp_active = self._is_spartacus_active()
@@ -2367,9 +2582,9 @@ class VerticalLayers(DataModelBase):
             return
         if not vl_active:
             return
-        # Lumped EHC (vl_active=True, sp_active=False): enforce geometry + dims only.
+        # Lumped EHC (vl_active=True, sp_active=False): enforce the counts only.
         non_opt = type(self)._non_optional_ref_fields
-        for field_name in (*type(self)._VL_INT_FIELDS, *type(self)._VL_GEOMETRY_LIST_FIELDS):
+        for field_name in type(self)._VL_INT_FIELDS:
             val = getattr(self, field_name, None)
             field_path = f"{_path}.{field_name}" if _path else field_name
             expected_kind = non_opt.get(field_name, "value")
@@ -2407,8 +2622,10 @@ class VerticalLayers(DataModelBase):
         le=5,
         json_schema_extra={"unit": "1", "internal_only": True, "read_when": always()},
     )
-    height: FlexibleRefValue(List[float]) = Field(
-        default=[0.0, 10.0, 20.0, 30.0],
+    # EHC without SPARTACUS turns the building geometry into facet areas that it
+    # does not use, so a value given there is read, and none is needed.
+    height: Optional[FlexibleRefValue(List[float])] = Field(
+        default=None,
         description=(
             "Heights of the horizontal boundaries between vertical layers, "
             "ordered from ground upward; length must be nlayer+1"
@@ -2417,10 +2634,11 @@ class VerticalLayers(DataModelBase):
             "unit": "m",
             "display_name": "Layer Heights",
             "read_when": always(),
+            "required_when": read_when(SPARTACUS_ON),
         },
     )
-    veg_frac: FlexibleRefValue(List[float]) = Field(
-        default=[0.0, 0.0, 0.0],
+    veg_frac: Optional[FlexibleRefValue(List[float])] = Field(
+        default=None,
         description=(
             "Fraction of vegetation obstruction in each vertical layer, length must "
             "be nlayer. The lowest layer value may represent trunk or near-ground "
@@ -2429,15 +2647,20 @@ class VerticalLayers(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Vegetation Fraction",
+            "required_when": read_when([SPARTACUS_ON, TREES_PRESENT]),
         },
     )
-    veg_scale: FlexibleRefValue(List[float]) = Field(
-        default=[1.0, 1.0, 1.0],
+    veg_scale: Optional[FlexibleRefValue(List[float])] = Field(
+        default=None,
         description=(
             "Scaling factor for vegetation in each SPARTACUS vertical layer; "
             "length must be nlayer"
         ),
-        json_schema_extra={"unit": "1", "display_name": "Vegetation Scale"},
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "Vegetation Scale",
+            "required_when": read_when([SPARTACUS_ON, TREES_PRESENT]),
+        },
     )
     veg_ext: FlexibleRefValue(List[float]) = Field(
         default=[VEG_EXT_FROM_LAI] * 3,
@@ -2450,8 +2673,8 @@ class VerticalLayers(DataModelBase):
             "display_name": "Vegetation Extinction",
         },
     )
-    building_frac: FlexibleRefValue(List[float]) = Field(
-        default=[0.4, 0.3, 0.2],
+    building_frac: Optional[FlexibleRefValue(List[float])] = Field(
+        default=None,
         description=(
             "Cumulative grid building fraction at each SPARTACUS vertical layer, "
             "decreasing with height; length must be nlayer"
@@ -2460,10 +2683,11 @@ class VerticalLayers(DataModelBase):
             "unit": "1",
             "display_name": "Building Fraction",
             "read_when": always(),
+            "required_when": read_when(SPARTACUS_ON),
         },
     )
-    building_scale: FlexibleRefValue(List[float]) = Field(
-        default=[10.0, 10.0, 10.0],
+    building_scale: Optional[FlexibleRefValue(List[float])] = Field(
+        default=None,
         description=(
             "Diameter of buildings at each SPARTACUS vertical layer; length must "
             "be nlayer"
@@ -2472,24 +2696,31 @@ class VerticalLayers(DataModelBase):
             "unit": "m",
             "display_name": "Building Scale",
             "read_when": always(),
+            "required_when": read_when([SPARTACUS_ON, BUILDINGS_PRESENT]),
         },
     )
-    roofs: List[RoofLayer] = Field(
-        default_factory=lambda: [RoofLayer() for _ in range(DEFAULT_FACET_LAYER_COUNT)],
+    roofs: Optional[List[RoofLayer]] = Field(
+        default=None,
         description=(
             "Properties of horizontal roof facets at the upper boundary of "
             "each SPARTACUS vertical layer, ordered from the lowest layer upward; "
             "length must be nlayer"
         ),
-        json_schema_extra={"display_name": "Roofs"},
+        json_schema_extra={
+            "display_name": "Roofs",
+            "required_when": _facets_required(),
+        },
     )
-    walls: List[WallLayer] = Field(
-        default_factory=lambda: [WallLayer() for _ in range(DEFAULT_FACET_LAYER_COUNT)],
+    walls: Optional[List[WallLayer]] = Field(
+        default=None,
         description=(
             "Properties of vertical wall facets spanning each SPARTACUS vertical "
             "layer, ordered from the lowest layer upward; length must be nlayer"
         ),
-        json_schema_extra={"display_name": "Walls"},
+        json_schema_extra={
+            "display_name": "Walls",
+            "required_when": _facets_required(),
+        },
     )
 
     ref: Optional[Reference] = None
@@ -2659,13 +2890,15 @@ class VerticalLayers(DataModelBase):
         vl_inactive = _VERTICAL_LAYERS_ACTIVE_CONTEXT.get() is False
         sp_inactive = _SPARTACUS_ACTIVE_CONTEXT.get() is False
 
-        def _clean_list_or_none(vals: list, inactive: bool) -> list | None:
-            if not inactive:
-                return vals
+        def _clean_list_or_none(
+            vals: list, inactive: bool, *, has_default: bool = False
+        ) -> list | None:
+            vals = [unwrap_df_state_cell(v) for v in vals]
             cleaned = [None if (v is None or pd.isna(v)) else v for v in vals]
             if cleaned and all(v is None for v in cleaned):
-                return None
-            return cleaned
+                # A list without a default is missing, whatever the options say.
+                return vals if has_default and not inactive else None
+            return cleaned if inactive else vals
 
         # Extract heights for each layer boundary
         height = _clean_list_or_none(
@@ -2703,6 +2936,7 @@ class VerticalLayers(DataModelBase):
                 for i in range(nlayer)
             ],
             sp_inactive,
+            has_default=True,
         )
         building_frac = _clean_list_or_none(
             [
@@ -2720,7 +2954,7 @@ class VerticalLayers(DataModelBase):
         )
 
         def _all_facet_cols_null(facet_type: Literal["roof", "wall"]) -> bool:
-            if not sp_inactive or nlayer <= 0:
+            if nlayer <= 0:
                 return False
             opt_col = (
                 "roof_albedo_dir_mult_fact"
@@ -2736,10 +2970,14 @@ class VerticalLayers(DataModelBase):
                     f"soilstorecap_{facet_type}",
                     f"wetthresh_{facet_type}",
                 ):
-                    if not pd.isna(df.loc[grid_id, (prefix, idx_str)]):
+                    if not pd.isna(
+                        unwrap_df_state_cell(df.loc[grid_id, (prefix, idx_str)])
+                    ):
                         return False
                 opt_key = (opt_col, f"(0, {i})")
-                if opt_key in df.columns and not pd.isna(df.loc[grid_id, opt_key]):
+                if opt_key in df.columns and not pd.isna(
+                    unwrap_df_state_cell(df.loc[grid_id, opt_key])
+                ):
                     return False
                 for d in range(5):
                     for tprefix in (
@@ -2747,11 +2985,15 @@ class VerticalLayers(DataModelBase):
                         f"k_{facet_type}",
                         f"cp_{facet_type}",
                     ):
-                        if not pd.isna(df.loc[grid_id, (tprefix, f"({i}, {d})")]):
+                        if not pd.isna(
+                            unwrap_df_state_cell(
+                                df.loc[grid_id, (tprefix, f"({i}, {d})")]
+                            )
+                        ):
                             return False
             return True
 
-        # Reconstruct roof and wall properties for each layer (preserving None when inactive & all-null)
+        # Reconstruct roof and wall properties for each layer (None when all-null)
         roofs = (
             None
             if _all_facet_cols_null("roof")

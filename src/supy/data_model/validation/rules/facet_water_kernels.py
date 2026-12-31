@@ -5,14 +5,13 @@ them (:mod:`supy.data_model.core.building_facet_water`) and the rule that
 reports a building value no layer uses (gh#2933).
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 import math
 from typing import Any
 
 from ..required_fields import EHC_STORAGE_HEAT_METHOD
 from .spartacus_ehc_kernels import (
-    _DEFAULT_FACETS,
     FACETS,
     Finding,
     LayerSite,
@@ -97,6 +96,13 @@ def facet_areas(site: LayerSite) -> dict[str, list[float]] | None:
         return None
     if not len(fractions) == len(scales) == len(heights) - 1 == count:
         return None
+    return areas_of_layers(fractions, scales, heights)
+
+
+def areas_of_layers(
+    fractions: Sequence[float], scales: Sequence[float], heights: Sequence[float]
+) -> dict[str, list[float]] | None:
+    """Return the areas of :func:`facet_areas` for the numbers of all layers."""
     if any(frac > 0 >= scale for frac, scale in zip(fractions, scales, strict=True)):
         return None
     return {
@@ -126,7 +132,7 @@ def _building_default(field: str) -> float:
     return BldgsProperties.model_fields[field].default
 
 
-def _mean(values: list[float], areas: list[float]) -> float | None:
+def mean_depth(values: list[float], areas: list[float]) -> float | None:
     """Return the area-weighted mean of depths, or ``None`` if there is none."""
     total = sum(areas)
     if total <= 0 or any(value < 0 for value in values):
@@ -151,7 +157,7 @@ def settle(site: LayerSite, field: str) -> Settlement | None:
 
     layers, inheriting, values = [], [], []
     for kind in FACETS:
-        facets = _value(site.vertical.get(kind, _DEFAULT_FACETS))
+        facets = _value(site.vertical.get(kind))
         if not isinstance(facets, (list, tuple)) or len(facets) < site.count:
             return None
         for index in range(site.count):
@@ -170,7 +176,7 @@ def settle(site: LayerSite, field: str) -> Settlement | None:
         building_given=_given(site, _BUILDING, bldgs, field),
         layers=tuple(layers),
         inheriting=tuple(inheriting),
-        mean=_mean(values, [*areas["roofs"], *areas["walls"]]),
+        mean=mean_depth(values, [*areas["roofs"], *areas["walls"]]),
     )
 
 

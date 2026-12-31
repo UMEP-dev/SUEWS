@@ -24,11 +24,7 @@ import yaml
 from supy.data_model.core.field_names import spellings_of
 
 from ...data_model.core._yaml_io import is_graph_refusal
-from ...data_model.core.config import (
-    _CHOICE_NOTICES,
-    SUEWSConfig,
-    _predates_observed_soil_layers,
-)
+from ...data_model.core.config import SUEWSConfig, _predates_observed_soil_layers
 from .._forcing import (
     SOIL_CONTRACT_CONFLICT,
     convert_observed_soil_moisture,
@@ -43,8 +39,7 @@ from .yaml_upgrade import (
     _same_file,
     _soil_method,
     _soil_raw,
-    _uses_named_options,
-    capture_upgrade_log,
+    collect_profile_advisories,
     is_invalid_yaml_error,
     resolve_document_schema,
 )
@@ -273,8 +268,6 @@ def _prepare(  # ruff: ignore[too-many-statements]
         legacy = "xsmd" in header
         changes, context, parameters = [], None, []
         original_method = method
-        if isinstance(method, bool) and not _uses_named_options(source_schema):
-            method = int(method)
         if drop_legacy and (method != 0 or not legacy):
             raise YamlUpgradeError(
                 "--drop-legacy is only available for legacy xsmd forcing paired with "
@@ -380,7 +373,7 @@ def _prepare(  # ruff: ignore[too-many-statements]
 
     # Validate the paired result below so dry runs and writes both get
     # the soil converter's field-specific ValidationError diagnostics.
-    with capture_upgrade_log(choices_only=True, choices=_CHOICE_NOTICES.get()) as advisories:
+    with collect_profile_advisories() as notices:
         result = _migrate_resolved_document(
             cfg, source_schema, CURRENT_SCHEMA_VERSION, migration_context=plan,
             validate_output=False,
@@ -416,7 +409,7 @@ def _prepare(  # ruff: ignore[too-many-statements]
             if legacy
             else [],
             "changes": changes,
-            "warnings": [*advisories, *(str(w.message) for w in caught)],
+            "warnings": [*notices, *(str(w.message) for w in caught)],
             "layer_bounds": {
                 str(i): [layer_top, layer_depth] for i in range(len(parameters))
             },
@@ -425,6 +418,25 @@ def _prepare(  # ruff: ignore[too-many-statements]
             "legacy_depth_scale": 0.001 if legacy_depth_is_thickness else None,
         },
     )
+
+
+def _check_output_folders(outputs: list[Path]) -> None:
+    """Check every directory needed to create the three files."""
+    for output in outputs:
+        for parent in output.parents:
+            if parent.is_dir():
+                break
+            # A missing directory before '..' can hide a file after it.
+            # On POSIX we must still check the directory before '..'.
+            folder = parent.resolve()
+            if folder.exists() and not folder.is_dir():
+                raise YamlUpgradeError(
+                    f"Cannot write {output}: {parent} is not a directory."
+                )
+            if any(_same_file(folder, other) for other in outputs):
+                raise YamlUpgradeError(
+                    f"Cannot write {output}: {parent} is also an output file."
+                )
 
 
 def convert_soil_observation_files(  # ruff: ignore[too-many-locals]
@@ -480,10 +492,17 @@ def convert_soil_observation_files(  # ruff: ignore[too-many-locals]
             _same_file(left, right)
             for i, left in enumerate(paths)
             for right in paths[i + 1:]
-        ) or any(p.exists() for p in outputs):
+        ) or any(p.exists() or p.resolve().exists() for p in outputs):
             raise YamlUpgradeError(
                 "Conversion outputs must be new, distinct paths; input files are never overwritten."
             )
+        # Win32 cancels '..' before lookup, even under a missing directory.
+        # Give both the check and recursive mkdir the parents Windows needs.
+        if os.name == "nt":
+            outputs = [
+                p.parent.resolve() / p.name if ".." in p.parts else p for p in outputs
+            ]
+        _check_output_folders(outputs)
         raw = _load_detached(payloads[inputs[0]])
         _soil_selector_names(_raw_physics(raw))
         source_schema = resolve_document_schema(raw, from_ver)

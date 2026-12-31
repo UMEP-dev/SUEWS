@@ -11,11 +11,12 @@ See gh#1301, gh#1304.
 from __future__ import annotations
 
 import calendar
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from functools import cache, wraps
+from itertools import pairwise
 import math
 import numbers
 import os
@@ -49,7 +50,6 @@ from ...data_model.core import field_names as ledger
 from ...data_model.core._entry import (
     SIGNATURE_KEYS,
     check_entry_label,
-    has_non_list_sites,
     scan_entry_clashes,
     signature_text,
 )
@@ -65,17 +65,8 @@ from ...data_model.core._yaml_io import (
 from ...data_model.core.field_names import (
     SpellingClashError,
 )
-from ...data_model.core.physics_families import (
-    STEBBS_PUBLIC_KEY_ALIASES,
-    coerce_nested_to_flat,
-    find_spelling_clashes,
-)
+from ...data_model.core.physics_families import STEBBS_PUBLIC_KEY_ALIASES, coerce_nested_to_flat
 from ...data_model.core.physics_written import (
-    BooleanOptionError,
-    legacy_boolean_choices,
-    name_legacy_stebbs_options,
-    refuse_boolean_options,
-    refuse_numeric_option_codes,
     reserved_option_codes,
     respell_options,
     surplus_option_refs,
@@ -91,6 +82,7 @@ from ...data_model.core.profile import (
 )
 from ...data_model.core.state import HDD_ID, validate_sdd_id
 from ...data_model.validation.required_fields import (
+    LAND_COVER_SURFACES,
     NON_WATER_SURFACES,
     WATER_DISTRIBUTION_REQUIRED,
 )
@@ -240,51 +232,38 @@ def _signature_agrees(signature: str, source_schema: str) -> bool:
 # An in-memory conversion (``to_current_schema``) collects the converter's
 # messages here instead of printing them; a context variable keeps
 # concurrent loads in other threads or tasks apart.
-@dataclass
-class _UpgradeLog:
-    messages: list[str]
-    warnings_only: bool
-    choices_only: bool
-    choices: list[str] | None
-
-
-_LOG_SINK: ContextVar[_UpgradeLog | None] = ContextVar(
+_LOG_SINK: ContextVar[tuple[list[str], bool] | None] = ContextVar(
     "_yaml_upgrade_log_sink", default=None
 )
 
 
 @contextmanager
-def capture_upgrade_log(
-    *,
-    warnings_only: bool = False,
-    choices_only: bool = False,
-    choices: list[str] | None = None,
-):
-    """Collect messages and optionally retain this migration's choices separately."""
+def capture_upgrade_log(*, warnings_only: bool = False):
+    """Capture one conversion and restore the outer sink even on failure."""
     messages: list[str] = []
-    token = _LOG_SINK.set(_UpgradeLog(messages, warnings_only, choices_only, choices))
+    token = _LOG_SINK.set((messages, warnings_only))
     try:
         yield messages
     finally:
         _LOG_SINK.reset(token)
 
 
-def _advise(message: str, *, choice: bool = False) -> None:
+def _advise(message: str) -> None:
     """Keep advisories even when the caller suppresses progress messages."""
     sink = _LOG_SINK.get()
-    if sink is None or (sink.choices_only and not choice):
+    if sink is None:
         _log(message)
     else:
-        sink.messages.append(message)
-        if choice and sink.choices is not None:
-            sink.choices.append(message)
+        messages, _ = sink
+        messages.append(message)
 
 
 def _log(message: str) -> None:
     sink = _LOG_SINK.get()
-    if sink is not None and not sink.choices_only:
-        if not sink.warnings_only or message.lower().startswith("warning:"):
-            sink.messages.append(message)
+    if sink is not None:
+        messages, warnings_only = sink
+        if not warnings_only or message.lower().startswith("warning:"):
+            messages.append(message)
         return
     # Dereference sys.stderr at call time so pytest capsys / CliRunner can
     # intercept. Binding it in the signature would cache the original
@@ -562,10 +541,9 @@ def _split_profile_fields(building_archetype: dict) -> bool:
     scalar field carries a single temperature and the schedule moves to a new
     `*Profile` sibling. This function keeps the user's hourly values intact by
     relocating them and synthesising a scalar from the earliest working-day
-    bin (falling back to a schema-default if the profile is absent).
+    bin (falling back to a fixed number if the profile gives none).
     An empty mapping, which release 2026.1.28 read as its default profile,
-    is materialised as that profile first and keeps the schema-default
-    scalar.
+    is materialised as that profile first and takes the same fixed number.
 
     Returns True iff at least one profile-shaped field was actually relocated
     into a `*Profile` sibling. Callers use this signal to decide whether the
@@ -610,7 +588,7 @@ def _split_profile_fields(building_archetype: dict) -> bool:
         scalar = default_scalar
         working_day = old.get("working_day")
         # A materialised default profile holds no setpoint the user chose;
-        # the scalar fallback keeps the valid schema default instead of 1/144.
+        # the scalar takes the fixed number instead of 1/144.
         if not materialised and isinstance(working_day, dict) and working_day:
             # Keep the original profile for path-specific validation later.
             try:
@@ -1849,18 +1827,10 @@ def _migrate_2026_6_dev8_to_2026_6_dev9(cfg: dict, *, migration_context=None) ->
         props["soil_observation"] = new
     if key:
         entry = physics.pop(key)
-        name = "observed" if active else "modelled"
-        if isinstance(method, bool):
-            path = f"model.physics.{key}" + (".value" if isinstance(entry, dict) else "")
-            choice = f"{name}, volumetric ({expected_unit})" if active else name
-            _advise(
-                f"[yaml-upgrade]   WARNING: {path}: {str(method).lower()} became {choice}",
-                choice=True,
-            )
         if isinstance(entry, dict):
-            entry["value"] = name
+            entry["value"] = "observed" if active else "modelled"
         else:
-            entry = name
+            entry = "observed" if active else "modelled"
         physics["soil_moisture"] = entry
         logs.append(f"{key} -> soil_moisture; original method {method}")
     if active:
@@ -1894,9 +1864,11 @@ def _migrate_2026_6_dev8_to_2026_6_dev9(cfg: dict, *, migration_context=None) ->
         _clear_narp_trans_site_for_candidate(candidate)
         _clear_stebbs_parameters_for_candidate(candidate)
         _clear_anohm_parameters_for_candidate(candidate)
-        # Moved in dev32, after the dev30 drops.
+        # Moved in dev32, after the dev30 drops; removed from dev38 to dev40.
         with capture_upgrade_log():
             _move_site_air_temperatures(candidate)
+            for step in pairwise(_UNUSED_VALUE_VERSIONS):
+                _drop_unused_values(candidate, *step)
         candidate["schema_version"] = CURRENT_SCHEMA_VERSION
         from pydantic import ValidationError
 
@@ -2023,7 +1995,10 @@ def _positive_soil_capacity(surface: dict) -> float | None:
 
 
 def _active_surface_sfr(surface: dict) -> float | None:
-    """Return finite positive surface fraction for *surface*, or None when inactive."""
+    """Return finite positive surface fraction for *surface*, or None when inactive.
+
+    An omitted fraction counts as 1/7, which the model used before 2026.6.dev35.
+    """
     raw_sfr = (
         _unwrap_scalar(surface.get("sfr")) if "sfr" in surface else (1.0 / 7.0)
     )
@@ -2100,7 +2075,8 @@ def validate_active_soil_depth_raw(cfg: dict) -> None:
         site_label = _format_site_label(site_idx, site)
         for surface_name in NON_WATER_SURFACES:
             surface = land_cover.get(surface_name)
-            if not isinstance(surface, dict):
+            # A missing area is asked for by the validator, not judged here.
+            if not isinstance(surface, dict) or "sfr" not in surface:
                 continue
             sfr_value = _active_surface_sfr(surface)
             if sfr_value is None:
@@ -3326,18 +3302,18 @@ def _advise_land_cover_and_dst_policy(cfg: dict) -> dict:
                     fractions[str(surface_name)] = sfr_val
             if fractions:
                 sum_check = check_land_cover_fraction_sum(fractions)
-                if sum_check.band == "error" and sum_check.violation is not None:
+                violation = sum_check.violation
+                # What the sum lacks may be the fraction that is not given.
+                judged = (
+                    len(fractions) == len(LAND_COVER_SURFACES)
+                    or sum_check.total > 1.0
+                    or (violation and not violation.code.startswith("land_cover."))
+                )
+                if judged and violation is not None:
                     _advise(
                         f"[yaml-upgrade] sites[{index}].properties.land_cover: "
-                        f"{sum_check.violation.message}. Schema 2026.6.dev21 rejects "
-                        "land-cover surface fraction sum deviations exceeding 1e-4 "
-                        "in the validator, SUEWSConfig.validate_for_engine(), "
-                        "and SUEWSSimulation.run()."
-                    )
-                elif sum_check.band == "auto_fix" and sum_check.violation is not None:
-                    _advise(
-                        f"[yaml-upgrade] sites[{index}].properties.land_cover: "
-                        f"{sum_check.violation.message}"
+                        f"{violation.message.rstrip('.')}. The validator "
+                        "and the engine refuse these fractions."
                     )
 
         anthro = props.get("anthropogenic_emissions")
@@ -3506,7 +3482,12 @@ def _is_observed_lai_mode(cfg: Mapping) -> bool:
 
 
 def _advise_lai_daily_increment_phenology(cfg: dict) -> dict:
-    """Log a non-mutating advisory for modelled-LAI configs upgraded to dev23."""
+    """State "no threshold" and log an advisory for modelled LAI upgraded to dev23.
+
+    The degree-day thresholds ``gdd_base`` and ``sdd_base`` came with dev23, so an
+    older file cannot give them. Zero says what such a file means: leaf growth and
+    leaf fall wait for no threshold.
+    """
     if _is_observed_lai_mode(cfg):
         return cfg
 
@@ -3525,11 +3506,11 @@ def _advise_lai_daily_increment_phenology(cfg: dict) -> dict:
         if isinstance(land_cover, Mapping):
             for surf in ("evetr", "dectr", "grass"):
                 surf_cfg = land_cover.get(surf)
-                if isinstance(surf_cfg, Mapping) and isinstance(
-                    surf_cfg.get("lai"), Mapping
-                ):
+                lai = surf_cfg.get("lai") if isinstance(surf_cfg, Mapping) else None
+                if isinstance(lai, Mapping):
                     has_lai_cfg = True
-                    break
+                    lai.setdefault("gdd_base", 0.0)
+                    lai.setdefault("sdd_base", 0.0)
 
         has_nonzero_sdd = False
         if isinstance(init_states, Mapping):
@@ -3550,11 +3531,13 @@ def _advise_lai_daily_increment_phenology(cfg: dict) -> dict:
                 f"[yaml-upgrade] {_format_site_label(index, site)}: schema "
                 "2026.6.dev23 computes modelled LAI from daily GDD/SDD "
                 "increments within fixed growth/senescence seasons (DOY 15 / "
-                "196, swapped in the southern hemisphere). Values were left "
-                "unchanged; existing lai_power coefficients (and any non-zero "
+                "196, swapped in the southern hemisphere). Given values were "
+                "left unchanged and gdd_base and sdd_base are written as 0, which "
+                "means no threshold; existing lai_power coefficients (and any non-zero "
                 "initial sdd_id) need retuning for the daily-increment "
-                "formulation, and legacy gdd_full/sdd_full/lai_type fields "
-                "are now ignored (use gdd_base/sdd_base for onset thresholds)."
+                "formulation, and the model ignores the legacy fields "
+                "gdd_full, sdd_full and lai_type (set gdd_base/sdd_base for "
+                "onset thresholds)."
             )
 
     return cfg
@@ -3711,6 +3694,29 @@ def _clear_pre_dev24_day_night_profiles_for_dev9_candidate(candidate: dict) -> d
     return cleaned
 
 
+_PROFILE_ADVISORIES: ContextVar[list[str] | None] = ContextVar(
+    "_yaml_profile_advisories", default=None
+)
+
+
+@contextmanager
+def collect_profile_advisories() -> Iterator[list[str]]:
+    """Collect one file's hourly profile rewrites without redirecting the upgrade log."""
+    messages: list[str] = []
+    token = _PROFILE_ADVISORIES.set(messages)
+    try:
+        yield messages
+    finally:
+        _PROFILE_ADVISORIES.reset(token)
+
+
+def _advise_profile_rewrite(message: str) -> None:
+    _advise(message)
+    messages = _PROFILE_ADVISORIES.get()
+    if messages is not None:
+        messages.append(message)
+
+
 def _migrate_day_night_hourly_profiles(cfg: dict) -> dict:
     """Enforce the kernel's [1.0, 2.0] scale on population and human-activity profiles (#2043).
 
@@ -3819,7 +3825,7 @@ def _migrate_day_night_hourly_profiles(cfg: dict) -> dict:
                         day_type,
                         {str(h): 1.0 for h in range(1, 25)},
                     )
-                    _log(
+                    _advise_profile_rewrite(
                         f"[yaml-upgrade] {site_label}: upgraded "
                         f"anthropogenic_emissions.{section_name}.{field_name}.{day_type} "
                         "from legacy uniform 1/24 default to uniform 1.0 (night level "
@@ -3845,7 +3851,7 @@ def _migrate_day_night_hourly_profiles(cfg: dict) -> dict:
                         day_type,
                         _hourly_tuple_to_dict(target_seq),
                     )
-                    _advise(
+                    _advise_profile_rewrite(
                         f"[yaml-upgrade] {site_label}: replaced off-scale shipped "
                         f"London QF profile ({source_code}) in "
                         f"anthropogenic_emissions.{section_name}.{field_name}.{day_type} "
@@ -4682,8 +4688,11 @@ def _drop_anohm_parameters(cfg: dict) -> dict:
 
 def _clear_anohm_parameters_for_candidate(candidate: dict) -> None:
     """Silently drop the retired AnOHM parameters from a throwaway candidate."""
-    with capture_upgrade_log():
+    token = _LOG_SINK.set(([], False))
+    try:
         _apply_ledger_drops(candidate, "2026.6.dev29", "2026.6.dev30", _LAND_COVER)
+    finally:
+        _LOG_SINK.reset(token)
 
 
 def _with_anohm_drop_delta(handler):
@@ -4864,26 +4873,18 @@ def _name_option_codes(cfg: dict) -> None:
     """
     for surplus in surplus_option_refs(cfg):
         _log(f"[yaml-upgrade]   WARNING: {surplus}")
-    choices = legacy_boolean_choices(cfg)
     for path in respell_options(cfg):
-        if path in choices:
-            _advise(f"[yaml-upgrade]   WARNING: {choices[path]}", choice=True)
-        else:
-            _log(f"[yaml-upgrade]   wrote the option {path!r} by name")
+        _log(f"[yaml-upgrade]   wrote the option {path!r} by name")
     for reserved in reserved_option_codes(cfg):
         _log(f"[yaml-upgrade]   WARNING: {reserved}")
 
 
-def _with_named_options_delta(handler, *, legacy: bool):
+def _with_named_options_delta(handler):
     @wraps(handler)
     def migrate(cfg, *, migration_context=None):
         cfg = apply_migration_handler(
             handler, _detached(cfg), migration_context=migration_context
         )
-        if legacy:
-            physics = cfg.get("model", {}).get("physics", {})
-            for notice in name_legacy_stebbs_options(physics):
-                _advise(f"[yaml-upgrade]   WARNING: {notice}", choice=True)
         _name_option_codes(cfg)
         return cfg
 
@@ -4895,14 +4896,14 @@ def _with_named_options_delta(handler, *, legacy: bool):
 for (_source, _target), _handler in list(_HANDLERS.items()):
     if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
         _HANDLERS[_source, "2026.6.dev32"] = _handler
-        _HANDLERS[_source, _target] = _with_named_options_delta(_handler, legacy=True)
+        _HANDLERS[_source, _target] = _with_named_options_delta(_handler)
 _prev_same_version = _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION]
 _HANDLERS["2026.6.dev32", "2026.6.dev32"] = _prev_same_version
 _HANDLERS["2026.6.dev32", CURRENT_SCHEMA_VERSION] = _with_named_options_delta(
-    _prev_same_version, legacy=True
+    _prev_same_version
 )
 _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION] = _with_named_options_delta(
-    _prev_same_version, legacy=False
+    _prev_same_version
 )
 
 # dev34 changes what an omitted roof or wall value means (gh#2933), not the
@@ -4915,8 +4916,9 @@ for _target in ("2026.6.dev33", CURRENT_SCHEMA_VERSION):
         CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION
     ]
 
-# dev35 refuses boolean method choices before conversion, based on the
-# source label (dev33 onwards). Keep the dev34 routes for numeric codes.
+# dev35 has no default for the values that describe a land cover. Its shape is
+# that of dev34, and nothing is filled in: a file that leaves out a value which
+# its run needs is refused after the conversion, and names it.
 for (_source, _target), _handler in list(_HANDLERS.items()):
     if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
         _HANDLERS[_source, "2026.6.dev34"] = _handler
@@ -4924,6 +4926,77 @@ for _target in ("2026.6.dev34", CURRENT_SCHEMA_VERSION):
     _HANDLERS["2026.6.dev34", _target] = _HANDLERS[
         CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION
     ]
+
+# dev36 has no default for the values that describe the vegetation, and dev37 none
+# for those of buildings, of heat, population and traffic, and of the layers of
+# SPARTACUS. As for dev35, the shape stays and nothing is filled in.
+for _previous in ("2026.6.dev35", "2026.6.dev36"):
+    for (_source, _target), _handler in list(_HANDLERS.items()):
+        if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
+            _HANDLERS[_source, _previous] = _handler
+    for _target in (_previous, CURRENT_SCHEMA_VERSION):
+        _HANDLERS[_previous, _target] = _HANDLERS[
+            CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION
+        ]
+
+
+# Each version after the first dropped values without effect.
+_UNUSED_VALUE_VERSIONS = (
+    "2026.6.dev37",
+    "2026.6.dev38",
+    "2026.6.dev39",
+    "2026.6.dev40",
+)
+# The classes that lost one.
+_UNUSED_VALUE_OWNERS = _LAND_COVER | frozenset({
+    "LAIParams",
+    "ModelControl",
+    "RoofInitialState",
+    "SnowOHMCoefficients",
+    "SnowParams",
+    "StorageDrainParams",
+    "WallInitialState",
+    "WaterStorageParams",
+})
+
+
+def _drop_unused_values(cfg: dict, previous: str, version: str) -> None:
+    """Drop the values without effect that *version* retired from a detached document.
+
+    Each log line names the place, because fields of the same name stay on the
+    surfaces that use them.
+    """
+    for cls, where, node in _ledger_containers(cfg, _UNUSED_VALUE_OWNERS):
+        for name, reason in ledger.retired_between(cls, previous, version):
+            _drop_obsolete_field(node, name, f"{where}: {reason}", cls, where)
+
+
+def _with_unused_values_drop_delta(handler, previous, version):
+    @wraps(handler)
+    def migrate(cfg, *, migration_context=None):
+        cfg = apply_migration_handler(
+            handler, _detached(cfg), migration_context=migration_context
+        )
+        _drop_unused_values(cfg, previous, version)
+        return cfg
+
+    return migrate
+
+
+# No file of the version that retired a value ever carried it, so a file already
+# labelled with that version converts as before and the loader refuses it there.
+for _previous, _version in pairwise(_UNUSED_VALUE_VERSIONS):
+    for (_source, _target), _handler in list(_HANDLERS.items()):
+        if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
+            _HANDLERS[_source, _previous] = _handler
+            _HANDLERS[_source, _target] = _with_unused_values_drop_delta(
+                _handler, _previous, _version
+            )
+    _prev_same_version = _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION]
+    _HANDLERS[_previous, _previous] = _prev_same_version
+    _HANDLERS[_previous, CURRENT_SCHEMA_VERSION] = _with_unused_values_drop_delta(
+        _prev_same_version, _previous, _version
+    )
 
 
 def _propagate_2025_10_wallx1_to_roof(cfg: dict) -> dict:
@@ -5068,36 +5141,6 @@ def _document_schema(cfg):
     if signature == "0.1":
         return _PACKAGE_TO_SCHEMA.get(_LABEL_0_1_RELEASES[0], "2025.10")
     return _resolve_package_to_schema(signature) if signature else ""
-
-
-def _uses_named_options(source: str) -> bool:
-    """Compare schema lineages, after resolving any package release tag."""
-    return _schema_sort_key(source) >= _schema_sort_key("2026.6.dev33")
-
-
-def check_patch_options(patch: dict) -> list[str]:
-    """Check only supplied options and return any legacy choices to report."""
-    label = patch.get("schema_version")
-    current = label is None or label == CURRENT_SCHEMA_VERSION
-    if not current:
-        try:
-            source = _document_schema(patch)
-        except YamlUpgradeError:
-            # Leave a malformed label to the normal loader.
-            return []
-        if not _uses_named_options(source):
-            return list(legacy_boolean_choices(patch).values())
-    try:
-        refuse_boolean_options(patch)
-    except BooleanOptionError:
-        # As in the loader, a clash takes precedence over either spelling.
-        clashes = find_spelling_clashes(patch)
-        if clashes:
-            raise clashes[0][1] from None
-        raise
-    if current:
-        refuse_numeric_option_codes(patch, is_patch=True)
-    return []
 
 
 def _fold_messages(folds):
@@ -5402,9 +5445,6 @@ def _matches_detected_lineage(cfg, signature, lineage, writers):
     return signature != lineage and _identifies_lineage(cfg, signature, lineage)
 
 
-FIX_SITES_FIRST = "Correct `sites` in the original file before converting it."
-
-
 def resolve_document_schema(
     cfg: dict, from_version: str | None = None, *, _migrator: SchemaMigrator | None = None
 ) -> str:
@@ -5462,17 +5502,15 @@ def resolve_document_schema(
         description = "no label" if label is None else f"label {label!r}"
         outcome = "no release fits" if not matches else f"several releases fit: {', '.join(matches)}"
         reason = f"Cannot resolve configuration with {description}: {outcome}."
-    reason = f"{reason} Candidates: {', '.join(candidates)}. "
-    if has_non_list_sites(cfg):
-        reason += FIX_SITES_FIRST
-    else:
-        reason += (
-            "Select the source with 'suews convert -f <release tag>' or "
-            "'suews schema migrate --from <release tag>'. In the library, pass "
-            "the release tag as from_ver= to upgrade_yaml() or "
-            "convert_soil_observation_files(), or as from_version= to "
-            "SchemaMigrator.migrate()."
-        )
+    reason = (
+        f"{reason} Candidates: {', '.join(candidates)}. "
+        "Select the source with 'suews convert -f <release tag>' or "
+        "'suews schema migrate --from <release tag>'. In the "
+        "library, pass "
+        "the release tag as from_ver= to upgrade_yaml() or "
+        "convert_soil_observation_files(), or as from_version= to "
+        "SchemaMigrator.migrate()."
+    )
     if matches:
         raise YamlUpgradeError(reason)
     try:
@@ -5489,14 +5527,12 @@ class CurrentSchemaDocument:
     ``source_label`` is the label converted from, or None when no
     conversion took place. ``advisories`` are the
     converter's messages that need the user's attention; routine renames are
-    left out. ``has_choices`` distinguishes a legacy boolean choice from
-    an ordinary conversion without parsing the advisory text.
+    left out.
     """
 
     document: object
     source_label: Optional[str] = None
     advisories: list = field(default_factory=list)
-    has_choices: bool = field(default=False, repr=False, compare=False)
 
 
 def _is_routine_message(message: str) -> bool:
@@ -5511,36 +5547,21 @@ def _is_routine_message(message: str) -> bool:
 def to_current_schema(document, *, from_ver: str | None = None) -> CurrentSchemaDocument:
     """Bring a loaded YAML mapping to the current schema, in memory.
 
-    An explicit ``from_ver`` release tag selects the source regardless of the file label.
-    Otherwise an unlabelled document is loaded strictly as current. A reused
+    The one place that decides what an older document means for loading:
+    every mapping route of ``SUEWSConfig`` and ``suews validate`` read labels
+    through it. It runs the same conversion routes as ``suews convert``. An
+    explicit from_ver release tag selects the source regardless of the file label.
+    Otherwise an unlabelled document is loaded strictly as current; an explicit reused
     label requires exactly one frozen release fit. A current label is returned
-    unchanged. An older schema is converted by that schema's route and stamped
-    current. A newer or unknown label with no route raises ``YamlUpgradeError``.
-
-    If conversion could not visit ``sites`` because it was not a list, return
-    a detached copy of the original with ``source_label=None`` and any numeric
-    schema label written as text. Repair the list and retry to migrate both
-    the model and the sites together.
+    unchanged. A document labelled
+    with an older schema is converted by that schema's route and stamped
+    current. A label with no route, newer or unknown, raises
+    ``YamlUpgradeError``: its fields cannot be assumed to mean what today's
+    fields mean.
     """
-    original, result = _convert_with_original(document, from_ver=from_ver)
-    if result.source_label is not None and has_non_list_sites(result.document):
-        if _is_unquoted_number(original.get("schema_version")):
-            original["schema_version"] = result.source_label
-        return CurrentSchemaDocument(original)
-    return result
-
-
-def _convert_with_original(
-    document, *, from_ver: str | None = None
-) -> tuple[object, CurrentSchemaDocument]:
-    """Return the detached input and its conversion from a single read."""
     document = _detached(document)
     _refuse_spelling_clashes(_scan_view(document, from_ver))
-    if from_ver is None and isinstance(document, dict):
-        label = document.get("schema_version")
-        if label is None or label == CURRENT_SCHEMA_VERSION:
-            refuse_boolean_options(document)
-    return document, _to_current_schema_unchecked(document, from_ver=from_ver)
+    return _to_current_schema_unchecked(document, from_ver=from_ver)
 
 
 def _to_current_schema_unchecked(
@@ -5554,21 +5575,27 @@ def _to_current_schema_unchecked(
         # Not a version at all: left for the loader to refuse (it is not
         # converted, and no conversion route is guessed from it).
         return CurrentSchemaDocument(document)
+    raw_label = document.get("schema_version")
     label = _detect_signature(document)
     if from_ver is None and label == CURRENT_SCHEMA_VERSION:
         if _is_unquoted_number(raw_label):
             document = {**document, "schema_version": label}
         return CurrentSchemaDocument(document)
-    source = resolve_document_schema(document, from_ver)
+    # A ``sites`` value that is not a list is not converted: validation
+    # reports it as on any other route (the conversion steps assume a list),
+    # so the label's lineage is read without matching the content.
+    sites = document.get("sites")
+    unconverted = from_ver is None and sites is not None and not isinstance(sites, list)
+    source = _document_schema(document) if unconverted else resolve_document_schema(document, from_ver)
     label = label or source
     legacy_override = from_ver is not None and not _LEGACY_VERSION_FIELDS.isdisjoint(document)
     if not legacy_override:
-        if source == CURRENT_SCHEMA_VERSION:
+        if source == CURRENT_SCHEMA_VERSION and not unconverted:
             return CurrentSchemaDocument(
                 _migrate_resolved_document(_detached(document), source, _scan=False)
             )
         handler = _HANDLERS.get((source, CURRENT_SCHEMA_VERSION))
-        if handler is None:
+        if handler is None and source != CURRENT_SCHEMA_VERSION:
             newer = _schema_sort_key(source) > _schema_sort_key(CURRENT_SCHEMA_VERSION)
             reason = (
                 "it was written by a newer SUEWS; upgrade SUEWS to read it"
@@ -5579,10 +5606,15 @@ def _to_current_schema_unchecked(
                 f"schema_version {label!r} is not one this SUEWS can read ({reason}). "
                 f"The current schema is {CURRENT_SCHEMA_VERSION}."
             )
-        if _uses_named_options(source):
-            refuse_boolean_options(document)
-    choices = []
-    with capture_upgrade_log(choices=choices) as messages:
+        # A list whose items are not mappings cannot be converted either.
+        if sites is not None and not isinstance(sites, list):
+            _check_migration_shape(document)
+            if raw_label is not None and not isinstance(raw_label, str):
+                document = {**document, "schema_version": label}
+            return CurrentSchemaDocument(document)
+        if isinstance(sites, list) and not all(isinstance(s, dict) for s in sites):
+            _check_migration_shape(document)
+    with capture_upgrade_log() as messages:
         if legacy_override:
             # Even identity overrides must strip metadata and reload strictly.
             converted = _migrate_resolved_document(_detached(document), source, _scan=False)
@@ -5597,7 +5629,6 @@ def _to_current_schema_unchecked(
         converted,
         source_label=label,
         advisories=[m.strip() for m in messages if not _is_routine_message(m)],
-        has_choices=bool(choices),
     )
 
 
@@ -5742,11 +5773,6 @@ def _migrate_resolved_document(
         document.pop(key, None)
     if _scan:
         _refuse_spelling_clashes(_scan_view(document, from_schema))
-    if _uses_named_options(from_schema):
-        try:
-            refuse_boolean_options(document)
-        except BooleanOptionError as exc:
-            raise YamlUpgradeError(str(exc)) from exc
     if steps is None:
         edge = from_schema, to_schema
         if _migrator is not None and edge in _migrator.migration_handlers:
@@ -5807,7 +5833,7 @@ def _run_migration(document, steps, *, migration_context=None, log=None):
     # Legacy handlers iterate sites. Preserve malformed non-list values for
     # public list_type diagnostics without exposing them to those handlers.
     invalid_sites = None
-    if has_non_list_sites(document):
+    if "sites" in document and not isinstance(document["sites"], list):
         invalid_sites = document["sites"]
         document = {**document, "sites": []}
     if callable(migration_context):

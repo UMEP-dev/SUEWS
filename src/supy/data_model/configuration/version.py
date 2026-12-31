@@ -23,7 +23,7 @@ import warnings
 # between releases bumps the dev counter instead of consuming a new
 # CalVer label. The 2026.5 cycle (dev1..dev14) was collapsed to the
 # plain `2026.5` label in the 2026.6.5 release PR.
-CURRENT_SCHEMA_VERSION = "2026.6.dev35"
+CURRENT_SCHEMA_VERSION = "2026.6.dev40"
 
 # Schema version history and descriptions.
 #
@@ -472,10 +472,72 @@ SCHEMA_VERSIONS: dict[str, str] = {
         "2026.6.dev33 -> 2026.6.dev34 migration changes no value."
     ),
     "2026.6.dev35": (
-        "Loading and conversion refuse booleans that select a physics method "
-        "in files from schema 2026.6.dev33 onwards (#3094). No fields change. "
-        "The 2026.6.dev34 -> 2026.6.dev35 migration leaves the choice of "
-        "method to the author. Boolean switches remain valid."
+        "The values that describe a land cover have no default: sfr of all "
+        "seven surfaces, emis, alb of paved, bldgs, bsoil and water, and "
+        "state_limit of water. Before, a file that left them out ran with "
+        "1/7, 0.95, 0.1 and 10 mm. The sfr is needed in every run, the others "
+        "where the run uses them; without one, validation, loading and a run "
+        "stop and name it. No field changes. The 2026.6.dev34 -> 2026.6.dev35 "
+        "migration changes no value and fills in none."
+    ),
+    "2026.6.dev36": (
+        "The values that describe the vegetation have no default: alb_min, "
+        "alb_max, max_conductance, lai.lai_min, lai.gdd_base and lai.sdd_base of "
+        "evetr, dectr and grass, and the porosity and storage capacity limits of "
+        "dectr. Before, a file that left them out ran with 0.2, 0.3, 0.5 mm s-1, "
+        "0.1, 0, 0, 0.2 to 0.6 and 10 to 100 mm. They are needed where the "
+        "surface has an area, the two degree-day thresholds only with modelled "
+        "leaf area; without one, validation, loading and a run stop and name it. "
+        "No field changes. The 2026.6.dev35 -> 2026.6.dev36 migration changes no "
+        "value and fills in none."
+    ),
+    "2026.6.dev37": (
+        "The values that describe the buildings, the heat of people and the layers "
+        "of a site have no default. For STEBBS: 45 of building_archetype (geometry, "
+        "materials, radiative properties, heating power and setpoints) and 25 of "
+        "stebbs (ventilation, lighting, cooling, shading, efficiencies and hot "
+        "water). In anthropogenic_emissions: 13 of heat (base temperatures, the "
+        "coefficients of the heat methods, population densities, the share of "
+        "buildings and two hourly profiles) and 4 of co2 (traffic rate, its emission "
+        "factor and the profiles of traffic and human activity). For SPARTACUS: "
+        "height, building_frac, building_scale, veg_frac, veg_scale and the lists of "
+        "roofs and walls in vertical_layers, alb and emis of each roof and wall, and "
+        "veg_contact_fraction_const and veg_fsd_const in spartacus. Before, a file "
+        "that left one out ran with a fixed number, such as a building height of "
+        "10 m. Each is needed where the chosen scheme uses it; without one, "
+        "validation and a run stop and name it. As before, the footprint and the "
+        "external wall area are also needed without STEBBS where EHC storage heat, "
+        "without SPARTACUS, takes the walls and the roof from envelope. No field "
+        "changes. The 2026.6.dev36 -> 2026.6.dev37 migration changes no value and "
+        "fills in none."
+    ),
+    "2026.6.dev38": (
+        "Removes 24 fields that the model does not use (#3556): the snow values "
+        "of the walls in initial_states.walls (snowfrac, snowpack, icefrac, "
+        "snowwater and snowdens; the roofs keep theirs), ohm_threshold_wet_dry of "
+        "paved, bldgs and water, ohm_threshold_summer_winter and "
+        "ohm_threshold_wet_dry of snow, snowpack_limit, irrigation_fraction and "
+        "storage_drain_params.drain_eq of water, storage_drain_params.store_min of "
+        "all seven surfaces, lai.lai_type of evetr, dectr and grass, and "
+        "model.control.diag_qs. Fields of the same name stay on the surfaces that "
+        "use them. The 2026.6.dev37 -> 2026.6.dev38 migration drops the fields and "
+        "names each one; results do not change."
+    ),
+    "2026.6.dev39": (
+        "Removes 17 more values that the model does not use: summer_dry, "
+        "summer_wet and winter_dry (a1, a2 and a3 each) of snow.ohm_coef, which "
+        "keeps winter_wet; storage_drain_params.drain_coef_1 and drain_coef_2 of "
+        "water; and lai.gdd_full and lai.sdd_full of evetr, dectr and grass. "
+        "Fields of the same name stay on the surfaces that use them. The "
+        "2026.6.dev38 -> 2026.6.dev39 migration drops the fields and names each "
+        "one; results do not change."
+    ),
+    "2026.6.dev40": (
+        "Removes the five snow values of initial_states.roofs (snowfrac, snowpack, "
+        "icefrac, snowwater and snowdens), which were emptied on load. The snow on "
+        "buildings at the start is that of initial_states.bldgs. The "
+        "2026.6.dev39 -> 2026.6.dev40 migration drops the fields and names each "
+        "one; results do not change."
     ),
 }
 

@@ -1,0 +1,237 @@
+# Rules on the soil below the surfaces and on the water in it.
+- name: soil_store_has_depth
+  condition: land_cover.surface.soil_depth > 0
+  when: >-
+    land_cover.surface.sfr > 0 and land_cover.surface.soil_store_capacity > 0 and
+    land_cover.surface.soil_depth >= 0
+  message: >-
+    {name} is {value} mm, although the soil there can hold
+    {land_cover.surface.soil_store_capacity} mm of water. Give a depth above 0, or set
+    soil_store_capacity to 0 if there is no soil.
+  gives: cannot run
+  source: >-
+    No paper. Water needs soil to be held in. The model divides by the depth where water
+    moves between the soils of the surfaces (suews_phys_waterdist.f95)
+  passes:
+  - land_cover.paved.soil_depth: 1
+  fails:
+  - land_cover.paved.soil_depth: 0
+  skips:
+  - land_cover.paved.soil_depth: 0
+    land_cover.paved.soil_store_capacity: 0
+    initial_states.paved.soilstore: 0
+  - land_cover.bsoil.soil_depth: 0
+  - land_cover.water.soil_depth: 0
+
+- name: soil_store_capacity_not_negative
+  condition: land_cover.surface.soil_capacity_given >= 0
+  message: >-
+    land_cover.surface.soil_store_capacity is {land_cover.surface.soil_capacity_given}
+    mm. It is the most water that the soil can hold, so it cannot be below 0. Set it to
+    0 if there is no soil.
+  gives: cannot run
+  source: No paper. It follows from what the value is
+  passes:
+  - land_cover.grass.soil_store_capacity: 0
+    initial_states.grass.soilstore: 0
+  fails:
+  - land_cover.grass.soil_store_capacity: -1
+
+- name: soil_water_within_small_store
+  condition: land_cover.surface.new_soil_water <= land_cover.surface.soil_capacity_given
+  when: >-
+    land_cover.surface.soil_capacity_given >= 0 and
+    land_cover.surface.soil_capacity_given < 10
+  message: >-
+    initial_states.surface.soilstore: the soil starts with
+    {land_cover.surface.new_soil_water} mm of water, but it can hold only
+    {land_cover.surface.soil_capacity_given} mm. Start with no more than that, or
+    correct soil_store_capacity. A soilstore that is left out counts as 150 mm.
+  gives: cannot run
+  source: >-
+    No paper. A store cannot hold more than its capacity. As in the present check, this
+    is for capacities below 10 mm; a larger one has a rule of its own
+  passes:
+  - land_cover.paved.soil_store_capacity: 5
+    initial_states.paved.soilstore: 5
+  fails:
+  - land_cover.paved.soil_store_capacity: 5
+    initial_states.paved.soilstore: 6
+  - land_cover.grass.soil_store_capacity: 0
+    initial_states.grass.soilstore: 1
+  skips:
+  - land_cover.bsoil.soil_store_capacity: 5
+    initial_states.bsoil.soilstore: 6
+
+- name: soil_water_that_stays_within_store
+  condition: land_cover.surface.soil_water_that_stays <= land_cover.surface.soil_store_capacity
+  when: land_cover.surface.soil_store_capacity >= 0
+  message: >-
+    initial_states.surface.soilstore: the soil starts with
+    {land_cover.surface.soil_water_that_stays} mm of water, but it can hold only
+    {land_cover.surface.soil_store_capacity} mm. The model does not move the excess to
+    runoff here, so the run can stop, or a surface can lose its soil water. Start with
+    no more than the soil can hold, or correct soil_store_capacity.
+  gives: cannot run
+  source: >-
+    No paper. Paved surfaces and buildings keep the excess, and so do the others where
+    snow covers all of them at the start (cal_water_storage in
+    suews_phys_waterdist.f95, gh#3356). A new run with a
+    capacity below 10 mm has a rule of its own
+  passes:
+  - initial_states.paved.soilstore: 150
+  - initial_states.grass.soilstore: 160
+  - initial_states.grass.soilstore: 160
+    initial_states.grass.snowfrac: 0.9
+    snow: enabled
+  fails:
+  - initial_states.paved.soilstore: 160
+  - initial_states.bldgs.soilstore: 160
+    snow: enabled
+  - initial_states.grass.soilstore: 160
+    initial_states.grass.snowfrac: 1
+    snow: enabled
+
+- name: soil_does_not_start_dry
+  condition: land_cover.surface.new_soil_water >= 10
+  when: >-
+    land_cover.surface.soil_capacity_given > 0 and
+    land_cover.surface.new_soil_water >= 0 and
+    land_cover.surface.new_soil_water <= land_cover.surface.soil_capacity_given
+  message: >-
+    initial_states.surface.soilstore: the soil starts with
+    {land_cover.surface.new_soil_water} mm of water, and it can hold
+    {land_cover.surface.soil_capacity_given} mm. If a dry start is what you want,
+    nothing needs to change. Otherwise raise soilstore.
+  gives: doubt
+  source: No paper. The 10 mm are those of the present check (gh#2697)
+  passes:
+  - initial_states.dectr.soilstore: 10
+  fails:
+  - initial_states.dectr.soilstore: 9
+
+- name: measured_soil_layer_starts_at_top
+  condition: soil_observation.layer_top <= 0.000001
+  message: >-
+    The measured soil layer starts {soil_observation.layer_top} m below the surface, but
+    the model needs the moisture of the whole soil from the surface down. Set
+    soil_observation.layer_top to 0 if that is what was measured, or use soil_moisture:
+    modelled.
+  gives: cannot run
+  source: No paper. The model takes the measured value for the whole soil store
+  passes:
+  - soil_moisture: observed
+    land_cover.surface.soil_field_capacity: 0.45
+    soil_observation.layer_depth: 0.35
+    soil_observation.layer_top: 0
+  fails:
+  - soil_moisture: observed
+    land_cover.surface.soil_field_capacity: 0.45
+    soil_observation.layer_depth: 0.35
+    soil_observation.layer_top: 0.1
+
+- name: measured_soil_is_there
+  condition: >-
+    land_cover.paved.sfr + land_cover.bldgs.sfr + land_cover.evetr.sfr +
+    land_cover.dectr.sfr + land_cover.grass.sfr + land_cover.bsoil.sfr > 0
+  when: soil_moisture is observed
+  message: >-
+    Soil moisture is measured, but this site is all water and has no soil. Correct the
+    land cover fractions, or use soil_moisture: modelled.
+  gives: cannot run
+  source: >-
+    No paper. The model spreads the measured moisture over the surfaces with soil by
+    their fractions
+  passes:
+  - soil_moisture: observed
+    land_cover.surface.soil_field_capacity: 0.45
+    soil_observation.layer_depth: 0.35
+  fails:
+  - soil_moisture: observed
+    soil_observation.layer_depth: 0.35
+    land_cover.surface.sfr: 0
+    land_cover.water.sfr: 1
+
+- name: measured_soil_has_depth
+  condition: land_cover.surface.soil_depth > 0
+  when: soil_moisture is observed and land_cover.surface.sfr > 0
+  message: >-
+    {name} is {value} mm, but with measured soil moisture every surface but water needs
+    soil. Give a depth above 0, or use soil_moisture: modelled.
+  gives: cannot run
+  source: >-
+    No paper. The model turns the measured moisture into water in the soil with the
+    depth of the soil
+  passes:
+  - soil_moisture: observed
+    land_cover.surface.soil_field_capacity: 0.45
+    soil_observation.layer_depth: 0.35
+    land_cover.grass.soil_depth: 350
+  fails:
+  - soil_moisture: observed
+    land_cover.surface.soil_field_capacity: 0.45
+    soil_observation.layer_depth: 0.35
+    land_cover.grass.soil_depth: 0
+
+- name: measured_soil_has_store
+  condition: land_cover.surface.soil_store_capacity > 0
+  when: soil_moisture is observed and land_cover.surface.sfr > 0
+  message: >-
+    {name} is {value} mm, but with measured soil moisture the soil of every surface but
+    water has to hold some water. Give a capacity above 0, or use soil_moisture:
+    modelled.
+  gives: cannot run
+  source: No paper. The model takes the measured moisture for the whole soil store
+  passes:
+  - soil_moisture: observed
+    land_cover.surface.soil_field_capacity: 0.45
+    soil_observation.layer_depth: 0.35
+    land_cover.grass.soil_store_capacity: 150
+  fails:
+  - soil_moisture: observed
+    land_cover.surface.soil_field_capacity: 0.45
+    soil_observation.layer_depth: 0.35
+    land_cover.grass.soil_store_capacity: 0
+    initial_states.grass.soilstore: 0
+
+- name: measured_soil_layer_as_deep_as_soil
+  condition: soil_observation.layer_depth == land_cover.surface.measured_soil_depth
+  message: >-
+    The measured soil layer is {soil_observation.layer_depth} m deep, but
+    land_cover.surface.soil_depth is {land_cover.surface.measured_soil_depth} m. The
+    model takes the measured moisture for the whole soil. Correct
+    soil_observation.layer_depth (in m) or the soil_depth (in mm), or use soil_moisture:
+    modelled.
+  gives: cannot run
+  source: No paper. The model takes the measured value for the whole soil store
+  passes:
+  - soil_moisture: observed
+    land_cover.surface.soil_field_capacity: 0.45
+    soil_observation.layer_depth: 0.35
+    land_cover.bsoil.soil_depth: 500
+  fails:
+  - soil_moisture: observed
+    land_cover.surface.soil_field_capacity: 0.45
+    soil_observation.layer_depth: 0.35
+    land_cover.grass.soil_depth: 500
+
+- name: measured_soil_holds_its_store
+  condition: land_cover.surface.water_at_field_capacity >= land_cover.surface.soil_store_capacity
+  message: >-
+    land_cover.surface.soil_field_capacity: at field capacity the soil holds
+    {land_cover.surface.water_at_field_capacity} mm of water (soil_field_capacity times
+    soil_depth), less than its soil_store_capacity of
+    {land_cover.surface.soil_store_capacity} mm. Correct one of the three.
+  gives: cannot run
+  source: >-
+    No paper. The model lets a soil at field capacity count as a full store, so the
+    store cannot be larger than the water that the soil then holds
+  passes:
+  - soil_moisture: observed
+    land_cover.surface.soil_field_capacity: 0.45
+    soil_observation.layer_depth: 0.35
+  fails:
+  - soil_moisture: observed
+    land_cover.surface.soil_field_capacity: 0.45
+    soil_observation.layer_depth: 0.35
+    land_cover.grass.soil_field_capacity: 0.4

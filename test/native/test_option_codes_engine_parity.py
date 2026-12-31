@@ -119,23 +119,6 @@ def test_engine_refuses_a_family_tag_that_names_no_option(sample, field, family,
 
 
 @pytest.mark.parametrize(
-    ("field", "value"),
-    [
-        ("roughness_length_heat", True),
-        ("emissions", {"heat": {"value": True}}),
-        ("control_ehc_stability", True),
-    ],
-)
-def test_engine_refuses_a_boolean_with_the_loader_choices(sample, field, value):
-    document = _with_option(sample["document"], field, value)
-    with pytest.raises(ValueError, match="boolean") as loader:
-        SUEWSConfig.from_dict(document)
-    with pytest.raises(RuntimeError) as engine:
-        _run_engine(sample, document)
-    assert str(loader.value) in str(engine.value)
-
-
-@pytest.mark.parametrize(
     ("field", "state"),
     [("snow_use", False), ("snow_use", True), ("control_ehc_stability", False)],
 )

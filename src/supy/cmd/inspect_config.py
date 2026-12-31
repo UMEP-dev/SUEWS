@@ -381,7 +381,7 @@ def inspect_config_cmd(config_path: str, output_format: str) -> None:
     path_config = Path(config_path)
 
     try:
-        from ..data_model.core.config import SUEWSConfig, _capture_choice_notices
+        from ..data_model.core.config import SUEWSConfig
     except ImportError as exc:  # pragma: no cover - dev-env edge case
         message = "Failed to import SUEWSConfig: %s" % exc
         if json_mode:
@@ -395,19 +395,15 @@ def inspect_config_cmd(config_path: str, output_format: str) -> None:
             click.secho(message, fg="red", err=True)
         sys.exit(EXIT_USER_ERROR)
 
-    notices: list[str] = []
+    log_silencer = silent_supy_logger() if json_mode else _nullcontext()
     try:
-        with (
-            silent_supy_logger() if json_mode else _nullcontext(),
-            _capture_choice_notices(notices) if json_mode else _nullcontext(),
-        ):
+        with log_silencer:
             config = SUEWSConfig.from_yaml(str(path_config))
     except Exception as exc:  # noqa: BLE001 - surface validator output verbatim
         message = "Failed to load config: %s: %s" % (type(exc).__name__, exc)
         if json_mode:
             Envelope.error(
                 errors=[message],
-                warnings=notices,
                 command=command,
                 data={"config_path": str(path_config)},
                 started_at=started_at,
@@ -449,11 +445,10 @@ def inspect_config_cmd(config_path: str, output_format: str) -> None:
     }
 
     if json_mode:
-        # Only the inspection warnings are mirrored in data["warnings"].
         Envelope.success(
             data=data,
             command=command,
-            warnings=[*notices, *list_warnings],
+            warnings=list_warnings or None,
             started_at=started_at,
         ).emit()
     else:

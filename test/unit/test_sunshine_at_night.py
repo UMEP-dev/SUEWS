@@ -431,15 +431,13 @@ def test_one_hour_is_enough():
     assert "The first of them ends at 2012-03-26 00:00:00" in doubt.message
 
 
-def test_the_sample_has_one_such_hour():
-    """Its sunshine at midnight is a fault of the data, which has to be told."""
+def test_the_sample_has_no_such_hour():
     site = sample_with({})["sites"][0]
     facts = sample_facts()
+    assert facts["forcing.sunshine.hours"]
     doubts: list[Any] = []
     decide_on_forcing([], {"sites": [site]}, facts, doubts_out=doubts)
-    (doubt,) = doubts
-    assert f"1 of {facts['forcing.sunshine.hours']} hours" in doubt.message
-    assert "ends at 2012-03-26 00:00:00" in doubt.message
+    assert not doubts
 
 
 def test_what_stops_the_run_has_no_doubt_among_it():
@@ -507,7 +505,7 @@ def packaged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., P
     folder = Path(str(files("supy") / "sample_data"))
     lines = (folder / OF_THE_SAMPLE).read_text(encoding="utf-8").splitlines()
 
-    def write(midnight: str = "63.52", timezone: int = 0, file: Any = NAME) -> Path:
+    def write(midnight: str = "0", timezone: int = 0, file: Any = NAME) -> Path:
         (at,) = (n for n, line in enumerate(lines) if line.startswith("2012 86  0  0 "))
         row = lines[at].split()
         row[lines[0].split().index("kdown")] = midnight
@@ -527,12 +525,12 @@ def packaged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., P
 @pytest.mark.parametrize(
     ("change", "said"),
     [
-        ({"midnight": "0.00"}, []),
+        ({}, []),
         ({"timezone": 8}, ["lat, lng"]),
         ({"file": None}, []),
-        ({}, [" 1 of "]),
+        ({"midnight": "63.52"}, [" 1 of "]),
     ],
-    ids=["must pass", "must fail", "does not apply", "the sample as it is"],
+    ids=["must pass", "must fail", "does not apply", "sunshine at midnight"],
 )
 def test_the_configurations_of_the_issue(packaged, change, said):
     found = _warnings(packaged(**change))

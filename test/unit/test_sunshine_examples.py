@@ -33,18 +33,21 @@ RULE = "sunshine_while_the_sun_is_up"
 
 @pytest.fixture(scope="module")
 def packaged() -> pd.DataFrame:
-    """Return the packaged forcing file by the time in each row. Do not change it."""
+    """Return the packaged forcing file by the time in each row. Do not change it.
+
+    It has sunshine at one midnight, as it had when the reader saw it. The other rows
+    of 25 and 26 March 2012 are newer than the examples (gh#3618).
+    """
     path = files("supy") / "sample_data" / "Kc_2012_data_60.txt"
     df = pd.read_csv(str(path), sep=r"\s+")
     day = pd.to_datetime(df["iy"] * 1000 + df["id"], format="%Y%j")
     df.index = day + pd.to_timedelta(df["it"] * 60 + df["imin"], unit="min")
-    return df.drop(columns=TIME)
+    return _with(df.drop(columns=TIME), {"2012-03-26 00:00": 63.52})
 
 
 @pytest.fixture
 def file_0(packaged: pd.DataFrame) -> pd.DataFrame:
     """Return the packaged file without its sunshine at midnight."""
-    assert packaged.loc["2012-03-26 00:00", "kdown"] == pytest.approx(63.52)
     return _with(packaged, {"2012-03-26 00:00": 0})
 
 

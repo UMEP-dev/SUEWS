@@ -566,6 +566,25 @@ def test_a_link_is_read_as_what_it_leads_to(written, tmp_path, monkeypatch):
     assert f"first line: {LINE}." in new
 
 
+def test_a_file_that_cannot_be_read_again_is_told_by_times(written, monkeypatch):
+    """The fault is found already, only its line is not."""
+    path = written("Tair", "99")
+
+    read = loading._read_forcing_table
+    tables = []
+
+    def _read_once(file: Path, *args: Any) -> pd.DataFrame:
+        if tables:
+            raise OSError("interrupted")
+        tables.append(read(file, *args))
+        return tables[0]
+
+    monkeypatch.setattr(loading, "_read_forcing_table", _read_once)
+    (said,) = _forcing_errors(path)
+    assert "`tair` should be between" in said
+    assert "time(s): 2012-" in said
+
+
 def test_each_file_of_a_list_is_told_by_its_name(written, tmp_path, monkeypatch):
     path = written("Tair", "99", files=[NAME, "other.txt"])
     (tmp_path / "other.txt").write_bytes((tmp_path / NAME).read_bytes())

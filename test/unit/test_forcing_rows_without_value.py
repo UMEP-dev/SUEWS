@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from decimal import Decimal
 from importlib.resources import files
 import logging
 from pathlib import Path
@@ -60,7 +61,7 @@ def _with(frame: pd.DataFrame, column: str, values: Any, dtype: str) -> pd.DataF
 
 
 @pytest.mark.parametrize("dtype", ["Float64", "Int64"])
-@pytest.mark.parametrize("mark", [pd.NA, -999, -950])
+@pytest.mark.parametrize("mark", [pd.NA, -999, -950, -900])
 @pytest.mark.parametrize("column", WITH_LIMITS)
 def test_a_nullable_column_is_judged_like_plain_numbers(
     day: pd.DataFrame, column: str, mark: Any, dtype: str
@@ -73,6 +74,8 @@ def test_a_nullable_column_is_judged_like_plain_numbers(
     assert check_forcing(_with(day, column, mark, dtype)) == plain
     if column in DRIVERS:
         assert len(plain) == 1
+        assert "[14]" in plain[0]
+    if column.lower().startswith("wuh") and mark is pd.NA:
         assert "[14]" in plain[0]
 
 
@@ -125,6 +128,43 @@ def test_a_complex_number_is_no_forcing(year: pd.DataFrame, name: str) -> None:
     frame = year.iloc[:3].assign(**{name: [1, value, 2]})
     with pytest.raises(TypeError, match=f"'{name}' is of type 'complex128'"):
         check_forcing(frame)
+
+
+@pytest.mark.parametrize("name", ["U", "Wuh"])
+def test_a_decimal_number_is_no_forcing(year: pd.DataFrame, name: str) -> None:
+    """As a float it would be 60 m/s of wind, or the mark -999."""
+    arrow = pytest.importorskip("pyarrow")
+    value = {"U": "60.000000000000001", "Wuh": "-999.000000000000001"}[name]
+    kind = pd.ArrowDtype(arrow.decimal128(24, 18))
+    numbers = [Decimal(1), Decimal(value), Decimal(2)]
+    frame = year.iloc[:3].copy()
+    frame[name] = pd.Series(numbers, index=frame.index, dtype=kind)
+    with pytest.raises(TypeError, match=f"'{name}' is of type 'decimal128"):
+        check_forcing(frame)
+
+
+def test_flags_are_numbers(year: pd.DataFrame) -> None:
+    """Snow that is there or not, in each type for it."""
+    for dtype in ("bool", "boolean", "bool[pyarrow]"):
+        if "pyarrow" in dtype:
+            pytest.importorskip("pyarrow")
+        frame = year.iloc[:3].copy()
+        frame["snow"] = pd.Series([True, False, True], frame.index, dtype=dtype)
+        assert check_forcing(frame) is None
+        pd.testing.assert_frame_equal(check_forcing(frame, fix=True), frame)
+
+
+def test_a_sparse_column_is_judged_like_a_dense_one(year: pd.DataFrame) -> None:
+    """It keeps its type and its precision, and is made dense to be repaired."""
+    frame = year.iloc[:3].assign(U=np.array([0.01, 1, 2], dtype="float32"))
+    sparse = frame.astype({"U": pd.SparseDtype("float32", np.nan)})
+    assert check_forcing(sparse) is None
+    pd.testing.assert_frame_equal(check_forcing(sparse, fix=True), sparse)
+    for wrong in (frame.assign(U=[0.0, 1, 2]), frame.assign(U=[-999.0, 99, 2])):
+        sparse = wrong.astype({"U": pd.SparseDtype(float, np.nan)})
+        assert check_forcing(sparse) == check_forcing(wrong)
+        fixed = check_forcing(sparse, fix=True)
+        assert fixed["U"].tolist() == check_forcing(wrong, fix=True)["U"].tolist()
 
 
 @pytest.mark.parametrize("name", ["Wuh", "wuh_grass"])
@@ -274,6 +314,7 @@ def said(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         ("lai", [-999.0, 1.0, 2.0], [-999.0, 1.0, 2.0], True),
         ("Tair", [-999.0, 15.0, 15.0], [-999.0, 15.0, 15.0], False),
         ("Tair", [-950.0, 99.0, -99.0], [-950.0, 90.0, -60.0], False),
+        ("rain", [-900.0, -1.0, 1.0], [-900.0, 0.0, 1.0], False),
     ],
 )
 def test_the_repair_leaves_a_missing_row_missing(
@@ -297,6 +338,19 @@ def test_the_repair_leaves_a_missing_row_missing(
     assert column.lower() in left[0].lower()
     assert any("are left" in text and left[0] in text for text in said)
     assert not any("have been fixed" in text for text in said)
+
+
+def test_the_log_of_the_repair_lists_all_that_is_left(
+    year: pd.DataFrame, said: list[str]
+) -> None:
+    """Two columns without a value are two issues."""
+    frame = year.iloc[:3].assign(rain=[-999.0, 0, 0], Tair=[15.0, np.nan, 15.0])
+    left = check_forcing(check_forcing(frame, fix=True))
+    said.clear()
+    check_forcing(frame, fix=True)
+    (text,) = [text for text in said if "are left" in text]
+    assert len(left) == 2
+    assert all(issue in text for issue in left)
 
 
 @pytest.mark.parametrize(

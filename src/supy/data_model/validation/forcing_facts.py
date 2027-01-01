@@ -158,17 +158,17 @@ def lines_of_rows(
     """
     from ..._load import _read_forcing_table  # ruff: ignore[import-outside-top-level]
 
-    if table is None:
-        # The name of a link can say something else about the file than its own does.
-        table = _read_forcing_table(path.resolve())
-    times = FORCING_REGISTRY.baseline_datetime_columns
-    is_time = [name in times for name in _names(table)]
-    rows = np.flatnonzero(~table.loc[:, is_time].duplicated())
     try:
+        if table is None:
+            # The name of a link can say something else about the file than its own does.
+            table = _read_forcing_table(path.resolve())
         # Not as text: a comment can be in another encoding than that of the numbers.
         lines = path.read_bytes().removeprefix(codecs.BOM_UTF8).splitlines()
     except OSError:
         return None
+    times = FORCING_REGISTRY.baseline_datetime_columns
+    is_time = [name in times for name in _names(table)]
+    rows = np.flatnonzero(~table.loc[:, is_time].duplicated())
     held = [n for n, line in enumerate(lines, 1) if line.partition(b"!")[0].strip()]
     # The first is the header.
     if len(held) != len(table) + 1 or len(rows) != kept:

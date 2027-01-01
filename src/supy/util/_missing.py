@@ -14,6 +14,13 @@ SUEWS_MISSING = -999.0
 SUEWS_MISSING_THRESHOLD = -900.0
 
 
+def as_dense(column: pd.Series) -> pd.Series:
+    """Return a sparse column with all its rows, any other as it is."""
+    if isinstance(column.dtype, pd.SparseDtype):
+        return column.sparse.to_dense()
+    return column
+
+
 def as_floats(column: pd.Series) -> pd.Series:
     """Return the numbers of a column as plain floats, NaN where there is none.
 
@@ -27,17 +34,18 @@ def as_floats(column: pd.Series) -> pd.Series:
     Raises
     ------
     TypeError
-        If the column holds text or anything else that is not stored as real numbers.
+        If the column is not stored as whole numbers, floats or booleans: text, complex
+        or decimal numbers, or a column of type ``object``, whatever it holds.
     """
-    is_number = pd.api.types.is_numeric_dtype(column.dtype)
-    if not is_number or pd.api.types.is_complex_dtype(column.dtype):
+    dense = as_dense(column)
+    held = getattr(dense.dtype, "numpy_dtype", dense.dtype)
+    if not isinstance(held, np.dtype) or held.kind not in "biuf":
         raise TypeError(
-            f"forcing column '{column.name}' is of type '{column.dtype}', which holds "
-            "text, mixed or complex values. Give it real numbers only"
+            f"forcing column '{column.name}' is of type '{column.dtype}'. Store it as "
+            "whole numbers or floats, for example with pandas.to_numeric"
         )
-    held = getattr(column.dtype, "numpy_dtype", column.dtype)
-    is_float = isinstance(held, np.dtype) and held.kind == "f"
-    numbers = column.to_numpy(dtype=held if is_float else float, na_value=np.nan)
+    kind = held if held.kind == "f" else float
+    numbers = dense.to_numpy(dtype=kind, na_value=np.nan)
     return pd.Series(numbers, index=column.index, name=column.name)
 
 

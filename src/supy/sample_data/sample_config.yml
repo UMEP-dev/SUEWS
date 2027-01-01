@@ -8,8 +8,9 @@ model:
     end_time: "2012-12-31"
     # The rows from 25 March 2012 01:00 to 26 March 2012 23:00 in the forcing file of the
     # year are not observations. They are hourly means of the forcing of UK-KingsCollege
-    # in the Urban-PLUMBER collection, v1 (Lipson et al., 2022, CC BY 4.0), which is
-    # bias-corrected ERA5 there: https://doi.org/10.5281/zenodo.7104984
+    # in the Urban-PLUMBER collection, v1 (Lipson et al., 2022, CC BY 4.0), which comes
+    # from ERA5 there, corrected with the observations of the site except for shortwave
+    # radiation: https://doi.org/10.5281/zenodo.7104984
     forcing:
       file:
         value: Kc_2012_data_60.txt

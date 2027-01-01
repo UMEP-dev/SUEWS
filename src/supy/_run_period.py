@@ -79,7 +79,8 @@ class RunPeriod:
         return f"{left} to {right}"
 
 
-def _coerce_bound(value: Any, index: pd.DatetimeIndex, name: str) -> pd.Timestamp:
+def read_bound(value: Any, name: str) -> pd.Timestamp:
+    """Read a run-period bound, called *name* in the error, as an instant."""
     try:
         ts = pd.Timestamp(value)
     except (TypeError, ValueError) as exc:
@@ -88,6 +89,11 @@ def _coerce_bound(value: Any, index: pd.DatetimeIndex, name: str) -> pd.Timestam
         ) from exc
     if pd.isna(ts):
         raise ValueError(f"{name} must not be NaT")
+    return ts
+
+
+def _coerce_bound(value: Any, index: pd.DatetimeIndex, name: str) -> pd.Timestamp:
+    ts = read_bound(value, name)
     if index.tz is not None and ts.tzinfo is None:
         ts = ts.tz_localize(index.tz)
     return ts
@@ -103,14 +109,7 @@ def canonicalise_resolved_bound(value: Any, name: str) -> str:
     instant on the forcing clock.
     """
     date_only = is_date_only(value)
-    try:
-        ts = pd.Timestamp(value)
-    except (TypeError, ValueError) as exc:
-        raise ValueError(
-            f"{name} must be a date, datetime or parseable string; got {value!r}"
-        ) from exc
-    if pd.isna(ts):
-        raise ValueError(f"{name} must not be NaT")
+    ts = read_bound(value, name)
     if ts.tzinfo is not None:
         raise ValueError(
             f"{name} must be timezone-naive on the forcing clock; got {value!r}"

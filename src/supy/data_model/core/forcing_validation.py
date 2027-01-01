@@ -138,7 +138,7 @@ def _columns_by_lower(forcing: Any) -> dict[str, Any]:
     return {str(col).lower(): col for col in forcing}
 
 
-def _valid_rows(series: Any) -> Any:
+def valid_rows(series: Any) -> Any:
     """Return an array that is True for each row with a finite observation."""
     import numpy as np
     import pandas as pd
@@ -151,7 +151,7 @@ def _valid_rows(series: Any) -> Any:
 
 def _series_has_valid_data(series: Any) -> bool:
     """Return True only when every row is non-missing/non-sentinel."""
-    return bool(_valid_rows(series).all())
+    return bool(valid_rows(series).all())
 
 
 def _column_has_valid_data(forcing: Any, col: str) -> bool:
@@ -167,6 +167,14 @@ def _column_has_valid_data(forcing: Any, col: str) -> bool:
     return _series_has_valid_data(forcing[source_col])
 
 
+#: Why a run can lack observed ``sm`` at its ends though the file has no gap.
+SM_ONLY_BETWEEN = (
+    "Observed sm is interpolated to the model time step only between valid observations "
+    "and is never extrapolated, so model steps before the first or after the last valid "
+    "observation have no value"
+)
+
+
 def _missing_rows_summary(forcing: Any, col: str) -> str:
     """Describe which rows of ``col`` are missing, for the mismatch message."""
     import numpy as np
@@ -176,7 +184,7 @@ def _missing_rows_summary(forcing: Any, col: str) -> str:
     source_col = _columns_by_lower(forcing).get(col)
     if source_col is None:
         return ""
-    valid = _valid_rows(forcing[source_col])
+    valid = valid_rows(forcing[source_col])
     missing_index = forcing.index[~valid]
     if len(missing_index) == 0:
         return ""
@@ -191,9 +199,7 @@ def _missing_rows_summary(forcing: Any, col: str) -> str:
         last_valid = forcing.index[np.flatnonzero(valid)[-1]]
         if not valid[0] or not valid[-1]:
             detail += (
-                ". Observed sm is interpolated to the model time step only between "
-                "valid observations and is never extrapolated, so model steps before "
-                "the first or after the last valid observation have no value. Start "
+                f". {SM_ONLY_BETWEEN}. Start "
                 f"the run at or after {first_valid} and end it at or before "
                 f"{last_valid}, or extend the forcing to cover the run period"
             )
@@ -270,6 +276,15 @@ def validate_forcing_columns_against_physics(
     ValueError
         Lists every missing (column, physics field, value) triple found.
     """
+    if missing := list_unmet_requirements(forcing_columns, physics):
+        raise ValueError(f"physics/forcing mismatch: {'; '.join(missing)}")
+
+
+def list_unmet_requirements(forcing_columns: Any, physics: Any) -> list[str]:
+    """Return a text on each column that an option needs and that is not complete.
+
+    The parameters are those of :func:`validate_forcing_columns_against_physics`.
+    """
     available = _forcing_columns(forcing_columns)
     missing: list[tuple[str, str, str]] = []
     for rule in FORCING_REGISTRY.requirement_rules:
@@ -299,14 +314,10 @@ def validate_forcing_columns_against_physics(
                         "all_missing" + _missing_rows_summary(forcing_columns, col.lower()),
                     )
                 )
-    if missing:
-        details = "; ".join(
-            (
-                f"forcing column '{col}' is required when {condition}"
-                if reason == "missing"
-                else f"forcing column '{col}' must contain valid data when {condition}"
-                + reason.removeprefix("all_missing")
-            )
-            for condition, col, reason in missing
-        )
-        raise ValueError(f"physics/forcing mismatch: {details}")
+    return [
+        f"forcing column '{col}' is required when {condition}"
+        if reason == "missing"
+        else f"forcing column '{col}' must contain valid data when {condition}"
+        + reason.removeprefix("all_missing")
+        for condition, col, reason in missing
+    ]

@@ -6,12 +6,12 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from edited_sample import judged_as
 import numpy as np
 import pandas as pd
 import pytest
 import yaml
 
-from edited_sample import judged_as
 from supy._check import check_forcing  # ruff: ignore[import-private-name]
 import supy._load as loading  # ruff: ignore[import-private-name]
 from supy.data_model.core.rule import Rule, RuleError
@@ -21,7 +21,7 @@ from supy.data_model.validation import engine
 from supy.data_model.validation.check_differences import list_differences
 from supy.data_model.validation.deciding_rules import (
     SETTING,
-    decide_on_file,
+    decide_on_forcing,
 )
 from supy.data_model.validation.forcing_facts import (
     DRIVERS,
@@ -115,7 +115,7 @@ def _read(path: Path) -> pd.DataFrame:
 def _said(df: pd.DataFrame, path: Path) -> tuple[list[str], list[str]]:
     """Return the texts of the function and those of the rules."""
     said = check_forcing(df, fix=False, physics=None) or []
-    found, left = decide_on_file(said, {"sites": [{}]}, _facts(df, path))
+    found, left = decide_on_forcing(said, {"sites": [{}]}, _facts(df, path))
     assert left == []
     return said, found
 
@@ -138,7 +138,7 @@ def test_the_facts_of_a_whole_file(january, file):
 def test_each_fact_is_one_value(january, file):
     """No row goes into the graph."""
     kinds = {type(value).__name__ for value in _facts(january, file).values()}
-    assert kinds <= {"int", "float", "str", "datetime"}
+    assert kinds <= {"int", "float", "str", "Timestamp"}
 
 
 def test_the_names_and_limits_are_those_of_the_registry(full):
@@ -268,11 +268,16 @@ def test_what_the_rules_ask():
     names = {bound.rule.name for bound in _on_a_file()}
     asked = {r.name: (r.condition, r.gives) for r in read_rules() if r.name in names}
     assert asked == {
-        name: (f"forcing.{condition}", "cannot run")
+        name: (condition, "cannot run")
         for name, condition in {
-            "forcing_value_is_finite": "column.rows_not_finite <= 0",
-            "forcing_value_within_limits": "column.rows_outside <= 0",
-            "forcing_driver_in_every_row": "driver.rows_missing <= 0",
+            "forcing_value_is_finite": "forcing.column.rows_not_finite <= 0",
+            "forcing_value_within_limits": "forcing.column.rows_outside <= 0",
+            "forcing_driver_in_every_row": "forcing.driver.rows_missing <= 0",
+            "forcing_starts_with_the_run": "run.time.first <= run.time.first_needed",
+            "forcing_ends_with_the_run": "run.time.last >= run.time.last_needed",
+            "observation_in_every_row_of_the_run": (
+                "run.observation.rows_missing <= 0"
+            ),
         }.items()
     }
     each = [bound.rule.name for bound in _on_a_file()]
@@ -410,8 +415,10 @@ def test_columns_and_times_are_for_the_reader(
         tmp_path / NAME, sep=" ", index=False, encoding="utf-8"
     )
     old, new = _in_both(path, monkeypatch)
-    assert old == new
+    # That the run needs more rows is told in both, in other words.
+    assert len(old) == len(new)
     read = [text for text in old if "does not cover" not in text]
+    assert read == [text for text in new if "The run needs" not in text]
     assert len(read) == (says is not None)
     assert all(says in text and "Failed to read" in text for text in read)
 
@@ -459,7 +466,7 @@ def test_a_rule_that_names_a_fact_is_judged_with_the_file(
     monkeypatch.setattr(
         "supy.data_model.validation.rule_binding.compile_rules", lambda: rules
     )
-    found, left = decide_on_file(["said"], document, _facts(january, file))
+    found, left = decide_on_forcing(["said"], document, _facts(january, file))
     assert (len(found), left) == (1, ["said"])
     assert found[0].startswith("Too short")
     without = check_config(document, rules=rules)
@@ -479,14 +486,14 @@ def test_a_column_without_facts_keeps_what_is_said_of_it(full, column):
     facts = {f"forcing.{name}.rows_outside": 0 for name in WITH_LIMITS}
     facts |= {f"forcing.{name}.rows_not_finite": 0 for name in WITH_LIMITS}
     facts |= {f"forcing.{name}.rows_missing": 0 for name in DRIVERS}
-    assert decide_on_file(said, {"sites": [{}]}, facts) == ([], [])
+    assert decide_on_forcing(said, {"sites": [{}]}, facts) == ([], [])
     for fact in {
         "rows_outside",
         "rows_not_finite",
         "rows_missing" if column in DRIVERS else "rows_outside",
     }:
         part = {k: v for k, v in facts.items() if k != f"forcing.{column}.{fact}"}
-        assert decide_on_file(said, {"sites": [{}]}, part) == ([], said)
+        assert decide_on_forcing(said, {"sites": [{}]}, part) == ([], said)
 
 
 @pytest.mark.parametrize("other", ["surface", "driver"])
@@ -540,7 +547,7 @@ def test_a_rule_on_one_subject_leaves_what_is_said_of_others(january, file):
     df = _set("Tair", 99.0)(january)
     physics = {"netradiationmethod": 0}
     said = check_forcing(df, fix=False, physics=physics)
-    found, left = decide_on_file(said, {"sites": [{}]}, _facts(df, file))
+    found, left = decide_on_forcing(said, {"sites": [{}]}, _facts(df, file))
     assert len(found) == 1
     assert left == [text for text in said if "outliers" not in text]
     assert left
@@ -549,7 +556,7 @@ def test_a_rule_on_one_subject_leaves_what_is_said_of_others(january, file):
 def test_the_texts_stay_where_no_rule_could_be_judged(january, file):
     df = _set("Tair", 99.0)(january)
     said = check_forcing(df, fix=False, physics=None)
-    assert decide_on_file(said, {}, _facts(df, file)) == ([], said)
+    assert decide_on_forcing(said, {}, _facts(df, file)) == ([], said)
 
 
 def test_no_rule_on_a_file_is_judged_without_facts(document):

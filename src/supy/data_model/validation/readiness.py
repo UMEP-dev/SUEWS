@@ -40,7 +40,7 @@ from .catalogue.rules_core import (
     RuleEvaluationRecord,
     compute_rule_verdict,
 )
-from .deciding_rules import rules_decide
+from .deciding_rules import decide_on_forcing, rules_decide
 from .pipeline.report_schema import (
     SEVERITY_ERROR,
     Issue,
@@ -52,6 +52,7 @@ from .problem_codes import FIELD_MISSING, PARSE_FAILURE_CODES
 from .saved_state import SavedStates, read_saved_states, saved_field
 
 if TYPE_CHECKING:
+    from ..._run_period import RunPeriod
     from ..._run_rust import CheckpointExportError
     from ...suews_sim import SUEWSSimulation
     from ..core.config import SUEWSConfig
@@ -520,15 +521,38 @@ def _validate_forcing_frame_against_physics(
     *,
     physics_obj: Any | None,
     physics_dict: Mapping[str, Any] | None,
+    document: Mapping[str, Any] | None = None,
+    times: tuple[RunPeriod, pd.DatetimeIndex, int] | None = None,
 ) -> list[str]:
-    """Run the runtime physics-aware forcing checks shared with ``SUEWSSimulation.run``."""
+    """Run the runtime physics-aware forcing checks shared with ``SUEWSSimulation.run``.
+
+    With a *document* and ``SUEWS_VALIDATOR=graph``, the rules kept as data say what its
+    options need of the rows. They then get every fact about the run, for which *times*
+    has what ``run_times`` takes. So each rule on the run is judged here, also one that
+    the check of the period alone has too few facts for.
+    """
     from ..._check import check_forcing  # noqa: PLC0415
     from ..core.forcing_validation import (  # noqa: PLC0415
+        list_unmet_requirements,
         validate_forcing_columns_against_physics,
     )
 
     errs: list[str] = []
-    if physics_obj is not None:
+    if physics_obj is not None and document is not None and rules_decide():
+        from .forcing_facts import (  # ruff: ignore[import-outside-top-level]
+            run_facts,
+            run_times,
+        )
+
+        said = list_unmet_requirements(forcing_frame, physics_obj)
+        try:
+            facts = run_facts(forcing_frame) | run_times(*times)
+            found, left = decide_on_forcing(said, document, facts)
+        except Exception as exc:  # What the function says counts all the same.
+            found, left = [f"The rules failed: {exc}"], said
+        if found or left:
+            return [*filter(None, [" ".join(found)]), *left]
+    elif physics_obj is not None:
         validate_forcing_columns_against_physics(forcing_frame, physics_obj)
     list_issues = check_forcing(
         forcing_frame,
@@ -623,7 +647,7 @@ def _validate_effective_config_forcing_and_period(
     are both unset, then runs the same physics-aware forcing checks as
     :meth:`SUEWSSimulation.run` on the selected model-timestep frame.
     """
-    from ...suews_sim import _select_run_forcing  # ruff: ignore[import-outside-top-level]
+    from ...suews_sim import _resolve_and_select  # ruff: ignore[import-outside-top-level]
     from .pipeline import structure_checks as phase_a  # noqa: PLC0415
 
     tstep: int | None = None
@@ -635,15 +659,18 @@ def _validate_effective_config_forcing_and_period(
             )
             return None, None, [], waits
         control = cfg_data.get("model", {}).get("control", {})
-        df_slice, _ = _select_run_forcing(
-            df_forcing,
-            phase_a._unwrap_ref(control.get("start_time")),
-            phase_a._unwrap_ref(control.get("end_time")),
-            tstep=tstep,
-        )
+        bounds = [
+            phase_a._unwrap_ref(control.get(name))
+            for name in ("start_time", "end_time")
+        ]
+        period, df_slice, _ = _resolve_and_select(df_forcing, *bounds, tstep=tstep)
         physics_obj, physics_dict = _resolve_forcing_physics_inputs(cfg_data)
         forcing_issues = _validate_forcing_frame_against_physics(
-            df_slice, physics_obj=physics_obj, physics_dict=physics_dict
+            df_slice,
+            physics_obj=physics_obj,
+            physics_dict=physics_dict,
+            document=cfg_data,
+            times=(period, df_forcing.index, tstep),
         )
         if forcing_issues:
             raise ValueError("; ".join(forcing_issues))

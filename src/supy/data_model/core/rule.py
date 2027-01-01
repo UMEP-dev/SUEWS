@@ -66,13 +66,14 @@ _EACH_OF = re.compile(
 _AND = re.compile(rf"\s+and\s+(?!{_NUMBER}(?:\s|$))")
 #: Stands for each surface in turn, as in ``land_cover.surface.sfr``, or for each column
 #: of the forcing file, as in ``forcing.column.rows_outside``. A driver is a column that
-#: every run needs.
+#: every run needs, an observation one that an option of the model can ask for.
 _IN_TURN = re.compile(
-    r"(?<=\.)(?<!\bforcing\.)surface(?=\.)|(?<=\bforcing\.)(?:column|driver)(?=\.)",
+    r"(?<=\.)(?<!\bforcing\.)surface(?=\.)|(?<=\bforcing\.)(?:column|driver)(?=\.)"
+    r"|(?<=\brun\.)observation(?=\.)|(?<=\bneeds\.)observation\b",
     re.ASCII,
 )
 #: What stands in front of a fact about a file that the configuration names.
-_OF_A_FILE = "forcing."
+_OF_A_FILE = ("forcing.", "run.")
 _WORD = r"[A-Za-z]\w*"
 _CHOICE = re.compile(
     rf"\s*({_NAME})\s+is\s+(?:one\s+of\s+({_WORD}(?:\s*,\s*{_WORD})+)|({_WORD}))\s*",
@@ -428,6 +429,13 @@ class Rule:
           (``validation.forcing_facts`` has them all). ``forcing.column.`` stands for
           each column that has limits, and ``forcing.driver.`` for each that every run
           needs. Without such a file the rule is not judged.
+        - ``run.qn.rows_missing`` is a fact about the rows of the forcing that the run
+          takes, at its time step. ``run.observation.`` stands for each column that an
+          option can need, and ``model.physics.needs.observation > 0`` in ``when`` says
+          that one does. A rule is on the file or on the run, not on both.
+        - A time, such as ``run.time.first`` or ``model.control.start_time``, can be
+          held against another time and shown in the message, and nothing else. It is
+          no number and no ``yardstick``.
     message : str
         What is wrong and what to do about it. ``{zdm_in}`` stands for the number of
         a value that the rule names, or for the name of the method chosen, and
@@ -435,6 +443,8 @@ class Rule:
         begins with one value, or with ``each of`` several, ``{name}`` is the one that
         fails and ``{value}`` its number. A fact about the forcing file, such as
         ``{forcing.file.name}``, can be shown also where the condition does not name it.
+        What ``when`` names and is worked out from options of the model alone is shown
+        as these options: ``net_radiation: observed``.
     gives : {"cannot run", "doubt"}
         ``cannot run`` where the model stops or a result is invalid; ``doubt`` where
         the model can calculate but the value is unusual.
@@ -547,7 +557,7 @@ class Rule:
 
     @property
     def in_turn(self) -> str | None:
-        """What the rule is on each of: ``surface``, ``column``, ``driver`` or None."""
+        """What the rule is on each of, such as ``surface`` or ``column``, or None."""
         text = f"{self.condition} {self.when or ''} {self.message}"
         found = dict.fromkeys(_IN_TURN.findall(text))
         if len(found) > 1:

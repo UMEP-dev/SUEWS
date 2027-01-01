@@ -29,11 +29,13 @@ from ..core.physics_families import public_model_physics_key
 from ..core.physics_written import (
     WRITTEN_FORMS,
     as_yaml,
+    model_physics_setting,
     option_text,
     readable_forms,
 )
 from ..core.rule import Given, in_list
 from ..core.value_use import SAVED
+from .forcing_facts import RUN, RUN_TIMES
 from .normalise import normalise_config
 from .read_conditions import (
     compile_activation_graph,
@@ -413,10 +415,26 @@ def _that_differ(values: RunValues, paths: Iterable[str]) -> dict[str, None]:
     """Return those of *paths* at which the sites have different values, or all."""
     said: dict[str, list[str]] = {}
     for path in (paths := tuple(paths)):
-        said.setdefault(pattern_of(path), []).append(repr(values.written(path)[1]))
+        if path.startswith("sites["):
+            said.setdefault(pattern_of(path), []).append(repr(values.written(path)[1]))
     differ = {pattern for pattern, held in said.items() if len(set(held)) > 1}
     kept = [path for path in paths if pattern_of(path) in differ]
     return dict.fromkeys(kept or paths)
+
+
+def _as_options(values: RunValues, name: str, address: str) -> dict[str, str]:
+    """Return what to show for a value that is worked out from options alone.
+
+    These are the options as they stand in the file. For any other value it is nothing.
+    """
+    behind = values.outcome(address).read if "@" in address else ()
+    if not behind or not all(path.startswith(_PHYSICS) for path in behind):
+        return {}
+    chosen = (
+        model_physics_setting(path.removeprefix(_PHYSICS), values.outcome(path).value)
+        for path in behind
+    )
+    return {name: " and ".join(chosen)}
 
 
 def _failure(
@@ -459,11 +477,32 @@ def _failure(
     if subject and "." in (result := places[subject].partition("@")[2]):
         # A file has no ``lowest.dz``, which is the lowest of ``dz``.
         entry["called"] = subject.replace(f"{result.partition('.')[0]}.", "", 1)
+    for name in bound.applies:
+        if f"{{{name}}}" in bound.rule.message:
+            entry |= _as_options(values, name, places[name])
     message = bound.rule.tell({**cases[0], **entry})
     if (total := sum(count.values())) > 1:
         days = " and ".join(f"{n} of {day}" for day, n in count.items())
         message = f"{message} In all, this is so for {total} steps: {days}."
     return Finding(bound.rule.gives, tuple(paths), message, bound.rule.name)
+
+
+def _with_their_facts(
+    rules: Iterable[BoundRule], files: Mapping[str, Any]
+) -> tuple[BoundRule, ...]:
+    """Return the rules for which enough is known of the files to judge them.
+
+    Before the rows of the run are known, a rule that names more about the run than its
+    times waits, also where only its message does. It is judged in a later check.
+    """
+    known = {name.partition(".")[0] for name in files}
+    has_rows = f"{RUN}.time.rows" in files
+    return tuple(
+        bound
+        for bound in rules
+        if bound.is_about <= known
+        and (has_rows or RUN not in bound.is_about or bound.facts <= RUN_TIMES)
+    )
 
 
 def check_config(
@@ -486,7 +525,8 @@ def check_config(
         (``saved_state.read_saved_states``).
     files : mapping, optional
         The facts about a file that the configuration names
-        (``forcing_facts.forcing_facts``). Without them no rule on a file is judged.
+        (``forcing_facts.forcing_facts``), or about the rows of the run. A rule waits
+        where those that it is about are not known yet (:func:`_with_their_facts`).
 
     Returns
     -------
@@ -498,22 +538,18 @@ def check_config(
     values = RunValues(data, saved, files=files, strict=True)
     faults = _faults(values)
     sites = _sites(values)
+    rules = _with_their_facts(rules, files or {})
     results = [
         result
         for site in sites
         for bound in rules
         # One that speaks of all sites together is judged once, at the first.
         if not (site and bound.is_for_all_sites)
-        if files or not bound.is_on_a_file
         for result in _judge(values, bound, site, faults)
     ]
     if not sites:
         faults["sites"] = Finding("cannot run", ("sites",), "There is no site.")
-        results = [
-            NotChecked(bound.rule.name, ("sites",))
-            for bound in rules
-            if files or not bound.is_on_a_file
-        ]
+        results = [NotChecked(bound.rule.name, ("sites",)) for bound in rules]
     failed = [result for result in results if isinstance(result, Finding)]
     # A rule on ``each of`` several values can say the same more than once.
     held_back = dict.fromkeys(r for r in results if isinstance(r, NotChecked))

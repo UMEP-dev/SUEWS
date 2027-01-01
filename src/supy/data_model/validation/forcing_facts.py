@@ -1,11 +1,13 @@
-"""Work out the few facts about a forcing file that a rule needs.
+"""Work out the few facts about the forcing that a rule needs.
 
 The rows of the file stay out of the field graph. :func:`forcing_facts` reads them once
 and gives names with one value each, such as ``forcing.qn.rows_missing``. A rule names
 them as it names a value of the configuration (``rule_check.check_config`` takes them as
 *files*). What is right or wrong about a fact is for the rules to say.
 
-The names have three parts. The one in the middle is a column by its name in the
+The names have three parts. The first is ``forcing`` for the file as it is written, or
+``run`` for the rows that the run takes: of all files together, at the time step of the
+model and cut to the run (:func:`run_times`, :func:`run_facts`). The one in the middle is a column by its name in the
 registry, ``file`` for the file as a whole, or ``time`` for the times of its rows. Only a
 file that was read has facts: one with a gap in its times, or without a needed column, is
 refused before. A line is that of the file as written, with the header, comments, empty
@@ -22,12 +24,15 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import pandas as pd
 
+from ..._run_period import required_rows
 from ...util._missing import SUEWS_MISSING_THRESHOLD
+from ..core.forcing_validation import SM_ONLY_BETWEEN, valid_rows
 from ..forcing import FORCING_REGISTRY
 
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from ..._run_period import RunPeriod
     from ..forcing import ForcingVariable
 
 __all__ = [
@@ -35,13 +40,22 @@ __all__ = [
     "FORCING",
     "FORCING_FILE",
     "NO_NUMBERS",
+    "OBSERVATIONS",
+    "PLACES_OF_FACTS",
+    "RUN",
+    "RUN_TIMES",
+    "TIMES",
     "WITH_LIMITS",
     "fact_names",
     "forcing_facts",
+    "run_facts",
+    "run_times",
 ]
 
-#: The first part of the name of each fact.
+#: The first part of the name of each fact about the file as it is written.
 FORCING = "forcing"
+#: The same for the rows that the run takes.
+RUN = "run"
 #: Where a configuration names the file that the facts are about.
 FORCING_FILE = "model.control.forcing.file"
 #: The columns that have limits for their values.
@@ -52,6 +66,8 @@ WITH_LIMITS = tuple(
 )
 #: The columns that every run needs in each row, besides those of the time.
 DRIVERS = FORCING_REGISTRY.baseline_driver_columns
+#: The columns that an option of the model can ask for.
+OBSERVATIONS = tuple(FORCING_REGISTRY.asked_for)
 
 _OF_FILE = ("name",)
 _OF_TIME = ("first", "last", "interval")
@@ -71,10 +87,42 @@ _OF_LIMITS = (
     "rows_not_finite",
     "line_not_finite",
 )
+_OF_RUN_TIME = ("first", "last", "first_needed", "last_needed", "rows")
+#: What :func:`run_times` gives, which is known before the rows of the run are.
+RUN_TIMES = frozenset(f"{RUN}.time.{fact}" for fact in _OF_RUN_TIME if fact != "rows")
+_OF_OBSERVATION = (
+    "name",
+    "rows_missing",
+    "first_missing",
+    "last_missing",
+    "where_values",
+)
 #: The facts that a message can name but a condition cannot compare.
-NO_NUMBERS = frozenset({"name", "limits", "first", "last"})
+NO_NUMBERS = frozenset({"name", "limits", "where_values"})
+#: The facts that can only be held against another time.
+TIMES = frozenset({
+    "first",
+    "last",
+    "first_needed",
+    "last_needed",
+    "first_missing",
+    "last_missing",
+})
+#: What stands for each of several columns in a rule and in its examples.
+IN_TURN = {
+    f"{FORCING}.column": WITH_LIMITS,
+    f"{FORCING}.driver": DRIVERS,
+    f"{RUN}.observation": OBSERVATIONS,
+}
+#: Where the configuration has what a fact comes from, if not where the file is named.
+PLACES_OF_FACTS = {
+    f"{RUN}.time.first_needed": "model.control.start_time",
+    f"{RUN}.time.last_needed": "model.control.end_time",
+}
 #: The model looks for this number alone where it reads observed water use.
 _WATER_USE = "wuh"
+#: Loading fills its rows between two observations alone.
+_SOIL_MOISTURE = "sm"
 
 
 @cache
@@ -84,9 +132,24 @@ def fact_names() -> frozenset[str]:
     columns = (variable.name for variable in FORCING_REGISTRY.variables)
     parts |= dict.fromkeys(columns, _OF_COLUMN)
     parts |= dict.fromkeys(WITH_LIMITS, _OF_COLUMN + _OF_LIMITS)
+    of_run = {"time": _OF_RUN_TIME, **dict.fromkeys(OBSERVATIONS, _OF_OBSERVATION)}
     return frozenset(
-        f"{FORCING}.{part}.{fact}" for part, facts in parts.items() for fact in facts
+        f"{first}.{part}.{fact}"
+        for first, its_parts in ((FORCING, parts), (RUN, of_run))
+        for part, facts in its_parts.items()
+        for fact in facts
     )
+
+
+def facts_called(name: str) -> tuple[str, ...]:
+    """Return the facts that an example of a rule gives by *name*, none for other values.
+
+    They are one, or that of each column for a name such as ``run.observation.name``.
+    """
+    before, _, fact = name.rpartition(".")
+    first = before.partition(".")[0]
+    names = [f"{first}.{column}.{fact}" for column in IN_TURN.get(before, ())]
+    return tuple(each for each in names or [name] if each in fact_names())
 
 
 def forcing_facts(
@@ -118,8 +181,8 @@ def forcing_facts(
     parts = {
         "file": {"name": called},
         "time": {
-            "first": index[0].to_pydatetime(),
-            "last": index[-1].to_pydatetime(),
+            "first": _time(index[0]),
+            "last": _time(index[-1]),
             "interval": (index[1] - index[0]).total_seconds(),
         },
     }
@@ -142,6 +205,73 @@ def forcing_facts(
         row = facts.pop(name)
         if lines is not None:
             facts[name] = int(lines[row])
+    return facts
+
+
+def _time(time: pd.Timestamp) -> pd.Timestamp:
+    """Return a time as a condition compares it, without its zone."""
+    return time.tz_localize(None)
+
+
+def run_times(
+    period: RunPeriod, index: pd.DatetimeIndex, tstep: int | None
+) -> dict[str, Any]:
+    """Return the first and last time that the forcing has, and that the run needs.
+
+    *index* has the times of all rows at the time step of the model. The times needed
+    follow from the start and end of the run as ``_run_period.required_rows`` reads
+    them. Without a start, the run begins with the forcing, and so for the end.
+    """
+    first, last = required_rows(period, index, tstep)
+    times = {
+        "first": index[0],
+        "last": index[-1],
+        "first_needed": index[0] if first is None else first,
+        "last_needed": index[-1] if last is None else last,
+    }
+    return {f"{RUN}.time.{name}": _time(time) for name, time in times.items()}
+
+
+def run_facts(df_run: pd.DataFrame) -> dict[str, Any]:
+    """Return the facts about each column that an option can ask for.
+
+    *df_run* has the rows of the run. A row whose value is infinite or no number counts
+    as one without. A column for one surface that is not there has the facts, and the
+    name, of the one for all surfaces.
+    """
+    columns = {str(name).casefold(): name for name in df_run.columns}
+
+    @cache
+    def about(name: str) -> dict[str, Any]:
+        column = columns.get(name.casefold())
+        nowhere = np.zeros(len(df_run), dtype=bool)
+        has_value = nowhere if column is None else valid_rows(df_run[column])
+        facts = {"name": name} | _where(has_value, df_run.index)
+        if name == _SOIL_MOISTURE and has_value.any() and not has_value[[0, -1]].all():
+            facts["where_values"] += f". {SM_ONLY_BETWEEN}"
+        return facts
+
+    facts: dict[str, Any] = {f"{RUN}.time.rows": len(df_run)}
+    for observation in OBSERVATIONS:
+        for_all = FORCING_REGISTRY.by_file_name(observation).fallback
+        is_there = observation.casefold() in columns
+        own = about(observation if is_there or not for_all else for_all)
+        facts |= {f"{RUN}.{observation}.{fact}": value for fact, value in own.items()}
+    return facts
+
+
+def _where(has_value: np.ndarray, index: pd.DatetimeIndex) -> dict[str, Any]:
+    """Return how many rows have no value, and the times between which they lie."""
+    missing, held = index[~has_value], index[has_value]
+    facts: dict[str, Any] = {
+        "rows_missing": len(missing),
+        "where_values": f"{held[0]} and {held[-1]}" if len(held) else "none",
+    }
+    if len(missing):
+        facts |= {
+            "first_missing": _time(missing[0]),
+            "last_missing": _time(missing[-1]),
+        }
     return facts
 
 

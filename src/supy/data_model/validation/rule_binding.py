@@ -22,15 +22,17 @@ from ..core.physics_families import (
 )
 from ..core.physics_written import WRITTEN_FORMS, option_name, readable_forms
 from ..core.read_when import NON_WATER_SURFACES
-from ..core.rule import Choice, Given, RuleError, in_list
+from ..core.rule import Choice, Comparison, Given, RuleError, in_list
 from ..core.rule_file import read_rules
 from .forcing_facts import (
-    DRIVERS,
-    FORCING,
     FORCING_FILE,
+    IN_TURN,
     NO_NUMBERS,
+    OBSERVATIONS,
+    TIMES,
     WITH_LIMITS,
     fact_names,
+    facts_called,
 )
 from .read_conditions import compile_activation_graph, schema_unit
 from .value_uses import PERIOD, field_kind, is_list, steps_of
@@ -64,8 +66,7 @@ _ALL_SITES = "all_sites"
 #: What a rule can be on each of, by the word that stands for it.
 _IN_TURN = {
     "surface": (*NON_WATER_SURFACES, "water"),
-    "column": WITH_LIMITS,
-    "driver": DRIVERS,
+    **{name.rpartition(".")[2]: columns for name, columns in IN_TURN.items()},
 }
 
 
@@ -96,16 +97,30 @@ class BoundRule:
         )
 
     @property
+    def facts(self) -> frozenset[str]:
+        """The facts about a file, or about the run, that the rule or its message names."""
+        named = (*self.reads.values(), *self.applies.values(), *self.shows.values())
+        return fact_names() & {address[1:] for address in named}
+
+    @property
+    def is_about(self) -> frozenset[str]:
+        """What the rule names facts about: ``forcing``, the file as written, or ``run``."""
+        return frozenset(fact.partition(".")[0] for fact in self.facts)
+
+    @property
     def is_on_a_file(self) -> bool:
         """Whether the rule names a fact about a file that the configuration names."""
-        named = (*self.reads.values(), *self.applies.values(), *self.shows.values())
-        return any(address[1:] in fact_names() for address in named)
+        return bool(self.is_about)
 
     @property
     def column(self) -> str | None:
-        """The one column of the forcing file that the condition is on, if it is so."""
+        """The one column of the forcing that the condition is on, if it is so.
+
+        It can be held against a time of the run or of the file.
+        """
         facts = {a.split(".")[1] for a in self.reads.values() if a[1:] in fact_names()}
-        return facts.pop() if len(facts) == 1 and facts <= set(WITH_LIMITS) else None
+        columns = facts & {*WITH_LIMITS, *OBSERVATIONS}
+        return columns.pop() if len(columns) == 1 else None
 
 
 def _path(name: str) -> str:
@@ -247,11 +262,22 @@ def _unit(address: str) -> str | None:
     return schema_unit(address)
 
 
+def _is_time(address: str) -> bool:
+    """Return whether there is a time at an address."""
+    is_fact = address[1:] in fact_names()
+    return address in PERIOD or (is_fact and address.rpartition(".")[2] in TIMES)
+
+
 def _check_units(condition: Condition, reads: Mapping[str, str]) -> None:
     """Refuse to compare or add values with different units, or with one unknown."""
-    times = {name for name, address in reads.items() if address in PERIOD}
-    if times and (len(times) < 2 or any(len(part) > 1 for part in condition.parts)):
-        raise RuleError(f"{min(times)!r} can only be compared with the other time")
+    times = {name for name, address in reads.items() if _is_time(address)}
+    if times:
+        is_plain = isinstance(condition, Comparison) and condition.sign != "=="
+        if not is_plain or {condition.left, condition.right} != times:
+            raise RuleError(
+                f"{min(times)!r} is no number. A time can only be compared with the "
+                "other time of the run, or of the forcing, by < <= > or >="
+            )
     if len(condition.parts) == 1 or times:
         return  # A number goes with any unit.
     units = {}
@@ -279,7 +305,7 @@ def places_in_file(name: str) -> tuple[str, ...]:
     RuleError
         For a name that is neither a value of a file nor an option of the model.
     """
-    if _is_option(name) or _is_fact(name):
+    if _is_option(name) or facts_called(name):
         return (f"{_PHYSICS}.{name}" if _is_option(name) else FORCING_FILE,)
     graph = compile_activation_graph()
     before, _, inner = name.partition("[i].")
@@ -306,13 +332,6 @@ def places_in_file(name: str) -> tuple[str, ...]:
     if steps := _steps_named(path, path) or _steps_named(path, path.rpartition(".")[0]):
         return steps
     return (_in_first_site(_path(name)),)
-
-
-def _is_fact(name: str) -> bool:
-    """Return whether *name* is a fact about a file, of one column or of each."""
-    for word, members in _IN_TURN.items():
-        name = name.replace(f"{FORCING}.{word}.", f"{FORCING}.{members[0]}.")
-    return name in fact_names()
 
 
 def _in_first_site(path: str) -> str:
@@ -363,7 +382,7 @@ def _bound(rule: Rule) -> Iterator[BoundRule]:
         for one in rule.each or (rule,)
         for bound in (_on_each(one, members) if one.in_turn else (_bound_once(one),))
     ]
-    if len({bound.is_on_a_file for bound in found}) > 1:
+    if len({bound.is_about for bound in found}) > 1:
         raise RuleError("each of names a fact about a file beside a value that is none")
     yield from found
 
@@ -382,6 +401,15 @@ def _on_each(rule: Rule, members: Sequence[str]) -> Iterator[BoundRule]:
         raise refused[0]
 
 
+def _check_yardstick(rule: Rule, addresses: Mapping[str, str]) -> None:
+    """Refuse a yardstick that is no number of the file."""
+    for name in rule.yardstick:
+        if _is_time(addresses[name]):
+            raise RuleError(f"the yardstick {name!r} is a time, not a number")
+        if "@" in addresses[name]:
+            raise RuleError(f"the yardstick {name!r} is calculated, not given")
+
+
 def _bound_once(rule: Rule) -> BoundRule:
     reads, applies = _reads([rule.requires]), _reads(rule.applies)
     graph = compile_activation_graph()
@@ -392,9 +420,7 @@ def _bound_once(rule: Rule) -> BoundRule:
     }
     if len(set(lengths.values())) > 1:
         raise RuleError(f"[i] is not the same in {' and '.join(lengths)}")
-    for name in rule.yardstick:
-        if "@" in {**reads, **applies}[name]:
-            raise RuleError(f"the yardstick {name!r} is calculated, not given")
+    _check_yardstick(rule, {**reads, **applies})
     if rule.judged_where == "needed":
         if not reads:
             raise RuleError("judged_where needs a value in the condition")
@@ -409,6 +435,8 @@ def _bound_once(rule: Rule) -> BoundRule:
     for name, address in {**reads, **applies}.items():
         if address[1:] in fact_names() and name.rpartition(".")[2] in NO_NUMBERS:
             raise RuleError(f"{name!r} is no number to compare")
+    if len(bound.is_about) > 1:
+        raise RuleError("it speaks of the file as written and of the rows of the run")
     if bound.is_on_a_file and rule.gives != "cannot run":
         raise RuleError("a rule on a file can only give 'cannot run' so far")
     return bound

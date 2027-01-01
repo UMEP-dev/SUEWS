@@ -32,7 +32,7 @@ from ._provenance import (
     timestamp_to_iso,
     write_provenance,
 )
-from ._run_period import resolve_run_period, slice_forcing_to_period
+from ._run_period import RunPeriod, resolve_run_period, slice_forcing_to_period
 from ._run_rust import (
     OUTPUT_GROUP_LAYOUT,
     KernelWarningLog,
@@ -112,9 +112,24 @@ def _select_run_forcing(
     clip_to_forcing: bool = False,
 ) -> tuple[pd.DataFrame, dict]:
     """Check the full prepared cadence before selecting even a single row."""
+    _, df_slice, metadata = _resolve_and_select(
+        df_forcing, start_date, end_date, tstep=tstep, clip_to_forcing=clip_to_forcing
+    )
+    return df_slice, metadata
+
+
+def _resolve_and_select(
+    df_forcing: pd.DataFrame,
+    start_date: Any,
+    end_date: Any,
+    *,
+    tstep: int,
+    clip_to_forcing: bool = False,
+) -> tuple[RunPeriod, pd.DataFrame, dict]:
+    """Return the period too, for a caller that needs more of it than the rows."""
     validate_forcing_cadence(df_forcing.index, tstep)
     period = resolve_run_period(start_date, end_date, df_forcing.index)
-    return slice_forcing_to_period(
+    return period, *slice_forcing_to_period(
         df_forcing, period, clip_to_forcing=clip_to_forcing, tstep=tstep
     )
 

@@ -1308,8 +1308,7 @@ def _validate_single_forcing_file(
     try:
         from supy._check import check_forcing
         from supy._load import (
-            _apply_named_column_matching,
-            _read_forcing_table,
+            _read_forcing_file,
             load_SUEWS_Forcing_met_df_yaml,
             merge_forcing_frames,
         )
@@ -1322,10 +1321,9 @@ def _validate_single_forcing_file(
         table = None
         # The rows of a directory come from several files and have no facts.
         if document is not None and rules_decide() and forcing_path.is_file():
-            table = _read_forcing_table(forcing_path)
-            # As the loader does below, which does not hand over the table.
-            rows = _apply_named_column_matching(table.drop_duplicates())
-            df_forcing = merge_forcing_frames([rows], [str(forcing_path.resolve())])
+            path = forcing_path.resolve()
+            rows, table = _read_forcing_file(path)
+            df_forcing = merge_forcing_frames([rows], [str(path)])
         else:
             df_forcing = load_SUEWS_Forcing_met_df_yaml(str(forcing_path))
     except Exception as e:

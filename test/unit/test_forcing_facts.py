@@ -305,6 +305,16 @@ def test_a_value_beyond_a_limit_is_told_as_before(full, column, value, count):
         assert f"Rows: 1, first line: {LINE}." in message
 
 
+def test_the_rows_of_each_fault_are_counted(january, file):
+    change = [_set("Tair", value, row) for value, row in ((99, 9), (-999, 4), (98, 7))]
+    for one in change:
+        january = one(january)
+    facts = _facts(january, file)
+    found = {k.rpartition(".")[2]: v for k, v in facts.items() if ".Tair." in k}
+    assert (found["rows_outside"], found["line_outside"]) == (2, 9)
+    assert (found["rows_missing"], found["line_missing"]) == (1, 6)
+
+
 @pytest.mark.parametrize("value", [-999.0, np.nan])
 @pytest.mark.parametrize(
     "column", [name for name in WITH_LIMITS if not name.casefold().startswith("wuh")]
@@ -538,6 +548,16 @@ def test_the_rows_and_the_header_are_of_one_reading(written, tmp_path, monkeypat
     )
     assert len(seen) == 1
     assert ["column qn" in text for text in found] == [True]
+
+
+def test_a_link_is_read_as_what_it_leads_to(written, tmp_path, monkeypatch):
+    """The name of the link would say that the file is compressed."""
+    path = written(files="forecast.gz")
+    try:
+        (tmp_path / "forecast.gz").symlink_to(tmp_path / NAME)
+    except OSError:
+        pytest.skip("links cannot be made here")
+    assert _in_both(path, monkeypatch) == [[], []]
 
 
 def test_each_file_of_a_list_is_told_by_its_name(written, tmp_path, monkeypatch):

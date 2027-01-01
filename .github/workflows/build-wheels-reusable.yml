@@ -553,7 +553,7 @@ jobs:
   lowest_direct_deps_guard:
     name: Require lowest-direct dependency smoke tests
     needs: [build, lowest_direct_deps]
-    if: always() && inputs.run_lowest_direct_deps && needs.build.result == 'success'
+    if: ${{ !cancelled() && inputs.run_lowest_direct_deps && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - name: Fail closed if lowest_direct_deps did not succeed

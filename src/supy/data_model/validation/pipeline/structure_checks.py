@@ -1333,7 +1333,7 @@ def _validate_single_forcing_file(
 
     # Import check_forcing and loader from supy
     try:
-        from supy._check import check_forcing
+        from supy._check import FORCING_REQUIREMENTS, check_forcing
         from supy._load import (
             _read_forcing_file,
             load_SUEWS_Forcing_met_df_yaml,
@@ -1362,7 +1362,12 @@ def _validate_single_forcing_file(
     # Run check_forcing validation (suppress logger output)
     try:
         with _mute_supy_logs():
-            issues = check_forcing(df_forcing, fix=False, physics=physics)
+            # What a method of today's name needs is judged for the rows of the run,
+            # brought to its time step (``run_period``), and is told there alone.
+            old_names = dict.fromkeys(name for name, _ in FORCING_REQUIREMENTS)
+            given = physics or {}
+            by_old_name = {name: given[name] for name in old_names if name in given}
+            issues = check_forcing(df_forcing, fix=False, physics=by_old_name)
             if table is not None:
                 from ..forcing_facts import forcing_facts
 

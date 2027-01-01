@@ -16,7 +16,10 @@ from ._load import (
     set_var_use,
 )
 from ._run_period import _forcing_step
-from .data_model.core.forcing_validation import matching_requirement_conditions
+from .data_model.core.forcing_validation import (
+    chosen_codes,
+    matching_requirement_conditions,
+)
 from .data_model.core.physics_written import model_physics_setting
 from .data_model.forcing import FORCING_REGISTRY
 
@@ -222,28 +225,6 @@ list_col_forcing = list(dict_var_type_forcing.keys())
 # Reference: https://docs.suews.io/stable/inputs/tables/RunControl/RunControl.html
 # and https://docs.suews.io/stable/inputs/forcing-data.html
 FORCING_REQUIREMENTS = FORCING_REGISTRY.legacy_requirements
-
-
-def _matches_option_value(actual_value, option_value) -> bool:
-    """Return True if ``actual_value`` selects ``option_value``.
-
-    ``actual_value`` is typically a scalar (single-grid or global config) but
-    can also be an iterable of per-grid values produced by
-    ``_physics_dict_from_df_state`` when the legacy multi-grid df_state path is
-    validated. The trigger applies if any grid sets the option to the value
-    that requires the forcing column.
-    """
-    if isinstance(actual_value, (list, tuple, set, frozenset)):
-        return option_value in actual_value
-    return actual_value == option_value
-
-
-def _invalid_required_data_mask(series: pd.Series) -> pd.Series:
-    """Return rows that cannot satisfy an active forcing requirement."""
-    from .util._missing import as_floats, without_value
-
-    numeric = as_floats(pd.to_numeric(series, errors="coerce"))
-    return without_value(numeric) | ~np.isfinite(numeric)
 
 
 def _observed_lai_source_columns(
@@ -457,8 +438,9 @@ def check_forcing(
         the nearest limit. A row without a value stays as it is, and the log says
         which faults are left. A column of whole numbers becomes one of floats where
         its type cannot hold the limit.
-    physics : dict, optional
-        Physics options. The observations that they need are then checked too.
+    physics : ModelPhysics or dict, optional
+        Physics options, by the names of a configuration file or by older ones. The
+        observations that they need are then checked too.
     lai_bounds : optional
         Accepted for compatibility and not used.
 
@@ -492,8 +474,6 @@ def check_forcing(
 
 def _forcing_issues(df_forcing: pd.DataFrame, physics=None) -> list[str]:
     """Return what is wrong with forcing data, an empty list where nothing is."""
-    from supy.data_model.core.field_names import bridge_columns  # ruff: ignore[import-outside-top-level]
-
     # Observed LAI is deliberately not compared against LAImin/LAImax:
     # under ``laimethod=0`` it passes through after non-negative validation.
     # collect issues
@@ -564,125 +544,79 @@ def _forcing_issues(df_forcing: pd.DataFrame, physics=None) -> list[str]:
         if not res_check[1]:
             list_issues.append(res_check[2])
 
-    # 4. check physics-specific requirements if physics dict is provided
+    # 4. check physics-specific requirements if the physics options are given
     if physics is not None:
-        for (option_name, option_value), required_cols in FORCING_REQUIREMENTS.items():
-            # Get the actual value from physics dict
-            if option_name in physics:
-                actual_value = physics[option_name]
-
-                # Handle dict with 'value' key (YAML structure)
-                if isinstance(actual_value, dict) and "value" in actual_value:
-                    actual_value = actual_value["value"]
-
-                # Handle RefValue wrappers (objects with .value attribute)
-                if hasattr(actual_value, "value"):
-                    actual_value = actual_value.value
-
-                # Handle enum types
-                if hasattr(actual_value, "__class__") and hasattr(
-                    actual_value.__class__, "__name__"
-                ):
-                    if "Enum" in str(actual_value.__class__.__bases__):
-                        actual_value = actual_value.value
-
-                # Check if this physics option requires specific columns.
-                # ``actual_value`` is a scalar for single-grid configs but can be
-                # an iterable of per-grid values on the legacy df_state path —
-                # treat the requirement as active if any grid selects the
-                # option value that triggers it.
-                if _matches_option_value(actual_value, option_value):
-                    is_observed_lai = option_name == "laimethod" and option_value == 0
-                    # Under laimethod=0 the completeness/non-negative check
-                    # is strictly stronger than the generic "all-missing"
-                    # rejection — it runs first and shadows the per-column
-                    # loop for the ``lai`` column.
-                    if is_observed_lai:
-                        lai_sources, missing_lai = _observed_lai_source_columns(
-                            df_forcing
-                        )
-                        if missing_lai:
-                            str_issue = (
-                                "Physics option "
-                                f"'{model_physics_setting(option_name, option_value)}' "
-                                "requires an effective LAI source for every vegetation "
-                                "class (lai_evetr, lai_dectr, lai_grass), "
-                                "using a per-vegetation column when present "
-                                "and bulk 'lai' otherwise. Missing source(s): "
-                                f"{missing_lai}."
-                            )
-                            list_issues.append(str_issue)
-                        checked_sources = set()
-                        for _, lai_col in lai_sources:
-                            if lai_col in checked_sources:
-                                continue
-                            checked_sources.add(lai_col)
-                            _check_observed_lai_nonneg(
-                                df_forcing, list_issues, lai_col=lai_col
-                            )
-                    for col in required_cols:
-                        if col in df_forcing.columns:
-                            # Under laimethod=0 the completeness/non-negative
-                            # helper already diagnoses the ``lai`` column —
-                            # skip the generic "all-missing" check to avoid
-                            # duplicate issues.
-                            if is_observed_lai and col == "lai":
-                                continue
-                            invalid_mask = _invalid_required_data_mask(df_forcing[col])
-                            n_invalid = int(invalid_mask.sum())
-
-                            if n_invalid:
-                                # Add helpful note for emissionsmethod about setting to zero
-                                if (
-                                    option_name == bridge_columns("ModelPhysics")["emissions"]
-                                    and option_value == 0
-                                ):
-                                    extra_help = " If you do not want to include QF in the surface energy balance calculation, set values to zero in the forcing file instead of -999."
-                                else:
-                                    extra_help = ""
-
-                                str_issue = (
-                                    f"Physics option '{option_name}={option_value}' requires "
-                                    f"valid data in every row of column '{col}', but "
-                                    f"{n_invalid} row(s) contain missing, non-numeric, or "
-                                    f"sentinel values. Please provide valid forcing data or change "
-                                    f"the physics option.{extra_help} "
-                                    f"See documentation: "
-                                    f"https://docs.suews.io/stable/inputs/tables/RunControl/scheme_options.html"
-                                )
-                                list_issues.append(str_issue)
-
-        # Compound requirements cannot be represented by the historical
-        # FORCING_REQUIREMENTS mapping. Evaluate them directly from the same
-        # registry while preserving that public compatibility projection.
-        for rule in FORCING_REGISTRY.requirement_rules:
-            if len(rule.legacy_conditions) < 2:
-                continue
-            matched = matching_requirement_conditions(physics, rule.legacy_conditions)
-            if matched is None:
-                continue
-            condition = " and ".join(
-                f"{name}={value}" for name, value in matched.items()
-            )
-            for col in rule.alternatives[0]:
-                if col not in df_forcing.columns:
-                    str_issue = (
-                        f"Physics options '{condition}' require column '{col}', "
-                        "but it is missing."
-                    )
-                    list_issues.append(str_issue)
-                    continue
-                invalid_mask = _invalid_required_data_mask(df_forcing[col])
-                n_invalid = int(invalid_mask.sum())
-                if n_invalid:
-                    str_issue = (
-                        f"Physics options '{condition}' require valid data in every "
-                        f"row of column '{col}', but {n_invalid} row(s) contain "
-                        "missing, non-numeric, or sentinel values."
-                    )
-                    list_issues.append(str_issue)
+        list_issues.extend(_unmet_requirements(df_forcing, physics))
 
     return list_issues
+
+
+_NO_HEAT_OF_PEOPLE = (
+    " If you do not want to include QF in the surface energy balance calculation, set "
+    "values to zero in the forcing file instead of -999."
+)
+
+
+def _check_observed_lai(df_forcing: pd.DataFrame, list_issues: list[str]) -> None:
+    """Judge the leaf area index that stands for each vegetation class."""
+    sources, missing = _observed_lai_source_columns(df_forcing)
+    if missing:
+        list_issues.append(
+            f"Physics option '{model_physics_setting('laimethod', 0)}' requires an "
+            "effective LAI source for every vegetation class (lai_evetr, lai_dectr, "
+            "lai_grass), using a per-vegetation column when present and bulk 'lai' "
+            f"otherwise. Missing source(s): {missing}."
+        )
+    for column in dict.fromkeys(column for _, column in sources):
+        _check_observed_lai_nonneg(df_forcing, list_issues, lai_col=column)
+
+
+def _unmet_requirements(df_forcing: pd.DataFrame, physics) -> list[str]:
+    """Return which observations the chosen methods need and do not find.
+
+    A column that is not there at all, or that every run needs, is judged before.
+    """
+    from .util._missing import without_value  # ruff: ignore[import-outside-top-level]
+
+    issues: list[str] = []
+    columns = {str(name).casefold(): name for name in df_forcing.columns}
+    codes, old_names = chosen_codes(physics)
+    for rule in FORCING_REGISTRY.requirement_rules:
+        matched = matching_requirement_conditions(codes, rule.conditions)
+        if matched is None:
+            continue
+        if "laimethod" in matched:
+            _check_observed_lai(df_forcing, issues)
+            continue
+        options = " and ".join(
+            f"{old_names[field]}={code}"
+            if field in old_names
+            else model_physics_setting(field, code)
+            for field, code in matched.items()
+        )
+        asks = "options '{}' require" if len(matched) > 1 else "option '{}' requires"
+        hint = _NO_HEAT_OF_PEOPLE if "emissions" in matched else ""
+        for name in rule.alternatives[0]:
+            bulk = columns.get(name.casefold())
+            # A column for one surface stands before the one for all of them.
+            own = FORCING_REGISTRY.per_landcover_columns.get(name.casefold(), ())
+            used = dict.fromkeys([columns.get(each, bulk) for each in own] or [bulk])
+            for column in used:
+                if column is None or column in FORCING_REGISTRY.baseline_driver_columns:
+                    continue
+                # Any other number is a value, which the limits judge. An infinite one
+                # is outside them.
+                missing = without_value(df_forcing[column], exact=_is_water_use(column))
+                if missing.any():
+                    issues.append(
+                        f"Physics {asks.format(options)} valid data in every row of "
+                        f"column '{column}', but {missing.sum()} row(s) contain "
+                        "missing, non-numeric, or sentinel values. Please provide valid "
+                        f"forcing data or change the physics option.{hint} "
+                        "See documentation: https://docs.suews.io/stable/inputs/tables/"
+                        "RunControl/scheme_options.html"
+                    )
+    return issues
 
 
 def _uses_heat_of_people(state: pd.Series) -> bool:

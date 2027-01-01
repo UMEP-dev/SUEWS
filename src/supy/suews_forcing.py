@@ -599,11 +599,11 @@ class SUEWSForcing:
         1. Required columns present
         2. Temporal index validity (DatetimeIndex, monotonic, no duplicates)
         3. Physical range validation for each variable
-        4. Physics-specific requirements (e.g., if netradiationmethod=0, qn required)
+        4. Physics-specific requirements (e.g., with net_radiation: observed, qn required)
 
         Parameters
         ----------
-        physics : ModelPhysics, optional
+        physics : ModelPhysics or dict, optional
             Model physics configuration for physics-aware validation
         raise_on_error : bool
             If True, raise ValueError on any validation failure
@@ -619,15 +619,8 @@ class SUEWSForcing:
         warnings_list = []
 
         # Use existing check_forcing logic
-        physics_dict = None
-        if physics is not None:
-            if hasattr(physics, "model_dump"):
-                physics_dict = physics.model_dump()
-            elif isinstance(physics, dict):
-                physics_dict = physics
-
         result = check_forcing(
-            self.to_dataframe(include_extras=True), fix=False, physics=physics_dict
+            self.to_dataframe(include_extras=True), fix=False, physics=physics
         )
 
         if isinstance(result, list):

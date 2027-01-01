@@ -261,6 +261,15 @@ def _read(field: str, value: Any) -> tuple[int | None, Any]:
     return _as_code(value), ref
 
 
+def option_code(field: str, value: Any) -> int | None:
+    """Return the number of an option from any form that is read, None for no form.
+
+    *value* is the written form, such as ``observed`` or ``{narp: {ldown: observed}}``,
+    or the number itself.
+    """
+    return _read(field, value)[0]
+
+
 # -- Rewriting -----------------------------------------------------------------
 
 

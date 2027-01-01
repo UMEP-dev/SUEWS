@@ -43,7 +43,7 @@ from ..core.field_errors import RuleFinding
 from .problem_codes import ABSENT_FIELD_CODES
 from .read_conditions import absent_field_code
 from .required_fields import LAND_COVER_SURFACES
-from .saved_state import saved_field
+from .saved_state import saved_facts, saved_field
 
 if TYPE_CHECKING:
     from ..core.config import SUEWSConfig
@@ -1135,9 +1135,10 @@ def refused_values(
 def _from_start(context: ValidationContext) -> Mapping[str, Any]:
     """Return the document of *context* with the day that its run starts on.
 
-    A file can leave ``start_time`` to the first row of the forcing data.
+    A file can leave ``start_time`` to the first row of the forcing data. What a saved
+    state holds is no part of the document: it comes as facts (``saved_facts``).
     """
-    document = context.yaml_data
+    document = context.written
     model = document.get("model") if isinstance(document, Mapping) else None
     control = model.get("control") if isinstance(model, Mapping) else None
     if context.start_date is None or not isinstance(control, Mapping):
@@ -1157,9 +1158,11 @@ class DecidingRules:
         is_file = context.model is None
         judged = _from_start(context) if is_file else context.model
         self._report = (
-            check_config(judged, saved=context.saved_states)
-            if context.saved_states is not None
-            else _report_on(judged)
+            _report_on(judged)
+            if context.saved_states is None
+            else check_config(
+                judged, files=saved_facts(context.saved_states, context.saved_file)
+            )
         )
         self._beside = {
             name: subject

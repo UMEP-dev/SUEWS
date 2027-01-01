@@ -348,12 +348,12 @@ def test_the_soil_water_that_the_model_leaves_above_the_capacity():
     assert soil_water_that_stays(160.0, {}, 150.0, {"snowfrac": 0.99}) is None
     # A new run with a small store is held to its capacity in any case.
     assert soil_water_that_stays(12.0, {}, 9.99, {}) is None
-    assert soil_water_that_stays(12.0, {"paved": 11.0}, 9.99, {}) == 11
+    assert soil_water_that_stays(11.0, {"file.name": "a.json"}, 9.99, {}) == 11
 
 
 def test_a_run_that_goes_on_has_no_new_value():
     assert if_new(12.0, {}) == 12
-    assert if_new(12.0, {"paved": 11.0}) is None
+    assert if_new(12.0, {"file.name": "a.json"}) is None
 
 
 def test_soil_that_is_not_there_has_no_depth_and_holds_nothing():

@@ -1,9 +1,8 @@
 """Declare what uses a value, beside the fields of the data model (``value_uses``).
 
 ``read_when`` says when a field is read. A value use says what reads it, and
-which value results: the fallback of an omitted field, the choice between a
-configured and a saved starting value, or a step of the model whose result a
-rule has to know. Each use states its own inputs. Two uses that happen to read
+which value results: the fallback of an omitted field, or a step of the model whose
+result a rule has to know. Each use states its own inputs. Two uses that happen to read
 the same field each name it, so a change to one leaves the other alone.
 
 A class declares its uses in the class variable ``value_uses``. They are plain
@@ -22,14 +21,14 @@ Addresses
     name of the field that holds the class here, such as ``dectr``.
 ``@height`` and ``.alb_id@start``
     The result that a use gives for the class, or for one of its fields.
-``.alb_id@saved``
-    The value of the field in the saved state that a run continues from.
 ``.envelope@written``
     What the file gives there, without a default, whether or not the run uses it. It
     is not held against its field, so a wrong value does not stand in the way.
 ``@forcing.sunshine.when``
-    A fact about the forcing file (``validation.forcing_facts``), which every class can
-    name. There is none where a configuration is judged without the file.
+    A fact about the forcing file or the saved state (``validation.forcing_facts``),
+    which every class can name. There is none where a configuration is judged without
+    the file. So ``@saved.file.name`` is there where a run goes on from a saved state. A
+    starting value of ``initial_states`` is then the saved one without more ado.
 ``sites.*.gridiv``
     The value in every block of a list that the class itself is not in. A calculation
     gets a list with one entry for each block, None where the run needs no value there,
@@ -45,10 +44,8 @@ from typing import Any, Literal
 
 from .read_when import always
 
-__all__ = ["SAVED", "STEP", "TIME", "WRITTEN", "Each", "ValueUse", "counts_of"]
+__all__ = ["STEP", "TIME", "WRITTEN", "Each", "ValueUse", "counts_of"]
 
-#: The result name of a value held by the saved state.
-SAVED = "saved"
 #: The result name of what the file gives, whether or not the run uses it.
 WRITTEN = "written"
 #: Stands for the unit of a result that is a time and no number.
@@ -89,10 +86,9 @@ class ValueUse:
         or a step if that is its unit, or None where there is no such value. One that raises an
         arithmetic or value error, or returns no finite number, blocks its own result.
         Without a calculation the single input is passed on, which cannot be a list.
-    select : {"given", "continued"}, optional
-        Read one of two inputs. ``given`` reads the field ``given`` where the
-        configuration has a value for it, else ``fallback``. ``continued`` reads
-        ``saved`` where the run continues from a saved state, else ``fresh``.
+    select : "given", optional
+        Read one of two inputs: the field ``given`` where the run has a value for it,
+        else ``fallback``.
     when : mapping
         Condition under which the use takes place, as for ``read_when``. It also
         needs its inputs: a field that the run does not read there, or a result
@@ -109,7 +105,7 @@ class ValueUse:
     gives: str
     reads: Mapping[str, str | Each]
     by: str | None = None
-    select: Literal["given", "continued"] | None = None
+    select: Literal["given"] | None = None
     when: Mapping[str, Any] = field(default_factory=always)
     at: str = ""
     unit: str | None = None

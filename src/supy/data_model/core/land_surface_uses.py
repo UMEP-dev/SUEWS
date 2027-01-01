@@ -21,7 +21,7 @@ from .read_when import (
     not_in,
     read_when,
 )
-from .value_use import SAVED, WRITTEN, Each, ValueUse
+from .value_use import WRITTEN, Each, ValueUse
 
 __all__ = ["land_surface_uses"]
 
@@ -29,44 +29,34 @@ _SURFACES = (*NON_WATER_SURFACES, "water")
 _VEGETATED = ("evetr", "dectr", "grass")
 _STATE = "sites.*.initial_states"
 _SPARTACUS_BLOCK = "sites.*.properties.spartacus"
+#: Names the saved state that a run goes on from, and is empty for a new run.
+_SAVED_RUN = Each("@saved.{each}", ("file.name",))
 _DESTINATIONS = tuple(n for n in WaterDistribution.model_fields if n.startswith("to_"))
 
 
 def _started_with(surface: str, field: str, gives: str, unit: str) -> ValueUse:
     """Return the use of a value that a surface with area starts with."""
-    value = f"{_STATE}.{surface}.{field}"
     return ValueUse(
         f"@{surface}.{gives}",
-        {"saved": f"{value}@{SAVED}", "fresh": value},
-        select="continued",
+        {"value": f"{_STATE}.{surface}.{field}"},
         when=read_when(gt(land_cover_sfr(surface), 0.0)),
         at="src/suews_bridge/src/sim.rs:apply_and_validate_checkpoint",
         unit=unit,
     )
 
 
-def _new(surface: str, field: str, gives: str, unit: str) -> tuple[ValueUse, ValueUse]:
-    """Return the uses of a value that only a new run starts with, and of the saved one.
+def _new(surface: str, field: str, gives: str, unit: str) -> ValueUse:
+    """Return the use of a value that only a new run starts with.
 
     What an earlier run reached cannot be changed in the file, so a rule that asks the
     user to look at the value is for new runs.
     """
-    value = f"{_STATE}.{surface}.{field}"
-    return (
-        ValueUse(
-            f"@{surface}.saved_{gives}",
-            {"saved": f"{value}@{SAVED}", "fresh": "@nothing"},
-            select="continued",
-            at="src/suews_bridge/src/sim.rs:apply_and_validate_checkpoint",
-            unit=unit,
-        ),
-        ValueUse(
-            f"@{surface}.new_{gives}",
-            {"value": value, "saved": Each(f"@{{each}}.saved_{gives}", (surface,))},
-            by="land_surface_kernels:if_new",
-            when=read_when(gt(land_cover_sfr(surface), 0.0)),
-            unit=unit,
-        ),
+    return ValueUse(
+        f"@{surface}.new_{gives}",
+        {"value": f"{_STATE}.{surface}.{field}", "saved": _SAVED_RUN},
+        by="land_surface_kernels:if_new",
+        when=read_when(gt(land_cover_sfr(surface), 0.0)),
+        unit=unit,
     )
 
 
@@ -91,7 +81,7 @@ def _soil_water(surface: str) -> tuple[ValueUse, ...]:
     )
     store = f"{_STATE}.{surface}.soilstore"
     return (
-        *_new(surface, "soilstore", "soil_water", "kg m-2"),
+        _new(surface, "soilstore", "soil_water", "kg m-2"),
         # What the file gives counts, also where roofs and walls hold the water.
         ValueUse(
             f"@{surface}.soil_capacity_given",
@@ -104,7 +94,7 @@ def _soil_water(surface: str) -> tuple[ValueUse, ...]:
             f"@{surface}.soil_water_that_stays",
             {
                 "store": store,
-                "saved": Each("@{each}.saved_soil_water", (surface,)),
+                "saved": _SAVED_RUN,
                 "capacity": f".{surface}.soil_store_capacity",
                 "snow_cover": snow_cover,
             },
@@ -181,7 +171,7 @@ def _albedo(surface: str) -> tuple[ValueUse, ...]:
     """Return the uses of the albedo that a surface with leaves starts with and reaches."""
     return (
         _started_with(surface, "alb_id", "start_albedo", "1"),
-        *_new(surface, "alb_id", "albedo", "1"),
+        _new(surface, "alb_id", "albedo", "1"),
         ValueUse(
             f"@{surface}.highest_albedo",
             {
@@ -203,8 +193,6 @@ def _albedo(surface: str) -> tuple[ValueUse, ...]:
 def land_surface_uses() -> tuple[ValueUse, ...]:
     """Return the uses that ``LandCover`` declares."""
     return (
-        # What a new run has in place of a value that another run left behind.
-        ValueUse("@nothing", {}, by="land_surface_kernels:nothing"),
         *(use for surface in NON_WATER_SURFACES for use in _soil_water(surface)),
         *(use for surface in NON_WATER_SURFACES for use in _measured_soil(surface)),
         *(use for surface in NON_WATER_SURFACES for use in _water_shares(surface)),

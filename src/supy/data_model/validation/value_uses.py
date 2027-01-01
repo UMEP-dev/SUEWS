@@ -1,8 +1,8 @@
 """Compile and evaluate the value uses declared on the data model.
 
 ``ActivationGraph.uses`` holds the compiled uses (``core.value_use`` describes
-the declarations). :class:`RunValues` answers, for one configuration and an
-optional saved state, which value each use gets, which fields were read for it
+the declarations). :class:`RunValues` answers, for one configuration and what is
+known of the files beside it, which value each use gets, which fields were read for it
 and what stands in its way. A loaded model and a document go through the same
 steps.
 """
@@ -29,7 +29,7 @@ from ..core.profile import HourlyProfile, TenMinuteProfile
 from ..core.provenance import _same_physical_value
 from ..core.surface import ThermalLayers
 from ..core.type import is_finite_real_number
-from ..core.value_use import SAVED, STEP, TIME, WRITTEN, Each, ValueUse
+from ..core.value_use import STEP, TIME, WRITTEN, Each, ValueUse
 from .forcing_facts import FORCING_FILE, PLACES_OF_FACTS, fact_names
 from .read_conditions import (
     ALWAYS,
@@ -52,12 +52,11 @@ from .read_conditions import (
     pattern_of,
 )
 from .rules.typed_view import as_float, classify_entry, model_bool, unwrap_entry
-from .saved_state import saved_field
+from .saved_state import SAVED, SAVED_FILE, saved_values
 from .source_values import _default
 
 if TYPE_CHECKING:
     from .read_conditions import ActivationGraph
-    from .saved_state import SavedStates
 
 __all__ = [
     "BoundRead",
@@ -73,10 +72,12 @@ __all__ = [
     "steps_of",
 ]
 
-_SELECTIONS = {"given": ("given", "fallback"), "continued": ("saved", "fresh")}
+#: The two inputs of a use that selects one of them.
+_SELECTIONS = {"given": ("given", "fallback")}
 #: A result of the class (``@height``) or of one of its fields (``.alb_id@start``).
 _RESULT = re.compile(r"((?:\.\w+)*)@([\w.]+)")
 _SITE = "sites.*.properties"
+_STATES = "initial_states"
 #: Where ``building_archetype.envelope`` can give the layers: the use that compares the
 #: two, which says with which methods, and what the envelope has to hold for it.
 _FROM_ENVELOPE = {
@@ -209,7 +210,7 @@ def _bound(
     for use in _declared(cls).values():
         where = f"{cls.__name__}.value_uses[{use.gives}]"
         result = _RESULT.fullmatch(use.gives)
-        if result is None or result[2] in {SAVED, WRITTEN}:
+        if result is None or result[2] in {WRITTEN, *fact_names()}:
             raise ReadConditionError(f"{where}: {use.gives!r} cannot name a result")
         calculate = None if use.by is None else _kernel(use.by, where)
         if use.select is not None:
@@ -288,21 +289,14 @@ def _check_read(
     graph: ActivationGraph, uses: Mapping[str, BoundUse], use: BoundUse, read: BoundRead
 ) -> None:
     path, _, result = read.address.partition("@")
-    # ``given`` is a field, ``saved`` a saved value, and nothing else reads one.
-    if (read.argument == "given" and use.declared.select == "given" and result) or (
-        (result == SAVED)
-        != (use.declared.select == "continued" and read.argument == "saved")
-    ):
+    if read.argument == "given" and use.declared.select == "given" and result:
         raise ReadConditionError(
             f"{use.address}: {read.argument!r} cannot be {read.address!r}"
         )
-    if result == SAVED:
-        # Of the layers of roofs and walls nothing is known.
-        known = path in graph.nodes and path.count("*") == 1 and saved_field(path)
-    elif result == WRITTEN:
+    if result == WRITTEN:
         known = path in graph.nodes
     elif result in fact_names():
-        known = use.calculate is not None
+        known = use.calculate is not None and read.address == address_of_fact(result)
     else:
         known = read.address in (uses if result else graph.nodes)
     if not known:
@@ -486,15 +480,13 @@ class RunValues:
     config : SUEWSConfig or mapping
         A loaded configuration, or a document whose physics options are flat
         (``physics_families.flatten_physics_in_config``) and whose blocks have
-        their present form and names (``normalise``). With a saved state,
-        the configuration as written, without the saved values put into it.
-    saved : mapping, optional
-        The starting values of the state that the run continues from, by grid
-        (``saved_state.read_saved_states``). None for a fresh run. A value
-        that is missing there blocks; the configured one never takes its place.
+        their present form and names (``normalise``).
     files : mapping, optional
-        What is known of a file that the configuration names, by the names of the facts
-        (``forcing_facts.fact_names``). A fact that is not there is ``off``.
+        What is known of the forcing and of the saved state, by the names of the facts
+        (``forcing_facts.fact_names``). A fact that is not there is ``off``. Where the
+        run goes on from a saved state (``saved_state.saved_facts``), a value of
+        ``initial_states`` that the state has too is that of the state. One that is
+        missing there blocks; the configured one never takes its place.
     graph : ActivationGraph, optional
         The graph that holds the uses, by default the one of ``SUEWSConfig``.
     strict : bool, default False
@@ -513,13 +505,12 @@ class RunValues:
     def __init__(
         self,
         config: Any,
-        saved: SavedStates | None = None,
         *,
         files: Mapping[str, Any] | None = None,
         graph: ActivationGraph | None = None,
         strict: bool = False,
     ):
-        self.config, self.saved, self.strict = config, saved, strict
+        self.config, self.strict = config, strict
         self.files = files or {}
         self.graph = graph or compile_activation_graph()
         self._outcomes: dict[str, Outcome] = {}
@@ -527,21 +518,26 @@ class RunValues:
     def outcome(self, address: str) -> Outcome:
         """Return what the use or field at *address* gives, such as ``...alb_id@start``."""
         path, at, result = address.partition("@")
-        if result in fact_names():
-            return self._of_a_file(result)
         segments, _ = _parse_path(path)
+        if result in fact_names():
+            return self._of_a_file(result, segments)
         address = _label(segments) + at + result
         if address not in self._outcomes:
-            if result and result != SAVED:
+            if result:
                 found = self._use(address, segments)
             else:
                 found = self._not_read(segments)
-                if found is None:
-                    found = (self._saved if result else self._given)(address, segments)
+            if found is None:
+                is_saved = self.is_saved(address)
+                found = (self._saved if is_saved else self._given)(address, segments)
             self._outcomes[address] = found
         return self._outcomes[address]
 
-    def _of_a_file(self, name: str) -> Outcome:
+    def is_saved(self, address: str) -> bool:
+        """Return whether the run takes the field at *address* from a saved state."""
+        return SAVED_FILE in self.files and _saved_name(address) in saved_values()
+
+    def _of_a_file(self, name: str, site: tuple[str, ...]) -> Outcome:
         """Return a fact about a file. Its place is where the configuration names it.
 
         One that is not there is no fault: a column without gaps has no first one, and
@@ -550,6 +546,11 @@ class RunValues:
         """
         if name not in self.files:
             return Outcome("off")
+        if name in saved_values():
+            field = name.replace(SAVED, f"{_label(site)}.{_STATES}", 1)
+            return replace(self.outcome(field), read=(field,))
+        if name == SAVED_FILE:  # The configuration does not name it.
+            return Outcome("value", self.files[name])
         place = PLACES_OF_FACTS.get(name, FORCING_FILE)
         return Outcome("value", self.files[name], (place,))
 
@@ -702,7 +703,7 @@ class RunValues:
         """Return the number that the file gives, whether or not the run uses it.
 
         It is ``off`` where the file gives none, also where there is a default, or
-        gives something that is no number.
+        gives something that is no number. A saved value is the number of the state.
         """
         if "*" in address:
             found = [self.as_written(place).value for place in self.places(address)]
@@ -737,8 +738,18 @@ class RunValues:
         """Return whether the file has a value, or a block with one, at an address.
 
         What stands in the place of a number and is none counts too: it is not left out.
-        An empty block does not count.
+        An empty block does not count. For a saved value, or a block with some, it is
+        the state that counts.
         """
+        if SAVED_FILE in self.files:
+            inside = f"{_saved_name(address)}."
+            held = [
+                f"{address}.{name.removeprefix(inside)}"
+                for name in saved_values()
+                if name.startswith(inside)
+            ]
+            if held:
+                return any(self._held_by_the_state(one) is not None for one in held)
         entry = self._in_file(address)
         pattern = pattern_of(address)
         nodes = self.graph.nodes
@@ -748,6 +759,8 @@ class RunValues:
 
     def _in_file(self, address: str) -> Any:
         """Return what the file has at an address, None where that is nothing."""
+        if self.is_saved(address):
+            return self._held_by_the_state(address)
         here = self.config
         for segment in _parse_path(address)[0]:
             if isinstance(here, (list, tuple)) and segment.isdigit():
@@ -807,7 +820,7 @@ class RunValues:
             and not steps_of(self.graph, pattern)
         )
 
-    # --- reading the configuration and the saved state
+    # --- reading the configuration
 
     def written(self, path: str) -> tuple[str | None, Any]:
         """Return what stands at *path*, the model's default if it is left out.
@@ -822,7 +835,14 @@ class RunValues:
         return None, unwrap_entry(self._entry(segments))
 
     def _entry(self, segments: Iterable[str]) -> Any:
-        """Return what stands at a place, the model's default if it is left out."""
+        """Return what stands at a place, the model's default if it is left out.
+
+        Where the run takes the value from a saved state, that is what the state has:
+        all that asks for a value of ``initial_states`` comes by here or ``_in_file``.
+        """
+        segments = tuple(segments)
+        if self.is_saved(address := _label(segments)):
+            return self._held_by_the_state(address)
         here, pattern, left_out = self.config, [], False
         for segment in segments:
             pattern.append("*" if segment.isdigit() else segment)
@@ -970,17 +990,26 @@ class RunValues:
         return Outcome("value", value)
 
     def _saved(self, address: str, segments: tuple[str, ...]) -> Outcome:
-        sites, index, _, *names = segments
-        grid = self.outcome(f"{sites}[{index}].gridiv")
+        grid = self._grid(segments)
         if grid.state != "value":
             return Outcome("blocked", blocked_by=grid.blocked_by)
-        # A grid that is no whole number finds nothing.
-        here = (self.saved or {}).get(grid.value)
-        for name in names:
-            here = here.get(name) if isinstance(here, Mapping) else None
-        if not is_finite_real_number(here):
+        number = self._held_by_the_state(address)
+        if number is None:
             return Outcome("blocked", blocked_by=(address,))
-        return Outcome("value", float(here))
+        return Outcome("value", number)
+
+    def _grid(self, segments: tuple[str, ...]) -> Outcome:
+        """Return the number by which a saved state names the site of a field."""
+        sites, index, *_ = segments
+        return self.outcome(f"{sites}[{index}].gridiv")
+
+    def _held_by_the_state(self, address: str) -> float | None:
+        """Return the saved value of a field, None where the state has none for the grid.
+
+        A grid that is no whole number finds nothing.
+        """
+        grid = self._grid(_parse_path(address)[0])
+        return self.files.get(_saved_name(address), {}).get(grid.value)
 
     # --- evaluating a use
 
@@ -1078,21 +1107,28 @@ class RunValues:
         """Read one of two inputs. A value that cannot be used never selects the other."""
         inputs = {read.argument: _at(read.address, place) for read in use.reads}
         first, second = (inputs[key] for key in _SELECTIONS[use.declared.select])
-        if use.declared.select == "given":
-            segments, _ = _parse_path(first)
-            if (not_read := self._not_read(segments)) is not None:
-                return not_read
-            is_first, _ = self._field(segments)
-            derived = None if is_first else self._derived(segments)
-            if derived is not None:
-                # The run takes what loading put there, also if its inputs changed since.
-                return Outcome("value", derived, (second,), second)
-        else:
-            is_first = self.saved is not None
+        segments, _ = _parse_path(first)
+        if (not_read := self._not_read(segments)) is not None:
+            return not_read
+        is_first = self.is_saved(first) or self._field(segments)[0]
+        derived = None if is_first else self._derived(segments)
+        if derived is not None:
+            # The run takes what loading put there, also if its inputs changed since.
+            return Outcome("value", derived, (second,), second)
         source = first if is_first else second
         found = self.outcome(source)
         passed = source if found.state == "value" else None
         return Outcome(found.state, found.value, (source,), passed, found.blocked_by)
+
+
+def address_of_fact(name: str) -> str:
+    """Return the address of a fact about a file. One of each grid is at its site."""
+    return f"{'sites.*' if name in saved_values() else ''}@{name}"
+
+
+def _saved_name(address: str) -> str:
+    """Return what the fact is called that a saved state has for a starting value."""
+    return re.sub(rf"^sites\[\d+\]\.{_STATES}(?=\.|$)", SAVED, address)
 
 
 def _holds_value(entry: Any) -> bool:

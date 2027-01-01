@@ -33,8 +33,7 @@ from ..core.physics_written import (
     option_text,
     readable_forms,
 )
-from ..core.rule import Given, in_list
-from ..core.value_use import SAVED
+from ..core.rule import Given, in_list, written_in_full
 from .forcing_facts import RUN, RUN_TIMES
 from .normalise import normalise_config
 from .read_conditions import (
@@ -43,6 +42,7 @@ from .read_conditions import (
     pattern_of,
 )
 from .rule_binding import compile_rules, option_chosen
+from .saved_state import SAVED, SAVED_FILE, field_to_change, saved_field
 from .value_uses import (
     RunValues,
     entries_of,
@@ -55,7 +55,6 @@ from .value_uses import (
 
 if TYPE_CHECKING:
     from .rule_binding import BoundRule
-    from .saved_state import SavedStates
     from .value_uses import Outcome
 
 __all__ = ["Finding", "Judged", "NotChecked", "Report", "check_config"]
@@ -176,9 +175,8 @@ def _fields_behind(values: RunValues, address: str) -> tuple[str, ...]:
 
     A value of a saved state has the place of the one that it stands in for.
     """
-    path, _, result = address.partition("@")
-    if result in {"", SAVED}:
-        return (_in_file(path),)
+    if "@" not in address:
+        return (_in_file(address),)
     behind = (_fields_behind(values, a) for a in values.outcome(address).read)
     return tuple(dict.fromkeys(path for paths in behind for path in paths))
 
@@ -241,6 +239,9 @@ def _fault(values: RunValues, address: str) -> Finding:
         names = ", ".join(map(_called, paths))
         said = f"These values cannot be used together: {names}."
         return Finding("cannot run", paths, said)
+    if values.is_saved(address):
+        said = f"{_goes_on_from(values)}, which has no usable value for {_called(address)}."
+        return Finding("cannot run", (address,), said, missing=True)
     no_block, written = values.written(address)
     if no_block is not None:
         missing = written is None
@@ -253,6 +254,55 @@ def _fault(values: RunValues, address: str) -> Finding:
         fault = f"({_shown(written)}) cannot be used"
     said = f"{_called(path)} {fault}. It has to be {_wanted(values, address)}."
     return Finding("cannot run", (path,), said, missing=written is None)
+
+
+def _goes_on_from(values: RunValues) -> str:
+    return f"The run continues from {values.files[SAVED_FILE]}"
+
+
+def _read_from_the_state(
+    values: RunValues, paths: Iterable[str]
+) -> tuple[tuple[float, ...], str]:
+    """Return the saved values among *paths*, and the sentence of a message on them.
+
+    It says what the check read, not that each of them is the cause: of several albedos
+    a calculation reads, only the highest may count.
+    """
+    read = {path: values.outcome(path).value for path in filter(values.is_saved, paths)}
+    items = [
+        f"{written_in_full(number)} for {_called(path)}"
+        for path, number in read.items()
+        if number is not None
+    ]
+    if not items:
+        return (), ""
+    *others, last = items
+    listed = f"{', '.join(others)} and {last}" if others else last
+    said = f"{_goes_on_from(values)}. This check read from it {listed}. "
+    return tuple(read.values()), said
+
+
+def _to_change(values: RunValues, paths: Iterable[str]) -> tuple[str, ...]:
+    """Return where to act on a finding that is about the values at *paths*.
+
+    The configuration cannot change a saved value, so what it can change stands in its
+    place.
+    """
+    places: dict[str, None] = {}
+    for path in paths:
+        place = path
+        if values.is_saved(path):
+            surface, _ = saved_field(path)
+            site = path.partition(".initial_states.")[0]
+            lowest = f"{site}.properties.land_cover.{surface}.alb_min"
+            is_albedo = path.endswith(".alb_id")
+            place = field_to_change(
+                path,
+                values.outcome(path).value,
+                values.outcome(lowest).value if is_albedo else None,
+            )
+        places[place] = None
+    return tuple(places)
 
 
 @cache
@@ -379,7 +429,7 @@ def _judge(
         if outcome.state == "value"
     }
     known |= {
-        name: "not known" if fact.state == "off" else fact.value
+        name: fact.value if fact.state == "value" else "not known"
         for name, a in here(bound.shows).items()
         for fact in (values.outcome(a),)
     }
@@ -408,7 +458,9 @@ def _judge(
     failed = [case for case in cases if not rule.requires.holds(case)]
     is_profile = any(_steps(values, address) for address in places.values())
     together = [failed] if is_profile and failed else [[case] for case in failed]
-    yield from (_failure(values, bound, places | asked, some) for some in together)
+    for some in together:
+        if found := _failure(values, bound, places | asked, some):
+            yield found
 
 
 def _that_differ(values: RunValues, paths: Iterable[str]) -> dict[str, None]:
@@ -442,11 +494,12 @@ def _failure(
     bound: BoundRule,
     places: Mapping[str, str],
     cases: list[Mapping[str, Any]],
-) -> Finding:
+) -> Finding | None:
     """Return the finding on *cases* in which a rule is not met.
 
     It is told by the first, whose place comes first. For a daily profile the number of
-    steps is added, by day.
+    steps is added, by day. A doubt about a saved value is not told, as an earlier run
+    got there and nobody can change it, but for a rule that is about the saved state.
     """
     paths = dict.fromkeys(
         path
@@ -454,6 +507,9 @@ def _failure(
         for name, address in places.items()
         for path in _behind_entry(values, name, address, case.get("i"))
     )
+    is_doubt = bound.rule.gives == "doubt" and SAVED not in bound.is_about
+    if is_doubt and any(map(values.is_saved, paths)):
+        return None
     count: dict[str, int] = {}
     for address in places.values():
         steps = _steps(values, address)
@@ -480,11 +536,18 @@ def _failure(
     for name in bound.applies:
         if f"{{{name}}}" in bound.rule.message:
             entry |= _as_options(values, name, places[name])
-    message = bound.rule.tell({**cases[0], **entry})
+    # Each number that is told twice is told in the same way.
+    read, about_the_state = _read_from_the_state(values, paths)
+    message = bound.rule.tell({**cases[0], **entry}, in_full=read)
     if (total := sum(count.values())) > 1:
         days = " and ".join(f"{n} of {day}" for day, n in count.items())
         message = f"{message} In all, this is so for {total} steps: {days}."
-    return Finding(bound.rule.gives, tuple(paths), message, bound.rule.name)
+    return Finding(
+        bound.rule.gives,
+        _to_change(values, paths),
+        about_the_state + message,
+        bound.rule.name,
+    )
 
 
 def _with_their_facts(
@@ -492,6 +555,7 @@ def _with_their_facts(
 ) -> tuple[BoundRule, ...]:
     """Return the rules for which enough is known of the files to judge them.
 
+    One that names a fact about a saved state waits for a run that goes on from one.
     Before the rows of the run are known, a rule that names more about the run than its
     times waits, also where only its message does. It is judged in a later check.
     """
@@ -509,7 +573,6 @@ def check_config(
     document: Mapping[str, Any],
     *,
     rules: tuple[BoundRule, ...] | None = None,
-    saved: SavedStates | None = None,
     files: Mapping[str, Any] | None = None,
 ) -> Report:
     """Judge the rules on a configuration.
@@ -520,13 +583,11 @@ def check_config(
         The content of a configuration file at the present schema version.
     rules : tuple of BoundRule, optional
         The rules to judge, by default those of ``supy.data_model.rules``.
-    saved : mapping, optional
-        The values that a run goes on from, by ``gridiv`` and surface
-        (``saved_state.read_saved_states``).
     files : mapping, optional
         The facts about a file that the configuration names
-        (``forcing_facts.forcing_facts``), or about the rows of the run. A rule waits
-        where those that it is about are not known yet (:func:`_with_their_facts`).
+        (``forcing_facts.forcing_facts``), about the rows of the run, or about the saved
+        state that it goes on from (``saved_state.saved_facts``). A rule waits where
+        those that it is about are not known yet (:func:`_with_their_facts`).
 
     Returns
     -------
@@ -535,7 +596,7 @@ def check_config(
     """
     rules = compile_rules() if rules is None else rules
     data = normalise_config(document).data
-    values = RunValues(data, saved, files=files, strict=True)
+    values = RunValues(data, files=files, strict=True)
     faults = _faults(values)
     sites = _sites(values)
     rules = _with_their_facts(rules, files or {})

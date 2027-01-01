@@ -4,15 +4,21 @@ A run that continues from a saved state ignores ``initial_states`` and starts
 from the saved values. The rule catalogue is therefore given the configuration
 with those values put in place of its own, and what it says about them names
 the saved state.
+
+The rules kept as data get the same values as facts of a file, by names such as
+``saved.paved.soilstore`` (:func:`saved_facts`). ``value_uses.RunValues`` takes them for
+the values of ``initial_states`` wherever a run goes on from a saved state.
 """
 
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import replace
+from functools import cache
 import json
 import math
 import re
 from typing import TYPE_CHECKING, Any
 
+from ..core.type import is_finite_real_number
 from .pipeline.document import thaw_copy
 from .rules.typed_view import TypedConfigView, read_field
 
@@ -47,6 +53,13 @@ _UNKNOWN: Mapping[str, Any] = {
         for surface in _SURFACES
     },
 }
+
+#: The first part of the name of each fact about a saved state.
+SAVED = "saved"
+#: The fact that a run goes on from a saved state: the file, as it was named.
+SAVED_FILE = f"{SAVED}.file.name"
+#: What a saved state is called that was handed over as an object.
+_NO_FILE = "the saved state"
 
 #: The configuration field to change where a saved value is refused.
 _COUNTERPART = {
@@ -97,6 +110,48 @@ def read_saved_states(checkpoint: Any) -> SavedStates:
         states["dectr"]["porosity_id"] = plants["porosity_id"]
         saved[int(grid)] = states
     return saved
+
+
+@cache
+def saved_values() -> frozenset[str]:
+    """Return the name of each fact that is a starting value, one for each grid."""
+    return frozenset(
+        f"{SAVED}.{name}.{field}" if isinstance(held, Mapping) else f"{SAVED}.{name}"
+        for name, held in _UNKNOWN.items()
+        for field in (held if isinstance(held, Mapping) else (name,))
+    )
+
+
+def saved_facts(saved: SavedStates | None, file: str | None) -> dict[str, Any]:
+    """Return the facts about the saved state that a run goes on from, by their names.
+
+    Each value is given by grid. One that is no finite number is left out, so nothing
+    but the name is known of a state that cannot be used. There are no facts where a run
+    starts afresh.
+
+    Parameters
+    ----------
+    saved : mapping or None
+        What :func:`read_saved_states` gives. None for a fresh run, and empty where the
+        state cannot be used.
+    file : str or None
+        The file as it was named. None for a state that did not come from a file.
+    """
+    if saved is None:
+        return {}
+    facts: dict[str, Any] = {SAVED_FILE: file or _NO_FILE}
+    for name in saved_values():
+        _, *surface, field = name.split(".")
+        by_grid = {
+            grid: (states.get(*surface) or {} if surface else states).get(field)
+            for grid, states in saved.items()
+        }
+        facts[name] = {
+            grid: float(number)
+            for grid, number in by_grid.items()
+            if is_finite_real_number(number)
+        }
+    return facts
 
 
 def _overlaid(given: Any, saved: Mapping[str, Any]) -> dict[str, Any]:
@@ -160,36 +215,52 @@ def is_saved_number(path: tuple[str, ...], context: "ValidationContext") -> bool
     return isinstance(held.get(field), float)
 
 
+def field_to_change(path: str, held: float | None, lowest: float | None) -> str:
+    """Return the configuration field that sets the limit of a saved value.
+
+    That is the one at *path* itself where no other field does, or where none allows
+    what the state has *held*. *lowest* is the ``alb_min`` of the surface.
+    """
+    surface, field = saved_field(path) or ("", "")
+    if field not in _COUNTERPART or held is None or (field != "alb_id" and held < 0.0):
+        return path
+    if field == "alb_id" and lowest is not None and held < lowest:
+        field = "alb_min"
+    site = path.partition(".initial_states.")[0]
+    return f"{site}.{_COUNTERPART[field].format(surface=surface)}"
+
+
 def _field_to_change(surface: str, field: str, site: Any) -> str:
-    """Return the configuration field that sets the limit of a saved value."""
-    if field == "alb_id":
-        given = site.model_surface(surface) or {}
-        alb_min = read_field(given, "alb_min").or_none()
-        alb_id = read_field(site.initial_states[surface], "alb_id").or_none()
-        if None not in {alb_min, alb_id} and alb_id < alb_min:
-            field = "alb_min"
-    if field in {"soilstore", "lai_id", "alb_id"}:
-        held = site.initial_states[surface][field]
-        if held is None or (field != "alb_id" and held < 0.0):
-            # No field of the configuration allows such a value.
-            return f"sites[{site.index}].initial_states.{surface}.{field}"
-    return f"sites[{site.index}].{_COUNTERPART[field].format(surface=surface)}"
+    """Return :func:`field_to_change` for a saved value of *site*."""
+    given = site.model_surface(surface) or {}
+    return field_to_change(
+        f"sites[{site.index}].initial_states.{surface}.{field}",
+        site.initial_states[surface][field],
+        read_field(given, "alb_min").or_none(),
+    )
 
 
 def name_saved_values(
-    results: Iterable["ValidationResult"], context: "ValidationContext"
+    results: Iterable["ValidationResult"],
+    context: "ValidationContext",
+    file: str | None = None,
 ) -> Iterator["ValidationResult"]:
-    """Pass on the *results* of a rule, reworded where a saved state is judged."""
+    """Pass on the *results* of a rule, reworded where a saved state is judged.
+
+    They name the *file* where one is given, and else say "a saved state".
+    """
+    called = file or "a saved state"
     for result in results:
-        named = result if context.saved_states is None else _named(result, context)
+        starts_afresh = context.saved_states is None
+        named = result if starts_afresh else _named(result, context, called)
         if named is not None:
             yield named
 
 
 def _named(
-    result: "ValidationResult", context: "ValidationContext"
+    result: "ValidationResult", context: "ValidationContext", called: str
 ) -> "ValidationResult | None":
-    """Say that *result* judges the saved state, and where to act on it.
+    """Say that *result* judges the state *called* so, and where to act on it.
 
     A warning or note about a saved value is dropped: an earlier run reached
     the value, and the configuration cannot change it. So is any finding about
@@ -207,7 +278,7 @@ def _named(
     if not judged or (found and result.status != "ERROR"):
         return None
     message = (
-        f"{message.rstrip('. ')}. The run continues from a saved state, "
+        f"{message.rstrip('. ')}. The run continues from {called}, "
         "which holds this value."
     )
     if not found:

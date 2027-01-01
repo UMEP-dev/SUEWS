@@ -612,11 +612,6 @@ class WeeklyProfile(DataModelBase):
     saturday: Optional[float] = 0.0
     sunday: Optional[float] = 0.0
 
-    @field_validator(*_WEEKLY_DF_STATE_INDEX, mode="before")
-    @classmethod
-    def _read_null_day(cls, v: object) -> object:
-        return None if _is_null_profile_payload(v) else v
-
     ref: Optional[Reference] = None
 
     def _to_df_state_cols(self, grid_id: int, param_name: str) -> dict:

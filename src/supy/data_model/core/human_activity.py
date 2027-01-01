@@ -831,6 +831,17 @@ class IrrigationParams(
         )
         return inst
 
+    @field_validator("daywatper", mode="before")
+    @classmethod
+    def _read_null_days(cls, v: object) -> object:
+        """Read ``{value: null}`` of a day as null, as the days of `DayProfile` do."""
+        if not isinstance(v, Mapping):
+            return v
+        return {
+            day: None if _is_null_profile_payload(share) else share
+            for day, share in v.items()
+        }
+
     @field_validator("daywat", mode="after")
     @classmethod
     def _validate_daywat_flags(cls, v: WeeklyProfile) -> WeeklyProfile:

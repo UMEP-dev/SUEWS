@@ -134,7 +134,6 @@
         "properties.irrigation.daywat\\..*"
       ],
       "mutations": {
-        "wrapped_null": "dropped",
         "bare_null": "dropped"
       },
       "category": "inactive_optional",

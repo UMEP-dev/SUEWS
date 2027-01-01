@@ -6,6 +6,7 @@ a value that no rule can read. The commands report this as a fault of the file.
 """
 
 from datetime import UTC, datetime
+from importlib import resources
 import json
 import os
 from pathlib import Path
@@ -143,6 +144,54 @@ def test_a_document_that_unfolds_without_end_is_refused():
     # Long is not endless.
     wide = "&m {<<: [" + ", ".join(["*m"] * 3000) + "]}"
     assert load_user_yaml(f"x: {wide}\ny: {_nested(100)}")["x"] == {}
+
+
+#: Texts that libyaml reads, or reads otherwise, and PyYAML's own scanner does not.
+ONLY_LIBYAML_READS = [
+    "a:\tb",
+    "a: {b: c? , d: 1}",
+    "a: [b? , c]",
+    "---\na: b\n...\n\ufeff",
+    "%YAML 1.1#\n---\na: 1",
+    "a: |#\n  text\n",
+    "a: >-#\n  text\n",
+]
+
+
+def test_a_text_is_read_as_pyyaml_reads_it():
+    """What a file means must not depend on whether libyaml is there to read it."""
+    sample = resources.files("supy.sample_data") / "sample_config.yml"
+    text = sample.read_text(encoding="utf-8")
+    assert repr(load_user_yaml(text)) == repr(yaml.safe_load(text))
+    assert load_user_yaml("a: !\n") == {"a": None}
+    for text in ONLY_LIBYAML_READS:
+        with pytest.raises(yaml.YAMLError) as expected:
+            yaml.safe_load(text)
+        with pytest.raises(type(expected.value)) as refused:
+            load_user_yaml(text)
+        assert str(refused.value) == str(expected.value), text
+
+
+def test_an_error_names_the_file_and_quotes_the_line(tmp_path):
+    path = tmp_path / "site.yml"
+    path.write_text("name: a\nsites: [1, 2\nmodel: 3\n", encoding="utf-8")
+    with path.open(encoding="utf-8") as file, pytest.raises(yaml.YAMLError) as refused:
+        load_user_yaml(file)
+    assert f'in "{path}", line 3' in str(refused.value)
+    with pytest.raises(yaml.YAMLError, match=r"\n    sites: \[1, 2\n"):
+        load_user_yaml(path.read_text(encoding="utf-8"))
+
+
+@pytest.mark.skipif(not yaml.__with_libyaml__, reason="PyYAML without libyaml")
+def test_a_configuration_without_a_fault_is_read_by_libyaml(monkeypatch):
+    """PyYAML's own scanner takes four times as long."""
+
+    def slow(*_):
+        pytest.fail("read by the scanner of PyYAML")
+
+    monkeypatch.setattr(yaml.SafeLoader, "get_single_node", slow)
+    sample = resources.files("supy.sample_data") / "sample_config.yml"
+    assert load_user_yaml(sample.read_text(encoding="utf-8"))["sites"]
 
 
 def test_a_number_that_is_too_long_to_write_is_refused():

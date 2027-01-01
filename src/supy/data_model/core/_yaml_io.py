@@ -1,4 +1,4 @@
-"""Preserve the public PyYAML reader and accelerate generated YAML output."""
+"""Read user YAML exactly as PyYAML does, and read and write it with libyaml."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence, Set
 from copy import deepcopy
 from dataclasses import dataclass, fields, is_dataclass
 from enum import Enum
+import io
 import operator
 import re
 import sys
@@ -24,6 +25,10 @@ _SAFE_YAML_DUMPER = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
 
 MAX_REPEATED_ENTRIES = 1_000_000
 _MAX_DEPTH = 128
+#: What libyaml accepts or reads otherwise than the scanner of PyYAML: a tab, the '?' of
+#: a flow collection, a tag, a byte order mark, a directive, and a comment that follows
+#: '|' or '>' without a space.
+_READ_DIFFERENTLY = re.compile(r"[\t?!\ufeff]|^%|[|>][-+\d]*#", re.MULTILINE)
 _SCALARS = frozenset((str, bytes, int, float, bool, type(None)))
 _MERGE = "tag:yaml.org,2002:merge"
 _NULL = "tag:yaml.org,2002:null"
@@ -679,7 +684,7 @@ class DuplicateKeyError(yaml.constructor.ConstructorError):
         )
 
 
-class _UserLoader(yaml.SafeLoader):
+class _UserNodes:
     """Remember the written position of each alias used as a mapping key."""
 
     def __init__(self, stream):
@@ -748,7 +753,33 @@ def _construct_binary(loader, node):
     return decoded
 
 
+class _UserLoader(_UserNodes, yaml.SafeLoader):
+    """Read with the scanner of PyYAML, whose errors quote the faulty line."""
+
+
 _UserLoader.add_constructor("tag:yaml.org,2002:binary", _construct_binary)
+
+_FastUserLoader = None
+if yaml.__with_libyaml__:
+
+    class _LibyamlScanner(
+        yaml.composer.Composer,
+        yaml.cyaml.CParser,
+        yaml.constructor.SafeConstructor,
+        yaml.resolver.Resolver,
+    ):
+        """Scan with libyaml, and compose in Python so that ``compose_node`` is called."""
+
+        def __init__(self, stream):
+            yaml.cyaml.CParser.__init__(self, stream)
+            yaml.composer.Composer.__init__(self)
+            yaml.constructor.SafeConstructor.__init__(self)
+            yaml.resolver.Resolver.__init__(self)
+
+    class _FastUserLoader(_UserNodes, _LibyamlScanner):
+        """Read what both scanners read alike, several times as fast."""
+
+    _FastUserLoader.add_constructor("tag:yaml.org,2002:binary", _construct_binary)
 
 
 def _check_tag_edge(loader, node, mapping_key):
@@ -853,9 +884,8 @@ def _refuse_duplicate_keys(loader, root):
     visit(root, "")
 
 
-def load_user_yaml(text_or_stream: Any, *, limit=MAX_REPEATED_ENTRIES) -> Any:
-    """Read user configuration with unique explicit keys and normal YAML merges."""
-    loader = _UserLoader(text_or_stream)
+def _load_with(loader_class, source, limit):
+    loader = loader_class(source)
     try:
         root = loader.checked_root(limit)
         if root is None:
@@ -867,6 +897,31 @@ def load_user_yaml(text_or_stream: Any, *, limit=MAX_REPEATED_ENTRIES) -> Any:
         raise GraphError(f"Configuration nesting depth exceeds {_MAX_DEPTH}.") from exc
     finally:
         loader.dispose()
+
+
+def load_user_yaml(text_or_stream: Any, *, limit=MAX_REPEATED_ENTRIES) -> Any:
+    """Read user configuration with unique explicit keys and normal YAML merges.
+
+    libyaml reads the text first. Where the two scanners can differ, and where anything
+    is wrong, PyYAML's own scanner reads it again: the result and the words of an error
+    are always those of PyYAML.
+    """
+    source = text = text_or_stream
+    if hasattr(text_or_stream, "read"):
+        text = text_or_stream.read()
+        source = io.BytesIO(text) if isinstance(text, bytes) else io.StringIO(text)
+        # An error says which file it is about.
+        source.name = getattr(text_or_stream, "name", "<file>")
+    if (
+        _FastUserLoader is not None
+        and isinstance(text, str)
+        and not _READ_DIFFERENTLY.search(text)
+    ):
+        try:
+            return _load_with(_FastUserLoader, text, limit)
+        except Exception:  # read again below, for the error
+            pass
+    return _load_with(_UserLoader, source, limit)
 
 
 def safe_dump_yaml(data: Any, stream: Any = None, **kwargs: Any) -> str | None:

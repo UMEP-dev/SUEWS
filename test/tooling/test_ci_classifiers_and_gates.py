@@ -521,6 +521,24 @@ def test_a_called_workflow_does_not_cancel_its_own_other_run() -> None:
         assert "${{ github.workflow }}" in group, name
 
 
+def test_only_the_gate_its_reports_and_publishing_outlive_a_cancelled_run() -> None:
+    """A newer push cancels the run; a job that goes on keeps the new one waiting."""
+    outlive = {
+        key
+        for name in WORKFLOWS_OF_A_RUN
+        for key, job in workflow(name)["jobs"].items()
+        if "always()" in condition_of(job)
+    }
+    assert outlive == {
+        "check_physics_label",
+        "pr-gate",
+        "ci_observability",
+        "deploy_testpypi",
+        "deploy_pypi",
+        "create_github_release",
+    }
+
+
 # ---- What each event starts ----
 
 LINUX = ("ubuntu-latest", "manylinux", "x86_64")

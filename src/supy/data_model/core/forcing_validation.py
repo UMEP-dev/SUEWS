@@ -95,18 +95,20 @@ def _columns_by_lower(forcing: Any) -> dict[str, Any]:
     return {str(col).lower(): col for col in forcing}
 
 
-def _series_has_valid_data(series: Any) -> bool:
-    """Return True only when every row is non-missing/non-sentinel."""
+def _valid_rows(series: Any) -> Any:
+    """Return an array that is True for each row with a finite observation."""
     import numpy as np
     import pandas as pd
 
-    from ...util._missing import SUEWS_MISSING_THRESHOLD
+    from ...util._missing import as_floats, without_value
 
-    numeric = pd.to_numeric(series, errors="coerce")
-    valid_mask = (
-        numeric.notna() & np.isfinite(numeric) & (numeric > SUEWS_MISSING_THRESHOLD)
-    )
-    return bool(valid_mask.to_numpy().all())
+    numeric = as_floats(pd.to_numeric(series, errors="coerce"))
+    return (~without_value(numeric) & np.isfinite(numeric)).to_numpy()
+
+
+def _series_has_valid_data(series: Any) -> bool:
+    """Return True only when every row is non-missing/non-sentinel."""
+    return bool(_valid_rows(series).all())
 
 
 def _column_has_valid_data(forcing: Any, col: str) -> bool:
@@ -125,17 +127,13 @@ def _column_has_valid_data(forcing: Any, col: str) -> bool:
 def _missing_rows_summary(forcing: Any, col: str) -> str:
     """Describe which rows of ``col`` are missing, for the mismatch message."""
     import numpy as np
-    import pandas as pd
-
-    from ...util._missing import SUEWS_MISSING_THRESHOLD
 
     if not hasattr(forcing, "columns"):
         return ""
     source_col = _columns_by_lower(forcing).get(col)
     if source_col is None:
         return ""
-    numeric = pd.to_numeric(forcing[source_col], errors="coerce")
-    valid = (numeric.notna() & np.isfinite(numeric) & (numeric > SUEWS_MISSING_THRESHOLD)).to_numpy()
+    valid = _valid_rows(forcing[source_col])
     missing_index = forcing.index[~valid]
     if len(missing_index) == 0:
         return ""

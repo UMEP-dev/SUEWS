@@ -14,6 +14,46 @@ SUEWS_MISSING = -999.0
 SUEWS_MISSING_THRESHOLD = -900.0
 
 
+def as_floats(column: pd.Series) -> pd.Series:
+    """Return the numbers of a column as plain floats, NaN where there is none.
+
+    A nullable pandas type (``Float64``, ``Int64``) marks an empty row with
+    ``pd.NA``. A comparison with it is neither true nor false, so that such a row
+    passes every check that only looks for True.
+
+    Floats keep their precision: 0.01 in a ``float32`` column is a little less than
+    0.01, and counts as 0.01 only among numbers of its own precision.
+
+    Raises
+    ------
+    TypeError
+        If the column holds text or anything else that is not stored as numbers.
+    """
+    if not pd.api.types.is_numeric_dtype(column.dtype):
+        raise TypeError(
+            f"forcing column '{column.name}' is of type '{column.dtype}', which holds "
+            "text or mixed values. Give it numbers only"
+        )
+    held = getattr(column.dtype, "numpy_dtype", column.dtype)
+    is_float = isinstance(held, np.dtype) and held.kind == "f"
+    numbers = column.to_numpy(dtype=held if is_float else float, na_value=np.nan)
+    return pd.Series(numbers, index=column.index, name=column.name)
+
+
+def without_value(column: pd.Series, *, exact: bool = False) -> pd.Series:
+    """Return True for each row of a column that holds no value.
+
+    This is the one place that says which rows of a forcing column are missing,
+    whatever its type: NaN, ``None``, ``pd.NA`` and any number at or below
+    ``SUEWS_MISSING_THRESHOLD``. With *exact*, only the mark -999 itself: the model
+    compares observed water use with that number, and anything else counts as a value.
+    """
+    numbers = as_floats(column)
+    if exact:
+        return numbers == SUEWS_MISSING
+    return numbers.isna() | (numbers <= SUEWS_MISSING_THRESHOLD)
+
+
 def to_nan(data):
     """Convert SUEWS missing values to NaN.
 

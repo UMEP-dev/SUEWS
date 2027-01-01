@@ -27,12 +27,13 @@ def as_floats(column: pd.Series) -> pd.Series:
     Raises
     ------
     TypeError
-        If the column holds text or anything else that is not stored as numbers.
+        If the column holds text or anything else that is not stored as real numbers.
     """
-    if not pd.api.types.is_numeric_dtype(column.dtype):
+    is_number = pd.api.types.is_numeric_dtype(column.dtype)
+    if not is_number or pd.api.types.is_complex_dtype(column.dtype):
         raise TypeError(
             f"forcing column '{column.name}' is of type '{column.dtype}', which holds "
-            "text or mixed values. Give it numbers only"
+            "text, mixed or complex values. Give it real numbers only"
         )
     held = getattr(column.dtype, "numpy_dtype", column.dtype)
     is_float = isinstance(held, np.dtype) and held.kind == "f"

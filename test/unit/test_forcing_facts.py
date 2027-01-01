@@ -560,6 +560,10 @@ def test_a_link_is_read_as_what_it_leads_to(written, tmp_path, monkeypatch):
     except OSError:
         pytest.skip("links cannot be made here")
     assert _in_both(path, monkeypatch) == [[], []]
+    path = written("Tair", "99", files="forecast.gz")
+    (old,), (new,) = _in_both(path, monkeypatch)
+    assert f"line(s): [{LINE}]" in old
+    assert f"first line: {LINE}." in new
 
 
 def test_each_file_of_a_list_is_told_by_its_name(written, tmp_path, monkeypatch):

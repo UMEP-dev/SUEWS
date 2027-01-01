@@ -480,8 +480,8 @@ def check_forcing(
     if left:
         logger_supy.warning(
             "\n".join([
-                "Each value outside its limits is set to the nearest limit. These "
-                "issues are left in the data returned:",
+                "Each value outside its limits is set to the nearest limit, where there "
+                "is one. These issues are left in the data returned:",
                 *left,
             ])
         )

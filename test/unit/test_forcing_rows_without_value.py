@@ -118,6 +118,15 @@ def test_a_limit_counts_in_the_precision_of_the_column(
         assert check_forcing(fixed) is None
 
 
+@pytest.mark.parametrize("name", ["U", "Wuh"])
+def test_a_complex_number_is_no_forcing(year: pd.DataFrame, name: str) -> None:
+    """Its real part alone would pass: 60 m/s of wind, or the mark -999."""
+    value = {"U": 60 + 1j, "Wuh": -999 + 2j}[name]
+    frame = year.iloc[:3].assign(**{name: [1, value, 2]})
+    with pytest.raises(TypeError, match=f"'{name}' is of type 'complex128'"):
+        check_forcing(frame)
+
+
 @pytest.mark.parametrize("name", ["Wuh", "wuh_grass"])
 def test_water_use_is_judged_alike_before_it_is_brought_to_the_time_step(
     day: pd.DataFrame, name: str

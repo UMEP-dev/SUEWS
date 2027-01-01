@@ -159,7 +159,8 @@ def lines_of_rows(
     from ..._load import _read_forcing_table  # ruff: ignore[import-outside-top-level]
 
     if table is None:
-        table = _read_forcing_table(path)
+        # The name of a link can say something else about the file than its own does.
+        table = _read_forcing_table(path.resolve())
     times = FORCING_REGISTRY.baseline_datetime_columns
     is_time = [name in times for name in _names(table)]
     rows = np.flatnonzero(~table.loc[:, is_time].duplicated())
